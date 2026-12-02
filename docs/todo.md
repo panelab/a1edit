@@ -1710,7 +1710,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [~] Video: Fields (exports interlace in this field order; playback shows whole frames)
 - [x] Video: Display Format
 - [~] Video: Working Color Space (exports default to it, Rec. 2100 PQ/HLG included; compositing stays Rec. 709)
-- [ ] Video: Auto Tone Map Media
+- [x] Video: Auto Tone Map Media (Clip, Neutral or Filmic for HDR clips)
 - [x] Scale motion effects proportionally when changing frame size
 - [~] Audio: Sample Rate
 - [~] Audio: Display Format (kept with the sequence; the ruler still counts frames)
@@ -1795,14 +1795,14 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 **Effects**
 
 - [x] Lumetri Look/LUT
-- [ ] SDR Conform
+- [x] SDR Conform
 - [x] Image Overlay
 - [x] Name Overlay
 - [x] Timecode Overlay
 - [x] Time Tuner
 - [x] Video Limiter
 - [x] Loudness Normalization
-- [ ] Export Tone Mapping (three methods)
+- [x] Export Tone Mapping (three methods)
 - [x] master on/off switch on section header
 
 **Metadata**
