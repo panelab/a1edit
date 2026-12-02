@@ -1053,7 +1053,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 
 #### 5.2 Appearance
 
-- [~] Theme: Darkest / Dark / Light
+- [x] Theme: Darkest / Dark / Light
 - [x] High contrast / Low contrast mode
 - [x] Brightness (pre-24.x)
 - [x] Interactive Controls / Focus Indicators (pre-24.x)
