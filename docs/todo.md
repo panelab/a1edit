@@ -2128,7 +2128,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 #### 9.4 Audio Studio panel
 
 - [x] Assign type: Dialogue, Music, SFX, Ambience; Clear Audio Type; preset dropdown; Save preset
-- [~] Dialogue: Loudness (Auto-Match), Repair (Reduce Noise, Reduce Rumble, DeHum 50/60 Hz, DeEss, Reduce Reverb), Clarity (Dynamics, EQ preset + amount, Enhance Speech male/female tone; 24.x AI Enhance Speech), Creative (Reverb preset + amount), Clip Volume (Level, Mute)
+- [x] Dialogue: Loudness (Auto-Match), Repair (Reduce Noise, Reduce Rumble, DeHum 50/60 Hz, DeEss, Reduce Reverb), Clarity (Dynamics, EQ preset + amount, Enhance Speech male/female tone; 24.x AI Enhance Speech), Creative (Reverb preset + amount), Clip Volume (Level, Mute) (Enhance Speech is the repair effects together at one Mix Amount, not a neural model)
 - [x] Music: Loudness, Duration (Remix: target duration, Stretch), Ducking (duck against Dialogue/Music/SFX/Ambience/Unknown, Sensitivity, Reduce by, Fades, Generate Keyframes), Clip Volume
 
 **SFX**
