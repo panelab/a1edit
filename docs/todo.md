@@ -329,7 +329,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Show Through Edits
 - [x] Normalize Master Track
 - [x] Make Subsequence (Shift+U)
-- [~] Smart Reframe Sequence (a copy at the new aspect with every clip scaled to fill, centered; no subject tracking)
+- [x] Smart Reframe Sequence (a copy at the new aspect with the Smart Reframe effect on every video clip: filled, and panned to follow the action, faces first; Motion Tracking preset)
 - [x] Simplify Sequence
 - [x] Scene Edit Detection
 - [x] Add Tracks
