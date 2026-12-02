@@ -1651,7 +1651,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Balance
 - [x] Mute
 - [x] Volume
-- [ ] Obsolete Audio Effects: prompt to replace when opening projects
+- [x] Obsolete Audio Effects: prompt to replace when opening projects
 
 **Fixed audio effects on every clip**
 
