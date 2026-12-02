@@ -8,7 +8,7 @@ import QtQuick.Layouts
 Item {
     id: panel
     property string filter: ""
-    property var openFolders: ({"Video Effects": true, "Video Transitions": true, "Audio Effects": true, "Audio Transitions": true})
+    property var openFolders: ({"Video Effects": true, "Video Transitions": true, "Audio Effects": true, "Audio Transitions": true, "Color Studio Presets": false})
     readonly property var catalog: timeline.effectCatalog()
 
     // Flattened tree rows: folders then their items.
@@ -37,7 +37,7 @@ Item {
         const looks = library.looks.filter(l => filter === "" || l.name.toLowerCase().indexOf(filter) >= 0)
         if (looks.length > 0 || filter === "") {
             list.push({ folder: true, name: "Color Studio Presets", depth: 0, key: "Color Studio Presets" })
-            if (openFolders["Color Studio Presets"] || filter !== "")
+            if (openFolders["Color Studio Presets"] !== false || filter !== "")
                 for (const sub of ["Cinematic", "Creative", "Filmstocks", "SpeedLooks", "Technical"]) {
                     const items = looks.filter(l => (l.folder || "Creative") === sub)
                     if (items.length === 0)
