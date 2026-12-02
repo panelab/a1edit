@@ -990,7 +990,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Clip > Multi-Camera > Enable
 - [x] Flatten
 - [x] Camera N
-- [ ] Project panel multi-camera thumbnail options
+- [x] Project panel multi-camera thumbnail options (all angles in a grid, or camera 1; sequences show rendered thumbnails)
 
 #### 4.12 Trimming
 
