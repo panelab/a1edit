@@ -977,7 +977,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 **Clip Speed/Duration dialog**
 
 - [x] Speed %, Duration (linked to Speed via chain icon), Reverse Speed, Maintain Audio Pitch (25.x label; 26.x doc says "Lock pitch and speed"), Ripple Edit Shifting Trailing Clips, Time Interpolation (Frame Sampling, Frame Blending, Optical Flow)
-- [ ] 26.x adds audio stretching quality (Rendered Medium, Rendered High, Legacy) and algorithm (Monophonic, Polyphonic)
+- [x] 26.x adds audio stretching quality (Rendered Medium, Rendered High, Legacy) and algorithm (Monophonic, Polyphonic)
 
 **Also**
 
