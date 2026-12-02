@@ -408,7 +408,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [-] Find Extensions on Exchange
 - [-] Extensions >
 - [x] Maximize Frame (` (backtick); Shift+` for active frame)
-- [ ] Audio Clip Effect Editor
+- [x] Audio Clip Effect Editor
 - [x] Audio Clip Mixer (Shift+9)
 - [~] Audio Meters
 - [x] Audio Track Effect Editor
