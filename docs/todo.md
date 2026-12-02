@@ -247,7 +247,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [ ] Find Faces
 - [x] Label > Select Label Group, plus one entry per label color
 - [x] Remove Unused
-- [ ] Consolidate Duplicates
+- [x] Consolidate Duplicates
 - [-] Generate Media Intelligence
 - [x] Edit Original (Ctrl+E)
 - [-] Edit in Adobe Audition > Clip / Sequence
