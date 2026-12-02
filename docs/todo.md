@@ -1657,7 +1657,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 **Fixed audio effects on every clip**
 
 - [x] Volume (Bypass, Level)
-- [~] Channel Volume
+- [x] Channel Volume
 - [x] Panner (Balance/Pan)
 - [x] Each audio effect has a Custom Setup UI (opens editor) and Individual Parameters, plus built-in presets
 
