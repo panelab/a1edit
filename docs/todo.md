@@ -421,7 +421,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Audio Studio
 - [x] Events
 - [-] Frame.io (, 25.x)
-- [ ] Graphics Templates (, 25.0+)
+- [x] Graphics Templates (, 25.0+)
 - [x] History
 - [x] Info
 - [-] Learn
@@ -746,7 +746,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [~] Audio Track Effect Editor / Audio Clip Effect Editor
 - [-] Learn
 - [-] Comments / Frame.io
-- [ ] Graphics Templates (25.0+)
+- [x] Graphics Templates (25.0+)
 - [x] Workspaces
 - [-] Search / Media Intelligence (25.x beta, 26)
 - [-] Color Management (27.0)
@@ -2163,7 +2163,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 
 **Graphics preferences that seed new layers**
 
-- [ ] 25.x: editing moved to Properties panel (multi-select edits shared properties, dashes for mixed values), template browsing moved to Graphics Templates panel
+- [x] 25.x: editing moved to Properties panel (multi-select edits shared properties, dashes for mixed values), template browsing moved to Graphics Templates panel
 
 **Captions styling**
 
