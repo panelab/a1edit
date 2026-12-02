@@ -1982,7 +1982,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 
 **Header**
 
-- [~] target clip name, Lumetri effect instance dropdown (multiple Lumetri effects per clip, rename, add new), on/off checkbox per section
+- [x] target clip name, Lumetri effect instance dropdown (multiple Lumetri effects per clip, rename, add new), on/off checkbox per section
 
 **Basic Correction**
 
@@ -2074,7 +2074,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [~] Header: sequence name, clip name (Master/clip toggle for master clip effects)
 - [x] Show/Hide Timeline View button; mini timeline zoomed to clip In/Out when Pin to Clip is on
 - [x] Current time display, Filter Properties (show only keyframed/edited properties), Play only the audio for this clip, Toggle looping audio playback
-- [~] Each effect: twirl, fx bypass toggle, Reset Effect, masks (Create ellipse mask, Create 4-point polygon mask, Free draw bezier) (masks are on Opacity, with every shape editable in the Program Monitor; other effects have none)
+- [~] Each effect: twirl, fx bypass toggle, Reset Effect, masks (Create ellipse mask, Create 4-point polygon mask, Free draw bezier) (masks are on Opacity and Color Studio, with every shape editable in the Program Monitor; other effects have none)
 
 **Each property**
 
