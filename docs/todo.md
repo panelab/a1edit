@@ -2169,7 +2169,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 
 - [x] caption tracks
 - [x] styles for captions
-- [ ] single-word captions
+- [x] single-word captions
 - [-] translate captions (Adobe cloud translation)
 - [~] import .srt/.scc etc
 - [x] upgrade caption to graphic
