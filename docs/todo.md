@@ -2088,7 +2088,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 
 **Mask controls**
 
-- [ ] Mask Path (track backward/forward one frame, track backward/forward; tracking method Location, Location and Scale, Location Scale and Rotation; Preview toggle), Mask Feather, Mask Opacity, Mask Expansion, Inverted
+- [x] Mask Path (track backward/forward one frame, track backward/forward; tracking method Location, Location and Scale, Location Scale and Rotation; Preview toggle), Mask Feather, Mask Opacity, Mask Expansion, Inverted
 - [x] Keyframe interpolation
 - [x] Linear
 - [x] Bezier
