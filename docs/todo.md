@@ -1199,7 +1199,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 
 **Cache contents**
 
-- [~] peak files (.pek), conformed audio (.cfa)
+- [x] peak files (.pek), conformed audio (.cfa)
 
 #### 5.15 Memory
 
