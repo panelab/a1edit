@@ -1104,7 +1104,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 
 - [x] auto save triggers only when project changed
 - [x] runs regardless of manual saves
-- [ ] forced after idle beyond interval
+- [x] forced after idle beyond interval
 - [~] Versions named `ProjectName-yyyy-mm-dd_hh-mm-ss.prproj` in an Auto-Save folder
 - [x] One emergency backup file per project
 - [x] no suffix
