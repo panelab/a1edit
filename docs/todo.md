@@ -1719,7 +1719,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Video Previews: Width / Height
 - [x] Maximum Bit Depth
 - [x] Maximum Render Quality
-- [ ] Composite in Linear Color (requires GPU or max render quality)
+- [x] Composite in Linear Color (requires GPU or max render quality; the software renderer mixes in gamma)
 - [x] Save Preset
 
 **Video**
