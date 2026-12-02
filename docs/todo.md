@@ -1232,7 +1232,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Still Image Default Duration
 - [x] Timeline Playback Auto-Scrolling (No Scroll / Page Scroll / Smooth Scroll)
 - [x] Timeline Mouse Scrolling (Vertical / Horizontal)
-- [~] Default Audio Tracks: Mono Media
+- [x] Default Audio Tracks: Mono Media
 - [x] Default Audio Tracks: Stereo Media
 - [x] Default Audio Tracks: 5.1 Media
 - [x] Default Audio Tracks: Multichannel Mono Media
@@ -1255,7 +1255,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] stereo
 - [x] adaptive (not 5.1)
 - [x] Adaptive max N = 32 channels
-- [~] Per-format mapping rules are in the Adobe Timeline preferences page (Use File keeps source layout; Mono splits stereo into two mono; Stereo pairs channels; 5.1 pads with silent channels) (Use File and Mono work; Stereo pairing of mono channels is not built)
+- [x] Per-format mapping rules are in the Adobe Timeline preferences page (Use File keeps source layout; Mono splits stereo into two mono; Stereo pairs channels; 5.1 pads with silent channels) (Use File, Mono and Stereo: multichannel mono media pairs its channels 1+2, 3+4 into stereo clips)
 
 #### 5.19 Trim
 
