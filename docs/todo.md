@@ -982,7 +982,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 
 **Also**
 
-- [~] Rate Stretch tool (R), Time Remapping (speed keyframes in Effect Controls and the clip rubber band), Frame Hold options
+- [x] Rate Stretch tool (R), Time Remapping (speed keyframes in Effect Controls and the clip rubber band), Frame Hold options
 
 #### 4.11 Multi-camera basics
 
