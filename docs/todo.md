@@ -396,7 +396,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Lock Guides
 - [x] Add Guide
 - [x] Snap in Program Monitor
-- [ ] Guide Templates > Edit Guides / Import / Export / presets
+- [x] Guide Templates > Edit Guides / Import / Export / presets
 
 #### 1.8 Window
 
@@ -2066,7 +2066,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 
 - [x] Vectorscope YUV (saturation radial, hue angular, color target boxes), Histogram (per channel, min/max values), Parade (RGB, plus YUV variants via Parade Type), Waveform (RGB, Luma IRE -20 to 120, YC, YC No Chroma)
 - [x] Vectorscope HLS, presets menu, colorspace (Automatic, Rec. 601, Rec. 709, Rec. 2100), 8-bit / Float / HDR scale, brightness slider, Clamp Signal, multiple scopes at once
-- [ ] Program Monitor Display Mode also shows legacy scopes (YC Waveform, Vectorscope, YCbCr Parade, RGB Parade)
+- [x] Program Monitor Display Mode also shows legacy scopes (YC Waveform, Vectorscope, YCbCr Parade, RGB Parade)
 
 #### 9.3 Effect Controls panel features
 
