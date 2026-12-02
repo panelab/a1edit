@@ -918,14 +918,14 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Linear
 - [x] Bezier
 - [x] Auto Bezier
-- [~] Continuous Bezier
+- [x] Continuous Bezier
 - [x] Hold
 - [x] Ease In
 - [x] Ease Out
 - [x] Delete
 - [x] Copy
 - [x] Paste
-- [ ] spatial vs temporal interpolation submenus in Effect Controls
+- [x] spatial vs temporal interpolation submenus in Effect Controls
 
 #### 4.7 Rubber bands and keyframes in the timeline
 
