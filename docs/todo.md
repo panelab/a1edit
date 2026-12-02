@@ -1714,7 +1714,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Video: Auto Tone Map Media (Clip, Neutral or Filmic for HDR clips)
 - [x] Scale motion effects proportionally when changing frame size
 - [~] Audio: Sample Rate
-- [~] Audio: Display Format (kept with the sequence; the ruler still counts frames)
+- [x] Audio: Display Format (Show Audio Time Units in the timeline menu counts the ruler and timecode in samples or ms; edits still land on frames)
 - [x] Video Previews: Preview File Format
 - [x] Video Previews: Codec
 - [x] Video Previews: Width / Height
