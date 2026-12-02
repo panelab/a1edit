@@ -2047,9 +2047,9 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 
 **HSL Secondary**
 
-- [~] Key: Set color eyedropper, add color, remove color; H, S, L range sliders with feather; Color/Gray toggle (preview mode: Color/Gray, Color/Black, White/Black); Invert Mask; Reset
+- [x] Key: Set color eyedropper, add color, remove color; H, S, L range sliders with feather; Color/Gray toggle (preview mode: Color/Gray, Color/Black, White/Black); Invert Mask; Reset
 - [~] Refine: Denoise, Blur
-- [~] Correction: single wheel or three-way (Shadows/Midtones/Highlights) toggle, Temperature, Tint, Contrast, Sharpen, Saturation
+- [x] Correction: single wheel or three-way (Shadows/Midtones/Highlights) toggle, Temperature, Tint, Contrast, Sharpen, Saturation (Sharpen is the Creative one; the key is a color table, so nothing spatial runs inside it)
 
 **Vignette**
 
