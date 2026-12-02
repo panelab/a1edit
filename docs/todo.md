@@ -435,7 +435,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Program Monitor > (one per open sequence) (Shift+4)
 - [x] Progress
 - [~] Projects > (one per open project/bin) (Shift+1)
-- [ ] Properties (25.0+)
+- [x] Properties (25.0+)
 - [x] Reference Monitor
 - [x] Source Monitor > (clip list) (Shift+2)
 - [x] Text
@@ -731,7 +731,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Media Browser
 - [x] Metadata
 - [x] Graphics Studio
-- [ ] Properties (25.0+)
+- [x] Properties (25.0+)
 - [x] Text
 - [x] Audio Studio
 - [x] Color Studio
