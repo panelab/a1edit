@@ -931,7 +931,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 #### 4.7 Rubber bands and keyframes in the timeline
 
 - [x] Each clip shows one property line (default Opacity for video, Volume for audio) selectable via Show Clip Keyframes or the fx badge context
-- [~] Drag the line vertically to change the whole value; Ctrl-click or Pen tool adds a keyframe; Shift-click selects multiple; marquee with Pen selects contiguous
+- [x] Drag the line vertically to change the whole value; Ctrl-click or Pen tool adds a keyframe; Shift-click selects multiple; marquee with Pen selects contiguous
 - [x] Ctrl-click a keyframe toggles Linear and Auto Bezier
 - [x] Track keyframes (track volume, pan, mute) shown when header keyframe mode set to Track Keyframes
 - [~] Audio track mixer automation writes track keyframes
