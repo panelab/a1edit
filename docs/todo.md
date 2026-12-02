@@ -775,7 +775,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 
 #### 4.1 Timeline panel controls
 
-- [~] Sequence tabs with panel menu (three lines next to name): Work Area Bar toggle, Show/hide time ruler numbers, Close, Close Others in Panel Group, panel group settings
+- [x] Sequence tabs with panel menu (three lines next to name): Work Area Bar toggle, Show/hide time ruler numbers, Close, Close Others in Panel Group, panel group settings
 
 **Playhead position timecode field**
 
@@ -1755,7 +1755,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Effects
 - [x] Metadata
 - [x] General
-- [~] Right: Preview player with Range dropdown (Entire Source, Source In/Out, Work Area, Custom), Scaling dropdown (Scale To Fit, Scale To Fill, Stretch To Fill), Estimated file size (no Work Area: the timeline has no work area bar)
+- [x] Right: Preview player with Range dropdown (Entire Source, Source In/Out, Work Area, Custom), Scaling dropdown (Scale To Fit, Scale To Fill, Stretch To Fill), Estimated file size
 - [x] Buttons: Send to A1 Export Manager, Export
 
 **Video section**
