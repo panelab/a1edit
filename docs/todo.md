@@ -183,7 +183,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] New > Bars and Tone
 - [x] New > HD Bars and Tone
 - [x] New > Black Video
-- [~] New > Captions
+- [x] New > Captions (opens New Captions Track: standard, stream and name)
 - [x] New > Color Matte
 - [x] New > Universal Counting Leader
 - [x] New > Transparent Video
@@ -334,7 +334,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Scene Edit Detection
 - [x] Add Tracks
 - [x] Delete Tracks
-- [~] Captions > Add New Caption Track (Ctrl+Alt+A)
+- [x] Captions > Add New Caption Track (Ctrl+Alt+A)
 - [x] Captions > Add Caption at Playhead (Ctrl+Alt+C)
 - [x] Captions > Go to Next Caption Segment (Ctrl+Alt+Down)
 - [x] Captions > Go to Previous Caption Segment (Ctrl+Alt+Up)
