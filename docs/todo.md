@@ -244,7 +244,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Select All Matching
 - [x] Deselect All (Ctrl+Shift+A)
 - [x] Find (Ctrl+F)
-- [ ] Find Faces
+- [~] Find Faces
 - [x] Label > Select Label Group, plus one entry per label color
 - [x] Remove Unused
 - [x] Consolidate Duplicates
