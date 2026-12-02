@@ -769,7 +769,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Export Frame (camera button)
 - [x] Compare View
 - [x] Comparison (shot or frame)
-- [~] trim mode with Large Trim Offset buttons
+- [x] trim mode with Large Trim Offset buttons
 
 ### 4. Timeline features
 
@@ -870,7 +870,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 
 #### 4.4 Linked selection, snapping, groups
 
-- [~] Linked Selection toggle: when on, clicking a linked A/V clip selects both; Alt-click overrides temporarily. Link/Unlink Ctrl+L
+- [x] Linked Selection toggle: when on, clicking a linked A/V clip selects both; Alt-click overrides temporarily. Link/Unlink Ctrl+L
 - [x] Out-of-sync indicators (red frame offset badges) when unlinked A/V drift; can be hidden via Timeline preference
 - [x] Snapping (S): clip edges snap to clip edges, markers, playhead; vertical snap line shows. Preference "Snap playhead in Timeline when Snap is enabled"
 - [x] Group / Ungroup (Ctrl+G / Ctrl+Shift+G)
