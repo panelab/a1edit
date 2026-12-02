@@ -1867,7 +1867,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 **Presets**
 
 - [x] Match Source - Adaptive High/Medium/Low Bitrate (H.264)
-- [ ] Match Source (Rewrap) for MXF OP1a
+- [x] Match Source (Rewrap) for MXF OP1a
 - [x] QuickTime
 - [x] DNxHR
 - [~] Format-specific presets per destination
