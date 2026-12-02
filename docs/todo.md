@@ -475,7 +475,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Zoom (Z)
 - [x] Type (Text) (T)
 - [x] Vertical Type
-- [ ] Object Mask (Selection Mask)
+- [~] Object Mask (Selection Mask)
 - [-] Generative Extend
 
 **Tool behaviors**
