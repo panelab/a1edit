@@ -2084,7 +2084,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Go to Previous/Next Keyframe
 - [x] Reset Parameter
 - [x] Expand property to see Value graph and Velocity graph; drag Bezier handles
-- [~] Summary keyframes on collapsed effect headings
+- [x] Summary keyframes on effect headings (one per keyed time; click picks them all, drag moves them together, double-click goes there)
 - [x] Markers in Effect Controls time ruler
 
 **Mask controls**
