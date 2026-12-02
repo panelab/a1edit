@@ -2057,7 +2057,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Midpoint
 - [x] Roundness
 - [x] Feather
-- [~] Masks on the Lumetri effect via Effect Controls (ellipse, 4-point polygon, pen) with tracking
+- [x] Masks on the Lumetri effect via Effect Controls (ellipse, rectangle, 4-point polygon, pen) with tracking; the whole Lumetri stack is graded inside the first mask
 
 **Export**
 
