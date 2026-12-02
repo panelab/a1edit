@@ -175,7 +175,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] New > Bin (Ctrl+/)
 - [x] New > Bin From Selection
 - [x] New > Search Bin
-- [ ] New > Project Shortcut
+- [x] New > Project Shortcut
 - [-] New > Linked Team Project / Team Project
 - [x] New > Offline File
 - [x] New > Adjustment Layer
