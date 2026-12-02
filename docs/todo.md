@@ -302,7 +302,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Render Effects In to Out (Enter)
 - [x] Render In to Out
 - [x] Render Selection
-- [ ] Render Audio
+- [x] Render Audio
 - [x] Delete Render Files
 - [x] Delete Render Files In to Out
 - [x] Match Frame (F)
@@ -2112,11 +2112,11 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Snap
 - [x] Show Audio Time Units
 - [x] Loop
-- [ ] Audio Playback
+- [x] Audio Playback
 - [x] Effect Enabled
 - [x] Remove Effects
 - [x] Save Preset
-- [ ] Undock
+- [x] Undock
 - [x] Close
 
 **Effect presets**
