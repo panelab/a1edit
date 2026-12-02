@@ -2040,8 +2040,8 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 **Color Wheels & Match**
 
 - [x] Comparison View toggle
-- [ ] Apply Match
-- [ ] Face Detection checkbox
+- [x] Apply Match
+- [~] Face Detection checkbox (keys the match on skin tones; no face finder)
 - [~] Shadows, Midtones, Highlights wheels each with brightness slider; HDR Range
 
 **HSL Secondary**
