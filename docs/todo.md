@@ -1842,7 +1842,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] MPEG4
 - [x] MXF OP1a
 - [x] OpenEXR
-- [~] P2 Movie (AVC-Intra 100 in MXF OP-Atom on a P2 card layout; the clip XML is untested against a P2 reader)
+- [x] P2 Movie (AVC-Intra 100 in MXF OP-Atom on a P2 card layout; the clip XML is read by Adobe's XMP Toolkit P2 handler: name, UMID, duration, codec, frame size, rate, drop-frame timecode)
 - [x] PNG
 - [x] QuickTime
 - [x] Targa
