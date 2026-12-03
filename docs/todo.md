@@ -2219,8 +2219,8 @@ documented menus. Adobe-only cloud services stay `[-]`.
 **Audio Track Mixer**
 
 - [x] Automation mode pill: the mode's name with a coloured check badge (green Read, amber Latch/Touch, red Write); a strip-narrow Off/Read/Latch/Touch/Write menu
-- [ ] Safe During Write on the right-click of each fader, pan knob and effect parameter
-- [ ] Switch to Touch after Write (Premiere's panel menu option)
+- [x] Safe During Write on the right-click of each fader, pan knob and effect parameter (insert effect parameters are written in Write, Latch and Touch too)
+- [x] Switch to Touch after Write (Premiere's panel menu option)
 
 **Text panel (text-based editing)**
 
