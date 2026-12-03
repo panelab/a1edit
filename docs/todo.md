@@ -2224,8 +2224,8 @@ documented menus. Adobe-only cloud services stay `[-]`.
 
 **Text panel (text-based editing)**
 
-- [ ] Filler words: find "um", "uh" and the like in the transcript, highlight, and delete them from the sequence in one go
-- [ ] Pauses: show pauses longer than a set length as […] and delete them in one go
+- [x] Filler words: find "um", "uh" and the like in the transcript, highlight, and delete them from the sequence in one go (word times from whisper.cpp -ojf or Whisper --word_timestamps, with a prompt that keeps disfluencies; older transcripts get estimated word times)
+- [x] Pauses: show pauses longer than a set length as […] and delete them in one go
 
 **Effects panel**
 
