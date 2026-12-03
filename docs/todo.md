@@ -2209,7 +2209,7 @@ documented menus. Adobe-only cloud services stay `[-]`.
 - [-] Clip menu: License…, Replace With After Effects Composition, Find Adobe Stock Audio (Adobe services)
 - [-] Generative Extend (Adobe Firefly)
 - [x] Track header R button, "Enable track for recording", beside the mic (arms the track; the mic starts the take)
-- [ ] Program Monitor edit overlay while dragging media onto it: Insert, Overwrite, Replace, Place On Top, Append Above, Append, Overwrite (with source) zones
+- [x] Program Monitor edit overlay while dragging media onto it: Insert, Overwrite (with the source frame), Replace, Place On Top, Append Above, Append zones; the Source picture itself drags to it
 
 **Voice-over**
 
