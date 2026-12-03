@@ -284,7 +284,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Overwrite
 - [x] Replace Footage
 - [x] Replace With Clip > From Source Monitor / From Source Monitor, Match Frame / From Bin
-- [~] Render and Replace (transcodes the media the clip uses, with handles, to ProRes; its effects stay live rather than baked in)
+- [x] Render and Replace (transcodes the media the clip uses, with handles, to ProRes; "with Effects" renders its effects and master clip effects in, Motion/Opacity/Time Remapping stay live)
 - [x] Restore Unrendered
 - [x] Enable (Shift+E)
 - [x] Link / Unlink (Ctrl+L)
