@@ -1871,7 +1871,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Match Source (Rewrap) for MXF OP1a
 - [x] QuickTime
 - [x] DNxHR
-- [~] Format-specific presets per destination
+- [x] Format-specific presets per destination (YouTube 1080p and 4K, Vimeo, X, Facebook, TikTok portrait: H.264 at each site's size and bitrate, in Export and Quick Export)
 
 **Still frame export (camera button in Program/Source Monitor)**
 
