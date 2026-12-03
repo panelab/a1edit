@@ -2061,7 +2061,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 
 **Export**
 
-- [~] Save .cube / .look from the Lumetri panel menu (.cube; .look is an Adobe SpeedGrade format)
+- [x] Save .cube / .look from the Lumetri panel menu (.look is SpeedGrade's XML carrying the grade as its 3D LUT; .look files with a LUT also import as Looks)
 
 #### 9.2 Video Scopes
 
