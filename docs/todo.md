@@ -2183,7 +2183,7 @@ From screenshots of Premiere 25.x/26.
 - [x] Tools panel resizes, its buttons wrapping into columns
 - [x] Audio Effects > Special > Swap Channels
 - [x] Audio Effects > Plugins (third-party plug-ins: LADSPA on Linux)
-- [ ] Clip menu: Fit to Frame, Fill Frame (beside Scale to Frame Size)
+- [x] Clip menu: Fit to Frame, Fill Frame (beside Scale to Frame Size): Motion Scale set to fit inside or cover the frame, centered
 - [ ] Properties panel: Clip / Source toggle and the ⋯ menu; Video, Audio, Effects, Captions, Templates and Info tabs
 - [ ] Properties > Transform: Fill and Fit buttons; Crop section
 - [ ] Properties: Adjust speed… button
