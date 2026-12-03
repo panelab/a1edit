@@ -694,7 +694,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Presets dropdown (Adobe Classic Editing Shortcuts, Avid Media Composer, Final Cut Pro 7, Custom), Save As, Delete
 - [x] Ctrl+Shift while opening the dialog adds a Clipboard button that copies the list as text
 - [x] Numpad + and - are reserved for relative timecode entry
-- [~] Shortcut file format .kys, stored in Documents/Adobe/Premiere Pro/<version>/Profile-<user>/Win/
+- [x] Shortcut file format .kys, stored in Documents/Adobe/Premiere Pro/<version>/Profile-<user>/Win/ (saved presets are .kys XML in Documents/Premiercro/<version>/Profile-<user>/<Win|Mac|Linux>/; Export and Import read and write .kys, Premiere's own files map by command name)
 
 ### 3. Panels
 
