@@ -1808,7 +1808,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 
 **Metadata**
 
-- [~] Export Options (Create Sidecar File, Embed in Output File, Embed and Create Sidecar, Minimum required, None), Export Template (New, Edit), Include markers, Set Start Timecode, Metadata dialog button (title, author, copyright and description fields in the section instead of templates and a dialog)
+- [x] Export Options (Create Sidecar File, Embed in Output File, Embed and Create Sidecar, Minimum required, None), Export Template (New, Edit), Include markers, Set Start Timecode, Metadata dialog button (Export Template: New saves the title, author, copyright, description and markers fields by name, Edit overwrites, Delete; the fields sit in the section instead of a dialog)
 
 **General**
 
