@@ -2187,6 +2187,6 @@ From screenshots of Premiere 25.x/26.
 - [x] Properties panel: Clip / Source toggle and the ⋯ menu; Video, Audio, Effects, Captions, Templates and Info tabs (Source: the master clip's Input LUT, speed, gain, interpretation, master clip effects)
 - [x] Properties > Transform: Fill and Fit buttons; Crop section (always shown, adds Crop on first change), a reset per section
 - [x] Properties: Adjust speed… button
-- [ ] Color Mode effect: Luminance (Contrast, Pivot, Exposure, Black), Chroma (Temperature, Tint, Saturation), Detail (Texture, Sharpness), each group with reset and on/off; Color Controls button
-- [ ] Color Management > Sequence Clip: Input Gamut Compression, Input Tone Mapping with Exposure, Highlight Saturation and Knee; Apply to all clip instances
+- [x] Color Mode effect: Luminance (Contrast, Pivot, Exposure, Black), Chroma (Temperature, Tint, Saturation), Detail (Texture, Sharpness), each group with reset and on/off; Color Controls button
+- [x] Color Management > Sequence Clip: Input Gamut Compression, Input Tone Mapping with Exposure, Highlight Saturation and Knee; Apply to all clip instances
 
