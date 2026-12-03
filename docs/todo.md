@@ -245,7 +245,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Select All Matching
 - [x] Deselect All (Ctrl+Shift+A)
 - [x] Find (Ctrl+F)
-- [~] Find Faces
+- [x] Find Faces (OpenCV's Viola-Jones frontal face cascade, evaluated in-app; the media with faces are picked out)
 - [x] Label > Select Label Group, plus one entry per label color
 - [x] Remove Unused
 - [x] Consolidate Duplicates
@@ -476,7 +476,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Zoom (Z)
 - [x] Type (Text) (T)
 - [x] Vertical Type
-- [~] Object Mask (Selection Mask)
+- [x] Object Mask (Selection Mask) (a GrabCut graph cut from the click, traced into a polygon mask that follows the object's outline)
 - [-] Generative Extend
 
 **Tool behaviors**
