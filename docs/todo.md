@@ -1708,7 +1708,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Timebase
 - [x] Video: Frame Size H x V
 - [x] Video: Pixel Aspect Ratio (exports and Export Settings follow it; the monitors show non-square pixels at their shape, with Aspect Ratio Correction in the monitor menu)
-- [~] Video: Fields (exports interlace in this field order; playback shows whole frames)
+- [x] Video: Fields (exports interlace in this field order; the monitors' Display Field menu shows the first, second or both fields)
 - [x] Video: Display Format
 - [~] Video: Working Color Space (exports default to it, Rec. 2100 PQ/HLG included; compositing stays Rec. 709)
 - [x] Video: Auto Tone Map Media (Clip, Neutral or Filmic for HDR clips)
