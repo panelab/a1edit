@@ -1128,7 +1128,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 
 - [-] Display Color Management (needs per-display ICC/OS color management (macOS/Windows only))
 - [-] Extended Dynamic Range Monitoring (needs OS EDR/HDR display support (macOS/Windows only))
-- [~] 25.2+ color management defaults (input LUT, log auto-detect, tone mapping)
+- [x] 25.2+ color management defaults (input LUT, log auto-detect, tone mapping) (Window > Color Management: Preferences, Project, Source Clip with Input LUT, media color space, override and Preserve RGB, Sequence Color Setup and tone mapping, Sequence Clip conversions)
 
 #### 5.9 Control Surface
 
@@ -1986,7 +1986,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 
 **Basic Correction**
 
-- [~] Input LUT (dropdown, Browse) (moved to Settings/Color Management in 25.2+)
+- [x] Input LUT (dropdown, Browse) (in Basic Correction, and per source clip in the Color Management panel as in 25.2+; it runs ahead of the grade)
 - [-] HDR White (when HDR) (needs an HDR sequence working space; sequences here are Rec.709)
 
 **White Balance**
