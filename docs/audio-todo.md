@@ -5,7 +5,7 @@ guessed), and A1Edit has the sound tools Audacity has, plus Premiere's.
 Audacity is GPL and A1Edit is MIT, so its algorithms are reimplemented from
 their published descriptions; no Audacity code is copied.
 
-Legend: `[ ]` to do, `[~]` partly done, `[x]` done. Count: **365 / 500 done**.
+Legend: `[ ]` to do, `[~]` partly done, `[x]` done. Count: **379 / 500 done**.
 
 ## A. DSP foundation (30)
 
@@ -170,14 +170,14 @@ Legend: `[ ]` to do, `[~]` partly done, `[x]` done. Count: **365 / 500 done**.
 150. [x] Presets for Noise Gate (Voice, Drum)
 151. [x] Dynamics: soft clip oversampled
 152. [x] Expander: downward expander effect with ratio and range
-153. [ ] Ducking in Audio Studio (Music tagged clips duck under Dialogue)
-154. [ ] Audio Studio Dialogue: Reduce Noise uses new DeNoise
-155. [ ] Audio Studio Dialogue: Reduce Rumble (HPF), DeHum, DeEss, Reduce Reverb use rebuilt effects
-156. [ ] Audio Studio Dialogue: Enhance Speech (speech-band EQ + noise reduction) slider
-157. [ ] Audio Studio Dialogue: Auto Match loudness to -23/-24/-16 LUFS
-158. [ ] Audio Studio Music: Stretch duration (remix) unchanged, ducking added
-159. [ ] Audio Studio Ambience: Stereo width via Stereo Expander
-160. [ ] Audio Studio Loudness: Auto-Match to target for each type
+153. [x] Ducking in Audio Studio (Music tagged clips duck under Dialogue)
+154. [x] Audio Studio Dialogue: Reduce Noise uses new DeNoise
+155. [x] Audio Studio Dialogue: Reduce Rumble (HPF), DeHum, DeEss, Reduce Reverb use rebuilt effects
+156. [x] Audio Studio Dialogue: Enhance Speech (speech-band EQ + noise reduction) slider
+157. [x] Audio Studio Dialogue: Auto Match loudness to -23/-24/-16 LUFS
+158. [x] Audio Studio Music: Stretch duration (remix) unchanged, ducking added
+159. [x] Audio Studio Ambience: Stereo width via Stereo Expander
+160. [x] Audio Studio Loudness: Auto-Match to target for each type
 
 ## E. EQ and filters (45)
 
@@ -187,8 +187,8 @@ Legend: `[ ]` to do, `[~]` partly done, `[x]` done. Count: **365 / 500 done**.
 164. [x] Parametric Equalizer: band types per band (bell, shelf, notch, HP, LP, tilt)
 165. [x] Parametric Equalizer: dynamic EQ per band (threshold/ratio)
 166. [x] Parametric Equalizer: Mid/Side per band
-167. [ ] Parametric Equalizer: analyzer (pre/post) in the editor
-168. [ ] Parametric Equalizer: drag nodes on the curve, wheel for Q
+167. [x] Parametric Equalizer: analyzer (pre/post) in the editor
+168. [x] Parametric Equalizer: drag nodes on the curve, wheel for Q
 169. [x] Parametric Equalizer: proportional Q
 170. [x] Parametric Equalizer: output auto-gain
 171. [ ] Linear-phase mode (FFT convolution) for the Parametric Equalizer
@@ -217,7 +217,7 @@ Legend: `[ ]` to do, `[~]` partly done, `[x]` done. Count: **365 / 500 done**.
 194. [x] Unit test: filters stable (no blow-up) when automated 20 Hz↔20 kHz per block
 195. [x] Presets: Parametric EQ (Vocal Presence, Low Cut, Loudness, De-Mud, Air, Phone)
 196. [x] Presets: Graphic EQ (Rock, Pop, Jazz, Classical, Speech)
-197. [ ] EQ editor shows band frequencies and gains as hot numbers
+197. [x] EQ editor shows band frequencies and gains as hot numbers
 198. [ ] EQ editor: solo a band (listen)
 199. [ ] EQ editor: A/B compare
 200. [ ] EQ editor: undo per drag
@@ -309,9 +309,9 @@ Legend: `[ ]` to do, `[~]` partly done, `[x]` done. Count: **365 / 500 done**.
 277. [x] Studio Reverb: FDN (8-line feedback delay network) with modulation (no metallic ring)
 278. [x] Reverb (Audacity): room size, pre-delay, reverberance, damping, tone low/high, wet gain, dry gain, stereo width, wet only
 279. [x] Reverb presets: Vocal I/II, Bathroom, Small Room Bright/Dark, Medium Room, Large Room, Church Hall, Cathedral, Big Cave (Audacity's list)
-280. [ ] Convolution Reverb: partitioned FFT convolution (long IRs in real time)
+280. [x] Convolution Reverb: partitioned FFT convolution (long IRs in real time)
 281. [ ] Convolution Reverb: built-in impulses synthesized at better quality
-282. [ ] Convolution Reverb: IR file loader with resampling
+282. [x] Convolution Reverb: IR file loader with resampling
 283. [ ] Surround Reverb verified at 5.1
 284. [x] Plate reverb algorithm (Dattorro)
 285. [x] Spring reverb
@@ -334,7 +334,7 @@ Legend: `[ ]` to do, `[~]` partly done, `[x]` done. Count: **365 / 500 done**.
 302. [x] Perf: Studio Reverb < 2 % of one core
 303. [x] Reverb mono compatibility (width 0 = mono)
 304. [x] Room simulation presets for dialogue (car, phone booth, hallway, outdoor)
-305. [ ] Convolution: wet-only output for sends
+305. [x] Convolution: wet-only output for sends
 
 ## I. Distortion and saturation (20)
 
