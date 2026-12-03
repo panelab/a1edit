@@ -2184,9 +2184,9 @@ From screenshots of Premiere 25.x/26.
 - [x] Audio Effects > Special > Swap Channels
 - [x] Audio Effects > Plugins (third-party plug-ins: LADSPA on Linux)
 - [x] Clip menu: Fit to Frame, Fill Frame (beside Scale to Frame Size): Motion Scale set to fit inside or cover the frame, centered
-- [ ] Properties panel: Clip / Source toggle and the ⋯ menu; Video, Audio, Effects, Captions, Templates and Info tabs
-- [ ] Properties > Transform: Fill and Fit buttons; Crop section
-- [ ] Properties: Adjust speed… button
+- [x] Properties panel: Clip / Source toggle and the ⋯ menu; Video, Audio, Effects, Captions, Templates and Info tabs (Source: the master clip's Input LUT, speed, gain, interpretation, master clip effects)
+- [x] Properties > Transform: Fill and Fit buttons; Crop section (always shown, adds Crop on first change), a reset per section
+- [x] Properties: Adjust speed… button
 - [ ] Color Mode effect: Luminance (Contrast, Pivot, Exposure, Black), Chroma (Temperature, Tint, Saturation), Detail (Texture, Sharpness), each group with reset and on/off; Color Controls button
 - [ ] Color Management > Sequence Clip: Input Gamut Compression, Input Tone Mapping with Exposure, Highlight Saturation and Knee; Apply to all clip instances
 
