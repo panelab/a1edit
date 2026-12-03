@@ -1075,7 +1075,7 @@ Every feature in docs/premiere-features.md, item by item, in the same section or
 - [x] Automation Keyframe Optimization: Minimum time interval thinning
 - [x] Large Volume Adjustment
 - [-] Render Edit in Audition files to
-- [~] Manage Audio Plug-ins
+- [x] Manage Audio Plug-ins (LADSPA plug-ins hosted, Linux's counterpart of AU/VST: plug-in folders with Add and Remove, Scan for Plug-ins, every effect switchable; found ones under Audio Effects > Plugins > LADSPA > maker)
 
 #### 5.4 Audio Hardware
 
