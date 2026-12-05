@@ -370,6 +370,8 @@ QtObject {
     // and the last ones copied: [{type, index, key, offset, value, interpolation}].
     property var selectedKeys: []
     property var keyClipboard: []
+    // Whether the key clipboard came from the Timeline's bands (Paste there).
+    property bool keyClipboardBand: false
     property int selectedCaption: 0      // a caption picked in the timeline
     // Trim mode in the Program Monitor (Shift+T), and what a nudge trims:
     // "roll", "out" (ripple the outgoing clip) or "in" (ripple the incoming).

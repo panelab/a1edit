@@ -1146,11 +1146,22 @@ Item {
                 return event.x > edgeZone && event.x < width - edgeZone
                        && Math.abs(event.y - (1 - rubber.lineAt(event.x / width)) * height) < 4
             }
+            // With keys: the segment pressed, its keys either side (one past
+            // the first or last key) moved up or down together, as Premiere.
+            property var segment: []
             onPositionChanged: (event) => {
                 if (!pressed)
                     return
-                if (rubber.keys.length > 0)
+                if (rubber.keys.length > 0) {
+                    if (segment.length === 0)
+                        return
+                    const dy = -(event.y - startY) / height
+                    const moves = segment.map(k => ({ frame: k.frame, y: Math.max(0, Math.min(1, k.y + dy)) }))
+                    for (const m of moves)
+                        timeline.moveBandKey(clipItem.clipId, m.frame, m.frame, m.y)
+                    panel.showHint(rubber.label(moves[0].y), rubber, event.x, event.y)
                     return
+                }
                 const value = Math.max(0, Math.min(1, startLevel - (event.y - startY) / height))
                 timeline.setBand(clipItem.clipId, value, panel.frameAt(clipItem.x + event.x), false)
                 const shown = rubber.label(value)
@@ -1169,8 +1180,24 @@ Item {
                 }
                 startY = event.y
                 startLevel = rubber.level
+                segment = []
+                if (rubber.keys.length > 0) {
+                    const fx = event.x / width
+                    const keys = rubber.keys.slice().sort((a, b) => a.x - b.x)
+                    const after = keys.findIndex(k => k.x > fx)
+                    segment = (after < 0 ? [keys[keys.length - 1]] : after === 0 ? [keys[0]] : [keys[after - 1], keys[after]])
+                              .map(k => ({ frame: Math.round(k.frame), y: k.y }))
+                    timeline.beginGesture()
+                }
             }
-            onReleased: panel.hint = ""
+            onReleased: {
+                panel.hint = ""
+                if (segment.length > 0) {
+                    segment = []
+                    timeline.endGesture()
+                }
+            }
+            onCanceled: if (segment.length > 0) { segment = []; timeline.endGesture() }
         }
         Repeater {
             model: rubber.keys

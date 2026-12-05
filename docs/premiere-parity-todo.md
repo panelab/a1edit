@@ -36,12 +36,12 @@ against the perf-guard budgets. `[x]` done, `[ ]` open, `[-]` dropped (why).
 Timeline clips and bands
 - [ ] A1 Show Clip Keyframes lists every effect parameter
 - [ ] A2 fx badge click opens the property picker
-- [ ] A3 Drag a band segment between two keyframes
+- [x] A3 Drag a band segment between two keyframes (both move together, one undo step)
 - [x] A4 Right-click menu on band keyframes (interpolation, delete)
 - [x] A5 Band draws Bezier / ease curves and Hold steps
 - [ ] A6 Bezier handles on band keyframes
 - [x] A7 Band hover tooltip with the value
-- [ ] A8 Copy / paste band keyframes in the Timeline
+- [x] A8 Copy / paste band keyframes in the Timeline (at the playhead on the picked clip)
 - [x] A9 Clip marker context menu
 - [x] A10 Clip markers: double-click to edit, drag to move
 - [x] A11 M with a clip selected adds a clip marker (a linked pair gets one each, one undo step)

@@ -430,8 +430,29 @@ ApplicationWindow {
     // Copy and Paste work on keyframes while Effect Controls is in front
     // with keyframes picked, on clips otherwise.
     function copy() {
+        // Band keys picked on the Timeline: copied as keyframes, for Paste
+        // at the playhead on the picked clip, as Premiere does.
+        if (Ui.activePanel === "timeline" && Ui.selectedKeys.some(k => k.band)) {
+            const list = []
+            for (const k of Ui.selectedKeys.filter(k => k.band)) {
+                const c = timeline.clip(k.clipId)
+                const fx = c && c.effects ? c.effects.find(e => e.index === k.index) : null
+                const p = fx ? fx.params.find(q => q.key === k.key) : null
+                const key = p ? p.keys.find(x => Math.abs(x.frame - k.frame) < 0.5) : null
+                if (key)
+                    list.push({ type: fx.type, index: fx.index, key: p.key, frame: key.frame, value: key.value, interpolation: key.interpolation })
+            }
+            if (list.length > 0) {
+                const first = Math.min(...list.map(k => k.frame))
+                Ui.keyClipboard = list.map(k => ({ type: k.type, index: k.index, key: k.key, offset: k.frame - first, value: k.value, interpolation: k.interpolation }))
+                Ui.keyClipboardBand = true
+                toast.show(qsTr("Copied %n keyframe(s)", "", list.length))
+                return
+            }
+        }
         if (Ui.activePanel === "effectControls" && Ui.selectedKeys.length > 0) {
             const first = Math.min(...Ui.selectedKeys.map(k => k.frame))
+            Ui.keyClipboardBand = false
             Ui.keyClipboard = Ui.selectedKeys.map(k => ({ type: k.type, index: k.index, key: k.key, offset: k.frame - first,
                                                            value: k.value, interpolation: k.interpolation }))
             toast.show(qsTr("Copied %n keyframe(s)", "", Ui.keyClipboard.length))
@@ -454,6 +475,13 @@ ApplicationWindow {
                 timeline.setKeyInterpolation(k.clipId, k.index, k.key, k.frame, kind)
     }
     function paste() {
+        // Band keys copied on the Timeline go back on the picked clip under
+        // the playhead (else the first picked).
+        if (Ui.activePanel === "timeline" && Ui.keyClipboardBand && Ui.keyClipboard.length > 0 && timeline.selection.length > 0) {
+            const under = timeline.selection.find(id => { const c = timeline.clip(id); return c && program.position >= c.start && program.position < c.start + c.length })
+            if (timeline.pasteKeys(under || timeline.selection[0], Ui.keyClipboard, program.position))
+                return
+        }
         if (Ui.activePanel === "effectControls" && Ui.keyClipboard.length > 0) {
             const target = timeline.selection.find(id => timeline.clipIsVideo(id)) || timeline.selection[0]
             if (target)
