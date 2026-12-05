@@ -113,7 +113,7 @@ Monitors
 - [x] A69 Wrench: Closed Captions Display (Program wrench > Enable)
 - [x] A70 Wrench: Display Color Management
 - [x] A71 Safe Margins in the Source Monitor
-- [ ] A72 Source: Audio Waveform display mode
+- [x] A72 Source: Audio Waveform display mode (Display Mode > Audio Waveform)
 - [x] A73 Source mini-ruler shows the media's markers (clips edited in take them)
 - [x] A74 M in the Source Monitor adds a clip marker
 - [x] A75 Drag In / Out marks on the mini-ruler
@@ -146,7 +146,7 @@ Follow-ups
 - [x] A98 Shift-drag scales the whole mask (about its center)
 - [x] A99 Mask tracking wrench (Track Method) (wrench menu on Mask Path)
 - [x] A100 Reorder effects by dragging in Effect Controls
-- [ ] A101 Source Monitor guides, rulers, grid
+- [x] A101 Source Monitor guides, rulers, grid (on the clip's frame, guides per clip)
 - [x] A102 Wrench: Snap Graphics (titles and shapes snap to the frame and other clips; on by default)
 - [x] A103 Clip marker hover tooltip
 - [x] A104 Band keyframe glyphs for ease and hold (Effect Controls' shapes)
