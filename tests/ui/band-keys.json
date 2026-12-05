@@ -16,7 +16,7 @@
   "eval": "Ui.tool = 'pen'"
  },
  {
-  "drag": "[Ui.transitionClipboard.dots[0][0] - 6, Math.min(Ui.transitionClipboard.dots[0][1], Ui.transitionClipboard.dots[1][1]) - 6, Ui.transitionClipboard.dots[1][0] + 6, Math.max(Ui.transitionClipboard.dots[0][1], Ui.transitionClipboard.dots[1][1]) + 6]"
+  "drag": "[Ui.transitionClipboard.dots[0][0] - 10, Math.min(Ui.transitionClipboard.dots[0][1], Ui.transitionClipboard.dots[1][1]) - 10, Ui.transitionClipboard.dots[1][0] + 10, Math.max(Ui.transitionClipboard.dots[0][1], Ui.transitionClipboard.dots[1][1]) + 10]"
  },
  {
   "wait": 200

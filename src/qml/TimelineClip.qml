@@ -1192,20 +1192,20 @@ Item {
                 Icon {
                     anchors.centerIn: parent
                     name: dot.shape + "Edge"
-                    size: dotMouse.containsMouse || dotMouse.pressed ? 15 : 14
+                    size: dotHover.hovered || dotMouse.pressed ? 15 : 14
                     color: "#161616"
                 }
                 Icon {
                     anchors.centerIn: parent
                     name: dot.shape
-                    size: dotMouse.containsMouse || dotMouse.pressed ? 15 : 14
-                    color: dotMouse.pressed || dot.picked ? Style.accent : dotMouse.containsMouse ? "#ffffff" : Style.gray(0.9)
+                    size: dotHover.hovered || dotMouse.pressed ? 15 : 14
+                    color: dotMouse.pressed || dot.picked ? Style.accent : dotHover.hovered ? "#ffffff" : Style.gray(0.9)
                 }
+                HoverHandler { id: dotHover }
                 MouseArea {
                     id: dotMouse
                     anchors.fill: parent
                     anchors.margins: -3
-                    hoverEnabled: true
                     cursorShape: Qt.SizeAllCursor
                     preventStealing: true
                     property real fromFrame
