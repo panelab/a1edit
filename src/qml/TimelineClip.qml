@@ -1183,16 +1183,29 @@ Item {
                 y: (1 - Math.max(0, Math.min(1, modelData.y + (shifted ? rubber.groupDy : 0)))) * rubber.height - 3.5
                 width: 7
                 height: 7
-                // Round for Bezier keys, square for linear and hold.
-                radius: modelData.interpolation === 0 || modelData.interpolation === 1 ? 0 : 3.5
-                rotation: modelData.interpolation === 0 ? 45 : 0
                 readonly property bool picked: rubber.picked(modelData)
-                color: dotMouse.pressed || picked ? Style.accent : "white"
-                border.color: "#202020"
+                // Effect Controls' glyphs, smaller: a diamond for Linear, an
+                // hourglass for Bezier and the eases, a circle for Auto Bezier,
+                // a half diamond and block for Hold. Blue when picked.
+                readonly property string shape: ["kfLinear", "kfHold", "kfBezier", "kfBezier", "kfBezier", "kfAuto", "kfBezier"][modelData.interpolation] || "kfLinear"
+                color: "transparent"
+                Icon {
+                    anchors.centerIn: parent
+                    name: dot.shape + "Edge"
+                    size: dotMouse.containsMouse || dotMouse.pressed ? 15 : 14
+                    color: "#161616"
+                }
+                Icon {
+                    anchors.centerIn: parent
+                    name: dot.shape
+                    size: dotMouse.containsMouse || dotMouse.pressed ? 15 : 14
+                    color: dotMouse.pressed || dot.picked ? Style.accent : dotMouse.containsMouse ? "#ffffff" : Style.gray(0.9)
+                }
                 MouseArea {
                     id: dotMouse
                     anchors.fill: parent
                     anchors.margins: -3
+                    hoverEnabled: true
                     cursorShape: Qt.SizeAllCursor
                     preventStealing: true
                     property real fromFrame
