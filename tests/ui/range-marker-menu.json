@@ -1,0 +1,17 @@
+[
+ {"wait": 1500},
+ {"eval": "timeline.setInPoint(20); timeline.setOutPoint(80); Ui.activePanel = 'timeline'; const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const ruler = all(timelinePanel, o => o.menuMarker !== undefined && o.objectName !== 'markerTag', [])[0]; Ui.transitionClipboard = { ruler: ruler, menu: Array.from(ruler.data).find(o => o.objectName === 'rulerMenu') }; true"},
+ {"eval": "const m = Ui.transitionClipboard.menu; for (let i = 0; i < m.count; ++i) { const it = m.itemAt(i); if (it && it.objectName === 'addRangeMarker') it.triggered() } true"},
+ {"wait": 200},
+ {"check": "timeline.markers.length === 1 && timeline.markers[0].frame === 20 && timeline.markers[0].duration === 60", "note": "Add Range Marker from In to Out makes one marker spanning the range"},
+ {"eval": "timeline.undo(); true"},
+ {"check": "timeline.markers.length === 0", "note": "in one undo step"},
+ {"eval": "timeline.redo(); true"},
+ {"wait": 300},
+ {"eval": "const r = Ui.transitionClipboard.ruler; const p = r.mapToItem(null, 50 * r.ppf - r.offset, r.height - 10); Ui.transitionClipboard.mid = [p.x, p.y, 'right']; true"},
+ {"click": "Ui.transitionClipboard.mid"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.ruler.menuMarker === 20 && Ui.openMenus > 0", "note": "right-clicking on a range marker's bar gives that marker's menu"},
+ {"key": "Escape"},
+ {"quit": 0}
+]

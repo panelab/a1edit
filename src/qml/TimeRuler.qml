@@ -181,9 +181,12 @@ Item {
             Ui.activePanel = "timeline"
             Ui.activeMonitor = "program"
             Ui.pickedMarkers = []
-            // Right-click: Premiere's ruler menu (marks, markers).
+            // Right-click: Premiere's ruler menu (marks, markers); over a
+            // range marker's bar, that marker's Edit and Clear too.
             if (event.button === Qt.RightButton) {
-                ruler.menuMarker = -1
+                const at = (event.x + ruler.offset) / ruler.ppf
+                const range = ruler.markers.find(m => m.duration > 0 && at >= m.frame && at <= m.frame + m.duration)
+                ruler.menuMarker = range ? range.frame : -1
                 rulerMenu.popup()
                 return
             }
@@ -261,6 +264,21 @@ Item {
         PMenuItem { command: "markers.clearInOut" }
         PMenuSeparator {}
         PMenuItem { command: "markers.add" }
+        // A range marker over the marked In to Out, as Premiere offers.
+        PMenuItem {
+            objectName: "addRangeMarker"
+            text: qsTr("Add Range Marker from In to Out")
+            enabled: ruler.inPoint >= 0 && ruler.outPoint > ruler.inPoint
+            onTriggered: {
+                timeline.beginGesture()
+                if (timeline.addMarker(ruler.inPoint)) {
+                    const m = timeline.markers.find(x => x.frame === ruler.inPoint)
+                    if (m)
+                        timeline.editMarker(m.frame, m.frame, ruler.outPoint - ruler.inPoint, m.name, m.comment, m.color)
+                }
+                timeline.endGesture()
+            }
+        }
         PMenuItem { command: "markers.next" }
         PMenuItem { command: "markers.previous" }
         PMenuItem { command: "markers.clearAll" }
