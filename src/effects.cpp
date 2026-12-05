@@ -579,7 +579,11 @@ static QVector<EffectDef> builtinCatalog()
                         transform + QVector<ParamDef>{{"width", tr("Width"), 600, 1, 20000, 1, 0, ""},
                                                       {"height", tr("Height"), 120, 1, 20000, 1, 0, ""},
                                                       {"corner", tr("Roundness"), 0, 0, 100, 0.5, 1, " %"},
-                                                      {"sides", tr("Sides"), 6, 3, 64, 1, 0, ""}} + appearance + shapelayer::params(),
+                                                      {"sides", tr("Sides"), 6, 3, 64, 1, 0, ""},
+                                                      // Mask with Shape, as Mask with Text: the shape cuts its outline
+                                                      // out of the layers under it (inverted: keeps only that).
+                                                      {"maskWithShape", tr("Mask with Shape"), 0, 0, 1, 1, 0, "", {}, false},
+                                                      {"maskInvert", tr("Invert Mask"), 0, 0, 1, 1, 0, "", {}, false}} + appearance + shapelayer::params(),
                         {{"shape", tr("Shape"), "Rectangle", "choice", {"Rectangle", "Ellipse", "Polygon", "Star", "Path"}},
                          // The Pen tool's points: "x,y,hx,hy;..." in the box (-0.5..0.5), hx,hy the out handle.
                          {"path", tr("Path"), "", "hidden"},

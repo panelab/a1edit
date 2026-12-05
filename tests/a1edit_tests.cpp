@@ -15853,6 +15853,23 @@ private slots:
         for (int x = 0; x < cut.width(); ++x)
             holes += cut.pixelColor(x, cut.height() / 2).alpha() == 0;
         QVERIFY(holes > 10);
+        // Inverted, the text keeps only its letters: the corner goes.
+        mask.params["maskInvert"].value = 1;
+        QCOMPARE(Compositor::renderGraphic({under, mask}, 0, 0.25, QSize(1920, 1080)).pixelColor(10, 10).alpha(), 0);
+        // Mask with Shape: a shape on top cuts its outline out of the one under
+        // it; inverted, it keeps only that outline.
+        Effect hole = effects::make("shape");
+        hole.strings["shape"] = "Ellipse";
+        hole.params["width"].value = 400;
+        hole.params["height"].value = 400;
+        hole.params["maskWithShape"].value = 1;
+        QImage punched = Compositor::renderGraphic({under, hole}, 0, 0.25, QSize(1920, 1080));
+        QCOMPARE(punched.pixelColor(punched.width() / 2, punched.height() / 2).alpha(), 0);
+        QCOMPARE(punched.pixelColor(10, 10).alpha(), 255);
+        hole.params["maskInvert"].value = 1;
+        punched = Compositor::renderGraphic({under, hole}, 0, 0.25, QSize(1920, 1080));
+        QCOMPARE(punched.pixelColor(punched.width() / 2, punched.height() / 2).alpha(), 255);
+        QCOMPARE(punched.pixelColor(10, 10).alpha(), 0);
         // Stroke positions all draw.
         for (int position = 0; position < 3; ++position) {
             Effect stroked = polygon;

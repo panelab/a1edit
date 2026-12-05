@@ -130,7 +130,7 @@ Audio mixers
 - [x] A84 Track Mixer: Show Audio Time Units (panel menu)
 - [x] A85 Track Mixer: rename a track from the strip
 Graphics / Lumetri / Project
-- [ ] A86 Shape layer: Mask with Shape
+- [x] A86 Shape layer: Mask with Shape (and Invert; inverted Mask with Text fixed too)
 - [x] A87 Type tool drag makes a paragraph text box (lines wrap at the box, flush left)
 - [ ] A88 Properties panel: Text / Align / Appearance for graphics
 - [x] A89 Lumetri Vignette: Roundness
