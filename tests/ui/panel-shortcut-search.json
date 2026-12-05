@@ -1,0 +1,18 @@
+[
+ {"wait": 1500},
+ {"eval": "Ui.activePanel = 'timeline'; timelinePanel.forceActiveFocus(); true"},
+ {"key": "Shift+7"},
+ {"wait": 300},
+ {"check": "Ui.activePanel === 'effects' && effectsPanel.Window.activeFocusItem && /search/i.test(effectsPanel.Window.activeFocusItem.placeholderText || '')", "note": "Shift+7 opens Effects with its search field ready to type in"},
+ {"key": "Escape"},
+ {"eval": "Ui.activePanel = 'timeline'; timelinePanel.forceActiveFocus(); true"},
+ {"key": "Shift+1"},
+ {"wait": 300},
+ {"check": "Ui.activePanel === 'project' && /search/i.test(projectPanel.Window.activeFocusItem.placeholderText || '')", "note": "and Shift+1 the Project panel's"},
+ {"eval": "prefs.set('generalFocusPanelSearch', false); Ui.activePanel = 'timeline'; timelinePanel.forceActiveFocus(); true"},
+ {"key": "Shift+7"},
+ {"wait": 300},
+ {"check": "Ui.activePanel === 'effects' && !/search/i.test((effectsPanel.Window.activeFocusItem || {}).placeholderText || '')", "note": "with the preference off the panel opens without taking the keyboard"},
+ {"eval": "prefs.set('generalFocusPanelSearch', true); true"},
+ {"quit": 0}
+]

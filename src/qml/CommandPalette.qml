@@ -97,6 +97,13 @@ Popup {
         current = 0
         view.positionViewAtBeginning()
     }
+    // Down past the last row comes round to the first, and Up the other
+    // way, as Spotlight's list does.
+    function step(by) {
+        const n = shown.length
+        if (n > 0)
+            current = (current + by + n) % n
+    }
     function runCurrent() {
         const item = shown[current]
         if (!item || !item.enabled())
@@ -123,8 +130,33 @@ Popup {
             height: 26
             placeholderText: qsTr("Type a command, effect, preset or panel")
             onTextChanged: paletteBox.filter(text)
-            Keys.onDownPressed: paletteBox.current = Math.min(paletteBox.shown.length - 1, paletteBox.current + 1)
-            Keys.onUpPressed: paletteBox.current = Math.max(0, paletteBox.current - 1)
+            // Up, Down, Tab and the page keys are the list's while the field
+            // has the keyboard: claimed here before the app's shortcuts
+            // (Up and Down go to edit points) take them.
+            Keys.onShortcutOverride: (event) => {
+                if ([Qt.Key_Up, Qt.Key_Down, Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_PageUp, Qt.Key_PageDown].includes(event.key)
+                    || ((event.key === Qt.Key_Home || event.key === Qt.Key_End) && (event.modifiers & Qt.ControlModifier)))
+                    event.accepted = true
+            }
+            Keys.onPressed: (event) => {
+                const page = Math.max(1, Math.floor(view.height / 26) - 1)
+                const last = paletteBox.shown.length - 1
+                if (event.key === Qt.Key_Down || (event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier)))
+                    paletteBox.step(1)
+                else if (event.key === Qt.Key_Up || event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier)))
+                    paletteBox.step(-1)
+                else if (event.key === Qt.Key_PageDown)
+                    paletteBox.current = Math.max(0, Math.min(last, paletteBox.current + page))
+                else if (event.key === Qt.Key_PageUp)
+                    paletteBox.current = Math.max(0, paletteBox.current - page)
+                else if (event.key === Qt.Key_Home && (event.modifiers & Qt.ControlModifier))
+                    paletteBox.current = 0
+                else if (event.key === Qt.Key_End && (event.modifiers & Qt.ControlModifier))
+                    paletteBox.current = Math.max(0, last)
+                else
+                    return
+                event.accepted = true
+            }
             Keys.onReturnPressed: paletteBox.runCurrent()
             Keys.onEnterPressed: paletteBox.runCurrent()
             Keys.onEscapePressed: paletteBox.close()
@@ -150,8 +182,9 @@ Popup {
                 width: view.width
                 height: 26
                 radius: 2
-                color: index === paletteBox.current ? Style.accent : rowHover.hovered ? Style.hover : "transparent"
-                HoverHandler { id: rowHover }
+                // One highlight: the pointer moving over a row picks it, so
+                // the keyboard's row and the hovered one never both show.
+                color: index === paletteBox.current ? Style.accent : "transparent"
                 Text {
                     x: 8
                     anchors.verticalCenter: parent.verticalCenter
@@ -183,6 +216,8 @@ Popup {
                 }
                 MouseArea {
                     anchors.fill: parent
+                    hoverEnabled: true
+                    onPositionChanged: paletteBox.current = row.index
                     onClicked: { paletteBox.current = row.index; paletteBox.runCurrent() }
                 }
             }

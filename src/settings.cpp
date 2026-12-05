@@ -50,6 +50,7 @@ QVariantMap Settings::defaults()
         // General
         {"generalStartup", "home"},
         {"generalTooltips", true},
+        {"generalFocusPanelSearch", true},
         {"generalEventMessages", true},
         {"generalBinDoubleClick", "source"},
         // Appearance

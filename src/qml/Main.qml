@@ -827,7 +827,7 @@ ApplicationWindow {
               enabled: () => browserPanel.picked.length > 0, run: () => browserPanel.command("import") },
             ops.panelCommand("metadata", qsTr("Metadata Panel"), "play", qsTr("Play"), ["Space"]),
             ops.panelCommand("metadata", qsTr("Metadata Panel"), "loop", qsTr("Loop"), ["Ctrl+L"]),
-            { id: "window.timecode", label: qsTr("Timecode"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("timecode") },
+            { id: "window.timecode", label: qsTr("Timecode"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("timecode"); Ui.focusPanelSearch("timecode") } },
             // Alt+Shift+1..6 pick by place in the menu, like 7..9, so Edit Workspaces' order counts.
             { id: "workspace.slot1", label: qsTr("Workspace 1"), category: qsTr("Workspaces"), keys: ["Alt+Shift+1"], run: () => win.workspaceSlot(0) },
             { id: "workspace.slot2", label: qsTr("Workspace 2"), category: qsTr("Workspaces"), keys: ["Alt+Shift+2"], run: () => win.workspaceSlot(1) },
@@ -1364,16 +1364,16 @@ ApplicationWindow {
               run: () => Ui.maximizedPanel = Ui.maximizedPanel !== "" ? "" : (Ui.hoveredPanel || Ui.activePanel) },
             { id: "window.maximizeActive", label: qsTr("Maximize or Restore Active Frame"), category: qsTr("Window"), keys: ["Shift+`"],
               run: () => Ui.maximizedPanel = Ui.maximizedPanel !== "" ? "" : Ui.activePanel },
-            { id: "window.project", label: qsTr("Project"), category: qsTr("Window"), keys: ["Shift+1"], run: () => Ui.showPanel("project") },
+            { id: "window.project", label: qsTr("Project"), category: qsTr("Window"), keys: ["Shift+1"], run: () => { Ui.showPanel("project"); Ui.focusPanelSearch("project") } },
             { id: "window.source", label: qsTr("Source Monitor"), category: qsTr("Window"), keys: ["Shift+2"], run: () => { Ui.showPanel("source"); Ui.activeMonitor = "source" } },
             { id: "window.timeline", label: qsTr("Timeline"), category: qsTr("Window"), keys: ["Shift+3"], run: () => Ui.activePanel = "timeline" },
             { id: "window.program", label: qsTr("Program Monitor"), category: qsTr("Window"), keys: ["Shift+4"], run: () => { Ui.showPanel("program"); Ui.activeMonitor = "program" } },
-            { id: "window.effectControls", label: qsTr("Effect Controls"), category: qsTr("Window"), keys: ["Shift+5"], run: () => Ui.showPanel("effectControls") },
-            { id: "window.audioMixer", label: qsTr("Audio Track Mixer"), category: qsTr("Window"), keys: ["Shift+6"], run: () => Ui.showPanel("mixer") },
-            { id: "window.audioAnalysis", label: qsTr("Audio Analysis"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("audioAnalysis") },
-            { id: "window.effects", label: qsTr("Effects"), category: qsTr("Window"), keys: ["Shift+7"], run: () => Ui.showPanel("effects") },
-            { id: "window.essentialGraphics", label: qsTr("Essential Graphics"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("graphics") },
-            { id: "window.history", label: qsTr("History"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("history") },
+            { id: "window.effectControls", label: qsTr("Effect Controls"), category: qsTr("Window"), keys: ["Shift+5"], run: () => { Ui.showPanel("effectControls"); Ui.focusPanelSearch("effectControls") } },
+            { id: "window.audioMixer", label: qsTr("Audio Track Mixer"), category: qsTr("Window"), keys: ["Shift+6"], run: () => { Ui.showPanel("mixer"); Ui.focusPanelSearch("mixer") } },
+            { id: "window.audioAnalysis", label: qsTr("Audio Analysis"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("audioAnalysis"); Ui.focusPanelSearch("audioAnalysis") } },
+            { id: "window.effects", label: qsTr("Effects"), category: qsTr("Window"), keys: ["Shift+7"], run: () => { Ui.showPanel("effects"); Ui.focusPanelSearch("effects") } },
+            { id: "window.essentialGraphics", label: qsTr("Essential Graphics"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("graphics"); Ui.focusPanelSearch("graphics") } },
+            { id: "window.history", label: qsTr("History"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("history"); Ui.focusPanelSearch("history") } },
             { id: "workspace.editing", label: qsTr("Editing Workspace"), category: qsTr("Workspaces"), keys: [], run: () => win.switchWorkspace("editing") },
             { id: "workspace.assembly", label: qsTr("Assembly Workspace"), category: qsTr("Workspaces"), keys: [], run: () => win.switchWorkspace("assembly") },
             { id: "workspace.color", label: qsTr("Color Workspace"), category: qsTr("Workspaces"), keys: [], run: () => win.switchWorkspace("color") },
@@ -1417,8 +1417,8 @@ ApplicationWindow {
                   if (fx)
                       trackFxEditor.showClip(id, fx.index)
               } },
-            { id: "window.clipMixer", label: qsTr("Audio Clip Mixer"), category: qsTr("Window"), keys: ["Shift+9"], run: () => Ui.showPanel("clipMixer") },
-            { id: "window.sound", label: qsTr("Essential Sound"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("sound") },
+            { id: "window.clipMixer", label: qsTr("Audio Clip Mixer"), category: qsTr("Window"), keys: ["Shift+9"], run: () => { Ui.showPanel("clipMixer"); Ui.focusPanelSearch("clipMixer") } },
+            { id: "window.sound", label: qsTr("Essential Sound"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("sound"); Ui.focusPanelSearch("sound") } },
             // Audio Track Mixer panel. Loop and Meter Input(s) Only share
             // their keys with Unlink and Clear In, so they come in through
             // panelKeys while the mixer is the active panel.
@@ -1495,18 +1495,18 @@ ApplicationWindow {
             { id: "clip.makeSubclip", label: qsTr("Make Subclip…"), category: qsTr("Clip"), keys: ["Ctrl+U"],
               enabled: () => session.sourcePath !== "",
               run: () => commands.run("internal.makeSubclip:" + session.sourcePath) },
-            { id: "window.browser", label: qsTr("Media Browser"), category: qsTr("Window"), keys: ["Shift+8"], run: () => Ui.showPanel("browser") },
+            { id: "window.browser", label: qsTr("Media Browser"), category: qsTr("Window"), keys: ["Shift+8"], run: () => { Ui.showPanel("browser"); Ui.focusPanelSearch("browser") } },
             { id: "window.reference", label: qsTr("Reference Monitor"), category: qsTr("Window"), keys: [], run: () => { if (Ui.referenceFrame === "") commands.run("view.setReference"); Ui.showPanel("reference") } },
-            { id: "window.info", label: qsTr("Info"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("info") },
-            { id: "window.motion", label: qsTr("Motion"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("motion") },
-            { id: "window.imageEditor", label: qsTr("Image Editor"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("imageEditor") },
-            { id: "window.metadata", label: qsTr("Metadata"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("metadata") },
-            { id: "window.events", label: qsTr("Events"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("events") },
-            { id: "window.properties", label: qsTr("Properties"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("properties") },
-            { id: "window.colorManagement", label: qsTr("Color Management"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("colorManagement") },
-            { id: "window.graphicsTemplates", label: qsTr("Graphics Templates"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("templates") },
-            { id: "window.progress", label: qsTr("Progress"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("progress") },
-            { id: "window.text", label: qsTr("Text"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("text") },
+            { id: "window.info", label: qsTr("Info"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("info"); Ui.focusPanelSearch("info") } },
+            { id: "window.motion", label: qsTr("Motion"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("motion"); Ui.focusPanelSearch("motion") } },
+            { id: "window.imageEditor", label: qsTr("Image Editor"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("imageEditor"); Ui.focusPanelSearch("imageEditor") } },
+            { id: "window.metadata", label: qsTr("Metadata"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("metadata"); Ui.focusPanelSearch("metadata") } },
+            { id: "window.events", label: qsTr("Events"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("events"); Ui.focusPanelSearch("events") } },
+            { id: "window.properties", label: qsTr("Properties"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("properties"); Ui.focusPanelSearch("properties") } },
+            { id: "window.colorManagement", label: qsTr("Color Management"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("colorManagement"); Ui.focusPanelSearch("colorManagement") } },
+            { id: "window.graphicsTemplates", label: qsTr("Graphics Templates"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("templates"); Ui.focusPanelSearch("templates") } },
+            { id: "window.progress", label: qsTr("Progress"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("progress"); Ui.focusPanelSearch("progress") } },
+            { id: "window.text", label: qsTr("Text"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("text"); Ui.focusPanelSearch("text") } },
             { id: "captions.add", label: qsTr("Add Caption"), category: qsTr("Captions"), keys: ["Ctrl+Alt+C"],
               run: () => { const id = timeline.addCaption(program.position, Math.round(3 * timeline.fps), qsTr("New caption")); Ui.showPanel("text"); Ui.captionEditRequested(id) } },
             { id: "captions.import", label: qsTr("Import Captions (SRT)…"), category: qsTr("Captions"), keys: [],
@@ -1531,12 +1531,12 @@ ApplicationWindow {
             { id: "file.exportMarkers", label: qsTr("Markers…"), category: qsTr("File"), keys: [], enabled: () => timeline.markers.length > 0,
               run: () => win.saveFile("markers", qsTr("Export Markers"), timeline.activeName + " markers.csv", qsTr("Markers (CSV or HTML)"), ["*.csv", "*.html"]) },
             { id: "captions.toggle", label: qsTr("Show Captions"), category: qsTr("Captions"), keys: [], run: () => timeline.showCaptions = !timeline.showCaptions },
-            { id: "window.markers", label: qsTr("Markers"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("markers") },
+            { id: "window.markers", label: qsTr("Markers"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("markers"); Ui.focusPanelSearch("markers") } },
             { id: "window.search", label: qsTr("Search"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("search"); searchPanel.focusField() } },
             { id: "lumetri.browseLook", label: qsTr("Browse for a Look…"), category: qsTr("Color"), keys: [],
               run: () => win.openFiles("look", qsTr("Choose a Look (.cube LUT or .look)"), false, qsTr("Looks"), ["*.cube", "*.CUBE", "*.look", "*.LOOK"]) },
-            { id: "window.scopes", label: qsTr("Lumetri Scopes"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("scopes") },
-            { id: "window.lumetri", label: qsTr("Lumetri Color"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("lumetri") },
+            { id: "window.scopes", label: qsTr("Lumetri Scopes"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("scopes"); Ui.focusPanelSearch("scopes") } },
+            { id: "window.lumetri", label: qsTr("Lumetri Color"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("lumetri"); Ui.focusPanelSearch("lumetri") } },
             { id: "effects.importPremiere", label: qsTr("Import Premiere Pro Presets…"), category: qsTr("File"), keys: [],
               run: () => win.openFiles("presets", qsTr("Import Presets"), true, qsTr("Presets"), ["*.prfpst", "*.PRFPST", "*.a1presets"]) },
             { id: "effects.exportPresets", label: qsTr("Export Effect Presets…"), category: qsTr("File"), keys: [],
@@ -2694,8 +2694,13 @@ ApplicationWindow {
     DropArea {
         anchors.fill: parent
         keys: ["text/uri-list"]
+        // Taken as a copy, said back to the system: a drop that isn't
+        // accepted is one macOS slides back to Finder, though the files
+        // were imported.
+        onEntered: (drag) => drag.accept(Qt.CopyAction)
         onDropped: (drop) => {
             if (drop.hasUrls) {
+                drop.accept(Qt.CopyAction)
                 project.openOrImport(drop.urls)
                 win.showHome = false
             }
@@ -3036,27 +3041,93 @@ ApplicationWindow {
             }
         }
     }
-    Rectangle {
+    // What a drag carries: a small chip just below and right of the
+    // pointer, as macOS draws a dragged file, so it never covers the spot
+    // being aimed at. The proxy itself is a point at the pointer (callers
+    // centre it there), which is what drop targets test.
+    Item {
         id: dragProxy
         property string label
+        // Where the drag began, for the chip to glide back to when nothing
+        // takes the drop.
+        property point origin
         z: 1000
-        width: 170
-        height: 24
-        radius: Style.radius
-        color: Qt.alpha(Style.accent, 0.92)
+        width: 2
+        height: 2
         visible: Drag.active
-        opacity: Ui.dropPreview ? 0 : 1
         Drag.keys: ["a1edit/media"]
-        Drag.hotSpot.x: width / 2
-        Drag.hotSpot.y: height / 2
-        Text {
-            anchors.centerIn: parent
-            width: parent.width - 12
-            text: dragProxy.label
-            color: "white"
-            font.pixelSize: Style.small
-            elide: Text.ElideMiddle
-            horizontalAlignment: Text.AlignHCenter
+        Drag.hotSpot.x: 1
+        Drag.hotSpot.y: 1
+        // The drop target the drag was last over (one that took it in), so
+        // when the drag ends the chip knows whether it was taken; the
+        // MouseArea that carries it finishes the drop itself.
+        property var overTarget: null
+        Drag.onTargetChanged: if (Drag.active) overTarget = Drag.target
+        // Whether this drag carries media (not a panel being docked),
+        // noted as it starts: by the time it ends the media is let go.
+        property bool mediaDrag: false
+        property string dragKind: "film"
+        onVisibleChanged: {
+            if (visible) {
+                origin = Qt.point(x, y)
+                overTarget = null
+                mediaDrag = !!Ui.dragMedia
+                dragKind = chip.kind
+            } else if (mediaDrag) {
+                mediaDrag = false
+                land(overTarget !== null)
+            }
+        }
+        // More than one item picked and this one among them: the chip says
+        // how many go.
+        readonly property int count: {
+            const m = Ui.dragMedia
+            const sel = Ui.projectSelection || []
+            return m && m.path && sel.length > 1 && sel.indexOf(m.path) >= 0 ? sel.length : 1
+        }
+        DragChip {
+            id: chip
+            x: 12
+            y: 14
+            label: dragProxy.label
+            count: dragProxy.count
+            kind: Ui.dragMedia ? (Ui.dragMedia.isBin ? "folder" : Ui.dragMedia.isSequence ? "sequence" : Ui.dragMedia.type !== undefined || Ui.dragMedia.transition !== undefined ? "fx" : !Ui.dragMedia.hasVideo && Ui.dragMedia.hasAudio ? "speaker" : "film") : "film"
+            opacity: Ui.dropPreview ? 0 : 1
+        }
+        // A drop taken: the chip settles where it fell; refused: it glides
+        // back to where the drag began, as a Finder drag does.
+        function land(taken) {
+            landing.label = label
+            landing.count = count
+            landing.kind = dragKind
+            landing.x = x + 12
+            landing.y = y + 14
+            landing.scale = 1
+            landing.opacity = Ui.dropPreview ? 0 : 1
+            landing.backX = origin.x + 12
+            landing.backY = origin.y + 14
+            if (taken) settle.restart(); else goBack.restart()
+        }
+    }
+    DragChip {
+        id: landing
+        objectName: "dragLanding"
+        z: 1000
+        visible: settle.running || goBack.running
+        property real backX
+        property real backY
+        ParallelAnimation {
+            id: settle
+            NumberAnimation { target: landing; property: "scale"; to: 0.82; duration: 140; easing.type: Easing.OutCubic }
+            NumberAnimation { target: landing; property: "opacity"; to: 0; duration: 140; easing.type: Easing.OutCubic }
+        }
+        SequentialAnimation {
+            id: goBack
+            ParallelAnimation {
+                NumberAnimation { target: landing; property: "x"; to: landing.backX; duration: 220; easing.type: Easing.OutCubic }
+                NumberAnimation { target: landing; property: "y"; to: landing.backY; duration: 220; easing.type: Easing.OutCubic }
+            }
+            NumberAnimation { target: landing; property: "opacity"; to: 0; duration: 90 }
         }
     }
 

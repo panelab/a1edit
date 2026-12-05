@@ -764,6 +764,35 @@ QtObject {
         next.current[slot] = id
         commit(next)
     }
+    // A panel opened from its shortcut (Window > Effects, Shift+7...): its
+    // search field takes the keyboard, text selected, so typing searches
+    // straight away (Preferences > General, on by default). A panel with
+    // no search field is left as it is.
+    function focusPanelSearch(id) {
+        if (typeof prefs === "undefined" || prefs.generalFocusPanelSearch === false)
+            return
+        Qt.callLater(() => {
+            const panel = panelItems[id]
+            const find = (o) => {
+                if (!o || o.visible === false)
+                    return null
+                if (typeof o.placeholderText === "string" && /search/i.test(o.placeholderText + " " + (o.objectName || "")) && o.enabled !== false)
+                    return o
+                for (const c of Array.from(o.children || [])) {
+                    const f = find(c)
+                    if (f)
+                        return f
+                }
+                return null
+            }
+            const field = find(panel)
+            if (field) {
+                field.forceActiveFocus()
+                if (field.selectAll)
+                    field.selectAll()
+            }
+        })
+    }
     function showPanel(id) {
         // The timeline has its own place below the frames, never a tab:
         // adding it to a frame made an empty "timeline" tab.

@@ -223,6 +223,75 @@ Item {
     property real viewEnd: 1
     readonly property real viewSpan: Math.max(1e-6, viewEnd - viewStart)
     function resetView() { viewStart = 0; viewEnd = 1 }
+    // The closest the lanes zoom: eight frames across (the whole clip when
+    // shorter), so single keyframes can be picked apart.
+    readonly property real leastSpan: Math.min(1, 8 / Math.max(1, clipLength))
+    // Zooms the lanes by `factor` (over 1 is in) keeping the frame at lane
+    // x `x` under it, as the timeline zooms about the pointer.
+    function zoomLanes(factor, x) {
+        if (laneWidth <= 0 || !(factor > 0))
+            return
+        const at = Math.max(0, Math.min(1, x / laneWidth))
+        const frame = viewStart + at * viewSpan
+        const span = Math.max(leastSpan, Math.min(1, viewSpan / factor))
+        const start = Math.max(0, Math.min(1 - span, frame - at * span))
+        viewStart = start
+        viewEnd = start + span
+    }
+    // Moves the view along the clip by `dx` lane pixels.
+    function panLanes(dx) {
+        if (laneWidth <= 0 || viewSpan >= 1)
+            return
+        const start = Math.max(0, Math.min(1 - viewSpan, viewStart + dx / laneWidth * viewSpan))
+        const span = viewSpan
+        viewStart = start
+        viewEnd = start + span
+    }
+    // Pinch, Alt or Ctrl (Cmd) + wheel zoom the lanes; a sideways swipe or
+    // Shift + wheel pans them; an upright wheel is let through to scroll
+    // the properties.
+    component LaneZoom: Item {
+        PinchHandler {
+            target: null
+            property real lastScale: 1
+            onActiveChanged: lastScale = 1
+            onActiveScaleChanged: {
+                if (!active)
+                    return
+                controls.zoomLanes(activeScale / lastScale, centroid.position.x)
+                lastScale = activeScale
+            }
+        }
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.NoButton
+            onWheel: (wheel) => {
+                const mods = wheel.modifiers
+                const zoom = (mods & (Qt.AltModifier | Qt.ControlModifier)) !== 0
+                const pixel = wheel.pixelDelta.x !== 0 || wheel.pixelDelta.y !== 0
+                if (zoom) {
+                    const d = pixel ? (wheel.pixelDelta.y || wheel.pixelDelta.x) * 0.01
+                                    : (wheel.angleDelta.y || wheel.angleDelta.x) / 120 * Math.log(1.25)
+                    if (d !== 0)
+                        controls.zoomLanes(Math.exp(d), wheel.x)
+                    wheel.accepted = true
+                    return
+                }
+                const shift = (mods & Qt.ShiftModifier) !== 0
+                const dx = pixel ? wheel.pixelDelta.x : wheel.angleDelta.x / 120 * 40
+                const dy = pixel ? wheel.pixelDelta.y : wheel.angleDelta.y / 120 * 40
+                if (shift && controls.viewSpan < 1) {
+                    controls.panLanes(-(dy || dx))
+                    wheel.accepted = true
+                } else if (Math.abs(dx) > Math.abs(dy) && controls.viewSpan < 1) {
+                    controls.panLanes(-dx)
+                    wheel.accepted = true
+                } else {
+                    wheel.accepted = false
+                }
+            }
+        }
+    }
     onPinnedChanged: resetView()
     // The first and last frame the lanes show.
     readonly property real viewFirst: clipStart + viewStart * clipLength
@@ -1006,6 +1075,7 @@ Item {
                     onPressed: (event) => program.seek(controls.frameAtLane(event.x))
                     onPositionChanged: (event) => program.seek(controls.frameAtLane(event.x))
                 }
+                LaneZoom { anchors.fill: parent; z: 4 }
             }
         }
 
@@ -1022,6 +1092,14 @@ Item {
                 width: controls.laneWidth
                 height: Math.max(column.implicitHeight, propertyFlick.height)
                 z: -1
+            }
+            LaneZoom {
+                objectName: "ecLaneZoom"
+                visible: controls.lanesShown
+                x: controls.leftWidth
+                width: controls.laneWidth
+                height: Math.max(column.implicitHeight, propertyFlick.height)
+                z: 20
             }
             // The playhead through every lane, unbroken between effects.
             Rectangle {
@@ -1197,8 +1275,7 @@ Item {
                 height: 14
                 readonly property real knob: 13
                 readonly property real room: Math.max(1, width - knob)
-                // At least a second, or the whole clip when shorter.
-                readonly property real least: Math.min(1, timeline.fps / controls.clipLength)
+                readonly property real least: controls.leastSpan
                 Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 8; radius: 4; color: Style.gray(0.17) }
                 Rectangle {
                     id: ecThumb
@@ -2471,19 +2548,39 @@ Item {
                     tip: qsTr("Stop tracking (%1%)").arg(Math.round(timeline.maskTrackProgress * 100))
                     onClicked: timeline.cancelMaskTracking()
                 }
-                PComboBox {
-                    objectName: "maskTrackMethod"
-                    width: 150
-                    model: [qsTr("Location"), qsTr("Location and Scale"), qsTr("Location, Scale and Rotation")]
-                    currentIndex: prefs.maskTrackMethod || 0
-                    onActivated: (index) => prefs.set("maskTrackMethod", index)
-                }
-                // Preview: the Program Monitor follows the mask as it tracks.
-                PCheckBox {
-                    objectName: "maskTrackPreview"
-                    text: qsTr("Preview")
-                    checked: !!prefs.maskTrackPreview
-                    onToggled: prefs.set("maskTrackPreview", checked)
+                // The tracking method and Preview, in a wrench menu as
+                // Premiere has them: the row stays as narrow as its buttons,
+                // where a dropdown and a check box ran into the lanes.
+                IconButton {
+                    id: trackOptions
+                    objectName: "maskTrackOptions"
+                    icon: "wrench"; iconSize: 12
+                    tip: qsTr("Tracking method")
+                    onClicked: trackMenu.popup(trackOptions, 0, trackOptions.height)
+                    PMenu {
+                        id: trackMenu
+                        objectName: "maskTrackMenu"
+                        Repeater {
+                            model: [qsTr("Location"), qsTr("Location and Scale"), qsTr("Location, Scale and Rotation")]
+                            PMenuItem {
+                                required property int index
+                                required property string modelData
+                                text: modelData
+                                checkable: true
+                                checked: (prefs.maskTrackMethod || 0) === index
+                                onTriggered: prefs.set("maskTrackMethod", index)
+                            }
+                        }
+                        PMenuSeparator {}
+                        // Preview: the Program Monitor follows the mask as it tracks.
+                        PMenuItem {
+                            objectName: "maskTrackPreview"
+                            text: qsTr("Preview")
+                            checkable: true
+                            checked: !!prefs.maskTrackPreview
+                            onTriggered: prefs.set("maskTrackPreview", !prefs.maskTrackPreview)
+                        }
+                    }
                 }
                 Connections {
                     target: propertyRow.row.kind === "maskPath" ? timeline : null

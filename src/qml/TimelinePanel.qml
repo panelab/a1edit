@@ -492,6 +492,30 @@ Item {
                 return i
         return -1
     }
+    // Finder files dropped at lane point (x, y): each is imported (now,
+    // so it can be placed) and goes on the track under the drop, the next
+    // one after it; a project file opens instead.
+    function dropFiles(urls, x, y, insert) {
+        const paths = urls.map(u => { const t = String(u); return t.startsWith("file://") ? decodeURIComponent(t.slice(7)) : t })
+        const projects = paths.filter(p => p.toLowerCase().endsWith(".a1edit"))
+        if (projects.length > 0)
+            project.openOrImport(projects)
+        const media = paths.filter(p => !p.toLowerCase().endsWith(".a1edit"))
+        if (media.length === 0)
+            return
+        let frame = Math.max(0, frameAt(x))
+        const track = timeline.trackAtRow(rowAt(y))
+        timeline.beginGesture()
+        for (const path of media) {
+            if (!mediaPool.paths().includes(path) && !mediaPool.addNow(path, 0))
+                continue
+            const ids = timeline.placeMedia(path, frame, track, insert)
+            const first = ids && ids.length > 0 ? timeline.clip(ids[0]) : null
+            if (first)
+                frame = first.start + first.length
+        }
+        timeline.endGesture()
+    }
     function updateDrop(x, y) {
         const media = Ui.dragMedia
         if (!media)
@@ -1357,6 +1381,23 @@ Item {
                                                 (drop.modifiers & Qt.ControlModifier) !== 0, media.inUs, media.outUs, 0, media.streams || 0)
                             timeline.endGesture()
                             drop.accept()
+                        }
+                    }
+
+                    // Files from Finder dropped on the lanes: imported and
+                    // placed at the drop, one after another, as one undo
+                    // step, as Premiere does.
+                    DropArea {
+                        width: lanes.contentWidth
+                        height: lanes.contentHeight
+                        keys: ["text/uri-list"]
+                        onEntered: (drag) => drag.accept(Qt.CopyAction)
+                        onDropped: (drop) => {
+                            if (!drop.hasUrls)
+                                return
+                            drop.accept(Qt.CopyAction)
+                            Ui.activePanel = "timeline"
+                            tl.dropFiles(drop.urls, drop.x, drop.y, (drop.modifiers & Qt.ControlModifier) !== 0)
                         }
                     }
 
