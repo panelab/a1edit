@@ -2528,22 +2528,22 @@ Item {
                 IconButton {
                     icon: "stepBack"; iconSize: 12; enabled: !timeline.maskTracking
                     tip: qsTr("Track selected mask backward one frame")
-                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, -1, false, prefs.maskTrackMethod || 0, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, -1, false, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                 }
                 IconButton {
                     icon: "playBack"; iconSize: 12; enabled: !timeline.maskTracking
                     tip: qsTr("Track selected mask backward")
-                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, -1, true, prefs.maskTrackMethod || 0, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, -1, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                 }
                 IconButton {
                     icon: "play"; iconSize: 12; enabled: !timeline.maskTracking
                     tip: qsTr("Track selected mask forward")
-                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, true, prefs.maskTrackMethod || 0, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                 }
                 IconButton {
                     icon: "stepForward"; iconSize: 12; enabled: !timeline.maskTracking
                     tip: qsTr("Track selected mask forward one frame")
-                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, false, prefs.maskTrackMethod || 0, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, false, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                 }
                 IconButton {
                     visible: timeline.maskTracking
@@ -2559,6 +2559,12 @@ Item {
                     objectName: "maskTrackOptions"
                     icon: "wrench"; iconSize: 12
                     tip: qsTr("Tracking method")
+                    // This mask's own method, else the last one picked.
+                    readonly property int method: {
+                        timeline.historyIndex
+                        const own = timeline.maskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                        return own >= 0 ? own : (prefs.maskTrackMethod || 0)
+                    }
                     onClicked: trackMenu.popup(trackOptions, 0, trackOptions.height)
                     PMenu {
                         id: trackMenu
@@ -2570,8 +2576,11 @@ Item {
                                 required property string modelData
                                 text: modelData
                                 checkable: true
-                                checked: (prefs.maskTrackMethod || 0) === index
-                                onTriggered: prefs.set("maskTrackMethod", index)
+                                checked: trackOptions.method === index
+                                onTriggered: {
+                                    timeline.setMaskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1, index)
+                                    prefs.set("maskTrackMethod", index)
+                                }
                             }
                         }
                         PMenuSeparator {}
