@@ -131,7 +131,7 @@ Audio mixers
 - [x] A85 Track Mixer: rename a track from the strip
 Graphics / Lumetri / Project
 - [ ] A86 Shape layer: Mask with Shape
-- [ ] A87 Type tool drag makes a paragraph text box
+- [x] A87 Type tool drag makes a paragraph text box (lines wrap at the box, flush left)
 - [ ] A88 Properties panel: Text / Align / Appearance for graphics
 - [x] A89 Lumetri Vignette: Roundness
 - [x] A90 Lumetri Look preview with arrows (arrows apply the previous/next look; the Program Monitor previews it)

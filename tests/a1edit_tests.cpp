@@ -19032,6 +19032,21 @@ private slots:
     // Smart Zoom inside the picture, as Screen Studio frames it: a 4:3
     // clip in a 2:1 sequence zooms within its own rectangle (the bars stay
     // black), Whole Frame fills the frame, and the move carries motion blur.
+    // Paragraph text: with a box width the lines wrap at it, flush within
+    // the box; without, point text keeps one line per Return.
+    void paragraphTextWraps()
+    {
+        Effect text = effects::make("text");
+        text.strings["text"] = "the quick brown fox jumps over the lazy dog again and again";
+        text.params["size"] = Param{40, {}};
+        const QRectF point = Compositor::layerBox(text, 0);
+        text.params["boxWidth"] = Param{220, {}};
+        const QRectF box = Compositor::layerBox(text, 0);
+        QVERIFY2(point.width() > 600, qPrintable(QString::number(point.width())));
+        QVERIFY2(box.width() >= 219 && box.width() < 260, qPrintable(QString::number(box.width())));
+        QVERIFY2(box.height() > point.height() * 2.5, qPrintable(QString::number(box.height() / point.height())));
+    }
+
     void smartZoomWithinPicture()
     {
         if (m_colors.isEmpty())

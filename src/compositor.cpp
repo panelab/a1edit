@@ -806,6 +806,28 @@ QPainterPath layerPath(const Effect &e, double time, QRectF *background, QVector
         }
         line = out;
     }
+    // Paragraph text: each line wraps at the box's width, at spaces (a word
+    // longer than the box keeps its own line), as a text box in Premiere.
+    const double boxWidth = e.param("boxWidth", time);
+    const bool paragraph = boxWidth > 0 && e.strings.value("orientation").toString() != "Vertical";
+    if (paragraph) {
+        QStringList wrapped;
+        for (const QString &line : std::as_const(lines)) {
+            const QStringList words = line.split(' ');
+            QString current;
+            for (const QString &word : words) {
+                const QString candidate = current.isEmpty() ? word : current + ' ' + word;
+                if (!current.isEmpty() && metrics.horizontalAdvance(candidate) > boxWidth) {
+                    wrapped.append(current);
+                    current = word;
+                } else {
+                    current = candidate;
+                }
+            }
+            wrapped.append(current);
+        }
+        lines = wrapped;
+    }
     const double lineHeight = fullMetrics.lineSpacing() + e.param("leading", time);
     const QString align = e.strings.value("align", "Center").toString();
     const bool vertical = e.strings.value("orientation").toString() == "Vertical";
@@ -834,6 +856,9 @@ QPainterPath layerPath(const Effect &e, double time, QRectF *background, QVector
     } else {
         for (const QString &line : lines)
             width = qMax(width, metrics.horizontalAdvance(line));
+        // A text box aligns its lines across the box, not the longest line.
+        if (paragraph)
+            width = qMax(width, boxWidth);
         height = lineHeight * lines.size();
         const bool justify = align.startsWith("Justify");
         for (int i = 0; i < lines.size(); ++i) {
