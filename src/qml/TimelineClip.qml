@@ -47,6 +47,8 @@ Item {
     required property int effectCount
     required property bool keyframed
     required property var band
+    // The fx badge, for the corner's fade handle to give way to.
+    property Item badgeItem: null // set by the badge as it's made
     required property bool throughEdit
     required property int syncOffset
     required property var duplicates
@@ -449,6 +451,7 @@ Item {
                     Rectangle {
                         id: fxBadge
                         objectName: "fxBadge"
+                        Component.onCompleted: clipItem.badgeItem = fxBadge
                         visible: !clipItem.hasPrefs || prefs.timelineFxBadges
                         width: 15
                         height: 11
@@ -594,6 +597,7 @@ Item {
 
     MouseArea {
         id: bodyMouse
+        property bool badgePress: false
         anchors.fill: parent
         enabled: Ui.tool !== "hand"
         hoverEnabled: true
@@ -633,6 +637,17 @@ Item {
         }
         onPressed: (event) => {
             Ui.selectedTransition = null
+            // A left click on the fx badge: Show Clip Keyframes for this clip.
+            const badge = clipItem.badgeItem
+            if (event.button === Qt.LeftButton && badge && badge.visible && Ui.tool === "select") {
+                const b = badge.mapFromItem(bodyMouse, event.x, event.y)
+                if (b.x >= -2 && b.y >= -2 && b.x <= badge.width + 2 && b.y <= badge.height + 2) {
+                    // Opened on release: a menu closes on a release outside it.
+                    Ui.activePanel = "timeline"
+                    badgePress = true
+                    return
+                }
+            }
             const marker = Ui.tool === "select" ? markerAt(event.x, event.y) : null
             if (marker) {
                 const at = Math.round(clipItem.start + marker.x * clipItem.length)
@@ -820,6 +835,11 @@ Item {
             panel.showHint(panel.signedTimecode(f), clipItem, event.x, event.y)
         }
         onReleased: (event) => {
+            if (badgePress) {
+                badgePress = false
+                panel.openBandMenu(clipItem.clipId, clipItem.badgeItem)
+                return
+            }
             if (event.button === Qt.RightButton)
                 return
             if (markerDrag >= 0) {
@@ -1577,6 +1597,16 @@ Item {
             property real pressX
             property string type
             onPressed: (event) => {
+                // The fx badge sits in the same corner: a press on it is the
+                // badge's (Show Clip Keyframes), not a fade.
+                const badge = clipItem.badgeItem
+                if (!fade.head && badge && badge.visible) {
+                    const b = badge.mapFromItem(area, event.x, event.y)
+                    if (b.x >= -1 && b.y >= -1 && b.x <= badge.width + 1 && b.y <= badge.height + 1) {
+                        event.accepted = false
+                        return
+                    }
+                }
                 pressX = mapToItem(clipItem, event.x, 0).x
                 fade.dragging = true
                 type = fade.defaultType

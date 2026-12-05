@@ -34,8 +34,8 @@ against the perf-guard budgets. `[x]` done, `[ ]` open, `[-]` dropped (why).
 
 ## From the audit
 Timeline clips and bands
-- [ ] A1 Show Clip Keyframes lists every effect parameter
-- [ ] A2 fx badge click opens the property picker
+- [x] A1 Show Clip Keyframes lists every effect parameter (per clip; wide ranges fit the values in use)
+- [x] A2 fx badge click opens the property picker
 - [x] A3 Drag a band segment between two keyframes (both move together, one undo step)
 - [x] A4 Right-click menu on band keyframes (interpolation, delete)
 - [x] A5 Band draws Bezier / ease curves and Hold steps

@@ -2227,6 +2227,48 @@ Item {
         PMenuItem { command: "sequence.renderSelection" }
         PMenuItem { command: "window.effectControls" }
     }
+    // Show Clip Keyframes for one clip (its fx badge, as Premiere's): the
+    // track's own choice, or any keyframable number of its effects.
+    function openBandMenu(id, item) {
+        bandMenu.clipId = id
+        bandMenu.choices = timeline.bandChoices(id)
+        bandMenu.popup(item, 0, item.height + 2)
+    }
+    PMenu {
+        id: bandMenu
+        objectName: "bandMenu"
+        property int clipId: 0
+        property var choices: []
+        readonly property bool anyShown: choices.some(e => e.params.some(p => p.shown))
+        PMenuItem {
+            text: qsTr("Track Default")
+            checkable: true
+            checked: { const c = timeline.clip(bandMenu.clipId); return !!c && !(c.item && c.item.bandParam) }
+            onTriggered: timeline.setClipBand(bandMenu.clipId, -1, "")
+        }
+        PMenuSeparator {}
+        Instantiator {
+            model: bandMenu.choices
+            delegate: PMenu {
+                id: effectMenu
+                required property var modelData
+                readonly property int effectIndex: modelData.index
+                title: modelData.name
+                Repeater {
+                    model: effectMenu.modelData.params
+                    PMenuItem {
+                        required property var modelData
+                        text: modelData.label
+                        checkable: true
+                        checked: modelData.shown
+                        onTriggered: timeline.setClipBand(bandMenu.clipId, effectMenu.effectIndex, modelData.key)
+                    }
+                }
+            }
+            onObjectAdded: (index, object) => bandMenu.insertMenu(bandMenu.count, object)
+            onObjectRemoved: (index, object) => bandMenu.removeMenu(object)
+        }
+    }
     // Essential Sound's tools for the clip menu's Enhance Audio, made on
     // first use; it works on the selection, as the panel does.
     Loader { id: soundTools; active: false; visible: false; sourceComponent: Component { EssentialSound { visible: false } } }
