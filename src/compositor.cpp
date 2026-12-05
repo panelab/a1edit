@@ -2104,6 +2104,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 layer.maskOpacity = std::clamp(mask.opacity, 0.0, 1.0);
                 layer.maskRotation = mask.rotation;
                 layer.maskPoints = mask.points;
+                layer.maskHandles = mask.handles;
                 layer.maskMore = std::move(mask.more);
             }
             layer.size *= edge.zoom;
@@ -3691,7 +3692,7 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
         if (layer.maskShape > 0) {
             const QRectF box(rect.x() + layer.maskRect.x() * rect.width(), rect.y() + layer.maskRect.y() * rect.height(),
                              layer.maskRect.width() * rect.width(), layer.maskRect.height() * rect.height());
-            maskShape = maskshape::path(layer.maskShape, box, layer.maskRotation, layer.maskExpansion, layer.maskPoints);
+            maskShape = maskshape::path(layer.maskShape, box, layer.maskRotation, layer.maskExpansion, layer.maskPoints, layer.maskHandles);
             QPainterPath all;
             all.addRect(rect.adjusted(-1, -1, 1, 1));
             if (layer.maskInvert)
@@ -3700,7 +3701,7 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
             for (const layerfx::Pass::Mask &other : layer.maskMore) {
                 const QRectF otherBox(rect.x() + other.rect.x() * rect.width(), rect.y() + other.rect.y() * rect.height(),
                                       other.rect.width() * rect.width(), other.rect.height() * rect.height());
-                const QPainterPath shape = maskshape::path(other.shape, otherBox, other.rotation, other.expansion, other.points);
+                const QPainterPath shape = maskshape::path(other.shape, otherBox, other.rotation, other.expansion, other.points, other.handles);
                 maskShape = maskShape.united(other.invert ? all.subtracted(shape) : shape);
             }
         }

@@ -111,7 +111,7 @@ ComboBox {
             y: option.divided ? 7 : 0
             width: parent.width
             height: box.rowHeight
-            radius: 5
+            radius: Style.menuRowRadius
             color: option.highlighted ? Style.accent : "transparent"
         }
     }
@@ -138,7 +138,10 @@ ComboBox {
         }
         y: box.height + 2
         width: Math.max(box.width, 160)
-        padding: 5
+        leftPadding: Style.menuInsetX
+        rightPadding: Style.menuInsetX
+        topPadding: Style.menuInsetY
+        bottomPadding: Style.menuInsetY
         // Kept inside the window (it flips above the box when there's no
         // room below); a list longer than that scrolls.
         topMargin: 6
