@@ -6241,6 +6241,7 @@ void clearMask(Effect &effect, int slot)
         effect.params["maskShape"] = Param{0, {}};
     effect.strings.remove(effects::maskKey(slot, QLatin1String("Points")));
     effect.strings.remove(effects::maskKey(slot, QLatin1String("Name")));
+    effect.strings.remove(effects::maskKey(slot, QLatin1String("Track")));
 }
 }
 
@@ -6278,6 +6279,29 @@ QVariantList Timeline::masksOf(int id, int effect) const
         if (maskUsed(clip->effects[index], slot))
             list.append(slot);
     return list;
+}
+
+int Timeline::maskTrackMethod(int id, int effect, int mask) const
+{
+    mask = std::clamp(mask, 1, effects::kMaxMasks);
+    const Clip *clip = m_state.find(id);
+    const int index = clip ? maskEffect(*clip, effect) : -1;
+    if (index < 0)
+        return -1;
+    bool ok = false;
+    const int method = clip->effects[index].strings.value(effects::maskKey(mask, QLatin1String("Track"))).toString().toInt(&ok);
+    return ok ? std::clamp(method, 0, 2) : -1;
+}
+
+bool Timeline::setMaskTrackMethod(int id, int effect, int mask, int method)
+{
+    mask = std::clamp(mask, 1, effects::kMaxMasks);
+    const Clip *clip = m_state.find(id);
+    const int index = clip ? maskEffect(*clip, effect) : -1;
+    if (index < 0 || method < 0 || method > 2)
+        return false;
+    const QString key = effects::maskKey(mask, QLatin1String("Track"));
+    return edit(tr("Track Method"), [&](TimelineState &state) { state.find(id)->effects[index].strings[key] = QString::number(method); });
 }
 
 QString Timeline::maskName(int id, int effect, int mask) const
@@ -6326,7 +6350,7 @@ bool Timeline::copyMask(int id, int effect, int mask)
         const QString key = effects::maskKey(mask, QLatin1StringView(suffix.toLatin1()));
         m_maskClipParams[suffix] = fx.params.contains(key) ? fx.params.value(key) : Param{fx.param(key, 0), {}};
     }
-    for (const char *suffix : {"Points", "Name"})
+    for (const char *suffix : {"Points", "Name", "Track"})
         if (const QString key = effects::maskKey(mask, QLatin1StringView(suffix)); fx.strings.contains(key))
             m_maskClipStrings[suffix] = fx.strings.value(key);
     return true;

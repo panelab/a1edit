@@ -87,10 +87,10 @@ Masks
 - [x] A46 Copy / paste a mask
 - [x] A47 Inverted toggle on the mask header
 - [-] A48 (our three methods differ from Premiere's: renaming would misname them) Track Method names as Premiere (Position, Position & Rotation, ...)
-- [ ] A49 Track Method per mask
+- [x] A49 Track Method per mask (kept with the mask, copied with it)
 - [x] A50 Rotate a mask in the monitor
 - [x] A51 Mask vertex corner / smooth (Alt-click), tangents (pen Bezier handles, Illustrator-style)
-- [ ] A52 Select several vertices
+- [x] A52 Select several vertices (Shift-click; a drag moves them all, one undo step)
 Effect Controls
 - [x] A53 Effect header right-click menu
 - [ ] A54 Cmd / Shift-click selects several effects
@@ -143,8 +143,8 @@ Follow-ups
 - [x] A95 Band keyframe drag Shift constrain (in time or level, whichever went further)
 - [x] A96 Clip menu: Add Clip Marker / Clear Clip Markers
 - [x] A97 Cmd+L Link
-- [ ] A98 Shift-drag scales the whole mask
-- [ ] A99 Mask tracking wrench (Track Method)
+- [x] A98 Shift-drag scales the whole mask (about its center)
+- [x] A99 Mask tracking wrench (Track Method) (wrench menu on Mask Path)
 - [x] A100 Reorder effects by dragging in Effect Controls
 - [ ] A101 Source Monitor guides, rulers, grid
 - [x] A102 Wrench: Snap Graphics (titles and shapes snap to the frame and other clips; on by default)

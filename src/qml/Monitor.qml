@@ -1716,7 +1716,17 @@ Item {
                 // The vertex last pressed: its handles (and the facing ones of
                 // its neighbours) show, as Illustrator shows a picked anchor's.
                 property int selectedPoint: -1
-                onSlotChanged: selectedPoint = -1
+                // Several vertices picked (Shift-click adds): a drag on any of
+                // them moves them all.
+                property var selectedPoints: []
+                onSlotChanged: { selectedPoint = -1; selectedPoints = [] }
+                // A mask value (Width, Height...) of the shown mask now.
+                function maskValue(k) {
+                    const c = clipId > 0 ? timeline.clip(clipId) : null
+                    const fx = c && fxIndex >= 0 ? c.effects[fxIndex] : null
+                    const q = fx ? fx.params.find(q => q.key === Ui.maskKey(slot, k)) : null
+                    return q ? q.value : 0
+                }
                 onSelectedPointChanged: canvas.requestPaint()
                 // The Pen while drawing: the pointer (for the segment to it),
                 // whether a press is pulling the last point's handles.
@@ -2126,6 +2136,7 @@ Item {
                     property string what: "" // "point", "move", "feather", "expansion"
                     property point start
                     property point startCenter
+                    property var groupStart: []
                     property int handlePoint: -1
                     property int handleSide: 0
                     property bool pulled: false
@@ -2188,8 +2199,30 @@ Item {
                             o.selectedPoint = handlePoint
                             return
                         }
+                        // Shift on a vertex: a click adds it to (or takes it out of)
+                        // the picked vertices, a drag scales the whole mask about
+                        // its center, as Premiere's Shift-drag does.
+                        if (point >= 0 && (event.modifiers & Qt.ShiftModifier) && o.info.shape !== 1) {
+                            what = "shiftPoint"
+                            o.beginDrag()
+                            handlePoint = point
+                            start = Qt.point(event.x, event.y)
+                            startCenter = Qt.point(o.maskValue("Width"), o.maskValue("Height"))
+                            pulled = false
+                            return
+                        }
+                        // A drag on one of several picked vertices moves them all.
+                        if (point >= 0 && o.selectedPoints.length > 1 && o.selectedPoints.indexOf(point) >= 0) {
+                            what = "points"
+                            o.beginDrag()
+                            start = Qt.point(event.x, event.y)
+                            groupStart = o.selectedPoints.map(i => ({ i: i, at: o.toView(o.info.points[i].x, o.info.points[i].y) }))
+                            o.selectedPoint = point
+                            return
+                        }
                         if (point >= 0) {
                             o.selectedPoint = o.info.shape === 1 ? point * 2 : point
+                            o.selectedPoints = [o.selectedPoint]
                             what = "point"
                             o.beginDrag()
                             // An ellipse becomes eight points the first time a
@@ -2204,6 +2237,7 @@ Item {
                             return
                         }
                         o.selectedPoint = -1
+                        o.selectedPoints = []
                         const near = (item) => item.visible && Math.abs(item.x + item.width / 2 - event.x) <= 8 && Math.abs(item.y + item.height / 2 - event.y) <= 8
                         if (edgeHandles.visible && near(featherHandle)) { what = "feather"; o.beginDrag(); return }
                         if (edgeHandles.visible && near(expansionHandle)) { what = "expansion"; o.beginDrag(); return }
@@ -2237,6 +2271,22 @@ Item {
                             return
                         const clip = o.clipId, index = o.fxIndex, fx = o.effect, w = o.geo.w, h = o.geo.h, slot = o.slot
                         const key = (k) => Ui.maskKey(slot, k)
+                        if (what === "shiftPoint") {
+                            if (!pulled && Math.hypot(event.x - start.x, event.y - start.y) < 3)
+                                return
+                            pulled = true
+                            const c = o.viewCenter
+                            const factor = Math.max(0.01, Math.hypot(event.x - c.x, event.y - c.y) / Math.max(1, Math.hypot(start.x - c.x, start.y - c.y)))
+                            const width = Math.round(startCenter.x * factor * 10) / 10, height = Math.round(startCenter.y * factor * 10) / 10
+                            o.queue(() => timeline.setParams(clip, index, { [key("Width")]: width, [key("Height")]: height }, program.position, qsTr("Scale Mask")))
+                            return
+                        }
+                        if (what === "points") {
+                            const dx = event.x - start.x, dy = event.y - start.y
+                            const moves = groupStart.map(g => ({ i: g.i, p: o.toLayer(g.at.x + dx, g.at.y + dy) }))
+                            o.queue(() => { for (const m of moves) timeline.moveMaskPoint(clip, program.position, m.i, m.p.x, m.p.y, w, h, fx, slot) })
+                            return
+                        }
                         if (what === "handle" || what === "altPoint") {
                             if (what === "altPoint" && !pulled && Math.hypot(event.x - start.x, event.y - start.y) < 3)
                                 return
@@ -2290,6 +2340,12 @@ Item {
                         // the same undo step as the conversion to a path.
                         if (what === "altPoint" && !pulled)
                             timeline.convertMaskPoint(maskOverlay.clipId, program.position, handlePoint, maskOverlay.effect, maskOverlay.slot)
+                        // A Shift-click without a drag: the vertex in or out of the picked ones.
+                        if (what === "shiftPoint" && !pulled) {
+                            const o = maskOverlay, i = handlePoint
+                            o.selectedPoints = o.selectedPoints.indexOf(i) >= 0 ? o.selectedPoints.filter(x => x !== i) : o.selectedPoints.concat([i])
+                            o.selectedPoint = o.selectedPoints.length > 0 ? o.selectedPoints[o.selectedPoints.length - 1] : -1
+                        }
                         if (maskOverlay.dragging)
                             maskOverlay.endDrag()
                         maskOverlay.dragPoint = -1
@@ -2311,7 +2367,7 @@ Item {
                                                     ? maskOverlay.dragAt : point ? maskOverlay.toView(point.x, point.y) : Qt.point(-100, -100)
                         x: at.x - 4.5; y: at.y - 4.5; width: 9; height: 9
                         // Filled when picked, as Illustrator fills a selected anchor.
-                        color: pointHover.containsMouse || maskOverlay.selectedPoint === index ? "#f5c518" : "white"
+                        color: pointHover.containsMouse || maskOverlay.selectedPoint === index || maskOverlay.selectedPoints.indexOf(index) >= 0 ? "#f5c518" : "white"
                         border.color: "#f5c518"
                         border.width: 1.5
                         MouseArea {

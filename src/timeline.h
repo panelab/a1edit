@@ -685,6 +685,11 @@ public:
     Q_INVOKABLE QVariantList masksOf(int id, int effect = -1) const;
     // The mask's name: its own, or "Mask (n)".
     Q_INVOKABLE QString maskName(int id, int effect, int mask) const;
+    // Each mask's own Track Method (0 Location, 1 and Scale, 2 Scale and
+    // Rotation), kept with the mask; -1 when it hasn't one (the last
+    // picked, Preferences' maskTrackMethod, applies).
+    Q_INVOKABLE int maskTrackMethod(int id, int effect, int mask) const;
+    Q_INVOKABLE bool setMaskTrackMethod(int id, int effect, int mask, int method);
     Q_INVOKABLE bool renameMask(int id, int effect, int mask, const QString &name);
     // Deletes the mask: every value and key of it. One undo step.
     Q_INVOKABLE bool deleteMask(int id, int effect, int mask);
