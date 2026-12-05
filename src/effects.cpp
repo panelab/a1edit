@@ -551,7 +551,10 @@ static QVector<EffectDef> builtinCatalog()
                                                      {"bgOpacity", tr("Background"), 0, 0, 100, 1, 0, " %"},
                                                      {"bgPadding", tr("Background Size"), 30, 0, 300, 1, 0, " %"},
                                                      {"bgRadius", tr("Background Corner Radius"), 0, 0, 500, 1, 0, ""},
-                                                     {"tabWidth", tr("Tab Width"), 100, 4, 2000, 1, 0, ""}} + appearance,
+                                                     {"tabWidth", tr("Tab Width"), 100, 4, 2000, 1, 0, ""},
+                                                     // Paragraph text (the Type tool dragged): lines wrap at this
+                                                     // width; 0 is point text, one line per Return.
+                                                     {"boxWidth", tr("Text Box Width"), 0, 0, 20000, 1, 0, "", {}, false}} + appearance,
                        {{"text", tr("Text"), tr("Title"), "text"},
                         {"font", tr("Font"), "Noto Sans", "font"},
                         {"weight", tr("Weight"), "Bold", "choice", {"Regular", "Medium", "Bold", "Black"}},

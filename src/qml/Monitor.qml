@@ -172,6 +172,30 @@ Item {
     // audio samples (or ms, Project Settings' Audio Display Format), as
     // Premiere's monitors offer.
     readonly property bool audioUnits: prefs["monitorAudioUnits_" + role] === true
+    // A new title at monitor point (x, y), straight into typing; with
+    // `boxWidth` (monitor pixels) a paragraph text box that wide, its lines
+    // wrapping and set flush left, as Premiere's dragged Type tool makes.
+    function placeTitle(x, y, boxWidth) {
+        const r = view.frameRect
+        const sx = r.width / timeline.frameWidth, s = r.height / timeline.frameHeight
+        const id = timeline.addTitle(program.position, qsTr("Title"), Ui.stillFrames())
+        if (id) {
+            const fx = timeline.clip(id).effects.findIndex(e => e.type === "motion")
+            timeline.setParam(id, fx, "x", (x - r.x) / sx - timeline.frameWidth / 2, program.position)
+            timeline.setParam(id, fx, "y", (y - r.y) / s - timeline.frameHeight / 2, program.position)
+            const text = timeline.clip(id).effects.findIndex(e => e.type === "text")
+            if (boxWidth > 0 && text >= 0) {
+                timeline.setParam(id, text, "boxWidth", Math.round(boxWidth / sx), program.position)
+                timeline.setString(id, text, "align", "Left")
+            }
+            timeline.selectIds([id])
+            const layers = timeline.graphicLayers(id, program.position)
+            if (layers.length > 0)
+                textEditor.begin(id, layers[0])
+        }
+        Ui.tool = "select"
+        return id
+    }
     function timeText(frame) {
         if (!audioUnits)
             return monitor.player.timecode(frame)
@@ -610,23 +634,12 @@ Item {
                         Ui.tool = "select"
                         return
                     }
+                    // The Type tool: a click puts point text there, a drag a
+                    // paragraph text box as wide as the drag (made on release).
                     if (Ui.tool === "type" && !monitor.isSource) {
                         if (textEditor.editAt(event.x, event.y))
                             return
-                        const r = view.frameRect
-                        const sx = r.width / timeline.frameWidth, s = r.height / timeline.frameHeight
-                        const id = timeline.addTitle(program.position, qsTr("Title"), Ui.stillFrames())
-                        if (id) {
-                            const fx = timeline.clip(id).effects.findIndex(e => e.type === "motion")
-                            timeline.setParam(id, fx, "x", (event.x - r.x) / sx - timeline.frameWidth / 2, program.position)
-                            timeline.setParam(id, fx, "y", (event.y - r.y) / s - timeline.frameHeight / 2, program.position)
-                            timeline.selectIds([id])
-                            // Straight into typing, the placeholder selected.
-                            const layers = timeline.graphicLayers(id, program.position)
-                            if (layers.length > 0)
-                                textEditor.begin(id, layers[0])
-                        }
-                        Ui.tool = "select"
+                        shapeDraw = Qt.rect(event.x, event.y, 0, 0)
                         return
                     }
                     // A click on the picture picks the topmost clip there, as
@@ -714,6 +727,13 @@ Item {
                     // A copy: `r = shapeDraw` would follow the reset below.
                     const r = Qt.rect(shapeDraw.x, shapeDraw.y, shapeDraw.width, shapeDraw.height)
                     shapeDraw = Qt.rect(-1, -1, 0, 0)
+                    if (Ui.tool === "type") {
+                        if (r.width > 8)
+                            monitor.placeTitle(r.x + r.width / 2, r.y + r.height / 2, r.width)
+                        else
+                            monitor.placeTitle(r.x, r.y, 0)
+                        return
+                    }
                     if (Ui.tool.startsWith("mask")) {
                         monitor.colorMaskAt(r.x, r.y, r.width, r.height)
                         return
