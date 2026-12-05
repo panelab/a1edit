@@ -62,6 +62,17 @@ Item {
     property bool audioUnits: false      // Show Audio Time Units
     property var expanded: ({})          // properties twirled open to their graphs
     property var selectedEffect: null    // {clipId, index}: Remove Selected Effect, Effect Enabled
+    // Every picked effect (Cmd or Shift-click adds, as in Premiere), the
+    // last one also `selectedEffect`; Delete and Copy take them all.
+    property var selectedEffects: []
+    onSelectedEffectChanged: if (!selectedEffect) selectedEffects = []
+                             else if (!selectedEffects.some(e => e.clipId === selectedEffect.clipId && e.index === selectedEffect.index)) selectedEffects = [selectedEffect]
+    function isEffectPicked(clipId, index) { return selectedEffects.some(e => e.clipId === clipId && e.index === index) }
+    // The picked effects' indexes on the picked clip, for copy and delete.
+    function pickedIndexes() {
+        const pick = selectedEffect
+        return pick ? selectedEffects.filter(e => e.clipId === pick.clipId).map(e => e.index) : []
+    }
     // The effect heading's right-click menu: one for every heading.
     property Item menuHeader: null
     function openEffectMenu(header) {
@@ -130,9 +141,17 @@ Item {
     }
     function removeSelectedEffect() {
         const fx = selectedFx
-        if (!fx || fx.intrinsic)
+        if (!fx)
             return false
-        timeline.removeEffect(selectedEffect.clipId, fx.index)
+        const clip = timeline.clip(selectedEffect.clipId)
+        // The last ones first, so the indexes still point at theirs.
+        const doomed = pickedIndexes().filter(i => { const e = clip.effects.find(x => x.index === i); return e && !e.intrinsic }).sort((a, b) => b - a)
+        if (doomed.length === 0)
+            return false
+        timeline.beginGesture()
+        for (const i of doomed)
+            timeline.removeEffect(selectedEffect.clipId, i)
+        timeline.endGesture()
         selectedEffect = null
         return true
     }
@@ -1555,6 +1574,7 @@ Item {
 
     component BlockHeader: Rectangle {
         id: blockHeader
+        objectName: "effectBlockHeader"
         property string title
         property int indent: 0
         property bool fxEnabled: true
@@ -1584,7 +1604,7 @@ Item {
         signal toggled()
         signal reset()
         signal removed()
-        signal pickedRequested()
+        signal pickedRequested(int modifiers)
         width: parent ? parent.width : 0
         height: 28
         color: picked ? Qt.alpha(Style.accent, 0.25) : Style.panel
@@ -1604,7 +1624,7 @@ Item {
             onPressed: (event) => {
                 Ui.activePanel = "effectControls"
                 Ui.selectedKeys = []
-                blockHeader.pickedRequested()
+                blockHeader.pickedRequested(event.button === Qt.RightButton ? -1 : event.modifiers)
                 // Right-click: Premiere's effect menu (one, shared).
                 if (event.button === Qt.RightButton) {
                     controls.openEffectMenu(blockHeader)
@@ -1832,9 +1852,21 @@ Item {
         BlockHeader {
             title: block.fx.name || ""
             indent: block.fx.type === "colorMask" ? 40 : block.adjustment ? 26 : 0
-            picked: controls.selectedEffect !== null && controls.selectedEffect.clipId === block.clipId && controls.selectedEffect.index === block.fx.index
-            onPickedRequested: {
-                controls.selectedEffect = { clipId: block.clipId, index: block.fx.index }
+            picked: controls.isEffectPicked(block.clipId, block.fx.index)
+            onPickedRequested: (modifiers) => {
+                const me = { clipId: block.clipId, index: block.fx.index }
+                const already = controls.isEffectPicked(me.clipId, me.index)
+                if (modifiers >= 0 && (modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) && controls.selectedEffect && controls.selectedEffect.clipId === me.clipId) {
+                    // Cmd or Shift-click: in or out of the picked effects.
+                    const rest = controls.selectedEffects.filter(e => !(e.clipId === me.clipId && e.index === me.index))
+                    controls.selectedEffects = already ? rest : rest.concat([me])
+                    controls.selectedEffect = controls.selectedEffects.length > 0 ? controls.selectedEffects[controls.selectedEffects.length - 1] : null
+                    return
+                }
+                // A right-click on one of several picked keeps them all.
+                if (!(modifiers < 0 && already))
+                    controls.selectedEffects = [me]
+                controls.selectedEffect = me
                 // A Color panel mask shows in the Program Monitor.
                 if (block.fx.type === "colorMask")
                     Ui.pickMask(block.clipId, block.fx.index)
