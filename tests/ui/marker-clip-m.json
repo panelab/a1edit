@@ -1,0 +1,15 @@
+[
+ {"wait": 1500},
+ {"eval": "const id = timeline.topVideoClipAt(30); program.seek(30); timeline.selectIds([id]); Ui.activePanel = 'timeline'; timelinePanel.forceActiveFocus(); Ui.transitionClipboard = { id: id, linked: timeline.selection.slice() }; true"},
+ {"key": "M"},
+ {"wait": 200},
+ {"check": "timeline.clip(Ui.transitionClipboard.id).markers.length === 1 && timeline.markers.length === 0", "note": "M with a clip picked under the playhead adds a clip marker, not a sequence one"},
+ {"check": "timeline.selection.every(id => timeline.clip(id).markers.length === 1)", "note": "a linked pair gets one each"},
+ {"eval": "timeline.undo(); true"},
+ {"check": "timeline.selection.every(id => timeline.clip(id).markers.length === 0)", "note": "in one undo step"},
+ {"eval": "timeline.selectIds([]); true"},
+ {"key": "M"},
+ {"wait": 200},
+ {"check": "timeline.markers.length === 1", "note": "with nothing picked M adds a sequence marker"},
+ {"quit": 0}
+]

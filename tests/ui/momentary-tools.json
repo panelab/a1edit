@@ -1,0 +1,13 @@
+[
+ {"wait": 1500},
+ {"eval": "Ui.tool = 'select'; Ui.activePanel = 'timeline'; timelinePanel.forceActiveFocus(); true"},
+ {"key": "C", "hold": 500},
+ {"check": "Ui.tool === 'select'", "note": "holding C uses the Razor only while it's down: letting go brings Selection back"},
+ {"key": "C"},
+ {"wait": 100},
+ {"check": "Ui.tool === 'razor'", "note": "a tap switches for good"},
+ {"key": "V"},
+ {"wait": 100},
+ {"check": "Ui.tool === 'select'", "note": "and V goes back"},
+ {"quit": 0}
+]

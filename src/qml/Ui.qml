@@ -166,6 +166,10 @@ QtObject {
     function pickMask(clipId, effect, slot) { maskClip = clipId; maskEffect = effect; maskSlot = slot || 1 }
     property int projectBin: 0 // the bin open in the Project panel; imports land there  // Project panel keys: media paths, sequence://id, bin:id
     property var dragMedia: null
+    // Sequence markers picked on the Timeline's ruler (their frames): a
+    // click picks one, Shift or Cmd adds; Delete clears them, the color
+    // menu colors them all.
+    property var pickedMarkers: []
     // The timeline is drawing the dragged media as a ghost clip, so the
     // drag label hides, as Premiere's does.
     property bool dropPreview: false
