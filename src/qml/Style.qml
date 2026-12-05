@@ -172,6 +172,11 @@ QtObject {
         undo: { s: "M8 13 L3.5 8.5 L8 4 M3.5 8.5 H14 A6 6 0 0 1 14 20.5 H10", w: 2.2 },
         // The Program Monitor's rotate cursor: an arc around a corner with an
         // arrowhead at each end, as Premiere's.
+        // Text alignment, as the Properties panel's buttons draw it.
+        textLeft: { s: "M4 6 H20 M4 10 H14 M4 14 H20 M4 18 H12", w: 2 },
+        textCenter: { s: "M4 6 H20 M7 10 H17 M4 14 H20 M8 18 H16", w: 2 },
+        textRight: { s: "M4 6 H20 M10 10 H20 M4 14 H20 M12 18 H20", w: 2 },
+        textJustify: { s: "M4 6 H20 M4 10 H20 M4 14 H20 M4 18 H20", w: 2 },
         rotateCursor: { s: "M5.5 17.5 A12 12 0 0 1 17.5 5.5 M2.8 14.6 L5.5 17.5 L8.6 15 M14.6 2.8 L17.5 5.5 L15 8.6", w: 2 },
         redo: { s: "M16 13 L20.5 8.5 L16 4 M20.5 8.5 H10 A6 6 0 0 0 10 20.5 H14", w: 2.2 },
         wave: { s: "M3 12 H4.5 M7 8.5 V15.5 M10.5 5 V19 M14 8 V16 M17.5 10 V14 M21 12 H19.5", w: 2.2 },

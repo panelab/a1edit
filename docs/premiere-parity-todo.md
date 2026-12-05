@@ -132,7 +132,7 @@ Audio mixers
 Graphics / Lumetri / Project
 - [x] A86 Shape layer: Mask with Shape (and Invert; inverted Mask with Text fixed too)
 - [x] A87 Type tool drag makes a paragraph text box (lines wrap at the box, flush left)
-- [ ] A88 Properties panel: Text / Align / Appearance for graphics
+- [x] A88 Properties panel: Text / Align / Appearance for graphics (font, size, B/I/U, text align; layer align; fill, stroke, shadow)
 - [x] A89 Lumetri Vignette: Roundness
 - [x] A90 Lumetri Look preview with arrows (arrows apply the previous/next look; the Program Monitor previews it)
 - [x] A91 I / O while hover-scrubbing a thumbnail (already there, project-panel.json)
