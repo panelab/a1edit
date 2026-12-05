@@ -431,27 +431,27 @@ Item {
         radius: height / 2 > 8 ? 6 : 4
         color: comboMouse.pressed ? Style.pressed : comboMouse.containsMouse ? Style.hover : Style.gray(0.16)
         border.color: comboMouse.containsMouse ? Style.gray(0.50) : Style.gray(0.36)
-        Text {
+        // The mode's state as a small lamp before its name (green Read,
+        // amber Latch/Touch, red Write), the chevron always at the end.
+        Rectangle {
+            id: statusDot
+            visible: combo.hasStatus
             x: 7
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - 28
+            width: 6; height: 6; radius: 3
+            color: combo.status
+        }
+        Text {
+            x: combo.hasStatus ? 18 : 7
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width - x - 18
             text: combo.options[combo.current] || ""
             color: comboMouse.containsMouse ? Style.strong : Style.text
             font.family: Style.font
             font.pixelSize: Style.small
             elide: Text.ElideRight
         }
-        Rectangle {
-            visible: combo.hasStatus
-            anchors { right: parent.right; rightMargin: 3; verticalCenter: parent.verticalCenter }
-            width: combo.height - 6
-            height: width
-            radius: width / 2
-            color: combo.status
-            Icon { anchors.centerIn: parent; name: "check"; size: parent.width - 4; color: "white" }
-        }
         Icon {
-            visible: !combo.hasStatus
             anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
             name: "chevronDown"; size: 12; color: Style.text
         }
@@ -629,20 +629,18 @@ Item {
             anchors.margins: 4
             spacing: 3
 
-            // Effect inserts: five slots in Premiere's light box.
+            // Effect inserts: five slots, then the sends, in one dark well
+            // as current Premiere draws them.
             Rectangle {
+                id: slotBox
+                readonly property int row: 18
                 visible: mixer.showEffects && !mixer.clipMixer
                 Layout.fillWidth: true
-                Layout.preferredHeight: 5 * 16 + 4 + (strip.master || strip.submix ? 0 : 2 * 16 + 3)
+                Layout.preferredHeight: 5 * row + 4 + (strip.master || strip.submix ? 0 : 2 * row + 3)
                 radius: 5
-                border.color: "#8a8a8a"
-                gradient: Gradient {
-                    GradientStop { position: 0; color: "#b4b4b4" }
-                    GradientStop { position: 0.04; color: "#c6c6c6" }
-                    GradientStop { position: 0.96; color: "#bdbdbd" }
-                    GradientStop { position: 1; color: "#9c9c9c" }
-                }
-                opacity: strip.master ? 0.35 : 1
+                color: Style.gray(0.115)
+                border.color: Style.gray(0.27)
+                opacity: strip.master ? 0.4 : 1
                 Column {
                     anchors.fill: parent
                     anchors.margins: 2
@@ -656,42 +654,71 @@ Item {
                             readonly property bool bypassed: slot.effect !== "" && (strip.trackInfo.effectsOn || [])[index] === false
                             objectName: "mixerInsert" + index
                             width: parent.width
-                            height: 16
-                            Rectangle { visible: slot.index < 4; anchors.bottom: parent.bottom; width: parent.width; height: 1; color: "#afafaf" }
-                            Text {
-                                x: 3
+                            height: slotBox.row
+                            Rectangle {
+                                anchors { fill: parent; margins: 1 }
+                                radius: 3
+                                color: slotMouse.containsMouse ? Style.hover : "transparent"
+                            }
+                            Rectangle { visible: slot.index < 4; anchors.bottom: parent.bottom; x: 4; width: parent.width - 8; height: 1; color: Style.gray(0.19) }
+                            // A filled slot's lamp: lit while it plays, dark bypassed.
+                            Rectangle {
+                                visible: slot.effect !== ""
+                                x: 5
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width - 14
+                                width: 5; height: 5; radius: 2.5
+                                color: slot.bypassed ? Style.gray(0.35) : Style.accent
+                            }
+                            Text {
+                                x: slot.effect !== "" ? 14 : 6
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - x - 16
                                 text: slot.effect
                                 font.strikeout: slot.bypassed
-                                opacity: slot.bypassed ? 0.5 : 1
-                                color: "#111"
+                                opacity: slot.bypassed ? 0.55 : 1
+                                color: Style.strong
                                 font.family: Style.font
-                                font.pixelSize: 9
+                                font.pixelSize: Style.small
                                 elide: Text.ElideRight
                             }
                             Icon {
                                 visible: !strip.master
-                                anchors { right: parent.right; rightMargin: 2; verticalCenter: parent.verticalCenter }
-                                name: "cornerDown"
-                                size: 9
-                                color: "#6a6a6a"
+                                anchors { right: parent.right; rightMargin: 3; verticalCenter: parent.verticalCenter }
+                                name: "chevronDown"
+                                size: 10
+                                color: arrowMouse.containsMouse ? Style.strong : Style.textDim
                             }
+                            function openMenu() {
+                                slotMenu.slot = slot.index
+                                slotMenu.filled = slot.effect !== ""
+                                const fx = slotMenu.filled ? timeline.trackEffects(strip.trackIndex)[slot.index] : null
+                                const user = fx ? ((prefs.audioUserPresets || {})[fx.type] || []).map(p => ({ name: "★ " + p.name, values: p.values })) : []
+                                slotMenu.presets = fx ? audioTap.presets(fx.type).concat(user) : []
+                                slotMenu.popup(slot, 0, slot.height)
+                            }
+                            // An empty slot: a click picks its effect. A filled one:
+                            // double-click edits it (its window opens), the arrow
+                            // or a right-click gives its menu, as in Premiere.
                             MouseArea {
                                 id: slotMouse
+                                objectName: "mixerInsertArea"
                                 anchors.fill: parent
                                 enabled: !strip.master
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 hoverEnabled: true
-                                onClicked: {
-                                    slotMenu.slot = slot.index
-                                    slotMenu.filled = slot.effect !== ""
-                                    const fx = slotMenu.filled ? timeline.trackEffects(strip.trackIndex)[slot.index] : null
-                                    const user = fx ? ((prefs.audioUserPresets || {})[fx.type] || []).map(p => ({ name: "★ " + p.name, values: p.values })) : []
-                                    slotMenu.presets = fx ? audioTap.presets(fx.type).concat(user) : []
-                                    slotMenu.popup()
+                                onClicked: (event) => {
+                                    if (slot.effect === "" || event.button === Qt.RightButton)
+                                        slot.openMenu()
                                 }
-                                onDoubleClicked: if (slot.effect !== "") Ui.openTrackFx(strip.trackIndex, slot.index)
+                                onDoubleClicked: (event) => { if (slot.effect !== "" && event.button === Qt.LeftButton) Ui.openTrackFx(strip.trackIndex, slot.index) }
+                            }
+                            MouseArea {
+                                id: arrowMouse
+                                enabled: !strip.master
+                                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                                width: 16
+                                hoverEnabled: true
+                                onClicked: slot.openMenu()
                             }
                             PTip { text: slot.effect === "" ? qsTr("Effect Selection") : slot.bypassed ? qsTr("%1, bypassed (double-click to edit)").arg(slot.effect) : qsTr("%1 (double-click to edit)").arg(slot.effect); visible: slotMouse.containsMouse }
                         }
@@ -702,23 +729,23 @@ Item {
                     objectName: "mixerFxLatency"
                     // In the last slot's corner, while that slot is free.
                     visible: !strip.master && (strip.trackInfo.fxLatencyMs || 0) >= 0.05 && !(strip.trackInfo.effectNames || [])[4]
-                    anchors { right: parent.right; rightMargin: 14; top: parent.top; topMargin: 5 * 16 - 12 }
+                    anchors { right: parent.right; rightMargin: 18; top: parent.top; topMargin: 4 * slotBox.row + 2 + (slotBox.row - height) / 2 }
                     text: qsTr("%1 ms").arg(Number(strip.trackInfo.fxLatencyMs || 0).toFixed(1))
-                    color: "#555"
-                    font.pixelSize: 8
+                    color: Style.textDim
+                    font.pixelSize: 9
                     PTip { text: qsTr("Delay through this track's effects (compensated in playback)"); visible: latencyMouse.containsMouse }
                     MouseArea { id: latencyMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
                 }
                 // Sends: under the inserts, as in Premiere's box.
                 Rectangle {
                     visible: !strip.master && !strip.submix
-                    x: 0; y: 5 * 16 + 3
+                    x: 0; y: 5 * slotBox.row + 3
                     width: parent.width; height: 1
-                    color: "#5a5a5a"
+                    color: Style.gray(0.27)
                 }
                 Column {
                     visible: !strip.master && !strip.submix
-                    x: 2; y: 5 * 16 + 5
+                    x: 2; y: 5 * slotBox.row + 5
                     width: parent.width - 4
                     Repeater {
                         model: 2
@@ -728,27 +755,27 @@ Item {
                             readonly property var send: (strip.sends || [])[index] || ({ target: -1, level: 0, pre: false })
                             readonly property string targetName: send.target >= 0 && timeline.submixes[send.target] ? timeline.submixes[send.target].name : ""
                             width: parent.width
-                            height: 16
+                            height: slotBox.row
                             Text {
-                                x: 2
+                                x: 6
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: parent.width - 34
                                 text: sendRow.targetName !== "" ? (sendRow.send.pre ? "› " : "") + sendRow.targetName : ""
-                                color: "#111"
+                                color: Style.strong
                                 font.family: Style.font
-                                font.pixelSize: 9
+                                font.pixelSize: Style.small
                                 elide: Text.ElideRight
                             }
                             Text {
                                 visible: sendRow.targetName !== ""
-                                anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
                                 text: Number(sendRow.send.level).toFixed(1)
-                                color: "#174a8a"
-                                font.pixelSize: 9
+                                color: Style.accent
+                                font.pixelSize: Style.small
                             }
                             Icon {
                                 anchors { right: parent.right; rightMargin: 1; verticalCenter: parent.verticalCenter }
-                                name: "cornerDown"; size: 9; color: "#6a6a6a"
+                                name: "chevronDown"; size: 10; color: Style.textDim
                             }
                             MouseArea {
                                 id: sendMouse

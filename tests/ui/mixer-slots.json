@@ -1,0 +1,23 @@
+[
+ {"wait": 1500},
+ {"eval": "Ui.showPanel('mixer'); const tr = timeline.tracks.find(t => !t.video).index; Ui.transitionClipboard = { track: tr }; timeline.setTrackEffect(tr, 0, 'reverb'); true"},
+ {"wait": 500},
+ {"eval": "const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const s = all(mixerPanel, o => o.objectName === 'mixerInsert0' && o.visible && o.effect !== '', [])[0]; const s1 = all(mixerPanel, o => o.objectName === 'mixerInsert1' && o.visible, [])[0]; const p = s.mapToItem(null, s.width / 3, s.height / 2); const q = s.mapToItem(null, s.width - 6, s.height / 2); const r = s1.mapToItem(null, s1.width / 3, s1.height / 2); Ui.transitionClipboard.name = [p.x, p.y]; Ui.transitionClipboard.arrow = [q.x, q.y]; Ui.transitionClipboard.empty = [r.x, r.y]; s.effect"},
+ {"click": "Ui.transitionClipboard.name"},
+ {"wait": 400},
+ {"check": "Ui.openMenus === 0", "note": "a single click on a filled slot doesn't pop its menu (so a double-click can land)"},
+ {"doubleClick": "Ui.transitionClipboard.name"},
+ {"wait": 400},
+ {"check": "trackFxEditor.visible", "note": "double-clicking a filled slot opens its effect's window"},
+ {"eval": "trackFxEditor.close(); true"},
+ {"click": "Ui.transitionClipboard.arrow"},
+ {"wait": 300},
+ {"check": "Ui.openMenus === 1", "note": "its arrow opens the slot's menu"},
+ {"key": "Escape"},
+ {"wait": 200},
+ {"click": "Ui.transitionClipboard.empty"},
+ {"wait": 300},
+ {"check": "Ui.openMenus === 1", "note": "a click on an empty slot opens the effect menu at once"},
+ {"key": "Escape"},
+ {"quit": 0}
+]
