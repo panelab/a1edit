@@ -35,11 +35,16 @@ Menu {
     bottomMargin: 6
     readonly property real room: Overlay.overlay ? Overlay.overlay.height - topMargin - bottomMargin : 100000
     implicitHeight: Math.min(room, (contentItem ? contentItem.implicitHeight : 0) + topPadding + bottomPadding)
-    // Concentric corners: the sheet's radius (10) is the rows' (5) plus
-    // this inset.
-    padding: 5
-    // Submenus open flush against the parent's edge, aligned to the row.
-    overlap: 5
+    // Concentric corners: the sheet's radius is the rows' plus the side
+    // inset; a little more above and below so the first and last rows'
+    // highlight clears the curve, as native menus sit.
+    leftPadding: Style.menuInsetX
+    rightPadding: Style.menuInsetX
+    topPadding: Style.menuInsetY
+    bottomPadding: Style.menuInsetY
+    // Submenus open flush against the parent's edge, their first row level
+    // with the row that opened them.
+    overlap: Style.menuInsetX
     font.family: Style.font
     font.pixelSize: Style.menuFont
     delegate: PMenuItem {}

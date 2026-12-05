@@ -12257,6 +12257,123 @@ private slots:
         QCOMPARE(clip->markers[0].frame, qint64(std::llround(state.usToFramesF(500000))));
     }
 
+    // The Pen's Bezier handles: kept in the points string, drawn as their
+    // own cubics, a smooth path's curve unchanged when its handles are made
+    // explicit, and a point added on a curve not bending it.
+    void penMaskHandles()
+    {
+        using namespace maskshape;
+        QCOMPARE(parseHandles("0,0;1,0;1,1"), QVector<QPointF>());
+        const QVector<QPointF> h = parseHandles("0,0,-0.1,0,0.1,0;1,0;1,1,0,0.2,0,-0.2");
+        QCOMPARE(int(h.size()), 6);
+        QCOMPARE(h[1], QPointF(0.1, 0));
+        QCOMPARE(h[2], QPointF(0, 0)); // a point without handles is a corner
+        QCOMPARE(h[5], QPointF(0, -0.2));
+        QCOMPARE(parsePoints("0,0,-0.1,0,0.1,0;1,0;1,1,0,0.2,0,-0.2").size(), 3);
+        const QVector<QPointF> pts{{-0.5, -0.5}, {0.5, -0.4}, {0.4, 0.5}, {-0.4, 0.3}};
+        const QVector<QPointF> smooth = smoothHandles(pts);
+        QCOMPARE(parseHandles(formatPoints(pts, smooth)).size(), smooth.size());
+        QCOMPARE(formatPoints(pts, {}), formatPoints(pts)); // no handles: the old text
+        const QRectF box(20, 10, 160, 80);
+        const auto cover = [&](const QVector<QPointF> &p, const QVector<QPointF> &hs) {
+            return coverage(Bezier, box, 0, 0, 0, p, QSizeF(200, 100), QSize(200, 100), hs);
+        };
+        const auto differing = [](const QImage &a, const QImage &b) {
+            int n = 0;
+            for (int y = 0; y < a.height(); ++y)
+                for (int x = 0; x < a.width(); ++x)
+                    n += std::abs(qGray(a.pixel(x, y)) - qGray(b.pixel(x, y))) > 64;
+            return n;
+        };
+        const QImage curve = cover(pts, {});
+        QVERIFY(differing(curve, cover(pts, smooth)) <= 4);
+        // All handles zero: straight sides, the polygon.
+        const QImage straight = coverage(Polygon, box, 0, 0, 0, pts, QSizeF(200, 100), QSize(200, 100));
+        QVERIFY(differing(straight, cover(pts, QVector<QPointF>(8, QPointF()))) <= 4);
+        QVERIFY(differing(straight, curve) > 50);
+        // Split a segment at its middle: same outline, one point more.
+        const Split split = splitSegment(pts, smooth, 1, 0.5);
+        QVector<QPointF> more = pts, moreHandles = smooth;
+        moreHandles[3] = split.prevOut;
+        moreHandles[4] = split.nextIn;
+        more.insert(2, split.point);
+        moreHandles.insert(4, split.out);
+        moreHandles.insert(4, split.in);
+        QVERIFY(differing(curve, cover(more, moreHandles)) <= 4);
+        int segment = -1;
+        double t = 0;
+        nearestOnPath(pts, smooth, split.point, box.size(), &segment, &t);
+        QCOMPARE(segment, 1);
+        QVERIFY(std::abs(t - 0.5) < 0.02);
+
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        MediaPool pool;
+        pool.load({m_colors}, {});
+        Timeline timeline(&pool);
+        const int id = timeline.placeMedia(m_colors, 0).first().toInt();
+        // A pen path: a corner, a pulled smooth point, two corners.
+        QVariantList drawn;
+        drawn << QVariantMap{{"x", 0.3}, {"y", 0.3}, {"hx", 0.0}, {"hy", 0.0}}
+              << QVariantMap{{"x", 0.7}, {"y", 0.3}, {"hx", 0.0}, {"hy", 0.1}}
+              << QVariantMap{{"x", 0.7}, {"y", 0.7}, {"hx", 0.0}, {"hy", 0.0}}
+              << QVariantMap{{"x", 0.3}, {"y", 0.7}, {"hx", 0.0}, {"hy", 0.0}};
+        QVERIFY(timeline.setMaskPoints(id, 0, drawn, Bezier));
+        QVariantMap outline = timeline.maskOutline(id, 0);
+        QVERIFY(outline.value("curved").toBool());
+        QVariantList points = outline.value("points").toList();
+        QCOMPARE(points.size(), 4);
+        QVERIFY(points[0].toMap().value("corner").toBool());
+        QVERIFY(!points[1].toMap().value("corner").toBool());
+        const auto tip = [&](int i, const char *side) {
+            const QVariantMap m = timeline.maskOutline(id, 0).value("points").toList()[i].toMap().value(side).toMap();
+            return QPointF(m.value("x").toDouble(), m.value("y").toDouble());
+        };
+        const auto at = [&](int i) {
+            const QVariantMap m = timeline.maskOutline(id, 0).value("points").toList()[i].toMap();
+            return QPointF(m.value("x").toDouble(), m.value("y").toDouble());
+        };
+        QVERIFY(std::abs(tip(1, "out").y() - 0.4) < 1e-3);
+        QVERIFY(std::abs(tip(1, "in").y() - 0.2) < 1e-3); // mirrored
+        // Smooth: dragging the out handle turns the in one, keeping its length.
+        const int undoBefore = timeline.undoStack()->count();
+        QVERIFY(timeline.setMaskHandle(id, 0, 1, 1, 0.78, 0.32, 1000, 1000, -1, 1, 0));
+        QVERIFY(timeline.setMaskHandle(id, 0, 1, 1, 0.8, 0.3, 1000, 1000, -1, 1, 0)); // a drag: one step
+        QCOMPARE(timeline.undoStack()->count(), undoBefore + 1);
+        QPointF out = tip(1, "out") - at(1), in = tip(1, "in") - at(1);
+        QVERIFY(std::abs(out.x() - 0.1) < 1e-3 && std::abs(out.y()) < 1e-3);
+        QVERIFY(std::abs(in.x() + 0.1) < 1e-3 && std::abs(in.y()) < 1e-3);
+        // Alt: this handle alone.
+        QVERIFY(timeline.setMaskHandle(id, 0, 1, 1, 0.7, 0.45, 1000, 1000, -1, 1, 1));
+        in = tip(1, "in") - at(1);
+        QVERIFY(std::abs(in.x() + 0.1) < 1e-3);
+        // Alt-click: smooth to corner and back.
+        QVERIFY(timeline.convertMaskPoint(id, 0, 1));
+        QVERIFY(timeline.maskOutline(id, 0).value("points").toList()[1].toMap().value("corner").toBool());
+        QVERIFY(timeline.convertMaskPoint(id, 0, 1));
+        QVERIFY(!timeline.maskOutline(id, 0).value("points").toList()[1].toMap().value("corner").toBool());
+        // A point added on the curve keeps it and its handles; moving a point
+        // brings its handles along; deleting it takes them.
+        QVERIFY(timeline.insertMaskPoint(id, 0, 0.5, 0.3));
+        QCOMPARE(timeline.maskOutline(id, 0).value("points").toList().size(), 5);
+        const QPointF before = tip(2, "out") - at(2);
+        QVERIFY(timeline.moveMaskPoint(id, 0, 2, 0.75, 0.32));
+        QVERIFY(std::abs((tip(2, "out") - at(2) - before).manhattanLength()) < 1e-3);
+        QVERIFY(timeline.removeMaskPoint(id, 0, 1));
+        QCOMPARE(timeline.maskOutline(id, 0).value("points").toList().size(), 4);
+        QCOMPARE(int(parseHandles(timeline.state().find(id)->effects[1].strings.value("maskPoints").toString()).size()), 8);
+        // A path drawn without handles is still the old smooth curve, its
+        // handles made its own (unchanged) by the first handle edit.
+        QVariantList clicks;
+        for (const QPointF &p : {QPointF(0.3, 0.3), QPointF(0.7, 0.35), QPointF(0.65, 0.7), QPointF(0.35, 0.65)})
+            clicks << QVariantMap{{"x", p.x()}, {"y", p.y()}};
+        QVERIFY(timeline.setMaskPoints(id, 0, clicks, Bezier));
+        QVERIFY(parseHandles(timeline.state().find(id)->effects[1].strings.value("maskPoints").toString()).isEmpty());
+        const QPointF smoothTip = tip(0, "out");
+        QVERIFY(timeline.setMaskHandle(id, 0, 0, 1, smoothTip.x(), smoothTip.y()));
+        QVERIFY(std::abs((tip(1, "in") - at(1)).manhattanLength()) > 1e-3); // the neighbour's own curve kept
+    }
+
     void severalMasksAddUp()
     {
         // Mask (2) on the same effect: read with the first, and the

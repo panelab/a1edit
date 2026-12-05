@@ -645,6 +645,26 @@ Item {
                             Ui.dragProxy.y = q.y - Ui.dragProxy.height / 2
                         }
                     }
+                    // The mask Pen's first point was put by this press: a drag
+                    // pulls its handles, as for every later point.
+                    if (pressed && maskOverlay.drawing && maskOverlay.drawn.length === 1 && (Ui.tool === "opacityPen" || Ui.tool === "maskPen")) {
+                        let dx = event.x - pressAt.x, dy = event.y - pressAt.y
+                        if (Math.hypot(dx, dy) >= 3) {
+                            if (event.modifiers & Qt.ShiftModifier) {
+                                const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), l = Math.hypot(dx, dy)
+                                dx = Math.cos(a) * l; dy = Math.sin(a) * l
+                            }
+                            const first = Object.assign({}, maskOverlay.drawn[0])
+                            const tip = maskOverlay.toLayer(pressAt.x + dx, pressAt.y + dy)
+                            first.hx = tip.x - first.x
+                            first.hy = tip.y - first.y
+                            first.ix = -first.hx
+                            first.iy = -first.hy
+                            maskOverlay.drawn = [first]
+                            maskOverlay.penPulling = true
+                        }
+                        return
+                    }
                     if (monitor.penDragging && pressed) {
                         // A drag pulls the point's handles: a smooth point.
                         const pts = monitor.penPoints.slice()
@@ -668,6 +688,7 @@ Item {
                     }
                 }
                 onReleased: {
+                    maskOverlay.penPulling = false
                     if (monitor.penDragging) {
                         monitor.penDragging = false
                         return
@@ -1681,6 +1702,33 @@ Item {
                 property var drawn: []
                 property int dragPoint: -1
                 property point dragAt
+                // The vertex last pressed: its handles (and the facing ones of
+                // its neighbours) show, as Illustrator shows a picked anchor's.
+                property int selectedPoint: -1
+                onSlotChanged: selectedPoint = -1
+                onSelectedPointChanged: canvas.requestPaint()
+                // The Pen while drawing: the pointer (for the segment to it),
+                // whether a press is pulling the last point's handles.
+                property point hoverAt: Qt.point(-1, -1)
+                property bool penPulling: false
+                // A handle tip `side` (0 in, 1 out) of shown vertex `i`, in
+                // this item's pixels; null when it has none to show.
+                function handleTip(i, side) {
+                    const p = (info.points || [])[i]
+                    if (!p || !info.curved || !p.in)
+                        return null
+                    const t = side === 0 ? p.in : p.out
+                    const a = toView(p.x, p.y), b = toView(t.x, t.y)
+                    return Math.hypot(b.x - a.x, b.y - a.y) < 0.5 ? null : b
+                }
+                // The handles on show: the picked vertex's both, the in of the
+                // next and the out of the one before.
+                function shownHandles() {
+                    const n = (info.points || []).length, i = selectedPoint
+                    if (i < 0 || i >= n)
+                        return []
+                    return [[i, 0], [i, 1], [(i + 1) % n, 0], [(i - 1 + n) % n, 1]]
+                }
                 // A drag on the mask (a vertex, its inside, the center, the
                 // feather or expansion handle): edits land at most once a
                 // frame, the whole drag one undo step.
@@ -1834,13 +1882,27 @@ Item {
                     const lx = c * px - sn * py + g.ax, ly = sn * px + c * py + g.ay
                     return Qt.point(lx / g.w + 0.5, ly / g.h + 0.5)
                 }
+                // Every point goes with its handles (zero for a clicked corner),
+                // so clicks draw straight sides and drags curves, as the Pen
+                // does in Illustrator.
                 function finishDrawing() {
                     if (drawn.length >= 3)
-                        timeline.setMaskPoints(clipId, program.position, drawn.map(p => ({ x: p.x, y: p.y })), 4, effect, slot)
+                        timeline.setMaskPoints(clipId, program.position,
+                                               drawn.map(p => ({ x: p.x, y: p.y, hx: p.hx || 0, hy: p.hy || 0, ix: p.ix || 0, iy: p.iy || 0 })),
+                                               4, effect, slot)
                     Ui.maskDrawClip = 0
                 }
                 Keys.onReturnPressed: finishDrawing()
+                Keys.onEnterPressed: finishDrawing()
                 Keys.onEscapePressed: Ui.maskDrawClip = 0
+                // Backspace takes the last point back while drawing.
+                Keys.onPressed: (event) => {
+                    if (drawing && (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) && drawn.length > 0) {
+                        drawn = drawn.slice(0, -1)
+                        canvas.requestPaint()
+                        event.accepted = true
+                    }
+                }
                 Canvas {
                     id: canvas
                     // 1 x 1 while hidden, as the motion path's canvas.
@@ -1866,7 +1928,42 @@ Item {
                             ctx.stroke()
                         }
                         if (o.drawing) {
-                            line(o.drawn, false)
+                            const d = o.drawn
+                            const v = (p, dx, dy) => o.toView(p.x + (dx || 0), p.y + (dy || 0))
+                            if (d.length > 0) {
+                                ctx.beginPath()
+                                const first = v(d[0])
+                                ctx.moveTo(first.x, first.y)
+                                for (let i = 1; i < d.length; ++i) {
+                                    const a = d[i - 1], b = d[i]
+                                    const c1 = v(a, a.hx, a.hy), c2 = v(b, b.ix, b.iy), e = v(b)
+                                    ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, e.x, e.y)
+                                }
+                                ctx.stroke()
+                                // The segment the next click would add, dashed.
+                                if (!o.penPulling && o.hoverAt.x >= 0) {
+                                    const last = d[d.length - 1], c1 = v(last, last.hx, last.hy), q = v(last)
+                                    ctx.setLineDash([4, 3])
+                                    ctx.beginPath()
+                                    ctx.moveTo(q.x, q.y)
+                                    ctx.bezierCurveTo(c1.x, c1.y, o.hoverAt.x, o.hoverAt.y, o.hoverAt.x, o.hoverAt.y)
+                                    ctx.stroke()
+                                    ctx.setLineDash([])
+                                }
+                                // The last point's handles while it's pulled.
+                                const last = d[d.length - 1]
+                                if (last.hx || last.hy || last.ix || last.iy) {
+                                    const q = v(last), h1 = v(last, last.hx, last.hy), h0 = v(last, last.ix, last.iy)
+                                    ctx.lineWidth = 1
+                                    ctx.beginPath()
+                                    ctx.moveTo(h0.x, h0.y); ctx.lineTo(q.x, q.y); ctx.lineTo(h1.x, h1.y)
+                                    ctx.stroke()
+                                    ctx.fillStyle = "white"
+                                    for (const h of [h0, h1]) {
+                                        ctx.beginPath(); ctx.arc(h.x, h.y, 3.5, 0, 2 * Math.PI); ctx.fill(); ctx.stroke()
+                                    }
+                                }
+                            }
                             return
                         }
                         const pts = o.viewOutline
@@ -1896,28 +1993,103 @@ Item {
                             ctx.stroke()
                             ctx.setLineDash([])
                         }
+                        // The picked vertex's curve handles: a line to each tip
+                        // and a round knob, Illustrator's look.
+                        const shown = o.shownHandles()
+                        ctx.lineWidth = 1
+                        ctx.strokeStyle = "#f5c518"
+                        ctx.fillStyle = "white"
+                        for (const [i, side] of shown) {
+                            const tip = o.handleTip(i, side)
+                            if (!tip)
+                                continue
+                            const p = o.info.points[i], a = o.toView(p.x, p.y)
+                            ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(tip.x, tip.y); ctx.stroke()
+                            ctx.beginPath(); ctx.arc(tip.x, tip.y, 3.5, 0, 2 * Math.PI); ctx.fill(); ctx.stroke()
+                        }
                     }
                 }
-                // Drawing: every click adds a point.
+                // Drawing, as Illustrator's Pen: a click puts a corner, a drag
+                // pulls the point's handles out both ways (Alt then bends the
+                // out handle alone, Shift keeps it to 45 degrees); clicking the
+                // first point closes the path, as does Enter or a double-click;
+                // Backspace takes the last point back, Esc gives up.
                 MouseArea {
+                    id: penArea
+                    objectName: "maskPenArea"
                     anchors.fill: parent
                     visible: maskOverlay.drawing
+                    hoverEnabled: true
+                    readonly property bool overFirst: {
+                        const d = maskOverlay.drawn
+                        if (d.length < 3 || maskOverlay.hoverAt.x < 0)
+                            return false
+                        const first = maskOverlay.toView(d[0].x, d[0].y)
+                        return Math.hypot(first.x - maskOverlay.hoverAt.x, first.y - maskOverlay.hoverAt.y) < 8
+                    }
                     cursorShape: Qt.CrossCursor
-                    onClicked: (event) => {
+                    property point pressAt
+                    onExited: { maskOverlay.hoverAt = Qt.point(-1, -1); canvas.requestPaint() }
+                    onPressed: (event) => {
                         maskOverlay.forceActiveFocus()
-                        const p = maskOverlay.toLayer(event.x, event.y)
-                        if (maskOverlay.drawn.length >= 3) {
-                            const first = maskOverlay.toView(maskOverlay.drawn[0].x, maskOverlay.drawn[0].y)
-                            if (Math.hypot(first.x - event.x, first.y - event.y) < 8) {
-                                maskOverlay.finishDrawing()
-                                return
-                            }
+                        maskOverlay.hoverAt = Qt.point(event.x, event.y)
+                        if (overFirst) {
+                            maskOverlay.finishDrawing()
+                            return
                         }
-                        maskOverlay.drawn = maskOverlay.drawn.concat([p])
+                        const p = maskOverlay.toLayer(event.x, event.y)
+                        maskOverlay.drawn = maskOverlay.drawn.concat([{ x: p.x, y: p.y, hx: 0, hy: 0, ix: 0, iy: 0 }])
+                        pressAt = Qt.point(event.x, event.y)
+                        maskOverlay.penPulling = true
                         canvas.showing = true
                         canvas.requestPaint()
                     }
-                    onDoubleClicked: maskOverlay.finishDrawing()
+                    onPositionChanged: (event) => {
+                        maskOverlay.hoverAt = Qt.point(event.x, event.y)
+                        if (!pressed || !maskOverlay.penPulling || maskOverlay.drawn.length === 0) {
+                            canvas.requestPaint()
+                            return
+                        }
+                        let dx = event.x - pressAt.x, dy = event.y - pressAt.y
+                        if (Math.hypot(dx, dy) < 3) {
+                            dx = 0; dy = 0
+                        } else if (event.modifiers & Qt.ShiftModifier) {
+                            const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), l = Math.hypot(dx, dy)
+                            dx = Math.cos(a) * l; dy = Math.sin(a) * l
+                        }
+                        const d = maskOverlay.drawn.slice()
+                        const last = Object.assign({}, d[d.length - 1])
+                        const tip = maskOverlay.toLayer(pressAt.x + dx, pressAt.y + dy)
+                        last.hx = tip.x - last.x
+                        last.hy = tip.y - last.y
+                        if (!(event.modifiers & Qt.AltModifier)) {
+                            last.ix = -last.hx
+                            last.iy = -last.hy
+                        }
+                        d[d.length - 1] = last
+                        maskOverlay.drawn = d
+                        canvas.requestPaint()
+                    }
+                    onReleased: maskOverlay.penPulling = false
+                    onDoubleClicked: {
+                        // The double-click's second press added a point on the last.
+                        const d = maskOverlay.drawn
+                        if (d.length >= 2) {
+                            const a = maskOverlay.toView(d[d.length - 1].x, d[d.length - 1].y), b = maskOverlay.toView(d[d.length - 2].x, d[d.length - 2].y)
+                            if (Math.hypot(a.x - b.x, a.y - b.y) < 4)
+                                maskOverlay.drawn = d.slice(0, -1)
+                        }
+                        maskOverlay.finishDrawing()
+                    }
+                }
+                // The first point grows a ring while the pointer is on it: a
+                // click there closes the path.
+                Rectangle {
+                    visible: penArea.visible && penArea.overFirst
+                    readonly property point at: maskOverlay.drawn.length > 0 ? maskOverlay.toView(maskOverlay.drawn[0].x, maskOverlay.drawn[0].y) : Qt.point(-100, -100)
+                    x: at.x - 8; y: at.y - 8; width: 16; height: 16; radius: 8
+                    color: "transparent"; border.color: "#f5c518"; border.width: 1.5
+                    z: 2
                 }
                 Repeater {
                     model: maskOverlay.drawing ? maskOverlay.drawn : []
@@ -1943,6 +2115,29 @@ Item {
                     property string what: "" // "point", "move", "feather", "expansion"
                     property point start
                     property point startCenter
+                    property int handlePoint: -1
+                    property int handleSide: 0
+                    property bool pulled: false
+                    // The handle knob under (x, y), as [vertex, side], or null.
+                    function hitHandle(x, y) {
+                        for (const [i, side] of maskOverlay.shownHandles()) {
+                            const tip = maskOverlay.handleTip(i, side)
+                            if (tip && Math.hypot(tip.x - x, tip.y - y) <= 6)
+                                return [i, side]
+                        }
+                        return null
+                    }
+                    // An ellipse becomes a path of eight points before one of
+                    // its four shown vertices is edited: shown vertex `i`
+                    // is then point 2i.
+                    function makePath(i) {
+                        const o = maskOverlay
+                        if (o.info.shape !== 1)
+                            return i
+                        const pt = o.info.points[i]
+                        timeline.moveMaskPoint(o.clipId, program.position, i, pt.x, pt.y, o.geo.w, o.geo.h, o.effect, o.slot)
+                        return i * 2
+                    }
                     function hitPoint(x, y) {
                         const pts = maskOverlay.info.points || []
                         for (let i = 0; i < pts.length; ++i) {
@@ -1956,12 +2151,34 @@ Item {
                         const o = maskOverlay
                         what = ""
                         const cmd = (event.modifiers & Qt.ControlModifier) !== 0
+                        const handle = !cmd ? hitHandle(event.x, event.y) : null
+                        if (handle) {
+                            what = "handle"
+                            o.beginDrag()
+                            handlePoint = makePath(handle[0])
+                            handleSide = handle[1]
+                            o.selectedPoint = handlePoint
+                            return
+                        }
                         const point = hitPoint(event.x, event.y)
                         if (point >= 0 && cmd) {
                             timeline.removeMaskPoint(o.clipId, program.position, point, o.effect, o.slot)
+                            o.selectedPoint = -1
+                            return
+                        }
+                        // Alt on a vertex: a click turns it corner <-> smooth,
+                        // a drag pulls new handles out of it.
+                        if (point >= 0 && (event.modifiers & Qt.AltModifier)) {
+                            what = "altPoint"
+                            o.beginDrag()
+                            handlePoint = makePath(point)
+                            start = Qt.point(event.x, event.y)
+                            pulled = false
+                            o.selectedPoint = handlePoint
                             return
                         }
                         if (point >= 0) {
+                            o.selectedPoint = o.info.shape === 1 ? point * 2 : point
                             what = "point"
                             o.beginDrag()
                             // An ellipse becomes eight points the first time a
@@ -1975,6 +2192,7 @@ Item {
                             o.dragAt = q
                             return
                         }
+                        o.selectedPoint = -1
                         const near = (item) => item.visible && Math.abs(item.x + item.width / 2 - event.x) <= 8 && Math.abs(item.y + item.height / 2 - event.y) <= 8
                         if (edgeHandles.visible && near(featherHandle)) { what = "feather"; o.beginDrag(); return }
                         if (edgeHandles.visible && near(expansionHandle)) { what = "expansion"; o.beginDrag(); return }
@@ -2008,6 +2226,25 @@ Item {
                             return
                         const clip = o.clipId, index = o.fxIndex, fx = o.effect, w = o.geo.w, h = o.geo.h, slot = o.slot
                         const key = (k) => Ui.maskKey(slot, k)
+                        if (what === "handle" || what === "altPoint") {
+                            if (what === "altPoint" && !pulled && Math.hypot(event.x - start.x, event.y - start.y) < 3)
+                                return
+                            pulled = true
+                            const pt = o.info.points[handlePoint] || o.info.points[0]
+                            const a = o.toView(pt.x, pt.y)
+                            let dx = event.x - a.x, dy = event.y - a.y
+                            if (event.modifiers & Qt.ShiftModifier) {
+                                const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), l = Math.hypot(dx, dy)
+                                dx = Math.cos(ang) * l; dy = Math.sin(ang) * l
+                            }
+                            const tip = o.toLayer(a.x + dx, a.y + dy)
+                            const side = what === "altPoint" ? 1 : handleSide
+                            const mode = what === "altPoint" ? 2 : (event.modifiers & Qt.AltModifier) ? 1 : 0
+                            const point = handlePoint
+                            o.queue(() => timeline.setMaskHandle(clip, program.position, point, side, tip.x, tip.y, w, h, fx, slot, mode))
+                            canvas.requestPaint()
+                            return
+                        }
                         if (what === "point") {
                             o.dragAt = Qt.point(event.x, event.y)
                             const p = o.toLayer(event.x, event.y), point = o.dragPoint
@@ -2038,6 +2275,10 @@ Item {
                         canvas.requestPaint()
                     }
                     function finish() {
+                        // An Alt-click that didn't drag: corner <-> smooth, in
+                        // the same undo step as the conversion to a path.
+                        if (what === "altPoint" && !pulled)
+                            timeline.convertMaskPoint(maskOverlay.clipId, program.position, handlePoint, maskOverlay.effect, maskOverlay.slot)
                         if (maskOverlay.dragging)
                             maskOverlay.endDrag()
                         maskOverlay.dragPoint = -1
@@ -2058,7 +2299,8 @@ Item {
                         readonly property point at: maskOverlay.dragPoint >= 0 && editMouse.what === "point" && (maskOverlay.info.shape === 1 ? index * 2 : index) === maskOverlay.dragPoint && maskOverlay.dragging
                                                     ? maskOverlay.dragAt : point ? maskOverlay.toView(point.x, point.y) : Qt.point(-100, -100)
                         x: at.x - 4.5; y: at.y - 4.5; width: 9; height: 9
-                        color: pointHover.containsMouse ? "#f5c518" : "white"
+                        // Filled when picked, as Illustrator fills a selected anchor.
+                        color: pointHover.containsMouse || maskOverlay.selectedPoint === index ? "#f5c518" : "white"
                         border.color: "#f5c518"
                         border.width: 1.5
                         MouseArea {

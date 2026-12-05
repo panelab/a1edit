@@ -1576,7 +1576,7 @@ namespace {
 void maskKey(QDataStream &out, const Pass::Mask &mask)
 {
     out << mask.shape << mask.rect << mask.rotation << mask.expansion << mask.feather << mask.opacity << mask.invert << mask.points
-        << mask.layerSize << quint32(mask.more.size());
+        << mask.handles << mask.layerSize << quint32(mask.more.size());
     for (const Pass::Mask &other : mask.more)
         maskKey(out, other);
 }
@@ -1613,7 +1613,7 @@ QImage drawCoverage(const Pass::Mask &mask, QSize size)
     const QSizeF layer = mask.layerSize.isEmpty() ? QSizeF(size) : mask.layerSize;
     const QRectF box(mask.rect.x() * layer.width(), mask.rect.y() * layer.height(), mask.rect.width() * layer.width(),
                      mask.rect.height() * layer.height());
-    QImage cover = maskshape::coverage(mask.shape, box, mask.rotation, mask.expansion, mask.feather, mask.points, layer, size)
+    QImage cover = maskshape::coverage(mask.shape, box, mask.rotation, mask.expansion, mask.feather, mask.points, layer, size, mask.handles)
                        .convertToFormat(QImage::Format_Grayscale8);
     const double opacity = std::clamp(mask.opacity, 0.0, 1.0);
     for (int y = 0; y < cover.height(); ++y) {
@@ -1728,8 +1728,11 @@ void readSlot(const Effect &effect, int slot, double time, QSizeF layerSize, Pas
     mask->rotation = effect.param(key("Rotation"), time);
     mask->invert = effect.param(key("Invert"), time) >= 0.5;
     mask->layerSize = layerSize;
-    if (mask->shape >= maskshape::Polygon)
-        mask->points = maskshape::parsePoints(effect.strings.value(key("Points")).toString());
+    if (mask->shape >= maskshape::Polygon) {
+        const QString text = effect.strings.value(key("Points")).toString();
+        mask->points = maskshape::parsePoints(text);
+        mask->handles = maskshape::parseHandles(text);
+    }
 }
 }
 

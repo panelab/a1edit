@@ -654,8 +654,10 @@ public:
     // Picks a mask shape (1 ellipse, 2 rectangle, 3 polygon, 4 path, 0
     // none), polygons and paths starting from the box's corners.
     Q_INVOKABLE bool setMaskShape(int id, qint64 frame, int shape, int effect = -1, int mask = 1);
-    // A drawn path: `points` in the layer's fractions; the mask's box is
-    // fitted around them. One undo step.
+    // A drawn path: `points` in the layer's fractions ({x, y}, with the
+    // Pen's handles as offsets: `hx, hy` out and `ix, iy` in, the in the
+    // out mirrored when left out); the mask's box is fitted around them.
+    // One undo step.
     Q_INVOKABLE bool setMaskPoints(int id, qint64 frame, const QVariantList &points, int shape, int effect = -1, int mask = 1);
     // Moves one polygon or path point to (u, v), layer fractions.
     Q_INVOKABLE bool moveMaskPoint(int id, qint64 frame, int point, double u, double v, double w = 1000, double h = 1000, int effect = -1, int mask = 1);
@@ -664,6 +666,15 @@ public:
     // in Premiere. Removing one keeps at least three.
     Q_INVOKABLE bool insertMaskPoint(int id, qint64 frame, double u, double v, double w = 1000, double h = 1000, int effect = -1, int mask = 1);
     Q_INVOKABLE bool removeMaskPoint(int id, qint64 frame, int point, int effect = -1, int mask = 1);
+    // Pen handles, as in Illustrator: point `point`'s in (side 0) or out
+    // (side 1) handle with its tip dragged to (u, v), layer fractions.
+    // `mode` 0 keeps a smooth point smooth (the other handle turns to stay
+    // in line), 1 moves this handle alone (Alt), 2 pulls both out alike
+    // (dragging handles out of a corner). A drag merges into one undo step.
+    Q_INVOKABLE bool setMaskHandle(int id, qint64 frame, int point, int side, double u, double v, double w = 1000, double h = 1000,
+                                   int effect = -1, int mask = 1, int mode = 0);
+    // Alt-click a point: a smooth point becomes a corner, a corner smooth.
+    Q_INVOKABLE bool convertMaskPoint(int id, qint64 frame, int point, int effect = -1, int mask = 1);
     // `effect` in the mask calls: the effect whose mask (an index; -1 for
     // Opacity's). Lumetri Color has one too. `mask`: which of its masks,
     // 1 to effects::kMaxMasks (Mask (1), (2)...).
