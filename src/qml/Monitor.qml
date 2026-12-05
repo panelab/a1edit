@@ -2758,7 +2758,20 @@ Item {
                         height: 16
                         hoverEnabled: true
                         preventStealing: true
-                        cursorShape: Qt.CrossCursor
+                        // Premiere's curved rotate cursor: the system one hidden,
+                        // the arc drawn at the pointer, turned to face this corner.
+                        cursorShape: containsMouse || pressed ? Qt.BlankCursor : Qt.ArrowCursor
+                        Item {
+                            objectName: "rotateCursor"
+                            visible: parent.containsMouse || parent.pressed
+                            x: parent.mouseX - 11
+                            y: parent.mouseY - 11
+                            width: 22; height: 22
+                            z: 10
+                            rotation: (parent.modelData[0] ? (parent.modelData[1] ? 180 : 90) : (parent.modelData[1] ? 270 : 0)) + overlay.bounds.rotation
+                            Icon { anchors.centerIn: parent; name: "rotateCursor"; size: 22; color: "black"; scale: 1.18; opacity: 0.7 }
+                            Icon { anchors.centerIn: parent; name: "rotateCursor"; size: 22; color: "white" }
+                        }
                         property real startAngle
                         property real startRotation
                         function angle(p) {

@@ -1,0 +1,10 @@
+[
+ {"wait": 1500},
+ {"eval": "program.seek(10); const id = timeline.topVideoClipAt(10); timeline.setParam(id, timeline.clip(id).effects.find(e => e.type === 'motion').index, 'scale', 50, 10); timeline.selectIds([id]); Ui.transitionClipboard = {}; Ui.transitionClipboard.all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; true"},
+ {"wait": 400},
+ {"eval": "const C = Ui.transitionClipboard; const z = C.all(programPanel, o => o.objectName === 'rotateZone' && o.visible, [])[3]; const p = z.mapToItem(null, z.width / 2, z.height / 2); C.zone = [p.x, p.y]; C.z = z; true"},
+ {"hover": "Ui.transitionClipboard.zone"},
+ {"wait": 100},
+ {"check": "Ui.transitionClipboard.z.cursorShape === Qt.BlankCursor && Ui.transitionClipboard.all(Ui.transitionClipboard.z, o => o.objectName === 'rotateCursor', [])[0].visible", "note": "outside a corner the pointer becomes Premiere's curved rotate cursor"},
+ {"quit": 0}
+]
