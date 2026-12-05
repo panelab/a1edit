@@ -135,7 +135,7 @@ Graphics / Lumetri / Project
 - [ ] A88 Properties panel: Text / Align / Appearance for graphics
 - [x] A89 Lumetri Vignette: Roundness
 - [ ] A90 Lumetri Look preview with arrows
-- [ ] A91 I / O while hover-scrubbing a thumbnail
+- [x] A91 I / O while hover-scrubbing a thumbnail (already there, project-panel.json)
 Follow-ups
 - [ ] A92 Ruler marker menu: Add / Edit for range markers
 - [-] A93 (Premiere's gap menu has only Ripple Delete) Gap menu: Paste
@@ -149,4 +149,4 @@ Follow-ups
 - [ ] A101 Source Monitor guides, rulers, grid
 - [x] A102 Wrench: Snap Graphics (titles and shapes snap to the frame and other clips; on by default)
 - [x] A103 Clip marker hover tooltip
-- [ ] A104 Band keyframe glyphs for ease and hold
+- [x] A104 Band keyframe glyphs for ease and hold (Effect Controls' shapes)
