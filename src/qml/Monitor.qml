@@ -168,6 +168,17 @@ Item {
         return true
     }
     readonly property string role: isSource ? "source" : "program"
+    // Wrench > Show Audio Time Units: this monitor's times in seconds and
+    // audio samples (or ms, Project Settings' Audio Display Format), as
+    // Premiere's monitors offer.
+    readonly property bool audioUnits: prefs["monitorAudioUnits_" + role] === true
+    function timeText(frame) {
+        if (!audioUnits)
+            return monitor.player.timecode(frame)
+        // The Source plays at its media's rate: through seconds to the sequence's.
+        const rate = monitor.player.fps > 0 ? timeline.fps / monitor.player.fps : 1
+        return timeline.audioTimecode(frame * rate)
+    }
     readonly property real markIn: isSource ? session.sourceIn : timeline.inPoint
     readonly property real markOut: isSource ? session.sourceOut : timeline.outPoint
     readonly property bool empty: isSource ? session.sourcePath === "" : timeline.duration === 0
@@ -2563,7 +2574,9 @@ Item {
                         // Snap in Program Monitor: an edge or the center onto
                         // the frame's, a guide, the grid or another clip.
                         // Ctrl (Cmd) moves freely.
-                        const to = guideLayer.snapMotion(overlay.bounds, startX + dx, startY + dy, (event.modifiers & Qt.ControlModifier) !== 0)
+                        const moved = timeline.clip(overlay.clipId)
+                        const graphic = !!moved && moved.kind !== "media" && moved.kind !== "sequence"
+                        const to = guideLayer.snapMotion(overlay.bounds, startX + dx, startY + dy, (event.modifiers & Qt.ControlModifier) !== 0, graphic)
                         overlay.set("x", (event.modifiers & Qt.ShiftModifier) && dx === 0 ? startX : to.x)
                         overlay.set("y", (event.modifiers & Qt.ShiftModifier) && dy === 0 ? startY : to.y)
                     }
@@ -2812,7 +2825,7 @@ Item {
             TimecodeField {
                 objectName: monitor.isSource ? "sourceTimecode" : "programTimecode"
                 player: monitor.player
-                shown: monitor.player.timecode(monitor.player.position)
+                shown: monitor.timeText(monitor.player.position)
                 font.family: Style.font
                 font.pixelSize: 15
                 renderType: Text.NativeRendering
@@ -2897,7 +2910,7 @@ Item {
                 text: {
                     const from = monitor.markIn >= 0 ? monitor.markIn : 0
                     const to = monitor.markOut >= 0 ? monitor.markOut : monitor.player.duration
-                    return monitor.player.timecode(Math.max(0, to - from))
+                    return monitor.timeText(Math.max(0, to - from))
                 }
                 color: Style.text
                 font.family: Style.font
@@ -3025,6 +3038,13 @@ Item {
         PMenuItem { objectName: "showScrollBars"; text: qsTr("Show Scroll Bars"); checkable: true; checked: prefs.monitorScrollBars !== false; onTriggered: prefs.set("monitorScrollBars", checked) }
         PMenuItem { objectName: "editOverlay"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Timecode Overlay During Edit"); checkable: true; checked: prefs.monitorEditOverlay !== false; onTriggered: prefs.set("monitorEditOverlay", checked) }
         PMenuItem { objectName: "showMarkers"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Markers"); checkable: true; checked: prefs["monitorShowMarkers_" + monitor.role] !== false; onTriggered: prefs.set("monitorShowMarkers_" + monitor.role, checked) }
+        PMenuItem { objectName: "monitorAudioUnits"; text: qsTr("Show Audio Time Units"); checkable: true; checked: monitor.audioUnits; onTriggered: prefs.set("monitorAudioUnits_" + monitor.role, checked) }
+        // Closed Captions Display: the sequence's captions over the Program picture.
+        PMenu {
+            visible: !monitor.isSource
+            title: qsTr("Closed Captions Display")
+            PMenuItem { objectName: "captionsDisplayEnable"; text: qsTr("Enable"); checkable: true; checked: timeline.showCaptions; onTriggered: timeline.showCaptions = checked }
+        }
         PMenuItem { objectName: "rulerNumbers"; text: qsTr("Time Ruler Numbers"); checkable: true; checked: prefs["monitorRulerNumbers_" + monitor.role] === true; onTriggered: prefs.set("monitorRulerNumbers_" + monitor.role, checked) }
         PMenuItem { objectName: "showTransport"; text: qsTr("Show Transport Controls"); checkable: true; checked: transportRow.visible; onTriggered: prefs.set("monitorTransport_" + monitor.role, checked) }
         PMenuItem { objectName: "globalFxMute"; text: qsTr("Global FX Mute"); checkable: true; checked: monitor.player.fxMute; onTriggered: monitor.player.fxMute = checked }
@@ -3079,6 +3099,9 @@ Item {
         PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.clearGuides" }
         PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.grid"; checkable: true; checked: prefs.programGrid === true }
         PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.snapGuides"; checkable: true; checked: prefs.programSnapGuides === true }
+        // Snap Graphics: titles and shapes snap to the frame's edges and center
+        // and to each other as they're dragged in the Program Monitor.
+        PMenuItem { objectName: "snapGraphics"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Snap Graphics"); checkable: true; checked: prefs.programSnapGraphics !== false; onTriggered: prefs.set("programSnapGraphics", checked) }
         PMenuSeparator {}
         PMenuItem { text: qsTr("Button Editor…"); onTriggered: Ui.buttonEditorRequested(monitor.role) }
         PMenuSeparator {}

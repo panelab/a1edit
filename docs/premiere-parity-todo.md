@@ -109,8 +109,8 @@ Effects panel
 Monitors
 - [x] A66 Wrench: Show Markers
 - [x] A67 Wrench: Time Ruler Numbers
-- [ ] A68 Wrench: Show Audio Time Units
-- [ ] A69 Wrench: Closed Captions Display
+- [x] A68 Wrench: Show Audio Time Units (each monitor's wrench)
+- [x] A69 Wrench: Closed Captions Display (Program wrench > Enable)
 - [x] A70 Wrench: Display Color Management
 - [x] A71 Safe Margins in the Source Monitor
 - [ ] A72 Source: Audio Waveform display mode
@@ -126,8 +126,8 @@ Audio mixers
 - [ ] A80 Clip Mixer: Write Keyframes
 - [ ] A81 Clip Mixer: Show Channel Volume
 - [ ] A82 Clip Mixer: keyframable mute
-- [ ] A83 Track Mixer: record-enable button
-- [ ] A84 Track Mixer: Show Audio Time Units
+- [x] A83 Track Mixer: record-enable button (R on each audio strip, the header's arm)
+- [x] A84 Track Mixer: Show Audio Time Units (panel menu)
 - [x] A85 Track Mixer: rename a track from the strip
 Graphics / Lumetri / Project
 - [ ] A86 Shape layer: Mask with Shape
@@ -147,6 +147,6 @@ Follow-ups
 - [ ] A99 Mask tracking wrench (Track Method)
 - [x] A100 Reorder effects by dragging in Effect Controls
 - [ ] A101 Source Monitor guides, rulers, grid
-- [ ] A102 Wrench: Snap Graphics
+- [x] A102 Wrench: Snap Graphics (titles and shapes snap to the frame and other clips; on by default)
 - [x] A103 Clip marker hover tooltip
 - [ ] A104 Band keyframe glyphs for ease and hold
