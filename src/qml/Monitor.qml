@@ -215,7 +215,7 @@ Item {
     readonly property var playbackResolutions: [0].concat(resolutions)
     function resolutionName(divisor) { return divisor === 0 ? qsTr("Auto") : divisor === 1 ? qsTr("Full") : "1/" + divisor }
     readonly property var displayModes: monitor.isSource
-        ? [["composite", qsTr("Composite Video")], ["alpha", qsTr("Alpha")], ["red", qsTr("Red")], ["green", qsTr("Green")], ["blue", qsTr("Blue")]]
+        ? [["composite", qsTr("Composite Video")], ["audioWaveform", qsTr("Audio Waveform")], ["alpha", qsTr("Alpha")], ["red", qsTr("Red")], ["green", qsTr("Green")], ["blue", qsTr("Blue")]]
         : [["composite", qsTr("Composite Video")], ["alpha", qsTr("Alpha")], ["red", qsTr("Red")], ["green", qsTr("Green")], ["blue", qsTr("Blue")], ["allScopes", qsTr("All Scopes")],
            ["vectorscope", qsTr("Vectorscope")], ["ycWaveform", qsTr("YC Waveform")], ["ycbcrParade", qsTr("YCbCr Parade")],
            ["rgbParade", qsTr("RGB Parade")], ["vectWaveYcbcr", qsTr("Vect/YC Wave/YCbCr Parade")],
@@ -920,7 +920,10 @@ Item {
                 anchors.margins: 10
                 z: 5
                 readonly property var media: monitor.isSource && session.sourcePath !== "" ? mediaPool.get(session.sourcePath) : null
-                visible: media !== null && media.hasVideo === false && media.hasAudio === true
+                // A sound file always; a clip with picture too when Display Mode
+                // is Audio Waveform, as Premiere's Source Monitor offers.
+                objectName: "sourceWave"
+                visible: media !== null && media.hasAudio === true && (media.hasVideo === false || monitor.displayMode === "audioWaveform")
                 Rectangle { anchors.fill: parent; color: "#101410" }
                 Waveform {
                     anchors.fill: parent
@@ -1670,8 +1673,15 @@ Item {
                 id: guideLayer
                 anchors.fill: parent
                 z: 40
-                visible: !monitor.isSource && !Ui.trimMode
+                visible: !Ui.trimMode && (!monitor.isSource || session.sourcePath !== "")
                 picture: view
+                // The Source Monitor's own rulers, guides and grid, on the
+                // clip's frame, its guides kept per clip.
+                prefix: monitor.isSource ? "source" : "program"
+                readonly property var sourceMedia: monitor.isSource && session.sourcePath !== "" ? mediaPool.get(session.sourcePath) : null
+                frameWidth: monitor.isSource ? (sourceMedia && sourceMedia.mediaWidth > 0 ? sourceMedia.mediaWidth : timeline.frameWidth) : timeline.frameWidth
+                frameHeight: monitor.isSource ? (sourceMedia && sourceMedia.mediaHeight > 0 ? sourceMedia.mediaHeight : timeline.frameHeight) : timeline.frameHeight
+                storeKey: monitor.isSource ? "guides:source:" + session.sourcePath : "guides:" + timeline.activeSequence
             }
             // Platform safe zones (View menu) and the zoom block being edited
             // from a clip's zoom lane (SafeZoneOverlay.qml, ZoomOverlay.qml).
@@ -3161,6 +3171,12 @@ Item {
         PMenuItem { objectName: "aspectCorrection"; text: qsTr("Aspect Ratio Correction"); checkable: true; checked: prefs.monitorAspectCorrection !== false; onTriggered: prefs.set("monitorAspectCorrection", checked) }
         PMenuItem { text: qsTr("Toggle Proxies"); checkable: true; checked: monitor.player.useProxies; onTriggered: monitor.player.useProxies = checked }
         PMenuSeparator { visible: !monitor.isSource; height: visible ? implicitHeight : 0 }
+        // The Source Monitor's own rulers, guides and grid.
+        PMenuSeparator { visible: monitor.isSource; height: visible ? implicitHeight : 0 }
+        PMenuItem { objectName: "sourceRulers"; visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Rulers"); checkable: true; checked: prefs.sourceRulers === true; onTriggered: prefs.set("sourceRulers", checked) }
+        PMenuItem { objectName: "sourceGuides"; visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Guides"); checkable: true; checked: prefs.sourceGuides === true; onTriggered: prefs.set("sourceGuides", checked) }
+        PMenuItem { objectName: "sourceGrid"; visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Grid"); checkable: true; checked: prefs.sourceGrid === true; onTriggered: prefs.set("sourceGrid", checked) }
+        PMenuItem { visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Clear Guides"); onTriggered: guideLayer.clearGuides() }
         PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.rulers"; checkable: true; checked: prefs.programRulers === true }
         PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.guides"; checkable: true; checked: prefs.programGuides === true }
         PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.addGuide" }
