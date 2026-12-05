@@ -137,7 +137,7 @@ Graphics / Lumetri / Project
 - [x] A90 Lumetri Look preview with arrows (arrows apply the previous/next look; the Program Monitor previews it)
 - [x] A91 I / O while hover-scrubbing a thumbnail (already there, project-panel.json)
 Follow-ups
-- [ ] A92 Ruler marker menu: Add / Edit for range markers
+- [x] A92 Ruler marker menu: Add / Edit for range markers (Add Range Marker from In to Out; right-click the bar edits it)
 - [-] A93 (Premiere's gap menu has only Ripple Delete) Gap menu: Paste
 - [x] A94 Effect Controls keyframe drag constrain (Shift snaps to the playhead, edges, marks and keys even with Snap off)
 - [x] A95 Band keyframe drag Shift constrain (in time or level, whichever went further)
