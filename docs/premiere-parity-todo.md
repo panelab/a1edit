@@ -93,7 +93,7 @@ Masks
 - [x] A52 Select several vertices (Shift-click; a drag moves them all, one undo step)
 Effect Controls
 - [x] A53 Effect header right-click menu
-- [ ] A54 Cmd / Shift-click selects several effects
+- [x] A54 Cmd / Shift-click selects several effects (Delete and Copy take them all)
 - [x] A55 Stopwatch off asks before deleting keyframes
 - [ ] A56 Spatial Interpolation: Bezier
 - [ ] A57 Rove Across Time

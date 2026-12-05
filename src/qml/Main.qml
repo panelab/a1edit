@@ -440,8 +440,9 @@ ApplicationWindow {
         // One effect picked in Effect Controls: Paste puts it on every
         // selected clip.
         const picked = effectControlsPanel.selectedEffect
-        if (Ui.activePanel === "effectControls" && picked && timeline.copyEffects(picked.clipId, [picked.index])) {
-            toast.show(qsTr("Copied the effect"))
+        const indexes = picked ? effectControlsPanel.pickedIndexes() : []
+        if (Ui.activePanel === "effectControls" && picked && timeline.copyEffects(picked.clipId, indexes.length > 0 ? indexes : [picked.index])) {
+            toast.show(indexes.length > 1 ? qsTr("Copied %n effect(s)", "", indexes.length) : qsTr("Copied the effect"))
             return
         }
         timeline.copySelection()
