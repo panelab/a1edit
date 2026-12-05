@@ -1188,6 +1188,14 @@ ApplicationWindow {
             { id: "markers.clearIn", label: qsTr("Clear In"), category: qsTr("Markers"), keys: ["Ctrl+Shift+I"], run: () => Ui.activeMonitor === "source" ? session.clearSourceMarks() : timeline.setInPoint(-1) },
             { id: "markers.clearOut", label: qsTr("Clear Out"), category: qsTr("Markers"), keys: ["Ctrl+Shift+O"], run: () => Ui.activeMonitor === "source" ? session.clearSourceMarks() : timeline.setOutPoint(-1) },
             { id: "markers.clearInOut", label: qsTr("Clear In and Out"), category: qsTr("Markers"), keys: ["Ctrl+Shift+X"], run: () => Ui.activeMonitor === "source" ? session.clearSourceMarks() : timeline.clearInOut() },
+            // Typed offsets, as Premiere: keypad + or - with clips (or edit
+            // points) picked opens an offset to type; Enter moves (or trims) them.
+            { id: "timeline.offsetForward", label: qsTr("Move or Trim Selection by Typed Offset (+)"), category: qsTr("Timeline"), keys: ["Num++"],
+              enabled: () => Ui.activePanel === "timeline" && (timeline.selection.length > 0 || Ui.selectedEdits.length > 0),
+              run: () => timelinePanel.startOffset("+") },
+            { id: "timeline.offsetBack", label: qsTr("Move or Trim Selection by Typed Offset (-)"), category: qsTr("Timeline"), keys: ["Num+-"],
+              enabled: () => Ui.activePanel === "timeline" && (timeline.selection.length > 0 || Ui.selectedEdits.length > 0),
+              run: () => timelinePanel.startOffset("-") },
             { id: "markers.add", label: qsTr("Add Marker"), category: qsTr("Markers"), keys: ["M"], run: () => {
                 // In the Source Monitor, a marker on the clip's media.
                 if (Ui.activePanel === "source") {
