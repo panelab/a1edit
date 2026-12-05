@@ -187,17 +187,20 @@ Item {
     // timeline.clipBounds (center cx/cy and size w/h in sequence pixels).
     // `free` (Ctrl held) moves without snapping; the lines still show when
     // something lines up exactly.
-    function snapMotion(bounds, x, y, free) {
+    // `graphic`: a title or shape, which Snap Graphics (the monitor's
+    // wrench, on by default) snaps even with Snap in Program Monitor off.
+    function snapMotion(bounds, x, y, free, graphic) {
+        const on = (snapping || (graphic === true && prefs.programSnapGraphics !== false)) && !free
         const snapAxis = (orientation, offset, center, half) => {
             const c = center + offset
-            let shift = 0, distance = (snapping && !free ? 6 : 0.5) / Math.max(0.0001, s)
+            let shift = 0, distance = (on ? 6 : 0.5) / Math.max(0.0001, s)
             for (const t of targets(orientation))
                 for (const edge of [c - half, c, c + half])
                     if (Math.abs(t - edge) < distance) {
                         distance = Math.abs(t - edge)
                         shift = t - edge
                     }
-            return snapping && !free ? offset + shift : offset
+            return on ? offset + shift : offset
         }
         const out = Qt.point(snapAxis("v", x, frameW / 2, (bounds.w || 0) / 2), snapAxis("h", y, frameH / 2, (bounds.h || 0) / 2))
         // Every edge or center sitting on a target, after the snap.

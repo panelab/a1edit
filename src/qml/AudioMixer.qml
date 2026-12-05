@@ -11,6 +11,9 @@ import A1Edit
 Item {
     id: mixer
     property bool clipMixer: false
+    // The panel menu's Show Audio Time Units: its times in audio units.
+    readonly property bool audioUnits: prefs[clipMixer ? "clipMixerAudioUnits" : "mixerAudioUnits"] === true
+    function timeText(frame) { return audioUnits ? timeline.audioTimecode(frame) : timeline.timecode(frame) }
     property bool showEffects: true
     // The right-click menu of the strips' background.
     readonly property alias contextMenu: mixerMenu
@@ -1040,6 +1043,17 @@ Item {
                     tip: strip.v.automated ? qsTr("Clear this track's volume and pan automation") : qsTr("No automation recorded yet")
                     onClicked: timeline.clearTrackAutomation(strip.trackIndex, program.position)
                 }
+                // Record-enable, as Premiere's mixer R: the same arm as the
+                // track header's R, for voice-over takes onto this track.
+                MiniToggle {
+                    objectName: "mixerRecordEnable"
+                    visible: !mixer.clipMixer && !strip.submix && !strip.master
+                    label: "R"
+                    onColor: "#d6453d"
+                    on: voiceOver.armedTrack === strip.trackIndex && strip.trackIndex >= 0
+                    tip: on ? qsTr("Recording onto this track (click to disarm)") : qsTr("Enable track for recording")
+                    onClicked: voiceOver.armedTrack = on ? -1 : strip.trackIndex
+                }
             }
             Fader {
                 Layout.fillHeight: true
@@ -1140,6 +1154,9 @@ Item {
                     PMenuItem { text: mixer.showEffects ? qsTr("Hide Effects and Sends") : qsTr("Show Effects and Sends"); onTriggered: mixer.showEffects = !mixer.showEffects }
                     PMenuSeparator { visible: !mixer.clipMixer }
                     PMenuItem { visible: !mixer.clipMixer; command: "mixer.showHideTracks" }
+                    // Show Audio Time Units: the mixer's times in seconds and samples (or ms).
+                    PMenuItem { objectName: "mixerAudioUnits"; text: qsTr("Show Audio Time Units"); checkable: true; checked: mixer.audioUnits
+                                onTriggered: prefs.set(mixer.clipMixer ? "clipMixerAudioUnits" : "mixerAudioUnits", checked) }
                     PMenuItem { visible: !mixer.clipMixer; text: qsTr("Loop"); shortcut: "Ctrl+L"; checkable: true; checked: program.loop
                                  onTriggered: { Ui.run("mixer.loop"); checked = Qt.binding(() => program.loop) } }
                     PMenuItem {
@@ -1222,7 +1239,7 @@ Item {
                 anchors.fill: parent
                 anchors.leftMargin: 8
                 anchors.rightMargin: 8
-                Text { text: timeline.timecode(program.position); color: Style.accent; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
+                Text { objectName: "mixerTimecode"; text: mixer.timeText(program.position); color: Style.accent; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
                 Text { visible: mixer.meterInputs; text: qsTr("Metering inputs"); color: "#e8c341"; font.pixelSize: Style.small }
                 Item { Layout.fillWidth: true }
                 IconButton { icon: "goIn"; tip: qsTr("Go to In"); onClicked: Ui.run("markers.goIn") }
@@ -1231,7 +1248,7 @@ Item {
                 IconButton { icon: "playInOut"; tip: qsTr("Play In to Out"); onClicked: Ui.run("play.inToOut") }
                 IconButton { icon: "loop"; checked: program.loop; tip: qsTr("Loop"); onClicked: program.loop = !program.loop }
                 Item { Layout.fillWidth: true }
-                Text { text: timeline.timecode(timeline.duration); color: Style.textDim; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
+                Text { text: mixer.timeText(timeline.duration); color: Style.textDim; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
             }
         }
     }
