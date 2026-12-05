@@ -1,0 +1,17 @@
+[
+ {"wait": 1500},
+ {"eval": "Ui.showPanel('properties'); Ui.maximizedPanel = 'properties'; const id = timeline.addTitle(10, 'Hello', 60); program.seek(20); timeline.selectIds([id]); Ui.transitionClipboard = { id: id }; Ui.transitionClipboard.find = (name) => (function f(item) { if (item.objectName === name && item.visible) return item; for (const c of item.children) { const r = f(c); if (r) return r } return null })(propertiesPanel); true"},
+ {"wait": 500},
+ {"check": "!!Ui.transitionClipboard.find('propertiesGraphic')", "note": "a title shows Text, Align and Transform, and Appearance in Properties"},
+ {"eval": "const C = Ui.transitionClipboard; const b = C.find('propertiesAlignRight'); const g = b.mapToItem(null, b.width / 2, b.height / 2); C.right = [g.x, g.y]; const f = C.find('propertiesAppearance_strokeOn'); const h = f.mapToItem(null, 8, f.height / 2); C.stroke = [h.x, h.y]; const a = C.find('propertiesAlignLayer_left'); const k = a.mapToItem(null, a.width / 2, a.height / 2); C.alignLeft = [k.x, k.y]; C.text = () => timeline.clip(C.id).effects.find(e => e.type === 'text'); C.x0 = C.text().params.find(p => p.key === 'x').value; true"},
+ {"click": "Ui.transitionClipboard.right"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.text().strings.find(s => s.key === 'align').value === 'Right'", "note": "the text align buttons set the layer's alignment"},
+ {"click": "Ui.transitionClipboard.stroke"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.text().params.find(p => p.key === 'strokeOn').value >= 0.5", "note": "Appearance turns the stroke on"},
+ {"click": "Ui.transitionClipboard.alignLeft"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.text().params.find(p => p.key === 'x').value < Ui.transitionClipboard.x0 - 50", "note": "Align Left moves the layer to the frame's left edge"},
+ {"quit": 0}
+]
