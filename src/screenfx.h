@@ -66,7 +66,14 @@ struct Camera {
 // reads; `time` is source frames at `fps`. `picture` is where the clip's
 // picture sits in the frame (fractions), so a block's center, given on the
 // picture, lands on the right part of a padded canvas.
-Camera camera(const Effect &effect, double time, double fps, const QString &cursorFile, QRectF picture = QRectF(0, 0, 1, 1));
+// `within`: the zoom stays inside the picture (it fills the picture's own
+// frame, never the bars or canvas around it), so the center is kept far
+// enough inside the picture rather than the frame.
+Camera camera(const Effect &effect, double time, double fps, const QString &cursorFile, QRectF picture = QRectF(0, 0, 1, 1),
+              bool within = false);
+// Whether a clip's Smart Zoom zooms inside its picture ("Zoom Within":
+// Auto is the picture unless a Background Canvas frames it).
+bool zoomsWithin(const Clip &clip, const Effect &zoom, double time);
 
 // Splits block `index` at source time `at`; false when `at` isn't inside.
 bool splitBlock(QVector<ZoomBlock> &blocks, int index, double at);

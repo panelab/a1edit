@@ -280,9 +280,13 @@ bool screenCursorAt(const TimelineState &state, double frame, int skipClip, QPoi
         if (const Effect *zoom = enabled(other, "smartZoom")) {
             const QRectF picture((center.x() - size.width() / 2) / sequence.width(), (center.y() - size.height() / 2) / sequence.height(),
                                  size.width() / sequence.width(), size.height() / sequence.height());
-            const Camera cam = camera(*zoom, other.sourceAt(frame), state.fps(), other.path, picture);
-            q = QPointF((q.x() / sequence.width() - cam.center.x()) * cam.scale + 0.5,
-                        (q.y() / sequence.height() - cam.center.y()) * cam.scale + 0.5);
+            const bool within = zoomsWithin(other, *zoom, other.sourceAt(frame));
+            const Camera cam = camera(*zoom, other.sourceAt(frame), state.fps(), other.path, picture, within);
+            // The view's center lands on the picture's center (inside it) or
+            // the frame's.
+            const QPointF target = within ? picture.center() : QPointF(0.5, 0.5);
+            q = QPointF((q.x() / sequence.width() - cam.center.x()) * cam.scale + target.x(),
+                        (q.y() / sequence.height() - cam.center.y()) * cam.scale + target.y());
             *at = q;
             return true;
         }
@@ -544,7 +548,9 @@ void appendCatalog(QVector<EffectDef> &d)
                {"deadZone", tr("Follow Dead Zone"), 25, 0, 90, 1, 0, " %", {}, false},
                {"dim", tr("Spotlight Dim"), 60, 0, 100, 1, 0, " %"},
                {"spotBlur", tr("Spotlight Blur"), 0, 0, 100, 1, 0, ""},
-               {"spotRadius", tr("Spotlight Roundness"), 18, 0, 200, 1, 0, " px"}},
+               {"spotRadius", tr("Spotlight Roundness"), 18, 0, 200, 1, 0, " px"},
+               {"zoomArea", tr("Zoom Within"), 0, 0, 2, 1, 0, "", {tr("Auto"), tr("Video Frame"), tr("Whole Frame")}, false},
+               {"motionBlur", tr("Motion Blur"), 50, 0, 100, 1, 0, " %"}},
               {}});
     d.append({"screenCanvas", tr("Background Canvas"), category, true, false,
               {{"padding", tr("Padding"), 8, 0, 45, 0.5, 1, " %"},
@@ -659,9 +665,11 @@ double spring(double t, double tension, double damping)
 void springFor(const Effect &effect, double time, double *tension, double *damping)
 {
     switch (int(effect.param("easing", time))) {
-    case 0: *tension = 170; *damping = 26; break;  // smooth: critically damped, about 0.6 s
-    case 1: *tension = 420; *damping = 30; break;  // snappy: quick with a little overshoot
-    case 2: *tension = 60; *damping = 16; break;   // slow: a long glide
+    // Critically damped springs start and land gently (zero speed at both
+    // ends), as Screen Studio's zooms do.
+    case 0: *tension = 42; *damping = 13; break;   // smooth: about 0.75 s to settle
+    case 1: *tension = 200; *damping = 24; break;  // snappy: about 0.35 s, a touch of overshoot
+    case 2: *tension = 20; *damping = 9; break;    // slow: a long glide, about 1.1 s
     default:
         *tension = qMax(1.0, effect.param("tension", time));
         *damping = qMax(0.1, effect.param("damping", time));
@@ -675,15 +683,20 @@ struct CamState {
     QPointF center{0.5, 0.5};
     double spot = 0;
 };
+// Scale goes between zooms on a log scale, so 1x to 2x moves as evenly as
+// 2x to 4x instead of rushing at the start and crawling at the end.
 CamState mix(const CamState &a, const CamState &b, double t)
 {
-    return {a.scale + (b.scale - a.scale) * t, lerp(a.center, b.center, t), a.spot + (b.spot - a.spot) * t};
+    const double la = std::log(qMax(1e-3, a.scale)), lb = std::log(qMax(1e-3, b.scale));
+    return {std::exp(la + (lb - la) * t), lerp(a.center, b.center, t), a.spot + (b.spot - a.spot) * t};
 }
 
-QPointF clampCenter(QPointF c, double scale)
+// The view's center kept far enough inside `area` (fractions of the frame)
+// that the zoomed view never shows past its edges.
+QPointF clampCenter(QPointF c, double scale, QRectF area = QRectF(0, 0, 1, 1))
 {
-    const double h = 0.5 / qMax(1.0, scale);
-    return {qBound(h, c.x(), 1 - h), qBound(h, c.y(), 1 - h)};
+    const double hx = area.width() * 0.5 / qMax(1.0, scale), hy = area.height() * 0.5 / qMax(1.0, scale);
+    return {qBound(area.left() + hx, c.x(), area.right() - hx), qBound(area.top() + hy, c.y(), area.bottom() - hy)};
 }
 
 // A follow block's focus at `seconds`: the cursor, but the camera only moves
@@ -720,7 +733,17 @@ QPointF followFocus(const ZoomBlock &block, const Sidecar &data, double fps, dou
 
 } // namespace
 
-Camera camera(const Effect &effect, double time, double fps, const QString &cursorFile, QRectF picture)
+bool zoomsWithin(const Clip &clip, const Effect &zoom, double time)
+{
+    const int area = int(zoom.param("zoomArea", time));
+    if (area == 1)
+        return true;
+    if (area == 2)
+        return false;
+    return !enabled(clip, "screenCanvas");
+}
+
+Camera camera(const Effect &effect, double time, double fps, const QString &cursorFile, QRectF picture, bool within)
 {
     Camera out;
     const QVector<ZoomBlock> blocks = zoomBlocks(effect);
@@ -752,7 +775,7 @@ Camera camera(const Effect &effect, double time, double fps, const QString &curs
         QPointF focus = toFrame(b.x, b.y);
         if (b.follow && data)
             focus = followFocus(b, *data, fps, at / fps, deadZone, picture);
-        s.center = clampCenter(focus, b.scale);
+        s.center = clampCenter(focus, b.scale, within ? picture : QRectF(0, 0, 1, 1));
         return s;
     };
     // The moments the target changes: each block's start, and its end
@@ -786,7 +809,7 @@ Camera camera(const Effect &effect, double time, double fps, const QString &curs
     const double progress = spring((time - since) / fps, tension, damping);
     settled = mix(from, goal, progress);
     out.scale = qMax(1.0, settled.scale);
-    out.center = clampCenter(settled.center, out.scale);
+    out.center = clampCenter(settled.center, out.scale, within ? picture : QRectF(0, 0, 1, 1));
     out.spot = qBound(0.0, settled.spot, 1.0);
     // The spotlight's region: the block it belongs to (the current one, or
     // the one just left while the dim fades).
@@ -1310,7 +1333,10 @@ void afterLayer(const TimelineState &state, const Clip &clip, double time, qint6
     }
 
     if (const Effect *zoom = enabled(clip, "smartZoom"); zoom && !(preview && editingClip() == clip.id)) {
-        const Camera cam = camera(*zoom, time, fps, clip.kind == "media" ? clip.path : QString(), pictureRect(layer, sequence));
+        const bool within = zoomsWithin(clip, *zoom, time);
+        const QRectF picture = pictureRect(layer, sequence);
+        const QString cursorFile = clip.kind == "media" ? clip.path : QString();
+        const Camera cam = camera(*zoom, time, fps, cursorFile, picture, within);
         if (cam.spot > 0.001 && !cam.spotRect.isEmpty()) {
             const QRectF region(cam.spotRect.x() * sequence.width(), cam.spotRect.y() * sequence.height(),
                                 cam.spotRect.width() * sequence.width(), cam.spotRect.height() * sequence.height());
@@ -1344,17 +1370,83 @@ void afterLayer(const TimelineState &state, const Clip &clip, double time, qint6
             p.end();
             layers->append(imageLayer(shade, mid, sequence, dim * cam.spot));
         }
-        if (cam.scale > 1.0001) {
+        // Where the view's center lands: the picture's own center when the
+        // zoom stays inside the picture, else the frame's.
+        const QPointF target = within ? QPointF(picture.center().x() * sequence.width(), picture.center().y() * sequence.height()) : mid;
+        const auto placed = [&](const Camera &c, QPointF at) {
+            const QPointF focus(c.center.x() * sequence.width(), c.center.y() * sequence.height());
+            return (at - focus) * c.scale + target;
+        };
+        // Motion blur: the camera at moments across a shutter (Motion Blur
+        // 50% is a 180 degree shutter), as many as its travel needs; each
+        // layer gets them as motion samples, so both renderers blur the
+        // zoom the way they blur a moving clip.
+        QVector<Camera> shutter;
+        const double amount = qBound(0.0, zoom->param("motionBlur", time), 100.0) / 100;
+        if (amount > 0.005 && (cam.scale > 1.0001 || cam.spot > 0)) {
+            const double half = amount / 2; // of a frame
+            const Camera before = camera(*zoom, time - half, fps, cursorFile, picture, within);
+            const Camera after = camera(*zoom, time + half, fps, cursorFile, picture, within);
+            const QRectF pic(picture.x() * sequence.width(), picture.y() * sequence.height(), picture.width() * sequence.width(),
+                             picture.height() * sequence.height());
+            double travel = 0;
+            for (const QPointF corner : {pic.topLeft(), pic.topRight(), pic.bottomLeft(), pic.bottomRight()}) {
+                const QPointF d = placed(after, corner) - placed(before, corner);
+                travel = std::max(travel, std::hypot(d.x(), d.y()) * scale);
+            }
+            const int count = std::clamp(int(std::ceil(travel / 1.5)), 0, 16);
+            if (count >= 2)
+                for (int i = 0; i < count; ++i)
+                    shutter.append(camera(*zoom, time - half + amount * (i + 0.5) / count, fps, cursorFile, picture, within));
+        }
+        if (cam.scale > 1.0001 || !shutter.isEmpty()) {
             // The camera: everything this clip drew, scaled about the view's
-            // center so that point lands in the middle of the frame.
-            const QPointF focus(cam.center.x() * sequence.width(), cam.center.y() * sequence.height());
+            // center so that point lands in the middle of the picture (or
+            // the frame).
             for (int i = qMax(0, first); i < layers->size(); ++i) {
                 Layer &l = (*layers)[i];
-                l.center = (l.center - focus) * cam.scale + mid;
+                const QPointF center = l.center;
+                const QPointF anchor = l.anchor;
+                l.center = placed(cam, center);
                 l.size *= cam.scale;
                 l.anchor *= cam.scale;
                 l.blur *= cam.scale;
                 l.pad *= cam.scale;
+                if (!shutter.isEmpty() && l.motionSamples.isEmpty()) {
+                    l.motionSamples.reserve(shutter.size());
+                    for (const Camera &c : shutter) {
+                        Layer::Sample sample;
+                        sample.offset = placed(c, center) - l.center;
+                        sample.scaleX = sample.scaleY = c.scale / cam.scale;
+                        sample.anchorOffset = anchor * (c.scale - cam.scale);
+                        l.motionSamples.append(sample);
+                    }
+                }
+            }
+            // Inside the picture: the zoomed layers drawn together and cut to
+            // the picture's own rectangle, so the zoom never spills onto the
+            // bars (or whatever is around the clip), as Screen Studio frames it.
+            if (within && layers->size() > qMax(0, first) && !picture.isEmpty()) {
+                auto inner = std::make_shared<FrameLayers>();
+                inner->width = int(std::lround(sequence.width()));
+                inner->height = int(std::lround(sequence.height()));
+                inner->transparent = true;
+                inner->layers = layers->mid(qMax(0, first));
+                layers->resize(qMax(0, first));
+                Layer cut;
+                // The clip's blend mode works on the tracks below, so it goes
+                // on the cut, the copy inside drawn normally.
+                cut.blend = layer.blend;
+                for (Layer &l : inner->layers)
+                    if (l.blend == layer.blend)
+                        l.blend = 0;
+                cut.kind = Layer::Nested;
+                cut.nested = inner;
+                cut.size = sequence;
+                cut.center = mid;
+                cut.crop = QMarginsF(qBound(0.0, picture.left(), 1.0), qBound(0.0, picture.top(), 1.0),
+                                     qBound(0.0, 1 - picture.right(), 1.0), qBound(0.0, 1 - picture.bottom(), 1.0));
+                layers->append(cut);
             }
         }
     }

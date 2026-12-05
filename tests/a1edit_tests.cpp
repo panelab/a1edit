@@ -19029,6 +19029,60 @@ private slots:
         QVERIFY(std::abs(spot.spotRect.width() - 0.5) < 1e-6);
     }
 
+    // Smart Zoom inside the picture, as Screen Studio frames it: a 4:3
+    // clip in a 2:1 sequence zooms within its own rectangle (the bars stay
+    // black), Whole Frame fills the frame, and the move carries motion blur.
+    void smartZoomWithinPicture()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        MediaPool pool;
+        pool.load({m_colors}, {});
+        Timeline timeline(&pool);
+        timeline.newSequence("Wide", 96, 48, 10, 1);
+        const int id = timeline.placeMedia(m_colors, 0).first().toInt();
+        QVERIFY(timeline.addEffect({id}, "smartZoom"));
+        TimelineState state = timeline.state();
+        Effect *zoom = state.find(id)->effect("smartZoom");
+        QVERIFY(zoom);
+        screenfx::setZoomBlocks(*zoom, {{0, 30, 2, 0.5, 0.5, false, false}});
+        Compositor compositor(RenderOptions{false});
+        // Settled (frame 9, still red): one cut layer, cropped to the picture.
+        FrameLayers frame = compositor.layers(state, 9, 1.0);
+        const Layer *cut = nullptr;
+        for (const Layer &l : frame.layers)
+            if (l.kind == Layer::Nested)
+                cut = &l;
+        QVERIFY(cut);
+        QVERIFY2(std::abs(cut->crop.left() - 16.0 / 96) < 0.01 && std::abs(cut->crop.right() - 16.0 / 96) < 0.01,
+                 qPrintable(QString::number(cut->crop.left())));
+        QVERIFY(cut->nested && !cut->nested->layers.isEmpty());
+        QVERIFY(cut->nested->layers.first().size.width() > 64 * 1.9);
+        QImage image = Compositor::flatten(frame, QSize(96, 48));
+        QVERIFY2(qRed(image.pixel(4, 24)) < 40, "the bars stay black");
+        QVERIFY(qRed(image.pixel(20, 24)) > 200 && qRed(image.pixel(76, 24)) > 200); // the picture's edges, zoomed
+        // Whole Frame: the zoomed picture spills over the bars.
+        zoom->params["zoomArea"] = Param{2, {}};
+        image = Compositor::flatten(compositor.layers(state, 9, 1.0), QSize(96, 48));
+        QVERIFY2(qRed(image.pixel(4, 24)) > 200, "Whole Frame fills the frame");
+        zoom->params["zoomArea"] = Param{0, {}};
+        // Mid-move: motion samples on the zoomed layers; none when still or with Motion Blur off.
+        const auto samples = [&](qint64 at) {
+            int n = 0;
+            for (const Layer &l : compositor.layers(state, at, 1.0).layers)
+                if (l.kind == Layer::Nested && l.nested)
+                    for (const Layer &inner : l.nested->layers)
+                        n = std::max(n, int(inner.motionSamples.size()));
+            return n;
+        };
+        QVERIFY2(samples(2) >= 2, qPrintable(QString::number(samples(2))));
+        QCOMPARE(samples(25), 0); // settled: nothing moves
+        zoom->params["motionBlur"] = Param{0, {}};
+        QCOMPARE(samples(2), 0);
+        // The Smooth easing glides: not yet half way after a tenth of a second.
+        QVERIFY(screenfx::camera(*zoom, 1, 10, QString()).scale < 1.2);
+    }
+
     void screenSidecarAndAutoZoom()
     {
         const QString media = m_media.filePath("recording.mp4");
