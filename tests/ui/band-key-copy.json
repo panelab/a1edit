@@ -1,0 +1,14 @@
+[
+ {"wait": 1500},
+ {"eval": "prefs.set('timelineBands', true); const v = timeline.tracks.filter(t => t.video).map(t => timeline.clipAt(t.index, 10)).find(id => id > 0); const c = timeline.clip(v); const op = c.effects.find(e => e.type === 'opacity').index; timeline.setBand(v, 0.8, 20, true); timeline.setBand(v, 0.4, 40, true); Ui.transitionClipboard = { id: v, op: op }; true"},
+ {"wait": 300},
+ {"eval": "const C = Ui.transitionClipboard; const p = timeline.clip(C.id).effects[C.op].params.find(q => q.key === 'opacity'); timeline.selectIds([C.id]); Ui.selectedKeys = p.keys.map(k => ({ clipId: C.id, index: C.op, key: 'opacity', frame: k.frame, band: true })); C.n = p.keys.length; program.seek(100); Ui.activePanel = 'timeline'; timelinePanel.forceActiveFocus(); C.n"},
+ {"key": "Ctrl+C"},
+ {"wait": 100},
+ {"check": "Ui.keyClipboardBand && Ui.keyClipboard.length === Ui.transitionClipboard.n", "note": "Copy with band keys picked copies them"},
+ {"eval": "Ui.selectedKeys = []; true"},
+ {"key": "Ctrl+V"},
+ {"wait": 200},
+ {"check": "timeline.clip(Ui.transitionClipboard.id).effects[Ui.transitionClipboard.op].params.find(q => q.key === 'opacity').keys.length === Ui.transitionClipboard.n * 2", "note": "Paste puts them at the playhead on the picked clip"},
+ {"quit": 0}
+]
