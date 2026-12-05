@@ -1161,12 +1161,21 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
             else
                 fillBox(background);
         }
-        // Mask with Text: the text cuts its shape out of the layers under
-        // it (or, inverted, keeps only that shape), showing the video below.
-        if (e.type == "text" && e.param("maskWithText", time) >= 0.5) {
-            painter.setCompositionMode(e.param("maskInvert", time) >= 0.5 ? QPainter::CompositionMode_DestinationIn
-                                                                           : QPainter::CompositionMode_DestinationOut);
-            painter.fillPath(path, Qt::black);
+        // Mask with Text (and Mask with Shape): the layer cuts its outline
+        // out of the layers under it (or, inverted, keeps only that),
+        // showing the video below.
+        if ((e.type == "text" && e.param("maskWithText", time) >= 0.5) || (e.type == "shape" && e.param("maskWithShape", time) >= 0.5)) {
+            // Inverted keeps only the outline: everything outside it is cut
+            // (a composition mode only touches what's drawn, so the outside
+            // is drawn as a shape of its own).
+            painter.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+            if (e.param("maskInvert", time) >= 0.5) {
+                QPainterPath outside;
+                outside.addRect(painter.worldTransform().inverted().mapRect(QRectF(QPointF(0, 0), QSizeF(painter.device()->width(), painter.device()->height()))));
+                painter.fillPath(outside.subtracted(path), Qt::black);
+            } else {
+                painter.fillPath(path, Qt::black);
+            }
             painter.restore();
             continue;
         }
