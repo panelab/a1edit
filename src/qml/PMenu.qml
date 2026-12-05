@@ -26,6 +26,15 @@ Menu {
         return w
     }
     implicitWidth: Math.max(minWidth, Math.min(maxWidth, widestRow + leftPadding + rightPadding))
+    // Never taller than the window, kept a few points inside it: a menu
+    // longer than that (the timeline clip menu at 1389 px) used to be
+    // shoved into the window's top-left corner with its last rows cut
+    // off. Now it opens at the pointer, as tall as there's room for, and
+    // scrolls, with macOS's arrows at the cut edges.
+    topMargin: 6
+    bottomMargin: 6
+    readonly property real room: Overlay.overlay ? Overlay.overlay.height - topMargin - bottomMargin : 100000
+    implicitHeight: Math.min(room, (contentItem ? contentItem.implicitHeight : 0) + topPadding + bottomPadding)
     // Concentric corners: the sheet's radius (10) is the rows' (5) plus
     // this inset.
     padding: 5
@@ -34,6 +43,29 @@ Menu {
     font.family: Style.font
     font.pixelSize: Style.menuFont
     delegate: PMenuItem {}
+    contentItem: ListView {
+        id: rows
+        implicitHeight: contentHeight
+        model: menu.contentModel
+        // Scrolls only when its rows don't fit by more than rounding: a
+        // trackpad swipe over a menu that fits (rows a fraction of a pixel
+        // taller than the sheet on a real screen) nudged its rows up into
+        // the top padding, the first highlight touching the rim.
+        interactive: contentHeight > height + 1
+        clip: true
+        onInteractiveChanged: if (!interactive) contentY = originY
+        onContentYChanged: if (!interactive && contentY !== originY) contentY = originY
+        currentIndex: menu.currentIndex
+        boundsBehavior: Flickable.StopAtBounds
+        // Arrow keys onto a row past the cut bring it into view.
+        onCurrentIndexChanged: if (interactive && currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
+        WheelScroller { enabled: rows.interactive }
+        // Moved onto the view itself (not its scrolling content) so they
+        // stay put over the cut edges.
+        Component.onCompleted: { upArrow.parent = rows; downArrow.parent = rows }
+        MenuScrollArrow { id: upArrow; up: true; view: rows }
+        MenuScrollArrow { id: downArrow; up: false; view: rows }
+    }
     // While it is open the menu has the keyboard: Escape closes it rather
     // than reaching the app's Escape (deselect), arrows move in it.
     property bool counted: false

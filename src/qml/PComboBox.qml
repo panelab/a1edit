@@ -115,11 +115,36 @@ ComboBox {
             color: option.highlighted ? Style.accent : "transparent"
         }
     }
+    // An open list has the keyboard (arrows, Page keys, Enter, Escape),
+    // claimed before the app's shortcuts: a click doesn't focus the box
+    // (Tab does), so its arrows used to move the playhead instead. The
+    // focus goes back where it was when the list closes.
+    property Item focusBefore: null
+    Keys.onShortcutOverride: (event) => {
+        if (box.popup.visible && [Qt.Key_Up, Qt.Key_Down, Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Home, Qt.Key_End,
+                                  Qt.Key_Return, Qt.Key_Enter, Qt.Key_Escape, Qt.Key_Space].includes(event.key))
+            event.accepted = true
+    }
     popup: Popup {
+        onAboutToShow: {
+            box.focusBefore = box.activeFocus ? null : box.Window.activeFocusItem
+            box.forceActiveFocus()
+        }
+        onClosed: {
+            const back = box.focusBefore
+            box.focusBefore = null
+            if (back && box.activeFocus)
+                back.forceActiveFocus()
+        }
         y: box.height + 2
         width: Math.max(box.width, 160)
         padding: 5
-        implicitHeight: Math.min((listLoader.item ? listLoader.item.contentHeight : 0) + topPadding + bottomPadding, 520)
+        // Kept inside the window (it flips above the box when there's no
+        // room below); a list longer than that scrolls.
+        topMargin: 6
+        bottomMargin: 6
+        implicitHeight: Math.min((listLoader.item ? listLoader.item.contentHeight : 0) + topPadding + bottomPadding, 520,
+                                 Overlay.overlay ? Overlay.overlay.height - 12 : 520)
         // Opens straight away, the list built once per opening.
         enter: null
         exit: null
@@ -135,14 +160,17 @@ ComboBox {
             id: listComponent
             ListView {
                 id: list
-                clip: contentHeight > height + 0.5
-                interactive: contentHeight > height + 0.5
+                // Same as PMenu: a list that fits never shifts under a swipe.
+                clip: true
+                interactive: contentHeight > height + 1
+                onInteractiveChanged: if (!interactive) contentY = originY
+                onContentYChanged: if (!interactive && contentY !== originY) contentY = originY
                 model: box.popup.visible ? box.delegateModel : null
                 boundsBehavior: Flickable.StopAtBounds
                 highlightFollowsCurrentItem: false
                 // A long list opens with the current entry in view.
                 onCountChanged: if (count > 0 && box.currentIndex >= 0) positionViewAtIndex(box.currentIndex, ListView.Contain)
-                WheelScroller {}
+                WheelScroller { enabled: list.interactive }
                 ScrollBar.vertical: PScrollBar {}
             }
         }
