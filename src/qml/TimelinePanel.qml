@@ -516,6 +516,40 @@ Item {
         }
         timeline.endGesture()
     }
+    // A typed offset ("+15", "-1.00", "+115" for 1 second 15 frames, as
+    // Premiere reads digits): the picked edit points trim by it, else the
+    // picked clips move by it. Returns whether anything changed.
+    function offsetFrames(text) {
+        const t = text.trim()
+        const sign = t.startsWith("-") ? -1 : 1
+        const body = t.replace(/^[+-]/, "")
+        if (body === "")
+            return 0
+        let frames
+        if (/^\d+$/.test(body)) {
+            const n = parseInt(body, 10), fps = Math.round(timeline.fps)
+            frames = (((Math.floor(n / 1000000) * 60 + Math.floor(n / 10000) % 100) * 60 + Math.floor(n / 100) % 100) * fps) + n % 100
+        } else {
+            frames = timeline.parseTimecode(body, 0)
+            if (!(frames >= 0))
+                return 0
+        }
+        return sign * frames
+    }
+    function applyOffset(text) {
+        const frames = offsetFrames(text)
+        if (frames === 0)
+            return false
+        if (Ui.selectedEdits.length > 0)
+            return Ui.trimSelectedEdits(frames)
+        return timeline.nudgeSelection(frames)
+    }
+    property bool offsetTyping: false
+    function startOffset(sign) {
+        offsetEntry.text = sign
+        offsetTyping = true
+        offsetEntry.forceActiveFocus()
+    }
     function updateDrop(x, y) {
         const media = Ui.dragMedia
         if (!media)
@@ -656,6 +690,33 @@ Item {
                     }
                     font.pixelSize: 16
                     onDone: tl.forceActiveFocus()
+                    // The typed offset (keypad + or -), over the timecode while it's typed.
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: tl.offsetTyping
+                        color: Style.panel
+                        border.color: Style.accent
+                        radius: 3
+                        TextInput {
+                            id: offsetEntry
+                            objectName: "timelineOffsetEntry"
+                            anchors.fill: parent
+                            anchors.leftMargin: 4
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: Style.accent
+                            font.family: Style.font
+                            font.pixelSize: 16
+                            font.features: { "tnum": 1 }
+                            validator: RegularExpressionValidator { regularExpression: /[+-][0-9:;.]*/ }
+                            // Every key is the entry's while typing: Enter is also
+                            // Render, digits switch workspaces...
+                            Keys.onShortcutOverride: (event) => event.accepted = true
+                            Keys.onReturnPressed: { tl.applyOffset(text); tl.offsetTyping = false; tl.forceActiveFocus() }
+                            Keys.onEnterPressed: { tl.applyOffset(text); tl.offsetTyping = false; tl.forceActiveFocus() }
+                            Keys.onEscapePressed: { tl.offsetTyping = false; tl.forceActiveFocus() }
+                            onActiveFocusChanged: if (!activeFocus) tl.offsetTyping = false
+                        }
+                    }
                 }
                 RowLayout {
                 spacing: 4

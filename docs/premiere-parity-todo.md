@@ -48,7 +48,7 @@ Timeline clips and bands
 - [x] A12 Razor Alt-click cuts one side of a linked pair
 - [ ] A13 Speed-ramp keyframe halves
 - [x] A14 Open in Source loads the timeline instance (In/Out, matching frame)
-- [ ] A15 Typed relative timecode (+15) moves / trims the selection
+- [x] A15 Typed relative timecode (+15) moves / trims the selection (keypad + or -, digits read as timecode)
 - [x] A16 Nudge Clip Selection Up / Down (Alt+Up / Down)
 - [x] A17 Select Nearest Edit Point as Ripple In / Out, Roll, Trim In / Out
 - [x] A18 Toggle Trim Type
@@ -74,7 +74,7 @@ Program Monitor
 - [x] A34 Click the picture selects the topmost clip under the pointer
 - [x] A35 Side handles drive Scale Width / Height when Uniform Scale is off
 - [x] A36 Handle cursors per corner and edge
-- [ ] A37 Rotate cursor outside the corners
+- [x] A37 Rotate cursor outside the corners (curved arc, turned to each corner)
 - [x] A38 Crop handles
 - [ ] A39 Transform effect box and anchor
 - [ ] A40 Motion path spatial Bezier handles
