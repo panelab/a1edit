@@ -180,6 +180,7 @@ Item {
         onPressed: (event) => {
             Ui.activePanel = "timeline"
             Ui.activeMonitor = "program"
+            Ui.pickedMarkers = []
             // Right-click: Premiere's ruler menu (marks, markers).
             if (event.button === Qt.RightButton) {
                 ruler.menuMarker = -1
@@ -194,12 +195,58 @@ Item {
     // One menu for the ruler and every marker on it: `menuMarker` is the
     // marker right-clicked, -1 for the bare ruler.
     property real menuMarker: -1
+    // The markers a marker command works on: the picked ones, else the one
+    // right-clicked.
+    function pickedOrMenu() {
+        const picked = Ui.pickedMarkers.filter(f => timeline.markers.some(m => m.frame === f))
+        return picked.length > 0 && picked.indexOf(menuMarker) >= 0 ? picked : menuMarker >= 0 ? [menuMarker] : picked
+    }
+    function colorPicked(color) {
+        timeline.beginGesture()
+        for (const f of pickedOrMenu()) {
+            const m = timeline.markers.find(x => x.frame === f)
+            if (m)
+                timeline.editMarker(m.frame, m.frame, m.duration, m.name, m.comment, color)
+        }
+        timeline.endGesture()
+    }
+    function clearPicked() {
+        timeline.beginGesture()
+        for (const f of pickedOrMenu())
+            timeline.removeMarker(f)
+        timeline.endGesture()
+        Ui.pickedMarkers = []
+    }
     PMenu {
         id: rulerMenu
         objectName: "rulerMenu"
         PMenuItem { visible: ruler.menuMarker >= 0; height: visible ? implicitHeight : 0; text: qsTr("Edit Marker…"); onTriggered: Ui.editMarker(ruler.menuMarker) }
         PMenuItem { visible: ruler.menuMarker >= 0; height: visible ? implicitHeight : 0; text: qsTr("Go to Marker"); onTriggered: ruler.scrub(ruler.menuMarker) }
-        PMenuItem { visible: ruler.menuMarker >= 0; height: visible ? implicitHeight : 0; text: qsTr("Clear Selected Marker"); onTriggered: timeline.removeMarker(ruler.menuMarker) }
+        PMenuItem {
+            visible: ruler.menuMarker >= 0; height: visible ? implicitHeight : 0
+            text: Ui.pickedMarkers.length > 1 ? qsTr("Clear Selected Markers") : qsTr("Clear Selected Marker")
+            onTriggered: ruler.clearPicked()
+        }
+        // Marker Color: every picked marker (or the one right-clicked), one undo step.
+        PMenu {
+            id: markerColorMenu
+            objectName: "markerColorMenu"
+            title: qsTr("Marker Color")
+            enabled: ruler.menuMarker >= 0
+            Repeater {
+                model: [qsTr("Green"), qsTr("Red"), qsTr("Purple"), qsTr("Orange"), qsTr("Yellow"), qsTr("White"), qsTr("Blue"), qsTr("Cyan")]
+                PMenuItem {
+                    required property int index
+                    required property string modelData
+                    text: modelData
+                    iconName: "dot"
+                    checkable: true
+                    checked: { const m = timeline.markers.find(x => x.frame === ruler.menuMarker); return !!m && (m.color || 0) === index }
+                    onTriggered: ruler.colorPicked(index)
+                    Rectangle { x: 26; anchors.verticalCenter: parent.verticalCenter; width: 10; height: 10; radius: 2; color: Style.markerColor(index) }
+                }
+            }
+        }
         PMenuSeparator { visible: ruler.menuMarker >= 0; height: visible ? implicitHeight : 0 }
         PMenuItem { command: "markers.in" }
         PMenuItem { command: "markers.out" }
@@ -313,6 +360,10 @@ Item {
                 height: 6
                 color: Qt.alpha(tag.tint, 0.45)
             }
+            readonly property bool picked: Ui.pickedMarkers.indexOf(tag.modelData.frame) >= 0
+            // Picked: a white rim around the tag.
+            Rectangle { visible: tag.picked; x: -6; y: -1.5; width: 12; height: 9.5; radius: 1; color: "white" }
+            Rectangle { visible: tag.picked; x: -4.6; y: 2.6; width: 9.2; height: 9.2; rotation: 45; color: "white" }
             Rectangle { x: -4.5; width: 9; height: 7; color: tag.tint }
             Rectangle { x: -3.2; y: 3.6; width: 6.4; height: 6.4; rotation: 45; color: tag.tint }
             Text {
@@ -347,8 +398,13 @@ Item {
                     // Alt-drag gives the marker a duration, as in Premiere.
                     lengthen = (event.modifiers & Qt.AltModifier) !== 0
                     Ui.activePanel = "timeline"
+                    const f = tag.modelData.frame
+                    if (event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier))
+                        Ui.pickedMarkers = tag.picked ? Ui.pickedMarkers.filter(x => x !== f) : Ui.pickedMarkers.concat([f])
+                    else if (!tag.picked)
+                        Ui.pickedMarkers = [f]
                     if (event.button === Qt.RightButton) {
-                        ruler.menuMarker = tag.modelData.frame
+                        ruler.menuMarker = f
                         rulerMenu.popup()
                     }
                 }
@@ -374,8 +430,11 @@ Item {
                     const m = tag.modelData
                     if (moved && lengthen && tag.dragDuration >= 0)
                         timeline.editMarker(m.frame, m.frame, tag.dragDuration, m.name, m.comment, m.color)
-                    else if (moved && tag.dragFrames !== 0)
-                        timeline.editMarker(m.frame, m.frame + tag.dragFrames, m.duration, m.name, m.comment, m.color)
+                    else if (moved && tag.dragFrames !== 0) {
+                        const to = m.frame + tag.dragFrames
+                        if (timeline.editMarker(m.frame, to, m.duration, m.name, m.comment, m.color))
+                            Ui.pickedMarkers = Ui.pickedMarkers.map(x => x === m.frame ? to : x)
+                    }
                     else if (!moved)
                         ruler.scrub(m.frame)
                     tag.dragFrames = 0

@@ -11,6 +11,7 @@
 #include "sequencesettings.h"
 #include "focusguard.h"
 #include "gesturewatch.h"
+#include "keywatch.h"
 #include "gpuguard.h"
 #include "fx_reframe.h"
 #include "bgremove.h"
@@ -797,6 +798,9 @@ int main(int argc, char *argv[])
     qmlRegisterUncreatableType<FilePicker>("A1Edit", 1, 0, "FilePicker", "Pickers come from C++");
 
     app.installEventFilter(new FocusGuard(&app));
+    // Key releases for the momentary tools (keywatch.h).
+    auto *keyWatch = new KeyWatch(&app);
+    app.installEventFilter(keyWatch);
     // Audio plug-ins in the folders added in Audio Plug-in Manager.
     if (const QStringList folders = prefs.get("audioPluginFolders").toStringList(); !folders.isEmpty())
         timeline.scanAudioPlugins(folders);
@@ -828,6 +832,7 @@ int main(int argc, char *argv[])
     context->setContextProperty("previews", PreviewCache::instance());
     context->setContextProperty("audioTap", AudioTap::instance());
     context->setContextProperty("voiceOver", &voiceOver);
+    context->setContextProperty("keyWatch", keyWatch);
     context->setContextProperty("mediaPool", &pool);
     context->setContextProperty("timeline", &timeline);
     context->setContextProperty("autoTagger", &autoTagger);

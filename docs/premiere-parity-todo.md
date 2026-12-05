@@ -44,7 +44,7 @@ Timeline clips and bands
 - [ ] A8 Copy / paste band keyframes in the Timeline
 - [x] A9 Clip marker context menu
 - [x] A10 Clip markers: double-click to edit, drag to move
-- [ ] A11 M with a clip selected adds a clip marker
+- [x] A11 M with a clip selected adds a clip marker (a linked pair gets one each, one undo step)
 - [x] A12 Razor Alt-click cuts one side of a linked pair
 - [ ] A13 Speed-ramp keyframe halves
 - [x] A14 Open in Source loads the timeline instance (In/Out, matching frame)
@@ -52,7 +52,7 @@ Timeline clips and bands
 - [x] A16 Nudge Clip Selection Up / Down (Alt+Up / Down)
 - [x] A17 Select Nearest Edit Point as Ripple In / Out, Roll, Trim In / Out
 - [x] A18 Toggle Trim Type
-- [ ] A19 Momentary tools (hold the key)
+- [x] A19 Momentary tools (hold the key) (held longer than a tap: the last tool comes back on release)
 Cursors
 - [x] A20 Razor blade cursor
 - [x] A21 Zoom magnifier cursor (+ / - with Alt)
@@ -64,8 +64,8 @@ Ruler and markers
 - [x] A26 Marker menu: Go to Next / Previous Marker
 - [x] A27 Marker menu: Ripple Sequence Markers, Copy Paste Including Markers
 - [x] A28 Alt-drag a marker to give it a duration
-- [ ] A29 Marker selection on the ruler
-- [ ] A30 Marker color submenu
+- [x] A29 Marker selection on the ruler (click, Shift/Cmd-click; Delete clears them)
+- [x] A30 Marker color submenu (every picked marker, one undo step)
 - [x] A31 Cmd-click a timecode to switch to frames
 Track headers
 - [x] A32 (Panner Balance; Mute is not automated here yet) Audio track keyframes: Panner Balance, Mute
@@ -89,7 +89,7 @@ Masks
 - [-] A48 (our three methods differ from Premiere's: renaming would misname them) Track Method names as Premiere (Position, Position & Rotation, ...)
 - [ ] A49 Track Method per mask
 - [x] A50 Rotate a mask in the monitor
-- [ ] A51 Mask vertex corner / smooth (Alt-click), tangents
+- [x] A51 Mask vertex corner / smooth (Alt-click), tangents (pen Bezier handles, Illustrator-style)
 - [ ] A52 Select several vertices
 Effect Controls
 - [x] A53 Effect header right-click menu

@@ -478,6 +478,15 @@ ApplicationWindow {
             timeline.switchAngle(id, program.position, angle)
     }
     function deleteSelection(ripple) {
+        // Markers picked on the ruler (and no clips): Delete clears them.
+        if (Ui.activePanel === "timeline" && Ui.pickedMarkers.length > 0 && timeline.selection.length === 0) {
+            timeline.beginGesture()
+            for (const f of Ui.pickedMarkers)
+                timeline.removeMarker(f)
+            timeline.endGesture()
+            Ui.pickedMarkers = []
+            return
+        }
         if (Ui.activePanel === "timeline" && Ui.selectedCaption && timeline.selection.length === 0) {
             timeline.removeCaption(Ui.selectedCaption)
             Ui.selectedCaption = 0
@@ -1185,6 +1194,19 @@ ApplicationWindow {
                     session.addSourceMarker()
                     return
                 }
+                // A clip picked in the Timeline under the playhead takes the
+                // marker itself (a clip marker), as Premiere does; a linked
+                // pair gets one each.
+                if (Ui.activePanel === "timeline" && timeline.selection.length > 0) {
+                    const under = timeline.selection.filter(id => { const c = timeline.clip(id); return c && program.position >= c.start && program.position < c.start + c.length })
+                    if (under.length > 0) {
+                        timeline.beginGesture()
+                        for (const id of under)
+                            timeline.addClipMarker(id, program.position)
+                        timeline.endGesture()
+                        return
+                    }
+                }
                 // M on an existing marker opens it, as pressing M twice does in Premiere.
                 if (timeline.markerIndexAt(program.position) >= 0) Ui.editMarker(program.position)
                 else timeline.addMarker(program.position)
@@ -1692,7 +1714,29 @@ ApplicationWindow {
             // Dialogs own the keyboard while they're open, and an open menu
             // takes its arrows, Enter and Escape, as a native one does.
             enabled: !win.modalOpen && Ui.openMenus === 0
-            onActivated: commands.runKey(modelData.id)
+            onActivated: win.runShortcut(modelData.id, modelData.sequence)
+        }
+    }
+    // Momentary tools, as Premiere's: a tool's key held (longer than a tap)
+    // gives that tool only while it's down; letting go brings the last tool
+    // back. A tap switches for good.
+    property var momentaryTool: null // { previous, key, at }
+    function runShortcut(id, sequence) {
+        const before = Ui.tool
+        commands.runKey(id)
+        const single = typeof sequence === "string" && sequence.length > 0 && sequence.indexOf("+") < 0
+        if (id.startsWith("tool.") && single && Ui.tool !== before)
+            momentaryTool = { previous: before, key: sequence.toUpperCase(), at: Date.now() }
+    }
+    Connections {
+        target: typeof keyWatch !== "undefined" ? keyWatch : null
+        function onReleased(key) {
+            const m = win.momentaryTool
+            if (!m || key.toUpperCase() !== m.key)
+                return
+            win.momentaryTool = null
+            if (Date.now() - m.at > 250)
+                Ui.tool = m.previous
         }
     }
 
