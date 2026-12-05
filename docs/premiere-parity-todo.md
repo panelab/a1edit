@@ -119,9 +119,9 @@ Monitors
 - [x] A75 Drag In / Out marks on the mini-ruler
 - [x] A76 Mini-ruler markers clickable
 Trim Mode
-- [ ] A77 Drag in the Outgoing / Incoming panes trims
-- [ ] A78 Out Shift / In Shift counters
-- [ ] A79 Apply Default Transitions button
+- [x] A77 Drag in the Outgoing / Incoming panes trims (a frame per 4 pixels, one undo step)
+- [x] A78 Out Shift / In Shift counters
+- [x] A79 Apply Default Transitions button
 Audio mixers
 - [ ] A80 Clip Mixer: Write Keyframes
 - [ ] A81 Clip Mixer: Show Channel Volume

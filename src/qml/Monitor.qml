@@ -1126,10 +1126,24 @@ Item {
                 }
                 property var outClip: ({})
                 property var inClip: ({})
+                // Out Shift / In Shift, as Premiere's Trim Monitor counts them:
+                // how far the outgoing clip's end and the incoming clip's start
+                // have moved since this edit came up in Trim mode.
+                property var shiftFrom: ({ out: 0, in: 0, outEnd: 0, inStart: 0 })
+                readonly property real outShift: outClip.start !== undefined && shiftFrom.out === outClip.clipId ? (outClip.start + outClip.length) - shiftFrom.outEnd : 0
+                readonly property real inShift: inClip.start !== undefined && shiftFrom.in === inClip.clipId ? inClip.start + inClip.inPoint / Math.max(1e-9, inClip.speed || 1) - shiftFrom.inStart : 0
+                function resetShift() {
+                    shiftFrom = { out: outClip.clipId || 0, in: inClip.clipId || 0,
+                                 outEnd: outClip.start !== undefined ? outClip.start + outClip.length : 0,
+                                 inStart: inClip.start !== undefined ? inClip.start + inClip.inPoint / Math.max(1e-9, inClip.speed || 1) : 0 }
+                }
                 function refresh() {
                     point = timeline.editPointAt(program.position)
                     outClip = point.outgoing ? timeline.clip(point.outgoing) : ({})
                     inClip = point.incoming ? timeline.clip(point.incoming) : ({})
+                    // Another edit (not this one trimmed): the counters start over.
+                    if ((outClip.clipId || 0) !== shiftFrom.out || (inClip.clipId || 0) !== shiftFrom.in)
+                        resetShift()
                 }
                 onVisibleChanged: {
                     if (visible) refresh()
@@ -1183,9 +1197,45 @@ Item {
                                     styleColor: "black"
                                     font.pixelSize: Style.small
                                 }
+                                // Out Shift / In Shift under each side.
+                                Text {
+                                    objectName: parent.modelData.kind === "out" ? "trimOutShift" : "trimInShift"
+                                    anchors { left: parent.left; bottom: parent.bottom; leftMargin: 8; bottomMargin: 6 }
+                                    readonly property real shift: parent.modelData.kind === "out" ? trimView.outShift : trimView.inShift
+                                    text: (parent.modelData.kind === "out" ? qsTr("Out Shift: ") : qsTr("In Shift: "))
+                                          + (shift < 0 ? "-" : "+") + timeline.timecode(Math.abs(Math.round(shift)))
+                                    color: shift !== 0 ? "#e8c341" : Style.textDim
+                                    style: Text.Outline
+                                    styleColor: "black"
+                                    font.pixelSize: Style.small
+                                    font.features: { "tnum": 1 }
+                                }
+                                // A click picks the side to ripple (double-click rolls);
+                                // a drag across the side trims it, a frame every 4
+                                // pixels, as dragging in Premiere's panes does.
                                 MouseArea {
+                                    objectName: parent.modelData.kind === "out" ? "trimOutPane" : "trimInPane"
                                     anchors.fill: parent
-                                    onClicked: Ui.trimKind = parent.modelData.kind
+                                    preventStealing: true
+                                    property real pressX
+                                    property int applied: 0
+                                    property bool dragged: false
+                                    onPressed: (event) => { pressX = event.x; applied = 0; dragged = false }
+                                    onPositionChanged: (event) => {
+                                        if (!pressed)
+                                            return
+                                        const want = Math.round((event.x - pressX) / 4)
+                                        if (want === applied)
+                                            return
+                                        if (!dragged) {
+                                            dragged = true
+                                            if (Ui.trimKind !== "roll")
+                                                Ui.trimKind = parent.modelData.kind
+                                        }
+                                        Ui.trimNudge(want - applied)
+                                        applied = want
+                                    }
+                                    onClicked: if (!dragged) Ui.trimKind = parent.modelData.kind
                                     onDoubleClicked: Ui.trimKind = "roll"
                                 }
                             }
@@ -1214,6 +1264,13 @@ Item {
                         }
                         PButton { text: "+1"; onClicked: Ui.trimNudge(1) }
                         PButton { objectName: "trimForwardMany"; text: "+" + Ui.largeTrimFrames(); onClicked: Ui.trimNudge(Ui.largeTrimFrames()) }
+                        // Apply Default Transitions: video and audio on this edit.
+                        IconButton {
+                            objectName: "trimApplyTransitions"
+                            icon: "transition"
+                            tip: qsTr("Apply Default Transitions")
+                            onClicked: timeline.addTransition(trimView.point.frame >= 0 ? trimView.point.frame : program.position, true, true, "", Ui.transitionFrames(true))
+                        }
                         Text { text: timeline.timecode(trimView.point.frame || 0); color: Style.accent; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
                         IconButton { icon: "close"; tip: qsTr("Leave Trim Mode (Shift+T)"); onClicked: Ui.trimMode = false }
                     }
