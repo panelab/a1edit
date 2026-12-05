@@ -500,8 +500,24 @@ Item {
                         width: parent.width - 24
                         x: 12
                         spacing: 6
+                        // Premiere's look arrows: the previous or next look,
+                        // applied so the Program Monitor shows it at once.
+                        IconButton {
+                            objectName: "lumetriLookPrevious"
+                            icon: "chevronLeft"; iconSize: 12
+                            tip: qsTr("Previous look")
+                            enabled: panel.targetId !== 0 && library.looks.length > 0
+                            onClicked: lookBox.step(-1)
+                        }
                         PComboBox {
                             id: lookBox
+                            // Through None and the looks (not Browse…), wrapping.
+                            function step(by) {
+                                const n = entries.length - 1
+                                const at = (currentIndex >= 0 && currentIndex < n ? currentIndex : 0)
+                                const next = (at + by + n) % n
+                                panel.setText("look", entries[next].path)
+                            }
                             Layout.fillWidth: true
                             boxed: true
                             readonly property var entries: [{ name: qsTr("None"), path: "" }].concat(library.looks)
@@ -520,6 +536,13 @@ Item {
                                 else
                                     panel.setText("look", entry.path)
                             }
+                        }
+                        IconButton {
+                            objectName: "lumetriLookNext"
+                            icon: "chevronRight"; iconSize: 12
+                            tip: qsTr("Next look")
+                            enabled: panel.targetId !== 0 && library.looks.length > 0
+                            onClicked: lookBox.step(1)
                         }
                     }
                     Text {

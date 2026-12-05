@@ -134,7 +134,7 @@ Graphics / Lumetri / Project
 - [ ] A87 Type tool drag makes a paragraph text box
 - [ ] A88 Properties panel: Text / Align / Appearance for graphics
 - [x] A89 Lumetri Vignette: Roundness
-- [ ] A90 Lumetri Look preview with arrows
+- [x] A90 Lumetri Look preview with arrows (arrows apply the previous/next look; the Program Monitor previews it)
 - [x] A91 I / O while hover-scrubbing a thumbnail (already there, project-panel.json)
 Follow-ups
 - [ ] A92 Ruler marker menu: Add / Edit for range markers
