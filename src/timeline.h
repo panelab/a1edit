@@ -864,10 +864,19 @@ public:
     // ("opacity", "volume" or "speed"), with the value <-> 0..1 mapping.
     struct BandTarget {
         QString type, key, kind;
+        int index = -1;          // the effect, when the clip picked one (kind "param")
+        double lo = 0, hi = 1;   // a picked parameter's values across the band
         double toBand(double value) const;
         double fromBand(double band) const;
     };
     BandTarget bandTarget(const Clip &clip) const;
+    // Show Clip Keyframes on one clip, as Premiere's fx badge menu: the
+    // band shows effect `index`'s parameter `key` (empty: back to the
+    // track's choice, Opacity, Volume or Time Remapping).
+    Q_INVOKABLE bool setClipBand(int id, int index, const QString &key);
+    // Every keyframable number on the clip, by effect, for that menu:
+    // [{index, name, params: [{key, label}]}], and the one shown.
+    Q_INVOKABLE QVariantList bandChoices(int id) const;
     static double bandFromValue(bool video, double value);
     static double valueFromBand(bool video, double band);
 

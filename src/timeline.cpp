@@ -421,7 +421,7 @@ QVariant Timeline::data(const QModelIndex &index, int role) const
         // The rubber band's level and keys, positioned 0..1 along the clip:
         // Opacity, Volume, or with Show Clip Keyframes > Time Remapping the Speed.
         const BandTarget target = bandTarget(clip);
-        const Effect *effect = clip.effect(target.type);
+        const Effect *effect = target.index >= 0 ? &clip.effects[target.index] : clip.effect(target.type);
         if (!effect)
             return {};
         const Param param = effect->params.value(target.key);
@@ -7149,6 +7149,39 @@ double Timeline::valueFromBand(bool video, double band)
 Timeline::BandTarget Timeline::bandTarget(const Clip &clip) const
 {
     BandTarget t;
+    // A parameter the clip picked (Show Clip Keyframes on its fx badge).
+    const QVariantMap picked = clip.item.value("bandParam").toMap();
+    const int index = picked.value("index", -1).toInt();
+    const QString key = picked.value("key").toString();
+    if (index >= 0 && index < clip.effects.size() && clip.effects[index].params.contains(key)) {
+        const Effect &effect = clip.effects[index];
+        t = {effect.type, key, "param", index};
+        double lo = 0, hi = 1;
+        if (const EffectDef *def = effects::find(effect.type)) {
+            for (const ParamDef &p : def->params)
+                if (p.key == key) {
+                    lo = p.min;
+                    hi = p.max;
+                }
+        }
+        // A wide range (Position, Rotation) would leave the line flat: the
+        // band then spans the values in use, with room either side.
+        if (hi - lo > 1000) {
+            const Param &param = effect.params.value(key);
+            double a = param.value, b = param.value;
+            for (const Keyframe &k : param.keys) {
+                a = std::min(a, k.value);
+                b = std::max(b, k.value);
+            }
+            const double pad = std::max(10.0, (b - a) * 0.25);
+            const double l = std::max(lo, a - pad), h = std::min(hi, b + pad);
+            lo = l;
+            hi = h;
+        }
+        t.lo = lo;
+        t.hi = hi > lo ? hi : lo + 1;
+        return t;
+    }
     if (clip.video && m_state.validTrack(clip.track) && m_state.tracks[clip.track].keyframes == "timeRemap") {
         t = {"timeRemap", "speed", "speed"};
     } else if (clip.video) {
@@ -7163,6 +7196,8 @@ Timeline::BandTarget Timeline::bandTarget(const Clip &clip) const
 // 1000% at the top.
 double Timeline::BandTarget::toBand(double value) const
 {
+    if (kind == "param")
+        return qBound(0.0, (value - lo) / (hi - lo), 1.0);
     if (kind == "speed")
         return qBound(0.0, std::log10(qMax(1.0, value)) / 3.0, 1.0);
     return bandFromValue(kind == "opacity", value);
@@ -7170,6 +7205,8 @@ double Timeline::BandTarget::toBand(double value) const
 
 double Timeline::BandTarget::fromBand(double band) const
 {
+    if (kind == "param")
+        return lo + qBound(0.0, band, 1.0) * (hi - lo);
     if (kind == "speed")
         return std::round(std::pow(10.0, qBound(0.0, band, 1.0) * 3.0) * 10) / 10;
     return valueFromBand(kind == "opacity", band);
@@ -7182,16 +7219,17 @@ bool Timeline::setBand(int id, double value, qint64 frame, bool addKey)
         return false;
     const BandTarget target = bandTarget(*clip);
     const QString type = target.type, key = target.key;
-    int index = -1;
-    for (int i = 0; i < clip->effects.size(); ++i)
-        if (clip->effects[i].type == type)
-            index = i;
+    int index = target.index;
+    if (index < 0)
+        for (int i = 0; i < clip->effects.size(); ++i)
+            if (clip->effects[i].type == type)
+                index = i;
     if (index < 0)
         return false;
     const double time = keyTime(*clip, frame);
     const double v = target.fromBand(value);
     const bool animated = clip->effects[index].params.value(key).animated();
-    return edit(target.kind == "speed" ? tr("Time Remapping") : clip->video ? tr("Opacity") : tr("Volume"), [&](TimelineState &state) {
+    return edit(target.kind == "speed" ? tr("Time Remapping") : target.kind == "param" ? tr("Keyframe") : clip->video ? tr("Opacity") : tr("Volume"), [&](TimelineState &state) {
         if (addKey && !animated)
             state.setAnimated(id, index, key, true, time);
         if (addKey || animated) {
@@ -7209,10 +7247,55 @@ bool Timeline::moveBandKey(int id, double fromFrame, double toFrame, double valu
     if (!clip)
         return false;
     const BandTarget target = bandTarget(*clip);
+    if (target.index >= 0)
+        return moveKey(id, target.index, target.key, fromFrame, toFrame, target.fromBand(value));
     for (int i = 0; i < clip->effects.size(); ++i)
         if (clip->effects[i].type == target.type)
             return moveKey(id, i, target.key, fromFrame, toFrame, target.fromBand(value));
     return false;
+}
+
+bool Timeline::setClipBand(int id, int index, const QString &key)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return false;
+    if (!key.isEmpty() && (index < 0 || index >= clip->effects.size() || !clip->effects[index].params.contains(key)))
+        return false;
+    return edit(tr("Show Clip Keyframes"), [&](TimelineState &state) {
+        Clip *c = state.find(id);
+        if (key.isEmpty())
+            c->item.remove("bandParam");
+        else
+            c->item["bandParam"] = QVariantMap{{"index", index}, {"key", key}};
+    });
+}
+
+QVariantList Timeline::bandChoices(int id) const
+{
+    QVariantList out;
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return out;
+    const BandTarget shown = bandTarget(*clip);
+    for (int i = 0; i < clip->effects.size(); ++i) {
+        const Effect &effect = clip->effects[i];
+        const EffectDef *def = effects::find(effect.type);
+        if (!def)
+            continue;
+        QVariantList params;
+        for (const ParamDef &p : def->params) {
+            // Numbers only (menus and switches don't keyframe on a line);
+            // a mask's own rows stay in Effect Controls.
+            if (!p.animatable || !p.choices.isEmpty() || p.max - p.min <= 1 || p.key.startsWith("mask") || !effect.params.contains(p.key))
+                continue;
+            const bool on = shown.kind == "param" ? (shown.index == i && shown.key == p.key) : (effect.type == shown.type && p.key == shown.key);
+            params.append(QVariantMap{{"key", p.key}, {"label", p.label}, {"shown", on}});
+        }
+        if (!params.isEmpty())
+            out.append(QVariantMap{{"index", i}, {"name", def->name}, {"type", effect.type}, {"params", params}});
+    }
+    return out;
 }
 
 bool Timeline::moveKey(int id, int index, const QString &key, double fromFrame, double toFrame, double value)
