@@ -1237,15 +1237,22 @@ Item {
                         startY = dot.modelData.y
                     }
                     onPositionChanged: (event) => {
-                        if (!pressed || (event.modifiers & Qt.ControlModifier) || (event.modifiers & Qt.ShiftModifier))
+                        if (!pressed || (event.modifiers & Qt.ControlModifier))
                             return
                         const p = mapToItem(rubber, event.x, event.y)
                         if (group.length > 0) {
+                            // Shift keeps the drag to one way, as Premiere's: in
+                            // time or in level, whichever it has gone further.
+                            let mx = p.x - press.x, my = p.y - press.y
+                            if (event.modifiers & Qt.ShiftModifier) {
+                                if (Math.abs(mx) >= Math.abs(my)) my = 0
+                                else mx = 0
+                            }
                             // Every picked key (or just this one) by the same time and level.
-                            const df = Math.round((p.x - press.x) / rubber.width * clipItem.length)
+                            const df = Math.round(mx / rubber.width * clipItem.length)
                             const lo = clipItem.start, hi = clipItem.start + clipItem.length - 1
                             rubber.groupShift = Math.max(lo - Math.min(...group.map(g => g.from)), Math.min(hi - Math.max(...group.map(g => g.from)), df))
-                            rubber.groupDy = -(p.y - press.y) / rubber.height
+                            rubber.groupDy = -my / rubber.height
                             rubber.grouping = true
                             const level = Math.max(0, Math.min(1, dot.modelData.y + rubber.groupDy))
                             panel.showHint(panel.signedTimecode(rubber.groupShift) + "  "

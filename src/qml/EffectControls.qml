@@ -326,8 +326,11 @@ Item {
     // Keyframes dragged with snapping on catch the playhead, the clip's
     // ends, the sequence In and Out, and the other (unpicked) keyframes, as
     // in Premiere, within 5 pixels.
-    function snapKeyFrame(frame) {
-        if (!snapKeys)
+    // Snaps a dragged keyframe to the playhead, the clip's ends, In/Out,
+    // markers and the other keys: with Snap on, or while Shift is held (as
+    // Premiere's Shift-drag), whatever Snap says.
+    function snapKeyFrame(frame, force) {
+        if (!snapKeys && !force)
             return frame
         let best = frame, bestDistance = 5 / Math.max(1e-6, lanePxPerFrame)
         const consider = (f) => {
@@ -1749,7 +1752,7 @@ Item {
                             const at = controls.frameAtLane(mapToItem(summaryLane, event.x, 0).x)
                             if (!controls.keyDragging && Math.abs(at - pressFrame) < 1)
                                 return
-                            const landed = controls.snapKeyFrame(summaryKey.modelData.frame + at - pressFrame)
+                            const landed = controls.snapKeyFrame(summaryKey.modelData.frame + at - pressFrame, (event.modifiers & Qt.ShiftModifier) !== 0)
                             controls.keyDrag = landed - summaryKey.modelData.frame
                             controls.keyDragging = true
                         }
@@ -2765,7 +2768,7 @@ Item {
                             if (!controls.keyDragging && Math.abs(at - pressFrame) < 1)
                                 return
                             // The grabbed key snaps to the playhead; the rest follow by the same amount.
-                            const landed = controls.snapKeyFrame(keyItem.modelData.frame + at - pressFrame)
+                            const landed = controls.snapKeyFrame(keyItem.modelData.frame + at - pressFrame, (event.modifiers & Qt.ShiftModifier) !== 0)
                             controls.keyDrag = landed - keyItem.modelData.frame
                             controls.keyDragging = true
                             controls.showKeyHint(timeline.timecode(Math.round(landed)) + "   " + propertyRow.signedFrames(controls.keyDrag),

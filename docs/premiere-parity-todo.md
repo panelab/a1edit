@@ -139,8 +139,8 @@ Graphics / Lumetri / Project
 Follow-ups
 - [ ] A92 Ruler marker menu: Add / Edit for range markers
 - [-] A93 (Premiere's gap menu has only Ripple Delete) Gap menu: Paste
-- [ ] A94 Effect Controls keyframe drag constrain
-- [ ] A95 Band keyframe drag Shift constrain
+- [x] A94 Effect Controls keyframe drag constrain (Shift snaps to the playhead, edges, marks and keys even with Snap off)
+- [x] A95 Band keyframe drag Shift constrain (in time or level, whichever went further)
 - [x] A96 Clip menu: Add Clip Marker / Clear Clip Markers
 - [x] A97 Cmd+L Link
 - [ ] A98 Shift-drag scales the whole mask

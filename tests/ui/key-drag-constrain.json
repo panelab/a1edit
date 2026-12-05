@@ -1,0 +1,23 @@
+[
+ {"wait": 1500},
+ {"eval": "prefs.set('timelineBands', true); const v = timeline.tracks.filter(t => t.video).map(t => timeline.clipAt(t.index, 10)).find(id => id > 0); Ui.transitionClipboard = { id: v }; timeline.setBand(v, 0.8, 20, true); timeline.setBand(v, 0.4, 40, true); true"},
+ {"wait": 400},
+ {"eval": "const C = Ui.transitionClipboard; C.dots = () => { const all = []; (function f(o) { if (!o) return; if (o.objectName === 'bandKey' && o.visible) all.push(o); for (const c of Array.from(o.children || [])) f(c) })(timelinePanel); return all.sort((a, b) => a.modelData.frame - b.modelData.frame) }; const d = C.dots()[0]; const p = d.mapToItem(null, d.width / 2, d.height / 2); C.at = [p.x, p.y]; C.y0 = d.modelData.y; C.f0 = d.modelData.frame; true"},
+ {"press": "Ui.transitionClipboard.at"},
+ {"move": "[Ui.transitionClipboard.at[0] + 10, Ui.transitionClipboard.at[1] + 2]"},
+ {"move": "[Ui.transitionClipboard.at[0] + 40, Ui.transitionClipboard.at[1] + 12, 'left', 'shift']", "wait": 60},
+ {"release": "[Ui.transitionClipboard.at[0] + 40, Ui.transitionClipboard.at[1] + 12, 'left', 'shift']"},
+ {"wait": 300},
+ {"eval": "const d = Ui.transitionClipboard.dots()[0]; JSON.stringify([d.modelData.frame, d.modelData.y, Ui.transitionClipboard.f0, Ui.transitionClipboard.y0])"},
+ {"check": "(() => { const d = Ui.transitionClipboard.dots()[0]; return d.modelData.frame > Ui.transitionClipboard.f0 && Math.abs(d.modelData.y - Ui.transitionClipboard.y0) < 1e-6 })()", "note": "Shift keeps a band key's drag in time when it went further across than up or down"},
+ {"eval": "timeline.undo(); true"},
+ {"wait": 300},
+ {"eval": "const C = Ui.transitionClipboard; const d = C.dots()[0]; const p = d.mapToItem(null, d.width / 2, d.height / 2); C.at = [p.x, p.y]; true"},
+ {"press": "Ui.transitionClipboard.at"},
+ {"move": "[Ui.transitionClipboard.at[0] + 2, Ui.transitionClipboard.at[1] + 10]"},
+ {"move": "[Ui.transitionClipboard.at[0] + 8, Ui.transitionClipboard.at[1] + 20, 'left', 'shift']", "wait": 60},
+ {"release": "[Ui.transitionClipboard.at[0] + 8, Ui.transitionClipboard.at[1] + 20, 'left', 'shift']"},
+ {"wait": 300},
+ {"check": "(() => { const d = Ui.transitionClipboard.dots()[0]; return Math.abs(d.modelData.frame - Ui.transitionClipboard.f0) < 0.5 && d.modelData.y < Ui.transitionClipboard.y0 })()", "note": "and in level when it went further up or down"},
+ {"quit": 0}
+]
