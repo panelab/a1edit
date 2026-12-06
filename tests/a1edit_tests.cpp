@@ -1,3 +1,4 @@
+#include <QFontDatabase>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -20923,6 +20924,69 @@ private slots:
     // black), Whole Frame fills the frame, and the move carries motion blur.
     // Paragraph text: with a box width the lines wrap at it, flush within
     // the box; without, point text keeps one line per Return.
+    void colorFontGlyphs()
+    {
+        // A two-layer COLR glyph at U+1F600: a red square under a blue frame
+        // (both layers one box: Qt 6.9 draws every layer at the first's offset).
+        const int id = QFontDatabase::addApplicationFont(QFINDTESTDATA("data/fonts/a1test-color.ttf"));
+        QVERIFY(id >= 0);
+        Effect text = effects::make("text");
+        text.strings["font"] = "A1Test Color";
+        text.strings["text"] = QString::fromUtf8("\xF0\x9F\x98\x80");
+        text.params["size"] = Param{200, {}};
+        text.params["strokeOn"] = Param{0, {}};
+        text.params["shadowOn"] = Param{0, {}};
+        const QImage image = Compositor::renderGraphic({text}, 0, 0.25, QSize(1920, 1080));
+        const QColor middle = image.pixelColor(240, 135), edge = image.pixelColor(221, 135);
+        QVERIFY2(middle.red() > 200 && middle.blue() < 60 && middle.green() < 60, qPrintable(middle.name(QColor::HexArgb)));
+        QVERIFY2(edge.blue() > 200 && edge.red() < 60 && edge.green() < 60, qPrintable(edge.name(QColor::HexArgb)));
+
+        // Faux italic slants the color glyph with the letters.
+        text.params["fauxItalic"] = Param{1, {}};
+        const QImage slanted = Compositor::renderGraphic({text}, 0, 0.25, QSize(1920, 1080));
+        QVERIFY(slanted != image);
+        text.params["fauxItalic"] = Param{0, {}};
+
+        // The drop shadow takes in the color glyph's silhouette.
+        text.params["shadowOn"] = Param{1, {}};
+        text.params["shadowOpacity"] = Param{100, {}};
+        text.params["shadowSize"] = Param{0, {}};
+        text.params["shadowDistance"] = Param{60, {}};
+        text.params["shadowAngle"] = Param{180, {}}; // straight down
+        text.strings["shadowColor"] = "#00ff00";
+        const QImage shadowed = Compositor::renderGraphic({text}, 0, 0.25, QSize(1920, 1080));
+        const QColor below = shadowed.pixelColor(240, 135 + 21 + 8);
+        QVERIFY2(below.green() > 200 && below.red() < 60, qPrintable(below.name(QColor::HexArgb)));
+        text.params["shadowOn"] = Param{0, {}};
+
+        // Plain text and emoji in one line: the letter fills white beside it.
+        text.strings["text"] = QString::fromUtf8("H\xF0\x9F\x98\x80");
+        const QImage mixed = Compositor::renderGraphic({text}, 0, 0.25, QSize(1920, 1080));
+        int white = 0, red = 0;
+        for (int y = 115; y < 155; ++y)
+            for (int x = 150; x < 330; ++x) {
+                const QColor c = mixed.pixelColor(x, y);
+                white += c.red() > 200 && c.green() > 200 && c.blue() > 200;
+                red += c.red() > 200 && c.green() < 60 && c.blue() < 60;
+            }
+        QVERIFY2(white > 20 && red > 20, qPrintable(QString("%1 %2").arg(white).arg(red)));
+
+        // Plain text still takes the plain path; time both.
+        QElapsedTimer timer;
+        text.params["size"] = Param{80, {}};
+        timer.start();
+        for (int i = 0; i < 50; ++i)
+            Compositor::renderGraphic({text}, i, 0.5, QSize(1920, 1080));
+        const double emojiMs = timer.nsecsElapsed() / 1e6 / 50;
+        text.strings["text"] = "Hello";
+        timer.restart();
+        for (int i = 0; i < 50; ++i)
+            Compositor::renderGraphic({text}, i, 0.5, QSize(1920, 1080));
+        const double plainMs = timer.nsecsElapsed() / 1e6 / 50;
+        qInfo() << "color glyph title render" << emojiMs << "ms, plain" << plainMs << "ms";
+        QFontDatabase::removeApplicationFont(id);
+    }
+
     void paragraphTextWraps()
     {
         Effect text = effects::make("text");

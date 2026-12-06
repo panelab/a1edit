@@ -14,3 +14,6 @@
 - `layered.psd`: a 64x36 RGB Photoshop document with three layers (a navy
   Background, a white "Title" box stored RLE, a red "Badge" at 200 opacity),
   written byte by byte to the PSD format for the Import Layered File script.
+- `fonts/a1test-color.ttf`: an 856-byte OpenType COLR/CPAL color font made with
+  fontTools for the color-glyph test: one glyph at U+1F600, a red square under
+  a blue frame (two layers sharing one box), family "A1Test Color".
