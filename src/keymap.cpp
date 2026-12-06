@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QKeySequence>
 #include <QSaveFile>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QRegularExpression>
@@ -102,13 +103,43 @@ void Keymap::define(const QString &id, const QString &label, const QString &cate
     emit changed();
 }
 
+// A Mac keyboard's delete key sends Backspace; forward delete is fn+delete.
+// Premiere's Mac shortcuts written with Delete (Shift+Delete for Ripple
+// Delete) mean that key, so each binding ending in Delete also answers to
+// Backspace there, unless that combination is bound to something else.
+// Without it Shift+delete did nothing on a Mac.
+static QString macDeleteTwin(const QString &key)
+{
+#ifdef Q_OS_MACOS
+    const QKeySequence sequence(key, QKeySequence::PortableText);
+    if (sequence.count() != 1 || sequence[0].key() != Qt::Key_Delete)
+        return {};
+    return QKeySequence(QKeyCombination(sequence[0].keyboardModifiers(), Qt::Key_Backspace)).toString(QKeySequence::PortableText);
+#else
+    Q_UNUSED(key)
+    return {};
+#endif
+}
+
 QVariantList Keymap::bindings() const
 {
     QVariantList list;
+    QSet<QString> bound;
     for (const Command &command : m_commands)
         for (const QString &key : command.keys)
             if (!key.isEmpty())
-                list.append(QVariantMap{{"id", command.id}, {"sequence", key}});
+                bound.insert(key);
+    for (const Command &command : m_commands)
+        for (const QString &key : command.keys) {
+            if (key.isEmpty())
+                continue;
+            list.append(QVariantMap{{"id", command.id}, {"sequence", key}});
+            const QString twin = macDeleteTwin(key);
+            if (!twin.isEmpty() && !bound.contains(twin)) {
+                list.append(QVariantMap{{"id", command.id}, {"sequence", twin}});
+                bound.insert(twin);
+            }
+        }
     return list;
 }
 
@@ -147,9 +178,11 @@ QString Keymap::labelFor(const QString &id) const
 QString Keymap::commandFor(const QString &sequence) const
 {
     const QString key = normalize(sequence);
-    for (const Command &command : m_commands)
-        if (command.keys.contains(key))
-            return command.id;
+    for (const QVariant &binding : bindings()) {
+        const QVariantMap b = binding.toMap();
+        if (b.value("sequence").toString() == key)
+            return b.value("id").toString();
+    }
     return {};
 }
 
