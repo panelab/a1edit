@@ -13744,6 +13744,17 @@ private slots:
         for (int i = 0; i < 20; ++i)
             timeline.setParam(group, 0, "exposure", i * 0.01, 0);
         const double editMs = timer.nsecsElapsed() / 1e6 / 20;
+        // A latched 2D dial's step: both values in one setParams, inside a gesture.
+        const int first = timeline.state().clips.first().id;
+        const int adjust = timeline.state().find(first)->effects.size() - 1;
+        timeline.beginGesture();
+        timer.restart();
+        for (int i = 0; i < 20; ++i)
+            timeline.setParams(first, adjust, {{"contrast", 1 + i * 0.01}, {"pivot", i * 0.01}}, 0, "Contrast");
+        const double stepMs = timer.nsecsElapsed() / 1e6 / 20;
+        timeline.endGesture();
+        qInfo("2D dial step on 500 clips: %.2f ms", stepMs);
+        QVERIFY2(stepMs < 4, qPrintable(QString::number(stepMs)));
         qInfo("500 grouped clips: layers %.2f ms, group edit %.2f ms", frameMs, editMs);
         QVERIFY2(frameMs < 8 && editMs < 16, qPrintable(QString::number(frameMs) + " " + QString::number(editMs)));
     }

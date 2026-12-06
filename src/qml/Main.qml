@@ -1389,6 +1389,16 @@ ApplicationWindow {
                   // Color Mode: the previous or next clip of the Clip Grid.
                   if (win.colorWorkspace && Ui.clipGrid && Ui.clipGrid.visible) { Ui.clipGrid.step(1); return }
                    program.pause(); program.seek(timeline.nextTargetedEdit(program.position, true)) } },
+            // Color Mode: latch an Adjust control from the keyboard.
+            { id: "color.latchContrast", label: qsTr("Latch Contrast"), category: qsTr("Color"), keys: [], run: () => Ui.colorPanel && Ui.colorPanel.latchKey("contrast") },
+            { id: "color.latchExposure", label: qsTr("Latch Exposure"), category: qsTr("Color"), keys: [], run: () => Ui.colorPanel && Ui.colorPanel.latchKey("exposure") },
+            { id: "color.latchTemperature", label: qsTr("Latch Temperature"), category: qsTr("Color"), keys: [], run: () => Ui.colorPanel && Ui.colorPanel.latchKey("temperature") },
+            { id: "color.latchSaturation", label: qsTr("Latch Saturation"), category: qsTr("Color"), keys: [], run: () => Ui.colorPanel && Ui.colorPanel.latchKey("saturation") },
+            { id: "color.latchSatShift", label: qsTr("Latch Sat Shift"), category: qsTr("Color"), keys: [], run: () => Ui.colorPanel && Ui.colorPanel.latchKey("satShift") },
+            { id: "color.latchHueShift", label: qsTr("Latch Color Shift"), category: qsTr("Color"), keys: [], run: () => Ui.colorPanel && Ui.colorPanel.latchKey("hueShift") },
+            { id: "color.latchLumShift", label: qsTr("Latch Lum Shift"), category: qsTr("Color"), keys: [], run: () => Ui.colorPanel && Ui.colorPanel.latchKey("lumShift") },
+            { id: "color.latchTexture", label: qsTr("Latch Texture"), category: qsTr("Color"), keys: [], run: () => Ui.colorPanel && Ui.colorPanel.latchKey("texture") },
+            { id: "color.latchSharpness", label: qsTr("Latch Sharpness"), category: qsTr("Color"), keys: [], run: () => Ui.colorPanel && Ui.colorPanel.latchKey("sharpness") },
             { id: "play.start", label: qsTr("Go to Sequence-Clip Start"), category: qsTr("Playback"), keys: ["Home"], run: () => Ui.player().seek(0) },
             { id: "play.end", label: qsTr("Go to Sequence-Clip End"), category: qsTr("Playback"), keys: ["End"], run: () => Ui.player().seek(Ui.player().duration) },
             { id: "play.inToOut", label: qsTr("Play In to Out"), category: qsTr("Playback"), keys: ["Ctrl+Shift+Space"],
@@ -1779,7 +1789,7 @@ ApplicationWindow {
             context: Qt.ApplicationShortcut
             // Dialogs own the keyboard while they're open, and an open menu
             // takes its arrows, Enter and Escape, as a native one does.
-            enabled: !win.modalOpen && Ui.openMenus === 0
+            enabled: !win.modalOpen && Ui.openMenus === 0 && !Ui.colorLatched
             onActivated: win.runShortcut(modelData.id, modelData.sequence)
         }
     }

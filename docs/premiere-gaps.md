@@ -355,25 +355,25 @@ Premiere 27.0's Color Mode, which replaced the Lumetri panel workflow: the Clip 
 - [x] 264. Delete operations
 - [~] 265. Only Clip operations can be keyframed, masked and tracked — partial: moving or pasting to the Custom Group or Sequence level drops masks and keyframes; the mask tools still draw on Sequence-level operations (older projects use that)
 - [ ] 266. Edit-mode Properties Color section drives the first Clip Adjust operation; deleting it hands control to the next one
-- [ ] 267. Color Controls options: Show Labels on or off
-- [ ] 268. Layout: Automatically Choose Layout, Wrapping panel (tall), Centered panel (wide)
-- [ ] 269. Color Control Options: link horizontal and vertical sensitivity
-- [ ] 270. Color Control Options: horizontal sensitivity
-- [ ] 271. Color Control Options: lock to angle or axis
-- [ ] 272. Color Control Options: directional stability
-- [ ] 273. Color Control Options: sensitivity modifier key and multiplier
-- [ ] 274. Color Control Options: Nudge and Shift Nudge step sizes
+- [x] 267. Color Controls options: Show Labels on or off
+- [x] 268. Layout: Automatically Choose Layout, Wrapping panel (tall), Centered panel (wide)
+- [x] 269. Color Control Options: link horizontal and vertical sensitivity
+- [x] 270. Color Control Options: horizontal sensitivity
+- [x] 271. Color Control Options: lock to angle or axis
+- [x] 272. Color Control Options: directional stability
+- [x] 273. Color Control Options: sensitivity modifier key and multiplier
+- [x] 274. Color Control Options: Nudge and Shift Nudge step sizes
 
 ### P3.4 Color Mode: two-dimensional controls
 
-- [ ] 275. Latching controls: click once to latch, drag to adjust, click again or press Return or Escape to accept
-- [ ] 276. Click-and-hold drag to adjust without latching
-- [ ] 277. 2D controls: vertical drag is the main adjustment, horizontal drag the secondary one
-- [ ] 278. Arrow keys nudge a latched control in fine steps
-- [ ] 279. Hold Option/Alt to slow the adjustment rate
-- [ ] 280. Hold Shift to constrain a 2D drag to one axis
-- [ ] 281. Keyboard shortcuts to latch each Adjust control
-- [ ] 282. Transmit Device Playback shows the change on the external display while adjusting
+- [x] 275. Latching controls: click once to latch, drag to adjust, click again or press Return or Escape to accept
+- [x] 276. Click-and-hold drag to adjust without latching
+- [x] 277. 2D controls: vertical drag is the main adjustment, horizontal drag the secondary one
+- [x] 278. Arrow keys nudge a latched control in fine steps
+- [x] 279. Hold Option/Alt to slow the adjustment rate
+- [x] 280. Hold Shift to constrain a 2D drag to one axis
+- [x] 281. Keyboard shortcuts to latch each Adjust control
+- [x] 282. Transmit Device Playback shows the change on the external display while adjusting
 
 ### P3.5 Color Mode: Adjust operation controls
 
@@ -385,20 +385,20 @@ Premiere 27.0's Color Mode, which replaced the Lumetri panel workflow: the Clip 
 - [x] 288. Zones: Highlight zone
 - [x] 289. Zones: Midtone zone
 - [x] 290. Zone-specific Exposure, Temperature, Balance and Saturation
-- [ ] 291. Contrast as a 2D control: amount vertically, pivot horizontally
+- [x] 291. Contrast as a 2D control: amount vertically, pivot horizontally
 - [ ] 292. Shadows roll off smoothly into black with Contrast
-- [ ] 293. Exposure control with Black tweak
+- [x] 293. Exposure control with Black tweak
 - [x] 294. Temperature control
 - [x] 295. Balance control (tint axis as a 2D control)
 - [x] 296. Saturation control
 - [x] 297. White Balance eyedropper
 - [x] 298. **Color Shift** group: Sat Shift, Color Shift (hue) and Lum Shift
 - [x] 299. Hue swatches to pick the color a Shift control targets
-- [ ] 300. Sat/Hue/Lum Shift: vertical drag changes the value, horizontal drag widens or narrows the hue range
+- [x] 300. Sat/Hue/Lum Shift: vertical drag changes the value, horizontal drag widens or narrows the hue range
 - [x] 301. **Texture** control (2D)
-- [ ] 302. **Sharpness** control (2D): amount vertically, threshold horizontally
-- [ ] 303. Texture and Sharpness slider mode
-- [~] 304. Advanced Texture/Sharpness: Amount, Radius, Threshold — partial: Radius and Threshold are in the effect and Effect Controls; no Advanced popover in Color Controls yet
+- [x] 302. **Sharpness** control (2D): amount vertically, threshold horizontally
+- [x] 303. Texture and Sharpness slider mode
+- [x] 304. Advanced Texture/Sharpness: Amount, Radius, Threshold
 
 ### P3.6 Color Mode: Style operations and modules
 

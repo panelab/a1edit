@@ -27,6 +27,8 @@ Rectangle {
     }
     // The mask tools belong to this workspace.
     onVisibleChanged: {
+        if (!visible)
+            acceptLatch()
         if (!visible && Ui.tool.startsWith("mask"))
             Ui.tool = "select"
         if (visible)
@@ -183,6 +185,77 @@ Rectangle {
         if (index >= 0)
             timeline.setParams(targetId, index, map, program.position, label)
     }
+    // ---- Latching 2D controls ------------------------------------------------------
+    // The latched dial: the pointer moves it until a click, Return or
+    // Escape accepts. One shared overlay and key catcher serve every dial.
+    property var latched: null
+    property point latchStart
+    property real latchValue
+    property real latchSecond
+    property bool latchStarted: false
+    onLatchedChanged: Ui.colorLatched = latched !== null
+    function latch(d) {
+        if (latched)
+            acceptLatch()
+        latched = d
+        latchStarted = false
+        timeline.beginGesture()
+        latchKeys.forceActiveFocus()
+    }
+    function acceptLatch() {
+        if (!latched)
+            return
+        latched = null
+        timeline.endGesture()
+    }
+    // A Color Mode shortcut latches a dial by its key.
+    function latchKey(baseKey) {
+        if (!visible || styleCurrent)
+            return false
+        const d = findDial(groupsView.contentItem, "colorDial_" + baseKey)
+        if (!d)
+            return false
+        latch(d)
+        return true
+    }
+    function findDial(item, name) {
+        if (!item)
+            return null
+        if (item.objectName === name && item.visible)
+            return item
+        for (const c of item.children) {
+            const r = findDial(c, name)
+            if (r)
+                return r
+        }
+        return null
+    }
+    // A pointer offset as fractions of a control's ranges, by the Color
+    // Control Options: sensitivity (linked or per axis), the slow-down
+    // modifier, Shift or Lock to Axis keeping to the larger axis, and
+    // directional stability holding the smaller axis still until it's meant.
+    function dragDelta(dx, dy, modifiers, twoD) {
+        const fineHeld = prefs.colorFineKey === "ctrl" ? (modifiers & Qt.ControlModifier) : (modifiers & Qt.AltModifier)
+        const fine = fineHeld ? 1 / Math.max(1, prefs.colorFineMultiplier) : 1
+        const sv = Math.max(1, prefs.colorSensitivity) / 100
+        const sh = Math.max(1, prefs.colorLinkSensitivity ? prefs.colorSensitivity : prefs.colorSensitivityH) / 100
+        let x = twoD ? dx : 0, y = dy
+        if (twoD) {
+            if (prefs.colorLockAxis || (modifiers & Qt.ShiftModifier)) {
+                if (Math.abs(x) > Math.abs(y)) y = 0
+                else x = 0
+            } else if (prefs.colorStability > 0) {
+                const st = prefs.colorStability
+                if (Math.abs(x) < Math.abs(y))
+                    x = Math.abs(x) <= st ? 0 : x - Math.sign(x) * st
+                else
+                    y = Math.abs(y) <= st ? 0 : y - Math.sign(y) * st
+            }
+        }
+        return { x: x * sh * fine / 240, y: y * sv * fine / 240 }
+    }
+    onStyleCurrentChanged: acceptLatch()
+
     // Back to the defaults, as one undo step.
     function resetKeys(keys, label) {
         if (!current)
@@ -696,14 +769,21 @@ Rectangle {
         id: groupsView
         anchors { left: parent.left; right: sideButtons.left; top: scopes.bottom; bottom: parent.bottom; topMargin: 12; leftMargin: 10 }
         visible: !panel.styleCurrent
-        contentWidth: groups.width
-        contentHeight: groups.height
-        flickableDirection: Flickable.HorizontalFlick
+        // Layout: Wrapping (tall panels) flows the groups down; Centered
+        // (wide) keeps one row in the middle; Automatic picks by shape.
+        readonly property bool wrapping: prefs.colorControlsLayout === "wrap"
+                                         || (prefs.colorControlsLayout === "auto" && height > width * 0.75)
+        contentWidth: groups.childrenRect.width
+        contentHeight: groups.childrenRect.height
+        flickableDirection: wrapping ? Flickable.VerticalFlick : Flickable.HorizontalFlick
         boundsBehavior: Flickable.StopAtBounds
         clip: true
-        interactive: contentWidth > width
-        Row {
+        interactive: wrapping ? contentHeight > height : contentWidth > width
+        Flow {
             id: groups
+            objectName: "colorGroups"
+            width: groupsView.wrapping ? groupsView.width : 100000
+            x: !groupsView.wrapping && childrenRect.width < groupsView.width ? Math.round((groupsView.width - childrenRect.width) / 2) : 0
             spacing: 18
             opacity: panel.canEdit ? 1 : 0.4
             enabled: panel.canEdit
@@ -717,8 +797,10 @@ Rectangle {
                 onReset: panel.resetKeys(panel.contrastKeys, qsTr("Reset Color & Contrast"))
                 Row {
                     spacing: 8
-                    ColorDial { label: qsTr("Contrast"); baseKey: "contrast"; key: "contrast" + panel.range; from: 0; to: 2; neutral: 1; glyph: "halfCircle" }
-                    ColorDial { label: qsTr("Exposure"); baseKey: "exposure"; key: "exposure" + panel.range; from: panel.range === "" ? -4 : -2; to: -from; neutral: 0; glyph: "sun" }
+                    ColorDial { label: qsTr("Contrast"); baseKey: "contrast"; key: "contrast" + panel.range; from: 0; to: 2; neutral: 1; glyph: "halfCircle"
+                                secondKey: panel.range === "" ? "pivot" : ""; secondLabel: qsTr("Pivot") }
+                    ColorDial { label: qsTr("Exposure"); baseKey: "exposure"; key: "exposure" + panel.range; from: panel.range === "" ? -4 : -2; to: -from; neutral: 0; glyph: "sun"
+                                secondKey: panel.range === "" ? "black" : ""; secondLabel: qsTr("Black") }
                     ColorDial {
                         label: qsTr("Temperature"); baseKey: "temperature"; key: "temperature" + panel.range; from: -1; to: 1; neutral: 0; ring: "temperature"; glyph: "dot"
                         IconButton {
@@ -777,9 +859,12 @@ Rectangle {
                 onReset: panel.resetKeys(panel.shiftKeys, qsTr("Reset Color Shift"))
                 Row {
                     spacing: 8
-                    ColorDial { label: qsTr("Sat Shift"); baseKey: "satShift"; key: "satShift" + panel.slot; from: -1; to: 1; neutral: 0; ring: "swatch"; glyph: "more" }
-                    ColorDial { label: qsTr("Hue Shift"); baseKey: "hueShift"; key: "hueShift" + panel.slot; from: -90; to: 90; neutral: 0; ring: "swatch"; glyph: "more" }
-                    ColorDial { label: qsTr("Lum Shift"); baseKey: "lumShift"; key: "lumShift" + panel.slot; from: -1; to: 1; neutral: 0; ring: "swatch"; glyph: "more" }
+                    ColorDial { label: qsTr("Sat Shift"); baseKey: "satShift"; key: "satShift" + panel.slot; from: -1; to: 1; neutral: 0; ring: "swatch"; glyph: "more"
+                                secondKey: "shiftWidth" + panel.slot; secondLabel: qsTr("Range"); secondFrom: 10; secondTo: 120; secondNeutral: 40 }
+                    ColorDial { label: qsTr("Hue Shift"); baseKey: "hueShift"; key: "hueShift" + panel.slot; from: -90; to: 90; neutral: 0; ring: "swatch"; glyph: "more"
+                                secondKey: "shiftWidth" + panel.slot; secondLabel: qsTr("Range"); secondFrom: 10; secondTo: 120; secondNeutral: 40 }
+                    ColorDial { label: qsTr("Lum Shift"); baseKey: "lumShift"; key: "lumShift" + panel.slot; from: -1; to: 1; neutral: 0; ring: "swatch"; glyph: "more"
+                                secondKey: "shiftWidth" + panel.slot; secondLabel: qsTr("Range"); secondFrom: 10; secondTo: 120; secondNeutral: 40 }
                 }
                 Row {
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -837,21 +922,50 @@ Rectangle {
                 onReset: panel.resetKeys(panel.detailKeys, qsTr("Reset Detail"))
                 Row {
                     spacing: 8
-                    ColorDial { label: qsTr("Texture"); baseKey: "texture"; key: "texture"; from: -1; to: 1; neutral: 0; glyph: "grid" }
-                    ColorDial { label: qsTr("Sharpness"); baseKey: "sharpness"; key: "sharpness"; from: -1; to: 1; neutral: 0; glyph: "play" }
+                    visible: !prefs.colorDetailSliders
+                    ColorDial { label: qsTr("Texture"); baseKey: "texture"; key: "texture"; from: -1; to: 1; neutral: 0; glyph: "grid"
+                                secondKey: "textureThreshold"; secondLabel: qsTr("Threshold"); secondFrom: 0; secondTo: 1; secondNeutral: 0 }
+                    ColorDial { label: qsTr("Sharpness"); baseKey: "sharpness"; key: "sharpness"; from: -1; to: 1; neutral: 0; glyph: "play"
+                                secondKey: "sharpThreshold"; secondLabel: qsTr("Threshold"); secondFrom: 0; secondTo: 1; secondNeutral: 0 }
+                }
+                // Slider mode, with the advanced Amount, Radius and Threshold.
+                Column {
+                    visible: prefs.colorDetailSliders
+                    spacing: 2
+                    Repeater {
+                        model: prefs.colorDetailSliders ? [
+                            { key: "texture", label: qsTr("Texture"), from: -1, to: 1, neutral: 0 },
+                            { key: "textureRadius", label: qsTr("Radius"), from: 1, to: 20, neutral: 4 },
+                            { key: "textureThreshold", label: qsTr("Threshold"), from: 0, to: 1, neutral: 0 },
+                            { key: "sharpness", label: qsTr("Sharpness"), from: -1, to: 1, neutral: 0 },
+                            { key: "sharpRadius", label: qsTr("Radius"), from: 0.5, to: 5, neutral: 1 },
+                            { key: "sharpThreshold", label: qsTr("Threshold"), from: 0, to: 1, neutral: 0 }] : []
+                        Row {
+                            required property var modelData
+                            spacing: 6
+                            Text { width: 62; anchors.verticalCenter: parent.verticalCenter; text: parent.modelData.label; color: Style.textDim; font.pixelSize: Style.small; elide: Text.ElideRight }
+                            PSlider {
+                                objectName: "colorDetailSlider_" + parent.modelData.key
+                                width: 110
+                                from: parent.modelData.from; to: parent.modelData.to
+                                resetValue: parent.modelData.neutral
+                                value: panel.value(parent.modelData.key, parent.modelData.neutral)
+                                onMoved: panel.set(parent.modelData.key, Math.round(value * 1000) / 1000)
+                            }
+                        }
+                    }
                 }
                 Row {
                     anchors.horizontalCenter: parent.horizontalCenter
                     spacing: 32
-                    Repeater {
-                        model: 2
-                        IconButton {
-                            width: 24; height: 22
-                            icon: "sliders"
-                            iconSize: 13
-                            tip: qsTr("Show it in Effect Controls")
-                            onClicked: Ui.showPanel("effectControls")
-                        }
+                    IconButton {
+                        objectName: "colorDetailSliderMode"
+                        width: 24; height: 22
+                        icon: "sliders"
+                        iconSize: 13
+                        checked: prefs.colorDetailSliders
+                        tip: prefs.colorDetailSliders ? qsTr("Show as dials") : qsTr("Show as sliders, with Radius and Threshold")
+                        onClicked: prefs.set("colorDetailSliders", !prefs.colorDetailSliders)
                     }
                 }
             }
@@ -890,9 +1004,129 @@ Rectangle {
             }
         }
         IconButton {
+            objectName: "colorOptionsButton"
+            icon: "sliders"
+            iconSize: 14
+            checked: controlOptions.opened
+            tip: qsTr("Color Control Options")
+            onClicked: controlOptions.opened ? controlOptions.close() : controlOptions.open()
+        }
+        IconButton {
             icon: "help"
             iconSize: 14
-            tip: qsTr("Drag a dial up or down (Shift for fine steps), double-click it to reset. The mask tools in the Tools panel limit the chosen Adjustment to part of the picture.")
+            tip: qsTr("Click a dial to latch it, move the pointer (up and down for its value, left and right for the second one), then click or press Return. Or hold and drag. Alt slows it, Shift keeps to one axis, arrows nudge. Double-click resets. The mask tools in the Tools panel limit the chosen Adjustment to part of the picture.")
+        }
+    }
+
+    // While a dial is latched the pointer drives it anywhere over the
+    // panel; a click accepts.
+    MouseArea {
+        id: latchArea
+        objectName: "colorLatchArea"
+        anchors.fill: parent
+        z: 100
+        visible: panel.latched !== null
+        hoverEnabled: true
+        cursorShape: Qt.SizeAllCursor
+        onPositionChanged: (e) => {
+            const d = panel.latched
+            if (!d)
+                return
+            if (!panel.latchStarted) {
+                panel.latchStart = Qt.point(e.x, e.y)
+                panel.latchValue = d.value
+                panel.latchSecond = d.secondValue
+                panel.latchStarted = true
+                return
+            }
+            d.adjust(e.x - panel.latchStart.x, e.y - panel.latchStart.y, e.modifiers, panel.latchValue, panel.latchSecond)
+        }
+        onClicked: panel.acceptLatch()
+    }
+    Item {
+        id: latchKeys
+        Keys.onPressed: (e) => {
+            const d = panel.latched
+            if (!d)
+                return
+            const big = (e.modifiers & Qt.ShiftModifier) !== 0
+            if (e.key === Qt.Key_Up) d.nudge(0, 1, big)
+            else if (e.key === Qt.Key_Down) d.nudge(0, -1, big)
+            else if (e.key === Qt.Key_Right) d.nudge(1, 0, big)
+            else if (e.key === Qt.Key_Left) d.nudge(-1, 0, big)
+            else if (e.key === Qt.Key_Alt || e.key === Qt.Key_Shift || e.key === Qt.Key_Control)
+                return
+            else
+                panel.acceptLatch() // Return, Enter, Escape or any other key
+            panel.latchStarted = false // the pointer goes on from the nudged values
+            e.accepted = true
+        }
+        onActiveFocusChanged: if (!activeFocus) panel.acceptLatch()
+    }
+
+    // Color Control Options: how dials answer the pointer and the arrows.
+    Popup {
+        id: controlOptions
+        objectName: "colorControlOptions"
+        width: 300
+        padding: 12
+        background: Rectangle { color: Style.menu; radius: Style.menuRadius; border.color: Style.menuRim }
+        x: Math.max(0, panel.width - width - 40)
+        y: 10
+        Column {
+            spacing: 8
+            width: parent.width
+            Text { text: qsTr("Color Controls"); color: Style.strong; font.pixelSize: Style.body; font.bold: true }
+            PCheckBox { objectName: "colorOptLabels"; text: qsTr("Show Labels"); checked: prefs.colorShowLabels; onToggled: prefs.set("colorShowLabels", checked) }
+            Row {
+                spacing: 8
+                Text { width: 90; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Layout"); color: Style.text; font.pixelSize: Style.body }
+                PComboBox {
+                    objectName: "colorOptLayout"
+                    width: 170
+                    textRole: "text"
+                    model: [{ text: qsTr("Automatically Choose"), value: "auto" }, { text: qsTr("Wrapping (tall)"), value: "wrap" }, { text: qsTr("Centered (wide)"), value: "center" }]
+                    currentIndex: Math.max(0, ["auto", "wrap", "center"].indexOf(prefs.colorControlsLayout))
+                    onActivated: (i) => prefs.set("colorControlsLayout", ["auto", "wrap", "center"][i])
+                }
+            }
+            Text { text: qsTr("Color Control Options"); color: Style.strong; font.pixelSize: Style.body; font.bold: true }
+            PCheckBox { objectName: "colorOptLink"; text: qsTr("Link Horizontal and Vertical Sensitivity"); checked: prefs.colorLinkSensitivity; onToggled: prefs.set("colorLinkSensitivity", checked) }
+            Repeater {
+                model: [{ key: "colorSensitivity", label: qsTr("Sensitivity"), from: 25, to: 400 },
+                        { key: "colorSensitivityH", label: qsTr("Horizontal"), from: 25, to: 400 },
+                        { key: "colorStability", label: qsTr("Directional Stability"), from: 0, to: 20 },
+                        { key: "colorFineMultiplier", label: qsTr("Modifier Slows By"), from: 2, to: 20 },
+                        { key: "colorNudge", label: qsTr("Nudge (%)"), from: 0.1, to: 10 },
+                        { key: "colorShiftNudge", label: qsTr("Shift Nudge (%)"), from: 1, to: 50 }]
+                Row {
+                    required property var modelData
+                    spacing: 8
+                    enabled: modelData.key !== "colorSensitivityH" || !prefs.colorLinkSensitivity
+                    opacity: enabled ? 1 : 0.4
+                    Text { width: 120; anchors.verticalCenter: parent.verticalCenter; text: parent.modelData.label; color: Style.text; font.pixelSize: Style.small }
+                    PSlider {
+                        objectName: "colorOpt_" + parent.modelData.key
+                        width: 110
+                        from: parent.modelData.from; to: parent.modelData.to
+                        value: prefs[parent.modelData.key]
+                        onMoved: prefs.set(parent.modelData.key, Math.round(value * 10) / 10)
+                    }
+                    Text { anchors.verticalCenter: parent.verticalCenter; text: Number(prefs[parent.modelData.key]).toFixed(parent.modelData.to <= 20 ? 1 : 0); color: Style.textDim; font.pixelSize: Style.small }
+                }
+            }
+            PCheckBox { objectName: "colorOptLock"; text: qsTr("Lock to Angle or Axis"); checked: prefs.colorLockAxis; onToggled: prefs.set("colorLockAxis", checked) }
+            Row {
+                spacing: 8
+                Text { width: 120; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Slow-down Key"); color: Style.text; font.pixelSize: Style.small }
+                PComboBox {
+                    objectName: "colorOptFineKey"
+                    width: 120
+                    model: [qsTr("Alt / Option"), qsTr("Ctrl / Cmd")]
+                    currentIndex: prefs.colorFineKey === "ctrl" ? 1 : 0
+                    onActivated: (i) => prefs.set("colorFineKey", i === 1 ? "ctrl" : "alt")
+                }
+            }
         }
     }
 
@@ -939,8 +1173,12 @@ Rectangle {
         }
     }
 
-    // A dial: drag up or down (Shift for fine steps) or wheel to turn,
-    // double-click for the neutral value. The value shows while it turns.
+    // A dial, a latching 2D control as in Color Mode: click once to latch
+    // and move the pointer (vertical is the main value, horizontal the
+    // second one, such as Contrast's pivot), click again or press Return or
+    // Escape to accept; or hold and drag without latching. Alt (the
+    // options' modifier) slows it, Shift keeps to one axis, arrows nudge a
+    // latched dial. Wheel turns it, double-click resets both values.
     component ColorDial: Item {
         id: dial
         property string label
@@ -949,6 +1187,14 @@ Rectangle {
         property real from: -1
         property real to: 1
         property real neutral: 0
+        // The horizontal value, when there is one.
+        property string secondKey: ""
+        property string secondLabel: ""
+        property real secondFrom: -1
+        property real secondTo: 1
+        property real secondNeutral: 0
+        readonly property real secondValue: secondKey ? panel.value(secondKey, secondNeutral) : 0
+        readonly property bool latched: panel.latched === dial
         property string ring: "gray" // gray, temperature, hue, swatch
         property string glyph
         readonly property real value: panel.value(key, neutral)
@@ -957,6 +1203,40 @@ Rectangle {
         width: 66
         height: 74
         function turn(v) { panel.set(key, Math.round(Math.max(from, Math.min(to, v)) * 1000) / 1000) }
+        function clampSecond(v) { return Math.round(Math.max(secondFrom, Math.min(secondTo, v)) * 1000) / 1000 }
+        // Both values from a pointer offset since the drag or latch began.
+        function adjust(dx, dy, modifiers, startValue, startSecond) {
+            const d = panel.dragDelta(dx, dy, modifiers, secondKey !== "")
+            const v = Math.round(Math.max(from, Math.min(to, startValue - d.y * (to - from))) * 1000) / 1000
+            if (!secondKey) {
+                panel.set(key, v)
+                return
+            }
+            const map = {}
+            map[key] = v
+            map[secondKey] = clampSecond(startSecond + d.x * (secondTo - secondFrom))
+            panel.setMany(map, label)
+        }
+        // Arrow keys on a latched dial: Up/Down the main value, Left/Right
+        // the second (or the main one when there's no second).
+        function nudge(dx, dy, big) {
+            const step = (big ? prefs.colorShiftNudge : prefs.colorNudge) / 100
+            if (dy !== 0 || !secondKey) {
+                turn(value + (dy !== 0 ? dy : dx) * step * (to - from))
+                return
+            }
+            panel.set(secondKey, clampSecond(secondValue + dx * step * (secondTo - secondFrom)))
+        }
+        function reset() {
+            if (!secondKey) {
+                turn(neutral)
+                return
+            }
+            const map = {}
+            map[key] = neutral
+            map[secondKey] = secondNeutral
+            panel.setMany(map, qsTr("Reset %1").arg(label))
+        }
 
         Item {
             id: face
@@ -991,8 +1271,9 @@ Rectangle {
             Rectangle {
                 anchors.centerIn: parent
                 width: 38; height: 38; radius: 19
-                color: dialMouse.pressed ? Style.gray(0.22) : Style.gray(0.17)
-                border.color: dialMouse.containsMouse ? Style.gray(0.6) : Style.gray(0.1)
+                color: dialMouse.pressed || dial.latched ? Style.gray(0.22) : Style.gray(0.17)
+                border.color: dial.latched ? Style.accent : dialMouse.containsMouse ? Style.gray(0.6) : Style.gray(0.1)
+                border.width: dial.latched ? 2 : 1
                 Icon { anchors.centerIn: parent; name: dial.glyph; size: 15; color: Style.text }
             }
             // Where the value sits: a mark on the ring, neutral at the top.
@@ -1004,27 +1285,61 @@ Rectangle {
                 x: 23 + 20.5 * Math.sin(angle) - 2.5
                 y: 23 - 20.5 * Math.cos(angle) - 2.5
             }
+            // The second value: a tick across the bottom of the face.
+            Rectangle {
+                visible: dial.secondKey !== ""
+                readonly property real f: Math.max(0, Math.min(1, (dial.secondValue - dial.secondFrom) / Math.max(1e-6, dial.secondTo - dial.secondFrom)))
+                width: 3; height: 6; radius: 1
+                color: dial.secondValue !== dial.secondNeutral ? "white" : Style.textDim
+                x: 23 - 12 + 24 * f - 1.5
+                y: 36
+            }
             MouseArea {
                 id: dialMouse
                 anchors.fill: parent
                 hoverEnabled: true
                 preventStealing: true
-                cursorShape: Qt.SizeVerCursor
-                property real startY
+                cursorShape: dial.secondKey ? Qt.SizeAllCursor : Qt.SizeVerCursor
+                property point start
                 property real startValue
-                onPressed: (e) => { startY = e.y; startValue = dial.value }
-                onPositionChanged: (e) => {
-                    if (pressed)
-                        dial.turn(startValue + (startY - e.y) * (dial.to - dial.from) / ((e.modifiers & Qt.ShiftModifier) ? 1200 : 240))
+                property real startSecond
+                property bool moved: false
+                property bool wasLatched: false
+                onPressed: (e) => {
+                    wasLatched = dial.latched
+                    if (panel.latched && !wasLatched)
+                        panel.acceptLatch()
+                    start = Qt.point(e.x, e.y); startValue = dial.value; startSecond = dial.secondValue; moved = false
+                    timeline.beginGesture()
                 }
-                onDoubleClicked: dial.turn(dial.neutral)
+                onPositionChanged: (e) => {
+                    if (!pressed || wasLatched)
+                        return
+                    if (!moved && Math.hypot(e.x - start.x, e.y - start.y) < 3)
+                        return
+                    moved = true
+                    dial.adjust(e.x - start.x, e.y - start.y, e.modifiers, startValue, startSecond)
+                }
+                onReleased: {
+                    timeline.endGesture()
+                    // A click without moving latches; a click on the latched dial accepts.
+                    if (wasLatched)
+                        panel.acceptLatch()
+                    else if (!moved)
+                        panel.latch(dial)
+                }
+                onDoubleClicked: { panel.acceptLatch(); dial.reset() }
                 onWheel: (w) => dial.turn(dial.value + (w.angleDelta.y > 0 ? 1 : -1) * (dial.to - dial.from) / 100)
             }
         }
         Text {
             anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
-            text: dialMouse.pressed || dialMouse.containsMouse ? Number(dial.value).toFixed(Math.abs(dial.to) >= 10 ? 1 : 2) : dial.label
-            color: dialMouse.pressed ? Style.strong : Style.text
+            visible: prefs.colorShowLabels || dialMouse.pressed || dialMouse.containsMouse || dial.latched
+            text: dialMouse.pressed || dialMouse.containsMouse || dial.latched
+                  ? Number(dial.value).toFixed(Math.abs(dial.to) >= 10 ? 1 : 2)
+                    + (dial.secondKey ? "  " + Number(dial.secondValue).toFixed(Math.abs(dial.secondTo) >= 10 ? 0 : 2) : "")
+                  : dial.label
+            color: dialMouse.pressed || dial.latched ? Style.strong : Style.text
             font.pixelSize: Style.small
         }
     }
