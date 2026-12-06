@@ -185,6 +185,11 @@ Item {
     // position at all, so scrolling never re-runs its bindings: they used
     // to cascade through every off-screen clip's thumbnails and waveform.
     readonly property real visLeft: visible ? Math.max(0, panel.viewLeft - x) : 0
+    // How far the transition boxes reach into this clip from each edge: the
+    // name starts after the head one and stops before the tail one, as in
+    // Premiere, instead of running under a "Cross Dissolve" label.
+    readonly property real headCover: transIn > 0 ? Math.min(width, (hasPrev ? transIn - transInLead : transIn) * panel.ppf) : 0
+    readonly property real tailCover: transOut > 0 ? Math.min(width, (hasNext ? transOutLead : transOut) * panel.ppf) : 0
     readonly property real visRight: visible ? Math.max(visLeft, Math.min(width, panel.viewRight - x)) : 0
 
     Rectangle {
@@ -389,7 +394,7 @@ Item {
                 }
                 }
                 Row {
-                    x: clipItem.visLeft + 5
+                    x: Math.max(clipItem.visLeft, clipItem.headCover) + 5
                     y: 1
                     spacing: 4
                     visible: clipItem.showHeader
@@ -436,7 +441,7 @@ Item {
                         font.weight: Font.Medium
                 // Linked clips have their names underlined, as in Premiere.
                 font.underline: clipItem.link !== 0
-                        width: Math.max(0, clipItem.visRight - clipItem.visLeft - 30 - (clipItem.syncOffset !== 0 ? 40 : 0))
+                        width: Math.max(0, Math.min(clipItem.visRight, clipItem.width - clipItem.tailCover) - Math.max(clipItem.visLeft, clipItem.headCover) - 30 - (clipItem.syncOffset !== 0 ? 40 : 0))
                         visible: !clipItem.hasPrefs || (clipItem.isVideo || clipItem.kind !== "media" ? prefs.timelineShowNames : prefs.timelineAudioNames)
                         elide: Text.ElideRight
                     }
@@ -1902,15 +1907,27 @@ Item {
             x: box.head && box.paired ? -box.lead * panel.ppf : 0
             width: Math.max(4, box.frames * panel.ppf)
             height: box.height
+            // A see-through box over the clip, its fill hinting at what the
+            // transition does: a dissolve brightens across, a dip darkens (or
+            // lightens) to its middle. Picked, it takes the accent outline.
+            readonly property bool dip: box.type.indexOf("dip") === 0
+            readonly property color dipTo: box.type === "dipWhite" ? Qt.rgba(1, 1, 1, 0.42) : Qt.rgba(0, 0, 0, 0.55)
             Rectangle {
                 anchors.fill: parent
-                radius: 3
-                // An audio crossfade is Premiere's see-through box over the
-                // waveforms; a video transition its lilac block.
-                color: !clipItem.isVideo ? (box.lit ? Qt.rgba(0, 0, 0, 0.42) : Qt.rgba(0, 0, 0, 0.3))
-                       : box.lit ? Qt.lighter(Style.transition, 1.08) : Style.transition
-                border.color: !clipItem.isVideo ? (box.lit ? "white" : "#c4c4c4") : box.lit ? "white" : "#7a5a85"
-                border.width: !clipItem.isVideo ? 2 : box.lit ? 2 : 1
+                radius: 4
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: whole.dip ? Qt.rgba(0.06, 0.06, 0.09, 0.30) : Qt.rgba(1, 1, 1, 0.04) }
+                    GradientStop { position: 0.5; color: whole.dip ? whole.dipTo : Qt.rgba(1, 1, 1, 0.12) }
+                    GradientStop { position: 1; color: whole.dip ? Qt.rgba(0.06, 0.06, 0.09, 0.30) : Qt.rgba(1, 1, 1, 0.22) }
+                }
+            }
+            Rectangle {
+                anchors.fill: parent
+                radius: 4
+                color: box.lit ? Qt.alpha(Style.accent, 0.18) : Qt.rgba(0, 0, 0, clipItem.isVideo ? 0.18 : 0.26)
+                border.color: box.lit ? Style.accent : Qt.rgba(1, 1, 1, 0.38)
+                border.width: box.lit ? 2 : 1
             }
             // An audio crossfade draws its two fades, out and in, crossing
             // as its type shapes them (constant power bows out, constant gain
@@ -1936,7 +1953,7 @@ Item {
                                       : kind === "powerSCurve" ? Math.sin(Math.PI / 2 * t * t * (3 - 2 * t))
                                       : Math.sin(Math.PI / 2 * t) // constant power
                     ctx.lineWidth = 1.4
-                    ctx.strokeStyle = "#d8d8d8"
+                    ctx.strokeStyle = "rgba(255, 255, 255, 0.8)"
                     for (const incoming of [true, false]) {
                         ctx.beginPath()
                         for (let i = 0; i <= 24; ++i) {
@@ -1949,18 +1966,6 @@ Item {
                         ctx.stroke()
                     }
                 }
-            }
-            // From the bottom-left corner to the top-right one.
-            Rectangle {
-                visible: clipItem.isVideo
-                readonly property real run: Math.hypot(whole.width - 4, whole.height - 4)
-                x: whole.width / 2 - width / 2
-                y: whole.height / 2 - height / 2
-                width: run
-                height: 1.5
-                antialiasing: true
-                rotation: -Math.atan2(whole.height - 4, whole.width - 4) * 180 / Math.PI
-                color: "#6f4c7c"
             }
             // Insufficient media: red and white stripes over the frames that
             // repeat, at the start (the incoming clip runs out) and the end
@@ -2003,26 +2008,30 @@ Item {
                 spacing: 3
                 // Premiere names video transitions on the box; an audio
                 // crossfade shows only its curves.
-                visible: whole.width > 30 && clipItem.isVideo
+                visible: whole.width > 22 && clipItem.isVideo
+                // A pill with the name where there's room, just the mark where
+                // there isn't.
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: label.implicitWidth + iconMark.width + 9
-                    height: 13
-                    radius: 3
-                    color: Qt.alpha(Style.transition, 0.92)
+                    width: (label.visible ? label.width + 5 : 0) + iconMark.width + 10
+                    height: 16
+                    radius: 8
+                    color: box.lit ? Style.accent : Qt.rgba(0.08, 0.08, 0.11, 0.78)
+                    border.color: Qt.rgba(1, 1, 1, box.lit ? 0 : 0.18)
                     Row {
                         anchors.centerIn: parent
-                        spacing: 3
-                        Icon { id: iconMark; anchors.verticalCenter: parent.verticalCenter; name: "transition"; size: 10; color: "#4a2f55" }
+                        spacing: 5
+                        Icon { id: iconMark; anchors.verticalCenter: parent.verticalCenter; name: "transition"; size: 10; color: "white" }
                         Text {
                             id: label
                             anchors.verticalCenter: parent.verticalCenter
+                            visible: whole.width > 64
                             text: Ui.transitionName(box.type)
-                            color: "#2a1a30"
+                            color: "white"
                             font.pixelSize: 10
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
-                            width: Math.min(implicitWidth, whole.width - iconMark.width - 18)
+                            width: Math.min(implicitWidth, whole.width - iconMark.width - 26)
                         }
                     }
                 }
