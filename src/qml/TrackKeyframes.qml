@@ -1,4 +1,5 @@
 import QtQuick
+import A1Edit
 
 // Track keyframes in an audio lane: the track's volume automation as a line
 // with its points, drawn when the header's keyframe button says "Track
@@ -111,8 +112,19 @@ Item {
             timeline.writeTrackAutomation(lane.track.index, lane.key, lane.valueAt(frame), frame)
         }
     }
+    // Only the keys in view (with a margin, in 256 px steps): a Write pass
+    // makes a key every 66 ms, thousands of points re-placed per zoom step.
+    readonly property real cullLeft: lane.panel ? Math.floor(lane.panel.viewLeft / 256) * 256 - 512 : 0
+    readonly property real cullRight: lane.panel ? cullLeft + Math.ceil((lane.panel.viewRight - lane.panel.viewLeft) / 256) * 256 + 1024 : 0
+    readonly property var shownKeys: {
+        if (!lane.panel)
+            return lane.keys
+        const from = cullLeft / lane.panel.ppf, to = cullRight / lane.panel.ppf
+        return lane.keys.filter(k => k.frame >= from && k.frame <= to || (lane.dragFrom >= 0 && Math.abs(k.frame - lane.dragFrom) < 0.5))
+    }
+    KeyedListModel { id: keyModel; keyProperty: "frame"; values: lane.shownKeys }
     Repeater {
-        model: lane.keys
+        model: keyModel
         Rectangle {
             id: point
             objectName: "trackKey"

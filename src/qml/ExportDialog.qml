@@ -589,15 +589,23 @@ PDialog {
                         PTextField {
                             Layout.preferredWidth: 56
                             text: dialog.outWidth
-                            validator: IntValidator { bottom: 16; top: 8192 }
-                            onEditingFinished: dialog.outWidth = parseInt(text) || dialog.outWidth
+                            validator: IntValidator {}
+                            onEditingFinished: {
+                                const v = parseInt(text)
+                                if (!isNaN(v)) dialog.outWidth = Math.min(8192, Math.max(16, v))
+                                text = Qt.binding(() => dialog.outWidth)
+                            }
                         }
                         Label { text: "×"; dim: true }
                         PTextField {
                             Layout.preferredWidth: 56
                             text: dialog.outHeight
-                            validator: IntValidator { bottom: 16; top: 8192 }
-                            onEditingFinished: dialog.outHeight = parseInt(text) || dialog.outHeight
+                            validator: IntValidator {}
+                            onEditingFinished: {
+                                const v = parseInt(text)
+                                if (!isNaN(v)) dialog.outHeight = Math.min(8192, Math.max(16, v))
+                                text = Qt.binding(() => dialog.outHeight)
+                            }
                         }
                     }
                     Row2 {
@@ -705,8 +713,11 @@ PDialog {
                             Layout.preferredWidth: 60
                             text: dialog.bitrateMbps > 0 ? dialog.bitrateMbps : ""
                             placeholderText: qsTr("auto")
-                            validator: DoubleValidator { bottom: 0; top: 500 }
-                            onEditingFinished: dialog.bitrateMbps = Math.max(0, parseFloat(text) || 0)
+                            validator: DoubleValidator {}
+                            onEditingFinished: {
+                                dialog.bitrateMbps = Math.min(500, Math.max(0, parseFloat(text) || 0))
+                                text = Qt.binding(() => dialog.bitrateMbps > 0 ? dialog.bitrateMbps : "")
+                            }
                         }
                         Label { text: qsTr("Mbps"); dim: true }
                     }
@@ -717,8 +728,11 @@ PDialog {
                             Layout.preferredWidth: 60
                             text: dialog.opts.maxKbps > 0 ? dialog.opts.maxKbps / 1000 : ""
                             placeholderText: qsTr("auto")
-                            validator: DoubleValidator { bottom: 0; top: 800 }
-                            onEditingFinished: dialog.set("maxKbps", Math.round((parseFloat(text) || 0) * 1000))
+                            validator: DoubleValidator {}
+                            onEditingFinished: {
+                                dialog.set("maxKbps", Math.round(Math.min(800, Math.max(0, parseFloat(text) || 0)) * 1000))
+                                text = Qt.binding(() => dialog.opts.maxKbps > 0 ? dialog.opts.maxKbps / 1000 : "")
+                            }
                         }
                         Label { text: qsTr("Mbps"); dim: true }
                     }
@@ -1354,10 +1368,13 @@ PDialog {
         PTextField {
             Layout.preferredWidth: number.fieldWidth
             text: dialog.opts[number.key] !== undefined ? Number(dialog.opts[number.key]).toFixed(number.decimals) : ""
-            validator: DoubleValidator { bottom: number.low; top: number.high }
+            // Any number is taken and kept in range (a ranged validator held
+            // an out-of-range entry back: the field showed it, nothing used it).
+            validator: DoubleValidator {}
             onEditingFinished: {
                 const v = parseFloat(text)
                 if (!isNaN(v)) dialog.set(number.key, Math.min(number.high, Math.max(number.low, v)))
+                text = Qt.binding(() => dialog.opts[number.key] !== undefined ? Number(dialog.opts[number.key]).toFixed(number.decimals) : "")
             }
         }
         Label { visible: number.suffix !== ""; text: number.suffix; dim: true }

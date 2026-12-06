@@ -62,10 +62,14 @@ PDialog {
         PTextField {
             Layout.preferredWidth: 80
             text: Number(prefs[numberRoot.key]).toFixed(numberRoot.decimals)
-            validator: DoubleValidator { bottom: numberRoot.from; top: numberRoot.to }
+            // Any number is taken and kept in range (a ranged validator held
+            // an out-of-range entry back: the field showed it, the pref kept
+            // its old value).
+            validator: DoubleValidator {}
             onEditingFinished: {
-                const v = Math.min(numberRoot.to, Math.max(numberRoot.from, Number(text)))
+                const v = Math.min(numberRoot.to, Math.max(numberRoot.from, Number(text.replace(",", "."))))
                 if (!isNaN(v)) prefs.set(numberRoot.key, numberRoot.decimals === 0 ? Math.round(v) : v)
+                text = Qt.binding(() => Number(prefs[numberRoot.key]).toFixed(numberRoot.decimals))
             }
         }
         Text { text: numberRoot.suffix; color: Style.textDim; font.pixelSize: Style.body; renderType: Text.NativeRendering }
