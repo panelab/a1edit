@@ -10,5 +10,9 @@
  { "check": "(() => { const fx = timeline.clip(Ui.transitionClipboard.id).effects.find(e => e.type === 'bokehBlur'); return ['radius', 'iris', 'rotation', 'boost', 'customShape', 'maskShape'].every(k => fx.params.some(p => p.key === k)) })()", "note": "with its iris, highlight and custom layer controls, and a mask" },
  { "eval": "const fx = timeline.clip(Ui.transitionClipboard.id).effects; const i = fx.findIndex(e => e.type === 'lensFlareModern'); timeline.setParam(Ui.transitionClipboard.id, i, 'shape', 2, 30)" },
  { "wait": 800 },
- { "shot": "modern-effects.png" }
+ { "shot": "modern-effects.png" },
+ { "check": "timeline.effectCatalog().filter(e => e.category === 'Video Effects/Color Correction').map(e => e.name).indexOf('Color Mixer') >= 0 && timeline.effectCatalog().some(e => e.name === 'Hue/Saturation')", "note": "Color Mixer and Hue/Saturation in Color Correction" },
+ { "eval": "timeline.addEffect([Ui.transitionClipboard.id], 'hueSaturation'); const fx = timeline.clip(Ui.transitionClipboard.id).effects; const i = fx.findIndex(e => e.type === 'hueSaturation'); timeline.setParam(Ui.transitionClipboard.id, i, 'colorize', 1, 30)" },
+ { "wait": 600 },
+ { "check": "timeline.clip(Ui.transitionClipboard.id).effects.find(e => e.type === 'hueSaturation').params.find(p => p.key === 'colorize').value === 1", "note": "Hue/Saturation's Colorize turns on" }
 ]
