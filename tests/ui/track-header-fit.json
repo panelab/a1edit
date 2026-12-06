@@ -1,0 +1,15 @@
+[
+ {"wait": 1500},
+ {"eval": "const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const h = all(timelinePanel, o => o.track !== undefined && o.knobRowFits !== undefined && o.track.video === false && o.visible, [])[0]; const spill = () => all(h, o => o.visible && o.height > 0 && o !== h && (() => { const p = o.mapToItem(h, 0, o.height); return p.y > h.height + 0.5 })(), []).filter(o => !(o instanceof Window) && String(o).indexOf('PTip') < 0 && String(o).indexOf('Popup') < 0).length; Ui.transitionClipboard = { h: h, spill: spill, index: h.track.index }; 'header ' + h.track.name + ' ' + h.height"},
+ {"eval": "timeline.setTrackHeight(Ui.transitionClipboard.index, 62); ''"},
+ {"wait": 500},
+ {"check": "Ui.transitionClipboard.h.expanded && Ui.transitionClipboard.spill() === 0", "note": "an expanded audio track too short for the name and knob rows shows nothing spilling over the next track"},
+ {"check": "!Ui.transitionClipboard.h.knobRowFits", "note": "the knob row waits for room"},
+ {"eval": "timeline.setTrackHeight(Ui.transitionClipboard.index, 74); ''"},
+ {"wait": 500},
+ {"check": "Ui.transitionClipboard.h.nameRowFits && !Ui.transitionClipboard.h.knobRowFits && Ui.transitionClipboard.spill() === 0", "note": "the name row alone once it fits"},
+ {"eval": "timeline.setTrackHeight(Ui.transitionClipboard.index, 100); ''"},
+ {"wait": 500},
+ {"check": "Ui.transitionClipboard.h.knobRowFits && Ui.transitionClipboard.spill() === 0", "note": "name and knobs both, inside the track"},
+ {"quit": 0}
+]
