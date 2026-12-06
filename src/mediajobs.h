@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QMutex>
 #include <QObject>
 #include <QSet>
@@ -7,6 +8,7 @@
 #include <QStringList>
 #include <QVector>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <mutex>
@@ -17,14 +19,19 @@ struct Effect;
 // A render the compositor plays in place of a clip's own media once it
 // exists in the cache: Warp Stabilizer's stabilized file (vid.stab's
 // analysis, then its transform), Optical Flow's retimed file
-// (minterpolate) or a Morph Cut's in-between frames (minterpolate from the
+// (minterpolate), a Morph Cut's in-between frames (minterpolate from the
 // last outgoing frame to the first incoming one, face-aligned when both
-// show a face). All run the ffmpeg binary.
+// show a face) or Pixel Motion Blur's blurred footage (pixelblur.cpp, which
+// pipes frames through the ffmpeg binary like the rest).
 struct MediaJob {
-    enum Kind { Stabilize, OpticalFlow, MorphCut };
+    enum Kind { Stabilize, OpticalFlow, MorphCut, PixelBlur };
     Kind kind = Stabilize;
     QString source; // the file read
     QString output; // the finished file in the cache
+    // Who asked, for renders a setting changes while it is dragged (Pixel
+    // Motion Blur): a newer request from the same owner replaces a queued
+    // or running one, and starts only after the setting rests a moment.
+    QString owner;
 
     // Warp Stabilizer
     QString analysis;       // vid.stab's motion file from step 1
@@ -53,6 +60,11 @@ struct MediaJob {
     double faceScale = 1;
     double faceAx = 0, faceAy = 0, faceBx = 0, faceBy = 0;
 
+    // Pixel Motion Blur: the shutter's length in source frames, Shutter
+    // Samples (0 Draft, 1 Full) and Vector Detail (0 Low, 1 Medium, 2 High).
+    double exposure = 0;
+    int quality = 1, detail = 1;
+
     QString label() const;
     int steps() const { return kind == Stabilize ? 2 : 1; }
     // ffmpeg's arguments for `step` (0-based), writing `target`, run in the
@@ -61,6 +73,7 @@ struct MediaJob {
 
     static MediaJob stabilize(const QString &source, const Effect &warp);
     static MediaJob opticalFlow(const QString &source, double factor, int fpsNum, int fpsDen);
+    static MediaJob pixelBlur(const QString &source, double exposure, int quality, int detail);
     static MediaJob morphCut(const QString &from, double fromSeconds, const QString &to, double toSeconds, int frames,
                              int width, int height);
 };
@@ -79,8 +92,19 @@ public:
     static MediaJobs *instance();
 
     // Thread safe. Queues the job unless its output exists or it is
-    // already queued or running. Returns at once.
-    void request(const MediaJob &job);
+    // already queued or running. Returns at once. A job with an owner goes
+    // to the front, replaces (and stops) that owner's other job, and waits
+    // kSettleMs first, so dragging a slider starts one render on release;
+    // `now` skips the wait and forgets an earlier failure (Render Now).
+    void request(const MediaJob &job, bool now = false);
+    static constexpr int kSettleMs = 600;
+    // Thread safe. Drops queued and running jobs whose owner starts with
+    // `prefix` but isn't in `owners` (the effect that wanted them is gone).
+    void retainOwners(const QString &prefix, const QSet<QString> &owners);
+    // Thread safe. Whether any job with an owner is queued or running.
+    bool hasOwned() const;
+    // Thread safe. Whether this output failed or was stopped this session.
+    bool failed(const QString &output) const;
     // Thread safe. For a job's output: -1 not known, 0 queued, else the
     // step running (1 or 2), with its progress.
     int state(const QString &output, double *progress = nullptr) const;
@@ -109,6 +133,9 @@ private:
     std::condition_variable m_wake;
     std::thread m_thread;
     QVector<MediaJob> m_queue;
+    // When each queued output may start (owned jobs wait for the setting
+    // to rest); missing means at once.
+    QHash<QString, std::chrono::steady_clock::time_point> m_notBefore;
     QSet<QString> m_skip; // failed or stopped this session
     MediaJob m_running;
     bool m_hasRunning = false;
@@ -116,4 +143,7 @@ private:
     double m_progress = 0;
     bool m_quit = false;
     std::atomic<bool> m_cancel{false};
+    // The running job was replaced by a newer one from its owner: stopped,
+    // but neither failed nor to be skipped.
+    std::atomic<bool> m_superseded{false};
 };

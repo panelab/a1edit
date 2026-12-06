@@ -84,6 +84,7 @@
 #include "trimcursors.h"
 #include <QQuickItem>
 #include "motionblur.h"
+#include "pixelblur.h"
 #include "typewriterfx.h"
 #include "expressions.h"
 #include "curves.h"
@@ -17448,6 +17449,197 @@ private slots:
         QCOMPARE(again.size(), 1);
         QCOMPARE(again[0].analysis, missing[0].analysis);
         QVERIFY(again[0].output != missing[0].output);
+        Compositor::setCacheDirectory(previous);
+    }
+
+    void pixelMotionBlurMath()
+    {
+        // 180 degrees: half a sequence frame, counted in source frames.
+        QCOMPARE(pixelblur::exposure(180, 60, 24, 1), 1.25);
+        QCOMPARE(pixelblur::exposure(180, 60, 60, 1), 0.5);
+        QCOMPARE(pixelblur::exposure(360, 60, 30, 2), 4.0);
+        QCOMPARE(pixelblur::exposure(180, 60, 30, -1), 1.0); // reversed clips blur alike
+        QCOMPARE(pixelblur::exposure(0, 60, 24, 1), 0.0);
+        QCOMPARE(pixelblur::exposure(720, 240, 24, 4), 8.0); // capped
+        QCOMPARE(pixelblur::exposure(180, 0, 24, 1), 0.0);   // not probed yet
+        // Motion is measured about 480 pixels across at Medium, whatever the size.
+        QCOMPARE(pixelblur::analysisFactor(1920, 1), 4);
+        QCOMPARE(pixelblur::analysisFactor(3840, 1), 8);
+        QCOMPARE(pixelblur::analysisFactor(3840, 0), 16);
+        QCOMPARE(pixelblur::analysisFactor(1920, 2), 2);
+        QCOMPARE(pixelblur::analysisFactor(320, 1), 1);
+
+        // A random texture moved 6 right and 3 up is found as that move.
+        const int w = 256, h = 160;
+        QByteArray a(w * h, 0), b(w * h, 0);
+        quint32 seed = 1;
+        for (int i = 0; i < w * h; ++i) {
+            seed = seed * 1664525u + 1013904223u;
+            a[i] = char(seed >> 24);
+        }
+        // Smooth it a little, as real pictures are.
+        for (int pass = 0; pass < 2; ++pass)
+            for (int y = 0; y < h; ++y)
+                for (int x = 1; x < w; ++x)
+                    a[y * w + x] = char((uchar(a[y * w + x]) + uchar(a[y * w + x - 1])) / 2);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                b[y * w + x] = a[std::clamp(y + 3, 0, h - 1) * w + std::clamp(x - 6, 0, w - 1)];
+        const pixelblur::Gray ga = pixelblur::downsample(a.constData(), w, h, 1, 8, 1);
+        const pixelblur::Gray gb = pixelblur::downsample(b.constData(), w, h, 1, 8, 1);
+        const pixelblur::Field field = pixelblur::motion(ga, gb, 1);
+        float mx = 0, my = 0;
+        field.at(w / 2, h / 2, &mx, &my);
+        QVERIFY2(std::abs(mx - 6) < 0.6 && std::abs(my + 3) < 0.6, qPrintable(QString("%1 %2").arg(mx).arg(my)));
+        // Found the same way at a quarter size, in full-size pixels.
+        const pixelblur::Field coarse = pixelblur::motion(pixelblur::downsample(a.constData(), w, h, 1, 8, 2),
+                                                          pixelblur::downsample(b.constData(), w, h, 1, 8, 2), 2);
+        coarse.at(w / 2, h / 2, &mx, &my);
+        QVERIFY2(std::abs(mx - 6) < 1.2 && std::abs(my + 3) < 1.2, qPrintable(QString("%1 %2").arg(mx).arg(my)));
+
+        // A one-pixel line moving 8 pixels a frame, shutter open a whole
+        // frame: spread over about 8 pixels, its brightness kept.
+        QByteArray line(w * h, 0), blurred(w * h, 0);
+        for (int y = 0; y < h; ++y)
+            line[y * w + 100] = char(240);
+        pixelblur::Field move;
+        move.cols = move.rows = 1;
+        move.dx = {8};
+        move.dy = {0};
+        pixelblur::blurPlane(reinterpret_cast<const uchar *>(line.constData()), reinterpret_cast<uchar *>(blurred.data()),
+                             w, h, w, move, move.negated(), 1.0, 32, 1.0);
+        int lit = 0, total = 0;
+        for (int x = 0; x < w; ++x) {
+            const int v = uchar(blurred[80 * w + x]);
+            total += v;
+            lit += v > 0;
+        }
+        QVERIFY2(lit >= 7 && lit <= 10, qPrintable(QString::number(lit)));
+        QVERIFY2(std::abs(total - 240) < 40, qPrintable(QString::number(total)));
+        // Still pixels come through unchanged.
+        pixelblur::Field still = move;
+        still.dx = {0};
+        pixelblur::blurPlane(reinterpret_cast<const uchar *>(line.constData()), reinterpret_cast<uchar *>(blurred.data()),
+                             w, h, w, still, still, 1.0, 32, 1.0);
+        QCOMPARE(blurred, line);
+    }
+
+    void pixelMotionBlurQueue()
+    {
+        // Owned renders: the newest setting replaces the last, waits for the
+        // setting to rest, and goes when its effect does.
+        MediaJobs *jobs = MediaJobs::instance();
+        const QString folder = m_media.filePath("pmbqueue");
+        MediaJob first = MediaJob::pixelBlur(folder + "/missing.mp4", 1.0, 1, 1);
+        first.output = folder + "/a.mp4";
+        first.owner = kPixelBlurOwner + "x|1";
+        MediaJob second = first;
+        second.output = folder + "/b.mp4";
+        jobs->request(first);
+        QCOMPARE(jobs->state(first.output), 0);
+        QVERIFY(jobs->hasOwned());
+        jobs->request(second);
+        QCOMPARE(jobs->state(first.output), -1);
+        QCOMPARE(jobs->state(second.output), 0);
+        jobs->retainOwners(kPixelBlurOwner, {kPixelBlurOwner + "x|1"});
+        QCOMPARE(jobs->state(second.output), 0);
+        jobs->retainOwners(kPixelBlurOwner, {});
+        QCOMPARE(jobs->state(second.output), -1);
+        QVERIFY(!jobs->hasOwned());
+    }
+
+    void pixelMotionBlurRendersInBackground()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString previous = Compositor::cacheDirectoryPath();
+        Compositor::setCacheDirectory(m_media.filePath("pmbcache"));
+        // A white square crossing black at 8 pixels a frame, 60 fps.
+        const QString moving = m_media.filePath("moving60.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i",
+                        "color=c=black:s=320x240:r=60:d=1[bg];color=c=white:s=40x40:r=60[sq];"
+                        "[bg][sq]overlay=x=20+t*480:y=100:shortest=1[out0]",
+                        "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p", moving}));
+        const MediaInfo info = MediaInfo::probe(moving);
+        QVERIFY(info.valid);
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(320, 240, 30, 1);
+        const int id = state.place(info, -1, -1, 0, 0, 3, false, true, false).first();
+        QVERIFY(state.addEffect(id, "pixelMotionBlur"));
+        QVector<MediaJob> missing = Compositor::missingJobs(single(state), 0, state.duration());
+        QCOMPARE(missing.size(), 1);
+        QCOMPARE(missing[0].kind, MediaJob::PixelBlur);
+        QVERIFY(missing[0].owner.startsWith(kPixelBlurOwner));
+        // The sequence's 180 degrees at 30 fps: one 60 fps frame of travel.
+        QCOMPARE(missing[0].exposure, 1.0);
+        // The monitors play it sharp under a banner until the render is ready.
+        RenderOptions monitor{false};
+        monitor.backgroundJobs = true;
+        Compositor live(monitor);
+        const FrameLayers waiting = live.layers(state, 10, 1.0);
+        QCOMPARE(waiting.layers.size(), 2);
+        QCOMPARE(waiting.layers.last().kind, Layer::Image);
+        MediaJobs::instance()->retainOwners(kPixelBlurOwner, {}); // the monitor's request, dropped
+        QString error;
+        QVERIFY2(MediaJobs::runNow(missing[0], [](double) { return true; }, &error), qPrintable(error));
+        const MediaInfo rendered = MediaInfo::probe(missing[0].output);
+        QVERIFY(rendered.valid);
+        QCOMPARE(rendered.fpsNum * info.fpsDen, info.fpsNum * rendered.fpsDen);
+        QVERIFY2(std::abs(rendered.durationUs - info.durationUs) < 40'000, qPrintable(QString::number(rendered.durationUs)));
+        const Compositor::MediaSource source = Compositor::mediaSource(state, *state.find(id));
+        QCOMPARE(source.path, missing[0].output);
+        QVERIFY(source.blurred);
+        QCOMPARE(live.layers(state, 10, 1.0).layers.size(), 1);
+        // The square's edges are smeared sideways only: count the grey
+        // columns across its middle row, and its top edge stays hard.
+        auto greys = [](const QImage &image, int y) {
+            int count = 0;
+            for (int x = 0; x < image.width(); ++x) {
+                const int v = qGray(image.pixel(x, y));
+                count += v > 40 && v < 215;
+            }
+            return count;
+        };
+        const qint64 at = 500'000 + 4000;
+        const QImage sharp = VideoDecoder(moving, false).frameAt(at);
+        const QImage soft = VideoDecoder(missing[0].output, false).frameAt(at);
+        QVERIFY(!sharp.isNull() && !soft.isNull());
+        QVERIFY2(greys(soft, 120) >= greys(sharp, 120) + 8, qPrintable(QString("%1 %2").arg(greys(soft, 120)).arg(greys(sharp, 120))));
+        QVERIFY2(qGray(soft.pixel(qBound(0, 20 + 240 + 20, 319), 90)) < 30, "blur leaked above the square");
+        // New settings, a new render; Use Sequence Shutter Angle follows
+        // Sequence Settings; switched off, nothing is asked for.
+        Effect *blur = state.find(id)->effect("pixelMotionBlur");
+        blur->params["samples"] = Param{0, {}};
+        QVector<MediaJob> again = Compositor::missingJobs(single(state), 0, state.duration());
+        QCOMPARE(again.size(), 1);
+        QVERIFY(again[0].output != missing[0].output);
+        blur->params["samples"] = Param{1, {}};
+        state.settings.shutterAngle = 360;
+        again = Compositor::missingJobs(single(state), 0, state.duration());
+        QCOMPARE(again.size(), 1);
+        QCOMPARE(again[0].exposure, 2.0);
+        blur->params["useSequence"] = Param{0, {}};
+        blur->params["shutterAngle"] = Param{180, {}};
+        QVERIFY(Compositor::missingJobs(single(state), 0, state.duration()).isEmpty());
+        blur->params["shutterAngle"] = Param{0, {}};
+        QVERIFY(Compositor::missingJobs(single(state), 0, state.duration()).isEmpty());
+        QCOMPARE(Compositor::mediaSource(state, *state.find(id)).path, moving);
+        blur->params["shutterAngle"] = Param{180, {}};
+        blur->enabled = false;
+        QVERIFY(Compositor::missingJobs(single(state), 0, state.duration()).isEmpty());
+        QVERIFY(pixelBlurOwners(single(state)).isEmpty());
+        blur->enabled = true;
+        QCOMPARE(pixelBlurOwners(single(state)).size(), 1);
+        // A clip at double speed keeps the shutter open over twice the travel.
+        QVERIFY(state.setSpeed({id}, 2.0, false, true));
+        again = Compositor::missingJobs(single(state), 0, state.duration());
+        QCOMPARE(again.size(), 1);
+        QCOMPARE(again[0].exposure, 2.0);
+        // Export makes what's missing first.
+        QFile::remove(missing[0].output);
+        QVERIFY(state.setSpeed({id}, 1.0, false, true));
+        QVERIFY(!exported(state, 0, 10, "pmb.mp4").isNull());
+        QVERIFY(QFileInfo::exists(missing[0].output));
         Compositor::setCacheDirectory(previous);
     }
 

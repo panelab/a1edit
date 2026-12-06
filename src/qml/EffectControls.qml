@@ -2485,6 +2485,54 @@ Item {
                     }
                 }
 
+                // Pixel Motion Blur: how far its background render is, and Render
+                // Now for a clip the monitors haven't reached (or a failed render).
+                Loader {
+                    active: block.fx.type === "pixelMotionBlur"
+                    visible: active
+                    width: controls.leftWidth
+                    sourceComponent: RowLayout {
+                        objectName: "pixelBlurStatus"
+                        // Read again as the effect changes and as the render moves.
+                        readonly property var status: {
+                            block.fx
+                            mediaJobs.busy
+                            mediaJobs.progress
+                            mediaJobs.queued
+                            return timeline.pixelBlurStatus(block.clipId)
+                        }
+                        readonly property string state: status.state || "off"
+                        width: controls.leftWidth
+                        height: 26
+                        spacing: 6
+                        Item { Layout.preferredWidth: 40 }
+                        Text { Layout.preferredWidth: 108; text: qsTr("Status"); color: Style.text; font.pixelSize: Style.body }
+                        Text {
+                            objectName: "pixelBlurState"
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                            font.pixelSize: Style.small
+                            color: parent.state === "failed" ? Style.danger : Style.textDim
+                            text: parent.state === "ready" ? qsTr("Rendered; plays from the cache")
+                                : parent.state === "rendering" ? qsTr("Rendering %1%").arg(Math.round((parent.status.progress || 0) * 100))
+                                : parent.state === "waiting" ? qsTr("Waiting to render")
+                                : parent.state === "stabilizing" ? qsTr("Waits for Warp Stabilizer")
+                                : parent.state === "failed" ? qsTr("Render failed or stopped")
+                                : parent.state === "idle" ? qsTr("Renders when the clip is shown or exported")
+                                : qsTr("Nothing to blur (shutter closed)")
+                        }
+                        PButton {
+                            objectName: "pixelBlurRender"
+                            compact: true
+                            implicitHeight: 20
+                            visible: parent.state === "idle" || parent.state === "failed" || parent.state === "waiting"
+                            text: parent.state === "failed" ? qsTr("Retry") : qsTr("Render Now")
+                            onClicked: timeline.renderPixelBlur(block.clipId)
+                            PTip { visible: parent.hovered; text: qsTr("Render the blurred footage now, in the background") }
+                        }
+                    }
+                }
+
                 // Text, colors and choices (titles, tints, keys).
                 Repeater {
                     id: stringRows
