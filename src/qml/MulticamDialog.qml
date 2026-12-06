@@ -25,8 +25,10 @@ PDialog {
             PTextField { id: nameField; Layout.fillWidth: true }
         }
         Text { text: qsTr("Synchronize Point"); color: Style.textDim; font.pixelSize: Style.small; font.weight: Font.DemiBold }
-        PCheckBox { text: qsTr("Audio (a clap or any shared sound)"); checked: dialog.byAudio; onToggled: dialog.byAudio = checked }
-        PCheckBox { text: qsTr("In Points"); checked: !dialog.byAudio; onToggled: dialog.byAudio = !checked }
+        // One or the other: radio buttons (check boxes that flipped each
+        // other read as two independent choices).
+        PRadio { text: qsTr("Audio (a clap or any shared sound)"); source: () => dialog.byAudio; onToggled: if (checked) dialog.byAudio = true }
+        PRadio { text: qsTr("In Points"); source: () => !dialog.byAudio; onToggled: if (checked) dialog.byAudio = false }
         Text {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
@@ -40,6 +42,7 @@ PDialog {
         PButton {
             text: qsTr("OK")
             primary: true
+            enabled: nameField.text.trim() !== "" // a name is needed
             onClicked: {
                 dialog.close()
                 const id = timeline.createMulticam(dialog.paths, nameField.text, dialog.byAudio)

@@ -11,11 +11,10 @@ PDialog {
     function openFor(selection) {
         // The Sequence menu's version works on every video clip when none is picked.
         let list = selection.filter(id => timeline.clipIsVideo(id) && timeline.clipKind(id) === "media")
-        if (list.length === 0 && selection.length === 0) {
-            timeline.selectAll()
-            list = timeline.selection.filter(id => timeline.clipIsVideo(id) && timeline.clipKind(id) === "media")
-            timeline.clearSelection()
-        }
+        // Read from the clip list (selecting all and clearing again changed
+        // the real selection and its undo history just to list them).
+        if (list.length === 0 && selection.length === 0)
+            list = timeline.clipSummaries().filter(c => c.video && c.kind === "media").map(c => c.id)
         if (list.length === 0) {
             Ui.toast(qsTr("Select video clips to detect scene edits in."))
             return

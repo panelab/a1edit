@@ -37,16 +37,31 @@ PDialog {
         const media = mediaPool.get(found.path)
         fps = media.fps > 0 ? media.fps : 30
         masterLabel.text = qsTr("Master Clip: %1 (%2)").arg(media.name).arg(toTimecode(media.durationUs))
+        masterUs = media.durationUs || 0
+        error = ""
         startField.text = toTimecode(found.inUs)
         endField.text = toTimecode(found.outUs)
         open()
     }
+    // Shown in the dialog (a toast drew behind it in the main window), and
+    // the master clip's length checked too.
+    property string error: ""
+    property real masterUs: 0
     function apply() {
         const a = toUs(startField.text), b = toUs(endField.text)
-        if (a < 0 || b <= a) {
-            Ui.toast(qsTr("The end has to come after the start."))
+        if (isNaN(a) || isNaN(b) || a < 0) {
+            error = qsTr("Type the times as timecode (HH:MM:SS:FF).")
             return
         }
+        if (b <= a) {
+            error = qsTr("The end has to come after the start.")
+            return
+        }
+        if (masterUs > 0 && b > masterUs + 1) {
+            error = qsTr("The end is past the master clip's length.")
+            return
+        }
+        error = ""
         mediaPool.setSubclipRange(key, Math.round(a), Math.round(b))
         close()
     }
@@ -59,7 +74,16 @@ PDialog {
         Text { text: qsTr("Start:"); color: Style.text; font.pixelSize: Style.body }
         PTextField { id: startField; objectName: "subclipStart"; Layout.preferredWidth: 120 }
         Text { text: qsTr("End:"); color: Style.text; font.pixelSize: Style.body }
-        PTextField { id: endField; objectName: "subclipEnd"; Layout.preferredWidth: 120 }
+        PTextField { id: endField; objectName: "subclipEnd"; Layout.preferredWidth: 120; onTextChanged: dialog.error = "" }
+        Text {
+            Layout.columnSpan: 2
+            visible: dialog.error !== ""
+            text: dialog.error
+            color: Style.danger
+            font.pixelSize: Style.small
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
+        }
     }
     buttons: [
         PButton { text: qsTr("Cancel"); onClicked: dialog.close() },
