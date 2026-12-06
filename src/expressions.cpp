@@ -59,6 +59,9 @@ public:
     struct Entry {
         QJSEngine *engine = nullptr;
         std::atomic<qint64> since{0}; // ms on the steady clock, 0 idle
+        // Held while the watchdog interrupts and while an evaluation starts
+        // or ends, so a late interrupt never lands on the next expression.
+        std::mutex mutex;
     };
     Entry *add(QJSEngine *engine)
     {
@@ -87,6 +90,7 @@ private:
             std::lock_guard lock(m_mutex);
             const qint64 t = now();
             for (const auto &e : m_entries) {
+                std::lock_guard entryLock(e->mutex);
                 const qint64 since = e->since.load();
                 if (since > 0 && t - since > kTimeLimitMs)
                     e->engine->setInterrupted(true);
@@ -113,6 +117,9 @@ function __layer(id) {
         }
     };
 }
+// Each expression runs in a function of its own: its var and function
+// declarations stay inside it rather than changing later expressions.
+function __run(__source) { return eval(__source) }
 var thisLayer = __layer(-1);
 var thisComp = { layer: function (name) { return __layer(__a1.layerId(String(name))) } };
 function effect(n) { return thisLayer.effect(n) }
@@ -358,17 +365,41 @@ double evaluate(const QString &source, double value, double time, double fps, qu
     Engine &e = engine();
     QJSValue global = e.js->globalObject();
     const double seconds = clipSeconds(t_context.clip, time, fps);
+    // A nested evaluation (thisComp.layer(...).effect(...) of a parameter
+    // with its own expression) runs on this same engine: the outer one's
+    // globals come back afterwards, and only the outermost arms and disarms
+    // the watchdog (a nested one disarmed it for the rest of the outer).
+    static const char *const names[] = {"value", "time", "frame", "fps", "__seed"};
+    const bool outermost = e.watch->since.load() == 0;
+    QJSValue saved[5];
+    if (!outermost)
+        for (int i = 0; i < 5; ++i)
+            saved[i] = global.property(QString::fromLatin1(names[i]));
     global.setProperty("value", value);
     global.setProperty("time", seconds);
     global.setProperty("frame", std::round(seconds * fps));
     global.setProperty("fps", fps);
     global.setProperty("__seed", double(seed));
-    e.watch->since = Watchdog::now();
-    const QJSValue result = e.js->evaluate(source, "expression", 1);
-    e.watch->since = 0;
-    const bool interrupted = e.js->isInterrupted();
-    if (interrupted)
+    if (outermost) {
+        std::lock_guard lock(e.watch->mutex);
         e.js->setInterrupted(false);
+        e.watch->since = Watchdog::now();
+    }
+    static thread_local QJSValue run;
+    if (run.isUndefined())
+        run = global.property("__run");
+    QJSValue result = run.isCallable() ? run.call({QJSValue(source)}) : e.js->evaluate(source, "expression", 1);
+    bool interrupted = false;
+    if (outermost) {
+        std::lock_guard lock(e.watch->mutex);
+        e.watch->since = 0;
+        interrupted = e.js->isInterrupted();
+        e.js->setInterrupted(false);
+    } else {
+        interrupted = e.js->isInterrupted();
+        for (int i = 0; i < 5; ++i)
+            global.setProperty(QString::fromLatin1(names[i]), saved[i]);
+    }
     QString problem;
     if (interrupted) {
         problem = QObject::tr("The expression took too long and was stopped");

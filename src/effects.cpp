@@ -177,6 +177,8 @@ double Param::at(double time) const
                 ma = b.value - a.value;
             if (b.spatial == 3)
                 mb = -3 * b.spatialIn;
+            else if (b.spatial == 0)
+                mb = b.value - a.value; // arriving at a linear key straight on too
             return (2 * u3 - 3 * u2 + 1) * a.value + (u3 - 2 * u2 + u) * ma + (-2 * u3 + 3 * u2) * b.value + (u3 - u2) * mb;
         }
         // Everything else is one cubic Bezier per segment from the two
@@ -631,9 +633,16 @@ int addPlugins(const QVector<EffectDef> &defs)
         ++added;
     }
     if (added) {
-        // find() sees them from now on.
+        // find() sees them from now on: a complete new index replaces the
+        // old in one store (clearing it let a render thread rebuild one
+        // while plug-ins were still being appended). Old ones stay alive,
+        // a reader may hold them.
         QMutexLocker lock(&g_findIndexMutex);
-        g_findIndex.store(nullptr, std::memory_order_release);
+        auto *index = new QHash<QString, const EffectDef *>;
+        for (const EffectDef &def : list)
+            if (!index->contains(def.type))
+                index->insert(def.type, &def);
+        g_findIndex.store(index, std::memory_order_release);
     }
     return added;
 }
