@@ -147,7 +147,7 @@ Keeps calling the `whisper-cli` binary the Transcriber already supports; nothing
 - [~] 94. **Pick whip in expressions** to link one property to another, across layers. *Left: the whip is a menu of properties across layers in the expression dialog, not a drag.*
 - [~] 95. **Expression controls**: slider, angle, checkbox, color, point and layer controls as effects. *Left: color and layer controls; slider, angle, checkbox and point are done.*
 - [x] 96. **Expression errors shown on the property** with the line number, never a silent failure.
-- [ ] 97. **Puppet pins**: pin a still or video and animate the pins to bend it.
+- [x] 97. **Puppet pins**: pin a still or video and animate the pins to bend it. *Done: Video Effects > Distort > Puppet. Pick it in Effect Controls and click the Program Monitor to put up to 32 pins (each keyed where it was put); drag one at another time to key it there (one undo step a drag), Alt-click one to take it off. The mesh is a grid fitted to the picture's alpha (Triangles, Expansion) and bends As-Rigid-As-Possible with a banded Cholesky factored once per mesh and pin set, so a frame only substitutes back (0.13 ms at 350 triangles, 0.74 ms at 1500). Both renderers draw the layer through the same triangles (GPU mesh pass with puppet.vert, CPU rasterizer); a 4K frame on Metal costs 0.85 ms more than without it. Show Mesh draws the wireframe on the monitor only. Agents: puppet_addPin, puppet_removePin, then effect_setParam on pin<N>X/Y. Left: video without alpha (YUV) meshes the full frame; video with alpha rescans its alpha each frame and refactors whenever the covered cells change, which isn't measured. No Starch or Overlap pins.*
 
 ## A13. Image editor panel
 

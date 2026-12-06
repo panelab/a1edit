@@ -1,0 +1,41 @@
+[
+ {
+  "eval": "program.seek(60)"
+ },
+ {
+  "eval": "timeline.selectIds([timeline.clipAt(0, 60)])"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "eval": "timeline.addEffect([timeline.clipAt(0, 60)], 'cornerPin')"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "(() => { const find = (item, name) => { if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null }; const pts = find(win.contentItem, 'effectPoints'); const id = timeline.clipAt(0, 60); const fx = timeline.clip(id).effects.find(e => e.type === 'cornerPin'); if (!fx) { console.log('DRAG cornerPin: not in this build'); return } const t0 = Date.now(); for (let i = 0; i < 200; ++i) { timeline.setParams(id, fx.index, { ulX: 300 + i, ulY: 500 + i }, 60); pts.refresh() } console.log('DRAG cornerPin step ' + ((Date.now() - t0) / 200).toFixed(2) + ' ms (edit and monitor handles' + ('cornerPin' === 'puppet' && fx.params.some(p => p.key === 'showMesh' && p.value > 0) ? ', Show Mesh on)' : ')')) })()"
+ },
+ {
+  "eval": "timeline.removeEffect(timeline.clipAt(0, 60), timeline.clip(timeline.clipAt(0, 60)).effects.find(e => e.type === 'cornerPin').index)"
+ },
+ {
+  "eval": "timeline.addEffect([timeline.clipAt(0, 60)], 'puppet') && [[400, 300], [960, 300], [1500, 300]].forEach(p => timeline.addPuppetPin(timeline.clipAt(0, 60), timeline.clip(timeline.clipAt(0, 60)).effects.find(e => e.type === 'puppet').index, p[0], p[1], 60))"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "(() => { const find = (item, name) => { if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null }; const pts = find(win.contentItem, 'effectPoints'); const id = timeline.clipAt(0, 60); const fx = timeline.clip(id).effects.find(e => e.type === 'puppet'); if (!fx) { console.log('DRAG puppet: not in this build'); return } const t0 = Date.now(); for (let i = 0; i < 200; ++i) { timeline.setParams(id, fx.index, { pin2X: 300 + i, pin2Y: 500 + i }, 60); pts.refresh() } console.log('DRAG puppet step ' + ((Date.now() - t0) / 200).toFixed(2) + ' ms (edit and monitor handles' + ('puppet' === 'puppet' && fx.params.some(p => p.key === 'showMesh' && p.value > 0) ? ', Show Mesh on)' : ')')) })()"
+ },
+ {
+  "eval": "(() => { const fx = timeline.clip(timeline.clipAt(0, 60)).effects.find(e => e.type === 'puppet'); if (fx) timeline.setParam(timeline.clipAt(0, 60), fx.index, 'showMesh', 1, 60) })()"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "(() => { const find = (item, name) => { if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null }; const pts = find(win.contentItem, 'effectPoints'); const id = timeline.clipAt(0, 60); const fx = timeline.clip(id).effects.find(e => e.type === 'puppet'); if (!fx) { console.log('DRAG puppet: not in this build'); return } const t0 = Date.now(); for (let i = 0; i < 200; ++i) { timeline.setParams(id, fx.index, { pin2X: 300 + i, pin2Y: 500 + i }, 60); pts.refresh() } console.log('DRAG puppet step ' + ((Date.now() - t0) / 200).toFixed(2) + ' ms (edit and monitor handles' + ('puppet' === 'puppet' && fx.params.some(p => p.key === 'showMesh' && p.value > 0) ? ', Show Mesh on)' : ')')) })()"
+ }
+]

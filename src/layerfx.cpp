@@ -6,6 +6,7 @@
 #include "compositor.h"
 #include "effects.h"
 #include "fx_modern.h"
+#include "fx_puppet.h"
 #include "maskshape.h"
 #include "parallel.h"
 #include "timelinestate.h"
@@ -31,8 +32,10 @@ enum Kind {
     VrDenoise, VrGlitch, VrFractal, VrGlow, VrPlaneToSphere, VrRotate, VrSharpen, RollingShutter, VrView,
     MatteCut, MatteUnder, // Remove Background (bgremove.cpp)
     GlowBlur, Glow, Particles,
-    ColorAdjust
+    ColorAdjust,
+    Puppet // drawn through its mesh (fx_puppet.cpp), not by run()
 };
+static_assert(Puppet == kPuppetKind, "layerfx.h names Puppet's kind for the renderers");
 
 // ---- A little GLSL in C++, so apply() reads like layerfx.frag ----------------
 
@@ -1221,7 +1224,8 @@ QImage drawLightning(const Effect &e, const Context &c, QSize pixels)
 
 bool handles(const QString &type)
 {
-    return types().contains(type) || bgremove::handles(type) || generators::handles(type) || modernfx::handles(type);
+    return types().contains(type) || bgremove::handles(type) || generators::handles(type) || modernfx::handles(type)
+           || puppet::handles(type);
 }
 
 int inputTrack(const Effect &effect, double time)
@@ -1280,6 +1284,10 @@ void add(QVector<Pass> &passes, const Effect &e, const Context &c)
     }
     if (modernfx::handles(e.type)) {
         modernfx::add(passes, e, c);
+        return;
+    }
+    if (puppet::handles(e.type)) {
+        puppet::add(passes, e, c);
         return;
     }
     const double t = c.time;
@@ -1802,15 +1810,18 @@ void apply(QImage &image, const QVector<Pass> &passes)
         next.h = current.h;
         next.px.resize(current.px.size());
         static_assert(sizeof(V4) == 4 * sizeof(float), "an Img is RGBA floats");
+        const bool meshed = pass.kind == Puppet && pass.warp;
         if (modernfx::isModernKind(pass.kind))
             modernfx::run(pass, &current.px[0].x, current.w, current.h, picture.isNull() ? nullptr : &overlay.px[0].x, &next.px[0].x);
+        else if (meshed)
+            puppet::rasterize(&current.px[0].x, &next.px[0].x, current.w, current.h, *pass.warp);
         const QImage cover = pass.channels.isEmpty() || modernfx::isModernKind(pass.kind)
                                  ? QImage()
                                  : channelCoverage(pass, QSize(current.w, current.h));
         const Runner runner{pass, current, picture.isNull() ? nullptr : &overlay, pass.p,
                             float(current.w) / std::max(1, current.h), {1.0f / current.w, 1.0f / current.h},
                             pass.original && !before.px.empty() ? &before : nullptr, &cover};
-        if (!modernfx::isModernKind(pass.kind))
+        if (!modernfx::isModernKind(pass.kind) && !meshed)
             parallelFor(current.h, qint64(current.w) * current.h, [&](int first, int last) {
                 for (int y = first; y < last; ++y)
                     for (int x = 0; x < current.w; ++x)
