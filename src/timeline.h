@@ -390,6 +390,9 @@ public:
     // URL, on built-in pictures or, with `clipId`, on that clip at `frame`
     // (Preview from Source). The built-in ones are kept in a small cache.
     Q_INVOKABLE QString effectPreview(const QString &type, bool transition, int clipId, qint64 frame, double at) const;
+    // The built-in preview alone (bars for effects, letter A and B frames
+    // for transitions) at `size`: thread-safe, for image://fxpreview.
+    static QImage builtInPreview(const QString &type, bool transition, double at, QSize size);
     Q_INVOKABLE bool setSpeed(const QVariantList &ids, double speed, bool reverse, bool ripple);
     Q_INVOKABLE bool setClipValue(const QVariantList &ids, const QString &key, const QVariant &value);
     Q_INVOKABLE bool setLinked(bool linked);
@@ -634,6 +637,9 @@ public:
     // Master clip effects (TimelineState::masterEffects), by media path, the
     // same in every sequence; each change is one undo step across them.
     Q_INVOKABLE QVariantList masterEffects(const QString &path) const;
+    // A short key that changes whenever `path`'s master clip effects do
+    // ("" with none): the Project panel's Source Clip Effects tiles ask again.
+    Q_INVOKABLE QString masterEffectsKey(const QString &path) const;
     Q_INVOKABLE bool addMasterEffect(const QString &path, const QString &type);
     Q_INVOKABLE bool removeMasterEffect(const QString &path, int index);
     Q_INVOKABLE bool setMasterParam(const QString &path, int index, const QString &key, double value);
@@ -858,6 +864,10 @@ public:
     // Obsolete Audio Effects in every sequence (clips and tracks): how many,
     // and swapping them for their replacements in one undo step.
     Q_INVOKABLE int obsoleteAudioEffects() const;
+    // Effects the project uses that this version doesn't have, in every
+    // sequence (clips and tracks): {count, names} with each kind once. They
+    // stay in the project but draw and play as nothing.
+    Q_INVOKABLE QVariantMap missingEffects() const;
     Q_INVOKABLE int replaceObsoleteAudioEffects();
     // Caption tracks and styles (captions.cpp). `captions` lists the active
     // track's captions; styles are maps as captionStyleToJson writes them.
@@ -1019,6 +1029,14 @@ public:
     Q_INVOKABLE int scanAudioPlugins(const QStringList &extra);
     Q_INVOKABLE QVariantList audioPlugins() const;
     Q_INVOKABLE QStringList audioPluginFolders(const QStringList &extra) const;
+    // Video Plug-in Manager (OpenFX): every plug-in binary found, {file,
+    // name, effects, enabled, crashed, loaded}; switching one on loads it
+    // now (true when it added effects), off takes effect at the next launch.
+    // videoPluginCrash names the plug-in that crashed the last session
+    // (once), so it can be reported.
+    Q_INVOKABLE QVariantList videoPlugins() const;
+    Q_INVOKABLE bool setVideoPluginEnabled(const QString &file, bool enabled);
+    Q_INVOKABLE QString videoPluginCrash();
     Q_PROPERTY(int pluginRevision READ pluginRevision NOTIFY pluginsChanged)
     int pluginRevision() const { return m_pluginRevision; }
     // Where a video clip sits in the frame at `frame` (sequence pixels):

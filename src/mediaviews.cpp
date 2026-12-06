@@ -2,6 +2,8 @@
 
 #include "audiodecoder.h"
 #include "compositor.h"
+#include "mediainfo.h"
+#include "timeline.h"
 #include "parallel.h"
 #include "videodecoder.h"
 
@@ -232,6 +234,130 @@ public:
 private:
     QImage m_image;
 };
+}
+
+namespace {
+class SourceFxResponse : public QQuickImageResponse {
+public:
+    SourceFxResponse(const QString &id, QSize size)
+    {
+        const qint64 us = id.section('/', 0, 0).toLongLong();
+        const QString key = id.section('/', 1, 1);
+        const QString path = QUrl::fromPercentEncoding(id.section('/', 2).toUtf8());
+        QPointer<SourceFxResponse> self(this);
+        backgroundPool()->start([self, path, us, key, size] {
+            becomeBackgroundThread();
+            static QMutex cacheMutex;
+            static QCache<QString, QImage> cache(120);
+            const QString cacheKey = QString("%1|%2|%3|%4x%5").arg(path).arg(us).arg(key).arg(size.width()).arg(size.height());
+            QImage image;
+            {
+                QMutexLocker lock(&cacheMutex);
+                if (const QImage *hit = cache.object(cacheKey))
+                    image = *hit;
+            }
+            if (image.isNull()) {
+                image = SourceFxThumbProvider::render(path, us, size);
+                QMutexLocker lock(&cacheMutex);
+                cache.insert(cacheKey, new QImage(image));
+            }
+            QMetaObject::invokeMethod(qApp, [self, image] {
+                if (!self)
+                    return;
+                self->m_image = image;
+                emit self->finished();
+            }, Qt::QueuedConnection);
+        });
+    }
+    QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
+
+private:
+    QImage m_image;
+};
+}
+
+namespace {
+class FxPreviewResponse : public QQuickImageResponse {
+public:
+    FxPreviewResponse(const QString &id, QSize size)
+    {
+        const bool transition = id.section('/', 0, 0) == QLatin1String("t");
+        const QString type = id.section('/', 1, 1);
+        const double at = id.section('/', 2, 2).toDouble() / 1000;
+        if (!size.isValid() || size.isEmpty())
+            size = QSize(192, 108);
+        QPointer<FxPreviewResponse> self(this);
+        backgroundPool()->start([self, transition, type, at, size] {
+            becomeBackgroundThread();
+            static QMutex cacheMutex;
+            static QCache<QString, QImage> cache(12 * 1024); // KB
+            const QString key = QString("%1|%2|%3|%4x%5").arg(transition).arg(type).arg(at).arg(size.width()).arg(size.height());
+            QImage image;
+            {
+                QMutexLocker lock(&cacheMutex);
+                if (const QImage *hit = cache.object(key))
+                    image = *hit;
+            }
+            if (image.isNull()) {
+                image = Timeline::builtInPreview(type, transition, at, size);
+                if (image.isNull()) {
+                    image = QImage(size, QImage::Format_ARGB32_Premultiplied);
+                    image.fill(QColor("#2a2a2a"));
+                }
+                QMutexLocker lock(&cacheMutex);
+                cache.insert(key, new QImage(image), std::max<int>(1, int(image.sizeInBytes() / 1024)));
+            }
+            QMetaObject::invokeMethod(qApp, [self, image] {
+                if (!self)
+                    return;
+                self->m_image = image;
+                emit self->finished();
+            }, Qt::QueuedConnection);
+        });
+    }
+    QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
+
+private:
+    QImage m_image;
+};
+}
+
+QQuickImageResponse *FxPreviewProvider::requestImageResponse(const QString &id, const QSize &requestedSize)
+{
+    return new FxPreviewResponse(id, requestedSize);
+}
+
+QQuickImageResponse *SourceFxThumbProvider::requestImageResponse(const QString &id, const QSize &requestedSize)
+{
+    return new SourceFxResponse(id, requestedSize);
+}
+
+QImage SourceFxThumbProvider::render(const QString &path, qint64 us, QSize size)
+{
+    QHash<QString, QVector<Effect>> masters;
+    {
+        QMutexLocker lock(&sequenceSceneMutex);
+        if (const TimelineState *root = sequenceScene().find(sequenceScene().root))
+            masters = root->masterEffects;
+    }
+    const MediaInfo info = MediaInfo::probe(path);
+    if (size.width() <= 0)
+        size.setWidth(320);
+    size.setWidth(std::min(size.width(), 640));
+    const int w = std::max(1, info.width), h = std::max(1, info.height);
+    size.setHeight(std::max(1, size.width() * h / w));
+    if (!masters.contains(path) || !info.hasVideo)
+        return ThumbnailProvider::render(path, us, size);
+    TimelineState state = TimelineState::makeDefault();
+    state.width = w;
+    state.height = h;
+    state.masterEffects.insert(path, masters.value(path));
+    const QList<int> ids = state.place(info, -1, -1, 0, 0, -1, false, true, false);
+    if (ids.isEmpty())
+        return ThumbnailProvider::render(path, us, size);
+    const qint64 frame = std::clamp<qint64>(state.usToFrames(us), 0, std::max<qint64>(0, state.duration() - 1));
+    Compositor compositor(RenderOptions{false});
+    return Compositor::flatten(compositor.layers(state, frame, double(size.width()) / w), size);
 }
 
 QQuickImageResponse *SequenceThumbProvider::requestImageResponse(const QString &id, const QSize &requestedSize)

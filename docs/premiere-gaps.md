@@ -125,29 +125,29 @@ The modern GPU effects Premiere added from 25.5 to 27.0 (most built with Film Im
 - [~] 79. **Motion Tile** effect (27.0 rename of Clone To Transform): duplicate and animate copies with offset timing — partly: Motion Tile tiles the picture with tile size, mirror edges and phase shift; copies with offset timing are missing
 - [x] 80. **Rounded Crop** effect: crop with rounded corners — done: Rounded Crop: four edges, corner radius, feather
 - [x] 81. **Stroke** effect: outline text, shapes or footage — done: Stroke: width, Outside/Center/Inside, color, opacity, on the layer's alpha
-- [ ] 82. Animation presets bin from 25.5 (grow, pop, wiggle and light sweep on titles)
+- [x] 82. Animation presets bin from 25.5 (grow, pop, wiggle and light sweep on titles) — done: Effects panel > Animation Presets: Grow In, Pop In, Shrink Out, Slide In, Wiggle, Light Sweep, Pop and Sweep, Fade In and Out, built from the timed Transform effects and the new Light Sweep (Lights & Glows; Manual, Once or Repeat; GPU and CPU), so they fit any clip length
 
 ### P1.7 Effect workflow added in 25.5 to 27.0
 
 - [x] 83. **Surprise Me** button on every modern effect and transition: random new look per click — done: Surprise Me on all 30 modern effects and 64 modern transitions: each setting picked near its good-looking range, one undo step per click
 - [x] 84. Surprise Me in the Effect Controls header of the applied effect — done: a dice button in the effect's Effect Controls header, and a Surprise Me button by the transition's name in its Effect Controls
-- [ ] 85. **Film Impact Dashboard** style panel: live previews of all modern effects (Window > Extensions)
-- [~] 86. Effects panel **thumbnail images** for every video effect and transition (27.0) — partly: a hover preview card shows each effect or transition on bars or letter A/B frames; no thumbnails inside the list rows yet
+- [x] 85. **Film Impact Dashboard** style panel: live previews of all modern effects (Window > Extensions) — done: Window > Extensions > Dashboard: every modern effect (31) and transition (64) as a live tile by category, with search; resting on one plays it, a double-click or Apply puts it on the selected clips or at the playhead's edit
+- [x] 86. Effects panel **thumbnail images** for every video effect and transition (27.0) — done: the grid button turns on a thumbnail in every effect and transition row, rendered off the GUI thread (image://fxpreview) only for rows in view; the hover card plays it larger
 - [x] 87. Effects panel **preview videos** on hover (27.0) — done: hovering a row for 450 ms opens a preview card; transitions and animated effects loop in 110 ms steps only while the card is visible; previews cached in a 6 MB QCache
 - [x] 88. **Preview from source**: see an effect on my own footage before applying it (27.0) — done: the film button in the Effects panel renders the preview on the selected clip's frame at the playhead instead of bars
 - [x] 89. Improved Effects panel search with synonyms and fuzzy matching (27.0) — done: synonyms on effects and transitions (Bloom finds the glows, Pixelate finds Mosaic, Fade to Black finds Dip to Black) and, when nothing matches as typed, one-letter typos forgiven per word
 - [x] 90. **Legacy** folder in the Effects panel holding replaced effects, each named "(Legacy)" — done: Video Effects/Legacy holds the replaced effects, each named (Legacy) (and Video Transitions/Legacy the transitions)
-- [ ] 91. Removed effects (26.0 list) shown as "will not render" with a warning on old projects
+- [x] 91. Removed effects (26.0 list) shown as "will not render" with a warning on old projects — done: effects a project uses that this version lacks (removed, a plug-in, a newer release) are kept with their settings, draw nothing, show in Effect Controls and Properties as "… (will not render)" with a warning, and opening the project says which
 - [ ] 92. Effects panel categories reorganized by task (26.0 layout)
 - [x] 93. Effect and transition renames carried in projects (Channel Mix to Color Mixer, Clone To Transform to Motion Tile) — done: renames keep the stored type: Channel Mixer saved in old projects opens as Color Mixer; Motion Tile is a new effect (there was no Clone To Transform here)
 - [~] 94. Accelerated, 32-bit and YUV badges on each effect, with a filter for each — partly: an Accelerated (GPU) badge on each effect and transition and a GPU filter by the search; no 32-bit or YUV badges, since the GPU renderer passes 8-bit RGBA textures between effects and never works in YUV, so no effect would honestly earn them
 - [~] 95. List of accelerated, 32-bit and YUV effects kept in the app — partly: effects::accelerated() keeps the list (every video effect but the ones drawn on the CPU: Fractal Noise, Audiogram, Progress Bar, Lightning, Particles, Remove Background); no 32-bit or YUV lists (see 94)
-- [ ] 96. Effect cards in the Properties panel: video effects, audio effects and masks as cards (27.0)
-- [ ] 97. Drag effect cards to reorder processing order in Properties
-- [ ] 98. Enable, disable and reset from the effect card header
-- [ ] 99. Show or hide source-clip effects in Project panel thumbnails
+- [x] 96. Effect cards in the Properties panel: video effects, audio effects and masks as cards (27.0) — done: the Properties Effects tab shows Video Effects, Audio Effects (the linked sound) and Masks (Opacity's) as cards; each card folds open to its values, and an effect's own masks sit inside it as mask cards
+- [x] 97. Drag effect cards to reorder processing order in Properties — done: drag a card's header up or down; an accent line shows where it lands and it moves in the processing order (one undo step)
+- [x] 98. Enable, disable and reset from the effect card header — done: each card's header has on/off, Reset and Remove; mask cards have Delete
+- [x] 99. Show or hide source-clip effects in Project panel thumbnails — done: Project panel tiles show the media with its master clip (source) effects, rendered off the GUI thread; the panel menu's Show Source Clip Effects in Thumbnails turns it off
 - [x] 100. Effect Controls: keyframe on the last frame stays on the clip (no jump to the next clip) — done: keyframes set on or past the cut clamp to the clip's last frame; Next Keyframe stops there (keyframeOnLastFrameStaysOnClip)
-- [ ] 101. Manage incompatible plug-ins: list, disable and re-enable plug-ins that crash
+- [x] 101. Manage incompatible plug-ins: list, disable and re-enable plug-ins that crash — done: Preferences > Graphics > Video Plug-in Manager lists every OpenFX plug-in with a switch; one that crashes A1Edit while loading or on its first frame is found on the next launch (a guard mark in a state file), switched off, marked and reported; switching it on loads it at once
 
 ## P2. Transitions (114)
 

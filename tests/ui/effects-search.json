@@ -22,5 +22,14 @@
  { "check": "effectsPanel.hovered !== null && effectsPanel.hovered.type === 'wonderGlow'", "note": "resting on an effect shows its preview" },
  { "shot": "effects-hover-preview.png" },
  { "eval": "effectsPanel.hoverItem(null, 0)" },
- { "check": "effectsPanel.hovered === null", "note": "and leaving hides it" }
+ { "check": "effectsPanel.hovered === null", "note": "and leaving hides it" },
+ { "eval": "effectsPanel.filter = ''" },
+ { "check": "effectsPanel.rows.some(r => r.folder && r.key === 'Animation Presets') && effectsPanel.rows.filter(r => r.preset && r.video && r.path.startsWith('builtin:anim')).length === 8", "note": "the Animation Presets bin lists its eight presets" },
+ { "check": "!effectsPanel.rows.some(r => r.folder && r.key === 'Audio Chains' ) || effectsPanel.rows.filter(r => r.preset && !r.video && r.path.startsWith('builtin:')).length === 5", "note": "audio chains stay in their own folder" },
+ { "eval": "prefs.set('effectsPanelThumbnails', true); effectsPanel.filter = 'wonder'" },
+ { "wait": 1200 },
+ { "check": "effectsPanel.thumbnails && effectsPanel.previewUrl({ type: 'wonderGlow' }, 0.5) === 'image://fxpreview/e/wonderGlow/500'", "note": "row thumbnails come from the async preview provider" },
+ { "shot": "effects-row-thumbnails.png" },
+ { "eval": "prefs.set('effectsPanelThumbnails', false); effectsPanel.filter = ''" },
+ { "check": "!effectsPanel.thumbnails", "note": "and turn off again" }
 ]

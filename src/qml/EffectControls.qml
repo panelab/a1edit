@@ -1933,7 +1933,7 @@ Item {
         property var fx: ({ params: [], strings: [], index: 0, type: "" })
         // An audio effect lists Bypass, Custom Setup and Channel Map, then
         // its own parameters under Individual Parameters, as Premiere does.
-        readonly property bool audioFx: clipId === controls.audioId && fx.intrinsic === false && fx.video !== true
+        readonly property bool audioFx: clipId === controls.audioId && fx.intrinsic === false && fx.missing !== true && fx.video !== true
         readonly property var bypassParam: audioFx && fx.params ? (fx.params.find(p => p.key === "bypass") || null) : null
         readonly property var rows: {
             // Only a Color panel Adjustment or mask reads the clip's other
@@ -2021,6 +2021,26 @@ Item {
             width: parent.width
             topPadding: 2
             bottomPadding: 4
+
+            // An effect this version doesn't have: kept, drawn as nothing.
+            Item {
+                objectName: "ecMissingEffect"
+                visible: block.fx.missing === true
+                width: block.width
+                height: visible ? missingText.implicitHeight + 10 : 0
+                Icon { id: missingIcon; x: 26; y: 6; name: "warning"; size: 13; color: Style.warning }
+                Text {
+                    id: missingText
+                    x: 46
+                    y: 5
+                    width: parent.width - x - 10
+                    wrapMode: Text.Wrap
+                    text: qsTr("This effect isn't available in this version, so it doesn't render. Its settings stay in the project; delete it or open the project where it was made.")
+                    color: Style.warning
+                    font.family: Style.font
+                    font.pixelSize: Style.body
+                }
+            }
 
             // Audio effects as Premiere lists them: Bypass (a switch I can
             // keyframe), Custom Setup (the Clip Fx Editor), Channel Map, and

@@ -667,7 +667,15 @@ Item {
     function thumbSource(item) {
         if (item.isSequence)
             return "image://seqthumb/" + item.sequenceId + "/" + bin.thumbUs(item) + "/" + (prefs.projectMulticamThumbs || "grid") + "/" + sequenceRevision
-        return "image://thumb/" + bin.thumbUs(item) + "/" + encodeURIComponent(item.mediaPath || item.path)
+        // Source clip (master clip) effects on the tile, when the panel
+        // menu's Show Source Clip Effects is on and the media has some.
+        const path = item.mediaPath || item.path
+        if (prefs.projectSourceEffectThumbs !== false && sequenceRevision >= 0) {
+            const fx = timeline.masterEffectsKey(path)
+            if (fx !== "")
+                return "image://srcfx/" + bin.thumbUs(item) + "/" + fx + "/" + encodeURIComponent(path)
+        }
+        return "image://thumb/" + bin.thumbUs(item) + "/" + encodeURIComponent(path)
     }
     function thumbUs(item) {
         if (item.path === scrubKey) {

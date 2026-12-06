@@ -43,7 +43,7 @@ QString tr(const char *text) { return QCoreApplication::translate("Effects", tex
 enum Kind {
     BokehBlur = 100, ChannelBlur, CompoundBlur, FocusBlur, RadialBlur, ZoomBlur, Sharpen,
     GradientTint = 110, Fill, Gradient, Magnify,
-    EchoGlow = 120, EdgeGlow, Glint, LensFlare, LightLeaks, RgbSplit, VolumetricRays, WonderGlow,
+    EchoGlow = 120, EdgeGlow, Glint, LensFlare, LightLeaks, RgbSplit, VolumetricRays, WonderGlow, LightSweep,
     BevelAlpha = 130, LongShadow, Mosaic, Posterize, Strobe, Emboss, BevelEmboss,
     RoundedCrop = 140, Stroke, MotionTile, Rotate3D,
 };
@@ -55,7 +55,7 @@ const QHash<QString, int> &kinds()
         {"focusBlur", FocusBlur}, {"radialBlur", RadialBlur}, {"zoomBlur", ZoomBlur}, {"sharpenModern", Sharpen},
         {"gradientTint", GradientTint}, {"fill", Fill}, {"gradient", Gradient}, {"magnifyModern", Magnify},
         {"echoGlow", EchoGlow}, {"edgeGlow", EdgeGlow}, {"glint", Glint}, {"lensFlareModern", LensFlare},
-        {"lightLeaks", LightLeaks}, {"rgbSplit", RgbSplit}, {"volumetricRays", VolumetricRays}, {"wonderGlow", WonderGlow},
+        {"lightLeaks", LightLeaks}, {"rgbSplit", RgbSplit}, {"volumetricRays", VolumetricRays}, {"wonderGlow", WonderGlow}, {"lightSweepFx", LightSweep},
         {"bevelAlphaModern", BevelAlpha}, {"longShadow", LongShadow}, {"mosaicModern", Mosaic},
         {"posterizeModern", Posterize}, {"strobeLightModern", Strobe}, {"embossModern", Emboss},
         {"bevelEmboss", BevelEmboss}, {"roundedCrop", RoundedCrop}, {"stroke", Stroke}, {"motionTile", MotionTile},
@@ -286,6 +286,18 @@ QVector<EffectDef> effectDefs()
                num("speed", tr("Speed"), 1, 0, 10, 0.05, 2), num("flare", tr("Flare"), 50, 0, 100, 0.5, 1, " %"),
                num("seed", tr("Random Seed"), 0, 0, 1000, 1, 0)},
               {color("color1", tr("Color 1"), "#ff5a1f"), color("color2", tr("Color 2"), "#ffd23f")}});
+    // Premiere 25.5's light sweep on titles: a band of light crosses the
+    // layer's shape. Manual follows Position (keyframe it); Once and
+    // Repeat run it on their own from the clip's start.
+    d.append({"lightSweepFx", tr("Light Sweep"), lights, true, false,
+              {choice("mode", tr("Sweep"), 1, {tr("Manual"), tr("Once"), tr("Repeat")}),
+               num("position", tr("Position"), 50, 0, 100, 0.5, 1, " %"),
+               num("delay", tr("Delay"), 0.2, 0, 3600, 0.05, 2, " s"), num("duration", tr("Duration"), 1, 0.05, 60, 0.05, 2, " s"),
+               num("gap", tr("Repeat Gap"), 1.5, 0, 3600, 0.05, 2, " s"),
+               num("angle", tr("Angle"), 20, -360, 360, 1, 0, "°"), num("width", tr("Width"), 90, 1, 5000),
+               num("softness", tr("Softness"), 60, 0, 100, 0.5, 1, " %"), num("intensity", tr("Intensity"), 80, 0, 300, 0.5, 1, " %"),
+               toggle("shapeOnly", tr("Only on the Shape"), true)},
+              {color("color", tr("Color"), "#ffffff")}});
     d.append({"rgbSplit", tr("RGB Split"), lights, true, false,
               QVector<ParamDef>{choice("mode", tr("Mode"), 0, {tr("Directional"), tr("Radial")}),
                                 num("amount", tr("Amount"), 8, 0, 500, 0.5), num("angle", tr("Angle"), 0, -360, 360, 1, 0, "°")}
@@ -508,6 +520,28 @@ void add(QVector<layerfx::Pass> &passes, const Effect &e, const layerfx::Context
         put(pass, 1, p("threshold") / 100, p("decay") / 100);
         putColor(pass, 2, col("color", "#fff2d0"));
         break;
+    case LightSweep: {
+        if (p("intensity") <= 0)
+            return;
+        // Where the band is, 0 (before the left edge) to 1 (past the right).
+        double at = p("position") / 100;
+        const int mode = std::clamp(int(p("mode")), 0, 2);
+        if (mode > 0) {
+            const double duration = std::max(0.05, p("duration"));
+            double s = c.seconds - std::max(0.0, p("delay"));
+            if (s < 0)
+                return;
+            if (mode == 2)
+                s = std::fmod(s, duration + std::max(0.0, p("gap")));
+            if (s >= duration)
+                return;
+            at = s / duration;
+        }
+        put(pass, 0, at, p("angle") * rad, std::max(0.001, u("width")), p("softness") / 100);
+        putColor(pass, 1, col("color", "#ffffff"));
+        put(pass, 2, p("intensity") / 100, p("shapeOnly") >= 0.5 ? 1 : 0);
+        break;
+    }
     case WonderGlow:
         if (p("intensity") <= 0)
             return;

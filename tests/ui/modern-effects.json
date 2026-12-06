@@ -1,6 +1,6 @@
 [
  { "check": "['Blur & Sharpen', 'Lights & Glows', 'Stylize', 'Transform', 'Legacy'].every(c => timeline.effectCatalog().some(e => e.category === 'Video Effects/' + c))", "note": "the modern effect folders are in the Effects panel" },
- { "check": "timeline.effectCatalog().filter(e => e.category === 'Video Effects/Lights & Glows').map(e => e.name).join(',') === 'Echo Glow,Edge Glow,Glint,Lens Flare,Light Leaks,RGB Split,Volumetric Rays,Wonder Glow'", "note": "Lights & Glows holds its eight effects" },
+ { "check": "timeline.effectCatalog().filter(e => e.category === 'Video Effects/Lights & Glows').map(e => e.name).join(',') === 'Echo Glow,Edge Glow,Glint,Lens Flare,Light Leaks,Light Sweep,RGB Split,Volumetric Rays,Wonder Glow'", "note": "Lights & Glows holds its nine effects" },
  { "check": "['Bokeh Blur', 'Channel Blur', 'Compound Blur', 'Focus Blur', 'Radial Blur', 'Zoom Blur', 'Sharpen'].every(n => timeline.effectCatalog().some(e => e.category === 'Video Effects/Blur & Sharpen' && e.name === n))", "note": "the modern blurs sit in Blur & Sharpen" },
  { "check": "timeline.effectCatalog().find(e => e.type === 'sharpen').name === 'Sharpen (Legacy)' && timeline.effectCatalog().find(e => e.type === 'sharpen').category === 'Video Effects/Legacy'", "note": "the replaced Sharpen sits under Legacy" },
  { "check": "timeline.effectCatalog().filter(e => e.category === 'Video Effects/Generate').map(e => e.type).indexOf('ramp') < 0", "note": "Ramp moved out of Generate" },

@@ -183,6 +183,7 @@ namespace {
 struct BuiltInChain {
     const char *key, *name, *description;
     QList<QPair<const char *, QList<QPair<const char *, double>>>> effects;
+    bool video = false;
 };
 
 const QList<BuiltInChain> &builtInChains()
@@ -223,6 +224,32 @@ const QList<BuiltInChain> &builtInChains()
           {"lowpass", {{"cutoff", 4000}, {"slope", 3}}},
           {"denoise", {{"amount", 40}}},
           {"compressor", {{"threshold", -28}, {"ratio", 4}, {"knee", 6}, {"attack", 3}, {"release", 100}, {"autoMakeup", 1}}}}},
+        // Premiere 25.5's animation presets for titles and logos: timed
+        // effects, so they fit any clip length with no keyframes to move.
+        {"animGrowIn", QT_TRANSLATE_NOOP("PresetLibrary", "Grow In"),
+         QT_TRANSLATE_NOOP("PresetLibrary", "Scales up from nothing as the clip starts, easing out."),
+         {{"behaviorGrow", {{"length", 0.6}, {"amount", 0}, {"easing", 2}}}}, true},
+        {"animPopIn", QT_TRANSLATE_NOOP("PresetLibrary", "Pop In"),
+         QT_TRANSLATE_NOOP("PresetLibrary", "Springs in with a little overshoot."),
+         {{"behaviorPop", {{"length", 0.5}, {"overshoot", 40}}}}, true},
+        {"animShrinkOut", QT_TRANSLATE_NOOP("PresetLibrary", "Shrink Out"),
+         QT_TRANSLATE_NOOP("PresetLibrary", "Scales down to nothing as the clip ends."),
+         {{"behaviorShrink", {{"edge", 1}, {"length", 0.6}, {"amount", 0}, {"easing", 1}}}}, true},
+        {"animSlideIn", QT_TRANSLATE_NOOP("PresetLibrary", "Slide In"),
+         QT_TRANSLATE_NOOP("PresetLibrary", "Glides in from the left and settles."),
+         {{"behaviorMove", {{"length", 0.8}, {"fromX", -400}, {"easing", 2}}}, {"behaviorFade", {{"length", 0.4}}}}, true},
+        {"animWiggle", QT_TRANSLATE_NOOP("PresetLibrary", "Wiggle"),
+         QT_TRANSLATE_NOOP("PresetLibrary", "Lively random motion for as long as the clip runs."),
+         {{"behaviorWiggle", {{"length", 3600}, {"frequency", 3}, {"position", 12}, {"rotation", 3}}}}, true},
+        {"animLightSweep", QT_TRANSLATE_NOOP("PresetLibrary", "Light Sweep"),
+         QT_TRANSLATE_NOOP("PresetLibrary", "A band of light crosses the title once, shortly after it appears."),
+         {{"lightSweepFx", {{"mode", 1}, {"delay", 0.3}, {"duration", 0.9}}}}, true},
+        {"animPopSweep", QT_TRANSLATE_NOOP("PresetLibrary", "Pop and Sweep"),
+         QT_TRANSLATE_NOOP("PresetLibrary", "Pops in, then a light sweep runs across it."),
+         {{"behaviorPop", {{"length", 0.5}, {"overshoot", 40}}}, {"lightSweepFx", {{"mode", 1}, {"delay", 0.55}, {"duration", 0.8}}}}, true},
+        {"animFadeInOut", QT_TRANSLATE_NOOP("PresetLibrary", "Fade In and Out"),
+         QT_TRANSLATE_NOOP("PresetLibrary", "Fades in at the start and out at the end."),
+         {{"behaviorFade", {{"length", 0.5}}}, {"behaviorFade", {{"edge", 1}, {"length", 0.5}}}}, true},
     };
     return chains;
 }
@@ -260,7 +287,7 @@ QVariantList PresetLibrary::builtInPresets() const
             if (const EffectDef *def = effects::find(QString::fromLatin1(effect.first)))
                 names.append(def->name);
         list.append(QVariantMap{{"name", QCoreApplication::translate("PresetLibrary", chain.name)},
-                                {"path", QStringLiteral("builtin:") + QLatin1String(chain.key)}, {"video", false}, {"effects", names},
+                                {"path", QStringLiteral("builtin:") + QLatin1String(chain.key)}, {"video", chain.video}, {"effects", names},
                                 {"source", QString()}, {"type", QStringLiteral("scale")}, {"builtIn", true},
                                 {"description", QCoreApplication::translate("PresetLibrary", chain.description)}});
     }
