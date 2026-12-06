@@ -75,5 +75,9 @@
  { "wait": 300 },
  { "check": "timeline.colorGroupsOf(Ui.transitionClipboard.dragId).length >= 1", "note": "dragging a thumbnail onto the Custom Group level adds it to a group" },
  { "eval": "prefs.set('colorGridView', false); prefs.set('colorGridHidden', false); true" },
+ { "eval": "(() => { const it = Ui.clipGrid.items[Ui.clipGrid.items.length - 1]; const all = Object.assign({}, mediaPool.viewState('metadata') || {}); all[it.path] = { scene: '1' }; mediaPool.setViewState('metadata', all); Ui.transitionClipboard.scenePath = it.path; prefs.set('colorGridSort', 'scene'); return true })()" },
+ { "wait": 400 },
+ { "check": "Ui.clipGrid.items[0].path === Ui.transitionClipboard.scenePath && Ui.clipGrid.items[0].scene === '1'", "note": "Sort by Scene, from the Project panel's Scene field" },
+ { "eval": "prefs.set('colorGridSort', 'sequence'); mediaPool.setViewState('metadata', {}); true" },
  { "quit": 0 }
 ]

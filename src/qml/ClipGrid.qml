@@ -59,6 +59,13 @@ Item {
         function onSelectionChanged() { if (grid.filter === "selected" && !refreshTimer.running) refreshTimer.start() }
     }
     Timer { id: refreshTimer; interval: 60; onTriggered: grid.refresh() }
+    // A Scene typed in the Project panel re-sorts (or relabels) the grid,
+    // when the grid uses Scene at all.
+    Connections {
+        target: mediaPool
+        enabled: grid.sort === "scene" || grid.metaFields.includes("scene")
+        function onOrganizationChanged() { if (!refreshTimer.running) refreshTimer.start() }
+    }
 
     // The current clip: under the playhead (the topmost enabled one).
     readonly property int currentId: { program.position; return visible ? timeline.topVideoClipAt(program.position) : 0 }
@@ -120,12 +127,13 @@ Item {
         case "codec": return item.codec || "—"
         case "colorSpace": return item.colorSpace
         case "shot": return qsTr("Shot %1").arg(item.shot)
+        case "scene": return item.scene ? qsTr("Scene %1").arg(item.scene) : "—"
         case "track": return "V" + (timeline.tracks.filter(t => t.video && t.index <= item.track).length)
         }
         return ""
     }
     readonly property var fieldNames: ({ label: qsTr("Label"), name: qsTr("Clip Name"), sequenceStart: qsTr("Sequence Start Frame"),
-                                         codec: qsTr("Codec"), colorSpace: qsTr("Color Space"), shot: qsTr("Shot Number"), track: qsTr("Track Number") })
+                                         codec: qsTr("Codec"), colorSpace: qsTr("Color Space"), shot: qsTr("Shot Number"), scene: qsTr("Scene"), track: qsTr("Track Number") })
 
     Keys.onUpPressed: step(-1)
     Keys.onDownPressed: step(1)
@@ -469,7 +477,7 @@ Item {
         PMenuItem { text: qsTr("Show Metadata"); checkable: true; checked: grid.showMeta; onTriggered: prefs.set("colorGridMeta", !grid.showMeta) }
         PMenuSeparator {}
         Instantiator {
-            model: ["label", "name", "sequenceStart", "codec", "colorSpace", "shot", "track"]
+            model: ["label", "name", "sequenceStart", "codec", "colorSpace", "shot", "scene", "track"]
             onObjectAdded: (index, object) => metaMenu.addItem(object)
             onObjectRemoved: (index, object) => metaMenu.removeItem(object)
             delegate: PMenuItem {
@@ -526,7 +534,7 @@ Item {
         Repeater {
             model: [{ id: "sequence", label: qsTr("Sequence Timecode") }, { id: "source", label: qsTr("Source") }, { id: "date", label: qsTr("Date Created") },
                     { id: "fps", label: qsTr("Frame Rate") }, { id: "resolution", label: qsTr("Resolution") }, { id: "clipTimecode", label: qsTr("Clip Timecode") },
-                    { id: "name", label: qsTr("Name") }, { id: "codec", label: qsTr("Codec") }]
+                    { id: "scene", label: qsTr("Scene") }, { id: "name", label: qsTr("Name") }, { id: "codec", label: qsTr("Codec") }]
             PMenuItem { required property var modelData; text: modelData.label; checkable: true; bullet: true; checked: grid.sort === modelData.id; onTriggered: prefs.set("colorGridSort", modelData.id) }
         }
     }

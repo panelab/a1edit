@@ -13952,6 +13952,43 @@ private slots:
         QVERIFY(std::abs(out(0.6f) - 0.7f) < 0.03f);
     }
 
+    // The Clip Grid sorts by the Scene typed in the Project panel: as
+    // numbers first, then letters, clips with none last.
+    void colorGridSceneSort()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QStringList paths;
+        for (const char *name : {"scene-a.mp4", "scene-b.mp4", "scene-c.mp4", "scene-d.mp4"}) {
+            const QString path = m_media.filePath(name);
+            QFile::remove(path);
+            QVERIFY(QFile::copy(m_colors, path));
+            paths << path;
+        }
+        MediaPool pool;
+        pool.load(paths, {});
+        Timeline timeline(&pool);
+        QList<int> ids;
+        for (int i = 0; i < paths.size(); ++i) {
+            const QVariantList placed = timeline.placeMedia(paths[i], i * 200);
+            QVERIFY(!placed.isEmpty());
+            for (const QVariant &id : placed)
+                if (timeline.clipIsVideo(id.toInt()))
+                    ids << id.toInt();
+        }
+        QCOMPARE(ids.size(), 4);
+        pool.setViewState("metadata", QVariantMap{{paths[0], QVariantMap{{"scene", "10"}}}, {paths[1], QVariantMap{{"scene", "2"}}},
+                                                  {paths[3], QVariantMap{{"scene", "2a"}}}});
+        QList<int> order;
+        QStringList scenes;
+        for (const QVariant &v : timeline.clipGrid({{"sort", "scene"}})) {
+            order << v.toMap().value("id").toInt();
+            scenes << v.toMap().value("scene").toString();
+        }
+        QCOMPARE(order, (QList<int>{ids[1], ids[3], ids[0], ids[2]}));
+        QCOMPARE(scenes, (QStringList{"2", "2a", "10", ""}));
+    }
+
     // Zones analyzed from the frame: a dark picture's Shadows zone is
     // narrower, so a Shadows exposure no longer reaches its lower mids.
     void colorModeAnalyzedZones()
