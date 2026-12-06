@@ -1089,10 +1089,23 @@ static QVector<EffectDef> builtinCatalog()
             // Particles: snow, rain, sparks, dust or bokeh. Amounts, sizes,
             // speeds and lifetimes are percentages of the type's own, so
             // each type looks right at the defaults; Direction turns it from
-            // its own heading. Drawn on the CPU for both renderers.
+            // its own heading. Drawn on the CPU for both renderers. The
+            // emitter, birth, shape and rotation settings came later (A1
+            // 82); their defaults (the whole frame, all along, the type's
+            // own dots) draw what projects made before them drew.
             d.append({"particles", tr("Particles"), "Video Effects/Generate", true, false,
                       {{"type", tr("Type"), 0, 0, 5, 1, 0, "",
                         {tr("Snow"), tr("Rain"), tr("Sparks"), tr("Dust"), tr("Bokeh"), tr("Custom")}, false},
+                       {"emitter", tr("Emitter"), 0, 0, 5, 1, 0, "",
+                        {tr("Whole Frame"), tr("Point"), tr("Line"), tr("Box"), tr("Circle"), tr("Ring")}, false},
+                       {"emitterX", tr("Emitter Position X"), 960, -20000, 20000, 1, 1, ""},
+                       {"emitterY", tr("Emitter Position Y"), 540, -20000, 20000, 1, 1, ""},
+                       {"emitterWidth", tr("Emitter Width"), 400, 0, 20000, 1, 1, ""},
+                       {"emitterHeight", tr("Emitter Height"), 400, 0, 20000, 1, 1, ""},
+                       {"emitterAngle", tr("Emitter Angle"), 0, -36000, 36000, 1, 1, "°"},
+                       {"birthMode", tr("Birth"), 0, 0, 1, 1, 0, "", {tr("Continuous"), tr("Burst")}, false},
+                       {"burstTime", tr("Burst Time"), 0, 0, 36000, 0.05, 2, " s"},
+                       {"burstRepeat", tr("Burst Repeat"), 0, 0, 3600, 0.05, 2, " s"},
                        {"birthRate", tr("Birth Rate"), 100, 0, 1000, 1, 1, " %"},
                        {"size", tr("Size"), 100, 0, 1000, 1, 1, " %"},
                        {"sizeRandom", tr("Size Random"), 50, 0, 100, 0.5, 1, " %"},
@@ -1107,10 +1120,16 @@ static QVector<EffectDef> builtinCatalog()
                        {"fadeOut", tr("Fade Out"), 25, 0, 100, 0.5, 1, " %"},
                        {"colorRandom", tr("Color Random"), 0, 0, 100, 0.5, 1, " %"},
                        {"softness", tr("Softness"), 0, 0, 100, 0.5, 1, " %"},
+                       {"shape", tr("Particle Shape"), 0, 0, 6, 1, 0, "",
+                        {tr("Dot"), tr("Square"), tr("Star"), tr("Ring"), tr("Triangle"), tr("Streak"), tr("Sprite")}, false},
+                       {"rotation", tr("Rotation"), 0, -36000, 36000, 1, 1, "°"},
+                       {"rotationSpeed", tr("Rotation Speed"), 0, -3600, 3600, 1, 1, "°/s"},
+                       {"rotationRandom", tr("Random Rotation"), 0, 0, 100, 0.5, 1, " %"},
+                       {"spriteTint", tr("Tint Sprite"), 0, 0, 1, 1, 0, "", {}, false},
                        {"seed", tr("Random Seed"), 0, 0, 10000, 1, 0, "", {}, false},
                        {"composite", tr("Composite"), 0, 0, 2, 1, 0, "",
                         {tr("On Original"), tr("Over Black"), tr("Particles Only")}, false}},
-                      {{"color", tr("Color"), "#ffffff", "color"}}});
+                      {{"color", tr("Color"), "#ffffff", "color"}, {"sprite", tr("Sprite"), "", "file"}}});
             // Glow: the bright parts blurred and laid back over the picture.
             d.append({"glow", tr("Glow"), "Video Effects/Stylize", true, false,
                       {{"basedOn", tr("Glow Based On"), 0, 0, 1, 1, 0, "", {tr("Color Channels"), tr("Alpha Channel")}, false},
