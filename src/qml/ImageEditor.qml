@@ -196,7 +196,11 @@ Item {
                     visible: panel.hasPicture
                     fillMode: Image.PreserveAspectFit
                     cache: false
-                    asynchronous: false
+                    // Off the GUI thread, at the size shown (a 24 MP result was
+                    // handed back and uploaded at full size on every change).
+                    asynchronous: true
+                    retainWhileLoading: true
+                    sourceSize: Qt.size(Math.max(1, width * Ui.devicePixelRatio), Math.max(1, height * Ui.devicePixelRatio))
                     source: panel.hasPicture ? "image://imageedit/" + imageEditor.revision : ""
                     // Where the picture sits inside the Image item.
                     readonly property rect frame: Qt.rect((width - paintedWidth) / 2, (height - paintedHeight) / 2, paintedWidth, paintedHeight)
@@ -366,8 +370,8 @@ Item {
                     Heading { text: qsTr("Crop and Rotate") }
                     RowLayout {
                         spacing: 2
-                        IconButton { objectName: "imageRotateLeft"; icon: "undo"; tip: qsTr("Rotate 90° Counterclockwise"); onClicked: imageEditor.rotate(-1) }
-                        IconButton { objectName: "imageRotateRight"; icon: "redo"; tip: qsTr("Rotate 90° Clockwise"); onClicked: imageEditor.rotate(1) }
+                        IconButton { objectName: "imageRotateLeft"; icon: "rotateLeft"; tip: qsTr("Rotate 90° Counterclockwise"); onClicked: imageEditor.rotate(-1) }
+                        IconButton { objectName: "imageRotateRight"; icon: "rotateRight"; tip: qsTr("Rotate 90° Clockwise"); onClicked: imageEditor.rotate(1) }
                         PButton { objectName: "imageFlipH"; text: qsTr("Flip Horizontal"); compact: true; onClicked: imageEditor.flip(true) }
                         PButton { objectName: "imageFlipV"; text: qsTr("Flip Vertical"); compact: true; onClicked: imageEditor.flip(false) }
                     }

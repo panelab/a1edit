@@ -182,7 +182,11 @@ Item {
         width: 640
         bodyHeight: 360
         property var choices: ({})
-        onAboutToShow: choices = ({})
+        // Closed any way but Merge (Escape, the title bar): the half-done Get
+        // Latest is cancelled, as the Cancel button does.
+        property bool merged: false
+        onAboutToShow: { choices = ({}); merged = false }
+        onClosed: if (!merged && teamProject.conflicts.length > 0) teamProject.cancelResolve()
         function choose(path, side) {
             const next = Object.assign({}, choices)
             next[path] = side
@@ -259,7 +263,7 @@ Item {
         ]
         buttons: [
             PButton { text: qsTr("Cancel"); onClicked: { teamProject.cancelResolve(); conflictDialog.close() } },
-            PButton { text: qsTr("Merge"); primary: true; onClicked: { conflictDialog.close(); teamProject.resolve(conflictDialog.choices) } }
+            PButton { text: qsTr("Merge"); primary: true; onClicked: { conflictDialog.merged = true; conflictDialog.close(); teamProject.resolve(conflictDialog.choices) } }
         ]
     }
 }

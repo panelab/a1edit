@@ -54,6 +54,7 @@ public:
 signals:
     void changed();
     void confirmRequested(const QString &question);
+    void confirmExpired(); // the question went unanswered for two minutes (a no)
     void acted(const QString &text); // for a toast
 
 private:

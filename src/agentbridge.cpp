@@ -92,6 +92,10 @@ bool AgentBridge::confirm(const QString &question)
     });
     tick.start(50);
     loop.exec();
+    // Unanswered in time counts as no: the dialog is told, so it closes
+    // instead of taking an Allow that no longer reaches anything.
+    if (m_answer < 0)
+        emit confirmExpired();
     return m_answer == 1;
 }
 

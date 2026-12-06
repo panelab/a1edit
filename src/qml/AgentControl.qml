@@ -23,6 +23,13 @@ Item {
             dialog.open()
         }
         function onActed(text) { Ui.toast(text) }
+        function onConfirmExpired() {
+            if (!dialog.visible)
+                return
+            dialog.answered = true // already a no
+            dialog.close()
+            Ui.toast(qsTr("The agent's request timed out and was denied."))
+        }
     }
 
     PDialog {

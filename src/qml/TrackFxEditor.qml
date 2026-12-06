@@ -354,10 +354,12 @@ Window {
     Connections { target: program; function onPositionChanged() { if (editor.visible && editor.followsPlayhead) editor.refresh() } }
     // 30 times a second: what one tick reads is cheap (a 120-band Goertzel
     // spectrum of 2048 samples, peak levels; under a millisecond).
+    // Only while the sound moves and the window can be seen: stopped or
+    // minimised, each tick still built and handed over new arrays.
     Timer {
         interval: 33
         repeat: true
-        running: editor.visible
+        running: editor.visible && editor.visibility !== Window.Minimized && program.playing
         onTriggered: {
             const input = editor.type === "multiband" && editor.value("spectrumInput") >= 0.5
             editor.spectrum = audioTap.spectrum(input, 120)
@@ -535,7 +537,8 @@ Window {
                 visible: editor.clipId > 0
                 Layout.preferredWidth: 160
                 boxed: true
-                readonly property var list: editor.clipId ? (timeline.clip(editor.clipId).effects || []) : []
+                // historyIndex: added, removed or reordered effects show.
+                readonly property var list: editor.clipId ? (timeline.historyIndex, timeline.clip(editor.clipId).effects || []) : []
                 model: list.map(e => e.name)
                 currentIndex: list.findIndex(e => e.index === editor.effectIndex)
                 onActivated: (i) => editor.showClip(editor.clipId, list[i].index)

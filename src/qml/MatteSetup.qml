@@ -20,17 +20,22 @@ Column {
     readonly property bool hasPlate: ((fx.strings || []).find(s => s.key === "plate") || {}).value ? true : false
     // The baked ProRes 4444 cut-out: none, baking, ready, stale or failed;
     // read again whenever the effect or the bake changes.
+    // (Not on every progress tick: it looks at the disk.)
     readonly property string bakeState: {
         setup.fx
         matteTool.baking
-        matteTool.bakeProgress
         return matteTool.bakeState(clipId)
     }
-    // Strokes on the frame under the playhead, refreshed as the effect changes.
+    // Strokes on the frame under the playhead, refreshed as the effect
+    // changes; held while playing (it parses every keyed frame's strokes).
     readonly property int frameStrokes: {
         setup.fx
+        if (program.playing)
+            return heldStrokes
         return matteTool.strokeCount(clipId, program.position)
     }
+    property int heldStrokes: 0
+    onFrameStrokesChanged: heldStrokes = frameStrokes
     width: leftWidth
     spacing: 2
     topPadding: 2

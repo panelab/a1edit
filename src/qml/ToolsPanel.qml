@@ -54,6 +54,10 @@ Rectangle {
         : [["select"], ["trackForward", "trackBackward"], ["ripple", "roll", "rateStretch"],
            ["razor", "spectralRepair"], ["slip", "slide"], ["pen"], ["rectangle", "ellipse", "polygon"],
            ["opacityEllipse", "opacityRect", "opacityPen", "objectMask"], ["hand", "zoom"], ["type", "verticalType"]]
+    // Switching to or from the Color workspace, a tool the new slots don't
+    // offer (Razor, Slip, Pen... in Color; the mask tools outside it) gives
+    // way to Select, so no tool is on without a button showing it.
+    onBaseGroupsChanged: if (!baseGroups.some(g => g.indexOf(Ui.tool) >= 0)) Ui.tool = "select"
     // Tools taken out of their group, each with the slot index it sits at.
     readonly property var pinned: (prefs.toolsPinned || []).filter(p => baseGroups.some(g => g.length > 1 && g.indexOf(p.id) >= 0))
     readonly property var groups: {
