@@ -1324,7 +1324,7 @@ Relinking, several open projects, 26.x and 27.0 timeline preferences, Search pan
 - [ ] 987. One-finger tap to select and drag clips to the timeline or Program Monitor
 - [ ] 988. Two-finger scroll in panels with scroll bars
 - [ ] 989. Two-finger scrub in Icon View and the Program Monitor
-- [ ] 990. Touch-only edits make overwrite edits
+- [x] 990. Touch-only edits make overwrite edits — already built: a drop on the timeline is an overwrite edit unless Ctrl is held (TimelinePanel dropFiles), and a touch drag carries no modifiers
 
 ### P11.5 Accessibility
 
