@@ -28,7 +28,11 @@ Item {
     readonly property int labelFilter: prefs.colorGridLabel === undefined ? -1 : prefs.colorGridLabel
     readonly property string sort: prefs.colorGridSort || "sequence"
     readonly property real gridSize: prefs.colorGridSize || 150
-    readonly property bool vertical: !gridView && height > width * 1.2
+    // Row Mode runs across (Horizontal) or down (Vertical); Automatic
+    // follows the panel's shape. Color Controls (Wrapping or Centered) and
+    // Video Scopes (Horizontal or Vertical) have their own.
+    readonly property string orientation: prefs.clipGridOrientation || "auto"
+    readonly property bool vertical: !gridView && (orientation === "vertical" || (orientation === "auto" && height > width * 1.2))
 
     // ---- The clips --------------------------------------------------------------------
     property var items: []
@@ -378,8 +382,9 @@ Item {
                 objectName: "clipGridRowMode"
                 width: 24; height: 22; icon: "listView"; iconSize: 14
                 checked: !grid.gridView
-                tip: qsTr("Row Mode: one row (or column); drag the panel's edge to size the thumbnails")
+                tip: qsTr("Row Mode: one row (or column); drag the panel's edge to size the thumbnails. Right-click for its orientation.")
                 onClicked: prefs.set("colorGridView", false)
+                onRightClicked: orientationMenu.popup()
             }
             IconButton {
                 objectName: "clipGridGridMode"
@@ -449,6 +454,14 @@ Item {
             text: grid.currentIndex >= 0 ? qsTr("%1 of %2").arg(grid.currentIndex + 1).arg(grid.items.length) : qsTr("%1 clips").arg(grid.items.length)
             color: Style.textDim
             font.pixelSize: Style.small
+        }
+    }
+    PMenu {
+        id: orientationMenu
+        objectName: "clipGridOrientationMenu"
+        Repeater {
+            model: [{ id: "auto", label: qsTr("Automatic") }, { id: "horizontal", label: qsTr("Horizontal") }, { id: "vertical", label: qsTr("Vertical") }]
+            PMenuItem { required property var modelData; text: modelData.label; checkable: true; bullet: true; checked: grid.orientation === modelData.id; onTriggered: { prefs.set("colorGridView", false); prefs.set("clipGridOrientation", modelData.id) } }
         }
     }
     PMenu {
