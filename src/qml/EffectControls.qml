@@ -313,6 +313,8 @@ Item {
         MouseArea {
             anchors.fill: parent
             acceptedButtons: Qt.NoButton
+            // Wheel only: no cursor of its own over the keyframe area's.
+            cursorShape: undefined
             onWheel: (wheel) => {
                 const mods = wheel.modifiers
                 const zoom = (mods & (Qt.AltModifier | Qt.ControlModifier)) !== 0
