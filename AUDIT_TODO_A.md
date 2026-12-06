@@ -378,28 +378,28 @@
 - [x] **P0** `src/presetlibrary.cpp:412` — `templates()` is a `Q_PROPERTY` READ that walks the template folders (up to 3 levels, up to 2,000 files) and reads + parses every template JSON on each read; the Essential Graphics / templates panel binds it, so opening the panel (and every `changed` emit) re-parses everything on the GUI thread → scan once on a worker, cache the list, refresh via `QFileSystemWatcher` on the folders.
 - [x] **P0** `src/presetlibrary.cpp:720` — `templateThumbnail()` renders the graphic through a full `Compositor` and PNG-encodes it synchronously on the GUI thread on each cache miss; GraphicsTemplatesPanel calls it per card and per hover-animation step (6 steps) → render thumbnails on a pool thread via an async image provider (`QQuickAsyncImageProvider`) and return a placeholder until ready.
 - [x] **P1** `src/presetlibrary.cpp:364` — `presets()` (Q_PROPERTY READ, NOTIFY `changed`) iterates the presets folder and parses every preset JSON on each read, plus a linear `effects::find` per effect → cache, invalidate on save/delete/import.
-- [ ] **P1** `src/presetlibrary.cpp:515` — `textStyleThumbnail()` renders a text graphic (`Compositor::renderGraphic` at 400×200) synchronously on the GUI thread on a cache miss; EssentialGraphics calls it for every style when the style popup opens (src/qml/EssentialGraphics.qml:649) → async image provider.
+- [x] **P1** `src/presetlibrary.cpp:515` — `textStyleThumbnail()` renders a text graphic (`Compositor::renderGraphic` at 400×200) synchronously on the GUI thread on a cache miss; EssentialGraphics calls it for every style when the style popup opens (src/qml/EssentialGraphics.qml:649) → async image provider.
 - [x] **P1** `src/presetlibrary.cpp:425` — `templates()` stats every template file a second time (`QFileInfo(path).lastModified()`) after `entryInfoList` already returned that info → keep the `QFileInfo` from the listing.
-- [ ] **P2** `src/presetlibrary.cpp:379` — the presets sort converts both `QVariant`s to maps and does `localeAwareCompare` per comparison → precompute collation keys (`QCollator::sortKey`) once per item.
+- [x] **P2** `src/presetlibrary.cpp:379` — the presets sort converts both `QVariant`s to maps and does `localeAwareCompare` per comparison → precompute collation keys (`QCollator::sortKey`) once per item.
 - [x] **P2** `src/presetlibrary.cpp:47` — `stylePresets()` (Q_PROPERTY) parses every style preset JSON on each read → cache.
 - [x] **P2** `src/presetlibrary.cpp:154` — `looks()` (Q_PROPERTY) lists the user looks folder on every read → cache with a watcher.
 - [x] **P2** `src/presetlibrary.cpp:892` — `customBins()` (Q_PROPERTY) reads and parses `custom-bins.json` on every read → keep the parsed bins in memory, write-through on edit.
 - [x] **P2** `src/presetlibrary.cpp:436` — `readLocalStyles()` backs the `localStyles` property and re-reads its file on each access → cache.
 
 ### Asset library (Libraries panel)
-- [ ] **P1** `src/assetlibrary.cpp:102` — `refresh()` polls every 5 s (:52) on the GUI thread: lists the items folder and stats every JSON (network/synced folders), and on any change re-reads and re-parses every item file and stats each asset → do the scan on a worker; re-read only items whose stamp changed.
-- [ ] **P1** `src/assetlibrary.cpp:170` — `addFile()` copies the media file into the library with `QFile::copy` on the GUI thread (a large clip blocks the UI for the whole copy) → copy on a worker, add the item when done.
-- [ ] **P2** `src/assetlibrary.cpp:123` — the items sort converts both `QVariant`s with `toMap()` and does map lookups for each comparison → sort a vector of structs, or precompute (created, id) keys.
-- [ ] **P2** `src/assetlibrary.cpp:137` — `item(id)` linear scan converting every entry to a map → keep an id→index hash.
+- [x] **P1** `src/assetlibrary.cpp:102` — `refresh()` polls every 5 s (:52) on the GUI thread: lists the items folder and stats every JSON (network/synced folders), and on any change re-reads and re-parses every item file and stats each asset → do the scan on a worker; re-read only items whose stamp changed.
+- [>] **P1** `src/assetlibrary.cpp:170` — `addFile()` copies the media file into the library with `QFile::copy` on the GUI thread (a large clip blocks the UI for the whole copy) → copy on a worker, add the item when done.
+- [x] **P2** `src/assetlibrary.cpp:123` — the items sort converts both `QVariant`s with `toMap()` and does map lookups for each comparison → sort a vector of structs, or precompute (created, id) keys.
+- [x] **P2** `src/assetlibrary.cpp:137` — `item(id)` linear scan converting every entry to a map → keep an id→index hash.
 
 ### Review notes
-- [ ] **P2** `src/reviewnotes.cpp:136` — `current()` (Q_PROPERTY, NOTIFY `changed`) filters and copies all notes on every read, and `changed` is also emitted on every `Timeline::sequencesChanged` (:101) → cache per active sequence; emit only when the active sequence changes.
-- [ ] **P2** `src/reviewnotes.cpp:264` — `nextNote()` rebuilds `current()` and converts each note map for each jump → iterate `m_notes` directly.
-- [ ] **P2** `src/reviewnotes.cpp:421` — `merge()` calls linear `indexOf()` (:151) per incoming note: O(n×m) → id→index hash.
+- [x] **P2** `src/reviewnotes.cpp:136` — `current()` (Q_PROPERTY, NOTIFY `changed`) filters and copies all notes on every read, and `changed` is also emitted on every `Timeline::sequencesChanged` (:101) → cache per active sequence; emit only when the active sequence changes.
+- [x] **P2** `src/reviewnotes.cpp:264` — `nextNote()` rebuilds `current()` and converts each note map for each jump → iterate `m_notes` directly.
+- [x] **P2** `src/reviewnotes.cpp:421` — `merge()` calls linear `indexOf()` (:151) per incoming note: O(n×m) → id→index hash.
 
 ### Sequence settings / presets
-- [ ] **P2** `src/sequencesettings.cpp:18` — `SequenceSettings::toJson()` builds a `QVariantMap` and converts it to `QJsonObject` (two full conversions) for every sequence on every save/autosave/undo-diff snapshot → write the `QJsonObject` directly.
-- [ ] **P2** `src/sequencesettings.cpp:283` — `SequencePresets::custom()` (Q_PROPERTY READ) lists and parses every custom preset file on each read (New Sequence dialog open) → cache, refresh on `customChanged`.
+- [x] **P2** `src/sequencesettings.cpp:18` — `SequenceSettings::toJson()` builds a `QVariantMap` and converts it to `QJsonObject` (two full conversions) for every sequence on every save/autosave/undo-diff snapshot → write the `QJsonObject` directly.
+- [x] **P2** `src/sequencesettings.cpp:283` — `SequencePresets::custom()` (Q_PROPERTY READ) lists and parses every custom preset file on each read (New Sequence dialog open) → cache, refresh on `customChanged`.
 
 ### Playback engine (player.cpp, audiofeed.cpp)
 - [x] **P0** `src/player.cpp:26` — the playback clock is a 4 ms `Qt::PreciseTimer` on the GUI thread (250 wakeups/s) and every tick that lands on a new frame emits `positionChanged` (player.cpp:942), re-evaluating every QML binding on the playhead (timecode, playhead x, ruler, panels) → drive `tick()` from the window's vsync (`QQuickWindow::beforeSynchronizing`/`frameSwapped`) or use `qMax(4, period/2)` and coalesce `positionChanged` to once per displayed frame.
@@ -1077,6 +1077,7 @@
 - [>] (from `src/timeline.cpp:8001`) `src/qml/LumetriPanel.qml:146` — Color Match: `timeline.matchColorLater(id, frame, Ui.referenceFrame, faces)`; apply the wheel values from `timeline.colorMatched(id, values)`.
 - [>] (from `src/project.cpp:838,1063,1131`) `src/qml/Main.qml:218,222,980` — Relink from Folder: `project.relinkFromFolderLater(folder)` → `relinkedFromFolder(count)`; Collect Files: `project.collectFilesLater(folder)` → `filesCollected(report)` (the report is also sent as a message); Consolidate Duplicates: `project.consolidateDuplicatesLater()` → `duplicatesConsolidated(count)`. All three walk, probe, resolve or copy on a worker and apply on the GUI thread.
 - [>] (from `src/settings.cpp:1022`) `src/qml/PreferencesDialog.qml:1042` — Delete Cache Files: `prefs.deleteCacheFilesLater(deleteCacheDialog.unused, mediaPool.paths())`, then show the count from `prefs.cacheFilesDeleted(count)` (the walk and deletes run on a worker). `prefs.clearCache()` (also at :1044 and in ResetDialog) already returns at once: its folders are renamed aside and deleted on a worker.
+- [>] (from `src/assetlibrary.cpp:170`) `src/qml/LibrariesPanel.qml:269` — Add to Library: `assetLibrary.addFileLater(path)` copies on a worker and adds the item when the copy is whole; `assetLibrary.fileAdded(id)` (empty on failure) when it's in.
 
 ## Notes / skipped with reason
 - `timeline.cpp:686` — on reset (another project) the clipboards keep media clips (copying between projects still works) but lose nested-sequence clips, and the effect clipboard's source id is cleared.

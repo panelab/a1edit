@@ -1,4 +1,7 @@
 #include "assetlibrary.h"
+#include <QCoreApplication>
+#include <QPointer>
+#include "parallel.h"
 
 #include "apppaths.h"
 #include "mediapool.h"
@@ -47,10 +50,10 @@ bool isImage(const QString &path)
 AssetLibrary::AssetLibrary(Timeline *timeline, MediaPool *pool, QObject *parent)
     : QObject(parent), m_timeline(timeline), m_pool(pool)
 {
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &AssetLibrary::refresh);
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &AssetLibrary::refreshLater);
     // Synced and network folders don't always say when they change.
     m_poll.setInterval(5000);
-    connect(&m_poll, &QTimer::timeout, this, &AssetLibrary::refresh);
+    connect(&m_poll, &QTimer::timeout, this, &AssetLibrary::refreshLater);
     setFolder({});
 }
 
@@ -96,47 +99,94 @@ void AssetLibrary::setAuthor(const QString &author)
     emit folderChanged();
 }
 
-void AssetLibrary::refresh()
+// The items folder as it is now: each item file's stamp, and the items
+// whose stamp differs from `known` read again (any thread).
+AssetLibrary::Scan AssetLibrary::scan(const QString &itemsDir, const QString &assetsDir, const QHash<QString, qint64> &known,
+                                      const QHash<QString, QVariantMap> &cached)
 {
-    QHash<QString, qint64> stamps;
-    const QFileInfoList files = QDir(itemsDir()).entryInfoList({"*.json"}, QDir::Files);
+    Scan out;
+    const QFileInfoList files = QDir(itemsDir).entryInfoList({"*.json"}, QDir::Files);
     for (const QFileInfo &file : files)
-        stamps.insert(file.completeBaseName(), file.lastModified().toMSecsSinceEpoch() ^ file.size());
-    if (stamps == m_stamps && !m_stamps.isEmpty())
-        return;
-    m_stamps = stamps;
-    QVariantList list;
+        out.stamps.insert(file.completeBaseName(), file.lastModified().toMSecsSinceEpoch() ^ file.size());
+    if (out.stamps == known && !known.isEmpty()) {
+        out.unchanged = true;
+        return out;
+    }
     for (const QFileInfo &file : files) {
+        const QString id = file.completeBaseName();
+        // Only items whose file changed are read and parsed again.
+        if (known.value(id, -1) == out.stamps.value(id) && cached.contains(id)) {
+            out.items.insert(id, cached.value(id));
+            continue;
+        }
         QVariantMap item = readJson(file.absoluteFilePath()).toVariantMap();
         if (item.value("type").toString().isEmpty())
             continue; // half-synced, or not ours
-        item.insert("id", file.completeBaseName());
+        item.insert("id", id);
         const QString asset = item.value("asset").toString();
         if (!asset.isEmpty())
-            item.insert("file", QDir(assetsDir()).filePath(asset));
+            item.insert("file", QDir(assetsDir).filePath(asset));
         item.insert("available", asset.isEmpty() || QFileInfo::exists(item.value("file").toString()));
-        list.append(item);
+        out.items.insert(id, item);
     }
+    return out;
+}
+
+void AssetLibrary::refresh()
+{
+    applyScan(scan(itemsDir(), assetsDir(), m_stamps, m_byId));
+}
+
+void AssetLibrary::refreshLater()
+{
+    // The poll and the folder watch: listing and reading on a worker (a
+    // network or synced library folder stalled the window every 5 s).
+    if (m_scanning)
+        return;
+    m_scanning = true;
+    QPointer<AssetLibrary> self(this);
+    ioPool()->start([self, items = itemsDir(), assets = assetsDir(), known = m_stamps, cached = m_byId, folder = m_folder] {
+        const Scan found = scan(items, assets, known, cached);
+        QMetaObject::invokeMethod(qApp, [self, found, folder] {
+            if (!self)
+                return;
+            self->m_scanning = false;
+            if (folder == self->m_folder)
+                self->applyScan(found);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void AssetLibrary::applyScan(const Scan &found)
+{
+    if (found.unchanged)
+        return;
+    m_stamps = found.stamps;
+    m_byId = found.items;
     // Oldest first. Items added in the same instant (or by an older version
     // that stored whole seconds) keep a fixed order by id, rather than the
-    // directory's, which differs from one listing to the next.
-    std::sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
-        const QVariantMap x = a.toMap(), y = b.toMap();
-        const QString cx = x.value("created").toString(), cy = y.value("created").toString();
-        if (cx != cy)
-            return cx < cy;
-        return x.value("id").toString() < y.value("id").toString();
-    });
+    // directory's, which differs from one listing to the next. Sorted by
+    // keys made once (each comparison converted both items to maps before).
+    struct Entry { QString created, id; };
+    QVector<Entry> order;
+    order.reserve(found.items.size());
+    for (auto it = found.items.cbegin(); it != found.items.cend(); ++it)
+        order.append({it.value().value("created").toString(), it.key()});
+    std::sort(order.begin(), order.end(), [](const Entry &a, const Entry &b) { return a.created != b.created ? a.created < b.created : a.id < b.id; });
+    QVariantList list;
+    list.reserve(order.size());
+    m_index.clear();
+    for (const Entry &e : std::as_const(order)) {
+        m_index.insert(e.id, int(list.size()));
+        list.append(found.items.value(e.id));
+    }
     m_items = list;
     emit itemsChanged();
 }
 
 QVariantMap AssetLibrary::item(const QString &id) const
 {
-    for (const QVariant &v : m_items)
-        if (v.toMap().value("id").toString() == id)
-            return v.toMap();
-    return {};
+    return m_byId.value(id);
 }
 
 QString AssetLibrary::saveItem(QVariantMap item)
@@ -179,6 +229,45 @@ QString AssetLibrary::addFile(const QString &path, const QString &name)
     if (!saved.isEmpty())
         emit message(tr("Added %1 to the library").arg(info.fileName()));
     return saved;
+}
+
+bool AssetLibrary::addFileLater(const QString &path, const QString &name)
+{
+    const QFileInfo info(path);
+    if (!info.isFile()) {
+        emit message(tr("%1 isn't a file.").arg(path));
+        return false;
+    }
+    // The copy (a large clip) on a worker; the item once it's whole.
+    const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString asset = id + (info.suffix().isEmpty() ? QString() : "." + info.suffix().toLower());
+    QPointer<AssetLibrary> self(this);
+    ioPool()->start([self, path, name, id, asset, target = QDir(assetsDir()).filePath(asset)] {
+        const QString partial = target + QStringLiteral(".part");
+        QFile::remove(partial);
+        const bool copied = QFile::copy(path, partial) && QFile::rename(partial, target);
+        if (!copied)
+            QFile::remove(partial);
+        QMetaObject::invokeMethod(qApp, [self, path, name, id, asset, copied] {
+            if (!self)
+                return;
+            const QFileInfo info(path);
+            if (!copied) {
+                emit self->message(tr("Couldn't copy %1 into the library").arg(info.fileName()));
+                emit self->fileAdded(QString());
+                return;
+            }
+            const QString saved = self->saveItem({{"id", id},
+                                                  {"type", isImage(path) ? "image" : "media"},
+                                                  {"name", name.isEmpty() ? info.completeBaseName() : name},
+                                                  {"asset", asset},
+                                                  {"source", info.fileName()}});
+            if (!saved.isEmpty())
+                emit self->message(tr("Added %1 to the library").arg(info.fileName()));
+            emit self->fileAdded(saved);
+        }, Qt::QueuedConnection);
+    });
+    return true;
 }
 
 QString AssetLibrary::addPalette(const QString &name, const QStringList &colors)

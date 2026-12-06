@@ -20436,7 +20436,16 @@ private slots:
         // Thumbnails: drawn once per look, cached on disk in the isolated home.
         QElapsedTimer timer;
         timer.start();
-        const QString thumb = libB.textStyleThumbnail(used);
+        QString thumb = libB.textStyleThumbnail(used);
+        // Not drawn yet: an image:// URL whose provider draws it on a worker
+        // and keeps the file; after that the file itself is handed out.
+        if (thumb.startsWith("image://stylethumb/")) {
+            StyleThumbProvider provider;
+            std::unique_ptr<QQuickImageResponse> response(provider.requestImageResponse(thumb.mid(QStringLiteral("image://stylethumb/").size()), {}));
+            QSignalSpy drawn(response.get(), &QQuickImageResponse::finished);
+            QVERIFY(drawn.wait(20000));
+            thumb = libB.textStyleThumbnail(used);
+        }
         const double first = timer.nsecsElapsed() / 1e6;
         QVERIFY(!thumb.isEmpty());
         QVERIFY(QUrl(thumb).toLocalFile().startsWith(home.path()));

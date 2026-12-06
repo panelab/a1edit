@@ -1,4 +1,5 @@
 #include "presetlibrary.h"
+#include <QCollator>
 #include "apppaths.h"
 
 #include "colorlut.h"
@@ -407,9 +408,17 @@ QVariantList PresetLibrary::presetsNow() const
                                 {"source", json.value("source").toString()},
                                 {"type", json.value("type").toString("in")}, {"description", json.value("description").toString()}});
     }
-    std::sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
-        return a.toMap().value("name").toString().localeAwareCompare(b.toMap().value("name").toString()) < 0;
-    });
+    // Collation keys made once per preset (each comparison converted both
+    // items to maps and collated their names again).
+    const QCollator collator;
+    QVector<QPair<QCollatorSortKey, QVariant>> keyed;
+    keyed.reserve(list.size());
+    for (const QVariant &item : std::as_const(list))
+        keyed.append({collator.sortKey(item.toMap().value("name").toString()), item});
+    std::stable_sort(keyed.begin(), keyed.end(), [](const auto &a, const auto &b) { return a.first.compare(b.first) < 0; });
+    list.clear();
+    for (const auto &entry : std::as_const(keyed))
+        list.append(entry.second);
     return list;
 }
 
@@ -558,6 +567,15 @@ QString PresetLibrary::textStyleThumbnail(int styleId)
     const QString file = dir + "/" + QString::number(qHash(json), 16) + ".png";
     if (QFileInfo::exists(file))
         return QUrl::fromLocalFile(file).toString();
+    // Not drawn yet: the popup gets an image URL whose provider draws it on
+    // a worker (each style rendered on the GUI thread as the popup opened).
+    return QStringLiteral("image://stylethumb/") + QString::fromLatin1(QUrl::toPercentEncoding(QString::fromUtf8(json) + QLatin1Char('\n') + file));
+}
+
+namespace {
+QImage renderStyleThumb(const QByteArray &json, const QString &file)
+{
+    const Effect sample = effectFromJson(QJsonDocument::fromJson(json).object());
     // Drawn on a 400 x 200 frame, then cropped to what it covers, 40 x 22.
     const QImage frame = Compositor::renderGraphic({sample}, 0, 1, QSize(400, 200));
     if (frame.isNull())
@@ -570,10 +588,40 @@ QString PresetLibrary::textStyleThumbnail(int styleId)
         const QRect used = QRect(100, 40, 200, 120);
         p.drawImage(QRect(QPoint(), thumb.size()), frame, used);
     }
-    QDir().mkpath(dir);
-    if (!thumb.save(file))
-        return {};
-    return QUrl::fromLocalFile(file).toString();
+    QDir().mkpath(QFileInfo(file).absolutePath());
+    thumb.save(file);
+    return thumb;
+}
+
+class StyleThumbResponse : public QQuickImageResponse {
+public:
+    explicit StyleThumbResponse(const QString &id)
+    {
+        const QString text = QUrl::fromPercentEncoding(id.toLatin1());
+        const qsizetype split = text.lastIndexOf(QLatin1Char('\n'));
+        const QByteArray json = text.left(split).toUtf8();
+        const QString file = text.mid(split + 1);
+        QPointer<StyleThumbResponse> self(this);
+        backgroundPool()->start([self, json, file] {
+            const QImage image = QFileInfo::exists(file) ? QImage(file) : renderStyleThumb(json, file);
+            QMetaObject::invokeMethod(qApp, [self, image] {
+                if (!self)
+                    return;
+                self->m_image = image;
+                emit self->finished();
+            }, Qt::QueuedConnection);
+        });
+    }
+    QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
+
+private:
+    QImage m_image;
+};
+}
+
+QQuickImageResponse *StyleThumbProvider::requestImageResponse(const QString &id, const QSize &)
+{
+    return new StyleThumbResponse(id);
 }
 
 QStringList PresetLibrary::templateFolders() const
