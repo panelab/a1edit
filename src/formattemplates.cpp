@@ -50,7 +50,7 @@ QVariantMap Template::toMap() const
             {"exportSettings", exportSettings}};
 }
 
-QVector<Template> all()
+const QVector<Template> &all()
 {
     static const QVector<Template> list = [] {
         Template tutorial;
