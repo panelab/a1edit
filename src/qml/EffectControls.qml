@@ -85,6 +85,30 @@ Item {
         const pick = selectedEffect
         return pick ? selectedEffects.filter(e => e.clipId === pick.clipId).map(e => e.index) : []
     }
+    // Particles' Sprite from a picture already in the project: one menu for
+    // every Sprite row, its list read when it opens.
+    property var spriteTarget: null
+    function openSpriteMenu(target, item) {
+        const pictures = /\.(png|jpe?g|tiff?|bmp|webp|gif|psd)$/i
+        spriteMenu.stills = mediaPool.paths().filter(p => pictures.test(p))
+        spriteTarget = target
+        spriteMenu.popup(item, 0, item.height)
+    }
+    PMenu {
+        id: spriteMenu
+        property var stills: []
+        PMenuItem { text: qsTr("No pictures in the project"); enabled: false; visible: spriteMenu.stills.length === 0; height: visible ? implicitHeight : 0 }
+        Instantiator {
+            model: spriteMenu.stills
+            onObjectAdded: (index, object) => spriteMenu.insertItem(index + 1, object)
+            onObjectRemoved: (index, object) => spriteMenu.removeItem(object)
+            delegate: PMenuItem {
+                required property var modelData
+                text: String(modelData).split("/").pop()
+                onTriggered: if (controls.spriteTarget) timeline.setString(controls.spriteTarget.clipId, controls.spriteTarget.index, "sprite", modelData)
+            }
+        }
+    }
     // The effect heading's right-click menu: one for every heading.
     property Item menuHeader: null
     function openEffectMenu(header) {
@@ -636,6 +660,33 @@ Item {
         return rows
     }
 
+    function paramsByKey(fx) {
+        const byKey = {}
+        for (const p of fx.params || [])
+            byKey[p.key] = p
+        return byKey
+    }
+    // Particles shows its emitter's place and size only for an emitter
+    // that has them, Burst Time with a burst, Rotation with shapes that
+    // turn, and Tint Sprite (and the Sprite picture) with a sprite.
+    function particleRowShown(key, byKey) {
+        const value = (k) => byKey[k] ? byKey[k].value : 0
+        const emitter = value("emitter"), shape = value("shape")
+        if (key === "emitterX" || key === "emitterY" || key === "emitterAngle")
+            return emitter > 0
+        if (key === "emitterWidth")
+            return emitter >= 2
+        if (key === "emitterHeight")
+            return emitter >= 3
+        if (key === "burstTime" || key === "burstRepeat")
+            return value("birthMode") >= 1
+        if (key === "rotation" || key === "rotationSpeed" || key === "rotationRandom")
+            return shape >= 1 && shape !== 5
+        if (key === "spriteTint" || key === "sprite")
+            return shape === 6
+        return true
+    }
+
     // The rows an effect shows. Motion groups Position and Anchor Point
     // into pairs and Uniform Scale into a checkbox, as Premiere does.
     function rowsFor(fx, all) {
@@ -758,6 +809,8 @@ Item {
                 if (pin && (pin[2] !== "X" || !on || on.value < 0.5))
                     continue
             }
+            if (fx.type === "particles" && !particleRowShown(p.key, byKey))
+                continue
             // A point on the picture ("Center X", "Center Y") shows as one
             // row with two numbers, as Premiere does.
             const next = list[i + 1]
@@ -2546,7 +2599,8 @@ Item {
                     id: stringRows
                     // Lumetri's curves and looks have their own editors in Lumetri
                     // Color; other effects' curves (Luma Curve, RGB Curves) show here.
-                    readonly property var shown: block.fx.strings ? block.fx.strings.filter(s => s.kind !== "look" && s.kind !== "hidden" && (s.kind !== "curve" || block.fx.type !== "lumetri")) : []
+                    readonly property var shown: block.fx.strings ? block.fx.strings.filter(s => s.kind !== "look" && s.kind !== "hidden" && (s.kind !== "curve" || block.fx.type !== "lumetri")
+                                                                                  && (block.fx.type !== "particles" || s.key !== "sprite" || controls.particleRowShown("sprite", controls.paramsByKey(block.fx)))) : []
                     model: shown.length
                     // As the property rows: a row gets its entry only when that
                     // entry is a different object (shareClip keeps unchanged ones).
@@ -3836,6 +3890,19 @@ Item {
                 color: fileRoot.entry && fileRoot.entry.value ? Style.text : Style.textFaint
                 font.pixelSize: Style.body
                 elide: Text.ElideMiddle
+            }
+            PButton {
+                id: fromProject
+                visible: fileRoot.key === "sprite"
+                implicitHeight: 20
+                text: qsTr("Project…")
+                onClicked: controls.openSpriteMenu({ clipId: fileRoot.clipId, index: fileRoot.effectIndex }, fromProject)
+            }
+            PButton {
+                visible: fileRoot.key === "sprite" && !!(fileRoot.entry && fileRoot.entry.value)
+                implicitHeight: 20
+                text: qsTr("Clear")
+                onClicked: timeline.setString(fileRoot.clipId, fileRoot.effectIndex, "sprite", "")
             }
             PButton {
                 implicitHeight: 20

@@ -1251,6 +1251,7 @@ QStringList pointKeys(const QString &type)
         {"lensFlare", {"centerX,centerY"}},
         {"lightning", {"startX,startY", "endX,endY"}},
         {"lightingEffects", {"l1X,l1Y", "l2X,l2Y", "l3X,l3Y", "l4X,l4Y", "l5X,l5Y"}},
+        {"particles", {"emitterX,emitterY"}},
         {"vrChroma", {"centerX,centerY"}},
         {"vrGradients", {"p1X,p1Y", "p2X,p2Y", "p3X,p3Y", "p4X,p4Y", "p5X,p5Y"}}};
     if (modernfx::handles(type))
@@ -1269,6 +1270,13 @@ void fitDefaults(Effect &effect, QSizeF frame)
             effect.params[keys[0]].value *= fx;
         if (effect.params.contains(keys[1]))
             effect.params[keys[1]].value *= fy;
+    }
+    // Particles' emitter keeps its share of the frame too.
+    if (effect.type == "particles") {
+        if (effect.params.contains("emitterWidth"))
+            effect.params["emitterWidth"].value *= fx;
+        if (effect.params.contains("emitterHeight"))
+            effect.params["emitterHeight"].value *= fy;
     }
 }
 
