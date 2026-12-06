@@ -1240,7 +1240,7 @@ Camera raw formats, still and legacy formats, and platform or GPU work.
 
 - [x] 933. **Photoshop PSD** import (flattened)
 - [x] 934. PSD import as layers, as a sequence, or merged (Import Layered File dialog)
-- [ ] 935. **Illustrator AI and EPS** import, rasterized at import size
+- [-] 935. **Illustrator AI and EPS** import, rasterized at import size — no PostScript or PDF rasterizer to build on: Ghostscript (AGPL) isn't something to bundle, Qt PDF isn't in the Qt used, and FFmpeg reads neither
 - [x] 936. **HEIF/HEIC** in the folder import and media browser lists (the Import dialog already lists .heic) — HEIF/HEIC in the folder import, Media Browser, Import dialog and watch folders lists (decoded where the system libav reads HEIF)
 - [x] 937. **AVIF** stills — AVIF stills (libdav1d), in every import list
 - [x] 938. **JPEG XL** stills — JPEG XL stills (libjxl), in every import list
@@ -1259,9 +1259,9 @@ Camera raw formats, still and legacy formats, and platform or GPU work.
 *Source: Adobe technical requirements 26.x and 27.0, "Hardware accelerated decoding and encoding", "Set up Premiere for DirectX HDR"*
 
 - [ ] 948. **Windows on ARM** native build
-- [ ] 949. Linux ARM64 build (aarch64)
+- [x] 949. Linux ARM64 build (aarch64) — already built (8dc4460): the CI matrix builds a1edit-linux-arm64 on ubuntu-24.04-arm, and audiodsp.h has NEON paths beside SSE
 - [ ] 950. Hardware 4:2:2 10-bit decode for H.264 and HEVC (NVIDIA Blackwell NVDEC)
-- [ ] 951. Hardware decode of H.264 and HEVC in MXF
+- [x] 951. Hardware decode of H.264 and HEVC in MXF — already built: VideoDecoder picks hardware by codec, not by container (openCodec), so H.264 and HEVC in MXF decode on VideoToolbox, D3D11VA, CUDA or VA-API like any other file (no GPU here to run it on)
 - [ ] 952. Intel Quick Sync decode and encode on Linux (QSV/oneVPL)
 - [-] 953. On-device AI features accelerated on NVIDIA TensorRT — skipped for now (cloud / AI / stock)
 - [-] 954. On-device AI features accelerated on an NPU — skipped for now (cloud / AI / stock)
@@ -1270,8 +1270,8 @@ Camera raw formats, still and legacy formats, and platform or GPU work.
 - [ ] 957. **HDR UI and monitors on Linux** (Wayland color management, PQ output to an HDR display)
 - [ ] 958. DirectX HDR on Windows: HDR in the Source and Program Monitors
 - [ ] 959. Extended Dynamic Range monitoring on macOS (EDR)
-- [ ] 960. HDR sequence working spaces (Rec. 2100 PQ, Rec. 2100 HLG) for sequences, not only for media
-- [ ] 961. Lumetri HDR White, HDR Specular and HDR Range in an HDR sequence
+- [x] 960. HDR sequence working spaces (Rec. 2100 PQ, Rec. 2100 HLG) for sequences, not only for media — already built (72ed629): Sequence Settings and the Color Management panel set a sequence's working color space to Rec. 709, Rec. 2100 PQ or Rec. 2100 HLG, and exports follow it
+- [~] 961. Lumetri HDR White, HDR Specular and HDR Range in an HDR sequence — HDR Range on the color wheels is already built (96e1eca). HDR White and HDR Specular aren't: Lumetri bakes into an 8-bit 33³ LUT over display-encoded values, and highlights above white need a float grading path first
 
 ## P11. Projects, timeline, touch and accessibility (42)
 
