@@ -3799,7 +3799,24 @@ bool Timeline::rippleDeleteGap(int track, qint64 frame)
         for (const Clip &clip : m_state.clips)
             if (clip.link && links.contains(clip.link) && !moving.contains(clip.id))
                 partners.insert(clip.id);
+        // The clips staying put on each partner's track, sorted by start
+        // once: each partner's shifted place is then checked by a search
+        // (a scan of every clip per partner before).
         bool partnersFit = true;
+        QHash<int, QVector<QPair<qint64, qint64>>> staying;
+        for (const Clip &p : m_state.clips)
+            if (partners.contains(p.id))
+                staying.insert(p.track, {});
+        for (const Clip &other : m_state.clips)
+            if (const auto it = staying.find(other.track); it != staying.end() && !partners.contains(other.id) && !moving.contains(other.id))
+                it->append({other.start, other.end()});
+        // Each track's spans by start, with the furthest end so far.
+        for (auto it = staying.begin(); it != staying.end(); ++it) {
+            std::sort(it->begin(), it->end());
+            qint64 furthest = std::numeric_limits<qint64>::min();
+            for (auto &span : *it)
+                span.second = furthest = std::max(furthest, span.second);
+        }
         for (const Clip &p : m_state.clips) {
             if (!partners.contains(p.id))
                 continue;
@@ -3807,14 +3824,15 @@ bool Timeline::rippleDeleteGap(int track, qint64 frame)
                 partnersFit = false;
                 break;
             }
-            for (const Clip &other : m_state.clips)
-                if (other.track == p.track && !partners.contains(other.id) && !moving.contains(other.id)
-                    && other.start < p.end() - shift && other.end() > p.start - shift) {
-                    partnersFit = false;
-                    break;
-                }
-            if (!partnersFit)
+            // Overlap: a staying clip starting before my shifted end whose
+            // reach (furthest end among those) passes my shifted start.
+            const QVector<QPair<qint64, qint64>> &spans = staying[p.track];
+            const qint64 a = p.start - shift, b = p.end() - shift;
+            const auto past = std::lower_bound(spans.cbegin(), spans.cend(), qMakePair(b, std::numeric_limits<qint64>::min()));
+            if (past != spans.cbegin() && std::prev(past)->second > a) {
+                partnersFit = false;
                 break;
+            }
         }
         if (partnersFit)
             moving.unite(partners);

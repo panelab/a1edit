@@ -186,10 +186,10 @@
 - [-] **P1** `src/clipops.cpp:996` — `sceneChanges()` is a blocking `QProcess::waitForFinished(120000)` (up to two minutes) → make sure it is only ever called off the GUI thread; route callers through the async `enqueue()` path like `detectScenes()`.
 - [x] **P1** `src/clipops.cpp:742` — Render and Replace spawns a raw `QThread::create` per clip render, so selecting 20 clips starts 20 concurrent full exports competing with playback → queue them on a bounded pool (1–2 at a time).
 - [x] **P1** `src/clipops.cpp:728` — `bakeEffects()` copies every sequence state from `library()` into the render scene → include only sequences the clip actually nests (walk `sequenceId` references).
-- [ ] **P1** `src/clipops.cpp:182` — `audioDrift()` probes both files with `MediaInfo::probe()` and its `audioLag()` repeats a full 2-minute decode of the reference for every job → decode the reference envelope once per `correctDrift()` run and pass it in.
+- [x] **P1** `src/clipops.cpp:182` — `audioDrift()` probes both files with `MediaInfo::probe()` and its `audioLag()` repeats a full 2-minute decode of the reference for every job → decode the reference envelope once per `correctDrift()` run and pass it in.
 - [x] **P2** `src/clipops.cpp:34` — `toIds()` dedups with `out.contains()` (O(n²)) for every QML call taking ids → use a QSet alongside.
 - [-] **P2** `src/clipops.cpp:75` — `uniquePath()` stats candidate files in a loop on the GUI thread (slow on network folders with many renders) → list the folder once and pick a free name from the set.
-- [ ] **P2** `src/clipops.cpp:1099` — `peakOf()` mixes the whole sequence through one Compositor single-threaded while `loudnessOf()` (`:1150`) parallelises with a pool → split `peakOf` into blocks on the same pool.
+- [x] **P2** `src/clipops.cpp:1099` — `peakOf()` mixes the whole sequence through one Compositor single-threaded while `loudnessOf()` (`:1150`) parallelises with a pool → split `peakOf` into blocks on the same pool.
 - [-] **P2** `src/clipops.cpp:100` — the ClipOps destructor waits up to 2 s in `waitForFinished(2000)` after stopping the ffmpeg job, delaying app exit → wait 100 ms or let the process be reaped asynchronously.
 
 ### Clip audio operations (clipops_audio.cpp)
@@ -206,7 +206,7 @@
 - [>] **P2** `src/clipops_audio.cpp:1087` — `generateAudio()` synthesizes, writes the WAV and imports it synchronously (AudioProcessDialog.qml:411) → generation is fast for short tones but long noise beds block; move write + import to a worker.
 
 ### Timeline graphics, text styles, keyframe graphs (timelinegraphics.cpp, timelinekeys.cpp)
-- [ ] **P1** `src/timelinekeys.cpp:32` — `paramGraph()` (Effect Controls value/velocity graph, re-read on every keyframe drag step) returns up to 2,000 samples as three QVariantLists of boxed doubles plus a QVariantMap per key → return a `QList<double>`/`QPolygonF` (converted to a JS array without per-element QVariant boxing) or draw the curve in a C++ `QQuickPaintedItem`/scene-graph node.
+- [x] **P1** `src/timelinekeys.cpp:32` — `paramGraph()` (Effect Controls value/velocity graph, re-read on every keyframe drag step) returns up to 2,000 samples as three QVariantLists of boxed doubles plus a QVariantMap per key → return a `QList<double>`/`QPolygonF` (converted to a JS array without per-element QVariant boxing) or draw the curve in a C++ `QQuickPaintedItem`/scene-graph node.
 - [-] **P1** `src/timelinekeys.cpp:343` — `bandCurve()` is called per keyed clip on every redraw with up to 1,024 samples, each `param.at(sourceAt())` + `BandTarget::toBand()` whose `kind == "param"`/`"speed"` QString-vs-literal compares run per sample (`src/timeline.cpp:8644`) → make `BandTarget::kind` an enum, return a packed numeric list, and cache per (clip revision, width).
 - [x] **P2** `src/timeline.cpp:8589` — `bandTarget()` (used for every clip's BandRole read) converts `clip.item.value("bandParam").toMap()` (QVariantMap copy) and does `effects::find()` + a ParamDef scan per call → store the picked band param as plain fields on Clip, cache min/max per effect type.
 - [x] **P2** `src/timeline.cpp:8617` — `bandTarget()` binds `const Param &param = effect.params.value(key)` — `value()` returns by value, so the whole keyframe vector is copied per call → use `constFind`.
@@ -227,16 +227,16 @@
 - [-] **P2** `src/timeline.cpp:6594` — `setParams()` scans `def->strings` with `std::any_of` for every value of the map → precompute a QSet of string keys per EffectDef.
 - [-] **P2** `src/timeline.cpp:6633` — `offsetParams()` scans `def->params` for min/max per value → hash ParamDefs by key once per EffectDef.
 - [x] **P2** `src/timeline.cpp:3725` — `setClipValue("ignoreTranscript")` dedups with `list.contains()` inside a loop over every clip (O(n·k)) → QSet.
-- [ ] **P2** `src/timeline.cpp:3246` — `rippleDeleteGap()` checks linked partners with a nested scan over all clips per partner (`:3285`) → per-track sorted lists and interval checks.
+- [x] **P2** `src/timeline.cpp:3246` — `rippleDeleteGap()` checks linked partners with a nested scan over all clips per partner (`:3285`) → per-track sorted lists and interval checks.
 - [x] **P2** `src/timeline.cpp:2980` — `trimClip()` calls `state.find(id)` three times (linear each) inside the edit lambda → find once, keep the index.
-- [ ] **P2** `src/timeline.cpp:2996` — `rippleFollowers()` (start of a live ripple drag, TimelineClip.qml:1644) copies the entire state up to twice and runs trial trims, returning a QVariantMap with stringified ids → compute followers directly (clips on sync-locked tracks starting at or after the edit), no state copies.
+- [-] **P2** `src/timeline.cpp:2996` — `rippleFollowers()` (start of a live ripple drag, TimelineClip.qml:1644) copies the entire state up to twice and runs trial trims, returning a QVariantMap with stringified ids → compute followers directly (clips on sync-locked tracks starting at or after the edit), no state copies.
 - [x] **P2** `src/timeline.cpp:2860` — `rearrangeClips()` uses `list.contains()` (QList, linear) inside `removeIf` over all clips (`:2901`) and `order.indexOf()` per moved clip → QSet + precomputed track→row.
 - [x] **P2** `src/timeline.cpp:2927` — `insertMoveClips()` has the same `list.contains()` inside `removeIf` (`:2964`) → QSet.
 - [x] **P2** `src/timeline.cpp:2824` — `duplicateClips()` uses linear `state.find()` per id inside the edit → hash once.
 
 ### Parenting (parenting.cpp; evaluated in the render path)
 - [x] **P1** `src/parenting.cpp:53` — `delta()` runs for every clip of every rendered frame (compositor.cpp:2713) and does `clip.item.value(parentKey())` on a QVariantMap with a `const char*` key (a QString is constructed for each lookup); for parented clips it adds a linear `state.find(parentId)` (`:57`) and converts `restKey()` to a QVariantMap copy (`:59`) per frame, recursing per ancestor → resolve parent links once per state revision into a small struct on Clip (parentId, rest pose) and keep an id→index hash.
-- [ ] **P1** `src/parenting.cpp:28` — with motion blur on, motionblur.cpp:169 calls `delta()` per shutter sample, so `poseOf()` recomputes the parent's full `motionblur::pose()` (and its ancestors') for every sample of every frame → cache parent poses per (clip, frame offset) within one frame render.
+- [x] **P1** `src/parenting.cpp:28` — with motion blur on, motionblur.cpp:169 calls `delta()` per shutter sample, so `poseOf()` recomputes the parent's full `motionblur::pose()` (and its ancestors') for every sample of every frame → cache parent poses per (clip, frame offset) within one frame render.
 - [x] **P2** `src/parenting.h:18` — `parentKey()`/`restKey()` return `const char*`, so each of the hot-path lookups (parenting.cpp, motionblur.cpp:161, motiontools.cpp:413) builds a temporary QString → return a static `QString`/`QLatin1StringView` constant.
 
 ### Timeline: property getters read by many QML bindings
@@ -1130,3 +1130,4 @@
 - `timeline.cpp:3542` — the previews stay data URLs: the shared UI tests (effects-search, transitions, modern-transitions) check the `data:image/png;base64,` prefix and compare two previews' content; an image provider (a new URL per call) would change that contract and make the comparisons meaningless. The images are 192×108 and the built-in ones are cached.
 - `clipops_audio.cpp:44` — `readClip()` keeps whole-clip buffers: every consumer (`audioprocess::stats` with LRA/true peak, `findSilences`, `plotSpectrum`, `quietest`, the processors) takes a whole buffer, and audioprocess is the other worker's file; streaming needs those APIs reworked first. The analyses now run on workers (above), so the allocation no longer stalls the window.
 - `timeline.cpp:7905` — `addColorMask()` stays synchronous: ColorPanel.qml selects and edits the new mask by the index it returns right away, and the object/color pick renders one 480-px frame per click; a worker variant needs the panel to wait for the index (the other worker's file).
+- `timeline.cpp:2996` — `rippleFollowers()` keeps its trial trims: `TimelineState::trim()` is what decides who follows (sync locks, linked partners, room to move), and a second rule here would drift from it; the copies are implicitly shared and the first trial (which normally succeeds) detaches the clip list once, at the start of a drag only.
