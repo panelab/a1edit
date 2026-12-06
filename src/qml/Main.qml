@@ -1474,6 +1474,8 @@ ApplicationWindow {
             { id: "window.effectControls", label: qsTr("Effect Controls"), category: qsTr("Window"), keys: ["Shift+5"], run: () => { Ui.showPanel("effectControls"); Ui.focusPanelSearch("effectControls") } },
             { id: "window.audioMixer", label: qsTr("Audio Track Mixer"), category: qsTr("Window"), keys: ["Shift+6"], run: () => { Ui.showPanel("mixer"); Ui.focusPanelSearch("mixer") } },
             { id: "window.audioAnalysis", label: qsTr("Audio Analysis"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("audioAnalysis"); Ui.focusPanelSearch("audioAnalysis") } },
+            { id: "window.stockAudio", label: qsTr("Stock Audio"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("stockAudio"); Ui.focusPanelSearch("stockAudio") } },
+            { id: "window.stockImages", label: qsTr("Stock Images"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("stockImages"); Ui.focusPanelSearch("stockImages") } },
             { id: "window.effects", label: qsTr("Effects"), category: qsTr("Window"), keys: ["Shift+7"], run: () => { Ui.showPanel("effects"); Ui.focusPanelSearch("effects") } },
             { id: "window.essentialGraphics", label: qsTr("Essential Graphics"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("graphics"); Ui.focusPanelSearch("graphics") } },
             { id: "window.history", label: qsTr("History"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("history"); Ui.focusPanelSearch("history") } },
@@ -2719,6 +2721,8 @@ ApplicationWindow {
             Cmd { command: "window.effectControls" }
             Cmd { command: "window.audioMixer" }
             Cmd { command: "window.audioAnalysis" }
+            Cmd { command: "window.stockAudio" }
+            Cmd { command: "window.stockImages" }
             Cmd { command: "window.audioClipEffectEditor" }
             Cmd { command: "window.clipMixer" }
             Cmd { command: "window.program" }
@@ -2897,6 +2901,8 @@ ApplicationWindow {
         ReviewPanel { id: reviewPanel }
         LibrariesPanel { id: librariesPanel }
         AudioAnalysisPanel { id: audioAnalysisPanel }
+        StockAudioPanel { id: stockAudioPanel }
+        StockImagesPanel { id: stockImagesPanel }
         Component {
             id: binPanelComponent
             ProjectPanel {}
@@ -2911,7 +2917,8 @@ ApplicationWindow {
                               info: infoPanel, metadata: metadataPanel, events: eventsPanel, progress: progressPanel, browser: browserPanel, reference: referencePanel,
                               timecode: timecodePanel, properties: propertiesPanel, templates: templatesPanel, colorManagement: colorManagementPanel, motion: motionPanel,
                               imageEditor: imageEditorPanel, production: productionPanel, teamProject: teamPanel, review: reviewPanel,
-                              libraries: librariesPanel, audioAnalysis: audioAnalysisPanel, search: searchPanel }
+                              libraries: librariesPanel, audioAnalysis: audioAnalysisPanel, search: searchPanel,
+                              stockAudio: stockAudioPanel, stockImages: stockImagesPanel }
             // Bin tabs and windows saved in the layout come back with it.
             win.restoreBinPanels()
             // Out of the window while waiting (still hidden, so the panels'

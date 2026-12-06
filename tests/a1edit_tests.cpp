@@ -109,6 +109,7 @@
 #include "translator.h"
 #include "keymap.h"
 #include "klipy.h"
+#include "openverse.h"
 #include "settings.h"
 #include "videodecoder.h"
 #include "voiceover.h"
@@ -17483,6 +17484,43 @@ private slots:
     }
 
     // ---- Keyboard presets -----------------------------------------------------------
+
+    void openverseResponses()
+    {
+        // Openverse's answer: items with their license and credit, audio in
+        // seconds, the next page known; credits written once.
+        const QByteArray audio = "{\"result_count\":240,\"page_count\":120,\"page_size\":2,\"page\":1,\"results\":[{\"id\":\"eab8a6e2-0ac8\",\"title\":\"Deep Whoosh #1\",\"url\":\"https://cdn.freesound.org/previews/351/351256_2247456-hq.mp3\",\"creator\":\"Kinoton\",\"license\":\"cc0\",\"license_version\":\"1.0\",\"source\":\"freesound\",\"filetype\":\"mp3\",\"attribution\":\"Deep Whoosh #1 by Kinoton is marked with CC0 1.0.\",\"duration\":3155},{\"id\":\"b2\",\"title\":\"Hit\",\"url\":\"https://x/y.wav\",\"license\":\"by\",\"license_version\":\"4.0\",\"attribution\":\"Hit by Someone is licensed under CC BY 4.0.\",\"duration\":500}]}";
+        bool hasNext = false;
+        QString error;
+        const QVariantList items = Openverse::itemsFrom("audio", audio, &hasNext, &error);
+        QVERIFY(error.isEmpty());
+        QVERIFY(hasNext);
+        QCOMPARE(items.size(), 2);
+        const QVariantMap first = items[0].toMap(), second = items[1].toMap();
+        QCOMPARE(first.value("license").toString(), QString("CC0"));
+        QVERIFY(!first.value("needsCredit").toBool());
+        QCOMPARE(first.value("duration").toDouble(), 3.155);
+        QCOMPARE(first.value("ext").toString(), QString("mp3"));
+        QCOMPARE(second.value("license").toString(), QString("CC BY 4.0"));
+        QVERIFY(second.value("needsCredit").toBool());
+        QCOMPARE(second.value("ext").toString(), QString("wav")); // from the URL
+        const QByteArray images = "{\"page_count\":1,\"page\":1,\"results\":[{\"id\":\"f5\",\"title\":\"Mountains\",\"url\":\"https://live.staticflickr.com/a_b.jpg\",\"license\":\"by-sa\",\"license_version\":\"2.0\",\"width\":1024,\"height\":680,\"thumbnail\":\"https://api.openverse.org/v1/images/f5/thumb/\"}]}";
+        const QVariantList pics = Openverse::itemsFrom("images", images, &hasNext, &error);
+        QVERIFY(!hasNext);
+        QCOMPARE(pics.size(), 1);
+        QCOMPARE(pics[0].toMap().value("license").toString(), QString("CC BY-SA 2.0"));
+        QCOMPARE(pics[0].toMap().value("width").toInt(), 1024);
+        QCOMPARE(pics[0].toMap().value("ext").toString(), QString("jpg"));
+        // Credits: one line each, however often it's imported.
+        QTemporaryDir dir;
+        QVERIFY(Openverse::addCredit(dir.path(), "Hit by Someone is licensed under CC BY 4.0."));
+        QVERIFY(!Openverse::addCredit(dir.path(), "Hit by Someone is licensed under CC BY 4.0."));
+        QFile credits(dir.filePath("CREDITS.txt"));
+        QVERIFY(credits.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(credits.readAll()).count("CC BY 4.0"), 1);
+        Openverse openverse;
+        QCOMPARE(QFileInfo(openverse.fetchedPath("eab8a6e2-0ac8-4615", "/tmp/s", "Deep Whoosh #1", "mp3")).fileName(), QString("Deep Whoosh 1 - eab8a6e2.mp3"));
+    }
 
     void klipyResponses()
     {
