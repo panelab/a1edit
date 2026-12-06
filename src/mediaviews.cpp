@@ -37,6 +37,14 @@ QCache<QString, QImage> &thumbnailCache()
     return cache;
 }
 
+// Exact frames (a bin tile's hover scrub asks for a new one per step): a
+// small cache of their own, so scrubbing never evicts the timeline's tiles.
+QCache<QString, QImage> &scrubCache()
+{
+    static QCache<QString, QImage> cache(120);
+    return cache;
+}
+
 // .pek: "PCPK", version, the media's size and modification time (so a
 // changed file is analyzed again), then the peaks.
 QVector<float> readPeaks(const QString &file, const QFileInfo &media)
@@ -166,11 +174,15 @@ QImage ThumbnailProvider::render(const QString &path, qint64 us, QSize size, boo
     else if (size.width() <= 0)
         size.setWidth(size.height() * 4);
     size = size.boundedTo(QSize(640, 640));
-    auto keyFor = [&](const QString &time) { return QString("%1|%2|%3x%4").arg(path, time).arg(size.width()).arg(size.height()); };
+    // The file's modification time is in the key: a file replaced or
+    // finished copying gets new pictures.
+    const QString stamp = QString::number(QFileInfo(path).lastModified().toMSecsSinceEpoch());
+    auto keyFor = [&](const QString &time) { return QString("%1|%2|%3x%4|%5").arg(path, time).arg(size.width()).arg(size.height()).arg(stamp); };
     QString key = keyFor(QString::number(us));
+    QCache<QString, QImage> &cache = keyframe ? thumbnailCache() : scrubCache();
     {
         QMutexLocker lock(&thumbnailMutex);
-        if (const QImage *cached = thumbnailCache().object(key))
+        if (const QImage *cached = cache.object(key))
             return *cached;
     }
     // Thumbnails decode in software: many small decodes in parallel would
@@ -191,11 +203,15 @@ QImage ThumbnailProvider::render(const QString &path, qint64 us, QSize size, boo
         image = decoder->frameAt(us, size);
     }
     if (image.isNull()) {
+        // A failed decode (still copying, drive not mounted, a hiccup) isn't
+        // kept, so the next ask tries again; transparent, so the tile shows
+        // its own themed placeholder rather than a dark slab.
         image = QImage(size, QImage::Format_ARGB32_Premultiplied);
-        image.fill(QColor("#2a2a2a"));
+        image.fill(Qt::transparent);
+        return image;
     }
     QMutexLocker lock(&thumbnailMutex);
-    thumbnailCache().insert(key, new QImage(image));
+    cache.insert(key, new QImage(image));
     return image;
 }
 

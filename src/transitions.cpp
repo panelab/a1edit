@@ -1,4 +1,5 @@
 #include "transitions.h"
+#include <QFileInfo>
 
 #include <QRandomGenerator>
 
@@ -657,15 +658,20 @@ QImage gradientImage(const QString &path)
     static QHash<QString, QImage> cache;
     if (path.isEmpty())
         return {};
+    // By path and modification time: a replaced gradient file shows, and a
+    // file that didn't exist (or failed to load) is looked at again once it
+    // changes.
+    const QFileInfo info(path);
+    const QString key = path + QLatin1Char('|') + QString::number(info.exists() ? info.lastModified().toMSecsSinceEpoch() : -1);
     QMutexLocker lock(&mutex);
-    auto it = cache.find(path);
+    auto it = cache.find(key);
     if (it == cache.end()) {
         QImage image(path);
         if (!image.isNull())
             image = image.convertToFormat(QImage::Format_Grayscale8).convertToFormat(QImage::Format_RGBA8888);
         if (cache.size() > 16)
             cache.clear();
-        it = cache.insert(path, image);
+        it = cache.insert(key, image);
     }
     return *it;
 }

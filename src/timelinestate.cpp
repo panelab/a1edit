@@ -2846,7 +2846,9 @@ TimelineState TimelineState::fromJson(const QJsonObject &json, QString *error)
     for (const QJsonValue value : json.value("captions").toArray()) {
         const QJsonObject o = value.toObject();
         Caption c{o.value("id").toInt(), qint64(o.value("start").toDouble()), qint64(o.value("duration").toDouble()),
-                  o.value("text").toString(), qMax(0, o.value("track").toInt()), qMax(0, o.value("style").toInt())};
+                  // At most 64 caption tracks (missing ones are made for the
+                  // highest index: a corrupt 2000000000 hung the load).
+                  o.value("text").toString(), std::clamp(o.value("track").toInt(), 0, 63), qMax(0, o.value("style").toInt())};
         c.words = o.value("words").toArray();
         c.place = o.value("place").toString();
         if (c.id > 0 && c.duration > 0 && c.start >= 0)

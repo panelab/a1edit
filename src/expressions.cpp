@@ -436,7 +436,9 @@ double apply(const Effect &effect, const QString &key, const Param *param, doubl
         if (const int mode = loopMode(strings.value(loopKey(key)).toString()))
             v = loopedValue(*param, time, mode);
     }
-    const quint32 seed = qHash(effect.type + '.' + key);
+    // Per clip too: two clips wiggling the same property shake each their
+    // own way, not in lockstep.
+    const quint32 seed = qHash(effect.type + '.' + key) ^ (t_context.clip ? quint32(t_context.clip->id) * 2654435761u : 0u);
     if (const QString wiggle = strings.value(wiggleKey(key)).toString(); !wiggle.isEmpty()) {
         const QStringList parts = wiggle.split(';');
         const double frequency = parts.value(0).toDouble(), amount = parts.value(1).toDouble();
@@ -480,7 +482,7 @@ QString check(const TimelineState &state, const Clip &clip, const Effect &effect
     t_context.value = base;
     ++t_context.depth;
     QString error;
-    evaluate(source, base, time, fps, qHash(effect.type + '.' + key), &error);
+    evaluate(source, base, time, fps, qHash(effect.type + '.' + key) ^ quint32(clip.id) * 2654435761u, &error);
     t_context = saved;
     return error;
 }
