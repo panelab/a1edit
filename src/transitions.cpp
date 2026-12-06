@@ -1,5 +1,7 @@
 #include "transitions.h"
 
+#include <QRandomGenerator>
+
 #include "compositor.h"
 #include "timelinestate.h"
 
@@ -519,6 +521,39 @@ bool isModern(const QString &type)
 {
     const Info *info = find(type);
     return info && info->video && info->kind >= BlurDissolve;
+}
+
+QVariantMap surprise(const QString &type, quint32 seed)
+{
+    // A new look per click: each setting picked at random near the range
+    // that looks good (around its default), centers kept in the middle
+    // area, colors bright, a new random seed and easing.
+    QVariantMap out;
+    const Info *info = find(type);
+    if (!info || !info->video || info->kind < BlurDissolve)
+        return out;
+    QRandomGenerator random(seed);
+    const auto between = [&](double a, double b) { return a + (b - a) * random.generateDouble(); };
+    for (const Spec &spec : modernSpecs(info->kind)) {
+        if (spec.kind == 'c') {
+            out.insert(spec.key, random.bounded(int(spec.choices.size())));
+        } else if (spec.kind == 'k') {
+            out.insert(spec.key, QColor::fromHsvF(float(random.generateDouble()), float(between(0.5, 1)), float(between(0.8, 1))).name());
+        } else if (spec.target == TSeed) {
+            out.insert(spec.key, random.bounded(int(spec.max) + 1));
+        } else if (spec.target == TCenterX || spec.target == TCenterY) {
+            out.insert(spec.key, std::round(between(25, 75)));
+        } else if (spec.target == TAngle) {
+            out.insert(spec.key, std::round(between(-180, 180)));
+        } else {
+            const double lo = spec.value > 0 ? std::max(spec.min, spec.value * 0.3) : spec.min;
+            const double hi = spec.value > 0 ? std::min(spec.max, spec.value * 2) : spec.min + (spec.max - spec.min) * 0.5;
+            const double v = between(lo, hi);
+            out.insert(spec.key, spec.max - spec.min > 20 ? std::round(v) : std::round(v * 100) / 100);
+        }
+    }
+    out.insert("easing", random.bounded(4));
+    return out;
 }
 
 QVariantList settingsFor(const QString &type)

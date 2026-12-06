@@ -24,5 +24,6 @@
  { "check": "timeline.setClipTransition(timeline.clipAt(0, 200), true, 30, 'shapeDissolve') && timeline.transitionSettings('shapeDissolve').map(s => s.key).join(',') === 'shape,size,angle,motion,feather,timing,easing'", "note": "Shape Dissolve: shape, size, direction, motion, feather and timing" },
  { "eval": "program.seek(185)" },
  { "wait": 800 },
- { "check": "timeline.clip(timeline.clipAt(0, 200)).transInType === 'shapeDissolve'", "note": "it plays through the cut" }
+ { "check": "timeline.clip(timeline.clipAt(0, 200)).transInType === 'shapeDissolve'", "note": "it plays through the cut" },
+ { "check": "timeline.canSurprise('shapeDissolve') && timeline.surpriseTransition(timeline.clipAt(0, 200), true) && timeline.clip(timeline.clipAt(0, 200)).transInSettings.easing !== undefined", "note": "Surprise Me picks new settings for the transition" }
 ]

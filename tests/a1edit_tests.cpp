@@ -105,6 +105,7 @@
 #include "mediameta.h"
 #include "timelinestate.h"
 #include "transitions.h"
+#include "fx_modern.h"
 #include "translator.h"
 #include "keymap.h"
 #include "settings.h"
@@ -12389,6 +12390,64 @@ private slots:
         }
         if (!direct)
             qInfo("no Vulkan under this platform; compared through the export (%s)", qPrintable(renderer));
+    }
+
+    void surpriseMe()
+    {
+        // Surprise Me: every modern effect and transition gets a new look,
+        // the same per seed, different across seeds, inside each range.
+        int effectsChecked = 0;
+        for (const EffectDef &def : effects::catalog()) {
+            if (!modernfx::handles(def.type))
+                continue;
+            const QVariantMap a = modernfx::surprise(def.type, 1), b = modernfx::surprise(def.type, 2);
+            QVERIFY2(!a.isEmpty(), qPrintable(def.type));
+            QCOMPARE(modernfx::surprise(def.type, 1), a);
+            QVERIFY2(a != b, qPrintable(def.type));
+            for (const ParamDef &p : def.params)
+                if (a.contains(p.key))
+                    QVERIFY2(a[p.key].toDouble() >= p.min - 1e-9 && a[p.key].toDouble() <= p.max + 1e-9,
+                             qPrintable(def.type + "." + p.key + " " + a[p.key].toString()));
+            QVERIFY(!a.contains("maskShape"));
+            ++effectsChecked;
+        }
+        QCOMPARE(effectsChecked, 30);
+        int transitionsChecked = 0;
+        for (const transitions::Info &info : transitions::all()) {
+            const QString &type = info.type;
+            if (!transitions::isModern(type))
+                continue;
+            const QVariantMap a = transitions::surprise(type, 7);
+            QCOMPARE(transitions::surprise(type, 7), a);
+            QVERIFY2(a.contains("easing"), qPrintable(type));
+            for (const QVariant &setting : transitions::settingsFor(type)) {
+                const QVariantMap s = setting.toMap();
+                const QString key = s.value("key").toString();
+                QVERIFY2(a.contains(key), qPrintable(type + "." + key));
+                if (s.contains("min") && s.contains("max") && a[key].typeId() != QMetaType::QString)
+                    QVERIFY2(a[key].toDouble() >= s["min"].toDouble() - 1e-9 && a[key].toDouble() <= s["max"].toDouble() + 1e-9,
+                             qPrintable(type + "." + key));
+            }
+            ++transitionsChecked;
+        }
+        QCOMPARE(transitionsChecked, 64);
+        QVERIFY(transitions::surprise("crossDissolve", 1).isEmpty()); // the classic ones have no Surprise Me
+
+        // On the timeline: one undo step per click.
+        MediaPool pool;
+        Timeline timeline(&pool);
+        const QVariantList ids = timeline.addSynthetic("matte", 0, 30);
+        QVERIFY(!ids.isEmpty());
+        const int id = ids.first().toInt();
+        QVERIFY(timeline.addEffect({id}, "glint"));
+        const int index = timeline.state().find(id)->effects.size() - 1;
+        QCOMPARE(timeline.state().find(id)->effects[index].type, QString("glint"));
+        QVERIFY(timeline.canSurprise("glint") && timeline.canSurprise("neonWipe") && !timeline.canSurprise("blur"));
+        const Effect before = timeline.state().find(id)->effects[index];
+        QVERIFY(timeline.surpriseEffect(id, index, 0));
+        QVERIFY(timeline.state().find(id)->effects[index] != before);
+        timeline.undo();
+        QVERIFY(timeline.state().find(id)->effects[index] == before);
     }
 
     void gaussianBlurDirection()

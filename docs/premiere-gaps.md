@@ -129,8 +129,8 @@ The modern GPU effects Premiere added from 25.5 to 27.0 (most built with Film Im
 
 ### P1.7 Effect workflow added in 25.5 to 27.0
 
-- [ ] 83. **Surprise Me** button on every modern effect and transition: random new look per click
-- [ ] 84. Surprise Me in the Effect Controls header of the applied effect
+- [x] 83. **Surprise Me** button on every modern effect and transition: random new look per click — done: Surprise Me on all 30 modern effects and 64 modern transitions: each setting picked near its good-looking range, one undo step per click
+- [x] 84. Surprise Me in the Effect Controls header of the applied effect — done: a dice button in the effect's Effect Controls header, and a Surprise Me button by the transition's name in its Effect Controls
 - [ ] 85. **Film Impact Dashboard** style panel: live previews of all modern effects (Window > Extensions)
 - [ ] 86. Effects panel **thumbnail images** for every video effect and transition (27.0)
 - [ ] 87. Effects panel **preview videos** on hover (27.0)

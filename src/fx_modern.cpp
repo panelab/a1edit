@@ -5,6 +5,7 @@
 
 #include <QCoreApplication>
 #include <QHash>
+#include <QRandomGenerator>
 #include <QSet>
 #include <QTransform>
 #include <QtMath>
@@ -138,6 +139,45 @@ QStringList pointKeys(const QString &type)
         {"lensFlareModern", {"centerX,centerY"}}, {"rgbSplit", {"centerX,centerY"}}, {"volumetricRays", {"centerX,centerY"}},
         {"motionTile", {"centerX,centerY"}}};
     return points.value(type);
+}
+
+QVariantMap surprise(const QString &type, quint32 seed)
+{
+    QVariantMap out;
+    if (!handles(type))
+        return out;
+    const QVector<EffectDef> defs = effectDefs();
+    const auto def = std::find_if(defs.begin(), defs.end(), [&](const EffectDef &d) { return d.type == type; });
+    if (def == defs.end())
+        return out;
+    QRandomGenerator random(seed);
+    const auto between = [&](double a, double b) { return a + (b - a) * random.generateDouble(); };
+    for (const ParamDef &p : def->params) {
+        const QString &key = p.key;
+        // The layer it reads and Show Back are choices, not looks.
+        if (key == "customShape" || key == "blurLayer" || key == "showBack")
+            continue;
+        double v;
+        if (!p.choices.isEmpty())
+            v = random.bounded(int(p.choices.size()));
+        else if (p.max - p.min <= 1 && p.step >= 1)
+            v = random.bounded(2);
+        else if (key == "centerX" || key == "centerY")
+            v = p.defaultValue * between(0.6, 1.4);
+        else if (p.suffix == "°")
+            v = between(-180, 180);
+        else if (key == "seed")
+            v = random.bounded(1000);
+        else if (p.defaultValue > 0)
+            v = between(std::max(p.min, p.defaultValue * 0.4), std::min(p.max, p.defaultValue * 2.5));
+        else
+            v = between(p.min, p.min + (p.max - p.min) * 0.25);
+        out.insert(key, p.decimals == 0 ? std::round(v) : std::round(v * 100) / 100);
+    }
+    for (const StringDef &s : def->strings)
+        if (s.kind == "color")
+            out.insert(s.key, QColor::fromHsvF(float(random.generateDouble()), float(between(0.4, 1)), float(between(0.75, 1))).name());
+    return out;
 }
 
 QVector<EffectDef> effectDefs()
