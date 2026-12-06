@@ -359,7 +359,9 @@ QStringList Recorder::nativeArguments(const Options &o, const Files &files)
         // fast as they can be made.
         if (in.size() > 3 && in.at(1) == "lavfi" && !in.at(3).startsWith("ddagrab"))
             args << "-re";
-        args << "-thread_queue_size" << "1024" << in;
+        if (inputQueueOption())
+            args << "-thread_queue_size" << "1024";
+        args << in;
         return inputs++;
     };
     QString crop; // where the grabber can't read just the area
@@ -431,6 +433,32 @@ QStringList Recorder::nativeArguments(const Options &o, const Files &files)
     if (sys >= 0)
         args << "-map" << QString("%1:a").arg(sys) << audio << files.system;
     return args;
+}
+
+int Recorder::ffmpegMajor(const QString &versionText)
+{
+    // "ffmpeg version 8.0.1 ...", "ffmpeg version n7.1 ...", or a git
+    // build ("N-12345-g...") taken as the newest.
+    const QRegularExpressionMatch m = QRegularExpression(QStringLiteral("ffmpeg version n?(\\d+)\\.")).match(versionText);
+    if (m.hasMatch())
+        return m.captured(1).toInt();
+    return versionText.contains(QLatin1String("ffmpeg version N-")) ? 99 : 0;
+}
+
+bool Recorder::inputQueueOption()
+{
+    // ffmpeg 8 dropped -thread_queue_size as an input option (it's a
+    // muxer one there, and ffmpeg refuses it before an -i); older ones
+    // want it for live inputs. Asked once per run.
+    static const bool wanted = [] {
+        QProcess version;
+        version.start(QStringLiteral("ffmpeg"), {QStringLiteral("-hide_banner"), QStringLiteral("-version")});
+        if (!version.waitForFinished(3000))
+            return true;
+        const int major = ffmpegMajor(QString::fromLocal8Bit(version.readAllStandardOutput()));
+        return major == 0 || major < 8;
+    }();
+    return wanted;
 }
 
 bool Recorder::hasDdagrab(const QString &help)
