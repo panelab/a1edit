@@ -116,7 +116,7 @@ Keeps calling the `whisper-cli` binary the Transcriber already supports; nothing
 
 - [x] 76. **Shape layers**: rectangle, ellipse, star, polygon and pen paths, with fill and stroke.
 - [x] 77. **Trim Paths** to draw lines and outlines on over time.
-- [~] 78. **Shape operators**: repeater, offset paths, round corners, wiggle paths, merge paths. *Left: merge paths. Repeater, offset paths, round corners (polygons and stars) and wiggle paths work on the Shape layer.*
+- [x] 78. **Shape operators**: repeater, offset paths, round corners, wiggle paths, merge paths. *Done: Merge Paths (Merge, Subtract, Intersect, Exclude Intersections) combines the outline's own pieces (Repeater copies, separate Pen loops) or the outline with a second Rectangle, Ellipse, Polygon or Star (size, position, rotation, all keyframable). Results are cached, and Wiggle/Trim walk the outline once (29 ms → 0.2 ms).*
 - [ ] 79. **Text animators**: per-character range selectors for position, scale, rotation, opacity, blur and tracking.
 - [ ] 80. **Text animation presets**: typewriter, cascade, scramble, fade by word.
 - [ ] 81. **Text on a path**.

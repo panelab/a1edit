@@ -7,7 +7,7 @@
 // Shape layer extras (A10 #76 to #78) for the graphics' Shape layer: the
 // Star, Round Corners on polygons and stars, and the operators After
 // Effects puts on shape groups, applied to the layer's outline in this
-// order: Offset Paths, Wiggle Paths, Trim Paths, Repeater. Every one is a
+// order: Offset Paths, Wiggle Paths, Trim Paths, Repeater, Merge Paths. Every one is a
 // keyframable parameter of the Shape layer; at their defaults the outline
 // comes back unchanged.
 namespace shapelayer {
@@ -21,6 +21,14 @@ QPainterPath regular(const Effect &e, double time, double w, double h, bool star
 
 // The operators over an outline.
 QPainterPath operators(const QPainterPath &path, const Effect &e, double time);
+
+// The closed and open pieces an outline is made of, curves kept.
+QVector<QPainterPath> pieces(const QPainterPath &path);
+
+// Merge Paths over shapes: 1 Merge (their union), 2 Subtract (the first
+// less all the others), 3 Intersect (where all of them overlap), 4 Exclude
+// Intersections (where an odd number of them cover). 0 gives nothing.
+QPainterPath merge(const QVector<QPainterPath> &shapes, int mode);
 
 // Trim Paths alone: the part of the outline from `start` to `end` (0..1 of
 // its length), turned by `offset` (0..1, wrapping), as an open path.

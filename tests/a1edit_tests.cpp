@@ -18520,6 +18520,86 @@ private slots:
         e.params["repeatX"].value = 150;
         const QRectF copies = shapelayer::operators(square, e, 0).boundingRect();
         QVERIFY(std::abs(copies.width() - 400) < 1 && std::abs(copies.center().x()) < 1);
+        // Merge Paths. Area of a path, sampled on a 1-unit grid.
+        auto area = [](const QPainterPath &p) {
+            const QRectF b = p.boundingRect();
+            int n = 0;
+            for (double y = std::floor(b.top()) + 0.5; y < b.bottom(); y += 1)
+                for (double x = std::floor(b.left()) + 0.5; x < b.right(); x += 1)
+                    n += p.contains(QPointF(x, y));
+            return n;
+        };
+        // Two copies of the square overlapping by half: union 15000, the
+        // first less the second 5000, the overlap 5000, the rest 10000.
+        e = effects::make("shape");
+        e.params["repeatCopies"].value = 2;
+        e.params["repeatX"].value = 50;
+        QCOMPARE(shapelayer::pieces(shapelayer::operators(square, e, 0)).size(), 2);
+        const int expected[] = {0, 15000, 5000, 5000, 10000};
+        for (int mode = 1; mode <= 4; ++mode) {
+            e.params["mergeMode"].value = mode;
+            const int got = area(shapelayer::operators(square, e, 0));
+            QVERIFY2(std::abs(got - expected[mode]) < 150, qPrintable(QStringLiteral("mode %1: %2").arg(mode).arg(got)));
+        }
+        // Merged, the copies are one outline.
+        e.params["mergeMode"].value = 1;
+        QCOMPARE(shapelayer::pieces(shapelayer::operators(square, e, 0)).size(), 1);
+        // With a second shape: a 40 x 40 rectangle punched out of the middle,
+        // an ellipse intersected, and curves surviving the split into pieces.
+        e = effects::make("shape");
+        e.params["mergeMode"].value = 2;
+        e.params["mergeShape"].value = 1;
+        e.params["mergeWidth"].value = 40;
+        e.params["mergeHeight"].value = 40;
+        QPainterPath punched = shapelayer::operators(square, e, 0);
+        QVERIFY(!punched.contains(QPointF(0, 0)) && punched.contains(QPointF(-40, -40)));
+        QVERIFY(std::abs(area(punched) - 8400) < 150);
+        e.params["mergeX"].value = 50; // the rectangle moved onto the right edge
+        QVERIFY(std::abs(area(shapelayer::operators(square, e, 0)) - 9200) < 150);
+        e.params["mergeX"].value = 0;
+        e.params["mergeMode"].value = 3;
+        e.params["mergeShape"].value = 2;
+        e.params["mergeWidth"].value = 100;
+        e.params["mergeHeight"].value = 100;
+        QVERIFY(std::abs(area(shapelayer::operators(square, e, 0)) - int(M_PI * 2500)) < 150);
+        QPainterPath ring;
+        ring.addEllipse(QPointF(), 30, 30);
+        ring.addEllipse(QPointF(100, 0), 30, 30);
+        QCOMPARE(shapelayer::pieces(ring).size(), 2);
+        QVERIFY(std::abs(area(shapelayer::pieces(ring)[1]) - int(M_PI * 900)) < 60);
+        // Off at the default.
+        QCOMPARE(shapelayer::operators(square, effects::make("shape"), 0), square);
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            // The worst case: 100 overlapping rounded-star copies, each mode.
+            Effect b = effects::make("shape");
+            b.params["sides"].value = 8;
+            b.params["roundCorners"].value = 10;
+            b.params["repeatCopies"].value = 100;
+            b.params["repeatX"].value = 12;
+            b.params["repeatRotation"].value = 7;
+            const QPainterPath starPath = shapelayer::regular(b, 0, 300, 300, true);
+            for (int mode = 0; mode <= 4; ++mode) {
+                b.params["mergeMode"].value = mode;
+                for (const int copies : {10, 100}) {
+                    b.params["repeatCopies"].value = copies;
+                    // Distinct inputs each time (wiggled) for the cost of
+                    // working it out; then the same frame again (cached).
+                    b.params["wiggleSize"].value = 0.5;
+                    QElapsedTimer timer;
+                    timer.start();
+                    for (int i = 0; i < 5; ++i)
+                        shapelayer::operators(starPath, b, 100 + i + copies);
+                    const double fresh = timer.nsecsElapsed() / 5e6;
+                    b.params["wiggleSize"].value = 0;
+                    shapelayer::operators(starPath, b, 0);
+                    timer.start();
+                    for (int i = 0; i < 5; ++i)
+                        shapelayer::operators(starPath, b, 0);
+                    qInfo("merge paths, %d star copies, mode %d: %.2f ms, again %.2f ms", copies, mode, fresh,
+                          timer.nsecsElapsed() / 5e6);
+                }
+            }
+        }
 
         // Drawn as a graphic: a star.
         Effect drawn = effects::make("shape");
@@ -18538,6 +18618,22 @@ private slots:
         drawn.params["trimEnd"].value = 0;
         out = Compositor::renderGraphic({drawn}, 0, 0.25, QSize(1920, 1080)).convertToFormat(QImage::Format_ARGB32);
         QVERIFY(!lit(centre));
+        // Drawn with Merge Paths: two 400 squares 200 apart; excluded, the
+        // overlap in the middle is empty and both ends are filled; merged,
+        // it is filled again.
+        Effect pair = effects::make("shape");
+        pair.params["width"].value = 400;
+        pair.params["height"].value = 400;
+        pair.params["repeatCopies"].value = 2;
+        pair.params["repeatX"].value = 200;
+        pair.params["mergeMode"].value = 4;
+        const double unit = out.width() / 1920.0;
+        out = Compositor::renderGraphic({pair}, 0, 0.25, QSize(1920, 1080)).convertToFormat(QImage::Format_ARGB32);
+        QVERIFY(!lit(centre));
+        QVERIFY(lit(centre + QPointF(-250 * unit, 0)) && lit(centre + QPointF(250 * unit, 0)));
+        pair.params["mergeMode"].value = 1;
+        out = Compositor::renderGraphic({pair}, 0, 0.25, QSize(1920, 1080)).convertToFormat(QImage::Format_ARGB32);
+        QVERIFY(lit(centre));
     }
 
 private slots:
