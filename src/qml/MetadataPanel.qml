@@ -3,10 +3,24 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 // The Metadata panel: everything known about the selected project item,
-// from the file on disk and from probing it.
+// from the file on disk and from probing it, and its typed-in clip fields
+// (Description, Scene, Shot...), editable here for media and for merged
+// clips and other sequences alike: the same fields as the Project panel's
+// List view columns, saved with the project.
 Item {
     id: panel
     readonly property string path: Ui.selectedMedia !== "" && !Ui.selectedMedia.startsWith("sequence://") ? Ui.selectedMedia : ""
+    readonly property string key: Ui.selectedMedia
+    readonly property var sequence: {
+        if (!key.startsWith("sequence://"))
+            return null
+        const id = Number(key.slice(11))
+        return timeline.sequences.find(s => s.id === id) || null
+    }
+    readonly property var fields: [["tapeName", qsTr("Tape Name")], ["description", qsTr("Description")], ["comment", qsTr("Comment")],
+                                   ["logNote", qsTr("Log Note")], ["scene", qsTr("Scene")], ["shot", qsTr("Shot")], ["client", qsTr("Client")]]
+    readonly property var values: (projectPanel.metadata || ({}))[key] || ({})
+    readonly property bool shown: media !== null || sequence !== null
     readonly property var media: { mediaPool.revision; return path !== "" ? mediaPool.get(path) : null }
     readonly property var file: { mediaPool.revision; return path !== "" ? prefs.fileDetails(path) : ({}) }
     function size(bytes) {
@@ -16,7 +30,9 @@ Item {
         while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; ++i }
         return bytes.toLocaleString(Qt.locale(), 'f', i ? 1 : 0) + " " + units[i]
     }
-    readonly property var rows: media ? [
+    readonly property var rows: sequence ? [
+        [qsTr("Sequence"), [[qsTr("Name"), sequence.name], [qsTr("Duration"), sequence.durationText || ""], [qsTr("Format"), sequence.summary || ""]]]
+    ] : media ? [
         [qsTr("File"), [[qsTr("Name"), file.name || media.name], [qsTr("Folder"), file.folder || ""], [qsTr("Size"), size(file.size)],
                         [qsTr("Modified"), file.modified || ""], [qsTr("Created"), file.created || ""], [qsTr("Status"), media.offline ? qsTr("Offline") : qsTr("Online")]]],
         [qsTr("Media"), [[qsTr("Duration"), media.durationText || qsTr("Still")], [qsTr("Codecs"), media.codec || ""],
@@ -56,7 +72,7 @@ Item {
 
     Text {
         anchors.centerIn: parent
-        visible: panel.media === null
+        visible: !panel.shown
         text: qsTr("Select an item in the Project panel to see its metadata.")
         color: Style.textFaint
         font.pixelSize: Style.body
@@ -144,6 +160,32 @@ Item {
                                 wrapMode: TextEdit.WrapAnywhere
                             }
                         }
+                    }
+                }
+            }
+            // Typed-in fields, editable.
+            Text {
+                visible: panel.shown
+                topPadding: 8; bottomPadding: 2
+                text: qsTr("Clip")
+                color: Style.text
+                font.pixelSize: Style.body
+                font.weight: Font.DemiBold
+            }
+            Repeater {
+                // Rows made again for each item: typing breaks a field's
+                // binding, so a kept row would show the last item's text.
+                model: panel.shown ? panel.fields.map(f => f.concat([panel.key])) : []
+                RowLayout {
+                    required property var modelData
+                    width: column.width
+                    spacing: 8
+                    Text { Layout.preferredWidth: 90; text: modelData[1]; color: Style.textDim; font.pixelSize: Style.small; horizontalAlignment: Text.AlignRight }
+                    PTextField {
+                        objectName: "metadataField_" + modelData[0]
+                        Layout.fillWidth: true
+                        text: panel.values[modelData[0]] || ""
+                        onEditingFinished: if (text !== (panel.values[modelData[0]] || "")) projectPanel.setMetadata(panel.key, modelData[0], text.trim())
                     }
                 }
             }

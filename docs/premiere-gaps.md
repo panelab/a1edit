@@ -829,8 +829,8 @@ Global Mute, Enhance Audio v2, channel routing, metering details and generative 
 - [x] 645. Loudness Meter channel map view showing in and out channels — done: the meter's channel map: channels in with their BS.1770 weights (LFE off, surrounds x1.41) and channels out
 - [x] 646. Audio Clip Mixer automation modes: Touch and Latch writing clip keyframes — done: Clip Mixer panel menu > Touch / Latch under Write Keyframes: Latch keeps keying the held level until playback stops; Touch returns to the curve as it was over Automatch Time
 - [x] 647. Copy and move track effects between mixer slots by dragging — done: drag a filled insert to another slot or strip to move it (Alt copies), settings and automation with it, one undo step
-- [ ] 648. Merged clips built with the audio clip's timecode (Use Audio Timecode)
-- [ ] 649. Edit metadata of merged clips in the Metadata panel
+- [x] 648. Merged clips built with the audio clip's timecode (Use Audio Timecode) — done: Merge Clips > Use Audio Timecode (the merged clip counts in the first sound file's timecode, else the camera's), and Timecode as a sync point (Modify > Timecode stamps, else the files' own)
+- [x] 649. Edit metadata of merged clips in the Metadata panel — done: the Metadata panel shows a merged clip (any sequence item) and edits its Tape Name, Description, Comment, Log Note, Scene, Shot and Client, the same fields as the List view's columns
 - [ ] 650. Trim merged clips with gaps (component clip rules)
 - [ ] 651. **Multi-clip link** edited in the Source Monitor
 - [x] 652. Remix: number of variations offered — done: Essential Sound > Duration > Variation, with Try Next to swap the remix for the next ranked one

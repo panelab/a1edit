@@ -6510,6 +6510,53 @@ private slots:
         QVERIFY2(loudSilence.isEmpty(), qPrintable("not silent: " + loudSilence.join(", ")));
         QVERIFY2(chunkDiffer.isEmpty(), qPrintable("block size changes: " + chunkDiffer.join(", ")));
     }
+    // Merge Clips by Timecode, and Use Audio Timecode: the camera's file
+    // timecode and the sound file's (a Modify > Timecode stamp) line the
+    // two up, and the merged clip counts in the camera's clock or, asked,
+    // the sound recorder's.
+    void mergeClipsByTimecode()
+    {
+        QTemporaryDir dir;
+        const QString cam = dir.filePath("cam.mov"), sound = dir.filePath("sound.wav");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc=d=4:r=25:s=160x90", "-f", "lavfi", "-i", "sine=f=300:d=4",
+                        "-timecode", "01:00:00:00", "-c:v", "mpeg4", "-shortest", cam}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "sine=f=500:d=3:sample_rate=48000", sound}));
+        MediaPool pool;
+        pool.load({cam, sound}, {});
+        Timeline timeline(&pool);
+        ClipOps ops(&timeline, &pool);
+        QVERIFY(pool.info(cam) && pool.info(cam)->valid);
+        QCOMPARE(pool.info(cam)->startTimecode.left(8), QStringLiteral("01:00:00"));
+        // No timecode on the sound yet: Timecode can't merge.
+        QCOMPARE(ops.mergeClips({cam, sound}, "No", "timecode", false), 0);
+        pool.setViewState("timecode", QVariantMap{{sound, 3602.0}}); // rolled 2 s after the camera
+        const int id = ops.mergeClips({cam, sound}, "By TC", "timecode", false);
+        QVERIFY(id > 0);
+        const SequenceEntry *merged = nullptr;
+        for (const SequenceEntry &entry : timeline.library())
+            if (entry.id == id)
+                merged = &entry;
+        QVERIFY(merged);
+        const TimelineState &st = merged->state;
+        qint64 soundStart = -1, camStart = -1;
+        for (const Clip &clip : st.clips) {
+            if (clip.path == sound)
+                soundStart = clip.start;
+            if (clip.path == cam && clip.video)
+                camStart = clip.start;
+        }
+        QCOMPARE(camStart, 0);
+        QCOMPARE(soundStart, qint64(50)); // 2 s at 25 fps
+        QCOMPARE(st.startTimecode, qint64(3600 * 25)); // the camera's clock
+
+        // Lined up by In points instead, then counted in the sound's clock.
+        const int byAudio = ops.mergeClips({cam, sound}, "Audio TC", "in", false, true);
+        QVERIFY(byAudio > 0);
+        for (const SequenceEntry &entry : timeline.library())
+            if (entry.id == byAudio)
+                QCOMPARE(entry.state.startTimecode, qint64(3602 * 25));
+    }
+
     void alignTracksMovesEachTrackAsABlock()
     {
         QTemporaryDir dir;
