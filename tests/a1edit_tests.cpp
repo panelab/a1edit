@@ -13812,6 +13812,24 @@ private slots:
         QVERIFY(drawn(plain, "vectorscope", "8bit") != drawn(angles, "vectorscope", "8bit"));
     }
 
+    // Color Mode Contrast rolls shadows off into black: no clipping, black
+    // stays black, darker stays darker, the slope at the pivot unchanged.
+    void colorModeContrastToe()
+    {
+        Effect e = effects::make("colorMode");
+        e.params["contrast"] = Param{2, {}};
+        const auto lut = lumetri::bakeStack({&e}, 0);
+        QVERIFY(lut);
+        auto out = [&](float v) { float r = v, g = v, b = v; lut->apply(r, g, b); return r; };
+        // Linear contrast 2 about 0.5 would clip everything under 0.25.
+        QVERIFY(out(0.1f) > 0.005f);
+        QVERIFY(out(0.2f) > out(0.1f) && out(0.1f) > out(0.05f));
+        QVERIFY(out(0.0f) < 0.01f);
+        QVERIFY(std::abs(out(0.5f) - 0.5f) < 0.02f);
+        // Above the pivot it is as before.
+        QVERIFY(std::abs(out(0.6f) - 0.7f) < 0.03f);
+    }
+
     void colorModeGridScale()
     {
         Timeline timeline;
