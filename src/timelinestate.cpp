@@ -1,3 +1,4 @@
+#include <QFileInfo>
 #include "timelinestate.h"
 
 #include <limits>
@@ -779,6 +780,12 @@ void TimelineState::adoptFormat(const MediaInfo &info)
     width = qBound(16, info.width & ~1, 16384);
     height = qBound(16, info.height & ~1, 16384);
     formatSet = true;
+    // An HDR first clip makes an HDR sequence, as Premiere does; flagged,
+    // since a phone's HLG is often meant for an SDR delivery.
+    if (!info.hdr.isEmpty() && settings.workingColorSpace == "rec709") {
+        settings.workingColorSpace = info.hdr == "PQ" ? "rec2100pq" : "rec2100hlg";
+        settings.colorFromClip = info.name.isEmpty() ? QFileInfo(info.path).fileName() : info.name;
+    }
 }
 
 void TimelineState::setFormat(int w, int h, int num, int den)

@@ -648,7 +648,10 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
         return;
     }
     const bool format = next.fpsNum != m_state.fpsNum || next.fpsDen != m_state.fpsDen || next.width != m_state.width
-                        || next.height != m_state.height;
+                        || next.height != m_state.height
+                        // a first HDR clip's color setup (and its undo)
+                        || next.settings.workingColorSpace != m_state.settings.workingColorSpace
+                        || next.settings.colorFromClip != m_state.settings.colorFromClip;
     const bool tracksDiffer = next.tracks != m_state.tracks || next.submixes != m_state.submixes;
 
     QHash<int, int> nextRows;
@@ -2092,6 +2095,7 @@ QVariantList Timeline::placeMedia(const QString &path, qint64 frame, int track, 
         }
     }
     const bool wasEmpty = m_state.clips.isEmpty();
+    const QString spaceBefore = m_state.settings.workingColorSpace;
     QList<int> ids;
     // Set to Frame Size: the scale that fits the media in the frame, put on
     // the clip's Motion > Scale with the renderer's own fitting off.
@@ -2167,6 +2171,8 @@ QVariantList Timeline::placeMedia(const QString &path, qint64 frame, int track, 
         emit message(tr("Nothing was placed: the target tracks are locked."));
         return {};
     }
+    if (wasEmpty && m_state.settings.workingColorSpace != spaceBefore && !m_state.settings.colorFromClip.isEmpty())
+        emit colorSetupFromClip(m_state.settings.colorFromClip, m_state.settings.workingColorSpace);
     if (wasEmpty && m_prefs.mismatchWarning && m_state.formatSet && info.hasVideo && !info.isStill && info.width > 0
         && (info.width != m_state.width || info.height != m_state.height
             || (info.fpsNum > 0 && qint64(info.fpsNum) * m_state.fpsDen != qint64(m_state.fpsNum) * info.fpsDen)))

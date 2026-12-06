@@ -237,6 +237,34 @@ Item {
             ColumnLayout {
                 visible: !panel.collapsed.sequence
                 Layout.fillWidth: true
+                // The first clip's HDR chose the setup: say so, until it's
+                // confirmed or changed.
+                Rectangle {
+                    objectName: "cmColorFromClip"
+                    visible: (panel.seq.colorFromClip || "") !== ""
+                    Layout.fillWidth: true
+                    implicitHeight: fromClipColumn.implicitHeight + 12
+                    radius: 4
+                    color: Qt.rgba(0.85, 0.6, 0.1, 0.16)
+                    border.color: Qt.rgba(0.85, 0.6, 0.1, 0.6)
+                    ColumnLayout {
+                        id: fromClipColumn
+                        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 6 }
+                        spacing: 6
+                        Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            color: Style.text
+                            font.pixelSize: Style.small
+                            text: qsTr("The color setup was set from the first clip, “%1”, which is HDR. If this sequence is meant for SDR delivery, switch it to Rec. 709.").arg(panel.seq.colorFromClip || "")
+                        }
+                        Row {
+                            spacing: 6
+                            PButton { objectName: "cmUseRec709"; text: qsTr("Use Rec. 709"); onClicked: panel.setSeq("workingColorSpace", "rec709") }
+                            PButton { objectName: "cmKeepHdr"; text: qsTr("Keep HDR"); onClicked: panel.setSeq("colorFromClip", "") }
+                        }
+                    }
+                }
                 Row2 {
                     label: qsTr("Color Setup:")
                     PComboBox {
