@@ -21,6 +21,7 @@ Player::Player(QObject *parent)
 {
     m_scene.sequences.insert(0, m_state);
     m_renderScene = m_scene;
+    m_renderOptions.paused = true; // opens paused
     m_timer.setTimerType(Qt::PreciseTimer);
     m_timer.setInterval(4);
     connect(&m_timer, &QTimer::timeout, this, &Player::tick);
@@ -205,6 +206,7 @@ void Player::setRenderOptions(const RenderOptions &options)
     {
         std::lock_guard lock(m_mutex);
         m_renderOptions = options;
+        m_renderOptions.paused = !m_playing;
         m_optionsDirty = true;
         ++m_generation;
         m_ahead.clear();
@@ -663,6 +665,9 @@ void Player::pause()
     {
         std::lock_guard lock(m_mutex);
         m_prefetch = false;
+        // Paused: the decoders seek in software (VideoDecoder::setPreferSoftware).
+        m_renderOptions.paused = true;
+        m_optionsDirty = true;
     }
     m_levels[0] = m_levels[1] = 0;
     m_rmsPower[0] = m_rmsPower[1] = 0;
@@ -752,6 +757,8 @@ void Player::startPlayback()
     {
         std::lock_guard lock(m_mutex);
         m_draft = false;
+        m_renderOptions.paused = false; // playing: the hardware decoders take over
+        m_optionsDirty = true;
     }
     if (!was && m_pausedResolution != playingDivisor()) {
         std::lock_guard lock(m_mutex);

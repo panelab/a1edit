@@ -108,6 +108,7 @@
 #include "transitions.h"
 #include "translator.h"
 #include "keymap.h"
+#include "keywatch.h"
 #include "klipy.h"
 #include "openverse.h"
 #include "settings.h"
@@ -17484,6 +17485,53 @@ private slots:
     }
 
     // ---- Keyboard presets -----------------------------------------------------------
+
+    void benchScrubDecode()
+    {
+        const QString path = qEnvironmentVariable("A1EDIT_SCRUB_FILE");
+        if (path.isEmpty())
+            QSKIP("set A1EDIT_SCRUB_FILE");
+        for (int hw = 0; hw < 2; ++hw) {
+            VideoDecoder decoder(path, hw == 1);
+            decoder.setScrubCache(true);
+            decoder.setDraft(true);
+            QVector<qint64> frames;
+            for (int k = 0; k < 40; ++k) frames << 40 + k * 9;
+            for (int k = 0; k < 20; ++k) frames << 400 - k * 13;
+            for (int k = 0; k < 20; ++k) frames << (k * 397) % 1700;
+            QVector<double> ms;
+            for (qint64 f : frames) {
+                QElapsedTimer t; t.start();
+                decoder.frame(f * 1000000 / 60);
+                ms << t.nsecsElapsed() / 1e6;
+            }
+            auto avg = [&](int a, int b) { double s = 0; for (int i = a; i < b; ++i) s += ms[i]; return s / (b - a); };
+            qWarning("SCRUB hw=%d fwd=%.1f back=%.1f jump=%.1f max=%.1f key(200)=%lld", hw, avg(0, 40), avg(40, 60), avg(60, 80),
+                     *std::max_element(ms.begin(), ms.end()), decoder.keyframeBefore(200 * 1000000 / 60));
+        }
+    }
+
+    void keyWatchTracksModifiers()
+    {
+        // The held modifiers, for a trim edge's cursor to follow Cmd/Ctrl.
+        KeyWatch watch;
+        QObject target;
+        auto send = [&](QEvent::Type type, int key, Qt::KeyboardModifiers mods) {
+            QKeyEvent event(type, key, mods);
+            watch.eventFilter(&target, &event);
+        };
+        QSignalSpy changed(&watch, &KeyWatch::modifiersChanged);
+        send(QEvent::KeyPress, Qt::Key_Control, Qt::NoModifier); // a modifier's press carries the state before it
+        QCOMPARE(watch.modifiers(), int(Qt::ControlModifier));
+        send(QEvent::KeyPress, Qt::Key_Shift, Qt::ControlModifier);
+        QCOMPARE(watch.modifiers(), int(Qt::ControlModifier | Qt::ShiftModifier));
+        send(QEvent::KeyRelease, Qt::Key_Control, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(watch.modifiers(), int(Qt::ShiftModifier));
+        QEvent away(QEvent::ApplicationDeactivate);
+        watch.eventFilter(&target, &away);
+        QCOMPARE(watch.modifiers(), 0); // nothing stays held while the app is away
+        QCOMPARE(changed.count(), 4);
+    }
 
     void frameHoldHoldsAndExtends()
     {
