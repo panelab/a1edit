@@ -1060,9 +1060,20 @@ Item {
                 return t * t * (3 - 2 * t)
             return outCurved ? 1 - (1 - t) * (1 - t) : t * t
         }
+        // The line as the value moves, sampled in C++ from the keys' own
+        // interpolation and handles (timeline.bandCurve): {ys, keys}. Only
+        // for keyed clips that show their band, refreshed with the drawing;
+        // about one sample every 3 pixels.
+        property var curve: null
         function lineAt(fx) {
             if (keys.length === 0)
                 return level
+            if (curve && curve.ys && curve.ys.length > 1) {
+                const ys = curve.ys
+                const f = Math.max(0, Math.min(1, fx)) * (ys.length - 1)
+                const i = Math.min(ys.length - 2, Math.floor(f))
+                return ys[i] + (ys[i + 1] - ys[i]) * (f - i)
+            }
             if (fx <= keys[0].x)
                 return keys[0].y
             for (let i = 0; i + 1 < keys.length; ++i)
@@ -1072,7 +1083,15 @@ Item {
                 }
             return keys[keys.length - 1].y
         }
-        function repaint() { if (lineLoader.item) lineLoader.item.requestPaint() }
+        // Once per change, however many of keys, level and size moved with it.
+        function repaint() { Qt.callLater(redraw) }
+        function redraw() {
+            curve = keys.length > 0 && visible && clipItem.band
+                    ? timeline.bandCurve(clipItem.clipId, Math.max(8, Math.min(1024, Math.round(width / 3)))) : null
+            if (lineLoader.item)
+                lineLoader.item.requestPaint()
+        }
+        onVisibleChanged: if (visible) repaint()
         // A band position as the value it stands for.
         function label(v) {
             const kind = clipItem.band ? clipItem.band.kind : ""
@@ -1119,7 +1138,12 @@ Item {
                 ctx.lineWidth = 1
                 ctx.beginPath()
                 const k = rubber.keys
-                if (k.length === 0) {
+                const ys = rubber.curve && rubber.curve.ys ? rubber.curve.ys : null
+                if (k.length > 0 && ys && ys.length > 1) {
+                    ctx.moveTo(0, (1 - ys[0]) * height)
+                    for (let i = 1; i < ys.length; ++i)
+                        ctx.lineTo(i / (ys.length - 1) * width, (1 - ys[i]) * height)
+                } else if (k.length === 0) {
                     const y = Math.round((1 - rubber.level) * height) + 0.5
                     ctx.moveTo(0, y)
                     ctx.lineTo(width, y)
@@ -1245,6 +1269,77 @@ Item {
                 }
             }
             onCanceled: if (segment.length > 0) { segment = []; timeline.endGesture() }
+        }
+        // Bezier handles on the picked Bezier keys, as Premiere shows them on
+        // the timeline: drag one to bend the curve, Ctrl to move that side
+        // alone. Keyed by count, so an edit mid-drag keeps the handle under
+        // the pointer (a new list would rebuild it).
+        readonly property var handleKeys: {
+            if (!curve || !curve.keys || grouping || !Ui.selectedKeys.some(k => k.band && k.clipId === clipItem.clipId))
+                return []
+            return curve.keys.filter(k => k.handles && picked(k))
+        }
+        Repeater {
+            model: rubber.handleKeys.length * 2
+            Item {
+                id: handle
+                objectName: "bandHandle"
+                required property int index
+                readonly property var key: rubber.handleKeys[Math.floor(index / 2)] || null
+                readonly property bool outSide: index % 2 === 1
+                readonly property bool shown: !!key && (outSide ? key.outX !== undefined : key.inX !== undefined)
+                visible: shown
+                readonly property real kx: key ? key.x * rubber.width : 0
+                readonly property real ky: key ? (1 - key.y) * rubber.height : 0
+                readonly property real hx: shown ? (outSide ? key.outX : key.inX) * rubber.width : kx
+                readonly property real hy: shown ? (1 - Math.max(-0.5, Math.min(1.5, outSide ? key.outY : key.inY))) * rubber.height : ky
+                z: 2
+                // The arm, key to handle.
+                Rectangle {
+                    x: handle.kx
+                    y: handle.ky
+                    width: Math.hypot(handle.hx - handle.kx, handle.hy - handle.ky)
+                    height: 1
+                    transformOrigin: Item.TopLeft
+                    rotation: Math.atan2(handle.hy - handle.ky, handle.hx - handle.kx) * 180 / Math.PI
+                    color: Style.accent
+                    antialiasing: true
+                }
+                Rectangle {
+                    objectName: "bandHandleDot"
+                    x: handle.hx - 3.5
+                    y: handle.hy - 3.5
+                    width: 7
+                    height: 7
+                    radius: 3.5
+                    color: handleMouse.pressed ? "white" : Style.accent
+                    border.color: "#202020"
+                    MouseArea {
+                        id: handleMouse
+                        anchors.fill: parent
+                        anchors.margins: -3
+                        cursorShape: Qt.SizeAllCursor
+                        preventStealing: true
+                        property real keyFrame
+                        onPressed: {
+                            Ui.activePanel = "timeline"
+                            keyFrame = handle.key.frame
+                            timeline.beginGesture()
+                        }
+                        onPositionChanged: (event) => {
+                            if (!pressed)
+                                return
+                            const p = mapToItem(rubber, event.x, event.y)
+                            const frame = clipItem.start + p.x / Math.max(1, rubber.width) * clipItem.length
+                            timeline.setBandHandle(clipItem.clipId, keyFrame, handle.outSide, frame, 1 - p.y / Math.max(1, rubber.height),
+                                                   (event.modifiers & Qt.ControlModifier) !== 0)
+                            panel.showHint(rubber.label(1 - p.y / Math.max(1, rubber.height)), rubber, p.x, p.y)
+                        }
+                        onReleased: { panel.hint = ""; timeline.endGesture() }
+                        onCanceled: { panel.hint = ""; timeline.endGesture() }
+                    }
+                }
+            }
         }
         Repeater {
             model: rubber.keys

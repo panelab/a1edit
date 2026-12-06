@@ -904,6 +904,14 @@ public:
     // `toFrame`: splits, moves, or joins halves; `whole` moves the pair.
     // The dragged half's new time, -1 when nothing was there.
     Q_INVOKABLE double dragSpeedKey(int id, double time, double toFrame, bool whole);
+    // The band's line as the value moves, `samples` evenly along the clip
+    // (band units, 0..1), and its keys with their Bezier handles where the
+    // line draws them: {ys, keys: [{frame, x, y, interpolation, handles,
+    // inX, inY, outX, outY}]}.
+    Q_INVOKABLE QVariantMap bandCurve(int id, int samples) const;
+    // A band key's Bezier handle (`outSide` or in) dragged to (handleFrame,
+    // handleBand). Unbroken, the other side turns with it, as Premiere's.
+    Q_INVOKABLE bool setBandHandle(int id, double keyFrame, bool outSide, double handleFrame, double handleBand, bool broken);
     // What a clip's rubber band edits: effect type, param key and kind
     // ("opacity", "volume" or "speed"), with the value <-> 0..1 mapping.
     struct BandTarget {
