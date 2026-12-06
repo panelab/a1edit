@@ -85,6 +85,7 @@
 #include "trimcursors.h"
 #include <QQuickItem>
 #include "motionblur.h"
+#include "pixelblur.h"
 #include "typewriterfx.h"
 #include "expressions.h"
 #include "curves.h"
@@ -121,6 +122,7 @@
 #include <QSysInfo>
 #include "screenfx.h"
 #include "screentools.h"
+#include "clicksound.h"
 #include "recorder.h"
 #include "globalshortcut.h"
 #include "loopback.h"
@@ -129,6 +131,10 @@
 #include "timelinestate.h"
 #include "transitions.h"
 #include "fx_modern.h"
+namespace particlesref {
+// The Particles drawer before A1 82 (tests/particles_reference.cpp).
+QImage drawParticles(const Effect &effect, const layerfx::Context &context, QSize pixels);
+}
 #include "translator.h"
 #include "keymap.h"
 #include "keywatch.h"
@@ -15193,6 +15199,315 @@ private slots:
                  Compositor::flatten(compositor.layers(state, 12, 1.0), QSize(320, 180)));
     }
 
+    // Projects saved before the emitter and particle shapes existed (A1 82)
+    // draw exactly what they drew then: each type, at several moments and
+    // settings, against the drawer as it was (tests/particles_reference.cpp).
+    void particlesDrawAsBefore()
+    {
+        const QList<QVariantMap> variants{
+            {},
+            {{"wind", 40}, {"gravity", -30}, {"direction", 25}},
+            {{"birthRate", 450}, {"size", 180}, {"sizeRandom", 100}, {"spread", 300}},
+            {{"speed", 260}, {"lifetime", 40}, {"fadeIn", 0}, {"fadeOut", 0}, {"seed", 17}},
+            {{"colorRandom", 70}, {"softness", 60}, {"opacity", 55}, {"color", QString("#ff8040")}}};
+        for (int type = 0; type <= 5; ++type)
+            for (int v = 0; v < variants.size(); ++v)
+                for (const double seconds : {0.0, 0.4, 2.5, 7.77, 61.3}) {
+                    Effect effect = effects::make("particles");
+                    effect.params["type"] = Param{double(type), {}};
+                    for (auto it = variants[v].begin(); it != variants[v].end(); ++it)
+                        if (it.value().typeId() == QMetaType::QString)
+                            effect.strings[it.key()] = it.value();
+                        else
+                            effect.params[it.key()] = Param{it.value().toDouble(), {}};
+                    layerfx::Context context;
+                    context.frame = QSizeF(320, 180);
+                    context.seconds = seconds;
+                    // Big enough once in a while to be drawn tile by tile
+                    // across the cores, which must come out the same too.
+                    QList<QSize> sizes{QSize(320, 180), QSize(533, 300)};
+                    if ((v == 0 || v == 2) && (seconds == 2.5 || seconds == 61.3))
+                        sizes << QSize(1920, 1080);
+                    for (const QSize size : sizes) {
+                        const QImage now = layerfx::drawParticles(effect, context, size);
+                        const QImage then = particlesref::drawParticles(effect, context, size);
+                        QVERIFY2(now == then, qPrintable(QString("type %1, variant %2, %3 s, %4 wide").arg(type).arg(v).arg(seconds).arg(size.width())));
+                    }
+                }
+    }
+
+    // Milliseconds per Particles frame, the drawer before A1 82 against the
+    // one now, per type and per particle shape, at 1080p and 4K, Birth Rate
+    // 100% and 1000% (the fastest of several moments). Only with
+    // A1EDIT_BENCH set: it prints a table and checks nothing.
+    void particlesBenchmark()
+    {
+        if (qEnvironmentVariableIsEmpty("A1EDIT_BENCH"))
+            QSKIP("set A1EDIT_BENCH to time Particles");
+        QTemporaryDir dir;
+        QImage blob(256, 256, QImage::Format_ARGB32_Premultiplied);
+        blob.fill(Qt::transparent);
+        {
+            QPainter painter(&blob);
+            QRadialGradient g(128, 128, 128);
+            g.setColorAt(0, Qt::white);
+            g.setColorAt(1, Qt::transparent);
+            painter.fillRect(blob.rect(), g);
+        }
+        const QString sprite = dir.filePath("blob.png");
+        blob.save(sprite);
+        auto time = [](auto draw, const Effect &effect, QSize size) -> double {
+            QList<double> ms;
+            const int runs = size.width() > 2000 ? 9 : 15;
+            for (int i = 0; i <= runs; ++i) {
+                layerfx::Context context;
+                context.frame = QSizeF(1920, 1080);
+                context.scale = size.width() / 1920.0;
+                context.seconds = 3.0 + i * 0.37;
+                QElapsedTimer timer;
+                timer.start();
+                const QImage image = draw(effect, context, size);
+                if (i > 0) // the first warms the caches
+                    ms << timer.nsecsElapsed() / 1e6;
+                if (image.isNull())
+                    return -1;
+            }
+            std::sort(ms.begin(), ms.end());
+            return ms.first(); // the fastest: other work on the machine only ever adds
+        };
+        const QStringList types{"Snow", "Rain", "Sparks", "Dust", "Bokeh", "Custom"};
+        const QStringList shapes{"Dot", "Square", "Star", "Ring", "Triangle", "Streak", "Sprite"};
+        QString table = "\n| Case | Rate | 1080p before | 1080p now | 4K before | 4K now |\n|---|---|---|---|---|---|\n";
+        for (const double rate : {100.0, 1000.0}) {
+            for (int type = 0; type < types.size(); ++type) {
+                Effect effect = effects::make("particles");
+                effect.params["type"] = Param{double(type), {}};
+                effect.params["birthRate"] = Param{rate, {}};
+                table += QString("| %1 (Dot) | %2%").arg(types[type]).arg(rate);
+                for (const QSize size : {QSize(1920, 1080), QSize(3840, 2160)})
+                    table += QString(" | %1 | %2").arg(time(particlesref::drawParticles, effect, size), 0, 'f', 2)
+                                 .arg(time(layerfx::drawParticles, effect, size), 0, 'f', 2);
+                table += " |\n";
+            }
+            for (int shape = 1; shape < shapes.size(); ++shape) {
+                Effect effect = effects::make("particles");
+                effect.params["birthRate"] = Param{rate, {}};
+                effect.params["shape"] = Param{double(shape), {}};
+                effect.params["rotationSpeed"] = Param{90, {}};
+                effect.strings["sprite"] = sprite;
+                Effect dots = effects::make("particles");
+                dots.params["birthRate"] = Param{rate, {}};
+                table += QString("| Snow, %1 | %2%").arg(shapes[shape]).arg(rate);
+                for (const QSize size : {QSize(1920, 1080), QSize(3840, 2160)})
+                    table += QString(" | %1 | %2").arg(time(particlesref::drawParticles, dots, size), 0, 'f', 2)
+                                 .arg(time(layerfx::drawParticles, effect, size), 0, 'f', 2);
+                table += " |\n";
+            }
+        }
+        for (const int emitter : {1, 2, 3, 4, 5}) {
+            Effect effect = effects::make("particles");
+            effect.params["type"] = Param{5, {}};
+            effect.params["emitter"] = Param{double(emitter), {}};
+            table += QString("| Custom, emitter %1 | 100%").arg(emitter);
+            for (const QSize size : {QSize(1920, 1080), QSize(3840, 2160)})
+                table += QString(" | - | %1").arg(time(layerfx::drawParticles, effect, size), 0, 'f', 2);
+            table += " |\n";
+        }
+        qInfo().noquote() << table;
+    }
+
+    // The emitter: particles born at a point, along a line, in a box or on a
+    // ring land only there (held still, so where they were born is where
+    // they are drawn); a burst is born all at once at its time and gone
+    // after its lifetime, again at each repeat.
+    void particlesFromAnEmitter()
+    {
+        auto lit = [](const QImage &image) {
+            QVector<QPoint> points;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    if (qAlpha(image.pixel(x, y)) > 24)
+                        points << QPoint(x, y);
+            return points;
+        };
+        auto still = [](int emitter) {
+            Effect effect = effects::make("particles");
+            effect.params["type"] = Param{5, {}};
+            effect.params["speed"] = Param{0, {}};
+            effect.params["size"] = Param{300, {}};
+            effect.params["emitter"] = Param{double(emitter), {}};
+            effect.params["emitterX"] = Param{200, {}};
+            effect.params["emitterY"] = Param{100, {}};
+            effect.params["emitterWidth"] = Param{60, {}};
+            effect.params["emitterHeight"] = Param{40, {}};
+            return effect;
+        };
+        layerfx::Context context;
+        context.frame = QSizeF(320, 180);
+        context.seconds = 3;
+        const QSize size(320, 180);
+
+        QVector<QPoint> points = lit(layerfx::drawParticles(still(1), context, size));
+        QVERIFY(points.size() > 4);
+        for (const QPoint &p : points)
+            QVERIFY2(std::hypot(p.x() + 0.5 - 200, p.y() + 0.5 - 100) < 5, qPrintable(QString("%1,%2").arg(p.x()).arg(p.y())));
+
+        points = lit(layerfx::drawParticles(still(3), context, size));
+        int left = 320, right = 0, top = 180, bottom = 0;
+        for (const QPoint &p : points) {
+            QVERIFY2(p.x() >= 166 && p.x() <= 233 && p.y() >= 76 && p.y() <= 123, qPrintable(QString("%1,%2").arg(p.x()).arg(p.y())));
+            left = std::min(left, p.x()), right = std::max(right, p.x()), top = std::min(top, p.y()), bottom = std::max(bottom, p.y());
+        }
+        QVERIFY(right - left > 45 && bottom - top > 28);
+
+        points = lit(layerfx::drawParticles(still(5), context, size));
+        QVERIFY(points.size() > 20);
+        for (const QPoint &p : points) {
+            // On the ellipse 60 x 40 round (200, 100), give or take a dot.
+            const double ex = (p.x() + 0.5 - 200) / 30, ey = (p.y() + 0.5 - 100) / 20;
+            QVERIFY2(std::abs(std::hypot(ex, ey) - 1) < 0.25, qPrintable(QString("%1,%2").arg(p.x()).arg(p.y())));
+        }
+
+        // A line turned upright by its angle.
+        Effect line = still(2);
+        line.params["emitterAngle"] = Param{90, {}};
+        points = lit(layerfx::drawParticles(line, context, size));
+        top = 180, bottom = 0;
+        for (const QPoint &p : points) {
+            QVERIFY2(std::abs(p.x() + 0.5 - 200) < 5, qPrintable(QString("%1,%2").arg(p.x()).arg(p.y())));
+            top = std::min(top, p.y()), bottom = std::max(bottom, p.y());
+        }
+        QVERIFY(bottom - top > 45);
+
+        // Moving from the point: Direction and Speed apply from there (Custom
+        // falls; heading 90 sends it right).
+        Effect moving = still(1);
+        moving.params["speed"] = Param{100, {}};
+        moving.params["direction"] = Param{-90, {}};
+        moving.params["spread"] = Param{0, {}};
+        points = lit(layerfx::drawParticles(moving, context, size));
+        QVERIFY(points.size() > 4);
+        for (const QPoint &p : points)
+            QVERIFY2(p.x() >= 197 && std::abs(p.y() + 0.5 - 100) < 5, qPrintable(QString("%1,%2").arg(p.x()).arg(p.y())));
+
+        // A burst at one second: nothing before, all of it just after, none
+        // once its lifetime (Custom's five seconds) is over; with a repeat
+        // every two seconds it comes back.
+        Effect burst = still(1);
+        burst.params["birthMode"] = Param{1, {}};
+        burst.params["burstTime"] = Param{1, {}};
+        burst.params["fadeIn"] = Param{0, {}};
+        context.seconds = 0.95;
+        QVERIFY(lit(layerfx::drawParticles(burst, context, size)).isEmpty());
+        context.seconds = 1.05;
+        const int born = lit(layerfx::drawParticles(burst, context, size)).size();
+        QVERIFY(born > 4);
+        context.seconds = 6.5;
+        QVERIFY(lit(layerfx::drawParticles(burst, context, size)).isEmpty());
+        burst.params["burstRepeat"] = Param{2, {}};
+        QVERIFY(!lit(layerfx::drawParticles(burst, context, size)).isEmpty());
+        // A burst over the whole frame, not from an emitter, works the same.
+        burst.params["emitter"] = Param{0, {}};
+        context.seconds = 0.95;
+        QVERIFY(lit(layerfx::drawParticles(burst, context, size)).isEmpty());
+        context.seconds = 1.05;
+        QVERIFY(lit(layerfx::drawParticles(burst, context, size)).size() > 20);
+
+        // The emitter is a point the Program Monitor drags, and it keeps its
+        // place in the frame on any sequence size.
+        QCOMPARE(layerfx::pointKeys("particles"), QStringList{"emitterX,emitterY"});
+        Effect fitted = effects::make("particles");
+        layerfx::fitDefaults(fitted, QSizeF(3840, 2160));
+        QCOMPARE(fitted.param("emitterX", 0), 1920.0);
+        QCOMPARE(fitted.param("emitterWidth", 0), 800.0);
+    }
+
+    // Each particle shape draws, the same every time and unlike the dots;
+    // shapes and pictures turn with Rotation. A sprite is read from disk
+    // once, keeps its own colors unless tinted, and a missing one leaves
+    // the dots.
+    void particleShapesAndSprites()
+    {
+        layerfx::Context context;
+        context.frame = QSizeF(320, 180);
+        context.seconds = 2.5;
+        const QSize size(320, 180);
+        Effect base = effects::make("particles");
+        base.params["type"] = Param{5, {}};
+        base.params["size"] = Param{500, {}};
+        const QImage dots = layerfx::drawParticles(base, context, size);
+        for (int shape = 1; shape <= 5; ++shape) {
+            Effect effect = base;
+            effect.params["shape"] = Param{double(shape), {}};
+            const QImage a = layerfx::drawParticles(effect, context, size);
+            QCOMPARE(layerfx::drawParticles(effect, context, size), a);
+            QVERIFY2(a != dots, qPrintable(QString::number(shape)));
+            int count = 0;
+            for (int y = 0; y < a.height(); ++y)
+                for (int x = 0; x < a.width(); ++x)
+                    count += qAlpha(a.pixel(x, y)) > 64;
+            QVERIFY2(count > 100, qPrintable(QString("shape %1: %2").arg(shape).arg(count)));
+            if (shape <= 4) {
+                effect.params["rotation"] = Param{30, {}};
+                QVERIFY2(layerfx::drawParticles(effect, context, size) != a, qPrintable(QString::number(shape)));
+            }
+        }
+
+        QTemporaryDir dir;
+        QImage red(24, 24, QImage::Format_ARGB32);
+        red.fill(QColor(255, 0, 0));
+        QImage white(24, 24, QImage::Format_ARGB32);
+        white.fill(Qt::white);
+        QVERIFY(red.save(dir.filePath("red.png")));
+        QVERIFY(white.save(dir.filePath("white.png")));
+        Effect sprite = base;
+        sprite.params["shape"] = Param{6, {}};
+        sprite.params["rotationSpeed"] = Param{45, {}};
+        sprite.strings["sprite"] = dir.filePath("red.png");
+        const int decodes = layerfx::particleSpriteDecodes();
+        const QImage reds = layerfx::drawParticles(sprite, context, size);
+        context.seconds = 2.6;
+        layerfx::drawParticles(sprite, context, size);
+        context.seconds = 2.5;
+        QCOMPARE(layerfx::drawParticles(sprite, context, size), reds);
+        QCOMPARE(layerfx::particleSpriteDecodes(), decodes + 1);
+        int solid = 0;
+        for (int y = 0; y < reds.height(); ++y)
+            for (int x = 0; x < reds.width(); ++x) {
+                const QColor c = QColor::fromRgba(reds.pixel(x, y));
+                if (c.alpha() > 250) {
+                    ++solid;
+                    QVERIFY2(c.red() > 240 && c.green() < 10 && c.blue() < 10, qPrintable(c.name()));
+                }
+            }
+        QVERIFY(solid > 50);
+        // Tinted by Color: a white picture comes out green.
+        sprite.strings["sprite"] = dir.filePath("white.png");
+        sprite.strings["color"] = QString("#00ff00");
+        sprite.params["spriteTint"] = Param{1, {}};
+        const QImage greens = layerfx::drawParticles(sprite, context, size);
+        solid = 0;
+        for (int y = 0; y < greens.height(); ++y)
+            for (int x = 0; x < greens.width(); ++x) {
+                const QColor c = QColor::fromRgba(greens.pixel(x, y));
+                if (c.alpha() > 250) {
+                    ++solid;
+                    QVERIFY2(c.green() > 240 && c.red() < 10, qPrintable(c.name()));
+                }
+            }
+        QVERIFY(solid > 50);
+        // A sprite that isn't there: the dots, rather than nothing.
+        sprite.strings["sprite"] = dir.filePath("gone.png");
+        sprite.strings["color"] = QString("#ffffff");
+        QVERIFY(layerfx::drawParticles(sprite, context, size) != QImage(size, QImage::Format_RGBA8888_Premultiplied));
+        int any = 0;
+        const QImage fallback = layerfx::drawParticles(sprite, context, size);
+        for (int y = 0; y < fallback.height(); ++y)
+            for (int x = 0; x < fallback.width(); ++x)
+                any += qAlpha(fallback.pixel(x, y)) > 64;
+        QVERIFY(any > 100);
+    }
+
     void glowAndParticlesOnBothRenderers()
     {
         if (m_colors.isEmpty())
@@ -17984,6 +18299,197 @@ private slots:
         QCOMPARE(again.size(), 1);
         QCOMPARE(again[0].analysis, missing[0].analysis);
         QVERIFY(again[0].output != missing[0].output);
+        Compositor::setCacheDirectory(previous);
+    }
+
+    void pixelMotionBlurMath()
+    {
+        // 180 degrees: half a sequence frame, counted in source frames.
+        QCOMPARE(pixelblur::exposure(180, 60, 24, 1), 1.25);
+        QCOMPARE(pixelblur::exposure(180, 60, 60, 1), 0.5);
+        QCOMPARE(pixelblur::exposure(360, 60, 30, 2), 4.0);
+        QCOMPARE(pixelblur::exposure(180, 60, 30, -1), 1.0); // reversed clips blur alike
+        QCOMPARE(pixelblur::exposure(0, 60, 24, 1), 0.0);
+        QCOMPARE(pixelblur::exposure(720, 240, 24, 4), 8.0); // capped
+        QCOMPARE(pixelblur::exposure(180, 0, 24, 1), 0.0);   // not probed yet
+        // Motion is measured about 480 pixels across at Medium, whatever the size.
+        QCOMPARE(pixelblur::analysisFactor(1920, 1), 4);
+        QCOMPARE(pixelblur::analysisFactor(3840, 1), 8);
+        QCOMPARE(pixelblur::analysisFactor(3840, 0), 16);
+        QCOMPARE(pixelblur::analysisFactor(1920, 2), 2);
+        QCOMPARE(pixelblur::analysisFactor(320, 1), 1);
+
+        // A random texture moved 6 right and 3 up is found as that move.
+        const int w = 256, h = 160;
+        QByteArray a(w * h, 0), b(w * h, 0);
+        quint32 seed = 1;
+        for (int i = 0; i < w * h; ++i) {
+            seed = seed * 1664525u + 1013904223u;
+            a[i] = char(seed >> 24);
+        }
+        // Smooth it a little, as real pictures are.
+        for (int pass = 0; pass < 2; ++pass)
+            for (int y = 0; y < h; ++y)
+                for (int x = 1; x < w; ++x)
+                    a[y * w + x] = char((uchar(a[y * w + x]) + uchar(a[y * w + x - 1])) / 2);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                b[y * w + x] = a[std::clamp(y + 3, 0, h - 1) * w + std::clamp(x - 6, 0, w - 1)];
+        const pixelblur::Gray ga = pixelblur::downsample(a.constData(), w, h, 1, 8, 1);
+        const pixelblur::Gray gb = pixelblur::downsample(b.constData(), w, h, 1, 8, 1);
+        const pixelblur::Field field = pixelblur::motion(ga, gb, 1);
+        float mx = 0, my = 0;
+        field.at(w / 2, h / 2, &mx, &my);
+        QVERIFY2(std::abs(mx - 6) < 0.6 && std::abs(my + 3) < 0.6, qPrintable(QString("%1 %2").arg(mx).arg(my)));
+        // Found the same way at a quarter size, in full-size pixels.
+        const pixelblur::Field coarse = pixelblur::motion(pixelblur::downsample(a.constData(), w, h, 1, 8, 2),
+                                                          pixelblur::downsample(b.constData(), w, h, 1, 8, 2), 2);
+        coarse.at(w / 2, h / 2, &mx, &my);
+        QVERIFY2(std::abs(mx - 6) < 1.2 && std::abs(my + 3) < 1.2, qPrintable(QString("%1 %2").arg(mx).arg(my)));
+
+        // A one-pixel line moving 8 pixels a frame, shutter open a whole
+        // frame: spread over about 8 pixels, its brightness kept.
+        QByteArray line(w * h, 0), blurred(w * h, 0);
+        for (int y = 0; y < h; ++y)
+            line[y * w + 100] = char(240);
+        pixelblur::Field move;
+        move.cols = move.rows = 1;
+        move.dx = {8};
+        move.dy = {0};
+        pixelblur::blurPlane(reinterpret_cast<const uchar *>(line.constData()), reinterpret_cast<uchar *>(blurred.data()),
+                             w, h, w, move, move.negated(), 1.0, 32, 1.0);
+        int lit = 0, total = 0;
+        for (int x = 0; x < w; ++x) {
+            const int v = uchar(blurred[80 * w + x]);
+            total += v;
+            lit += v > 0;
+        }
+        QVERIFY2(lit >= 7 && lit <= 10, qPrintable(QString::number(lit)));
+        QVERIFY2(std::abs(total - 240) < 40, qPrintable(QString::number(total)));
+        // Still pixels come through unchanged.
+        pixelblur::Field still = move;
+        still.dx = {0};
+        pixelblur::blurPlane(reinterpret_cast<const uchar *>(line.constData()), reinterpret_cast<uchar *>(blurred.data()),
+                             w, h, w, still, still, 1.0, 32, 1.0);
+        QCOMPARE(blurred, line);
+    }
+
+    void pixelMotionBlurQueue()
+    {
+        // Owned renders: the newest setting replaces the last, waits for the
+        // setting to rest, and goes when its effect does.
+        MediaJobs *jobs = MediaJobs::instance();
+        const QString folder = m_media.filePath("pmbqueue");
+        MediaJob first = MediaJob::pixelBlur(folder + "/missing.mp4", 1.0, 1, 1);
+        first.output = folder + "/a.mp4";
+        first.owner = kPixelBlurOwner + "x|1";
+        MediaJob second = first;
+        second.output = folder + "/b.mp4";
+        jobs->request(first);
+        QCOMPARE(jobs->state(first.output), 0);
+        QVERIFY(jobs->hasOwned());
+        jobs->request(second);
+        QCOMPARE(jobs->state(first.output), -1);
+        QCOMPARE(jobs->state(second.output), 0);
+        jobs->retainOwners(kPixelBlurOwner, {kPixelBlurOwner + "x|1"});
+        QCOMPARE(jobs->state(second.output), 0);
+        jobs->retainOwners(kPixelBlurOwner, {});
+        QCOMPARE(jobs->state(second.output), -1);
+        QVERIFY(!jobs->hasOwned());
+    }
+
+    void pixelMotionBlurRendersInBackground()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString previous = Compositor::cacheDirectoryPath();
+        Compositor::setCacheDirectory(m_media.filePath("pmbcache"));
+        // A white square crossing black at 8 pixels a frame, 60 fps.
+        const QString moving = m_media.filePath("moving60.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i",
+                        "color=c=black:s=320x240:r=60:d=1[bg];color=c=white:s=40x40:r=60[sq];"
+                        "[bg][sq]overlay=x=20+t*480:y=100:shortest=1[out0]",
+                        "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p", moving}));
+        const MediaInfo info = MediaInfo::probe(moving);
+        QVERIFY(info.valid);
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(320, 240, 30, 1);
+        const int id = state.place(info, -1, -1, 0, 0, 3, false, true, false).first();
+        QVERIFY(state.addEffect(id, "pixelMotionBlur"));
+        QVector<MediaJob> missing = Compositor::missingJobs(single(state), 0, state.duration());
+        QCOMPARE(missing.size(), 1);
+        QCOMPARE(missing[0].kind, MediaJob::PixelBlur);
+        QVERIFY(missing[0].owner.startsWith(kPixelBlurOwner));
+        // The sequence's 180 degrees at 30 fps: one 60 fps frame of travel.
+        QCOMPARE(missing[0].exposure, 1.0);
+        // The monitors play it sharp under a banner until the render is ready.
+        RenderOptions monitor{false};
+        monitor.backgroundJobs = true;
+        Compositor live(monitor);
+        const FrameLayers waiting = live.layers(state, 10, 1.0);
+        QCOMPARE(waiting.layers.size(), 2);
+        QCOMPARE(waiting.layers.last().kind, Layer::Image);
+        MediaJobs::instance()->retainOwners(kPixelBlurOwner, {}); // the monitor's request, dropped
+        QString error;
+        QVERIFY2(MediaJobs::runNow(missing[0], [](double) { return true; }, &error), qPrintable(error));
+        const MediaInfo rendered = MediaInfo::probe(missing[0].output);
+        QVERIFY(rendered.valid);
+        QCOMPARE(rendered.fpsNum * info.fpsDen, info.fpsNum * rendered.fpsDen);
+        QVERIFY2(std::abs(rendered.durationUs - info.durationUs) < 40'000, qPrintable(QString::number(rendered.durationUs)));
+        const Compositor::MediaSource source = Compositor::mediaSource(state, *state.find(id));
+        QCOMPARE(source.path, missing[0].output);
+        QVERIFY(source.blurred);
+        QCOMPARE(live.layers(state, 10, 1.0).layers.size(), 1);
+        // The square's edges are smeared sideways only: count the grey
+        // columns across its middle row, and its top edge stays hard.
+        auto greys = [](const QImage &image, int y) {
+            int count = 0;
+            for (int x = 0; x < image.width(); ++x) {
+                const int v = qGray(image.pixel(x, y));
+                count += v > 40 && v < 215;
+            }
+            return count;
+        };
+        const qint64 at = 500'000 + 4000;
+        const QImage sharp = VideoDecoder(moving, false).frameAt(at);
+        const QImage soft = VideoDecoder(missing[0].output, false).frameAt(at);
+        QVERIFY(!sharp.isNull() && !soft.isNull());
+        QVERIFY2(greys(soft, 120) >= greys(sharp, 120) + 8, qPrintable(QString("%1 %2").arg(greys(soft, 120)).arg(greys(sharp, 120))));
+        QVERIFY2(qGray(soft.pixel(qBound(0, 20 + 240 + 20, 319), 90)) < 30, "blur leaked above the square");
+        // New settings, a new render; Use Sequence Shutter Angle follows
+        // Sequence Settings; switched off, nothing is asked for.
+        Effect *blur = state.find(id)->effect("pixelMotionBlur");
+        blur->params["samples"] = Param{0, {}};
+        QVector<MediaJob> again = Compositor::missingJobs(single(state), 0, state.duration());
+        QCOMPARE(again.size(), 1);
+        QVERIFY(again[0].output != missing[0].output);
+        blur->params["samples"] = Param{1, {}};
+        state.settings.shutterAngle = 360;
+        again = Compositor::missingJobs(single(state), 0, state.duration());
+        QCOMPARE(again.size(), 1);
+        QCOMPARE(again[0].exposure, 2.0);
+        blur->params["useSequence"] = Param{0, {}};
+        blur->params["shutterAngle"] = Param{180, {}};
+        QVERIFY(Compositor::missingJobs(single(state), 0, state.duration()).isEmpty());
+        blur->params["shutterAngle"] = Param{0, {}};
+        QVERIFY(Compositor::missingJobs(single(state), 0, state.duration()).isEmpty());
+        QCOMPARE(Compositor::mediaSource(state, *state.find(id)).path, moving);
+        blur->params["shutterAngle"] = Param{180, {}};
+        blur->enabled = false;
+        QVERIFY(Compositor::missingJobs(single(state), 0, state.duration()).isEmpty());
+        QVERIFY(pixelBlurOwners(single(state)).isEmpty());
+        blur->enabled = true;
+        QCOMPARE(pixelBlurOwners(single(state)).size(), 1);
+        // A clip at double speed keeps the shutter open over twice the travel.
+        QVERIFY(state.setSpeed({id}, 2.0, false, true));
+        again = Compositor::missingJobs(single(state), 0, state.duration());
+        QCOMPARE(again.size(), 1);
+        QCOMPARE(again[0].exposure, 2.0);
+        // Export makes what's missing first.
+        QFile::remove(missing[0].output);
+        QVERIFY(state.setSpeed({id}, 1.0, false, true));
+        QVERIFY(!exported(state, 0, 10, "pmb.mp4").isNull());
+        QVERIFY(QFileInfo::exists(missing[0].output));
         Compositor::setCacheDirectory(previous);
     }
 
@@ -26178,6 +26684,231 @@ private slots:
         QVERIFY(loaded.find(id)->item.contains("fxBypass"));
     }
 
+    // ---- Click sounds (clicksound.cpp) ---------------------------------------------
+
+    void clickSoundRenderIsSampleAccurate()
+    {
+        // Presses at 0.5 s and 1 s: each click's first sample lands on its
+        // sample exactly, at any block split, and nothing sounds between.
+        const QString packed = clicksound::encodeTimes({1.0, 0.5});
+        const auto ticks = clicksound::decodeTimes(packed);
+        QCOMPARE(int(ticks->size()), 2);
+        QCOMPARE((*ticks)[0], 50000u); // sorted, in 10 us ticks
+        QVERIFY(clicksound::decodeTimes(packed) == ticks); // cached
+        const int rate = 48000;
+        const auto first = [&](int block) {
+            std::vector<float> out(size_t(rate) * 2 * 2, 0.0f);
+            for (int at = 0; at < 2 * rate; at += block)
+                clicksound::render(*ticks, clicksound::Mechanical, rate, at, std::min(block, 2 * rate - at), out.data() + size_t(at) * 2);
+            QVector<int> starts;
+            for (int i = 0; i < 2 * rate; ++i)
+                if (out[size_t(i) * 2] != 0.0f && (i == 0 || out[size_t(i - 1) * 2] == 0.0f) && (starts.isEmpty() || i - starts.last() > 4000))
+                    starts.append(i);
+            return starts;
+        };
+        // The attack ramp starts at zero, so the first audible sample is the next.
+        QCOMPARE(first(512), (QVector<int>{rate / 2 + 1, rate + 1}));
+        QCOMPARE(first(777), first(512));
+        for (int s = 0; s < clicksound::SoundCount; ++s) {
+            const std::vector<float> &w = clicksound::waveform(s, rate);
+            float peak = 0;
+            for (const float v : w)
+                peak = std::max(peak, std::abs(v));
+            QVERIFY(w.size() > 500 && w.size() < 3000);
+            QVERIFY(std::abs(peak - 0.7f) < 1e-3);
+            QVERIFY(std::abs(w.back()) < 1e-3); // faded out, no click at its end
+        }
+    }
+
+    void clickSoundsClipAndUndo()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString media = m_media.filePath("clicks-recording.mp4");
+        QFile::remove(media);
+        QVERIFY(QFile::copy(m_colors, media));
+        screenfx::Sidecar data;
+        data.width = 640;
+        data.height = 480;
+        for (const double t : {0.5, 1.25, 2.0})
+            data.moves.append({t, 100, 100, 1, {}});
+        QVERIFY(screenfx::writeSidecar(media, data));
+        MediaPool pool;
+        Timeline timeline(&pool);
+        pool.load({media}, {});
+        const int id = timeline.placeMedia(media, 0).first().toInt();
+        ScreenTools tools(&timeline);
+        QVERIFY(tools.hasSidecar(id));
+        QVERIFY(!tools.hasClickSounds(id));
+        const int clipsBefore = int(timeline.state().clips.size());
+
+        // The command: one linked clip on a free audio track, as long as the recording.
+        QCOMPARE(tools.addClickSounds(id), 3);
+        const auto clicks = [&]() { return clicksound::clipFor(timeline.state(), id); };
+        QVERIFY(clicks());
+        const Clip *video = timeline.state().find(id);
+        QCOMPARE(clicks()->kind, QString("clicks"));
+        QVERIFY(!clicks()->video && clicks()->link == video->link && video->link != 0);
+        QVERIFY(clicks()->start == video->start && clicks()->duration == video->duration && clicks()->in == video->in);
+        for (const Clip &c : timeline.state().clips)
+            if (c.id != clicks()->id && c.track == clicks()->track)
+                QVERIFY(c.end() <= clicks()->start || c.start >= clicks()->end());
+        QCOMPARE(int(timeline.state().clips.size()), clipsBefore + 1);
+        // Again: the same clip, not a second one.
+        QCOMPARE(tools.addClickSounds(id), 3);
+        QCOMPARE(int(timeline.state().clips.size()), clipsBefore + 1);
+        // One undo step takes it away.
+        timeline.undo();
+        QVERIFY(!clicks());
+        QCOMPARE(int(timeline.state().clips.size()), clipsBefore);
+        timeline.redo();
+        QVERIFY(clicks());
+        // Linked, it moves with the recording.
+        QVERIFY(timeline.editWith("move", [&](TimelineState &s) { s.move(s.withLinked({id}), 7, 0); }));
+        QCOMPARE(clicks()->start, timeline.state().find(id)->start);
+        QVERIFY(tools.removeClickSounds(id));
+        QVERIFY(!clicks());
+
+        // Through Cursor and Clicks: the checkbox places it, Sound and
+        // Volume change it, and turning it off removes it, each one step.
+        QVERIFY(timeline.addEffect({id}, "cursorFx"));
+        int fx = -1;
+        for (int i = 0; i < timeline.state().find(id)->effects.size(); ++i)
+            if (timeline.state().find(id)->effects[i].type == "cursorFx")
+                fx = i;
+        QVERIFY(fx >= 0);
+        QVERIFY(!clicks()); // off by default
+        QVERIFY(timeline.setParam(id, fx, "clickSound", 1, 0));
+        QVERIFY(clicks());
+        QCOMPARE(clicks()->item.value("sound").toInt(), 0);
+        QVERIFY(timeline.setParam(id, fx, "clickSoundType", 2, 0));
+        QVERIFY(timeline.setParam(id, fx, "clickVolume", -20, 0));
+        QCOMPARE(clicks()->item.value("sound").toInt(), 2);
+        QCOMPARE(clicks()->effect("volume")->params.value("level").value, -20.0);
+        // The command on a clip with the effect goes through it, no duplicate.
+        QCOMPARE(tools.addClickSounds(id), 3);
+        QCOMPARE(int(std::count_if(timeline.state().clips.begin(), timeline.state().clips.end(), [](const Clip &c) { return c.kind == "clicks"; })), 1);
+        QVERIFY(timeline.setParam(id, fx, "clickSound", 0, 0));
+        QVERIFY(!clicks());
+        timeline.undo();
+        QVERIFY(clicks());
+        // A save and load keeps it, presses and all.
+        const TimelineState loaded = TimelineState::fromJson(timeline.state().toJson());
+        QVERIFY(clicksound::clipFor(loaded, id));
+        QCOMPARE(clicksound::clipFor(loaded, id)->item.value("clicks").toString(), clicks()->item.value("clicks").toString());
+        // Removing the effect takes the sound with it.
+        QVERIFY(timeline.removeEffect(id, fx));
+        QVERIFY(!clicks());
+        timeline.undo();
+        QVERIFY(clicks());
+
+        // The mix: with the recording's own sound muted, the clicks sound at
+        // the presses (shifted by the 7-frame move), sample-accurately, and
+        // follow a speed change.
+        const auto onsets = [&](TimelineState state) {
+            for (const Clip &c : state.clips)
+                if (!c.video && c.kind == "media")
+                    state.tracks[c.track].muted = true;
+            const int rate = TimelineState::defaultSampleRate;
+            const qint64 total = qint64(4 * rate);
+            std::vector<float> out(size_t(total) * 2);
+            Compositor compositor(RenderOptions{false});
+            for (qint64 at = 0; at < total; at += 1024)
+                compositor.mixAudio(state, at, int(std::min<qint64>(1024, total - at)), out.data() + at * 2);
+            QVector<double> starts;
+            qint64 last = -100000;
+            for (qint64 i = 0; i < total; ++i)
+                if (std::abs(out[size_t(i) * 2]) > 1e-6) {
+                    if (i - last > 4000)
+                        starts.append(double(i) / rate);
+                    last = i;
+                }
+            return starts;
+        };
+        const double shift = 7 / timeline.fps();
+        QVector<double> heard = onsets(timeline.state());
+        QCOMPARE(heard.size(), 3);
+        for (int i = 0; i < 3; ++i)
+            QVERIFY2(std::abs(heard[i] - (QVector<double>{0.5, 1.25, 2.0}[i] + shift)) < 2.5 / 48000, qPrintable(QString::number(heard[i])));
+        TimelineState fast = timeline.state();
+        QVERIFY(fast.setSpeed(fast.withLinked({id}), 2, false, false));
+        QCOMPARE(clicksound::clipFor(fast, id)->speed, 2.0);
+        heard = onsets(fast);
+        QCOMPARE(heard.size(), 3);
+        QVERIFY2(std::abs(heard[1] - (shift + 1.25 / 2)) < 3.0 / 48000, qPrintable(QString::number(heard[1])));
+    }
+
+    void clickSoundsHourLongRecordingBench()
+    {
+        // A one-hour recording with 5,000 presses: placing the clip, its
+        // undo, and what it adds to the mix (an audio block every 1024
+        // samples, as playback asks).
+        const QString media = m_media.filePath("hour-recording.mov"); // only its sidecar exists
+        screenfx::Sidecar data;
+        data.width = 1920;
+        data.height = 1080;
+        // The cursor at 30 Hz for the hour, as the recorder writes it.
+        for (int i = 0; i < 3600 * 30; ++i)
+            data.moves.append({i / 30.0, 500.0 + i % 400, 500, 0, {}});
+        for (int i = 0; i < 5000; ++i)
+            data.moves.append({i * 0.72 + 0.1, 500, 500, 1, {}});
+        QVERIFY(screenfx::writeSidecar(media, data));
+        // Read once (the effect and the command's enabled check already
+        // have by the time the command runs); timed for the record.
+        QElapsedTimer cold;
+        cold.start();
+        QCOMPARE(screenfx::sidecar(media).clicks.size(), 5000);
+        const double readMs = cold.nsecsElapsed() / 1e6;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        int id = 0;
+        timeline.editWith("setup", [&](TimelineState &state) {
+            Clip clip;
+            clip.id = id = state.nextId++;
+            clip.path = media;
+            clip.track = 0;
+            clip.duration = qint64(3600 * state.fps());
+            clip.sourceUs = qint64(3600) * 1000000;
+            clip.effects = {effects::make("motion"), effects::make("opacity"), effects::make("timeRemap"), effects::make("cursorFx")};
+            state.clips.append(clip);
+        });
+        ScreenTools tools(&timeline);
+        QElapsedTimer clock;
+        clock.start();
+        QCOMPARE(tools.addClickSounds(id), 5000);
+        const double placeMs = clock.nsecsElapsed() / 1e6;
+        clock.restart();
+        timeline.undo();
+        const double undoMs = clock.nsecsElapsed() / 1e6;
+        QVERIFY(!tools.hasClickSounds(id));
+        timeline.redo();
+        QVERIFY(tools.hasClickSounds(id));
+
+        // 60 one-second stretches spread over the hour.
+        const auto mixCost = [&](const TimelineState &state) {
+            Compositor compositor(RenderOptions{false});
+            std::vector<float> out(2048);
+            const int rate = TimelineState::defaultSampleRate;
+            QElapsedTimer t;
+            t.start();
+            for (int s = 0; s < 60; ++s)
+                for (qint64 at = qint64(s) * 60 * rate; at < qint64(s) * 60 * rate + rate; at += 1024)
+                    compositor.mixAudio(state, at, 1024, out.data());
+            return t.nsecsElapsed() / 1e3 / 60; // microseconds per second of audio
+        };
+        TimelineState with = timeline.state();
+        TimelineState without = with;
+        without.clips.removeIf([](const Clip &c) { return c.kind == "clicks"; });
+        mixCost(with); // warm up: the sound and the decoded presses are made once
+        const double withUs = mixCost(with), withoutUs = mixCost(without);
+        qInfo("click sounds, 1 h / 5,000 presses: sidecar first read %.1f ms, place %.2f ms, undo %.2f ms, mix %.1f us/s with, %.1f us/s "
+              "without (%.4f%% of a core)",
+              readMs, placeMs, undoMs, withUs, withoutUs, (withUs - withoutUs) / 1e4);
+        QVERIFY2(placeMs < 50, qPrintable(QString::number(placeMs)));
+        QVERIFY2(undoMs < 50, qPrintable(QString::number(undoMs)));
+        QVERIFY2(withUs - withoutUs < 2000, qPrintable(QString::number(withUs - withoutUs))); // under 0.2% of a core
+    }
+
 
     // ---- Agent control, transcription and animated captions (speech) --------
 
@@ -26259,6 +26990,44 @@ private slots:
             names.insert(name);
             QVERIFY(QRegularExpression("^[A-Za-z0-9_-]{1,64}$").match(name).hasMatch());
         }
+    }
+
+    // An effect's text settings through the agent tools: Particles' Sprite
+    // by path, a color, and what isn't a setting or a file turned away.
+    void agentSetsEffectStrings()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        speechTimeline(timeline, "/nowhere/talk.wav", 300);
+        int video = -1;
+        for (const Clip &c : timeline.state().clips)
+            if (c.video)
+                video = c.id;
+        QVERIFY(video >= 0);
+        QVERIFY(timeline.addEffect({video}, "particles"));
+        const int index = int(timeline.state().find(video)->effects.size()) - 1;
+        QCOMPARE(timeline.state().find(video)->effects[index].type, QString("particles"));
+        QTemporaryDir dir;
+        QImage picture(8, 8, QImage::Format_ARGB32);
+        picture.fill(Qt::white);
+        QVERIFY(picture.save(dir.filePath("flake.png")));
+        agent::Context context;
+        context.timeline = &timeline;
+        context.pool = &pool;
+        auto &registry = agent::Registry::instance();
+        agent::Outcome o = registry.call(context, "effect_setString",
+                                         {{"clip", video}, {"effect", index}, {"key", "sprite"}, {"value", dir.filePath("flake.png")}});
+        QVERIFY2(o.ok, qPrintable(o.error));
+        QCOMPARE(timeline.state().find(video)->effects[index].strings.value("sprite").toString(), dir.filePath("flake.png"));
+        o = registry.call(context, "effect_setParam", {{"clip", video}, {"effect", index}, {"param", "shape"}, {"value", 6}});
+        QVERIFY2(o.ok, qPrintable(o.error));
+        o = registry.call(context, "effect_setString", {{"clip", video}, {"effect", index}, {"key", "color"}, {"value", "#ff0000"}});
+        QVERIFY2(o.ok, qPrintable(o.error));
+        QCOMPARE(timeline.state().find(video)->effects[index].strings.value("color").toString(), QString("#ff0000"));
+        o = registry.call(context, "effect_setString", {{"clip", video}, {"effect", index}, {"key", "sprite"}, {"value", dir.filePath("none.png")}});
+        QVERIFY(!o.ok);
+        o = registry.call(context, "effect_setString", {{"clip", video}, {"effect", index}, {"key", "nonsense"}, {"value", "x"}});
+        QVERIFY(!o.ok);
     }
 
     // One request is one undo step named for the agent; a dry run reports

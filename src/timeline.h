@@ -130,6 +130,14 @@ public:
 
     const TimelineState &state() const { return m_state; }
     SequenceSet scene() const;
+    // Pixel Motion Blur's status line in Effect Controls for clip `id`:
+    // {state, progress}, state one of off, idle (not asked for yet: the
+    // clip hasn't been shown), stabilizing (waits for Warp Stabilizer),
+    // waiting (queued, or letting a setting rest), rendering, ready, failed.
+    Q_INVOKABLE QVariantMap pixelBlurStatus(int id) const;
+    // Render Now: starts clip `id`'s render (or what it waits for) without
+    // waiting, retrying one that failed or was stopped.
+    Q_INVOKABLE bool renderPixelBlur(int id);
     QVector<SequenceEntry> library() const;
     int activeSequence() const { return m_active; }
     QString activeName() const;
@@ -462,7 +470,12 @@ public:
     // clips: {start, end}, or an empty map over a clip or past the last one.
     Q_INVOKABLE QVariantMap gapAt(int track, qint64 frame) const;
     Q_INVOKABLE bool liftInOut(bool extract);
-    Q_INVOKABLE bool addTransition(qint64 frame, bool video, bool audio, const QString &type = {}, qint64 frames = -1);
+    // At the cut nearest `frame` on the targeted tracks; with `useSelection`
+    // and clips selected, at every cut of those instead (Apply Default
+    // Transitions to Selection). Apply Video/Audio Transition (Cmd+D) and a
+    // double-click in Effects go by the playhead, as in Premiere.
+    Q_INVOKABLE bool addTransition(qint64 frame, bool video, bool audio, const QString &type = {}, qint64 frames = -1,
+                                   bool useSelection = true);
     Q_INVOKABLE bool applyTransitionToClip(int id, qint64 frame, const QString &type, qint64 frames = -1);
     Q_INVOKABLE bool removeTransitions();
     Q_INVOKABLE bool setClipTransition(int id, bool head, qint64 frames, const QString &type);
@@ -492,6 +505,11 @@ public:
     // its way, from the clips' own pictures when `actual`, else A and B
     // stand-ins: a PNG data URL.
     Q_INVOKABLE QString transitionPreview(int id, bool head, double at, bool actual) const;
+    // The same off the GUI thread: renders on a worker that keeps its
+    // decoders open (the call above opened both clips' files and decoded
+    // from a keyframe on every slider step, freezing the window on long-GOP
+    // media), newest request first; transitionPreviewReady() brings it back.
+    Q_INVOKABLE void requestTransitionPreview(int id, bool head, double at);
     // The Effects panel's hover preview (Premiere 27): an effect or
     // transition `at` 0..1 through its animation, 192 x 108 as a PNG data
     // URL, on built-in pictures or, with `clipId`, on that clip at `frame`
@@ -1398,6 +1416,7 @@ signals:
     void captionsChanged();
     void durationChanged();
     void duplicateMarkersChanged();
+    void transitionPreviewReady(int id, bool head, double at, const QString &url);
     void inOutChanged();
     void markersChanged();
     void masterVolumeChanged();

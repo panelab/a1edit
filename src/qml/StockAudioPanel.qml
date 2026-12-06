@@ -166,6 +166,34 @@ Rectangle {
             ScrollBar.vertical: PScrollBar {}
             WheelScroller {}
             onContentYChanged: if (panel.hasNext && !openverse.audioBusy && contentY + height > contentHeight - 120) panel.more()
+            footer: Item {
+                width: list.width
+                height: openverse.audioBusy && panel.items.length > 0 ? 40 : 0
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 8
+                    visible: parent.height > 0
+                    Spinner { size: 16; visible: parent.visible }
+                    Text { text: qsTr("Loading more…"); color: Style.textDim; font.pixelSize: Style.small; anchors.verticalCenter: parent.verticalCenter }
+                }
+            }
+            Column {
+                objectName: "stockAudioState"
+                parent: list // over the view, not scrolling with its content
+                anchors.centerIn: parent
+                width: Math.min(parent.width - 24, 280)
+                spacing: 10
+                visible: panel.items.length === 0 && (openverse.audioBusy || panel.message !== "")
+                Spinner { anchors.horizontalCenter: parent.horizontalCenter; size: 26; visible: openverse.audioBusy }
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    text: openverse.audioBusy ? (panel.query !== "" ? qsTr("Searching Openverse for “%1”…").arg(panel.query) : qsTr("Loading sounds…")) : panel.message
+                    color: Style.textDim
+                    font.pixelSize: Style.body
+                }
+            }
             delegate: Rectangle {
                 id: row
                 required property int index
@@ -177,10 +205,16 @@ Rectangle {
                 radius: 4
                 color: rowHover.hovered ? Style.hover : "transparent"
                 HoverHandler { id: rowHover }
+                // The preview is on its way (the sound is fetched before it plays).
+                readonly property bool buffering: panel.playingId === item.id
+                                                  && (player.mediaStatus === MediaPlayer.LoadingMedia || player.mediaStatus === MediaPlayer.BufferingMedia
+                                                      || player.mediaStatus === MediaPlayer.StalledMedia)
+                Spinner { anchors.centerIn: playButton; size: 16; visible: row.buffering; z: 2 }
                 IconButton {
                     id: playButton
                     x: 4
                     anchors.verticalCenter: parent.verticalCenter
+                    opacity: row.buffering ? 0 : 1
                     icon: row.playing ? "pause" : "play"
                     iconSize: 14
                     tip: row.playing ? qsTr("Pause") : qsTr("Play preview")
@@ -232,6 +266,7 @@ Rectangle {
                     anchors.rightMargin: 4
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 2
+                    Spinner { visible: row.loading; size: 14; anchors.verticalCenter: parent.verticalCenter }
                     Text { visible: row.loading; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Downloading…"); color: Style.textDim; font.pixelSize: Style.small }
                     IconButton { visible: !row.loading; icon: "plus"; iconSize: 12; tip: qsTr("Import into the project"); onClicked: panel.want(row.item, "import") }
                     IconButton { visible: !row.loading; icon: "insert"; iconSize: 12; tip: qsTr("Put at the playhead"); onClicked: panel.want(row.item, "insert") }
