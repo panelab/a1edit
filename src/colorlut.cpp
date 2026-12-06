@@ -1227,7 +1227,15 @@ void ColorOp::apply(float &r, float &g, float &b) const
             expose(r); expose(g); expose(b);
         }
         const float pivot = 0.5f + 0.4f * v[1];
-        const auto con = [&](float &c) { c = pivot + (c - pivot) * v[0]; };
+        // More contrast rolls the shadows off into black instead of
+        // clipping them: below the pivot a power curve with the same slope
+        // at the pivot, keeping black at black. Less contrast stays linear.
+        const auto con = [&](float &c) {
+            if (v[0] > 1 && c < pivot && pivot > 0)
+                c = pivot * std::pow(std::max(c, 0.0f) / pivot, v[0]);
+            else
+                c = pivot + (c - pivot) * v[0];
+        };
         con(r); con(g); con(b);
         // Each range's contrast turns about its own middle, as much as the
         // color belongs to the range.

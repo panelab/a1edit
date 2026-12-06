@@ -386,7 +386,7 @@ Premiere 27.0's Color Mode, which replaced the Lumetri panel workflow: the Clip 
 - [x] 289. Zones: Midtone zone
 - [x] 290. Zone-specific Exposure, Temperature, Balance and Saturation
 - [x] 291. Contrast as a 2D control: amount vertically, pivot horizontally
-- [ ] 292. Shadows roll off smoothly into black with Contrast
+- [x] 292. Shadows roll off smoothly into black with Contrast
 - [x] 293. Exposure control with Black tweak
 - [x] 294. Temperature control
 - [x] 295. Balance control (tint axis as a 2D control)
