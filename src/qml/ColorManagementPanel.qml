@@ -181,8 +181,18 @@ Item {
                 PCheckBox {
                     Layout.leftMargin: 14
                     text: qsTr("Enable Color Space Aware Effects")
+                    enabled: project.settings.colorManagementOff !== true
                     checked: project.settings.colorSpaceAwareEffects === true
                     onToggled: panel.setProject("colorSpaceAwareEffects", checked)
+                }
+                // Color management off entirely: every file's values pass
+                // through untouched (Preserve RGB on all of them).
+                PCheckBox {
+                    Layout.leftMargin: 14
+                    objectName: "cmOff"
+                    text: qsTr("Color Management Off (pass original values through)")
+                    checked: project.settings.colorManagementOff === true
+                    onToggled: panel.setProject("colorManagementOff", checked)
                 }
             }
 

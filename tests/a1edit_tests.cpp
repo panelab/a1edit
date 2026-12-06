@@ -14398,6 +14398,16 @@ private slots:
             QVERIFY2(std::abs(gpu.green() - expected) <= 6,
                      qPrintable(trc + QString(" gpu %1 expected %2 ").arg(gpu.green()).arg(expected) + renderer));
         }
+        // Color Management Off: an HDR file's values pass through untouched,
+        // as Preserve RGB does for one file.
+        {
+            colorpipe::options().passthrough = true;
+            const auto restore = qScopeGuard([] { colorpipe::options().passthrough = false; });
+            VideoDecoder decoder(m_media.filePath("grey10-smpte2084.mkv"), false);
+            const VideoFramePtr frame = decoder.frame(0);
+            QVERIFY(frame);
+            QCOMPARE(frame->transfer, int(VideoFrame::Sdr));
+        }
         // Auto Tone Map Media and its methods. This grey is about 290 nits,
         // past SDR white: off (clip) it's cut at white, Neutral rolls it off
         // below, Filmic curves it lower still.
