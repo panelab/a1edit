@@ -374,10 +374,10 @@ Item {
                 library.applyPreset(item.path, timeline.selection)
             return
         }
-        if (item.transition)
-            timeline.addTransition(program.position, item.video, !item.video, item.type,
-                                   Ui.transitionFrames(item.video))
-        else if (timeline.selection.length > 0) {
+        if (item.transition) {
+            if (!timeline.addTransition(program.position, item.video, !item.video, item.type, Ui.transitionFrames(item.video)))
+                Ui.toast(qsTr("Move the playhead to an edit point to add a transition."))
+        } else if (timeline.selection.length > 0) {
             timeline.addEffect(timeline.selection, item.type)
             Ui.effectControlsRequested()
         } else

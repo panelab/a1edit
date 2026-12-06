@@ -68,13 +68,30 @@ Item {
     }
 
     // The current clip: under the playhead (the topmost enabled one).
-    readonly property int currentId: { program.position; return visible ? timeline.topVideoClipAt(program.position) : 0 }
-    readonly property int currentIndex: {
-        for (let i = 0; i < items.length; ++i)
-            if (items[i].id === currentId)
-                return i
-        return -1
+    // While playing it is looked up four times a second, not every frame
+    // (each lookup scans every clip); the index comes from a map made once
+    // per list.
+    property real coarsePosition: 0
+    Timer {
+        interval: 250
+        repeat: true
+        running: grid.visible && program.playing
+        triggeredOnStart: true
+        onTriggered: grid.coarsePosition = program.position
     }
+    readonly property int currentId: {
+        if (!visible)
+            return 0
+        const at = program.playing ? coarsePosition : program.position
+        return timeline.topVideoClipAt(at)
+    }
+    readonly property var indexOfId: {
+        const map = {}
+        for (let i = 0; i < items.length; ++i)
+            map[items[i].id] = i
+        return map
+    }
+    readonly property int currentIndex: indexOfId[currentId] !== undefined ? indexOfId[currentId] : -1
     onCurrentIndexChanged: if (currentIndex >= 0) view.positionViewAtIndex(currentIndex, GridView.Contain)
     // Thumbnails picked with Ctrl or Shift, for groups and comparison.
     property var picked: []
@@ -188,9 +205,9 @@ Item {
                 y: 4
                 width: grid.thumbWidth + 2
                 height: grid.thumbWidth * grid.aspect + 2
-                color: "black"
+                color: Style.monitorBack
                 border.width: cell.current ? 2 : 1
-                border.color: cell.current ? "white" : cell.chosen ? Style.accent : Style.line
+                border.color: cell.current ? Style.strong : cell.chosen ? Style.accent : Style.line
                 opacity: cell.item.hidden ? 0.45 : 1
                 Image {
                     anchors.fill: parent
@@ -208,18 +225,18 @@ Item {
                     Rectangle {
                         objectName: "clipGridMarker"
                         visible: cell.item.markers === true
-                        width: 14; height: 14; radius: 3; color: "#a0000000"
+                        width: 14; height: 14; radius: 3; color: Style.badgeBack
                         Icon { anchors.centerIn: parent; name: "marker"; size: 10; color: Style.marker }
                     }
                     Rectangle {
                         objectName: "clipGridHidden"
                         visible: cell.item.hidden === true
-                        width: 14; height: 14; radius: 3; color: "#a0000000"
+                        width: 14; height: 14; radius: 3; color: Style.badgeBack
                         Icon { anchors.centerIn: parent; name: "eyeOff"; size: 10; color: "white" }
                     }
                     Rectangle {
                         visible: (cell.item.groups || []).length > 0
-                        width: 14; height: 14; radius: 3; color: "#a0000000"
+                        width: 14; height: 14; radius: 3; color: Style.badgeBack
                         Icon { anchors.centerIn: parent; name: "clipBars"; size: 10; color: "white" }
                     }
                 }
@@ -228,7 +245,7 @@ Item {
                     objectName: "clipGridVisibility"
                     visible: cellMouse.containsMouse || cell.item.hidden === true
                     anchors { left: parent.left; bottom: parent.bottom; margins: 4 }
-                    width: 16; height: 16; radius: 3; color: "#a0000000"
+                    width: 16; height: 16; radius: 3; color: Style.badgeBack
                     Icon { anchors.centerIn: parent; name: cell.item.hidden ? "eyeOff" : "eye"; size: 11; color: "white" }
                     MouseArea {
                         anchors.fill: parent
@@ -302,16 +319,18 @@ Item {
         id: dragProxy
         objectName: "clipGridDragProxy"
         property var ids: []
-        width: 56; height: 24; radius: 4
+        width: Math.max(56, proxyLabel.implicitWidth + 16); height: 24; radius: 4
         z: 100
         color: Style.selection
         border.color: Style.accent
         visible: cellDragging
         property bool cellDragging: false
         // Lights the Custom Group level up while over it.
-        onXChanged: if (cellDragging && Ui.colorPanel) Ui.colorPanel.groupDropAt(mapToItem(null, width / 2, height / 2), ids, false)
-        onYChanged: if (cellDragging && Ui.colorPanel) Ui.colorPanel.groupDropAt(mapToItem(null, width / 2, height / 2), ids, false)
-        Text { anchors.centerIn: parent; text: qsTr("%n clip(s)", "", dragProxy.ids.length); color: Style.strong; font.pixelSize: Style.small }
+        // One hit test per move (x and y both changing asked twice).
+        function hitTest() { if (cellDragging && Ui.colorPanel) Ui.colorPanel.groupDropAt(mapToItem(null, width / 2, height / 2), ids, false) }
+        onXChanged: Qt.callLater(hitTest)
+        onYChanged: Qt.callLater(hitTest)
+        Text { id: proxyLabel; anchors.centerIn: parent; text: qsTr("%n clip(s)", "", dragProxy.ids.length); color: Style.strong; font.pixelSize: Style.small }
     }
 
     // ---- One shared menu for every thumbnail -------------------------------------------

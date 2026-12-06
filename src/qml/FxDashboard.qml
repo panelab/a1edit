@@ -44,8 +44,11 @@ PDialog {
         if (!item)
             return
         if (item.transition) {
-            timeline.addTransition(program.position, true, false, item.type, Ui.transitionFrames(true))
-            Ui.toast(qsTr("%1 added at the playhead's edit.").arg(item.name))
+            // Said only when it was added: no edit at the playhead adds nothing.
+            if (timeline.addTransition(program.position, true, false, item.type, Ui.transitionFrames(true)))
+                Ui.toast(qsTr("%1 added at the playhead's edit.").arg(item.name))
+            else
+                Ui.toast(qsTr("Move the playhead to an edit point to add a transition."))
             return
         }
         const ids = timeline.selection.filter(id => timeline.clipIsVideo(id))
@@ -114,6 +117,18 @@ PDialog {
                 cellHeight: 124
                 model: dashboard.items
                 ScrollBar.vertical: PScrollBar {}
+                // Arrows move the current tile, Enter applies it.
+                keyNavigationEnabled: true
+                currentIndex: -1
+                onCurrentIndexChanged: if (currentIndex >= 0) dashboard.picked = dashboard.items[currentIndex]
+                Keys.onReturnPressed: dashboard.apply(dashboard.items[currentIndex])
+                Text {
+                    anchors.centerIn: parent
+                    visible: grid.count === 0
+                    text: qsTr("No effects match")
+                    color: Style.textFaint
+                    font.pixelSize: Style.body
+                }
                 delegate: Item {
                     id: tile
                     required property var modelData

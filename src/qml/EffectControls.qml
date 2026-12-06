@@ -843,7 +843,7 @@ Item {
                 spacing: 10
                 Row {
                     spacing: 8
-                    Text { text: Ui.transitionName(transitionPanel.type); color: "white"; font.pixelSize: Style.title; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                    Text { text: Ui.transitionName(transitionPanel.type); color: Style.strong; font.pixelSize: Style.title; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
                     PButton {
                         objectName: "ecTransitionSurprise"
                         visible: timeline.canSurprise(transitionPanel.type)
@@ -1178,7 +1178,7 @@ Item {
                     color: current ? (chipMouse.containsMouse ? Style.strong : Style.gray(0.84)) : chipMouse.containsMouse ? Style.hover : Style.gray(0.115)
                     border.width: current ? 0 : 1
                     border.color: Style.gray(0.38)
-                    readonly property color ink: current ? (Style.light ? "white" : "#1b1b1b") : Style.text
+                    readonly property color ink: current ? Style.onStrong : Style.text
                     Row {
                         id: chipRow
                         x: 9
@@ -1269,7 +1269,7 @@ Item {
                         text: visible ? (controls.audioUnits ? controls.timeText(frame) : timeline.timecode(Math.round(frame))) : ""
                         color: Style.textDim
                         font.family: Style.font
-                        font.pixelSize: 10
+                        font.pixelSize: Math.max(8, Style.small - 1)
                         font.features: { "tnum": 1 }
                     }
                 }
@@ -1297,7 +1297,7 @@ Item {
                         height: 8
                         z: 2
                         Rectangle { width: Math.max(0, parent.width - 8); x: 4; y: 2; height: 4; visible: modelData.duration > 0; color: Qt.alpha(Style.markerColor(modelData.color), 0.6) }
-                        Rectangle { width: 7; height: 7; rotation: 45; color: Style.markerColor(modelData.color); border.color: "#111" }
+                        Rectangle { width: 7; height: 7; rotation: 45; color: Style.markerColor(modelData.color); border.color: Style.markerRim }
                         PTip { visible: markerHover.containsMouse && text !== ""; text: modelData.name || modelData.comment || "" }
                         MouseArea { id: markerHover; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
                     }
@@ -1314,7 +1314,7 @@ Item {
                         width: 8
                         height: 10
                         z: 2
-                        Rectangle { x: 0; y: 0; width: 8; height: 6; color: Style.markerColor(0); border.color: "#111" }
+                        Rectangle { x: 0; y: 0; width: 8; height: 6; color: Style.markerColor(0); border.color: Style.markerRim }
                         Rectangle { x: 3.5; y: 6; width: 1; height: 4; color: Style.markerColor(0) }
                         PTip { visible: clipMarkerHover.containsMouse; text: modelData.name || qsTr("Clip marker") }
                         MouseArea { id: clipMarkerHover; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
@@ -1647,7 +1647,8 @@ Item {
                     icon: "speaker"
                     iconSize: 12
                     enabled: controls.audioId > 0
-                    checked: program.playing && program.auditioning() === controls.audioId && controls.audioId > 0
+                    // position: auditioning() doesn't notify; a switch to another clip shows within a frame.
+                    checked: program.playing && (program.position, program.auditioning()) === controls.audioId && controls.audioId > 0
                     tip: qsTr("Play Only the Audio for This Clip")
                     onClicked: controls.playAudio()
                 }
@@ -1687,8 +1688,8 @@ Item {
         width: keyHintText.implicitWidth + 14
         height: keyHintText.implicitHeight + 8
         radius: Math.min(4, theme.radius)
-        color: "#e6111111"
-        border.color: "#444"
+        color: Style.hintBack
+        border.color: Style.hintBorder
         z: 21
         Text {
             id: keyHintText
@@ -1784,13 +1785,13 @@ Item {
                     anchors.centerIn: parent
                     name: colorKey.shape + "Edge"
                     size: colorKeyMouse.containsMouse || colorKeyMouse.pressed ? 20 : 19
-                    color: Style.light ? "#5a5a5a" : "#161616"
+                    color: Style.keyEdge
                 }
                 Icon {
                     anchors.centerIn: parent
                     name: colorKey.shape
                     size: colorKeyMouse.containsMouse || colorKeyMouse.pressed ? 20 : 19
-                    color: colorKey.picked ? Style.accent : colorKeyMouse.containsMouse ? "#ffffff" : Style.gray(0.86)
+                    color: colorKey.picked ? Style.accent : colorKeyMouse.containsMouse ? Style.keyHover : Style.gray(0.86)
                 }
                 MouseArea {
                     id: colorKeyMouse
@@ -1902,7 +1903,7 @@ Item {
                 width: Math.max(2, Math.min(parent.width, to) - x)
                 y: 2
                 height: parent.height - 5
-                color: section.audio ? "#1d6a45" : "#1c5b7a"
+                color: section.audio ? Style.audioClip : Qt.darker(Style.videoClip, 1.9)
                 Text {
                     x: 5
                     anchors.verticalCenter: parent.verticalCenter
@@ -2047,6 +2048,7 @@ Item {
                 width: 24
                 icon: controls.collapsed[blockHeader.clipId + ":" + blockHeader.blockKey] ? "chevronRight" : "chevronDown"
                 iconSize: 14
+                tip: qsTr("Collapse or Expand Effect")
                 onClicked: {
                     const next = Object.assign({}, controls.collapsed)
                     const key = blockHeader.clipId + ":" + blockHeader.blockKey
@@ -2117,7 +2119,7 @@ Item {
                         radius: width / 2
                         color: summaryKey.picked ? Style.accent : summaryMouse.containsMouse ? Style.strong : Style.gray(0.62)
                         border.width: 1
-                        border.color: Style.light ? "#5a5a5a" : "#111111"
+                        border.color: Style.keyEdge
                     }
                     MouseArea {
                         id: summaryMouse
@@ -3271,13 +3273,13 @@ Item {
                         anchors.centerIn: parent
                         name: keyItem.shape + "Edge"
                         size: keyMouse.containsMouse || keyMouse.pressed ? 20 : 19
-                        color: Style.light ? "#5a5a5a" : "#161616"
+                        color: Style.keyEdge
                     }
                     Icon {
                         anchors.centerIn: parent
                         name: keyItem.shape
                         size: keyMouse.containsMouse || keyMouse.pressed ? 20 : 19
-                        color: keyItem.picked ? Style.accent : keyMouse.containsMouse ? "#ffffff" : Style.gray(0.86)
+                        color: keyItem.picked ? Style.accent : keyMouse.containsMouse ? Style.keyHover : Style.gray(0.86)
                     }
                     MouseArea {
                         id: keyMouse
@@ -3620,9 +3622,15 @@ Item {
                         radius: 2
                         color: Qt.color(stop.color)
                         border.width: gradRoot.picked === index ? 2 : 1
-                        border.color: gradRoot.picked === index ? Style.accent : "#7a7a7a"
+                        border.color: gradRoot.picked === index ? Style.accent : Style.textFaint
                         MouseArea {
+                            // 16 px to grab round the 10x12 mark; Delete removes the picked stop.
                             anchors.fill: parent
+                            anchors.margins: -3
+                            focus: gradRoot.picked === stopMark.index
+                            Keys.onDeletePressed: if (gradRoot.stops.length > 2) { const list = gradRoot.stops.filter((s, i) => i !== stopMark.index); gradRoot.picked = 0; gradRoot.commit(list) }
+                            Keys.onLeftPressed: gradRoot.change(stopMark.index, { at: Math.max(0, stopMark.stop.at - 0.01) })
+                            Keys.onRightPressed: gradRoot.change(stopMark.index, { at: Math.min(1, stopMark.stop.at + 0.01) })
                             property real pressX: 0
                             property real startAt: 0
                             property bool moved: false

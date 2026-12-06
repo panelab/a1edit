@@ -1129,6 +1129,10 @@ Item {
     // The rows on screen: bins first, then items, walking into expanded
     // bins in the list view. A search (or an open search bin) lists
     // matches from every bin.
+    // The status line's count: this bin's own items (not its bins, search
+    // bins or the rows of bins opened in the list), so folding one open
+    // doesn't change it.
+    readonly property int itemCount: rows.filter(r => r.depth === 0 && !r.item.isBin && !r.item.isSearchBin).length
     readonly property var rows: {
         const out = []
         const query = filter !== "" ? filter : searchBin !== 0 ? ((searchBins.find(s => s.id === searchBin) || {}).query || "") : ""
@@ -1195,9 +1199,16 @@ Item {
                         text: modelData.name
                         color: crumbMouse.containsMouse || crumbDrop.containsDrag ? Style.text : (index === 0 && bin.currentBin === 0) || modelData.id === bin.currentBin ? Style.text : Style.textDim
                         font.pixelSize: Style.small
-                        font.underline: crumbDrop.containsDrag
+                        font.underline: crumbDrop.containsDrag || activeFocus
                         elide: Text.ElideMiddle
                         Layout.maximumWidth: 160
+                        // Tab reaches each crumb; Space or Enter opens it.
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.Link
+                        Accessible.name: modelData.name
+                        Accessible.onPressAction: { bin.currentBin = modelData.id; bin.searchBin = 0; bin.setSelection([]) }
+                        Keys.onSpacePressed: { bin.currentBin = modelData.id; bin.searchBin = 0; bin.setSelection([]) }
+                        Keys.onReturnPressed: { bin.currentBin = modelData.id; bin.searchBin = 0; bin.setSelection([]) }
                         MouseArea { id: crumbMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { bin.currentBin = modelData.id; bin.searchBin = 0; bin.setSelection([]) } }
                         DropArea { id: crumbDrop; anchors.fill: parent; anchors.margins: -4; keys: ["a1edit/media", "a1edit/bin"]; onDropped: bin.dropInto(modelData.id) }
                     }
@@ -1221,8 +1232,8 @@ Item {
             Text {
                 text: mediaPool.pending > 0 ? qsTr("Importing %1…").arg(mediaPool.pending)
                     : proxies.busy ? qsTr("Building proxy %1%").arg(Math.round(proxies.progress * 100))
-                    : bin.selected.length > 1 ? qsTr("%1 of %n items selected", "", bin.rows.length).arg(bin.selected.length)
-                    : qsTr("%n items", "", bin.rows.length)
+                    : bin.selected.length > 1 ? qsTr("%1 of %n items selected", "", bin.itemCount).arg(bin.selected.length)
+                    : qsTr("%n items", "", bin.itemCount)
                 color: Style.textFaint
                 font.pixelSize: Style.small
             }
@@ -1460,7 +1471,7 @@ Item {
                     readonly property bool lockedByOther: projectLock.lockedBy !== ""
                     icon: bin.readOnly ? "lock" : "pencil"
                     iconSize: 15
-                    tint: !bin.readOnly ? "#5ec27a" : lockedByOther || view.readOnly === true ? Style.danger : Style.textDim
+                    tint: !bin.readOnly ? Style.ok : lockedByOther || view.readOnly === true ? Style.danger : Style.textDim
                     tip: lockedByOther ? qsTr("Locked by %1: read-only until they close it").arg(projectLock.lockedBy)
                          : bin.readOnly ? qsTr("The project is read-only; click to make it writable")
                          : projectLock.enabled ? qsTr("Open Read/Write as %1; click to make it read-only and let others edit it").arg(projectLock.userName)
@@ -1476,6 +1487,8 @@ Item {
                     filled: false
                     handleSize: 11
                     Layout.preferredWidth: 84
+                    Accessible.name: qsTr("Thumbnail size")
+                    PTip { visible: parent.hovered; text: qsTr("Thumbnail size") }
                     visible: !bin.listMode
                     from: bin.freeformMode ? 60 : 100
                     to: bin.freeformMode ? 400 : 280
@@ -1696,8 +1709,8 @@ Item {
             width: 128
             height: 72
             radius: Style.radius
-            color: "#0d0d0d"
-            border.color: "#2c2c2c"
+            color: Style.thumbBack
+            border.color: Style.thumbEdge
             clip: true
             Image {
                 id: previewImage
@@ -1789,7 +1802,7 @@ Item {
         id: controls
         required property var item
         radius: 4
-        color: "#cc000000"
+        color: Style.badgeBack
         RowLayout {
             anchors.fill: parent
             anchors.margins: 2
@@ -1910,9 +1923,9 @@ Item {
                         width: parent.width
                         height: parent.width * 9 / 16
                         radius: Style.radius
-                        color: cell.item.isBin ? (tileDrop.containsDrag ? Qt.alpha(Style.accent, 0.25) : Style.gray(0.082)) : "#0d0d0d"
+                        color: cell.item.isBin ? (tileDrop.containsDrag ? Qt.alpha(Style.accent, 0.25) : Style.gray(0.082)) : Style.thumbBack
                         border.width: cell.chosen || tileDrop.containsDrag ? 2 : 1
-                        border.color: cell.chosen || tileDrop.containsDrag ? Style.accent : "#2c2c2c"
+                        border.color: cell.chosen || tileDrop.containsDrag ? Style.accent : Style.thumbEdge
                         clip: true
                         Image {
                             id: thumbImage
@@ -1946,7 +1959,7 @@ Item {
                             anchors.centerIn: parent
                             name: cell.item.isBin ? "folder" : cell.item.isSearchBin ? "search" : cell.item.isTextStyle ? "type" : cell.item.isShortcut ? "exportArrow" : cell.item.offline ? "close" : cell.item.isSequence ? "sequence" : cell.item.hasVideo ? "film" : "wave"
                             size: 30
-                            color: cell.item.isBin || cell.item.isSearchBin ? "#b9a46a" : cell.item.offline ? Style.danger : cell.item.isSequence ? Style.sequenceClip
+                            color: cell.item.isBin || cell.item.isSearchBin ? Style.binColor : cell.item.offline ? Style.danger : cell.item.isSequence ? Style.sequenceClip
                                  : cell.item.hasVideo ? Style.videoClip : Style.audioClip
                         }
                         Text {
@@ -1973,7 +1986,7 @@ Item {
                             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 1 }
                             height: 4
                             sourceComponent: Rectangle {
-                            color: "#a0000000"
+                            color: Style.badgeBack
                             readonly property var range: bin.scrubRange(cell.item)
                             readonly property real span: Math.max(1, range[1] - range[0])
                             Rectangle {
@@ -2002,13 +2015,13 @@ Item {
                             width: usageRow.implicitWidth + 8
                             height: 16
                             radius: 2
-                            color: usageMouse.containsMouse ? Style.accent : "#cc000000"
+                            color: usageMouse.containsMouse ? Style.accent : Style.badgeBack
                             Row {
                                 id: usageRow
                                 anchors.centerIn: parent
                                 spacing: 3
                                 Icon { name: "sequence"; size: 10; color: "white"; anchors.verticalCenter: parent.verticalCenter }
-                                Text { text: Math.max(usageBadge.counts ? usageBadge.counts.video : 0, usageBadge.counts ? usageBadge.counts.audio : 0); color: "white"; font.pixelSize: 9 }
+                                Text { text: Math.max(usageBadge.counts ? usageBadge.counts.video : 0, usageBadge.counts ? usageBadge.counts.audio : 0); color: "white"; font.pixelSize: Math.max(8, Math.round((Style.small - 2) * bin.fontScale)) }
                             }
                             MouseArea {
                                 id: usageMouse
@@ -2026,13 +2039,13 @@ Item {
                             width: durationLabel.implicitWidth + 8
                             height: durationLabel.implicitHeight + 2
                             radius: 2
-                            color: "#cc000000"
+                            color: Style.badgeBack
                             Text {
                                 id: durationLabel
                                 anchors.centerIn: parent
                                 text: cell.item.durationText
                                 color: "white"
-                                font.pixelSize: 10
+                                font.pixelSize: Math.max(8, Math.round((Style.small - 1) * bin.fontScale))
                                 font.features: { "tnum": 1 }
                             }
                         }
@@ -2042,8 +2055,8 @@ Item {
                             width: proxyLabel.implicitWidth + 8
                             height: proxyLabel.implicitHeight + 2
                             radius: 2
-                            color: proxyState === "ready" ? "#cc1f6f3a" : "#cc7a5a10"
-                            Text { id: proxyLabel; anchors.centerIn: parent; text: proxyState === "ready" ? qsTr("PROXY") : qsTr("…"); color: "white"; font.pixelSize: 9 }
+                            color: proxyState === "ready" ? Style.proxyReady : Style.proxyPending
+                            Text { id: proxyLabel; anchors.centerIn: parent; text: proxyState === "ready" ? qsTr("PROXY") : qsTr("…"); color: "white"; font.pixelSize: Math.max(8, Math.round((Style.small - 2) * bin.fontScale)) }
                         }
                     }
                     Rectangle {
@@ -2052,7 +2065,7 @@ Item {
                         width: 9
                         height: 9
                         radius: 1
-                        color: Style.itemColor(cell.item.label, bin.labelKind(cell.item), cell.item.isBin ? "#b9a46a" : cell.item.isSequence ? Style.sequenceClip : cell.item.hasVideo ? Style.videoClip : "#3aa77a")
+                        color: Style.itemColor(cell.item.label, bin.labelKind(cell.item), cell.item.isBin ? Style.binColor : cell.item.isSequence ? Style.sequenceClip : cell.item.hasVideo ? Style.videoClip : Style.audioClip)
                     }
                     Text {
                         visible: bin.renamingKey !== cell.item.path
@@ -2180,13 +2193,13 @@ Item {
                                     width: 10
                                     height: 10
                                     radius: 1
-                                    color: Style.itemColor(line.item.label, bin.labelKind(line.item), line.item.isBin ? "#b9a46a" : line.item.isSequence ? Style.sequenceClip : line.item.hasVideo ? Style.videoClip : "#3aa77a")
+                                    color: Style.itemColor(line.item.label, bin.labelKind(line.item), line.item.isBin ? Style.binColor : line.item.isSequence ? Style.sequenceClip : line.item.hasVideo ? Style.videoClip : Style.audioClip)
                                 }
                                 Icon {
                                     anchors.verticalCenter: parent.verticalCenter
                                     name: line.item.isBin ? "folder" : line.item.isSearchBin ? "search" : line.item.isTextStyle ? "type" : line.item.isShortcut ? "exportArrow" : line.item.offline ? "close" : line.item.isSequence ? "sequence" : line.item.hasVideo ? "film" : "wave"
                                     size: 12
-                                    color: line.item.isBin || line.item.isSearchBin ? "#b9a46a" : line.item.offline ? Style.danger : line.item.isSequence ? Style.sequenceClip : line.item.hasVideo ? Style.videoClip : "#3aa77a"
+                                    color: line.item.isBin || line.item.isSearchBin ? Style.binColor : line.item.offline ? Style.danger : line.item.isSequence ? Style.sequenceClip : line.item.hasVideo ? Style.videoClip : Style.audioClip
                                 }
                                 Text {
                                     visible: bin.renamingKey !== line.item.path

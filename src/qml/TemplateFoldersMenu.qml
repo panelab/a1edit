@@ -13,7 +13,8 @@ PMenu {
         model: library.templateFolders
         PMenuItem {
             required property string modelData
-            text: qsTr("Remove %1").arg(modelData.split("/").pop())
+            // Parent and name, so two "Templates" folders tell apart.
+            text: qsTr("Remove %1").arg(modelData.split("/").filter(x => x !== "").slice(-2).join("/"))
             onTriggered: library.removeTemplateFolder(modelData)
         }
     }

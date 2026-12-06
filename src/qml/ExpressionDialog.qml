@@ -32,6 +32,23 @@ PDialog {
         open()
         source.forceActiveFocus()
     }
+    Timer {
+        id: syntaxCheck
+        interval: 300
+        onTriggered: {
+            const text = source.text.trim()
+            if (text === "") {
+                dialog.error = ""
+                return
+            }
+            try {
+                new Function("value", "time", "wiggle", "loopOut", "linear", "ease", "effect", "thisComp", text)
+                dialog.error = ""
+            } catch (e) {
+                dialog.error = String(e.message || e)
+            }
+        }
+    }
     // Writes everything back as one undo step each, then reads the error.
     function apply() {
         timeline.beginGesture()
@@ -65,6 +82,17 @@ PDialog {
                 wrapMode: TextArea.Wrap
                 placeholderText: qsTr("value + wiggle(2, 10)")
                 placeholderTextColor: Style.textFaint
+                // A syntax mistake shows while typing (it showed only after
+                // Apply); Ctrl/Cmd+Enter is OK.
+                onTextChanged: syntaxCheck.restart()
+                Keys.onPressed: (event) => {
+                    if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && (event.modifiers & Qt.ControlModifier)) {
+                        dialog.apply()
+                        if (!dialog.error)
+                            dialog.close()
+                        event.accepted = true
+                    }
+                }
                 background: Rectangle { color: Style.field; border.color: dialog.error ? Style.danger : source.activeFocus ? Style.accent : Style.fieldBorder; radius: Style.radius }
             }
         }
