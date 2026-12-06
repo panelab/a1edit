@@ -1,0 +1,18 @@
+[
+ {"eval": "Ui.transitionClipboard = { find: (root, pred) => { let hit = null; (function f(o) { if (!o || hit) return; if (pred(o)) { hit = o; return } for (const c of Array.from(o.children || [])) f(c) })(root); return hit } }; Ui.transitionClipboard.view = () => Ui.transitionClipboard.find(textPanel, o => o.objectName === 'transcriptView'); true"},
+ {"eval": "transcriber.replaceTranscript(mediaPool.paths()[0], [{start: 0.2, end: 1.0, text: 'well damn that', speaker: 1}, {start: 1.2, end: 1.9, text: 'is a darned shame', speaker: 1}, {start: 2.2, end: 3.0, text: 'nothing else here', speaker: 1}]); Ui.showPanel('text'); textPanel.tab = 0; prefs.set('censoredWords', []); true"},
+ {"wait": 400},
+ {"check": "!Ui.transitionClipboard.find(textPanel, o => o.objectName === 'censorFilter').visible", "note": "no censor list, no filter button"},
+ {"eval": "prefs.set('censoredWords', ['damn', 'darn*']); true"},
+ {"wait": 300},
+ {"check": "(h => h.length >= 2 && h.some(x => x.text === 'damn') && h.some(x => x.text === 'darned') && h.every(x => x.text === 'damn' || x.text === 'darned'))(Ui.transitionClipboard.view().censorHits)", "note": "the list finds a word and a word it begins"},
+ {"check": "(b => b.visible && b.text.indexOf(String(Ui.transitionClipboard.view().censorHits.length)) >= 0)(Ui.transitionClipboard.find(textPanel, o => o.objectName === 'censorFilter'))", "note": "the Censored filter shows the count"},
+ {"eval": "Ui.transitionClipboard.find(textPanel, o => o.objectName === 'censorFilter').clicked(); true"},
+ {"wait": 300},
+ {"check": "Ui.transitionClipboard.view().filter === 'censored' && Ui.transitionClipboard.view().shown.length === Ui.transitionClipboard.view().censorHits.length && Ui.transitionClipboard.view().shown.every(l => /damn|darned/.test(l.text))", "note": "the filter shows only lines with censored words"},
+ {"check": "Ui.transitionClipboard.view().richText(Ui.transitionClipboard.view().shown[0]).indexOf('#e5484d') >= 0", "note": "the censored words are marked"},
+ {"eval": "Ui.transitionClipboard.t = transcriptTools.censorTargets(Ui.transitionClipboard.view().censorHits); true"},
+ {"check": "Ui.transitionClipboard.t.ids.length >= 1 && Ui.transitionClipboard.t.ids.every(id => !timeline.clip(id).video) && Ui.transitionClipboard.t.ranges.length === Ui.transitionClipboard.view().censorHits.length", "note": "bleeping goes to the audio under those words"},
+ {"eval": "Ui.transitionClipboard.view().filter = ''; prefs.set('censoredWords', []); true"},
+ {"quit": 0}
+]

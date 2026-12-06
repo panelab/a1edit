@@ -158,6 +158,36 @@ public:
     // reaches; returns how many.
     Q_INVOKABLE int addClipCaptions(int id, const QString &srt, const QString &kind = QString());
     Q_INVOKABLE bool exportSrt(const QString &path) const;
+    // Text panel caption edits (Premiere's Captions tab menu), one undo
+    // step each, on the active caption track:
+    // Split Caption at `frame`: two captions, the words shared out by time.
+    // Returns the new (second) caption's id, 0 when nothing is under it.
+    Q_INVOKABLE int splitCaption(int id, qint64 frame);
+    // Merge Captions: the picked ones become one, from the first's start to
+    // the last's end, their text joined. Returns the kept id.
+    Q_INVOKABLE int mergeCaptions(const QVariantList &ids);
+    // Shifts these captions (all of the active track when empty) by
+    // `frames`, never before 0. Returns how many moved.
+    Q_INVOKABLE int shiftCaptions(const QVariantList &ids, qint64 frames);
+    // Find and replace in caption text: every match of `find` on the
+    // active track (caseSensitive, wholeWord), or only `ids` when given.
+    // Returns how many were replaced; an empty `replace` deletes.
+    Q_INVOKABLE int replaceInCaptions(const QString &find, const QString &replace, bool caseSensitive = false, bool wholeWord = false,
+                                      const QVariantList &ids = {});
+    // How many matches replaceInCaptions would change.
+    Q_INVOKABLE int countInCaptions(const QString &find, bool caseSensitive = false, bool wholeWord = false) const;
+    // Export Captions as plain text ("txt": each caption on its own lines,
+    // `timecodes` adds its times) or "csv" (Start, End, Duration, Text).
+    // The Text panel's Graphics tab: every text layer on the sequence in
+    // time order ({key "id:index", id, index, start, timecode, track,
+    // clipName, text}), and find and replace across them all
+    // (one undo step).
+    Q_INVOKABLE QVariantList graphicTexts() const;
+    Q_INVOKABLE int countInGraphics(const QString &find, bool caseSensitive = false, bool wholeWord = false) const;
+    Q_INVOKABLE int replaceInGraphics(const QString &find, const QString &replace, bool caseSensitive = false, bool wholeWord = false);
+    Q_INVOKABLE bool exportCaptionsText(const QString &path, const QString &format, bool timecodes = false) const;
+    // The same text, for the tests and the agent.
+    QString captionsText(const QString &format, bool timecodes = false) const;
     // File > Export > EDL ("edl"), Final Cut Pro XML ("xml") or Markers
     // ("markers", CSV or HTML by the file's extension) for the open sequence.
     Q_INVOKABLE bool exportInterchange(const QString &kind, const QString &path) const;
