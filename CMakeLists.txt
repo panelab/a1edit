@@ -196,6 +196,10 @@ if(A1EDIT_TESTS)
     enable_testing()
     qt_add_executable(a1edit_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/a1edit_tests.cpp")
     target_link_libraries(a1edit_tests PRIVATE a1edit_core Qt6::Test)
+    if(MSVC)
+        # One very large test file: more sections than an object holds.
+        target_compile_options(a1edit_tests PRIVATE /bigobj)
+    endif()
     a1edit_add_resources(a1edit_tests)
     add_test(NAME a1edit_tests COMMAND a1edit_tests)
     # No display on CI machines; the tests render on the CPU anyway.
