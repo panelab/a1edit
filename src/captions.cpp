@@ -133,6 +133,19 @@ bool isCaptionStandard(const QString &format)
     return standards.contains(format);
 }
 
+QRectF captionSafeArea(const QString &format, QSizeF frame)
+{
+    if (format == "teletext" || format == "op42" || format == "op47") {
+        // The 40-column page fills a 4:3 screen less a small border: on a
+        // wide frame, the centre 4:3, inset 5% across and 8% top and bottom.
+        const double share = frame.width() > 0 ? std::min(1.0, frame.height() * 4.0 / 3.0 / frame.width()) : 1.0;
+        return QRectF((1 - share) / 2 + share * 0.05, 0.08, share * 0.9, 0.84);
+    }
+    if (format == "cea608" || format == "cea708" || format == "opensubtitling")
+        return QRectF(0.1, 0.1, 0.8, 0.8);
+    return {};
+}
+
 QJsonArray captionTracksToJson(const TimelineState &state)
 {
     QJsonArray list;
@@ -246,7 +259,11 @@ QVariantList Timeline::captionStyles() const
 QVariantMap Timeline::captionFormatInfo(const QString &format) const
 {
     const CaptionFormat f = captionFormat(format);
-    return {{"maxChars", f.maxChars}, {"maxLines", f.maxLines}, {"sidecar", f.sidecar}, {"streams", f.streams}};
+    QVariantMap info{{"maxChars", f.maxChars}, {"maxLines", f.maxLines}, {"sidecar", f.sidecar}, {"streams", f.streams}};
+    const QRectF safe = captionSafeArea(format, QSizeF(frameWidth(), frameHeight()));
+    if (safe.isValid())
+        info.insert("safe", QVariantMap{{"x", safe.x()}, {"y", safe.y()}, {"width", safe.width()}, {"height", safe.height()}});
+    return info;
 }
 
 int Timeline::addCaptionTrack(const QString &name, const QString &format, const QString &stream)

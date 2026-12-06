@@ -317,7 +317,7 @@ QImage Compositor::captionImage(const QString &text, QSize size)
     return captionImage(text, size, CaptionStyle());
 }
 
-QImage Compositor::captionImage(const QString &text, QSize size, const CaptionStyle &style)
+QImage Compositor::captionImage(const QString &text, QSize size, const CaptionStyle &style, QRectF safe)
 {
     QImage image(size.expandedTo(QSize(16, 9)), QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
@@ -338,7 +338,15 @@ QImage Compositor::captionImage(const QString &text, QSize size, const CaptionSt
     const bool top = style.position == "Top";
     const int halign = style.align == "Left" ? Qt::AlignLeft : style.align == "Right" ? Qt::AlignRight : Qt::AlignHCenter;
     const int flags = halign | (top ? Qt::AlignTop : Qt::AlignBottom) | Qt::TextWordWrap;
-    const QRectF textArea(image.width() * 0.1, top ? margin : 0, image.width() * 0.8, image.height() - margin);
+    QRectF textArea(image.width() * 0.1, top ? margin : 0, image.width() * 0.8, image.height() - margin);
+    if (safe.isValid()) {
+        // A broadcast standard's captions stay inside its safe area.
+        const double left = std::max(textArea.left(), safe.left() * image.width());
+        const double right = std::min(textArea.right(), safe.right() * image.width());
+        const double upper = top ? std::max(margin, safe.top() * image.height()) : safe.top() * image.height();
+        const double lower = top ? safe.bottom() * image.height() : std::min(image.height() - margin, safe.bottom() * image.height());
+        textArea = QRectF(left, upper, std::max(1.0, right - left), std::max(1.0, lower - upper));
+    }
     QRectF box = metrics.boundingRect(textArea, flags, text);
     const double pad = font.pixelSize() * 0.3;
     if (style.backgroundOpacity > 0) {
@@ -1721,16 +1729,19 @@ FrameLayers Compositor::layers(const SequenceSet &set, qint64 frame, double scal
             CaptionCache &cache = m_captions[slot];
             const QSize pixels = (QSizeF(state->width, state->height) * qBound(0.05, scale, 1.0)).toSize();
             const CaptionStyle style = state->captionStyleFor(*caption);
+            const QString standard = caption->track >= 0 && caption->track < state->captionTracks.size()
+                                         ? state->captionTracks[caption->track].format : QString();
+            const QRectF safe = captionSafeArea(standard, QSizeF(state->width, state->height));
             // Animated captions change every frame; the key carries the
             // frame only for them, so plain ones are still drawn once.
             const bool moving = captionanim::animated(*caption, style);
-            const QString key = caption->text + QString::number(pixels.width())
+            const QString key = caption->text + QString::number(pixels.width()) + standard
                                 + QJsonDocument(captionStyleToJson(style)).toJson(QJsonDocument::Compact)
                                 + (moving ? QJsonDocument(captionToJson(*caption)).toJson(QJsonDocument::Compact)
                                                 + QString::number(frame - caption->start) : QString());
             if (cache.key != key) {
-                cache.image = moving ? captionanim::render(*caption, style, frame - caption->start, state->fps(), pixels)
-                                     : captionImage(caption->text, pixels, style);
+                cache.image = moving ? captionanim::render(*caption, style, frame - caption->start, state->fps(), pixels, safe)
+                                     : captionImage(caption->text, pixels, style, safe);
                 cache.key = key;
                 cache.top = cache.bottom = -1;
             }

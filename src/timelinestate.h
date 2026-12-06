@@ -1,5 +1,8 @@
 #pragma once
 
+#include <QRectF>
+#include <QSizeF>
+
 #include <functional>
 
 #include <limits>
@@ -175,6 +178,11 @@ CaptionFormat captionFormat(const QString &format);
 // The closed-caption standards a track can take; anything else is a plain
 // subtitle track.
 bool isCaptionStandard(const QString &format);
+// Where a standard's captions may sit, in fractions of the frame: Teletext
+// (and OP-42, OP-47) inside the centre 4:3 picture, as a 4:3 set shows it;
+// CEA-608, CEA-708 and Open Subtitling inside the 80% safe caption area.
+// Null for plain subtitles, which follow the style's margin.
+QRectF captionSafeArea(const QString &format, QSizeF frame);
 
 struct Clip {
     int id = 0;

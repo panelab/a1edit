@@ -19,7 +19,9 @@ namespace captionanim {
 bool animated(const Caption &caption, const CaptionStyle &style);
 
 // The caption as it looks `frame` frames after it starts.
-QImage render(const Caption &caption, const CaptionStyle &style, qint64 frame, double fps, QSize size);
+// `safe` (fractions of the frame) is the track standard's caption area,
+// when it has one (captionSafeArea).
+QImage render(const Caption &caption, const CaptionStyle &style, qint64 frame, double fps, QSize size, QRectF safe = {});
 
 // Where captions may go: the whole frame inset by the style's margin, or
 // for a vertical (9x16) frame the area the TikTok, Reels and Shorts
