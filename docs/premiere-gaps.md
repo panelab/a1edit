@@ -634,9 +634,9 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 *Source: Adobe "Mask tracking tools", "Create masks using HSL and Luminance"*
 
 - [ ] 500. **Perspective** tracking for vector masks (signs and screens seen at an angle)
-- [ ] 501. Track any combination of Position, Scale and Rotation (independent check boxes)
+- [x] 501. Track any combination of Position, Scale and Rotation (independent check boxes) — *(A1Edit: Mask Path wrench menu: Position, Scale and Rotation check boxes in any mix (one stays on), kept per mask; the tracker searches and keys only those)*
 - [ ] 502. Rebuilt vector tracker on classic computer vision
-- [ ] 503. Track bi-directionally button
+- [x] 503. Track bi-directionally button — *(A1Edit: Track selected mask bi-directionally: back to the clip's start, then on to its end from the playhead, one undo step)*
 - [x] 504. **HSL Mask Tool**: click a color in the Program Monitor to build a mask — *(A1Edit: already in A1Edit (Color mode))*
 - [x] 505. HSL mask refined with Hue, Saturation and Luminance range controls — *(A1Edit: already in A1Edit (Color mode))*
 - [x] 506. **Luminance Mask Tool**: click a bright or dark area to build a mask — *(A1Edit: already in A1Edit (Color mode))*

@@ -814,10 +814,12 @@ public:
     // (colormatch.h); with `faces`, skin tones lead.
     Q_INVOKABLE QVariantMap matchColor(int id, qint64 frame, const QString &referencePath, bool faces);
     // Mask Path tracking on clip `id`'s opacity mask from `frame`: one frame
-    // or on to the clip's edge (`all`), forward (direction 1) or backward
-    // (-1), by method 0 Location, 1 Location and Scale, 2 Location, Scale
-    // and Rotation. Runs in the background and keys the mask's center (and
-    // size and rotation) on every frame in one undo step.
+    // or on to the clip's edge (`all`), forward (direction 1), backward
+    // (-1) or both (0: back to the start, then on to the end), by method 0
+    // Location, 1 Location and Scale, 2 Location, Scale and Rotation, or
+    // masktrack::kFlagged | any mix of Position, Scale and Rotation bits.
+    // Runs in the background and keys what it tracks on every frame in one
+    // undo step.
     Q_INVOKABLE bool trackMask(int id, qint64 frame, int direction, bool all, int method, int effect = -1, int mask = 1);
     Q_INVOKABLE void cancelMaskTracking() { *m_maskCancel = true; }
     bool maskTracking() const { return m_maskTracking; }

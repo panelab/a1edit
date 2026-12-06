@@ -2671,6 +2671,12 @@ Item {
                     onClicked: timeline.trackMask(propertyRow.clipId, program.position, -1, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                 }
                 IconButton {
+                    objectName: "maskTrackBoth"
+                    icon: "playAround"; iconSize: 12; enabled: !timeline.maskTracking
+                    tip: qsTr("Track selected mask bi-directionally")
+                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, 0, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                }
+                IconButton {
                     icon: "play"; iconSize: 12; enabled: !timeline.maskTracking
                     tip: qsTr("Track selected mask forward")
                     onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
@@ -2700,22 +2706,34 @@ Item {
                         const own = timeline.maskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1)
                         return own >= 0 ? own : (prefs.maskTrackMethod || 0)
                     }
+                    // The method as Position (1), Scale (2), Rotation (4) bits;
+                    // masktrack::flagsOf / methodOf in C++.
+                    readonly property int flags: method >= 8 ? (method & 7) : method === 2 ? 7 : method === 1 ? 3 : 1
+                    function setFlags(f) {
+                        if ((f & 7) === 0)
+                            return
+                        const m = f === 1 ? 0 : f === 3 ? 1 : f === 7 ? 2 : (8 | f)
+                        timeline.setMaskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1, m)
+                        prefs.set("maskTrackMethod", m)
+                    }
                     onClicked: trackMenu.popup(trackOptions, 0, trackOptions.height)
                     PMenu {
                         id: trackMenu
                         objectName: "maskTrackMenu"
+                        // Premiere 26: Position, Scale and Rotation tracked in
+                        // any mix (at least one stays on).
                         Repeater {
-                            model: [qsTr("Location"), qsTr("Location and Scale"), qsTr("Location, Scale and Rotation")]
+                            model: [qsTr("Position"), qsTr("Scale"), qsTr("Rotation")]
                             PMenuItem {
                                 required property int index
                                 required property string modelData
+                                objectName: "maskTrack_" + modelData
+                                readonly property int bit: 1 << index
                                 text: modelData
                                 checkable: true
-                                checked: trackOptions.method === index
-                                onTriggered: {
-                                    timeline.setMaskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1, index)
-                                    prefs.set("maskTrackMethod", index)
-                                }
+                                checked: (trackOptions.flags & bit) !== 0
+                                enabled: !checked || trackOptions.flags !== bit
+                                onTriggered: trackOptions.setFlags(trackOptions.flags ^ bit)
                             }
                         }
                         PMenuSeparator {}

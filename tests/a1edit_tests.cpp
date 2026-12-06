@@ -92,6 +92,7 @@
 #include "teamproject.h"
 #include "theme.h"
 #include "timeline.h"
+#include "masktracker.h"
 #include "transcriber.h"
 #include "agentjobs.h"
 #include "formattemplates.h"
@@ -16631,6 +16632,35 @@ private slots:
         QVERIFY(done.wait(20000));
         QCOMPARE(done.first().at(1).toInt(), 1);
         QVERIFY(timeline.state().find(id)->effects[index].params.value("maskRotation").animated());
+
+        // Independent check boxes: methods and Position/Scale/Rotation bits.
+        QCOMPARE(masktrack::flagsOf(0), 1);
+        QCOMPARE(masktrack::flagsOf(1), 3);
+        QCOMPARE(masktrack::flagsOf(2), 7);
+        QCOMPARE(masktrack::methodOf(3), 1);
+        QCOMPARE(masktrack::methodOf(4), masktrack::kFlagged | 4);
+        QCOMPARE(masktrack::flagsOf(masktrack::methodOf(6)), 6);
+        QVERIFY(masktrack::validMethod(masktrack::kFlagged | 4) && !masktrack::validMethod(masktrack::kFlagged) && !masktrack::validMethod(3));
+        QVERIFY(timeline.setMaskTrackMethod(id, index, 1, masktrack::kFlagged | 4));
+        QCOMPARE(timeline.maskTrackMethod(id, index, 1), masktrack::kFlagged | 4);
+        // Track bi-directionally, from the middle: back to the first frame
+        // and on to the last, in one undo step; Rotation only keys rotation.
+        timeline.undo();
+        timeline.undo();
+        timeline.undo();
+        QVERIFY(!timeline.state().find(id)->effects[index].params.value("maskX").animated());
+        done.clear();
+        const qint64 middle = clip->start + qint64(timeline.state().fps());
+        const Clip *now = timeline.state().find(id);
+        const int frames = int(now->end() - now->start);
+        QVERIFY(timeline.trackMask(id, middle, 0, true, masktrack::kFlagged | masktrack::TrackRotation));
+        QVERIFY(done.wait(60000));
+        QCOMPARE(done.first().at(1).toInt(), frames - 1);
+        const Effect &both = timeline.state().find(id)->effects[index];
+        QVERIFY(both.params.value("maskRotation").animated());
+        QVERIFY(!both.params.value("maskX").animated() && !both.params.value("maskWidth").animated());
+        QCOMPARE(both.params.value("maskRotation").keys.size(), frames);
+        QCOMPARE(timeline.undoText(), QString("Track Mask"));
     }
 
     void lumetriApplyMatch()
