@@ -789,6 +789,12 @@ public:
     // is -1 and `kind` is "Circle", "Arc" or "Wave"; "None" puts it back on
     // a straight line. One undo step.
     Q_INVOKABLE bool setTextPath(int id, int index, const QString &kind, int target = -1);
+    // Text animator presets (textpath.h): {id, name, description}. Applying
+    // one replaces the text layer's animator and keys it to play from
+    // `frame` (the playhead, held inside the clip) for `seconds`; "none"
+    // turns the animator off. One undo step.
+    Q_INVOKABLE QVariantList textAnimatorPresets() const;
+    Q_INVOKABLE bool applyTextAnimator(int id, int index, const QString &preset, qint64 frame, double seconds = 1.0);
     // Layer groups: name the picked layers' group (empty ungroups), show or
     // hide every member at once, rename a group.
     Q_INVOKABLE bool groupLayers(int id, const QVariantList &indexes, const QString &name);

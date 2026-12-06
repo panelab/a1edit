@@ -1,5 +1,6 @@
 #include "compositor.h"
 #include "timeline.h"
+#include "textpath.h"
 
 #include <QTransform>
 #include <algorithm>
@@ -126,6 +127,34 @@ bool Timeline::alignLayers(int id, const QVariantList &indexes, const QString &h
             if (std::abs(it->y()) > 1e-6)
                 state.setParam(id, it.key(), "y", e.param("y", time) + std::round(it->y() * 10) / 10, time);
         }
+    });
+}
+
+QVariantList Timeline::textAnimatorPresets() const
+{
+    return textpath::presets();
+}
+
+bool Timeline::applyTextAnimator(int id, int index, const QString &preset, qint64 frame, double seconds)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || clip->kind != "title" || index < 0 || index >= clip->effects.size() || clip->effects[index].type != "text")
+        return false;
+    if (preset != "none") {
+        Effect probe = clip->effects[index];
+        if (!textpath::applyPreset(probe, preset, 0, 1))
+            return false;
+    }
+    const double start = keyTime(*clip, frame);
+    // The animation fits in what's left of the clip.
+    const double room = keyTime(*clip, clip->end() - 1) - start;
+    const double length = std::max(1.0, std::min(seconds * m_state.fps(), room));
+    return editWith(preset == "none" ? tr("Remove Text Animator") : tr("Text Animator"), [&](TimelineState &state) {
+        Effect &text = state.find(id)->effects[index];
+        if (preset == "none")
+            text.params["animOn"] = Param{0, {}};
+        else
+            textpath::applyPreset(text, preset, start, length);
     });
 }
 

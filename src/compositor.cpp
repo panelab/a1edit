@@ -49,6 +49,7 @@
 #include <cmath>
 #include <deque>
 #include <functional>
+#include <QMap>
 
 namespace {
 
@@ -706,8 +707,24 @@ QImage layerImage(const QString &path)
     return image;
 }
 
-// `lineBoxes` gets each text line's box, for per-line backgrounds.
-QPainterPath layerPath(const Effect &e, double time, QRectF *background, QVector<QRectF> *lineBoxes = nullptr)
+// `lineBoxes` gets each text line's box, for per-line backgrounds. `parts`
+// (when given) gets the layer cut by opacity and fill for drawing: one part,
+// the whole outline, unless a text animator splits it.
+QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVector<QRectF> *lineBoxes,
+                          QVector<textpath::Part> *parts, bool *split);
+
+QPainterPath layerPath(const Effect &e, double time, QRectF *background, QVector<QRectF> *lineBoxes = nullptr,
+                       QVector<textpath::Part> *parts = nullptr)
+{
+    bool split = false;
+    const QPainterPath path = layerOutline(e, time, background, lineBoxes, parts, &split);
+    if (parts && !split)
+        *parts = {textpath::Part{path, 1, QColor()}};
+    return path;
+}
+
+QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVector<QRectF> *lineBoxes,
+                          QVector<textpath::Part> *parts, bool *split)
 {
     QPainterPath path;
     if (e.type == "image") {
@@ -824,8 +841,11 @@ QPainterPath layerPath(const Effect &e, double time, QRectF *background, QVector
             options.shift = e.param("pathShift", time) - shift;
             options.lineHeight = lineHeight;
             options.fauxItalic = e.param("fauxItalic", time) >= 0.5;
-            QRectF box;
-            path = textpath::place(guide, lines, font, options, &box);
+            const textpath::Animator animator = textpath::Animator::read(e, time);
+            path = textpath::compose(textpath::onPath(guide, lines, font, options), animator, options.fauxItalic,
+                                     QColor(e.strings.value("color", "#ffffff").toString()), parts);
+            *split = parts != nullptr;
+            const QRectF box = path.boundingRect();
             const double pad = pixels * e.param("bgPadding", time) / 100.0;
             if (background)
                 *background = box.isEmpty() ? QRectF(-0.5, -0.5, 1, 1) : box.adjusted(-pad, -pad * 0.6, pad, pad * 0.6);
@@ -854,6 +874,28 @@ QPainterPath layerPath(const Effect &e, double time, QRectF *background, QVector
                 path.addText(cx - metrics.horizontalAdvance(glyph) / 2, top + i * charHeight + fullMetrics.ascent(), font, glyph);
             }
         }
+    } else if (const textpath::Animator animator = textpath::Animator::read(e, time); animator.on) {
+        // Animated: glyph by glyph, laid out as below (no underline), the
+        // block's faux italic applied after as below.
+        for (const QString &line : lines)
+            width = qMax(width, metrics.horizontalAdvance(line));
+        height = lineHeight * lines.size();
+        const QVector<textpath::Glyph> glyphs =
+            textpath::straight(lines, font, align, width, lineHeight, -height / 2 + fullMetrics.ascent() + shift);
+        path = textpath::compose(glyphs, animator, false, QColor(e.strings.value("color", "#ffffff").toString()), parts);
+        *split = parts != nullptr;
+        if (parts && e.param("fauxItalic", time) >= 0.5)
+            for (textpath::Part &part : *parts)
+                part.path = QTransform().shear(-0.21, 0).map(part.path);
+        if (lineBoxes)
+            for (int i = 0; i < lines.size(); ++i)
+                if (!lines[i].isEmpty()) {
+                    const double lineWidth = metrics.horizontalAdvance(lines[i]);
+                    const QString lastAlign = align == "Justify Center" ? "Center" : align == "Justify Right" ? "Right"
+                                            : align.startsWith("Justify") ? "Left" : align;
+                    const double x = -width / 2 + (lastAlign == "Left" ? 0 : lastAlign == "Right" ? width - lineWidth : (width - lineWidth) / 2);
+                    lineBoxes->append(QRectF(x - pad, -height / 2 + i * lineHeight - pad * 0.3, lineWidth + 2 * pad, lineHeight + pad * 0.6));
+                }
     } else {
         for (const QString &line : lines)
             width = qMax(width, metrics.horizontalAdvance(line));
@@ -1091,12 +1133,15 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
     for (const Effect &e : effectList) {
         if (!e.enabled || !effects::isLayer(e.type))
             continue;
-        const double opacity = e.param("opacity", time) / 100.0;
-        if (opacity <= 0.001)
+        const double layerOpacity = e.param("opacity", time) / 100.0;
+        if (layerOpacity <= 0.001)
             continue;
         QRectF background;
         QVector<QRectF> lineBoxes;
-        const QPainterPath path = layerPath(e, time, &background, &lineBoxes);
+        // The layer in parts that share an opacity and fill (a text
+        // animator's fading or recolored characters); usually one.
+        QVector<textpath::Part> parts;
+        const QPainterPath whole = layerPath(e, time, &background, &lineBoxes, &parts);
         QTransform transform;
         transform.scale(scale, scale);
         transform.translate(frame.width() / 2.0 + e.param("x", time), frame.height() / 2.0 + e.param("y", time));
@@ -1112,8 +1157,12 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
         const QColor strokeColor(e.strings.value("outlineColor", "#000000").toString());
 
         // The drop shadows: the layer's silhouette, offset and blurred; the
-        // second (when on) under the first.
+        // second (when on) under the first. Each part casts its own, as
+        // faint as it is.
+        for (const textpath::Part &part : std::as_const(parts))
         for (const QString &prefix : {QStringLiteral("shadow2"), QStringLiteral("shadow")}) {
+            const QPainterPath &path = part.path;
+            const double opacity = layerOpacity * part.opacity;
             if (e.param(prefix + "On", time) < 0.5)
                 continue;
             QColor shadow(e.strings.value(prefix + "Color", "#000000").toString());
@@ -1150,9 +1199,10 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
         }
 
         painter.save();
-        painter.setOpacity(opacity);
+        painter.setOpacity(layerOpacity);
         painter.setTransform(transform);
         if (e.type == "image") {
+            const QPainterPath &path = whole;
             const QString file = e.strings.value("path").toString();
             const QImage picture = isVideoLayerFile(file) ? layerVideoFrame(file, time / (fps > 0 ? fps : 30)) : layerImage(file);
             if (picture.isNull()) {
@@ -1191,10 +1241,22 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
         if (e.type == "text" && e.param("maskWithText", time) >= 0.5) {
             painter.setCompositionMode(e.param("maskInvert", time) >= 0.5 ? QPainter::CompositionMode_DestinationIn
                                                                            : QPainter::CompositionMode_DestinationOut);
-            painter.fillPath(path, Qt::black);
+            painter.fillPath(whole, Qt::black);
             painter.restore();
             continue;
         }
+        struct BlurLevel {
+            QVector<std::function<void(QPainter &)>> faces;
+            QVector<double> opacities;
+            QRectF box;
+        };
+        QMap<double, BlurLevel> blurLevels;
+        for (const textpath::Part &part : std::as_const(parts)) {
+        const QPainterPath &path = part.path;
+        // A part's face: depth, strokes and fill, drawn by `painter` (the
+        // frame's, or a blurred part's own image).
+        // `path` and `part` by value: blurred faces are drawn after the loop.
+        const auto drawFace = [&, path, part](QPainter &painter) {
         // Depth: the layer's silhouette (strokes included) stacked back
         // along the angle, nearest copy last, solid under the face.
         if (e.param("depthOn", time) >= 0.5 && e.param("depthSize", time) > 0) {
@@ -1233,10 +1295,10 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
         if (stroke && strokePosition == 0)
             painter.strokePath(path, pen);
         // Fill: a color, or a linear or radial gradient across the layer.
-        QBrush fillBrush(fill);
+        QBrush fillBrush(part.fill.isValid() ? part.fill : fill);
         const QString fillType = e.strings.value("fillType", "Solid").toString();
-        if (fillType != "Solid") {
-            const QRectF box = path.boundingRect();
+        if (fillType != "Solid" && !part.fill.isValid()) {
+            const QRectF box = whole.boundingRect(); // one gradient across every part
             const QColor end(e.strings.value("color2", "#000000").toString());
             if (fillType == "Radial Gradient") {
                 QRadialGradient gradient(box.center(), qMax(1.0, qMax(box.width(), box.height()) / 2));
@@ -1268,6 +1330,48 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
             painter.save();
             painter.setClipPath(path);
             painter.strokePath(path, pen);
+            painter.restore();
+        }
+        };
+        if (part.blur <= 0) {
+            painter.setOpacity(layerOpacity * part.opacity);
+            drawFace(painter);
+            continue;
+        }
+        // Blurred (a text animator's Blur): every part at one blur level
+        // shares an image, each drawn in it at its own opacity, and the
+        // image is blurred once (blur is linear, so that is the same as
+        // blurring each) and laid on the frame.
+        BlurLevel &level = blurLevels[part.blur];
+        level.faces.append(drawFace);
+        level.opacities.append(part.opacity);
+        level.box = level.box.united(path.boundingRect());
+        }
+        for (auto it = blurLevels.cbegin(); it != blurLevels.cend(); ++it) {
+            const double blur = it.key();
+            const BlurLevel &level = it.value();
+            // Three box passes of radius r spread 3r: r is half the blur.
+            const double reach = (stroke ? strokeWidth * 2 : 0) + (stroke2 ? stroke2Width * 2 : 0)
+                                 + (e.param("depthOn", time) >= 0.5 ? e.param("depthSize", time) : 0) + blur * 1.5 + 2;
+            const QRect bounds = transform.mapRect(level.box.adjusted(-reach, -reach, reach, reach)).toAlignedRect().intersected(image.rect());
+            if (bounds.isEmpty())
+                continue;
+            QImage face(bounds.size(), QImage::Format_ARGB32_Premultiplied);
+            face.fill(Qt::transparent);
+            {
+                QPainter fp(&face);
+                fp.setRenderHint(QPainter::Antialiasing);
+                fp.setTransform(transform * QTransform::fromTranslate(-bounds.left(), -bounds.top()));
+                for (int k = 0; k < level.faces.size(); ++k) {
+                    fp.setOpacity(level.opacities[k]);
+                    level.faces[k](fp);
+                }
+            }
+            boxBlur(face, qMax(1, int(std::lround(blur * scale * layerScale / 2))));
+            painter.save();
+            painter.resetTransform();
+            painter.setOpacity(layerOpacity);
+            painter.drawImage(bounds.topLeft(), face);
             painter.restore();
         }
         painter.restore();

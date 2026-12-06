@@ -18819,6 +18819,256 @@ private slots:
         }
     }
 
+    void textAnimators()
+    {
+        // The range selector over 4 units.
+        textpath::Animator a;
+        a.on = true;
+        a.start = 0.5;
+        QCOMPARE(a.selection(0, 4), 0.0);
+        QCOMPARE(a.selection(1, 4), 0.0);
+        QCOMPARE(a.selection(2, 4), 1.0);
+        QCOMPARE(a.selection(3, 4), 1.0);
+        a.start = 0.375; // halfway through unit 1: half selected
+        QVERIFY(std::abs(a.selection(1, 4) - 0.5) < 1e-9);
+        a.start = 0;
+        a.end = 0.5;
+        a.offset = 0.25; // the range moved on a quarter
+        QCOMPARE(a.selection(0, 4), 0.0);
+        QCOMPARE(a.selection(2, 4), 1.0);
+        QCOMPARE(a.selection(3, 4), 0.0);
+        a.offset = 0;
+        a.amount = 0.5;
+        QCOMPARE(a.selection(0, 4), 0.5);
+        a.amount = 1;
+        // Ramps hold past the range; the other shapes don't.
+        a.start = 0.25;
+        a.end = 0.75;
+        a.shape = 1;
+        QCOMPARE(a.selection(0, 4), 0.0);
+        QCOMPARE(a.selection(3, 4), 1.0);
+        QVERIFY(a.selection(1, 4) < a.selection(2, 4));
+        a.shape = 2;
+        QCOMPARE(a.selection(0, 4), 1.0);
+        QCOMPARE(a.selection(3, 4), 0.0);
+        a.shape = 3;
+        a.start = 0;
+        a.end = 1;
+        QVERIFY(a.selection(0, 4) < a.selection(1, 4) && std::abs(a.selection(1, 4) - a.selection(2, 4)) < 1e-9);
+        QCOMPARE(a.selection(0, 1), 1.0);
+
+        // Laid out glyph by glyph, the text lands where the plain layer puts
+        // it, for every alignment (an animator selecting nothing changes nothing).
+        Effect text = effects::make("text");
+        text.strings["text"] = "Glyph by glyph\nsecond line here";
+        for (const QString align : {"Left", "Center", "Right", "Justify Left", "Justify All"}) {
+            text.strings["align"] = align;
+            text.params["animOn"].value = 0;
+            const QRectF plain = Compositor::layerBox(text, 0);
+            text.params["animOn"].value = 1;
+            text.params["animStart"].value = 100; // nothing selected
+            QVERIFY2(QLineF(Compositor::layerBox(text, 0).center(), plain.center()).length() < 0.5, qPrintable(align));
+            const QImage a1 = Compositor::renderGraphic({text}, 0, 0.5, QSize(1920, 1080));
+            text.params["animOn"].value = 0;
+            const QImage a0 = Compositor::renderGraphic({text}, 0, 0.5, QSize(1920, 1080));
+            int differ = 0;
+            for (int y = 0; y < a0.height(); ++y)
+                for (int x = 0; x < a0.width(); ++x)
+                    differ += std::abs(qAlpha(a0.pixel(x, y)) - qAlpha(a1.pixel(x, y))) > 64;
+            QVERIFY2(differ < 40, qPrintable(align + QString(": %1 pixels differ").arg(differ)));
+        }
+        text.strings["align"] = "Center";
+
+        // Typewriter through the Timeline: keyed from the playhead for a
+        // second, every character hidden at the start, half at the middle,
+        // all shown at the end.
+        Timeline timeline;
+        const int id = timeline.addTitle(0, "Typed", 90);
+        const auto &fx = [&]() -> const QVector<Effect> & { return timeline.state().find(id)->effects; };
+        int t = -1;
+        for (int i = 0; i < fx().size(); ++i)
+            if (fx()[i].type == "text")
+                t = i;
+        QVERIFY(t >= 0);
+        QVERIFY(timeline.setString(id, t, "text", "TYPEWRITER"));
+        QVERIFY(timeline.textAnimatorPresets().size() >= 10);
+        QVERIFY(!timeline.applyTextAnimator(id, t, "nope", 0));
+        QVERIFY(timeline.applyTextAnimator(id, t, "typewriter", 0, 1.0));
+        const Param &start = fx()[t].params.value("animStart");
+        QCOMPARE(start.keys.size(), 2);
+        QCOMPARE(start.keys.last().time - start.keys.first().time, timeline.state().fps());
+        const auto ink = [&](double time) {
+            const QImage img = Compositor::renderGraphic(fx(), time, 0.25, QSize(1920, 1080)).convertToFormat(QImage::Format_ARGB32);
+            int lit = 0;
+            for (int y = 0; y < img.height(); ++y)
+                for (int x = 0; x < img.width(); ++x)
+                    lit += qAlpha(img.pixel(x, y)) > 128;
+            return lit;
+        };
+        const double t0 = start.keys.first().time, t1 = start.keys.last().time;
+        const int none = ink(t0), half = ink((t0 + t1) / 2), all = ink(t1);
+        QVERIFY2(none == 0 && half > all / 4 && half < all * 3 / 4 && all > 100,
+                 qPrintable(QStringLiteral("%1 %2 %3").arg(none).arg(half).arg(all)));
+        // Half way, the left half is typed and the right isn't.
+        {
+            const QImage img = Compositor::renderGraphic(fx(), (t0 + t1) / 2, 0.25, QSize(1920, 1080)).convertToFormat(QImage::Format_ARGB32);
+            int left = 0, right = 0;
+            for (int y = 0; y < img.height(); ++y)
+                for (int x = 0; x < img.width(); ++x)
+                    (x < img.width() / 2 ? left : right) += qAlpha(img.pixel(x, y)) > 128;
+            QVERIFY2(left > right * 3, qPrintable(QStringLiteral("%1 %2").arg(left).arg(right)));
+        }
+        // One undo step; "none" switches it off.
+        timeline.undo();
+        QVERIFY(fx()[t].param("animOn", 0) < 0.5);
+        QVERIFY(timeline.applyTextAnimator(id, t, "fadeUpWords", 30, 1.0));
+        QVERIFY(fx()[t].params.value("animOffset").keys.first().time >= 29);
+        QVERIFY(timeline.applyTextAnimator(id, t, "none", 0));
+        QVERIFY(fx()[t].param("animOn", 0) < 0.5);
+
+        // Parts: opacity groups, and the fill color for the selected ones.
+        QFont font("Noto Sans");
+        font.setPixelSize(40);
+        const QVector<textpath::Glyph> glyphs = textpath::straight({"one two three"}, font, "Left", 400, 50, 0);
+        QCOMPARE(glyphs.size(), 13);
+        QCOMPARE(glyphs[4].word, 1);
+        QVERIFY(glyphs[3].space);
+        textpath::Animator words;
+        words.on = true;
+        words.by = 2;
+        words.start = 1.0 / 3; // the last two of three words
+        words.opacity = 0.5;
+        words.fillOn = true;
+        words.fill = QColor("#ff0000");
+        QVector<textpath::Part> parts;
+        textpath::compose(glyphs, words, false, QColor("#ffffff"), &parts);
+        QCOMPARE(parts.size(), 2);
+        const auto half50 = std::find_if(parts.begin(), parts.end(), [](const textpath::Part &p) { return std::abs(p.opacity - 0.5) < 1e-9; });
+        QVERIFY(half50 != parts.end() && half50->fill == QColor("#ff0000"));
+        QVERIFY(half50->path.boundingRect().left() > glyphs[4].place.map(QPointF()).x() - 1);
+        // Characters Excluding Spaces: spaces don't count as units.
+        textpath::Animator chars;
+        chars.on = true;
+        chars.by = 1;
+        chars.start = 0.5;
+        chars.opacity = 0;
+        textpath::compose(glyphs, chars, false, QColor(), &parts);
+        // 11 letters, half selected: five shown, the sixth half faded (its own
+        // part), the other five not drawn at all.
+        QCOMPARE(parts.size(), 2);
+        QVERIFY(std::any_of(parts.begin(), parts.end(), [](const textpath::Part &p) { return std::abs(p.opacity - 0.5) < 1e-9; }));
+        // Position, scale and rotation move the selected glyphs.
+        textpath::Animator lift;
+        lift.on = true;
+        lift.y = -100;
+        const QRectF up = textpath::compose(glyphs, lift, false, QColor(), nullptr).boundingRect();
+        const QRectF level = textpath::compose(glyphs, textpath::Animator(), false, QColor(), nullptr).boundingRect();
+        QVERIFY(std::abs(up.top() - level.top() + 100) < 0.5);
+        lift.y = 0;
+        lift.scale = 2;
+        QVERIFY(textpath::compose(glyphs, lift, false, QColor(), nullptr).boundingRect().height() > level.height() * 1.8);
+        lift.scale = 1;
+        lift.tracking = 10; // every glyph pushes the next 10 along
+        QVERIFY(std::abs(textpath::compose(glyphs, lift, false, QColor(), nullptr).boundingRect().width() - level.width() - 120) < 1);
+        // Random order: the same every time, not left to right.
+        textpath::Animator shuffled = chars;
+        shuffled.random = true;
+        QVector<textpath::Part> r1, r2;
+        textpath::compose(glyphs, shuffled, false, QColor(), &r1);
+        textpath::compose(glyphs, shuffled, false, QColor(), &r2);
+        QCOMPARE(r1.first().path, r2.first().path);
+        QVERIFY(r1.first().path != parts.first().path);
+        // Scramble: selected letters show others from the text, new each
+        // frame, the same for the same frame; unselected ones stay.
+        textpath::Animator scramble;
+        scramble.on = true;
+        scramble.scramble = true;
+        const QPainterPath plainPath = textpath::compose(glyphs, textpath::Animator(), false, QColor(), nullptr);
+        scramble.frame = 3;
+        const QPainterPath s3 = textpath::compose(glyphs, scramble, false, QColor(), nullptr);
+        QCOMPARE(textpath::compose(glyphs, scramble, false, QColor(), nullptr), s3);
+        scramble.frame = 4;
+        QVERIFY(textpath::compose(glyphs, scramble, false, QColor(), nullptr) != s3 && s3 != plainPath);
+        scramble.start = 1; // nothing selected
+        QCOMPARE(textpath::compose(glyphs, scramble, false, QColor(), nullptr), plainPath);
+        // Blur: the selected glyphs' parts carry it, and they draw soft.
+        textpath::Animator soft;
+        soft.on = true;
+        soft.blur = 12;
+        textpath::compose(glyphs, soft, false, QColor(), &parts);
+        QCOMPARE(parts.size(), 1);
+        QCOMPARE(parts.first().blur, 12.0);
+        {
+            Effect sharp = effects::make("text");
+            sharp.strings["text"] = "SOFT EDGES";
+            const auto partial = [](const QImage &image) {
+                const QImage img = image.convertToFormat(QImage::Format_ARGB32);
+                int n = 0;
+                for (int y = 0; y < img.height(); ++y)
+                    for (int x = 0; x < img.width(); ++x)
+                        n += qAlpha(img.pixel(x, y)) > 8 && qAlpha(img.pixel(x, y)) < 247;
+                return n;
+            };
+            const int crisp = partial(Compositor::renderGraphic({sharp}, 0, 0.5, QSize(1920, 1080)));
+            sharp.params["animOn"].value = 1;
+            sharp.params["animBlur"].value = 30;
+            const int blurred = partial(Compositor::renderGraphic({sharp}, 0, 0.5, QSize(1920, 1080)));
+            QVERIFY2(blurred > crisp * 3, qPrintable(QStringLiteral("%1 %2").arg(crisp).arg(blurred)));
+        }
+        // Every preset applies and keys its range.
+        for (const QVariant &v : textpath::presets()) {
+            Effect e = effects::make("text");
+            const QString pid = v.toMap().value("id").toString();
+            QVERIFY2(textpath::applyPreset(e, pid, 10, 30), qPrintable(pid));
+            QVERIFY(e.param("animOn", 0) >= 0.5);
+            int keyed = 0;
+            for (const QString key : {"animStart", "animEnd", "animOffset"})
+                keyed += e.params.value(key).keys.size() == 2;
+            QVERIFY2(keyed == 1, qPrintable(pid));
+        }
+        const QVariantList presetList = textpath::presets();
+        for (const char *pid : {"typewriter", "cascade", "scramble", "fadeUpWords"})
+            QVERIFY2(std::any_of(presetList.begin(), presetList.end(), [&](const QVariant &v) { return v.toMap().value("id").toString() == pid; }),
+                     pid);
+        // On a path too: the animator turns glyphs set on a circle.
+        textpath::Options o;
+        const QVector<textpath::Glyph> ring = textpath::onPath(textpath::guide("Circle", 400, 400), {"RING"}, font, o);
+        QCOMPARE(ring.size(), 4);
+        QVERIFY(textpath::compose(ring, lift, false, QColor(), nullptr) != textpath::compose(ring, textpath::Animator(), false, QColor(), nullptr));
+
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            QString words200;
+            while (words200.size() < 200)
+                words200 += "Animated text, glyph by glyph. ";
+            Effect bench = effects::make("text");
+            bench.strings["text"] = words200.left(100) + "\n" + words200.mid(100, 100);
+            bench.params["size"].value = 40;
+            textpath::applyPreset(bench, "fadeUpWords", 0, 30);
+            QElapsedTimer timer;
+            for (const bool on : {false, true}) {
+                bench.params["animOn"].value = on;
+                timer.start();
+                for (int i = 0; i < 30; ++i)
+                    Compositor::layerBox(bench, i);
+                const double layout = timer.nsecsElapsed() / 30e6;
+                timer.start();
+                for (int i = 0; i < 30; ++i)
+                    Compositor::renderGraphic({bench}, i, 1.0, QSize(1920, 1080));
+                qInfo("text animator %s, 200 characters: layout %.2f ms, 1080p frame %.2f ms", on ? "on" : "off", layout,
+                      timer.nsecsElapsed() / 30e6);
+            }
+            // Blur In mid-sweep: the costliest preset (blurred groups drawn
+            // through their own images).
+            for (const char *pid : {"blurIn", "scramble", "cascade"}) {
+                textpath::applyPreset(bench, pid, 0, 30);
+                timer.start();
+                for (int i = 0; i < 30; ++i)
+                    Compositor::renderGraphic({bench}, i, 1.0, QSize(1920, 1080));
+                qInfo("text animator %s, 200 characters: 1080p frame %.2f ms", pid, timer.nsecsElapsed() / 30e6);
+            }
+        }
+    }
+
     // ---- Motion: motion blur, behaviors ----
     void motionBlurShutterOffsetsAndAdaptiveCount()
     {
