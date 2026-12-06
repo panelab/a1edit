@@ -40,7 +40,7 @@ QVariantMap SequenceSettings::toMap() const
             {"vrHorizontal", vrHorizontal},     {"vrVertical", vrVertical},
             {"shutterAngle", shutterAngle},     {"shutterPhase", shutterPhase},
             {"blurSamples", blurSamples},       {"blurSampleLimit", blurSampleLimit},
-            {"formatTemplate", formatTemplate}};
+            {"formatTemplate", formatTemplate}, {"colorFromClip", colorFromClip}};
 }
 
 SequenceSettings SequenceSettings::fromMap(const QVariantMap &map, const SequenceSettings &base)
@@ -100,6 +100,13 @@ SequenceSettings SequenceSettings::fromMap(const QVariantMap &map, const Sequenc
         s.blurSampleLimit = qBound(2, map.value("blurSampleLimit").toInt(), 256);
     if (map.contains("formatTemplate"))
         s.formatTemplate = map.value("formatTemplate").toString().left(40);
+    if (map.contains("colorFromClip"))
+        s.colorFromClip = map.value("colorFromClip").toString().left(200);
+    // Choosing a working color space by hand settles the question (a
+    // saved project, whose map brings its own flag, keeps it).
+    if (map.contains("workingColorSpace") && map.value("workingColorSpace").toString() != base.workingColorSpace
+        && map.value("colorFromClip", base.colorFromClip).toString() == base.colorFromClip)
+        s.colorFromClip.clear();
     return s;
 }
 

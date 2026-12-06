@@ -232,10 +232,11 @@ PDialog {
         }
     }
 
-    footerLeft: PButton { text: qsTr("Reset Layout"); onClicked: dialog.resetLayout() }
+    footerLeft: PButton { objectName: "buttonEditorReset"; text: qsTr("Reset Layout"); onClicked: dialog.resetLayout() }
     buttons: [
         PButton { text: qsTr("Cancel"); onClicked: dialog.close() },
         PButton {
+            objectName: "buttonEditorOk"
             text: qsTr("OK")
             primary: true
             onClicked: {

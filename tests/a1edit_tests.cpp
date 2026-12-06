@@ -14279,6 +14279,576 @@ private slots:
     // own grades as a layer pass, the same on the CPU and (when this
     // machine has one) the GPU; masks combine in order; the Sequence Style
     // grades every track; projects keep both.
+    // Premiere 27's Color Mode in the timeline: the Clip Grid's order,
+    // filters and stamps; operations duplicated, moved, reset, turned off,
+    // moved to another level and deleted; Custom Groups graded after the
+    // clip's own operations and kept by the project; Style operations and
+    // their modules; tracks left out of the Sequence Style; pasting grades.
+    void colorModeGridGroupsAndStyles()
+    {
+        Timeline timeline;
+        const int a = timeline.addSynthetic("bars", 0, 30, {}).first().toInt();
+        const int b = timeline.addSynthetic("bars", 30, 30, {}).first().toInt();
+        const int c = timeline.addSynthetic("bars", 60, 30, {}).first().toInt();
+        // A superimposed clip starting with b, one track up.
+        int v2 = -1;
+        for (int t = 0, n = 0; t < timeline.state().tracks.size(); ++t)
+            if (timeline.state().tracks[t].video && ++n == 2)
+                v2 = t;
+        QVERIFY(v2 >= 0);
+        timeline.setTarget(v2);
+        const int d = timeline.addSynthetic("bars", 30, 30, {}).first().toInt();
+        timeline.setTarget(timeline.state().find(a)->track);
+        const auto gridIds = [&](const QVariantMap &options = {}) {
+            QList<int> ids;
+            for (const QVariant &v : timeline.clipGrid(options))
+                ids.append(v.toMap().value("id").toInt());
+            return ids;
+        };
+        QCOMPARE(gridIds(), (QList<int>{a, b, d, c}));
+        // Disabled clips leave it unless hidden ones are shown.
+        QVERIFY(timeline.setClipValue({c}, "enabled", false));
+        QCOMPARE(gridIds(), (QList<int>{a, b, d}));
+        QCOMPARE(gridIds({{"hidden", true}}), (QList<int>{a, b, d, c}));
+        QVERIFY(timeline.clipGrid({{"hidden", true}}).last().toMap().value("hidden").toBool());
+        QVERIFY(timeline.setClipValue({c}, "enabled", true));
+        // Graded and ungraded; a stamp changes only with its clip's grade.
+        const QString stampA = timeline.clipGrid().first().toMap().value("stamp").toString();
+        const QString stampB = timeline.clipGrid().at(1).toMap().value("stamp").toString();
+        const int adjust = timeline.addColorAdjustment(a);
+        QVERIFY(adjust >= 0);
+        QVERIFY(timeline.setParam(a, adjust, "saturation", 0, 0));
+        QCOMPARE(gridIds({{"filter", "graded"}}), QList<int>{a});
+        QCOMPARE(gridIds({{"filter", "ungraded"}}), (QList<int>{b, d, c}));
+        QVERIFY(timeline.clipGrid().first().toMap().value("stamp").toString() != stampA);
+        QCOMPARE(timeline.clipGrid().at(1).toMap().value("stamp").toString(), stampB);
+        QVERIFY(timeline.setClipValue({b}, "label", 3));
+        QCOMPARE(gridIds({{"label", 3}}), QList<int>{b});
+
+        // Operations: duplicate, move, turn off, reset, move level, delete.
+        const int copy = timeline.duplicateColorOperation(a, adjust);
+        QVERIFY(copy > adjust);
+        auto ops = [&](int id) {
+            QStringList names;
+            for (const Effect &e : timeline.state().find(id)->effects)
+                if (e.type == "colorMode" || e.type == "colorStyle")
+                    names.append(e.strings.value("instanceName").toString());
+            return names;
+        };
+        QCOMPARE(ops(a), (QStringList{"Adjust 1", "Adjust 2"}));
+        QCOMPARE(timeline.state().find(a)->effects[copy].param("saturation", 0), 0.0);
+        QVERIFY(timeline.moveColorOperation(a, copy, adjust));
+        QCOMPARE(ops(a), (QStringList{"Adjust 2", "Adjust 1"}));
+        QVERIFY(timeline.setColorOperationsEnabled(a, {adjust, adjust + 1}, false));
+        QVERIFY(!timeline.state().find(a)->effects[adjust].enabled && !timeline.state().find(a)->effects[adjust + 1].enabled);
+        QVERIFY(timeline.setColorOperationsEnabled(a, {adjust, adjust + 1}, true));
+        QVERIFY(timeline.resetColorOperations(a, {adjust}));
+        QCOMPARE(timeline.state().find(a)->effects[adjust].param("saturation", 0), 1.0);
+        QCOMPARE(timeline.state().find(a)->effects[adjust].strings.value("instanceName").toString(), QString("Adjust 2"));
+        // To the Sequence Style: it goes from the clip, named for its level.
+        const int moved = timeline.moveColorOperationTo(a, adjust, timeline.styleClipId());
+        QVERIFY(moved >= 0);
+        QCOMPARE(ops(a), QStringList{"Adjust 1"});
+        QCOMPARE(ops(timeline.styleClipId()), QStringList{"Sequence Style 1"});
+        QVERIFY(timeline.removeColorOperations(timeline.styleClipId(), {moved}));
+        QVERIFY(ops(timeline.styleClipId()).isEmpty());
+        timeline.undo();
+        QCOMPARE(ops(timeline.styleClipId()), QStringList{"Sequence Style 1"});
+        QVERIFY(timeline.removeColorOperations(timeline.styleClipId(), {moved}));
+
+        // A Custom Group of b and d grades both after their own operations.
+        Compositor compositor(RenderOptions{false});
+        const auto colorOf = [&](qint64 frame) {
+            const QImage picture = Compositor::flatten(compositor.layers(timeline.state(), frame, 0.1), QSize(48, 27));
+            return QColor(picture.pixel(10, 5)); // the yellow bar
+        };
+        const QColor plain = colorOf(35);
+        const int group = timeline.addColorGroup("Exteriors", {b, d});
+        QVERIFY(TimelineState::isGroupClip(group));
+        QCOMPARE(timeline.colorGroupsOf(b), QVariantList{group});
+        QCOMPARE(timeline.colorGroups().first().toMap().value("name").toString(), QString("Exteriors"));
+        QVERIFY(timeline.setParam(group, 0, "saturation", 0, 0));
+        const QColor grouped = colorOf(35);
+        QVERIFY2(std::abs(grouped.red() - grouped.blue()) < 6 && std::abs(plain.red() - plain.blue()) > 30,
+                 qPrintable(plain.name() + " " + grouped.name()));
+        QCOMPARE(colorOf(65), colorOf(65)); // c is not in it
+        QVERIFY(std::abs(colorOf(65).red() - colorOf(65).blue()) > 30);
+        QVERIFY(timeline.renameColorGroup(group, "Day"));
+        QVERIFY(timeline.removeFromColorGroup(group, {d}));
+        QCOMPARE(timeline.colorGroups().first().toMap().value("members").toList(), QVariantList{b});
+        QVERIFY(timeline.addToColorGroups({group}, {c}));
+        // Saved and read back.
+        const TimelineState loaded = TimelineState::fromJson(timeline.state().toJson());
+        QCOMPARE(loaded.colorGroups.size(), 1);
+        QVERIFY(loaded.colorGroups == timeline.state().colorGroups);
+
+        // Pasting grades: replace, append, as clip operations, groups only.
+        const QVariantMap grade = timeline.copyGrade(b);
+        QCOMPARE(grade.value("groups").toList(), QVariantList{group});
+        QVERIFY(timeline.pasteGrade({d}, grade, "groups"));
+        QCOMPARE(timeline.colorGroupsOf(d), QVariantList{group});
+        QVERIFY(timeline.pasteGrade({d}, timeline.copyGrade(a), "append"));
+        QCOMPARE(ops(d), QStringList{"Adjust 1"});
+        QCOMPARE(timeline.colorGroupsOf(d), QVariantList{group});
+        QVERIFY(timeline.pasteGrade({d}, timeline.copyGrade(b), "clip"));
+        QCOMPARE(ops(d), QStringList{"Adjust 1"}); // the group's operation, as the clip's own
+        QVERIFY(timeline.colorGroupsOf(d).isEmpty());
+        QCOMPARE(timeline.state().find(d)->effects.last().param("saturation", 0), 0.0);
+        QVERIFY(timeline.addToColorGroups({group}, {d}));
+        QVERIFY(timeline.pasteGrade({d}, timeline.copyGrade(a), "replace"));
+        QVERIFY(timeline.colorGroupsOf(d).isEmpty()); // a is in no group
+        QCOMPARE(ops(d), ops(a));
+        QVERIFY(timeline.pasteColorValues({c}, {{"exposure", 0.5}}, "Paste Exposure"));
+        QCOMPARE(timeline.state().find(c)->effect("colorMode")->param("exposure", 0), 0.5);
+        QVERIFY(timeline.removeColorGroup(group));
+        QVERIFY(timeline.state().colorGroups.isEmpty());
+
+        // A Style operation: its point modules bake into the color table.
+        const int style = timeline.addColorStyle(c, {{"modules", "film,vib,kit"}, {"values", QVariantMap{{"filmPrint", 1.0}, {"vibAmount", 100.0}}}});
+        QVERIFY(style >= 0);
+        QCOMPARE(timeline.state().find(c)->effects[style].strings.value("instanceName").toString(), QString("Style 1"));
+        const Effect &styleFx = timeline.state().find(c)->effects[style];
+        QVERIFY(lumetri::bakeStack({&styleFx}, 0) != nullptr);
+        Effect neutral = effects::make("colorStyle");
+        neutral.strings["modules"] = "film,vib,kit,mid,flare,cc,shift";
+        QVERIFY(lumetri::bakeStack({&neutral}, 0) == nullptr);
+        // Muted, a module does nothing.
+        Effect muted = styleFx;
+        muted.params["filmMute"] = Param{1, {}};
+        muted.params["vibMute"] = Param{1, {}};
+        QVERIFY(lumetri::bakeStack({&muted}, 0) == nullptr);
+        // Each module moves a mid gray-blue.
+        for (const QString &m : {"kit", "film", "flare", "mid", "vib", "cc", "shift"}) {
+            Effect one = effects::make("colorStyle");
+            one.strings["modules"] = m;
+            const QMap<QString, QString> key{{"kit", "kitShadows"}, {"film", "filmNegative"}, {"flare", "flAmount"}, {"mid", "midComp"},
+                                             {"vib", "vibAmount"}, {"cc", "ccTemperature"}, {"shift", "shSat3"}};
+            one.params[key[m]] = Param{m == "vib" ? 100.0 : 0.6, {}};
+            const auto lut = lumetri::bakeStack({&one}, 0);
+            QVERIFY2(lut, qPrintable(m));
+            float r = 0.3f, g = 0.4f, bl = 0.6f;
+            lut->apply(r, g, bl);
+            QVERIFY2(std::abs(r - 0.3f) + std::abs(g - 0.4f) + std::abs(bl - 0.6f) > 0.01f, qPrintable(m));
+        }
+        // The Style Vignette darkens the corners, the same on the CPU and GPU path's math.
+        Effect vig = effects::make("colorStyle");
+        vig.strings["modules"] = "vig";
+        vig.params["vigAmount"] = Param{-1, {}};
+        vig.params["vigSize"] = Param{0.3, {}};
+        timeline.state(); // (state is read through the timeline)
+        QVERIFY(timeline.removeColorOperations(c, {style}));
+
+        // Tracks left out of the Sequence Style keep their clips as they are.
+        const int seq = timeline.addColorAdjustment(timeline.styleClipId());
+        QVERIFY(timeline.setParam(timeline.styleClipId(), seq, "saturation", 0, 0));
+        const QColor styledB = colorOf(35);
+        QVERIFY(std::abs(styledB.red() - styledB.blue()) < 6);
+        // d covers b at frame 35: leave d's track out (d's own grade cleared first).
+        {
+            QVariantList all;
+            for (int i = 0; i < timeline.state().find(d)->effects.size(); ++i)
+                if (timeline.state().find(d)->effects[i].type == "colorMode")
+                    all.append(i);
+            if (!all.isEmpty())
+                QVERIFY(timeline.removeColorOperations(d, all));
+        }
+        QVERIFY(ops(d).isEmpty());
+        const int trackD = timeline.state().find(d)->track;
+        QVERIFY(timeline.setTrackFlag(trackD, "styleOmit", true));
+        const QColor omitted = colorOf(35);
+        QVERIFY2(std::abs(omitted.red() - omitted.blue()) > 30, qPrintable(omitted.name()));
+        const QColor stillGray = colorOf(65); // c, on V1, still styled
+        QVERIFY2(std::abs(stillGray.red() - stillGray.blue()) < 6, qPrintable(stillGray.name()));
+        QVERIFY(TimelineState::fromJson(timeline.state().toJson()).tracks[trackD].styleOmit);
+    }
+
+    // The Clip Grid's list on a 500-clip sequence: rebuilt after each edit
+    // while it shows, so it has to fit in a frame's budget.
+    // Color Mode's comparisons: ungraded (the grade, Custom Groups and the
+    // Sequence Style off, other effects kept), one clip alone, another
+    // frame; the split left/right or top/bottom, either side first.
+    void colorModeComparison()
+    {
+        Timeline timeline;
+        const int a = timeline.addSynthetic("bars", 0, 30, {}).first().toInt();
+        const int b = timeline.addSynthetic("bars", 30, 30, {}).first().toInt();
+        const int adjust = timeline.addColorAdjustment(a);
+        QVERIFY(timeline.setParam(a, adjust, "saturation", 0, 0));
+        QVERIFY(timeline.addEffect({a}, "blur"));
+        const int group = timeline.addColorGroup("G", {a});
+        QVERIFY(group > 0);
+        const int style = timeline.addColorAdjustment(timeline.styleClipId());
+        QVERIFY(style >= 0);
+        SequenceSet scene;
+        scene.root = 0;
+        scene.sequences.insert(0, timeline.state());
+        const SequenceSet ungraded = Player::beforeScene(scene, {{"grade", true}});
+        const TimelineState &u = ungraded.sequences.value(0);
+        const Clip *ua = u.find(a);
+        QVERIFY(ua);
+        QVERIFY(!ua->effects[adjust].enabled);
+        QVERIFY(std::any_of(ua->effects.begin(), ua->effects.end(), [](const Effect &e) { return e.type == "blur" && e.enabled; }));
+        QVERIFY(u.colorGroups.isEmpty());
+        QVERIFY(!u.hasStyle());
+        // One clip alone, graded, even when disabled.
+        QVERIFY(timeline.setClipValue({b}, "enabled", false));
+        scene.sequences.insert(0, timeline.state());
+        const SequenceSet alone = Player::beforeScene(scene, {{"only", b}});
+        const auto &kept = alone.sequences.value(0).clips;
+        QCOMPARE(std::count_if(kept.begin(), kept.end(), [](const Clip &c) { return c.video; }), 1);
+        QVERIFY(alone.sequences.value(0).find(b) && alone.sequences.value(0).find(b)->enabled);
+        // Solo: only that clip among the video clips; audio stays.
+        SequenceSet solo = scene;
+        Player::soloScene(solo, a);
+        const auto &left = solo.sequences.value(0).clips;
+        QCOMPARE(std::count_if(left.begin(), left.end(), [](const Clip &c) { return c.video; }), 1);
+        QVERIFY(std::any_of(left.begin(), left.end(), [](const Clip &c) { return !c.video; }));
+        // The split.
+        FrameLayers before, after;
+        before.width = after.width = 100;
+        before.height = after.height = 50;
+        const FrameLayers across = Player::splitFrame(before, after, 0.3);
+        QCOMPARE(across.layers.size(), 2);
+        QCOMPARE(across.layers[0].crop, QMarginsF(0, 0, 0.7, 0));
+        const FrameLayers down = Player::splitFrame(before, after, 0.3, true);
+        QCOMPARE(down.layers[0].crop, QMarginsF(0, 0, 0, 0.7));
+        QCOMPARE(down.layers[1].crop, QMarginsF(0, 0.3, 0, 0));
+        // Swapped, the after picture takes the first side.
+        after.frame = 7;
+        before.frame = 3;
+        const FrameLayers swapped = Player::splitFrame(before, after, 0.5, false, true);
+        QCOMPARE(swapped.layers[0].nested->frame, qint64(7));
+        QCOMPARE(swapped.layers[1].nested->frame, qint64(3));
+    }
+
+    // Color Mode's scope options: Min and Max levels found from the frame,
+    // the nits scale, and the overlay, hue angle and reference white
+    // options drawing without changing the plot.
+    // The Properties panel's Color section is the clip's first Adjust
+    // operation (a Style operation before it doesn't count); deleting it
+    // hands the section to the next Adjust.
+    // An HDR first clip (an iPhone's HLG) sets the sequence's color setup,
+    // flagged until it's confirmed or changed; an SDR one leaves Rec. 709.
+    void colorSetupFromFirstClip()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QByteArray raw;
+        for (int i = 0; i < 10 * (64 * 48 + 2 * 32 * 24); ++i)
+            raw.append(char(600 & 0xff)).append(char(600 >> 8));
+        const QString yuv = m_media.filePath("hlg-first.yuv");
+        QFile file(yuv);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(raw);
+        file.close();
+        const QString clip = m_media.filePath("iphone-hlg.mkv");
+        QVERIFY(ffmpeg({"-y", "-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-s", "64x48", "-r", "10", "-color_range", "tv",
+                        "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc", "-i", yuv,
+                        "-c:v", "ffv1", clip}));
+        MediaPool pool;
+        pool.load({clip, m_colors}, {});
+        {
+            Timeline sdr(&pool);
+            QSignalSpy spy(&sdr, &Timeline::colorSetupFromClip);
+            QVERIFY(!sdr.placeMedia(m_colors, 0).isEmpty());
+            QCOMPARE(spy.count(), 0);
+            QCOMPARE(sdr.sequenceSettings().value("workingColorSpace").toString(), QStringLiteral("rec709"));
+        }
+        Timeline timeline(&pool);
+        QSignalSpy spy(&timeline, &Timeline::colorSetupFromClip);
+        QSignalSpy format(&timeline, &Timeline::formatChanged);
+        QVERIFY(!timeline.placeMedia(clip, 0).isEmpty());
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(spy.first().at(1).toString(), QStringLiteral("rec2100hlg"));
+        QVERIFY(format.count() > 0);
+        QVariantMap settings = timeline.sequenceSettings();
+        QCOMPARE(settings.value("workingColorSpace").toString(), QStringLiteral("rec2100hlg"));
+        QVERIFY(settings.value("colorFromClip").toString().contains("iphone-hlg"));
+        // Saved and loaded, the flag stays.
+        QCOMPARE(SequenceSettings::fromMap(settings).colorFromClip, settings.value("colorFromClip").toString());
+        // A second clip doesn't ask again.
+        QVERIFY(!timeline.placeMedia(clip, 100).isEmpty());
+        QCOMPARE(spy.count(), 1);
+        // Undo takes the setup back with the clip.
+        timeline.undo();
+        timeline.undo();
+        QCOMPARE(timeline.sequenceSettings().value("workingColorSpace").toString(), QStringLiteral("rec709"));
+        timeline.redo();
+        QCOMPARE(timeline.sequenceSettings().value("workingColorSpace").toString(), QStringLiteral("rec2100hlg"));
+        // Use Rec. 709 settles it.
+        settings = timeline.sequenceSettings();
+        settings["workingColorSpace"] = "rec709";
+        const QVariantMap info = timeline.sequenceInfo(timeline.activeSequence());
+        QVERIFY(timeline.applySequenceSettings(info.value("width").toInt(), info.value("height").toInt(), info.value("fpsNum").toInt(),
+                                               info.value("fpsDen").toInt(), settings, false));
+        QCOMPARE(timeline.sequenceSettings().value("colorFromClip").toString(), QString());
+        QCOMPARE(timeline.sequenceSettings().value("workingColorSpace").toString(), QStringLiteral("rec709"));
+    }
+
+    void colorModePropertiesFirstAdjust()
+    {
+        Timeline timeline;
+        const int a = timeline.addSynthetic("bars", 0, 30, {}).first().toInt();
+        const QVariantList ids{a};
+        QVERIFY(timeline.addEffect(ids, "colorStyle"));
+        const int first = timeline.addColorAdjustment(a);
+        const int second = timeline.addColorAdjustment(a);
+        QVERIFY(first >= 0 && second > first);
+        QVERIFY(timeline.setParam(a, second, "saturation", 0.5, 0));
+        auto shown = [&](const QString &key) {
+            for (const QVariant &g : timeline.sharedProperties(ids, 0))
+                if (g.toMap().value("type") == "colorMode")
+                    for (const QVariant &p : g.toMap().value("params").toList())
+                        if (p.toMap().value("key") == key)
+                            return p.toMap().value("value").toDouble();
+            return -1.0;
+        };
+        auto value = [&](int index, const QString &key) {
+            return timeline.state().find(a)->effects[index].param(key, 0);
+        };
+        QCOMPARE(shown("saturation"), 1.0);   // Adjust 1's, not Adjust 2's 0.5
+        QVERIFY(timeline.setSharedProperty(ids, "colorMode", "contrast", 1.3, 0));
+        QCOMPARE(value(first, "contrast"), 1.3);
+        QCOMPARE(value(second, "contrast"), 1.0);
+        QVERIFY(timeline.removeEffect(a, first));
+        QCOMPARE(shown("saturation"), 0.5);   // Adjust 2 now
+        QVERIFY(timeline.setSharedProperty(ids, "colorMode", "exposure", 0.4, 0));
+        QCOMPARE(value(first, "exposure"), 0.4); // Adjust 2 moved into its place
+        QCOMPARE(timeline.state().find(a)->effects[first].strings.value("instanceName").toString(), QStringLiteral("Adjust 2"));
+    }
+
+    void colorModeTextureScope()
+    {
+        // Left half flat gray, right half a fine checkerboard: the Texture
+        // graph's left columns sit on the bottom row, the right ones high.
+        const int w = 384, h = 216;
+        QImage frame(w, h, QImage::Format_RGBA8888);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const int v = x < w / 2 ? 128 : ((x + y) % 2 ? 200 : 56);
+                frame.setPixel(x, y, qRgba(v, v, v, 255));
+            }
+        ScopeItem::Options options;
+        QElapsedTimer t;
+        t.start();
+        const ScopeItem::Plot plot = ScopeItem::compute(frame, "texture", options);
+        const double ms = t.nsecsElapsed() / 1e6;
+        QCOMPARE(plot.image.size(), QSize(w, 256));
+        auto brightest = [&](int x) {
+            int best = 0, row = -1;
+            for (int y = 0; y < 256; ++y)
+                if (qGreen(plot.image.pixel(x, y)) > best) { best = qGreen(plot.image.pixel(x, y)); row = y; }
+            return row;
+        };
+        QCOMPARE(brightest(w / 4), 255);      // flat: no detail
+        QVERIFY(brightest(w * 3 / 4) < 64);   // checkerboard: near the top
+        qInfo("texture scope %dx%d: %.2f ms", w, h, ms);
+        QVERIFY(ms < 30);
+    }
+
+    void colorModeScopeOptions()
+    {
+        QImage frame(64, 32, QImage::Format_RGB32);
+        for (int y = 0; y < 32; ++y)
+            for (int x = 0; x < 64; ++x) {
+                const int v = 40 + x * 2; // 40..166
+                frame.setPixel(x, y, qRgb(v, v, v));
+            }
+        ScopeItem::Options options;
+        options.minMax = true;
+        const ScopeItem::Plot plot = ScopeItem::compute(frame, "waveform", options);
+        QVERIFY(std::abs(plot.minLevel - 40 / 255.0f) < 0.01f);
+        QVERIFY(std::abs(plot.maxLevel - 166 / 255.0f) < 0.01f);
+        options.minMax = false;
+        QCOMPARE(ScopeItem::compute(frame, "waveform", options).maxLevel, 0.0f);
+        // PQ: 0.58 is about 203 nits (HDR reference white), 1.0 is 10000.
+        QVERIFY(std::abs(ScopeItem::pqNits(0.58) - 203) < 8);
+        QVERIFY(std::abs(ScopeItem::pqNits(1.0) - 10000) < 1);
+        // The overlay options draw differently, on the same plot.
+        auto drawn = [&](const ScopeItem::Options &o, const QString &mode, const QString &scale) {
+            QImage out(200, 140, QImage::Format_ARGB32_Premultiplied);
+            out.fill(Qt::black);
+            QPainter painter(&out);
+            ScopeItem::draw(&painter, QRectF(0, 0, 200, 140), ScopeItem::compute(frame, mode, o), scale);
+            return out;
+        };
+        ScopeItem::Options plain;
+        ScopeItem::Options faint = plain;
+        faint.overlay = 0.2;
+        QVERIFY(drawn(plain, "waveform", "8bit") != drawn(faint, "waveform", "8bit"));
+        QVERIFY(drawn(plain, "waveform", "8bit") != drawn(plain, "waveform", "nits"));
+        ScopeItem::Options white = plain;
+        white.referenceWhite = 0.58;
+        QVERIFY(drawn(plain, "waveform", "8bit") != drawn(white, "waveform", "8bit"));
+        ScopeItem::Options angles = plain;
+        angles.hueAngles = true;
+        QVERIFY(drawn(plain, "vectorscope", "8bit") != drawn(angles, "vectorscope", "8bit"));
+    }
+
+    // Color Mode Contrast rolls shadows off into black: no clipping, black
+    // stays black, darker stays darker, the slope at the pivot unchanged.
+    void colorModeContrastToe()
+    {
+        Effect e = effects::make("colorMode");
+        e.params["contrast"] = Param{2, {}};
+        const auto lut = lumetri::bakeStack({&e}, 0);
+        QVERIFY(lut);
+        auto out = [&](float v) { float r = v, g = v, b = v; lut->apply(r, g, b); return r; };
+        // Linear contrast 2 about 0.5 would clip everything under 0.25.
+        QVERIFY(out(0.1f) > 0.005f);
+        QVERIFY(out(0.2f) > out(0.1f) && out(0.1f) > out(0.05f));
+        QVERIFY(out(0.0f) < 0.01f);
+        QVERIFY(std::abs(out(0.5f) - 0.5f) < 0.02f);
+        // Above the pivot it is as before.
+        QVERIFY(std::abs(out(0.6f) - 0.7f) < 0.03f);
+    }
+
+    // Only Clip operations are keyframed and masked: a Custom Group's and
+    // the Sequence's operations refuse (with a message); clips' still do.
+    void colorLevelOperationsStatic()
+    {
+        Timeline timeline;
+        const int a = timeline.addSynthetic("bars", 0, 30, {}).first().toInt();
+        const int adjust = timeline.addColorAdjustment(a);
+        const int group = timeline.addColorGroup("G", {a});
+        const int style = timeline.addColorAdjustment(timeline.styleClipId());
+        QVERIFY(adjust >= 0 && group > 0 && style >= 0);
+        QSignalSpy messages(&timeline, &Timeline::message);
+        const int depth = timeline.historyIndex();
+        QVERIFY(!timeline.setAnimated(group, 0, "exposure", true, 0));
+        QVERIFY(!timeline.toggleKey(timeline.styleClipId(), style, "exposure", 0));
+        QCOMPARE(timeline.addColorMask(group, 0, 1, 0, 0.5, 0.5, {}), -1);
+        QCOMPARE(timeline.addColorMask(timeline.styleClipId(), style, 1, 0, 0.5, 0.5, {}), -1);
+        QCOMPARE(messages.count(), 4);
+        QVERIFY(messages.last().first().toString().contains("Clip operations"));
+        QCOMPARE(timeline.historyIndex(), depth);
+        // Their plain values still change.
+        QVERIFY(timeline.setParam(group, 0, "exposure", 0.5, 0));
+        // A clip's operation keyframes and masks as before.
+        QVERIFY(timeline.setAnimated(a, adjust, "exposure", true, 0));
+        QVERIFY(timeline.addColorMask(a, adjust, 1, 0, 0.5, 0.5, {}) >= 0);
+    }
+
+    // The Clip Grid sorts by the Scene typed in the Project panel: as
+    // numbers first, then letters, clips with none last.
+    void colorGridSceneSort()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QStringList paths;
+        for (const char *name : {"scene-a.mp4", "scene-b.mp4", "scene-c.mp4", "scene-d.mp4"}) {
+            const QString path = m_media.filePath(name);
+            QFile::remove(path);
+            QVERIFY(QFile::copy(m_colors, path));
+            paths << path;
+        }
+        MediaPool pool;
+        pool.load(paths, {});
+        Timeline timeline(&pool);
+        QList<int> ids;
+        for (int i = 0; i < paths.size(); ++i) {
+            const QVariantList placed = timeline.placeMedia(paths[i], i * 200);
+            QVERIFY(!placed.isEmpty());
+            for (const QVariant &id : placed)
+                if (timeline.clipIsVideo(id.toInt()))
+                    ids << id.toInt();
+        }
+        QCOMPARE(ids.size(), 4);
+        pool.setViewState("metadata", QVariantMap{{paths[0], QVariantMap{{"scene", "10"}}}, {paths[1], QVariantMap{{"scene", "2"}}},
+                                                  {paths[3], QVariantMap{{"scene", "2a"}}}});
+        QList<int> order;
+        QStringList scenes;
+        for (const QVariant &v : timeline.clipGrid({{"sort", "scene"}})) {
+            order << v.toMap().value("id").toInt();
+            scenes << v.toMap().value("scene").toString();
+        }
+        QCOMPARE(order, (QList<int>{ids[1], ids[3], ids[0], ids[2]}));
+        QCOMPARE(scenes, (QStringList{"2", "2a", "10", ""}));
+    }
+
+    // Zones analyzed from the frame: a dark picture's Shadows zone is
+    // narrower, so a Shadows exposure no longer reaches its lower mids.
+    void colorModeAnalyzedZones()
+    {
+        QImage frame(256, 64, QImage::Format_RGBA8888);
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 256; ++x) {
+                const int v = x / 2; // 0..127: a dark frame
+                frame.setPixel(x, y, qRgba(v, v, v, 255));
+            }
+        const QVariantMap levels = ScopeSource::levelsOf(frame);
+        QVERIFY(std::abs(levels.value("shadowZone").toDouble() - 0.25) < 0.02);
+        QCOMPARE(levels.value("highlightZone").toDouble(), 0.1);
+        // An even frame gives the fixed zones back.
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 256; ++x)
+                frame.setPixel(x, y, qRgba(x, x, x, 255));
+        QVERIFY(std::abs(ScopeSource::levelsOf(frame).value("shadowZone").toDouble() - 0.5) < 0.02);
+        QVERIFY(std::abs(ScopeSource::levelsOf(frame).value("highlightZone").toDouble() - 0.5) < 0.02);
+
+        Effect e = effects::make("colorMode");
+        e.params["exposureS"] = Param{1, {}};
+        auto out = [&](float v) {
+            const auto lut = lumetri::bakeStack({&e}, 0);
+            float r = v, g = v, b = v;
+            lut->apply(r, g, b);
+            return r;
+        };
+        QVERIFY(out(0.3f) > 0.31f);           // fixed zones: 0.3 is partly shadow
+        e.params["zoneShadow"] = Param{0.25, {}};
+        QVERIFY(std::abs(out(0.3f) - 0.3f) < 0.01f); // analyzed: it isn't
+        QVERIFY(out(0.1f) > 0.11f);           // the deep shadows still move
+        // The edges alone change nothing.
+        e.params["exposureS"] = Param{0, {}};
+        QVERIFY(!lumetri::bakeStack({&e}, 0));
+    }
+
+    void colorModeGridScale()
+    {
+        Timeline timeline;
+        for (int i = 0; i < 500; ++i)
+            timeline.addSynthetic("matte", i * 10, 10, {});
+        for (int i = 0; i < 500; i += 3)
+            timeline.addColorAdjustment(timeline.state().clips[i].id);
+        QElapsedTimer timer;
+        timer.start();
+        int rows = 0;
+        for (int i = 0; i < 20; ++i)
+            rows = int(timeline.clipGrid().size());
+        const double ms = timer.nsecsElapsed() / 1e6 / 20;
+        QCOMPARE(rows, 500);
+        qInfo("clipGrid on 500 clips: %.2f ms", ms);
+        QVERIFY2(ms < 16, qPrintable(QString::number(ms)));
+        // Every clip in two Custom Groups: a frame's layers and a group edit.
+        QVariantList all;
+        for (const Clip &clip : timeline.state().clips)
+            all.append(clip.id);
+        const int group = timeline.addColorGroup("All", all);
+        timeline.addColorGroup("All Again", all);
+        Compositor compositor(RenderOptions{false});
+        timer.restart();
+        for (int i = 0; i < 20; ++i)
+            compositor.layers(timeline.state(), 2500 + i, 0.25);
+        const double frameMs = timer.nsecsElapsed() / 1e6 / 20;
+        timer.restart();
+        for (int i = 0; i < 20; ++i)
+            timeline.setParam(group, 0, "exposure", i * 0.01, 0);
+        const double editMs = timer.nsecsElapsed() / 1e6 / 20;
+        // A latched 2D dial's step: both values in one setParams, inside a gesture.
+        const int first = timeline.state().clips.first().id;
+        const int adjust = timeline.state().find(first)->effects.size() - 1;
+        timeline.beginGesture();
+        timer.restart();
+        for (int i = 0; i < 20; ++i)
+            timeline.setParams(first, adjust, {{"contrast", 1 + i * 0.01}, {"pivot", i * 0.01}}, 0, "Contrast");
+        const double stepMs = timer.nsecsElapsed() / 1e6 / 20;
+        timeline.endGesture();
+        qInfo("2D dial step on 500 clips: %.2f ms", stepMs);
+        QVERIFY2(stepMs < 4, qPrintable(QString::number(stepMs)));
+        qInfo("500 grouped clips: layers %.2f ms, group edit %.2f ms", frameMs, editMs);
+        QVERIFY2(frameMs < 8 && editMs < 16, qPrintable(QString::number(frameMs) + " " + QString::number(editMs)));
+    }
+
     void colorAdjustmentsOnBothRenderers()
     {
         // A hue sweep across, darker toward the bottom, on a gray band.

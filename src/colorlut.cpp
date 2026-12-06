@@ -720,13 +720,16 @@ namespace {
 struct ColorOp {
     enum Kind { Lumetri, Levels, Balance, ChangeColor, Posterize, ProcAmp, Extract, AscCdl, VideoLimiter, BroadcastColors,
                 ColorPass, ColorReplace, SdrConform, Cineon, ChangeColorHls, ChannelMixer, FastColor, LeaveColor,
-                LumaCorrector, LumaCurve, RgbCurves, RgbCorrector, ThreeWay, Threshold, Solarize, ColorMode } kind = Lumetri;
+                LumaCorrector, LumaCurve, RgbCurves, RgbCorrector, ThreeWay, Threshold, Solarize, ColorMode, Style } kind = Lumetri;
     Look look;
     float v[24] = {};
     // Numbers past v[]: Color Mode's tonal ranges and Color Shift slots.
     std::vector<float> more;
     ToneCurve curves[4];
     void apply(float &r, float &g, float &b) const;
+    // A Style operation's modules: more[] holds blocks of [module code,
+    // number count, numbers...] in the style's order (see styleOp()).
+    void applyStyle(float &r, float &g, float &b) const;
 };
 
 inline float smoothstep(float edge0, float edge1, float x)
@@ -796,6 +799,48 @@ void wheelPush(float angleDegrees, float magnitude, float out[3])
 {
     const float a = angleDegrees * float(M_PI) / 180;
     lumetri::wheelColor(std::cos(a) * magnitude, std::sin(a) * magnitude, out);
+}
+
+
+// Color Shift: each slot (hue center, hue, saturation and luminance shifts,
+// range width in degrees, from `more[base]` on) moves the colors near its
+// hue, fading out past the range and on the grays.
+void colorShift(float &r, float &g, float &b, const std::vector<float> &more, size_t base, int slotCount)
+{
+    if (slotCount <= 0)
+        return;
+    const auto at = [&](size_t i, float fallback) { return i < more.size() ? more[i] : fallback; };
+    float h, s, val;
+    rgbToHsv(std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f), h, s, val);
+    const float chroma = smoothstep(0.03f, 0.25f, s);
+    float hueTurn = 0, satGain = 0, lumGain = 0;
+    for (int i = 0; i < slotCount; ++i) {
+        const size_t slot = base + size_t(i) * 5;
+        float d = std::fmod(std::abs(h * 360 - at(slot, 0)), 360.0f);
+        if (d > 180)
+            d = 360 - d;
+        // The default range of 40 degrees: whole up to 10, gone at 50.
+        const float width = std::max(4.0f, at(slot + 4, 40));
+        const float w = (1 - smoothstep(width * 0.25f, width * 1.25f, d)) * chroma;
+        hueTurn += w * at(slot + 1, 0);
+        satGain += w * at(slot + 2, 0);
+        lumGain += w * at(slot + 3, 0);
+    }
+    rotateHue(r, g, b, hueTurn);
+    saturate(r, g, b, std::max(0.0f, 1 + satGain));
+    const float lum = std::max(0.0f, 1 + 0.5f * lumGain);
+    r *= lum;
+    g *= lum;
+    b *= lum;
+}
+
+// Adds `amount` of light to a color, keeping its hue: the channels move by
+// the same step, so grays stay gray.
+inline void addLight(float &r, float &g, float &b, float amount)
+{
+    r += amount;
+    g += amount;
+    b += amount;
 }
 
 void ColorOp::apply(float &r, float &g, float &b) const
@@ -1166,7 +1211,9 @@ void ColorOp::apply(float &r, float &g, float &b) const
         const auto at = [&](size_t i, float fallback) { return i < more.size() ? more[i] : fallback; };
         // The tonal ranges are weighed on the color as it comes in.
         const float y0 = std::clamp(luma(r, g, b), 0.0f, 1.0f);
-        const float wS = 1 - smoothstep(0.0f, 0.5f, y0), wH = smoothstep(0.5f, 1.0f, y0);
+        // The zones' edges (v[9], v[10]): analyzed from the frame, or 0.5.
+        const float zS = v[9] > 0 ? std::clamp(v[9], 0.05f, 0.95f) : 0.5f, zH = v[10] > 0 ? std::clamp(v[10], 0.05f, 0.95f) : 0.5f;
+        const float wS = 1 - smoothstep(0.0f, zS, y0), wH = smoothstep(zH, 1.0f, y0);
         const float weights[3] = {wS, std::max(0.0f, 1 - wS - wH), wH};
         float stops = v[2], temperature = v[4], balanceX = v[7], balanceY = v[8], saturation = v[6];
         for (int k = 0; k < 3; ++k) {
@@ -1182,7 +1229,15 @@ void ColorOp::apply(float &r, float &g, float &b) const
             expose(r); expose(g); expose(b);
         }
         const float pivot = 0.5f + 0.4f * v[1];
-        const auto con = [&](float &c) { c = pivot + (c - pivot) * v[0]; };
+        // More contrast rolls the shadows off into black instead of
+        // clipping them: below the pivot a power curve with the same slope
+        // at the pivot, keeping black at black. Less contrast stays linear.
+        const auto con = [&](float &c) {
+            if (v[0] > 1 && c < pivot && pivot > 0)
+                c = pivot * std::pow(std::max(c, 0.0f) / pivot, v[0]);
+            else
+                c = pivot + (c - pivot) * v[0];
+        };
         con(r); con(g); con(b);
         // Each range's contrast turns about its own middle, as much as the
         // color belongs to the range.
@@ -1223,31 +1278,163 @@ void ColorOp::apply(float &r, float &g, float &b) const
         b = y + (b - y) * saturation;
         // Color Shift: each slot moves the colors near its hue (fading out
         // 50 degrees away, and on the grays).
-        const int slotCount = int(at(18, 0));
-        if (slotCount > 0) {
-            float h, s, val;
-            rgbToHsv(std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f), h, s, val);
-            const float chroma = smoothstep(0.03f, 0.25f, s);
-            float hueTurn = 0, satGain = 0, lumGain = 0;
-            for (int i = 0; i < slotCount; ++i) {
-                const size_t base = 19 + size_t(i) * 4;
-                float d = std::fmod(std::abs(h * 360 - at(base, 0)), 360.0f);
-                if (d > 180)
-                    d = 360 - d;
-                const float w = (1 - smoothstep(10.0f, 50.0f, d)) * chroma;
-                hueTurn += w * at(base + 1, 0);
-                satGain += w * at(base + 2, 0);
-                lumGain += w * at(base + 3, 0);
-            }
-            rotateHue(r, g, b, hueTurn);
-            saturate(r, g, b, std::max(0.0f, 1 + satGain));
-            const float lum = std::max(0.0f, 1 + 0.5f * lumGain);
-            r *= lum;
-            g *= lum;
-            b *= lum;
-        }
+        colorShift(r, g, b, more, 19, int(at(18, 0)));
         break;
     }
+    case Style:
+        applyStyle(r, g, b);
+        break;
+    }
+}
+
+void ColorOp::applyStyle(float &r, float &g, float &b) const
+{
+    size_t i = 0;
+    while (i + 1 < more.size()) {
+        const int code = int(more[i]);
+        const size_t count = size_t(more[i + 1]);
+        const float *p = more.data() + i + 2;
+        if (i + 2 + count > more.size())
+            break;
+        i += 2 + count;
+        switch (code) {
+        case 1: { // Color & Contrast: contrast, pivot, exposure, temperature, tint, balance x, y, saturation
+            if (p[2] != 0) {
+                const float gain = std::exp2(p[2]);
+                const auto expose = [&](float &c) { c = std::pow(std::pow(std::max(c, 0.0f), 2.2f) * gain, 1 / 2.2f); };
+                expose(r); expose(g); expose(b);
+            }
+            const float pivot = 0.5f + 0.4f * p[1];
+            r = pivot + (r - pivot) * p[0];
+            g = pivot + (g - pivot) * p[0];
+            b = pivot + (b - pivot) * p[0];
+            r *= 1 + 0.25f * p[3] + 0.1f * p[4];
+            b *= 1 - 0.25f * p[3] + 0.1f * p[4];
+            g *= 1 - 0.2f * p[4];
+            if (p[5] != 0 || p[6] != 0) {
+                const float amount = std::min(1.0f, std::hypot(p[5], p[6]));
+                float hue = std::atan2(p[6], p[5]) / (2 * float(M_PI));
+                if (hue < 0)
+                    hue += 1;
+                float hr, hg, hb;
+                hsvToRgb(hue, 1, 1, hr, hg, hb);
+                const float hy = luma(hr, hg, hb);
+                r *= 1 + 0.6f * amount * (hr - hy);
+                g *= 1 + 0.6f * amount * (hg - hy);
+                b *= 1 + 0.6f * amount * (hb - hy);
+            }
+            saturate(r, g, b, p[7]);
+            break;
+        }
+        case 2: // Color Shift: slots of five
+            colorShift(r, g, b, more, size_t(p - more.data()), int(count / 5));
+            break;
+        case 3: { // Contrast Kit: compression, range, highlights, shadows
+            const float y = std::clamp(luma(r, g, b), 0.0f, 1.0f);
+            // Compression: the extremes pulled toward the middle with a
+            // soft knee, so the darkest and brightest parts keep detail.
+            if (p[0] > 0) {
+                const float k = p[0];
+                const auto squeeze = [&](float &c) {
+                    const float d = c - 0.5f;
+                    c = 0.5f + d / (1 + k * 1.6f * std::abs(d));
+                };
+                squeeze(r); squeeze(g); squeeze(b);
+            }
+            // Range: the black and white points spread out (positive) or in.
+            if (p[1] != 0) {
+                const float lo = -0.08f * p[1], hi = 1 + 0.08f * p[1];
+                const auto spread = [&](float &c) { c = (c - lo) / (hi - lo); };
+                spread(r); spread(g); spread(b);
+            }
+            const float wH = smoothstep(0.45f, 1.0f, y), wS = 1 - smoothstep(0.0f, 0.55f, y);
+            addLight(r, g, b, 0.25f * p[2] * wH + 0.25f * p[3] * wS);
+            break;
+        }
+        case 5: { // Film Color: negative, print, strength
+            const float r0 = r, g0 = g, b0 = b;
+            if (p[0] > 0) {
+                // A negative's long shoulder and softer color.
+                const float k = 2.5f, norm = 1 - std::exp(-k);
+                const auto shoulder = [&](float c) { return (1 - std::exp(-k * std::max(c, 0.0f))) / norm; };
+                float nr = shoulder(r), ng = shoulder(g), nb = shoulder(b);
+                saturate(nr, ng, nb, 0.85f);
+                r += (nr - r) * p[0];
+                g += (ng - g) * p[0];
+                b += (nb - b) * p[0];
+            }
+            if (p[1] > 0) {
+                // A print stock's S-curve, cool shadows and warm highlights.
+                const auto sCurve = [](float c) {
+                    const float lo = 1 / (1 + std::exp(3.0f)), hi = 1 / (1 + std::exp(-3.0f));
+                    return (1 / (1 + std::exp(-6 * (c - 0.5f))) - lo) / (hi - lo);
+                };
+                float pr = sCurve(r), pg = sCurve(g), pb = sCurve(b);
+                const float y = std::clamp(luma(pr, pg, pb), 0.0f, 1.0f);
+                const float shadow = 1 - smoothstep(0.0f, 0.5f, y), high = smoothstep(0.5f, 1.0f, y);
+                pr += 0.04f * high - 0.03f * shadow;
+                pg += 0.01f * high + 0.01f * shadow;
+                pb += -0.04f * high + 0.04f * shadow;
+                r += (pr - r) * p[1];
+                g += (pg - g) * p[1];
+                b += (pb - b) * p[1];
+            }
+            r = r0 + (r - r0) * p[2];
+            g = g0 + (g - g0) * p[2];
+            b = b0 + (b - b0) * p[2];
+            break;
+        }
+        case 6: { // Flare: amount, midtone, highlight protection, highlight balance, shadow protection, shadow balance
+            if (p[0] <= 0)
+                break;
+            const float y = std::clamp(luma(r, g, b), 0.0f, 1.0f);
+            const float wS = 1 - smoothstep(0.0f, 0.35f, y), wH = smoothstep(0.65f, 1.0f, y);
+            const float wM = std::max(0.0f, 1 - std::abs(y - 0.5f) * 3);
+            const float keep = (1 - p[1] * wM) * (1 - p[2] * wH) * (1 - 0.7f * p[4] * wS);
+            const float veil = 0.18f * p[0] * keep;
+            // Warm (positive) or cool balance, by where the color sits.
+            const float tint = p[3] * (1 - wS) + p[5] * wS;
+            r += veil * (1 + 0.25f * tint);
+            g += veil;
+            b += veil * (1 - 0.25f * tint);
+            break;
+        }
+        case 7: { // Midtones: slope, compensation, range, pivot
+            const float y = std::clamp(luma(r, g, b), 0.0f, 1.0f);
+            const float d = (y - p[3]) / std::max(0.05f, p[2]);
+            const float w = std::exp(-2 * d * d);
+            const float amount = 1 + (p[0] - 1) * w;
+            r = p[3] + (r - p[3]) * amount;
+            g = p[3] + (g - p[3]) * amount;
+            b = p[3] + (b - p[3]) * amount;
+            if (p[1] != 0) {
+                const float gamma = std::exp2(-p[1] * 0.8f);
+                const auto bend = [&](float &c) { c = std::pow(std::max(c, 0.0f), gamma); };
+                bend(r); bend(g); bend(b);
+            }
+            break;
+        }
+        case 8: { // Variable Vibrance: 0.5 leaves it; above boosts the muted colors most, below mutes them
+            const float v = (p[0] - 0.5f) * 2;
+            if (v == 0)
+                break;
+            const float mx = std::max({r, g, b}), mn = std::min({r, g, b});
+            const float chroma = std::clamp(mx - mn, 0.0f, 1.0f);
+            saturate(r, g, b, std::max(0.0f, 1 + v * (1 - chroma) * (v > 0 ? 1.2f : 1.0f)));
+            break;
+        }
+        case 9: // Look: the LUT by its intensity
+            if (look.cube) {
+                float lr = r, lg = g, lb = b;
+                look.cube->apply(lr, lg, lb);
+                r += (lr - r) * p[0];
+                g += (lg - g) * p[0];
+                b += (lb - b) * p[0];
+            }
+            break;
+        default:
+            break;
+        }
     }
 }
 
@@ -1281,12 +1468,77 @@ bool lumetri::isColorEffect(const QString &type)
     static const QSet<QString> types{"lumetri", "levels", "colorBalance", "changeColor", "posterize", "procAmp", "extract",
                                      "ascCdl", "videoLimiter", "broadcastColors", "colorPass", "colorReplace", "sdrConform",
                                      "cineon", "changeColorHls", "channelMixer", "fastColor", "leaveColor", "lumaCorrector",
-                                     "lumaCurve", "rgbCurves", "rgbCorrector", "threeWay", "threshold", "solarize", "colorMode"};
+                                     "lumaCurve", "rgbCurves", "rgbCorrector", "threeWay", "threshold", "solarize", "colorMode",
+                                     "colorStyle"};
     return types.contains(type);
 }
 
 // The color effects past the first few: fills `op` from the effect and
 // says whether it changes anything.
+// A Style operation's point modules (Detail and Vignette work on the
+// picture, in the compositor) as blocks in op.more; false when none moves
+// anything.
+static bool styleOp(const Effect &e, double time, ColorOp &op)
+{
+    const QStringList modules = e.strings.value("modules").toString().split(',', Qt::SkipEmptyParts);
+    bool any = false;
+    const auto p = [&](const char *key) { return float(e.param(QLatin1String(key), time)); };
+    const auto block = [&](int code, std::initializer_list<float> values, std::initializer_list<float> neutral) {
+        bool moves = false;
+        auto n = neutral.begin();
+        for (const float v : values)
+            moves |= std::abs(v - *n++) > 1e-6f;
+        if (!moves)
+            return;
+        op.more.push_back(float(code));
+        op.more.push_back(float(values.size()));
+        op.more.insert(op.more.end(), values);
+        any = true;
+    };
+    for (const QString &m : modules) {
+        if (e.param(m + "Mute", time) >= 0.5)
+            continue;
+        if (m == "cc") {
+            block(1, {p("ccContrast"), p("ccPivot"), p("ccExposure"), p("ccTemperature"), p("ccTint"), p("ccBalanceX"), p("ccBalanceY"), p("ccSaturation")},
+                  {1, 0, 0, 0, 0, 0, 0, 1});
+        } else if (m == "shift") {
+            std::vector<float> shiftSlots;
+            for (int i = 1; i <= 5; ++i) {
+                const QString n = QString::number(i);
+                const float hue = float(e.param("shHueShift" + n, time)), sat = float(e.param("shSat" + n, time)),
+                            lum = float(e.param("shLum" + n, time));
+                if (hue == 0 && sat == 0 && lum == 0)
+                    continue;
+                shiftSlots.insert(shiftSlots.end(), {float(e.param("shHue" + n, time)), hue, sat, lum, float(e.param("shWidth" + n, time))});
+            }
+            if (!shiftSlots.empty()) {
+                op.more.push_back(2);
+                op.more.push_back(float(shiftSlots.size()));
+                op.more.insert(op.more.end(), shiftSlots.begin(), shiftSlots.end());
+                any = true;
+            }
+        } else if (m == "kit") {
+            block(3, {p("kitCompression"), p("kitRange"), p("kitHighlights"), p("kitShadows")}, {0, 0, 0, 0});
+        } else if (m == "film") {
+            if (p("filmStrength") > 0)
+                block(5, {p("filmNegative"), p("filmPrint"), p("filmStrength")}, {0, 0, p("filmStrength")});
+        } else if (m == "flare") {
+            if (p("flAmount") > 0)
+                block(6, {p("flAmount"), p("flMidProtect"), p("flHiProtect"), p("flHiBalance"), p("flShadowProtect"), p("flShadowBalance")},
+                      {-1, 0, 0, 0, 0, 0});
+        } else if (m == "mid") {
+            block(7, {p("midSlope"), p("midComp"), p("midRange"), p("midPivot")}, {1, 0, p("midRange"), p("midPivot")});
+        } else if (m == "vib") {
+            block(8, {p("vibAmount") / 100}, {0.5f});
+        } else if (m == "look") {
+            const QString path = e.strings.value("lookPath").toString();
+            if (!path.isEmpty() && (op.look.cube = lumetri::loadCube(path)))
+                block(9, {p("lookAmount") / 100}, {0});
+        }
+    }
+    return any;
+}
+
 static bool otherOp(const Effect &e, double time, ColorOp &op)
 {
     const auto p = [&](const char *key) { return float(e.param(key, time)); };
@@ -1480,6 +1732,10 @@ static bool otherOp(const Effect &e, double time, ColorOp &op)
         op.v[0] = p("threshold") / 100;
         return true;
     }
+    if (t == "colorStyle") {
+        op.kind = ColorOp::Style;
+        return styleOp(e, time, op);
+    }
     if (t == "colorMode") {
         op.kind = ColorOp::ColorMode;
         const bool lum = p("lumOn") >= 0.5f, chroma = p("chromaOn") >= 0.5f;
@@ -1492,6 +1748,9 @@ static bool otherOp(const Effect &e, double time, ColorOp &op)
         op.v[6] = chroma ? p("saturation") : 1;
         op.v[7] = chroma ? p("balanceX") : 0;
         op.v[8] = chroma ? p("balanceY") : 0;
+        // The zones' edges change nothing alone (only the ranges' values use them).
+        op.v[9] = p("zoneShadow");
+        op.v[10] = p("zoneHighlight");
         const float identity[] = {1, 0, 0, 0, 0, 0, 1, 0, 0};
         bool any = false;
         for (int i = 0; i < 9; ++i)
@@ -1519,7 +1778,7 @@ static bool otherOp(const Effect &e, double time, ColorOp &op)
                             lumShift = float(e.param("lumShift" + n, time));
                 if (hue == 0 && sat == 0 && lumShift == 0)
                     continue;
-                op.more.insert(op.more.end(), {float(e.param("shiftHue" + n, time)), hue, sat, lumShift});
+                op.more.insert(op.more.end(), {float(e.param("shiftHue" + n, time)), hue, sat, lumShift, float(e.param("shiftWidth" + n, time))});
                 op.more[18] += 1;
                 any = true;
             }
@@ -1580,7 +1839,9 @@ static QVector<ColorOp> opsOf(const QVector<const Effect *> &effects, double tim
         } else if (!otherOp(*e, time, op)) {
             continue;
         }
-        if (part.isEmpty()) {
+        if (e->type == "colorStyle")
+            part += e->strings.value("lookPath").toString() + "|";
+        if (part.isEmpty() || e->type == "colorStyle") {
             for (float x : op.v)
                 part += QString::number(x, 'g', 6) + ",";
             for (float x : op.more)

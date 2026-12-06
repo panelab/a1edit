@@ -17,7 +17,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QUrl>
+#include <QDesktopServices>
 #include <QRegularExpression>
+#include <QUrl>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QXmlStreamReader>
@@ -33,6 +35,63 @@ PresetLibrary::PresetLibrary(Timeline *timeline, const QString &directory, QObje
 QString PresetLibrary::presetDir() const { return m_directory + "/presets"; }
 QString PresetLibrary::templateDir() const { return m_directory + "/templates"; }
 QString PresetLibrary::lookDir() const { return m_directory + "/looks"; }
+QString PresetLibrary::stylePresetDir() const { return m_directory + "/style-presets"; }
+
+QVariantList PresetLibrary::stylePresets() const
+{
+    QVariantList out;
+    const QDir dir(stylePresetDir());
+    for (const QFileInfo &info : dir.entryInfoList({"*.json"}, QDir::Files, QDir::Name)) {
+        const QJsonObject json = readJson(info.filePath());
+        if (json.value("kind").toString() != "colorStyle")
+            continue;
+        QVariantMap entry = json.toVariantMap();
+        entry.insert("path", info.filePath());
+        out.append(entry);
+    }
+    return out;
+}
+
+QString PresetLibrary::saveStylePreset(const QString &name, const QString &category, const QVariantMap &style)
+{
+    if (name.trimmed().isEmpty())
+        return {};
+    const QString path = fileNameFor(stylePresetDir(), name);
+    QJsonObject json = QJsonObject::fromVariantMap(style);
+    json.insert("kind", "colorStyle");
+    json.insert("name", name.trimmed());
+    json.insert("category", category.trimmed().isEmpty() ? tr("My Styles") : category.trimmed());
+    if (!writeJson(path, json))
+        return {};
+    emit changed();
+    return path;
+}
+
+bool PresetLibrary::deleteStylePreset(const QString &path)
+{
+    if (!path.startsWith(stylePresetDir()) || !QFile::remove(path))
+        return false;
+    emit changed();
+    return true;
+}
+
+bool PresetLibrary::renameStylePreset(const QString &path, const QString &name)
+{
+    if (!path.startsWith(stylePresetDir()) || name.trimmed().isEmpty())
+        return false;
+    QJsonObject json = readJson(path);
+    json.insert("name", name.trimmed());
+    if (!writeJson(path, json))
+        return false;
+    emit changed();
+    return true;
+}
+
+void PresetLibrary::revealStylePresets() const
+{
+    QDir().mkpath(stylePresetDir());
+    QDesktopServices::openUrl(QUrl::fromLocalFile(stylePresetDir()));
+}
 
 // The Lumetri Presets subfolder a built-in look belongs in, from its
 // file name: cinematic-, filmstock-, speedlook- and technical- files, and

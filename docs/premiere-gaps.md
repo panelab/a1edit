@@ -298,206 +298,206 @@ Premiere 27.0's Color Mode, which replaced the Lumetri panel workflow: the Clip 
 
 *Source: Adobe "Color Mode in Premiere", "Work in Color Mode", "Color Mode workflow"*
 
-- [ ] 216. **Edit / Color mode tabs** in the app header to switch the whole UI into Color Mode
-- [ ] 217. Color Mode workspace layout: Color Management, Color Controls, Clip Grid, toolbar and Color Monitor
-- [ ] 218. Workspaces kept per mode: each mode has its own workspace list
-- [ ] 219. Selecting the active mode tab again opens that mode's workspace menu
-- [ ] 220. Mode workspace menu: Reset to Saved Layout, Save Changes to this Workspace, Save as New Workspace, Edit Workspaces
-- [ ] 221. Clip Grid, Color Controls and Video Scopes panels each have horizontal and vertical orientations
-- [ ] 222. Color Mode keeps the sequence playhead and selection in step with Edit mode
-- [ ] 223. Warning when a sequence's color setup was set from the first clip (such as iPhone HLG) and may be wrong
-- [ ] 224. Lumetri Color panel retired: Lumetri effects edited in Properties and Effect Controls only (keep for old projects)
+- [x] 216. **Edit / Color mode tabs** in the app header to switch the whole UI into Color Mode
+- [x] 217. Color Mode workspace layout: Color Management, Color Controls, Clip Grid, toolbar and Color Monitor
+- [x] 218. Workspaces kept per mode: each mode has its own workspace list
+- [x] 219. Selecting the active mode tab again opens that mode's workspace menu
+- [x] 220. Mode workspace menu: Reset to Saved Layout, Save Changes to this Workspace, Save as New Workspace, Edit Workspaces
+- [x] 221. Clip Grid, Color Controls and Video Scopes panels each have horizontal and vertical orientations
+- [x] 222. Color Mode keeps the sequence playhead and selection in step with Edit mode
+- [x] 223. Warning when a sequence's color setup was set from the first clip (such as iPhone HLG) and may be wrong
+- [-] 224. Lumetri Color panel retired: Lumetri effects edited in Properties and Effect Controls only (keep for old projects) — dropped: the Lumetri Color panel stays alongside Color Mode, since older projects and Lumetri users rely on it
 
 ### P3.2 Color Mode: Clip Grid
 
-- [ ] 225. **Clip Grid** panel: every clip of the sequence as a color-accurate thumbnail with effects, in sequence order
-- [ ] 226. Clip Grid flattens all video tracks into one row in record order
-- [ ] 227. Superimposed clips that start at the same frame stack in track order
-- [ ] 228. Disabled clips and clips on disabled tracks are left out of the grid
-- [ ] 229. Current clip outlined in white, always the one under the playhead
-- [ ] 230. Click a thumbnail to make it current and move the playhead to its first frame
-- [ ] 231. Up and Down arrows: previous and next clip in the grid
-- [ ] 232. Left and Right arrows: one frame back and forth
-- [ ] 233. J-K-L shuttle in Color Mode
-- [ ] 234. Row mode (single row or column) and Grid view (many rows and columns)
-- [ ] 235. Drag the panel edge to resize every thumbnail in Row mode
-- [ ] 236. Thumbnail size slider in Grid view
-- [ ] 237. Set Clip Thumbnails: First Frame, Middle Frame or Last Frame
-- [ ] 238. Show Hidden Clips button with a hidden badge
-- [ ] 239. Show Metadata button: up to two lines under each thumbnail
-- [ ] 240. Metadata choices: Label, Clip Name, Sequence Start Frame, Codec, Color Space, Shot Number, Track Number
-- [ ] 241. Marker badge on thumbnails of clips that carry markers
-- [ ] 242. Visibility badge on thumbnails
-- [ ] 243. Metadata hides on its own when thumbnails get too small
-- [ ] 244. Filter: All Clips, Selected, Graded, Ungraded
-- [ ] 245. Filter by Label
-- [ ] 246. Sort by Source, Date Created, Frame Rate, Resolution, Scene, Sequence Timecode, Clip Timecode, Name, Codec
-- [ ] 247. Right-click a thumbnail: Copy, Paste grade
-- [ ] 248. Right-click: Add to Selected Groups, Remove From Group, Select Group Operations
-- [ ] 249. Multi-select thumbnails to build a group or compare
-- [ ] 250. Clip Grid placement on the right as a column, or along the bottom or middle as a row
+- [x] 225. **Clip Grid** panel: every clip of the sequence as a color-accurate thumbnail with effects, in sequence order
+- [x] 226. Clip Grid flattens all video tracks into one row in record order
+- [x] 227. Superimposed clips that start at the same frame stack in track order
+- [x] 228. Disabled clips and clips on disabled tracks are left out of the grid
+- [x] 229. Current clip outlined in white, always the one under the playhead
+- [x] 230. Click a thumbnail to make it current and move the playhead to its first frame
+- [x] 231. Up and Down arrows: previous and next clip in the grid
+- [x] 232. Left and Right arrows: one frame back and forth
+- [x] 233. J-K-L shuttle in Color Mode
+- [x] 234. Row mode (single row or column) and Grid view (many rows and columns)
+- [x] 235. Drag the panel edge to resize every thumbnail in Row mode
+- [x] 236. Thumbnail size slider in Grid view
+- [x] 237. Set Clip Thumbnails: First Frame, Middle Frame or Last Frame
+- [x] 238. Show Hidden Clips button with a hidden badge
+- [x] 239. Show Metadata button: up to two lines under each thumbnail
+- [x] 240. Metadata choices: Label, Clip Name, Sequence Start Frame, Codec, Color Space, Shot Number, Track Number
+- [x] 241. Marker badge on thumbnails of clips that carry markers
+- [x] 242. Visibility badge on thumbnails
+- [x] 243. Metadata hides on its own when thumbnails get too small
+- [x] 244. Filter: All Clips, Selected, Graded, Ungraded
+- [x] 245. Filter by Label
+- [x] 246. Sort by Source, Date Created, Frame Rate, Resolution, Scene, Sequence Timecode, Clip Timecode, Name, Codec
+- [x] 247. Right-click a thumbnail: Copy, Paste grade
+- [x] 248. Right-click: Add to Selected Groups, Remove From Group, Select Group Operations
+- [x] 249. Multi-select thumbnails to build a group or compare
+- [x] 250. Clip Grid placement on the right as a column, or along the bottom or middle as a row
 
 ### P3.3 Color Mode: Color Controls and operations
 
-- [ ] 251. **Color Controls** panel showing every control of the selected operation with no scrolling of collapsed groups
-- [ ] 252. Operations area across the top of Color Controls
-- [ ] 253. **Operation levels**: Clip, Custom Group and Sequence
-- [ ] 254. Fixed order of operations: Clip first, then Custom Group, then Sequence
-- [ ] 255. **Adjust** operations (corrective) and **Style** operations (creative)
-- [ ] 256. Default **Adjust 1** clip operation on every clip
-- [ ] 257. Add Operation (+) menu at each level
-- [ ] 258. Rename an operation
-- [ ] 259. Duplicate operations
-- [ ] 260. Rearrange operations by dragging
-- [ ] 261. Toggle one or more operations off and on
-- [ ] 262. Reset one or more operations
-- [ ] 263. Move operations to a different level
-- [ ] 264. Delete operations
-- [ ] 265. Only Clip operations can be keyframed, masked and tracked
-- [ ] 266. Edit-mode Properties Color section drives the first Clip Adjust operation; deleting it hands control to the next one
-- [ ] 267. Color Controls options: Show Labels on or off
-- [ ] 268. Layout: Automatically Choose Layout, Wrapping panel (tall), Centered panel (wide)
-- [ ] 269. Color Control Options: link horizontal and vertical sensitivity
-- [ ] 270. Color Control Options: horizontal sensitivity
-- [ ] 271. Color Control Options: lock to angle or axis
-- [ ] 272. Color Control Options: directional stability
-- [ ] 273. Color Control Options: sensitivity modifier key and multiplier
-- [ ] 274. Color Control Options: Nudge and Shift Nudge step sizes
+- [x] 251. **Color Controls** panel showing every control of the selected operation with no scrolling of collapsed groups
+- [x] 252. Operations area across the top of Color Controls
+- [x] 253. **Operation levels**: Clip, Custom Group and Sequence
+- [x] 254. Fixed order of operations: Clip first, then Custom Group, then Sequence
+- [x] 255. **Adjust** operations (corrective) and **Style** operations (creative)
+- [x] 256. Default **Adjust 1** clip operation on every clip
+- [x] 257. Add Operation (+) menu at each level
+- [x] 258. Rename an operation
+- [x] 259. Duplicate operations
+- [x] 260. Rearrange operations by dragging
+- [x] 261. Toggle one or more operations off and on
+- [x] 262. Reset one or more operations
+- [x] 263. Move operations to a different level
+- [x] 264. Delete operations
+- [x] 265. Only Clip operations can be keyframed, masked and tracked
+- [x] 266. Edit-mode Properties Color section drives the first Clip Adjust operation; deleting it hands control to the next one
+- [x] 267. Color Controls options: Show Labels on or off
+- [x] 268. Layout: Automatically Choose Layout, Wrapping panel (tall), Centered panel (wide)
+- [x] 269. Color Control Options: link horizontal and vertical sensitivity
+- [x] 270. Color Control Options: horizontal sensitivity
+- [x] 271. Color Control Options: lock to angle or axis
+- [x] 272. Color Control Options: directional stability
+- [x] 273. Color Control Options: sensitivity modifier key and multiplier
+- [x] 274. Color Control Options: Nudge and Shift Nudge step sizes
 
 ### P3.4 Color Mode: two-dimensional controls
 
-- [ ] 275. Latching controls: click once to latch, drag to adjust, click again or press Return or Escape to accept
-- [ ] 276. Click-and-hold drag to adjust without latching
-- [ ] 277. 2D controls: vertical drag is the main adjustment, horizontal drag the secondary one
-- [ ] 278. Arrow keys nudge a latched control in fine steps
-- [ ] 279. Hold Option/Alt to slow the adjustment rate
-- [ ] 280. Hold Shift to constrain a 2D drag to one axis
-- [ ] 281. Keyboard shortcuts to latch each Adjust control
-- [ ] 282. Transmit Device Playback shows the change on the external display while adjusting
+- [x] 275. Latching controls: click once to latch, drag to adjust, click again or press Return or Escape to accept
+- [x] 276. Click-and-hold drag to adjust without latching
+- [x] 277. 2D controls: vertical drag is the main adjustment, horizontal drag the secondary one
+- [x] 278. Arrow keys nudge a latched control in fine steps
+- [x] 279. Hold Option/Alt to slow the adjustment rate
+- [x] 280. Hold Shift to constrain a 2D drag to one axis
+- [x] 281. Keyboard shortcuts to latch each Adjust control
+- [x] 282. Transmit Device Playback shows the change on the external display while adjusting
 
 ### P3.5 Color Mode: Adjust operation controls
 
-- [ ] 283. **Auto Color** button: sets global Exposure, Temperature and Tint from the frame at the playhead
-- [ ] 284. Auto Color submenu: Auto Exposure only, Auto White Balance only
-- [ ] 285. Auto Color works in SDR and HDR output color spaces
-- [ ] 286. **Global** button targeting the whole tonal range
-- [ ] 287. **Zones**: automatically analyzed Shadow zone
-- [ ] 288. Zones: Highlight zone
-- [ ] 289. Zones: Midtone zone
-- [ ] 290. Zone-specific Exposure, Temperature, Balance and Saturation
-- [ ] 291. Contrast as a 2D control: amount vertically, pivot horizontally
-- [ ] 292. Shadows roll off smoothly into black with Contrast
-- [ ] 293. Exposure control with Black tweak
-- [ ] 294. Temperature control
-- [ ] 295. Balance control (tint axis as a 2D control)
-- [ ] 296. Saturation control
-- [ ] 297. White Balance eyedropper
-- [ ] 298. **Color Shift** group: Sat Shift, Color Shift (hue) and Lum Shift
-- [ ] 299. Hue swatches to pick the color a Shift control targets
-- [ ] 300. Sat/Hue/Lum Shift: vertical drag changes the value, horizontal drag widens or narrows the hue range
-- [ ] 301. **Texture** control (2D)
-- [ ] 302. **Sharpness** control (2D): amount vertically, threshold horizontally
-- [ ] 303. Texture and Sharpness slider mode
-- [ ] 304. Advanced Texture/Sharpness: Amount, Radius, Threshold
+- [-] 283. **Auto Color** button: sets global Exposure, Temperature and Tint from the frame at the playhead — skipped for now (cloud / AI / stock)
+- [-] 284. Auto Color submenu: Auto Exposure only, Auto White Balance only — skipped for now (cloud / AI / stock)
+- [-] 285. Auto Color works in SDR and HDR output color spaces — skipped for now (cloud / AI / stock)
+- [x] 286. **Global** button targeting the whole tonal range
+- [x] 287. **Zones**: automatically analyzed Shadow zone
+- [x] 288. Zones: Highlight zone
+- [x] 289. Zones: Midtone zone
+- [x] 290. Zone-specific Exposure, Temperature, Balance and Saturation
+- [x] 291. Contrast as a 2D control: amount vertically, pivot horizontally
+- [x] 292. Shadows roll off smoothly into black with Contrast
+- [x] 293. Exposure control with Black tweak
+- [x] 294. Temperature control
+- [x] 295. Balance control (tint axis as a 2D control)
+- [x] 296. Saturation control
+- [x] 297. White Balance eyedropper
+- [x] 298. **Color Shift** group: Sat Shift, Color Shift (hue) and Lum Shift
+- [x] 299. Hue swatches to pick the color a Shift control targets
+- [x] 300. Sat/Hue/Lum Shift: vertical drag changes the value, horizontal drag widens or narrows the hue range
+- [x] 301. **Texture** control (2D)
+- [x] 302. **Sharpness** control (2D): amount vertically, threshold horizontally
+- [x] 303. Texture and Sharpness slider mode
+- [x] 304. Advanced Texture/Sharpness: Amount, Radius, Threshold
 
 ### P3.6 Color Mode: Style operations and modules
 
-- [ ] 305. **Style Browser** with Style Presets and Modules tabs
-- [ ] 306. Style preset categories with live preview in the monitor
-- [ ] 307. Shift-click to add several modules at once
-- [ ] 308. Swap button: replace the whole style
-- [ ] 309. Add (+) button: add modules or another preset to a style
-- [ ] 310. Collapse or expand one module or all modules
-- [ ] 311. **Pin controls** inside a style
-- [ ] 312. Replace Module from the right-click menu
-- [ ] 313. Drag modules to reorder
-- [ ] 314. Mute all controls of a module
-- [ ] 315. Copy and paste all Style Modules
-- [ ] 316. Delete all Style Modules
-- [ ] 317. Save Style Preset
-- [ ] 318. Manage Style Presets on disk (macOS and Windows locations)
-- [ ] 319. Default **Sequence Style** operation on every new sequence
-- [ ] 320. Omit video tracks from Sequence operations
-- [ ] 321. Module: **Color & Contrast** (global-only Contrast, Exposure, Temperature, Balance, Saturation)
-- [ ] 322. Module: **Color Shift** (Sat Shift, Color Shift, Lum Shift with hue swatches)
-- [ ] 323. Module: **Contrast Kit**: Compression
-- [ ] 324. Contrast Kit: Range
-- [ ] 325. Contrast Kit: Highlights and Shadows
-- [ ] 326. Module: **Detail** (Texture and Sharpness with Amount, Radius, Threshold)
-- [ ] 327. Module: **Film Color**: Negative
-- [ ] 328. Film Color: Print
-- [ ] 329. Film Color: Strength
-- [ ] 330. Module: **Flare**: Flare amount
-- [ ] 331. Flare: Midtone Protection and Highlight Protection
-- [ ] 332. Flare: Highlight Balance, Shadow Protection and Shadow Balance
-- [ ] 333. Module: **Midtones**: Slope
-- [ ] 334. Midtones: Compensation and Range/Pivot
-- [ ] 335. Module: **Variable Vibrance** (50% default, 0-49% and 51-100% bands)
-- [ ] 336. Module: **Vignette**: Amount/Feather
-- [ ] 337. Vignette module: Size/Roundness and Aspect
-- [ ] 338. Vignette module: Center and Angle
-- [ ] 339. Vignette module: Color B/W, Softness and Opacity
-- [ ] 340. Look (LUT) operation in Color Mode
+- [x] 305. **Style Browser** with Style Presets and Modules tabs
+- [x] 306. Style preset categories with live preview in the monitor
+- [x] 307. Shift-click to add several modules at once
+- [x] 308. Swap button: replace the whole style
+- [x] 309. Add (+) button: add modules or another preset to a style
+- [x] 310. Collapse or expand one module or all modules
+- [x] 311. **Pin controls** inside a style
+- [x] 312. Replace Module from the right-click menu
+- [x] 313. Drag modules to reorder
+- [x] 314. Mute all controls of a module
+- [x] 315. Copy and paste all Style Modules
+- [x] 316. Delete all Style Modules
+- [x] 317. Save Style Preset
+- [x] 318. Manage Style Presets on disk (macOS and Windows locations)
+- [x] 319. Default **Sequence Style** operation on every new sequence
+- [x] 320. Omit video tracks from Sequence operations
+- [x] 321. Module: **Color & Contrast** (global-only Contrast, Exposure, Temperature, Balance, Saturation)
+- [x] 322. Module: **Color Shift** (Sat Shift, Color Shift, Lum Shift with hue swatches)
+- [x] 323. Module: **Contrast Kit**: Compression
+- [x] 324. Contrast Kit: Range
+- [x] 325. Contrast Kit: Highlights and Shadows
+- [x] 326. Module: **Detail** (Texture and Sharpness with Amount, Radius, Threshold)
+- [x] 327. Module: **Film Color**: Negative
+- [x] 328. Film Color: Print
+- [x] 329. Film Color: Strength
+- [x] 330. Module: **Flare**: Flare amount
+- [x] 331. Flare: Midtone Protection and Highlight Protection
+- [x] 332. Flare: Highlight Balance, Shadow Protection and Shadow Balance
+- [x] 333. Module: **Midtones**: Slope
+- [x] 334. Midtones: Compensation and Range/Pivot
+- [x] 335. Module: **Variable Vibrance** (50% default, 0-49% and 51-100% bands)
+- [x] 336. Module: **Vignette**: Amount/Feather
+- [x] 337. Vignette module: Size/Roundness and Aspect
+- [x] 338. Vignette module: Center and Angle
+- [x] 339. Vignette module: Color B/W, Softness and Opacity
+- [x] 340. Look (LUT) operation in Color Mode
 
 ### P3.7 Color Mode: Custom Groups and grade management
 
-- [ ] 341. **Custom Groups**: one operation shared by many clips
-- [ ] 342. Overlapping groups: a clip in several groups at once
-- [ ] 343. Build a group from Clip Grid filter and sort results
-- [ ] 344. Add a clip to a group by drag and drop
-- [ ] 345. Add a clip to grouped operations by copy and paste
-- [ ] 346. Remove clips from a group
-- [ ] 347. Rename groups
-- [ ] 348. Copy and paste of grades organized by level, operation, control group, control and zone
-- [ ] 349. **Paste and Replace**
-- [ ] 350. **Paste and Append**
-- [ ] 351. **Paste as Clip Operations**
-- [ ] 352. **Paste to Preserve Group Relationships**
-- [ ] 353. Paste Grade to This Clip and Paste Grade to Selection submenus
-- [ ] 354. Copy and paste operations with their keyframes
-- [ ] 355. Copy a single control or zone between clips
+- [x] 341. **Custom Groups**: one operation shared by many clips
+- [x] 342. Overlapping groups: a clip in several groups at once
+- [x] 343. Build a group from Clip Grid filter and sort results
+- [x] 344. Add a clip to a group by drag and drop
+- [x] 345. Add a clip to grouped operations by copy and paste
+- [x] 346. Remove clips from a group
+- [x] 347. Rename groups
+- [x] 348. Copy and paste of grades organized by level, operation, control group, control and zone
+- [x] 349. **Paste and Replace**
+- [x] 350. **Paste and Append**
+- [x] 351. **Paste as Clip Operations**
+- [x] 352. **Paste to Preserve Group Relationships**
+- [x] 353. Paste Grade to This Clip and Paste Grade to Selection submenus
+- [x] 354. Copy and paste operations with their keyframes
+- [x] 355. Copy a single control or zone between clips
 
 ### P3.8 Color Mode: Color Monitor and comparison
 
-- [ ] 356. **Color Monitor** with Sequence mode and Clip mode on the time ruler
-- [ ] 357. Clip mode limits the ruler to the current clip and loops it
-- [ ] 358. **Solo mode**: hide overlays and composited layers to see only the current clip
-- [ ] 359. Mask controls stay editable while Solo is on
-- [ ] 360. RGB channel selection (view R, G or B alone)
-- [ ] 361. Monitor buttons: Previous/Next Marker, Previous/Next Edit Point (clip), Play, Loop
-- [ ] 362. Toggle Proxies button
-- [ ] 363. **Global FX Mute** button (effects off, color management stays on)
-- [ ] 364. Audio Mute button on the Color Monitor
-- [ ] 365. **Add Color Reference Marker**
-- [ ] 366. Comparison View of a graded clip against its ungraded original
-- [ ] 367. Comparison of two clips picked in the Clip Grid
-- [ ] 368. Comparison against a Color Reference Marker frame
-- [ ] 369. Reference List with Show All Markers and Ignore Selection in Timeline
-- [ ] 370. Remove from Comparison and Clear Pinned Reference
-- [ ] 371. Swap Sides button
-- [ ] 372. Drag the split edge; double-click resets it to the middle
-- [ ] 373. Split Horizontal and Split Vertical buttons
-- [ ] 374. Scrub the reference thumbnail to change the comparison frame
+- [x] 356. **Color Monitor** with Sequence mode and Clip mode on the time ruler
+- [x] 357. Clip mode limits the ruler to the current clip and loops it
+- [x] 358. **Solo mode**: hide overlays and composited layers to see only the current clip
+- [x] 359. Mask controls stay editable while Solo is on
+- [x] 360. RGB channel selection (view R, G or B alone)
+- [x] 361. Monitor buttons: Previous/Next Marker, Previous/Next Edit Point (clip), Play, Loop
+- [x] 362. Toggle Proxies button
+- [x] 363. **Global FX Mute** button (effects off, color management stays on)
+- [x] 364. Audio Mute button on the Color Monitor
+- [x] 365. **Add Color Reference Marker**
+- [x] 366. Comparison View of a graded clip against its ungraded original
+- [x] 367. Comparison of two clips picked in the Clip Grid
+- [x] 368. Comparison against a Color Reference Marker frame
+- [x] 369. Reference List with Show All Markers and Ignore Selection in Timeline
+- [x] 370. Remove from Comparison and Clear Pinned Reference
+- [x] 371. Swap Sides button
+- [x] 372. Drag the split edge; double-click resets it to the middle
+- [x] 373. Split Horizontal and Split Vertical buttons
+- [x] 374. Scrub the reference thumbnail to change the comparison frame
 
 ### P3.9 Color Mode: HUDs and Video Scopes panel
 
-- [ ] 375. **Heads-Up Displays**: a scope drawn over the image for the control being adjusted
-- [ ] 376. HUD Video Scope Graph picked per control
-- [ ] 377. HUD Min and Max lines on Waveform and Parade HUDs
-- [ ] 378. HUD Reference White line on HDR outputs
-- [ ] 379. HUD Hue Angles graticule on vectorscope HUDs
-- [ ] 380. HUD Texture graphs for Texture controls
-- [ ] 381. Show a control's HUD without adjusting (click once without moving)
-- [ ] 382. Preference: Show HUDs when using Color Controls
-- [ ] 383. HUD positioning: Anchor to Program Monitor, Freeform, Anchor to Tools Tray
-- [ ] 384. HUD Size and Placement
-- [ ] 385. HUD Scope Opacity and Overlay Opacity
-- [ ] 386. HUD Saturation setting
-- [ ] 387. HUD Show number values
-- [ ] 388. **Video Scopes** panel layout: Automatic, Grid, Horizontal, Vertical
-- [ ] 389. Add Scopes menu: Vectorscope, Waveform Monitor, Parade, Overlay
-- [ ] 390. Scope scales: 10-bit code values, Percentage, HDR nits
-- [ ] 391. Video Scope Settings: Scope Opacity and Overlay Opacity
+- [x] 375. **Heads-Up Displays**: a scope drawn over the image for the control being adjusted
+- [x] 376. HUD Video Scope Graph picked per control
+- [x] 377. HUD Min and Max lines on Waveform and Parade HUDs
+- [x] 378. HUD Reference White line on HDR outputs
+- [x] 379. HUD Hue Angles graticule on vectorscope HUDs
+- [x] 380. HUD Texture graphs for Texture controls
+- [x] 381. Show a control's HUD without adjusting (click once without moving)
+- [x] 382. Preference: Show HUDs when using Color Controls
+- [x] 383. HUD positioning: Anchor to Program Monitor, Freeform, Anchor to Tools Tray
+- [x] 384. HUD Size and Placement
+- [x] 385. HUD Scope Opacity and Overlay Opacity
+- [x] 386. HUD Saturation setting
+- [x] 387. HUD Show number values
+- [x] 388. **Video Scopes** panel layout: Automatic, Grid, Horizontal, Vertical
+- [x] 389. Add Scopes menu: Vectorscope, Waveform Monitor, Parade, Overlay
+- [x] 390. Scope scales: 10-bit code values, Percentage, HDR nits
+- [x] 391. Video Scope Settings: Scope Opacity and Overlay Opacity
 
 ## P4. Color management, masks, Properties panel and speed (136)
 

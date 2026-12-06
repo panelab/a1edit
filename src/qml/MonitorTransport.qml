@@ -45,7 +45,15 @@ RowLayout {
         { id: "comparison", icon: "compare", command: "view.comparison", where: "program" },
         { id: "multicam", icon: "multicam", command: "multicam.view", where: "program" },
         { id: "trimMode", icon: "trim", command: "sequence.trimMode", where: "program" },
-        { id: "rulers", icon: "ruler", command: "view.rulers", where: "program" }
+        { id: "rulers", icon: "ruler", command: "view.rulers", where: "program" },
+        // Color Monitor (Color Mode): effects off with color management on,
+        // the playback sound off, a Color Reference marker, the comparison.
+        { id: "fxMute", icon: "fx", label: qsTr("Global FX Mute"), where: "program" },
+        { id: "audioMute", icon: "speakerMuted", label: qsTr("Mute Audio") },
+        { id: "colorReference", icon: "marker", command: "markers.addColorReference", where: "program" },
+        { id: "colorCompare", icon: "colorControls", command: "view.colorComparison", where: "program" },
+        { id: "colorSolo", icon: "eye", label: qsTr("Solo (only the current clip)"), where: "program" },
+        { id: "colorClipMode", icon: "clipBars", label: qsTr("Clip Mode (ruler and loop on the current clip)"), where: "program" }
     ]
     function find(id) { return catalog.find(b => b.id === id) || null }
     function allowed(button) { return button !== null && (!button.where || button.where === host.role) }
@@ -60,6 +68,11 @@ RowLayout {
         case "multicam": return Ui.multicamView
         case "trimMode": return Ui.trimMode
         case "rulers": return prefs.programRulers === true
+        case "fxMute": return host.player.fxMute
+        case "audioMute": return prefs.playbackMonitorMute === true
+        case "colorCompare": return host.player.compare && Ui.compareSource !== ""
+        case "colorSolo": return prefs.colorSolo === true
+        case "colorClipMode": return prefs.colorClipMode === true
         }
         return false
     }
@@ -77,6 +90,12 @@ RowLayout {
             host.player.loop = !host.player.loop
         else if (button.id === "proxy")
             host.player.useProxies = !host.player.useProxies
+        else if (button.id === "fxMute")
+            host.player.fxMute = !host.player.fxMute
+        else if (button.id === "audioMute")
+            prefs.set("playbackMonitorMute", !prefs.playbackMonitorMute)
+        else if (button.id === "colorSolo" || button.id === "colorClipMode")
+            prefs.set(button.id, !prefs[button.id])
         else
             Ui.run(button.command)
     }

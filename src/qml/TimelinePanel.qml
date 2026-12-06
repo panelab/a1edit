@@ -452,6 +452,24 @@ Item {
     // Timeline preferences that answer engine events.
     Connections {
         target: timeline
+        // The first clip's HDR set the sequence's color setup: often a
+        // phone's HLG on a sequence meant for SDR, so ask.
+        function onColorSetupFromClip(name, space) {
+            const label = space === "rec2100pq" ? qsTr("Rec. 2100 PQ (HDR)") : qsTr("Rec. 2100 HLG (HDR)")
+            const settle = (value) => {
+                const info = timeline.sequenceInfo(timeline.activeSequence)
+                const next = Object.assign({}, timeline.sequenceSettings)
+                if (value)
+                    next.workingColorSpace = value
+                else
+                    next.colorFromClip = ""
+                timeline.applySequenceSettings(info.width, info.height, info.fpsNum, info.fpsDen, next, false)
+            }
+            confirm.ask(qsTr("Sequence Color Setup"),
+                        qsTr("The sequence's color setup was set from its first clip, “%1”: %2. That may be wrong if you're delivering SDR (an iPhone's HLG video, for one). Color Management shows this until you decide.").arg(name).arg(label),
+                        qsTr("Keep HDR"), () => settle(""),
+                        qsTr("Use Rec. 709"), () => settle("rec709"))
+        }
         function onClipMismatch(name, width, height, fpsNum, fpsDen) {
             confirm.ask(qsTr("Clip Mismatch Warning"),
                         qsTr("“%1” (%2 × %3, %4 fps) doesn't match the sequence settings. Change the sequence to match the clip?")

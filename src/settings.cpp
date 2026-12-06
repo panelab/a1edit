@@ -300,6 +300,8 @@ QVariantMap Settings::defaults()
         {"workspaceName", "editing"},
         {"workspaceLayouts", "{}"},
         {"workspaceCustom", "[]"},
+        {"workspaceSaved", "{}"},
+        {"clipGridOrientation", "auto"},
         {"workspaceOrder", "[]"},       // Edit Workspaces: menu order and hidden ones
         {"workspaceHidden", "[]"},
         {"workspaceFromProjects", false}, // Import Workspace from Projects
@@ -387,6 +389,51 @@ QVariantMap Settings::defaults()
         {"colorHudOpacity", 0.85},
         {"colorHudSeconds", 1.5},
         {"colorHudPixel", true},
+        // Color Mode's Clip Grid
+        {"colorGridView", false},            // Grid view, else Row mode
+        {"colorGridSize", 150},
+        {"colorGridThumb", "first"},         // first, middle or last frame
+        {"colorGridHidden", false},
+        {"colorGridMeta", true},
+        {"colorGridFields", QStringList{"name", "sequenceStart"}},
+        {"colorGridFilter", "all"},
+        {"colorGridLabel", -1},
+        {"colorGridSort", "sequence"},
+        // Color Controls: labels, layout and the Color Control Options.
+        {"colorShowLabels", true},
+        {"colorControlsLayout", "auto"}, // auto, wrap, center
+        {"colorLinkSensitivity", true},
+        {"colorSensitivity", 100},  // percent, vertical (and horizontal when linked)
+        {"colorSensitivityH", 100},
+        {"colorLockAxis", false},
+        {"colorStability", 4},      // pixels the smaller axis waits for
+        {"colorFineKey", "alt"},    // alt or ctrl
+        {"colorFineMultiplier", 5},
+        {"colorNudge", 1},          // percent of the range per arrow
+        {"colorShiftNudge", 10},
+        {"colorDetailSliders", false},
+        {"compareAllMarkers", false},
+        {"colorSolo", false},
+        {"scopesLayout", "auto"},
+        // Color Mode's scope HUDs.
+        {"colorModeHud", true},
+        {"colorHudAnchor", "monitor"},     // monitor, free, tray
+        {"colorHudScopeCorner", "bottomRight"},
+        {"colorHudSize", "medium"},
+        {"colorHudX", 0.75},
+        {"colorHudY", 0.7},
+        {"colorHudScopeOpacity", 0.9},
+        {"colorHudOverlay", 0.6},
+        {"colorHudSaturation", 1.0},
+        {"colorHudNumbers", true},
+        {"colorHudMinMax", true},
+        {"colorHudReferenceWhite", true},
+        {"colorHudHueAngles", true},
+        {"colorHudGraphs", QVariantMap{}},          // Video Scopes: auto, grid, horizontal, vertical
+        {"scopesOpacity", 1.0},
+        {"scopesOverlayOpacity", 1.0},              // Color Monitor
+        {"colorClipMode", false},      // the comparison's reference list
+        {"compareIgnoreSelection", false},
         // Labels
         {"labelCaptions", 7},
         // Media
