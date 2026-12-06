@@ -1,0 +1,54 @@
+[
+ {
+  "wait": 1500
+ },
+ {
+  "eval": "const p = mediaPool.paths().find(x => x.endsWith('/b.mp4')); Ui.transitionClipboard = { p: p, gap: mediaPool.keyframeGap(p) }; win.proxyPromptInScripts = true; 'b.mp4 keyframe gap ' + Ui.transitionClipboard.gap"
+ },
+ {
+  "check": "Ui.transitionClipboard.gap > 2",
+  "note": "the probe reads the longest keyframe gap from the container's index"
+ },
+ {
+  "eval": "mediaPool.remove(Ui.transitionClipboard.p); mediaPool.importFiles([Ui.transitionClipboard.p]); ''"
+ },
+ {
+  "wait": 1500
+ },
+ {
+  "check": "confirm.visible && confirm.acceptText === 'Create Proxies' && confirm.body.indexOf('b.mp4') >= 0",
+  "note": "importing a long-GOP file offers proxies, naming it"
+ },
+ {
+  "eval": "confirm.onAccept(); confirm.close(); ''"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "program.useProxies && ['queued', 'encoding', 'ready'].indexOf(proxies.status(Ui.transitionClipboard.p)) >= 0",
+  "note": "Create Proxies queues the file's proxy and turns proxies on"
+ },
+ {
+  "eval": "proxies.cancelAll(); program.useProxies = false; ''"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "prefs.set('mediaProxyPrompt', false); mediaPool.remove(Ui.transitionClipboard.p); mediaPool.importFiles([Ui.transitionClipboard.p]); ''"
+ },
+ {
+  "wait": 1500
+ },
+ {
+  "check": "!confirm.visible",
+  "note": "turned off in Preferences, it doesn't ask"
+ },
+ {
+  "eval": "prefs.set('mediaProxyPrompt', true); ''"
+ },
+ {
+  "quit": 0
+ }
+]
