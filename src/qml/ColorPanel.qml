@@ -393,6 +393,11 @@ Rectangle {
         const kind = maskKinds[tool]
         if (!kind || !canEdit)
             return false
+        // Only Clip operations are masked (and so tracked).
+        if (scope !== "clip") {
+            Ui.toast(qsTr("Only Clip operations can be masked. Pick an operation at the Clip level, or move this one there."))
+            return false
+        }
         const index = ensure()
         if (index < 0)
             return false

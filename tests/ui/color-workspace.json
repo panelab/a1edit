@@ -117,11 +117,11 @@
  { "eval": "Ui.tool = 'maskRect'" },
  { "drag": "(() => { const a = Ui.transitionClipboard.pt(0.6, 0.1), b = Ui.transitionClipboard.pt(0.95, 0.9); return [a[0], a[1], b[0], b[1]] })()" },
  { "wait": 400 },
- { "check": "(() => { const m = timeline.clip(timeline.styleClipId).effects.filter(e => e.type === 'colorMask'); return m.length === 1 && m[0].params.find(p => p.key === 'maskShape').value === 2 && Ui.transitionClipboard.overlay.visible })()", "note": "the Sequence Style takes masks too, shown on the Program Monitor" },
+ { "check": "timeline.clip(timeline.styleClipId).effects.filter(e => e.type === 'colorMask').length === 0 && timeline.undoText !== 'Add Mask'", "note": "only Clip operations take masks: the Sequence Style refuses one" },
  { "eval": "Ui.tool = 'select'; true" },
  { "wait": 600 },
  { "shot": "color-workspace-sequence.png" },
- { "eval": "timeline.undo(); timeline.undo(); true" },
+ { "eval": "timeline.undo(); true" },
  { "wait": 200 },
  { "check": "timeline.clip(timeline.styleClipId).effects[0].params.find(p => p.key === 'saturation').value === 1 && timeline.clip(timeline.styleClipId).effects.length === 1", "note": "Undo works on the Sequence Style" },
 

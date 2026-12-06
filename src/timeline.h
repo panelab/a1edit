@@ -1099,6 +1099,7 @@ signals:
     void message(const QString &text);
 
 private:
+    bool refuseLevelOperation(int id, int index, const QString &what);
     const Clip *holdTarget(qint64 frame) const;
     // The Object Mask's outline of what is under (fx, fy) in clip `id` at
     // `frame`, as mask values ({maskShape, maskX, ..., maskPoints}); empty
