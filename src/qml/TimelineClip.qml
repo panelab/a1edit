@@ -68,7 +68,7 @@ Item {
     property Item panel // the TimelinePanel; typed as it, the panel and this file load each other in a cycle
 
     readonly property var trackInfo: panel.tracks[row] || ({})
-    readonly property bool inGroup: panel.dragIds.indexOf(clipId) >= 0
+    readonly property bool inGroup: panel.dragSet[clipId] === true
     readonly property bool moving: inGroup && panel.dragMode === "move" && !panel.dragCopy && !panel.dragInsert
     readonly property bool trimming: (panel.dragMode === "trim" || panel.dragMode === "ripple" || panel.dragMode === "roll" || panel.dragMode === "stretch")
                                      && (panel.trimId === clipId
@@ -107,7 +107,7 @@ Item {
     // Preferences > Media > Show iXML metadata: the recorder's channel
     // names (BOOM, LAV 1...) beside an audio clip's name.
     readonly property string ixmlName: !isVideo && kind === "media" && typeof prefs !== "undefined" && prefs.mediaShowIxml
-                                       ? Ui.ixmlChannels(clipId, path) : ""
+                                       ? Ui.ixmlChannels(clipId, path, channelMode) : ""
     readonly property string labelKind: kind === "title" ? "title" : kind === "sequence" ? "sequence" : kind === "adjustment" ? "adjustment"
                                         : kind !== "media" ? "video" : sourceUs < 0 ? "still" : !isVideo ? "audio" : link !== 0 ? "movie" : "video"
     // Show Sequence Label Color: a nest takes its sequence's label from the
@@ -676,6 +676,7 @@ Item {
             return null
         }
         onPressed: (event) => {
+            panel.dragCancelled = false
             Ui.selectedTransition = null
             // A left click on the fx badge: Show Clip Keyframes for this clip.
             const badge = clipItem.badgeItem
@@ -766,12 +767,23 @@ Item {
             // Ctrl+Alt held as the drag starts: a rearrange edit.
             panel.dragRearrange = (event.modifiers & Qt.ControlModifier) !== 0 && (event.modifiers & Qt.AltModifier) !== 0
         }
-        onPositionChanged: (event) => {
+        // The drag again at the same screen point, after the view
+        // auto-scrolled under it.
+        property int lastModifiers: 0
+        function redrag() {
+            const q = mapFromItem(null, panel.dragScenePoint.x, panel.dragScenePoint.y)
+            move({ x: q.x, y: q.y, modifiers: lastModifiers })
+        }
+        onPositionChanged: (event) => move(event)
+        function move(event) {
             const p = mapToItem(clipItem.parent, event.x, event.y)
             if (Ui.tool === "razor")
                 panel.razorX = panel.razorFrame(p.x) * panel.ppf
-            if (!pressed || Ui.tool === "razor")
+            if (!pressed || Ui.tool === "razor" || panel.dragCancelled)
                 return
+            lastModifiers = event.modifiers
+            if (dragging && markerDrag < 0)
+                panel.noteDragPointer(bodyMouse, event.x, event.y, redrag)
             if (markerDrag >= 0) {
                 if (!markerMoved && Math.abs(p.x - pressAt.x) < 3)
                     return
@@ -882,6 +894,12 @@ Item {
             }
             if (event.button === Qt.RightButton)
                 return
+            if (panel.dragCancelled) { // Escape cancelled this drag
+                panel.dragCancelled = false
+                penMarquee.visible = false
+                dragging = false
+                return
+            }
             if (markerDrag >= 0) {
                 if (markerMoved)
                     timeline.endGesture()
@@ -955,7 +973,19 @@ Item {
             }
             dragging = false
         }
-        onCanceled: { panel.resetDrag(); dragging = false }
+        onCanceled: {
+            panel.resetDrag()
+            dragging = false
+            // A clip-marker drag that loses its grab still closes its
+            // gesture, or every later edit would merge into it.
+            if (markerDrag >= 0 && markerMoved)
+                timeline.endGesture()
+            markerDrag = -1
+            markerMoved = false
+            penMarquee.visible = false
+            badgePress = false
+            panel.hint = ""
+        }
         onExited: {
             if (Ui.tool === "razor")
                 panel.razorX = -1
@@ -1615,10 +1645,15 @@ Item {
             if (!clipItem.selected && !(event.modifiers & Qt.ShiftModifier))
                 timeline.select(clipItem.clipId, false)
             moved = false
+            panel.dragCancelled = false
             pressX = mapToItem(clipItem.parent, event.x, 0).x
             panel.trimId = clipItem.clipId
             panel.trimHead = head
-            panel.trimLink = clipItem.link
+            // Alt trims just this side of a linked clip, as the hint says.
+            panel.trimLink = (event.modifiers & Qt.AltModifier) ? 0 : clipItem.link
+            // The linked partners' edges sit on the same frame: snapping
+            // to them made the first pixels of a linked trim stick.
+            snapExclude = panel.trimLink !== 0 && timeline.linkedSelection ? timeline.dragGroup(clipItem.clipId) : [clipItem.clipId]
             panel.dragMode = Ui.tool === "select" ? edge.selectMode(event) : Ui.tool === "rateStretch" ? "stretch" : Ui.tool
             panel.dragFrames = 0
         }
@@ -1634,10 +1669,18 @@ Item {
             const outer = head ? event.x < 3 : event.x > width - 3
             return joined && outer ? "roll" : "ripple"
         }
-        onPositionChanged: (event) => {
-            if (!pressed)
+        property var snapExclude: []
+        function redrag() {
+            const q = mapFromItem(null, panel.dragScenePoint.x, panel.dragScenePoint.y)
+            move({ x: q.x, y: q.y, modifiers: 0 })
+        }
+        onPositionChanged: (event) => move(event)
+        function move(event) {
+            if (!pressed || panel.dragCancelled)
                 return
             const x = mapToItem(clipItem.parent, event.x, 0).x
+            if (moved)
+                panel.noteDragPointer(edge, event.x, event.y, edge.redrag)
             if (!moved && Math.abs(x - pressX) < 3)
                 return
             if (!moved && panel.dragMode === "ripple" && clipItem.hasPrefs && prefs.timelineLiveRipple)
@@ -1646,7 +1689,7 @@ Item {
             let d = Math.round((x - pressX) / panel.ppf)
             const point = head ? clipItem.start : clipItem.start + clipItem.length
             if (Ui.snapping)
-                d = panel.snap(point + d, [clipItem.clipId]) - point
+                d = panel.snap(point + d, snapExclude) - point
             if (panel.dragMode === "stretch")
                 d = head ? Math.min(clipItem.length - 1, d) : Math.max(1 - clipItem.length, d)
             else
@@ -1663,6 +1706,10 @@ Item {
                            clipItem, edge.x + event.x, event.y)
         }
         onReleased: (event) => {
+            if (panel.dragCancelled) { // Escape cancelled this trim
+                panel.dragCancelled = false
+                return
+            }
             const d = panel.dragFrames, mode = panel.dragMode
             panel.resetDrag()
             panel.endTrimPreview()

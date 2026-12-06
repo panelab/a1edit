@@ -1433,8 +1433,8 @@ Item {
                     onClicked: bin.command("readOnly")
                 }
                 Item { width: 4; height: 1 }
-                IconButton { segment: true; implicitWidth: 24; implicitHeight: 22; icon: "listView"; iconSize: 15; tip: qsTr("List View"); checked: bin.listMode; onClicked: bin.viewMode = "list" }
-                IconButton { segment: true; implicitWidth: 24; implicitHeight: 22; icon: "iconView"; iconSize: 15; tip: qsTr("Icon View"); checked: bin.viewMode === "icon"; onClicked: bin.viewMode = "icon" }
+                IconButton { segment: true; implicitWidth: 24; implicitHeight: 22; icon: "listView"; iconSize: 15; tip: qsTr("List View"); shortcut: Ui.keyText("project.listView"); checked: bin.listMode; onClicked: bin.viewMode = "list" }
+                IconButton { segment: true; implicitWidth: 24; implicitHeight: 22; icon: "iconView"; iconSize: 15; tip: qsTr("Icon View"); shortcut: Ui.keyText("project.iconView"); checked: bin.viewMode === "icon"; onClicked: bin.viewMode = "icon" }
                 IconButton { segment: true; implicitWidth: 24; implicitHeight: 22; objectName: "freeformButton"; icon: "freeform"; iconSize: 15; tip: qsTr("Freeform View"); checked: bin.freeformMode; onClicked: bin.viewMode = "freeform" }
                 Item { width: 4; height: 1 }
                 PSlider {

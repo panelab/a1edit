@@ -203,6 +203,47 @@ Item {
     property var dragIds: []
     property string dragMode: ""
     property real dragFrames: 0
+    // Clip ids being dragged, as a set: each clip asks whether it's one.
+    readonly property var dragSet: { const m = {}; for (const id of dragIds) m[id] = true; return m }
+    // Escape during a drag cancels it: the release that follows is ignored.
+    property bool dragCancelled: false
+    function cancelDrag() {
+        if (dragMode === "")
+            return false
+        dragCancelled = true
+        resetDrag()
+        endTrimPreview()
+        Ui.slipPreview = null
+        return true
+    }
+    // Edge auto-scroll: while a clip or edge is dragged within 30 px of
+    // either side of the lanes, the view scrolls and the drag follows.
+    property point dragScenePoint: Qt.point(-1, -1)
+    property var dragRefresh: null
+    function noteDragPointer(item, x, y, refresh) {
+        dragScenePoint = item.mapToItem(null, x, y)
+        dragRefresh = refresh
+    }
+    Timer {
+        interval: 16
+        repeat: true
+        running: tl.dragMode !== "" && tl.dragRefresh !== null
+        onTriggered: {
+            const p = lanes.mapFromItem(null, tl.dragScenePoint.x, tl.dragScenePoint.y)
+            const edge = 30
+            let step = 0
+            if (p.x < edge && lanes.contentX > 0)
+                step = -Math.max(2, (edge - p.x) / 2)
+            else if (p.x > lanes.width - edge && p.x <= lanes.width + 200)
+                step = Math.max(2, (p.x - lanes.width + edge) / 2)
+            if (step === 0)
+                return
+            const before = lanes.contentX
+            lanes.contentX = Math.max(0, Math.min(tl.maxContentX(), lanes.contentX + step))
+            if (lanes.contentX !== before && tl.dragRefresh)
+                tl.dragRefresh()
+        }
+    }
     // Live Ripple Edit: {clip id: true} for the clips a ripple trim drags along.
     property var rippleFollowers: ({})
     // What the Program Monitor's Timecode Overlay During Edit shows: set
@@ -408,6 +449,7 @@ Item {
     }
     function resetDrag() {
         snapLineFrame = -1
+        dragRefresh = null
         if (Object.keys(rippleFollowers).length > 0)
             rippleFollowers = ({})
         dragIds = []
