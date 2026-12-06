@@ -6552,6 +6552,61 @@ int Timeline::addMask(int id, qint64 frame, int shape, int effect)
     return done ? slot : 0;
 }
 
+namespace {
+bool takesMasks(const Effect &effect);
+}
+
+int Timeline::unassignedMasks(int id) const
+{
+    const Clip *clip = m_state.find(id);
+    return clip ? firstEffect(*clip, "masks") : -1;
+}
+
+bool Timeline::effectTakesMasks(int id, int effect) const
+{
+    const Clip *clip = m_state.find(id);
+    return clip && effect >= 0 && effect < clip->effects.size() && takesMasks(clip->effects[effect]);
+}
+
+QVariantMap Timeline::drawMask(int id, int effect, qint64 frame, int shape, const QVariantMap &box)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || !clip->video || shape < 0 || shape > maskshape::Bezier)
+        return {};
+    int index = effect == -2 ? firstEffect(*clip, "masks") : effect;
+    const bool holder = effect == -2 && index < 0;
+    if (!holder && (index < 0 || index >= clip->effects.size() || !takesMasks(clip->effects[index])))
+        return {};
+    const int slot = holder ? 1 : freeMask(clip->effects[index]);
+    if (slot == 0) {
+        emit message(tr("This effect has %1 masks already.").arg(effects::kMaxMasks));
+        return {};
+    }
+    if (holder)
+        index = int(clip->effects.size());
+    if (shape == 0 && !holder)
+        return {{"effect", index}, {"slot", slot}};
+    const double time = keyTime(*clip, qBound(clip->start, frame, clip->end() - 1));
+    const bool done = edit(shape == 0 ? tr("Add Masks") : tr("Draw Mask"), [&](TimelineState &state) {
+        Clip *c = state.find(id);
+        if (holder)
+            c->effects.append(effects::make("masks"));
+        if (shape == 0)
+            return;
+        clearMask(c->effects[index], slot);
+        auto set = [&](const char *suffix, double v) {
+            state.setParam(id, index, effects::maskKey(slot, QLatin1StringView(suffix)), v, time);
+        };
+        set("Shape", shape);
+        for (const char *k : {"X", "Y", "Width", "Height"}) {
+            const QString name = QString::fromLatin1(k).toLower();
+            if (box.contains(name))
+                set(k, box.value(name).toDouble());
+        }
+    });
+    return done ? QVariantMap{{"effect", index}, {"slot", slot}} : QVariantMap{};
+}
+
 QVariantList Timeline::masksOf(int id, int effect) const
 {
     QVariantList list;
@@ -6630,6 +6685,7 @@ bool Timeline::copyMask(int id, int effect, int mask)
     const Effect &fx = clip->effects[index];
     m_maskClipParams.clear();
     m_maskClipStrings.clear();
+    m_maskClipType = fx.type;
     for (const QString &suffix : maskSuffixes()) {
         const QString key = effects::maskKey(mask, QLatin1StringView(suffix.toLatin1()));
         m_maskClipParams[suffix] = fx.params.contains(key) ? fx.params.value(key) : Param{fx.param(key, 0), {}};
@@ -6662,6 +6718,47 @@ int Timeline::pasteMask(int id, int effect)
             fx.strings[effects::maskKey(slot, QLatin1StringView(it.key().toLatin1()))] = it.value();
     });
     return done ? slot : 0;
+}
+
+int Timeline::pasteMaskOnClips(const QVariantList &ids)
+{
+    if (m_maskClipParams.isEmpty())
+        return 0;
+    const auto params = m_maskClipParams;
+    const auto strings = m_maskClipStrings;
+    const QString type = m_maskClipType;
+    int pasted = 0, full = 0;
+    edit(tr("Paste Mask"), [&](TimelineState &state) {
+        QSet<int> seen;
+        for (const QVariant &v : ids) {
+            Clip *c = state.find(v.toInt());
+            if (!c || !c->video || seen.contains(c->id))
+                continue;
+            seen.insert(c->id);
+            int index = type.isEmpty() || type == QLatin1String("masks") ? -1 : firstEffect(*c, type);
+            if (index < 0)
+                index = firstEffect(*c, "masks");
+            if (index < 0) {
+                c->effects.append(effects::make("masks"));
+                index = int(c->effects.size()) - 1;
+            }
+            Effect &fx = c->effects[index];
+            const int slot = freeMask(fx);
+            if (slot == 0) {
+                ++full;
+                continue;
+            }
+            clearMask(fx, slot);
+            for (auto it = params.begin(); it != params.end(); ++it)
+                fx.params[effects::maskKey(slot, QLatin1StringView(it.key().toLatin1()))] = it.value();
+            for (auto it = strings.begin(); it != strings.end(); ++it)
+                fx.strings[effects::maskKey(slot, QLatin1StringView(it.key().toLatin1()))] = it.value();
+            ++pasted;
+        }
+    });
+    if (full > 0)
+        emit message(tr("%n clip(s) had no room for another mask.", nullptr, full));
+    return pasted;
 }
 
 int Timeline::duplicateMask(int id, int effect, int mask)

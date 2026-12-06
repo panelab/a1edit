@@ -182,7 +182,7 @@ int PreviewCache::cost(const SequenceSet &scene, qint64 frame)
                 heavy = true;
             else if (effect.type == "motion" || effect.type == "opacity")
                 live |= effect.param("blend", 0) != 0 || effects::hasMask(effect, 0);
-            else if (effect.type != "volume" && effect.type != "panner" && effect.type != "channelGain" && effect.type != "timeRemap" && !effects::isLayer(effect.type))
+            else if (effect.type != "volume" && effect.type != "panner" && effect.type != "channelGain" && effect.type != "timeRemap" && effect.type != "masks" && !effects::isLayer(effect.type))
                 live = true;
         }
     }
@@ -228,7 +228,7 @@ QVector<int> PreviewCache::costs(const SequenceSet &scene, const QVector<qint64>
                 item.heavy = true;
             else if (effect.type == "motion" || effect.type == "opacity")
                 item.live |= effect.param("blend", 0) != 0 || effects::hasMask(effect, 0);
-            else if (effect.type != "volume" && effect.type != "panner" && effect.type != "channelGain" && effect.type != "timeRemap" && !effects::isLayer(effect.type))
+            else if (effect.type != "volume" && effect.type != "panner" && effect.type != "channelGain" && effect.type != "timeRemap" && effect.type != "masks" && !effects::isLayer(effect.type))
                 item.live = true;
         }
         items.push_back(item);

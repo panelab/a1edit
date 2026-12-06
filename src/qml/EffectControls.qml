@@ -442,7 +442,7 @@ Item {
         menuMaskSlot = slot
         menuMaskPaste = timeline.hasCopiedMask()
         const fx = (timeline.clip(clipId).effects || [])
-        menuMaskTargets = fx.filter(e => e.index !== index && e.params.some(q => q.key === "maskShape")).map(e => ({ index: e.index, name: e.name, type: e.type }))
+        menuMaskTargets = fx.filter(e => e.index !== index && e.params.some(q => q.key === "maskShape")).map(e => ({ index: e.index, name: e.type === "masks" ? qsTr("Unassigned") : e.name, type: e.type }))
         maskMenuLoader.active = true
         const p = item.mapToItem(controls, x, y)
         maskMenuLoader.item.popup(controls, p.x, p.y)
@@ -1718,6 +1718,32 @@ Item {
                 drop.accept()
             }
         }
+        // A mask heading dropped on another effect's heading of the same
+        // clip moves the mask there with its keys (Premiere 26's drag a
+        // mask onto an effect; onto Masks it goes back to unassigned).
+        DropArea {
+            id: maskDrop
+            objectName: "ecMaskDrop"
+            anchors.fill: parent
+            keys: ["a1edit/mask"]
+            readonly property var dragged: Ui.dragMedia
+            enabled: !!blockHeader.effectData && !!dragged && dragged.fromClip === blockHeader.clipId
+                     && dragged.fromIndex !== blockHeader.effectData.index
+                     && timeline.effectTakesMasks(blockHeader.clipId, blockHeader.effectData.index)
+            onDropped: (drop) => {
+                const to = timeline.moveMask(blockHeader.clipId, dragged.fromIndex, dragged.slot, blockHeader.effectData.index)
+                if (to.slot !== undefined)
+                    Ui.pickMask(blockHeader.clipId, to.effect, to.slot)
+                drop.accept()
+            }
+        }
+        Rectangle {
+            visible: maskDrop.containsDrag
+            anchors.fill: parent
+            color: "transparent"
+            border.color: Style.accent
+            border.width: 2
+        }
         Rectangle {
             visible: reorderDrop.containsDrag
             width: parent.width
@@ -1885,7 +1911,9 @@ Item {
         readonly property bool adjustment: fx.type === "colorMode" && !!fx.instance
         readonly property bool firstAdjustment: adjustment && (clipData.effects || []).findIndex(e => e.type === "colorMode" && !!e.instance) === fx.index
         width: parent ? parent.width : 0
+        // The unassigned Masks holder shows only while it holds a mask.
         visible: (!controls.onlyKeyframed || rows.length > 0 || (bypassParam !== null && bypassParam.animated)) && !(fx.type === "colorMask" && controls.collapsed[clipId + ":" + fx.adjustment])
+                 && (fx.type !== "masks" || rows.some(r => r.kind === "maskHeader"))
 
         Repeater {
             model: block.firstAdjustment ? [qsTr("Color Mode Effect"), qsTr("Clip")] : []
@@ -2449,9 +2477,25 @@ Item {
             }
             MouseArea {
                 id: headerHover
+                objectName: "maskHeadingDrag"
                 anchors.fill: parent
                 hoverEnabled: true
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
+                // Dragged onto another effect's heading, the mask moves there.
+                preventStealing: true
+                drag.target: Ui.dragProxy
+                drag.threshold: 6
+                onPressed: (event) => { if (event.button === Qt.LeftButton) Ui.placeDragProxy(this, event.x, event.y) }
+                onPositionChanged: (event) => { if (pressed) Ui.followPointer(this, event.x, event.y) }
+                drag.onActiveChanged: {
+                    if (drag.active) {
+                        Ui.beginMediaDrag({ name: propertyRow.row.label || qsTr("Mask"), mask: true, fromClip: propertyRow.clipId,
+                                            fromIndex: propertyRow.effectIndex, slot: maskHeading.slot }, ["a1edit/mask"])
+                        Ui.followPointer(headerHover, headerHover.mouseX, headerHover.mouseY)
+                    } else {
+                        Ui.endMediaDrag()
+                    }
+                }
                 onClicked: (event) => {
                     const header = parent
                     if (event.button === Qt.RightButton) {

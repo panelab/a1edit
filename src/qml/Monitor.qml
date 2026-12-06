@@ -107,20 +107,13 @@ Item {
         }
         return added
     }
-    // The Edit workspace's mask tools: a mask on the Opacity of the picked
-    // video clip (else the top one under the playhead), drawn right in the
-    // picture as Premiere's Effect Controls masks are. Ellipse and Rectangle
+    // The Edit workspace's mask tools: a mask on the picked video clip
+    // (else the top one under the playhead), on the effect picked in Effect
+    // Controls or unassigned, drawn right in the picture. Ellipse and Rectangle
     // drag out the box (a click makes a centered one); the Pen clicks points.
     function opacityMaskTarget() {
         const picked = timeline.selection.filter(id => timeline.clipIsVideo(id))
         return picked.length > 0 ? picked[0] : timeline.topVideoClipAt(program.position)
-    }
-    function opacityIndex(id) {
-        const effects = timeline.clip(id).effects || []
-        for (let i = 0; i < effects.length; ++i)
-            if (effects[i].type === "opacity")
-                return i
-        return -1
     }
     // A point in this item to the layer's fractions (maskOverlay.toLayer's
     // maths, for a clip that isn't the overlay's).
@@ -130,23 +123,29 @@ Item {
         const a = -g.rotation * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a)
         return Qt.point((c * px - sn * py + g.ax) / g.w + 0.5, (sn * px + c * py + g.ay) / g.h + 0.5)
     }
+    // Which effect the mask tools draw on (Premiere 26): the effect picked
+    // in Effect Controls when it's on this clip and takes masks, else none
+    // (-2): the mask is drawn unassigned and waits to be assigned.
+    function maskToolEffect(id) {
+        const pick = effectControlsPanel.selectedEffect
+        return pick && pick.clipId === id && timeline.effectTakesMasks(id, pick.index) ? pick.index : -2
+    }
     function drawOpacityMask(x, y, w, h) {
         const id = opacityMaskTarget()
-        const index = id ? opacityIndex(id) : -1
-        const g = index >= 0 ? timeline.layerGeometry(id, program.position) : ({})
+        const g = id ? timeline.layerGeometry(id, program.position) : ({})
         if (!g.w) {
             Ui.toast(qsTr("Put the playhead over a video clip to mask it."))
             return false
         }
-        // A new mask each time, as Premiere's mask tools add one.
-        const slot = Ui.freeMaskSlot(timeline.masksOf(id, index))
-        if (slot === 0) {
-            Ui.toast(qsTr("This clip has %1 Opacity masks already.").arg(Ui.maxMasks))
-            return false
-        }
+        const effect = maskToolEffect(id)
         if (Ui.tool === "opacityPen") {
+            // The Pen's points go into a free mask; the holder for an
+            // unassigned one is made now (an empty one shows no card).
+            const at = timeline.drawMask(id, effect, program.position, 0)
+            if (at.slot === undefined)
+                return false
             timeline.selectIds([id])
-            Ui.pickMask(id, index, slot)
+            Ui.pickMask(id, at.effect, at.slot)
             Ui.maskDrawClip = id
             // The Pen's first click is its first point.
             maskOverlay.drawn = [maskOverlay.toLayer(x, y)]
@@ -158,13 +157,12 @@ Item {
             a = Qt.point(a.x - 0.2, a.y - 0.2)
             b = Qt.point(a.x + 0.4, a.y + 0.4)
         }
-        const key = (k) => Ui.maskKey(slot, k)
-        timeline.setParams(id, index, { [key("Shape")]: Ui.tool === "opacityEllipse" ? 1 : 2,
-                                        [key("X")]: (a.x + b.x) * 50, [key("Y")]: (a.y + b.y) * 50,
-                                        [key("Width")]: Math.abs(b.x - a.x) * 100, [key("Height")]: Math.abs(b.y - a.y) * 100 },
-                           program.position, qsTr("Draw Mask"))
+        const at = timeline.drawMask(id, effect, program.position, Ui.tool === "opacityEllipse" ? 1 : 2,
+                                     { x: (a.x + b.x) * 50, y: (a.y + b.y) * 50, width: Math.abs(b.x - a.x) * 100, height: Math.abs(b.y - a.y) * 100 })
+        if (at.slot === undefined)
+            return false
         timeline.selectIds([id])
-        Ui.pickMask(id, index, slot)
+        Ui.pickMask(id, at.effect, at.slot)
         return true
     }
     readonly property string role: isSource ? "source" : "program"
