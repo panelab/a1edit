@@ -3359,11 +3359,11 @@ bool Timeline::liftInOut(bool extract)
     return done;
 }
 
-bool Timeline::addTransition(qint64 frame, bool video, bool audio, const QString &type, qint64 frames)
+bool Timeline::addTransition(qint64 frame, bool video, bool audio, const QString &type, qint64 frames, bool useSelection)
 {
     const qint64 length = frames > 0 ? frames : qMax<qint64>(2, std::llround(m_state.fps()));
     QList<int> candidates;
-    if (!m_selection.isEmpty()) {
+    if (useSelection && !m_selection.isEmpty()) {
         candidates = QList<int>(m_selection.begin(), m_selection.end());
     } else {
         QList<int> tracks;
@@ -3386,7 +3386,7 @@ bool Timeline::addTransition(qint64 frame, bool video, bool audio, const QString
                 candidates.append(best);
         }
     }
-    const bool picked = !m_selection.isEmpty();
+    const bool picked = useSelection && !m_selection.isEmpty();
     const bool done = edit(tr("Add Transition"), [&](TimelineState &state) {
         for (const int id : candidates) {
             const Clip *clip = state.find(id);
