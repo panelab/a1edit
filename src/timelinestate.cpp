@@ -94,7 +94,7 @@ namespace {
 // through Hold keys, flat before the first key and after the last.
 struct RemapSegment { double from, to, v0, v1; };
 
-QVector<RemapSegment> remapSegments(const Param &speed, double in)
+static QVector<RemapSegment> buildRemapSegments(const Param &speed, double in)
 {
     auto fraction = [](double percent) { return std::clamp(percent / 100.0, 0.01, 10.0); };
     QVector<RemapSegment> out;
@@ -120,6 +120,30 @@ QVector<RemapSegment> remapSegments(const Param &speed, double in)
     }
     out.append({std::max(at, k.back().time), std::numeric_limits<double>::infinity(), fraction(k.back().value), fraction(k.back().value)});
     return out;
+}
+
+// The segments of a time-remapped clip, asked for per frame per clip by the
+// renderers and the audio: built once per (keys, in) on each thread. The
+// cache holds the keys it was built from, so their array can't be freed and
+// its address reused while the entry stands.
+static const QVector<RemapSegment> &remapSegments(const Param &speed, double in)
+{
+    struct Entry {
+        QVector<Keyframe> keys;
+        double value = 0, in = 0;
+        QVector<RemapSegment> segments;
+        bool valid = false;
+    };
+    thread_local Entry last[4];
+    thread_local int next = 0;
+    for (const Entry &e : last)
+        if (e.valid && e.keys.constData() == speed.keys.constData() && e.keys.size() == speed.keys.size() && e.value == speed.value
+            && e.in == in)
+            return e.segments;
+    Entry &e = last[next];
+    next = (next + 1) % 4;
+    e = Entry{speed.keys, speed.value, in, buildRemapSegments(speed, in), true};
+    return e.segments;
 }
 
 // Timeline frames to cross a segment's first `length` source frames.
@@ -240,9 +264,16 @@ const Clip &TimelineState::withMasterOnly(const Clip &stored, Clip &scratch) con
 
 double Clip::responsiveFrames(double t) const
 {
-    const double intro = std::max(0.0, item.value("introFrames").toDouble());
-    const double outro = std::max(0.0, item.value("outroFrames").toDouble());
-    const double authored = item.value("responsiveLength").toDouble();
+    // Most clips have none of these: return before converting anything,
+    // and look them up with keys made once (per frame for graphics).
+    static const QString introKey = QStringLiteral("introFrames"), outroKey = QStringLiteral("outroFrames"),
+                         lengthKey = QStringLiteral("responsiveLength");
+    const auto lengthIt = item.constFind(lengthKey);
+    if (lengthIt == item.constEnd())
+        return t;
+    const double intro = std::max(0.0, item.value(introKey).toDouble());
+    const double outro = std::max(0.0, item.value(outroKey).toDouble());
+    const double authored = lengthIt->toDouble();
     const double length = double(duration);
     if ((intro <= 0 && outro <= 0) || authored <= 0 || std::abs(authored - length) < 0.5)
         return t;
@@ -259,7 +290,7 @@ double Clip::responsiveFrames(double t) const
 double Clip::frameAt(double sourceTime) const
 {
     if (const Param *speed = remap()) {
-        const QVector<RemapSegment> segments = remapSegments(*speed, in);
+        const QVector<RemapSegment> &segments = remapSegments(*speed, in);
         if (sourceTime <= in)
             return start + (sourceTime - in) / segments.front().v0;
         double t = 0;
@@ -1422,6 +1453,11 @@ bool TimelineState::move(const QList<int> &ids, qint64 frames, int rows)
     const bool kind = primary->video;
 
     const QVector<int> order = displayOrder();
+    // Each track's row, once (a search of the order per moved clip before).
+    QVector<int> rowOf(tracks.size(), -1);
+    for (int row = 0; row < order.size(); ++row)
+        rowOf[order[row]] = row;
+    const auto rowOfTrack = [&](int track) { return track >= 0 && track < rowOf.size() ? rowOf[track] : -1; };
     int firstRow = INT_MAX, lastRow = -1;
     for (int row = 0; row < order.size(); ++row)
         if (tracks[order[row]].video == kind) {
@@ -1437,7 +1473,7 @@ bool TimelineState::move(const QList<int> &ids, qint64 frames, int rows)
             return false;
         earliest = qMin(earliest, clip->start);
         if (clip->video == kind) {
-            const int row = order.indexOf(clip->track);
+            const int row = rowOfTrack(clip->track);
             lowRow = qMin(lowRow, row);
             highRow = qMax(highRow, row);
         }
@@ -1451,7 +1487,7 @@ bool TimelineState::move(const QList<int> &ids, qint64 frames, int rows)
     QHash<int, int> destinations;
     for (const int id : ids) {
         const Clip *clip = find(id);
-        const int track = clip->video == kind && rows ? order[order.indexOf(clip->track) + rows] : clip->track;
+        const int track = clip->video == kind && rows ? order[rowOfTrack(clip->track) + rows] : clip->track;
         if (!editable(track))
             return false;
         // A track of the wrong type (a stereo clip onto 5.1) doesn't take it.

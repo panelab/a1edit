@@ -18,6 +18,7 @@
 #include <QPointer>
 #include <QSaveFile>
 #include <QSet>
+#include <QElapsedTimer>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QUrl>
@@ -216,7 +217,7 @@ QJsonObject Project::toJson(const QString &path, const Document &document)
     return root;
 }
 
-bool Project::writeFile(const QString &path, const Document &document, QString *error)
+bool Project::writeFile(const QString &path, const Document &document, QString *error, bool compact)
 {
     const QJsonObject root = toJson(path, document);
 
@@ -228,7 +229,7 @@ bool Project::writeFile(const QString &path, const Document &document, QString *
             *error = file.errorString();
         return false;
     }
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    file.write(QJsonDocument(root).toJson(compact ? QJsonDocument::Compact : QJsonDocument::Indented));
     if (!file.commit()) {
         if (error)
             *error = file.errorString();
@@ -278,6 +279,7 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
         }
         return *mounted;
     };
+    QSet<QString> listed; // document->media as a set (contains() per entry was O(n^2))
     for (const QJsonValue value : root.value("media").toArray()) {
         const QJsonObject object = value.toObject();
         QString media = object.value("path").toString();
@@ -309,11 +311,12 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
             earlier.prepend(media);
             media = found;
         }
-        if (media.isEmpty() || document->media.contains(media))
+        if (media.isEmpty() || listed.contains(media))
             continue;
         if (!earlier.isEmpty())
             document->history.insert(media, earlier.mid(0, 2));
         document->media.append(media);
+        listed.insert(media);
         const qint64 in = qint64(object.value("in").toDouble(-1)), out = qint64(object.value("out").toDouble(-1));
         if (in >= 0 || out >= 0)
             document->marks.insert(media, {in, out});
@@ -361,8 +364,10 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
                 continue;
             if (document->relocated.contains(clip.path))
                 clip.path = document->relocated.value(clip.path);
-            if (!document->media.contains(clip.path))
+            if (!listed.contains(clip.path)) {
+                listed.insert(clip.path);
                 document->media.append(clip.path);
+            }
         }
     document->organization = MediaPool::remapOrganization(root.value("organization").toObject(), document->relocated);
     document->settings = root.value("settings").toObject();
@@ -476,6 +481,16 @@ QString Project::scratchFolder(const QString &kind) const
 
 double Project::freeSpace(const QString &folder)
 {
+    // Asked by bindings of the scratch-disk fields: kept three seconds per
+    // folder (a walk up to an existing folder and a statfs each time).
+    struct Known { qint64 at; double bytes; };
+    static QHash<QString, Known> known;
+    static QElapsedTimer clock;
+    if (!clock.isValid())
+        clock.start();
+    if (const auto it = known.constFind(folder); it != known.constEnd() && clock.elapsed() - it->at < 3000)
+        return it->bytes;
+    const double bytes = [&]() -> double {
     QString probe = folder;
     while (!probe.isEmpty() && !QFileInfo::exists(probe))
         probe = QFileInfo(probe).absolutePath() == probe ? QString() : QFileInfo(probe).absolutePath();
@@ -483,6 +498,11 @@ double Project::freeSpace(const QString &folder)
         return -1;
     const QStorageInfo storage(probe);
     return storage.isValid() ? double(storage.bytesAvailable()) : -1;
+    }();
+    if (known.size() > 64)
+        known.clear();
+    known.insert(folder, {clock.elapsed(), bytes});
+    return bytes;
 }
 
 QString Project::versionsFolder() const
@@ -759,18 +779,29 @@ void Project::autosave()
     // Writing a big project takes long enough to hitch playback or a drag:
     // the document is copied here (its parts are shared, so that's cheap)
     // and serialized and written on a pool thread.
-    if (!dirty() || m_background.isRunning())
+    if (!dirty())
         return;
+    // A write still running (a slow disk): this one follows as soon as it
+    // ends, rather than waiting for the next tick (which could starve).
+    if (m_background.isRunning()) {
+        m_autosavePending = true;
+        return;
+    }
+    m_autosavePending = false;
     const QString path = m_autosaveFile;
     const int generation = m_cleanGeneration;
     QPointer<Project> self(this);
     runInBackground([doc = document(), path, generation, self] {
         QString error;
-        writeFile(path, doc, &error);
+        writeFile(path, doc, &error, true); // compact: a third smaller, and quicker
         QMetaObject::invokeMethod(qApp, [self, path, generation] {
+            if (!self)
+                return;
             // Saved (clean) while this was writing: nothing to recover.
-            if (self && self->m_cleanGeneration != generation)
+            if (self->m_cleanGeneration != generation)
                 QFile::remove(path);
+            if (self->m_autosavePending)
+                self->autosave();
         }, Qt::QueuedConnection);
     });
 }
@@ -881,14 +912,14 @@ void Project::saveVersion()
         QDir folder(folderPath);
         folder.mkpath(".");
         QString error;
-        if (!writeFile(folder.filePath(name), doc, &error))
+        if (!writeFile(folder.filePath(name), doc, &error, true))
             return;
         const QFileInfoList versions = folder.entryInfoList({base + "-*.a1edit"}, QDir::Files, QDir::Time);
         for (int i = keep; i < versions.size(); ++i)
             QFile::remove(versions[i].absoluteFilePath());
         if (!backupFolder.isEmpty() && QDir().mkpath(backupFolder)) {
             QDir backups(backupFolder);
-            writeFile(backups.filePath(name), doc, &error);
+            writeFile(backups.filePath(name), doc, &error, true);
             const QFileInfoList old = backups.entryInfoList({base + "-*.a1edit"}, QDir::Files, QDir::Time);
             for (int i = keep; i < old.size(); ++i)
                 QFile::remove(old[i].absoluteFilePath());
