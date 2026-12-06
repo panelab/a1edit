@@ -323,6 +323,9 @@ public:
         return {head, tail};
     }
     Q_INVOKABLE bool rollEdit(int id, bool head, qint64 delta);
+    // A transition's box dragged along: the cut and its transition move
+    // together (a rolling edit); a drag's steps merge into one undo step.
+    Q_INVOKABLE bool rollTransitionCut(int id, bool head, qint64 delta);
     // The edit point nearest `frame` on `track` (-1: the video target):
     // {frame, outgoing, incoming} with clip ids, 0 where there's no clip.
     Q_INVOKABLE QVariantMap editPointAt(qint64 frame, int track = -1) const;
@@ -360,16 +363,33 @@ public:
     Q_INVOKABLE bool applyTransitionToClip(int id, qint64 frame, const QString &type, qint64 frames = -1);
     Q_INVOKABLE bool removeTransitions();
     Q_INVOKABLE bool setClipTransition(int id, bool head, qint64 frames, const QString &type);
+    // A fade handle dragged on one of several selected clips: each takes the
+    // same fade in (or out) of `type`, 0 frames clearing it; where two of
+    // them meet, the cut cross-fades. Merges with the drag's other steps.
+    Q_INVOKABLE bool setClipFades(const QVariantList &ids, bool head, qint64 frames, const QString &type);
     // A transition's custom setting, for both clips at the cut; an undefined
     // value restores the default.
     Q_INVOKABLE bool setClipTransitionSetting(int id, bool head, const QString &key, const QVariant &value);
+    // Center X and Y together (the handle on the A and B preview), one undo step.
+    Q_INVOKABLE bool setClipTransitionCenter(int id, bool head, double x, double y);
     Q_INVOKABLE QVariantList transitionSettings(const QString &type) const;
     // Frames of a clip's transition before its cut (see transitionLead()).
     Q_INVOKABLE qint64 transitionLead(int id, bool head) const;
+    // The media a transition between two clips needs past each clip's edge
+    // and what the clips have ({frames, lead, outgoing: {name, needed,
+    // available, repeated}, incoming: {...}}), for Effect Controls' handle
+    // diagram and the Insufficient Media warning; empty for a transition on
+    // one clip.
+    Q_INVOKABLE QVariantMap transitionHandles(int id, bool head) const;
     // Effect Controls' A or B preview of a clip's transition `at` (0..1) of
     // its way, from the clips' own pictures when `actual`, else A and B
     // stand-ins: a PNG data URL.
     Q_INVOKABLE QString transitionPreview(int id, bool head, double at, bool actual) const;
+    // The Effects panel's hover preview (Premiere 27): an effect or
+    // transition `at` 0..1 through its animation, 192 x 108 as a PNG data
+    // URL, on built-in pictures or, with `clipId`, on that clip at `frame`
+    // (Preview from Source). The built-in ones are kept in a small cache.
+    Q_INVOKABLE QString effectPreview(const QString &type, bool transition, int clipId, qint64 frame, double at) const;
     Q_INVOKABLE bool setSpeed(const QVariantList &ids, double speed, bool reverse, bool ripple);
     Q_INVOKABLE bool setClipValue(const QVariantList &ids, const QString &key, const QVariant &value);
     Q_INVOKABLE bool setLinked(bool linked);

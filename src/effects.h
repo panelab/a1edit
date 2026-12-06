@@ -156,6 +156,11 @@ bool modernize(const Effect &effect, Effect *modern);
 QVariantList catalogForQml();
 QVariantMap defForQml(const QString &type);
 QStringList searchAliases(const QString &type);
+// Drawn by the GPU renderer's own shaders (the Effects panel's Accelerated
+// badge): every video effect but the ones whose picture is drawn on the CPU
+// and uploaded (Fractal Noise, Audiogram, Progress Bar, Lightning,
+// Particles, Remove Background's matte).
+bool accelerated(const QString &type);
 
 // Video and audio transitions, applied at a clip edge.
 QStringList transitionTypes(bool video);

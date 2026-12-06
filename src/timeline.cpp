@@ -3,6 +3,7 @@
 #include "fx_modern.h"
 
 #include <QRandomGenerator>
+#include <QCache>
 
 #include <QElapsedTimer>
 #include <QSet>
@@ -2605,6 +2606,20 @@ bool Timeline::rollEdit(int id, bool head, qint64 delta)
     return edit(tr("Rolling Edit"), [&](TimelineState &state) { state.roll(id, head, delta); });
 }
 
+bool Timeline::rollTransitionCut(int id, bool head, qint64 delta)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || delta == 0)
+        return false;
+    // Keyed on the cut's other clip too, so the drag's steps merge though
+    // the clip's own start moves.
+    const Clip *other = head ? m_state.adjacentBefore(*clip) : m_state.adjacentAfter(*clip);
+    if (!other)
+        return false;
+    return edit(tr("Move Cut"), [&](TimelineState &state) { state.roll(id, head, delta); },
+                QString("rollCut:%1:%2").arg(qMin(id, other->id)).arg(qMax(id, other->id)));
+}
+
 bool Timeline::slipClips(const QVariantList &ids, qint64 delta)
 {
     const QList<int> list = idList(ids);
@@ -2942,10 +2957,44 @@ bool Timeline::applyTransitionToClip(int id, qint64 frame, const QString &type, 
     const Clip *clip = m_state.find(id);
     if (!clip)
         return false;
-    const qint64 length = frames > 0 ? frames : qMax<qint64>(2, std::llround(m_state.fps()));
     const bool head = std::abs(clip->start - frame) <= std::abs(clip->end() - frame);
-    return edit(tr("Apply %1").arg(effects::transitionName(type)),
-                [&](TimelineState &state) { state.setTransition(id, head, length, type); });
+    // Dropped on a transition already there, it replaces it, keeping its
+    // duration (and its alignment, which belongs to the cut).
+    const qint64 existing = head ? clip->transIn : clip->transOut;
+    const qint64 length = existing > 0 ? existing : frames > 0 ? frames : qMax<qint64>(2, std::llround(m_state.fps()));
+    if (!edit(tr("Apply %1").arg(effects::transitionName(type)),
+              [&](TimelineState &state) { state.setTransition(id, head, length, type); }))
+        return false;
+    // Premiere's Insufficient Media warning: the clips run out of media
+    // under the transition, so its ends hold frames.
+    const QVariantMap handles = transitionHandles(id, head);
+    const qint64 repeated = handles.value("outgoing").toMap().value("repeated").toLongLong()
+                            + handles.value("incoming").toMap().value("repeated").toLongLong();
+    if (repeated > 0)
+        emit message(tr("Insufficient media: this transition repeats %n frame(s). Effect Controls shows where.", "", int(repeated)));
+    return true;
+}
+
+QVariantMap Timeline::transitionHandles(int id, bool head) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return {};
+    const qint64 frames = head ? clip->transIn : clip->transOut;
+    const Clip *other = head ? m_state.adjacentBefore(*clip) : m_state.adjacentAfter(*clip);
+    if (frames <= 0 || !other)
+        return {};
+    const Clip *outgoing = head ? other : clip, *incoming = head ? clip : other;
+    // Frames before the cut play the incoming clip early; after it, the
+    // outgoing clip late.
+    const qint64 lead = ::transitionLead(*clip, head);
+    auto side = [&](const Clip &c, qint64 needed, qint64 room) {
+        const qint64 available = qMin(needed, room);
+        return QVariantMap{{"name", c.name}, {"needed", needed}, {"available", available}, {"repeated", needed - available}};
+    };
+    return {{"frames", frames}, {"lead", lead},
+            {"outgoing", side(*outgoing, frames - lead, m_state.roomAfter(*outgoing))},
+            {"incoming", side(*incoming, lead, m_state.roomBefore(*incoming))}};
 }
 
 bool Timeline::setClipTransition(int id, bool head, qint64 frames, const QString &type)
@@ -2955,12 +3004,38 @@ bool Timeline::setClipTransition(int id, bool head, qint64 frames, const QString
                 frames > 0 ? QString("trans:%1:%2").arg(id).arg(head) : QString());
 }
 
+bool Timeline::setClipFades(const QVariantList &ids, bool head, qint64 frames, const QString &type)
+{
+    QList<int> list;
+    for (const QVariant &v : ids)
+        if (const Clip *clip = m_state.find(v.toInt()))
+            list.append(clip->id);
+    if (list.isEmpty())
+        return false;
+    std::sort(list.begin(), list.end());
+    QStringList key;
+    for (const int id : list)
+        key << QString::number(id);
+    return edit(frames > 0 ? tr("Fade Selected Clips") : tr("Clear Fades"), [&](TimelineState &state) {
+        for (const int id : list)
+            state.setTransition(id, head, frames, frames > 0 ? type : QString());
+    }, QString("fades:%1:%2").arg(head).arg(key.join(',')));
+}
+
 bool Timeline::setClipTransitionSetting(int id, bool head, const QString &key, const QVariant &value)
 {
     const QVariant plain = value.canConvert<QJSValue>() ? value.value<QJSValue>().toVariant() : value;
     return edit(tr("Transition Settings"),
                 [&](TimelineState &state) { state.setTransitionSetting(id, head, key, plain); },
                 QString("transSetting:%1:%2:%3").arg(id).arg(head).arg(key));
+}
+
+bool Timeline::setClipTransitionCenter(int id, bool head, double x, double y)
+{
+    return edit(tr("Transition Center"), [&](TimelineState &state) {
+        state.setTransitionSetting(id, head, "centerX", qBound(0.0, x, 100.0));
+        state.setTransitionSetting(id, head, "centerY", qBound(0.0, y, 100.0));
+    });
 }
 
 QVariantList Timeline::transitionSettings(const QString &type) const
@@ -3010,6 +3085,65 @@ QString Timeline::transitionPreview(int id, bool head, double at, bool actual) c
     buffer.open(QIODevice::WriteOnly);
     image.save(&buffer, "PNG");
     return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64());
+}
+
+QString Timeline::effectPreview(const QString &type, bool transition, int clipId, qint64 frame, double at) const
+{
+    const QSize size(192, 108);
+    at = qBound(0.0, at, 1.0);
+    // Built-in previews: a few frames per effect, so the hover animation
+    // loops from memory; bounded to about 6 MB of data URLs.
+    static QCache<QString, QString> cache(6 * 1024 * 1024);
+    const Clip *source = clipId > 0 ? m_state.find(clipId) : nullptr;
+    const QString key = QString("%1:%2:%3").arg(transition).arg(type).arg(qRound(at * 100));
+    if (!source)
+        if (const QString *hit = cache.object(key))
+            return *hit;
+    auto encode = [](const QImage &image) {
+        QByteArray png;
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        image.save(&buffer, "PNG");
+        return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64());
+    };
+    QImage image;
+    if (transition) {
+        if (!transitions::find(type))
+            return {};
+        QImage from = transitions::letterPicture("A", QColor(52, 96, 160), size);
+        if (source && source->video) {
+            Compositor compositor(RenderOptions{false});
+            from = Compositor::flatten(compositor.layers(scene(), qBound(source->start, frame, source->end() - 1),
+                                                         double(size.width()) / qMax(1, m_state.width)), size);
+        }
+        image = transitions::preview(type, {}, at, from, transitions::letterPicture("B", QColor(170, 70, 60), size));
+    } else {
+        const EffectDef *def = effects::find(type);
+        if (!def || !def->video)
+            return {};
+        Compositor compositor(RenderOptions{false});
+        if (source && source->video) {
+            SequenceSet set = scene();
+            TimelineState &state = set.sequences[set.root];
+            if (!state.addEffect(clipId, type))
+                return {};
+            image = Compositor::flatten(compositor.layers(set, qBound(source->start, frame, source->end() - 1),
+                                                          double(size.width()) / qMax(1, state.width)), size);
+        } else {
+            // Color bars, two seconds long, for the animated ones.
+            TimelineState state = TimelineState::makeDefault();
+            state.width = size.width() * 4;
+            state.height = size.height() * 4;
+            const QList<int> ids = state.placeSynthetic("hdBars", 0, 0, -1, 60);
+            if (ids.isEmpty() || !state.addEffect(ids.first(), type))
+                return {};
+            image = Compositor::flatten(compositor.layers(state, qRound(at * 59), 0.25), size);
+        }
+    }
+    const QString url = encode(image);
+    if (!source)
+        cache.insert(key, new QString(url), int(url.size() * 2));
+    return url;
 }
 
 qint64 Timeline::transitionLead(int id, bool head) const

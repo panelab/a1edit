@@ -1055,6 +1055,9 @@ ApplicationWindow {
               run: () => timeline.setTargeted(false, !timeline.audioTargeted) },
             { id: "sequence.toggleVideoPatch", label: qsTr("Toggle All Source Video"), category: qsTr("Sequence"), keys: ["Ctrl+Alt+0"], run: () => timeline.videoPatched = !timeline.videoPatched },
             { id: "sequence.toggleAudioPatch", label: qsTr("Toggle All Source Audio"), category: qsTr("Sequence"), keys: ["Ctrl+Alt+9"], run: () => timeline.audioPatched = !timeline.audioPatched },
+            // Premiere 26's transition (fade) handles: shortcuts can be set in Keyboard Shortcuts.
+            { id: "timeline.toggleVideoFadeHandles", label: qsTr("Show Video Transition Handles"), category: qsTr("Timeline"), keys: [], run: () => prefs.set("timelineVideoFades", !prefs.timelineVideoFades) },
+            { id: "timeline.toggleAudioFadeHandles", label: qsTr("Show Audio Transition Handles"), category: qsTr("Timeline"), keys: [], run: () => prefs.set("timelineAudioFades", !prefs.timelineAudioFades) },
             { id: "timeline.customizeVideoHeader", label: qsTr("Customize Video Header…"), category: qsTr("Timeline"), keys: [], run: () => timelinePanel.customizeHeader(true) },
             { id: "timeline.customizeAudioHeader", label: qsTr("Customize Audio Header…"), category: qsTr("Timeline"), keys: [], run: () => timelinePanel.customizeHeader(false) },
             { id: "markers.ripple", label: qsTr("Ripple Sequence Markers"), category: qsTr("Markers"), keys: [], run: () => prefs.set("markersRipple", !prefs.markersRipple) },

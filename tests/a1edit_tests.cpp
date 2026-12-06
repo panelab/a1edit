@@ -10155,7 +10155,8 @@ private slots:
         QVERIFY2(withAliases >= 40, qPrintable(QString::number(withAliases)));
         QVERIFY(effects::searchAliases("denoise").contains("Noise Reduction"));
         QVERIFY(effects::searchAliases("pitch").contains("Change Pitch"));
-        QVERIFY(effects::searchAliases("blur").isEmpty());
+        // Video effects carry Premiere-style synonyms too (Soften finds Gaussian Blur).
+        QVERIFY(effects::searchAliases("blur").contains("Soften"));
     }
 
     // The offline effect harness: every audio effect at its defaults on a
@@ -12448,6 +12449,110 @@ private slots:
         QVERIFY(timeline.state().find(id)->effects[index] != before);
         timeline.undo();
         QVERIFY(timeline.state().find(id)->effects[index] == before);
+    }
+
+    void transitionReplaceKeepsTiming()
+    {
+        // A transition dropped on one already at the cut replaces it with
+        // its duration and alignment; the A/B preview's center handle sets
+        // Center X and Y in one step.
+        MediaPool pool;
+        Timeline timeline(&pool);
+        const int a = timeline.addSynthetic("matte", 0, 60).first().toInt();
+        const int b = timeline.addSynthetic("matte", 60, 60).first().toInt();
+        QVERIFY(timeline.state().adjacentBefore(*timeline.state().find(b)));
+        QVERIFY(timeline.setClipTransition(b, true, 20, "dissolve"));
+        QVERIFY(timeline.setClipTransitionSetting(b, true, "alignment", 1));
+        QVERIFY(timeline.applyTransitionToClip(b, 60, "irisRound", 30));
+        const Clip *after = timeline.state().find(b);
+        QCOMPARE(after->transInType, QString("irisRound"));
+        QCOMPARE(after->transIn, qint64(20));
+        QCOMPARE(after->transInSettings.value("alignment").toInt(), 1);
+        QCOMPARE(timeline.state().find(a)->transOutType, QString("irisRound"));
+        // A new transition still takes the length it is given.
+        QVERIFY(timeline.applyTransitionToClip(a, 0, "dissolve", 12));
+        QCOMPARE(timeline.state().find(a)->transIn, qint64(12));
+        const int steps = timeline.undoStack()->count();
+        QVERIFY(timeline.setClipTransitionCenter(b, true, 30, 140));
+        QCOMPARE(timeline.state().find(b)->transInSettings.value("centerX").toDouble(), 30.0);
+        QCOMPARE(timeline.state().find(b)->transInSettings.value("centerY").toDouble(), 100.0);
+        QCOMPARE(timeline.state().find(a)->transOutSettings.value("centerX").toDouble(), 30.0);
+        QCOMPARE(timeline.undoStack()->count(), steps + 1);
+
+        // One fade handle dragged on several selected clips: each fades,
+        // and where two selected clips meet the cut cross-fades; the drag's
+        // steps merge into one undo step.
+        const int c = timeline.addSynthetic("matte", 200, 60).first().toInt();
+        const int before = timeline.undoStack()->count();
+        for (int frames = 2; frames <= 10; frames += 2)
+            QVERIFY(timeline.setClipFades({a, b, c}, false, frames, "dissolve"));
+        QCOMPARE(timeline.undoStack()->count(), before + 1);
+        QCOMPARE(timeline.state().find(c)->transOut, qint64(10));
+        QCOMPARE(timeline.state().find(a)->transOut, qint64(10));
+        QCOMPARE(timeline.state().find(b)->transIn, qint64(10)); // a's fade out is the cut's cross-fade
+        QCOMPARE(timeline.state().find(a)->transOutType, QString("dissolve"));
+        QVERIFY(timeline.setClipFades({a, b, c}, false, 0, "dissolve"));
+        QCOMPARE(timeline.state().find(c)->transOut, qint64(0));
+
+        // Dragging the transition's box moves the cut with it (a roll):
+        // the drag's steps are one undo step.
+        QVERIFY(timeline.setClipTransition(b, true, 20, "dissolve"));
+        const int rollSteps = timeline.undoStack()->count();
+        QVERIFY(timeline.rollTransitionCut(b, true, -4));
+        QVERIFY(timeline.rollTransitionCut(b, true, -4));
+        QCOMPARE(timeline.state().find(b)->start, qint64(52));
+        QCOMPARE(timeline.state().find(a)->end(), qint64(52));
+        QCOMPARE(timeline.state().find(b)->transIn, qint64(20));
+        QCOMPARE(timeline.state().find(a)->transOut, qint64(20));
+        QCOMPARE(timeline.undoStack()->count(), rollSteps + 1);
+        QVERIFY(!timeline.rollTransitionCut(c, true, 3)); // no clip across the cut
+
+        // The handle diagram: mattes never run out of frames.
+        const QVariantMap handles = timeline.transitionHandles(b, true);
+        QCOMPARE(handles.value("frames").toLongLong(), qint64(20));
+        QCOMPARE(handles.value("incoming").toMap().value("repeated").toLongLong(), qint64(0));
+        QVERIFY(timeline.transitionHandles(c, true).isEmpty());
+        // Two whole files back to back: the incoming one has nothing before
+        // its first frame, the outgoing nothing after its last, so a
+        // centered transition repeats half its length on each side.
+        if (!m_colors.isEmpty()) {
+            MediaPool media;
+            media.load({m_colors}, {});
+            Timeline cut(&media);
+            const int first = cut.placeMedia(m_colors, 0).first().toInt();
+            const qint64 end = cut.state().find(first)->end();
+            const int second = cut.placeMedia(m_colors, end).first().toInt();
+            QVERIFY(cut.setClipTransition(second, true, 10, "dissolve"));
+            const QVariantMap h = cut.transitionHandles(second, true);
+            QCOMPARE(h.value("incoming").toMap().value("repeated").toLongLong(), qint64(5));
+            QCOMPARE(h.value("outgoing").toMap().value("repeated").toLongLong(), qint64(5));
+        }
+    }
+
+    void keyframeOnLastFrameStaysOnClip()
+    {
+        // A keyframe set with the playhead on the cut after a clip (its
+        // last frame and one past) lands on the clip's last frame, never on
+        // the next clip; Next Keyframe goes there and no further.
+        MediaPool pool;
+        Timeline timeline(&pool);
+        const int a = timeline.addSynthetic("matte", 0, 60).first().toInt();
+        const int b = timeline.addSynthetic("matte", 60, 60).first().toInt();
+        int fx = -1;
+        const QVector<Effect> &effects = timeline.state().find(a)->effects;
+        for (int i = 0; i < effects.size(); ++i)
+            if (effects[i].type == "opacity")
+                fx = i;
+        QVERIFY(fx >= 0);
+        QVERIFY(timeline.setAnimated(a, fx, "opacity", true, 0));
+        QVERIFY(timeline.setParam(a, fx, "opacity", 40, 30));
+        QVERIFY(timeline.setParam(a, fx, "opacity", 20, 60)); // on the cut
+        const Clip *clip = timeline.state().find(a);
+        const Param &opacity = clip->effect("opacity")->params["opacity"];
+        QVERIFY(!opacity.keys.isEmpty());
+        QCOMPARE(opacity.keys.last().time, clip->sourceAt(59.0));
+        QCOMPARE(timeline.nextKey(a, 30, true), qint64(59));
+        QVERIFY(timeline.state().find(b)->effect("opacity")->params["opacity"].keys.isEmpty());
     }
 
     void gaussianBlurDirection()
