@@ -1,5 +1,8 @@
 #pragma once
 
+#include <QRectF>
+#include <QSizeF>
+
 #include <functional>
 
 #include <limits>
@@ -32,10 +35,17 @@ struct Track {
     bool hidden = false; // video: output off
     bool muted = false;  // audio
     bool solo = false;   // audio
+    // Audio: an audio description track. Export leaves it out of the main
+    // mix and writes the full mix with it as a second stream flagged as
+    // descriptive (Export Settings > Audio > Audio Description).
+    bool description = false;
     bool locked = false;
     // Sync Lock: insert, extract and ripple edits on other tracks shift this
     // one too, so it stays in step with them.
     bool syncLock = true;
+    // Color Mode: left out of the Sequence operations (the Sequence Style
+    // doesn't grade this track's clips).
+    bool styleOmit = false;
     // What the track's clips show as their keyframe line: "" their own
     // (Opacity or Volume), "track" the track's volume automation, "none".
     QString keyframes;
@@ -154,10 +164,12 @@ struct CaptionTrack {
     QString name;
     int style = 0; // its Track Style, 0 for the default look
     // File > New > Captions: the standard (subtitle, cea608, cea708,
-    // teletext, opensubtitling, op47) and its stream (CC1..CC4, Service
+    // teletext, opensubtitling, op42, op47) and its stream (CC1..CC4, Service
     // 1..6, a Teletext page).
     QString format = "subtitle";
     QString stream;
+    // Shown with the active track (its eye on): several languages at once.
+    bool shown = false;
     bool operator==(const CaptionTrack &) const = default;
 };
 
@@ -170,6 +182,14 @@ struct CaptionFormat {
     QStringList streams;
 };
 CaptionFormat captionFormat(const QString &format);
+// The closed-caption standards a track can take; anything else is a plain
+// subtitle track.
+bool isCaptionStandard(const QString &format);
+// Where a standard's captions may sit, in fractions of the frame: Teletext
+// (and OP-42, OP-47) inside the centre 4:3 picture, as a 4:3 set shows it;
+// CEA-608, CEA-708 and Open Subtitling inside the 80% safe caption area.
+// Null for plain subtitles, which follow the style's margin.
+QRectF captionSafeArea(const QString &format, QSizeF frame);
 
 struct Clip {
     int id = 0;
@@ -195,7 +215,10 @@ struct Clip {
     // Rendered Medium, 2 Rendered High (grains lined up with the sound);
     // algorithm 0 Polyphonic (music), 1 Monophonic (a single voice).
     int stretchQuality = 0;
-    int stretchMode = 0; // 0 Polyphonic, 1 Monophonic, 2 Percussive (keeps transients)
+    int stretchMode = 0; // 0 Polyphonic, 1 Monophonic, 2 Percussive (keeps transients), 3 Automatic (by soundType)
+    // The algorithm stretchMode stands for: Automatic picks Monophonic for
+    // dialogue and Polyphonic for the rest (Audio Auto-Tagging's types).
+    int stretchAlgorithm() const { return stretchMode == 3 ? (soundType == QLatin1String("dialogue") ? 1 : 0) : stretchMode; }
     QString soundType;          // Essential Sound: dialogue, music, sfx, ambience, or empty
     bool ignoreTranscript = false; // left out of the sequence's transcript (Text panel, captions)
     int channels = 0;           // 0 stereo, 1 left only, 2 right only, 3 mono mix, 4 swapped, PickChannel + n source channel n alone
@@ -342,7 +365,9 @@ struct TimelineState {
     static std::function<QVariantList(const QString &path)> mediaMarkers;
     // `stored` with its media's master effects after its fixed ones, in
     // `scratch`; `stored` itself when there are none.
+    // Also adds the Custom Groups' operations the clip belongs to, after its own.
     const Clip &withMasterEffects(const Clip &stored, Clip &scratch) const;
+    const Clip &withMasterOnly(const Clip &stored, Clip &scratch) const;
     // Sequence Style (the Color panel's Sequence tab): a look over the whole
     // sequence. It is an adjustment clip on no track that spans any length;
     // find(kStyleClip) returns it, so effect edits, keyframes (on sequence
@@ -352,6 +377,23 @@ struct TimelineState {
     static constexpr int kStyleTrack = -100;
     static Clip makeStyleClip();
     Clip style = makeStyleClip();
+    // Color Mode's Custom Groups: operations shared by many clips, applied
+    // after each member's own (Clip, then Custom Group, then Sequence). A
+    // group is a clip on no track like the style, at id kGroupClipBase + n,
+    // so effect edits, renames and undo reach it through find(); a clip can
+    // belong to several, in the order they were made.
+    struct ColorGroup {
+        Clip op;
+        QVector<int> members;
+        bool operator==(const ColorGroup &) const = default;
+    };
+    QVector<ColorGroup> colorGroups;
+    static constexpr int kGroupClipBase = kStyleClip + 4096;
+    static bool isGroupClip(int id) { return id >= kGroupClipBase && id < kGroupClipBase + 1000000; }
+    ColorGroup *colorGroup(int id);
+    const ColorGroup *colorGroup(int id) const;
+    // The groups' enabled effects for clip `id`, in order (empty for most clips).
+    QVector<Effect> groupEffectsFor(int id) const;
     bool hasStyle() const;
     // A copy with the style placed as an adjustment clip on a new top video
     // track, so rendering needs nothing else to draw it.
@@ -364,6 +406,9 @@ struct TimelineState {
     bool setCaption(int id, qint64 start, qint64 duration, const QString &text);
     bool removeCaption(int id);
     const Caption *captionAt(qint64 frame) const;
+    // What the Program Monitor draws at `frame`: the active track's caption
+    // first, then one from each other shown track, in track order.
+    QVector<const Caption *> captionsShownAt(qint64 frame) const;
     // SubRip: "1\n00:00:01,000 --> 00:00:03,500\nText\n\n".
     QString toSrt() const;
     // Returns how many captions it read. With a window, only captions inside

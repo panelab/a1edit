@@ -9,6 +9,8 @@
 
 #include <array>
 #include <QColor>
+#include <QGradient>
+#include <QPen>
 #include <QHash>
 #include <QImage>
 #include <QMarginsF>
@@ -36,6 +38,13 @@ struct ColorParams {
     QColor tintBlack = Qt::black, tintWhite = Qt::white;
     float brightness = 0, gamma = 1, vignette = 0, vignetteMid = 0.5f, vignetteFeather = 0.5f;
     float vignetteRound = 0; // Lumetri Roundness: -1 squarer, 0 the frame's oval, 1 a circle
+    // Color Mode's Style Vignette: amount (-1 toward the color, + toward
+    // its opposite), center (frame fractions), angle (radians), aspect
+    // (-1..1), size, feather, roundness (-1 squarer, 1 a circle in pixels),
+    // color (0 black, 1 white), softness and opacity (0..1).
+    float styleVig = 0, styleVigX = 0.5f, styleVigY = 0.5f, styleVigAngle = 0, styleVigAspect = 0;
+    float styleVigSize = 0.5f, styleVigFeather = 0.5f, styleVigRound = 0, styleVigColor = 0, styleVigSoftness = 0.5f,
+          styleVigOpacity = 1;
     // HDR sequences: Lumetri's HDR White (nits Basic Correction calls white;
     // 0 without Lumetri: graphics white) and HDR Specular (-100..100).
     float hdrWhite = 0, hdrSpecular = 0;
@@ -107,6 +116,7 @@ struct Layer {
     bool maskInvert = false;
     double maskOpacity = 1;               // how much of the masked area shows
     double maskRotation = 0;              // degrees, about the mask's center
+    double maskRoundness = 0;             // Rounded Corners radius, layer pixels
     QVector<QPointF> maskPoints;          // polygon and path points, relative to the mask's box
     QVector<QPointF> maskHandles;         // their pen Bezier handles (two per point), or none
     // Opacity's other masks (Mask (2), (3)...), added to the one above.
@@ -264,7 +274,8 @@ public:
     // A caption as Premiere burns it in: white text on a dark box, centered
     // near the bottom.
     static QImage captionImage(const QString &text, QSize size);
-    static QImage captionImage(const QString &text, QSize size, const CaptionStyle &style);
+    // `safe` (fractions of the frame): the track standard's caption area.
+    static QImage captionImage(const QString &text, QSize size, const CaptionStyle &style, QRectF safe = {});
     static QImage renderTitle(const Effect &text, double time, double scale, QSizeF *size);
     // A graphic's layers (text and shapes, back to front) drawn into one
     // frame-sized image at `scale`.
@@ -280,9 +291,15 @@ public:
     // pinned edges where they were from its parent, the video frame or
     // another layer. Values come back as still ones for that time.
     static QVector<Effect> pinLayers(const QVector<Effect> &layers, double time, QSizeF frame);
+    // The box a graphic's layers cover (after Spacer and pins), in frame
+    // pixels around the frame's center; null when nothing shows.
+    static QRectF graphicBounds(const QVector<Effect> &layers, double time, QSizeF frame);
     // Where Roll/Crawl puts a graphic at `frame` (sequence frames into the
     // clip): an offset in sequence pixels.
     static QPointF rollOffset(const Clip &clip, double framesIn, double time, QSizeF frame);
+    // How far the roll travels from start to end, in sequence pixels (0
+    // with no roll or nothing to roll).
+    static double rollDistance(const Clip &clip, double time, QSizeF frame);
 
     // Software rendering of a layer list, for machines without a usable GPU
     // and for thumbnails of nested sequences.
@@ -383,13 +400,24 @@ private:
     // Percussive stretching: each grain's onsets (source samples), found
     // once; cleared past 20,000 grains (about 2 MB).
     QHash<quint64, QVector<double>> m_stretchOnsets;
-    struct TitleCache { QString key; QImage image; QSizeF size; };
+    // `box`: the layers' bounds (graphicBounds), worked out only when an
+    // Auto Align asks (`boxed`).
+    struct TitleCache { QString key; QImage image; QSizeF size; QRectF box; bool boxed = false; };
     std::unordered_map<qint64, TitleCache> m_titles;
-    QString m_captionKey;
-    QImage m_captionImage;
+    // One per caption drawn (the active track's, then shown tracks'), with
+    // its painted rows once worked out (top < 0 until then).
+    struct CaptionCache { QString key; QImage image; int top = -1, bottom = -1; };
+    QVector<CaptionCache> m_captions;
     QString m_bannerKey;
     QImage m_bannerImage;
 };
+
+// A graphic's gradient: its stops ("0:#ffffffff;0.5:#80ff0000;1:#ff000000",
+// each a location 0..1 and an #AARRGGBB color, so each its own opacity), or
+// the Fill and Gradient End colors when there are none.
+QGradientStops gradientStops(const QString &stops, const QColor &start, const QColor &end);
+// A graphic layer's own stroke style (dashes, Line Join, Line Cap) on `pen`.
+void styleStroke(QPen &pen, const Effect &e, double time);
 
 // Where a clip is visible or audible once transitions extend it, and how it
 // looks at a given (fractional) sequence frame.

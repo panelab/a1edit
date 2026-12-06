@@ -35,6 +35,27 @@ public:
     static QImage render(int sequenceId, qint64 us, const QString &mode, QSize size);
 };
 
+// image://srcfx/<microseconds>/<key>/<percent-encoded path>: a media
+// file's frame with its master clip (source) effects, for the Project
+// panel's tiles when Show Source Clip Effects is on. Rendered in software
+// on the thread pool from the scene setScene() last got; `key` changes
+// with the effects (Timeline::masterEffectsKey), so an edit asks again.
+// Kept in a cache of 120 tiles.
+class SourceFxThumbProvider : public QQuickAsyncImageProvider {
+public:
+    QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override;
+    static QImage render(const QString &path, qint64 us, QSize size);
+};
+
+// image://fxpreview/<e|t>/<type>/<per mille>: an effect on color bars or
+// a transition between A and B frames at that point of its run, at the
+// size asked for; rendered on the thread pool (the Effects panel's row
+// thumbnails, its hover card and the Dashboard), kept in 12 MB of tiles.
+class FxPreviewProvider : public QQuickAsyncImageProvider {
+public:
+    QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override;
+};
+
 // Peak envelopes for audio, 100 buckets a second, computed once per file in
 // the background and shared by every clip that shows it.
 class WaveformStore : public QObject {
@@ -54,6 +75,9 @@ public:
     // The .pek file for `path` under the current options.
     QString cacheFileFor(const QString &path) const;
     Q_INVOKABLE void forget(const QString &path);
+    // A file still being written (a voice-over take): its peaks so far, as
+    // the recorder measured them; forget() it once the file is finished.
+    void setLive(const QString &path, const QVector<float> &peaks);
 
 signals:
     void ready(const QString &path);
@@ -145,6 +169,8 @@ private:
 public:
     // Columns (of `width` pixels) drawn as clipping last paint, for tests.
     int clippedColumns() const { return m_clippedColumns; }
+    // Peaks this item has (100 a second), for tests.
+    Q_INVOKABLE int peakCount() const { return int(m_peaks.size()); }
 private:
     int m_clippedColumns = 0;
 };

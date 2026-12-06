@@ -67,9 +67,13 @@ public:
 
     // Clip > Merge Clips: a video file and the sound recorded apart from it
     // in a new sequence (the merged clip), lined up by In points ("in"),
-    // Out points ("out") or sound ("audio"); the camera's own sound stays
-    // on A1 unless `removeCameraAudio`. Returns the sequence's id.
-    Q_INVOKABLE int mergeClips(const QStringList &paths, const QString &name, const QString &mode, bool removeCameraAudio);
+    // Out points ("out"), timecode ("timecode": Modify > Timecode's stamps,
+    // else the files' own) or sound ("audio"); the camera's own sound stays
+    // on A1 unless `removeCameraAudio`. The merged clip's timecode is the
+    // camera's, or with `useAudioTimecode` the first sound file's.
+    // Returns the sequence's id.
+    Q_INVOKABLE int mergeClips(const QStringList &paths, const QString &name, const QString &mode, bool removeCameraAudio,
+                               bool useAudioTimecode = false);
 
     // (Clip > Multi-Camera > Enable and Flatten are Timeline's.)
     Q_INVOKABLE bool isMulticam(int id) const; // a nested multi-camera source sequence
@@ -91,6 +95,13 @@ public:
     // it and opens it in `command` (or the first editor found, else the
     // desktop's choice for WAV). Saving in the editor updates the clip.
     Q_INVOKABLE bool editInAudioEditor(int id, const QString &folder, const QString &command);
+    // Edit Original: opens the file in `command` (empty: the desktop's
+    // app for it) and watches it; once a save settles, every clip and
+    // the bin show the new version (a still edited in an image editor).
+    Q_INVOKABLE bool editOriginal(const QString &path, const QString &command = {});
+    // File > New > Photoshop File: an empty transparent PSD of the given
+    // size in `folder` ("name.psd", numbered if taken). Returns its path.
+    Q_INVOKABLE QString newImageFile(const QString &folder, const QString &name, int width, int height);
     // Live link to a compositor (Dynamic Link style): the clip's media,
     // handles included, goes out as source.mov in a link folder under
     // `folder` with a link.json naming render.mov beside it, and `command`
@@ -161,7 +172,9 @@ public:
     // Stretch)}, changePitch {semitones, formant}, paulstretch {factor,
     // resolution}. Range
     // operations (adjustableFade, silence, repair) take the In/Out points
-    // inside the clip, else the whole clip. One undo step; how many clips.
+    // inside the clip, else the whole clip; silence and bleep {hz, level}
+    // also take frameRanges ([[start, end]...] sequence frames, censored
+    // words) and change only those. One undo step; how many clips.
     Q_INVOKABLE int processAudio(const QVariantList &ids, const QString &op, const QVariantMap &options, const QString &folder);
     // The same on a worker, with progress and Cancel; audioProcessed(name,
     // clips changed, -1 if cancelled) when done. False while busy.
@@ -327,6 +340,7 @@ private:
     QHash<QString, CompositorLink> m_links; // by render file
     QFileSystemWatcher *m_linkWatcher = nullptr;
     QTimer *m_linkTimer = nullptr;
+    void watchEdits(const QString &file);
     QFileSystemWatcher *m_watcher = nullptr; // files out for editing
     QTimer *m_editedTimer = nullptr;
     QSet<QString> m_edited;

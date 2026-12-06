@@ -1,0 +1,17 @@
+[
+ { "wait": 800 },
+ { "eval": "Ui.transitionClipboard = { find: function find(item, test) { if (!item) return null; if (test(item)) return item; const kids = [].concat(item.data ? Array.from(item.data) : (item.children ? Array.from(item.children) : []), item.contentChildren ? Array.from(item.contentChildren) : []); for (let i = 0; i < kids.length; ++i) { const f = find(kids[i], test); if (f) return f } return null } }" },
+ { "eval": "Ui.transitionClipboard.audio = timeline.tracks.find(t => !t.video).index; Ui.transitionClipboard.video = timeline.tracks.find(t => t.video).index" },
+ { "check": "!timeline.setTrackFlag(Ui.transitionClipboard.video, 'description', true) && timeline.tracks.every(t => !t.description)", "note": "only audio tracks can be audio description tracks" },
+ { "eval": "timeline.setTrackFlag(Ui.transitionClipboard.audio, 'description', true)" },
+ { "check": "timeline.tracks[Ui.transitionClipboard.audio].description === true", "note": "the track is an audio description track" },
+ { "check": "(m => m && m.checked)(Ui.transitionClipboard.find(timelinePanel, i => i.objectName === 'audioDescriptionTrack' && i.checked))", "note": "the track header menu shows it checked" },
+ { "run": "file.export" },
+ { "wait": 400 },
+ { "eval": "exportDialog.presetId = 'h264'" },
+ { "check": "(t => t && t.visible && t.checked)(Ui.transitionClipboard.find(exportDialog.contentItem, i => i.objectName === 'exportAudioDescription'))", "note": "Export offers it as a second stream, on" },
+ { "check": "exportDialog.settings().audioDescription === true", "note": "and the setting reaches the exporter" },
+ { "key": "Escape" },
+ { "eval": "timeline.undo()" },
+ { "check": "timeline.tracks.every(t => !t.description)", "note": "one undo step" }
+]

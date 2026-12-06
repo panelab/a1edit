@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 
 // File > New > Captions… (and New Captions Track): a caption track of one
-// standard, CEA-608, CEA-708, Teletext, Open Subtitling, Australian OP-47 or
+// standard, CEA-608, CEA-708, Teletext, Open Subtitling, Australian OP-42, OP-47 or
 // plain Subtitle, on one of its streams. The standard sets how many
 // characters and lines a caption may have and what it exports as.
 PDialog {
@@ -12,7 +12,8 @@ PDialog {
     readonly property var standards: [
         { value: "subtitle", label: qsTr("Subtitle") }, { value: "cea608", label: qsTr("CEA-608") },
         { value: "cea708", label: qsTr("CEA-708") }, { value: "teletext", label: qsTr("Teletext") },
-        { value: "opensubtitling", label: qsTr("Open Subtitling") }, { value: "op47", label: qsTr("Australian OP-47") }
+        { value: "opensubtitling", label: qsTr("Open Subtitling") }, { value: "op42", label: qsTr("Australian OP-42") },
+        { value: "op47", label: qsTr("Australian OP-47") }
     ]
     readonly property string standard: standards[Math.max(0, standardBox.currentIndex)].value
     readonly property var info: timeline.captionFormatInfo(standard)

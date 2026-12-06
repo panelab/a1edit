@@ -35,7 +35,18 @@ Item {
         if (!graphicId && Object.keys(graphic).length === 0)
             return
         graphic = graphicId ? timeline.clip(graphicId, program.position) : ({})
+        // A graphic from a template opens with its layer groups folded.
+        if (graphicId !== foldedFor) {
+            foldedFor = graphicId
+            const next = {}
+            if (graphic.item && graphic.item.template)
+                for (const e of graphic.effects || [])
+                    if (e.group)
+                        next[e.group] = true
+            collapsed = next
+        }
     }
+    property int foldedFor: 0
     onVisibleChanged: if (visible && stale) refresh()
     // Commands run with the panel hidden (Align, Arrange, nudges) read the
     // graphic as it is now.
@@ -101,6 +112,8 @@ Item {
     }
     function layerName(e) {
         const string = (key) => (e.strings.find(s => s.key === key) || {}).value || ""
+        if (string("layerName") !== "")
+            return string("layerName")
         if (e.type === "text")
             return string("text") || qsTr("Text")
         if (e.type === "image")
@@ -260,6 +273,10 @@ Item {
     }
     function ungroupPicked() {
         return graphicId !== 0 && timeline.groupLayers(graphicId, targetLayers(), "")
+    }
+    function renameLayer(e) {
+        const id = graphicId, index = e.index
+        prompt.ask(qsTr("Rename Layer"), layerName(e), (text) => timeline.setString(id, index, "layerName", text.trim()))
     }
     function renameGroup(name) {
         const id = graphicId
@@ -463,13 +480,14 @@ Item {
                                 if (event.button === Qt.RightButton)
                                     layerMenu.popup()
                             }
-                            onDoubleClicked: if (rowItem.isHeader) panel.renameGroup(rowItem.modelData.group)
+                            onDoubleClicked: if (rowItem.isHeader) panel.renameGroup(rowItem.modelData.group); else panel.renameLayer(rowItem.entry)
                         }
                         PMenu {
                             id: layerMenu
                             PMenuItem { text: qsTr("Group…"); onTriggered: panel.groupPicked() }
                             PMenuItem { text: qsTr("Ungroup"); enabled: rowItem.modelData.group !== ""; onTriggered: panel.ungroupPicked() }
                             PMenuItem { text: qsTr("Rename Group…"); enabled: rowItem.modelData.group !== ""; onTriggered: panel.renameGroup(rowItem.modelData.group) }
+                            PMenuItem { text: qsTr("Rename Layer…"); enabled: !rowItem.isHeader; onTriggered: panel.renameLayer(rowItem.entry) }
                         }
                     }
                 }
@@ -616,19 +634,66 @@ Item {
                     Layout.fillWidth: true
                     boxed: true
                     readonly property var styles: timeline.textStyles
-                    model: [qsTr("None")].concat(styles.map(s => panel.layerStyle === s.id && !panel.styleMatches ? s.name + qsTr(" (modified)") : s.name))
-                                         .concat([qsTr("Create Style…")])
+                    // Local Styles: kept outside the project, for every project.
+                    readonly property var locals: library.localStyles
+                    function styleName(s) { return panel.layerStyle === s.id && !panel.styleMatches ? s.name + qsTr(" (modified)") : s.name }
+                    // Each entry says where the style is used: sequence, track,
+                    // timecode of its first graphic, and how many layers.
+                    model: [qsTr("None")].concat(styles.map(s => s.uses > 0
+                                                 ? qsTr("%1   %2 · %3 · %4 · %n layer(s)", "", s.uses).arg(styleName(s)).arg(timeline.activeName).arg(s.firstTrack).arg(s.firstTimecode)
+                                                 : qsTr("%1   (unused)").arg(styleName(s))))
+                                         .concat(locals.map(l => qsTr("%1   (Local Styles)").arg(l.name)))
+                                         .concat([qsTr("Create Style…"), qsTr("Save Style to Local Styles")])
+                    sections: [1 + styles.length + locals.length].concat(locals.length > 0 ? [1 + styles.length] : [])
+                    // Thumbnails while the list is open only.
+                    images: popup.visible ? [""].concat(styles.map(s => library.textStyleThumbnail(s.id))) : []
                     readonly property int wanted: panel.layerStyle ? 1 + styles.findIndex(s => s.id === panel.layerStyle) : 0
+                    displayText: currentIndex > 0 && currentIndex <= styles.length ? styleName(styles[currentIndex - 1]) : currentText
                     currentIndex: wanted
                     // A new model resets the index, so I put the wanted one back.
                     onWantedChanged: currentIndex = wanted
                     onModelChanged: Qt.callLater(() => currentIndex = wanted)
                     onActivated: (index) => {
-                        if (index === styles.length + 1)
+                        const local = index - 1 - styles.length, after = local - locals.length
+                        if (after === 0)
                             panel.createStyle()
+                        else if (after === 1) {
+                            if (panel.layerStyle)
+                                library.saveLocalStyle(panel.layerStyle)
+                            else
+                                Ui.toast(qsTr("Link the layer to a style first, or create one."))
+                        } else if (local >= 0)
+                            library.useLocalStyle(local, panel.graphicId, [panel.layerIndex])
                         else
                             timeline.setLayerTextStyle(panel.graphicId, [panel.layerIndex], index === 0 ? 0 : styles[index - 1].id)
                         currentIndex = wanted
+                    }
+                }
+                // Usage indicator: how many layers use the style; click to go
+                // to the first graphic using it.
+                Text {
+                    id: styleUsage
+                    objectName: "textStyleUsage"
+                    readonly property var style: panel.layerStyle ? timeline.textStyles.find(s => s.id === panel.layerStyle) || null : null
+                    visible: style !== null
+                    text: style ? "◆ " + style.uses : ""
+                    color: Style.textDim
+                    font.pixelSize: Style.small
+                    function jump() {
+                        if (!style || style.firstClip === undefined)
+                            return
+                        // Copied first: selecting another graphic rebinds `style`.
+                        const id = style.firstClip, at = style.firstStart
+                        program.seek(at)
+                        timeline.selectIds([id])
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: styleUsage.jump()
+                        ToolTip.visible: containsMouse
+                        ToolTip.text: styleUsage.style ? qsTr("%n layer(s) in %1 graphic(s) use this style. Click to go to the first.", "", styleUsage.style.uses).arg(styleUsage.style.graphics) : ""
                     }
                 }
                 IconButton {
@@ -739,6 +804,36 @@ Item {
                     checked: parent.host && parent.host.value("endOff") >= 0.5
                     onToggled: timeline.setParam(panel.graphicId, parent.host.rollIndex, "endOff", checked ? 1 : 0, program.position)
                 }
+            }
+            // Speed (pixels a second; setting it sets the graphic's length) and Soften.
+            RowLayout {
+                readonly property var host: rollRow
+                visible: panel.graphicId !== 0 && rollRow.roll !== null
+                spacing: 8
+                Text { text: qsTr("Speed"); color: Style.textDim; font.pixelSize: Style.small }
+                HotNumber {
+                    objectName: "rollSpeed"
+                    Layout.preferredWidth: 80
+                    // Re-read when the graphic changes (panel.graphic is its clip map).
+                    value: { panel.graphic; return parent.visible ? Math.round(timeline.rollSpeed(panel.graphicId)) : 0 }
+                    from: 1; to: 20000; decimals: 0; suffix: qsTr(" px/s")
+                    onEdited: (v) => timeline.setRollSpeed(panel.graphicId, v)
+                }
+                Text { text: qsTr("Soften"); color: Style.textDim; font.pixelSize: Style.small }
+                HotNumber {
+                    objectName: "rollSoften"
+                    Layout.preferredWidth: 64
+                    value: parent.host ? parent.host.value("soften") : 0
+                    from: 0; to: 50; decimals: 1; suffix: " %"
+                    onEdited: (v) => timeline.setParam(panel.graphicId, parent.host.rollIndex, "soften", v, program.position)
+                }
+            }
+            DataFields {
+                objectName: "dataFields"
+                visible: panel.tab === 1
+                Layout.fillWidth: true
+                graphicId: panel.graphicId
+                graphic: panel.graphic
             }
             Item { Layout.fillHeight: true }
         }

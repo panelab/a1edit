@@ -2,6 +2,7 @@
 
 #include "hdroutput.h"
 #include "keyedlistmodel.h"
+#include "sequenceindex.h"
 #include "audioautotag.h"
 #include "apppaths.h"
 #include "audiopreview.h"
@@ -70,6 +71,8 @@
 #include "settings.h"
 #include "scriptdriver.h"
 #include "session.h"
+#include "desktopaccess.h"
+#include "srtstream.h"
 #include "theme.h"
 #include "timeline.h"
 #include "translator.h"
@@ -348,6 +351,8 @@ int main(int argc, char *argv[])
     Translator translator;
     app.installTranslator(&translator);
     Theme theme;
+    DesktopAccess desktopAccess;
+    SrtStream srtStream;
 
     // Made here so the application owns it (parallel.h).
     backgroundPool();
@@ -486,6 +491,7 @@ int main(int argc, char *argv[])
                             prefs.get("autosaveMaxVersions").toInt());
         pool.setProperty("importFolders", prefs.get("mediaImportFolders").toBool());
         pool.setProperty("importImageSequence", prefs.get("mediaImportImageSequence").toBool());
+        pool.setProperty("cardFolder", prefs.cacheDirectory() + "/Card Clips");
         proxies.setHeight(prefs.get("mediaProxyHeight").toInt());
         proxies.setCodec(prefs.get("mediaProxyCodec").toString());
         proxies.setWatermark(prefs.get("mediaProxyWatermark").toBool());
@@ -496,6 +502,7 @@ int main(int argc, char *argv[])
         // Waveforms: threads, and where their .pek files go (Media Cache).
         const QString database = prefs.get("mediaCacheDatabase").toString();
         conform::setOptions(prefs.get("mediaCacheNextToMedia").toBool(), prefs.cacheDirectory());
+        conform::setMultithreaded(prefs.get("audioMultithreadWaveforms").toBool());
         WaveformStore::instance()->setOptions(prefs.get("audioMultithreadWaveforms").toBool(), prefs.get("mediaCacheNextToMedia").toBool(),
                                               database.isEmpty() ? prefs.cacheDirectory() : database);
         // Still images: Timeline > Still Image Default Duration, in seconds or frames.
@@ -538,6 +545,7 @@ int main(int argc, char *argv[])
             player->setBackgroundVideo(prefs.get("playbackBackgroundVideo").toBool());
         }
         project.setAutosaveProject(prefs.get("autosaveSaveProject").toBool());
+        project.setAutoRelink(prefs.get("mediaAutoRelink").toBool());
         ff::setProresHardware(prefs.get("mediaProresHardware").toBool());
         session.setUseMediaTimecode(prefs.get("mediaTimecode").toString() == "source");
         pool.setGrowingRefresh(prefs.get("mediaGrowingRefresh").toBool(), prefs.get("mediaGrowingSeconds").toInt());
@@ -650,18 +658,15 @@ int main(int argc, char *argv[])
             applyTranscription();
     });
     // Automatically transcribe: every import, or what the sequence uses.
-    QObject::connect(&pool, &MediaPool::imported, &transcriber, [&](const QStringList &paths) {
-        if (prefs.get("transcribeAuto").toBool() && prefs.get("transcribeScope").toString() == "all" && !transcriber.engine().isEmpty())
-            transcriber.transcribe(paths);
+    const auto applyAutoTranscribe = [&] {
+        transcriber.setAutoScope(prefs.get("transcribeAuto").toBool() ? prefs.get("transcribeScope").toString() : QString());
+    };
+    applyAutoTranscribe();
+    QObject::connect(&prefs, &Settings::changed, &transcriber, [&](const QString &key) {
+        if (key == "transcribeAuto" || key == "transcribeScope")
+            applyAutoTranscribe();
     });
-    QTimer transcribeSync;
-    transcribeSync.setSingleShot(true);
-    transcribeSync.setInterval(2000);
-    QObject::connect(&transcribeSync, &QTimer::timeout, &transcriber, [&] {
-        if (prefs.get("transcribeAuto").toBool() && prefs.get("transcribeScope").toString() == "sequence" && !transcriber.engine().isEmpty())
-            transcriber.transcribeSequence();
-    });
-    QObject::connect(&timeline, &Timeline::stateChanged, &transcribeSync, [&] { transcribeSync.start(); });
+    QObject::connect(&pool, &MediaPool::imported, &transcriber, &Transcriber::mediaImported);
 
     QObject::connect(&pool, &MediaPool::imported, &app, [&](const QStringList &paths) {
         const QVariantMap ps = project.settings();
@@ -755,11 +760,17 @@ int main(int argc, char *argv[])
                                    ps.value("audioDisplayFormat").toString());
         colorpipe::Options &color = colorpipe::options();
         const bool tetrahedral = ps.value("lutInterpolation").toString() != "trilinear";
-        const float white = float(qBound(50.0, ps.value("hdrGraphicsWhite").toDouble(), 1000.0));
+        // The active sequence's overrides win over the project's (Graphics
+        // White Override, Color Space Aware Effects "Same as Project").
+        const SequenceSettings seq = SequenceSettings::fromMap(timeline.sequenceSettings());
+        const float white = float(qBound(50.0, seq.effectiveGraphicsWhite(ps.value("hdrGraphicsWhite").toDouble()), 1000.0));
         const bool manageLog = ps.value("colorManageLogRaw").toBool();
-        const bool linearEffects = ps.value("colorSpaceAwareEffects").toBool();
+        const bool passthrough = ps.value("colorManagementOff").toBool();
+        const bool linearEffects = !passthrough && seq.effectiveAwareEffects(ps.value("colorSpaceAwareEffects").toBool());
         const bool colorChanged = color.tetrahedral != tetrahedral || std::abs(color.hdrWhite - white) > 0.01f
-                                  || color.manageLog != manageLog || color.linearEffects != linearEffects;
+                                  || color.manageLog != manageLog || color.linearEffects != linearEffects
+                                  || color.passthrough != passthrough;
+        color.passthrough = passthrough;
         color.tetrahedral = tetrahedral;
         color.hdrWhite = white;
         color.manageLog = manageLog;
@@ -771,6 +782,8 @@ int main(int argc, char *argv[])
             syncSequence();
     };
     QObject::connect(&project, &Project::settingsChanged, &app, applyProjectSettings);
+    // Another sequence, or its settings changed: its color overrides apply.
+    QObject::connect(&timeline, &Timeline::formatChanged, &app, applyProjectSettings);
     QObject::connect(&prefs, &Settings::changed, &app, [&](const QString &key) {
         if (key == "mediaFrameCount")
             applyProjectSettings();
@@ -802,6 +815,7 @@ int main(int argc, char *argv[])
     qmlRegisterType<SampleViewItem>("A1Edit", 1, 0, "SampleView");
     qmlRegisterType<ScopeItem>("A1Edit", 1, 0, "Scope");
     qmlRegisterType<KeyedListModel>("A1Edit", 1, 0, "KeyedListModel");
+    qmlRegisterType<SequenceIndexModel>("A1Edit", 1, 0, "SequenceIndexModel");
     qmlRegisterSingletonInstance("A1Edit", 1, 0, "ScopeSource", ScopeSource::instance());
     qmlRegisterUncreatableType<Player>("A1Edit", 1, 0, "Player", "Players come from C++");
     qmlRegisterUncreatableType<FilePicker>("A1Edit", 1, 0, "FilePicker", "Pickers come from C++");
@@ -834,13 +848,24 @@ int main(int argc, char *argv[])
     engine.addImageProvider("thumb", new ThumbnailProvider);
     engine.addImageProvider("icon", new IconProvider);
     engine.addImageProvider("seqthumb", new SequenceThumbProvider);
+    engine.addImageProvider("srcfx", new SourceFxThumbProvider);
+    engine.addImageProvider("fxpreview", new FxPreviewProvider);
     engine.addImageProvider("imageedit", new imageedit::PreviewProvider);
     engine.addImageProvider("audiotap", AudioTap::imageProvider());
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     QQmlContext *context = engine.rootContext();
     context->setContextProperty("translator", &translator);
     context->setContextProperty("theme", &theme);
+    context->setContextProperty("desktopAccess", &desktopAccess);
+    context->setContextProperty("srtStream", &srtStream);
     static TrimCursors trimCursors;
+    // Appearance > Follow the desktop: its cursor size reaches the trim cursors.
+    auto applyCursorSize = [&] {
+        trimCursors.setCursorSize(prefs.get("appearanceFollowDesktop").toBool() ? desktopAccess.cursorSize() : 24);
+    };
+    applyCursorSize();
+    QObject::connect(&desktopAccess, &DesktopAccess::changed, &app, applyCursorSize);
+    QObject::connect(&prefs, &Settings::changed, &app, applyCursorSize);
     context->setContextProperty("trimCursors", &trimCursors);
     context->setContextProperty("previews", PreviewCache::instance());
     context->setContextProperty("audioTap", AudioTap::instance());
@@ -858,6 +883,9 @@ int main(int argc, char *argv[])
     context->setContextProperty("source", &source);
     context->setContextProperty("exporter", &exporter);
     WatchFolders watchFolders(&exporter);
+    // The queue's end action; Shut Down is never kept between sessions.
+    exporter.setAfterQueue(prefs.get("exportAfterQueue").toString());
+    exporter.setAfterQueueFolder(prefs.get("exportAfterQueueFolder").toString());
     context->setContextProperty("watchFolders", &watchFolders);
     context->setContextProperty("sequencePresets", &sequencePresets);
     context->setContextProperty("picker", picker);
@@ -898,6 +926,9 @@ int main(int argc, char *argv[])
     context->setContextProperty("platformName", QGuiApplication::platformName());
     context->setContextProperty("softwareInterface", interfacebackend::software());
     context->setContextProperty("interfaceRasterizer", interfacebackend::rasterizer());
+    // Why the interface fell back to drawing without the GPU (the crash
+    // guard caught it failing), for the notice at startup; empty otherwise.
+    context->setContextProperty("gpuFallbackReason", softwareUi && !gpuOff ? uiGpuProblem : QString());
     context->setContextProperty("qtVersion", QString::fromLatin1(qVersion()));
     // A scripted run (UI tests) skips the startup dialogs a person would answer.
     context->setContextProperty("scripted", !qEnvironmentVariableIsEmpty("A1EDIT_SCRIPT"));

@@ -1,0 +1,23 @@
+[
+ { "wait": 800 },
+ { "run": "project.iconView" },
+ { "wait": 400 },
+ { "eval": "const b = Ui.panelItems.project; Ui.transitionClipboard = { b: b, item: b.rows.map(r => r.item).find(i => b.scrubbable(i)), find: function find(o, test) { if (!o) return null; if (test(o)) return o; for (const c of Array.from(o.children || [])) { const f = find(c, test); if (f) return f } return null } }; true" },
+ { "check": "Ui.transitionClipboard.item !== undefined && !Ui.transitionClipboard.find(Ui.transitionClipboard.b, i => i.objectName === 'thumbControls' && i.active)", "note": "no thumbnail controls until a tile is touched" },
+ { "eval": "Ui.transitionClipboard.b.touchTile(Ui.transitionClipboard.item)" },
+ { "wait": 200 },
+ { "check": "(l => l && l.active && l.item && Ui.transitionClipboard.find(l.item, i => i.objectName === 'thumbControl_shuttle') !== null)(Ui.transitionClipboard.find(Ui.transitionClipboard.b, i => i.objectName === 'thumbControls' && i.active))", "note": "a touched tile shows Frame Step, Shuttle, In and Out" },
+ { "eval": "const b = Ui.transitionClipboard.b; b.thumbStep(Ui.transitionClipboard.item, 3)" },
+ { "check": "Math.abs(Ui.transitionClipboard.b.scrubUs - 3 * Ui.transitionClipboard.b.frameUsOf(Ui.transitionClipboard.item)) < 2", "note": "Frame Step moves the picture a frame at a time" },
+ { "eval": "const b = Ui.transitionClipboard.b; for (let i = 0; i < 7; ++i) b.thumbShuttleTap(); Ui.transitionClipboard.speed = b.shuttle; b.shuttle = 0" },
+ { "check": "Ui.transitionClipboard.speed === 32", "note": "each Shuttle tap doubles the speed, up to 32x" },
+ { "check": "(b => b.shuttleForDrag(3) === 0 && b.shuttleForDrag(10) === 1 && b.shuttleForDrag(40) === 2 && b.shuttleForDrag(-40) === -2 && b.shuttleForDrag(500) === 32)(Ui.transitionClipboard.b)", "note": "dragging Shuttle sets 1x to 32x, either way" },
+ { "eval": "const b = Ui.transitionClipboard.b, it = Ui.transitionClipboard.item; b.thumbScrubTo(it, 0.25); b.thumbMark(it, 'in'); b.thumbScrubTo(it, 0.75); b.thumbMark(it, 'out')" },
+ { "check": "(m => m.inUs > 0 && m.outUs > m.inUs && Math.abs(m.inUs - 0.25 * m.durationUs) < 0.05 * m.durationUs)(mediaPool.get(Ui.transitionClipboard.item.path))", "note": "dragging In and Out scrubs and sets the points" },
+ { "eval": "mediaPool.setMarks(Ui.transitionClipboard.item.path, -1, -1); Ui.transitionClipboard.b.touchKey = ''; Ui.transitionClipboard.b.scrubKey = ''; Ui.run('panel.project.thumbControlsAll')" },
+ { "check": "Ui.transitionClipboard.b.thumbControlsAll === true", "note": "Thumbnail Controls for All Pointing Devices turns on from the panel menu" },
+ { "eval": "Ui.transitionClipboard.b.hoverAt(Ui.transitionClipboard.item, 0.5, true, false)" },
+ { "wait": 200 },
+ { "check": "Ui.transitionClipboard.find(Ui.transitionClipboard.b, i => i.objectName === 'thumbControls' && i.active) !== null", "note": "...then a hovered tile shows them" },
+ { "eval": "Ui.run('panel.project.thumbControlsAll')" }
+]

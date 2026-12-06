@@ -102,6 +102,9 @@ private:
         float fx11[4];
         float fx12[4];
         float fx13[4];
+        float fx14[4];
+        float fx15[4];
+        float fx16[4];
     };
 
     bool ensureBase(QRhiResourceUpdateBatch *updates);
@@ -150,6 +153,7 @@ private:
     Texture *applyFx(QRhiCommandBuffer *cb, Texture *layerTexture, const Layer &layer);
     QShader m_fxVertex;
     QShader m_fxFragment;
+    QShader m_fxModernFragment; // modernfx.frag, for pass kinds 100 and up (fx_modern.h)
     QHash<QByteArray, QRhiGraphicsPipeline *> m_fxPipelines;
 
     QRhi *m_rhi;

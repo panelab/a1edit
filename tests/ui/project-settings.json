@@ -49,7 +49,7 @@
 
  { "eval": "preferencesDialog.openNamed('Media Cache')" },
  { "wait": 150 },
- { "check": "preferencesDialog.category === 10", "note": "Media Cache" },
+ { "check": "preferencesDialog.category === 11", "note": "Media Cache" },
  { "eval": "preferencesDialog.openNamed('Memory')" },
  { "wait": 150 },
  { "check": "prefs.installedRamGb() > 0 && prefs.availableRamGb() >= 0", "note": "Memory shows installed and available RAM" },

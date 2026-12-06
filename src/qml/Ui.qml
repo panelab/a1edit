@@ -107,6 +107,21 @@ QtObject {
     // the same objects: a Repeater given a new array rebuilds every
     // delegate even when nothing in it changed.
     property var stableLists: ({})
+    // A keyframed value at `frame` from [{frame, value}] (in frame order),
+    // straight lines between keys and held past the ends; `fallback` with
+    // no keys.
+    function keyValueAt(keys, frame, fallback) {
+        if (!keys || keys.length === 0)
+            return fallback
+        if (frame <= keys[0].frame)
+            return keys[0].value
+        for (let i = 1; i < keys.length; ++i)
+            if (frame <= keys[i].frame) {
+                const a = keys[i - 1], b = keys[i]
+                return b.frame === a.frame ? b.value : a.value + (b.value - a.value) * (frame - a.frame) / (b.frame - a.frame)
+            }
+        return keys[keys.length - 1].value
+    }
     function stable(key, list) {
         const was = stableLists[key]
         if (was && was.length === list.length && was.every((x, i) => x === list[i]))
@@ -144,6 +159,11 @@ QtObject {
     // Which of that effect's masks (Mask (1), (2)...), and its keys:
     // mask 1 "maskX", mask 2 "mask2X" (effects::maskKey).
     property int maskSlot: 1
+    // Mask adjustments after tracking: false Frame (this frame's key), true
+    // Clip (every key moves by the same amount).
+    property bool maskClipLevel: false
+    // The Program Monitor's Pen has points down (it owns Enter and Escape).
+    property bool penDrawing: false
     function maskKey(slot, suffix) { return slot > 1 ? "mask" + slot + suffix : "mask" + suffix }
     readonly property int maxMasks: 4 // effects::kMaxMasks
     // The first mask number not in `used` (Timeline.masksOf), 0 when full.
@@ -157,11 +177,15 @@ QtObject {
     property var colorPanel: null
     // The templates a Browse list shows: by source (0 all, 1 built in, 2 my
     // templates, 3 local folders) and a search of names and descriptions.
-    function filterTemplates(all, query, source) {
+    // Graphics Templates: by source and search (name, description and
+    // keywords), sorted by name, date (newest first) or type, then name.
+    function filterTemplates(all, query, source, sort) {
         const q = (query || "").trim().toLowerCase()
+        const byName = (a, b) => a.name.localeCompare(b.name)
         return all.filter(t => (source === 0 || (source === 1 && t.builtIn) || (source === 2 && !t.builtIn && !t.folder) || (source === 3 && !!t.folder))
-                               && (q === "" || (t.name + " " + (t.description || "")).toLowerCase().indexOf(q) >= 0))
-                  .sort((a, b) => a.name.localeCompare(b.name))
+                               && (q === "" || (t.name + " " + (t.description || "") + " " + (t.keywords || []).join(" ")).toLowerCase().indexOf(q) >= 0))
+                  .sort(sort === 1 ? (a, b) => (b.modified || 0) - (a.modified || 0) || byName(a, b)
+                        : sort === 2 ? (a, b) => (a.type || 0) - (b.type || 0) || byName(a, b) : byName)
     }
     function pickMask(clipId, effect, slot) { maskClip = clipId; maskEffect = effect; maskSlot = slot || 1 }
     property int projectBin: 0 // the bin open in the Project panel; imports land there  // Project panel keys: media paths, sequence://id, bin:id
@@ -187,34 +211,21 @@ QtObject {
     // Looked up for every transition box; built once (and again when the
     // language changes), not on each call.
     function transitionName(type) { return transitionNames[type] || type }
-    readonly property var transitionNames: ({ dissolve: qsTr("Cross Dissolve"), additive: qsTr("Additive Dissolve"), film: qsTr("Film Dissolve"),
-                        nonAdditive: qsTr("Non-Additive Dissolve"), dipBlack: qsTr("Dip to Black"), dipWhite: qsTr("Dip to White"),
-                        morphCut: qsTr("Morph Cut"), cubeSpin: qsTr("Cube Spin"), flipOver: qsTr("Flip Over"),
-                        wipe: qsTr("Wipe"), wipeLeft: qsTr("Wipe Left"), wipeUp: qsTr("Wipe Up"), wipeDown: qsTr("Wipe Down"),
-                        barnDoors: qsTr("Barn Doors"), clockWipe: qsTr("Clock Wipe"), bandWipe: qsTr("Band Wipe"),
-                        checkerWipe: qsTr("Checker Wipe"), checkerBoard: qsTr("CheckerBoard"), gradientWipe: qsTr("Gradient Wipe"),
-                        inset: qsTr("Inset"), paintSplatter: qsTr("Paint Splatter"), pinwheel: qsTr("Pinwheel"),
-                        radialWipe: qsTr("Radial Wipe"), randomBlocks: qsTr("Random Blocks"), randomWipe: qsTr("Random Wipe"),
-                        spiralBoxes: qsTr("Spiral Boxes"), venetianBlinds: qsTr("Venetian Blinds"), wedgeWipe: qsTr("Wedge Wipe"),
-                        zigZagBlocks: qsTr("Zig-Zag Blocks"), irisRound: qsTr("Iris Round"), irisBox: qsTr("Iris Box"),
-                        irisCross: qsTr("Iris Cross"), irisDiamond: qsTr("Iris Diamond"), push: qsTr("Push"), slide: qsTr("Slide"),
-                        bandSlide: qsTr("Band Slide"), centerSplit: qsTr("Center Split"), split: qsTr("Split"), whip: qsTr("Whip"),
-                        crossZoom: qsTr("Cross Zoom"), pagePeel: qsTr("Page Peel"), pageTurn: qsTr("Page Turn"),
-                        vrChromaLeaks: qsTr("VR Chroma Leaks"), vrGradientWipe: qsTr("VR Gradient Wipe"), vrIrisWipe: qsTr("VR Iris Wipe"),
-                        vrLightLeaks: qsTr("VR Light Leaks"), vrLightRays: qsTr("VR Light Rays"), vrMobiusZoom: qsTr("VR Mobius Zoom"),
-                        vrRandomBlocks: qsTr("VR Random Blocks"), vrSphericalBlur: qsTr("VR Spherical Blur"),
-                        crossfade: qsTr("Constant Gain"), constantPower: qsTr("Constant Power"), exponential: qsTr("Exponential Fade"),
-                        logarithmic: qsTr("Logarithmic Fade"), sCurve: qsTr("S-Curve"), powerSCurve: qsTr("Equal Power S-Curve") })
-    // In the Effects panel's order; the old one-way wipes are Wipe with a direction now.
-    readonly property var videoTransitions: ["cubeSpin", "flipOver", "additive", "dissolve", "dipBlack", "dipWhite", "film",
-                                             "morphCut", "nonAdditive", "vrChromaLeaks", "vrGradientWipe", "vrIrisWipe",
-                                             "vrLightLeaks", "vrLightRays", "vrMobiusZoom", "vrRandomBlocks", "vrSphericalBlur",
-                                             "irisBox", "irisCross", "irisDiamond", "irisRound", "pagePeel", "pageTurn",
-                                             "bandSlide", "centerSplit", "push", "slide", "split", "whip", "bandWipe", "barnDoors",
-                                             "checkerWipe", "checkerBoard", "clockWipe", "gradientWipe", "inset", "paintSplatter",
-                                             "pinwheel", "radialWipe", "randomBlocks", "randomWipe", "spiralBoxes", "venetianBlinds",
-                                             "wedgeWipe", "wipe", "zigZagBlocks", "crossZoom"]
-    readonly property var audioTransitions: ["crossfade", "constantPower", "exponential", "logarithmic", "sCurve", "powerSCurve"]
+    // Names and the Effects panel's order come from the app's one list of
+    // transitions (transitions.cpp); the old one-way wipes and other kept
+    // types aren't offered but still have names.
+    readonly property var transitionInfo: {
+        const names = {}, video = [], audio = []
+        for (const t of timeline.transitionCatalog()) {
+            names[t.type] = t.name
+            if (t.listed)
+                (t.video ? video : audio).push(t.type)
+        }
+        return { names: names, video: video, audio: audio }
+    }
+    readonly property var transitionNames: transitionInfo.names
+    readonly property var videoTransitions: transitionInfo.video
+    readonly property var audioTransitions: transitionInfo.audio
     property var registry: null
 
     // ---- Workspaces ----------------------------------------------------------------
@@ -226,7 +237,7 @@ QtObject {
     readonly property var allPanels: ["source", "effectControls", "mixer", "clipMixer", "lumetri", "scopes", "program",
                                       "project", "effects", "graphics", "markers", "history", "text", "sound",
                                       "info", "metadata", "events", "progress", "browser", "reference", "timecode", "properties", "templates", "colorManagement", "audioAnalysis", "search",
-                                      "stockAudio", "stockImages"]
+                                      "stockAudio", "stockImages", "sequenceIndex", "clipGrid"]
     readonly property var builtInWorkspaces: [
         { id: "editing", name: qsTr("Editing"),
           frames: { A: ["source", "effectControls", "mixer", "lumetri", "scopes"], B: ["program"], C: [],
@@ -239,10 +250,20 @@ QtObject {
         // Premiere 26's Color mode: the Program Monitor over the Color
         // panel (Main puts it where the timeline goes), the clip's panels
         // on the right.
-        { id: "color", name: qsTr("Color"),
-          frames: { A: [], B: ["program"], C: ["properties", "effectControls", "lumetri", "scopes", "project", "colorManagement"],
+        // Premiere 27's Color Mode layout: Color Management on the left,
+        // the Color Monitor in the middle, the Clip Grid (and the clip's
+        // panels) on the right, the Color Controls and the tools along the
+        // bottom. Color workspaces (mode "color") are listed under the
+        // Color tab, the rest under Edit.
+        { id: "color", name: qsTr("Color"), mode: "color",
+          frames: { A: ["colorManagement", "scopes"], B: ["program"], C: ["clipGrid", "properties", "effectControls", "lumetri", "project"],
                     D: ["source", "effects", "markers", "history", "mixer", "graphics"] },
-          sizes: { a: 0, c: 0.25, d: 0.24, top: 0.68 } },
+          sizes: { a: 0.2, c: 0.25, d: 0.24, top: 0.68 } },
+        // The same with the Video Scopes beside the monitor, for checking levels.
+        { id: "colorScopes", name: qsTr("Color Scopes"), mode: "color",
+          frames: { A: ["scopes", "colorManagement"], B: ["program"], C: ["clipGrid", "properties", "effectControls", "lumetri", "project"],
+                    D: ["source", "effects", "markers", "history", "mixer", "graphics"] },
+          sizes: { a: 0.3, c: 0.22, d: 0.24, top: 0.64 } },
         { id: "effects", name: qsTr("Effects"),
           frames: { A: ["effectControls", "source", "mixer", "lumetri", "scopes"], B: ["program"], C: ["effects", "graphics"],
                     D: ["project", "markers", "history"] },
@@ -317,6 +338,14 @@ QtObject {
         return all.slice().sort((a, b) => rank(a) - rank(b))
     }
     readonly property var menuWorkspaces: orderedWorkspaces.filter(w => !hiddenWorkspaces.includes(w.id))
+    // Each mode's own list: Color workspaces under the Color tab, the
+    // others under Edit; and the mode of the workspace on screen.
+    function modeOf(id) {
+        const w = builtInWorkspaces.concat(customWorkspaces).find(o => o.id === id)
+        return w && w.mode === "color" ? "color" : "edit"
+    }
+    readonly property string workspaceMode: (customWorkspaces, modeOf(workspace))
+    function modeWorkspaces(mode) { return menuWorkspaces.filter(w => (w.mode === "color" ? "color" : "edit") === mode) }
     // Saves an arrangement from the dialog; custom ones left out of `keep` go.
     function arrangeWorkspaces(order, hidden, keep) {
         const kept = customWorkspaces.filter(w => keep.includes(w.id))
@@ -365,6 +394,9 @@ QtObject {
     // Gang Source and Program (monitor menu).
     property bool gangMonitors: false
     property Item panelPool: null   // where panels wait while no frame shows them
+    property bool colorLatched: false
+    property string colorHudKey: ""    // Color Mode's HUD: the control being adjusted
+    property real colorScopeStamp: 0 // a Color Controls dial is latched and owns the keys
     property var mainWindow: null  // the app's window, for dialogs whose panel waits in the pool
     property string dragPanel: ""   // the tab being dragged to another frame
     // Keyframes picked in Effect Controls: [{clipId, index, type, key, frame, value, interpolation}],
@@ -374,6 +406,10 @@ QtObject {
     // Whether the key clipboard came from the Timeline's bands (Paste there).
     property bool keyClipboardBand: false
     property int selectedCaption: 0      // a caption picked in the timeline
+    // Captions picked in the Text panel (Shift/Ctrl-click), for Merge and
+    // Shift; the last picked is selectedCaption.
+    property var pickedCaptions: []
+    onSelectedCaptionChanged: if (pickedCaptions.indexOf(selectedCaption) < 0) pickedCaptions = selectedCaption > 0 ? [selectedCaption] : []
     // Trim mode in the Program Monitor (Shift+T), and what a nudge trims:
     // "roll", "out" (ripple the outgoing clip) or "in" (ripple the incoming).
     property bool trimMode: false
@@ -387,6 +423,76 @@ QtObject {
     property string trimFrame: ""
     // A cut or copied transition: { video, type, frames }.
     property var transitionClipboard: null
+    // Color Mode: the Clip Grid and Color panel (set by them), the copied
+    // grade (Timeline.copyGrade) and the copied single control or zone
+    // ({values, label}).
+    property Item clipGrid: null
+    property var gradeClipboard: null
+    property var colorValueClipboard: null
+    // Copied Style Modules ({modules, values, lookPath}).
+    property var styleClipboard: null
+    // Color Mode's comparison on the Program Monitor (Player::compare):
+    // "ungraded" the original, "clip" another clip (compareClipId), "marker"
+    // a Color Reference marker's frame; "" the Before/After of effects.
+    // compareOffset scrubs the reference within compareSpan frames.
+    property string compareSource: ""
+    property var colorClipRange: null // Color Monitor's Clip mode: {start, end} of the current clip
+    property int compareClipId: 0
+    property real compareMarkerFrame: -1
+    property int compareOffset: 0
+    property int compareSpan: 1
+    function compareClip(id) {
+        if (id > 0)
+            startCompare("clip", id)
+        else
+            stopCompare()
+    }
+    function startCompare(source, arg) {
+        if (source === "clip") {
+            const c = timeline.clip(arg)
+            if (!c || !c.clipId)
+                return
+            if (compareSource !== "clip" || compareClipId !== arg)
+                compareOffset = 0
+            compareClipId = arg
+            compareSpan = Math.max(1, Math.round(c.length))
+        } else if (source === "marker") {
+            if (compareSource !== "marker" || compareMarkerFrame !== arg)
+                compareOffset = 0
+            compareMarkerFrame = arg
+            const m = timeline.markers.find(x => x.frame === arg)
+            compareSpan = Math.max(1, m && m.duration > 0 ? Math.round(m.duration) : 1)
+        }
+        compareSource = source
+        applyCompare()
+        program.compare = true
+    }
+    function applyCompare() {
+        if (compareSource === "ungraded") {
+            program.compareEffect = { grade: true }
+        } else if (compareSource === "clip") {
+            const c = timeline.clip(compareClipId)
+            program.compareEffect = { only: compareClipId, frame: c.start + Math.min(compareOffset, compareSpan - 1), name: c.name || "" }
+        } else if (compareSource === "marker") {
+            const m = timeline.markers.find(x => x.frame === compareMarkerFrame)
+            program.compareEffect = { frame: compareMarkerFrame + Math.min(compareOffset, compareSpan - 1), name: m ? (m.name || m.timecode) : "" }
+        }
+    }
+    function setCompareOffset(frames) {
+        compareOffset = Math.max(0, Math.min(compareSpan - 1, frames))
+        applyCompare()
+    }
+    function stopCompare() {
+        program.compare = false
+        program.compareEffect = ({})
+        compareSource = ""
+        compareClipId = 0
+    }
+    function clearCompareReference() {
+        compareMarkerFrame = -1
+        if (compareSource === "marker")
+            startCompare("ungraded", 0)
+    }
     // Productions, Team Projects, review notes and libraries (CollabCommands):
     // its file choosers and prompts, for their panels.
     property var collab: null
@@ -534,7 +640,13 @@ QtObject {
         case "lumetri": return qsTr("Lumetri Color")
         case "scopes": return qsTr("Lumetri Scopes")
         case "program": return qsTr("Program: %1").arg(timeline.activeName)
-        case "project": return prefs.generalProjectTabLabels ? qsTr("Project: %1").arg(project.title) : project.title
+        case "project": {
+            // Read-only shows on the tab, as Premiere's lock state does.
+            mediaPool.bins
+            const ro = projectLock.readOnly || (mediaPool.viewState("projectPanel") || ({})).readOnly === true
+            const title = prefs.generalProjectTabLabels ? qsTr("Project: %1").arg(project.title) : project.title
+            return ro ? qsTr("%1 (Read Only)").arg(title) : title
+        }
         case "effects": return qsTr("Effects")
         case "graphics": return qsTr("Essential Graphics")
         case "markers": return qsTr("Markers")
@@ -543,6 +655,7 @@ QtObject {
         case "sound": return qsTr("Essential Sound")
         case "info": return qsTr("Info")
         case "search": return qsTr("Search")
+        case "sequenceIndex": return qsTr("Sequence Index: %1").arg(timeline.activeName)
         case "metadata": return qsTr("Metadata")
         case "events": return qsTr("Events")
         case "progress": return qsTr("Progress")
@@ -552,6 +665,7 @@ QtObject {
         case "properties": return qsTr("Properties")
         case "templates": return qsTr("Graphics Templates")
         case "colorManagement": return qsTr("Color Management")
+        case "clipGrid": return qsTr("Clip Grid")
         case "audioAnalysis": return qsTr("Audio Analysis")
         case "stockAudio": return qsTr("Stock Audio")
         case "stockImages": return qsTr("Stock Images")
@@ -586,7 +700,7 @@ QtObject {
             movePanel(id, frameOf("project") || "D", -1)
     }
     function defaultSlot(id) {
-        return ["program", "reference", "imageEditor"].includes(id) ? "B" : ["source", "effectControls", "mixer", "clipMixer", "lumetri", "scopes", "timecode", "colorManagement", "audioAnalysis"].includes(id) ? "A" : "D"
+        return ["program", "reference", "imageEditor"].includes(id) ? "B" : ["source", "effectControls", "mixer", "clipMixer", "lumetri", "scopes", "timecode", "colorManagement", "audioAnalysis"].includes(id) ? "A" : id === "clipGrid" ? "C" : "D"
     }
     function frameOf(id) {
         for (const slot of Object.keys(layout.frames || {}))
@@ -871,26 +985,64 @@ QtObject {
         workspace = id
         let saved = {}
         try { saved = JSON.parse(typeof prefs !== "undefined" ? prefs.workspaceLayouts : "{}") } catch (e) {}
-        layout = saved[id] && saved[id].frames ? withoutTimelineTab(saved[id]) : workspaceById(id)
+        layout = saved[id] && saved[id].frames ? withoutTimelineTab(saved[id]) : savedLayoutOf(id)
         maximizedPanel = ""
         if (typeof prefs !== "undefined")
             prefs.set("workspaceName", id)
         layoutApplied()
+    }
+    // Reset to Saved Layout: the layout last saved with Save Changes to
+    // this Workspace, else the workspace as it came. Moving panels about
+    // changes only the working layout (kept per workspace).
+    function savedLayoutOf(id) {
+        let saved = {}
+        try { saved = JSON.parse(typeof prefs !== "undefined" ? prefs.workspaceSaved || "{}" : "{}") } catch (e) {}
+        return saved[id] && saved[id].frames ? withoutTimelineTab(saved[id]) : workspaceById(id)
     }
     function resetWorkspace() {
         let saved = {}
         try { saved = JSON.parse(prefs.workspaceLayouts || "{}") } catch (e) {}
         delete saved[workspace]
         prefs.set("workspaceLayouts", JSON.stringify(saved))
-        layout = workspaceById(workspace)
+        layout = savedLayoutOf(workspace)
         maximizedPanel = ""
         layoutApplied()
+    }
+    // Save Changes to this Workspace: the layout on screen (and its frame
+    // sizes) becomes what Reset goes back to. A custom workspace's own
+    // definition changes; a built-in one keeps its original for Edit
+    // Workspaces' sake, with the saved layout on top.
+    function saveWorkspaceChanges(sizes) {
+        const entry = copyLayout()
+        if (sizes)
+            entry.sizes = sizes
+        const i = customWorkspaces.findIndex(w => w.id === workspace)
+        if (i >= 0) {
+            const list = customWorkspaces.slice()
+            entry.id = list[i].id
+            entry.name = list[i].name
+            if (list[i].mode)
+                entry.mode = list[i].mode
+            list[i] = entry
+            customWorkspaces = list
+            prefs.set("workspaceCustom", JSON.stringify(customWorkspaces))
+            return
+        }
+        let saved = {}
+        try { saved = JSON.parse(prefs.workspaceSaved || "{}") } catch (e) {}
+        saved[workspace] = entry
+        prefs.set("workspaceSaved", JSON.stringify(saved))
     }
     function saveWorkspaceAs(name, sizes) {
         const id = "custom-" + Date.now()
         const entry = copyLayout()
         entry.id = id
         entry.name = name
+        // A workspace saved in Color mode is one of Color's.
+        if (workspaceMode === "color")
+            entry.mode = "color"
+        else
+            delete entry.mode
         if (sizes)
             entry.sizes = sizes
         customWorkspaces = customWorkspaces.concat([entry])

@@ -2,8 +2,10 @@
 
 #include "bgremove.h"
 #include "generators.h"
+#include "fx_modern.h"
 #include "shapelayer.h"
 #include "behaviors.h"
+#include "typewriterfx.h"
 #include "expressions.h"
 #include "fx_stylize.h"
 #include "screenfx.h"
@@ -638,6 +640,20 @@ static QVector<EffectDef> builtinCatalog()
                    {"maskInvert", tr("Inverted"), 0, 0, 1, 1, 0, "", {}, false}},
                   // A polygon's or path's points, relative to the mask's box.
                   {{"maskPoints", tr("Mask Points"), "", "hidden"}}});
+        // Unassigned masks (Premiere 26): masks drawn with no effect picked
+        // wait here, changing nothing, until assigned to an effect.
+        d.append({"masks", tr("Masks"), "", true, false,
+                  {{"maskShape", tr("Mask"), 0, 0, 4, 1, 0, "", {tr("None"), tr("Ellipse"), tr("Rectangle"), tr("4-Point Polygon"), tr("Free Draw Bezier")}, false},
+                   {"maskX", tr("Mask Center X"), 50, -100, 200, 0.2, 1, " %"},
+                   {"maskY", tr("Mask Center Y"), 50, -100, 200, 0.2, 1, " %"},
+                   {"maskWidth", tr("Mask Width"), 50, 0, 300, 0.2, 1, " %"},
+                   {"maskHeight", tr("Mask Height"), 50, 0, 300, 0.2, 1, " %"},
+                   {"maskRotation", tr("Mask Rotation"), 0, -36000, 36000, 0.5, 1, "°"},
+                   {"maskFeather", tr("Mask Feather"), 10, 0, 1000, 0.5, 1, ""},
+                   {"maskOpacity", tr("Mask Opacity"), 100, 0, 100, 0.5, 1, " %"},
+                   {"maskExpansion", tr("Mask Expansion"), 0, -1000, 1000, 0.5, 1, ""},
+                   {"maskInvert", tr("Inverted"), 0, 0, 1, 1, 0, "", {}, false}},
+                  {{"maskPoints", tr("Mask Points"), "", "hidden"}}});
         // Time Remapping: the picture's speed, keyframed for ramps, freezes
         // aside (Frame Hold does those). Video only; linked audio plays on.
         d.append({"timeRemap", tr("Time Remapping"), "", true, true,
@@ -655,6 +671,13 @@ static QVector<EffectDef> builtinCatalog()
             {"strokeOn", tr("Stroke"), 0, 0, 1, 1, 0, "", {}, false},
             {"outline", tr("Stroke Width"), 4, 0, 200, 0.5, 1, ""},
             {"strokePosition", tr("Stroke Position"), 0, 0, 2, 1, 0, "", {tr("Outer"), tr("Center"), tr("Inner")}, false},
+            // Stroke style: dashes, and its joins and ends (Preferences >
+            // Graphics unless set here).
+            {"strokeDash", tr("Stroke Dashes"), 0, 0, 1, 1, 0, "", {}, false},
+            {"dashLength", tr("Dash Length"), 20, 0.5, 2000, 0.5, 1, ""},
+            {"dashGap", tr("Dash Gap"), 12, 0.5, 2000, 0.5, 1, ""},
+            {"strokeJoin", tr("Line Join"), 0, 0, 3, 1, 0, "", {tr("As Preferences"), tr("Miter"), tr("Round"), tr("Bevel")}, false},
+            {"strokeCap", tr("Line Cap"), 0, 0, 3, 1, 0, "", {tr("As Preferences"), tr("Butt"), tr("Round"), tr("Projecting")}, false},
             // A second stroke, outside the first.
             {"stroke2On", tr("Second Stroke"), 0, 0, 1, 1, 0, "", {}, false},
             {"outline2", tr("Second Stroke Width"), 4, 0, 200, 0.5, 1, ""},
@@ -740,6 +763,8 @@ static QVector<EffectDef> builtinCatalog()
                         {"fillType", tr("Fill Type"), "Solid", "choice", {"Solid", "Linear Gradient", "Radial Gradient"}},
                         {"color", tr("Fill Color"), "#ffffff", "color"},
                         {"color2", tr("Gradient End Color"), "#3a6ea5", "color"},
+                        // The gradient's stops, each with its opacity (compositor.h gradientStops).
+                        {"gradientStops", tr("Gradient"), "", "gradient"},
                         {"outlineColor", tr("Stroke Color"), "#000000", "color"},
                         {"outlineColor2", tr("Second Stroke Color"), "#ffffff", "color"},
                         {"depthColor", tr("Depth Color"), "#404040", "color"},
@@ -753,6 +778,8 @@ static QVector<EffectDef> builtinCatalog()
                                                       {"height", tr("Height"), 120, 1, 20000, 1, 0, ""},
                                                       {"corner", tr("Roundness"), 0, 0, 100, 0.5, 1, " %"},
                                                       {"sides", tr("Sides"), 6, 3, 64, 1, 0, ""},
+                                                      // A Path shape left open: a line from its first point to its last.
+                                                      {"pathOpen", tr("Open Path"), 0, 0, 1, 1, 0, "", {}, false},
                                                       // Mask with Shape, as Mask with Text: the shape cuts its outline
                                                       // out of the layers under it (inverted: keeps only that).
                                                       {"maskWithShape", tr("Mask with Shape"), 0, 0, 1, 1, 0, "", {}, false},
@@ -763,6 +790,7 @@ static QVector<EffectDef> builtinCatalog()
                          {"fillType", tr("Fill Type"), "Solid", "choice", {"Solid", "Linear Gradient", "Radial Gradient"}},
                          {"color", tr("Fill Color"), "#2d8ceb", "color"},
                          {"color2", tr("Gradient End Color"), "#0b2a4a", "color"},
+                         {"gradientStops", tr("Gradient"), "", "gradient"},
                          {"outlineColor", tr("Stroke Color"), "#ffffff", "color"},
                          {"outlineColor2", tr("Second Stroke Color"), "#000000", "color"},
                          {"depthColor", tr("Depth Color"), "#404040", "color"},
@@ -1237,9 +1265,21 @@ static QVector<EffectDef> builtinCatalog()
                                             {"balanceY" + s, tr("%1 Balance Y").arg(name), 0, -1, 1, 0.01, 2, ""},
                                             {"saturation" + s, tr("%1 Saturation").arg(name), 1, 0, 2, 0.01, 2, ""}};
             }
+            // Where the Shadows zone ends and the Highlights zone starts:
+            // analyzed from the frame (half of each weight at its 25 % and
+            // 75 % luma points), 0.5 each until then.
+            params += QVector<ParamDef>{{"zoneShadow", tr("Shadow Zone"), 0.5, 0.05, 0.95, 0.01, 2, "", {}, false},
+                                        {"zoneHighlight", tr("Highlight Zone"), 0.5, 0.05, 0.95, 0.01, 2, "", {}, false}};
             params += QVector<ParamDef>{{"detailOn", tr("Detail"), 1, 0, 1, 1, 0, ""},
                                         {"texture", tr("Texture"), 0, -1, 1, 0.01, 2, ""},
                                         {"sharpness", tr("Sharpness"), 0, -1, 1, 0.01, 2, ""},
+                                        // Advanced Texture and Sharpness: the size of the
+                                        // detail each one works on, and how much contrast
+                                        // an edge needs before it is touched.
+                                        {"textureRadius", tr("Texture Radius"), 4, 1, 20, 0.1, 1, " px"},
+                                        {"textureThreshold", tr("Texture Threshold"), 0, 0, 1, 0.01, 2, ""},
+                                        {"sharpRadius", tr("Sharpness Radius"), 1, 0.5, 5, 0.1, 1, " px"},
+                                        {"sharpThreshold", tr("Sharpness Threshold"), 0, 0, 1, 0.01, 2, ""},
                                         {"shiftOn", tr("Color Shift"), 1, 0, 1, 1, 0, "", {}, false},
                                         {"shiftCount", tr("Shift Colors"), 5, 1, 8, 1, 0, "", {}, false}};
             // Color Shift's swatches: red, orange, blue, purple and pink,
@@ -1248,11 +1288,86 @@ static QVector<EffectDef> builtinCatalog()
             for (int i = 1; i <= 8; ++i) {
                 const QString n = QString::number(i);
                 params += QVector<ParamDef>{{"shiftHue" + n, tr("Color %1 Hue").arg(i), centers[i - 1], 0, 360, 1, 0, "°", {}, false},
+                                            {"shiftWidth" + n, tr("Color %1 Range").arg(i), 40, 10, 120, 1, 0, "°"},
                                             {"hueShift" + n, tr("Color %1 Hue Shift").arg(i), 0, -90, 90, 0.5, 1, "°"},
                                             {"satShift" + n, tr("Color %1 Sat Shift").arg(i), 0, -1, 1, 0.01, 2, ""},
                                             {"lumShift" + n, tr("Color %1 Lum Shift").arg(i), 0, -1, 1, 0.01, 2, ""}};
             }
             d.append({"colorMode", tr("Color Mode"), "Video Effects/Color Correction", true, false, params, {}});
+        }
+        // Color Mode's Style operation: creative modules in the order the
+        // "modules" string lists them (cc Color & Contrast, shift Color
+        // Shift, kit Contrast Kit, detail Detail, film Film Color, flare
+        // Flare, mid Midtones, vib Variable Vibrance, vig Vignette, look a
+        // LUT). Each module has a mute switch; "pins" lists the controls
+        // pinned to the top. Made by the Color panel's Style Browser, so it
+        // is not in the Effects panel.
+        {
+            QVector<ParamDef> params{
+                {"ccMute", tr("Color & Contrast Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"ccContrast", tr("Contrast"), 1, 0, 2, 0.01, 2, ""},
+                {"ccPivot", tr("Pivot"), 0, -1, 1, 0.01, 2, ""},
+                {"ccExposure", tr("Exposure"), 0, -4, 4, 0.01, 2, ""},
+                {"ccTemperature", tr("Temperature"), 0, -1, 1, 0.01, 2, ""},
+                {"ccTint", tr("Tint"), 0, -1, 1, 0.01, 2, ""},
+                {"ccBalanceX", tr("Balance X"), 0, -1, 1, 0.01, 2, ""},
+                {"ccBalanceY", tr("Balance Y"), 0, -1, 1, 0.01, 2, ""},
+                {"ccSaturation", tr("Saturation"), 1, 0, 2, 0.01, 2, ""},
+                {"shiftMute", tr("Color Shift Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"kitMute", tr("Contrast Kit Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"kitCompression", tr("Compression"), 0, 0, 1, 0.01, 2, ""},
+                {"kitRange", tr("Range"), 0, -1, 1, 0.01, 2, ""},
+                {"kitHighlights", tr("Highlights"), 0, -1, 1, 0.01, 2, ""},
+                {"kitShadows", tr("Shadows"), 0, -1, 1, 0.01, 2, ""},
+                {"detailMute", tr("Detail Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"dtTexture", tr("Texture"), 0, -1, 1, 0.01, 2, ""},
+                {"dtSharpness", tr("Sharpness"), 0, -1, 1, 0.01, 2, ""},
+                {"dtRadius", tr("Radius"), 1, 0.5, 5, 0.1, 1, " px"},
+                {"dtThreshold", tr("Threshold"), 0, 0, 1, 0.01, 2, ""},
+                {"filmMute", tr("Film Color Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"filmNegative", tr("Negative"), 0, 0, 1, 0.01, 2, ""},
+                {"filmPrint", tr("Print"), 0, 0, 1, 0.01, 2, ""},
+                {"filmStrength", tr("Strength"), 1, 0, 1, 0.01, 2, ""},
+                {"flareMute", tr("Flare Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"flAmount", tr("Flare"), 0, 0, 1, 0.01, 2, ""},
+                {"flMidProtect", tr("Midtone Protection"), 0.5, 0, 1, 0.01, 2, ""},
+                {"flHiProtect", tr("Highlight Protection"), 0.5, 0, 1, 0.01, 2, ""},
+                {"flHiBalance", tr("Highlight Balance"), 0, -1, 1, 0.01, 2, ""},
+                {"flShadowProtect", tr("Shadow Protection"), 0.5, 0, 1, 0.01, 2, ""},
+                {"flShadowBalance", tr("Shadow Balance"), 0, -1, 1, 0.01, 2, ""},
+                {"midMute", tr("Midtones Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"midSlope", tr("Slope"), 1, 0.2, 2, 0.01, 2, ""},
+                {"midComp", tr("Compensation"), 0, -1, 1, 0.01, 2, ""},
+                {"midRange", tr("Range"), 0.5, 0.1, 1, 0.01, 2, ""},
+                {"midPivot", tr("Pivot"), 0.45, 0.1, 0.9, 0.01, 2, ""},
+                {"vibMute", tr("Variable Vibrance Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"vibAmount", tr("Variable Vibrance"), 50, 0, 100, 0.5, 1, " %"},
+                {"vigMute", tr("Vignette Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"vigAmount", tr("Amount"), 0, -1, 1, 0.01, 2, ""},
+                {"vigFeather", tr("Feather"), 0.5, 0, 1, 0.01, 2, ""},
+                {"vigSize", tr("Size"), 0.5, 0, 1.5, 0.01, 2, ""},
+                {"vigRoundness", tr("Roundness"), 0, -1, 1, 0.01, 2, ""},
+                {"vigAspect", tr("Aspect"), 0, -1, 1, 0.01, 2, ""},
+                {"vigX", tr("Center X"), 50, -50, 150, 0.2, 1, " %"},
+                {"vigY", tr("Center Y"), 50, -50, 150, 0.2, 1, " %"},
+                {"vigAngle", tr("Angle"), 0, -180, 180, 0.5, 1, "°"},
+                {"vigColor", tr("Color"), 0, 0, 1, 0.01, 2, ""},
+                {"vigSoftness", tr("Softness"), 0.5, 0, 1, 0.01, 2, ""},
+                {"vigOpacity", tr("Opacity"), 100, 0, 100, 0.5, 1, " %"},
+                {"lookMute", tr("Look Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"lookAmount", tr("Look Intensity"), 100, 0, 200, 0.5, 1, " %"}};
+            const double centers[] = {0, 30, 225, 270, 330};
+            for (int i = 1; i <= 5; ++i) {
+                const QString n = QString::number(i);
+                params += QVector<ParamDef>{{"shHue" + n, tr("Color %1 Hue").arg(i), centers[i - 1], 0, 360, 1, 0, "°", {}, false},
+                                            {"shWidth" + n, tr("Color %1 Range").arg(i), 40, 10, 120, 1, 0, "°"},
+                                            {"shHueShift" + n, tr("Color %1 Color Shift").arg(i), 0, -90, 90, 0.5, 1, "°"},
+                                            {"shSat" + n, tr("Color %1 Sat Shift").arg(i), 0, -1, 1, 0.01, 2, ""},
+                                            {"shLum" + n, tr("Color %1 Lum Shift").arg(i), 0, -1, 1, 0.01, 2, ""}};
+            }
+            d.append({"colorStyle", tr("Style"), "", true, false, params,
+                      {{"modules", tr("Modules"), "cc", "hidden"}, {"pins", tr("Pinned Controls"), "", "hidden"},
+                       {"preset", tr("Preset"), "", "hidden"}, {"lookPath", tr("Look"), "", "hidden"}}});
         }
         // A mask of a Color Mode Adjustment (the colorMode before it): a
         // shape (Ellipse, Rectangle, a polygon from the Object Mask Tool, a
@@ -1291,7 +1406,10 @@ static QVector<EffectDef> builtinCatalog()
         stylize::appendCatalog(d);
         screenfx::appendCatalog(d);
         d.append({"blur", tr("Gaussian Blur"), "Video Effects/Blur & Sharpen", true, false,
-                  {{"blurriness", tr("Blurriness"), 20, 0, 500, 0.5, 1, ""}}, {}});
+                  {{"blurriness", tr("Blurriness"), 20, 0, 500, 0.5, 1, ""},
+                   {"dimensions", tr("Blur Dimensions"), 0, 0, 3, 1, 0, "",
+                    {tr("Horizontal and Vertical"), tr("Horizontal"), tr("Vertical"), tr("Custom Angle")}, false},
+                   {"angle", tr("Blur Angle"), 0, -360, 360, 1, 0, "°"}}, {}});
         d.append({"brightness", tr("Brightness & Contrast"), "Video Effects/Color Correction", true, false,
                   {{"brightness", tr("Brightness"), 0, -100, 100, 0.5, 1, ""},
                    {"contrast", tr("Contrast"), 0, -100, 100, 0.5, 1, ""}}, {}});
@@ -1314,7 +1432,10 @@ static QVector<EffectDef> builtinCatalog()
                    {"preroll", tr("Preroll"), 0, 0, 600, 1, 0, tr(" frames"), {}, false},
                    {"postroll", tr("Postroll"), 0, 0, 600, 1, 0, tr(" frames"), {}, false},
                    {"easeIn", tr("Ease In"), 0, 0, 600, 1, 0, tr(" frames"), {}, false},
-                   {"easeOut", tr("Ease Out"), 0, 0, 600, 1, 0, tr(" frames"), {}, false}}, {}});
+                   {"easeOut", tr("Ease Out"), 0, 0, 600, 1, 0, tr(" frames"), {}, false},
+                   // Soften: the roll fades in and out over this much of the
+                   // frame at the edges it enters and leaves by.
+                   {"soften", tr("Soften"), 0, 0, 50, 0.5, 1, " %", {}, false}}, {}});
         d.append({"levels", tr("Levels"), "Video Effects/Adjust", true, false,
                   {{"inBlack", tr("Input Black Level"), 0, 0, 255, 1, 0, ""},
                    {"inWhite", tr("Input White Level"), 255, 0, 255, 1, 0, ""},
@@ -1405,7 +1526,9 @@ static QVector<EffectDef> builtinCatalog()
                    {"match", tr("Match Colors"), 1, 0, 2, 1, 0, "", {tr("Using RGB"), tr("Using Hue"), tr("Using Chroma")}, false},
                    {"invert", tr("Invert Color Correction Mask"), 0, 0, 1, 1, 0, "", {}, false}},
                   {{"color", tr("Color To Change"), "#d03030", "color"}}});
-        d.append({"channelMixer", tr("Channel Mixer"), "Video Effects/Obsolete", true, false,
+        // Color Mixer (Premiere 27's name for Channel Mixer; the type stays,
+        // so older projects open with it): the rows mix in RGB, HSV or YUV.
+        d.append({"channelMixer", tr("Color Mixer"), "Video Effects/Color Correction", true, false,
                   {{"rr", tr("Red-Red"), 100, -200, 200, 0.5, 0, ""},
                    {"rg", tr("Red-Green"), 0, -200, 200, 0.5, 0, ""},
                    {"rb", tr("Red-Blue"), 0, -200, 200, 0.5, 0, ""},
@@ -1418,7 +1541,15 @@ static QVector<EffectDef> builtinCatalog()
                    {"bg", tr("Blue-Green"), 0, -200, 200, 0.5, 0, ""},
                    {"bb", tr("Blue-Blue"), 100, -200, 200, 0.5, 0, ""},
                    {"bc", tr("Blue-Const"), 0, -200, 200, 0.5, 0, ""},
-                   {"mono", tr("Monochrome"), 0, 0, 1, 1, 0, "", {}, false}}, {}});
+                   {"mono", tr("Monochrome"), 0, 0, 1, 1, 0, "", {}, false},
+                   {"space", tr("Color Space"), 0, 0, 2, 1, 0, "", {tr("RGB"), tr("HSV"), tr("YUV")}, false}}, {}});
+        d.append({"hueSaturation", tr("Hue/Saturation"), "Video Effects/Color Correction", true, false,
+                  {{"hue", tr("Hue"), 0, -180, 180, 0.5, 1, "°"},
+                   {"saturation", tr("Saturation"), 0, -100, 100, 0.5, 1, ""},
+                   {"lightness", tr("Lightness"), 0, -100, 100, 0.5, 1, ""},
+                   {"colorize", tr("Colorize"), 0, 0, 1, 1, 0, "", {}, false},
+                   {"colorizeHue", tr("Colorize Hue"), 30, 0, 360, 0.5, 1, "°"},
+                   {"colorizeSaturation", tr("Colorize Saturation"), 40, 0, 100, 0.5, 1, ""}}, {}});
         d.append({"fastColor", tr("Fast Color Corrector"), "Video Effects/Obsolete", true, false,
                   {{"hueAngle", tr("Hue Angle"), 0, -180, 180, 0.5, 1, "°"},
                    {"balanceAngle", tr("Balance Angle"), 0, -180, 180, 0.5, 1, "°"},
@@ -2501,10 +2632,46 @@ static QVector<EffectDef> builtinCatalog()
                    {"highCut", tr("Feedback High Cut"), 20000, 500, 20000, 10, 0, " Hz"}}, {}});
         // Behaviors (behaviors.cpp): keyframe-free animation blocks.
         d += behaviors::definitions();
+        d += typewriterfx::effectDefs();
+        // Layout (compositor.cpp): Spacer lays a graphic's text and shape
+        // layers out in a row or column with even gaps; Auto Align puts
+        // the clip's content (a graphic's layers, or the picture) at a
+        // corner, an edge or the center of the frame, a margin in.
+        d.append({"spacer", tr("Spacer"), "Video Effects/Transform", true, false,
+                  {{"direction", tr("Direction"), 0, 0, 1, 1, 0, "", {tr("Vertical"), tr("Horizontal")}, false},
+                   {"gap", tr("Spacing"), 24, -2000, 2000, 1, 0, " px"},
+                   {"align", tr("Align"), 1, 0, 2, 1, 0, "", {tr("Start"), tr("Center"), tr("End")}, false}}, {}});
+        d.append({"autoAlign", tr("Auto Align"), "Video Effects/Transform", true, false,
+                  {{"position", tr("Position"), 7, 0, 8, 1, 0, "",
+                    {tr("Top Left"), tr("Top"), tr("Top Right"), tr("Left"), tr("Center"), tr("Right"), tr("Bottom Left"),
+                     tr("Bottom"), tr("Bottom Right")}, false},
+                   {"marginX", tr("Horizontal Margin"), 5, 0, 50, 0.1, 1, " %"},
+                   {"marginY", tr("Vertical Margin"), 8, 0, 50, 0.1, 1, " %"},
+                   {"axis", tr("Align"), 0, 0, 2, 1, 0, "", {tr("Both"), tr("Horizontally"), tr("Vertically")}, false}}, {}});
         d += expressions::controlDefinitions();
         // Remove Background and the other matte tools (bgremove.cpp).
         d += bgremove::effectDefs();
         d += generators::effectDefs();
+        // The modern effects (fx_modern.cpp), and the ones they replace:
+        // kept for old projects, as in Premiere 26 and 27, in a Legacy
+        // folder and each named "(Legacy)".
+        d += modernfx::effectDefs();
+        {
+            static const QSet<QString> legacy{"channelBlur", "compoundBlur", "sharpen", "magnify", "mosaic", "posterize",
+                                              "strobeLight", "emboss", "bevelAlpha", "lensFlare", "ramp", "lightning"};
+            // Premiere 26's Color Correction folder.
+            static const QSet<QString> colorCorrection{"ascCdl", "alphaAdjust", "bw", "brightness", "channelMixer", "colorPass",
+                                                       "colorReplace", "gamma", "gradientTint", "hueSaturation", "invert",
+                                                       "levels", "lumetri", "procAmp", "tint", "videoLimiter", "vignette"};
+            for (EffectDef &def : d)
+                if (colorCorrection.contains(def.type))
+                    def.category = QStringLiteral("Video Effects/Color Correction");
+            for (EffectDef &def : d)
+                if (legacy.contains(def.type)) {
+                    def.name = tr("%1 (Legacy)").arg(def.name);
+                    def.category = QStringLiteral("Video Effects/Legacy");
+                }
+        }
         // Masks on the effects that run as passes of their own (and the
         // blurs, which run as one when masked) and on the color effects:
         // the effect changes the picture only inside the mask, as in
@@ -2535,7 +2702,15 @@ static QVector<EffectDef> builtinCatalog()
             if (def.type == "colorMask")
                 continue;
             static const QStringList keys{"maskShape", "maskX", "maskY", "maskWidth", "maskHeight", "maskRotation",
-                                          "maskFeather", "maskOpacity", "maskExpansion", "maskInvert"};
+                                          "maskFeather", "maskOpacity", "maskExpansion", "maskInvert", "maskRoundness", "maskBlend"};
+            // Premiere 26's mask rows every mask has: Rounded Corners (on
+            // rectangle and pen masks) and Mask Blend Mode, how a mask
+            // joins the masks above it.
+            if (std::any_of(def.params.begin(), def.params.end(), [](const ParamDef &p) { return p.key == QLatin1String("maskShape"); })
+                && std::none_of(def.params.begin(), def.params.end(), [](const ParamDef &p) { return p.key == QLatin1String("maskBlend"); }))
+                def.params += QVector<ParamDef>{
+                    {"maskRoundness", tr("Rounded Corners"), 0, 0, 1000, 0.5, 1, ""},
+                    {"maskBlend", tr("Mask Blend Mode"), 0, 0, 3, 1, 0, "", {tr("Add"), tr("Subtract"), tr("Intersect"), tr("Difference")}, false}};
             QVector<ParamDef> more;
             for (const ParamDef &p : def.params)
                 if (keys.contains(p.key))
@@ -2555,6 +2730,11 @@ static QVector<EffectDef> builtinCatalog()
                 def.strings.append({maskKey(slot, QLatin1String("Name")), tr("Mask Name"), "", "hidden"});
             }
         }
+        // A graphic layer's own name (Rename Layer in Properties and
+        // Essential Graphics); empty shows its text or shape kind.
+        for (EffectDef &def : d)
+            if (def.layer)
+                def.strings.append({"layerName", tr("Layer Name"), "", "hidden"});
         for (EffectDef &def : d)
             addAudioRouting(def);
         return d;
@@ -2582,6 +2762,31 @@ const QVector<Obsolete> &obsoleteAudio()
     };
     return list;
 }
+}
+
+QString missingName(const QString &stored)
+{
+    // An OpenFX plug-in that isn't loaded: the last part of its
+    // reverse-domain identifier ("ofx:com.maker.GlowPro" -> "Glow Pro").
+    const bool plugin = stored.startsWith(QLatin1String("ofx:"));
+    const QString type = plugin ? stored.mid(stored.lastIndexOf('.') + 1).remove(QLatin1String("ofx:")) : stored;
+    QString words;
+    for (int i = 0; i < type.size(); ++i) {
+        const QChar c = type.at(i);
+        if (c == '_' || c == '-' || c == '.') {
+            words += ' ';
+            continue;
+        }
+        if (i > 0 && c.isUpper() && !type.at(i - 1).isUpper() && !words.endsWith(' '))
+            words += ' ';
+        words += i == 0 || words.endsWith(' ') ? c.toUpper() : c;
+    }
+    words = words.simplified();
+    if (words.isEmpty())
+        words = QCoreApplication::translate("Effects", "Unknown Effect");
+    if (plugin)
+        return QCoreApplication::translate("Effects", "%1 (plug-in off, will not render)").arg(words);
+    return QCoreApplication::translate("Effects", "%1 (will not render)").arg(words);
 }
 
 bool isObsoleteAudio(const QString &type)
@@ -2658,12 +2863,30 @@ bool gradesColor(const QString &type)
     return lumetri::isColorEffect(type) || simple.contains(type);
 }
 
+QString colorAwareness(const QString &type, QString *note)
+{
+    const EffectDef *def = find(type);
+    if (!def || !def->video || def->intrinsic || def->layer || type == QLatin1String("masks"))
+        return {};
+    // Matches compositor gradePixel() and shaders/fx.frag: only Lumetri's
+    // Exposure scales linear light; everything else is display-referred.
+    if (type == QLatin1String("lumetri")) {
+        if (note)
+            *note = QObject::tr("Exposure works in linear light; the other controls on display values");
+        return QStringLiteral("partial");
+    }
+    if (note)
+        *note = QString();
+    return QStringLiteral("none");
+}
+
 QVector<int> adjustmentMasks(const QVector<Effect> &list, int index)
 {
     QVector<int> out;
-    if (index < 0 || index >= list.size() || list[index].type != QLatin1String("colorMode"))
+    const auto operation = [](const Effect &e) { return e.type == QLatin1String("colorMode") || e.type == QLatin1String("colorStyle"); };
+    if (index < 0 || index >= list.size() || !operation(list[index]))
         return out;
-    for (int i = index + 1; i < list.size() && list[i].type != QLatin1String("colorMode"); ++i)
+    for (int i = index + 1; i < list.size() && !operation(list[i]); ++i)
         if (list[i].type == QLatin1String("colorMask"))
             out.append(i);
     return out;
@@ -2768,8 +2991,79 @@ QStringList searchAliases(const QString &type)
         {"tapeStop", {"Slow Down"}},
         {"bitCrusher", {"Lo-fi", "Decimator"}},
         {"vocoder", {"Robot"}},
+        // Video: the words people search for (Premiere 27's synonyms).
+        {"blur", {"Soften", "Defocus", "Gaussian"}},
+        {"fastBlur", {"Soften"}},
+        {"bokehBlur", {"Defocus", "Lens Blur", "Depth of Field", "Iris"}},
+        {"cameraBlur", {"Defocus", "Lens Blur"}},
+        {"focusBlur", {"Depth of Field", "Tilt Shift", "Miniature", "Vignette Blur"}},
+        {"radialBlur", {"Spin Blur", "Rotation Blur"}},
+        {"zoomBlur", {"Motion Blur", "Speed", "Radial"}},
+        {"directionalBlur", {"Motion Blur", "Streak"}},
+        {"compoundBlurModern", {"Depth Map", "Variable Blur"}},
+        {"channelBlurModern", {"Color Blur", "RGB Blur"}},
+        {"sharpenModern", {"Detail", "Crisp", "Clarity", "Unsharp"}},
+        {"unsharpMask", {"Sharpen", "Detail"}},
+        {"lumetri", {"Grade", "Color Grading", "LUT", "Look", "Color Correction"}},
+        {"hueSaturation", {"Colorize", "Hue", "Saturation", "Desaturate", "Vibrance"}},
+        {"channelMixer", {"Channel Mixer", "Channel Mix", "Swap Channels"}},
+        {"gradientTint", {"Gradient Map", "Duotone", "Color Overlay"}},
+        {"bw", {"Grayscale", "Greyscale", "Monochrome", "Desaturate"}},
+        {"tint", {"Monochrome", "Sepia", "Duotone"}},
+        {"invert", {"Negative"}},
+        {"brightness", {"Exposure", "Contrast"}},
+        {"fill", {"Solid", "Color Overlay", "Silhouette"}},
+        {"gradient", {"Ramp", "Gradient Fill", "Background"}},
+        {"fourColorGradient", {"Gradient", "Background"}},
+        {"rgbSplit", {"Chromatic Aberration", "Glitch", "Color Fringe", "Anaglyph"}},
+        {"glow", {"Bloom", "Halo"}},
+        {"wonderGlow", {"Bloom", "Halo", "Dreamy"}},
+        {"echoGlow", {"Trail", "Bloom"}},
+        {"edgeGlow", {"Neon", "Outline Glow"}},
+        {"glint", {"Sparkle", "Star", "Twinkle", "Cross Screen"}},
+        {"lensFlareModern", {"Sun", "Flare", "Anamorphic"}},
+        {"lightLeaks", {"Film Burn", "Light Leak", "Vintage"}},
+        {"volumetricRays", {"God Rays", "Light Rays", "Sunbeams"}},
+        {"longShadow", {"Shadow", "Flat Shadow"}},
+        {"dropShadow", {"Shadow"}},
+        {"stroke", {"Outline", "Border", "Edge"}},
+        {"roundedCrop", {"Rounded Corners", "Corner Radius", "Crop"}},
+        {"crop", {"Trim", "Letterbox"}},
+        {"rotate3D", {"Flip", "Perspective", "Tilt", "3D"}},
+        {"basic3D", {"Perspective", "Tilt", "3D"}},
+        {"motionTile", {"Repeat", "Tile", "Clone", "Clone To Transform"}},
+        {"behaviorCameraShake", {"Handheld", "Shake", "Wobble", "Earthquake"}},
+        {"behaviorWiggle", {"Shake", "Jiggle", "Random Motion"}},
+        {"behaviorSpin", {"Rotate", "Turn"}},
+        {"behaviorGrow", {"Scale Up", "Zoom In", "Pop"}},
+        {"behaviorShrink", {"Scale Down", "Zoom Out"}},
+        {"behaviorMove", {"Slide", "Position"}},
+        {"mosaicModern", {"Pixelate", "Censor", "Blur Face", "Hexagon"}},
+        {"posterizeModern", {"Cartoon", "Flat Color", "Banding"}},
+        {"strobeLightModern", {"Flash", "Flicker", "Blink"}},
+        {"embossModern", {"Relief", "Texture"}},
+        {"bevelEmboss", {"Bevel", "3D Text", "Relief"}},
+        {"bevelAlphaModern", {"Bevel", "Edge"}},
+        {"magnifyModern", {"Zoom", "Loupe", "Lens"}},
+        {"warpStabilizer", {"Stabilize", "Shaky"}},
+        {"ultraKey", {"Green Screen", "Chroma Key", "Blue Screen", "Keying"}},
+        {"vignette", {"Darken Edges"}},
+        {"crossDissolve", {"Fade", "Mix", "Blend"}},
+        {"dipBlack", {"Fade to Black", "Fade Out", "Fade In"}},
+        {"dipWhite", {"Flash", "Fade to White"}},
+        {"morphCut", {"Jump Cut", "Smooth Cut"}},
+        {"whipModern", {"Swish", "Whip Pan"}},
+        {"glitch", {"Digital", "Distort"}},
+        {"vhsDamage", {"Retro", "Tape", "VHS"}},
     };
     return table.value(type);
+}
+
+bool accelerated(const QString &type)
+{
+    static const QSet<QString> cpuDrawn{"fractalNoise", "audiogram", "progressBar", "lightning", "particles"};
+    const EffectDef *def = find(type);
+    return def && def->video && !def->intrinsic && !cpuDrawn.contains(type) && !bgremove::handles(type);
 }
 
 QVariantMap defForQml(const QString &type)
@@ -2785,22 +3079,70 @@ QVariantMap defForQml(const QString &type)
     for (const StringDef &s : def->strings)
         strings.append(QVariantMap{{"key", s.key}, {"label", s.label}, {"defaultValue", s.defaultValue},
                                    {"kind", s.kind}, {"choices", s.choices}});
-    return {{"type", def->type}, {"name", def->name}, {"category", def->category}, {"video", def->video},
+    return {{"type", def->type}, {"name", def->name}, {"category", def->category}, {"task", taskFolder(*def)}, {"video", def->video},
             {"intrinsic", def->intrinsic}, {"layer", def->layer}, {"params", params}, {"strings", strings},
-            {"aliases", searchAliases(def->type)}};
+            {"aliases", searchAliases(def->type)}, {"accelerated", accelerated(def->type)}};
+}
+
+QString taskFolder(const EffectDef &def)
+{
+    if (!def.video || !def.category.startsWith(QLatin1String("Video Effects/")))
+        return {};
+    if (def.category.endsWith(QLatin1String("/Obsolete")) || def.category.endsWith(QLatin1String("/Legacy")))
+        return QCoreApplication::translate("Effects", "Legacy");
+    // A few effects sit in a folder for what they are, not what they're for.
+    static const QHash<QString, const char *> byType{
+        {"warpStabilizer", QT_TRANSLATE_NOOP("Effects", "Fix and Stabilize")},
+        {"rollingShutter", QT_TRANSLATE_NOOP("Effects", "Fix and Stabilize")},
+        {"lensDistortion", QT_TRANSLATE_NOOP("Effects", "Fix and Stabilize")},
+        {"timecode", QT_TRANSLATE_NOOP("Effects", "Text and Overlays")},
+        {"clipName", QT_TRANSLATE_NOOP("Effects", "Text and Overlays")},
+    };
+    if (const auto it = byType.constFind(def.type); it != byType.cend())
+        return QCoreApplication::translate("Effects", it.value());
+    static const QHash<QString, const char *> byFolder{
+        {"Color Correction", QT_TRANSLATE_NOOP("Effects", "Correct Color")},
+        {"Adjust", QT_TRANSLATE_NOOP("Effects", "Correct Color")},
+        {"Image Control", QT_TRANSLATE_NOOP("Effects", "Correct Color")},
+        {"Channel", QT_TRANSLATE_NOOP("Effects", "Correct Color")},
+        {"Blur & Sharpen", QT_TRANSLATE_NOOP("Effects", "Blur and Sharpen")},
+        {"Stylize", QT_TRANSLATE_NOOP("Effects", "Stylize and Looks")},
+        {"Noise & Grain", QT_TRANSLATE_NOOP("Effects", "Stylize and Looks")},
+        {"Lights & Glows", QT_TRANSLATE_NOOP("Effects", "Lights and Glows")},
+        {"Transform", QT_TRANSLATE_NOOP("Effects", "Move and Animate")},
+        {"Behaviors", QT_TRANSLATE_NOOP("Effects", "Move and Animate")},
+        {"Perspective", QT_TRANSLATE_NOOP("Effects", "Move and Animate")},
+        {"Distort", QT_TRANSLATE_NOOP("Effects", "Distort and Warp")},
+        {"Keying", QT_TRANSLATE_NOOP("Effects", "Key and Composite")},
+        {"Transition", QT_TRANSLATE_NOOP("Effects", "Key and Composite")},
+        {"Generate", QT_TRANSLATE_NOOP("Effects", "Text and Overlays")},
+        {"Video", QT_TRANSLATE_NOOP("Effects", "Text and Overlays")},
+        {"Screen Recording", QT_TRANSLATE_NOOP("Effects", "Text and Overlays")},
+        {"Time", QT_TRANSLATE_NOOP("Effects", "Time and Utility")},
+        {"Utility", QT_TRANSLATE_NOOP("Effects", "Time and Utility")},
+        {"Expression Controls", QT_TRANSLATE_NOOP("Effects", "Time and Utility")},
+        {"Immersive Video", QT_TRANSLATE_NOOP("Effects", "Immersive Video")},
+        {"Legacy", QT_TRANSLATE_NOOP("Effects", "Legacy")},
+        {"Obsolete", QT_TRANSLATE_NOOP("Effects", "Legacy")},
+    };
+    const QString folder = def.category.section('/', 1, 1);
+    if (const auto it = byFolder.constFind(folder); it != byFolder.cend())
+        return QCoreApplication::translate("Effects", it.value());
+    return folder; // OpenFX and other plug-in folders stay as they are
 }
 
 QVariantList catalogForQml()
 {
     QVariantList list;
     for (const EffectDef &def : catalog())
-        if (!def.intrinsic && !def.layer && def.type != QLatin1String("colorMask"))
+        if (!def.intrinsic && !def.layer && def.type != QLatin1String("colorMask") && def.type != QLatin1String("masks"))
             list.append(defForQml(def.type));
     for (const transitions::Info &info : transitions::all())
         if (info.listed)
             list.append(QVariantMap{{"type", info.type}, {"name", transitionName(info.type)}, {"video", info.video},
                                     {"transition", true}, {"category", transitionCategory(info.type)},
-                                    {"settings", transitions::settingsFor(info.type)}});
+                                    {"settings", transitions::settingsFor(info.type)}, {"aliases", searchAliases(info.type)},
+                                    {"accelerated", info.video}});
     return list;
 }
 

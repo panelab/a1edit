@@ -208,7 +208,7 @@ PDialog {
                     width: 10; height: 10; radius: 5
                     color: dialog.phase === "recording" ? Style.danger : Style.textFaint
                     SequentialAnimation on opacity {
-                        running: dialog.phase === "recording"
+                        running: dialog.phase === "recording" && !Style.reduceMotion
                         loops: Animation.Infinite
                         NumberAnimation { to: 0.3; duration: 600 }
                         NumberAnimation { to: 1; duration: 600 }

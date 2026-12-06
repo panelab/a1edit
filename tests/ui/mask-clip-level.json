@@ -1,0 +1,15 @@
+[
+ {"wait": 800},
+ {"eval": "const id = timeline.topVideoClipAt(30); program.seek(30); timeline.selectIds([id]); timeline.setMaskShape(id, 30, 1); const op = timeline.clip(id).effects.find(e => e.type === 'opacity').index; timeline.setAnimated(id, op, 'maskX', true, 10); timeline.setParam(id, op, 'maskX', 30, 10); timeline.setParam(id, op, 'maskX', 60, 50); Ui.pickMask(id, op, 1); Ui.showPanel('effectControls'); Ui.transitionClipboard = { id: id, op: op, find: function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible !== false) return o; for (const c of Array.from(o.children || [])) { const r = f(c, n); if (r) return r } return null }, keys: () => timeline.clip(Ui.transitionClipboard.id).effects[Ui.transitionClipboard.op].params.find(p => p.key === 'maskX').keys.map(k => Math.round(k.value)) }; true"},
+ {"wait": 500},
+ {"check": "JSON.stringify(Ui.transitionClipboard.keys()) === '[30,60]' && !Ui.maskClipLevel", "note": "a tracked mask, frame-level by default"},
+ {"eval": "const C = Ui.transitionClipboard; C.o = C.find(programPanel, 'maskOverlay'); C.o.setShape(C.id, C.op, { maskX: timeline.clip(C.id, 30).effects[C.op].params.find(p => p.key === 'maskX').value + 10 }, 'Move Mask'); true"},
+ {"check": "Ui.transitionClipboard.keys().length === 3 && Ui.transitionClipboard.keys()[0] === 30 && Ui.transitionClipboard.keys()[2] === 60", "note": "frame-level: moving it adds a key on this frame only"},
+ {"eval": "timeline.undo(); Ui.transitionClipboard.find(effectControlsPanel, 'maskClipLevel').clicked()"},
+ {"wait": 100},
+ {"check": "Ui.maskClipLevel", "note": "Mask Path's Clip toggle turns on clip-level adjustments"},
+ {"eval": "const C = Ui.transitionClipboard; C.o.setShape(C.id, C.op, { maskX: timeline.clip(C.id, 30).effects[C.op].params.find(p => p.key === 'maskX').value + 10 }, 'Move Mask'); true"},
+ {"check": "JSON.stringify(Ui.transitionClipboard.keys()) === '[40,70]'", "note": "clip-level: every key shifts by the same amount"},
+ {"eval": "Ui.maskClipLevel = false; true"},
+ {"quit": 0}
+]

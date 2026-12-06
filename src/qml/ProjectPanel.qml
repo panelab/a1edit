@@ -49,8 +49,15 @@ Item {
     }
     readonly property bool thumbnails: view.thumbnails !== false
     readonly property bool hoverScrub: view.hoverScrub !== false
+    // Thumbnail controls (Frame Step, Shuttle, In, Out) under a tile's
+    // picture: on the tile last touched, or with this on, the one hovered.
+    readonly property bool thumbControlsAll: view.thumbControlsAll === true
+    property string touchKey: ""
+    function controlsOn(item) { return thumbnails && scrubbable(item) && (touchKey === item.path || (thumbControlsAll && scrubKey === item.path)) }
     readonly property bool previewArea: view.previewArea === true
-    readonly property bool readOnly: view.readOnly === true
+    // The project's own lock (saved with it), or this session's: opened
+    // read-only, or locked by another editor (Preferences > Collaboration).
+    readonly property bool readOnly: view.readOnly === true || projectLock.readOnly
     // Icon view order: "list" (the List view's sort) or "user" (as I dragged them).
     readonly property string iconSort: view.iconSort || "list"
     readonly property real fontScale: ({ small: 0.9, medium: 1, large: 1.2, extraLarge: 1.45 })[view.fontSize || "medium"] || 1
@@ -162,7 +169,7 @@ Item {
         shuttle = 0
     }
     function hoverEnd(item) {
-        if (scrubKey === item.path) {
+        if (scrubKey === item.path && touchKey !== item.path) {
             scrubKey = ""
             shuttle = 0
         }
@@ -178,6 +185,47 @@ Item {
                 bin.shuttle = 0
         }
     }
+    // The thumbnail controls. A touched tile keeps its frame until another
+    // is touched.
+    function touchTile(item) {
+        if (!scrubbable(item))
+            return
+        if (touchKey !== item.path) {
+            touchKey = item.path
+            scrubKey = item.path
+            scrubUs = scrubRange(item)[0]
+            shuttle = 0
+        }
+    }
+    function frameUsOf(item) { return 1e6 / (item.fps > 0 ? item.fps : 30) }
+    // Frame Step: frames forward (back when negative).
+    function thumbStep(item, frames) {
+        const range = scrubRange(item)
+        shuttle = 0
+        scrubKey = item.path
+        scrubUs = Math.max(range[0], Math.min(range[1] - frameUsOf(item), scrubUs + frames * frameUsOf(item)))
+    }
+    // Shuttle: each tap doubles the speed, 1x to 32x; a drag sets it, 1x
+    // at the button to 32x five steps of 24 pixels away, left for reverse.
+    function thumbShuttleTap() { shuttle = shuttle <= 0 ? 1 : Math.min(32, shuttle * 2) }
+    function shuttleForDrag(dx) {
+        if (Math.abs(dx) < 6)
+            return 0
+        return (dx < 0 ? -1 : 1) * Math.min(32, Math.pow(2, Math.floor((Math.abs(dx) - 6) / 24)))
+    }
+    // In and Out: a tap marks the frame shown; a drag scrubs (`fraction`
+    // of the clip across the tile) and marks where it lets go.
+    function thumbScrubTo(item, fraction) {
+        const range = scrubRange(item)
+        shuttle = 0
+        scrubKey = item.path
+        scrubUs = range[0] + Math.max(0, Math.min(1, fraction)) * (range[1] - range[0] - frameUsOf(item))
+    }
+    function thumbMark(item, which) {
+        scrubKey = item.path
+        scrubKeyCommand(which === "in" ? "markers.in" : "markers.out")
+    }
+
     // I, O and J/K/L on the scrubbed clip, by whatever keys they have.
     function scrubKeyCommand(id) {
         const item = scrubItem
@@ -249,6 +297,7 @@ Item {
         switch (name) {
         case "toggleView": viewMode = listMode ? "icon" : "list"; break
         case "hoverScrub": setView("hoverScrub", !hoverScrub); break
+        case "thumbControlsAll": setView("thumbControlsAll", !thumbControlsAll); break
         case "thumbnails": setView("thumbnails", !thumbnails); break
         case "previewArea": setView("previewArea", !previewArea); break
         case "fontSmall": setView("fontSize", "small"); break
@@ -290,6 +339,16 @@ Item {
         }
         case "newSearchBin": newSearchBin(); break
         case "readOnly":
+            // Read-only for this session (opened so, locked by someone, or
+            // with project locking on): the lock file decides, not the project.
+            if (projectLock.readOnly && view.readOnly !== true) {
+                projectLock.setWritable(true)
+                break
+            }
+            if (projectLock.enabled && view.readOnly !== true && project.path !== "") {
+                projectLock.setWritable(false)
+                break
+            }
             setView("readOnly", !readOnly)
             // The lock is part of the project, so it's saved as it's set.
             if (readOnly && project.path !== "")
@@ -667,7 +726,15 @@ Item {
     function thumbSource(item) {
         if (item.isSequence)
             return "image://seqthumb/" + item.sequenceId + "/" + bin.thumbUs(item) + "/" + (prefs.projectMulticamThumbs || "grid") + "/" + sequenceRevision
-        return "image://thumb/" + bin.thumbUs(item) + "/" + encodeURIComponent(item.mediaPath || item.path)
+        // Source clip (master clip) effects on the tile, when the panel
+        // menu's Show Source Clip Effects is on and the media has some.
+        const path = item.mediaPath || item.path
+        if (prefs.projectSourceEffectThumbs !== false && sequenceRevision >= 0) {
+            const fx = timeline.masterEffectsKey(path)
+            if (fx !== "")
+                return "image://srcfx/" + bin.thumbUs(item) + "/" + fx + "/" + encodeURIComponent(path)
+        }
+        return "image://thumb/" + bin.thumbUs(item) + "/" + encodeURIComponent(path)
     }
     function thumbUs(item) {
         if (item.path === scrubKey) {
@@ -1334,10 +1401,16 @@ Item {
                 spacing: 1
                 IconButton {
                     objectName: "projectLock"
+                    // Green pen: writable. Lock: read-only (red when another
+                    // editor holds the project, with their name).
+                    readonly property bool lockedByOther: projectLock.lockedBy !== ""
                     icon: bin.readOnly ? "lock" : "pencil"
                     iconSize: 15
-                    tint: bin.readOnly ? Style.danger : "#5ec27a"
-                    tip: bin.readOnly ? qsTr("The project is read-only; click to make it writable") : qsTr("The project is writable; click to make it read-only")
+                    tint: !bin.readOnly ? "#5ec27a" : lockedByOther || view.readOnly === true ? Style.danger : Style.textDim
+                    tip: lockedByOther ? qsTr("Locked by %1: read-only until they close it").arg(projectLock.lockedBy)
+                         : bin.readOnly ? qsTr("The project is read-only; click to make it writable")
+                         : projectLock.enabled ? qsTr("Open Read/Write as %1; click to make it read-only and let others edit it").arg(projectLock.userName)
+                         : qsTr("The project is writable; click to make it read-only")
                     onClicked: bin.command("readOnly")
                 }
                 Item { width: 4; height: 1 }
@@ -1467,7 +1540,8 @@ Item {
             if (!pressed) {
                 if (!freeform)
                     Ui.placeDragProxy(this, event.x, event.y)
-                if (tile)
+                // Over the thumbnail controls the frame stays put.
+                if (tile && !(bin.controlsOn(item) && event.y > width * 9 / 16 - 26 && event.y < width * 9 / 16))
                     bin.hoverAt(item, event.x / width, event.y < width * 9 / 16, (event.modifiers & Qt.ShiftModifier) !== 0)
                 return
             }
@@ -1617,6 +1691,86 @@ Item {
                                            : qsTr("Video Usage: %1, Audio Usage: %2").arg(bin.cellValue(preview.item, "videoUsage")).arg(bin.cellValue(preview.item, "audioUsage"))].filter(t => t)
                                      : []
                 Text { required property string modelData; width: parent.width; elide: Text.ElideRight; text: modelData; color: Style.textDim; font.pixelSize: Style.small }
+            }
+        }
+    }
+
+    // A button of the thumbnail controls: tapped, or dragged sideways.
+    component ControlButton: Rectangle {
+        id: button
+        property string name
+        property string label
+        property bool lit: false
+        signal tapped()
+        signal dragged(real dx, real fraction)
+        signal released(bool dragged)
+        objectName: "thumbControl_" + name
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        radius: 3
+        color: lit || pressArea.pressed ? Style.accent : pressArea.containsMouse ? Style.hover : "transparent"
+        Text { anchors.centerIn: parent; text: button.label; color: "white"; font.pixelSize: Style.small; font.bold: true; renderType: Text.NativeRendering }
+        Accessible.role: Accessible.Button
+        Accessible.name: button.label
+        MouseArea {
+            id: pressArea
+            anchors.fill: parent
+            hoverEnabled: true
+            preventStealing: true
+            property real pressX
+            property bool moved
+            onPressed: (event) => { pressX = event.x; moved = false }
+            onPositionChanged: (event) => {
+                if (!pressed) return
+                const dx = event.x - pressX
+                if (Math.abs(dx) > 4) moved = true
+                if (moved) button.dragged(dx, mapToItem(button.parent, event.x, 0).x / Math.max(1, button.parent.width))
+            }
+            onReleased: { if (!moved) button.tapped(); button.released(moved) }
+        }
+    }
+    // Premiere's thumbnail controls: Frame Step, Shuttle, In and Out. Tap
+    // or drag each; the tile's picture follows.
+    component ThumbControls: Rectangle {
+        id: controls
+        required property var item
+        radius: 4
+        color: "#cc000000"
+        RowLayout {
+            anchors.fill: parent
+            anchors.margins: 2
+            spacing: 2
+            ControlButton {
+                name: "step"; label: "|▸"
+                property real startUs: 0
+                onTapped: bin.thumbStep(controls.item, 1)
+                // A frame per 8 pixels either way.
+                onDragged: (dx) => {
+                    if (startUs < 0) startUs = bin.scrubUs
+                    bin.scrubUs = startUs
+                    bin.thumbStep(controls.item, Math.trunc(dx / 8))
+                }
+                onReleased: startUs = -1
+                Component.onCompleted: startUs = -1
+            }
+            ControlButton {
+                name: "shuttle"; label: bin.shuttle !== 0 && bin.scrubKey === controls.item.path ? Math.abs(bin.shuttle) + "×" : "▸▸"
+                lit: bin.shuttle !== 0 && bin.scrubKey === controls.item.path
+                onTapped: { bin.scrubKey = controls.item.path; bin.thumbShuttleTap() }
+                onDragged: (dx) => { bin.scrubKey = controls.item.path; bin.shuttle = bin.shuttleForDrag(dx) }
+                onReleased: (wasDragged) => { if (wasDragged) bin.shuttle = 0 }
+            }
+            ControlButton {
+                name: "in"; label: "{"
+                onTapped: bin.thumbMark(controls.item, "in")
+                onDragged: (dx, fraction) => bin.thumbScrubTo(controls.item, fraction)
+                onReleased: (wasDragged) => { if (wasDragged) bin.thumbMark(controls.item, "in") }
+            }
+            ControlButton {
+                name: "out"; label: "}"
+                onTapped: bin.thumbMark(controls.item, "out")
+                onDragged: (dx, fraction) => bin.thumbScrubTo(controls.item, fraction)
+                onReleased: (wasDragged) => { if (wasDragged) bin.thumbMark(controls.item, "out") }
             }
         }
     }
@@ -1832,6 +1986,21 @@ Item {
                 elide: Text.ElideRight
             }
             ItemMouse { anchors.fill: parent; item: cell.item; freeform: cell.freeform; tile: true }
+            // A touch on the tile brings up its thumbnail controls (passive:
+            // the tap still selects and drags as a click does).
+            TapHandler {
+                acceptedDevices: PointerDevice.TouchScreen
+                gesturePolicy: TapHandler.DragThreshold
+                onTapped: bin.touchTile(cell.item)
+            }
+            // Made only on the tile showing them.
+            Loader {
+                objectName: "thumbControls"
+                active: bin.controlsOn(cell.item)
+                anchors { left: thumb.left; right: thumb.right; bottom: thumb.bottom; margins: 6; bottomMargin: 8 }
+                height: 22
+                sourceComponent: ThumbControls { item: cell.item }
+            }
             DropArea {
                 id: tileDrop
                 enabled: cell.item.isBin
@@ -2230,6 +2399,33 @@ Item {
         PMenuItem { text: qsTr("Open in Source Monitor"); onTriggered: bin.openItem(Object.assign({}, bin.menuItem, { isSequence: false })) }
         PMenuItem { text: qsTr("Insert at Playhead"); onTriggered: timeline.placeMedia(bin.menuItem.path, program.position, -1, true, bin.menuItem.inUs, bin.menuItem.outUs) }
         PMenuItem { text: qsTr("Overwrite at Playhead"); onTriggered: timeline.placeMedia(bin.menuItem.path, program.position, -1, false, bin.menuItem.inUs, bin.menuItem.outUs) }
+        // Source transcripts: transcribe the clip, or read it in the Text
+        // panel with the clip in the Source monitor.
+        PMenuItem {
+            objectName: "projectTranscribe"
+            text: qsTr("Transcribe")
+            enabled: bin.menuItem && bin.menuItem.hasAudio === true && !transcriber.busy
+            onTriggered: {
+                const paths = bin.selected.filter(p => typeof p === "string" && p.indexOf("/") >= 0 && !transcriber.hasTranscript(p))
+                if (paths.length === 0 && bin.menuItem && !transcriber.hasTranscript(bin.menuItem.path))
+                    paths.push(bin.menuItem.path)
+                if (paths.length > 0)
+                    transcriber.transcribe(paths)
+                else
+                    Ui.toast(qsTr("Already transcribed"))
+            }
+        }
+        PMenuItem {
+            objectName: "projectOpenTranscript"
+            text: qsTr("Open Transcript")
+            enabled: { transcriber.revision; return bin.menuItem && transcriber.hasTranscript(bin.menuItem.path) }
+            onTriggered: {
+                bin.openItem(Object.assign({}, bin.menuItem, { isSequence: false }))
+                Ui.showPanel("text")
+                textPanel.tab = 0
+                textPanel.sourceMode = true
+            }
+        }
         PMenuSeparator {}
         PMenuItem { enabled: bin.menuItem && !bin.menuItem.isSubclip; text: qsTr("New Sequence From Clip"); onTriggered: Ui.run("internal.sequenceFromClip") }
         PMenuItem { text: qsTr("New Bin from Selection"); onTriggered: { const keys = bin.selected; const id = mediaPool.newBin("", bin.currentBin); mediaPool.moveToBin(keys, id); bin.setSelection(["bin:" + id]); bin.renamingKey = "bin:" + id } }

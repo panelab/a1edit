@@ -94,9 +94,28 @@ double cost(const Gray &g, const Patch &patch, double cx, double cy, double scal
 
 } // namespace
 
+int flagsOf(int method)
+{
+    if (method >= kFlagged && (method & 7) != 0)
+        return method & 7;
+    return method >= LocationScaleRotation ? 7 : method == LocationScale ? 3 : 1;
+}
+
+int methodOf(int flags)
+{
+    flags &= 7;
+    return flags == 1 ? Location : flags == 3 ? LocationScale : flags == 7 ? LocationScaleRotation : flags == 0 ? Location : kFlagged | flags;
+}
+
+bool validMethod(int method)
+{
+    return (method >= 0 && method <= 2) || (method > kFlagged && method <= (kFlagged | 7));
+}
+
 QVector<Mask> track(const QImage &first, const Mask &start, const std::function<QImage(int)> &picture, int count, int method,
                     const std::function<bool(double)> &progress)
 {
+    const int flags = flagsOf(method);
     QVector<Mask> out;
     Gray previous = gray(first);
     Mask mask = start;
@@ -115,7 +134,7 @@ QVector<Mask> track(const QImage &first, const Mask &start, const std::function<
         const double reach = std::max(next.width, next.height) / 8.0;
         double best = cost(next, patch, cx, cy, 1, baseTurn);
         for (double step = std::max(1.0, reach / 4); step >= 0.25; step /= 2) {
-            bool moved = true;
+            bool moved = (flags & TrackPosition) != 0;
             for (int round = 0; moved && round < 24; ++round) {
                 moved = false;
                 const double tx = cx, ty = cy;
@@ -134,7 +153,7 @@ QVector<Mask> track(const QImage &first, const Mask &start, const std::function<
                 }
             }
             // Then scale and turn, as the method allows.
-            if (method >= LocationScale)
+            if (flags & TrackScale)
                 for (const double ds : {0.97, 1.03, 0.99, 1.01}) {
                     const double c = cost(next, patch, cx, cy, scale * ds, baseTurn + turn);
                     if (c < best) {
@@ -142,7 +161,7 @@ QVector<Mask> track(const QImage &first, const Mask &start, const std::function<
                         scale *= ds;
                     }
                 }
-            if (method >= LocationScaleRotation)
+            if (flags & TrackRotation)
                 for (const double dt : {-0.05, 0.05, -0.015, 0.015}) {
                     const double c = cost(next, patch, cx, cy, scale, baseTurn + turn + dt);
                     if (c < best) {

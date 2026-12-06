@@ -22,8 +22,12 @@ constexpr float kPeak = 1000.0f;
 // How HDR fits into SDR: the sequence's Auto Tone Map Media and method, and
 // at export Tone Mapping and SDR Conform.
 struct ToneMap {
-    enum Method { Clip, Neutral, Filmic };
-    int method = Neutral; // Clip cuts at white; Neutral rolls the brightest channel off (hues hold); Filmic curves each channel
+    // Clip cuts at white; Neutral (Premiere's Max RGB) rolls the brightest
+    // channel off; Filmic curves each channel with a toe and shoulder; Hue
+    // Preservation rolls luminance off and keeps each color's ratios; By
+    // Channel rolls each channel off on its own (bright colors go to white).
+    enum Method { Clip, Neutral, Filmic, HuePreserve, ByChannel };
+    int method = Neutral;
     float gain = 1;       // SDR Conform brightness, on linear light
     float contrast = 0;   // SDR Conform contrast, -1..1 around mid grey
     float knee = 0.8f;    // SDR Conform soft knee: where Neutral starts rolling off
@@ -53,6 +57,8 @@ void sdrToHdr(float rgb[3], int transfer, float white);
 // to `transfer`, in place:
 // the software path's frames for an HDR export of an HDR sequence.
 void sdrImageToHdr(uchar *rgba64, qsizetype pixels, int transfer, float white);
+// "clip", "neutral" (or "maxrgb"), "filmic", "hue", "channel" to a Method.
+int toneMapMethod(const QString &name);
 }
 
 // A decoded picture ready for the GPU: 8-bit YUV 4:2:0 planes, NV12 (from
@@ -194,6 +200,7 @@ private:
     bool m_open = false;
     bool m_hardware = false;
     bool m_still = false;
+    bool m_stillTried = false; // the probe's queued packet was tried
     bool m_inputDone = false;
     bool m_eof = false;
     bool m_hasCur = false;

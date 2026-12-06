@@ -16,6 +16,10 @@ namespace conform {
 // conforming off (the default, so tests and tools don't write any).
 void setOptions(bool nextToMedia, const QString &cacheFolder);
 bool enabled();
+// Preferences > Audio > multithreaded conform and peak files: several files
+// conform at once (half the cores, at most four, at low priority); off
+// conforms one at a time.
+void setMultithreaded(bool on);
 
 QString fileFor(const QString &path, int rate);
 // The up-to-date .cfa for `path` at `rate`, or empty.

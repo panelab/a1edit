@@ -7,6 +7,7 @@
 #include <QSet>
 #include <QStringList>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QVariantList>
 #include <memory>
 
@@ -66,12 +67,27 @@ public:
     QString lastError() const { return m_lastError; }
 
     Q_INVOKABLE void transcribe(const QStringList &paths);
+    // The Transcribe dialog's choices for these files only, over
+    // Preferences: language ("auto" to detect), speakers (label speaker
+    // turns or not) and channel (0 a mix of all channels, else that
+    // channel, from 1).
+    Q_INVOKABLE void transcribeWith(const QStringList &paths, const QVariantMap &options);
     // Every file under the active sequence's audio that has no transcript.
     Q_INVOKABLE int transcribeSequence();
     Q_INVOKABLE void cancelAll();
+    // Preferences > Automatically transcribe: "all" queues every import,
+    // "sequence" only the media the active sequence uses (checked two
+    // seconds after the edits stop), "" is off. Needs an engine.
+    void setAutoScope(const QString &scope);
+    QString autoScope() const { return m_autoScope; }
+    void mediaImported(const QStringList &paths);
     Q_INVOKABLE bool hasTranscript(const QString &path) const;
     // [{start, end (seconds), text, speaker}] in the file's own time.
     Q_INVOKABLE QVariantList transcriptOf(const QString &path) const;
+    // Search panel: segments of these files' transcripts whose text holds
+    // `needle` (any case), at most `limit`: [{path, start, end (seconds),
+    // text}], files in the order given.
+    Q_INVOKABLE QVariantList searchTranscripts(const QStringList &paths, const QString &needle, int limit) const;
     Q_INVOKABLE bool clearTranscript(const QString &path);
     // A corrected transcript for a file (a word fixed, say), kept as the
     // engine's own would be.
@@ -134,6 +150,8 @@ private:
     Options m_options;
     QStringList m_queue;
     QString m_current;
+    QHash<QString, QVariantMap> m_jobOptions; // per file, from transcribeWith
+    QVariantMap m_job;                        // the current file's
     double m_progress = 0;
     int m_revision = 0;
     QString m_lastError;
@@ -142,7 +160,12 @@ private:
     int m_step = 0; // 1 extracting audio, 2 transcribing
     std::unique_ptr<QTemporaryDir> m_work;
     QHash<QString, QVariantList> m_memory;   // transcripts, by media path
+    // Files looked for with no stored transcript, so a search over a big
+    // project opens no file twice; cleared whenever transcripts change.
+    mutable QSet<QString> m_absent;
     QSet<QString> m_failed;
     QVector<silence::Range> m_gate; // the kept stretches of a gated file
     mutable QString m_vadChecked, m_vadFound;
+    QString m_autoScope;
+    QTimer *m_autoSync = nullptr;
 };

@@ -40,6 +40,9 @@ layout(std140, binding = 0) uniform Fx {
     vec4 fx11;      // silhouette color rgb, Field Options (1 keep upper field, 2 keep lower, 3 flicker removal)
     vec4 fx12;      // HDR tone mapping: method (0 clip, 1 neutral, 2 filmic), SDR Conform gain, contrast, knee
     vec4 fx13;      // HDR tone mapping: highlight saturation (1 keeps all), gamut compression on; vignette roundness; Lumetri HDR White (nits)
+    vec4 fx14;      // Style Vignette: center x, y (uv), angle (radians), aspect
+    vec4 fx15;      // Style Vignette: amount, size, feather, roundness
+    vec4 fx16;      // Style Vignette: color (0 black, 1 white), softness, opacity
 };
 
 layout(binding = 1) uniform sampler2D t0;
@@ -136,12 +139,14 @@ float hlgToScene(float e)
     e = clamp(e, 0.0, 1.0);
     return e <= 0.5 ? e * e / 3.0 : (exp((e - 0.55991073) / 0.17883277) + 0.28466892) / 12.0;
 }
-// Camera log to scene light. Keep in step with colorpipe::logToSdr() in
-// colorlut.cpp.
+// Input color spaces to linear light. Keep in step with
+// colorpipe::inputToLinear() and logToSdr() in colorlut.cpp (the numbers
+// are colorpipe::LogTransfer).
 float logToLinear(float decoded, int t)
 {
     float x = (decoded * 876.0 + 64.0) / 1023.0; // back to code values over 1023
-    if (t == 3) {
+    float d = decoded;
+    if (t == 3 || t == 18) {
         float cv = x * 1023.0;
         return cv >= 171.2102946929 ? pow(10.0, (cv - 420.0) / 261.5) * 0.19 - 0.01
                                     : (cv - 95.0) * 0.01125 / (171.2102946929 - 95.0);
@@ -151,29 +156,108 @@ float logToLinear(float decoded, int t)
     if (t == 5)
         return x > 5.367655 * 0.010591 + 0.092809 ? (pow(10.0, (x - 0.385537) / 0.247190) - 0.052272) / 5.555556
                                                   : (x - 0.092809) / 5.367655;
-    if (t == 6)
+    if (t == 6 || t == 19)
         return x >= 0.100537775 ? (pow(10.0, (x - 0.790453) / 0.344676) - 0.009468) / 0.555556
                                 : (x - 0.092864) / 8.735631;
-    const float r0 = -0.05641088, c = 47.28711236, g = 0.08550479, be = 0.69336945;
-    float pt = c * (0.01 - r0) * (0.01 - r0);
-    return x >= pt ? exp2((x - be) / g) - 0.00964052 : (x >= 0.0 ? sqrt(x / c) + r0 : r0);
+    if (t == 7) {
+        const float r0 = -0.05641088, c = 47.28711236, g = 0.08550479, be = 0.69336945;
+        float pt = c * (0.01 - r0) * (0.01 - r0);
+        return x >= pt ? exp2((x - be) / g) - 0.00964052 : (x >= 0.0 ? sqrt(x / c) + r0 : r0);
+    }
+    if (t == 8)
+        return d <= 0.155251141552511 ? (d - 0.0729055341958355) / 10.5402377416545 : exp2(d * 17.52 - 9.72);
+    if (t == 9)
+        return x < 0.138 ? (x - 0.09) / 8.0 : (pow(10.0, (x - 0.6) / 0.27) - 0.0115) / 1.3;
+    if (t == 10) {
+        const float a = (262144.0 - 16.0) / 117.45, b = (1023.0 - 95.0) / 1023.0, c = 95.0 / 1023.0;
+        float s = (7.0 * log(2.0) * exp2(7.0 - 14.0 * c / b)) / (a * b);
+        float tt = (exp2(14.0 * (-c / b) + 6.0) - 64.0) / a;
+        return x >= 0.0 ? (exp2(14.0 * (x - c) / b + 6.0) - 64.0) / a : x * s + tt;
+    }
+    if (t == 11)
+        return 0.9 * (d >= 0.0730597 ? (pow(10.0, (d - 0.0730597) / 0.529136) - 1.0) / 10.1596
+                                     : -(pow(10.0, (0.0730597 - d) / 0.529136) - 1.0) / 10.1596);
+    if (t == 12)
+        return 0.9 * (d >= 0.092864125 ? (pow(10.0, (d - 0.092864125) / 0.24136077) - 1.0) / 87.09937546
+                                       : -(pow(10.0, (0.092864125 - d) / 0.24136077) - 1.0) / 87.09937546);
+    if (t == 13)
+        return 0.9 * (d < 0.04076162 ? -(pow(10.0, (0.069886632 - d) / 0.42889912) - 1.0) / 14.98325
+                      : d <= 0.105357102 ? (d - 0.073059361) / 2.3069815
+                                         : (pow(10.0, (d - 0.069886632) / 0.42889912) - 1.0) / 14.98325);
+    if (t == 14)
+        return x <= 0.14 ? (x - 0.0929) / 6.025 : (pow(10.0, 3.89616 * x - 2.27752) - 0.0108) / 0.9892;
+    if (t == 15)
+        return d < 0.0 ? d / 15.1927 - 0.01 : (pow(10.0, d / 0.224282) - 1.0) / 155.975327 - 0.01;
+    if (t == 16)
+        return 0.9 * (pow(10.0, (d - 0.646596) / 0.432699) - 0.037584);
+    if (t == 17)
+        return 0.9 * (d >= 0.030001222851889303 ? 219.0 * (pow(10.0, (d - 0.646596) / 0.432699) - 0.037584) / 155.0
+                                                : (d - 0.030001222851889303) / 5.0);
+    float refWhite = clamp(fx9.w > 0.0 ? fx9.w : 203.0, 50.0, 1000.0);
+    if (t == 20)
+        return 52.37 / 48.0 * pow(max(d, 0.0), 2.6);
+    if (t == 22)
+        return pqToNits(d) / refWhite;
+    if (t == 28)
+        return pow(pqToNits(d) / refWhite, 1.0 / 1.2);
+    if (t == 21 || t == 27)
+        return hlgToScene(d) / 0.26496256;
+    if (t == 23 || t == 24)
+        return pow(max(d, 0.0), 2.4);
+    if (t == 25 || t == 26) {
+        d = clamp(d, 0.0, 1.0);
+        return d < 0.081 ? d / 4.5 : pow((d + 0.099) / 1.099, 1.0 / 0.45);
+    }
+    if (t == 29)
+        return d <= 0.04045 ? d / 12.92 : pow((d + 0.055) / 1.055, 2.4);
+    return x;
+}
+// Rows, the space's primaries to Rec. 709 (see gamutMatrix in colorlut.cpp).
+mat3 gamutToRec709(int t)
+{
+    if (t == 3)
+        return mat3(1.6269474, -0.5401385, -0.0868089, -0.1785155, 1.4179409, -0.2394254, -0.0444361, -0.1959199, 1.2403560);
+    if (t == 4)
+        return mat3(1.806576, -0.695697, -0.110879, -0.170090, 1.305955, -0.135865, -0.025206, -0.154468, 1.179674);
+    if (t == 5)
+        return mat3(1.617523, -0.537287, -0.080237, -0.070573, 1.334613, -0.264040, -0.021102, -0.226954, 1.248056);
+    if (t == 16 || t == 17 || t == 18)
+        return mat3(1.877915, -0.794169, -0.083746, -0.176807, 1.351000, -0.174193, -0.026201, -0.148422, 1.174623);
+    if (t == 11 || t == 12 || t == 13)
+        return mat3(1.923861, -0.798761, -0.125101, -0.204311, 1.495899, -0.291588, -0.023685, -0.420127, 1.443812);
+    if (t == 14)
+        return mat3(1.674723, -0.579789, -0.094934, -0.098088, 1.333984, -0.235896, -0.040967, -0.242984, 1.283951);
+    if (t == 15)
+        return mat3(1.981976, -0.900432, -0.081544, -0.178143, 1.500468, -0.322325, -0.101796, -0.535263, 1.637059);
+    if (t == 10)
+        return mat3(1.893123, -0.780882, -0.112242, -0.205700, 1.340257, -0.134557, -0.012706, -0.152185, 1.164891);
+    if (t == 21 || t == 22)
+        return mat3(1.224940, -0.224940, 0.0, -0.042057, 1.042057, 0.0, -0.019638, -0.078636, 1.098274);
+    if (t == 23)
+        return mat3(0.939542, 0.050181, 0.010277, 0.017772, 0.965793, 0.016435, -0.001622, -0.004370, 1.005991);
+    if (t == 24)
+        return mat3(1.044043, -0.044043, 0.0, 0.0, 1.0, 0.0, 0.0, 0.011793, 0.988207);
+    if (t == 8)
+        return mat3(1.705051, -0.621792, -0.083259, -0.130256, 1.140805, -0.010548, -0.024003, -0.128969, 1.152972);
+    if (t == 20)
+        return mat3(3.240970, -1.537383, -0.498611, -0.969244, 1.875968, 0.041555, 0.055630, -0.203977, 1.056972);
+    if (t == 25 || t == 29)
+        return mat3(1.0);
+    return mat3(1.6605, -0.5876, -0.0728, -0.1246, 1.1329, -0.0083, -0.0182, -0.1006, 1.1187);
 }
 vec3 logToSdr(vec3 e, int t)
 {
     vec3 l = vec3(logToLinear(e.r, t), logToLinear(e.g, t), logToLinear(e.b, t));
-    mat3 m; // rows, camera gamut to Rec. 709
-    if (t == 3)
-        m = mat3(1.6269474, -0.5401385, -0.0868089, -0.1785155, 1.4179409, -0.2394254, -0.0444361, -0.1959199, 1.2403560);
-    else if (t == 4)
-        m = mat3(1.806576, -0.695697, -0.110879, -0.170090, 1.305955, -0.135865, -0.025206, -0.154468, 1.179674);
-    else if (t == 5)
-        m = mat3(1.617523, -0.537287, -0.080237, -0.070573, 1.334613, -0.264040, -0.021102, -0.226954, 1.248056);
-    else
-        m = mat3(1.6605, -0.5876, -0.0728, -0.1246, 1.1329, -0.0083, -0.0182, -0.1006, 1.1187);
-    vec3 c = l * m; // row vector times the transposed columns = matrix rows applied
+    if (t == 21) {
+        float refWhite = clamp(fx9.w > 0.0 ? fx9.w : 203.0, 50.0, 1000.0);
+        float y = dot(l, vec3(0.2627, 0.6780, 0.0593)) * 0.26496256;
+        l *= 1000.0 * pow(max(y, 1e-6), 0.2) * 0.26496256 / refWhite;
+    }
+    vec3 c = l * gamutToRec709(t); // row vector times the transposed columns = matrix rows applied
+    bool display = t == 20 || t == 23 || t == 24 || t == 29;
     const float knee = 0.8, white = 8.0;
     float mx = max(c.r, max(c.g, c.b));
-    if (mx > knee) {
+    if (!display && mx > knee) {
         float u = (mx - knee) / (1.0 - knee);
         float mapped = knee + (1.0 - knee) * u * (1.0 + u / (white * white)) / (1.0 + u);
         c *= mapped / mx;
@@ -217,6 +301,23 @@ vec3 toSdr(vec3 e, int transfer)
             float u = (m - knee) / (1.0 - knee);
             float mapped = knee + (1.0 - knee) * u * (1.0 + u / (white * white)) / (1.0 + u);
             c *= mapped / m;
+        }
+    } else if (method == 3 || method == 4) {
+        float knee = clamp(fx12.w, 0.3, 0.98);
+        float white = max(1.01, (1000.0 / refWhite - knee) / (1.0 - knee));
+        if (method == 4) {
+            vec3 u = max(c - knee, 0.0) / (1.0 - knee);
+            vec3 mapped = knee + (1.0 - knee) * u * (1.0 + u / (white * white)) / (1.0 + u);
+            c = mix(c, mapped, step(knee, c));
+        } else {
+            float y = luma(c);
+            if (y > knee) {
+                float u = (y - knee) / (1.0 - knee);
+                c *= (knee + (1.0 - knee) * u * (1.0 + u / (white * white)) / (1.0 + u)) / y;
+            }
+            float y2 = luma(c), m = max(c.r, max(c.g, c.b));
+            if (m > 1.0 && y2 < 1.0)
+                c = y2 + (c - y2) * ((1.0 - y2) / (m - y2));
         }
     }
     if (fx13.x < 1.0 && method != 0) {
@@ -637,6 +738,21 @@ void main()
             }
             float edge = smoothstep(fx3.w, fx3.w + max(fx4.x, 0.02), d);
             color.rgb = clamp(color.rgb * (1.0 + fx3.z * edge), 0.0, 1.0);
+        }
+        if (fx15.x != 0.0) {
+            // Color Mode's Style Vignette (styleVignette() in compositor.cpp).
+            float frameAspect = fx4.z / max(fx4.y, 1e-6);
+            vec2 p = lv - fx14.xy;
+            p.x *= mix(1.0, frameAspect, max(fx15.w, 0.0));
+            p *= vec2(exp(-fx14.w * 0.6), exp(fx14.w * 0.6));
+            float ca = cos(fx14.z), sa = sin(fx14.z);
+            p = vec2(ca * p.x + sa * p.y, -sa * p.x + ca * p.y);
+            float pn = 2.0 + max(-fx15.w, 0.0) * 8.0;
+            float d = 2.0 * pow(pow(abs(p.x), pn) + pow(abs(p.y), pn), 1.0 / pn);
+            float edge = smoothstep(fx15.y, fx15.y + max(fx15.z, 0.02), d);
+            edge = pow(edge, 0.5 + 1.5 * (1.0 - fx16.y));
+            vec3 target = vec3(fx15.x < 0.0 ? fx16.x : 1.0 - fx16.x);
+            color.rgb = mix(color.rgb, target, clamp(edge * abs(fx15.x) * fx16.z, 0.0, 1.0));
         }
         if (fx4.w != 0.0) {
             // A Lumetri mask: the grade only where it covers (green of the

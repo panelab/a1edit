@@ -102,28 +102,106 @@ Item {
 
     // A search matches the shown name or a name another editor uses (Audacity's
     // "Noise Reduction" finds DeNoise).
-    function matches(item) {
-        if (badgeFilter && !hasBadges(item))
-            return false
-        if (filter === "" || item.name.toLowerCase().indexOf(filter) >= 0)
-            return true
-        return (item.aliases || []).some(a => a.toLowerCase().indexOf(filter) >= 0)
-    }
+    // Premiere 27's synonyms come with each effect; a typo of a letter
+    // (one wrong, missing or extra, in words of four letters or more)
+    // still finds it, as does the Accelerated filter.
+    property bool acceleratedOnly: prefs.effectsFilterAccelerated === true
     // The Accelerated, 32-bit and YUV filters (the buttons by the search):
     // with any on, only video effects and transitions with every badge
     // turned on show, and no presets or looks.
-    readonly property bool onlyAccelerated: prefs.effectsFilterAccelerated === true
     readonly property bool only32: prefs.effectsFilter32 === true
     readonly property bool onlyYuv: prefs.effectsFilterYuv === true
-    readonly property bool badgeFilter: onlyAccelerated || only32 || onlyYuv
+    readonly property bool badgeFilter: acceleratedOnly || only32 || onlyYuv
     function hasBadges(item) {
-        return (!onlyAccelerated || item.accelerated === true) && (!only32 || item.bits32 === true) && (!onlyYuv || item.yuv === true)
+        return (!acceleratedOnly || item.accelerated === true) && (!only32 || item.bits32 === true) && (!onlyYuv || item.yuv === true)
+    }
+    // The hover preview (Premiere 27): one shared view, shown after a short
+    // rest on an effect or transition; transitions and animated effects
+    // play while it shows, and nothing runs once it hides.
+    property bool previewSource: false
+    property var hovered: null
+    property real hoveredY: 0
+    property real previewAt: 0
+    readonly property bool previewAnimates: !!hovered && (hovered.transition === true || String(hovered.type).startsWith("behavior")
+                                                         || ["lightLeaks", "strobeLightModern"].indexOf(hovered.type) >= 0)
+    readonly property int previewClip: previewSource ? (timeline.selection.find(id => timeline.clipIsVideo(id)) || 0) : 0
+    function hoverItem(item, y) {
+        if (!item || item.folder || item.preset || item.look || (item.video === false)) {
+            hovered = null
+            previewDelay.stop()
+            return
+        }
+        hoveredY = y
+        if (!hovered || hovered.type !== item.type || hovered.transition !== item.transition) {
+            hovered = null
+            pending = item
+            previewAt = 0
+            previewDelay.restart()
+        }
+    }
+    property var pending: null
+    // image://fxpreview for an item at a point of its run (0 to 1).
+    function previewUrl(item, at) {
+        return "image://fxpreview/" + (item.transition === true ? "t" : "e") + "/" + item.type + "/" + Math.round(at * 1000)
+    }
+    // Thumbnails in the rows (Premiere 27): off unless turned on; only
+    // rows in view load theirs, at row size, off the GUI thread.
+    readonly property bool thumbnails: prefs.effectsPanelThumbnails === true
+    // By Task (Premiere 26's layout): video effects in folders for what
+    // they're for (Correct Color, Move and Animate…), Legacy apart.
+    readonly property bool byTask: prefs.effectsPanelByTask === true
+    readonly property var shownCatalog: byTask
+        ? catalog.map(i => i.task ? Object.assign({}, i, { category: "Video Effects/" + i.task }) : i)
+        : catalog
+    Timer { id: previewDelay; interval: 450; onTriggered: panel.hovered = panel.pending }
+    Timer {
+        interval: 110
+        repeat: true
+        running: panel.previewAnimates && previewPopup.visible
+        onTriggered: panel.previewAt = panel.previewAt >= 1 ? 0 : Math.min(1, panel.previewAt + 0.08)
+    }
+    readonly property var filterWords: filter.split(/\s+/).filter(w => w.length > 0)
+    function near(a, b) {
+        // Edit distance of at most one, without building a table.
+        if (Math.abs(a.length - b.length) > 1)
+            return false
+        let i = 0
+        while (i < a.length && i < b.length && a[i] === b[i])
+            ++i
+        if (i === a.length || i === b.length)
+            return true
+        return a.substring(i + 1) === b.substring(i + 1) || a.substring(i + 1) === b.substring(i) || a.substring(i) === b.substring(i + 1)
+    }
+    function wordMatches(word, text) {
+        if (text.indexOf(word) >= 0)
+            return true
+        if (word.length < 4)
+            return false
+        return text.split(/[^a-z0-9]+/).some(t => near(word, t) || (t.length > word.length && near(word, t.substring(0, word.length))))
+    }
+    function exactMatch(item) {
+        const name = item.name.toLowerCase()
+        return name.indexOf(filter) >= 0 || (item.aliases || []).some(a => a.toLowerCase().indexOf(filter) >= 0)
+    }
+    // Typos are forgiven only when nothing matches as typed, so a search
+    // that finds something never fills up with near misses.
+    readonly property bool fuzzy: filter !== "" && !catalog.some(i => exactMatch(i))
+    function matches(item) {
+        if (badgeFilter && !hasBadges(item))
+            return false
+        if (filter === "" || exactMatch(item))
+            return true
+        if (!fuzzy)
+            return false
+        // Every word somewhere in the name or a synonym, typos allowed.
+        const text = [item.name.toLowerCase()].concat((item.aliases || []).map(a => a.toLowerCase())).join(" ")
+        return filterWords.every(w => wordMatches(w, text))
     }
 
     // Flattened tree rows: folders then their items.
     readonly property var rows: {
         const groups = {}
-        for (const item of catalog) {
+        for (const item of shownCatalog) {
             const parts = item.category.split("/")
             const top = parts[0], sub = parts[1] || ""
             groups[top] = groups[top] || {}
@@ -141,8 +219,18 @@ Item {
                     list.push({ folder: false, depth: 1, preset: true, name: p.name, path: p.path, video: p.video,
                                 transition: false, type: "", source: p.source })
         }
+        // Animation Presets (Premiere 25.5): grow, pop, wiggle and light
+        // sweep for titles and logos.
+        const animations = badgeFilter ? [] : library.builtInPresets.filter(p => p.video && (filter === "" || p.name.toLowerCase().indexOf(filter) >= 0))
+        if (animations.length > 0) {
+            list.push({ folder: true, name: qsTr("Animation Presets"), depth: 0, key: "Animation Presets" })
+            if (openFolders["Animation Presets"] !== false || filter !== "")
+                for (const p of animations)
+                    list.push({ folder: false, depth: 1, preset: true, name: p.name, path: p.path, video: true,
+                                transition: false, type: "", source: "" })
+        }
         // Audio Chains: the built-in restoration and speech chains.
-        const chains = badgeFilter ? [] : library.builtInPresets.filter(p => filter === "" || p.name.toLowerCase().indexOf(filter) >= 0)
+        const chains = badgeFilter ? [] : library.builtInPresets.filter(p => !p.video && (filter === "" || p.name.toLowerCase().indexOf(filter) >= 0))
         if (chains.length > 0) {
             list.push({ folder: true, name: qsTr("Audio Chains"), depth: 0, key: "Audio Chains" })
             if (openFolders["Audio Chains"] !== false || filter !== "")
@@ -265,6 +353,14 @@ Item {
                 placeholderText: qsTr("Search effects and presets")
                 onTextChanged: panel.filter = text.toLowerCase()
             }
+            // Preview from Source: the hover preview on the selected clip.
+            IconButton {
+                objectName: "effectsPreviewSource"
+                icon: "film"
+                checked: panel.previewSource
+                tip: qsTr("Preview from Source: show effects on the selected clip at the playhead")
+                onClicked: panel.previewSource = !panel.previewSource
+            }
             // Show only effects that are accelerated, 32-bit or YUV.
             Repeater {
                 model: [
@@ -303,6 +399,20 @@ Item {
                     ToolTip.text: modelData.tip
                 }
             }
+            IconButton {
+                objectName: "effectsThumbnails"
+                icon: "grid"
+                checked: panel.thumbnails
+                tip: qsTr("Show a thumbnail of each effect and transition")
+                onClicked: prefs.set("effectsPanelThumbnails", !panel.thumbnails)
+            }
+            IconButton {
+                objectName: "effectsByTask"
+                icon: "list"
+                checked: panel.byTask
+                tip: qsTr("Group video effects by task")
+                onClicked: prefs.set("effectsPanelByTask", !panel.byTask)
+            }
             IconButton { icon: "folder"; tip: qsTr("Import Premiere Pro presets (.prfpst)"); onClicked: Ui.run("effects.importPremiere") }
             IconButton { icon: "plus"; tip: qsTr("New Custom Bin (Ctrl+/)"); onClicked: panel.newCustomBin() }
         }
@@ -319,7 +429,8 @@ Item {
                 id: entry
                 required property var modelData
                 width: ListView.view.width
-                height: 24
+                readonly property bool showThumb: panel.thumbnails && !modelData.folder && modelData.video === true && !modelData.preset && !modelData.look
+                height: showThumb ? 34 : 24
                 // Only the one row: built-in effects carry no key, so they
                 // are told apart by type, path and name.
                 readonly property bool isPicked: panel.picked !== null && panel.identity(panel.picked) === panel.identity(entry.modelData)
@@ -353,6 +464,16 @@ Item {
                                                      : entry.modelData.preset || entry.modelData.look ? "star" : entry.modelData.transition ? "roll" : "fx"
                         size: entry.modelData.folder ? 10 : 13
                         color: entry.modelData.folder ? Style.textDim : entry.modelData.video ? Style.videoClip : Style.audioClip
+                    }
+                    Image {
+                        objectName: "effectThumb"
+                        visible: entry.showThumb
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 48
+                        height: 27
+                        asynchronous: true
+                        sourceSize: Qt.size(96, 54)
+                        source: entry.showThumb ? panel.previewUrl(entry.modelData, 0.5) : ""
                     }
                     Icon {
                         visible: entry.modelData.folder
@@ -410,6 +531,12 @@ Item {
                     drag.target: entry.modelData.folder ? null : Ui.dragProxy
                     drag.threshold: 6
                     onPositionChanged: (event) => { if (!pressed) Ui.placeDragProxy(this, event.x, event.y); else Ui.followPointer(this, event.x, event.y) }
+                    onContainsMouseChanged: {
+                        if (containsMouse)
+                            panel.hoverItem(entry.modelData, entry.mapToItem(panel, 0, 0).y)
+                        else if (panel.pending === entry.modelData || panel.hovered === entry.modelData)
+                            panel.hoverItem(null, 0)
+                    }
                     onPressed: (event) => Ui.placeDragProxy(this, event.x, event.y)
                     drag.onActiveChanged: {
                         if (drag.active) {
@@ -441,6 +568,46 @@ Item {
                     onDoubleClicked: if (!entry.modelData.folder) panel.apply(entry.modelData)
                 }
             }
+        }
+    }
+    // The hover preview, beside the hovered row.
+    Rectangle {
+        id: previewPopup
+        objectName: "effectsHoverPreview"
+        visible: panel.hovered !== null
+        z: 50
+        width: 204
+        height: previewName.height + 120
+        x: Math.max(4, panel.width - width - 10)
+        y: Math.max(4, Math.min(panel.height - height - 4, panel.hoveredY - height - 4 < 30 ? panel.hoveredY + 28 : panel.hoveredY - height - 4))
+        radius: 4
+        color: Style.panel
+        border.color: Style.border
+        Image {
+            id: previewImage
+            x: 6; y: 6
+            width: 192; height: 108
+            // Built-in previews render off the GUI thread and keep the last
+            // frame up while the next one comes; on the selected clip it's
+            // drawn from the sequence here.
+            asynchronous: true
+            retainWhileLoading: true
+            cache: false
+            source: !previewPopup.visible ? ""
+                    : panel.previewClip > 0
+                      ? timeline.effectPreview(panel.hovered.type, panel.hovered.transition === true, panel.previewClip, program.position,
+                                               panel.previewAnimates ? panel.previewAt : 0.5)
+                      : panel.previewUrl(panel.hovered, panel.previewAnimates ? panel.previewAt : 0.5)
+        }
+        Text {
+            id: previewName
+            x: 6
+            y: 118
+            width: 192
+            text: panel.hovered ? panel.hovered.name + (panel.previewClip > 0 ? qsTr(" on the selected clip") : "") : ""
+            color: Style.textDim
+            font.pixelSize: Style.small
+            elide: Text.ElideRight
         }
     }
 }

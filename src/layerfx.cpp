@@ -5,6 +5,7 @@
 #include "colorlut.h"
 #include "compositor.h"
 #include "effects.h"
+#include "fx_modern.h"
 #include "maskshape.h"
 #include "parallel.h"
 #include "timelinestate.h"
@@ -1218,12 +1219,17 @@ QImage drawLightning(const Effect &e, const Context &c, QSize pixels)
 
 }
 
-bool handles(const QString &type) { return types().contains(type) || bgremove::handles(type) || generators::handles(type); }
+bool handles(const QString &type)
+{
+    return types().contains(type) || bgremove::handles(type) || generators::handles(type) || modernfx::handles(type);
+}
 
 int inputTrack(const Effect &effect, double time)
 {
     if (bgremove::handles(effect.type))
         return bgremove::inputTrack(effect, time);
+    if (modernfx::handles(effect.type))
+        return modernfx::inputTrack(effect, time);
     return effect.type == "lightingEffects" ? int(effect.param("bumpLayer", time)) : 0;
 }
 
@@ -1243,6 +1249,8 @@ QStringList pointKeys(const QString &type)
         {"lightingEffects", {"l1X,l1Y", "l2X,l2Y", "l3X,l3Y", "l4X,l4Y", "l5X,l5Y"}},
         {"vrChroma", {"centerX,centerY"}},
         {"vrGradients", {"p1X,p1Y", "p2X,p2Y", "p3X,p3Y", "p4X,p4Y", "p5X,p5Y"}}};
+    if (modernfx::handles(type))
+        return modernfx::pointKeys(type);
     return points.value(type);
 }
 
@@ -1268,6 +1276,10 @@ void add(QVector<Pass> &passes, const Effect &e, const Context &c)
     }
     if (generators::handles(e.type)) {
         generators::add(passes, e, c);
+        return;
+    }
+    if (modernfx::handles(e.type)) {
+        modernfx::add(passes, e, c);
         return;
     }
     const double t = c.time;
@@ -1576,7 +1588,7 @@ namespace {
 void maskKey(QDataStream &out, const Pass::Mask &mask)
 {
     out << mask.shape << mask.rect << mask.rotation << mask.expansion << mask.feather << mask.opacity << mask.invert << mask.points
-        << mask.handles << mask.layerSize << quint32(mask.more.size());
+        << mask.handles << mask.layerSize << mask.roundness << mask.blend << quint32(mask.more.size());
     for (const Pass::Mask &other : mask.more)
         maskKey(out, other);
 }
@@ -1613,23 +1625,37 @@ QImage drawCoverage(const Pass::Mask &mask, QSize size)
     const QSizeF layer = mask.layerSize.isEmpty() ? QSizeF(size) : mask.layerSize;
     const QRectF box(mask.rect.x() * layer.width(), mask.rect.y() * layer.height(), mask.rect.width() * layer.width(),
                      mask.rect.height() * layer.height());
-    QImage cover = maskshape::coverage(mask.shape, box, mask.rotation, mask.expansion, mask.feather, mask.points, layer, size, mask.handles)
+    QImage cover = maskshape::coverage(mask.shape, box, mask.rotation, mask.expansion, mask.feather, mask.points, layer, size, mask.handles,
+                                       mask.roundness)
                        .convertToFormat(QImage::Format_Grayscale8);
     const double opacity = std::clamp(mask.opacity, 0.0, 1.0);
-    for (int y = 0; y < cover.height(); ++y) {
-        uchar *line = cover.scanLine(y);
-        for (int x = 0; x < cover.width(); ++x) {
-            const int c = mask.invert ? 255 - line[x] : line[x];
-            line[x] = uchar(std::lround(c * opacity));
+    if (mask.invert || opacity < 1) {
+        // Inverted and scaled through a table: a lookup a pixel.
+        uchar table[256];
+        for (int c = 0; c < 256; ++c)
+            table[c] = uchar(std::lround((mask.invert ? 255 - c : c) * opacity));
+        for (int y = 0; y < cover.height(); ++y) {
+            uchar *line = cover.scanLine(y);
+            for (int x = 0; x < cover.width(); ++x)
+                line[x] = table[line[x]];
         }
     }
+    // The masks below join the ones above by their Mask Blend Mode.
     for (const Pass::Mask &other : mask.more) {
-        const QImage add = drawCoverage(other, size);
+        Pass::Mask alone = other;
+        alone.more.clear();
+        const QImage add = drawCoverage(alone, size);
+        const int mode = other.blend;
         for (int y = 0; y < cover.height(); ++y) {
             uchar *line = cover.scanLine(y);
             const uchar *in = add.constScanLine(y);
-            for (int x = 0; x < cover.width(); ++x)
-                line[x] = std::max(line[x], in[x]);
+            if (mode == maskshape::Add) {
+                for (int x = 0; x < cover.width(); ++x)
+                    line[x] = std::max(line[x], in[x]);
+            } else {
+                for (int x = 0; x < cover.width(); ++x)
+                    line[x] = uchar(maskshape::blendCoverage(line[x], in[x], mode));
+            }
         }
     }
     return cover;
@@ -1727,6 +1753,8 @@ void readSlot(const Effect &effect, int slot, double time, QSizeF layerSize, Pas
     mask->opacity = effect.param(key("Opacity"), time) / 100;
     mask->rotation = effect.param(key("Rotation"), time);
     mask->invert = effect.param(key("Invert"), time) >= 0.5;
+    mask->roundness = std::max(0.0, effect.param(key("Roundness"), time));
+    mask->blend = std::clamp(int(std::lround(effect.param(key("Blend"), time))), 0, 3);
     mask->layerSize = layerSize;
     if (mask->shape >= maskshape::Polygon) {
         const QString text = effect.strings.value(key("Points")).toString();
@@ -1773,15 +1801,21 @@ void apply(QImage &image, const QVector<Pass> &passes)
         next.w = current.w;
         next.h = current.h;
         next.px.resize(current.px.size());
-        const QImage cover = pass.channels.isEmpty() ? QImage() : channelCoverage(pass, QSize(current.w, current.h));
+        static_assert(sizeof(V4) == 4 * sizeof(float), "an Img is RGBA floats");
+        if (modernfx::isModernKind(pass.kind))
+            modernfx::run(pass, &current.px[0].x, current.w, current.h, picture.isNull() ? nullptr : &overlay.px[0].x, &next.px[0].x);
+        const QImage cover = pass.channels.isEmpty() || modernfx::isModernKind(pass.kind)
+                                 ? QImage()
+                                 : channelCoverage(pass, QSize(current.w, current.h));
         const Runner runner{pass, current, picture.isNull() ? nullptr : &overlay, pass.p,
                             float(current.w) / std::max(1, current.h), {1.0f / current.w, 1.0f / current.h},
                             pass.original && !before.px.empty() ? &before : nullptr, &cover};
-        parallelFor(current.h, qint64(current.w) * current.h, [&](int first, int last) {
-            for (int y = first; y < last; ++y)
-                for (int x = 0; x < current.w; ++x)
-                    next.px[size_t(y) * current.w + x] = runner.run({(x + 0.5f) / current.w, (y + 0.5f) / current.h});
-        });
+        if (!modernfx::isModernKind(pass.kind))
+            parallelFor(current.h, qint64(current.w) * current.h, [&](int first, int last) {
+                for (int y = first; y < last; ++y)
+                    for (int x = 0; x < current.w; ++x)
+                        next.px[size_t(y) * current.w + x] = runner.run({(x + 0.5f) / current.w, (y + 0.5f) / current.h});
+            });
         if (pass.intermediate) {
             // The GPU keeps what passes between the two passes in 8 bits.
             for (V4 &c : next.px)

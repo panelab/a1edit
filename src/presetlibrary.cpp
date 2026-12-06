@@ -15,9 +15,13 @@
 #include <QFontDatabase>
 #include <QHash>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
+#include <QPainter>
 #include <QUrl>
+#include <QDesktopServices>
 #include <QRegularExpression>
+#include <QUrl>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QXmlStreamReader>
@@ -33,6 +37,63 @@ PresetLibrary::PresetLibrary(Timeline *timeline, const QString &directory, QObje
 QString PresetLibrary::presetDir() const { return m_directory + "/presets"; }
 QString PresetLibrary::templateDir() const { return m_directory + "/templates"; }
 QString PresetLibrary::lookDir() const { return m_directory + "/looks"; }
+QString PresetLibrary::stylePresetDir() const { return m_directory + "/style-presets"; }
+
+QVariantList PresetLibrary::stylePresets() const
+{
+    QVariantList out;
+    const QDir dir(stylePresetDir());
+    for (const QFileInfo &info : dir.entryInfoList({"*.json"}, QDir::Files, QDir::Name)) {
+        const QJsonObject json = readJson(info.filePath());
+        if (json.value("kind").toString() != "colorStyle")
+            continue;
+        QVariantMap entry = json.toVariantMap();
+        entry.insert("path", info.filePath());
+        out.append(entry);
+    }
+    return out;
+}
+
+QString PresetLibrary::saveStylePreset(const QString &name, const QString &category, const QVariantMap &style)
+{
+    if (name.trimmed().isEmpty())
+        return {};
+    const QString path = fileNameFor(stylePresetDir(), name);
+    QJsonObject json = QJsonObject::fromVariantMap(style);
+    json.insert("kind", "colorStyle");
+    json.insert("name", name.trimmed());
+    json.insert("category", category.trimmed().isEmpty() ? tr("My Styles") : category.trimmed());
+    if (!writeJson(path, json))
+        return {};
+    emit changed();
+    return path;
+}
+
+bool PresetLibrary::deleteStylePreset(const QString &path)
+{
+    if (!path.startsWith(stylePresetDir()) || !QFile::remove(path))
+        return false;
+    emit changed();
+    return true;
+}
+
+bool PresetLibrary::renameStylePreset(const QString &path, const QString &name)
+{
+    if (!path.startsWith(stylePresetDir()) || name.trimmed().isEmpty())
+        return false;
+    QJsonObject json = readJson(path);
+    json.insert("name", name.trimmed());
+    if (!writeJson(path, json))
+        return false;
+    emit changed();
+    return true;
+}
+
+void PresetLibrary::revealStylePresets() const
+{
+    QDir().mkpath(stylePresetDir());
+    QDesktopServices::openUrl(QUrl::fromLocalFile(stylePresetDir()));
+}
 
 // The Lumetri Presets subfolder a built-in look belongs in, from its
 // file name: cinematic-, filmstock-, speedlook- and technical- files, and
@@ -183,6 +244,7 @@ namespace {
 struct BuiltInChain {
     const char *key, *name, *description;
     QList<QPair<const char *, QList<QPair<const char *, double>>>> effects;
+    bool video = false;
 };
 
 const QList<BuiltInChain> &builtInChains()
@@ -223,6 +285,32 @@ const QList<BuiltInChain> &builtInChains()
           {"lowpass", {{"cutoff", 4000}, {"slope", 3}}},
           {"denoise", {{"amount", 40}}},
           {"compressor", {{"threshold", -28}, {"ratio", 4}, {"knee", 6}, {"attack", 3}, {"release", 100}, {"autoMakeup", 1}}}}},
+        // Premiere 25.5's animation presets for titles and logos: timed
+        // effects, so they fit any clip length with no keyframes to move.
+        {"animGrowIn", QT_TRANSLATE_NOOP("PresetLibrary", "Grow In"),
+         QT_TRANSLATE_NOOP("PresetLibrary", "Scales up from nothing as the clip starts, easing out."),
+         {{"behaviorGrow", {{"length", 0.6}, {"amount", 0}, {"easing", 2}}}}, true},
+        {"animPopIn", QT_TRANSLATE_NOOP("PresetLibrary", "Pop In"),
+         QT_TRANSLATE_NOOP("PresetLibrary", "Springs in with a little overshoot."),
+         {{"behaviorPop", {{"length", 0.5}, {"overshoot", 40}}}}, true},
+        {"animShrinkOut", QT_TRANSLATE_NOOP("PresetLibrary", "Shrink Out"),
+         QT_TRANSLATE_NOOP("PresetLibrary", "Scales down to nothing as the clip ends."),
+         {{"behaviorShrink", {{"edge", 1}, {"length", 0.6}, {"amount", 0}, {"easing", 1}}}}, true},
+        {"animSlideIn", QT_TRANSLATE_NOOP("PresetLibrary", "Slide In"),
+         QT_TRANSLATE_NOOP("PresetLibrary", "Glides in from the left and settles."),
+         {{"behaviorMove", {{"length", 0.8}, {"fromX", -400}, {"easing", 2}}}, {"behaviorFade", {{"length", 0.4}}}}, true},
+        {"animWiggle", QT_TRANSLATE_NOOP("PresetLibrary", "Wiggle"),
+         QT_TRANSLATE_NOOP("PresetLibrary", "Lively random motion for as long as the clip runs."),
+         {{"behaviorWiggle", {{"length", 3600}, {"frequency", 3}, {"position", 12}, {"rotation", 3}}}}, true},
+        {"animLightSweep", QT_TRANSLATE_NOOP("PresetLibrary", "Light Sweep"),
+         QT_TRANSLATE_NOOP("PresetLibrary", "A band of light crosses the title once, shortly after it appears."),
+         {{"lightSweepFx", {{"mode", 1}, {"delay", 0.3}, {"duration", 0.9}}}}, true},
+        {"animPopSweep", QT_TRANSLATE_NOOP("PresetLibrary", "Pop and Sweep"),
+         QT_TRANSLATE_NOOP("PresetLibrary", "Pops in, then a light sweep runs across it."),
+         {{"behaviorPop", {{"length", 0.5}, {"overshoot", 40}}}, {"lightSweepFx", {{"mode", 1}, {"delay", 0.55}, {"duration", 0.8}}}}, true},
+        {"animFadeInOut", QT_TRANSLATE_NOOP("PresetLibrary", "Fade In and Out"),
+         QT_TRANSLATE_NOOP("PresetLibrary", "Fades in at the start and out at the end."),
+         {{"behaviorFade", {{"length", 0.5}}}, {"behaviorFade", {{"edge", 1}, {"length", 0.5}}}}, true},
     };
     return chains;
 }
@@ -260,7 +348,7 @@ QVariantList PresetLibrary::builtInPresets() const
             if (const EffectDef *def = effects::find(QString::fromLatin1(effect.first)))
                 names.append(def->name);
         list.append(QVariantMap{{"name", QCoreApplication::translate("PresetLibrary", chain.name)},
-                                {"path", QStringLiteral("builtin:") + QLatin1String(chain.key)}, {"video", false}, {"effects", names},
+                                {"path", QStringLiteral("builtin:") + QLatin1String(chain.key)}, {"video", chain.video}, {"effects", names},
                                 {"source", QString()}, {"type", QStringLiteral("scale")}, {"builtIn", true},
                                 {"description", QCoreApplication::translate("PresetLibrary", chain.description)}});
     }
@@ -324,10 +412,18 @@ QVariantList PresetLibrary::templates() const
             const QJsonObject json = readJson(path);
             if (local && json.value("layers").toArray().isEmpty())
                 continue;
+            QStringList keywords;
+            for (const QJsonValue k : json.value("keywords").toArray())
+                keywords.append(k.toString());
+            const bool builtIn = path.startsWith(":");
             list.append(QVariantMap{{"name", json.value("name").toString(QFileInfo(path).completeBaseName())},
-                                    {"path", path}, {"builtIn", path.startsWith(":")},
+                                    {"path", path}, {"builtIn", builtIn},
                                     {"description", json.value("description").toString()},
                                     {"seconds", json.value("seconds").toDouble(5)},
+                                    {"keywords", keywords},
+                                    // Sort by Date and Type: when it was saved, and where it lives.
+                                    {"modified", builtIn ? 0.0 : double(QFileInfo(path).lastModified().toMSecsSinceEpoch())},
+                                    {"type", builtIn ? 0 : local ? 2 : 1},
                                     {"folder", local ? directory : QString()}});
         }
     }
@@ -335,6 +431,103 @@ QVariantList PresetLibrary::templates() const
 }
 
 QString PresetLibrary::templateFoldersFile() const { return m_directory + "/template-folders.json"; }
+QString PresetLibrary::localStylesFile() const { return m_directory + "/local-styles.json"; }
+
+QJsonArray PresetLibrary::readLocalStyles() const
+{
+    return readJson(localStylesFile()).value("styles").toArray();
+}
+
+QVariantList PresetLibrary::localStyles() const
+{
+    QVariantList out;
+    for (const QJsonValue v : readLocalStyles())
+        out.append(QVariantMap{{"name", v.toObject().value("name").toString()}});
+    return out;
+}
+
+bool PresetLibrary::saveLocalStyle(int styleId)
+{
+    const auto &styles = m_timeline->state().textStyles;
+    const auto it = std::find_if(styles.begin(), styles.end(), [styleId](const TimelineState::TextStyle &s) { return s.id == styleId; });
+    if (it == styles.end())
+        return false;
+    QJsonArray list;
+    for (const QJsonValue v : readLocalStyles())
+        if (v.toObject().value("name").toString() != it->name)
+            list.append(v);
+    list.append(QJsonObject{{"name", it->name}, {"look", effectToJson(it->look)}});
+    if (!writeJson(localStylesFile(), QJsonObject{{"styles", list}}))
+        return false;
+    emit localStylesChanged();
+    emit message(tr("Saved %1 to Local Styles.").arg(it->name));
+    return true;
+}
+
+int PresetLibrary::useLocalStyle(int index, int clipId, const QVariantList &indexes)
+{
+    const QJsonArray list = readLocalStyles();
+    if (index < 0 || index >= list.size())
+        return 0;
+    const QJsonObject entry = list[index].toObject();
+    const int styleId = m_timeline->importTextStyle(entry.value("name").toString(), effectFromJson(entry.value("look").toObject()));
+    if (styleId && clipId && !indexes.isEmpty())
+        m_timeline->setLayerTextStyle(clipId, indexes, styleId);
+    return styleId;
+}
+
+bool PresetLibrary::deleteLocalStyle(int index)
+{
+    QJsonArray list = readLocalStyles();
+    if (index < 0 || index >= list.size())
+        return false;
+    list.removeAt(index);
+    if (!writeJson(localStylesFile(), QJsonObject{{"styles", list}}))
+        return false;
+    emit localStylesChanged();
+    return true;
+}
+
+QString PresetLibrary::textStyleThumbnail(int styleId)
+{
+    const auto &styles = m_timeline->state().textStyles;
+    const auto it = std::find_if(styles.begin(), styles.end(), [styleId](const TimelineState::TextStyle &s) { return s.id == styleId; });
+    if (it == styles.end())
+        return {};
+    Effect sample = effects::make("text");
+    for (auto p = it->look.params.begin(); p != it->look.params.end(); ++p)
+        sample.params[p.key()] = p.value();
+    for (auto s = it->look.strings.begin(); s != it->look.strings.end(); ++s)
+        sample.strings[s.key()] = s.value();
+    sample.strings["text"] = QStringLiteral("Aa");
+    sample.params["size"].value = 100;
+    sample.params["x"].value = 0;
+    sample.params["y"].value = 0;
+    sample.params["scale"].value = 100;
+    sample.params["rotation"].value = 0;
+    sample.params["opacity"].value = 100;
+    const QByteArray json = QJsonDocument(effectToJson(sample)).toJson(QJsonDocument::Compact);
+    const QString dir = apppaths::writable(QStandardPaths::GenericCacheLocation) + "/a1edit/style-thumbs";
+    const QString file = dir + "/" + QString::number(qHash(json), 16) + ".png";
+    if (QFileInfo::exists(file))
+        return QUrl::fromLocalFile(file).toString();
+    // Drawn on a 400 x 200 frame, then cropped to what it covers, 40 x 22.
+    const QImage frame = Compositor::renderGraphic({sample}, 0, 1, QSize(400, 200));
+    if (frame.isNull())
+        return {};
+    QImage thumb(40, 22, QImage::Format_ARGB32_Premultiplied);
+    thumb.fill(Qt::transparent);
+    {
+        QPainter p(&thumb);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        const QRect used = QRect(100, 40, 200, 120);
+        p.drawImage(QRect(QPoint(), thumb.size()), frame, used);
+    }
+    QDir().mkpath(dir);
+    if (!thumb.save(file))
+        return {};
+    return QUrl::fromLocalFile(file).toString();
+}
 
 QStringList PresetLibrary::templateFolders() const
 {
@@ -478,10 +671,13 @@ int PresetLibrary::insertTemplate(const QString &path, qint64 frame)
     // they play the same at any frame rate.
     if (json.value("keySeconds").toBool())
         layers = scaleKeyTimes(layers, fps);
-    return m_timeline->addGraphic(layers, frame, frames, json.value("name").toString());
+    // Marked as from a template: Essential Graphics opens its layer groups
+    // folded (Premiere 25's templates show their groups collapsed).
+    return m_timeline->addGraphic(layers, frame, frames, json.value("name").toString(),
+                                  {{"template", json.value("name").toString(QFileInfo(path).completeBaseName())}});
 }
 
-QString PresetLibrary::templateThumbnail(const QString &path)
+QString PresetLibrary::templateThumbnail(const QString &path, double point)
 {
     const QFileInfo info(path);
     if (!info.exists())
@@ -490,7 +686,8 @@ QString PresetLibrary::templateThumbnail(const QString &path)
     const QSize size = QSize(std::max(16, sequence.width), std::max(16, sequence.height)).scaled(320, 180, Qt::KeepAspectRatio);
     const QString dir = apppaths::writable(QStandardPaths::GenericCacheLocation) + "/a1edit/template-thumbs";
     const QString key = QString::number(qHash(path + "|" + info.lastModified().toString(Qt::ISODateWithMs) + "|"
-                                              + QString::number(size.width()) + "x" + QString::number(size.height())), 16);
+                                              + QString::number(size.width()) + "x" + QString::number(size.height())
+                                              + (point >= 0 ? "@" + QString::number(std::clamp(point, 0.0, 1.0), 'f', 3) : QString())), 16);
     const QString file = dir + "/" + key + ".png";
     if (QFileInfo::exists(file))
         return QUrl::fromLocalFile(file).toString();
@@ -519,11 +716,61 @@ QString PresetLibrary::templateThumbnail(const QString &path)
             clip->effects.insert(at++, effect);
     }
     Compositor compositor(RenderOptions{false});
-    const QImage graphic = Compositor::flatten(compositor.layers(state, frames * 2 / 3, double(size.width()) / std::max(1, state.width)), size);
+    const qint64 frame = point >= 0 ? std::min(frames - 1, qint64(std::clamp(point, 0.0, 1.0) * frames)) : frames * 2 / 3;
+    const QImage graphic = Compositor::flatten(compositor.layers(state, frame, double(size.width()) / std::max(1, state.width)), size);
     QDir().mkpath(dir);
     if (graphic.isNull() || !graphic.save(file))
         return {};
     return QUrl::fromLocalFile(file).toString();
+}
+
+bool PresetLibrary::setTemplateKeywords(const QString &path, const QStringList &keywords)
+{
+    if (path.startsWith(":") || !QFileInfo(path).isFile())
+        return false;
+    QJsonObject json = readJson(path);
+    if (json.value("layers").toArray().isEmpty())
+        return false;
+    QJsonArray list;
+    QStringList seen;
+    for (const QString &k : keywords)
+        if (const QString word = k.trimmed(); !word.isEmpty() && !seen.contains(word, Qt::CaseInsensitive)) {
+            seen.append(word);
+            list.append(word.left(60));
+        }
+    if (list.isEmpty())
+        json.remove("keywords");
+    else
+        json.insert("keywords", list);
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return false;
+    file.write(QJsonDocument(json).toJson());
+    const bool ok = file.commit();
+    emit changed();
+    return ok;
+}
+
+QString PresetLibrary::copyTemplate(const QString &path, const QString &folder, bool move)
+{
+    const QString target = folder.isEmpty() ? templateDir() : folder;
+    if (!folder.isEmpty() && !templateFolders().contains(folder))
+        return {};
+    if (!QFileInfo(path).isFile() || QFileInfo(path).absolutePath() == QFileInfo(target).absoluteFilePath())
+        return {};
+    QDir().mkpath(target);
+    const QFileInfo info(path);
+    // A free name: "Lower Third.json", then "Lower Third 2.json"...
+    QString dest = target + "/" + info.fileName();
+    for (int n = 2; QFileInfo::exists(dest); ++n)
+        dest = target + "/" + info.completeBaseName() + " " + QString::number(n) + "." + info.suffix();
+    if (!QFile::copy(path, dest))
+        return {};
+    QFile(dest).setPermissions(QFile(dest).permissions() | QFileDevice::WriteOwner);
+    if (move && !path.startsWith(":"))
+        QFile::remove(path);
+    emit changed();
+    return dest;
 }
 
 bool PresetLibrary::deleteTemplate(const QString &path)

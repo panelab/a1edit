@@ -43,6 +43,9 @@ struct MediaInfo {
     static void setInterpretedRate(const QString &path, int num, int den);
     // Preferences > Media > Indeterminate Media Timebase.
     static void setIndeterminateRate(int num, int den);
+    // A Broadcast WAV time reference (samples since midnight) as a
+    // non-drop timecode counted at `fps`'s nominal rate.
+    static QString timecodeFromSamples(qint64 samples, int sampleRate, double fps);
     // Assumed rate over the file's own: below 1 plays slower.
     static double interpretation(const QString &path);
     // The file's own frame rate as probed (before Interpret Footage), 0 if

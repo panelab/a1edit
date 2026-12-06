@@ -1,6 +1,7 @@
 [
  {"wait": 1500},
  {"eval": "const id = timeline.topVideoClipAt(30); program.seek(30); timeline.selectIds([id]); Ui.tool = 'opacityPen'; const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const ov = all(programPanel, o => o.objectName === 'maskOverlay', [])[0]; const at = (u, v) => { const q = ov.mapToItem(null, 0, 0); const c = ov.toView(u, v); return [q.x + c.x, q.y + c.y] }; Ui.transitionClipboard = { id: id, ov: ov, at: at }; true"},
+ {"eval": "const id0 = timeline.topVideoClipAt(program.position); effectControlsPanel.selectedEffect = { clipId: id0, index: timeline.clip(id0).effects.findIndex(e => e.type === 'opacity') }; true", "note": "Opacity picked in Effect Controls: the mask tools draw on it (Premiere 26)"},
  {"wait": 300},
  {"eval": "const C = Ui.transitionClipboard; C.ov.geo = timeline.layerGeometry(C.id, 30); C.p = [C.at(0.3, 0.3), C.at(0.7, 0.3), C.at(0.7, 0.7), C.at(0.3, 0.7)]; C.pull = C.at(0.7, 0.45); true"},
  {"click": "Ui.transitionClipboard.p[0]"},

@@ -26,6 +26,13 @@ Item {
     signal rightClicked()
     signal pressAndHold()
 
+    // Screen readers: a button named by its tooltip (or label, or glyph).
+    Accessible.role: Accessible.Button
+    Accessible.name: tip !== "" ? tip : text !== "" ? text : icon
+    Accessible.checkable: chip || segment
+    Accessible.checked: checked
+    Accessible.onPressAction: clicked()
+
     // A labelled button: 10 px each side, the glyph 5 px from its label.
     implicitWidth: text ? label.implicitWidth + (icon ? iconSize + 5 : 0) + 20 : (chip ? 28 : 26)
     implicitHeight: chip ? 28 : 24
@@ -50,7 +57,7 @@ Item {
                : button.flat ? "transparent" : Style.raised
         border.width: button.flat || button.chip ? 0 : 1
         border.color: Style.fieldBorder
-        Behavior on color { ColorAnimation { duration: 80 } }
+        Behavior on color { ColorAnimation { duration: Style.motion(80) } }
     }
     // On whole pixels, so glyphs stay crisp and line up from button to button.
     Row {

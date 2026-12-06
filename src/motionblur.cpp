@@ -101,6 +101,16 @@ Pose pose(const Clip &clip, double time, double seconds, double fps, int parts)
     return p;
 }
 
+Layer::Sample poseChange(const TimelineState &state, const Clip &clip, double frame, double time, double offset)
+{
+    const double fps = state.fps();
+    const double seconds = (frame - clip.start) / fps;
+    const int parts = MotionPart | TransformPart | BehaviorPart;
+    const Pose base = pose(clip, time, seconds, fps, parts);
+    const double then = time + (clip.sourceAt(frame + offset) - clip.sourceAt(frame));
+    return sampleFrom(base, pose(clip, then, seconds + offset / fps, fps, parts));
+}
+
 int adaptiveCount(double travel, int minimum, int limit)
 {
     if (!(travel >= 0.5))

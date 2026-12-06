@@ -24,6 +24,13 @@ class PresetLibrary : public QObject {
     // Local template folders (Essential Graphics' Browse > Local Templates
     // Folder): templates read in place from folders of my choosing.
     Q_PROPERTY(QStringList templateFolders READ templateFolders NOTIFY changed)
+    // Color Mode's Style Presets I saved: [{name, category, path, modules,
+    // values, lookPath}], each a JSON file in stylePresetFolder.
+    Q_PROPERTY(QVariantList stylePresets READ stylePresets NOTIFY changed)
+    Q_PROPERTY(QString stylePresetFolder READ stylePresetDir CONSTANT)
+    // Local Styles (Premiere 26): text styles kept outside any project, for
+    // use in every project: [{name}], in the order saved.
+    Q_PROPERTY(QVariantList localStyles READ localStyles NOTIFY localStylesChanged)
 
 public:
     explicit PresetLibrary(Timeline *timeline, const QString &directory = {}, QObject *parent = nullptr);
@@ -60,7 +67,15 @@ public:
     // Graphics Templates panel: a still of the template partway through, at
     // the sequence's shape, as a file URL (cached by the template's path and
     // date). Empty when it can't be drawn.
-    Q_INVOKABLE QString templateThumbnail(const QString &path);
+    // `at` (0..1) picks another point in it: the panel's hover animation.
+    Q_INVOKABLE QString templateThumbnail(const QString &path, double at = -1);
+    // A template's keywords (searched with its name), written into the file;
+    // built-in templates can't be changed.
+    Q_INVOKABLE bool setTemplateKeywords(const QString &path, const QStringList &keywords);
+    // Copies (or moves) a template into My Templates ("") or a local
+    // templates folder; returns the new path, empty on failure. Built-in
+    // templates copy but don't move.
+    Q_INVOKABLE QString copyTemplate(const QString &path, const QString &folder, bool move);
     // Export As Motion Graphics Template: a graphic in A1Edit's own
     // template format (.pgt, JSON: layers with keyframes in seconds, the
     // fonts it needs), and Install Motion Graphics Template, which checks
@@ -81,6 +96,14 @@ public:
     // beside Premiere's .prfpst.
     Q_INVOKABLE bool exportPresetPack(const QString &path, const QStringList &presetPaths = {});
     Q_INVOKABLE QString importPresetPack(const QString &path);
+    QVariantList stylePresets() const;
+    // Saves a Style operation's modules and values ({modules, values,
+    // lookPath}) as a preset; returns its file.
+    Q_INVOKABLE QString saveStylePreset(const QString &name, const QString &category, const QVariantMap &style);
+    Q_INVOKABLE bool deleteStylePreset(const QString &path);
+    Q_INVOKABLE bool renameStylePreset(const QString &path, const QString &name);
+    // Opens the folder in the file manager (Manage Style Presets).
+    Q_INVOKABLE void revealStylePresets() const;
 
     // The parsing half of the importer, without saving: for tests.
     struct Imported {
@@ -90,7 +113,22 @@ public:
     };
     static QList<Imported> parsePremierePresets(const QByteArray &xml, double fps);
 
+    QVariantList localStyles() const;
+    // Saves this project's text style to Local Styles (one of that name is
+    // replaced).
+    Q_INVOKABLE bool saveLocalStyle(int styleId);
+    // Brings Local Style `index` into the project (Timeline::importTextStyle)
+    // and links the text layers `indexes` of graphic `clipId` to it (none:
+    // just adds it). Returns the project style's id, 0 on failure.
+    Q_INVOKABLE int useLocalStyle(int index, int clipId = 0, const QVariantList &indexes = {});
+    Q_INVOKABLE bool deleteLocalStyle(int index);
+    // A small picture of a text style ("Aa" in its font, fill, stroke and
+    // shadow) for the style dropdown, as a file URL, cached on disk by the
+    // look. `styleId` is a project style; empty when it can't be drawn.
+    Q_INVOKABLE QString textStyleThumbnail(int styleId);
+
 signals:
+    void localStylesChanged();
     void changed();
     void message(const QString &text);
 
@@ -98,8 +136,11 @@ private:
     QString presetDir() const;
     QString templateDir() const;
     QString lookDir() const;
+    QString stylePresetDir() const;
     QString customBinsFile() const;
     QString templateFoldersFile() const;
+    QString localStylesFile() const;
+    QJsonArray readLocalStyles() const;
     bool writeCustomBins(const QJsonArray &bins);
     static QJsonObject readJson(const QString &path);
     static bool writeJson(const QString &path, const QJsonObject &json);

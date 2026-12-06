@@ -91,7 +91,7 @@ VideoDecoder::VideoDecoder(const QString &path, bool hardware)
         width = width * sar.num / sar.den;
     m_display = QSize(qMax(2, int(width + 0.5)), qMax(2, par->height));
     const QString demuxer = QString::fromUtf8(m_format->iformat->name);
-    m_still = demuxer.startsWith("image2") || demuxer.endsWith("_pipe") || stream->nb_frames == 1;
+    m_still = demuxer.startsWith("image2") || demuxer.endsWith("_pipe") || demuxer == "ico" || stream->nb_frames == 1;
     if (m_rotation == 0 && m_still)
         m_rotation = ff::exifRotation(m_path);
     if (m_rotation == 90 || m_rotation == 270)
@@ -304,9 +304,18 @@ bool VideoDecoder::position(qint64 us)
 
     if (m_still) {
         if (!m_hasCur) {
-            seek(0);
+            // The image2 demuxer can't seek back over a single file (Targa,
+            // SGI...), but the probe's packet is still queued: read that
+            // first, and seek only if it didn't decode.
             qint64 at = 0;
-            m_hasCur = decodeInto(m_cur, &at);
+            if (!m_stillTried) {
+                m_stillTried = true;
+                m_hasCur = decodeInto(m_cur, &at);
+            }
+            if (!m_hasCur) {
+                seek(0);
+                m_hasCur = decodeInto(m_cur, &at);
+            }
             m_curUs = 0;
         }
         return m_hasCur;
@@ -648,13 +657,19 @@ VideoFramePtr VideoDecoder::normalize()
     }
     // Color Management > Preserve RGB: no input color management at all,
     // HDR and log files taken as the plain values they hold.
-    if (m_logOverride == colorpipe::PreserveRgb) {
+    if (m_logOverride == colorpipe::PreserveRgb || colorpipe::options().passthrough) {
         result->transfer = VideoFrame::Sdr;
+    } else if (m_logOverride >= 0) {
+        // An override says what the file is, whatever its tags: HDR files
+        // too (Rec. 709 takes a mistagged one as SDR).
+        result->transfer = m_logOverride;
+        if (colorpipe::uses601(m_logOverride))
+            result->colorspace = 601;
+        else if (src->colorspace == AVCOL_SPC_UNSPECIFIED
+                 && (m_logOverride == colorpipe::Rec2020Scene || m_logOverride == colorpipe::Rec2100HlgScene || m_logOverride == colorpipe::Rec2100PqScene))
+            result->colorspace = 2020;
     } else if (result->transfer == VideoFrame::Sdr) {
-        if (m_logOverride >= 0) {
-            if (m_logOverride > 0)
-                result->transfer = m_logOverride;
-        } else if (colorpipe::options().manageLog) {
+        if (colorpipe::options().manageLog) {
             if (m_logTransfer < 0)
                 m_logTransfer = colorpipe::logTransferFor(m_path);
             if (m_logTransfer > 0)
@@ -833,6 +848,35 @@ void toSdrFromLight(float l[3], const ToneMap &map)
             for (float &v : c)
                 v *= mapped / m;
         }
+    } else if (map.method == ToneMap::HuePreserve || map.method == ToneMap::ByChannel) {
+        const float knee = std::clamp(map.knee, 0.3f, 0.98f);
+        const float white = std::max(1.01f, (kPeak / kReferenceWhite - knee) / (1.0f - knee));
+        auto roll = [&](float v) {
+            if (v <= knee)
+                return v;
+            const float u = (v - knee) / (1.0f - knee);
+            return knee + (1.0f - knee) * u * (1.0f + u / (white * white)) / (1.0f + u);
+        };
+        if (map.method == ToneMap::ByChannel) {
+            for (float &v : c)
+                v = roll(v);
+        } else {
+            // Luminance rolls off and every channel follows it; what still
+            // passes white goes toward the color's own luminance.
+            const float y = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+            if (y > knee) {
+                const float s = roll(y) / y;
+                for (float &v : c)
+                    v *= s;
+            }
+            const float y2 = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+            const float m = std::max({c[0], c[1], c[2]});
+            if (m > 1 && y2 < 1) {
+                const float t = (1 - y2) / (m - y2);
+                for (float &v : c)
+                    v = y2 + (v - y2) * t;
+            }
+        }
     } // Clip: whatever passes white is cut there.
     if (map.highlightSat < 1 && map.method != ToneMap::Clip) {
         // Highlight Saturation: the rolled-off top end toward white.
@@ -967,6 +1011,19 @@ void sdrImageToHdr(uchar *data, qsizetype pixels, int transfer, float white)
     });
 }
 
+}
+
+int hdr::toneMapMethod(const QString &name)
+{
+    if (name == QLatin1String("clip"))
+        return ToneMap::Clip;
+    if (name == QLatin1String("filmic"))
+        return ToneMap::Filmic;
+    if (name == QLatin1String("hue"))
+        return ToneMap::HuePreserve;
+    if (name == QLatin1String("channel"))
+        return ToneMap::ByChannel;
+    return ToneMap::Neutral;
 }
 
 QImage VideoFrame::toImage(QSize maxSize, const hdr::ToneMap &map) const

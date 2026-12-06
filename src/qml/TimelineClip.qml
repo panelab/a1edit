@@ -62,6 +62,8 @@ Item {
     required property bool inView
     required property int transInLead
     required property int transOutLead
+    required property var shortfallIn
+    required property var shortfallOut
     // Typed, so its properties (ppf, viewLeft...) are looked up once, not by name on every zoom step.
     property Item panel // the TimelinePanel; typed as it, the panel and this file load each other in a cycle
 
@@ -72,9 +74,20 @@ Item {
                                      && (panel.trimId === clipId
                                          || (panel.trimLink !== 0 && link === panel.trimLink && timeline.linkedSelection))
     readonly property real delta: panel.dragFrames
+    // Live Ripple Edit: carried along by a ripple trim while it's dragged;
+    // decided once as the drag starts, so only these clips read the delta.
+    readonly property bool rippling: panel.rippleFollowers[clipId] === true
     readonly property real shownStart: start + (moving || (inGroup && panel.dragMode === "slide") ? delta : 0)
                                        + (trimming && panel.trimHead && panel.dragMode !== "ripple" ? delta : 0)
+                                       + (rippling ? (panel.trimHead ? -delta : delta) : 0)
     readonly property real shownLength: length + (trimming ? (panel.trimHead ? -delta : delta) : 0)
+    // What the drawn sound starts from and how fast it plays while an edit
+    // is dragged, so the waveform follows a trim, ripple, roll, rate
+    // stretch or slip live instead of sliding with the edge. Clips not
+    // being edited short-circuit and don't read the drag at all.
+    readonly property real shownInUs: inUs + (trimming && panel.trimHead && panel.dragMode !== "stretch" ? delta * usPerFrame * speed : 0)
+                                      + (panel.dragMode === "slip" && inGroup ? delta * usPerFrame : 0)
+    readonly property real shownSpeed: trimming && panel.dragMode === "stretch" ? speed * length / Math.max(1, shownLength) : speed
     readonly property int shownRow: {
         if (!moving || isVideo !== panel.dragVideo)
             return row
@@ -236,7 +249,7 @@ Item {
                     readonly property real thumbWidth: Math.max(8, thumbHeight * 16 / 9)
                     readonly property int first: Math.floor(clipItem.visLeft / thumbWidth)
                     readonly property int last: Math.ceil(clipItem.visRight / thumbWidth)
-                    function usAt(x) { return Math.round(clipItem.inUs + x / panel.ppf * clipItem.usPerFrame * clipItem.speed) }
+                    function usAt(x) { return Math.round(clipItem.inUs + x / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed) }
                     function url(us) { return "image://thumb/" + us + "/" + encodeURIComponent(clipItem.path) }
                     visible: shown
                     anchors.fill: parent
@@ -303,8 +316,8 @@ Item {
                     width: clipItem.visRight - clipItem.visLeft
                     height: (clipItem.height - clipItem.headerHeight - 2) / (view === "multi" ? 2 : 1)
                     path: visible ? clipItem.path : ""
-                    startUs: clipItem.inUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.speed
-                    endUs: clipItem.inUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.speed
+                    startUs: clipItem.shownInUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed
+                    endUs: clipItem.shownInUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed
                     scale: typeof prefs === "undefined" ? "log" : prefs.spectrogramScale
                     scheme: typeof prefs === "undefined" ? "color" : prefs.spectrogramScheme
                     gainDb: typeof prefs === "undefined" ? 20 : prefs.spectrogramGain
@@ -330,8 +343,8 @@ Item {
                         // Swapped channels show the source's right on the left lane.
                         channel: !clipItem.splitChannels ? -1 : clipItem.channelMode === 4 ? 1 - index : index
                         path: clipItem.isVideo || clipItem.kind !== "media" ? "" : clipItem.path
-                        startUs: clipItem.inUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.speed
-                        endUs: clipItem.inUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.speed
+                        startUs: clipItem.shownInUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed
+                        endUs: clipItem.shownInUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed
                         // Dynamic Waveforms follow the clip's volume.
                         gain: typeof prefs === "undefined" || prefs.timelineDynamicWaveforms ? Math.pow(10, clipItem.volume / 20) : 1
                         rectified: typeof prefs === "undefined" || prefs.timelineRectified
@@ -412,8 +425,8 @@ Item {
                         }
                         text: (typeof prefs !== "undefined" && prefs.timelineSourceNames ? clipItem.sourceName : clipItem.name)
                               + (clipItem.kind === "media" && clipItem.link !== 0 ? (clipItem.isVideo ? " [V]" : " [A]") : "")
-                              + (Math.abs(clipItem.speed - 1) > 1e-6 || clipItem.reverse
-                                 ? " [" + (clipItem.reverse ? "-" : "") + Math.round(clipItem.speed * 100) + "%]" : "")
+                              + (Math.abs(clipItem.shownSpeed - 1) > 1e-6 || clipItem.reverse
+                                 ? " [" + (clipItem.reverse ? "-" : "") + Math.round(clipItem.shownSpeed * 100) + "%]" : "")
                               + (clipItem.ixmlName !== "" ? " · " + clipItem.ixmlName : "")
                         color: clipItem.audioLook ? "#101410" : "#f2f4f7"
                         font.pixelSize: Style.body
@@ -1619,6 +1632,8 @@ Item {
             const x = mapToItem(clipItem.parent, event.x, 0).x
             if (!moved && Math.abs(x - pressX) < 3)
                 return
+            if (!moved && panel.dragMode === "ripple" && clipItem.hasPrefs && prefs.timelineLiveRipple)
+                panel.rippleFollowers = timeline.rippleFollowers(clipItem.clipId, head)
             moved = true
             let d = Math.round((x - pressX) / panel.ppf)
             const point = head ? clipItem.start : clipItem.start + clipItem.length
@@ -1803,8 +1818,15 @@ Item {
                 const dx = fade.head ? at - pressX : pressX - at
                 const frames = Math.max(0, Math.min(clipItem.length, Math.round(dx / panel.ppf)))
                 const now = fade.head ? clipItem.transIn : clipItem.transOut
-                if (frames !== now)
-                    timeline.setClipTransition(clipItem.clipId, fade.head, frames, frames > 0 ? type : "")
+                // On one of several selected clips, every selected clip
+                // fades the same (and selected neighbors cross-fade), as one
+                // undo step for the drag.
+                if (frames !== now) {
+                    if (clipItem.selected && timeline.selection.length > 1)
+                        timeline.setClipFades(timeline.selection, fade.head, frames, type)
+                    else
+                        timeline.setClipTransition(clipItem.clipId, fade.head, frames, frames > 0 ? type : "")
+                }
                 panel.showHint((fade.head ? qsTr("Fade In %1") : qsTr("Fade Out %1")).arg(timeline.timecode(frames)), clipItem, at, 0)
             }
             onReleased: { fade.dragging = false; panel.hint = "" }
@@ -1846,6 +1868,9 @@ Item {
         // (The clip's role, not a call on every edit: hundreds of boxes each
         // asked the timeline again after any edit anywhere.)
         readonly property real lead: paired ? (head ? clipItem.transInLead : clipItem.transOutLead) : 0
+        // Frames the clips lack under it, repeated: drawn as warning stripes.
+        // From the clip's neighbours, worked out with them in the model.
+        readonly property var shortfall: paired ? (head ? clipItem.shortfallIn : clipItem.shortfallOut) : ({ start: 0, end: 0 })
         // The cut it sits on, so either half picked lights the whole box.
         readonly property real cut: head ? clipItem.start : clipItem.start + clipItem.length
         readonly property bool lit: picked || (paired && Ui.selectedTransition !== null && Ui.selectedTransition.track === clipItem.track
@@ -1929,6 +1954,42 @@ Item {
                 rotation: -Math.atan2(whole.height - 4, whole.width - 4) * 180 / Math.PI
                 color: "#6f4c7c"
             }
+            // Insufficient media: red and white stripes over the frames that
+            // repeat, at the start (the incoming clip runs out) and the end
+            // (the outgoing one does). Made only when some are missing.
+            Repeater {
+                model: box.shortfall.start > 0 || box.shortfall.end > 0 ? [true, false] : []
+                Loader {
+                    id: warning
+                    required property bool modelData
+                    readonly property real span: (modelData ? box.shortfall.start : box.shortfall.end) * panel.ppf
+                    active: span > 0
+                    objectName: modelData ? "insufficientStart" : "insufficientEnd"
+                    x: modelData ? 0 : whole.width - width
+                    width: Math.min(whole.width, span)
+                    height: whole.height
+                    sourceComponent: Canvas {
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                        onPaint: {
+                            const ctx = getContext("2d")
+                            ctx.reset()
+                            ctx.fillStyle = Qt.rgba(0.85, 0.15, 0.12, 0.55)
+                            ctx.fillRect(0, 0, width, height)
+                            ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.75)
+                            ctx.lineWidth = 1.5
+                            ctx.beginPath()
+                            for (let x = -height; x < width; x += 6) {
+                                ctx.moveTo(x, height)
+                                ctx.lineTo(x + height, 0)
+                            }
+                            ctx.stroke()
+                        }
+                    }
+                    HoverHandler { id: warningHover }
+                    PTip { visible: warningHover.hovered; text: qsTr("Insufficient media: %n frame(s) repeat here", "", warning.modelData ? box.shortfall.start : box.shortfall.end) }
+                }
+            }
             Row {
                 anchors.centerIn: parent
                 spacing: 3
@@ -1962,14 +2023,37 @@ Item {
         MouseArea {
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton | Qt.RightButton
+            // Dragging the box of a transition between two clips moves the
+            // cut and the transition with it (a rolling edit), as in
+            // Premiere 26; screen x, since the clip moves under the pointer.
+            preventStealing: true
+            property real pressGlobalX
+            property int rolled: 0
+            property bool rolling: false
             onPressed: (event) => {
                 Ui.activePanel = "timeline"
                 box.pick()
+                pressGlobalX = mapToGlobal(event.x, 0).x
+                rolled = 0
+                rolling = false
                 if (event.button === Qt.RightButton) {
                     transitionMenuLoader.active = true
                     transitionMenuLoader.item.popup()
                 }
             }
+            onPositionChanged: (event) => {
+                if (!pressed || !box.paired || !(pressedButtons & Qt.LeftButton) || trackInfo.locked === true)
+                    return
+                const dx = mapToGlobal(event.x, 0).x - pressGlobalX
+                if (!rolling && Math.abs(dx) < 6)
+                    return
+                rolling = true
+                const want = Math.round(dx / panel.ppf)
+                if (want !== rolled && timeline.rollTransitionCut(clipItem.clipId, box.head, want - rolled))
+                    rolled = want
+                panel.showHint(qsTr("Move Cut %1").arg(timeline.timecode(Math.abs(rolled))), clipItem, mapToItem(clipItem, event.x, 0).x, 0)
+            }
+            onReleased: { rolling = false; panel.hint = "" }
             onDoubleClicked: {
                 box.pick()
                 if (Ui.transitionDialog)

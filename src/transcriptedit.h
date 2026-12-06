@@ -34,6 +34,12 @@ QVariantMap span(const QVariantList &words, int from, int to);
 QVariantList fillers(const QVariantList &words, const QStringList &extra = {});
 QStringList defaultFillerPhrases();
 
+// Censored words: every place a word or phrase from `list` is said
+// (case and punctuation ignored; a single word ending in * matches any
+// word it begins, "damn*" finds "damned"). Each hit {from, to, start,
+// end, text}, in order, none overlapping.
+QVariantList censored(const QVariantList &words, const QStringList &list);
+
 // Sentences: words split at sentence punctuation or pauses longer than
 // `pauseFrames`. [{from, to, start, end, text}]
 QVariantList sentences(const QVariantList &words, qint64 pauseFrames);
@@ -60,6 +66,19 @@ QVariantList lowConfidence(const QVariantList &words, double threshold = 0.5);
 // Maps segment times decoded from a gated (silences cut out) file back to
 // the original: `regions` are the kept sample ranges, in order.
 QVariantList ungate(const QVariantList &segments, const QVector<silence::Range> &regions, int rate);
+
+// A corrected transcript that only fixes spelling, lined up with the
+// current words: the (index into `current`, corrected word) pairs that
+// differ. Words are matched in order, case and punctuation ignored; an
+// added or dropped word is stepped over (up to four ahead) rather than
+// shifting every word after it. Linear time.
+QVector<QPair<int, QString>> spellingFixes(const QStringList &current, const QStringList &corrected);
+// The words of a transcript exported as text (Export Transcript as
+// Text): its "Speaker 1  00:00:02.000" heading lines left out.
+QStringList wordsOfExportedText(const QString &text);
+
+// Every segment given to speaker 1 (Transcribe without speaker labels).
+QVariantList singleSpeaker(const QVariantList &segments);
 
 // Speaker names kept in Project Settings ("speakerNames": {"1": "Ana"}).
 QString speakerName(const QVariantMap &names, const QVariant &speaker);
@@ -90,6 +109,15 @@ public:
     // text, speaker}], file by file, at most `limit` of them.
     Q_INVOKABLE QVariantList searchMedia(const QString &phrase, const QStringList &paths, int limit = 500) const;
     Q_INVOKABLE QVariantList fillerHits(const QStringList &extra = {}) const;
+    // Censored words on the sequence transcript (see transcript::censored).
+    Q_INVOKABLE QVariantList censoredHits(const QStringList &list) const;
+    // Where to bleep or silence those hits: the audio clips under them and
+    // the ranges as sequence frames, {ids: [...], ranges: [[start, end]...]}
+    // for ClipOps::processAudio's "bleep" or "silence" with frameRanges.
+    Q_INVOKABLE QVariantMap censorTargets(const QVariantList &hits) const;
+    // Censored word lists as text files, one word or phrase a line.
+    Q_INVOKABLE bool exportWordList(const QString &path, const QStringList &list) const;
+    Q_INVOKABLE QStringList importWordList(const QString &path) const;
     Q_INVOKABLE QVariantList repeatedTakes(double threshold = 0.6) const;
     Q_INVOKABLE QVariantList lowConfidence(double threshold = 0.5) const;
     // Silences from the mix's levels: threshold dB, minimum length and
@@ -106,8 +134,29 @@ public:
     Q_INVOKABLE bool renameSpeaker(const QVariant &speaker, const QString &name);
     Q_INVOKABLE QString speakerName(const QVariant &speaker) const;
     Q_INVOKABLE QVariantMap speakerNames() const;
+    // The speakers the sequence transcript has, in order of first line
+    // ("1", "2"...), for the speaker filter.
+    Q_INVOKABLE QStringList speakers() const;
+    // Removes all of one speaker's dialogue from the sequence (a ripple
+    // delete of each of their lines), one undo step. Returns how many.
+    Q_INVOKABLE int deleteSpeaker(const QVariant &speaker);
+    // Find and replace in the transcript: every word equal to `find`
+    // (punctuation and, unless caseSensitive, case ignored) becomes
+    // `replace`, timing kept; captions follow. Returns how many.
+    Q_INVOKABLE int replaceWords(const QString &find, const QString &replace, bool caseSensitive = false);
+    // Export Transcript: "txt" (speaker, time and text per line), "csv"
+    // (Speaker, Start, End, Text) or "srt".
+    Q_INVOKABLE QString transcriptText(const QString &format) const;
+    Q_INVOKABLE bool exportTranscript(const QString &path, const QString &format) const;
+    // Import a corrected transcript (.txt) that only fixes spelling: the
+    // words that differ are fixed in place, timings kept. `mediaPath`
+    // names a file's transcript; empty, the sequence's. How many words
+    // changed, or -1 when the file can't be read.
+    Q_INVOKABLE int importCorrections(const QString &textPath, const QString &mediaPath = QString());
     // Transcribe only what I pick: "inout", "selection" or a bin id.
-    Q_INVOKABLE int transcribeScope(const QString &scope, int bin = 0);
+    // `options`: the Transcribe dialog's language, speakers and channel
+    // for these files (Transcriber::transcribeWith).
+    Q_INVOKABLE int transcribeScope(const QString &scope, int bin = 0, const QVariantMap &options = {});
 
     // Red ranges the timeline and Text panel draw before a cut.
     QVariantList previewRanges() const { return m_preview; }

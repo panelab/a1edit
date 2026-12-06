@@ -46,5 +46,9 @@ QImage onCanvas(const Document &doc, int layer);
 QImage merge(const Document &doc, const QList<int> &layers);
 // Pixel layers in the file, or -1 when it isn't a PSD this reader takes.
 int layerCount(const QString &path);
+// File > New > Photoshop File: an 8-bit RGB document of `size` with one
+// empty transparent layer named `layer`, PackBits-compressed (a 4K canvas
+// is about 1 MB). False with `error` set when it can't be written.
+bool writeBlank(const QString &path, QSize size, const QString &layer, QString *error = nullptr);
 
 }

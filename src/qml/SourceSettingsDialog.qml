@@ -9,7 +9,7 @@ PDialog {
     title: qsTr("Source Settings")
     width: 420
     property var paths: []
-    readonly property var choices: [-1, 0, 3, 4, 5, 6, 7]
+    readonly property var choices: [-1].concat(mediaPool.colorSpaceChoices())
     readonly property int detected: paths.length ? mediaPool.detectedLog(paths[0]) : 0
     function openFor(list) {
         paths = list.filter(p => p && !p.startsWith("bin:") && !p.startsWith("sequence://") && !p.startsWith("search:")

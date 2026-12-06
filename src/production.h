@@ -79,6 +79,16 @@ public:
     Q_INVOKABLE bool importMedia(const QString &projectPath, const QString &mediaPath);
     Q_INVOKABLE QVariantList mediaOf(const QString &projectPath) const;
     Q_INVOKABLE void refresh();
+    // Production-wide search (the Search panel): sequences and media of the
+    // production's other projects whose names hold `needle`, at most
+    // `limit`: [{kind ("sequence" or "media"), name, project, projectPath,
+    // id (a sequence's), path (a media file's)}]. A project's media list is
+    // read from its file once per change of the file.
+    Q_INVOKABLE QVariantList search(const QString &needle, int limit) const;
+    // File > Convert Project to Production: a production folder in
+    // `parentFolder` named `name` holding a copy of the open (saved)
+    // project, which then opens from there. Returns the folder.
+    Q_INVOKABLE QString convertProject(const QString &parentFolder, const QString &name);
 
     static bool isProduction(const QString &folder);
 
@@ -106,4 +116,9 @@ private:
     QFileSystemWatcher m_watcher;
     QTimer m_poll;
     QHash<QString, QDateTime> m_seen; // referenced project files by modification time
+    struct MediaList {
+        QDateTime modified;
+        QStringList paths;
+    };
+    mutable QHash<QString, MediaList> m_mediaLists; // search(): project file -> its media
 };

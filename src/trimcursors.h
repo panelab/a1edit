@@ -19,4 +19,8 @@ public:
     Q_INVOKABLE void apply(QQuickItem *item, const QString &kind, bool head) const;
     // The drawn cursor as an image file, to look at one (tests, docs).
     Q_INVOKABLE bool save(const QString &kind, bool head, const QString &path) const;
+    // The desktop's cursor size in pixels (24 is the drawn size); cursors
+    // already made are drawn again at the new size.
+    Q_INVOKABLE void setCursorSize(int pixels);
+    static int cursorSize();
 };

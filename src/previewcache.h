@@ -51,6 +51,10 @@ public:
     // Any thread: the preview file showing `frame` of sequence `root`, and
     // the microsecond to read from it.
     bool lookup(int root, qint64 frame, QString *path, qint64 *us) const;
+    // Any thread: a preview that covers all of [from, to) of `scene`'s root
+    // and was rendered from exactly what `scene` has there (an export of an
+    // older or newer state gets none), with where in it `from` starts.
+    bool previewFor(const SequenceSet &scene, qint64 from, qint64 to, QString *path, double *startSeconds) const;
 
     static QByteArray signature(const SequenceSet &scene, qint64 from, qint64 to);
     // 2 heavy, 1 live effects, 0 plain media, for one frame of the root.

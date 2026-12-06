@@ -1,4 +1,5 @@
 #include "clipops.h"
+#include "psd.h"
 #include "mediaviews.h"
 #include <QUrl>
 #include <QStandardPaths>
@@ -406,7 +407,7 @@ bool ClipOps::synchronize(const QVariantList &ids, const QString &mode, const QV
 
 // ---- Merge Clips ------------------------------------------------------------------
 
-int ClipOps::mergeClips(const QStringList &paths, const QString &name, const QString &mode, bool removeCameraAudio)
+int ClipOps::mergeClips(const QStringList &paths, const QString &name, const QString &mode, bool removeCameraAudio, bool useAudioTimecode)
 {
     const MediaInfo *camera = nullptr;
     QVector<const MediaInfo *> sounds;
@@ -429,9 +430,43 @@ int ClipOps::mergeClips(const QStringList &paths, const QString &name, const QSt
         const qint64 in = item.value("inUs").toLongLong(), outUs = item.value("outUs").toLongLong();
         return out ? (outUs > 0 ? outUs : info->durationUs) : qMax<qint64>(0, in);
     };
+    // A file's timecode at its first frame, in seconds: Clip > Modify >
+    // Timecode's stamp, else the one recorded in the file (read at the
+    // camera's rate; a sound file's has no rate of its own), else none.
+    const double cameraFps = camera->fpsNum > 0 && camera->fpsDen > 0 ? double(camera->fpsNum) / camera->fpsDen : 30.0;
+    const QVariantMap stamps = m_pool->viewState("timecode").toMap();
+    auto timecodeSeconds = [&](const MediaInfo *info, bool *ok) -> double {
+        *ok = true;
+        if (stamps.contains(info->path))
+            return stamps.value(info->path).toDouble();
+        const QStringList parts = info->startTimecode.split(QRegularExpression("[:;.]"));
+        if (parts.size() == 4) {
+            const double fps = info->fpsNum > 0 && info->fpsDen > 0 && info->hasVideo ? double(info->fpsNum) / info->fpsDen : cameraFps;
+            return parts[0].toDouble() * 3600 + parts[1].toDouble() * 60 + parts[2].toDouble() + parts[3].toDouble() / std::round(fps);
+        }
+        *ok = false;
+        return 0;
+    };
+    bool cameraCode = false;
+    const double cameraSeconds = timecodeSeconds(camera, &cameraCode);
+    if (mode == "timecode" && !cameraCode) {
+        emit message(tr("%1 has no timecode to merge by; set one with Clip > Modify > Timecode.").arg(QFileInfo(camera->path).fileName()));
+        return 0;
+    }
     QVector<qint64> starts;
+    QVector<double> soundSeconds;
     for (const MediaInfo *sound : sounds) {
-        if (mode == "audio" && camera->hasAudio)
+        bool ok = false;
+        soundSeconds.append(timecodeSeconds(sound, &ok));
+        if (!ok)
+            soundSeconds.last() = qQNaN();
+        if (mode == "timecode") {
+            if (!ok) {
+                emit message(tr("%1 has no timecode to merge by; set one with Clip > Modify > Timecode.").arg(QFileInfo(sound->path).fileName()));
+                return 0;
+            }
+            starts.append(qRound64((soundSeconds.last() - cameraSeconds) * 1e6));
+        } else if (mode == "audio" && camera->hasAudio)
             starts.append(-qint64(audioLag(camera->path, 0, sound->path, 0)) * 10'000);
         else if (mode == "out")
             starts.append(mark(camera, true) - mark(sound, true));
@@ -463,6 +498,13 @@ int ClipOps::mergeClips(const QStringList &paths, const QString &name, const QSt
         for (const Clip &clip : state.clips)
             all.append(clip.id);
         state.link(all, true);
+        // Use Audio Timecode: the merged clip counts in the first sound
+        // file's timecode (the sound recordist's clock), else the camera's.
+        const bool audioCode = useAudioTimecode && !std::isnan(soundSeconds.first());
+        if (audioCode || cameraCode) {
+            const double seconds = audioCode ? soundSeconds.first() - (starts.first() - earliest) / 1e6 : cameraSeconds - (-earliest) / 1e6;
+            state.startTimecode = qMax<qint64>(0, qRound64(seconds * state.fps()));
+        }
     });
     if (previous != id)
         m_timeline->openSequence(previous);
@@ -742,6 +784,72 @@ QString ClipOps::audioEditor(const QString &command)
     return {};
 }
 
+void ClipOps::watchEdits(const QString &file)
+{
+    if (!m_watcher) {
+        m_watcher = new QFileSystemWatcher(this);
+        m_editedTimer = new QTimer(this);
+        m_editedTimer->setSingleShot(true);
+        m_editedTimer->setInterval(800);
+        // An editor saves by rewriting or replacing the file; once it
+        // settles, the clip hears the new sound.
+        connect(m_watcher, &QFileSystemWatcher::fileChanged, this, [this](const QString &path) {
+            m_edited.insert(path);
+            if (!m_watcher->files().contains(path) && QFileInfo::exists(path))
+                m_watcher->addPath(path);
+            m_editedTimer->start();
+        });
+        connect(m_editedTimer, &QTimer::timeout, this, [this] {
+            for (const QString &path : std::as_const(m_edited)) {
+                if (!QFileInfo::exists(path))
+                    continue;
+                if (!m_watcher->files().contains(path))
+                    m_watcher->addPath(path);
+                Compositor::fileChanged(path);
+                WaveformStore::instance()->forget(path);
+                m_pool->reprobe(path);
+                emit message(tr("Updated %1 from the editor it was saved in.").arg(QFileInfo(path).fileName()));
+            }
+            m_edited.clear();
+            m_timeline->touch();
+        });
+    }
+    if (!m_watcher->files().contains(file))
+        m_watcher->addPath(file);
+}
+
+bool ClipOps::editOriginal(const QString &path, const QString &command)
+{
+    if (path.isEmpty() || !QFileInfo::exists(path)) {
+        emit message(tr("%1 is offline.").arg(QFileInfo(path).fileName()));
+        return false;
+    }
+    bool started = !command.trimmed().isEmpty() && QProcess::startDetached(command.trimmed(), {path});
+    if (!started)
+        started = QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    if (!started) {
+        emit message(tr("No application was found to open %1.").arg(QFileInfo(path).fileName()));
+        return false;
+    }
+    watchEdits(path);
+    return true;
+}
+
+QString ClipOps::newImageFile(const QString &folder, const QString &name, int width, int height)
+{
+    QDir().mkpath(folder);
+    const QString base = name.trimmed().isEmpty() ? tr("Untitled") : name.trimmed();
+    QString path = QDir(folder).filePath(base + ".psd");
+    for (int i = 2; QFileInfo::exists(path); ++i)
+        path = QDir(folder).filePath(QString("%1 %2.psd").arg(base).arg(i));
+    QString error;
+    if (!psd::writeBlank(path, QSize(width, height), tr("Layer 1"), &error)) {
+        emit message(tr("Couldn't make %1: %2").arg(QFileInfo(path).fileName(), error));
+        return {};
+    }
+    return path;
+}
+
 bool ClipOps::editInAudioEditor(int id, const QString &folder, const QString &command)
 {
     const TimelineState &state = m_timeline->state();
@@ -762,36 +870,7 @@ bool ClipOps::editInAudioEditor(int id, const QString &folder, const QString &co
             started = QDesktopServices::openUrl(QUrl::fromLocalFile(file));
         if (!started)
             emit message(tr("No audio editor was found to open %1. Set one in Preferences > Audio.").arg(QFileInfo(file).fileName()));
-        if (!m_watcher) {
-            m_watcher = new QFileSystemWatcher(this);
-            m_editedTimer = new QTimer(this);
-            m_editedTimer->setSingleShot(true);
-            m_editedTimer->setInterval(800);
-            // An editor saves by rewriting or replacing the file; once it
-            // settles, the clip hears the new sound.
-            connect(m_watcher, &QFileSystemWatcher::fileChanged, this, [this](const QString &path) {
-                m_edited.insert(path);
-                if (!m_watcher->files().contains(path) && QFileInfo::exists(path))
-                    m_watcher->addPath(path);
-                m_editedTimer->start();
-            });
-            connect(m_editedTimer, &QTimer::timeout, this, [this] {
-                for (const QString &path : std::as_const(m_edited)) {
-                    if (!QFileInfo::exists(path))
-                        continue;
-                    if (!m_watcher->files().contains(path))
-                        m_watcher->addPath(path);
-                    Compositor::fileChanged(path);
-                    WaveformStore::instance()->forget(path);
-                    m_pool->reprobe(path);
-                    emit message(tr("Updated %1 from the audio editor.").arg(QFileInfo(path).fileName()));
-                }
-                m_edited.clear();
-                m_timeline->touch();
-            });
-        }
-        if (!m_watcher->files().contains(file))
-            m_watcher->addPath(file);
+        watchEdits(file);
     };
     if (edits.contains(clip->path)) {
         open(clip->path);

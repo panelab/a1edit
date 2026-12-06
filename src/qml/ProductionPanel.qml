@@ -15,6 +15,12 @@ Item {
         next[path] = !next[path]
         expanded = next
     }
+    // A project's row opened out (a Search panel result points here).
+    function reveal(path) {
+        const next = Object.assign({}, expanded)
+        next[path] = true
+        expanded = next
+    }
     function openProject(path) {
         Ui.collab.host.guardUnsaved(() => production.openProject(path))
     }

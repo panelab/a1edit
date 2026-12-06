@@ -18,11 +18,18 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QOperatingSystemVersion>
+#include <QPointer>
 #include <QProcess>
+#include <QThread>
+#include <QThreadPool>
 #include <QCryptographicHash>
 #include <QSet>
 #ifdef Q_OS_UNIX
 #include <unistd.h>
+#endif
+#ifdef Q_OS_WIN
+#include <dxgi.h>
 #endif
 
 Settings::Settings(const QString &file, QObject *parent)
@@ -47,6 +54,8 @@ QVariantMap Settings::defaults()
 {
     const QString cache = apppaths::writable(QStandardPaths::GenericCacheLocation) + "/a1edit";
     return {
+        // Color setup presets (Color Management > Sequence): [{name, values}].
+        {"colorSetupPresets", QVariantList()},
         // General
         {"generalStartup", "home"},
         {"generalTooltips", true},
@@ -132,6 +141,7 @@ QVariantMap Settings::defaults()
         // one); live saving of team projects; my own media cache while a
         // production's is in use.
         {"collabAuthor", QString()},
+        {"projectLocking", false}, // Preferences > Collaboration: lock files beside projects on shared storage
         {"libraryFolder", QString()},
         {"teamAutoSaveSeconds", 20},
         {"productionSavedCache", QString()},
@@ -201,6 +211,7 @@ QVariantMap Settings::defaults()
         {"timelineLogWaveforms", true},
         {"timelineDynamicWaveforms", true},
         {"timelineTrimComposite", true},
+        {"timelineLiveRipple", true},
         {"timelineAnimateHeights", true},
         {"timelineDisplayPresets", "[]"},
         {"soundPresets", "[]"},
@@ -245,6 +256,7 @@ QVariantMap Settings::defaults()
         {"transitionVideoDefault", "dissolve"},
         {"mediaTimecode", "source"},
         {"mediaGrowingRefresh", true},
+        {"mediaAutoRelink", true},
         {"mediaGrowingSeconds", 60},
         {"mediaGrowingResume", false},
         {"graphicsLigatures", true},
@@ -264,6 +276,8 @@ QVariantMap Settings::defaults()
         {"transitionAudioDefault", "constantPower"}, // Premiere's default crossfade
         {"generalLoadErrors", true},
         {"appearanceContrast", "normal"},
+        {"appearanceFollowDesktop", true},
+        {"appearanceReduceMotion", false},
         {"autosaveSaveProject", false},
         {"mediaCacheManage", "size"},
         {"mediaCacheMaxDays", 90},
@@ -273,8 +287,20 @@ QVariantMap Settings::defaults()
         // The top bar's playback volume, 0..1, and its mute.
         {"playbackMonitorVolume", 1.0},
         {"playbackMonitorMute", false},
+        // Global Mute's reach while playbackMonitorMute is on: "all", or
+        // only the "source" or "program" monitor.
+        {"playbackMuteScope", "all"},
         {"monitorScrollBars", true},
+        // Sequence Index: column order (keys), columns left out of CSV,
+        // and clips shorter than this many frames count as flash frames.
+        {"sequenceIndexColumns", QStringList()},
+        {"sequenceIndexCsvOff", QStringList()},
+        {"sequenceIndexFlashFrames", 3},
+        // Source Monitor: the clip's waveform in a strip under its picture.
+        {"monitorWaveStrip", false},
         {"monitorEditOverlay", true},
+        // Properties: the Suggested row of next steps for the selection.
+        {"propertiesSuggestions", true},
         {"monitorShowMarkers_source", true},
         {"monitorShowMarkers_program", true},
         {"monitorRulerNumbers_source", false},
@@ -291,6 +317,8 @@ QVariantMap Settings::defaults()
         {"workspaceName", "editing"},
         {"workspaceLayouts", "{}"},
         {"workspaceCustom", "[]"},
+        {"workspaceSaved", "{}"},
+        {"clipGridOrientation", "auto"},
         {"workspaceOrder", "[]"},       // Edit Workspaces: menu order and hidden ones
         {"workspaceHidden", "[]"},
         {"workspaceFromProjects", false}, // Import Workspace from Projects
@@ -330,6 +358,9 @@ QVariantMap Settings::defaults()
         {"programGuides", true},
         {"guideTemplates", QVariantList()},
         {"projectMulticamThumbs", "grid"},
+        {"projectSourceEffectThumbs", true}, // Project panel tiles show master clip effects
+        {"effectsPanelThumbnails", false}, // Effects panel rows show a preview thumbnail
+        {"effectsPanelByTask", false}, // Effects panel groups video effects by task (Premiere 26)
         {"captions708Wide", false},
         {"lumetriFaceDetection", true},
         {"maskTrackMethod", 0},
@@ -360,7 +391,8 @@ QVariantMap Settings::defaults()
         // Appearance: darkest, dark or light.
         {"appearanceTheme", "dark"},
         // Audio
-        {"audioMultithreadWaveforms", false},
+        // Conform and peak files for several media at once (Premiere 25.x).
+        {"audioMultithreadWaveforms", true},
         {"audioEditorRenderTo", "original"}, // Render Edit in Audio Editor files to: "scratch" or "original"
         {"compositorCommand", ""},           // Edit in Compositor's command line ({source}, {output}...), empty opens the folder
         {"audioEditorCommand", ""},          // the audio editor to open, empty for the system's default
@@ -380,6 +412,51 @@ QVariantMap Settings::defaults()
         {"colorHudOpacity", 0.85},
         {"colorHudSeconds", 1.5},
         {"colorHudPixel", true},
+        // Color Mode's Clip Grid
+        {"colorGridView", false},            // Grid view, else Row mode
+        {"colorGridSize", 150},
+        {"colorGridThumb", "first"},         // first, middle or last frame
+        {"colorGridHidden", false},
+        {"colorGridMeta", true},
+        {"colorGridFields", QStringList{"name", "sequenceStart"}},
+        {"colorGridFilter", "all"},
+        {"colorGridLabel", -1},
+        {"colorGridSort", "sequence"},
+        // Color Controls: labels, layout and the Color Control Options.
+        {"colorShowLabels", true},
+        {"colorControlsLayout", "auto"}, // auto, wrap, center
+        {"colorLinkSensitivity", true},
+        {"colorSensitivity", 100},  // percent, vertical (and horizontal when linked)
+        {"colorSensitivityH", 100},
+        {"colorLockAxis", false},
+        {"colorStability", 4},      // pixels the smaller axis waits for
+        {"colorFineKey", "alt"},    // alt or ctrl
+        {"colorFineMultiplier", 5},
+        {"colorNudge", 1},          // percent of the range per arrow
+        {"colorShiftNudge", 10},
+        {"colorDetailSliders", false},
+        {"compareAllMarkers", false},
+        {"colorSolo", false},
+        {"scopesLayout", "auto"},
+        // Color Mode's scope HUDs.
+        {"colorModeHud", true},
+        {"colorHudAnchor", "monitor"},     // monitor, free, tray
+        {"colorHudScopeCorner", "bottomRight"},
+        {"colorHudSize", "medium"},
+        {"colorHudX", 0.75},
+        {"colorHudY", 0.7},
+        {"colorHudScopeOpacity", 0.9},
+        {"colorHudOverlay", 0.6},
+        {"colorHudSaturation", 1.0},
+        {"colorHudNumbers", true},
+        {"colorHudMinMax", true},
+        {"colorHudReferenceWhite", true},
+        {"colorHudHueAngles", true},
+        {"colorHudGraphs", QVariantMap{}},          // Video Scopes: auto, grid, horizontal, vertical
+        {"scopesOpacity", 1.0},
+        {"scopesOverlayOpacity", 1.0},              // Color Monitor
+        {"colorClipMode", false},      // the comparison's reference list
+        {"compareIgnoreSelection", false},
         // Labels
         {"labelCaptions", 7},
         // Media
@@ -421,6 +498,21 @@ QVariantMap Settings::defaults()
         {"transmitOffsetMs", 0},
         {"transmitScreen", ""},
         {"transmitFullScreen", true},
+        // SRT: Premiere's Adobe SRT transmit device (srtstream.h).
+        // Export queue: what happens when it's done (none, openFolder, copy).
+        {"exportAfterQueue", "none"},
+        {"exportAfterQueueFolder", ""},
+        {"exportFavoritePresets", QStringList()},
+        {"srtVideo", true},
+        {"srtAudio", true},
+        {"srtMode", "listener"},
+        {"srtAddress", ""},
+        {"srtPort", 9000},
+        {"srtStreamId", ""},
+        {"srtPassphrase", ""},
+        {"srtLatencyMs", 120},
+        {"srtQuality", "medium"},
+        {"srtSource", "program"},
         {"transmitHdr", false},
         // Timeline: the units the default durations are typed in, and how
         // each kind of audio file lands on tracks.
@@ -775,9 +867,121 @@ QString Settings::findProgram(const QStringList &names)
     return {};
 }
 
-QVariantList Settings::compatibilityIssues()
+qint64 Settings::gpuMemoryMb(const QString &drmRoot, bool askNvidia)
+{
+    qint64 best = -1;
+#if defined(Q_OS_LINUX)
+    const QDir drm(drmRoot);
+    for (const QString &card : drm.entryList({"card*"}, QDir::Dirs | QDir::NoDotAndDotDot)) {
+        if (card.contains('-'))
+            continue; // a connector (card0-HDMI-A-1), not a GPU
+        for (const char *name : {"mem_info_vram_total", "lmem_total_bytes"}) {
+            QFile f(drm.filePath(card + "/device/" + name));
+            if (f.open(QIODevice::ReadOnly))
+                best = std::max(best, f.readAll().trimmed().toLongLong() / (1024 * 1024));
+        }
+    }
+    if (best < 0 && askNvidia && !findProgram({"nvidia-smi"}).isEmpty()) {
+        QProcess smi;
+        smi.start("nvidia-smi", {"--query-gpu=memory.total", "--format=csv,noheader,nounits"});
+        if (smi.waitForFinished(3000))
+            for (const QByteArray &line : smi.readAllStandardOutput().split('\n'))
+                if (bool ok = false; line.trimmed().toLongLong(&ok), ok)
+                    best = std::max(best, line.trimmed().toLongLong());
+    }
+#elif defined(Q_OS_WIN)
+    Q_UNUSED(drmRoot);
+    Q_UNUSED(askNvidia);
+    IDXGIFactory1 *factory = nullptr;
+    if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory)))) {
+        IDXGIAdapter1 *adapter = nullptr;
+        for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) {
+            DXGI_ADAPTER_DESC1 desc;
+            if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && desc.DedicatedVideoMemory > 0)
+                best = std::max(best, qint64(desc.DedicatedVideoMemory / (1024 * 1024)));
+            adapter->Release();
+        }
+        factory->Release();
+    }
+#else
+    Q_UNUSED(drmRoot);
+    Q_UNUSED(askNvidia);
+#endif
+    return best;
+}
+
+QVariantMap Settings::gpuMemoryIssue(qint64 mb)
+{
+    if (mb < 0)
+        return {};
+    const QString gb = QString::number(mb / 1024.0, 'f', 1);
+    if (mb < 2048)
+        return {{"title", tr("GPU memory below the minimum: %1 GB").arg(gb)},
+                {"detail", tr("A1Edit needs 2 GB of GPU memory; effects, scaling and exports may fall back to the CPU or fail. "
+                              "Use proxies and a lower playback resolution.")}};
+    if (mb < 4096)
+        return {{"title", tr("Little GPU memory for 4K: %1 GB").arg(gb)},
+                {"detail", tr("4 GB or more is recommended for 4K and HDR editing. HD works as it is.")}};
+    return {};
+}
+
+QVariantMap Settings::osIssue(const QString &os, int major, int minor, int build)
+{
+    QString minimum;
+    if (os == "windows" && (major < 10 || (major == 10 && minor == 0 && build < 17763)))
+        minimum = tr("Windows 10 version 1809");
+    else if (os == "macos" && major < 12)
+        minimum = tr("macOS 12 Monterey");
+    else if (os == "linux" && (major < 5 || (major == 5 && minor < 4)))
+        minimum = tr("Linux kernel 5.4");
+    if (minimum.isEmpty())
+        return {};
+    return {{"title", tr("This system is older than A1Edit supports")},
+            {"detail", tr("A1Edit needs %1 or later. It may still start, but drawing, playback, audio devices and updates aren't "
+                          "tested here. Update the operating system.").arg(minimum)}};
+}
+
+QVariantMap Settings::systemSummary()
+{
+    return {{"os", QSysInfo::prettyProductName()}, {"cpus", QThread::idealThreadCount()}, {"ramGb", installedRamGb()},
+            {"gpuMemoryMb", gpuMemoryMb()}};
+}
+
+void Settings::checkCompatibility(bool always)
+{
+    const bool noAudio = QMediaDevices::defaultAudioOutput().isNull();
+    QPointer<Settings> self(this);
+    QThreadPool::globalInstance()->start([self, noAudio, always] {
+        QVariantList issues = compatibilityIssues(false);
+        if (noAudio)
+            issues.append(QVariantMap{{"title", tr("No audio output device")}, {"detail", tr("Playback will be silent. Check Preferences > Audio Hardware.")}});
+        const QVariantMap summary = always ? systemSummary() : QVariantMap();
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, issues, always, summary] {
+            if (self)
+                emit self->compatibilityChecked(issues, always, summary);
+        });
+    });
+}
+
+QVariantList Settings::compatibilityIssues(bool audio)
 {
     QVariantList issues;
+    {
+        const QOperatingSystemVersion v = QOperatingSystemVersion::current();
+#if defined(Q_OS_WIN)
+        const QVariantMap os = osIssue("windows", v.majorVersion(), v.minorVersion(), v.microVersion());
+#elif defined(Q_OS_MACOS)
+        const QVariantMap os = osIssue("macos", v.majorVersion(), v.minorVersion(), v.microVersion());
+#else
+        Q_UNUSED(v);
+        const QStringList kernel = QSysInfo::kernelVersion().split(QRegularExpression("[.-]"));
+        const QVariantMap os = osIssue(QSysInfo::kernelType(), kernel.value(0).toInt(), kernel.value(1).toInt(), kernel.value(2).toInt());
+#endif
+        if (!os.isEmpty())
+            issues.append(os);
+    }
+    if (const QVariantMap gpu = gpuMemoryIssue(gpuMemoryMb()); !gpu.isEmpty())
+        issues.append(gpu);
     if (findProgram({"ffmpeg"}).isEmpty())
         issues.append(QVariantMap{{"title", tr("ffmpeg isn't installed")},
                                   {"detail", tr("Proxies, ingest transcodes, render previews and some exports run the ffmpeg program. Install it from your package manager.")}});
@@ -787,7 +991,7 @@ QVariantList Settings::compatibilityIssues()
     if (ram < 8)
         issues.append(QVariantMap{{"title", tr("Low memory: %1 GB").arg(ram, 0, 'f', 1)},
                                   {"detail", tr("8 GB or more is recommended for HD editing; 16 GB for 4K. Lower Memory > RAM reserved for other applications, or use proxies.")}});
-    if (QAudioDevice output = QMediaDevices::defaultAudioOutput(); output.isNull())
+    if (audio && QMediaDevices::defaultAudioOutput().isNull())
         issues.append(QVariantMap{{"title", tr("No audio output device")}, {"detail", tr("Playback will be silent. Check Preferences > Audio Hardware.")}});
     const QStorageInfo cacheDisk(apppaths::writable(QStandardPaths::GenericCacheLocation));
     if (cacheDisk.isValid() && cacheDisk.bytesAvailable() < qint64(5) * 1024 * 1024 * 1024)

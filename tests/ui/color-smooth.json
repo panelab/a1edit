@@ -1,5 +1,5 @@
 [
- { "eval": "win.switchWorkspace('color'); Ui.showPanel('lumetri'); const id = timeline.clipAt(0, 10); timeline.selectIds([id]); timeline.addEffect([id], 'lumetri'); Ui.transitionClipboard = { id: id }; id" },
+ { "eval": "win.switchWorkspace('color'); Ui.showPanel('scopes'); Ui.showPanel('lumetri'); const id = timeline.clipAt(0, 10); timeline.selectIds([id]); timeline.addEffect([id], 'lumetri'); Ui.transitionClipboard = { id: id }; id" },
  { "wait": 600 },
  { "check": "lumetriPanel.visible && lumetriPanel.effectIndex >= 0", "note": "Lumetri is up on the selected clip" },
 
