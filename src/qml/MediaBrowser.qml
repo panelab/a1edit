@@ -11,7 +11,7 @@ Item {
     id: browser
     property url folder: StandardPaths.writableLocation(StandardPaths.MoviesLocation)
     property var picked: []
-    readonly property string folderPath: decodeURIComponent(folder.toString().replace(/^file:\/\//, ""))
+    readonly property string folderPath: Ui.localPath(folder)
     readonly property var places: [
         { name: qsTr("Home"), url: StandardPaths.writableLocation(StandardPaths.HomeLocation) },
         { name: qsTr("Movies"), url: StandardPaths.writableLocation(StandardPaths.MoviesLocation) },
@@ -20,7 +20,7 @@ Item {
         { name: qsTr("Desktop"), url: StandardPaths.writableLocation(StandardPaths.DesktopLocation) },
         { name: qsTr("Downloads"), url: StandardPaths.writableLocation(StandardPaths.DownloadLocation) }
     ].concat(project.path !== "" ? [{ name: qsTr("Project Folder"), url: "file://" + project.path.substring(0, project.path.lastIndexOf("/")) }] : [])
-    function pathOf(url) { return decodeURIComponent(url.toString().replace(/^file:\/\//, "")) }
+    function pathOf(url) { return Ui.localPath(url) }
     // Import mode hands the files to its own settings instead.
     property var importHandler: null
     function importFiles(paths) {

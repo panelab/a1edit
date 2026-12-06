@@ -37,6 +37,27 @@ QtObject {
     // so a drag on one value updates the controls of that value, not every
     // control of the clip. timeline.clipParts() sends only the texts that
     // changed: a drag step parses one param, not the clip.
+    // A file URL as a local path, as QUrl::toLocalFile gives it:
+    // file:///C:/x -> C:/x on Windows, file://host/share/x -> //host/share/x
+    // (UNC), file:///home/x -> /home/x; anything else as it is.
+    // A command's first key as the system writes it (⌘ on macOS), following
+    // Keyboard Shortcuts: for tooltips and menu hints, never a literal.
+    function keyText(id) {
+        if (typeof keymap === "undefined" || !keymap)
+            return ""
+        keymap.revision
+        return keymap.shortcutText(id)
+    }
+    function localPath(url) {
+        const t = String(url)
+        if (!t.startsWith("file:"))
+            return t
+        let rest = t.replace(/^file:/, "").replace(/^\/\/localhost\//i, "///")
+        if (rest.startsWith("///"))
+            rest = rest.slice(2)            // "/C:/x" or "/home/x"; "//host/share/x" stays
+        rest = decodeURIComponent(rest)
+        return /^\/[A-Za-z]:/.test(rest) ? rest.slice(1) : rest
+    }
     function shareClip(id, frame, previous) {
         const was = previous && previous.__parts
         const got = timeline.clipParts(id || 0, frame, was || [])

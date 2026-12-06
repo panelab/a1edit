@@ -26,7 +26,7 @@ PDialog {
         frame = position
         name = timeline.activeName + " " + timeline.smpteTimecode(position).replace(/[:;]/g, "-")
         folder = prefs.exportFrameFolder !== "" ? prefs.exportFrameFolder
-                 : decodeURIComponent(StandardPaths.writableLocation(StandardPaths.PicturesLocation).toString().replace(/^file:\/\//, ""))
+                 : Ui.localPath(StandardPaths.writableLocation(StandardPaths.PicturesLocation))
         formatIndex = Math.max(0, formats.findIndex(f => f.id === prefs.exportFrameFormat))
         importIntoProject = prefs.exportFrameImport
         open()

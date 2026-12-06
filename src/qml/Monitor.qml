@@ -931,7 +931,9 @@ Item {
                 spacing: 6
                 readonly property var media: monitor.isSource && session.sourcePath !== "" ? mediaPool.get(session.sourcePath) : null
                 function dragItem(streams) {
-                    const m = media || ({})
+                    // Read now, not from `media`: that's a snapshot from when
+                    // the clip opened, so marks set since were missed.
+                    const m = (session.sourcePath !== "" ? mediaPool.get(session.sourcePath) : null) || ({})
                     // The marks in microseconds (session.sourceIn is frames).
                     return { path: session.sourcePath, name: (m.name || "") + (streams === 1 ? qsTr(" [V]") : qsTr(" [A]")),
                              inUs: m.inUs !== undefined ? m.inUs : -1, outUs: m.outUs !== undefined ? m.outUs : -1, streams: streams }
