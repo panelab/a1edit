@@ -756,6 +756,7 @@ PDialog {
                     Row2 { label: ""; Check { key: "mediaProresHardware"; text: qsTr("Enable hardware accelerated ProRes encoding when available") } }
                     Heading { text: qsTr("Growing Files") }
                     Row2 { label: ""; Check { key: "mediaGrowingRefresh"; text: qsTr("Automatically refresh growing files") } }
+                    Row2 { label: ""; Check { key: "mediaAutoRelink"; text: qsTr("Automatically relink offline media when a project opens") } }
                     Row2 { label: qsTr("Refresh growing files every:"); enabled: prefs.mediaGrowingRefresh; NumberField { key: "mediaGrowingSeconds"; from: 1; to: 3600; suffix: qsTr("seconds") } }
                     Row2 { label: ""; Check { key: "mediaGrowingResume"; text: qsTr("Automatically resume playback for growing files in Source monitor") } }
                     // Camera RAW: the vendors' SDKs, loaded from these folders.

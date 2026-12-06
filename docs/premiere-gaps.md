@@ -1281,10 +1281,10 @@ Relinking, several open projects, 26.x and 27.0 timeline preferences, Search pan
 
 *Source: Adobe "Relink offline media automatically" (26.0), release notes 26.5 and 27.0*
 
-- [ ] 962. Historical path tracking: current path plus two earlier paths per media file
-- [ ] 963. Two-pass search: project folder and subfolders, then the parent folder
-- [ ] 964. Cross-platform relink (Windows drive letters to Linux and macOS mount paths)
-- [ ] 965. Link Media dialog context menu: Locate, Make Offline, Reset
+- [x] 962. Historical path tracking: current path plus two earlier paths per media file — saved per media file in the project; on open a missing file is looked for at its earlier paths too
+- [x] 963. Two-pass search: project folder and subfolders, then the parent folder — on open, off the interface thread and cancellable: the project folder breadth-first, then the parent (that part only), at most 200,000 entries; Preferences > Media turns it off; Link Media > Search Automatically runs it again
+- [x] 964. Cross-platform relink (Windows drive letters to Linux and macOS mount paths) — Windows drive letters, UNC shares, /Volumes, /media, /run/media and /mnt paths mapped to this system's mounts and to the project folder (longest path end first)
+- [x] 965. Link Media dialog context menu: Locate, Make Offline, Reset — one shared menu for every row; Make Offline keeps a file out of the search, Reset asks for it again
 - [ ] 966. Relink to a file with fewer audio channels handled without orphan clips (Fewer Audio Channels dialog)
 - [ ] 967. **Several projects open at once**, each with its own Project panel tab
 - [ ] 968. Drag items between open projects
