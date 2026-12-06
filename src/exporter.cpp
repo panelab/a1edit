@@ -277,7 +277,9 @@ const std::vector<Field> &fields()
         {"tuneSeconds", &S::tuneSeconds}, {"videoLimiter", &S::videoLimiter}, {"limiterLevel", &S::limiterLevel},
         {"toneMapping", &S::toneMapping}, {"sdrConform", &S::sdrConform}, {"sdrBrightness", &S::sdrBrightness},
         {"sdrContrast", &S::sdrContrast}, {"sdrKnee", &S::sdrKnee},
-        {"audioDescription", &S::audioDescription}, {"loudness", &S::loudness}, {"loudnessTarget", &S::loudnessTarget}, {"loudnessTolerance", &S::loudnessTolerance},
+        {"audioDescription", &S::audioDescription}, {"contentCredentials", &S::contentCredentials},
+        {"credentialsAuthor", &S::credentialsAuthor}, {"credentialsCert", &S::credentialsCert}, {"credentialsKey", &S::credentialsKey},
+        {"loudness", &S::loudness}, {"loudnessTarget", &S::loudnessTarget}, {"loudnessTolerance", &S::loudnessTolerance},
         {"truePeak", &S::truePeak}, {"metadata", &S::metadata}, {"title", &S::title}, {"author", &S::author},
         {"copyright", &S::copyright}, {"description", &S::description}, {"markers", &S::markers},
         {"startTimecode", &S::startTimecode}, {"usePreviews", &S::usePreviews}, {"useProxies", &S::useProxies},
@@ -910,7 +912,14 @@ QString Exporter::summary(const QString &presetId, const QVariantMap &map, doubl
         parts.append(tr("%1 kbps").arg(s.audioKbps));
         parts.append(tr("about %1 MB").arg(s.audioKbps * seconds / 8 / 1000, 0, 'f', 1));
     }
-    return parts.join("  ·  ");
+    QString text = parts.join("  ·  ");
+    // Premiere's Output summary line.
+    if (s.contentCredentials)
+        text += "\n" + (c2patool().isEmpty() ? tr("Content Credentials: c2patool not found")
+                         : !credentialsFormat(preset->extension) ? tr("Content Credentials: not for this format")
+                         : s.credentialsCert.isEmpty() ? tr("Content Credentials: Applied (test certificate)")
+                                                       : tr("Content Credentials: Applied"));
+    return text;
 }
 
 QVariantList Exporter::presets() const
@@ -1577,7 +1586,103 @@ bool Exporter::run(const SequenceSet &scene, qint64 from, qint64 to, const QStri
 {
     if (!encode(scene, from, to, path, presetId, progress, error, preferGpu, options, rendererName, settings))
         return false;
+    // Signed once the file is complete, before it goes anywhere.
+    if (settings.contentCredentials && !applyCredentials(path, settings, error))
+        return false;
     return !settings.ftp || ftpUpload(path, settings, progress, error);
+}
+
+QString Exporter::c2patool()
+{
+    const QString beside = QCoreApplication::applicationDirPath() + "/c2patool";
+    if (QFileInfo(beside).isExecutable())
+        return beside;
+    return QStandardPaths::findExecutable("c2patool");
+}
+
+bool Exporter::credentialsFormat(const QString &extension)
+{
+    // What c2patool embeds a manifest in.
+    return QStringList{"mp4", "mov", "m4a", "wav", "jpg", "png", "tif", "mp3"}.contains(extension.toLower());
+}
+
+QJsonObject Exporter::credentialsManifest(const Settings &s, const QString &path)
+{
+    QJsonObject manifest{
+        {"claim_generator_info", QJsonArray{QJsonObject{{"name", "A1Edit"}, {"version", QCoreApplication::applicationVersion().isEmpty()
+                                                                                                ? QStringLiteral("1.0")
+                                                                                                : QCoreApplication::applicationVersion()}}}},
+        {"title", s.title.isEmpty() ? QFileInfo(path).fileName() : s.title},
+    };
+    QJsonArray assertions{QJsonObject{
+        {"label", "c2pa.actions"},
+        {"data", QJsonObject{{"actions", QJsonArray{QJsonObject{{"action", "c2pa.created"},
+                                                                {"softwareAgent", "A1Edit"},
+                                                                // An edit: a mix of whatever went into it.
+                                                                {"digitalSourceType", "http://cv.iptc.org/newscodes/digitalsourcetype/composite"},
+                                                                {"when", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}}}}}}}};
+    if (!s.credentialsAuthor.trimmed().isEmpty())
+        assertions.append(QJsonObject{
+            {"label", "stds.schema-org.CreativeWork"},
+            {"data", QJsonObject{{"@context", "https://schema.org"}, {"@type", "CreativeWork"},
+                                 {"author", QJsonArray{QJsonObject{{"@type", "Person"}, {"name", s.credentialsAuthor.trimmed()}}}}}}});
+    manifest.insert("assertions", assertions);
+    if (!s.credentialsCert.isEmpty() && !s.credentialsKey.isEmpty()) {
+        manifest.insert("sign_cert", s.credentialsCert);
+        manifest.insert("private_key", s.credentialsKey);
+        manifest.insert("alg", "es256");
+    }
+    return manifest;
+}
+
+bool Exporter::applyCredentials(const QString &path, const Settings &s, QString *error)
+{
+    auto fail = [error](const QString &message) {
+        if (error)
+            *error = message;
+        return false;
+    };
+    const QString tool = c2patool();
+    if (tool.isEmpty())
+        return fail(tr("Content Credentials need c2patool (the C2PA open-source tool) on the PATH or beside A1Edit."));
+    if (!credentialsFormat(QFileInfo(path).suffix()))
+        return fail(tr("Content Credentials can't be embedded in .%1 files.").arg(QFileInfo(path).suffix()));
+    if (s.credentialsCert.isEmpty() != s.credentialsKey.isEmpty())
+        return fail(tr("Content Credentials need both a certificate and its private key (or neither, to test)."));
+    QTemporaryDir work(QFileInfo(path).absolutePath() + "/.a1edit-c2pa-XXXXXX");
+    if (!work.isValid())
+        return fail(tr("Couldn't sign %1: no room for a temporary file.").arg(QFileInfo(path).fileName()));
+    const QString manifestPath = work.filePath("manifest.json");
+    {
+        QFile file(manifestPath);
+        if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(credentialsManifest(s, path)).toJson()) < 0)
+            return fail(tr("Couldn't write the Content Credentials manifest."));
+    }
+    const QString signedPath = work.filePath("signed." + QFileInfo(path).suffix());
+    QProcess process;
+    process.setProcessChannelMode(QProcess::MergedChannels);
+    process.start(tool, {path, "-m", manifestPath, "-o", signedPath, "-f"});
+    if (!process.waitForFinished(10 * 60 * 1000) || process.exitCode() != 0 || !QFileInfo::exists(signedPath)) {
+        const QString output = QString::fromUtf8(process.readAll()).trimmed();
+        return fail(tr("c2patool couldn't sign the file: %1").arg(output.section('\n', -1).left(300)));
+    }
+    // Into place over the export (same folder, so a rename).
+    QFile::remove(path);
+    if (!QFile::rename(signedPath, path))
+        return fail(tr("Couldn't put the signed file in place."));
+    return true;
+}
+
+QJsonObject Exporter::readCredentials(const QString &path)
+{
+    const QString tool = c2patool();
+    if (tool.isEmpty())
+        return {};
+    QProcess process;
+    process.start(tool, {path});
+    if (!process.waitForFinished(60'000) || process.exitCode() != 0)
+        return {};
+    return QJsonDocument::fromJson(process.readAllStandardOutput()).object();
 }
 
 QList<QPair<QString, QString>> Exporter::outputFiles(const QString &path)
