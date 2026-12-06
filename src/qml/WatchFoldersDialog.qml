@@ -91,7 +91,8 @@ PDialog {
             PButton { objectName: "watchFolderAdd"; text: qsTr("Add Folder…"); onClicked: dialog.addFolder() }
             PButton { text: qsTr("Check Now"); onClicked: watchFolders.rescan() }
             Item { Layout.fillWidth: true }
-            PButton { text: qsTr("Close"); onClicked: dialog.close() }
         }
     }
+    // In the footer, as every dialog's, and the default (Enter closes it).
+    buttons: [ PButton { text: qsTr("Close"); primary: true; onClicked: dialog.close() } ]
 }

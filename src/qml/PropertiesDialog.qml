@@ -53,18 +53,24 @@ PDialog {
         columnSpacing: 14
         Repeater {
             model: dialog.rows.length * 2
-            Text {
+            // The values can be selected and copied (the path, mostly, is why
+            // Properties gets opened).
+            TextEdit {
                 required property int index
                 readonly property var row: dialog.rows[Math.floor(index / 2)]
                 readonly property bool label: index % 2 === 0
                 text: row ? row[label ? 0 : 1] : ""
                 color: label ? Style.textDim : Style.text
                 font.pixelSize: Style.body
-                renderType: Text.NativeRendering
+                readOnly: true
+                selectByMouse: !label
+                selectionColor: Style.selection
+                selectedTextColor: Style.text
+                textFormat: TextEdit.PlainText
                 horizontalAlignment: label ? Text.AlignRight : Text.AlignLeft
                 Layout.alignment: label ? Qt.AlignRight | Qt.AlignTop : Qt.AlignLeft | Qt.AlignTop
                 Layout.fillWidth: !label
-                wrapMode: label ? Text.NoWrap : Text.WrapAnywhere
+                wrapMode: label ? TextEdit.NoWrap : TextEdit.WrapAnywhere
             }
         }
     }

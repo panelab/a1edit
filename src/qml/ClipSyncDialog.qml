@@ -100,6 +100,13 @@ PDialog {
             Layout.fillWidth: true
             model: dialog.markerNames.map(n => n || qsTr("(unnamed)"))
         }
+        Text {
+            Layout.columnSpan: 2
+            visible: markerBox.visible && dialog.markerNames.length === 0
+            text: qsTr("The selected clips share no marker names.")
+            color: Style.warning
+            font.pixelSize: Style.small
+        }
         PCheckBox { id: removeBox; visible: dialog.merging; text: qsTr("Remove Audio from AV Clip"); Layout.columnSpan: 2 }
         // The merged clip's timecode: the camera's, or the sound recorder's.
         PCheckBox { id: audioCodeBox; objectName: "mergeAudioTimecode"; visible: dialog.merging; text: qsTr("Use Audio Timecode"); Layout.columnSpan: 2 }
@@ -128,6 +135,11 @@ PDialog {
     }
     buttons: [
         PButton { text: qsTr("Cancel"); onClicked: dialog.close() },
-        PButton { text: qsTr("OK"); primary: true; onClicked: dialog.apply() }
+        // Synchronizing by marker needs a marker name the clips share.
+        PButton {
+            text: qsTr("OK"); primary: true
+            enabled: !markerBox.visible || dialog.markerNames.length > 0
+            onClicked: dialog.apply()
+        }
     ]
 }
