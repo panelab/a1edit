@@ -532,6 +532,7 @@ int main(int argc, char *argv[])
             player->setBackgroundVideo(prefs.get("playbackBackgroundVideo").toBool());
         }
         project.setAutosaveProject(prefs.get("autosaveSaveProject").toBool());
+        project.setAutoRelink(prefs.get("mediaAutoRelink").toBool());
         ff::setProresHardware(prefs.get("mediaProresHardware").toBool());
         session.setUseMediaTimecode(prefs.get("mediaTimecode").toString() == "source");
         pool.setGrowingRefresh(prefs.get("mediaGrowingRefresh").toBool(), prefs.get("mediaGrowingSeconds").toInt());

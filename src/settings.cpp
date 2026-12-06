@@ -243,6 +243,7 @@ QVariantMap Settings::defaults()
         {"transitionVideoDefault", "dissolve"},
         {"mediaTimecode", "source"},
         {"mediaGrowingRefresh", true},
+        {"mediaAutoRelink", true},
         {"mediaGrowingSeconds", 60},
         {"mediaGrowingResume", false},
         {"graphicsLigatures", true},

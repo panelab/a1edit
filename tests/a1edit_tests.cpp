@@ -17263,6 +17263,91 @@ private slots:
         QVERIFY(QColor(frame.pixel(frame.width() / 2, frame.height() / 2)).value() > 100);
     }
 
+    void relinkHistoryTwoPassAndCrossPlatform()
+    {
+        // Windows, macOS and Linux paths mapped to this system's mounts and the project folder.
+        const QStringList win = Project::crossPlatformCandidates("D:\\Shoot\\Day1\\a.mov", "/p/job", {"/media/me"}, {"/media/me/SSD"});
+        QCOMPARE(win.value(0), QString("/media/me/SSD/Shoot/Day1/a.mov"));
+        QVERIFY(win.contains("/p/job/Shoot/Day1/a.mov") && win.contains("/p/job/Day1/a.mov") && win.contains("/p/job/a.mov"));
+        QVERIFY(win.indexOf("/p/job/Shoot/Day1/a.mov") < win.indexOf("/p/job/a.mov")); // longest end first
+        const QStringList mac = Project::crossPlatformCandidates("/Volumes/SSD/Shoot/a.mov", "/p", {"/media/me", "/mnt"});
+        QCOMPARE(mac.value(0), QString("/media/me/SSD/Shoot/a.mov"));
+        QCOMPARE(mac.value(1), QString("/mnt/SSD/Shoot/a.mov"));
+        const QStringList onLinux = Project::crossPlatformCandidates("/run/media/you/SSD/a.mov", "", {"/Volumes"});
+        QCOMPARE(onLinux, QStringList{"/Volumes/SSD/a.mov"});
+        QVERIFY(Project::crossPlatformCandidates("\\\\server\\share\\x\\b.wav", "/p").contains("/p/x/b.wav"));
+
+        // Two-pass search: the project folder first, then the parent; a budget stops it.
+        QTemporaryDir work;
+        QDir(work.path()).mkpath("parent/job/deep/er");
+        QDir(work.path()).mkpath("parent/other");
+        auto touch = [](const QString &path) { QFile f(path); return f.open(QIODevice::WriteOnly); };
+        QVERIFY(touch(work.filePath("parent/job/deep/er/A.MOV")));
+        QVERIFY(touch(work.filePath("parent/other/a.mov")));
+        QVERIFY(touch(work.filePath("parent/other/b.wav")));
+        QHash<QString, QString> found = Project::searchFolders({"/gone/a.mov", "C:\\gone\\b.wav", "/gone/c.mp4"},
+                                                               {work.filePath("parent/job"), work.filePath("parent")}, 1000);
+        QCOMPARE(found.value("/gone/a.mov"), work.filePath("parent/job/deep/er/A.MOV")); // the project's own folder wins
+        QCOMPARE(found.value("C:\\gone\\b.wav"), work.filePath("parent/other/b.wav"));
+        QVERIFY(!found.contains("/gone/c.mp4"));
+        QVERIFY(Project::searchFolders({"/gone/b.wav"}, {work.filePath("parent")}, 2).isEmpty());
+        std::atomic<bool> stop{true};
+        QVERIFY(Project::searchFolders({"/gone/b.wav"}, {work.filePath("parent")}, 1000, &stop).isEmpty());
+
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // Relinking keeps the two earlier paths, saved with the project; an
+        // earlier path that exists again is used on open.
+        QTemporaryDir state;
+        QDir(work.path()).mkpath("m1");
+        QDir(work.path()).mkpath("m2");
+        QDir(work.path()).mkpath("m3");
+        const QString first = work.filePath("m1/clip.mp4"), second = work.filePath("m2/clip.mp4"), third = work.filePath("m3/clip.mp4");
+        QVERIFY(QFile::copy(m_colors, first));
+        const QString projectPath = work.filePath("parent/job/edit.a1edit");
+        {
+            MediaPool pool;
+            Timeline timeline(&pool);
+            Project project(&pool, &timeline, state.path());
+            project.setAutoRelink(false);
+            pool.load({first}, {});
+            timeline.placeMedia(first, 0);
+            QVERIFY(QFile::rename(first, second));
+            QVERIFY(project.relinkFile(first, second));
+            QVERIFY(QFile::rename(second, third));
+            QVERIFY(project.relinkFile(second, third));
+            QCOMPARE(project.pathHistory(third), (QStringList{second, first}));
+            QVERIFY(project.save(projectPath));
+        }
+        Project::Document doc;
+        QString error;
+        QVERIFY(QFile::rename(third, first)); // back where it began
+        QVERIFY(Project::readFile(projectPath, &doc, &error));
+        QCOMPARE(doc.media, QStringList{first});
+        QCOMPARE(doc.history.value(first), (QStringList{third, second}));
+        QCOMPARE(doc.sequences.first().state.clips.first().path, first);
+
+        // Automatic relink on open finds it in the parent folder, off the interface thread.
+        QVERIFY(QFile::rename(first, work.filePath("parent/other/clip.mp4")));
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, state.path());
+        // Saved with the old history so neither earlier path helps.
+        QVERIFY(project.open(projectPath));
+        QSignalSpy relinked(&project, &Project::autoRelinked);
+        QVERIFY(relinked.wait(10000) || relinked.size() == 1);
+        QCOMPARE(relinked.first().value(0).toInt(), 1);
+        QVERIFY(pool.offlinePaths().isEmpty());
+        QCOMPARE(timeline.state().clips.first().path, work.filePath("parent/other/clip.mp4"));
+        QCOMPARE(project.pathHistory(work.filePath("parent/other/clip.mp4")).value(0), third);
+
+        // Link Media: Make Offline, then Reset brings it back.
+        pool.makeOffline({work.filePath("parent/other/clip.mp4")});
+        QCOMPARE(pool.offlinePaths().size(), 1);
+        project.resetOffline(work.filePath("parent/other/clip.mp4"));
+        QVERIFY(pool.offlinePaths().isEmpty());
+    }
+
     void mediaLinksSurviveMovesAndCollect()
     {
         if (m_colors.isEmpty())

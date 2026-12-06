@@ -104,6 +104,10 @@ public:
     int offlineRevision() const { return m_offlineRevision; }
     // Replaces an item's file with another (Link Media), re-probing it.
     bool relink(const QString &from, const QString &to);
+    // The file name patterns a folder import looks at (lower case).
+    static const QStringList &mediaFilePatterns();
+    // relink() with the new file already probed (off the interface thread).
+    bool relinkProbed(const QString &from, const MediaInfo &info);
     Q_INVOKABLE static QString formatDuration(qint64 us, double fps);
     Q_INVOKABLE QVariantList items() const; // every item as get() returns it
     // Edit > Find Faces: looks through `paths` (all video and stills when

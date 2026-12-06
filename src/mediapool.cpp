@@ -229,13 +229,21 @@ void MediaPool::clear()
     bump();
 }
 
-void MediaPool::collectFolder(const QString &folder, int bin, QStringList *files, int depth)
+const QStringList &MediaPool::mediaFilePatterns()
 {
-    // Only what could be media; the probe has the final word.
     static const QStringList kinds{"*.mp4", "*.mov", "*.mkv", "*.webm", "*.avi", "*.mxf", "*.m4v", "*.mts", "*.m2ts",
                                    "*.mpg", "*.mpeg", "*.wmv", "*.flv", "*.3gp", "*.wav", "*.mp3", "*.aac", "*.m4a",
                                    "*.flac", "*.ogg", "*.opus", "*.aif", "*.aiff", "*.png", "*.jpg", "*.jpeg", "*.tif",
-                                   "*.tiff", "*.bmp", "*.gif", "*.webp", "*.exr", "*.dpx", "*.braw", "*.r3d"};
+                                   "*.tiff", "*.bmp", "*.gif", "*.webp", "*.exr", "*.dpx", "*.braw", "*.r3d", "*.heic",
+                                   "*.heif", "*.avif", "*.jxl", "*.tga", "*.ico", "*.psd", "*.dv", "*.m2t", "*.vob",
+                                   "*.wma", "*.caf", "*.bwf"};
+    return kinds;
+}
+
+void MediaPool::collectFolder(const QString &folder, int bin, QStringList *files, int depth)
+{
+    // Only what could be media; the probe has the final word.
+    const QStringList &kinds = mediaFilePatterns();
     QDir dir(folder);
     QStringList patterns = kinds;
     for (const QString &kind : kinds)
@@ -477,8 +485,13 @@ bool MediaPool::relink(const QString &from, const QString &toPath)
     if (imageseq::isPattern(from) && !imageseq::isPattern(to))
         if (const QString pattern = imageseq::patternFor(to); !pattern.isEmpty())
             to = pattern;
-    const MediaInfo info = MediaInfo::probe(to);
-    if (!info.valid)
+    return relinkProbed(from, MediaInfo::probe(to));
+}
+
+bool MediaPool::relinkProbed(const QString &from, const MediaInfo &info)
+{
+    const int row = rowOf(from);
+    if (row < 0 || !info.valid)
         return false;
     m_items[row].info = info;
     m_offlineFiles.remove(from);

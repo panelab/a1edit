@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <QFuture>
 #include <QTimer>
+#include <atomic>
 #include <functional>
 #include <memory>
 
@@ -57,6 +58,28 @@ public:
     // name, preferring the same size; returns how many were relinked.
     Q_INVOKABLE int relinkFromFolder(const QString &folder);
     Q_INVOKABLE bool relinkFile(const QString &from, const QString &to);
+    // A file's earlier paths, newest first (at most two), kept as it is
+    // relinked so a project opened again finds media at any of them.
+    Q_INVOKABLE QStringList pathHistory(const QString &path) const { return m_history.value(path); }
+    // Link Media > Reset: an item made offline is searched for again.
+    Q_INVOKABLE void resetOffline(const QString &path);
+    // Automatic relink on open: offline files searched for by name in the
+    // project's folder and below, then its parent folder and below, off
+    // the interface thread. Preferences > Media turns it off.
+    void setAutoRelink(bool on) { m_autoRelink = on; }
+    Q_INVOKABLE void searchOffline();
+    // Where a path saved on another system may be now: Windows drive
+    // letters and macOS volumes mapped to the project's folder and this
+    // system's mount points, nearest first. Pure; nothing is checked.
+    // `mountRoots` hold volumes by name (/Volumes, /media/me); `volumes` are
+    // the mounted ones, tried for drive letters and network shares.
+    static QStringList crossPlatformCandidates(const QString &path, const QString &projectFolder,
+                                               const QStringList &mountRoots = {}, const QStringList &volumes = {});
+    // The files named as an offline file in `folders` (each searched to the
+    // bottom, in order, visiting at most `budget` entries), as
+    // {offline path -> found path}; stops early when `cancel` is set.
+    static QHash<QString, QString> searchFolders(const QStringList &offline, const QStringList &folders, int budget,
+                                                 const std::atomic<bool> *cancel = nullptr);
     // Edit > Consolidate Duplicates: items that are the same file (by its
     // real path) become one, clips moving onto the one kept; full-length
     // and identical subclips of a file go. Returns how many items went.
@@ -91,6 +114,7 @@ public:
         int active = 1;
         QList<int> open;
         QHash<QString, QString> relocated; // absolute paths found again next to the project
+        QHash<QString, QStringList> history; // a file's earlier paths, newest first
         QJsonObject organization;          // bins, bin placement and labels (MediaPool)
         QJsonObject settings;              // Project Settings
         // Top-level keys other parts of the app keep in the file (review
@@ -141,6 +165,8 @@ signals:
     // QML shows the Project Load Error dialog when Preferences asks for it.
     void loadProblems(const QString &heading, const QStringList &details, bool offline);
     void settingsChanged();
+    // The automatic search on open ran: how many it linked of how many.
+    void autoRelinked(int linked, int offline);
 
 private:
     void autosave();
@@ -170,6 +196,10 @@ private:
     // time; a save that marks the project clean meanwhile bumps the
     // generation, and the finished write then removes its auto-save.
     QFuture<void> m_background;
+    QHash<QString, QStringList> m_history;
+    void rememberMove(const QString &from, const QString &to);
+    bool m_autoRelink = true;
+    std::shared_ptr<std::atomic<bool>> m_searchCancel;
     int m_cleanGeneration = 0;
     void runInBackground(std::function<void()> work);
     void saveVersion();
