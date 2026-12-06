@@ -373,6 +373,26 @@ int Timeline::createTextStyle(int id, int index, const QString &name, qint64 fra
     return ok ? styleId : 0;
 }
 
+int Timeline::importTextStyle(const QString &name, const Effect &look)
+{
+    const QString base = name.trimmed();
+    if (base.isEmpty() || look.type != QLatin1String("text"))
+        return 0;
+    QStringList taken;
+    int styleId = 1;
+    for (const TimelineState::TextStyle &s : m_state.textStyles) {
+        if (s.name == base && s.look == look)
+            return s.id;
+        taken.append(s.name);
+        styleId = std::max(styleId, s.id + 1);
+    }
+    QString unique = base;
+    for (int n = 2; taken.contains(unique); ++n)
+        unique = QString("%1 %2").arg(base).arg(n);
+    const bool ok = editWith(tr("Add Style"), [&](TimelineState &state) { state.textStyles.append({styleId, unique, look}); });
+    return ok ? styleId : 0;
+}
+
 bool Timeline::setLayerTextStyle(int id, const QVariantList &indexes, int styleId)
 {
     const Clip *clip = m_state.find(id);

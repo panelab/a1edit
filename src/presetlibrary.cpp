@@ -15,7 +15,9 @@
 #include <QFontDatabase>
 #include <QHash>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
+#include <QPainter>
 #include <QUrl>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -343,6 +345,103 @@ QVariantList PresetLibrary::templates() const
 }
 
 QString PresetLibrary::templateFoldersFile() const { return m_directory + "/template-folders.json"; }
+QString PresetLibrary::localStylesFile() const { return m_directory + "/local-styles.json"; }
+
+QJsonArray PresetLibrary::readLocalStyles() const
+{
+    return readJson(localStylesFile()).value("styles").toArray();
+}
+
+QVariantList PresetLibrary::localStyles() const
+{
+    QVariantList out;
+    for (const QJsonValue v : readLocalStyles())
+        out.append(QVariantMap{{"name", v.toObject().value("name").toString()}});
+    return out;
+}
+
+bool PresetLibrary::saveLocalStyle(int styleId)
+{
+    const auto &styles = m_timeline->state().textStyles;
+    const auto it = std::find_if(styles.begin(), styles.end(), [styleId](const TimelineState::TextStyle &s) { return s.id == styleId; });
+    if (it == styles.end())
+        return false;
+    QJsonArray list;
+    for (const QJsonValue v : readLocalStyles())
+        if (v.toObject().value("name").toString() != it->name)
+            list.append(v);
+    list.append(QJsonObject{{"name", it->name}, {"look", effectToJson(it->look)}});
+    if (!writeJson(localStylesFile(), QJsonObject{{"styles", list}}))
+        return false;
+    emit localStylesChanged();
+    emit message(tr("Saved %1 to Local Styles.").arg(it->name));
+    return true;
+}
+
+int PresetLibrary::useLocalStyle(int index, int clipId, const QVariantList &indexes)
+{
+    const QJsonArray list = readLocalStyles();
+    if (index < 0 || index >= list.size())
+        return 0;
+    const QJsonObject entry = list[index].toObject();
+    const int styleId = m_timeline->importTextStyle(entry.value("name").toString(), effectFromJson(entry.value("look").toObject()));
+    if (styleId && clipId && !indexes.isEmpty())
+        m_timeline->setLayerTextStyle(clipId, indexes, styleId);
+    return styleId;
+}
+
+bool PresetLibrary::deleteLocalStyle(int index)
+{
+    QJsonArray list = readLocalStyles();
+    if (index < 0 || index >= list.size())
+        return false;
+    list.removeAt(index);
+    if (!writeJson(localStylesFile(), QJsonObject{{"styles", list}}))
+        return false;
+    emit localStylesChanged();
+    return true;
+}
+
+QString PresetLibrary::textStyleThumbnail(int styleId)
+{
+    const auto &styles = m_timeline->state().textStyles;
+    const auto it = std::find_if(styles.begin(), styles.end(), [styleId](const TimelineState::TextStyle &s) { return s.id == styleId; });
+    if (it == styles.end())
+        return {};
+    Effect sample = effects::make("text");
+    for (auto p = it->look.params.begin(); p != it->look.params.end(); ++p)
+        sample.params[p.key()] = p.value();
+    for (auto s = it->look.strings.begin(); s != it->look.strings.end(); ++s)
+        sample.strings[s.key()] = s.value();
+    sample.strings["text"] = QStringLiteral("Aa");
+    sample.params["size"].value = 100;
+    sample.params["x"].value = 0;
+    sample.params["y"].value = 0;
+    sample.params["scale"].value = 100;
+    sample.params["rotation"].value = 0;
+    sample.params["opacity"].value = 100;
+    const QByteArray json = QJsonDocument(effectToJson(sample)).toJson(QJsonDocument::Compact);
+    const QString dir = apppaths::writable(QStandardPaths::GenericCacheLocation) + "/a1edit/style-thumbs";
+    const QString file = dir + "/" + QString::number(qHash(json), 16) + ".png";
+    if (QFileInfo::exists(file))
+        return QUrl::fromLocalFile(file).toString();
+    // Drawn on a 400 x 200 frame, then cropped to what it covers, 40 x 22.
+    const QImage frame = Compositor::renderGraphic({sample}, 0, 1, QSize(400, 200));
+    if (frame.isNull())
+        return {};
+    QImage thumb(40, 22, QImage::Format_ARGB32_Premultiplied);
+    thumb.fill(Qt::transparent);
+    {
+        QPainter p(&thumb);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        const QRect used = QRect(100, 40, 200, 120);
+        p.drawImage(QRect(QPoint(), thumb.size()), frame, used);
+    }
+    QDir().mkpath(dir);
+    if (!thumb.save(file))
+        return {};
+    return QUrl::fromLocalFile(file).toString();
+}
 
 QStringList PresetLibrary::templateFolders() const
 {

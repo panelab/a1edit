@@ -887,6 +887,10 @@ public:
     Q_INVOKABLE bool syncTextStyle(int id, int index);
     Q_INVOKABLE bool renameTextStyle(int styleId, const QString &name);
     Q_INVOKABLE bool deleteTextStyle(int styleId);
+    // A style from another project (Local Styles): this project's style of
+    // that name when it has the same look, else a new one (a name already
+    // taken gets a number). Returns its id, 0 on failure. One undo step.
+    int importTextStyle(const QString &name, const Effect &look);
     // Whether a linked layer still looks like its style.
     Q_INVOKABLE bool textStyleMatches(int id, int index) const;
     // Responsive Design - Position: pin a graphic's layer to the video frame
