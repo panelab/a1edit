@@ -228,16 +228,29 @@ QMutex &offlineMutex() { static QMutex mutex; return mutex; }
 QSet<QString> &offlineSet() { static QSet<QString> set; return set; }
 }
 
+namespace {
+std::atomic<quint64> g_offlineGeneration{1};
+}
+
 void Compositor::setForcedOffline(const QSet<QString> &paths)
 {
     QMutexLocker lock(&offlineMutex());
     offlineSet() = paths;
+    ++g_offlineGeneration;
 }
 
 bool Compositor::forcedOffline(const QString &path)
 {
-    QMutexLocker lock(&offlineMutex());
-    return offlineSet().contains(path);
+    // A copy of the set per thread, taken again only after it changes: asked
+    // several times per clip per frame, each a lock of the global mutex.
+    thread_local QSet<QString> mine;
+    thread_local quint64 seen = 0;
+    if (const quint64 now = g_offlineGeneration.load(std::memory_order_acquire); now != seen) {
+        QMutexLocker lock(&offlineMutex());
+        mine = offlineSet();
+        seen = g_offlineGeneration.load();
+    }
+    return !mine.isEmpty() && mine.contains(path);
 }
 
 QString Compositor::cacheDirectoryPath()
@@ -891,10 +904,9 @@ thread_local QVector<ColorGlyphs> *t_colorGlyphs = nullptr;
 
 bool isColorFont(const QRawFont &font)
 {
-    static QMutex mutex;
-    static QHash<QString, bool> known; // family + style: a handful of fonts
+    // Per thread, no lock: asked for every glyph run of emoji text.
+    thread_local QHash<QString, bool> known; // family + style: a handful of fonts
     const QString key = font.familyName() + '\n' + font.styleName();
-    QMutexLocker lock(&mutex);
     const auto it = known.constFind(key);
     if (it != known.cend())
         return *it;
@@ -1553,28 +1565,40 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
         // The drop shadows: the layer's silhouette, offset and blurred; the
         // second (when on) under the first. Each part casts its own, as
         // faint as it is.
-        for (const textpath::Part &part : std::as_const(parts))
-        for (const QString &prefix : {QStringLiteral("shadow2"), QStringLiteral("shadow")}) {
+        // The parameter names made once (each a string built per part per
+        // shadow per render before), and each part's stroked silhouette
+        // united once for both shadows (the union is slow for text).
+        struct ShadowKeys { QString on, color, opacity, angle, distance, size; };
+        static const ShadowKeys shadowKeys[2] = {
+            {"shadow2On", "shadow2Color", "shadow2Opacity", "shadow2Angle", "shadow2Distance", "shadow2Size"},
+            {"shadowOn", "shadowColor", "shadowOpacity", "shadowAngle", "shadowDistance", "shadowSize"}};
+        for (const textpath::Part &part : std::as_const(parts)) {
+        QPainterPath silhouette;
+        bool silhouetteMade = false;
+        for (const ShadowKeys &key : shadowKeys) {
             const QPainterPath &path = part.path;
             const double opacity = layerOpacity * part.opacity;
-            if (e.param(prefix + "On", time) < 0.5)
+            if (e.param(key.on, time) < 0.5)
                 continue;
-            QColor shadow(e.strings.value(prefix + "Color", "#000000").toString());
-            shadow.setAlphaF(qBound(0.0, e.param(prefix + "Opacity", time) / 100.0, 1.0));
-            const double angle = qDegreesToRadians(e.param(prefix + "Angle", time));
-            const double distance = e.param(prefix + "Distance", time);
-            QPainterPath silhouette = path;
-            if (stroke || stroke2) {
-                QPainterPathStroker stroker;
-                stroker.setWidth((stroke ? strokeWidth : 0) * 2 + (stroke2 ? stroke2Width : 0) * 2);
-                const QPen pen = graphicsPen(Qt::black, strokeWidth * 2, e.type == "text");
-                stroker.setJoinStyle(pen.joinStyle());
-                stroker.setCapStyle(pen.capStyle());
-                stroker.setMiterLimit(pen.miterLimit());
-                silhouette = silhouette.united(stroker.createStroke(path));
+            QColor shadow(e.strings.value(key.color, "#000000").toString());
+            shadow.setAlphaF(qBound(0.0, e.param(key.opacity, time) / 100.0, 1.0));
+            const double angle = qDegreesToRadians(e.param(key.angle, time));
+            const double distance = e.param(key.distance, time);
+            if (!silhouetteMade) {
+                silhouetteMade = true;
+                silhouette = path;
+                if (stroke || stroke2) {
+                    QPainterPathStroker stroker;
+                    stroker.setWidth((stroke ? strokeWidth : 0) * 2 + (stroke2 ? stroke2Width : 0) * 2);
+                    const QPen pen = graphicsPen(Qt::black, strokeWidth * 2, e.type == "text");
+                    stroker.setJoinStyle(pen.joinStyle());
+                    stroker.setCapStyle(pen.capStyle());
+                    stroker.setMiterLimit(pen.miterLimit());
+                    silhouette = silhouette.united(stroker.createStroke(path));
+                }
             }
             const QPainterPath device = transform.map(silhouette);
-            const int blur = qMax(0, int(e.param(prefix + "Size", time) * scale * layerScale / 2));
+            const int blur = qMax(0, int(e.param(key.size, time) * scale * layerScale / 2));
             const QRectF shape = colorGlyphs.isEmpty() ? device.boundingRect() : device.boundingRect().united(transform.mapRect(colorBox));
             // Only the part that can land in the frame (with the blur's
             // reach): a big scale or a far shadow never allocates gigabytes.
@@ -1609,6 +1633,7 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
             painter.setOpacity(opacity);
             painter.drawImage(bounds.topLeft() + offset, shadowImage);
             painter.restore();
+        }
         }
 
         painter.save();
@@ -2189,8 +2214,8 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
             // Expressions on this clip see it as thisLayer (expressions.cpp).
             expressions::Scope expressionScope(state, &clip);
             starts.append({index, int(out->layers.size())});
-            if (!clip.enabled || !clipSpan(*state, clip).active(frame))
-                continue;
+            // (enabled and in its span: checked above on the stored clip,
+            // which master effects and resolved colors don't change)
             EdgeState edge = edgeState(*state, clip, frame, false);
             // Morph Cut: the motion-compensated in-betweens, once rendered,
             // replace both held pictures; until then they cross-fade.
@@ -4049,8 +4074,15 @@ inline float smooth(float a, float b, float x)
 // The same math as shaders/fx.frag's grade().
 void gradePixel(float &r, float &g, float &b, const ColorParams &c)
 {
-    const float exposure = std::exp2(c.exposure);
-    if (colorpipe::options().linearEffects && c.exposure != 0) {
+    // Per pixel: the exponential and the option are remembered while the
+    // grade's exposure stays (an exp2 and an atomic read per pixel before).
+    thread_local float exposureIn = 0, exposureOut = 1;
+    if (c.exposure != exposureIn) {
+        exposureIn = c.exposure;
+        exposureOut = std::exp2(c.exposure);
+    }
+    const float exposure = exposureOut;
+    if (c.exposure != 0 && colorpipe::options().linearEffects.load(std::memory_order_relaxed)) {
         // Color space aware: exposure scales light, not the encoded signal.
         auto lin = [&](float &v) { v = std::pow(std::pow(std::max(v, 0.0f), 2.4f) * exposure, 1.0f / 2.4f); };
         lin(r); lin(g); lin(b);
@@ -4201,23 +4233,31 @@ static void processSource(QImage &image, const SourceParams &p, double pixelScal
     if (p.noise > 0) {
         // The seed as an integer first: a float times 2654435761 overflows
         // quint32 (undefined; arm64 saturated every seed to one pattern).
-        quint32 state = (quint32(std::max(0.0f, p.noiseSeed)) * 2654435761u) | 1u;
-        auto next = [&state] {
-            state ^= state << 13;
-            state ^= state >> 17;
-            state ^= state << 5;
-            return float(state & 0xffff) / 65535.0f - 0.5f;
-        };
-        for (int y = 0; y < image.height(); ++y) {
-            uchar *px = image.scanLine(y);
-            for (int x = 0; x < image.width(); ++x, px += 4) {
-                const float grey = next();
-                for (int c = 0; c < 3; ++c) {
-                    const float n = p.noiseColor ? next() : grey;
-                    px[c] = uchar(std::clamp(px[c] + n * p.noise * px[3], 0.0f, float(px[3])));
+        // A generator per row, seeded from (seed, row): rows run side by
+        // side (one serial generator kept it on one core).
+        const quint32 seed = (quint32(std::max(0.0f, p.noiseSeed)) * 2654435761u) | 1u;
+        uchar *const bits = image.bits();
+        const qsizetype stride = image.bytesPerLine();
+        const int w = image.width();
+        parallelFor(image.height(), qint64(w) * image.height(), [&](int first, int last) {
+            for (int y = first; y < last; ++y) {
+                quint32 state = (seed ^ (quint32(y + 1) * 0x9E3779B9u)) | 1u;
+                auto next = [&state] {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    return float(state & 0xffff) / 65535.0f - 0.5f;
+                };
+                uchar *px = bits + y * stride;
+                for (int x = 0; x < w; ++x, px += 4) {
+                    const float grey = next();
+                    for (int c = 0; c < 3; ++c) {
+                        const float n = p.noiseColor ? next() : grey;
+                        px[c] = uchar(std::clamp(px[c] + n * p.noise * px[3], 0.0f, float(px[3])));
+                    }
                 }
             }
-        }
+        });
     }
     if (p.fields > 0 && image.height() > 2) {
         // Deinterlace: lines of the dropped field become the mean of their
@@ -4914,17 +4954,24 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
             drawLayer(p, layer);
         }
         const QImage matte = flatten(*layer.matte, size).convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        for (int y = 0; y < size.height(); ++y) {
-            QRgb *px = reinterpret_cast<QRgb *>(alone.scanLine(y));
-            const QRgb *m = reinterpret_cast<const QRgb *>(matte.constScanLine(y));
-            for (int x = 0; x < size.width(); ++x) {
-                float k = layer.matteLuma ? luma(qRed(m[x]), qGreen(m[x]), qBlue(m[x])) / 255.0f : qAlpha(m[x]) / 255.0f;
-                if (layer.matteInvert)
-                    k = 1 - k;
-                const QRgb c = px[x];
-                px[x] = qRgba(int(qRed(c) * k + 0.5f), int(qGreen(c) * k + 0.5f), int(qBlue(c) * k + 0.5f), int(qAlpha(c) * k + 0.5f));
+        // Rows side by side, integer math with an 8-bit key (a float multiply
+        // per channel on one core before).
+        uchar *const aloneBits = alone.bits();
+        const qsizetype aloneStride = alone.bytesPerLine();
+        const bool byLuma = layer.matteLuma, invert = layer.matteInvert;
+        parallelFor(size.height(), qint64(size.width()) * size.height(), [&](int first, int last) {
+            for (int y = first; y < last; ++y) {
+                QRgb *px = reinterpret_cast<QRgb *>(aloneBits + y * aloneStride);
+                const QRgb *m = reinterpret_cast<const QRgb *>(matte.constScanLine(y));
+                for (int x = 0; x < size.width(); ++x) {
+                    int k = byLuma ? int(luma(qRed(m[x]), qGreen(m[x]), qBlue(m[x])) + 0.5f) : qAlpha(m[x]);
+                    k = std::clamp(invert ? 255 - k : k, 0, 255);
+                    const QRgb c = px[x];
+                    auto scaled = [k](int v) { return (v * k + 127) / 255; };
+                    px[x] = qRgba(scaled(qRed(c)), scaled(qGreen(c)), scaled(qBlue(c)), scaled(qAlpha(c)));
+                }
             }
-        }
+        });
         painter.save();
         painter.setCompositionMode(modes.value(layer.blend, QPainter::CompositionMode_SourceOver));
         painter.drawImage(0, 0, alone);

@@ -1,4 +1,5 @@
 #include "imageedit.h"
+#include <atomic>
 
 #include "compositor.h"
 #include "inpaint.h"
@@ -443,8 +444,14 @@ QImage render(const QImage &sourceIn, const QJsonObject &recipe, const std::func
     return out;
 }
 
+// How many stills have a recipe: with none (most projects), the per-clip,
+// per-frame questions are answered without taking the registry's lock.
+static std::atomic<int> g_recipeCount{0};
+
 QJsonObject recipe(const QString &path)
 {
+    if (g_recipeCount.load(std::memory_order_acquire) == 0)
+        return {};
     QMutexLocker lock(&registry().mutex);
     return registry().recipes.value(path).toObject();
 }
@@ -456,6 +463,7 @@ void setRecipe(const QString &path, const QJsonObject &recipe)
         registry().recipes.remove(path);
     else
         registry().recipes.insert(path, recipe);
+    g_recipeCount = int(registry().recipes.size());
 }
 
 QJsonObject recipes()
@@ -468,6 +476,7 @@ void setRecipes(const QJsonObject &all)
 {
     QMutexLocker lock(&registry().mutex);
     registry().recipes = all;
+    g_recipeCount = int(registry().recipes.size());
 }
 
 static QString renderedForNow(const QString &path, const QJsonObject &r, QSize *size);
