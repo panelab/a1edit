@@ -22,8 +22,6 @@ Rectangle {
     // a narrow one cut them off, so they wait for the expanded track.
     readonly property bool inline: !expanded && width >= 280
     readonly property string keyframeMode: track.keyframes || ""
-    readonly property string bandKey: track.video ? "opacity" : "level"
-    readonly property string bandEffect: track.video ? "opacity" : "volume"
 
     color: Style.panelAlt
     Behavior on height { enabled: prefs.timelineAnimateHeights && !(header.panel && header.panel.resizingRow === header.row); NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
@@ -76,9 +74,11 @@ Rectangle {
 
     // The clip under the playhead on this track, for the keyframe buttons.
     function clipHere() { return timeline.clipAt(track.index, program.position) }
+    // What the clip's keyframe line shows: Opacity, Volume, or the
+    // parameter picked for the clip or the track.
     function bandIndex(id) {
-        const c = timeline.clip(id)
-        return c.effects ? c.effects.findIndex(e => e.type === bandEffect) : -1
+        const b = timeline.bandOf(id)
+        return b.effect !== undefined ? b.effect : -1
     }
     // The track automation the keyframe buttons work on: volume, or the
     // Panner's Balance.
@@ -125,7 +125,7 @@ Rectangle {
         const index = id ? bandIndex(id) : -1
         if (index < 0)
             return
-        timeline.toggleKey(id, index, bandKey, program.position)
+        timeline.toggleKey(id, index, timeline.bandOf(id).key, program.position)
     }
 
     MouseArea {
@@ -248,11 +248,41 @@ Rectangle {
     }
     PMenu {
         id: keyframeMenu
+        objectName: "trackKeyframeMenu"
+        // Every effect parameter on the track's clips, read as the menu
+        // opens (not kept up to date for a closed menu).
+        property var choices: []
+        onAboutToShow: choices = timeline.trackBandChoices(header.track.index)
+        onClosed: choices = []
         PMenuItem {
             text: header.track.video ? qsTr("Clip Keyframes (Opacity)") : qsTr("Clip Keyframes (Volume)")
             checkable: true
             checked: header.keyframeMode === ""
             onTriggered: timeline.setTrackKeyframes(header.track.index, "")
+        }
+        // One parameter on every clip of the track that has it (Motion's
+        // Scale, an effect's amount), as Premiere's video track keyframes.
+        // A clip's own pick (its fx badge) still wins on that clip.
+        Instantiator {
+            model: keyframeMenu.choices
+            delegate: PMenu {
+                id: trackEffectMenu
+                required property var modelData
+                title: modelData.name
+                Repeater {
+                    model: trackEffectMenu.modelData.params
+                    PMenuItem {
+                        required property var modelData
+                        objectName: "trackBand:" + modelData.spec
+                        text: modelData.label
+                        checkable: true
+                        checked: modelData.shown
+                        onTriggered: timeline.setTrackKeyframes(header.track.index, modelData.spec)
+                    }
+                }
+            }
+            onObjectAdded: (index, object) => keyframeMenu.insertMenu(1 + index, object)
+            onObjectRemoved: (index, object) => keyframeMenu.removeMenu(object)
         }
         PMenuItem {
             visible: header.track.video === false

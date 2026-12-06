@@ -69,7 +69,7 @@ Ruler and markers
 - [x] A31 Cmd-click a timecode to switch to frames
 Track headers
 - [x] A32 (Panner Balance; Mute is not automated here yet) Audio track keyframes: Panner Balance, Mute
-- [ ] A33 Video track keyframes: Motion, effect parameters
+- [x] A33 Video track keyframes: Motion, effect parameters (track header menu; a clip's own pick wins)
 Program Monitor
 - [x] A34 Click the picture selects the topmost clip under the pointer
 - [x] A35 Side handles drive Scale Width / Height when Uniform Scale is off

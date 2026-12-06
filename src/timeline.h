@@ -929,6 +929,12 @@ public:
     // Every keyframable number on the clip, by effect, for that menu:
     // [{index, name, params: [{key, label}]}], and the one shown.
     Q_INVOKABLE QVariantList bandChoices(int id) const;
+    // The keyframable numbers of every effect on a track's clips, once per
+    // effect type, for the track header's keyframe menu: [{name, type,
+    // params: [{key, label, spec, shown}]}]; `spec` goes to setTrackKeyframes.
+    Q_INVOKABLE QVariantList trackBandChoices(int track) const;
+    // What the clip's band edits: {effect (index, -1 when missing), key, kind}.
+    Q_INVOKABLE QVariantMap bandOf(int id) const;
     static double bandFromValue(bool video, double value);
     static double valueFromBand(bool video, double band);
 

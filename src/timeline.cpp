@@ -4768,7 +4768,12 @@ void Timeline::setTrackKeyframes(int track, const QString &mode)
 {
     if (!m_state.validTrack(track))
         return;
-    const QString value = mode == "track" || mode == "trackPan" || mode == "none" || mode == "timeRemap" ? mode : QString();
+    // "fx:type/key": one effect parameter on every clip of the track that
+    // has it (Video Track Keyframes > Motion > Scale, as Premiere's).
+    const QString value = mode == "track" || mode == "trackPan" || mode == "none" || mode == "timeRemap"
+                                  || (mode.startsWith(QLatin1String("fx:")) && mode.indexOf('/') > 3)
+                              ? mode.left(128)
+                              : QString();
     if (m_state.tracks[track].keyframes == value)
         return;
     m_state.tracks[track].keyframes = value;
@@ -7245,10 +7250,23 @@ double Timeline::valueFromBand(bool video, double band)
 Timeline::BandTarget Timeline::bandTarget(const Clip &clip) const
 {
     BandTarget t;
-    // A parameter the clip picked (Show Clip Keyframes on its fx badge).
+    // A parameter the clip picked (Show Clip Keyframes on its fx badge),
+    // else the one its track picked for all its clips (the last effect of
+    // that type that has it).
     const QVariantMap picked = clip.item.value("bandParam").toMap();
-    const int index = picked.value("index", -1).toInt();
-    const QString key = picked.value("key").toString();
+    int index = picked.value("index", -1).toInt();
+    QString key = picked.value("key").toString();
+    const QString &trackMode = m_state.validTrack(clip.track) ? m_state.tracks.at(clip.track).keyframes : QString();
+    if (!(index >= 0 && index < clip.effects.size() && clip.effects[index].params.contains(key))
+        && trackMode.startsWith(QLatin1String("fx:"))) {
+        const qsizetype slash = trackMode.indexOf('/');
+        const QStringView type = QStringView(trackMode).mid(3, slash - 3);
+        key = trackMode.mid(slash + 1);
+        index = -1;
+        for (int i = 0; i < clip.effects.size(); ++i)
+            if (clip.effects[i].type == type && clip.effects[i].params.contains(key))
+                index = i;
+    }
     if (index >= 0 && index < clip.effects.size() && clip.effects[index].params.contains(key)) {
         const Effect &effect = clip.effects[index];
         t = {effect.type, key, "param", index};
@@ -7376,6 +7394,52 @@ bool Timeline::setClipBand(int id, int index, const QString &key)
         else
             c->item["bandParam"] = QVariantMap{{"index", index}, {"key", key}};
     });
+}
+
+QVariantList Timeline::trackBandChoices(int track) const
+{
+    QVariantList out;
+    if (!m_state.validTrack(track))
+        return out;
+    const QString &mode = m_state.tracks.at(track).keyframes;
+    QSet<QString> seen;
+    for (const Clip &clip : m_state.clips) {
+        if (clip.track != track)
+            continue;
+        for (const Effect &effect : clip.effects) {
+            if (seen.contains(effect.type))
+                continue;
+            const EffectDef *def = effects::find(effect.type);
+            if (!def)
+                continue;
+            QVariantList params;
+            for (const ParamDef &p : def->params) {
+                // As bandChoices: numbers that key on a line.
+                if (!p.animatable || !p.choices.isEmpty() || p.max - p.min <= 1 || p.key.startsWith("mask") || !effect.params.contains(p.key))
+                    continue;
+                const QString spec = "fx:" + effect.type + '/' + p.key;
+                params.append(QVariantMap{{"key", p.key}, {"label", p.label}, {"spec", spec}, {"shown", mode == spec}});
+            }
+            seen.insert(effect.type);
+            if (!params.isEmpty())
+                out.append(QVariantMap{{"name", def->name}, {"type", effect.type}, {"params", params}});
+        }
+    }
+    return out;
+}
+
+QVariantMap Timeline::bandOf(int id) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return {};
+    const BandTarget target = bandTarget(*clip);
+    int index = target.index;
+    if (index < 0)
+        for (int i = 0; i < clip->effects.size(); ++i)
+            if (clip->effects[i].type == target.type)
+                index = i;
+    return {{"effect", index}, {"key", target.key}, {"kind", target.kind}};
 }
 
 QVariantList Timeline::bandChoices(int id) const
