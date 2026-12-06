@@ -8958,6 +8958,39 @@ private slots:
         qInfo("offsetParams on a 900-frame track: %.2f ms", ms);
         QVERIFY(ms < 16);
     }
+    void propertiesMaskCards()
+    {
+        Timeline t;
+        t.setSequenceFormat(1920, 1080, 30, 1);
+        int id = 0;
+        t.editWith("matte", [&](TimelineState &state) { id = state.placeSynthetic("matte", 0, 0, -1, 60).first(); });
+        QVERIFY(t.addEffect({id}, "blur"));
+        const int blur = int(t.state().find(id)->effects.size()) - 1;
+        QCOMPARE(t.maskCards(id, 10).size(), 0);
+        t.drawMask(id, blur, 10, 1);
+        t.drawMask(id, blur, 10, 2);
+        t.drawMask(id, -2, 10, 1);
+        QVERIFY(t.renameMask(id, blur, 2, "Face"));
+        const QString before = t.propertiesKey({id}, 10);
+        const QVariantList cards = t.maskCards(id, 10);
+        QCOMPARE(cards.size(), 3);
+        QCOMPARE(cards[0].toMap().value("effectName").toString(), QStringLiteral("Gaussian Blur"));
+        QCOMPARE(cards[1].toMap().value("name").toString(), QStringLiteral("Face"));
+        QCOMPARE(cards[2].toMap().value("unassigned").toBool(), true);
+        QCOMPARE(cards[0].toMap().value("feather").toDouble(), 10.0);
+        // A mask value change changes the Properties key (so the cards update).
+        QVERIFY(t.setParam(id, blur, "maskFeather", 30, 10));
+        QVERIFY(t.propertiesKey({id}, 10) != before);
+        QCOMPARE(t.maskCards(id, 10)[0].toMap().value("feather").toDouble(), 30.0);
+        // The holder isn't a Properties card.
+        for (const QVariant &g : t.sharedProperties({id}, 10))
+            QVERIFY(g.toMap().value("type").toString() != "masks");
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < 100; ++i)
+            t.propertiesKey({id}, 10);
+        qInfo("propertiesKey with 3 masks: %.3f ms", timer.nsecsElapsed() / 1e6 / 100);
+    }
     void dspPiecesMeasureRight()
     {
         constexpr int rate = 48000, n = 4800; // 10 Hz bins; 3100 Hz makes 310 whole periods

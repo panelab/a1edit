@@ -804,6 +804,11 @@ public:
     // when the key changed, so a drag on a value it doesn't show (Lumetri)
     // costs it a few bytes instead of the whole clip, twice, as JSON.
     Q_INVOKABLE QString propertiesKey(const QVariantList &ids, qint64 frame) const;
+    // Properties' mask cards (Premiere 26): every mask on clip `id`, on any
+    // effect or unassigned, with its values at `frame`: {effect, slot,
+    // name, effectName, unassigned, shape, feather, opacity, expansion,
+    // blend, invert, tracked}.
+    Q_INVOKABLE QVariantList maskCards(int id, qint64 frame) const;
     // Sets one of them on every clip in `ids`, as one undo step.
     Q_INVOKABLE bool setSharedProperty(const QVariantList &ids, const QString &type, const QString &key, double value, qint64 frame);
     Q_INVOKABLE bool resetSharedProperties(const QVariantList &ids, const QString &type);
