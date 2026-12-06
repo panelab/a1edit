@@ -330,10 +330,13 @@ void AudioDecoder::read(qint64 sample, int frames, float *out)
     if (to > from)
         std::memcpy(out + (from - sample) * m_out, data + (from - m_fifoStart) * m_out, sizeof(float) * size_t(to - from) * m_out);
 
-    // Drop what is behind the read position so the buffer stays small during
-    // playback, and remember that it's gone.
-    if (m_positioned && sample > m_fifoStart) {
-        const qint64 drop = qMin(sample - m_fifoStart, have);
+    // Drop what is more than a second behind the read position, so the
+    // buffer stays small during playback but a scrub that steps back or a
+    // reverse shuttle reads from memory instead of seeking and decoding
+    // again from the last keyframe; remember what's gone.
+    const qint64 keepFrom = sample - qMax<qint64>(1, m_rate);
+    if (m_positioned && keepFrom > m_fifoStart) {
+        const qint64 drop = qMin(keepFrom - m_fifoStart, have);
         m_head += drop;
         m_fifoStart += drop;
         m_floor = qMax(m_floor, m_fifoStart);

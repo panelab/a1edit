@@ -3,7 +3,10 @@
 #include "audiodecoder.h"
 #include "timelinestate.h"
 
+#include <QCoreApplication>
 #include <QPainter>
+#include <QPointer>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <cmath>
 
@@ -23,6 +26,7 @@ void SampleViewItem::setPath(const QString &path)
     m_path = path;
     m_decoder.reset();
     m_bufferFrom = -1;
+    ++m_source;
     m_edits.clear();
     emit changed();
     emit editsChanged();
@@ -35,6 +39,7 @@ void SampleViewItem::setRate(int rate)
     m_rate = rate;
     m_decoder.reset();
     m_bufferFrom = -1;
+    ++m_source;
     emit changed();
 }
 
@@ -45,6 +50,7 @@ void SampleViewItem::setChannels(int channels)
     m_channels = channels;
     m_decoder.reset();
     m_bufferFrom = -1;
+    ++m_source;
     emit changed();
 }
 
@@ -79,6 +85,49 @@ void SampleViewItem::setSelectionTo(double sample)
         return;
     m_selTo = sample;
     emit changed();
+}
+
+void SampleViewItem::fetchAsync(qint64 from, qint64 count)
+{
+    if (m_path.isEmpty())
+        return;
+    if (m_fetching && from >= m_fetchFrom && from + count <= m_fetchFrom + m_fetchCount)
+        return; // already on its way
+    const qint64 margin = std::max<qint64>(1024, count / 2);
+    m_fetchFrom = std::max<qint64>(0, from - margin);
+    m_fetchCount = count + 2 * margin;
+    m_fetching = true;
+    const QString path = m_path;
+    const int rate = m_rate, channels = m_channels;
+    const quint64 source = m_source;
+    const qint64 at0 = m_fetchFrom, total = m_fetchCount;
+    QPointer<SampleViewItem> self(this);
+    (void)QtConcurrent::run([=] {
+        std::vector<float> buffer(size_t(total) * 2, 0.0f);
+        AudioDecoder decoder(path, rate);
+        if (channels >= Clip::PairChannel)
+            decoder.setPick(2 * (channels - Clip::PairChannel), 2 * (channels - Clip::PairChannel) + 1);
+        else
+            decoder.setPick(channels >= Clip::PickChannel ? channels - Clip::PickChannel : -1);
+        decoder.setSurround(channels == Clip::Surround51);
+        if (decoder.isOpen())
+            for (qint64 at = 0; at < total; at += 8192) {
+                const int n = int(std::min<qint64>(8192, total - at));
+                decoder.read(at0 + at, n, buffer.data() + size_t(at) * 2);
+            }
+        QMetaObject::invokeMethod(qApp, [self, source, at0, total, buffer = std::move(buffer)]() mutable {
+            if (!self)
+                return;
+            if (self->m_fetchFrom == at0)
+                self->m_fetching = false;
+            if (source != self->m_source)
+                return; // the clip changed meanwhile
+            self->m_buffer = std::move(buffer);
+            self->m_bufferFrom = at0;
+            self->m_bufferCount = total;
+            self->update();
+        }, Qt::QueuedConnection);
+    });
 }
 
 const float *SampleViewItem::samples(qint64 from, qint64 count)
@@ -177,8 +226,14 @@ void SampleViewItem::draw(qint64 from, double fromValue, qint64 to, double toVal
 QVariantList SampleViewItem::edits()
 {
     QVariantList list;
+    // One read covering every edited sample (one per sample re-decoded a
+    // buffer whenever the edits spread wider than it).
+    const qint64 lo = m_edits.empty() ? 0 : std::max<qint64>(0, m_edits.begin()->first);
+    const qint64 hi = m_edits.empty() ? 0 : m_edits.rbegin()->first;
+    const bool oneRead = !m_edits.empty() && hi - lo < (qint64(1) << 22);
+    const float *span = oneRead ? samples(lo, hi - lo + 1) : nullptr;
     for (const auto &[sample, lr] : m_edits) {
-        const float *original = samples(sample, 1);
+        const float *original = span && sample >= lo ? span + size_t(sample - lo) * 2 : samples(sample, 1);
         const double l = std::isnan(lr.first) ? original[0] : lr.first;
         const double r = std::isnan(lr.second) ? original[1] : lr.second;
         list.append(QVariant(QVariantList{double(sample), l, r}));
@@ -202,14 +257,23 @@ void SampleViewItem::paint(QPainter *painter)
         return;
     const qint64 first = qint64(std::floor(m_first)) - 1;
     const qint64 count = qint64(std::ceil(w / m_pps)) + 3;
-    const float *s = samples(first, count);
+    // Drawn from what's in memory; what isn't is read on a worker and
+    // drawn when it arrives (flat until then).
+    const qint64 wantFrom = std::max<qint64>(0, first);
+    if (!covers(wantFrom, count))
+        fetchAsync(wantFrom, count);
+    auto stored = [&](qint64 sample, int c) {
+        if (sample < 0 || m_bufferFrom < 0 || sample < m_bufferFrom || sample >= m_bufferFrom + m_bufferCount)
+            return 0.0f;
+        return m_buffer[size_t(sample - m_bufferFrom) * 2 + size_t(c)];
+    };
     auto shown = [&](qint64 i, int c) {
         if (auto it = m_edits.find(first + i); it != m_edits.end()) {
             const float v = c == 0 ? it->second.first : it->second.second;
             if (!std::isnan(v))
                 return v;
         }
-        return first + i < 0 ? 0.0f : s[size_t(i) * 2 + size_t(c)];
+        return stored(first + i, c);
     };
     // Selection.
     if (m_selFrom >= 0 && m_selTo > m_selFrom) {

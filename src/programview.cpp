@@ -553,10 +553,12 @@ void ProgramView::setZoom(double zoom)
     if (qFuzzyCompare(zoom, m_zoom))
         return;
     m_zoom = zoom;
-    pushViewSize();
+    // As a panel resize: the GPU scales the frame it has while the wheel or
+    // pinch keeps going, and the player decodes at the new size once it
+    // settles (each step re-rendered and dropped the prefetched frames).
+    m_resize.start();
     emit frameRectChanged();
     refresh();
-    flattenLater();
 }
 
 void ProgramView::setPixelAspect(double aspect)

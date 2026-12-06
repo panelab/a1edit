@@ -717,6 +717,11 @@ static const QJsonObject *builtinPreset(const QString &name)
 
 QStringList Keymap::presets() const
 {
+    // Reading every preset file (an XML parse each) on every read of the
+    // property made the dialog slower with each saved preset: the names
+    // are kept until a preset is saved, imported or deleted.
+    if (m_presetsValid)
+        return m_presetsCache;
     QStringList list{defaultPresetName()};
     for (const auto &preset : builtinPresets())
         list.append(preset.first);
@@ -735,6 +740,8 @@ QStringList Keymap::presets() const
         if (!list.contains(name))
             list.append(name);
     }
+    m_presetsCache = list;
+    m_presetsValid = true;
     return list;
 }
 
@@ -769,6 +776,7 @@ bool Keymap::savePreset(const QString &name)
         return false;
     m_preset = trimmed;
     save();
+    m_presetsValid = false;
     emit presetsChanged();
     emit changed();
     return true;
@@ -831,6 +839,7 @@ bool Keymap::deletePreset(const QString &name)
     if (m_preset == name)
         m_preset.clear();
     save();
+    m_presetsValid = false;
     emit presetsChanged();
     emit changed();
     return true;
@@ -871,6 +880,7 @@ QString Keymap::importFrom(const QString &path)
     exportTo(presetFile(name), name);
     m_preset = name;
     save();
+    m_presetsValid = false;
     emit presetsChanged();
     emit changed();
     return name;

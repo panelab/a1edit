@@ -87,7 +87,17 @@ struct Smoothed {
             primed = true;
         }
     }
-    inline double next(double k) { return value = target + (value - target) * k; }
+    // Lands on the target once within a millionth of it, so whatever
+    // watches value != target (SmoothFilter redesigning its biquad every 32
+    // samples) stops when the glide is over, not seconds later through the
+    // denormals.
+    inline double next(double k)
+    {
+        value = target + (value - target) * k;
+        if (std::abs(value - target) <= 1e-6 * (1 + std::abs(target)))
+            value = target;
+        return value;
+    }
     bool settled() const { return std::abs(value - target) <= 1e-6 * (1 + std::abs(target)); }
     void reset() { primed = false; }
 };
