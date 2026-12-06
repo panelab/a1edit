@@ -3249,6 +3249,21 @@ QStringList transitionTypes(bool video)
     return types;
 }
 
+bool isTransitionType(const QString &type, bool video)
+{
+    // Both lists made once (the transitions don't change while running);
+    // project load asked for a fresh QStringList twice per clip.
+    static const QSet<QString> videoTypes = [] {
+        const QStringList list = transitionTypes(true);
+        return QSet<QString>(list.cbegin(), list.cend());
+    }();
+    static const QSet<QString> audioTypes = [] {
+        const QStringList list = transitionTypes(false);
+        return QSet<QString>(list.cbegin(), list.cend());
+    }();
+    return (video ? videoTypes : audioTypes).contains(type);
+}
+
 QString transitionCategory(const QString &type)
 {
     const transitions::Info *info = transitions::find(type);

@@ -2122,8 +2122,15 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
     // Sequence Style: an adjustment clip on a track of its own over all the
     // others (TimelineState::styled()); not on a track drawn as a matte.
     if (onlyTrack < 0 && !matteSource && state->hasStyle()) {
-        SequenceSet styled = set;
-        styled.sequences[sequenceId] = state->styled();
+        if (m_styled.sequenceId != sequenceId || !m_styled.original.sequences.isSharedWith(set.sequences) || m_styled.original.root != set.root) {
+            m_styled.sequenceId = sequenceId;
+            m_styled.original = set;
+            m_styled.styled = set;
+            m_styled.styled.sequences[sequenceId] = state->styled();
+        }
+        // A copy of the cached set (shared, no detach) so a nested build
+        // that refreshes the cache can't pull it from under this one.
+        const SequenceSet styled = m_styled.styled;
         build(styled, sequenceId, frame, scale, depth, out, onlyTrack, matteSource);
         return;
     }

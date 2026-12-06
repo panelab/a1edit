@@ -775,6 +775,17 @@ void Timeline::reset(const QVector<SequenceEntry> &sequences, int active, const 
         m_open.append(m_active);
     m_undo.clear();
     m_undo.setClean();
+    // Each step holds its own copy of the clip list (unchanged ones are
+    // shared): the step count follows the project's size, about 256 MB of
+    // clip lists at most, between 50 and 500 steps. Set here, while the
+    // stack is empty (Qt allows it only then).
+    {
+        qint64 largest = 1;
+        for (const SequenceEntry &entry : m_sequences)
+            largest = std::max<qint64>(largest, entry.state.clips.size());
+        const qint64 perStep = largest * qint64(sizeof(Clip) + 256);
+        m_undo.setUndoLimit(int(std::clamp<qint64>((256ll << 20) / perStep, 50, 500)));
+    }
     m_selections.clear();
     // Another project: copied nests would name its sequences of the same
     // id (wrong content, or a sequence inside itself), and the copied

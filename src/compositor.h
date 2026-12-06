@@ -407,6 +407,13 @@ private:
     // the same objects skip building `key` (JSON of every layer) per frame.
     struct TitleCache { QString key; QImage image; QSizeF size; QRectF box; bool boxed = false; QVector<Effect> effects; double scale = 0; QString timeKey; };
     std::unordered_map<qint64, TitleCache> m_titles;
+    // The Sequence Style's styled copy of a set, reused while the set is the
+    // very same (it copied and detached the clip list on every frame).
+    struct StyledCache {
+        int sequenceId = -1;
+        SequenceSet original, styled;
+    };
+    StyledCache m_styled;
     // One per caption drawn (the active track's, then shown tracks'), with
     // its painted rows once worked out (top < 0 until then).
     // The caption lists it was drawn from (shared data), so an unedited
