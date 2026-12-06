@@ -11,7 +11,7 @@ import QtQuick.Layouts
 Item {
     id: panel
     // Collapsed sections, by name.
-    property var collapsed: ({})
+    property var collapsed: ({ advanced: true, aware: true }) // these two start closed
     function toggle(name) { const next = Object.assign({}, collapsed); next[name] = !next[name]; collapsed = next }
 
     // The source clip: the one picked in the Project panel when it has the
@@ -329,7 +329,7 @@ Item {
                 }
                 Heading { name: "advanced"; title: qsTr("Advanced"); Layout.leftMargin: 14 }
                 ColumnLayout {
-                    visible: panel.collapsed.advanced === false
+                    visible: !panel.collapsed.advanced
                     Layout.fillWidth: true
                     PCheckBox {
                         Layout.leftMargin: 28
@@ -337,6 +337,53 @@ Item {
                         text: qsTr("Auto Tone Map Media")
                         checked: panel.seq.autoToneMap !== false
                         onToggled: panel.setSeq("autoToneMap", checked)
+                    }
+                }
+                // Which effects follow Color Space Aware Effects, and how far.
+                // Built only while open (closed by default).
+                Heading {
+                    name: "aware"; title: qsTr("Color Space Aware Effects"); Layout.leftMargin: 14
+                    detail: ""
+                }
+                Loader {
+                    objectName: "cmAwareList"
+                    active: !panel.collapsed.aware
+                    visible: active
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 28
+                    sourceComponent: ColumnLayout {
+                        spacing: 2
+                        // Read once when opened; reopening re-reads it.
+                        readonly property var rows: timeline.colorAwareEffects()
+                        readonly property int unaware: rows.filter(r => r.level === "none").length
+                        Repeater {
+                            model: parent.rows.filter(r => r.level !== "none" || r.used > 0)
+                            RowLayout {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Text {
+                                    Layout.preferredWidth: 150
+                                    text: modelData.name + (modelData.used > 0 ? "  ·" + modelData.used : "")
+                                    color: Style.text; font.pixelSize: Style.small; elide: Text.ElideRight
+                                }
+                                Text {
+                                    text: modelData.level === "partial" ? qsTr("Partially aware") : qsTr("Not aware")
+                                    color: modelData.level === "partial" ? Style.strong : Style.textDim
+                                    font.pixelSize: Style.small
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: modelData.note
+                                    color: Style.textDim; font.pixelSize: Style.small; elide: Text.ElideRight
+                                }
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: qsTr("%1 other video effects aren't color space aware: they work on display values.").arg(parent.unaware)
+                            color: Style.textDim; font.pixelSize: Style.small; wrapMode: Text.WordWrap
+                        }
                     }
                 }
             }

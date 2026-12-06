@@ -7831,6 +7831,40 @@ QVariantList Timeline::effectCatalog() const
     return effects::catalogForQml();
 }
 
+QVariantList Timeline::colorAwareEffects() const
+{
+    // One pass over the clips, then one over the catalog.
+    QHash<QString, int> used;
+    for (const Clip &c : m_state.clips) {
+        if (c.track < 0 || c.track >= m_state.tracks.size() || !m_state.tracks[c.track].video)
+            continue;
+        QSet<QString> seen;
+        for (const Effect &e : c.effects)
+            if (!seen.contains(e.type)) {
+                seen.insert(e.type);
+                ++used[e.type];
+            }
+    }
+    struct Row { QString type, name, level, note; int used; };
+    QVector<Row> rows;
+    for (const EffectDef &d : effects::catalog()) {
+        QString note;
+        const QString level = effects::colorAwareness(d.type, &note);
+        if (!level.isEmpty())
+            rows.append({d.type, d.name, level, note, used.value(d.type)});
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
+        if ((a.level == "none") != (b.level == "none"))
+            return a.level != "none";
+        return QString::localeAwareCompare(a.name, b.name) < 0;
+    });
+    QVariantList out;
+    out.reserve(rows.size());
+    for (const Row &r : rows)
+        out.append(QVariantMap{{"type", r.type}, {"name", r.name}, {"level", r.level}, {"note", r.note}, {"used", r.used}});
+    return out;
+}
+
 int Timeline::scanAudioPlugins(const QStringList &extra)
 {
     const int added = effects::addPlugins(ladspa::scan(ladspa::folders(extra)));

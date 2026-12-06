@@ -8796,6 +8796,42 @@ private slots:
         t.undo();
         QCOMPARE(t.sequenceSettings().value("graphicsWhite").toInt(), 0);
     }
+    void colorAwareEffectsList()
+    {
+        QString note;
+        QCOMPARE(effects::colorAwareness("lumetri", &note), QStringLiteral("partial"));
+        QVERIFY(note.contains("Exposure"));
+        QCOMPARE(effects::colorAwareness("blur"), QStringLiteral("none"));
+        QVERIFY(effects::colorAwareness("motion").isEmpty()); // intrinsic
+        QVERIFY(effects::colorAwareness("text").isEmpty());   // a graphic layer
+        Timeline t;
+        t.setSequenceFormat(1920, 1080, 30, 1);
+        int one = 0;
+        t.editWith("title", [&](TimelineState &state) { one = state.placeTitle(0, 0, 30, "T"); });
+        QVERIFY(t.addEffect({one}, "lumetri"));
+        const QVariantList rows = t.colorAwareEffects();
+        QVERIFY(rows.size() > 10);
+        QCOMPARE(rows[0].toMap().value("type").toString(), QStringLiteral("lumetri"));
+        QCOMPARE(rows[0].toMap().value("used").toInt(), 1);
+        for (int i = 1; i < rows.size(); ++i)
+            QCOMPARE(rows[i].toMap().value("level").toString(), QStringLiteral("none"));
+        // 500 clips each with Lumetri: one pass.
+        Timeline big;
+        big.setSequenceFormat(1920, 1080, 30, 1);
+        QVariantList ids;
+        big.editWith("titles", [&](TimelineState &state) {
+            for (int i = 0; i < 500; ++i)
+                ids.append(state.placeTitle(i * 30, 0, 30, "T"));
+        });
+        QVERIFY(big.addEffect(ids, "lumetri"));
+        QElapsedTimer timer;
+        timer.start();
+        const QVariantList many = big.colorAwareEffects();
+        const double ms = timer.nsecsElapsed() / 1e6;
+        qInfo("colorAwareEffects on 500 clips: %.2f ms", ms);
+        QCOMPARE(many[0].toMap().value("used").toInt(), 500);
+        QVERIFY(ms < 16);
+    }
     void dspPiecesMeasureRight()
     {
         constexpr int rate = 48000, n = 4800; // 10 Hz bins; 3100 Hz makes 310 whole periods
