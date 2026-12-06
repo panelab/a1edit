@@ -12432,7 +12432,7 @@ private slots:
             }
             ++transitionsChecked;
         }
-        QCOMPARE(transitionsChecked, 64);
+        QCOMPARE(transitionsChecked, 65);
         QVERIFY(transitions::surprise("crossDissolve", 1).isEmpty()); // the classic ones have no Surprise Me
 
         // On the timeline: one undo step per click.
@@ -13986,7 +13986,22 @@ private slots:
                 QVERIFY2(share < 0.03, qPrintable(QString("%1 at %2: %3 of the pixels differ").arg(info.type).arg(t).arg(share)));
             }
         }
-        QCOMPARE(checked, 106);
+        QCOMPARE(checked, 107);
+        // Motion Tween carries the pictures along the two clips' Motion:
+        // a move and a zoom between them change the in-between frame, the
+        // same on both renderers.
+        {
+            const QVariantMap moved{{"tweenDx", 0.4}, {"tweenDy", -0.1}, {"tweenScale", std::log(1.5)}, {"tweenRotation", 20}};
+            const QImage plain = Compositor::flatten(frameFor("motionTween", 0.5), size);
+            const QImage tween = Compositor::flatten(frameFor("motionTween", 0.5, moved), size);
+            QVERIFY2(differing(plain, tween, 24) > 0.2, qPrintable(QString::number(differing(plain, tween, 24))));
+            QVERIFY(differing(Compositor::flatten(frameFor("motionTween", 1.0, moved), size), blue, 24) < 0.02);
+            if (target) {
+                const FrameLayers frame = frameFor("motionTween", 0.4, moved);
+                const double share = differing(Compositor::flatten(frame, size), onGpu(frame), 40);
+                QVERIFY2(share < 0.03, qPrintable(QString::number(share)));
+            }
+        }
         // A1EDIT_BENCH: every modern transition's software frame at 1080p,
         // the slowest first (the GPU runs the same lines as one draw).
         if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
@@ -14299,6 +14314,25 @@ private slots:
         QVERIFY(dip.setTransition(over, true, 6, "dipBlack"));
         const QColor dark(Compositor::flatten(compositor.layers(dip, 11, 1.0), QSize(64, 48)).pixel(32, 24));
         QVERIFY2(dark.value() < 120, qPrintable(dark.name()));
+
+        // Motion Tween: a small red picture on the left and a small blue
+        // one on the right; half way through, the picture sits between
+        // them (where a dissolve would show two faint ones at the sides).
+        TimelineState tween = TimelineState::makeDefault();
+        const int left = tween.placeSynthetic("matte", 0, 0, -1, 10).first();
+        const int right = tween.placeSynthetic("matte", 10, 0, -1, 10).first();
+        tween.find(left)->effect("matte")->strings["color"] = "#ff0000";
+        tween.find(right)->effect("matte")->strings["color"] = "#0000ff";
+        for (const auto &[id, x] : {std::pair{left, -tween.width / 4.0}, std::pair{right, tween.width / 4.0}}) {
+            tween.find(id)->effect("motion")->params["scale"] = Param{30, {}};
+            tween.find(id)->effect("motion")->params["x"] = Param{x, {}};
+        }
+        QVERIFY(tween.setTransition(right, true, 8, "motionTween"));
+        QVERIFY(tween.setTransitionSetting(right, true, "crossfade", 100));
+        const QImage half = Compositor::flatten(compositor.layers(tween, 10, 1.0), QSize(64, 36));
+        const QColor middle(half.pixel(32, 18)), side(half.pixel(16, 18)), otherSide(half.pixel(48, 18));
+        QVERIFY2(middle.red() + middle.blue() > 200, qPrintable(middle.name()));
+        QVERIFY2(side.red() + side.blue() < 60 && otherSide.red() + otherSide.blue() < 60, qPrintable(side.name() + otherSide.name()));
     }
 
     void morphCutRendersInBetweens()
