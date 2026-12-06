@@ -335,6 +335,27 @@ static bool outputReady(const QString &path)
     return ready;
 }
 
+// QFontDatabase::hasFamily per text layer and caption per render took the
+// font database's lock each time: the answer is kept per family (fonts
+// installed while running are found after a few seconds).
+static bool fontInstalled(const QString &family)
+{
+    static QMutex mutex;
+    static QHash<QString, QPair<bool, qint64>> known;
+    static QElapsedTimer clock;
+    QMutexLocker lock(&mutex);
+    if (!clock.isValid())
+        clock.start();
+    const qint64 now = clock.elapsed();
+    if (const auto it = known.constFind(family); it != known.constEnd() && (it->first || now - it->second < 5000))
+        return it->first;
+    lock.unlock();
+    const bool installed = QFontDatabase::hasFamily(family);
+    lock.relock();
+    known.insert(family, {installed, now});
+    return installed;
+}
+
 bool Compositor::stale(const QString &path, quint64 *epoch)
 {
     // The common case costs one atomic read: nothing changed since.
@@ -408,7 +429,7 @@ QImage Compositor::captionImage(const QString &text, QSize size, const CaptionSt
     QString family = style.font;
     if (style.id == 0 && !effects::graphicsOptions().captionFont.isEmpty())
         family = effects::graphicsOptions().captionFont;
-    QFont font(QFontDatabase::hasFamily(family) ? family : QStringLiteral("Noto Sans"));
+    QFont font(fontInstalled(family) ? family : QStringLiteral("Noto Sans"));
     font.setPixelSize(std::max(6, int(image.height() * style.size / 100.0)));
     font.setWeight(style.bold ? QFont::Bold : QFont::Medium);
     font.setItalic(style.italic);
@@ -719,7 +740,7 @@ QFont graphicsFont(const QString &family)
 {
     const effects::GraphicsOptions &o = effects::graphicsOptions();
     const QString wanted = family.isEmpty() ? o.defaultFont : family;
-    QFont font(QFontDatabase::hasFamily(wanted) || o.missingFont.isEmpty() ? wanted : o.missingFont);
+    QFont font(fontInstalled(wanted) || o.missingFont.isEmpty() ? wanted : o.missingFont);
     if (!o.emojiFont.isEmpty())
         font.setFamilies({font.family(), o.emojiFont});
     if (!o.ligatures) {
@@ -745,21 +766,32 @@ QPen graphicsPen(const QColor &color, double width, bool text)
 // preview and an export don't seek each other's.
 bool isVideoLayerFile(const QString &path)
 {
-    static const QStringList kinds{"mp4", "mov", "mkv", "webm", "avi", "m4v", "mxf", "mts", "m2ts",
-                                   "mpg", "mpeg", "wmv", "flv", "ogv", "3gp"};
-    return kinds.contains(QFileInfo(path).suffix().toLower());
+    // The suffix from the string and a set lookup (no QFileInfo per call:
+    // this runs per image layer per render and in cache keys).
+    static const QSet<QString> kinds{"mp4", "mov", "mkv", "webm", "avi", "m4v", "mxf", "mts", "m2ts",
+                                     "mpg", "mpeg", "wmv", "flv", "ogv", "3gp"};
+    const qsizetype dot = path.lastIndexOf(u'.');
+    if (dot < 0 || path.indexOf(u'/', dot) >= 0)
+        return false;
+    return kinds.contains(path.mid(dot + 1).toLower());
 }
 
 static VideoDecoder *layerDecoder(const QString &path)
 {
-    thread_local QHash<QString, std::shared_ptr<VideoDecoder>> decoders;
-    auto it = decoders.find(path);
+    // Most recently used first; the oldest goes when a ninth file comes (a
+    // fifth emptied all four, so a graphic with five video layers reopened
+    // every one of them every frame).
+    thread_local std::vector<std::pair<QString, std::shared_ptr<VideoDecoder>>> decoders;
+    auto it = std::find_if(decoders.begin(), decoders.end(), [&](const auto &d) { return d.first == path; });
     if (it == decoders.end()) {
-        if (decoders.size() >= 4)
-            decoders.clear();
-        it = decoders.insert(path, std::make_shared<VideoDecoder>(path, false));
+        if (decoders.size() >= 8)
+            decoders.pop_back();
+        decoders.insert(decoders.begin(), {path, std::make_shared<VideoDecoder>(path, false)});
+    } else if (it != decoders.begin()) {
+        std::rotate(decoders.begin(), it, it + 1);
     }
-    return it.value()->isOpen() ? it.value().get() : nullptr;
+    VideoDecoder *decoder = decoders.front().second.get();
+    return decoder->isOpen() ? decoder : nullptr;
 }
 
 QImage layerVideoFrame(const QString &path, double seconds)
@@ -780,21 +812,37 @@ static QSize layerVideoSize(const QString &path)
 // An image layer's picture, read once per file and kept while it doesn't change.
 QImage layerImage(const QString &path)
 {
+    struct Entry { QDateTime modified; QImage image; qint64 checked; };
     static QMutex mutex;
-    static QHash<QString, QPair<QDateTime, QImage>> cache;
+    static QHash<QString, Entry> cache;
+    static QElapsedTimer clock;
     if (path.isEmpty())
         return {};
+    {
+        // The file's time is looked at once a second, not on every render
+        // and hit test.
+        QMutexLocker lock(&mutex);
+        if (!clock.isValid())
+            clock.start();
+        if (const auto it = cache.constFind(path); it != cache.constEnd() && clock.elapsed() - it->checked < 1000)
+            return it->image;
+    }
     const QDateTime modified = QFileInfo(path).lastModified();
-    QMutexLocker lock(&mutex);
-    auto it = cache.find(path);
-    if (it != cache.end() && it->first == modified)
-        return it->second;
+    {
+        QMutexLocker lock(&mutex);
+        if (auto it = cache.find(path); it != cache.end() && it->modified == modified) {
+            it->checked = clock.elapsed();
+            return it->image;
+        }
+    }
+    // Decoded outside the lock, so other threads' layers don't wait for it.
     QImageReader reader(path);
     reader.setAutoTransform(true);
     QImage image = reader.read().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QMutexLocker lock(&mutex);
     if (cache.size() > 32)
         cache.clear();
-    cache.insert(path, {modified, image});
+    cache.insert(path, {modified, image, clock.elapsed()});
     return image;
 }
 

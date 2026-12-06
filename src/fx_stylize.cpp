@@ -1,3 +1,4 @@
+#include "parallel.h"
 #include "fx_stylize.h"
 
 #include "compositor.h"
@@ -1615,26 +1616,24 @@ void apply(QImage &image, const QVector<StyleOp> &ops)
                 }
             }
         };
-        // Every pixel stands alone, so big pictures go in bands over the cores.
-        const int bands = w * h < 65536 ? 1 : qBound(1, QThread::idealThreadCount(), 16);
-        std::vector<std::thread> threads;
-        for (int i = 1; i < bands; ++i)
-            threads.emplace_back(rows, h * i / bands, h * (i + 1) / bands);
-        rows(0, h / bands);
-        for (std::thread &thread : threads)
-            thread.join();
+        // Every pixel stands alone, so big pictures go in bands over the
+        // cores (the shared pool: new threads per op per frame before).
+        parallelFor(h, w * h < 65536 ? 0 : qint64(w) * h * 8, rows);
         if (op.mask.shape > 0) {
             // Back to the picture as it came in, outside the mask.
             const QImage cover = layerfx::maskCoverage(op.mask, image.size());
-            for (int y = 0; y < h; ++y) {
-                const uchar *c = cover.constScanLine(y);
-                const uchar *in = source.constScanLine(y);
-                uchar *out = image.scanLine(y);
-                for (int x = 0; x < w * 4; ++x) {
-                    const int k = c[x / 4];
-                    out[x] = uchar((out[x] * k + in[x] * (255 - k) + 127) / 255);
+            parallelFor(h, qint64(w) * h, [&](int from, int to) {
+                for (int y = from; y < to; ++y) {
+                    const uchar *c = cover.constScanLine(y);
+                    const uchar *in = source.constScanLine(y);
+                    uchar *out = bits + y * stride;
+                    for (int x = 0; x < w; ++x) {
+                        const int k = c[x];
+                        for (int ch = 0; ch < 4; ++ch)
+                            out[x * 4 + ch] = uchar((out[x * 4 + ch] * k + in[x * 4 + ch] * (255 - k) + 127) / 255);
+                    }
                 }
-            }
+            });
         }
     }
 }
