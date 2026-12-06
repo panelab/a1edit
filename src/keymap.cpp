@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeySequence>
+#include <QMouseEvent>
 #include <QSaveFile>
 #include <QSet>
 #include <QSignalBlocker>
@@ -27,11 +28,79 @@ Keymap::Keymap(const QString &file, QObject *parent)
       m_profile(file.isEmpty())
 {
     load();
+    if (qApp)
+        qApp->installEventFilter(this);
+}
+
+// "Mouse<n>" after the modifiers, n the button's number (3 middle, 4 back,
+// 5 forward, 6 and up the extras). The modifiers are written in the order
+// Qt writes a key's, so "Shift+Ctrl+Mouse4" and "Ctrl+Shift+Mouse4" match.
+static const QRegularExpression &mouseToken()
+{
+    static const QRegularExpression re(QStringLiteral("^Mouse([3-9]|[12][0-9])$"));
+    return re;
+}
+
+bool Keymap::isMouseSequence(const QString &sequence)
+{
+    return mouseToken().match(sequence.section(QLatin1Char('+'), -1)).hasMatch();
+}
+
+static Qt::KeyboardModifiers mouseModifiers(const QString &sequence)
+{
+    const QString mods = sequence.section(QLatin1Char('+'), 0, -2);
+    if (mods.isEmpty())
+        return {};
+    const QKeySequence parsed = QKeySequence::fromString(mods + QStringLiteral("+A"), QKeySequence::PortableText);
+    return parsed.isEmpty() ? Qt::KeyboardModifiers() : parsed[0].keyboardModifiers();
+}
+
+static QString mouseText(Qt::KeyboardModifiers mods, int number, QKeySequence::SequenceFormat format)
+{
+    QString prefix = QKeySequence(QKeyCombination(mods, Qt::Key_A)).toString(format);
+    prefix.chop(1); // the placeholder A
+    if (format == QKeySequence::PortableText)
+        return prefix + QStringLiteral("Mouse") + QString::number(number);
+    const QString name = number == 3 ? Keymap::tr("Middle Button") : number == 4 ? Keymap::tr("Back Button")
+                       : number == 5 ? Keymap::tr("Forward Button") : Keymap::tr("Mouse Button %1").arg(number);
+    return prefix + name;
 }
 
 static QString normalize(const QString &sequence)
 {
+    if (Keymap::isMouseSequence(sequence))
+        return mouseText(mouseModifiers(sequence), sequence.section(QLatin1Char('+'), -1).mid(5).toInt(), QKeySequence::PortableText);
     return QKeySequence::fromString(sequence, QKeySequence::PortableText).toString(QKeySequence::PortableText);
+}
+
+QString Keymap::mouseSequenceFor(int button, int modifiers)
+{
+    if (button <= int(Qt::RightButton) || (button & (button - 1)) != 0)
+        return {};
+    int number = 1;
+    for (int b = button; b > 1; b >>= 1)
+        ++number;
+    const auto mods = Qt::KeyboardModifiers(modifiers) & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    return mouseText(mods, number, QKeySequence::PortableText);
+}
+
+bool Keymap::eventFilter(QObject *watched, QEvent *event)
+{
+    if (m_mouseEnabled && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick)
+        && watched && watched->isWindowType()) {
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        const QString sequence = mouseSequenceFor(int(mouse->button()), int(mouse->modifiers()));
+        if (!sequence.isEmpty()) {
+            const QString id = commandFor(sequence);
+            // A panel's own keys stay with the panel; unbound buttons go on
+            // to whatever they do (the middle button pans).
+            if (!id.isEmpty() && !id.startsWith(QLatin1String("panel."))) {
+                emit mouseShortcut(id, sequence);
+                return true;
+            }
+        }
+    }
+    return QObject::eventFilter(watched, event);
 }
 
 void Keymap::load()
@@ -299,6 +368,8 @@ QString Keymap::sequenceFor(int key, int modifiers)
 
 QString Keymap::nativeText(const QString &sequence)
 {
+    if (isMouseSequence(sequence))
+        return mouseText(mouseModifiers(sequence), sequence.section(QLatin1Char('+'), -1).mid(5).toInt(), QKeySequence::NativeText);
     return QKeySequence::fromString(sequence, QKeySequence::PortableText).toString(QKeySequence::NativeText);
 }
 

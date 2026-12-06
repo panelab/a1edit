@@ -1789,7 +1789,8 @@ ApplicationWindow {
     // Live shortcuts, rebuilt whenever the keymap changes.
     Instantiator {
         // panel.* keys belong to their panel, which matches them while it has focus.
-        model: keymap.bindings.filter(b => !b.id.startsWith("panel."))
+        // Mouse buttons aren't key sequences: Keymap's filter runs those.
+        model: keymap.bindings.filter(b => !b.id.startsWith("panel.") && !/Mouse\d+$/.test(b.sequence))
         delegate: Shortcut {
             required property var modelData
             sequence: modelData.sequence
@@ -1800,6 +1801,12 @@ ApplicationWindow {
             onActivated: win.runShortcut(modelData.id, modelData.sequence)
         }
     }
+    // A mouse button bound as a shortcut (middle, back, forward, extras).
+    Connections {
+        target: keymap
+        function onMouseShortcut(id, sequence) { win.runShortcut(id, sequence) }
+    }
+    Binding { target: keymap; property: "mouseShortcutsEnabled"; value: !win.modalOpen && Ui.openMenus === 0 }
     // Momentary tools, as Premiere's: a tool's key held (longer than a tap)
     // gives that tool only while it's down; letting go brings the last tool
     // back. A tap switches for good.

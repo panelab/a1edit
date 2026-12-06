@@ -17,6 +17,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <QWindow>
 #include <QVector3D>
 #include <atomic>
 #include <cstdlib>
@@ -17481,6 +17482,43 @@ private slots:
     }
 
     // ---- Keyboard presets -----------------------------------------------------------
+
+    void mouseButtonShortcuts()
+    {
+        // Middle, back, forward and extra buttons bind like keys and run
+        // their command; unbound ones (and any while a dialog has the input)
+        // go on to the app.
+        QTemporaryDir dir;
+        Keymap keymap(dir.path() + "/keyboard.json");
+        keymap.define("play.toggle", "Play", "Playback", {"Space"});
+        keymap.define("edit.undo", "Undo", "Edit", {"Ctrl+Z"});
+        QCOMPARE(Keymap::mouseSequenceFor(int(Qt::BackButton), int(Qt::ShiftModifier)), QString("Shift+Mouse4"));
+        QCOMPARE(Keymap::mouseSequenceFor(int(Qt::MiddleButton), 0), QString("Mouse3"));
+        QVERIFY(Keymap::mouseSequenceFor(int(Qt::LeftButton), 0).isEmpty());
+        QVERIFY(Keymap::mouseSequenceFor(int(Qt::RightButton), 0).isEmpty());
+        keymap.addKey("edit.undo", "Shift+Ctrl+Mouse4"); // either modifier order
+        QVERIFY(keymap.keys("edit.undo").contains(Keymap::mouseSequenceFor(int(Qt::BackButton), int(Qt::ControlModifier | Qt::ShiftModifier))));
+        QCOMPARE(keymap.commandFor("Ctrl+Shift+Mouse4"), QString("edit.undo"));
+        QVERIFY(Keymap::nativeText("Mouse5").contains("Forward"));
+        keymap.addKey("play.toggle", "Mouse5");
+        QStringList ran;
+        connect(&keymap, &Keymap::mouseShortcut, this, [&](const QString &id, const QString &) { ran << id; });
+        QWindow window;
+        auto press = [&](Qt::MouseButton button, Qt::KeyboardModifiers mods) {
+            QMouseEvent event(QEvent::MouseButtonPress, QPointF(5, 5), QPointF(5, 5), QPointF(5, 5), button, button, mods);
+            return QCoreApplication::sendEvent(&window, &event) && event.isAccepted();
+        };
+        press(Qt::ForwardButton, {});
+        QCOMPARE(ran, QStringList{"play.toggle"});
+        press(Qt::BackButton, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(ran, (QStringList{"play.toggle", "edit.undo"}));
+        press(Qt::MiddleButton, {}); // unbound: nothing runs
+        press(Qt::LeftButton, {});
+        QCOMPARE(ran.size(), 2);
+        keymap.setProperty("mouseShortcutsEnabled", false); // a dialog has the input
+        press(Qt::ForwardButton, {});
+        QCOMPARE(ran.size(), 2);
+    }
 
     void macDeleteKeyAnswersBackspace()
     {

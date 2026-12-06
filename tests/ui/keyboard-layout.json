@@ -1,19 +1,63 @@
 [
- { "run": "edit.keyboard" },
- { "wait": 500 },
- { "click": [590, 269] },
- { "check": "keyboardDialog.selectedKey === 'U'", "note": "clicking a drawn key picks it" },
- { "click": [573, 153] },
- { "check": "keyboardDialog.modifiers.indexOf('Alt') >= 0", "note": "modifier toggles" },
- { "eval": "keyboardDialog.selectedCommand = 'edit.selectMatching'" },
- { "click": [1200, 764] },
- { "check": "keymap.commandFor('Alt+U') === 'edit.selectMatching'", "note": "Assign gives the picked key to the command" },
- { "check": "keymap.currentPreset === ''", "note": "a changed keyboard is Custom" },
- { "eval": "keymap.savePreset('UI Check')" },
- { "check": "keymap.presets.indexOf('UI Check') >= 0 && keymap.currentPreset === 'UI Check'", "note": "Save As keeps a named preset" },
- { "eval": "keymap.loadPreset(keymap.presets[0])" },
- { "check": "keymap.commandFor('Alt+U') === ''", "note": "the default preset comes back" },
- { "eval": "keymap.loadPreset('UI Check')" },
- { "check": "keymap.commandFor('Alt+U') === 'edit.selectMatching'", "note": "and mine again" },
- { "eval": "keymap.deletePreset('UI Check'); keymap.resetAll(); keyboardDialog.close()" }
+ {
+  "run": "edit.keyboard"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "eval": "Ui.transitionClipboard = { at: function (name) { const f = function find(o) { if (!o) return null; if (o.objectName === name && o.visible) return o; for (const c of Array.from(o.children || [])) { const r = find(c); if (r) return r } return null }; const it = f(keyboardDialog.contentItem); const p = it.mapToItem(null, it.width / 2, it.height / 2); return [p.x + keyboardDialog.x - win.x, p.y + keyboardDialog.y - win.y] } }; true"
+ },
+ {
+  "click": "Ui.transitionClipboard.at('key-U')"
+ },
+ {
+  "check": "keyboardDialog.selectedKey === 'U'",
+  "note": "clicking a drawn key picks it"
+ },
+ {
+  "click": "Ui.transitionClipboard.at('modifier-Alt')"
+ },
+ {
+  "check": "keyboardDialog.modifiers.indexOf('Alt') >= 0",
+  "note": "modifier toggles"
+ },
+ {
+  "eval": "keyboardDialog.selectedCommand = 'edit.selectMatching'"
+ },
+ {
+  "click": "Ui.transitionClipboard.at('assignKey')"
+ },
+ {
+  "check": "keymap.commandFor('Alt+U') === 'edit.selectMatching'",
+  "note": "Assign gives the picked key to the command"
+ },
+ {
+  "check": "keymap.currentPreset === ''",
+  "note": "a changed keyboard is Custom"
+ },
+ {
+  "eval": "keymap.savePreset('UI Check')"
+ },
+ {
+  "check": "keymap.presets.indexOf('UI Check') >= 0 && keymap.currentPreset === 'UI Check'",
+  "note": "Save As keeps a named preset"
+ },
+ {
+  "eval": "keymap.loadPreset(keymap.presets[0])"
+ },
+ {
+  "check": "keymap.commandFor('Alt+U') === ''",
+  "note": "the default preset comes back"
+ },
+ {
+  "eval": "keymap.loadPreset('UI Check')"
+ },
+ {
+  "check": "keymap.commandFor('Alt+U') === 'edit.selectMatching'",
+  "note": "and mine again"
+ },
+ {
+  "eval": "keymap.deletePreset('UI Check'); keymap.resetAll(); keyboardDialog.close()"
+ }
 ]
