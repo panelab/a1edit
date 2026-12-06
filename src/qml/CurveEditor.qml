@@ -174,7 +174,19 @@ Item {
             }
             return best
         }
+        // A press to release is one undo step (adding the point included).
+        property bool inGesture: false
+        function endDrag() {
+            if (inGesture) {
+                inGesture = false
+                timeline.endGesture()
+            }
+        }
         onPressed: (e) => {
+            if (!inGesture) {
+                inGesture = true
+                timeline.beginGesture()
+            }
             working = editor.points.map(p => ({ x: p.x, y: p.y }))
             const hit = nearest(e)
             if (hit >= 0 && (e.modifiers & Qt.ControlModifier)) {
@@ -218,7 +230,9 @@ Item {
             working[i] = { x: Math.max(lo, Math.min(hi, p.x)), y: p.y }
             editor.store(working.slice())
         }
-        onReleased: { editor.dragging = -1; canvas.requestPaint() }
+        onReleased: { endDrag(); editor.dragging = -1; canvas.requestPaint() }
+        onCanceled: { endDrag(); editor.dragging = -1; canvas.requestPaint() }
+        Component.onDestruction: endDrag()
         onDoubleClicked: editor.edited(editor.neutral ? "" : "0,0;1,1")
     }
 }

@@ -24,10 +24,23 @@ Item {
     signal scrubEnded()
     property real dragValue: NaN
     readonly property real shownValue: isNaN(dragValue) ? value : dragValue
+    // Escape during a drag: the value goes back to where it started and the
+    // rest of the drag does nothing.
+    function cancelScrub() {
+        if (!mouse.scrubbing)
+            return
+        if (live)
+            commit(mouse.startValue)
+        dragValue = NaN
+        mouse.cancelled = true
+        endScrub()
+    }
     function endScrub() {
         if (!mouse.scrubbing)
             return
         mouse.scrubbing = false
+        if (Ui.scrubbing === hot)
+            Ui.scrubbing = null
         if (!live && !isNaN(dragValue))
             commit(dragValue)
         dragValue = NaN
@@ -69,15 +82,17 @@ Item {
         property real startValue
         property bool dragged
         property bool scrubbing: false
-        onPressed: (event) => { pressX = event.x; startValue = hot.value; dragged = false }
+        property bool cancelled: false
+        onPressed: (event) => { pressX = event.x; startValue = hot.value; dragged = false; cancelled = false }
         onPositionChanged: (event) => {
-            if (!pressed)
+            if (!pressed || cancelled)
                 return
             const dx = event.x - pressX
             if (!dragged && Math.abs(dx) < 2)
                 return
             if (!dragged) {
                 scrubbing = true
+                Ui.scrubbing = hot
                 if (hot.gesture && typeof timeline !== "undefined" && timeline)
                     timeline.beginGesture()
                 hot.scrubStarted()
@@ -93,6 +108,8 @@ Item {
         onCanceled: hot.endScrub()
         onReleased: {
             hot.endScrub()
+            if (cancelled)
+                return
             if (!dragged) {
                 hot.editing = true
                 field.text = hot.mixed ? "" : hot.value.toFixed(hot.decimals)

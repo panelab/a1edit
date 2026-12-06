@@ -344,6 +344,8 @@ Item {
             ruler.dragIn = ruler.dragOut = -1
             moved = false
         }
+        // A drag that loses its grab leaves no phantom range to commit later.
+        onCanceled: { ruler.dragIn = ruler.dragOut = -1; moved = false }
     }
     // Markers: a colored tag per marker, a band for its duration and its
     // name beside it when there's room. Click jumps to it, drag moves it,
@@ -458,6 +460,7 @@ Item {
                     tag.dragFrames = 0
                     tag.dragDuration = -1
                 }
+                onCanceled: { tag.dragFrames = 0; tag.dragDuration = -1; moved = false }
                 onDoubleClicked: Ui.editMarker(tag.modelData.frame)
                 Loader {
                     active: grip.containsMouse

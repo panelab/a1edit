@@ -12,6 +12,8 @@
  { "check": "!library.customBins[0].items.includes('e:blur')", "note": "Backspace takes the item out of the bin" },
  { "eval": "effectsPanel.picked = effectsPanel.rows.find(r => r.custom && r.folder); Ui.activePanel = 'effects'" },
  { "key": "Backspace" },
+ { "check": "confirm.visible && library.customBins.length === 1", "note": "a bin with effects in it asks first" },
+ { "eval": "const go = confirm.onAccept; confirm.close(); go()" },
  { "check": "library.customBins.length === 0", "note": "and deletes a picked bin" },
  { "eval": "Ui.activePanel = 'timeline'" },
  { "key": "Ctrl+/" },

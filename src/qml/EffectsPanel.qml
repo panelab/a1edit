@@ -43,10 +43,16 @@ Item {
             onTriggered: win.presetProperties(panel.picked.path)
         }
         PMenuItem {
-            visible: !!panel.picked && panel.picked.preset === true
+            // Built-in presets can't be deleted; a saved one is asked about
+            // first (it goes from disk, with no undo).
+            visible: !!panel.picked && panel.picked.preset === true && !panel.picked.path.startsWith("builtin:")
             height: visible ? implicitHeight : 0
             text: qsTr("Delete Preset")
-            onTriggered: library.deletePreset(panel.picked.path)
+            onTriggered: {
+                const path = panel.picked.path
+                confirm.ask(qsTr("Delete Preset?"), qsTr("\"%1\" will be deleted. This can't be undone.").arg(panel.picked.name || path.split("/").pop()),
+                            qsTr("Delete"), () => library.deletePreset(path))
+            }
         }
     }
     PMenu {
@@ -92,9 +98,18 @@ Item {
         const p = picked
         if (!p || !p.custom)
             return false
-        if (p.folder)
-            library.deleteCustomBin(p.bin)
-        else
+        if (p.folder) {
+            // A bin with items in it is asked about first.
+            const bins = library.customBins
+            const bin = p.bin
+            const entry = bins[bin] || ({ items: [], name: "" })
+            if (entry.items.length > 0) {
+                confirm.ask(qsTr("Delete Bin?"), qsTr("\"%1\" and what's in it will be deleted.").arg(entry.name || p.name || ""),
+                            qsTr("Delete"), () => library.deleteCustomBin(bin))
+            } else {
+                library.deleteCustomBin(p.bin)
+            }
+        } else
             library.removeFromCustomBin(p.bin, p.key)
         picked = null
         return true

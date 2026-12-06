@@ -19,7 +19,17 @@ Item {
         return list.find(b => b.index === editing.index) || null
     }
     // Where the clip's picture is (after its canvas), refreshed with edits.
-    readonly property var pictureRect: { screenTools.revision; return clipId && block ? screenTools.pictureRect(clipId, Math.round(Math.max(block.start, Math.min(block.start + block.length - 1, program.position)))) : null }
+    // It composes the frame (screenTools copies the scene): held while a
+    // drag edits the block or the playhead plays, not re-worked out per
+    // pointer move and per frame.
+    readonly property var pictureRect: {
+        if ((live !== null || program.playing) && heldRect !== null)
+            return heldRect
+        screenTools.revision
+        return clipId && block ? screenTools.pictureRect(clipId, Math.round(Math.max(block.start, Math.min(block.start + block.length - 1, program.position)))) : null
+    }
+    property var heldRect: null
+    onPictureRectChanged: heldRect = pictureRect
     visible: block !== null && pictureRect !== null && pictureRect.w > 0
 
     // While a corner or the box is dragged, the rectangle follows the
@@ -109,6 +119,13 @@ Item {
                 timeline.endGesture()
             else
                 overlay.stop()
+            dragging = false
+            overlay.live = null
+        }
+        // A drag that loses its grab still closes its gesture.
+        onCanceled: {
+            if (dragging)
+                timeline.endGesture()
             dragging = false
             overlay.live = null
         }
