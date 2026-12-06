@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 
 // A glyph from Style.icons, drawn by the icon image provider (iconprovider.h)
 // once per size and colour at the screen's pixel density. Every Icon with the
@@ -43,8 +44,15 @@ Item {
         }
         return out
     }
-    // Device pixels, so it is crisp on Retina and on 1x screens alike.
-    readonly property int pixels: Math.max(1, Math.round(size * Ui.devicePixelRatio))
+    // Device pixels of the screen this icon's own window is on (a floating
+    // panel or dialog on another monitor has its own scale), so it is crisp
+    // on Retina and on 1x screens alike.
+    readonly property real density: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : Ui.devicePixelRatio
+    readonly property int pixels: Math.max(1, Math.round(size * density))
+    // The glyph's part of the id, encoded once per glyph: a hover changes
+    // only the colour, which re-encoded every path string before.
+    readonly property string glyphPart: (glyph.w || 2) + "/" + (glyph.c ? glyph.c[0] : 0) + "/" + (glyph.c ? glyph.c[1] : 0) + "/"
+                                        + encode(glyph.f) + "/" + encode(glyph.s)
 
     Image {
         anchors.fill: parent
@@ -55,10 +63,6 @@ Item {
         smooth: false
         mipmap: false
         sourceSize: Qt.size(root.pixels, root.pixels)
-        source: visible ? "image://icon/" + root.pixels + "/" + root.color.toString().substring(1) + "/"
-                          + (root.glyph.w || 2) + "/" + (root.glyph.c ? root.glyph.c[0] : 0) + "/"
-                          + (root.glyph.c ? root.glyph.c[1] : 0) + "/" + root.encode(root.glyph.f) + "/"
-                          + root.encode(root.glyph.s)
-                        : ""
+        source: visible ? "image://icon/" + root.pixels + "/" + root.color.toString().substring(1) + "/" + root.glyphPart : ""
     }
 }

@@ -118,6 +118,28 @@ QtObject {
     readonly property color ghostFill: light ? Qt.rgba(0, 0, 0, 0.10) : Qt.rgba(1, 1, 1, 0.12)
     readonly property color splitHover: light ? "#b8b8b8" : "#3a3a3a"
     readonly property color fieldBorderHover: light ? "#8a8a8a" : "#4a4a4a"
+    // Timeline clip details.
+    readonly property color offlineClip: "#b3322a"
+    readonly property color offlineClipSelected: "#d2463c"
+    readonly property color syncBadge: "#c8322a"
+    readonly property var fxBadge: ["#e3c249", "#a687d8", "#5fc46a"]
+    readonly property color masterLine: "#e0473d"
+    readonly property color clipNameDark: "#101410"
+    readonly property color clipNameLight: "#f2f4f7"
+    readonly property color rubberBandVideo: "#e6fff5c8"
+    readonly property color rubberBandAudio: "#e6143c28"
+    readonly property color rubberBandAudioLine: "#e6ffffff"
+    // Monitor chrome.
+    readonly property color ok: "#4cc26b"
+    readonly property color live: "#e0362d"
+    readonly property color picked: "#e8c341"
+    readonly property color editDelta: "#ffd75e"
+    readonly property color monitorBack: "#0b0b0b"
+    readonly property color waveBack: light ? "#e6ece8" : "#101410"
+    readonly property color waveTrace: light ? "#1d7a4c" : "#3fbf73"
+    readonly property color waveText: light ? "#20402c" : "#cfe8d8"
+    // Duplicate-frame stripes, one shared palette.
+    readonly property var duplicateColors: ["#e04f4f", "#4fb0e0", "#e0c34f", "#7ed05a", "#c45ae0", "#e08a4f", "#4fe0c0", "#e04fa6", "#8f8fe0", "#c0e04f"]
     // The application's font (the system's interface font: SF Pro on macOS),
     // so every Text and control matches native windows and menus.
     readonly property string font: Qt.application.font.family
