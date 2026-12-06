@@ -753,7 +753,7 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [x] 588. **Graphics tab** in the Text panel: every text layer of the sequence in one editable list — *(A1Edit: Graphics tab in the Text panel: every text layer in time order, edited in place)*
 - [x] 589. Find and replace text across all graphics — *(A1Edit: find and replace across every graphic, one undo step)*
 - [ ] 590. **Color fonts** (OpenType SVG/COLR) rendered in color
-- [ ] 591. Emoji picker for titles
+- [x] 591. Emoji picker for titles
 - [-] 592. **Source Graphics**: upgrade Legacy Titler titles to editable graphics — *(A1Edit: dropped: A1Edit doesn't import Premiere projects or Legacy Titler (.prtl) titles, so there's nothing to upgrade)*
 - [x] 593. Credit roll **Soften** option — *(A1Edit: Roll/Crawl Soften (Essential Graphics > Edit, and Effect Controls): the roll fades over that share of the frame at the edges it crosses)*
 - [x] 594. Credit roll Document View: a scroll bar in the Program Monitor to scroll through the roll — *(A1Edit: with a credit roll selected under the playhead, a scroll bar on the Program Monitor picture's right edge scrolls through the roll (it moves the playhead along the roll's travel); the thumb shows how much of the roll one frame holds)*
