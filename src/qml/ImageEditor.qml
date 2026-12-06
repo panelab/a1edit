@@ -70,8 +70,23 @@ Item {
             onEdited: (v) => imageEditor.setAdjust(row.key, v)
         }
     }
+    // Letter keys pick the tools once the panel has the keyboard (they
+    // had no shortcuts): V, C, E, J, S, R, A, B, T, H; shown in each tip.
+    readonly property var toolKeys: ({ select: "V", crop: "C", erase: "E", heal: "J", clone: "S", redact: "R", arrow: "A", box: "B", text: "T", highlight: "H" })
+    Keys.onPressed: (event) => {
+        if (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier))
+            return
+        const letter = event.text.toUpperCase()
+        for (const name in toolKeys)
+            if (toolKeys[name] === letter) {
+                tool = name
+                event.accepted = true
+                return
+            }
+    }
     component Tool: IconButton {
         property string name
+        shortcut: panel.toolKeys[name] || ""
         Layout.preferredWidth: 28
         Layout.preferredHeight: 28
         objectName: "imageTool_" + name
@@ -236,7 +251,9 @@ Item {
                             if (w > 0.01 && h > 0.01)
                                 imageEditor.set("crop", [c[0] + x0 * c[2], c[1] + y0 * c[3], w * c[2], h * c[3]], qsTr("Crop"))
                         } else if (panel.tool === "text") {
-                            if (annotationText.text.trim() !== "")
+                            if (annotationText.text.trim() === "")
+                                Ui.toast(qsTr("Type the text first (in the Text field), then click where it goes."))
+                            else
                                 imageEditor.addAnnotation({ kind: "text", from: [start.x, start.y], to: [start.x, start.y], text: annotationText.text,
                                                             color: panel.annotationColor, size: 0.07 })
                         } else {
@@ -272,12 +289,19 @@ Item {
                         const f = fraction(mouse.x, mouse.y)
                         end = Qt.point(f.x, f.y)
                         if (painting)
-                            points = points.concat([f])
+                            points.push(f) // in place: concat copied the whole stroke on every move
                         stroke.requestPaint()
                     }
                     onReleased: {
                         if (dragging)
                             finish()
+                    }
+                    // The grab lost mid-drag (a toast, a popup, a window
+                    // switch): nothing is added, the preview goes.
+                    onCanceled: {
+                        points = []
+                        dragging = false
+                        stroke.requestPaint()
                     }
 
                     Canvas {

@@ -66,7 +66,10 @@ PDialog {
             enabled: scriptField.text.trim() !== ""
             onClicked: {
                 const n = dialog.apply()
-                Ui.toast(n > 0 ? qsTr("Made %n caption(s) from the script", "", n) : qsTr("Nothing to align: transcribe the sequence first."))
+                // Transcribed but nothing matched says so (it said to transcribe).
+                Ui.toast(n > 0 ? qsTr("Made %n caption(s) from the script", "", n)
+                         : transcriber.sequenceTranscript().length > 0 ? qsTr("The script didn't line up with any of the transcript's words.")
+                         : qsTr("Nothing to align: transcribe the sequence first."))
                 if (n > 0)
                     dialog.close()
             }

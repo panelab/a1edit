@@ -246,13 +246,18 @@ Item {
                                 text: qsTr("Mine: %1").arg(modelData.mine)
                                 checked: side === "mine"
                                 onClicked: conflictDialog.choose(modelData.path, "mine")
+                                // Half the row each, elided, the whole value in the tip.
                                 Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                PTip { visible: parent.hovered; text: parent.text }
                             }
                             PRadio {
                                 text: qsTr("Theirs: %1").arg(modelData.theirs)
                                 checked: side === "theirs"
                                 onClicked: conflictDialog.choose(modelData.path, "theirs")
                                 Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                PTip { visible: parent.hovered; text: parent.text }
                             }
                         }
                     }

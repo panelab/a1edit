@@ -143,7 +143,7 @@ Rectangle {
         z: 1000
         color: Style.accent
         opacity: 0.9
-        Icon { anchors.centerIn: parent; name: panel.dragTool !== "" ? panel.tools[panel.dragTool].icon : ""; size: 15; color: "white" }
+        Icon { anchors.centerIn: parent; name: panel.dragTool !== "" ? panel.tools[panel.dragTool].icon : ""; size: 15; color: Style.accentText }
     }
 
     // The tool each grouped slot shows: the last one picked from it.
@@ -201,9 +201,9 @@ Rectangle {
                 shortcut: tool.key
                 selected: active
                 onClicked: Ui.tool = toolId
-                onPressAndHold: if (modelData.length > 1) groupMenu.popup(slot, slot.width, 0)
-                onRightClicked: if (modelData.length > 1) groupMenu.popup(slot, slot.width, 0)
-                                else if (panel.isPinned(toolId)) pinMenu.popup(slot, slot.width, 0)
+                onPressAndHold: if (modelData.length > 1) slot.openGroup()
+                onRightClicked: if (modelData.length > 1) slot.openGroup()
+                                else if (panel.isPinned(toolId)) slot.openPin()
                 // A tool with a slot of its own: drag it to move it, off the
                 // panel to put it back in its group.
                 DragHandler {
@@ -214,12 +214,38 @@ Rectangle {
                     onCentroidChanged: if (active) panel.dragAt = centroid.scenePosition
                     onTranslationChanged: if (active) panel.dragAt = centroid.scenePosition
                 }
-                PMenu {
-                    id: pinMenu
-                    PMenuItem {
-                        objectName: "toolReturn"
-                        text: qsTr("Return to %1 Group").arg(panel.groupName(slot.toolId))
-                        onTriggered: panel.unpinTool(slot.toolId)
+                // The slot's menus are made when first opened (two per slot,
+                // with their items, were built at startup and on every change).
+                function openGroup() {
+                    groupLoader.active = true
+                    groupLoader.item.menu.popup(slot, slot.width, 0)
+                }
+                function openPin() {
+                    pinLoader.active = true
+                    pinLoader.item.menu.popup(slot, slot.width, 0)
+                }
+                Keys.onPressed: (event) => {
+                    // The Menu key (or Alt+Down) opens a group's menu from the keyboard.
+                    if (slot.modelData.length > 1 && (event.key === Qt.Key_Menu || (event.key === Qt.Key_Down && (event.modifiers & Qt.AltModifier)))) {
+                        slot.openGroup()
+                        event.accepted = true
+                    }
+                }
+                Loader {
+                    id: pinLoader
+                    active: false
+                    sourceComponent: Component {
+                        Item {
+                            readonly property alias menu: pinMenu
+                            PMenu {
+                                id: pinMenu
+                                PMenuItem {
+                                    objectName: "toolReturn"
+                                    text: qsTr("Return to %1 Group").arg(panel.groupName(slot.toolId))
+                                    onTriggered: panel.unpinTool(slot.toolId)
+                                }
+                            }
+                        }
                     }
                 }
                 // The corner triangle of a slot holding several tools; a click
@@ -229,15 +255,22 @@ Rectangle {
                     anchors { right: parent.right; bottom: parent.bottom; margins: 1 }
                     name: "cornerTriangle"
                     size: 6
-                    color: slot.active ? "white" : Style.textDim
+                    color: slot.active ? Style.accentText : Style.textDim
                 }
                 MouseArea {
                     visible: slot.modelData.length > 1
                     anchors { right: parent.right; bottom: parent.bottom }
-                    width: 11
-                    height: 11
-                    onClicked: groupMenu.popup(slot, slot.width, 0)
+                    // 14 px round the 6 px triangle.
+                    width: 14
+                    height: 14
+                    onClicked: slot.openGroup()
                 }
+                Loader {
+                    id: groupLoader
+                    active: false
+                    sourceComponent: Component {
+                        Item {
+                            readonly property alias menu: groupMenu
                 PMenu {
                     id: groupMenu
                     implicitWidth: 260
@@ -280,6 +313,9 @@ Rectangle {
                                 }
                                 onClicked: if (!dragging) { panel.pick(slot.modelData, toolId); groupMenu.dismiss() }
                             }
+                        }
+                    }
+                }
                         }
                     }
                 }

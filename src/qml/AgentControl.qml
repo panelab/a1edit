@@ -47,7 +47,9 @@ Item {
         onClosed: if (!answered) agentBridge.answer(false)
         Text {
             width: parent.width
-            text: dialog.question + "\n\n" + qsTr("This can't be undone from Edit > Undo.")
+            // The question says what it does; most agent requests are one
+            // Undo step, so a blanket "can't be undone" was wrong for them.
+            text: dialog.question
             color: Style.text
             font.pixelSize: Style.body
             wrapMode: Text.Wrap
