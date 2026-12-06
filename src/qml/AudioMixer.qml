@@ -76,10 +76,17 @@ Item {
         const p = fx ? fx.params.find(q => q.key === key) : null
         return p ? p.value : fallback
     }
+    // The clip mixer's panel menu > Write Keyframes: its faders, knobs and
+    // Mute key the clip at the playhead instead of setting one value.
+    readonly property bool writeKeys: clipMixer && prefs.clipMixerWriteKeys === true
     function setClipParam(clip, type, key, value) {
         const fx = clip && clip.effects ? clip.effects.find(e => e.type === type) : null
-        if (fx)
-            timeline.setParam(clip.clipId, fx.index, key, value, program.position)
+        if (!fx)
+            return
+        const p = fx.params.find(q => q.key === key)
+        if (writeKeys && p && !p.animated)
+            timeline.toggleKey(clip.clipId, fx.index, key, program.position)
+        timeline.setParam(clip.clipId, fx.index, key, value, program.position)
     }
     Component.onCompleted: refresh()
     onClipMixerChanged: refresh()
@@ -961,6 +968,25 @@ Item {
             readonly property string trackKind: strip.trackInfo.kind || ""
             readonly property bool surroundPan: !strip.master && !mixer.clipMixer && mixer.mixType === "5.1"
                                                 && trackKind !== "5.1" && trackKind !== "adaptive"
+            // Show Channel Volume (clip mixer's menu): the clip's left and
+            // right levels (its Channel Volume), each its own knob.
+            Row {
+                objectName: "clipChannelVolume"
+                Layout.alignment: Qt.AlignHCenter
+                visible: mixer.clipMixer && !strip.master && prefs.clipMixerChannelVolume === true && strip.clip !== null
+                spacing: 6
+                Repeater {
+                    model: [{ key: "left", label: "L" }, { key: "right", label: "R" }]
+                    HeaderKnob {
+                        required property var modelData
+                        label: modelData.label
+                        from: -96; to: 15; neutral: 0
+                        value: mixer.paramOf(strip.clip, "channelGain", modelData.key, 0)
+                        text: Number(value).toFixed(1)
+                        onEdited: (v) => mixer.setClipParam(strip.clip, "channelGain", modelData.key, Math.round(v * 10) / 10)
+                    }
+                }
+            }
             PanKnob {
                 Layout.alignment: Qt.AlignHCenter
                 visible: !strip.master && !parent.surroundPan && !(parent.trackKind === "5.1" && mixer.mixChannels > 2 && !mixer.clipMixer)
@@ -1023,9 +1049,11 @@ Item {
                     visible: !strip.master
                     label: "M"
                     onColor: "#c9a227"
-                    on: mixer.clipMixer ? (strip.clip ? strip.clip.enabled === false : false) : strip.trackInfo.muted === true
+                    // A clip's Mute is its Volume Mute, keyframable as Premiere's
+                    // (keyed at the playhead with Write Keyframes on).
+                    on: mixer.clipMixer ? (strip.clip ? mixer.paramOf(strip.clip, "volume", "mute", 0) >= 0.5 : false) : strip.trackInfo.muted === true
                     tip: mixer.clipMixer ? qsTr("Mute Clip") : qsTr("Mute Track")
-                    onClicked: mixer.clipMixer ? (strip.clip && timeline.setClipValue([strip.clip.clipId], "enabled", strip.clip.enabled === false))
+                    onClicked: mixer.clipMixer ? (strip.clip && mixer.setClipParam(strip.clip, "volume", "mute", on ? 0 : 1))
                                                : timeline.setTrackFlag(strip.trackIndex, "muted", !strip.trackInfo.muted)
                 }
                 MiniToggle {
@@ -1154,6 +1182,10 @@ Item {
                     PMenuItem { text: mixer.showEffects ? qsTr("Hide Effects and Sends") : qsTr("Show Effects and Sends"); onTriggered: mixer.showEffects = !mixer.showEffects }
                     PMenuSeparator { visible: !mixer.clipMixer }
                     PMenuItem { visible: !mixer.clipMixer; command: "mixer.showHideTracks" }
+                    PMenuItem { objectName: "clipMixerWriteKeys"; visible: mixer.clipMixer; height: visible ? implicitHeight : 0; text: qsTr("Write Keyframes"); checkable: true
+                                checked: prefs.clipMixerWriteKeys === true; onTriggered: prefs.set("clipMixerWriteKeys", checked) }
+                    PMenuItem { objectName: "clipMixerChannelVolume"; visible: mixer.clipMixer; height: visible ? implicitHeight : 0; text: qsTr("Show Channel Volume"); checkable: true
+                                checked: prefs.clipMixerChannelVolume === true; onTriggered: prefs.set("clipMixerChannelVolume", checked) }
                     // Show Audio Time Units: the mixer's times in seconds and samples (or ms).
                     PMenuItem { objectName: "mixerAudioUnits"; text: qsTr("Show Audio Time Units"); checkable: true; checked: mixer.audioUnits
                                 onTriggered: prefs.set(mixer.clipMixer ? "clipMixerAudioUnits" : "mixerAudioUnits", checked) }

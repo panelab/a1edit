@@ -1790,6 +1790,12 @@ private slots:
         }
         QVERIFY2(left < leftBefore * 0.01 && std::abs(right - rightBefore) < 1e-4, qPrintable(QString("%1 %2 %3 %4").arg(left).arg(leftBefore).arg(right).arg(rightBefore)));
         state.setParam(sound, sides, "left", 0, 0);
+        // The Clip Mixer's Mute: the clip's Volume Mute silences it.
+        const int volumeIndex = int(soundClip->effect("volume") - soundClip->effects.constData());
+        state.setParam(sound, volumeIndex, "mute", 1, 0);
+        compositor.mixAudio(state, 0, 4800, audio.data());
+        QVERIFY(*std::max_element(audio.begin(), audio.end()) < 1e-4f);
+        state.setParam(sound, volumeIndex, "mute", 0, 0);
         state.setTrackFlag(3, "muted", true);
         compositor.mixAudio(state, 0, 4800, audio.data());
         QCOMPARE(*std::max_element(audio.begin(), audio.end()), 0.0f);

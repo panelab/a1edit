@@ -2544,6 +2544,10 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
                 const double frame = (from + at) / samplesPerFrame;
                 const double time = clip.sourceAt(frame);
                 const bool bypass = clip.param("volume", "bypass", time, 0) >= 0.5;
+                // Mute (the Clip Mixer's, keyframable): silence, eased over
+                // the 64-sample ramp so it doesn't click.
+                if (clip.param("volume", "mute", time, 0) >= 0.5)
+                    return 0.0;
                 double gain = (bypass ? 1.0 : dbToGain(clip.param("volume", "level", time, 0))) * edgeState(*state, clip, frame, true).opacity;
                 for (const Effect &effect : clip.effects)
                     if (effect.enabled && effect.type == "gain")
@@ -2831,7 +2835,9 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
             const double frame = double(std::min(from + at, spanTo - 1)) / samplesPerFrame;
             const double time = clip.sourceAt(frame);
             const bool bypass = clip.param("volume", "bypass", time, 0) >= 0.5;
-            double gain = (bypass ? 1.0 : dbToGain(clip.param("volume", "level", time, 0)))
+            // Mute (the Clip Mixer's): silence, ramped like any gain.
+            const bool muted = clip.param("volume", "mute", time, 0) >= 0.5;
+            double gain = muted ? 0.0 : (bypass ? 1.0 : dbToGain(clip.param("volume", "level", time, 0)))
                           * edgeState(*state, clip, frame, true).opacity;
             for (const Effect &effect : clip.effects)
                 if (effect.enabled && effect.type == "gain")
