@@ -1,7 +1,7 @@
 [
     {"eval": "prefs.set('timelineTrackHeight', 44)", "note": "the clicks below are placed for 44 px rows"},
     {"wait": 300},
- { "check": "timeline.effectCatalog().filter(e => e.transition && e.video).length === 111", "note": "the Effects panel lists Premiere's 47 classic and 64 modern video transitions" },
+ { "check": "timeline.effectCatalog().filter(e => e.transition && e.video).length === 113", "note": "the Effects panel lists Premiere's 47 classic and 66 modern video transitions" },
  { "check": "timeline.effectCatalog().filter(e => e.category === 'Video Transitions/3D Motion').map(e => e.name).join(',') === 'Cube Spin,Flip Over'", "note": "3D Motion holds Cube Spin and Flip Over" },
  { "check": "timeline.effectCatalog().filter(e => e.category === 'Video Transitions/Immersive Video').length === 8", "note": "eight Immersive Video transitions" },
  { "check": "timeline.effectCatalog().filter(e => e.category === 'Video Transitions/Wipe').length === 13", "note": "thirteen wipes: five classic, eight modern" },
@@ -9,7 +9,7 @@
  { "check": "timeline.effectCatalog().find(e => e.type === 'nonAdditive').category === 'Video Transitions/Dissolve'", "note": "Non-Additive Dissolve is with the dissolves" },
  { "click": [  125,  546 ] },
  { "wait": 300 },
- { "click": [  200,  577 ] },
+ { "click": [  100,  580 ] },
  { "key": "c" },
  { "key": "u" },
  { "key": "b" },

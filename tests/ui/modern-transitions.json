@@ -7,7 +7,7 @@
  { "check": "Ui.transitionName('neonWipe') === 'Neon Wipe' && Ui.videoTransitions.indexOf('shapeDissolve') >= 0", "note": "names and the Replace With list come from the app's list" },
  { "click": [  125,  546 ] },
  { "wait": 300 },
- { "click": [  200,  577 ] },
+ { "click": [  100,  580 ] },
  { "key": "n" },
  { "key": "e" },
  { "key": "o" },
