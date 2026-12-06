@@ -75,6 +75,8 @@ GpuRenderer::~GpuRenderer()
     for (Draw &draw : m_draws) {
         delete draw.bindings;
         delete draw.uniforms;
+        delete draw.meshVertices;
+        delete draw.meshIndices;
     }
     qDeleteAll(m_pipelines);
     qDeleteAll(m_stylePipelines);

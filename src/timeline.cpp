@@ -2,6 +2,7 @@
 #include <QCoreApplication>
 #include "transitions.h"
 #include "fx_modern.h"
+#include "fx_puppet.h"
 #include "ofxhost.h"
 
 #include <QRandomGenerator>
@@ -6722,6 +6723,63 @@ bool Timeline::setParams(int id, int index, const QVariantMap &values, qint64 fr
     });
 }
 
+int Timeline::addPuppetPin(int id, int index, double x, double y, qint64 frame)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || index < 0 || index >= clip->effects.size() || !puppet::handles(clip->effects[index].type))
+        return 0;
+    const Effect &fx = clip->effects[index];
+    int slot = 0;
+    for (int k = 1; k <= puppet::kMaxPins && !slot; ++k)
+        if (fx.param(puppet::pinKey(k, "On"), 0) < 0.5)
+            slot = k;
+    if (!slot) {
+        emit message(tr("Puppet holds %1 pins at the most.").arg(puppet::kMaxPins));
+        return 0;
+    }
+    const double time = keyTime(*clip, frame);
+    const bool added = edit(tr("Add Puppet Pin"), [&](TimelineState &state) {
+        Effect &e = state.find(id)->effects[index];
+        // A slot used before may still hold that pin's keys.
+        for (const char *suffix : {"X", "Y"})
+            e.params[puppet::pinKey(slot, suffix)].keys.clear();
+        state.setParam(id, index, puppet::pinKey(slot, "On"), 1, time);
+        state.setParam(id, index, puppet::pinKey(slot, "RestX"), x, time);
+        state.setParam(id, index, puppet::pinKey(slot, "RestY"), y, time);
+        state.setParam(id, index, puppet::pinKey(slot, "X"), x, time);
+        state.setParam(id, index, puppet::pinKey(slot, "Y"), y, time);
+        state.setAnimated(id, index, puppet::pinKey(slot, "X"), true, time);
+        state.setAnimated(id, index, puppet::pinKey(slot, "Y"), true, time);
+    });
+    return added ? slot : 0;
+}
+
+bool Timeline::removePuppetPin(int id, int index, int slot)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || index < 0 || index >= clip->effects.size() || !puppet::handles(clip->effects[index].type) || slot < 1
+        || slot > puppet::kMaxPins)
+        return false;
+    return edit(tr("Delete Puppet Pin"), [&](TimelineState &state) {
+        Effect &e = state.find(id)->effects[index];
+        for (const char *suffix : {"X", "Y", "RestX", "RestY", "On"})
+            e.params[puppet::pinKey(slot, suffix)] = Param();
+    });
+}
+
+QList<qreal> Timeline::puppetMesh(int id, int index, qint64 frame, double frameWidth, double frameHeight) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || index < 0 || index >= clip->effects.size() || !puppet::handles(clip->effects[index].type))
+        return {};
+    QList<qreal> out;
+    const QVector<QLineF> lines = puppet::wireframe(id, index, clip->effects[index], keyTime(*clip, frame), QSizeF(frameWidth, frameHeight));
+    out.reserve(lines.size() * 4);
+    for (const QLineF &line : lines)
+        out << line.x1() << line.y1() << line.x2() << line.y2();
+    return out;
+}
+
 bool Timeline::offsetParams(int id, int index, const QVariantMap &values, qint64 frame, const QString &undoText)
 {
     const Clip *clip = m_state.find(id);
@@ -9570,7 +9628,10 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
             continue;
         }
         QVariantList params;
+        const bool puppet = puppet::handles(effect.type);
         for (const ParamDef &p : def->params) {
+            if (puppet && puppet::unusedPinParam(effect, p.key))
+                continue;
             const Param param = effect.params.value(p.key, Param{p.defaultValue, {}});
             QVariantList keys;
             for (const Keyframe &key : param.keys)

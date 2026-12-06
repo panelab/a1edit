@@ -72,7 +72,7 @@ All frames are sequence frames; `sequence_get` gives the frame rate.
 | --- | --- |
 | `media_import`, `clip_place` | Bring in media and put it on the timeline (overwrite or insert) |
 | `clip_trim`, `clip_split`, `clip_move`, `clip_delete`, `range_delete`, `clip_set` | Cut and arrange |
-| `effect_add`, `effect_setParam`, `keyframe_add`, `effect_remove`, `preset_apply` | Effects and animation |
+| `effect_add`, `effect_setParam`, `keyframe_add`, `effect_remove`, `preset_apply`, `puppet_addPin`, `puppet_removePin` | Effects and animation (Puppet pins: add one, then key `pin<N>X`/`pin<N>Y` with `effect_setParam`) |
 | `caption_add`, `captions_animate`, `captions_dodgeFaces`, `marker_add`, `inout_set` | Captions and markers |
 | `transcript_cut`, `transcript_removeFillers`, `transcript_removeTakes`, `audio_removeSilences` | Text-based editing (ripple deletes) |
 | `transcript_fixWord`, `transcript_renameSpeaker`, `transcript_vocabulary` | Transcript fixes |
