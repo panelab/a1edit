@@ -652,9 +652,16 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
                         || next.height != m_state.height;
     const bool tracksDiffer = next.tracks != m_state.tracks || next.submixes != m_state.submixes;
 
+    // Most edits (a value, a trim, a drag step) keep every clip in its row:
+    // then rows match by position, without hashing every clip's id.
+    bool sameRows = next.clips.size() == m_state.clips.size();
+    for (int i = 0; sameRows && i < next.clips.size(); ++i)
+        sameRows = next.clips.at(i).id == m_state.clips.at(i).id;
     QHash<int, int> nextRows;
-    for (int i = 0; i < next.clips.size(); ++i)
-        nextRows.insert(next.clips[i].id, i);
+    if (!sameRows)
+        for (int i = 0; i < next.clips.size(); ++i)
+            nextRows.insert(next.clips[i].id, i);
+    const auto inNext = [&](int id) { return sameRows ? true : nextRows.contains(id); };
     if (!m_derivedValid) {
         m_derived = computeDerived();
         m_derivedValid = true;
@@ -662,7 +669,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
     m_applying = true;
 
     for (int row = m_state.clips.size() - 1; row >= 0; --row)
-        if (!nextRows.contains(m_state.clips[row].id)) {
+        if (!sameRows && !nextRows.contains(m_state.clips.at(row).id)) {
             beginRemoveRows({}, row, row);
             m_state.clips.removeAt(row);
             endRemoveRows();
@@ -671,8 +678,9 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
     m_state.tracks = next.tracks;
     QSet<int> present;
     for (int row = 0; row < m_state.clips.size(); ++row) {
-        const Clip &updated = next.clips[nextRows.value(m_state.clips[row].id)];
-        present.insert(updated.id);
+        const Clip &updated = next.clips.at(sameRows ? row : nextRows.value(m_state.clips.at(row).id));
+        if (!sameRows)
+            present.insert(updated.id);
         if (tracksDiffer) {
             m_state.clips[row] = updated;
             emit dataChanged(index(row), index(row));
@@ -686,9 +694,10 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
         }
     }
     QVector<Clip> added;
-    for (const Clip &clip : next.clips)
-        if (!present.contains(clip.id))
-            added.append(clip);
+    if (!sameRows)
+        for (const Clip &clip : next.clips)
+            if (!present.contains(clip.id))
+                added.append(clip);
     if (!added.isEmpty()) {
         beginInsertRows({}, m_state.clips.size(), m_state.clips.size() + added.size() - 1);
         m_state.clips += added;
@@ -715,7 +724,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
     }
 
     QSet<int> selection = m_selection;
-    selection.removeIf([&](int id) { return !nextRows.contains(id); });
+    selection.removeIf([&](int id) { return !inNext(id); });
     if (selection != m_selection) {
         m_selection = selection;
         emit selectionChanged();
