@@ -613,6 +613,29 @@ void MediaPool::remove(const QString &path)
     m_binOf.remove(path);
     m_labelOf.remove(path);
     m_layered.remove(path);
+    // Nothing else of the file's stays behind to be saved forever.
+    m_markers.remove(path);
+    m_hidden.remove(path);
+    m_audioFormats.remove(path);
+    m_masterSpeeds.remove(path);
+    m_freeform.remove(path);
+    m_offlineFiles.remove(path);
+    if (m_colorOverrides.remove(path))
+        colorpipe::setLogOverride(path, -1);
+    if (m_inputLuts.remove(path))
+        colorpipe::setInputLut(path, {});
+    if (m_interpreted.remove(path))
+        MediaInfo::setInterpretedRate(path, 0, 1);
+    if (m_aspects.remove(path))
+        MediaInfo::setInterpretedAspect(path, 0);
+    if (m_fieldOrders.remove(path))
+        MediaInfo::setInterpretedFieldOrder(path, QString());
+    if (m_alphaModes.remove(path))
+        MediaInfo::setInterpretedAlpha(path, QString());
+    const qsizetype subclips = m_subclips.size();
+    m_subclips.removeIf([&](const Subclip &subclip) { return subclip.path == path; });
+    if (m_subclips.size() != subclips)
+        emit organizationChanged();
     emit countChanged();
     emit edited();
     bump();
@@ -767,16 +790,71 @@ bool MediaPool::relinkProbed(const QString &from, const MediaInfo &info)
     m_offlineFiles.remove(from);
     if (m_forcedOffline.remove(from) || m_forcedOffline.remove(info.path))
         publishOffline();
-    if (from != info.path) {
-        if (m_binOf.contains(from))
-            m_binOf.insert(info.path, m_binOf.take(from));
-        if (m_labelOf.contains(from))
-            m_labelOf.insert(info.path, m_labelOf.take(from));
-    }
+    if (from != info.path)
+        movePathState(from, info.path);
     emit dataChanged(index(row), index(row));
     emit edited();
     bump();
     return true;
+}
+
+// Everything kept per file follows it to its new path on relink: bin,
+// label, markers, hidden, color override, input LUT, audio format, master
+// speed, Interpret Footage, freeform position and the subclips made from it
+// (only bin and label did; the rest stayed on the old path, lost).
+void MediaPool::movePathState(const QString &from, const QString &to)
+{
+    const auto move = [&](auto &hash) {
+        if (hash.contains(from))
+            hash.insert(to, hash.take(from));
+    };
+    move(m_binOf);
+    move(m_labelOf);
+    move(m_markers);
+    move(m_audioFormats);
+    move(m_masterSpeeds);
+    move(m_freeform);
+    if (m_hidden.remove(from))
+        m_hidden.insert(to);
+    if (m_colorOverrides.contains(from)) {
+        const int transfer = m_colorOverrides.take(from);
+        m_colorOverrides.insert(to, transfer);
+        colorpipe::setLogOverride(from, -1);
+        colorpipe::setLogOverride(to, transfer);
+    }
+    if (m_inputLuts.contains(from)) {
+        const QString lut = m_inputLuts.take(from);
+        m_inputLuts.insert(to, lut);
+        colorpipe::setInputLut(from, {});
+        colorpipe::setInputLut(to, lut);
+    }
+    if (m_interpreted.contains(from)) {
+        const auto rate = m_interpreted.take(from);
+        m_interpreted.insert(to, rate);
+        MediaInfo::setInterpretedRate(from, 0, 1);
+        MediaInfo::setInterpretedRate(to, rate.first, rate.second);
+    }
+    if (m_aspects.contains(from)) {
+        const double aspect = m_aspects.take(from);
+        m_aspects.insert(to, aspect);
+        MediaInfo::setInterpretedAspect(from, 0);
+        MediaInfo::setInterpretedAspect(to, aspect);
+    }
+    if (m_fieldOrders.contains(from)) {
+        const QString order = m_fieldOrders.take(from);
+        m_fieldOrders.insert(to, order);
+        MediaInfo::setInterpretedFieldOrder(from, QString());
+        MediaInfo::setInterpretedFieldOrder(to, order);
+    }
+    if (m_alphaModes.contains(from)) {
+        const QString mode = m_alphaModes.take(from);
+        m_alphaModes.insert(to, mode);
+        MediaInfo::setInterpretedAlpha(from, QString());
+        MediaInfo::setInterpretedAlpha(to, mode);
+    }
+    for (Subclip &subclip : m_subclips)
+        if (subclip.path == from)
+            subclip.path = to;
 }
 
 void MediaPool::setMarks(const QString &path, qint64 inUs, qint64 outUs)
@@ -1673,7 +1751,15 @@ QJsonObject MediaPool::remapOrganization(const QJsonObject &json, const QHash<QS
     for (auto it = old.begin(); it != old.end(); ++it)
         interpret.insert(paths.value(it.key(), it.key()), it.value());
     result.insert("interpret", interpret);
-    for (const char *section : {"pixelAspect", "fieldOrder", "alphaMode", "offlineFiles", "imageEdits", "mediaMarkers"}) {
+    // Every per-file section follows the relocation (hidden items, color
+    // overrides, input LUTs, audio formats, master speeds and layered PSD
+    // stills stayed on the old paths).
+    QJsonArray hidden;
+    for (const QJsonValue value : json.value("hidden").toArray())
+        hidden.append(paths.value(value.toString(), value.toString()));
+    result.insert("hidden", hidden);
+    for (const char *section : {"pixelAspect", "fieldOrder", "alphaMode", "offlineFiles", "imageEdits", "mediaMarkers",
+                                "colorOverride", "inputLut", "audioFormat", "masterSpeed", "layered"}) {
         QJsonObject remapped;
         const QJsonObject object = json.value(section).toObject();
         for (auto it = object.begin(); it != object.end(); ++it)

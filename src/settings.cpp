@@ -560,8 +560,20 @@ void Settings::load()
     const QVariantMap base = defaults();
     QVariantMap saved;
     QFile file(m_file);
-    if (file.open(QIODevice::ReadOnly))
-        saved = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
+    if (file.open(QIODevice::ReadOnly)) {
+        const QByteArray bytes = file.readAll();
+        QJsonParseError parse;
+        const QJsonDocument document = QJsonDocument::fromJson(bytes, &parse);
+        saved = document.object().toVariantMap();
+        // A file that doesn't parse (truncated, a hand edit) is kept beside
+        // it before the next save writes defaults over it.
+        if (parse.error != QJsonParseError::NoError && !bytes.trimmed().isEmpty()) {
+            const QString kept = m_file + ".unreadable";
+            QFile::remove(kept);
+            QFile::copy(m_file, kept);
+            qWarning("Preferences couldn't be read (%s); kept as %s", qPrintable(parse.errorString()), qPrintable(kept));
+        }
+    }
     for (auto it = base.begin(); it != base.end(); ++it) {
         QVariant value = saved.value(it.key(), it.value());
         // A saved value of the wrong kind (hand edits, old versions) loses.
@@ -580,10 +592,9 @@ void Settings::save()
             object.insert(key, QJsonValue::fromVariant(value(key)));
     QDir().mkpath(QFileInfo(m_file).absolutePath());
     QSaveFile file(m_file);
-    if (file.open(QIODevice::WriteOnly)) {
-        file.write(QJsonDocument(object).toJson());
-        file.commit();
-    }
+    // A full disk or read-only config folder is logged, not silently lost.
+    if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(object).toJson()) < 0 || !file.commit())
+        qWarning("Preferences couldn't be saved to %s: %s", qPrintable(m_file), qPrintable(file.errorString()));
 }
 
 QVariant Settings::updateValue(const QString &key, const QVariant &input)
@@ -857,7 +868,9 @@ bool Settings::saveLabelPreset(const QString &name)
 
 bool Settings::loadLabelPreset(const QString &pathOrName)
 {
-    const QString path = pathOrName.contains('/') ? pathOrName : labelPresetFolder() + "/" + pathOrName + ".json";
+    // A path (any platform's, "C:\\..." included) or a preset's name.
+    const bool isPath = pathOrName.contains(u'/') || pathOrName.contains(u'\\') || QFileInfo(pathOrName).isAbsolute();
+    const QString path = isPath ? pathOrName : labelPresetFolder() + "/" + pathOrName + ".json";
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return false;

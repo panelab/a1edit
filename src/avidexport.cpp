@@ -236,7 +236,17 @@ void writeObject(CompoundFile &file, int storage, const Object &object)
 {
     QByteArray header = u8(0x4c) + u8(0x20) + u16(object.properties.size()), values;
     for (const Object::Property &p : object.properties) {
-        const QByteArray data = p.form == Object::Data || p.form == Object::Weak ? p.data : text(p.name);
+        QByteArray data = p.form == Object::Data || p.form == Object::Weak ? p.data : text(p.name);
+        // Sizes are 16-bit: a longer value (a long marker comment or path)
+        // is cut to fit, ending in a terminator, rather than wrapping the
+        // size and corrupting every property after it.
+        if (data.size() > 0xFFFF) {
+            data.truncate(0xFFFE);
+            if (p.form != Object::Data && p.form != Object::Weak) {
+                data.chop(2);
+                data += QByteArray(2, '\0');
+            }
+        }
         header += u16(p.pid) + u16(p.form) + u16(data.size());
         values += data;
         if (p.form == Object::Strong) {
