@@ -19,6 +19,15 @@ struct SequenceSettings {
     // neutral or filmic); off, they're cut at white.
     bool autoToneMap = true;
     QString toneMapMethod = "neutral";
+    // Graphics White Override: the nits SDR white (titles, graphics) stands
+    // for in this sequence's HDR output; 0 is the project's HDR Graphics White.
+    int graphicsWhite = 0;
+    // Color Space Aware Effects for this sequence: "project" (Same as
+    // Project), "on" or "off".
+    QString awareEffects = "project";
+    // What applies: this sequence's override, else the project's value.
+    double effectiveGraphicsWhite(double projectWhite) const { return graphicsWhite > 0 ? graphicsWhite : projectWhite; }
+    bool effectiveAwareEffects(bool project) const { return awareEffects == "on" ? true : awareEffects == "off" ? false : project; }
     int audioRate = 48000;              // what exports default to
     bool audioSamples = false;          // show audio time in samples rather than frames
     QString previewFormat = "auto";     // auto, prores, dnxhr, h264

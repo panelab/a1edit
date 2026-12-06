@@ -1,0 +1,70 @@
+[
+ {
+  "wait": 600
+ },
+ {
+  "eval": "Ui.showPanel('colorManagement'); Ui.transitionClipboard = { find: function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible !== false) return o; for (const c of Array.from(o.children || []).concat(o.contentItem ? [o.contentItem] : [])) { const r = f(c, n); if (r) return r } return null } }; true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "Ui.transitionClipboard.find(colorManagementPanel, 'cmSeqGraphicsWhite') !== null && Ui.transitionClipboard.find(colorManagementPanel, 'cmSeqGraphicsWhite').currentIndex === 0",
+  "note": "Graphics White starts at Same as Project"
+ },
+ {
+  "eval": "Ui.transitionClipboard.find(colorManagementPanel, 'cmSeqGraphicsWhite').activated(3); Ui.transitionClipboard.find(colorManagementPanel, 'cmAwareEffects').activated(2)"
+ },
+ {
+  "check": "timeline.sequenceSettings.graphicsWhite === 300 && timeline.sequenceSettings.awareEffects === 'off'",
+  "note": "Graphics White Override and Color Space Aware Effects are the sequence's own"
+ },
+ {
+  "eval": "colorManagementPanel.setSeq('workingColorSpace', 'rec2100pq'); colorManagementPanel.saveColorPreset('HDR Promo')"
+ },
+ {
+  "check": "prefs.colorSetupPresets.length === 1 && prefs.colorSetupPresets[0].name === 'HDR Promo' && prefs.colorSetupPresets[0].values.graphicsWhite === 300 && prefs.colorSetupPresets[0].values.workingColorSpace === 'rec2100pq'",
+  "note": "the color setup saves as a preset"
+ },
+ {
+  "eval": "timeline.undo(); timeline.undo(); timeline.undo()"
+ },
+ {
+  "check": "timeline.sequenceSettings.graphicsWhite === 0 && timeline.sequenceSettings.awareEffects === 'project' && timeline.sequenceSettings.workingColorSpace === 'rec709'",
+  "note": "undo puts the sequence back"
+ },
+ {
+  "eval": "Ui.transitionClipboard.find(colorManagementPanel, 'cmPreset').activated(1)"
+ },
+ {
+  "check": "timeline.sequenceSettings.graphicsWhite === 300 && timeline.sequenceSettings.workingColorSpace === 'rec2100pq' && timeline.sequenceSettings.awareEffects === 'off'",
+  "note": "applying the preset sets all of it in one go"
+ },
+ {
+  "eval": "timeline.undo(); sequenceDialog.openNew(); sequenceDialog.tab = 4"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "Ui.transitionClipboard.find(sequenceDialog.contentItem, 'seqGraphicsWhite') !== null && Ui.transitionClipboard.find(sequenceDialog.contentItem, 'seqColorPreset').model.length === 2",
+  "note": "New Sequence has a Color Management tab with the saved presets"
+ },
+ {
+  "eval": "Ui.transitionClipboard.find(sequenceDialog.contentItem, 'seqColorPreset').activated(1)"
+ },
+ {
+  "check": "sequenceDialog.form.settings.graphicsWhite === 300 && sequenceDialog.form.settings.workingColorSpace === 'rec2100pq' && sequenceDialog.form.settings.awareEffects === 'off'",
+  "note": "the preset fills the new sequence's color setup"
+ },
+ {
+  "eval": "Ui.transitionClipboard.find(sequenceDialog.contentItem, 'seqGraphicsWhite').activated(1)"
+ },
+ {
+  "check": "sequenceDialog.form.settings.graphicsWhite === 100",
+  "note": "Graphics White picks per sequence"
+ },
+ {
+  "quit": 0
+ }
+]

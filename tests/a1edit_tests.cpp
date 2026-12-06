@@ -8764,6 +8764,38 @@ private slots:
         QCOMPARE(SequenceSettings::fromMap(s.toMap()).panLaw, QStringLiteral("-4.5"));
         QCOMPARE(SequenceSettings::fromMap({{"panLaw", "-9"}}).panLaw, QStringLiteral("balance"));
     }
+    void sequenceColorOverrides()
+    {
+        // Graphics White Override and Color Space Aware Effects, per sequence.
+        SequenceSettings def;
+        QCOMPARE(def.graphicsWhite, 0);
+        QCOMPARE(def.awareEffects, QStringLiteral("project"));
+        QCOMPARE(def.effectiveGraphicsWhite(203), 203.0);
+        QCOMPARE(def.effectiveAwareEffects(true), true);
+        QCOMPARE(def.effectiveAwareEffects(false), false);
+        SequenceSettings s = SequenceSettings::fromMap({{"graphicsWhite", 300}, {"awareEffects", "off"}});
+        QCOMPARE(s.effectiveGraphicsWhite(203), 300.0);
+        QCOMPARE(s.effectiveAwareEffects(true), false);
+        const SequenceSettings back = SequenceSettings::fromMap(s.toMap());
+        QCOMPARE(back.graphicsWhite, 300);
+        QCOMPARE(back.awareEffects, QStringLiteral("off"));
+        QCOMPARE(SequenceSettings::fromMap({{"awareEffects", "on"}}).effectiveAwareEffects(false), true);
+        // Out of range: clamped to 80..1000 nits; zero or less is the project's.
+        QCOMPARE(SequenceSettings::fromMap({{"graphicsWhite", 20}}).graphicsWhite, 80);
+        QCOMPARE(SequenceSettings::fromMap({{"graphicsWhite", 5000}}).graphicsWhite, 1000);
+        QCOMPARE(SequenceSettings::fromMap({{"graphicsWhite", -1}}).graphicsWhite, 0);
+        QCOMPARE(SequenceSettings::fromMap({{"awareEffects", "maybe"}}).awareEffects, QStringLiteral("project"));
+        // The timeline keeps them with the sequence, one undo step.
+        Timeline t;
+        QVariantMap next = t.sequenceSettings();
+        next["graphicsWhite"] = 100;
+        next["awareEffects"] = "on";
+        t.applySequenceSettings(1920, 1080, 30, 1, next, false);
+        QCOMPARE(t.sequenceSettings().value("graphicsWhite").toInt(), 100);
+        QCOMPARE(t.sequenceSettings().value("awareEffects").toString(), QStringLiteral("on"));
+        t.undo();
+        QCOMPARE(t.sequenceSettings().value("graphicsWhite").toInt(), 0);
+    }
     void dspPiecesMeasureRight()
     {
         constexpr int rate = 48000, n = 4800; // 10 Hz bins; 3100 Hz makes 310 whole periods

@@ -58,6 +58,24 @@ Item {
         timeline.setClipColor([clipId], v, allInstances)
     }
     function setProject(key, value) { const v = {}; v[key] = value; project.setSettings(v) }
+    // Color setup presets live in Preferences, shared by every project.
+    readonly property var colorKeys: ["workingColorSpace", "autoToneMap", "toneMapMethod", "graphicsWhite", "awareEffects"]
+    readonly property var colorPresets: prefs.colorSetupPresets || []
+    function saveColorPreset(name) {
+        const values = {}
+        for (const k of colorKeys)
+            values[k] = seq[k]
+        const list = colorPresets.filter(p => p.name !== name.trim()).concat([{ name: name.trim(), values: values }])
+        prefs.set("colorSetupPresets", list)
+    }
+    function applyColorPreset(p) {
+        const info = timeline.sequenceInfo(timeline.activeSequence)
+        const next = Object.assign({}, timeline.sequenceSettings)
+        for (const k of colorKeys)
+            if (p.values[k] !== undefined)
+                next[k] = p.values[k]
+        timeline.applySequenceSettings(info.width, info.height, info.fpsNum, info.fpsDen, next, false)
+    }
     readonly property bool sourceIsHdr: hdr !== "" && override !== 99
     readonly property string workingName: working === "rec2100pq" ? "Rec. 2100 PQ" : working === "rec2100hlg" ? "Rec. 2100 HLG" : "Rec. 709"
 
@@ -262,6 +280,52 @@ Item {
                     label: qsTr("Output Peak Luminance:")
                     enabled: false
                     PComboBox { width: parent.width; model: [qsTr("Working and Output Color Spaces Match")] }
+                }
+                // Graphics White Override: what SDR white stands for in HDR output.
+                Row2 {
+                    label: qsTr("Graphics White:")
+                    PComboBox {
+                        objectName: "cmSeqGraphicsWhite"
+                        width: parent.width
+                        readonly property var values: [0, 100, 203, 300]
+                        model: [qsTr("Same as Project (%1 nits)").arg(project.settings.hdrGraphicsWhite || 203), qsTr("100 nits"), qsTr("203 nits (75% HLG, 58% PQ)"), qsTr("300 nits")]
+                        currentIndex: Math.max(0, values.indexOf(panel.seq.graphicsWhite || 0))
+                        onActivated: (i) => panel.setSeq("graphicsWhite", values[i])
+                    }
+                }
+                Row2 {
+                    label: qsTr("Color Space Aware Effects:")
+                    PComboBox {
+                        objectName: "cmAwareEffects"
+                        width: parent.width
+                        readonly property var values: ["project", "on", "off"]
+                        model: [qsTr("Same as Project (%1)").arg(project.settings.colorSpaceAwareEffects ? qsTr("On") : qsTr("Off")), qsTr("On"), qsTr("Off")]
+                        currentIndex: Math.max(0, values.indexOf(panel.seq.awareEffects || "project"))
+                        onActivated: (i) => panel.setSeq("awareEffects", values[i])
+                    }
+                }
+                // Color setup presets: this sequence's color settings, saved
+                // under a name and applied to others.
+                Row2 {
+                    label: qsTr("Color Setup Preset:")
+                    RowLayout {
+                        width: parent.width
+                        spacing: 4
+                        PComboBox {
+                            objectName: "cmPreset"
+                            Layout.fillWidth: true
+                            readonly property var presets: panel.colorPresets
+                            model: [qsTr("Apply a preset…")].concat(presets.map(p => p.name))
+                            currentIndex: 0
+                            onActivated: (i) => { if (i > 0) panel.applyColorPreset(presets[i - 1]); currentIndex = 0 }
+                        }
+                        IconButton {
+                            objectName: "cmSavePreset"
+                            icon: "plus"; iconSize: 12
+                            tip: qsTr("Save this sequence's color setup as a preset")
+                            onClicked: prompt.ask(qsTr("Save Color Setup"), qsTr("Color Setup %1").arg(panel.colorPresets.length + 1), (name) => panel.saveColorPreset(name))
+                        }
+                    }
                 }
                 Heading { name: "advanced"; title: qsTr("Advanced"); Layout.leftMargin: 14 }
                 ColumnLayout {
