@@ -462,7 +462,12 @@ public:
     // clips: {start, end}, or an empty map over a clip or past the last one.
     Q_INVOKABLE QVariantMap gapAt(int track, qint64 frame) const;
     Q_INVOKABLE bool liftInOut(bool extract);
-    Q_INVOKABLE bool addTransition(qint64 frame, bool video, bool audio, const QString &type = {}, qint64 frames = -1);
+    // At the cut nearest `frame` on the targeted tracks; with `useSelection`
+    // and clips selected, at every cut of those instead (Apply Default
+    // Transitions to Selection). Apply Video/Audio Transition (Cmd+D) and a
+    // double-click in Effects go by the playhead, as in Premiere.
+    Q_INVOKABLE bool addTransition(qint64 frame, bool video, bool audio, const QString &type = {}, qint64 frames = -1,
+                                   bool useSelection = true);
     Q_INVOKABLE bool applyTransitionToClip(int id, qint64 frame, const QString &type, qint64 frames = -1);
     Q_INVOKABLE bool removeTransitions();
     Q_INVOKABLE bool setClipTransition(int id, bool head, qint64 frames, const QString &type);
