@@ -10316,6 +10316,117 @@ private slots:
             QVERIFY(std::isfinite(v) && std::abs(v) < 2);
     }
 
+    void feedKeepsEffectsThroughEdits()
+    {
+        const int rate = 48000;
+        QTemporaryDir dir;
+        const QString path = dir.filePath("tone.wav");
+        QVERIFY(audioprocess::writeWav(path, sine(440, 0.3, rate * 6), rate));
+        MediaPool pool;
+        pool.load({path}, {});
+        Timeline timeline(&pool);
+        int track = -1;
+        for (int i = 0; i < timeline.state().tracks.size() && track < 0; ++i)
+            if (!timeline.state().tracks[i].video)
+                track = i;
+        timeline.placeMedia(path, 0, track);
+        QVERIFY(timeline.setTrackEffect(track, 0, "pitchShifterLegacy"));
+        // Playing while a slider drags: 30 edits a second reach the running
+        // mix without restarting it. A restart per edit reset the track's
+        // effects each time and the Pitch Shifter, refilling its analysis,
+        // played silence (0.000 at 880 Hz; 3.3 ms of GUI time an edit,
+        // 7.7 at worst, waiting on a prebuffer).
+        {
+            AudioOutputOptions options;
+            AudioFeed feed(true, options);
+            feed.open(QIODevice::ReadOnly);
+            SequenceSet scene;
+            scene.root = 0;
+            scene.sequences.insert(0, timeline.state());
+            feed.start(scene, 0);
+            std::vector<float> heard;
+            double editMs = 0, worstMs = 0;
+            const int step = rate / 30; // a drag's edits, 30 a second
+            for (int e = 0; e < 60; ++e) {
+                std::vector<float> got(size_t(step) * 2);
+                qint64 have = 0;
+                QThread::msleep(33); // a sound card pulling in real time
+                have = feed.read(reinterpret_cast<char *>(got.data()), step * 8);
+                heard.insert(heard.end(), got.begin(), got.end());
+                timeline.setTrackEffectParam(track, 0, "pitch", 12);
+                scene.sequences.insert(0, timeline.state());
+                QElapsedTimer t;
+                t.start();
+                feed.update(scene);
+                const double ms = t.nsecsElapsed() / 1e6;
+                editMs += ms;
+                worstMs = std::max(worstMs, ms);
+            }
+            const int n = int(heard.size() / 2);
+            QVERIFY2(amplitudeAt(heard, n / 2, n, 880) > 0.2, qPrintable(QString::number(amplitudeAt(heard, n / 2, n, 880))));
+            QVERIFY(amplitudeAt(heard, n / 2, n, 440) < 0.02);
+            QVERIFY2(worstMs < 2, qPrintable(QString("an edit took %1 ms").arg(worstMs)));
+            Q_UNUSED(editMs)
+        }
+    }
+
+    void legacyAudioEffectsProcess()
+    {
+        // The Effects panel's Obsolete entries run on the effects that
+        // replaced them: PitchShifter (Legacy) moves the pitch, the others
+        // change the sound, where they used to pass it through untouched.
+        const int rate = 48000;
+        const std::vector<float> a440 = sine(440, 0.3, rate * 2);
+        const std::vector<float> up = runThrough(QVector<Effect>{rackEffect("pitchShifterLegacy", {{"pitch", 12}})}, a440);
+        QVERIFY2(amplitudeAt(up, rate, rate * 2, 880) > 0.2, qPrintable(QString::number(amplitudeAt(up, rate, rate * 2, 880))));
+        QVERIFY(amplitudeAt(up, rate, rate * 2, 440) < 0.01);
+        QCOMPARE(AudioFx::latency({rackEffect("pitchShifterLegacy")}, 0, rate), AudioFx::latency({rackEffect("pitch")}, 0, rate));
+        // Fine Tune is cents: +50 lands a quarter tone up.
+        const std::vector<float> fine = runThrough(QVector<Effect>{rackEffect("pitchShifterLegacy", {{"fineTune", 50}})}, a440);
+        QVERIFY(amplitudeAt(fine, rate, rate * 2, 440 * std::exp2(0.5 / 12)) > 4 * amplitudeAt(fine, rate, rate * 2, 440));
+        // A value changed between blocks takes effect (the translation follows it).
+        AudioFx fx;
+        Effect e = rackEffect("pitchShifterLegacy", {{"pitch", 0}});
+        std::vector<float> buffer = a440;
+        const int frames = int(buffer.size() / 2);
+        for (int at = 0; at < frames; at += 1024) {
+            if (at == 1024 * 8)
+                e.params["pitch"] = Param{12, {}};
+            fx.process(QVector<Effect>{e}, 0, buffer.data() + size_t(at) * 2, std::min(1024, frames - at), rate);
+        }
+        QVERIFY(amplitudeAt(buffer, rate, rate * 2, 880) > 0.2);
+        // End to end, as playback hears it: on a track's effect slot (the
+        // Audio Track Mixer's), a 440 Hz clip plays an octave up.
+        {
+            QTemporaryDir dir;
+            const QString path = dir.filePath("tone.wav");
+            QVERIFY(audioprocess::writeWav(path, sine(440, 0.3, rate * 2), rate));
+            MediaPool pool;
+            pool.load({path}, {});
+            Timeline timeline(&pool);
+            int track = -1;
+            for (int i = 0; i < timeline.state().tracks.size() && track < 0; ++i)
+                if (!timeline.state().tracks[i].video)
+                    track = i;
+            timeline.placeMedia(path, 0, track);
+            QVERIFY(timeline.setTrackEffect(track, 0, "pitchShifterLegacy"));
+            QVERIFY(timeline.setTrackEffectParam(track, 0, "pitch", 12));
+            Compositor compositor(RenderOptions{false});
+            std::vector<float> mixed(size_t(rate) * 2, 0.0f);
+            for (int at = 0; at < rate; at += 1024)
+                compositor.mixAudio(timeline.state(), at, std::min(1024, rate - at), mixed.data() + size_t(at) * 2);
+            const double octave = amplitudeAt(mixed, rate / 2, rate, 880), root = amplitudeAt(mixed, rate / 2, rate, 440);
+            QVERIFY2(octave > 0.1 && root < 0.2 * octave, qPrintable(QString("880 Hz %1, 440 Hz %2").arg(octave).arg(root)));
+        }
+        for (const char *type : {"reverbLegacy", "dynamicsLegacy", "denoiser"}) {
+            const std::vector<float> out = runThrough(QVector<Effect>{rackEffect(type)}, a440);
+            double diff = 0;
+            for (size_t i = 0; i < out.size(); ++i)
+                diff = std::max(diff, double(std::abs(out[i] - a440[i])));
+            QVERIFY2(diff > 0.01, type);
+        }
+    }
+
     void pitchShifterMeasuresRight()
     {
         auto near = [](double value, double wanted, double tolerance) { return std::abs(value - wanted) <= tolerance; };
