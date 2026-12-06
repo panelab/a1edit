@@ -673,7 +673,11 @@ void MediaPool::flushArrived()
 
 bool MediaPool::addNow(const QString &path, int bin)
 {
-    const MediaInfo info = MediaInfo::probe(path);
+    return addProbed(MediaInfo::probe(path), bin);
+}
+
+bool MediaPool::addProbed(const MediaInfo &info, int bin)
+{
     if (!info.valid) {
         emit message(info.error);
         return false;
