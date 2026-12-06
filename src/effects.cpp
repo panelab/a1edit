@@ -2653,8 +2653,79 @@ QStringList searchAliases(const QString &type)
         {"tapeStop", {"Slow Down"}},
         {"bitCrusher", {"Lo-fi", "Decimator"}},
         {"vocoder", {"Robot"}},
+        // Video: the words people search for (Premiere 27's synonyms).
+        {"blur", {"Soften", "Defocus", "Gaussian"}},
+        {"fastBlur", {"Soften"}},
+        {"bokehBlur", {"Defocus", "Lens Blur", "Depth of Field", "Iris"}},
+        {"cameraBlur", {"Defocus", "Lens Blur"}},
+        {"focusBlur", {"Depth of Field", "Tilt Shift", "Miniature", "Vignette Blur"}},
+        {"radialBlur", {"Spin Blur", "Rotation Blur"}},
+        {"zoomBlur", {"Motion Blur", "Speed", "Radial"}},
+        {"directionalBlur", {"Motion Blur", "Streak"}},
+        {"compoundBlurModern", {"Depth Map", "Variable Blur"}},
+        {"channelBlurModern", {"Color Blur", "RGB Blur"}},
+        {"sharpenModern", {"Detail", "Crisp", "Clarity", "Unsharp"}},
+        {"unsharpMask", {"Sharpen", "Detail"}},
+        {"lumetri", {"Grade", "Color Grading", "LUT", "Look", "Color Correction"}},
+        {"hueSaturation", {"Colorize", "Hue", "Saturation", "Desaturate", "Vibrance"}},
+        {"channelMixer", {"Channel Mixer", "Channel Mix", "Swap Channels"}},
+        {"gradientTint", {"Gradient Map", "Duotone", "Color Overlay"}},
+        {"bw", {"Grayscale", "Greyscale", "Monochrome", "Desaturate"}},
+        {"tint", {"Monochrome", "Sepia", "Duotone"}},
+        {"invert", {"Negative"}},
+        {"brightness", {"Exposure", "Contrast"}},
+        {"fill", {"Solid", "Color Overlay", "Silhouette"}},
+        {"gradient", {"Ramp", "Gradient Fill", "Background"}},
+        {"fourColorGradient", {"Gradient", "Background"}},
+        {"rgbSplit", {"Chromatic Aberration", "Glitch", "Color Fringe", "Anaglyph"}},
+        {"glow", {"Bloom", "Halo"}},
+        {"wonderGlow", {"Bloom", "Halo", "Dreamy"}},
+        {"echoGlow", {"Trail", "Bloom"}},
+        {"edgeGlow", {"Neon", "Outline Glow"}},
+        {"glint", {"Sparkle", "Star", "Twinkle", "Cross Screen"}},
+        {"lensFlareModern", {"Sun", "Flare", "Anamorphic"}},
+        {"lightLeaks", {"Film Burn", "Light Leak", "Vintage"}},
+        {"volumetricRays", {"God Rays", "Light Rays", "Sunbeams"}},
+        {"longShadow", {"Shadow", "Flat Shadow"}},
+        {"dropShadow", {"Shadow"}},
+        {"stroke", {"Outline", "Border", "Edge"}},
+        {"roundedCrop", {"Rounded Corners", "Corner Radius", "Crop"}},
+        {"crop", {"Trim", "Letterbox"}},
+        {"rotate3D", {"Flip", "Perspective", "Tilt", "3D"}},
+        {"basic3D", {"Perspective", "Tilt", "3D"}},
+        {"motionTile", {"Repeat", "Tile", "Clone", "Clone To Transform"}},
+        {"behaviorCameraShake", {"Handheld", "Shake", "Wobble", "Earthquake"}},
+        {"behaviorWiggle", {"Shake", "Jiggle", "Random Motion"}},
+        {"behaviorSpin", {"Rotate", "Turn"}},
+        {"behaviorGrow", {"Scale Up", "Zoom In", "Pop"}},
+        {"behaviorShrink", {"Scale Down", "Zoom Out"}},
+        {"behaviorMove", {"Slide", "Position"}},
+        {"mosaicModern", {"Pixelate", "Censor", "Blur Face", "Hexagon"}},
+        {"posterizeModern", {"Cartoon", "Flat Color", "Banding"}},
+        {"strobeLightModern", {"Flash", "Flicker", "Blink"}},
+        {"embossModern", {"Relief", "Texture"}},
+        {"bevelEmboss", {"Bevel", "3D Text", "Relief"}},
+        {"bevelAlphaModern", {"Bevel", "Edge"}},
+        {"magnifyModern", {"Zoom", "Loupe", "Lens"}},
+        {"warpStabilizer", {"Stabilize", "Shaky"}},
+        {"ultraKey", {"Green Screen", "Chroma Key", "Blue Screen", "Keying"}},
+        {"vignette", {"Darken Edges"}},
+        {"crossDissolve", {"Fade", "Mix", "Blend"}},
+        {"dipBlack", {"Fade to Black", "Fade Out", "Fade In"}},
+        {"dipWhite", {"Flash", "Fade to White"}},
+        {"morphCut", {"Jump Cut", "Smooth Cut"}},
+        {"whipModern", {"Swish", "Whip Pan"}},
+        {"glitch", {"Digital", "Distort"}},
+        {"vhsDamage", {"Retro", "Tape", "VHS"}},
     };
     return table.value(type);
+}
+
+bool accelerated(const QString &type)
+{
+    static const QSet<QString> cpuDrawn{"fractalNoise", "audiogram", "progressBar", "lightning", "particles"};
+    const EffectDef *def = find(type);
+    return def && def->video && !def->intrinsic && !cpuDrawn.contains(type) && !bgremove::handles(type);
 }
 
 QVariantMap defForQml(const QString &type)
@@ -2672,7 +2743,7 @@ QVariantMap defForQml(const QString &type)
                                    {"kind", s.kind}, {"choices", s.choices}});
     return {{"type", def->type}, {"name", def->name}, {"category", def->category}, {"video", def->video},
             {"intrinsic", def->intrinsic}, {"layer", def->layer}, {"params", params}, {"strings", strings},
-            {"aliases", searchAliases(def->type)}};
+            {"aliases", searchAliases(def->type)}, {"accelerated", accelerated(def->type)}};
 }
 
 QVariantList catalogForQml()
@@ -2685,7 +2756,8 @@ QVariantList catalogForQml()
         if (info.listed)
             list.append(QVariantMap{{"type", info.type}, {"name", transitionName(info.type)}, {"video", info.video},
                                     {"transition", true}, {"category", transitionCategory(info.type)},
-                                    {"settings", transitions::settingsFor(info.type)}});
+                                    {"settings", transitions::settingsFor(info.type)}, {"aliases", searchAliases(info.type)},
+                                    {"accelerated", info.video}});
     return list;
 }
 

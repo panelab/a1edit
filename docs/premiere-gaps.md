@@ -132,21 +132,21 @@ The modern GPU effects Premiere added from 25.5 to 27.0 (most built with Film Im
 - [x] 83. **Surprise Me** button on every modern effect and transition: random new look per click — done: Surprise Me on all 30 modern effects and 64 modern transitions: each setting picked near its good-looking range, one undo step per click
 - [x] 84. Surprise Me in the Effect Controls header of the applied effect — done: a dice button in the effect's Effect Controls header, and a Surprise Me button by the transition's name in its Effect Controls
 - [ ] 85. **Film Impact Dashboard** style panel: live previews of all modern effects (Window > Extensions)
-- [ ] 86. Effects panel **thumbnail images** for every video effect and transition (27.0)
-- [ ] 87. Effects panel **preview videos** on hover (27.0)
-- [ ] 88. **Preview from source**: see an effect on my own footage before applying it (27.0)
-- [ ] 89. Improved Effects panel search with synonyms and fuzzy matching (27.0)
+- [~] 86. Effects panel **thumbnail images** for every video effect and transition (27.0) — partly: a hover preview card shows each effect or transition on bars or letter A/B frames; no thumbnails inside the list rows yet
+- [x] 87. Effects panel **preview videos** on hover (27.0) — done: hovering a row for 450 ms opens a preview card; transitions and animated effects loop in 110 ms steps only while the card is visible; previews cached in a 6 MB QCache
+- [x] 88. **Preview from source**: see an effect on my own footage before applying it (27.0) — done: the film button in the Effects panel renders the preview on the selected clip's frame at the playhead instead of bars
+- [x] 89. Improved Effects panel search with synonyms and fuzzy matching (27.0) — done: synonyms on effects and transitions (Bloom finds the glows, Pixelate finds Mosaic, Fade to Black finds Dip to Black) and, when nothing matches as typed, one-letter typos forgiven per word
 - [x] 90. **Legacy** folder in the Effects panel holding replaced effects, each named "(Legacy)" — done: Video Effects/Legacy holds the replaced effects, each named (Legacy) (and Video Transitions/Legacy the transitions)
 - [ ] 91. Removed effects (26.0 list) shown as "will not render" with a warning on old projects
 - [ ] 92. Effects panel categories reorganized by task (26.0 layout)
 - [x] 93. Effect and transition renames carried in projects (Channel Mix to Color Mixer, Clone To Transform to Motion Tile) — done: renames keep the stored type: Channel Mixer saved in old projects opens as Color Mixer; Motion Tile is a new effect (there was no Clone To Transform here)
-- [ ] 94. Accelerated, 32-bit and YUV badges on each effect, with a filter for each
-- [ ] 95. List of accelerated, 32-bit and YUV effects kept in the app
+- [~] 94. Accelerated, 32-bit and YUV badges on each effect, with a filter for each — partly: an Accelerated (GPU) badge on each effect and transition and a GPU filter by the search; no 32-bit or YUV badges, since the GPU renderer passes 8-bit RGBA textures between effects and never works in YUV, so no effect would honestly earn them
+- [~] 95. List of accelerated, 32-bit and YUV effects kept in the app — partly: effects::accelerated() keeps the list (every video effect but the ones drawn on the CPU: Fractal Noise, Audiogram, Progress Bar, Lightning, Particles, Remove Background); no 32-bit or YUV lists (see 94)
 - [ ] 96. Effect cards in the Properties panel: video effects, audio effects and masks as cards (27.0)
 - [ ] 97. Drag effect cards to reorder processing order in Properties
 - [ ] 98. Enable, disable and reset from the effect card header
 - [ ] 99. Show or hide source-clip effects in Project panel thumbnails
-- [ ] 100. Effect Controls: keyframe on the last frame stays on the clip (no jump to the next clip)
+- [x] 100. Effect Controls: keyframe on the last frame stays on the clip (no jump to the next clip) — done: keyframes set on or past the cut clamp to the clip's last frame; Next Keyframe stops there (keyframeOnLastFrameStaysOnClip)
 - [ ] 101. Manage incompatible plug-ins: list, disable and re-enable plug-ins that crash
 
 ## P2. Transitions (114)
@@ -277,18 +277,18 @@ The modern transition sets and the on-clip transition workflow.
 
 ### P2.7 Transition workflow
 
-- [ ] 204. **Transition handles on clips** (26.0): create a transition by dragging a handle on the clip edge
-- [ ] 205. Adjust transition length by dragging its on-clip handle
-- [ ] 206. Timeline Display Settings toggle to show or hide video transition handles
-- [ ] 207. Timeline Display Settings toggle to show or hide audio transition handles
-- [ ] 208. Keyboard shortcuts to show or hide transition handles
-- [ ] 209. Add or adjust fades on many selected clips at once by dragging one fade handle (25.5)
-- [ ] 210. Cross-fade several selected edit points at once from the fade handles
+- [x] 204. **Transition handles on clips** (26.0): create a transition by dragging a handle on the clip edge — done: the fade handles at a clip's top corners make a transition when dragged in (Premiere 24.5/26), and the transition's far edge drags its length
+- [x] 205. Adjust transition length by dragging its on-clip handle — done: the fade handles at a clip's top corners make a transition when dragged in (Premiere 24.5/26), and the transition's far edge drags its length
+- [x] 206. Timeline Display Settings toggle to show or hide video transition handles — done: Timeline Display Settings > Show Video / Audio Fade Handles
+- [x] 207. Timeline Display Settings toggle to show or hide audio transition handles — done: Timeline Display Settings > Show Video / Audio Fade Handles
+- [x] 208. Keyboard shortcuts to show or hide transition handles — done: Show Video / Audio Transition Handles commands, assignable in Keyboard Shortcuts (no default key, as in Premiere)
+- [x] 209. Add or adjust fades on many selected clips at once by dragging one fade handle (25.5) — done: dragging one fade handle on a clip in a multi-selection fades every selected clip by the same length; where two selected clips meet, the cut cross-fades; one undo step per drag
+- [x] 210. Cross-fade several selected edit points at once from the fade handles — done: dragging one fade handle on a clip in a multi-selection fades every selected clip by the same length; where two selected clips meet, the cut cross-fades; one undo step per drag
 - [-] 211. Generative frames for a transition that needs more handle than the clip has (27.0) — skipped for now (cloud / AI / stock)
-- [ ] 212. Clip handle diagram in the "insufficient media" warning (shows how many frames are repeated)
-- [ ] 213. Move a cut and its transition together with one drag
-- [ ] 214. Replace a transition by dropping another on it, keeping alignment and duration
-- [ ] 215. Reposition the center of a transition (Center X/Y handle in the A/B preview)
+- [x] 212. Clip handle diagram in the "insufficient media" warning (shows how many frames are repeated) — done: Effect Controls draws A/B handle bars with repeated frames in the warning color, and replacing a transition on short media shows the Insufficient Media toast
+- [x] 213. Move a cut and its transition together with one drag — done: dragging a transition's box between two clips moves the cut and the transition with it (a rolling edit, one undo step)
+- [x] 214. Replace a transition by dropping another on it, keeping alignment and duration — done: a transition dropped on one already at the cut replaces it, keeping its duration and alignment
+- [x] 215. Reposition the center of a transition (Center X/Y handle in the A/B preview) — done: a Center handle on the A and B previews in Effect Controls sets Center X and Y of transitions that have a center (one undo step)
 
 ## P3. Color Mode (176)
 

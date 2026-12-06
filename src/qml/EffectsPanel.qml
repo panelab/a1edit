@@ -94,10 +94,78 @@ Item {
 
     // A search matches the shown name or a name another editor uses (Audacity's
     // "Noise Reduction" finds DeNoise).
-    function matches(item) {
-        if (filter === "" || item.name.toLowerCase().indexOf(filter) >= 0)
+    // Premiere 27's synonyms come with each effect; a typo of a letter
+    // (one wrong, missing or extra, in words of four letters or more)
+    // still finds it, as does the Accelerated filter.
+    property bool acceleratedOnly: false
+    // The hover preview (Premiere 27): one shared view, shown after a short
+    // rest on an effect or transition; transitions and animated effects
+    // play while it shows, and nothing runs once it hides.
+    property bool previewSource: false
+    property var hovered: null
+    property real hoveredY: 0
+    property real previewAt: 0
+    readonly property bool previewAnimates: !!hovered && (hovered.transition === true || String(hovered.type).startsWith("behavior")
+                                                         || ["lightLeaks", "strobeLightModern"].indexOf(hovered.type) >= 0)
+    readonly property int previewClip: previewSource ? (timeline.selection.find(id => timeline.clipIsVideo(id)) || 0) : 0
+    function hoverItem(item, y) {
+        if (!item || item.folder || item.preset || item.look || (item.video === false)) {
+            hovered = null
+            previewDelay.stop()
+            return
+        }
+        hoveredY = y
+        if (!hovered || hovered.type !== item.type || hovered.transition !== item.transition) {
+            hovered = null
+            pending = item
+            previewAt = 0
+            previewDelay.restart()
+        }
+    }
+    property var pending: null
+    Timer { id: previewDelay; interval: 450; onTriggered: panel.hovered = panel.pending }
+    Timer {
+        interval: 110
+        repeat: true
+        running: panel.previewAnimates && previewPopup.visible
+        onTriggered: panel.previewAt = panel.previewAt >= 1 ? 0 : Math.min(1, panel.previewAt + 0.08)
+    }
+    readonly property var filterWords: filter.split(/\s+/).filter(w => w.length > 0)
+    function near(a, b) {
+        // Edit distance of at most one, without building a table.
+        if (Math.abs(a.length - b.length) > 1)
+            return false
+        let i = 0
+        while (i < a.length && i < b.length && a[i] === b[i])
+            ++i
+        if (i === a.length || i === b.length)
             return true
-        return (item.aliases || []).some(a => a.toLowerCase().indexOf(filter) >= 0)
+        return a.substring(i + 1) === b.substring(i + 1) || a.substring(i + 1) === b.substring(i) || a.substring(i) === b.substring(i + 1)
+    }
+    function wordMatches(word, text) {
+        if (text.indexOf(word) >= 0)
+            return true
+        if (word.length < 4)
+            return false
+        return text.split(/[^a-z0-9]+/).some(t => near(word, t) || (t.length > word.length && near(word, t.substring(0, word.length))))
+    }
+    function exactMatch(item) {
+        const name = item.name.toLowerCase()
+        return name.indexOf(filter) >= 0 || (item.aliases || []).some(a => a.toLowerCase().indexOf(filter) >= 0)
+    }
+    // Typos are forgiven only when nothing matches as typed, so a search
+    // that finds something never fills up with near misses.
+    readonly property bool fuzzy: filter !== "" && !catalog.some(i => exactMatch(i))
+    function matches(item) {
+        if (acceleratedOnly && !item.accelerated)
+            return false
+        if (filter === "" || exactMatch(item))
+            return true
+        if (!fuzzy)
+            return false
+        // Every word somewhere in the name or a synonym, typos allowed.
+        const text = [item.name.toLowerCase()].concat((item.aliases || []).map(a => a.toLowerCase())).join(" ")
+        return filterWords.every(w => wordMatches(w, text))
     }
 
     // Flattened tree rows: folders then their items.
@@ -242,6 +310,23 @@ Item {
                 placeholderText: qsTr("Search effects and presets")
                 onTextChanged: panel.filter = text.toLowerCase()
             }
+            // Accelerated Effects: only what the GPU renderer draws.
+            // Preview from Source: the hover preview on the selected clip.
+            IconButton {
+                objectName: "effectsPreviewSource"
+                icon: "film"
+                checked: panel.previewSource
+                tip: qsTr("Preview from Source: show effects on the selected clip at the playhead")
+                onClicked: panel.previewSource = !panel.previewSource
+            }
+            IconButton {
+                objectName: "effectsAccelerated"
+                icon: "fx"
+                text: qsTr("GPU")
+                checked: panel.acceleratedOnly
+                tip: qsTr("Accelerated Effects: show only what the GPU draws")
+                onClicked: panel.acceleratedOnly = !panel.acceleratedOnly
+            }
             IconButton { icon: "folder"; tip: qsTr("Import Premiere Pro presets (.prfpst)"); onClicked: Ui.run("effects.importPremiere") }
             IconButton { icon: "plus"; tip: qsTr("New Custom Bin (Ctrl+/)"); onClicked: panel.newCustomBin() }
         }
@@ -309,6 +394,26 @@ Item {
                         renderType: Text.NativeRendering
                     }
                 }
+                // The Accelerated badge, as Premiere marks effects.
+                Rectangle {
+                    visible: entry.modelData.accelerated === true && !entry.modelData.folder
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: gpuBadge.implicitWidth + 6
+                    height: 13
+                    radius: 2
+                    color: "transparent"
+                    border.color: Style.textFaint
+                    Text {
+                        id: gpuBadge
+                        anchors.centerIn: parent
+                        text: "GPU"
+                        color: Style.textDim
+                        font.family: Style.font
+                        font.pixelSize: 8
+                    }
+                }
                 MouseArea {
                     id: mouse
                     anchors.fill: parent
@@ -316,6 +421,12 @@ Item {
                     drag.target: entry.modelData.folder ? null : Ui.dragProxy
                     drag.threshold: 6
                     onPositionChanged: (event) => { if (!pressed) Ui.placeDragProxy(this, event.x, event.y); else Ui.followPointer(this, event.x, event.y) }
+                    onContainsMouseChanged: {
+                        if (containsMouse)
+                            panel.hoverItem(entry.modelData, entry.mapToItem(panel, 0, 0).y)
+                        else if (panel.pending === entry.modelData || panel.hovered === entry.modelData)
+                            panel.hoverItem(null, 0)
+                    }
                     onPressed: (event) => Ui.placeDragProxy(this, event.x, event.y)
                     drag.onActiveChanged: {
                         if (drag.active) {
@@ -347,6 +458,40 @@ Item {
                     onDoubleClicked: if (!entry.modelData.folder) panel.apply(entry.modelData)
                 }
             }
+        }
+    }
+    // The hover preview, beside the hovered row.
+    Rectangle {
+        id: previewPopup
+        objectName: "effectsHoverPreview"
+        visible: panel.hovered !== null
+        z: 50
+        width: 204
+        height: previewName.height + 120
+        x: Math.max(4, panel.width - width - 10)
+        y: Math.max(4, Math.min(panel.height - height - 4, panel.hoveredY - height - 4 < 30 ? panel.hoveredY + 28 : panel.hoveredY - height - 4))
+        radius: 4
+        color: Style.panel
+        border.color: Style.border
+        Image {
+            id: previewImage
+            x: 6; y: 6
+            width: 192; height: 108
+            cache: false
+            source: previewPopup.visible
+                    ? timeline.effectPreview(panel.hovered.type, panel.hovered.transition === true, panel.previewClip, program.position,
+                                             panel.previewAnimates ? panel.previewAt : 0.5)
+                    : ""
+        }
+        Text {
+            id: previewName
+            x: 6
+            y: 118
+            width: 192
+            text: panel.hovered ? panel.hovered.name + (panel.previewClip > 0 ? qsTr(" on the selected clip") : "") : ""
+            color: Style.textDim
+            font.pixelSize: Style.small
+            elide: Text.ElideRight
         }
     }
 }
