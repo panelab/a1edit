@@ -739,13 +739,13 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 
 *Source: Adobe "Create linked and track styles", "Check spelling", "Use color fonts", "Create source graphics", "Create credit rolls"*
 
-- [ ] 577. **Style usage indicators**: how many graphics or caption tracks use a style
-- [ ] 578. Usage indicator jumps to the first graphic or caption track using the style
-- [ ] 579. Style dropdown entries list sequence, track, timecode and layer count
+- [x] 577. **Style usage indicators**: how many graphics or caption tracks use a style — *(A1Edit: Essential Graphics shows how many layers use the linked style (◆ N, tooltip with graphics count); caption style entries show tracks and captions using each)*
+- [~] 578. Usage indicator jumps to the first graphic or caption track using the style — *(A1Edit: clicking the graphics indicator selects the first graphic using the style and moves the playhead there; caption styles show their counts but don't jump yet)*
+- [x] 579. Style dropdown entries list sequence, track, timecode and layer count — *(A1Edit: Text style dropdown entries read sequence, track, timecode of the first graphic and layer count; the box itself shows just the name)*
 - [ ] 580. Save a style to **Local Styles** for use in other projects
 - [ ] 581. Save a style to the project as a Project panel item
 - [ ] 582. Style thumbnails in the Linked/Track style dropdown
-- [ ] 583. Redefine a linked or track style from the current text
+- [x] 583. Redefine a linked or track style from the current text — *(A1Edit: Push to Style (Essential Graphics, beside the style box) redefines the linked style from the current text; caption Track Styles redefine as their look is edited)*
 - [-] 584. **Spell check** for graphics: Edit > Spelling > Check Spelling — *(A1Edit: needs a spelling dictionary, as 548)*
 - [-] 585. Spell Check Settings: language — *(A1Edit: needs a spelling dictionary, as 548)*
 - [-] 586. Learn and Forget words in the OS dictionary — *(A1Edit: needs a spelling dictionary, as 548)*

@@ -16590,6 +16590,12 @@ private slots:
         QVERIFY(!timeline.setStyleOnAllCaptionTracks(style));
         for (const CaptionTrack &t : timeline.state().captionTracks)
             QCOMPARE(t.style, style);
+        // Its usage: both tracks, and a caption with it as its own style.
+        QVERIFY(timeline.setCaptionsStyle({timeline.state().captions.first().id}, style));
+        const QVariantMap usage = timeline.captionStyles().first().toMap();
+        QCOMPARE(usage.value("trackUses").toInt(), 2);
+        QCOMPARE(usage.value("captionUses").toInt(), 1);
+        QCOMPARE(usage.value("firstTrack").toInt(), 0);
         // 5000 captions on two tracks: the frame's lookup.
         Timeline big;
         big.setSequenceFormat(640, 360, 30, 1);
@@ -16999,6 +17005,15 @@ private slots:
         QCOMPARE(eb->strings.value("gradientStops").toString(), QString("0:#ffff0000;1:#000000ff"));
         QVERIFY(eb->strings.value("layerName").toString().isEmpty()); // a layer's name is its own
         QCOMPARE(timeline.textStyles().first().toMap().value("uses").toInt(), 2);
+        // Usage: layers, graphics, and where the first graphic using it sits.
+        {
+            const QVariantMap used = timeline.textStyles().first().toMap();
+            QCOMPARE(used.value("graphics").toInt(), 2);
+            QCOMPARE(used.value("firstClip").toInt(), a);
+            QCOMPARE(used.value("firstStart").toLongLong(), qint64(0));
+            QVERIFY(used.value("firstTrack").toString().startsWith("V"));
+            QVERIFY(!used.value("firstTimecode").toString().isEmpty());
+        }
         // An edit unlinks the look until it's pushed or synced.
         timeline.setString(a, ta, "font", "Noto Serif");
         QVERIFY(!timeline.textStyleMatches(a, ta));
@@ -17018,6 +17033,44 @@ private slots:
         QVERIFY(timeline.textStyles().isEmpty());
         QVERIFY(!timeline.state().find(b)->effects[tb].strings.contains("styleId"));
         QCOMPARE(timeline.state().find(b)->effects[tb].strings.value("font").toString(), QString("Noto Serif"));
+
+        // 500 graphics and 10 styles: the list runs after every edit.
+        Timeline big;
+        big.setSequenceFormat(1920, 1080, 30, 1);
+        QList<int> ids;
+        big.editWith("titles", [&](TimelineState &state) {
+            for (int i = 0; i < 500; ++i)
+                ids.append(state.placeTitle(i * 30, 0, 30, "T"));
+        });
+        auto textIndex = [](Timeline &tl, int id) {
+            const auto &list = tl.state().find(id)->effects;
+            for (int i = 0; i < list.size(); ++i)
+                if (list[i].type == "text")
+                    return i;
+            return -1;
+        };
+        QVector<int> styleIds;
+        for (int k = 0; k < 10; ++k)
+            styleIds.append(big.createTextStyle(ids[k], textIndex(big, ids[k]), QString("S%1").arg(k)));
+        big.editWith("link", [&](TimelineState &state) {
+            for (int i = 0; i < ids.size(); ++i) {
+                Clip *c = state.find(ids[i]);
+                for (Effect &e : c->effects)
+                    if (e.type == "text")
+                        e.strings.insert("styleId", QString::number(styleIds[i % 10]));
+            }
+        });
+        QElapsedTimer t;
+        double best = 1e9;
+        QVariantList list;
+        for (int run = 0; run < 5; ++run) {
+            t.restart();
+            list = big.textStyles();
+            best = std::min(best, t.nsecsElapsed() / 1e6);
+        }
+        qInfo() << "text styles with usage, 500 graphics, 10 styles:" << best << "ms";
+        QCOMPARE(list.size(), 10);
+        QCOMPARE(list[3].toMap().value("uses").toInt(), 50);
     }
 
     void effectPresetTypes()

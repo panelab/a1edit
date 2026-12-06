@@ -623,9 +623,15 @@ Item {
                     Layout.fillWidth: true
                     boxed: true
                     readonly property var styles: timeline.textStyles
-                    model: [qsTr("None")].concat(styles.map(s => panel.layerStyle === s.id && !panel.styleMatches ? s.name + qsTr(" (modified)") : s.name))
+                    function styleName(s) { return panel.layerStyle === s.id && !panel.styleMatches ? s.name + qsTr(" (modified)") : s.name }
+                    // Each entry says where the style is used: sequence, track,
+                    // timecode of its first graphic, and how many layers.
+                    model: [qsTr("None")].concat(styles.map(s => s.uses > 0
+                                                 ? qsTr("%1   %2 · %3 · %4 · %n layer(s)", "", s.uses).arg(styleName(s)).arg(timeline.activeName).arg(s.firstTrack).arg(s.firstTimecode)
+                                                 : qsTr("%1   (unused)").arg(styleName(s))))
                                          .concat([qsTr("Create Style…")])
                     readonly property int wanted: panel.layerStyle ? 1 + styles.findIndex(s => s.id === panel.layerStyle) : 0
+                    displayText: currentIndex > 0 && currentIndex <= styles.length ? styleName(styles[currentIndex - 1]) : currentText
                     currentIndex: wanted
                     // A new model resets the index, so I put the wanted one back.
                     onWantedChanged: currentIndex = wanted
@@ -636,6 +642,33 @@ Item {
                         else
                             timeline.setLayerTextStyle(panel.graphicId, [panel.layerIndex], index === 0 ? 0 : styles[index - 1].id)
                         currentIndex = wanted
+                    }
+                }
+                // Usage indicator: how many layers use the style; click to go
+                // to the first graphic using it.
+                Text {
+                    id: styleUsage
+                    objectName: "textStyleUsage"
+                    readonly property var style: panel.layerStyle ? timeline.textStyles.find(s => s.id === panel.layerStyle) || null : null
+                    visible: style !== null
+                    text: style ? "◆ " + style.uses : ""
+                    color: Style.textDim
+                    font.pixelSize: Style.small
+                    function jump() {
+                        if (!style || style.firstClip === undefined)
+                            return
+                        // Copied first: selecting another graphic rebinds `style`.
+                        const id = style.firstClip, at = style.firstStart
+                        program.seek(at)
+                        timeline.selectIds([id])
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: styleUsage.jump()
+                        ToolTip.visible: containsMouse
+                        ToolTip.text: styleUsage.style ? qsTr("%n layer(s) in %1 graphic(s) use this style. Click to go to the first.", "", styleUsage.style.uses).arg(styleUsage.style.graphics) : ""
                     }
                 }
                 IconButton {

@@ -3,6 +3,7 @@
 #include "textpath.h"
 
 #include <QTransform>
+#include <QVarLengthArray>
 #include <algorithm>
 #include <cmath>
 
@@ -309,15 +310,48 @@ TimelineState::TextStyle *findTextStyle(TimelineState &state, int id)
 QVariantList Timeline::textStyles() const
 {
     QVariantList list;
+    if (m_state.textStyles.isEmpty())
+        return list;
+    // One pass over the clips (this runs after every edit): each style's
+    // layers, graphics and earliest graphic, for the usage indicator.
+    struct Use { int layers = 0, graphics = 0; const Clip *first = nullptr; };
+    QHash<int, Use> uses;
+    for (const Clip &clip : m_state.clips) {
+        if (clip.kind != QLatin1String("title"))
+            continue;
+        QVarLengthArray<int, 8> seen; // styles already counted for this graphic
+        for (const Effect &e : clip.effects) {
+            if (e.type != QLatin1String("text"))
+                continue;
+            const auto it = e.strings.constFind(QStringLiteral("styleId"));
+            if (it == e.strings.cend())
+                continue;
+            const int id = it->toInt();
+            if (id <= 0)
+                continue;
+            Use &u = uses[id];
+            ++u.layers;
+            if (!seen.contains(id)) {
+                seen.append(id);
+                ++u.graphics;
+                if (!u.first || clip.start < u.first->start)
+                    u.first = &clip;
+            }
+        }
+    }
     for (const TimelineState::TextStyle &s : m_state.textStyles) {
-        int uses = 0;
-        for (const Clip &clip : m_state.clips)
-            for (const Effect &e : clip.effects)
-                uses += e.type == "text" && e.strings.value("styleId").toInt() == s.id;
-        list.append(QVariantMap{{"id", s.id}, {"name", s.name}, {"uses", uses},
-                                {"font", s.look.strings.value("font").toString()},
-                                {"size", s.look.param("size", 0)},
-                                {"color", s.look.strings.value("color").toString()}});
+        const Use u = uses.value(s.id);
+        QVariantMap entry{{"id", s.id}, {"name", s.name}, {"uses", u.layers}, {"graphics", u.graphics},
+                          {"font", s.look.strings.value("font").toString()},
+                          {"size", s.look.param("size", 0)},
+                          {"color", s.look.strings.value("color").toString()}};
+        if (u.first) {
+            entry.insert("firstClip", u.first->id);
+            entry.insert("firstStart", u.first->start);
+            entry.insert("firstTrack", m_state.trackName(u.first->track));
+            entry.insert("firstTimecode", m_state.timecode(u.first->start));
+        }
+        list.append(entry);
     }
     return list;
 }
