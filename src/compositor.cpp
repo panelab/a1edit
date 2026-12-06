@@ -2,6 +2,7 @@
 #include "ofxhost.h"
 #include "imageedit.h"
 #include "shapelayer.h"
+#include "textpath.h"
 #include "captionanim.h"
 #include "audiorack.h"
 #include "apppaths.h"
@@ -831,6 +832,28 @@ QPainterPath layerPath(const Effect &e, double time, QRectF *background, QVector
     const double lineHeight = fullMetrics.lineSpacing() + e.param("leading", time);
     const QString align = e.strings.value("align", "Center").toString();
     const bool vertical = e.strings.value("orientation").toString() == "Vertical";
+    // Text on a path: the built-in guide, or the Shape layer's outline that
+    // pinLayers() put in "_guide" (already in this layer's space).
+    if (const QString along = e.strings.value("textPath", "None").toString(); along != "None") {
+        const QPainterPath guide = along == "Shape Layer" ? e.strings.value("_guide").value<QPainterPath>()
+                                                           : textpath::guide(along, e.param("pathWidth", time), e.param("pathHeight", time));
+        if (!guide.isEmpty()) {
+            textpath::Options options;
+            options.align = align;
+            options.offset = e.param("pathOffset", time) / 100;
+            options.flip = e.param("pathFlip", time) >= 0.5;
+            options.perpendicular = e.param("pathPerpendicular", time) >= 0.5;
+            options.shift = e.param("pathShift", time) - shift;
+            options.lineHeight = lineHeight;
+            options.fauxItalic = e.param("fauxItalic", time) >= 0.5;
+            QRectF box;
+            path = textpath::place(guide, lines, font, options, &box);
+            const double pad = pixels * e.param("bgPadding", time) / 100.0;
+            if (background)
+                *background = box.isEmpty() ? QRectF(-0.5, -0.5, 1, 1) : box.adjusted(-pad, -pad * 0.6, pad, pad * 0.6);
+            return path;
+        }
+    }
     const bool rtl = effects::graphicsOptions().rightToLeft;
     const double pad = pixels * e.param("bgPadding", time) / 100.0;
     double width = 1, height = 1;
@@ -1041,6 +1064,33 @@ QVector<Effect> Compositor::pinLayers(const QVector<Effect> &layers, double time
     };
     for (int i = 0; i < out.size(); ++i)
         resolve(i);
+    // Text on a Shape layer's path: that layer's outline, where it shows,
+    // carried into the text layer's own space (so moving, turning or
+    // scaling either keeps the text on the line).
+    const auto placed = [time](const Effect &e) {
+        QTransform t;
+        t.translate(e.param("x", time), e.param("y", time));
+        t.rotate(e.param("rotation", time));
+        const double s = e.param("scale", time) / 100.0;
+        t.scale(s, s);
+        return t;
+    };
+    for (Effect &e : out) {
+        if (e.type != "text" || e.strings.value("textPath").toString() != "Shape Layer")
+            continue;
+        const QString uid = e.strings.value("textPathLayer").toString();
+        const auto host = std::find_if(out.cbegin(), out.cend(), [&](const Effect &o) {
+            return o.type == "shape" && !uid.isEmpty() && o.strings.value("uid").toString() == uid;
+        });
+        QPainterPath guide;
+        if (host != out.cend()) {
+            bool invertible = false;
+            const QTransform back = placed(e).inverted(&invertible);
+            if (invertible)
+                guide = (placed(*host) * back).map(layerPath(*host, time, nullptr));
+        }
+        e.strings.insert("_guide", QVariant::fromValue(guide));
+    }
     return out;
 }
 
@@ -1599,6 +1649,10 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
             bool ok = true;
             QString stabilizing, mediaPath = clip.path;
             double flowFactor = 0;
+            // Shutter Emulation: the decoder and time of the picture shown, for
+            // the frames after it inside the shutter.
+            VideoDecoder *shownDecoder = nullptr;
+            double shownUs = -1;
             // Clip > Adjustment Layer on a synthetic item makes it one.
             const bool adjusts = clip.kind == "adjustment"
                                  || (clip.kind != "media" && clip.kind != "sequence" && clip.item.value("adjustmentLayer").toBool());
@@ -1721,6 +1775,10 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 if (flowFactor > 0)
                     us = us / flowFactor + 0.5e6 * state->fpsDen / state->fpsNum;
                 const VideoFramePtr picture = decoder && decoder->isOpen() ? (decoder->setDraft(m_options.draft), decoder->frame(std::llround(us))) : nullptr;
+                if (picture && flowFactor <= 0 && morphPath.isEmpty()) {
+                    shownDecoder = decoder;
+                    shownUs = us;
+                }
                 if (!picture) {
                     layer.kind = Layer::Image;
                     layer.size = QSizeF(W, H) * motionScale;
@@ -2195,7 +2253,32 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 // Frame Blending: a speed change lands between source
                 // frames; lay the next one over at the fraction it's due.
                 // Optical Flow blends too until its render is ready.
-                if (clip.interpolation >= 1 && clip.holdAt < 0 && flowFactor <= 0 && clip.kind == "media" && layer.kind == Layer::Frame
+                // Shutter Emulation: source frames come faster than the
+                // sequence's (120 fps in 24, or a speed-up); the ones the
+                // shutter would have stayed open for are averaged, each laid
+                // over at 1/k so all count the same, as a camera at that
+                // shutter angle would have caught the motion.
+                const int shutterFrames = clip.interpolation == 3 && clip.holdAt < 0 && shownDecoder && shownUs >= 0
+                                              && layer.kind == Layer::Frame && layer.frame
+                                              // Interpret Footage (120 played as 24) slows it: count by the rate it plays at.
+                                              ? shutterSamples(MediaInfo::knownFps(clip.path) * MediaInfo::interpretation(clip.path),
+                                                               state->fps(), std::abs(clip.speed), state->settings.shutterAngle)
+                                              : 1;
+                if (shutterFrames > 1) {
+                    const double step = 1e6 / MediaInfo::knownFps(clip.path) * (clip.reverse ? -1 : 1);
+                    for (int k = 1; k < shutterFrames; ++k) {
+                        const qint64 at = std::llround(shownUs + k * step);
+                        if (at < 0)
+                            break;
+                        const VideoFramePtr picture = shownDecoder->frame(at);
+                        if (!picture)
+                            break;
+                        Layer sample = layer;
+                        sample.frame = picture;
+                        sample.opacity = layer.opacity / (k + 1);
+                        out->layers.append(sample);
+                    }
+                } else if (clip.interpolation >= 1 && clip.holdAt < 0 && flowFactor <= 0 && clip.kind == "media" && layer.kind == Layer::Frame
                     && layer.frame && std::abs(clip.speed - 1) > 1e-6) {
                     const double whole = std::floor(time), fraction = time - whole;
                     if (fraction > 0.02 && fraction < 0.98) {
@@ -3892,4 +3975,14 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
 void gradeColor(float &r, float &g, float &b, const ColorParams &c)
 {
     gradePixel(r, g, b, c);
+}
+
+int shutterSamples(double sourceFps, double sequenceFps, double speed, double angle)
+{
+    if (sourceFps <= 0 || sequenceFps <= 0 || speed <= 0)
+        return 1;
+    const double perFrame = sourceFps * speed / sequenceFps;
+    if (perFrame < 1.5)
+        return 1;
+    return std::clamp(int(std::floor(perFrame * std::clamp(angle, 0.0, 360.0) / 360.0 + 0.5)), 1, 16);
 }

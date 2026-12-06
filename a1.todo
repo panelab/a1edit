@@ -82,7 +82,7 @@ Keeps calling the `whisper-cli` binary the Transcriber already supports; nothing
 - [x] 50. **Sequence motion blur settings**: shutter angle, shutter phase, samples, like an After Effects comp.
 - [x] 51. **Adaptive sampling**: more samples on fast moves, none on still frames.
 - [ ] 52. **Pixel motion blur** for footage from optical flow, to make 60 fps game or screen captures feel cinematic.
-- [ ] 53. **Shutter emulation** when conforming high frame rates to 24: blend frames to a chosen shutter angle.
+- [x] 53. **Shutter emulation** when conforming high frame rates to 24: blend frames to a chosen shutter angle. Clip > Video Options > Time Interpolation > Shutter Emulation averages the source frames the sequence's Shutter Angle (Sequence Settings, 180 degrees by default) would have caught: 120 fps in 24 averages 3 at 180 degrees, 5 at 360; a speed-up counts too; Interpret Footage slow motion is left alone.
 - [~] 54. **Blur on zooms, text animators and transitions** from the same engine. *Left: zooms, text animators and transitions don't use it yet; the Transform effect's shutter angle does.*
 - [x] 55. **Draft samples while scrubbing**, full quality on playback render and export.
 
@@ -116,10 +116,10 @@ Keeps calling the `whisper-cli` binary the Transcriber already supports; nothing
 
 - [x] 76. **Shape layers**: rectangle, ellipse, star, polygon and pen paths, with fill and stroke.
 - [x] 77. **Trim Paths** to draw lines and outlines on over time.
-- [~] 78. **Shape operators**: repeater, offset paths, round corners, wiggle paths, merge paths. *Left: merge paths. Repeater, offset paths, round corners (polygons and stars) and wiggle paths work on the Shape layer.*
+- [x] 78. **Shape operators**: repeater, offset paths, round corners, wiggle paths, merge paths. *Done: Merge Paths (Merge, Subtract, Intersect, Exclude Intersections) combines the outline's own pieces (Repeater copies, separate Pen loops) or the outline with a second Rectangle, Ellipse, Polygon or Star (size, position, rotation, all keyframable). Results are cached, and Wiggle/Trim walk the outline once (29 ms → 0.2 ms).*
 - [ ] 79. **Text animators**: per-character range selectors for position, scale, rotation, opacity, blur and tracking.
 - [ ] 80. **Text animation presets**: typewriter, cascade, scramble, fade by word.
-- [ ] 81. **Text on a path**.
+- [x] 81. **Text on a path**. *Done: a text layer's Path (Essential Graphics → Text on Path, or Effect Controls) sets it along a Circle, Arc or Wave of Path Width x Height, or along another Shape layer's outline (draw it with the Pen; it may be hidden). Path Offset (keyframable, slides the text), Baseline Shift, Flip and Perpendicular. Glyphs come from the shaped layout, so kerning, ligatures and RTL hold; lines after the first stack inward.*
 - [ ] 82. **Particle generator**: emitter, birth rate, gravity, lifetime, sprite or shape particles.
 - [x] 83. **Fractal noise** generator for backgrounds and textures.
 - [~] 84. **Audiogram**: waveform or spectrum bars that move with a chosen audio track. *Left: it follows the clip's own audio or a chosen audio file, not another audio track of the sequence.*
@@ -163,9 +163,9 @@ Keeps calling the `whisper-cli` binary the Transcriber already supports; nothing
 - [x] 110. **Command palette** (`Ctrl+P`) for every command, effect, preset and panel.
 - [ ] 111. **Recipes**: record a chain of steps (remove silences, add captions, auto zoom, export 9x16) and replay it on new footage.
 - [ ] 112. **Beat detection**: markers on the music's beats, cuts that snap to them, and auto-cut B-roll to the beat.
-- [ ] 113. **Format templates**: YouTube tutorial, short, podcast clip, each with layout, captions and export preset ready.
+- [x] 113. **Format templates**: YouTube tutorial, short, podcast clip, each with layout, captions and export preset ready. Sequence > Format Template (or File > New Sequence from Template, or `sequence_applyTemplate`): YouTube Tutorial 1920x1080 with the webcam track as a corner picture-in-picture and two-line subtitles; Short 1080x1920 with Auto Reframe, pop captions and the Shorts safe zone; Podcast Clip 1080x1080 with Auto Reframe and karaoke captions. Captions are built from the transcript when there is one; Export, Quick Export and agent exports open on the template's preset (loudness normalized).
 - [x] 114. **Platform safe-zone overlays** for Shorts, Reels and TikTok in the Program monitor.
-- [ ] 115. **Before and after split** in the monitor for any effect or the whole stack.
+- [x] 115. **Before and after split** in the monitor for any effect or the whole stack. View > Before/After Split (and the Program Monitor's menu) splits the picture at a line you drag; an effect's Effect Controls menu has Before/After This Effect. Both pictures are kept, so moving the line only redraws.
 - [x] 116. **Bypass the whole effect stack** on a clip with one toggle for quick A/B.
 
 ## A15. Agent control: CLI and MCP for every feature
@@ -184,7 +184,7 @@ drivable by any AI agent, not just export.
 - [x] 124. **Frame tool**: render any frame or a contact sheet of the sequence to PNG so the agent can look at what it made.
 - [x] 125. **Audio tool**: loudness, peaks, silence ranges and waveform summary so the agent can reason about sound without listening.
 - [x] 126. **Transcript-addressed edits**: "cut from word 120 to word 145" instead of timecodes.
-- [~] 127. **Analysis job tools**: start background matte, transcription, auto zoom, tracking; poll progress; read results. *Left: jobs cover transcription, silence analysis and export; background matte, auto zoom and tracking jobs are not wired in yet (jobs::addKind takes them).*
+- [x] 127. **Analysis job tools**: start background matte, transcription, auto zoom, tracking; poll progress; read results. `job_start` kinds transcribe, silences, export, matte (clicks, clean plate or smart key, analyzed through the clip), autozoom (clicks or motion) and track (a point, or the face blur), with `job_status`, `job_wait`, `job_cancel`.
 - [x] 128. **Export tool** with presets, In/Out and progress notifications.
 - [x] 129. **Dry run**: any edit tool can return the diff it would make without applying it.
 - [x] 130. **Agent edits grouped** as one named undo step per request ("Agent: remove silences").

@@ -67,6 +67,7 @@
 #include "imageedit.h"
 #include "generators.h"
 #include "shapelayer.h"
+#include "textpath.h"
 #include "behaviors.h"
 #include "trimcursors.h"
 #include <QQuickItem>
@@ -90,6 +91,8 @@
 #include "timeline.h"
 #include "transcriber.h"
 #include "agentjobs.h"
+#include "formattemplates.h"
+#include "watchfolders.h"
 #include "captionanim.h"
 #include "commandregistry.h"
 #include "silence.h"
@@ -4298,6 +4301,93 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(player.soloChannel(), 0);
     }
 
+    // Before/After split: the left of the line without the effects, the
+    // right as edited; one effect or the whole stack.
+    void beforeAfterSplit()
+    {
+        Timeline timeline;
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(160, 90, 30, 1);
+        const int id = state.placeSynthetic("bars", 0, 0, -1, 30).first();
+        QVERIFY(state.addEffect(id, "invert"));
+        QVERIFY(state.addEffect(id, "tint"));
+        timeline.reset(state);
+        const SequenceSet scene = timeline.scene();
+        Compositor compositor(RenderOptions{false});
+        const FrameLayers after = compositor.layers(scene, 5, 1.0);
+        const FrameLayers before = compositor.layers(Player::beforeScene(scene, {}), 5, 1.0);
+        const QImage split = Compositor::flatten(Player::splitFrame(before, after, 0.25), QSize(160, 90));
+        const QImage edited = Compositor::flatten(after, QSize(160, 90));
+        const QImage plain = Compositor::flatten(before, QSize(160, 90));
+        QCOMPARE(split.pixel(10, 30), plain.pixel(10, 30));    // before: the bars as they are
+        QCOMPARE(split.pixel(120, 30), edited.pixel(120, 30)); // after: as edited
+        QVERIFY(plain.pixel(10, 30) != edited.pixel(10, 30) && plain.pixel(120, 30) != edited.pixel(120, 30));
+        // One effect: only Invert off, Tint stays.
+        const Clip *clip = timeline.state().find(id);
+        int invert = -1;
+        for (int i = 0; i < clip->effects.size(); ++i)
+            if (clip->effects[i].type == "invert")
+                invert = i;
+        const SequenceSet one = Player::beforeScene(scene, {{"clip", id}, {"index", invert}});
+        const Clip *off = one.find(one.root)->find(id);
+        QVERIFY(!off->effects[invert].enabled);
+        QVERIFY(off->effect("tint")->enabled && off->effect("motion")->enabled);
+        // The ends: all before, all after.
+        QCOMPARE(Player::splitFrame(before, after, 0).layers.size(), 1);
+        QCOMPARE(Player::splitFrame(before, after, 1).layers.first().crop.right(), 0.0);
+
+        // The player renders both while comparing; moving the line doesn't render.
+        Player player;
+        player.setScene(scene);
+        QSignalSpy ready(&player, &Player::frameReady);
+        player.setCompare(true);
+        player.seek(5);
+        QVERIFY(ready.wait(5000));
+        QTRY_VERIFY_WITH_TIMEOUT(player.frame().layers.size() == 2, 5000);
+        QSignalSpy redraw(&player, &Player::compareChanged);
+        ready.clear();
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i <= 100; ++i)
+            player.setCompareSplit(i / 100.0);
+        const double ms = timer.nsecsElapsed() / 1e6;
+        QCOMPARE(redraw.size(), 101);
+        QCOMPARE(ready.size(), 0);
+        QCOMPARE(player.frame().layers.size(), 1); // at 1: all before
+        player.setCompare(false);
+        QTRY_VERIFY_WITH_TIMEOUT(!player.frame().before && player.frame().layers.size() == 1, 5000);
+        qInfo("before/after: 101 line moves %.2f ms (no renders)", ms);
+
+        // What comparing costs a frame: 1080p H.264 with Lumetri, rendered
+        // alone and with its before picture.
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH") && !m_colors.isEmpty()) {
+            const QString path = m_media.filePath("compare1080.mp4");
+            QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", path}));
+            Timeline big;
+            TimelineState st = TimelineState::makeDefault();
+            const int clipId = st.place(MediaInfo::probe(path), -1, -1, 0, 0, -1, false, true, false).first();
+            QVERIFY(st.addEffect(clipId, "lumetri"));
+            st.find(clipId)->effect("lumetri")->params["saturation"] = Param{40, {}};
+            big.reset(st);
+            const SequenceSet set = big.scene();
+            const SequenceSet off = Player::beforeScene(set, {});
+            Compositor c(RenderOptions{false});
+            c.layers(set, 0, 0.5);
+            QElapsedTimer t;
+            t.start();
+            for (int f = 1; f <= 60; ++f)
+                c.layers(set, f, 0.5);
+            const double alone = t.nsecsElapsed() / 1e6 / 60;
+            t.restart();
+            for (int f = 61; f <= 120; ++f) {
+                c.layers(set, f, 0.5);
+                c.layers(off, f, 0.5);
+            }
+            const double both = t.nsecsElapsed() / 1e6 / 60;
+            qInfo("before/after bench: 1080p frame %.2f ms alone, %.2f ms with the before picture", alone, both);
+        }
+    }
+
     void shuttleAudio()
     {
         // A 400 Hz tone; count its zero crossings in what the shuttle plays.
@@ -7488,7 +7578,11 @@ private slots:
             QSKIP("needs a C++ compiler and ffmpeg");
         QTemporaryDir dir;
         const QString root = QFileInfo(QStringLiteral(__FILE__)).absolutePath() + "/..";
+#if defined(Q_PROCESSOR_ARM_64)
+        const QString binary = dir.filePath("Tests.ofx.bundle/Contents/Linux-aarch64/Tests.ofx");
+#else
         const QString binary = dir.filePath("Tests.ofx.bundle/Contents/Linux-x86-64/Tests.ofx");
+#endif
         QDir().mkpath(QFileInfo(binary).absolutePath());
         QProcess build;
         build.start(compiler, {"-shared", "-fPIC", "-O1", "-std=c++17", "-I" + root + "/src/ofx", root + "/tests/ofx/testplugins.cpp", "-o", binary});
@@ -10896,6 +10990,205 @@ private slots:
             QCOMPARE(QString::fromUtf8(probe.readAllStandardOutput()).trimmed(), codecs.value(id) + "," + QString::number(info.width));
         }
         QVERIFY(!exporter.exportFrame(3, m_media.filePath("x.mp4"), "h264"));
+    }
+
+    // HEVC, AV1 and GIF at full size: decoded back, the frames, size, rate,
+    // tags and picture are what the sequence holds.
+    void exportModernCodecs()
+    {
+        if (m_colors.isEmpty() || QStandardPaths::findExecutable("ffprobe").isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString source = m_media.filePath("modern-src.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=2", "-f", "lavfi", "-i", "sine=f=440:d=2",
+                        "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", source}));
+        TimelineState state = TimelineState::makeDefault();
+        state.place(MediaInfo::probe(source), -1, -1, 0, 0, -1, false);
+        const auto probe = [](const QString &file, const QString &stream, const QString &entries) {
+            QProcess p;
+            p.start("ffprobe", {"-v", "error", "-count_frames", "-select_streams", stream, "-show_entries", "stream=" + entries,
+                                "-of", "default=nw=1", file});
+            p.waitForFinished(60'000);
+            QVariantMap out;
+            // Windows' ffprobe ends its lines with \r\n.
+            for (const QString &line : QString::fromUtf8(p.readAllStandardOutput()).split('\n', Qt::SkipEmptyParts))
+                out.insert(line.section('=', 0, 0).trimmed(), line.section('=', 1).trimmed());
+            return out;
+        };
+        // PSNR of an export against a reference over the frames both have.
+        // The reference is a near-lossless H.264 export from the same
+        // pipeline, so the number measures the codec alone: on macOS the
+        // pipeline's picture differs from the raw source enough (HEVC 25.9
+        // dB against the source in CI, 35.6 dB on Linux) to hide the codec.
+        const QString reference = m_media.filePath("modern-reference.mp4");
+        {
+            QString error;
+            QVERIFY2(Exporter::run(single(state), 0, 60, reference, "h264", [](double) { return true; }, &error, false, {}, nullptr,
+                                   Exporter::Settings::fromMap({{"bitrateMode", "vbr1"}, {"videoKbps", 80000}, {"maxKbps", 120000}})),
+                     qPrintable("reference: " + error));
+        }
+        const auto psnrAgainst = [&](const QString &file, const QString &against) {
+            QProcess p;
+            p.start("ffmpeg", {"-hide_banner", "-i", file, "-i", against, "-lavfi",
+                               "[0:v]scale=1920:1080:flags=bicubic,format=yuv420p[a];[1:v]format=yuv420p[b];[a][b]psnr", "-f", "null", "-"});
+            p.waitForFinished(120'000);
+            const QString log = QString::fromUtf8(p.readAllStandardError());
+            const QRegularExpressionMatch m = QRegularExpression("average:([0-9.]+|inf)").match(log);
+            return m.hasMatch() ? (m.captured(1) == "inf" ? 99.0 : m.captured(1).toDouble()) : 0.0;
+        };
+        struct Case {
+            QString preset, file;
+            QVariantMap settings;
+            QString codec, pixFmt, tag;
+            double minPsnr;
+        };
+        const QList<Case> cases{
+            {"hevc", "modern-hevc.mp4", {}, "hevc", "yuv420p", "hvc1", 32},
+            {"hevc", "modern-hevc10.mp4", {{"profile", "main10"}, {"maxDepth", true}}, "hevc", "yuv420p10le", "hvc1", 32},
+            {"av1", "modern-av1.mp4", {}, "av1", "yuv420p", "av01", 32},
+            {"gif", "modern.gif", {{"width", 480}, {"height", 270}}, "gif", "bgr8", "", 18},
+        };
+        QStringList timings;
+        for (const Case &c : cases) {
+            if (!Exporter::presetById(c.preset).id.isEmpty() && Exporter::availablePresets().end()
+                == std::find_if(Exporter::availablePresets().begin(), Exporter::availablePresets().end(),
+                                [&](const Exporter::Preset &p) { return p.id == c.preset; }))
+                QSKIP(qPrintable(c.preset + " isn't in this ffmpeg"));
+            const QString out = m_media.filePath(c.file);
+            QString error;
+            QElapsedTimer timer;
+            timer.start();
+            QVERIFY2(Exporter::run(single(state), 0, 60, out, c.preset, [](double) { return true; }, &error, false, {}, nullptr,
+                                   Exporter::Settings::fromMap(c.settings)),
+                     qPrintable(c.file + ": " + error));
+            timings << QString("%1 %2 ms").arg(c.file).arg(timer.elapsed());
+            const QVariantMap v = probe(out, "v:0", "codec_name,codec_tag_string,width,height,pix_fmt,r_frame_rate,nb_read_frames");
+            QCOMPARE(v.value("codec_name").toString(), c.codec);
+            // FFmpeg 7 decodes GIF as bgra, older versions as bgr8.
+            QVERIFY2(v.value("pix_fmt").toString() == c.pixFmt || (c.codec == "gif" && v.value("pix_fmt").toString() == "bgra"),
+                     qPrintable(c.file + " " + v.value("pix_fmt").toString()));
+            if (!c.tag.isEmpty())
+                QCOMPARE(v.value("codec_tag_string").toString(), c.tag);
+            const int w = c.settings.value("width", 1920).toInt(), h = c.settings.value("height", 1080).toInt();
+            QCOMPARE(v.value("width").toInt(), w);
+            QCOMPARE(v.value("height").toInt(), h);
+            QVERIFY2(v.value("nb_read_frames").toInt() == 60, qPrintable(c.file + " frames " + v.value("nb_read_frames").toString()));
+            if (c.preset == "gif") {
+                // GIF counts time in hundredths: 30 fps comes out as 100/3.
+                const QStringList rate = v.value("r_frame_rate").toString().split('/');
+                const double fps = rate.value(0).toDouble() / std::max(1.0, rate.value(1).toDouble());
+                QVERIFY2(fps > 29 && fps < 34, qPrintable(v.value("r_frame_rate").toString()));
+                // Loops forever: the NETSCAPE2.0 block with a count of 0.
+                QFile gif(out);
+                QVERIFY(gif.open(QIODevice::ReadOnly));
+                const QByteArray bytes = gif.readAll();
+                const qsizetype netscape = bytes.indexOf("NETSCAPE2.0");
+                QVERIFY(netscape > 0 && bytes.at(netscape + 13) == 0 && bytes.at(netscape + 14) == 0);
+            } else {
+                QCOMPARE(v.value("r_frame_rate").toString(), QString("30/1"));
+                const QVariantMap a = probe(out, "a:0", "codec_name,sample_rate");
+                QCOMPARE(a.value("codec_name").toString(), QString("aac"));
+            }
+            const double quality = psnrAgainst(out, reference);
+            const double fromSource = psnrAgainst(out, source);
+            QVERIFY2(quality >= c.minPsnr, qPrintable(c.file + QString(" PSNR %1 dB (%2 dB against the source)").arg(quality).arg(fromSource)));
+            timings.last() += QString(", %1 dB (%2 dB against the source)").arg(quality, 0, 'f', 1).arg(fromSource, 0, 'f', 1);
+        }
+        // A target bitrate is kept: CBR within 10 %; VBR within its rate
+        // control's slack. SVT-AV1's one-pass VBR runs over on a clip this
+        // short (it settles over longer ones), so it is only held to 2x.
+        const QList<std::tuple<QString, QString, double, double>> rates{
+            {"hevc", "vbr1", 2600, 5400}, {"hevc", "cbr", 3600, 4400}, {"av1", "cbr", 3600, 4400}, {"av1", "vbr1", 2600, 8000}};
+        for (const auto &[preset, mode, low, high] : rates) {
+            const QString out = m_media.filePath("modern-" + mode + "-" + preset + ".mp4");
+            QString error;
+            QVERIFY2(Exporter::run(single(state), 0, 60, out, preset, [](double) { return true; }, &error, false, {}, nullptr,
+                                   Exporter::Settings::fromMap({{"bitrateMode", mode}, {"videoKbps", 4000}, {"maxKbps", 6000}})),
+                     qPrintable(preset + ": " + error));
+            const double kbps = probe(out, "v:0", "bit_rate").value("bit_rate").toDouble() / 1000;
+            QVERIFY2(kbps > low && kbps < high, qPrintable(preset + " " + mode + QString(" %1 kbps").arg(kbps)));
+            timings << QString("%1 %2 4000k: %3 kbps").arg(preset, mode).arg(qRound(kbps));
+        }
+        qInfo("modern codecs, 2 s 1080p30: %s", qPrintable(timings.join("; ")));
+    }
+
+    // Watch folders: a file copied in is encoded once it stops growing,
+    // once, into Output; files there before don't count; it survives a restart.
+    void watchFolders()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir home;
+        qputenv("A1EDIT_HOME", home.path().toUtf8());
+        const auto unset = qScopeGuard([] { qunsetenv("A1EDIT_HOME"); });
+        QTemporaryDir root;
+        const QString folder = root.filePath("in");
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(QFile::copy(m_colors, folder + "/old.mp4"));
+        QCOMPARE(WatchFolders::outputPath(folder + "/a.mov", root.path(), "mp4"), root.filePath("a.mp4"));
+        QVERIFY(WatchFolders::isMedia("x.MXF") && !WatchFolders::isMedia(".hidden.mp4") && !WatchFolders::isMedia("notes.txt"));
+
+        Exporter exporter;
+        {
+            WatchFolders watch(&exporter);
+            QSignalSpy done(&watch, &WatchFolders::encoded);
+            QVERIFY(watch.add(folder, "h264", {{"width", 320}, {"height", 240}}, "Small H.264"));
+            QVERIFY(!watch.add(folder, "h264", {}));               // watched already
+            QVERIFY(!watch.add(root.filePath("missing"), "h264", {}));
+            QVERIFY(!watch.add(root.path(), "h264", {}, {}, root.path())); // output inside itself
+            QCOMPARE(watch.folders().size(), 1);
+            QCOMPARE(watch.folders().first().toMap().value("output").toString(), folder + "/Output");
+
+            // A copy in two halves, a second apart: nothing until it's whole.
+            QFile source(m_colors);
+            QVERIFY(source.open(QIODevice::ReadOnly));
+            const QByteArray bytes = source.readAll();
+            QFile copy(folder + "/new.mp4");
+            QVERIFY(copy.open(QIODevice::WriteOnly));
+            copy.write(bytes.left(bytes.size() / 2));
+            copy.flush();
+            QTest::qWait(1500);
+            QCOMPARE(exporter.queue().size(), 0);
+            copy.write(bytes.mid(bytes.size() / 2));
+            copy.close();
+            QElapsedTimer timer;
+            timer.start();
+            QVERIFY(done.wait(30000));
+            const qint64 ms = timer.elapsed();
+            QCOMPARE(done.first().at(0).toString(), folder + "/new.mp4");
+            QVERIFY2(done.first().at(2).toBool(), qPrintable(done.first().at(3).toString()));
+            const QString out = done.first().at(1).toString();
+            QCOMPARE(out, folder + "/Output/new.mp4");
+            const MediaInfo made = MediaInfo::probe(out);
+            QVERIFY(made.valid && made.width == 320 && made.height == 240);
+            QCOMPARE(exporter.queue().size(), 1); // old.mp4 wasn't encoded
+            QCOMPARE(watch.recent().first().toMap().value("status").toString(), QString("done"));
+            QCOMPARE(watch.pending(), 0);
+            qInfo("watch folder: new file to encoded in %lld ms (2 s settle included)", ms);
+
+            // Not again when the folder changes for another reason.
+            QFile(folder + "/notes.txt").open(QIODevice::WriteOnly);
+            QTest::qWait(2500);
+            QCOMPARE(exporter.queue().size(), 1);
+            // Encode Existing takes the old file.
+            QCOMPARE(watch.encodeExisting(folder), 1);
+            QVERIFY(done.wait(30000));
+            QCOMPARE(done.last().at(1).toString(), folder + "/Output/old.mp4");
+        }
+        // A restart: the folder is still watched, nothing is encoded twice,
+        // and a file that came while it was closed is.
+        QVERIFY(QFile::copy(m_colors, folder + "/while-closed.mp4"));
+        {
+            WatchFolders watch(&exporter);
+            QCOMPARE(watch.folders().size(), 1);
+            QSignalSpy done(&watch, &WatchFolders::encoded);
+            QVERIFY(done.wait(30000));
+            QCOMPARE(done.first().at(0).toString(), folder + "/while-closed.mp4");
+            QTest::qWait(2500);
+            QCOMPARE(done.size(), 1);
+            QVERIFY(watch.setEnabled(folder, false));
+            QVERIFY(watch.remove(folder));
+            QCOMPARE(watch.folders().size(), 0);
+        }
     }
 
     void exportP2Card()
@@ -18381,6 +18674,86 @@ private slots:
         e.params["repeatX"].value = 150;
         const QRectF copies = shapelayer::operators(square, e, 0).boundingRect();
         QVERIFY(std::abs(copies.width() - 400) < 1 && std::abs(copies.center().x()) < 1);
+        // Merge Paths. Area of a path, sampled on a 1-unit grid.
+        auto area = [](const QPainterPath &p) {
+            const QRectF b = p.boundingRect();
+            int n = 0;
+            for (double y = std::floor(b.top()) + 0.5; y < b.bottom(); y += 1)
+                for (double x = std::floor(b.left()) + 0.5; x < b.right(); x += 1)
+                    n += p.contains(QPointF(x, y));
+            return n;
+        };
+        // Two copies of the square overlapping by half: union 15000, the
+        // first less the second 5000, the overlap 5000, the rest 10000.
+        e = effects::make("shape");
+        e.params["repeatCopies"].value = 2;
+        e.params["repeatX"].value = 50;
+        QCOMPARE(shapelayer::pieces(shapelayer::operators(square, e, 0)).size(), 2);
+        const int expected[] = {0, 15000, 5000, 5000, 10000};
+        for (int mode = 1; mode <= 4; ++mode) {
+            e.params["mergeMode"].value = mode;
+            const int got = area(shapelayer::operators(square, e, 0));
+            QVERIFY2(std::abs(got - expected[mode]) < 150, qPrintable(QStringLiteral("mode %1: %2").arg(mode).arg(got)));
+        }
+        // Merged, the copies are one outline.
+        e.params["mergeMode"].value = 1;
+        QCOMPARE(shapelayer::pieces(shapelayer::operators(square, e, 0)).size(), 1);
+        // With a second shape: a 40 x 40 rectangle punched out of the middle,
+        // an ellipse intersected, and curves surviving the split into pieces.
+        e = effects::make("shape");
+        e.params["mergeMode"].value = 2;
+        e.params["mergeShape"].value = 1;
+        e.params["mergeWidth"].value = 40;
+        e.params["mergeHeight"].value = 40;
+        QPainterPath punched = shapelayer::operators(square, e, 0);
+        QVERIFY(!punched.contains(QPointF(0, 0)) && punched.contains(QPointF(-40, -40)));
+        QVERIFY(std::abs(area(punched) - 8400) < 150);
+        e.params["mergeX"].value = 50; // the rectangle moved onto the right edge
+        QVERIFY(std::abs(area(shapelayer::operators(square, e, 0)) - 9200) < 150);
+        e.params["mergeX"].value = 0;
+        e.params["mergeMode"].value = 3;
+        e.params["mergeShape"].value = 2;
+        e.params["mergeWidth"].value = 100;
+        e.params["mergeHeight"].value = 100;
+        QVERIFY(std::abs(area(shapelayer::operators(square, e, 0)) - int(M_PI * 2500)) < 150);
+        QPainterPath ring;
+        ring.addEllipse(QPointF(), 30, 30);
+        ring.addEllipse(QPointF(100, 0), 30, 30);
+        QCOMPARE(shapelayer::pieces(ring).size(), 2);
+        QVERIFY(std::abs(area(shapelayer::pieces(ring)[1]) - int(M_PI * 900)) < 60);
+        // Off at the default.
+        QCOMPARE(shapelayer::operators(square, effects::make("shape"), 0), square);
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            // The worst case: 100 overlapping rounded-star copies, each mode.
+            Effect b = effects::make("shape");
+            b.params["sides"].value = 8;
+            b.params["roundCorners"].value = 10;
+            b.params["repeatCopies"].value = 100;
+            b.params["repeatX"].value = 12;
+            b.params["repeatRotation"].value = 7;
+            const QPainterPath starPath = shapelayer::regular(b, 0, 300, 300, true);
+            for (int mode = 0; mode <= 4; ++mode) {
+                b.params["mergeMode"].value = mode;
+                for (const int copies : {10, 100}) {
+                    b.params["repeatCopies"].value = copies;
+                    // Distinct inputs each time (wiggled) for the cost of
+                    // working it out; then the same frame again (cached).
+                    b.params["wiggleSize"].value = 0.5;
+                    QElapsedTimer timer;
+                    timer.start();
+                    for (int i = 0; i < 5; ++i)
+                        shapelayer::operators(starPath, b, 100 + i + copies);
+                    const double fresh = timer.nsecsElapsed() / 5e6;
+                    b.params["wiggleSize"].value = 0;
+                    shapelayer::operators(starPath, b, 0);
+                    timer.start();
+                    for (int i = 0; i < 5; ++i)
+                        shapelayer::operators(starPath, b, 0);
+                    qInfo("merge paths, %d star copies, mode %d: %.2f ms, again %.2f ms", copies, mode, fresh,
+                          timer.nsecsElapsed() / 5e6);
+                }
+            }
+        }
 
         // Drawn as a graphic: a star.
         Effect drawn = effects::make("shape");
@@ -18399,9 +18772,193 @@ private slots:
         drawn.params["trimEnd"].value = 0;
         out = Compositor::renderGraphic({drawn}, 0, 0.25, QSize(1920, 1080)).convertToFormat(QImage::Format_ARGB32);
         QVERIFY(!lit(centre));
+        // Drawn with Merge Paths: two 400 squares 200 apart; excluded, the
+        // overlap in the middle is empty and both ends are filled; merged,
+        // it is filled again.
+        Effect pair = effects::make("shape");
+        pair.params["width"].value = 400;
+        pair.params["height"].value = 400;
+        pair.params["repeatCopies"].value = 2;
+        pair.params["repeatX"].value = 200;
+        pair.params["mergeMode"].value = 4;
+        const double unit = out.width() / 1920.0;
+        out = Compositor::renderGraphic({pair}, 0, 0.25, QSize(1920, 1080)).convertToFormat(QImage::Format_ARGB32);
+        QVERIFY(!lit(centre));
+        QVERIFY(lit(centre + QPointF(-250 * unit, 0)) && lit(centre + QPointF(250 * unit, 0)));
+        pair.params["mergeMode"].value = 1;
+        out = Compositor::renderGraphic({pair}, 0, 0.25, QSize(1920, 1080)).convertToFormat(QImage::Format_ARGB32);
+        QVERIFY(lit(centre));
     }
 
 private slots:
+    void textOnPath()
+    {
+        // The guides: a circle from the bottom, clockwise, so halfway is the top.
+        const shapelayer::Walker circle(textpath::guide("Circle", 400, 400));
+        QVERIFY(std::abs(circle.length - M_PI * 400) < 3);
+        QVERIFY(circle.closed);
+        QVERIFY(QLineF(circle.pointAt(0), QPointF(0, 200)).length() < 1);
+        QVERIFY(QLineF(circle.pointAt(0.25), QPointF(-200, 0)).length() < 1);
+        QVERIFY(QLineF(circle.pointAt(0.5), QPointF(0, -200)).length() < 1);
+        const shapelayer::Walker arc(textpath::guide("Arc", 600, 200));
+        QVERIFY(QLineF(arc.pointAt(0), QPointF(-300, 100)).length() < 1 && QLineF(arc.pointAt(1), QPointF(300, 100)).length() < 1);
+        QVERIFY(QLineF(arc.pointAt(0.5), QPointF(0, -100)).length() < 1 && !arc.closed);
+        const shapelayer::Walker wave(textpath::guide("Wave", 600, 100));
+        QVERIFY(std::abs(wave.pointAt(0.5).y()) < 1 && wave.pointAt(0.25).y() < -40 && wave.pointAt(0.75).y() > 40);
+        QVERIFY(textpath::guide("None", 100, 100).isEmpty());
+
+        QFont font("Noto Sans");
+        font.setPixelSize(40);
+        const QPainterPath ring = textpath::guide("Circle", 400, 400);
+        textpath::Options o;
+        // Centered on the top, sitting on the outside of the line.
+        QRectF box;
+        const QPainterPath top = textpath::place(ring, {"TOP TEXT"}, font, o, &box);
+        QVERIFY(!top.isEmpty());
+        QVERIFY2(std::abs(box.center().x()) < 6, qPrintable(QString::number(box.center().x())));
+        // ~210 wide on a 200 radius: about 60 degrees of the circle, so the
+        // ends sit lower (y -200 cos 30 = -173) than the middle's baseline.
+        QVERIFY2(box.top() < -220 && box.bottom() < -165 && box.bottom() > -195,
+                 qPrintable(QStringLiteral("%1 %2").arg(box.top()).arg(box.bottom())));
+        // Flipped: on the inside, hanging below the line.
+        o.flip = true;
+        textpath::place(ring, {"TOP TEXT"}, font, o, &box);
+        QVERIFY2(box.top() > -205 && box.bottom() > -180, qPrintable(QStringLiteral("%1 %2").arg(box.top()).arg(box.bottom())));
+        o.flip = false;
+        // Path Offset 0: the bottom of the circle, still outside it (below),
+        // upside down.
+        o.offset = 0;
+        textpath::place(ring, {"BOTTOM"}, font, o, &box);
+        QVERIFY2(box.top() > 160 && box.center().y() > 200, qPrintable(QStringLiteral("%1 %2").arg(box.top()).arg(box.bottom())));
+        // Left alignment starts at the offset: the text runs on clockwise
+        // from the left side, up and over towards the top.
+        o.offset = 0.25;
+        o.align = "Left";
+        textpath::place(ring, {"LEFT"}, font, o, &box);
+        QVERIFY(box.left() < -200 && box.top() < 0 && box.bottom() > -60);
+        // Perpendicular off: an "I" on the left side stands upright (taller
+        // than wide); on, it lies along the circle.
+        o.align = "Center";
+        textpath::place(ring, {"I"}, font, o, &box);
+        QVERIFY(box.width() > box.height());
+        o.perpendicular = false;
+        textpath::place(ring, {"I"}, font, o, &box);
+        QVERIFY(box.height() > box.width());
+        o.perpendicular = true;
+        // A second line stacks inside the first.
+        o.offset = 0.5;
+        o.lineHeight = 50;
+        QRectF two;
+        textpath::place(ring, {"ONE", "TWO"}, font, o, &two);
+        QVERIFY(two.bottom() > -160 && two.top() < -220);
+        // Spaces take their room but draw nothing; nothing on an empty guide.
+        QVERIFY(textpath::place(QPainterPath(), {"X"}, font, o).isEmpty());
+        QVERIFY(textpath::place(ring, {"   "}, font, o).isEmpty());
+
+        // In a graphic: Circle from the menu, then another Shape layer's outline.
+        Timeline timeline;
+        const int id = timeline.addTitle(0, "On a path", 60);
+        QVERIFY(timeline.addLayer(id, "shape"));
+        const auto indexOf = [&](const QString &type) {
+            const auto &list = timeline.state().find(id)->effects;
+            for (int i = 0; i < list.size(); ++i)
+                if (list[i].type == type)
+                    return i;
+            return -1;
+        };
+        const int text = indexOf("text"), shape = indexOf("shape");
+        const auto textBox = [&]() {
+            const QVector<Effect> pinned = Compositor::pinLayers(timeline.state().find(id)->effects, 0, QSizeF(1920, 1080));
+            return Compositor::layerBox(pinned[text], 0);
+        };
+        const QRectF straight = textBox();
+        QVERIFY(timeline.setTextPath(id, text, "Circle"));
+        QCOMPARE(timeline.state().find(id)->effects[text].strings.value("textPath").toString(), QString("Circle"));
+        const QRectF curved = textBox();
+        QVERIFY(curved.top() < -380 && straight.top() > -200); // on top of an 800 circle
+        QVERIFY(!timeline.setTextPath(id, text, "Spiral"));
+        QVERIFY(!timeline.setTextPath(id, text, "Shape Layer", text)); // not a shape
+        QVERIFY(!timeline.setTextPath(id, shape, "Circle"));           // not text
+        // The shape: a 1000 wide rectangle; the text follows its outline,
+        // and moves with it.
+        timeline.setParam(id, shape, "width", 1000, 0);
+        timeline.setParam(id, shape, "height", 300, 0);
+        QVERIFY(timeline.setTextPath(id, text, "Shape Layer", shape));
+        const Effect &host = timeline.state().find(id)->effects[shape];
+        QVERIFY(!host.strings.value("uid").toString().isEmpty());
+        QCOMPARE(timeline.state().find(id)->effects[text].strings.value("textPathLayer").toString(), host.strings.value("uid").toString());
+        const QRectF onShape = textBox();
+        QVERIFY2(!onShape.isEmpty() && onShape.width() > 50, qPrintable(QStringLiteral("%1").arg(onShape.width())));
+        const double shapeX = timeline.state().find(id)->effects[shape].param("x", 0);
+        timeline.setParam(id, shape, "x", shapeX + 300, 0);
+        QVERIFY(std::abs(textBox().center().x() - onShape.center().x() - 300) < 2);
+        // A hidden guide still guides (draw a path, hide it, keep the text).
+        const QRectF moved = textBox();
+        QVERIFY(timeline.setEffectEnabled(id, shape, false));
+        QVERIFY(std::abs(textBox().center().x() - moved.center().x()) < 0.5);
+        timeline.undo();
+        timeline.undo();
+        timeline.undo();
+        QCOMPARE(timeline.state().find(id)->effects[text].strings.value("textPath").toString(), QString("Circle"));
+        QVERIFY(timeline.setTextPath(id, text, "None"));
+        QVERIFY(std::abs(textBox().top() - straight.top()) < 0.5);
+
+        // Drawn: text round an 800 circle lights its top, not the middle.
+        Effect drawn = effects::make("text");
+        drawn.strings["text"] = "AROUND THE CIRCLE";
+        drawn.strings["textPath"] = "Circle";
+        QImage out = Compositor::renderGraphic({drawn}, 0, 0.5, QSize(1920, 1080)).convertToFormat(QImage::Format_ARGB32);
+        const auto litNear = [&](QPointF c) {
+            for (int dy = -20; dy <= 20; ++dy)
+                for (int dx = -20; dx <= 20; ++dx)
+                    if (qAlpha(out.pixel(int(c.x() * 0.5) + dx, int(c.y() * 0.5) + dy)) > 128)
+                        return true;
+            return false;
+        };
+        QVERIFY(litNear(QPointF(960, 540 - 430)));
+        QVERIFY(!litNear(QPointF(960, 540)));
+
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            QString words;
+            while (words.size() < 200)
+                words += "Text set along a path ";
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < 20; ++i)
+                textpath::place(textpath::guide("Circle", 1600, 1600), {words.left(200)}, font, o);
+            const double placeMs = timer.nsecsElapsed() / 20e6;
+            Effect long200 = drawn;
+            long200.strings["text"] = words.left(200);
+            QFont straightFont = font;
+            timer.start();
+            for (int i = 0; i < 20; ++i) {
+                QPainterPath p;
+                p.addText(0, 0, straightFont, words.left(200));
+            }
+            const double straightMs = timer.nsecsElapsed() / 20e6;
+            timer.start();
+            for (int i = 0; i < 5; ++i)
+                Compositor::renderGraphic({long200}, i, 1.0, QSize(1920, 1080));
+            const double frameMs = timer.nsecsElapsed() / 5e6;
+            long200.strings["textPath"] = "None";
+            timer.start();
+            for (int i = 0; i < 5; ++i)
+                Compositor::renderGraphic({long200}, i, 1.0, QSize(1920, 1080));
+            qInfo("text on path, 200 characters: place %.2f ms (straight addText %.2f ms), 1080p frame %.2f ms (straight %.2f ms)",
+                  placeMs, straightMs, frameMs, timer.nsecsElapsed() / 5e6);
+            // A text that fits once round the circle (40 characters).
+            Effect fits = drawn;
+            fits.strings["text"] = words.left(40);
+            for (const char *kind : {"Circle", "None"}) {
+                fits.strings["textPath"] = kind;
+                timer.start();
+                for (int i = 0; i < 5; ++i)
+                    Compositor::renderGraphic({fits}, i, 1.0, QSize(1920, 1080));
+                qInfo("text on path, 40 characters, %s: 1080p frame %.2f ms", kind, timer.nsecsElapsed() / 5e6);
+            }
+        }
+    }
+
     // ---- Motion: motion blur, behaviors ----
     void motionBlurShutterOffsetsAndAdaptiveCount()
     {
@@ -18960,6 +19517,91 @@ private slots:
         QVERIFY(std::abs(fx.param("maskX", 2) - 35) < 1e-6);
     }
 
+    // Shutter Emulation: 120 fps in a 24 fps sequence averages the frames a
+    // 180 degree shutter would have seen, so motion smears as a camera's.
+    void shutterEmulation()
+    {
+        QCOMPARE(shutterSamples(120, 24, 1, 180), 3); // 2.5 frames
+        QCOMPARE(shutterSamples(120, 24, 1, 360), 5);
+        QCOMPARE(shutterSamples(60, 24, 1, 180), 1);  // 1.25: rounds to one
+        QCOMPARE(shutterSamples(30, 24, 1, 180), 1);  // under 1.5 a frame
+        QCOMPARE(shutterSamples(30, 30, 4, 180), 2);  // a 4x speed-up
+        QCOMPARE(shutterSamples(960, 24, 1, 360), 16); // capped
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // A white bar 8 px wide moving 8 px a source frame over black.
+        const QString path = m_media.filePath("shutter120.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "color=c=black:s=320x64:r=120:d=1[bg];color=c=white:s=8x64:r=120:d=1[bar];"
+                        "[bg][bar]overlay=x='mod(n*8,320)':y=0:shortest=1",
+                        "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p", path}));
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(320, 64, 24, 1);
+        const int id = state.place(MediaInfo::probe(path), -1, -1, 0, 0, -1, false, true, false).first();
+        QCOMPARE(MediaInfo::knownFps(path), 120.0);
+        const auto row = [&](int interpolation, double angle, qint64 frame) {
+            TimelineState s = state;
+            s.find(id)->interpolation = interpolation;
+            s.settings.shutterAngle = angle;
+            Compositor compositor(RenderOptions{false});
+            const QImage image = Compositor::flatten(compositor.layers(s, frame, 1.0), QSize(320, 64)).convertToFormat(QImage::Format_RGB32);
+            QVector<int> grey;
+            for (int x = 0; x < 320; x += 8)
+                grey.append(qGray(image.pixel(x + 4, 32)));
+            return grey;
+        };
+        // Sequence frame 2 is about source frame 10: the bar in one cell.
+        const QVector<int> sampled = row(0, 180, 2);
+        const int b = int(std::max_element(sampled.begin(), sampled.end()) - sampled.begin());
+        QVERIFY2(b >= 9 && b <= 11 && sampled[b] > 240 && sampled[b + 1] < 15 && sampled[b - 1] < 15, qPrintable(QString::number(b)));
+        // 180 degrees: that source frame and the next two at a third each.
+        QElapsedTimer timer;
+        timer.start();
+        const QVector<int> shutter = row(3, 180, 2);
+        const qint64 ms = timer.elapsed();
+        for (int cell : {b, b + 1, b + 2})
+            QVERIFY2(std::abs(shutter[cell] - 85) < 14, qPrintable(QString("cell %1: %2").arg(cell).arg(shutter[cell])));
+        QVERIFY(shutter[b + 3] < 15 && shutter[b - 1] < 15);
+        // 360 degrees: five frames at a fifth.
+        const QVector<int> open = row(3, 360, 2);
+        for (int cell = b; cell <= b + 4; ++cell)
+            QVERIFY2(std::abs(open[cell] - 51) < 14, qPrintable(QString("cell %1: %2").arg(cell).arg(open[cell])));
+        // Played back as 24 fps (Interpret Footage): slow motion, nothing to average.
+        MediaInfo::setInterpretedRate(path, 24, 1);
+        TimelineState slow = TimelineState::makeDefault();
+        slow.setFormat(320, 64, 24, 1);
+        const int slowId = slow.place(MediaInfo::probe(path), -1, -1, 0, 0, -1, false, true, false).first();
+        slow.find(slowId)->interpolation = 3;
+        Compositor compositor(RenderOptions{false});
+        const QImage still = Compositor::flatten(compositor.layers(slow, 2, 1.0), QSize(320, 64)).convertToFormat(QImage::Format_RGB32);
+        int lit = 0;
+        for (int x = 0; x < 320; x += 8)
+            lit += qGray(still.pixel(x + 4, 32)) > 30;
+        QCOMPARE(lit, 1);
+        MediaInfo::setInterpretedRate(path, 0, 1);
+        qInfo("shutter emulation: 3-frame average composited in %lld ms (CPU, 320x64, cold decoder)", ms);
+
+        // 1080p120 H.264 into 24: what a played frame costs to decode and
+        // lay out, sampled against averaged (the long GOP decodes every
+        // source frame either way).
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            const QString hd = m_media.filePath("shutter1080p120.mp4");
+            QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=120:d=3", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", hd}));
+            TimelineState big = TimelineState::makeDefault();
+            big.setFormat(1920, 1080, 24, 1);
+            const int clipId = big.place(MediaInfo::probe(hd), -1, -1, 0, 0, -1, false, true, false).first();
+            for (int mode : {0, 3}) {
+                big.find(clipId)->interpolation = mode;
+                Compositor c(RenderOptions{false});
+                c.layers(big, 0, 0.5);
+                QElapsedTimer t;
+                t.start();
+                for (qint64 f = 1; f <= 48; ++f)
+                    c.layers(big, f, 0.5);
+                qInfo("shutter bench: 1080p120 in 24, interpolation %d: %.2f ms a frame", mode, t.nsecsElapsed() / 1e6 / 48);
+            }
+        }
+    }
+
     void pointTrackerFollowsFootage()
     {
         if (m_colors.isEmpty())
@@ -18997,6 +19639,197 @@ private slots:
         QVERIFY(faces.wait(20000));
         QVERIFY(std::none_of(timeline.state().find(footage)->effects.begin(), timeline.state().find(footage)->effects.end(),
                              [](const Effect &e) { return e.type == "blur"; }));
+    }
+
+    // The matte, auto zoom and track jobs agents start, on a headless
+    // timeline (no app tools in the context: the jobs make their own).
+    void agentMediaJobs()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        Compositor::setCacheDirectory(m_media.filePath("jobmatte"));
+        bgremove::flush();
+        const QString folder = m_media.filePath("jobwalk");
+        QVERIFY(QDir().mkpath(folder));
+        for (int f = 0; f < 12; ++f)
+            QVERIFY(matteScene(f * 6).save(QString("%1/f%2.png").arg(folder).arg(f, 2, 10, QChar('0'))));
+        const QString video = m_media.filePath("jobwalk.mp4");
+        QVERIFY(ffmpeg({"-framerate", "30", "-i", folder + "/f%02d.png", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", video}));
+        MediaPool pool;
+        pool.load({video}, {});
+        Timeline timeline(&pool);
+        const int id = timeline.placeMedia(video, 0).first().toInt();
+        QVERIFY(id);
+        agent::Context context;
+        context.timeline = &timeline;
+        QString error;
+
+        // Errors: not a clip, read-only, a bad mode.
+        QCOMPARE(jobs::start(context, "matte", QJsonObject{{"clip", 999}}, &error), 0);
+        QVERIFY(error.contains("media clip"));
+        context.readOnly = true;
+        error.clear();
+        QCOMPARE(jobs::start(context, "track", QJsonObject{{"clip", id}, {"face", true}}, &error), 0);
+        QVERIFY(error.contains("read-only"));
+        context.readOnly = false;
+        error.clear();
+        QCOMPARE(jobs::start(context, "matte", QJsonObject{{"clip", id}, {"mode", "magic"}}, &error), 0);
+        QVERIFY(jobs::kinds().contains("autozoom"));
+
+        // Matte: two clicks on the person, analyzed through the clip.
+        QElapsedTimer timer;
+        timer.start();
+        const QJsonArray points{QJsonObject{{"x", 0.5}, {"y", 0.3}}, QJsonObject{{"x", 0.5}, {"y", 0.75}}};
+        const int matte = jobs::start(context, "matte", QJsonObject{{"clip", id}, {"points", points}}, &error);
+        QVERIFY2(matte > 0, qPrintable(error));
+        const qint64 startMs = timer.elapsed();
+        const QJsonObject matteDone = jobs::wait(matte, 60, {});
+        QCOMPARE(matteDone.value("state").toString(), QString("done"));
+        QVERIFY(matteDone.value("result").toObject().value("frames").toInt() >= 12);
+        const Clip *clip = timeline.state().find(id);
+        const int index = matteDone.value("result").toObject().value("effect").toInt();
+        QCOMPARE(clip->effects[index].type, QString("bgRemove"));
+        QImage cut, guide;
+        const bgremove::Request request = bgremove::request(clip->effects[index], *clip, timeline.state().fps());
+        QVERIFY(bgremove::cutFor(request, 10, false, &cut, &guide));
+        qInfo("matte job: start %lld ms on the GUI thread, done in %lld ms (12 frames)", startMs, timer.elapsed());
+
+        // Track: a point on the person moves a title along.
+        const int title = timeline.state().clips.isEmpty() ? 0 : [&] {
+            TimelineState state = timeline.state();
+            const int made = state.placeSynthetic("matte", 0, 1, -1, 12).first();
+            timeline.reset(state);
+            return made;
+        }();
+        QVERIFY(title);
+        timer.restart();
+        const int track = jobs::start(context, "track", QJsonObject{{"clip", id}, {"target", title}, {"frame", 0},
+                                                                    {"x", timeline.state().width / 2.0}, {"y", timeline.state().height * 0.4}}, &error);
+        QVERIFY2(track > 0, qPrintable(error));
+        qInfo("track job: start %lld ms on the GUI thread", timer.elapsed());
+        const QJsonObject tracked = jobs::wait(track, 60, {});
+        QVERIFY2(tracked.value("state").toString() == "done", qPrintable(QJsonDocument(tracked).toJson()));
+        QVERIFY(timeline.state().find(title)->effect("motion")->params["x"].keys.size() >= 5);
+        // The face blur ends with a blur keyed on the face, or the reason
+        // there is none.
+        const QJsonObject faces = jobs::wait(jobs::start(context, "track", QJsonObject{{"clip", id}, {"face", true}}, &error), 60, {});
+        const bool blurred = std::any_of(timeline.state().find(id)->effects.begin(), timeline.state().find(id)->effects.end(),
+                                         [](const Effect &e) { return e.type == "blur"; });
+        if (faces.value("state").toString() == "done")
+            QVERIFY(blurred);
+        else
+            QVERIFY(faces.value("state").toString() == "failed" && !blurred && !faces.value("error").toString().isEmpty());
+
+        // Auto zoom from motion (no recorded clicks here) finishes either way.
+        QCOMPARE(jobs::start(context, "autozoom", QJsonObject{{"clip", id}, {"from", "clicks"}}, &error), 0);
+        const int zoom = jobs::start(context, "autozoom", QJsonObject{{"clip", id}}, &error);
+        QVERIFY2(zoom > 0, qPrintable(error));
+        const QJsonObject zoomed = jobs::wait(zoom, 60, {});
+        QCOMPARE(zoomed.value("state").toString(), QString("done"));
+        QCOMPARE(zoomed.value("result").toObject().value("from").toString(), QString("motion"));
+        QVERIFY(zoomed.value("result").toObject().value("zooms").toInt() >= 0);
+    }
+
+    // Format templates: frame, layout, captions and the export they name.
+    void formatTemplates()
+    {
+        QCOMPARE(formats::all().size(), 3);
+        // A 16:9 screen recording on V1 with a 16:9 webcam over it on V2.
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(1280, 720, 25, 1);
+        const int screen = state.placeSynthetic("matte", 0, 0, -1, 100).first();
+        const int webcam = state.placeSynthetic("matte", 0, 1, -1, 100).first();
+        for (Clip &c : state.clips)
+            c.kind = "media";
+        const auto size = [](const Clip &) { return QSizeF(1920, 1080); };
+        QVariantList words;
+        for (int i = 0; i < 12; ++i)
+            words.append(QVariantMap{{"start", i * 10}, {"end", i * 10 + 8}, {"text", QString("word%1").arg(i)}});
+
+        TimelineState tutorial = state;
+        const QVariantMap done = formats::apply(tutorial, *formats::find("youtubeTutorial"), size, words);
+        QCOMPARE(tutorial.width, 1920);
+        QCOMPARE(tutorial.fpsNum, 25); // keeps the edit's rate
+        QCOMPARE(tutorial.settings.formatTemplate, QString("youtubeTutorial"));
+        QCOMPARE(done.value("pictureInPicture").toInt(), 1);
+        const Effect *pip = tutorial.find(webcam)->effect("motion");
+        QVERIFY(std::abs(pip->param("scale", 0) - 30) < 1e-6);
+        // Bottom right, 3 % in: its right edge at 1920 - 57.6.
+        QVERIFY(std::abs(960 + pip->param("x", 0) + 1920 * 0.15 - (1920 - 57.6)) < 1e-6);
+        QVERIFY(pip->param("y", 0) > 0);
+        QVERIFY(tutorial.find(webcam)->effect("dropShadow"));
+        QCOMPARE(tutorial.find(screen)->effect("motion")->param("scale", 0), 100.0);
+        QVERIFY(!tutorial.find(screen)->effect("dropShadow"));
+        QVERIFY(done.value("captions").toInt() >= 1);
+        QCOMPARE(tutorial.captionStyleFor(tutorial.captions.first()).name, QString("YouTube Tutorial"));
+        QString preset;
+        QCOMPARE(formats::exportDefaults(tutorial, &preset).value("loudnessTarget").toDouble(), -14.0);
+        QCOMPARE(preset, QString("h264"));
+        // A preset the agent named itself wins.
+        QString other = "prores";
+        QVERIFY(formats::exportDefaults(tutorial, &other).isEmpty());
+
+        // Short: portrait, every clip reframed, pop captions 3 words a line.
+        TimelineState vertical = state;
+        const QVariantMap shortDone = formats::apply(vertical, *formats::find("short"), size, words);
+        QCOMPARE(vertical.width, 1080);
+        QCOMPARE(vertical.height, 1920);
+        QCOMPARE(shortDone.value("pictureInPicture").toInt(), 0);
+        QVERIFY(vertical.find(screen)->effect("autoReframe") && vertical.find(webcam)->effect("autoReframe"));
+        QCOMPARE(vertical.captionStyleFor(vertical.captions.first()).animation, QString("pop"));
+        for (const Caption &c : vertical.captions)
+            QVERIFY2(c.text.split(' ', Qt::SkipEmptyParts).size() <= 3, qPrintable(c.text));
+        // Applying it again doesn't stack a second Auto Reframe.
+        formats::apply(vertical, *formats::find("short"), size, {});
+        QCOMPARE(std::count_if(vertical.find(screen)->effects.begin(), vertical.find(screen)->effects.end(),
+                               [](const Effect &e) { return e.type == "autoReframe"; }), 1);
+
+        // Podcast clip without a transcript: the look waits on the track.
+        TimelineState square = state;
+        const QVariantMap podcast = formats::apply(square, *formats::find("podcastClip"), size, {});
+        QCOMPARE(square.width, 1080);
+        QCOMPARE(square.height, 1080);
+        QCOMPARE(podcast.value("captions").toInt(), 0);
+        QVERIFY(square.captions.isEmpty());
+        const int style = square.captionTracks[square.activeCaptionTrack].style;
+        QVERIFY(std::any_of(square.captionStyles.begin(), square.captionStyles.end(),
+                            [&](const CaptionStyle &s) { return s.id == style && s.animation == "karaoke"; }));
+        // An empty sequence takes the template's rate; the setting survives JSON.
+        TimelineState fresh = TimelineState::makeDefault();
+        fresh.setFormat(1920, 1080, 24, 1);
+        formats::apply(fresh, *formats::find("short"), size, {});
+        QCOMPARE(fresh.fpsNum, 30);
+        QCOMPARE(SequenceSettings::fromJson(fresh.settings.toJson()).formatTemplate, QString("short"));
+
+        // Through the Timeline: one undo step; a copy with newSequence.
+        Timeline timeline;
+        timeline.reset(state);
+        formats::FormatTemplates templates(&timeline, nullptr);
+        const int original = timeline.activeSequence();
+        QElapsedTimer timer;
+        timer.start();
+        const QVariantMap copy = templates.apply("short", true);
+        const qint64 ms = timer.elapsed();
+        QVERIFY(copy.value("sequence").toInt() != original);
+        QCOMPARE(timeline.state().height, 1920);
+        QCOMPARE(templates.active().value("id").toString(), QString("short"));
+        QCOMPARE(timeline.sequenceState(original)->height, 720);
+        QVERIFY(!templates.apply("nope", false).value("sequence").isValid());
+        templates.apply("podcastClip", false);
+        QCOMPARE(timeline.state().height, 1080);
+        timeline.undo();
+        QCOMPARE(timeline.state().height, 1920);
+
+        // perf: 500 clips, the layout pass alone.
+        TimelineState big = TimelineState::makeDefault();
+        for (int i = 0; i < 500; ++i)
+            big.placeSynthetic("matte", i * 30, i % 2, -1, 30);
+        for (Clip &c : big.clips)
+            c.kind = "media";
+        timer.restart();
+        formats::apply(big, *formats::find("youtubeTutorial"), size, {});
+        qInfo("format template: %lld ms to apply as a new sequence (2 clips), %.2f ms layout of 500 clips", ms,
+              timer.nsecsElapsed() / 1e6);
     }
 
     // ---- Screen recording effects (screenfx.cpp) --------------------------------

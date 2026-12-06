@@ -1768,6 +1768,15 @@ Item {
                 visible: !monitor.isSource && !Ui.trimMode && m !== null
                 picture: view
             }
+            // Before/After split (View > Before/After Split, or one effect from
+            // its Effect Controls menu): the line between the two pictures.
+            Loader {
+                objectName: monitor.isSource ? "" : "compareSplit"
+                anchors.fill: parent
+                z: 44
+                active: !monitor.isSource && monitor.player.compare && !Ui.trimMode
+                sourceComponent: Component { CompareSplit { picture: view; player: monitor.player } }
+            }
             Loader {
                 objectName: monitor.isSource ? "" : "zoomOverlay"
                 anchors.fill: parent
@@ -3203,6 +3212,7 @@ Item {
         }
         PMenuItem { objectName: "rulerNumbers"; text: qsTr("Time Ruler Numbers"); checkable: true; checked: prefs["monitorRulerNumbers_" + monitor.role] === true; onTriggered: prefs.set("monitorRulerNumbers_" + monitor.role, checked) }
         PMenuItem { objectName: "showTransport"; text: qsTr("Show Transport Controls"); checkable: true; checked: transportRow.visible; onTriggered: prefs.set("monitorTransport_" + monitor.role, checked) }
+        PMenuItem { objectName: "beforeAfter"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Before/After Split"); checkable: true; checked: monitor.player.compare; onTriggered: { monitor.player.compareEffect = ({}); monitor.player.compare = checked } }
         PMenuItem { objectName: "globalFxMute"; text: qsTr("Global FX Mute"); checkable: true; checked: monitor.player.fxMute; onTriggered: monitor.player.fxMute = checked }
         PMenu {
             title: qsTr("VR Video")

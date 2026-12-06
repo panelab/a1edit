@@ -30,6 +30,19 @@ ApplicationWindow {
     // Color the Color workspace (Edit goes back to the one I came from).
     property bool importMode: false
     property string editWorkspace: "editing"
+    // Sequence > Format Template and File > New Sequence from Template.
+    function applyFormatTemplate(id, asNew) {
+        const result = formatTemplates.apply(id, asNew)
+        if (!result || result.sequence === undefined) {
+            toast.show(qsTr("The template couldn't be applied."))
+            return
+        }
+        const t = formatTemplates.active()
+        if (t.safeZone)
+            prefs.screenSafeZone = t.safeZone
+        toast.show(result.captions > 0 ? qsTr("%1: %2 clips laid out, %3 captions.").arg(t.name).arg(result.clips).arg(result.captions)
+                                       : qsTr("%1: %2 clips laid out. Captions made later take its look.").arg(t.name).arg(result.clips))
+    }
     function setMode(mode) {
         if (mode === "color" || mode === "edit") {
             if (mode === "color" && Ui.workspace !== "color") {
@@ -791,6 +804,12 @@ ApplicationWindow {
             { id: "sequence.normalizeMaster", label: qsTr("Normalize Master Track…"), category: qsTr("Sequence"), keys: [], enabled: () => timeline.duration > 0 && !clipOps.busy,
               run: () => ops.normalizeMaster() },
             { id: "sequence.simplify", label: qsTr("Simplify Sequence…"), category: qsTr("Sequence"), keys: [], enabled: () => timeline.duration > 0, run: () => sequenceToolsDialog.openSimplify() },
+            { id: "template.youtubeTutorial", label: qsTr("YouTube Tutorial"), category: qsTr("Sequence"), keys: [], run: () => win.applyFormatTemplate("youtubeTutorial", false) },
+            { id: "template.short", label: qsTr("Short (9:16)"), category: qsTr("Sequence"), keys: [], run: () => win.applyFormatTemplate("short", false) },
+            { id: "template.podcastClip", label: qsTr("Podcast Clip (1:1)"), category: qsTr("Sequence"), keys: [], run: () => win.applyFormatTemplate("podcastClip", false) },
+            { id: "template.newYoutubeTutorial", label: qsTr("YouTube Tutorial"), category: qsTr("File"), keys: [], run: () => win.applyFormatTemplate("youtubeTutorial", true) },
+            { id: "template.newShort", label: qsTr("Short (9:16)"), category: qsTr("File"), keys: [], run: () => win.applyFormatTemplate("short", true) },
+            { id: "template.newPodcastClip", label: qsTr("Podcast Clip (1:1)"), category: qsTr("File"), keys: [], run: () => win.applyFormatTemplate("podcastClip", true) },
             { id: "sequence.autoReframe", label: qsTr("Auto Reframe Sequence…"), category: qsTr("Sequence"), keys: [], enabled: () => timeline.duration > 0, run: () => sequenceToolsDialog.openReframe() },
             { id: "sequence.sceneDetect", label: qsTr("Scene Edit Detection…"), category: qsTr("Sequence"), keys: [], enabled: () => timeline.duration > 0,
               run: () => sceneDetectDialog.openFor(timeline.selection) },
@@ -1534,6 +1553,8 @@ ApplicationWindow {
             { id: "clip.createMulticam", label: qsTr("Create Multi-Camera Source Sequence…"), category: qsTr("Clip"), keys: [],
               enabled: () => Ui.projectSelection.filter(k => !k.startsWith("bin:") && !k.startsWith("sequence://") && !k.startsWith("subclip://")).length >= 2,
               run: () => multicamDialog.openFor(Ui.projectSelection.filter(k => !k.startsWith("bin:") && !k.startsWith("sequence://") && !k.startsWith("subclip://"))) },
+            { id: "view.beforeAfter", label: qsTr("Before/After Split"), category: qsTr("View"), keys: [],
+              run: () => { program.compareEffect = ({}); program.compare = !program.compare } },
             { id: "view.comparison", label: qsTr("Comparison View"), category: qsTr("View"), keys: [],
               run: () => { Ui.comparisonView = !Ui.comparisonView; if (Ui.comparisonView && Ui.referenceFrame === "") commands.run("view.setReference") } },
             { id: "view.setReference", label: qsTr("Set Reference Frame"), category: qsTr("View"), keys: [],
@@ -1580,6 +1601,7 @@ ApplicationWindow {
               run: () => win.saveFile("aaf", qsTr("Export AAF"), timeline.activeName + ".aaf", qsTr("Advanced Authoring Format"), ["*.aaf"]) },
             { id: "file.quickExport", label: qsTr("Quick Export…"), category: qsTr("File"), keys: [], enabled: () => timeline.duration > 0,
               run: () => quickExportDialog.openNow() },
+            { id: "file.watchFolders", label: qsTr("Watch Folders…"), category: qsTr("File"), keys: [], run: () => watchFoldersDialog.openNow() },
             { id: "file.importEdlXml", label: qsTr("Import EDL, XML or AAF…"), category: qsTr("File"), keys: [],
               run: () => win.chooseFile(false, qsTr("Import EDL, Final Cut Pro XML or AAF"), "", qsTr("EDL, XML and AAF"), ["*.edl", "*.EDL", "*.xml", "*.XML", "*.aaf", "*.AAF"],
                                         (path) => win.importSequenceList(path)) },
@@ -1956,6 +1978,12 @@ ApplicationWindow {
             Cmd { command: "file.newProject" }
             Cmd { command: "file.newProduction" }
             Cmd { command: "file.newSequence" }
+            AppMenu {
+                title: qsTr("New Sequence from Template")
+                Cmd { command: "template.newYoutubeTutorial" }
+                Cmd { command: "template.newShort" }
+                Cmd { command: "template.newPodcastClip" }
+            }
             Cmd { command: "project.newBin" }
             Cmd { command: "file.newBinFromSelection" }
             Cmd { command: "project.newSearchBin" }
@@ -2049,6 +2077,7 @@ ApplicationWindow {
                 Cmd { command: "file.export" }
                 Cmd { command: "file.sendToEncoder" }
                 Cmd { command: "file.quickExport" }
+                Cmd { command: "file.watchFolders" }
                 Cmd { command: "file.exportFrame" }
                 PMenuSeparator {}
                 Cmd { command: "captions.export"; text: qsTr("Captions…") }
@@ -2267,7 +2296,7 @@ ApplicationWindow {
                 AppMenu {
                     title: qsTr("Time Interpolation")
                     Repeater {
-                        model: [qsTr("Frame Sampling"), qsTr("Frame Blending"), qsTr("Optical Flow")]
+                        model: [qsTr("Frame Sampling"), qsTr("Frame Blending"), qsTr("Optical Flow"), qsTr("Shutter Emulation")]
                         PMenuItem {
                             required property string modelData
                             required property int index
@@ -2373,6 +2402,12 @@ ApplicationWindow {
             Cmd { command: "sequence.normalizeMaster" }
             Cmd { command: "sequence.analyzeLoudness" }
             Cmd { command: "sequence.autoReframe" }
+            AppMenu {
+                title: qsTr("Format Template")
+                Cmd { command: "template.youtubeTutorial" }
+                Cmd { command: "template.short" }
+                Cmd { command: "template.podcastClip" }
+            }
             Cmd { command: "sequence.simplify" }
             Cmd { command: "sequence.sceneDetect" }
             PMenuSeparator {}
@@ -3266,6 +3301,7 @@ ApplicationWindow {
     ExportDialog { id: exportDialog }
     ExportFrameDialog { id: exportFrameDialog }
     QuickExportDialog { id: quickExportDialog }
+    WatchFoldersDialog { id: watchFoldersDialog; objectName: "watchFoldersDialog" }
     PreferencesDialog { id: preferencesDialog }
     ProjectSettingsDialog { id: projectSettingsDialog }
     MixerTracksDialog { id: mixerTracksDialog; objectName: "mixerTracksDialog" }

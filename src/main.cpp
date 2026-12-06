@@ -16,6 +16,8 @@
 #include "fx_reframe.h"
 #include "bgremove.h"
 #include "imageedit.h"
+#include "formattemplates.h"
+#include "watchfolders.h"
 #include "colorlut.h"
 #include "ingest.h"
 #include "mediameta.h"
@@ -840,6 +842,8 @@ int main(int argc, char *argv[])
     context->setContextProperty("program", &program);
     context->setContextProperty("source", &source);
     context->setContextProperty("exporter", &exporter);
+    WatchFolders watchFolders(&exporter);
+    context->setContextProperty("watchFolders", &watchFolders);
     context->setContextProperty("sequencePresets", &sequencePresets);
     context->setContextProperty("picker", picker);
     context->setContextProperty("session", &session);
@@ -861,7 +865,8 @@ int main(int argc, char *argv[])
     agentContext.presets = &library;
     agentContext.objects = {{"timeline", &timeline},   {"mediaPool", &pool},         {"project", &project},
                             {"transcriber", &transcriber}, {"transcriptTools", &transcriptTools}, {"presets", &library},
-                            {"clipOps", &clipOps},     {"voiceOver", &voiceOver}};
+                            {"clipOps", &clipOps},     {"voiceOver", &voiceOver},   {"matteTool", &matteTool},
+                            {"motionTools", &motionTools}, {"screenTools", &screenTools}};
     AgentBridge agentBridge(agentContext);
     context->setContextProperty("agentBridge", &agentBridge);
     context->setContextProperty("mediaJobs", MediaJobs::instance());
@@ -872,6 +877,8 @@ int main(int argc, char *argv[])
     context->setContextProperty("screenTools", &screenTools);
     context->setContextProperty("screenRecorder", &screenRecorder);
     context->setContextProperty("matteTool", &matteTool);
+    formats::FormatTemplates formatTemplates(&timeline, &transcriptTools);
+    context->setContextProperty("formatTemplates", &formatTemplates);
     context->setContextProperty("imageEditor", &imageEditor);
     context->setContextProperty("platformName", QGuiApplication::platformName());
     context->setContextProperty("softwareInterface", interfacebackend::software());
