@@ -1850,6 +1850,18 @@ ApplicationWindow {
     }
     Connections { target: timeline; function onMessage(text) { toast.show(text) } }
     Connections { target: project; function onMessage(text) { toast.show(text) } }
+    // Premiere's Fewer Audio Channels dialog: the new file lacks channels
+    // that clips use; remove those clips, keep them disabled, or cancel.
+    Connections {
+        target: project
+        function onFewerAudioChannels(from, to, had, has, orphaned) {
+            confirm.ask(qsTr("Fewer Audio Channels"),
+                        qsTr("%1 has %2 audio channels; %3 had %4. %n audio clip(s) use channels the new file doesn't have.", "", orphaned)
+                            .arg(to.split("/").pop()).arg(has).arg(from.split("/").pop()).arg(had),
+                        qsTr("Remove Those Clips"), () => project.relinkFile(from, to, "remove"),
+                        qsTr("Disable Them"), () => project.relinkFile(from, to, "disable"))
+        }
+    }
     // General > Show Project Load Error dialog.
     Connections {
         target: project

@@ -1285,7 +1285,7 @@ Relinking, several open projects, 26.x and 27.0 timeline preferences, Search pan
 - [x] 963. Two-pass search: project folder and subfolders, then the parent folder — on open, off the interface thread and cancellable: the project folder breadth-first, then the parent (that part only), at most 200,000 entries; Preferences > Media turns it off; Link Media > Search Automatically runs it again
 - [x] 964. Cross-platform relink (Windows drive letters to Linux and macOS mount paths) — Windows drive letters, UNC shares, /Volumes, /media, /run/media and /mnt paths mapped to this system's mounts and to the project folder (longest path end first)
 - [x] 965. Link Media dialog context menu: Locate, Make Offline, Reset — one shared menu for every row; Make Offline keeps a file out of the search, Reset asks for it again
-- [ ] 966. Relink to a file with fewer audio channels handled without orphan clips (Fewer Audio Channels dialog)
+- [x] 966. Relink to a file with fewer audio channels handled without orphan clips (Fewer Audio Channels dialog) — Fewer Audio Channels dialog: remove the orphaned clips or disable them (one undo step with the link), or cancel
 - [ ] 967. **Several projects open at once**, each with its own Project panel tab
 - [ ] 968. Drag items between open projects
 - [ ] 969. Close one project while others stay open

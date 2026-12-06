@@ -863,9 +863,30 @@ int Project::relinkFromFolder(const QString &folder)
     return int(moves.size());
 }
 
-bool Project::relinkFile(const QString &from, const QString &to)
+bool Project::relinkFile(const QString &from, const QString &to, const QString &orphans)
 {
-    if (!m_pool->relink(from, to)) {
+    // Premiere's Fewer Audio Channels check, before anything changes.
+    const MediaInfo *old = m_pool->info(from);
+    MediaInfo next;
+    if (old && old->hasAudio && !imageseq::isPattern(from)) {
+        next = MediaInfo::probe(to); // once: the relink below uses it too
+        const int has = next.hasAudio ? next.channels : 0;
+        if (next.valid && has < old->channels) {
+            const int orphaned = m_timeline->orphanedAudioClips(from, has);
+            if (orphaned > 0 && orphans != "remove" && orphans != "disable") {
+                emit fewerAudioChannels(from, to, old->channels, has, orphaned);
+                return false;
+            }
+            // The clips learn the new count (and lose what it orphans) in
+            // the same undo step as the link.
+            if (!m_pool->relinkProbed(from, next))
+                return false;
+            m_timeline->remapMediaChannels(from, linkedPath(from, to), has, orphans);
+            rememberMove(from, linkedPath(from, to));
+            return true;
+        }
+    }
+    if (!(next.valid ? m_pool->relinkProbed(from, next) : m_pool->relink(from, to))) {
         emit message(tr("%1 can't be used: it isn't a readable media file.").arg(QFileInfo(to).fileName()));
         return false;
     }

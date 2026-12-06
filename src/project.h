@@ -57,7 +57,10 @@ public:
     // Link Media: looks through `folder` (and below) for offline files by
     // name, preferring the same size; returns how many were relinked.
     Q_INVOKABLE int relinkFromFolder(const QString &folder);
-    Q_INVOKABLE bool relinkFile(const QString &from, const QString &to);
+    // A file with fewer audio channels than `from` orphans the clips that
+    // use the missing ones: with `orphans` empty that stops the relink and
+    // asks (fewerAudioChannels); "remove" or "disable" goes ahead.
+    Q_INVOKABLE bool relinkFile(const QString &from, const QString &to, const QString &orphans = {});
     // A file's earlier paths, newest first (at most two), kept as it is
     // relinked so a project opened again finds media at any of them.
     Q_INVOKABLE QStringList pathHistory(const QString &path) const { return m_history.value(path); }
@@ -167,6 +170,9 @@ signals:
     void settingsChanged();
     // The automatic search on open ran: how many it linked of how many.
     void autoRelinked(int linked, int offline);
+    // relinkFile stopped: `to` has fewer audio channels than `from`, and
+    // `orphaned` clips use the ones it lacks.
+    void fewerAudioChannels(const QString &from, const QString &to, int had, int has, int orphaned);
 
 private:
     void autosave();

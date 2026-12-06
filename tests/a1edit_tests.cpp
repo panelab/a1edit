@@ -17566,6 +17566,82 @@ private slots:
         QVERIFY(QColor(frame.pixel(frame.width() / 2, frame.height() / 2)).value() > 100);
     }
 
+    void relinkFewerAudioChannels()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // Which clips a smaller file orphans.
+        Clip clip;
+        clip.kind = "media";
+        clip.video = false;
+        clip.channels = Clip::PickChannel + 3;
+        QVERIFY(Timeline::lacksChannels(clip, 2) && !Timeline::lacksChannels(clip, 4));
+        clip.channels = Clip::PairChannel + 1; // channels 3 and 4
+        QVERIFY(Timeline::lacksChannels(clip, 3) && !Timeline::lacksChannels(clip, 4));
+        clip.channels = Clip::Surround51;
+        QVERIFY(Timeline::lacksChannels(clip, 2) && !Timeline::lacksChannels(clip, 6));
+        clip.channels = 2; // right only
+        QVERIFY(Timeline::lacksChannels(clip, 1) && !Timeline::lacksChannels(clip, 2));
+        clip.channels = 0;
+        QVERIFY(!Timeline::lacksChannels(clip, 1) && Timeline::lacksChannels(clip, 0));
+        clip.video = true;
+        QVERIFY(!Timeline::lacksChannels(clip, 0));
+
+        QTemporaryDir work, state;
+        const QString quad = work.filePath("quad.wav"), stereo = work.filePath("stereo.wav");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "sine=f=440:d=2", "-ac", "4", quad}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "sine=f=440:d=2", "-ac", "2", stereo}));
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, state.path());
+        project.setAutoRelink(false);
+        pool.load({quad}, {});
+        QCOMPARE(pool.info(quad)->channels, 4);
+        timeline.placeMedia(quad, 0);
+        timeline.placeMedia(quad, 100);
+        QVariantList audio;
+        for (const Clip &c : timeline.state().clips)
+            if (!c.video)
+                audio << c.id;
+        QVERIFY(audio.size() >= 2);
+        QVERIFY(timeline.setClipValue(audio, "channels", Clip::PickChannel + 3));
+        QVERIFY(timeline.setClipValue({audio.first()}, "channels", Clip::PickChannel + 1));
+        const int orphaned = int(audio.size()) - 1;
+        QCOMPARE(timeline.orphanedAudioClips(quad, 2), orphaned);
+
+        // The relink stops and asks.
+        QSignalSpy asked(&project, &Project::fewerAudioChannels);
+        QVERIFY(!project.relinkFile(quad, stereo));
+        QCOMPARE(asked.size(), 1);
+        QCOMPARE(asked.first().value(2).toInt(), 4);
+        QCOMPARE(asked.first().value(3).toInt(), 2);
+        QCOMPARE(asked.first().value(4).toInt(), orphaned);
+        QCOMPARE(timeline.state().clips.first().path, quad); // nothing changed
+
+        // Disable keeps them, off; the rest play channel 2 of the new file.
+        QVERIFY(project.relinkFile(quad, stereo, "disable"));
+        int disabled = 0;
+        for (const Clip &c : timeline.state().clips) {
+            QCOMPARE(c.path, stereo);
+            if (!c.video) {
+                QCOMPARE(c.sourceChannels, 2);
+                disabled += c.enabled ? 0 : 1;
+                QCOMPARE(c.enabled, c.id == audio.first().toInt());
+            }
+        }
+        QCOMPARE(disabled, orphaned);
+        QCOMPARE(pool.info(stereo)->channels, 2);
+
+        // Remove takes them out, in one undo step with the link.
+        const int before = int(timeline.state().clips.size());
+        timeline.undo();
+        QCOMPARE(timeline.state().clips.first().path, quad);
+        QVERIFY(project.relinkFile(stereo, quad)); // back to four channels: no question
+        QVERIFY(project.relinkFile(quad, stereo, "remove"));
+        QCOMPARE(int(timeline.state().clips.size()), before - orphaned);
+        QCOMPARE(timeline.orphanedAudioClips(stereo, 2), 0);
+    }
+
     void relinkHistoryTwoPassAndCrossPlatform()
     {
         // Windows, macOS and Linux paths mapped to this system's mounts and the project folder.
