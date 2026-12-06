@@ -27285,7 +27285,7 @@ private slots:
         QVariantList groups = timeline.sharedProperties({title}, 10);
         const QVariantMap blur = group(groups, "blur");
         QVERIFY(blur.value("applied").toBool());
-        QCOMPARE(keys(blur), QStringList{"blurriness"});
+        QCOMPARE(keys(blur), (QStringList{"blurriness", "dimensions", "angle"})); // the modern Gaussian Blur
         QVERIFY(group(groups, "lumetri").isEmpty()); // the Color panel's
         QVERIFY(!group(groups, "motion").value("applied").toBool());
         for (const char *k : {"x", "y", "scale", "uniform", "rotation", "anchorX", "anchorY", "antiFlicker"})
