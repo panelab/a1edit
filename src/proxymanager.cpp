@@ -38,7 +38,7 @@ ProxyManager::ProxyManager(QObject *parent)
             us = it.next().captured(1).toLongLong();
         if (us >= 0 && m_durationUs > 0) {
             m_progress = qBound(0.0, double(us) / m_durationUs, 1.0);
-            emit changed();
+            emit progressChanged();
         }
     });
 }
@@ -54,13 +54,28 @@ QString ProxyManager::status(const QString &path) const
         return QStringLiteral("encoding");
     if (m_queue.contains(path))
         return QStringLiteral("queued");
-    return QFileInfo::exists(Compositor::proxyPathFor(path)) ? QStringLiteral("ready") : QStringLiteral("none");
+    return cachedProxyFile(path).isEmpty() ? QStringLiteral("none") : QStringLiteral("ready");
 }
 
 QString ProxyManager::proxyFile(const QString &path) const
 {
+    return cachedProxyFile(path);
+}
+
+QString ProxyManager::cachedProxyFile(const QString &path) const
+{
+    // Looked up once per change of the proxies (revision): a proxy finishing,
+    // attached or removed bumps it.
+    if (m_proxyFilesRevision != m_revision) {
+        m_proxyFiles.clear();
+        m_proxyFilesRevision = m_revision;
+    }
+    if (const auto it = m_proxyFiles.constFind(path); it != m_proxyFiles.constEnd())
+        return *it;
     const QString file = Compositor::proxyPathFor(path);
-    return QFileInfo::exists(file) ? file : QString();
+    const QString found = QFileInfo::exists(file) ? file : QString();
+    m_proxyFiles.insert(path, found);
+    return found;
 }
 
 void ProxyManager::create(const QStringList &paths)

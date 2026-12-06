@@ -14,7 +14,9 @@ class ProxyManager : public QObject {
     Q_PROPERTY(int revision READ revision NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QString current READ current NOTIFY changed)
-    Q_PROPERTY(double progress READ progress NOTIFY changed)
+    // Its own signal: progress ticks many times a second while encoding, and
+    // everything bound to `changed` (every row's status) re-read on each.
+    Q_PROPERTY(double progress READ progress NOTIFY progressChanged)
     Q_PROPERTY(int queued READ queued NOTIFY changed)
 
 public:
@@ -46,6 +48,7 @@ public:
     Q_INVOKABLE bool remove(const QString &path);
 
 signals:
+    void progressChanged();
     void changed();
     void message(const QString &text);
 
@@ -63,4 +66,9 @@ private:
     QString m_codec = "h264";
     bool m_watermark = false;
     int m_revision = 0;
+    // Whether each file's proxy is on disk, per revision: QML asks for every
+    // project row and timeline clip (a hash and three stats each time).
+    mutable QHash<QString, QString> m_proxyFiles;
+    mutable int m_proxyFilesRevision = -1;
+    QString cachedProxyFile(const QString &path) const;
 };

@@ -1,4 +1,6 @@
 #include "videodecoder.h"
+#include <array>
+#include <atomic>
 
 #include <QElapsedTimer>
 #include "mediainfo.h"
@@ -112,6 +114,7 @@ VideoDecoder::VideoDecoder(const QString &path, bool hardware)
 
 VideoDecoder::~VideoDecoder()
 {
+    dropBehind();
     closeCodec();
     sws_freeContext(m_sws);
     sws_freeContext(m_normalizeSws);
@@ -601,6 +604,20 @@ VideoFramePtr VideoDecoder::frame(qint64 us)
     return m_frame;
 }
 
+namespace {
+// Every decoder's scrub cache together: one decoder may keep up to 384 MB,
+// all of them up to 1 GB (N clips each filling 384 MB grew without bound).
+std::atomic<qint64> g_scrubBytes{0};
+constexpr qint64 kScrubBudgetAll = 1024ll << 20;
+}
+
+void VideoDecoder::dropBehind()
+{
+    g_scrubBytes -= m_backBytes;
+    m_back.clear();
+    m_backBytes = 0;
+}
+
 void VideoDecoder::keepBehind(qint64 from, qint64 until)
 {
     constexpr qint64 kBudget = 384ll << 20;
@@ -612,13 +629,15 @@ void VideoDecoder::keepBehind(qint64 from, qint64 until)
     const qint64 bytes = qint64(frame->width) * frame->height * (frame->format == VideoFrame::RGBA ? 4 : frame->deep() ? 3 : 2) * 3 / 4;
     m_back.emplace(from, Cached{frame, until, bytes});
     m_backBytes += bytes;
+    g_scrubBytes += bytes;
     // Keep the frames nearest the one just decoded: drop from whichever end
-    // lies farther from it.
-    while (m_backBytes > kBudget && m_back.size() > 1) {
+    // lies farther from it, past this decoder's budget or everyone's.
+    while ((m_backBytes > kBudget || g_scrubBytes.load() > kScrubBudgetAll) && m_back.size() > 1) {
         auto first = m_back.begin();
         auto last = std::prev(m_back.end());
         auto drop = (from - first->first) >= (last->first - from) ? first : last;
         m_backBytes -= drop->second.bytes;
+        g_scrubBytes -= drop->second.bytes;
         m_back.erase(drop);
     }
 }
@@ -759,21 +778,39 @@ VideoFramePtr VideoDecoder::normalize()
     if (rgba && !m_alphaMode.isEmpty() && (descriptor->flags & AV_PIX_FMT_FLAG_ALPHA)) {
         // Interpret Footage > Alpha Channel: opaque, inverted, or colors
         // that were stored multiplied by alpha, divided back out.
+        // The mode chosen once, rows side by side, and premultiplied colors
+        // divided out by a table (an integer divide per channel before).
         const int mode = m_alphaMode == "ignore" ? 0 : m_alphaMode == "invert" ? 1 : 2;
-        for (int y = 0; y < out->height; ++y) {
-            uint8_t *row = out->data[0] + size_t(y) * size_t(out->linesize[0]);
-            for (int x = 0; x < out->width; ++x) {
-                uint8_t *px = row + x * 4;
+        static const std::array<uint8_t, 256 * 256> unpremultiply = [] {
+            std::array<uint8_t, 256 * 256> table{};
+            for (int a = 1; a < 256; ++a)
+                for (int c = 0; c < 256; ++c)
+                    table[size_t(a) * 256 + c] = uint8_t(std::min(255, (c * 255 + a / 2) / a));
+            return table;
+        }();
+        uint8_t *const base = out->data[0];
+        const size_t stride = size_t(out->linesize[0]);
+        const int width = out->width;
+        parallelFor(out->height, qint64(width) * out->height, [&](int first, int last) {
+            for (int y = first; y < last; ++y) {
+                uint8_t *px = base + size_t(y) * stride;
                 if (mode == 0) {
-                    px[3] = 255;
+                    for (int x = 0; x < width; ++x, px += 4)
+                        px[3] = 255;
                 } else if (mode == 1) {
-                    px[3] = uint8_t(255 - px[3]);
-                } else if (px[3] > 0 && px[3] < 255) {
-                    for (int c = 0; c < 3; ++c)
-                        px[c] = uint8_t(std::min(255, (px[c] * 255 + px[3] / 2) / px[3]));
+                    for (int x = 0; x < width; ++x, px += 4)
+                        px[3] = uint8_t(255 - px[3]);
+                } else {
+                    for (int x = 0; x < width; ++x, px += 4)
+                        if (px[3] > 0 && px[3] < 255) {
+                            const uint8_t *row = unpremultiply.data() + size_t(px[3]) * 256;
+                            px[0] = row[px[0]];
+                            px[1] = row[px[1]];
+                            px[2] = row[px[2]];
+                        }
                 }
             }
-        }
+        });
     }
     result->format = rgba ? VideoFrame::RGBA : target == AV_PIX_FMT_YUV420P ? VideoFrame::YUV420P : VideoFrame::YUV420P16;
     result->bits = target == AV_PIX_FMT_YUV420P12LE ? 12 : target == AV_PIX_FMT_YUV420P10LE ? 10 : 8;

@@ -246,7 +246,16 @@ void MediaPool::load(const QStringList &paths, const QHash<QString, QPair<qint64
     // threads, and announced once at the end, that no longer costs one
     // probe after another on the GUI thread plus a rebuild of every view
     // that lists media for each file.
-    const QList<MediaInfo> infos = QtConcurrent::blockingMapped<QList<MediaInfo>>(paths, &MediaInfo::probe);
+    // With Color Manage Auto Detected Log on, each video's log sniff (up to
+    // 8 MB read) is done here too, beside its probe, rather than on the
+    // render thread before the clip's first picture.
+    const bool sniffLog = colorpipe::options().manageLog.load();
+    const QList<MediaInfo> infos = QtConcurrent::blockingMapped<QList<MediaInfo>>(paths, [sniffLog](const QString &path) {
+        const MediaInfo info = MediaInfo::probe(path);
+        if (sniffLog && info.valid && info.hasVideo && !info.isStill)
+            colorpipe::logTransferFor(path);
+        return info;
+    });
     beginResetModel();
     for (int i = 0; i < infos.size(); ++i) {
         int row = rowOf(infos[i].path);
