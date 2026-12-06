@@ -1,0 +1,7 @@
+[
+ { "eval": "timeline.clearMarkers(); timeline.addMarker(30); timeline.editMarker(30, 30, 30, 'Intro', '', 0); prefs.set('timelineLabelsTrack', true); 'ok'" },
+ { "wait": 400 },
+ { "eval": "Ui.transitionClipboard = { find: function f(n, o) { o = o || win.contentItem; if (!o) return null; if (o.objectName === n) return o; for (const c of Array.from(o.children || [])) { const r = f(n, c); if (r) return r } return null } }; 'ok'" },
+ { "check": "Ui.transitionClipboard.find('labelsTrack') !== null", "note": "the Labels track shows" },
+ { "eval": "prefs.set('timelineLabelsTrack', false); timeline.clearMarkers(); 'ok'" }
+]
