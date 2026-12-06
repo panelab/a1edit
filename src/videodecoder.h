@@ -111,7 +111,12 @@ public:
     // Stepping back keeps the frames decoded on the way (up to 384 MB) for
     // the monitors' frame-by-frame scrubbing. Thumbnail decoders turn it
     // off: they jump about a file and never read those frames back.
-    void setScrubCache(bool on) { m_scrubCache = on; if (!on) { m_back.clear(); m_backBytes = 0; } }
+    void setScrubCache(bool on)
+    {
+        m_scrubCache = on;
+        if (!on)
+            dropBehind();
+    }
     ~VideoDecoder();
 
     VideoDecoder(const VideoDecoder &) = delete;
@@ -236,6 +241,7 @@ private:
     struct Cached { VideoFramePtr frame; qint64 until; qint64 bytes; };
     std::map<qint64, Cached> m_back;
     qint64 m_backBytes = 0;
+    void dropBehind(); // empties m_back, giving its bytes back to the shared budget
     bool m_refill = false;
     bool m_scrubCache = true;
     bool m_draft = false;

@@ -912,6 +912,9 @@ int main(int argc, char *argv[])
     engine.addImageProvider("seqthumb", new SequenceThumbProvider);
     engine.addImageProvider("srcfx", new SourceFxThumbProvider);
     engine.addImageProvider("fxpreview", new FxPreviewProvider);
+    // ffmpeg's encoder list and the ProRes engine test, asked once in the
+    // background now rather than blocking the first GUI caller.
+    processPool()->start([] { ff::warmCapabilities(); });
     engine.addImageProvider("templthumb", new TemplateThumbProvider);
     engine.addImageProvider("stylethumb", new StyleThumbProvider);
     engine.addImageProvider("imageedit", new imageedit::PreviewProvider);

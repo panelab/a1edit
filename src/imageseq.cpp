@@ -44,6 +44,7 @@ QRegularExpression matcher(const QString &prefix, int width, const QString &suff
 struct Cached {
     QDateTime modified;
     std::shared_ptr<const Run> run;
+    qint64 checkedMs = 0; // when the folder's time was last looked at
 };
 QMutex mutex;
 QHash<QString, Cached> cache;
@@ -145,12 +146,23 @@ bool matches(const QString &pattern, const QString &fileName)
 std::shared_ptr<const Run> scan(const QString &pattern)
 {
     const QFileInfo info(pattern);
-    const QDateTime modified = QFileInfo(info.absolutePath()).lastModified();
+    // Within half a second of the last look the run is taken as it was
+    // (every decoder made for a sequence asked, a folder stat each).
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
     {
         QMutexLocker lock(&mutex);
         const auto it = cache.constFind(pattern);
-        if (it != cache.constEnd() && it->modified == modified)
+        if (it != cache.constEnd() && now - it->checkedMs < 500)
             return it->run;
+    }
+    const QDateTime modified = QFileInfo(info.absolutePath()).lastModified();
+    {
+        QMutexLocker lock(&mutex);
+        const auto it = cache.find(pattern);
+        if (it != cache.end() && it->modified == modified) {
+            it->checkedMs = now;
+            return it->run;
+        }
     }
     auto run = std::make_shared<Run>();
     run->pattern = pattern;
@@ -178,7 +190,7 @@ std::shared_ptr<const Run> scan(const QString &pattern)
         }
     }
     QMutexLocker lock(&mutex);
-    cache.insert(pattern, {modified, run});
+    cache.insert(pattern, {modified, run, now});
     return run;
 }
 
