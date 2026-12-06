@@ -1200,15 +1200,15 @@ Export overlay details, Content Credentials, smart rendering, SRT streaming, vid
 
 *Source: Adobe "Export directly to Adobe Media Encoder", "Preset Manager overview"*
 
-- [ ] 907. **Watch folders**: drop files into a folder and they encode with a set preset
-- [ ] 908. Queue panel with several outputs per source
-- [ ] 909. Parallel encoding of queue items
-- [ ] 910. Encode log with per-item duration and errors
-- [ ] 911. Post-encode actions (open folder, copy to location, shut down)
-- [ ] 912. Ingest and transcode on import in the background while editing
-- [ ] 913. **Preset Manager**: import and export .epr preset files
-- [ ] 914. Preset groups and favorites in the Preset Manager
-- [ ] 915. Preset Browser search
+- [x] 907. **Watch folders**: drop files into a folder and they encode with a set preset — already built (watchfolders.h, Export dialog > Watch Folders)
+- [x] 908. Queue panel with several outputs per source — Add Output on each queued item: the same source and range with the current preset, beside the first output
+- [-] 909. Parallel encoding of queue items — one export at a time on purpose: each already fills every core (render pool + encoder threads), so two at once only contend for them
+- [x] 910. Encode log with per-item duration and errors — Encode Log.txt in the app data folder, a line per item with start, preset, output, result, duration and the error; Encode Log button
+- [x] 911. Post-encode actions (open folder, copy to location, shut down) — When done: open the output folder, copy the exports to a folder (on a worker), or shut down (session only)
+- [x] 912. Ingest and transcode on import in the background while editing — already built (ingest.h: Project Settings > Ingest copy or transcode in the background, relinked when done)
+- [~] 913. **Preset Manager**: import and export .epr preset files — presets import and export as files (with their group); Adobe .epr files are not read
+- [x] 914. Preset groups and favorites in the Preset Manager — favorites (star) listed first, user presets grouped with dividers
+- [x] 915. Preset Browser search — search field narrows presets by name or group
 
 ## P10. Formats, cameras and hardware (46)
 

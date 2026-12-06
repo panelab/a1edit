@@ -857,6 +857,9 @@ int main(int argc, char *argv[])
     context->setContextProperty("source", &source);
     context->setContextProperty("exporter", &exporter);
     WatchFolders watchFolders(&exporter);
+    // The queue's end action; Shut Down is never kept between sessions.
+    exporter.setAfterQueue(prefs.get("exportAfterQueue").toString());
+    exporter.setAfterQueueFolder(prefs.get("exportAfterQueueFolder").toString());
     context->setContextProperty("watchFolders", &watchFolders);
     context->setContextProperty("sequencePresets", &sequencePresets);
     context->setContextProperty("picker", picker);

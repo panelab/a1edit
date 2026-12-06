@@ -421,6 +421,10 @@ QVariantMap Settings::defaults()
         {"transmitScreen", ""},
         {"transmitFullScreen", true},
         // SRT: Premiere's Adobe SRT transmit device (srtstream.h).
+        // Export queue: what happens when it's done (none, openFolder, copy).
+        {"exportAfterQueue", "none"},
+        {"exportAfterQueueFolder", ""},
+        {"exportFavoritePresets", QStringList()},
         {"srtVideo", true},
         {"srtAudio", true},
         {"srtMode", "listener"},
