@@ -161,6 +161,30 @@ if(APPLE AND EXISTS "${CMAKE_CURRENT_BINARY_DIR}/a1edit.icns")
     target_sources(a1edit PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/a1edit.icns")
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/a1edit.icns" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 endif()
+# Signed after each build with a real identity when the machine has one:
+# the linker's ad-hoc signature changes with every build, and macOS keys
+# privacy grants (the microphone, for voice-overs) to the signature, so it
+# asked again after each rebuild. A1EDIT_CODESIGN_IDENTITY picks one ("-"
+# keeps ad-hoc); left empty, the first code-signing identity in the
+# keychain is used. CI has none and stays ad-hoc; bin/package-macos.sh
+# signs packages itself.
+if(APPLE)
+    set(A1EDIT_CODESIGN_IDENTITY "" CACHE STRING "Code-signing identity for the app bundle after each build (\"-\" for ad-hoc)")
+    set(_a1edit_identity "${A1EDIT_CODESIGN_IDENTITY}")
+    if(_a1edit_identity STREQUAL "" AND NOT DEFINED ENV{CI})
+        execute_process(COMMAND security find-identity -v -p codesigning
+                        OUTPUT_VARIABLE _a1edit_identities ERROR_QUIET RESULT_VARIABLE _a1edit_security)
+        if(_a1edit_security EQUAL 0 AND _a1edit_identities MATCHES "\\) ([0-9A-F]+) \"")
+            set(_a1edit_identity "${CMAKE_MATCH_1}")
+        endif()
+    endif()
+    if(NOT _a1edit_identity STREQUAL "" AND NOT _a1edit_identity STREQUAL "-")
+        message(STATUS "A1Edit: signing the app bundle with ${_a1edit_identity}")
+        add_custom_command(TARGET a1edit POST_BUILD
+            COMMAND codesign --force --deep --identifier io.github.a1edit --sign "${_a1edit_identity}" "$<TARGET_BUNDLE_DIR:a1edit>"
+            VERBATIM)
+    endif()
+endif()
 if(WIN32 AND EXISTS "${CMAKE_CURRENT_BINARY_DIR}/a1edit.ico")
     file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/a1edit.rc"
          CONTENT "IDI_ICON1 ICON \"${CMAKE_CURRENT_BINARY_DIR}/a1edit.ico\"\n")

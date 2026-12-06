@@ -22,7 +22,15 @@ Item {
     // Whole seconds of preroll left, for the Program Monitor's countdown.
     property int countdown: 0
     readonly property bool waiting: pendingTrack >= 0
-    readonly property bool busy: waiting || voiceOver.recording
+    // The track a take will start on once macOS's microphone prompt is
+    // answered, or -1: nothing plays or counts down until it is allowed.
+    property int askingTrack: -1
+    readonly property bool asking: askingTrack >= 0
+    readonly property bool busy: waiting || asking || voiceOver.recording
+    // The track the take is for while it's asking, counting down or
+    // recording (-1 otherwise), for the track header's and timeline's
+    // status.
+    readonly property int activeTrack: asking ? askingTrack : waiting ? pendingTrack : voiceOver.recording ? voiceOver.track : -1
     // Postroll: playback continues this long after the take stops.
     readonly property bool postrolling: postroll.running
     // A punch-in under way: its In and Out (Out exclusive), the track, and
@@ -43,6 +51,15 @@ Item {
     function start(track) {
         if (busy)
             return
+        // Asked before anything plays: the first take used to start its
+        // countdown and playback under the system's prompt.
+        const access = voiceOver.microphoneAccess()
+        if (access !== 0) {
+            if (access === 1)
+                askingTrack = track
+            voiceOver.requestMicrophone() // refused: it says where to allow it
+            return
+        }
         postroll.stop()
         if (timeline.inPoint >= 0 && timeline.outPoint > timeline.inPoint) {
             startPunch(track)
@@ -148,6 +165,10 @@ Item {
             program.pause()
             return
         }
+        if (asking) {
+            askingTrack = -1
+            return
+        }
         if (waiting) {
             cancel()
             program.pause()
@@ -199,6 +220,12 @@ Item {
     // soon as the playhead reached the last clip. A punch-in has its Out.
     Connections {
         target: voiceOver
+        function onMicrophoneAnswered(allowed) {
+            const track = recorder.askingTrack
+            recorder.askingTrack = -1
+            if (allowed && track >= 0)
+                recorder.start(track)
+        }
         function onRecordingChanged() {
             program.runOn = voiceOver.recording && !recorder.punching
             if (!voiceOver.recording && !program.playing && program.position > program.duration)

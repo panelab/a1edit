@@ -41,6 +41,8 @@ class VoiceOver : public QObject {
     // The audio track whose header R button is lit (-1 for none): the
     // microphone buttons record onto it, and its meter shows the input.
     Q_PROPERTY(int armedTrack READ armedTrack WRITE setArmedTrack NOTIFY armedTrackChanged)
+    // macOS's microphone prompt is up: a take waits for the answer.
+    Q_PROPERTY(bool askingMicrophone READ askingMicrophone NOTIFY askingMicrophoneChanged)
 
 public:
     explicit VoiceOver(QObject *parent = nullptr);
@@ -56,6 +58,13 @@ public:
     bool metering() const { return m_metering; }
     void setMetering(bool on);
     int armedTrack() const { return m_armed; }
+    bool askingMicrophone() const { return m_asking; }
+    // 0 allowed (or nothing to ask: the fake input, no permission API),
+    // 1 not asked yet, 2 refused.
+    Q_INVOKABLE int microphoneAccess() const;
+    // Asks once if not asked yet (microphoneAnswered follows); refused, it
+    // says where to allow it.
+    Q_INVOKABLE void requestMicrophone();
     void setArmedTrack(int track);
     // Audio Hardware > Default Input; empty is the system's.
     void setInputDevice(const QByteArray &id);
@@ -101,6 +110,8 @@ signals:
     void levelChanged();
     void meteringChanged();
     void armedTrackChanged();
+    void askingMicrophoneChanged();
+    void microphoneAnswered(bool allowed);
     // The take, ready to import and place.
     void recorded(const QString &path, int track, qint64 frame);
     // A punch-in take: the file began at sequence frame `frame` and runs
