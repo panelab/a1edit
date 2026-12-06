@@ -418,6 +418,7 @@ QVariantMap Settings::defaults()
         {"transmitOffsetMs", 0},
         {"transmitScreen", ""},
         {"transmitFullScreen", true},
+        {"transmitHdr", false},
         // Timeline: the units the default durations are typed in, and how
         // each kind of audio file lands on tracks.
         {"timelineVideoTransitionUnit", "frames"},

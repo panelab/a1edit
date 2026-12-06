@@ -25,6 +25,8 @@
 #include <cstdlib>
 #include <new>
 
+#include "hdrsoft.h"
+#include "hdroutput.h"
 #include "ofxhost.h"
 #include "audioautotag.h"
 #include "keyedlistmodel.h"
@@ -11876,11 +11878,9 @@ private slots:
         // SDR white at 203 nits, by either renderer.
         QVERIFY2(std::abs(lifted.x() - 0.5807) < 0.012, qPrintable(QString::number(lifted.x())));
         QVERIFY2(hdr.x() > hdr.y(), qPrintable(QString("%1 %2").arg(hdr.x()).arg(hdr.y())));
-        if (renderer != "GPU") {
-            qWarning("HDR timeline highlights not checked: the export rendered on the %s", qPrintable(renderer));
-            return;
-        }
-        // The highlight and graphics white come through as they were.
+        // The highlight and graphics white come through as they were, on
+        // the GPU and (A1 147) in the software renderer's 16-bit HDR path.
+        qInfo("HDR timeline rendered on the %s", qPrintable(renderer));
         QVERIFY2(std::abs(hdr.x() - 0.7518) < 0.012, qPrintable(QString::number(hdr.x())));
         QVERIFY2(std::abs(hdr.y() - 0.5807) < 0.012, qPrintable(QString::number(hdr.y())));
         // An SDR sequence can't: its highlight was tone-mapped to SDR first.
@@ -11895,6 +11895,299 @@ private slots:
               hdr.x(), hdr.y(), legacy.x(), legacy.y(), toned.x(), toned.y(), reference.x(), reference.y());
         QVERIFY2(std::abs(toned.x() - reference.x()) < 0.02 && std::abs(toned.y() - reference.y()) < 0.02,
                  qPrintable(QString("%1 %2 vs %3 %4").arg(toned.x()).arg(toned.y()).arg(reference.x()).arg(reference.y())));
+
+        // A1 143: Composite in Linear Color in the HDR sequence. Graphics
+        // white at 50% over black is half the light, 101.5 nits (PQ 0.509),
+        // not half the code value (0.29) as without it.
+        auto halfWhite = [&](bool linear, const QString &name) {
+            TimelineState state = TimelineState::makeDefault();
+            state.width = W;
+            state.height = H;
+            state.settings.workingColorSpace = "rec2100pq";
+            state.settings.compositeLinear = linear;
+            const QList<int> ids = state.place(MediaInfo::probe(sdr), -1, -1, 0, 0, 3, false, true, false);
+            state.setParam(ids[0], 1, "opacity", 50, 0);
+            const QString out = m_media.filePath(name);
+            QString error;
+            const bool ok = Exporter::run(single(state), 0, 6, out, "prores", [](double) { return true; }, &error, true, {}, nullptr,
+                                          Exporter::Settings::fromMap({{"colorSpace", "rec2100pq"}}));
+            return ok ? signal(out).x() : -1.0;
+        };
+        const double codes = halfWhite(false, "hdr-half-codes.mov");
+        QVERIFY2(std::abs(codes - 0.29) < 0.02, qPrintable(QString::number(codes)));
+        if (renderer == "GPU") { // the software renderer mixes code values
+            const double light = halfWhite(true, "hdr-half-linear.mov");
+            qInfo("HDR 50%% graphics white over black: %.4f mixing codes, %.4f in linear light", codes, light);
+            QVERIFY2(std::abs(light - 0.509) < 0.015, qPrintable(QString::number(light)));
+        }
+
+        // A1 145: Lumetri's HDR Specular lifts what's above HDR White and
+        // leaves graphics white where it was: +100 takes the 1000 nit patch
+        // to about 1800 (PQ 0.816), -100 to about 600 (0.697).
+        auto specular = [&](double amount, const QString &name) {
+            TimelineState state = TimelineState::makeDefault();
+            state.width = W;
+            state.height = H;
+            state.settings.workingColorSpace = "rec2100pq";
+            const QList<int> ids = state.place(MediaInfo::probe(pq), -1, -1, 0, 0, 3, false, true, false);
+            state.addEffect(ids[0], "lumetri");
+            const int index = int(state.find(ids[0])->effects.size()) - 1;
+            state.setParam(ids[0], index, "hdrSpecular", amount, 0);
+            const QString out = m_media.filePath(name);
+            QString error;
+            const bool ok = Exporter::run(single(state), 0, 6, out, "prores", [](double) { return true; }, &error, true, {}, nullptr,
+                                          Exporter::Settings::fromMap({{"colorSpace", "rec2100pq"}}));
+            return ok ? signal(out) : QPointF(-1, -1);
+        };
+        const QPointF up = specular(100, "hdr-specular-up.mov"), down = specular(-100, "hdr-specular-down.mov");
+        qInfo("HDR Specular +100: %.4f / %.4f, -100: %.4f / %.4f", up.x(), up.y(), down.x(), down.y());
+        QVERIFY2(std::abs(up.x() - 0.816) < 0.015 && std::abs(down.x() - 0.697) < 0.015,
+                 qPrintable(QString("%1 %2").arg(up.x()).arg(down.x())));
+        QVERIFY2(std::abs(up.y() - 0.5807) < 0.012 && std::abs(down.y() - 0.5807) < 0.012,
+                 qPrintable(QString("%1 %2").arg(up.y()).arg(down.y())));
+        // HDR Peak 400: the 1000 nit patch rolls off just under 400
+        // (1 + 0.97 (1 - e^-4.05) of graphics white = 396 nits), graphics
+        // white stays.
+        auto ranged = [&](double nits, const QString &name) {
+            TimelineState state = TimelineState::makeDefault();
+            state.width = W;
+            state.height = H;
+            state.settings.workingColorSpace = "rec2100pq";
+            const QList<int> ids = state.place(MediaInfo::probe(pq), -1, -1, 0, 0, 3, false, true, false);
+            state.addEffect(ids[0], "lumetri");
+            const int index = int(state.find(ids[0])->effects.size()) - 1;
+            state.setParam(ids[0], index, "hdrPeak", nits, 0);
+            const QString out = m_media.filePath(name);
+            QString error;
+            const bool ok = Exporter::run(single(state), 0, 6, out, "prores", [](double) { return true; }, &error, true, {}, nullptr,
+                                          Exporter::Settings::fromMap({{"colorSpace", "rec2100pq"}}));
+            return ok ? signal(out) : QPointF(-1, -1);
+        };
+        const QPointF capped = ranged(400, "hdr-peak-400.mov");
+        const double expected = scopes::pqOf(203 * (1 + (400.0 / 203 - 1) * (1 - std::exp(-(1000.0 / 203 - 1) / (400.0 / 203 - 1)))));
+        qInfo("HDR Peak 400: %.4f / %.4f (expected %.4f)", capped.x(), capped.y(), expected);
+        QVERIFY2(std::abs(capped.x() - expected) < 0.015, qPrintable(QString::number(capped.x())));
+        QVERIFY2(std::abs(capped.y() - 0.5807) < 0.012, qPrintable(QString::number(capped.y())));
+    }
+
+    void hdrSoftwareRenderer()
+    {
+        // A1 147: the software renderer composites an HDR sequence in its
+        // working space in 16 bits. SDR white lands at graphics white (PQ
+        // 0.5807), Lumetri Exposure +1 doubles it (406 nits, PQ 0.6709)
+        // instead of clipping at SDR white, and flatten() tone-maps the
+        // result for the monitors.
+        const QSize size(1920, 1080);
+        QImage white(size, QImage::Format_RGBA8888);
+        white.fill(Qt::white);
+        auto frameOf = [&](int working, double exposure) {
+            FrameLayers frame;
+            frame.width = size.width();
+            frame.height = size.height();
+            frame.working = working;
+            Layer layer;
+            layer.kind = Layer::Image;
+            layer.image = white;
+            layer.size = QSizeF(size);
+            layer.center = QPointF(size.width() / 2.0, size.height() / 2.0);
+            if (exposure != 0) {
+                layer.color.active = true;
+                layer.color.exposure = float(exposure);
+            }
+            frame.layers.append(layer);
+            return frame;
+        };
+        auto at = [](const QImage &image) {
+            return image.pixelColor(image.width() / 2, image.height() / 2).greenF();
+        };
+        const QImage plain = Compositor::flattenHdr(frameOf(VideoFrame::Pq, 0), size);
+        QCOMPARE(plain.format(), QImage::Format_RGBA64_Premultiplied);
+        QVERIFY2(std::abs(at(plain) - 0.5807) < 0.004, qPrintable(QString::number(at(plain))));
+        // A 1000 nit highlight graded: white stays white (Exposure grades
+        // it as SDR), the 797 nits above it double, 1797 nits in all.
+        QImage highlight(64, 32, QImage::Format_RGBA64_Premultiplied);
+        const float bright = scopes::pqOf(1000);
+        highlight.fill(QColor::fromRgba64(quint16(bright * 65535 + 0.5f), quint16(bright * 65535 + 0.5f), quint16(bright * 65535 + 0.5f)));
+        ColorParams exposure;
+        exposure.active = true;
+        exposure.exposure = 1;
+        exposure.hdrWhite = 203;
+        hdrsoft::grade(highlight, exposure, VideoFrame::Pq);
+        const double expected = scopes::pqOf(203 * (1 + (1000.0 / 203 - 1) * 2));
+        qInfo("software HDR: white %.4f; 1000 nits at Exposure +1 %.4f (expected %.4f)", at(plain), at(highlight), expected);
+        QVERIFY2(std::abs(at(highlight) - expected) < 0.004, qPrintable(QString::number(at(highlight))));
+        // HDR export to HLG converts through light.
+        const QImage hlg = hdrsoft::toOutput(plain, VideoFrame::Pq, VideoFrame::Hlg, {});
+        float grey[3] = {203, 203, 203};
+        hdr::encodeHdr(grey, VideoFrame::Hlg);
+        QVERIFY2(std::abs(at(hlg) - grey[0]) < 0.006, qPrintable(QString("%1 vs %2").arg(at(hlg)).arg(grey[0])));
+        // The monitors: white back near white, the brighter one no darker.
+        const QImage shown = Compositor::flatten(frameOf(VideoFrame::Pq, 0), size);
+        QVERIFY2(at(shown) > 0.9, qPrintable(QString::number(at(shown))));
+
+        // The cost against the SDR path, the same graded 1080p layer.
+        auto timeOf = [&](int working) {
+            const FrameLayers frame = frameOf(working, 1);
+            Compositor::flatten(frame, size); // tables, threads
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < 5; ++i)
+                Compositor::flatten(frame, size);
+            return timer.nsecsElapsed() / 5e6;
+        };
+        const double sdrMs = timeOf(0), hdrMs = timeOf(VideoFrame::Pq);
+        qInfo("software 1080p graded frame: SDR %.1f ms, HDR (16-bit working space, tone-mapped) %.1f ms", sdrMs, hdrMs);
+    }
+
+    void hdrOutputWindow()
+    {
+        // A1 146: Transmit's HDR window. HDR10 is PQ: an SDR sequence
+        // composites in PQ (graphics white), an HDR one stays in its space;
+        // without an HDR swapchain the frame goes out as the monitors show it.
+        FrameLayers sdr;
+        FrameLayers hlg;
+        hlg.working = VideoFrame::Hlg;
+        hlg.output = VideoFrame::Hlg;
+        QCOMPARE(HdrOutputWindow::forOutput(sdr, true).working, int(VideoFrame::Pq));
+        QCOMPARE(HdrOutputWindow::forOutput(sdr, true).output, int(VideoFrame::Pq));
+        QCOMPARE(HdrOutputWindow::forOutput(hlg, true).working, int(VideoFrame::Hlg));
+        QCOMPARE(HdrOutputWindow::forOutput(hlg, true).output, int(VideoFrame::Pq));
+        QCOMPARE(HdrOutputWindow::forOutput(hlg, false).working, int(VideoFrame::Hlg));
+        QCOMPARE(HdrOutputWindow::forOutput(hlg, false).output, 0);
+
+        if (QGuiApplication::platformName() == "offscreen")
+            QSKIP("the output window needs a window system");
+        // Xvfb has no HDR display: the window opens, draws, and says why
+        // it shows SDR.
+        HdrOutput output(nullptr);
+        QSignalSpy changed(&output, &HdrOutput::changed);
+        QElapsedTimer clock;
+        clock.start();
+        output.show(QString(), false);
+        QVERIFY(output.isOpen());
+        auto *window = qobject_cast<HdrOutputWindow *>(QGuiApplication::topLevelWindows().last());
+        QVERIFY(window);
+        FrameLayers frame;
+        frame.width = 320;
+        frame.height = 180;
+        frame.working = VideoFrame::Pq;
+        Layer white;
+        white.kind = Layer::Solid;
+        white.solid = Qt::white;
+        white.size = QSizeF(320, 180);
+        white.center = QPointF(160, 90);
+        frame.layers.append(white);
+        window->setFrame(frame);
+        QTRY_VERIFY_WITH_TIMEOUT(window->framesShown() >= 1, 120000);
+        const qint64 first = clock.restart();
+        const int shown = window->framesShown();
+        window->setFrame(frame);
+        QTRY_VERIFY_WITH_TIMEOUT(window->framesShown() > shown, 10000);
+        qInfo("HDR output window: hdr %d, reason \"%s\", frames %d; first frame %lld ms, next %lld ms", output.hdr(),
+              qPrintable(output.reason()), window->framesShown(), first, clock.elapsed());
+        QVERIFY(!output.hdr());
+        QVERIFY(!output.reason().isEmpty());
+        QVERIFY(changed.count() >= 2); // opened, then the first frame
+        output.close();
+        QVERIFY(!output.isOpen());
+    }
+
+    void hdrScopesSignal()
+    {
+        // A1 144: an HDR sequence's scopes read its signal. The renderer
+        // copies the composite in its working space (PQ code values) for
+        // them while the monitor shows the SDR; the scopes mark PQ in nits.
+        // The shared source goes back to empty for the tests after this.
+        const auto clearSource = qScopeGuard([] {
+            ScopeSource::instance()->deliver(QImage(), QRectF(0, 0, 1, 1), 0);
+            QTRY_VERIFY(!ScopeSource::instance()->hasFrame());
+        });
+        QCOMPARE(std::lround(scopes::pqOf(203) * 1000), 581L);
+        QCOMPARE(std::lround(scopes::pqOf(10000) * 1000), 1000L);
+        QVERIFY(scopes::pqOf(0) < 1e-5);
+        QImage pqFrame(16, 16, QImage::Format_RGBA8888);
+        pqFrame.fill(QColor(148, 148, 148));
+        ScopeSource::instance()->deliver(pqFrame, QRectF(0, 0, 1, 1), 1);
+        QTRY_COMPARE(ScopeSource::instance()->transfer(), 1);
+        ScopeSource::instance()->deliver(pqFrame, QRectF(0, 0, 1, 1), 0);
+        QTRY_COMPARE(ScopeSource::instance()->transfer(), 0);
+
+#if QT_CONFIG(vulkan) && defined(Q_OS_LINUX)
+        if (QGuiApplication::platformName() == "offscreen")
+            QSKIP("the working copy needs the GPU (Vulkan under a window system)");
+        QVulkanInstance vulkan;
+        vulkan.setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions());
+        if (!vulkan.create())
+            QSKIP("no Vulkan");
+        QRhiVulkanInitParams params;
+        params.inst = &vulkan;
+        std::unique_ptr<QRhi> rhi(QRhi::create(QRhi::Vulkan, &params));
+        if (!rhi || !rhi->isTextureFormatSupported(QRhiTexture::RGBA16F))
+            QSKIP("no Vulkan device with half floats");
+        auto gpu = std::make_unique<GpuRenderer>(rhi.get());
+        QVERIFY(gpu->isValid());
+        const QSize size(64, 36);
+        std::unique_ptr<QRhiTexture> texture(rhi->newTexture(QRhiTexture::RGBA8, size, 1,
+                                                             QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+        texture->create();
+        std::unique_ptr<QRhiTextureRenderTarget> target(rhi->newTextureRenderTarget({QRhiColorAttachment(texture.get())}));
+        std::unique_ptr<QRhiRenderPassDescriptor> pass(target->newCompatibleRenderPassDescriptor());
+        target->setRenderPassDescriptor(pass.get());
+        target->create();
+        // A white solid (SDR, so at graphics white) in a PQ sequence shown
+        // in SDR.
+        FrameLayers frame;
+        frame.width = size.width();
+        frame.height = size.height();
+        frame.working = VideoFrame::Pq;
+        frame.output = 0;
+        Layer white;
+        white.kind = Layer::Solid;
+        white.solid = Qt::white;
+        white.size = QSizeF(size);
+        white.center = QPointF(size.width() / 2.0, size.height() / 2.0);
+        frame.layers.append(white);
+        auto read = [&](QRhiTexture *from) {
+            QRhiCommandBuffer *cb = nullptr;
+            QRhiReadbackResult result;
+            if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+                return -1;
+            gpu->setKeepWorking(true);
+            gpu->render(cb, target.get(), frame, QRectF(QPointF(0, 0), QSizeF(size)), Qt::black);
+            QRhiResourceUpdateBatch *batch = rhi->nextResourceUpdateBatch();
+            QRhiTexture *source = from ? from : gpu->workingCopy();
+            if (!source) {
+                batch->release();
+                rhi->endOffscreenFrame();
+                return -2;
+            }
+            batch->readBackTexture({source}, &result);
+            cb->resourceUpdate(batch);
+            rhi->endOffscreenFrame();
+            const QImage image(reinterpret_cast<const uchar *>(result.data.constData()), result.pixelSize.width(),
+                               result.pixelSize.height(), QImage::Format_RGBA8888);
+            return qGreen(image.pixel(image.width() / 2, image.height() / 2));
+        };
+        const int signal = read(nullptr), shown = read(texture.get());
+        qInfo("HDR scopes: working copy %d (PQ 0.581 = 148), monitor %d", signal, shown);
+        QVERIFY2(std::abs(signal - 148) <= 3, qPrintable(QString::number(signal)));
+        QVERIFY2(shown > 200, qPrintable(QString::number(shown)));
+        QCOMPARE(gpu->workingTransfer(), int(VideoFrame::Pq));
+        // Off (the scopes not due), no extra pass and no copy.
+        QRhiCommandBuffer *cb = nullptr;
+        QVERIFY(rhi->beginOffscreenFrame(&cb) == QRhi::FrameOpSuccess);
+        gpu->setKeepWorking(false);
+        gpu->render(cb, target.get(), frame, QRectF(QPointF(0, 0), QSizeF(size)), Qt::black);
+        rhi->endOffscreenFrame();
+        QVERIFY(!gpu->workingCopy());
+        target.reset();
+        pass.reset();
+        texture.reset();
+        gpu.reset();
+        rhi.reset();
+#else
+        QSKIP("the working copy is checked with Vulkan on Linux");
+#endif
     }
 
     void unsharpMaskOnBothRenderers()

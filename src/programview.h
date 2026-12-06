@@ -85,7 +85,7 @@ public:
     // Hands the Lumetri Scopes the picture as the signal is: `image` is
     // what the monitor shows, through a Viewer Gamma of `gamma`; `covered`
     // is the part of the frame it holds (0..1), less than all when zoomed in.
-    static void feedScopes(QImage image, float gamma, const QRectF &covered = QRectF(0, 0, 1, 1));
+    static void feedScopes(QImage image, float gamma, const QRectF &covered = QRectF(0, 0, 1, 1), int transfer = 0);
 
 signals:
     void playerChanged();
