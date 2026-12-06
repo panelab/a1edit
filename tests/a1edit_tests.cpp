@@ -14684,7 +14684,12 @@ private slots:
                     layerfx::Context context;
                     context.frame = QSizeF(320, 180);
                     context.seconds = seconds;
-                    for (const QSize size : {QSize(320, 180), QSize(533, 300)}) {
+                    // Big enough once in a while to be drawn tile by tile
+                    // across the cores, which must come out the same too.
+                    QList<QSize> sizes{QSize(320, 180), QSize(533, 300)};
+                    if ((v == 0 || v == 2) && (seconds == 2.5 || seconds == 61.3))
+                        sizes << QSize(1920, 1080);
+                    for (const QSize size : sizes) {
                         const QImage now = layerfx::drawParticles(effect, context, size);
                         const QImage then = particlesref::drawParticles(effect, context, size);
                         QVERIFY2(now == then, qPrintable(QString("type %1, variant %2, %3 s, %4 wide").arg(type).arg(v).arg(seconds).arg(size.width())));

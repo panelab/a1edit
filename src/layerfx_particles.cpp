@@ -1,6 +1,7 @@
 #include "layerfx.h"
 
 #include "effects.h"
+#include "parallel.h"
 
 #include <QColor>
 #include <QDateTime>
@@ -125,6 +126,19 @@ void hue(float h, float rgb[3])
 }
 
 
+// One particle as it will be drawn: a round dot or streak, a shape from its
+// stamp or a picture, with the box of pixels it may touch. A frame's
+// particles are noted first, in the order they are born, then drawn.
+struct Mark {
+    enum Kind : quint8 { Round, Shaped, Picture } kind = Round;
+    bool light = false, tinted = false;
+    int x0 = 0, x1 = -1, y0 = 0, y1 = -1; // the box, inclusive, inside the frame
+    P2 a, b;                              // a streak's tail and head; anything else is at b
+    float radius = 0, soft = 0, alpha = 0, rim = 0, halo = 0, haloRadius = 0, cosA = 1, sinA = 0;
+    float rgb[3] = {0, 0, 0};
+    const void *picture = nullptr; // the Stamp or SpriteSet
+};
+
 // Accumulates particles in floats, premultiplied, in 32 x 32 tiles made
 // only where something is drawn: a 4K frame of floats is 133 MB to clear
 // and convert, and most of a frame of snow or sparks is empty. The tiles
@@ -137,6 +151,10 @@ struct Canvas {
     struct Scratch {
         std::vector<int> tileAt;   // per tile, where it is in the store (in tiles), or -1
         std::vector<float> store;  // the tiles drawn on
+        std::vector<Mark> marks;   // the frame's particles, in the order they are born
+        std::vector<int> binEnd;   // per tile, where its marks end in `binned`
+        std::vector<int> binned;   // mark numbers tile by tile, each tile's in the order they are born
+        std::vector<int> busy;     // the tiles with marks
     };
     int w, h, tilesX, tilesY, used = 0;
     Scratch &scratch;
@@ -152,18 +170,27 @@ struct Canvas {
           scratch(threadScratch())
     {
         scratch.tileAt.assign(size_t(tilesX) * tilesY, -1);
+        scratch.marks.clear();
     }
     ~Canvas()
     {
-        // A huge frame full of particles once shouldn't keep its tiles for
-        // good: past 64 MB the buffer goes back.
-        if (scratch.store.capacity() * sizeof(float) > (64u << 20)) {
-            scratch.store.clear();
-            scratch.store.shrink_to_fit();
-        }
+        // A huge frame full of particles once shouldn't keep its tiles (or
+        // its lists of what lands on them) for good: past 64 MB a buffer
+        // goes back.
+        auto giveBack = [](auto &buffer) {
+            if (buffer.capacity() * sizeof(buffer[0]) > (64u << 20)) {
+                buffer.clear();
+                buffer.shrink_to_fit();
+            }
+        };
+        giveBack(scratch.store);
+        giveBack(scratch.binned);
+        giveBack(scratch.marks);
     }
 
-    float *tile(int tx, int ty)
+    // A tile, made (and cleared, unless whoever draws it clears it) the
+    // first time it is drawn on.
+    float *tile(int tx, int ty, bool clear = true)
     {
         int &slot = scratch.tileAt[size_t(ty) * tilesX + tx];
         if (slot < 0) {
@@ -171,26 +198,22 @@ struct Canvas {
             const size_t need = size_t(used) * kTileFloats;
             if (scratch.store.size() < need)
                 scratch.store.resize(std::max(need, scratch.store.size() * 3 / 2));
-            std::fill_n(scratch.store.data() + size_t(slot) * kTileFloats, kTileFloats, 0.0f);
+            if (clear)
+                std::fill_n(scratch.store.data() + size_t(slot) * kTileFloats, kTileFloats, 0.0f);
         }
         return scratch.store.data() + size_t(slot) * kTileFloats;
     }
 
-    // Calls f(x, y, pixel) for every pixel of the box (inclusive, already
-    // inside the frame), tile by tile.
-    template <class F> void each(int x0, int x1, int y0, int y1, F &&f)
+    // Calls f(x, y, pixel) for every pixel of the mark's box inside one tile.
+    template <class F> static void each(const Mark &m, float *t, int tx, int ty, F &&f)
     {
-        for (int ty = y0 / kTile; ty <= y1 / kTile; ++ty)
-            for (int tx = x0 / kTile; tx <= x1 / kTile; ++tx) {
-                float *t = tile(tx, ty);
-                const int ya = std::max(y0, ty * kTile), yb = std::min(y1, ty * kTile + kTile - 1);
-                const int xa = std::max(x0, tx * kTile), xb = std::min(x1, tx * kTile + kTile - 1);
-                for (int y = ya; y <= yb; ++y) {
-                    float *row = t + size_t(y - ty * kTile) * kTile * 4;
-                    for (int x = xa; x <= xb; ++x)
-                        f(x, y, row + (x - tx * kTile) * 4);
-                }
-            }
+        const int ya = std::max(m.y0, ty * kTile), yb = std::min(m.y1, ty * kTile + kTile - 1);
+        const int xa = std::max(m.x0, tx * kTile), xb = std::min(m.x1, tx * kTile + kTile - 1);
+        for (int y = ya; y <= yb; ++y) {
+            float *row = t + size_t(y - ty * kTile) * kTile * 4;
+            for (int x = xa; x <= xb; ++x)
+                f(x, y, row + (x - tx * kTile) * 4);
+        }
     }
 
     // Lays one premultiplied color (rgb already times its coverage `a`)
@@ -214,60 +237,193 @@ struct Canvas {
     // head), `radius` pixels thick, its edge soft over `soft` of the
     // radius. `rim` brightens the edge (bokeh); `halo` adds a wide faint
     // glow `haloRadius` pixels across (sparks).
-    void draw(P2 a, P2 b, float radius, float soft, const float rgb[3], float alpha, bool light, float rim, float halo,
-              float haloRadius)
+    void round(P2 a, P2 b, float radius, float soft, const float rgb[3], float alpha, bool light, float rim, float halo,
+               float haloRadius)
     {
         const float reach = std::max(radius + 1, halo > 0 ? haloRadius * 3 : 0.0f);
-        const int x0 = std::max(0, int(std::floor(std::min(a.x, b.x) - reach)));
-        const int x1 = std::min(w - 1, int(std::ceil(std::max(a.x, b.x) + reach)));
-        const int y0 = std::max(0, int(std::floor(std::min(a.y, b.y) - reach)));
-        const int y1 = std::min(h - 1, int(std::ceil(std::max(a.y, b.y) + reach)));
-        if (x0 > x1 || y0 > y1)
+        Mark m;
+        m.x0 = std::max(0, int(std::floor(std::min(a.x, b.x) - reach)));
+        m.x1 = std::min(w - 1, int(std::ceil(std::max(a.x, b.x) + reach)));
+        m.y0 = std::max(0, int(std::floor(std::min(a.y, b.y) - reach)));
+        m.y1 = std::min(h - 1, int(std::ceil(std::max(a.y, b.y) + reach)));
+        if (m.x0 > m.x1 || m.y0 > m.y1)
             return;
-        const P2 ab = b - a;
-        const float length2 = ab.x * ab.x + ab.y * ab.y;
-        const bool streak = length2 > 0.25f;
-        const float inner = radius * (1 - soft) - 0.5f, outer = radius + 0.5f;
-        each(x0, x1, y0, y1, [&](int x, int y, float *p) {
-            const P2 q{x + 0.5f, y + 0.5f};
-            const P2 aq = q - a;
-            const float t = streak ? clamp01((aq.x * ab.x + aq.y * ab.y) / length2) : 1.0f;
-            const P2 d = aq - ab * t;
-            const float dist = std::sqrt(d.x * d.x + d.y * d.y);
-            float cover = 1 - smooth(inner, outer, dist);
-            if (rim > 0)
-                cover *= 1 - rim + rim * smooth(radius * 0.5f, radius * 0.95f, dist);
-            if (streak)
-                cover *= 0.2f + 0.8f * t;
-            if (halo > 0)
-                cover += halo * std::exp(-0.5f * dist * dist / (haloRadius * haloRadius));
-            const float k = clamp01(cover * alpha);
-            if (k <= 0)
-                return;
-            if (light) {
-                p[0] += rgb[0] * k;
-                p[1] += rgb[1] * k;
-                p[2] += rgb[2] * k;
-                p[3] += k - p[3] * k;
-            } else {
-                p[0] = rgb[0] * k + p[0] * (1 - k);
-                p[1] = rgb[1] * k + p[1] * (1 - k);
-                p[2] = rgb[2] * k + p[2] * (1 - k);
-                p[3] = k + p[3] * (1 - k);
-            }
-        });
+        m.a = a;
+        m.b = b;
+        m.radius = radius;
+        m.soft = soft;
+        std::copy_n(rgb, 3, m.rgb);
+        m.alpha = alpha;
+        m.light = light;
+        m.rim = rim;
+        m.halo = halo;
+        m.haloRadius = haloRadius;
+        scratch.marks.push_back(m);
     }
 
     // The box a particle `radius` pixels round covers at `at`, inside the
     // frame; false when it is all outside (the particle is skipped).
-    bool box(P2 at, float radius, int *x0, int *x1, int *y0, int *y1) const { return box(at, radius, radius, x0, x1, y0, y1); }
-    bool box(P2 at, float rx, float ry, int *x0, int *x1, int *y0, int *y1) const
+    bool box(P2 at, float rx, float ry, Mark *m) const
     {
-        *x0 = std::max(0, int(std::floor(at.x - rx - 1)));
-        *x1 = std::min(w - 1, int(std::ceil(at.x + rx + 1)));
-        *y0 = std::max(0, int(std::floor(at.y - ry - 1)));
-        *y1 = std::min(h - 1, int(std::ceil(at.y + ry + 1)));
-        return *x0 <= *x1 && *y0 <= *y1;
+        m->x0 = std::max(0, int(std::floor(at.x - rx - 1)));
+        m->x1 = std::min(w - 1, int(std::ceil(at.x + rx + 1)));
+        m->y0 = std::max(0, int(std::floor(at.y - ry - 1)));
+        m->y1 = std::min(h - 1, int(std::ceil(at.y + ry + 1)));
+        return m->x0 <= m->x1 && m->y0 <= m->y1;
+    }
+
+    // Draws the marks: one after another over all their tiles when there is
+    // little to draw, else sorted onto the tiles they touch and the tiles
+    // drawn across the cores. Either way every pixel takes its particles in
+    // the order they were born, so the sums (and the picture) are the same
+    // to the bit.
+    template <class Draw> void drawMarks(Draw &&draw)
+    {
+        const std::vector<Mark> &marks = scratch.marks;
+        qint64 work = 0, refs = 0;
+        for (const Mark &m : marks) {
+            work += qint64(m.x1 - m.x0 + 1) * (m.y1 - m.y0 + 1);
+            refs += qint64(m.x1 / kTile - m.x0 / kTile + 1) * (m.y1 / kTile - m.y0 / kTile + 1);
+        }
+        // Past 16 million tile entries (64 MB of lists) the lists would cost
+        // more than they save.
+        if (work < 200000 || refs > (16 << 20) || QThread::idealThreadCount() <= 1) {
+            for (const Mark &m : marks)
+                for (int ty = m.y0 / kTile; ty <= m.y1 / kTile; ++ty)
+                    for (int tx = m.x0 / kTile; tx <= m.x1 / kTile; ++tx)
+                        draw(m, tile(tx, ty), tx, ty);
+            return;
+        }
+        std::vector<int> &end = scratch.binEnd, &binned = scratch.binned, &busy = scratch.busy;
+        const int tiles = tilesX * tilesY;
+        end.assign(size_t(tiles), 0);
+        for (const Mark &m : marks)
+            for (int ty = m.y0 / kTile; ty <= m.y1 / kTile; ++ty)
+                for (int tx = m.x0 / kTile; tx <= m.x1 / kTile; ++tx)
+                    ++end[size_t(ty) * tilesX + tx];
+        // Each tile's count becomes where its list starts; filling the lists
+        // moves it on to where the list ends.
+        busy.clear();
+        int at = 0;
+        for (int i = 0; i < tiles; ++i) {
+            const int n = end[size_t(i)];
+            end[size_t(i)] = at;
+            at += n;
+            if (n > 0) {
+                busy.push_back(i);
+                // Made here, so the store stays put while the threads draw;
+                // each is cleared by the thread drawing it.
+                tile(i % tilesX, i / tilesX, false);
+            }
+        }
+        binned.resize(size_t(refs));
+        for (int k = 0; k < int(marks.size()); ++k) {
+            const Mark &m = marks[size_t(k)];
+            for (int ty = m.y0 / kTile; ty <= m.y1 / kTile; ++ty)
+                for (int tx = m.x0 / kTile; tx <= m.x1 / kTile; ++tx)
+                    binned[size_t(end[size_t(ty) * tilesX + tx]++)] = k;
+        }
+        parallelFor(int(busy.size()), work, [&](int first, int last) {
+            for (int k = first; k < last; ++k) {
+                const int i = busy[size_t(k)], tx = i % tilesX, ty = i / tilesX;
+                float *t = scratch.store.data() + size_t(scratch.tileAt[size_t(i)]) * kTileFloats;
+                std::fill_n(t, kTileFloats, 0.0f);
+                for (int j = i > 0 ? end[size_t(i) - 1] : 0; j < end[size_t(i)]; ++j)
+                    draw(marks[size_t(binned[size_t(j)])], t, tx, ty);
+            }
+        });
+    }
+
+    // A round mark's pixels inside one tile.
+    static void drawRound(const Mark &m, float *pixels, int tx, int ty)
+    {
+        const P2 a = m.a, b = m.b;
+        const float radius = m.radius, soft = m.soft, alpha = m.alpha, rim = m.rim, halo = m.halo, haloRadius = m.haloRadius;
+        const float *rgb = m.rgb;
+        const bool light = m.light;
+        const P2 ab = b - a;
+        const float length2 = ab.x * ab.x + ab.y * ab.y;
+        const bool streak = length2 > 0.25f;
+        const float inner = radius * (1 - soft) - 0.5f, outer = radius + 0.5f;
+        const int ya = std::max(m.y0, ty * kTile), yb = std::min(m.y1, ty * kTile + kTile - 1);
+        const int xa = std::max(m.x0, tx * kTile), xb = std::min(m.x1, tx * kTile + kTile - 1);
+        // Without a halo nothing is drawn `outer` or further from the line
+        // (its cover there is exactly 0), so a streak's rows are walked only
+        // near the line, a pixel to spare each side: a long slanted streak
+        // of rain otherwise walks a box mostly empty.
+        const bool narrow = streak && halo <= 0;
+        const float near = outer + 1;
+        for (int y = ya; y <= yb; ++y) {
+            int x0 = xa, x1 = xb;
+            if (narrow) {
+                // The part of the line within `near` of this row, widened by `near`.
+                const float qy = y + 0.5f;
+                float lo, hi;
+                if (std::abs(ab.y) < 1e-6f) {
+                    if (std::abs(qy - a.y) > near)
+                        continue;
+                    lo = std::min(a.x, b.x);
+                    hi = std::max(a.x, b.x);
+                } else {
+                    float s0 = (qy - near - a.y) / ab.y, s1 = (qy + near - a.y) / ab.y;
+                    if (s0 > s1)
+                        std::swap(s0, s1);
+                    s0 = std::max(s0, 0.0f);
+                    s1 = std::min(s1, 1.0f);
+                    if (s0 > s1)
+                        continue;
+                    lo = std::min(a.x + ab.x * s0, a.x + ab.x * s1);
+                    hi = std::max(a.x + ab.x * s0, a.x + ab.x * s1);
+                }
+                x0 = std::max(x0, int(std::floor(lo - near)));
+                x1 = std::min(x1, int(std::ceil(hi + near)));
+            }
+            if (x0 > x1)
+                continue;
+            // A row in three passes, each pixel's arithmetic written as it
+            // always was (so the same bits): where it falls along the line
+            // and how far off it is, the halo's glow, then the coverage laid
+            // on. The first two have no branches and run several pixels at
+            // a time.
+            const int n = x1 - x0 + 1;
+            float along[kTile], dist[kTile], glow[kTile];
+            for (int i = 0; i < n; ++i) {
+                const P2 q{(x0 + i) + 0.5f, y + 0.5f};
+                const P2 aq = q - a;
+                const float t = streak ? clamp01((aq.x * ab.x + aq.y * ab.y) / length2) : 1.0f;
+                const P2 d = aq - ab * t;
+                along[i] = t;
+                dist[i] = std::sqrt(d.x * d.x + d.y * d.y);
+            }
+            if (halo > 0)
+                for (int i = 0; i < n; ++i)
+                    glow[i] = std::exp(-0.5f * dist[i] * dist[i] / (haloRadius * haloRadius));
+            float *p = pixels + size_t(y - ty * kTile) * kTile * 4 + (x0 - tx * kTile) * 4;
+            for (int i = 0; i < n; ++i, p += 4) {
+                // At `outer` or further the edge's smoothstep is exactly 1.
+                float cover = dist[i] >= outer ? 0.0f : 1 - smooth(inner, outer, dist[i]);
+                if (rim > 0)
+                    cover *= 1 - rim + rim * smooth(radius * 0.5f, radius * 0.95f, dist[i]);
+                if (streak)
+                    cover *= 0.2f + 0.8f * along[i];
+                if (halo > 0)
+                    cover += halo * glow[i];
+                const float k = clamp01(cover * alpha);
+                if (k <= 0)
+                    continue;
+                if (light) {
+                    p[0] += rgb[0] * k;
+                    p[1] += rgb[1] * k;
+                    p[2] += rgb[2] * k;
+                    p[3] += k - p[3] * k;
+                } else {
+                    p[0] = rgb[0] * k + p[0] * (1 - k);
+                    p[1] = rgb[1] * k + p[1] * (1 - k);
+                    p[2] = rgb[2] * k + p[2] * (1 - k);
+                    p[3] = k + p[3] * (1 - k);
+                }
+            }
+        }
     }
 
     QImage image()
@@ -275,30 +431,36 @@ struct Canvas {
         QImage out(w, h, QImage::Format_RGBA8888_Premultiplied);
         if (out.isNull())
             return out;
-        for (int y = 0; y < h; ++y) {
-            uchar *line = out.scanLine(y);
-            const int ty = y / kTile;
-            for (int tx = 0; tx < tilesX; ++tx) {
-                const int xa = tx * kTile, n = std::min(kTile, w - xa);
-                uchar *d = line + xa * 4;
-                const int slot = scratch.tileAt[size_t(ty) * tilesX + tx];
-                if (slot < 0) {
-                    std::memset(d, 0, size_t(n) * 4);
-                    continue;
-                }
-                const float *s = scratch.store.data() + size_t(slot) * kTileFloats + size_t(y - ty * kTile) * kTile * 4;
-                for (int x = 0; x < n; ++x, d += 4, s += 4) {
-                    const float r = clamp01(s[0]), g = clamp01(s[1]), b = clamp01(s[2]);
-                    // Added light can outshine its coverage; it stays a valid
-                    // premultiplied pixel by taking at least its brightest channel.
-                    const float a = std::max({clamp01(s[3]), r, g, b});
-                    d[0] = uchar(r * 255 + 0.5f);
-                    d[1] = uchar(g * 255 + 0.5f);
-                    d[2] = uchar(b * 255 + 0.5f);
-                    d[3] = uchar(a * 255 + 0.5f);
+        // Rows apart across the cores: a 4K frame is 8 million pixels to
+        // convert (and the new picture's memory to touch for the first time).
+        uchar *bits = out.bits();
+        const qsizetype stride = out.bytesPerLine();
+        parallelFor(h, qint64(w) * h, [&](int first, int last) {
+            for (int y = first; y < last; ++y) {
+                uchar *line = bits + y * stride;
+                const int ty = y / kTile;
+                for (int tx = 0; tx < tilesX; ++tx) {
+                    const int xa = tx * kTile, n = std::min(kTile, w - xa);
+                    uchar *d = line + xa * 4;
+                    const int slot = scratch.tileAt[size_t(ty) * tilesX + tx];
+                    if (slot < 0) {
+                        std::memset(d, 0, size_t(n) * 4);
+                        continue;
+                    }
+                    const float *s = scratch.store.data() + size_t(slot) * kTileFloats + size_t(y - ty * kTile) * kTile * 4;
+                    for (int x = 0; x < n; ++x, d += 4, s += 4) {
+                        const float r = clamp01(s[0]), g = clamp01(s[1]), b = clamp01(s[2]);
+                        // Added light can outshine its coverage; it stays a valid
+                        // premultiplied pixel by taking at least its brightest channel.
+                        const float a = std::max({clamp01(s[3]), r, g, b});
+                        d[0] = uchar(r * 255 + 0.5f);
+                        d[1] = uchar(g * 255 + 0.5f);
+                        d[2] = uchar(b * 255 + 0.5f);
+                        d[3] = uchar(a * 255 + 0.5f);
+                    }
                 }
             }
-        }
+        });
         return out;
     }
 };
@@ -517,35 +679,68 @@ std::shared_ptr<const SpriteSet> sharedSprite(const QString &path)
     return set;
 }
 
-// One sprite particle: the picture's longer side 2 x `radius` pixels, turned
-// by the angle (its cosine and sine), its colors times `tint` when tinting,
-// at `alpha`.
-void stampSprite(Canvas &canvas, const SpriteSet &set, P2 at, float radius, float cosA, float sinA, const float *tint,
-                 float alpha, bool light)
+// The smallest picture of a sprite at least as big as a particle `radius`
+// pixels round, and how many of its pixels make one of the frame's.
+struct SpriteFit {
+    const QImage *mip;
+    int mw, mh; // inside the clear border
+    float scale;
+};
+SpriteFit fitSprite(const SpriteSet &set, float radius)
 {
-    // The smallest picture at least as big as the particle.
     const float want = 2 * radius;
     size_t level = 0;
     while (level + 1 < set.mips.size()
            && std::max(set.mips[level + 1].width(), set.mips[level + 1].height()) - 2 >= want)
         ++level;
     const QImage &mip = set.mips[level];
-    const int mw = mip.width() - 2, mh = mip.height() - 2; // inside the clear border
-    const float scale = std::max(mw, mh) / want;
+    const int mw = mip.width() - 2, mh = mip.height() - 2;
+    return {&mip, mw, mh, std::max(mw, mh) / want};
+}
+
+// One sprite particle: the picture's longer side 2 x `radius` pixels, turned
+// by the angle (its cosine and sine), its colors times `tint` when tinting,
+// at `alpha`.
+void markSprite(Canvas &canvas, const SpriteSet &set, P2 at, float radius, float cosA, float sinA, const float *tint,
+                float alpha, bool light)
+{
+    const SpriteFit fit = fitSprite(set, radius);
     // Only the box the turned picture covers.
-    const float hw = mw / scale / 2, hh = mh / scale / 2;
+    const float hw = fit.mw / fit.scale / 2, hh = fit.mh / fit.scale / 2;
     const float ac = std::abs(cosA), as = std::abs(sinA);
-    int x0, x1, y0, y1;
-    if (!canvas.box(at, ac * hw + as * hh, as * hw + ac * hh, &x0, &x1, &y0, &y1))
+    Mark m;
+    if (!canvas.box(at, ac * hw + as * hh, as * hw + ac * hh, &m))
         return;
-    const uchar *bits = mip.constBits();
-    const qsizetype stride = mip.bytesPerLine();
+    m.kind = Mark::Picture;
+    m.picture = &set;
+    m.b = at;
+    m.radius = radius;
+    m.cosA = cosA;
+    m.sinA = sinA;
+    m.tinted = tint != nullptr;
+    if (tint)
+        std::copy_n(tint, 3, m.rgb);
+    m.alpha = alpha;
+    m.light = light;
+    canvas.scratch.marks.push_back(m);
+}
+
+void drawSprite(const Mark &m, float *t, int tx, int ty)
+{
+    const SpriteFit fit = fitSprite(*static_cast<const SpriteSet *>(m.picture), m.radius);
+    const P2 at = m.b;
+    const float cosA = m.cosA, sinA = m.sinA, scale = fit.scale, alpha = m.alpha;
+    const float *tint = m.tinted ? m.rgb : nullptr;
+    const bool light = m.light;
+    const int mw = fit.mw, mh = fit.mh;
+    const uchar *bits = fit.mip->constBits();
+    const qsizetype stride = fit.mip->bytesPerLine();
     // Picture coordinates with the border: its first real pixel's middle at 1.
     const float cx = (mw - 1) / 2.0f + 1, cy = (mh - 1) / 2.0f + 1;
     const float k = alpha / 255.0f;
     const float kr = k * (tint ? tint[0] : 1), kg = k * (tint ? tint[1] : 1), kb = k * (tint ? tint[2] : 1);
     const float ux = cosA * scale, vx = -sinA * scale, uy = sinA * scale, vy = cosA * scale;
-    canvas.each(x0, x1, y0, y1, [&](int x, int y, float *p) {
+    Canvas::each(m, t, tx, ty, [&](int x, int y, float *p) {
         const float dx = x + 0.5f - at.x, dy = y + 0.5f - at.y;
         const float u = ux * dx + uy * dy + cx, v = vx * dx + vy * dy + cy;
         if (!(u >= 0 && v >= 0 && u < mw + 1 && v < mh + 1))
@@ -564,14 +759,33 @@ void stampSprite(Canvas &canvas, const SpriteSet &set, P2 at, float radius, floa
 }
 
 // One shape particle from its stamp, `radius` pixels round, turned.
-void stampShape(Canvas &canvas, const Stamp &stamp, P2 at, float radius, float cosA, float sinA, const float rgb[3],
-                float alpha, bool light)
+void markShape(Canvas &canvas, const Stamp &stamp, P2 at, float radius, float cosA, float sinA, const float rgb[3],
+               float alpha, bool light)
 {
-    int x0, x1, y0, y1;
-    if (!canvas.box(at, radius, &x0, &x1, &y0, &y1))
+    Mark m;
+    if (!canvas.box(at, radius, radius, &m))
         return;
-    const float scale = stamp.radius / radius, middle = (stamp.size - 1) / 2.0f;
-    canvas.each(x0, x1, y0, y1, [&](int x, int y, float *p) {
+    m.kind = Mark::Shaped;
+    m.picture = &stamp;
+    m.b = at;
+    m.radius = radius;
+    m.cosA = cosA;
+    m.sinA = sinA;
+    std::copy_n(rgb, 3, m.rgb);
+    m.alpha = alpha;
+    m.light = light;
+    canvas.scratch.marks.push_back(m);
+}
+
+void drawShape(const Mark &m, float *t, int tx, int ty)
+{
+    const Stamp &stamp = *static_cast<const Stamp *>(m.picture);
+    const P2 at = m.b;
+    const float cosA = m.cosA, sinA = m.sinA, alpha = m.alpha;
+    const float *rgb = m.rgb;
+    const bool light = m.light;
+    const float scale = stamp.radius / m.radius, middle = (stamp.size - 1) / 2.0f;
+    Canvas::each(m, t, tx, ty, [&](int x, int y, float *p) {
         const float dx = x + 0.5f - at.x, dy = y + 0.5f - at.y;
         const float cover = stamp.at((cosA * dx + sinA * dy) * scale + middle, (-sinA * dx + cosA * dy) * scale + middle);
         const float k = clamp01(cover * alpha);
@@ -579,6 +793,21 @@ void stampShape(Canvas &canvas, const Stamp &stamp, P2 at, float radius, float c
             return;
         Canvas::put(p, rgb[0] * k, rgb[1] * k, rgb[2] * k, k, light);
     });
+}
+
+void drawMark(const Mark &m, float *t, int tx, int ty)
+{
+    switch (m.kind) {
+    case Mark::Round:
+        Canvas::drawRound(m, t, tx, ty);
+        break;
+    case Mark::Shaped:
+        drawShape(m, t, tx, ty);
+        break;
+    case Mark::Picture:
+        drawSprite(m, t, tx, ty);
+        break;
+    }
 }
 
 } // namespace
@@ -825,7 +1054,7 @@ QImage drawParticles(const Effect &e, const Context &c, QSize pixels)
         const P2 h{head.x * unit, head.y * unit};
         if (shape == Dot || shape == Streak || (shape == Sprite && !sprite)) {
             const P2 a{tail.x * unit, tail.y * unit};
-            canvas.draw(a, h, px, edge, rgb, alpha, n.light, type == Bokeh && shape == Dot ? 0.35f : 0.0f,
+            canvas.round(a, h, px, edge, rgb, alpha, n.light, type == Bokeh && shape == Dot ? 0.35f : 0.0f,
                         type == Sparks ? 0.4f : type == Dust ? 0.15f : 0.0f, px * 5 + 1);
             continue;
         }
@@ -840,15 +1069,16 @@ QImage drawParticles(const Effect &e, const Context &c, QSize pixels)
         if (shape == Sprite) {
             // A picture has clear space round what it shows, so it is drawn
             // half again a dot's size to read about as big.
-            stampSprite(canvas, *sprite, h, px * 1.5f, cosA, sinA, spriteTint ? rgb : nullptr, alpha, n.light);
+            markSprite(canvas, *sprite, h, px * 1.5f, cosA, sinA, spriteTint ? rgb : nullptr, alpha, n.light);
             continue;
         }
         const int key = ((shape - Square) * kSizeSteps + sizeStep(px)) * kSoftSteps + int(std::lround(edge * (kSoftSteps - 1)));
         std::shared_ptr<const Stamp> &stamp = stamps[size_t(key)];
         if (!stamp)
             stamp = sharedStamp(key);
-        stampShape(canvas, *stamp, h, px, cosA, sinA, rgb, alpha, n.light);
+        markShape(canvas, *stamp, h, px, cosA, sinA, rgb, alpha, n.light);
     }
+    canvas.drawMarks(drawMark);
     return canvas.image();
 }
 
