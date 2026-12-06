@@ -680,12 +680,12 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 
 *Source: Adobe "Overview of text-based editing", "Create a sequence with Paper Edit" (26.5), "Edit transcripts", "Remove all instances of one speaker"*
 
-- [ ] 528. **Paper Edit** (26.5): pick sentences or parts of sentences in a transcript and build a rough cut
-- [ ] 529. Paper Edit multiple selections from different parts of the transcript
-- [ ] 530. Paper Edit panel shows the selected text and the total selected duration
-- [ ] 531. Paper Edit Clear button
-- [ ] 532. Paper Edit Preview of the selection before building
-- [ ] 533. Paper Edit "Create new sequence" from the selection
+- [x] 528. **Paper Edit** (26.5): pick sentences or parts of sentences in a transcript and build a rough cut — *(A1Edit: Transcript tab > Paper Edit: pick words or sentences and Add Selection, then Create Sequence)*
+- [x] 529. Paper Edit multiple selections from different parts of the transcript — *(A1Edit: picks from anywhere in the transcript, kept in the order picked, each removable)*
+- [x] 530. Paper Edit panel shows the selected text and the total selected duration — *(A1Edit: the panel lists each pick's text and length and the total duration)*
+- [x] 531. Paper Edit Clear button — *(A1Edit: Clear)*
+- [x] 532. Paper Edit Preview of the selection before building — *(A1Edit: Preview plays the picks in order on the Program monitor; any stop ends it)*
+- [x] 533. Paper Edit "Create new sequence" from the selection — *(A1Edit: Create Sequence: every track cut at the picks' edges, laid end to end in a new sequence (Timeline::sequenceFromRanges), one undo step; 100 picks over 500 clips well under a frame)*
 - [ ] 534. **Source transcripts**: transcribe a clip from the Project panel and read it in the Text panel
 - [ ] 535. Select text in a source transcript and Insert or Overwrite that range into the sequence
 - [ ] 536. Set In and Out on the Source Monitor by selecting transcript text

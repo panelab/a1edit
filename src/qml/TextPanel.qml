@@ -123,6 +123,51 @@ Item {
         }
         function selectedHits() { return selCount > 0 && selTo < allWords.length ? [{ start: allWords[selFrom].start, end: allWords[selTo].end }] : [] }
         function setCensorList(list) { prefs.set("censoredWords", list.map(w => String(w).trim()).filter(w => w !== "")) }
+        // Paper Edit (Premiere 26.5): stretches of the transcript picked one
+        // after another, {start, end, text}, built into a new sequence.
+        property bool paperEdit: false
+        property var paperPicks: []
+        readonly property int paperFrames: paperPicks.reduce((n, p) => n + p.end - p.start, 0)
+        function addPaperPick() {
+            if (selCount === 0 || selTo >= allWords.length)
+                return
+            const text = allWords.slice(selFrom, selTo + 1).map(w => w.text.trim()).join(" ")
+            paperPicks = paperPicks.concat([{ start: allWords[selFrom].start, end: allWords[selTo].end, text: text }])
+            selAnchor = selEnd = -1
+        }
+        // Preview plays the picks in order: the playhead jumps to the next
+        // pick as it passes the end of one; any stop ends it.
+        property int paperPreviewAt: -1
+        function previewPaper() {
+            if (paperPicks.length === 0)
+                return
+            paperPreviewAt = 0
+            program.seek(paperPicks[0].start)
+            program.play()
+        }
+        Connections {
+            target: program
+            enabled: transcriptView.paperPreviewAt >= 0
+            function onPositionChanged() {
+                const v = transcriptView, pick = v.paperPicks[v.paperPreviewAt]
+                if (!pick || program.position < pick.end)
+                    return
+                if (v.paperPreviewAt + 1 >= v.paperPicks.length) {
+                    v.paperPreviewAt = -1
+                    program.pause()
+                    return
+                }
+                v.paperPreviewAt++
+                program.seek(v.paperPicks[v.paperPreviewAt].start)
+            }
+            function onPlayingChanged() { if (!program.playing) transcriptView.paperPreviewAt = -1 }
+        }
+        function createPaperSequence() {
+            const id = timeline.sequenceFromRanges(paperPicks.map(p => [p.start, p.end]), "")
+            if (id > 0)
+                timeline.openSequence(id)
+            return id
+        }
         // Speaker filter: "" every speaker, else one speaker's key.
         property string speakerFilter: ""
         readonly property var speakerList: { transcriptView.stamp; transcriber.revision; return panel.tab === 0 ? transcriptTools.speakers() : [] }
@@ -239,6 +284,14 @@ Item {
                 model: [qsTr("This Sequence"), qsTr("All Media")]
                 currentIndex: transcriptView.searchMedia ? 1 : 0
                 onActivated: (index) => transcriptView.searchMedia = index === 1
+            }
+            PButton {
+                objectName: "paperEditToggle"
+                compact: true
+                text: qsTr("Paper Edit")
+                primary: transcriptView.paperEdit
+                enabled: transcriptView.lines.length > 0
+                onClicked: transcriptView.paperEdit = !transcriptView.paperEdit
             }
             PButton {
                 objectName: "transcriptCut"
@@ -461,6 +514,77 @@ Item {
                 iconSize: 10
                 tip: qsTr("Clear Preview")
                 onClicked: transcriptTools.clearPreview()
+            }
+        }
+        // Paper Edit: the picks in order with their text and length, the
+        // total, and Clear, Preview and Create Sequence.
+        ColumnLayout {
+            objectName: "paperEditPanel"
+            visible: transcriptView.paperEdit
+            Layout.fillWidth: true
+            Layout.leftMargin: 6
+            Layout.rightMargin: 6
+            Layout.maximumHeight: 220
+            spacing: 4
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Text {
+                    text: qsTr("Paper Edit: %n pick(s), %1", "", transcriptView.paperPicks.length).arg(timeline.timecode(transcriptView.paperFrames))
+                    color: Style.text
+                    font.pixelSize: Style.body
+                    font.features: { "tnum": 1 }
+                }
+                Item { Layout.fillWidth: true }
+                PButton { objectName: "paperAdd"; compact: true; text: qsTr("Add Selection"); enabled: transcriptView.selCount > 0; onClicked: transcriptView.addPaperPick() }
+                PButton { objectName: "paperClear"; compact: true; text: qsTr("Clear"); enabled: transcriptView.paperPicks.length > 0; onClicked: { transcriptView.paperPicks = []; transcriptView.paperPreviewAt = -1 } }
+                PButton {
+                    objectName: "paperPreview"
+                    compact: true
+                    text: transcriptView.paperPreviewAt >= 0 ? qsTr("Stop") : qsTr("Preview")
+                    enabled: transcriptView.paperPicks.length > 0
+                    onClicked: transcriptView.paperPreviewAt >= 0 ? program.pause() : transcriptView.previewPaper()
+                }
+                PButton { objectName: "paperCreate"; compact: true; primary: true; text: qsTr("Create Sequence"); enabled: transcriptView.paperPicks.length > 0; onClicked: transcriptView.createPaperSequence() }
+            }
+            ListView {
+                objectName: "paperPickList"
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(contentHeight, 180)
+                clip: true
+                model: transcriptView.paperPicks.length
+                boundsBehavior: Flickable.StopAtBounds
+                delegate: Rectangle {
+                    id: pickRow
+                    required property int index
+                    readonly property var pick: transcriptView.paperPicks[index] || ({ start: 0, end: 0, text: "" })
+                    width: ListView.view.width
+                    height: pickText.contentHeight + 10
+                    color: transcriptView.paperPreviewAt === index ? Qt.alpha(Style.accent, 0.18) : index % 2 ? Style.panelAlt : "transparent"
+                    Text {
+                        x: 6; y: 5; width: 70
+                        text: timeline.timecode(pickRow.pick.end - pickRow.pick.start)
+                        color: Style.textDim
+                        font.pixelSize: Style.small
+                        font.features: { "tnum": 1 }
+                    }
+                    Text {
+                        id: pickText
+                        x: 80; y: 5
+                        width: parent.width - x - 28
+                        text: pickRow.pick.text
+                        wrapMode: Text.Wrap
+                        color: Style.text
+                        font.pixelSize: Style.body
+                    }
+                    MouseArea { anchors.fill: parent; onClicked: program.seek(pickRow.pick.start) }
+                    IconButton {
+                        anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                        icon: "close"; iconSize: 9
+                        tip: qsTr("Remove from Paper Edit")
+                        onClicked: transcriptView.paperPicks = transcriptView.paperPicks.filter((p, i) => i !== pickRow.index)
+                    }
+                }
             }
         }
         // All Media: the lines in every clip's transcript that match; click

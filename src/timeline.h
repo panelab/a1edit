@@ -257,6 +257,11 @@ public:
     // Make Subsequence (Shift+U): the selected clips copied into a new
     // sequence; the open one doesn't change.
     Q_INVOKABLE int makeSubsequence();
+    // Paper Edit's Create Sequence: the stretches of this sequence in
+    // `ranges` ([[start, end]...] or [{start, end}...] frames, in the order
+    // given) laid end to end in a new sequence, every track's clips cut at
+    // the edges; this one doesn't change. The new sequence's id, or 0.
+    Q_INVOKABLE int sequenceFromRanges(const QVariantList &ranges, const QString &name = QString());
     // Clip > Video Options. Add Frame Hold turns the video from the playhead
     // on into a hold of that frame; Insert Frame Hold Segment opens a gap
     // (two seconds unless told) holding it; Set to Frame Size scales the
