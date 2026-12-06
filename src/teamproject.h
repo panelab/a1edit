@@ -3,6 +3,7 @@
 #include <QFileSystemWatcher>
 #include <QJsonObject>
 #include <QObject>
+#include <QSet>
 #include <QTimer>
 #include <QVariantList>
 
@@ -110,7 +111,19 @@ private:
     // (never shared), so a renamed author keeps their locks and two people
     // with one name or login don't share them.
     QString m_member;
-    bool m_versionMetaMissing = false; // a version's notes weren't written yet: read again
+    bool m_versionMetaMissing = false;
+    // A scan of the team folder, made on a worker by the poll and the watch.
+    struct Scan {
+        QString folder;
+        int latest = 0;
+        QSet<int> present;
+        QVariantMap locks;
+        QHash<int, QVariantMap> metas;
+    };
+    static Scan scanFolder(const QString &folder, const QSet<int> &known);
+    void applyScan(const Scan &scan);
+    void refreshLater();
+    bool m_scanning = false, m_rescan = false; // a version's notes weren't written yet: read again
     mutable QJsonObject m_versionJson;
     // Writes `json`, based on team version `base`, over the open project's
     // file and reopens it; checks it loads first and keeps the old file if not.

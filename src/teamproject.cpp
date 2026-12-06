@@ -172,8 +172,8 @@ TeamProject::TeamProject(Project *project, QObject *parent) : QObject(parent), m
         },
         [this](const QJsonValue &value) { loadSection(value); });
     m_poll.setInterval(4000);
-    connect(&m_poll, &QTimer::timeout, this, &TeamProject::refresh);
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &TeamProject::refresh);
+    connect(&m_poll, &QTimer::timeout, this, &TeamProject::refreshLater);
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &TeamProject::refreshLater);
     m_liveTimer.setSingleShot(true);
     connect(&m_liveTimer, &QTimer::timeout, this, &TeamProject::liveSave);
     // outgoing() is worked out once per change, not on every read.
@@ -328,23 +328,77 @@ void TeamProject::watch()
     m_poll.start();
 }
 
-void TeamProject::refresh()
+// What the team folder holds now: the newest version, the sequence locks,
+// and the notes of versions not read before (any thread).
+TeamProject::Scan TeamProject::scanFolder(const QString &folder, const QSet<int> &known)
 {
-    if (!shared())
-        return;
-    const QDir versionsDir(QDir(m_folder).filePath("versions"));
-    int latest = 0;
-    for (const QString &file : versionsDir.entryList({"*.a1edit"}, QDir::Files))
-        latest = std::max(latest, QFileInfo(file).completeBaseName().toInt());
-    QVariantMap locks;
-    for (const QFileInfo &file : QDir(QDir(m_folder).filePath("locks")).entryInfoList({"seq-*.json"}, QDir::Files)) {
+    Scan scan;
+    scan.folder = folder;
+    const QDir versionsDir(QDir(folder).filePath("versions"));
+    for (const QString &file : versionsDir.entryList({"*.a1edit"}, QDir::Files)) {
+        const int n = QFileInfo(file).completeBaseName().toInt();
+        scan.latest = std::max(scan.latest, n);
+        scan.present.insert(n);
+    }
+    for (const QFileInfo &file : QDir(QDir(folder).filePath("locks")).entryInfoList({"seq-*.json"}, QDir::Files)) {
         QVariantMap o = readJson(file.absoluteFilePath()).toVariantMap();
         // Being written or unreadable: still a lock (it was read as none,
         // so a teammate's locked sequence could be shared over).
         if (o.value("author").toString().isEmpty())
             o.insert("author", tr("someone"));
-        locks.insert(file.completeBaseName().mid(4), o);
+        scan.locks.insert(file.completeBaseName().mid(4), o);
     }
+    for (const int n : std::as_const(scan.present))
+        if (!known.contains(n))
+            scan.metas.insert(n, readJson(versionsDir.filePath(QString("%1.json").arg(n, 6, 10, QChar('0')))).toVariantMap());
+    return scan;
+}
+
+void TeamProject::refresh()
+{
+    if (!shared())
+        return;
+    QSet<int> known;
+    if (m_versionMetaFolder == m_folder)
+        for (auto it = m_versionMeta.cbegin(); it != m_versionMeta.cend(); ++it)
+            known.insert(it.key());
+    applyScan(scanFolder(m_folder, known));
+}
+
+void TeamProject::refreshLater()
+{
+    // The poll and the folder watch: the listing and lock reads on a worker
+    // (a slow network or synced folder stalled the window every 4 s).
+    if (!shared())
+        return;
+    if (m_scanning) {
+        m_rescan = true;
+        return;
+    }
+    m_scanning = true;
+    QSet<int> known;
+    if (m_versionMetaFolder == m_folder)
+        for (auto it = m_versionMeta.cbegin(); it != m_versionMeta.cend(); ++it)
+            known.insert(it.key());
+    QPointer<TeamProject> self(this);
+    ioPool()->start([self, folder = m_folder, known] {
+        const Scan scan = scanFolder(folder, known);
+        QMetaObject::invokeMethod(qApp, [self, scan] {
+            if (!self)
+                return;
+            self->m_scanning = false;
+            if (scan.folder == self->m_folder && self->shared())
+                self->applyScan(scan);
+            if (std::exchange(self->m_rescan, false))
+                self->refreshLater();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void TeamProject::applyScan(const Scan &scan)
+{
+    const int latest = scan.latest;
+    const QVariantMap &locks = scan.locks;
     // Also when a listed version's notes were missing (a peer writes them
     // just after the version): they're read again until they arrive.
     const bool newVersions = latest != m_latest || m_versions.isEmpty() || m_versionMetaMissing;
@@ -353,27 +407,22 @@ void TeamProject::refresh()
     const bool changed = newVersions || locks != m_locks;
     m_latest = latest;
     m_locks = locks;
+    if (m_versionMetaFolder != m_folder) {
+        m_versionMeta.clear();
+        m_versionMetaFolder = m_folder;
+    }
+    // Published versions never change: each one's notes are read once.
+    for (auto it = scan.metas.cbegin(); it != scan.metas.cend(); ++it)
+        if (!it.value().isEmpty()) // written just after the version: maybe not there yet
+            m_versionMeta.insert(it.key(), it.value());
+        else
+            m_versionMetaMissing = true;
     if (newVersions) {
         QVariantList list;
         for (int n = latest; n >= 1; --n) {
-            // Published versions never change: each one's notes are read
-            // once (every version's were read again whenever one arrived).
-            QVariantMap meta;
-            if (const auto known = m_versionMeta.constFind(n); known != m_versionMeta.constEnd() && m_versionMetaFolder == m_folder) {
-                meta = *known;
-            } else {
-                if (!QFileInfo::exists(versionFile(m_folder, n)))
-                    continue;
-                meta = readJson(versionsDir.filePath(QString("%1.json").arg(n, 6, 10, QChar('0')))).toVariantMap();
-                if (m_versionMetaFolder != m_folder) {
-                    m_versionMeta.clear();
-                    m_versionMetaFolder = m_folder;
-                }
-                if (!meta.isEmpty()) // written just after the version: maybe not there yet
-                    m_versionMeta.insert(n, meta);
-                else
-                    m_versionMetaMissing = true;
-            }
+            if (!scan.present.contains(n))
+                continue;
+            QVariantMap meta = m_versionMeta.value(n);
             meta.insert("version", n);
             if (!meta.contains("author"))
                 meta.insert("author", tr("Unknown"));
