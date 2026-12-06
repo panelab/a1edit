@@ -215,6 +215,8 @@ public:
         const int sequenceId = id.section('/', 0, 0).toInt();
         const qint64 us = id.section('/', 1, 1).toLongLong();
         const QString mode = id.section('/', 2, 2);
+        if (size.width() <= 0)
+            size = QSize(id.section('/', 4, 4).toInt(), 0);
         QPointer<SequenceThumbResponse> self(this);
         backgroundPool()->start([self, sequenceId, us, mode, size] {
             becomeBackgroundThread();
@@ -296,6 +298,19 @@ QImage SequenceThumbProvider::render(int sequenceId, qint64 us, const QString &m
         }
     } else if (state->multicam && mode == "camera1" && !angles.isEmpty()) {
         painter.drawImage(QPoint(0, 0), Compositor::flatten(compositor.layers(alone(angles.first()), frame, scale), size));
+    } else if (mode.startsWith("clip")) {
+        // The Clip Grid: one clip alone with its grade (its own operations,
+        // its Custom Groups' and the Sequence Style's), on black.
+        const int clipId = mode.mid(4).toInt();
+        SequenceSet copy = scene;
+        TimelineState &s = copy.sequences[sequenceId];
+        s.clips.removeIf([clipId](const Clip &c) { return c.id != clipId; });
+        if (!s.clips.isEmpty()) {
+            s.clips.first().enabled = true;
+            if (s.validTrack(s.clips.first().track))
+                s.tracks[s.clips.first().track].hidden = false;
+        }
+        painter.drawImage(QPoint(0, 0), Compositor::flatten(compositor.layers(copy, frame, scale), size));
     } else {
         painter.drawImage(QPoint(0, 0), Compositor::flatten(compositor.layers(scene, frame, scale), size));
     }

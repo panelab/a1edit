@@ -650,7 +650,10 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
         return;
     }
     const bool format = next.fpsNum != m_state.fpsNum || next.fpsDen != m_state.fpsDen || next.width != m_state.width
-                        || next.height != m_state.height;
+                        || next.height != m_state.height
+                        // a first HDR clip's color setup (and its undo)
+                        || next.settings.workingColorSpace != m_state.settings.workingColorSpace
+                        || next.settings.colorFromClip != m_state.settings.colorFromClip;
     const bool tracksDiffer = next.tracks != m_state.tracks || next.submixes != m_state.submixes;
 
     QHash<int, int> nextRows;
@@ -1375,7 +1378,7 @@ QVariantList Timeline::tracks() const
                                 {"locked", t.locked}, {"volume", t.volume}, {"pan", t.pan}, {"height", t.height},
                                 {"surroundY", t.surroundY}, {"center", t.center}, {"lfe", t.lfe},
                                 {"routes", [&t] { QVariantList r; for (int v : t.routes) r.append(v); return r; }()},
-                                {"syncLock", t.syncLock}, {"keyframes", t.keyframes}, {"empty", [&] {
+                                {"syncLock", t.syncLock}, {"styleOmit", t.styleOmit}, {"keyframes", t.keyframes}, {"empty", [&] {
                                      for (const Clip &clip : m_state.clips)
                                          if (clip.track == track)
                                              return false;
@@ -2187,6 +2190,7 @@ QVariantList Timeline::placeMedia(const QString &path, qint64 frame, int track, 
         }
     }
     const bool wasEmpty = m_state.clips.isEmpty();
+    const QString spaceBefore = m_state.settings.workingColorSpace;
     QList<int> ids;
     // Set to Frame Size: the scale that fits the media in the frame, put on
     // the clip's Motion > Scale with the renderer's own fitting off.
@@ -2262,6 +2266,8 @@ QVariantList Timeline::placeMedia(const QString &path, qint64 frame, int track, 
         emit message(tr("Nothing was placed: the target tracks are locked."));
         return {};
     }
+    if (wasEmpty && m_state.settings.workingColorSpace != spaceBefore && !m_state.settings.colorFromClip.isEmpty())
+        emit colorSetupFromClip(m_state.settings.colorFromClip, m_state.settings.workingColorSpace);
     if (wasEmpty && m_prefs.mismatchWarning && m_state.formatSet && info.hasVideo && !info.isStill && info.width > 0
         && (info.width != m_state.width || info.height != m_state.height
             || (info.fpsNum > 0 && qint64(info.fpsNum) * m_state.fpsDen != qint64(m_state.fpsNum) * info.fpsDen)))
@@ -6969,6 +6975,8 @@ int Timeline::addColorMask(int id, int adjustment, int kind, qint64 frame, doubl
     const Clip *clip = m_state.find(id);
     if (!clip || adjustment < 0 || adjustment >= clip->effects.size() || clip->effects[adjustment].type != "colorMode")
         return -1;
+    if (refuseLevelOperation(id, adjustment, tr("masked")))
+        return -1;
     const QVector<int> existing = effects::adjustmentMasks(clip->effects, adjustment);
     if (existing.size() >= layerfx::kMaxAdjustMasks) {
         emit message(tr("An Adjustment takes up to %1 masks.").arg(layerfx::kMaxAdjustMasks));
@@ -7174,10 +7182,28 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
     return true;
 }
 
+// Color Mode's rule: only Clip operations are keyframed, masked and
+// tracked; a Custom Group's or the Sequence's apply as they stand. Says so
+// and is true for a color operation at those levels. (Older projects'
+// keyframes and masks there still play.)
+bool Timeline::refuseLevelOperation(int id, int index, const QString &what)
+{
+    if (id != TimelineState::kStyleClip && !TimelineState::isGroupClip(id))
+        return false;
+    const Clip *clip = m_state.find(id);
+    if (!clip || index < 0 || index >= clip->effects.size()
+        || (clip->effects[index].type != "colorMode" && clip->effects[index].type != "colorStyle"))
+        return false;
+    emit message(tr("Only Clip operations can be %1. Move the operation to the Clip level first.").arg(what));
+    return true;
+}
+
 bool Timeline::setAnimated(int id, int index, const QString &key, bool animated, qint64 frame)
 {
     const Clip *clip = m_state.find(id);
     if (!clip)
+        return false;
+    if (animated && refuseLevelOperation(id, index, tr("keyframed")))
         return false;
     const double time = keyTime(*clip, frame);
     return edit(animated ? tr("Toggle Animation On") : tr("Toggle Animation Off"),
@@ -7188,6 +7214,8 @@ bool Timeline::toggleKey(int id, int index, const QString &key, qint64 frame)
 {
     const Clip *clip = m_state.find(id);
     if (!clip)
+        return false;
+    if (refuseLevelOperation(id, index, tr("keyframed")))
         return false;
     const double time = keyTime(*clip, frame);
     return edit(tr("Keyframe"), [&](TimelineState &state) { state.toggleKey(id, index, key, time); });
@@ -8290,6 +8318,10 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
             adjustmentAt = i;
             if (!shown.isEmpty())
                 shown = tr("Adjustment (%1)").arg(shown);
+        } else if (effect.type == "colorStyle") {
+            adjustmentAt = i;
+            if (!shown.isEmpty())
+                shown = tr("Style (%1)").arg(shown);
         }
         effectList.append(QVariantMap{{"index", i}, {"type", effect.type}, {"name", shown.isEmpty() ? def->name : shown},
                                       {"adjustment", effect.type == "colorMask" ? adjustmentAt : -1},

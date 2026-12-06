@@ -452,6 +452,9 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     put(u.fx11, layer.silhouetteColor.redF(), layer.silhouetteColor.greenF(), layer.silhouetteColor.blueF(), sp.fields);
     put(u.fx12, layer.toneMap.method, layer.toneMap.gain, layer.toneMap.contrast, layer.toneMap.knee);
     put(u.fx13, layer.toneMap.highlightSat, layer.toneMap.gamutCompress ? 1 : 0, c.vignetteRound, 0);
+    put(u.fx14, c.styleVigX, c.styleVigY, c.styleVigAngle, c.styleVigAspect);
+    put(u.fx15, c.styleVig, c.styleVigSize, c.styleVigFeather, c.styleVigRound);
+    put(u.fx16, c.styleVigColor, c.styleVigSoftness, c.styleVigOpacity, 0);
     // Several masks, like a polygon or path, are drawn on the CPU (red) and
     // sampled; inverted and faded already, so the shader takes them as is.
     const bool severalMasks = layer.maskShape > 0 && !layer.maskMore.empty();

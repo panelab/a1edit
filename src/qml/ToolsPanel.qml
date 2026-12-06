@@ -49,7 +49,7 @@ Rectangle {
         maskHsl: { icon: "maskHsl", tip: qsTr("HSL Mask Tool: click a color in the Program Monitor"), key: "" },
         maskLuma: { icon: "maskLuma", tip: qsTr("Luminance Mask Tool: click a brightness in the Program Monitor"), key: "" }
     })
-    readonly property var baseGroups: Ui.workspace === "color"
+    readonly property var baseGroups: Ui.workspaceMode === "color"
         ? [["select"], ["maskObject", "maskEllipse", "maskRect", "maskPen", "maskHsl", "maskLuma"], ["hand", "zoom"]]
         : [["select"], ["trackForward", "trackBackward"], ["ripple", "roll", "rateStretch"],
            ["razor", "spectralRepair"], ["slip", "slide"], ["pen"], ["rectangle", "ellipse", "polygon"],

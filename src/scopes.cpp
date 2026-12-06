@@ -194,7 +194,11 @@ QVariantMap ScopeSource::levelsOf(const QImage &frame)
         }
         return 1.0;
     };
-    return {{"low", point(0.005)}, {"high", point(0.995)}, {"median", point(0.5)}};
+    // Color Mode's analyzed zones: the Shadows weight is half at the 25 %
+    // luma point and the Highlights weight half at the 75 % point.
+    const double p25 = point(0.25), p75 = point(0.75);
+    return {{"low", point(0.005)}, {"high", point(0.995)}, {"median", point(0.5)},
+            {"shadowZone", std::clamp(2 * p25, 0.1, 0.9)}, {"highlightZone", std::clamp(2 * p75 - 1, 0.1, 0.9)}};
 }
 
 // ---- Plots ---------------------------------------------------------------------
@@ -234,6 +238,48 @@ void ScopeItem::weights(const QString &colorspace, float &kr, float &kb)
         kr = 0.2126f;
         kb = 0.0722f;
     }
+}
+
+QImage ScopeItem::texture(const QImage &frame, const Options &options)
+{
+    // The Texture HUD: how much fine detail each column holds. Each pixel's
+    // detail is its luma's difference from the mean of its four neighbours
+    // (a Laplacian), plotted like a waveform with no detail at the bottom
+    // and edges at the top, so Texture and Sharpness visibly lift the
+    // trace. One pass over two luma rows at a time.
+    if (frame.width() < 3 || frame.height() < 3)
+        return {};
+    const int w = frame.width(), h = frame.height(), rowsN = 256;
+    float kr, kb;
+    weights(options.colorspace, kr, kb);
+    const float kg = 1 - kr - kb;
+    std::vector<float> luma(size_t(w) * h);
+    for (int y = 0; y < h; ++y) {
+        const uchar *line = frame.constScanLine(y);
+        float *out = luma.data() + size_t(y) * w;
+        for (int x = 0; x < w; ++x)
+            out[x] = (kr * line[x * 4] + kg * line[x * 4 + 1] + kb * line[x * 4 + 2]) / 255.0f;
+    }
+    std::vector<int> counts(size_t(w) * rowsN, 0);
+    for (int y = 1; y < h - 1; ++y) {
+        const float *up = luma.data() + size_t(y - 1) * w, *at = up + w, *down = at + w;
+        for (int x = 1; x < w - 1; ++x) {
+            const float d = std::abs(at[x] - 0.25f * (at[x - 1] + at[x + 1] + up[x] + down[x]));
+            // 0..0.25 fills the height: a hard black-white edge is 0.25.
+            const int row = rowsN - 1 - std::min(rowsN - 1, int(d * 4 * (rowsN - 1) + 0.5f));
+            ++counts[size_t(row) * w + x];
+        }
+    }
+    QImage plot(w, rowsN, QImage::Format_RGB32);
+    const float scale = float(options.brightness) * 40.0f / std::max(1, h);
+    for (int y = 0; y < rowsN; ++y) {
+        QRgb *out = reinterpret_cast<QRgb *>(plot.scanLine(y));
+        for (int x = 0; x < w; ++x) {
+            const float v = glow(counts[size_t(y) * w + x], scale);
+            out[x] = qRgb(int(v * 255), int(v * 200), int(v * 120));
+        }
+    }
+    return plot;
 }
 
 QImage ScopeItem::waveform(const QImage &frame, bool rgb, double brightness)
@@ -557,6 +603,43 @@ void ScopeItem::setClamp(bool on)
     rebuild();
 }
 
+void ScopeItem::setOverlayOpacity(double value)
+{
+    value = std::clamp(value, 0.0, 1.0);
+    if (std::abs(value - m_options.overlay) < 1e-6)
+        return;
+    m_options.overlay = value;
+    emit optionsChanged();
+    rebuild();
+}
+
+void ScopeItem::setHueAngles(bool on)
+{
+    if (on == m_options.hueAngles)
+        return;
+    m_options.hueAngles = on;
+    emit optionsChanged();
+    rebuild();
+}
+
+void ScopeItem::setMinMax(bool on)
+{
+    if (on == m_options.minMax)
+        return;
+    m_options.minMax = on;
+    emit optionsChanged();
+    rebuild();
+}
+
+void ScopeItem::setReferenceWhite(double level)
+{
+    if (std::abs(level - m_options.referenceWhite) < 1e-6)
+        return;
+    m_options.referenceWhite = level;
+    emit optionsChanged();
+    rebuild();
+}
+
 ScopeItem::Plot ScopeItem::compute(const Request &request)
 {
     ++ScopeSource::s_plots;
@@ -579,10 +662,30 @@ ScopeItem::Plot ScopeItem::compute(const Request &request)
         plot.options = built; // the labels name the columns drawn: Y Cb Cr here
     } else if (mode == "vectorscope" || mode == "vectorscopeHls") {
         plot.image = vectorscope(frame, mode == "vectorscopeHls", options);
+    } else if (mode == "texture") {
+        plot.image = texture(frame, options);
     } else {
         const QString type = mode == "waveformRgb" ? "rgb" : mode == "waveformYc" ? "yc"
                            : mode == "waveformYcNoChroma" ? "ycNoChroma" : "luma";
         plot.image = waveform(frame, type, options);
+    }
+    // The darkest and brightest luma, for the HUD's Min and Max lines.
+    if (options.minMax && !frame.isNull() && mode != "histogram" && mode != "texture" && mode != "vectorscope" && mode != "vectorscopeHls") {
+        float kr, kb;
+        weights(options.colorspace, kr, kb);
+        const float kg = 1 - kr - kb;
+        const QImage rgb = frame.format() == QImage::Format_RGB32 || frame.format() == QImage::Format_ARGB32 ? frame : frame.convertToFormat(QImage::Format_RGB32);
+        float lo = 1, hi = 0;
+        for (int y = 0; y < rgb.height(); ++y) {
+            const QRgb *line = reinterpret_cast<const QRgb *>(rgb.constScanLine(y));
+            for (int x = 0; x < rgb.width(); ++x) {
+                const float l = (kr * qRed(line[x]) + kg * qGreen(line[x]) + kb * qBlue(line[x])) / 255.0f;
+                lo = std::min(lo, l);
+                hi = std::max(hi, l);
+            }
+        }
+        plot.minLevel = lo;
+        plot.maxLevel = hi;
     }
     if (!plot.image.isNull() && request.device.isValid() && !request.size.isEmpty()) {
         // The finished picture, drawn as the item's own paint would be:
@@ -691,6 +794,8 @@ void ScopeItem::paintGraticule(QPainter *painter, const QRectF &area, const Plot
     const double span = rows.top - rows.bottom;
     auto yFor = [&](double level) { return area.top() + area.height() * (rows.top - level) / span; };
     const int lowest = plot.options.clamp ? 0 : -20, highest = plot.options.clamp ? 100 : 120;
+    painter->save();
+    painter->setOpacity(plot.options.overlay);
     for (int ire = lowest; ire <= highest; ire += 10) {
         const double y = yFor(ire / 100.0);
         painter->setPen(QPen(QColor(255, 255, 255, ire % 50 == 0 ? 70 : 32), 1));
@@ -700,13 +805,46 @@ void ScopeItem::paintGraticule(QPainter *painter, const QRectF &area, const Plot
             painter->drawText(QRectF(0, y - 7, area.left() - 5, 14), Qt::AlignRight | Qt::AlignVCenter, QString::number(ire));
         }
     }
-    // The code values on the right: 8-bit or float.
+    // The code values on the right: 8-bit, 10-bit, float, percent, or
+    // HDR nits (the PQ curve's light for each level).
     painter->setPen(QColor(170, 170, 170, 150));
     for (int quarter = 0; quarter <= 4; ++quarter) {
         const double level = quarter / 4.0;
-        const QString text = scale == "float" ? QString::number(level, 'f', 2) : QString::number(int(std::lround(level * 255)));
+        QString text;
+        if (scale == "float")
+            text = QString::number(level, 'f', 2);
+        else if (scale == "10bit")
+            text = QString::number(int(std::lround(level * 1023)));
+        else if (scale == "percent")
+            text = QString::number(int(std::lround(level * 100))) + "%";
+        else if (scale == "nits")
+            text = QString::number(int(std::lround(pqNits(level))));
+        else
+            text = QString::number(int(std::lround(level * 255)));
         painter->drawText(QRectF(area.right() + 4, yFor(level) - 7, 40, 14), Qt::AlignLeft | Qt::AlignVCenter, text);
     }
+    painter->restore();
+    // Reference White (HDR), and the frame's darkest and brightest levels.
+    if (plot.options.referenceWhite >= 0) {
+        const double y = yFor(plot.options.referenceWhite);
+        painter->setPen(QPen(QColor(255, 225, 120, 200), 1, Qt::DashLine));
+        painter->drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+    }
+    if (plot.options.minMax && plot.maxLevel >= plot.minLevel) {
+        painter->setPen(QPen(QColor(120, 200, 255, 210), 1));
+        for (const float level : {plot.minLevel, plot.maxLevel}) {
+            const double y = yFor(level);
+            painter->drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+        }
+    }
+}
+
+double ScopeItem::pqNits(double level)
+{
+    // SMPTE ST 2084: code value to cd/m2.
+    constexpr double m1 = 2610.0 / 16384, m2 = 2523.0 / 4096 * 128, c1 = 3424.0 / 4096, c2 = 2413.0 / 4096 * 32, c3 = 2392.0 / 4096 * 32;
+    const double p = std::pow(std::clamp(level, 0.0, 1.0), 1 / m2);
+    return 10000 * std::pow(std::max(p - c1, 0.0) / (c2 - c3 * p), 1 / m1);
 }
 
 void ScopeItem::paintVectorscope(QPainter *painter, const QRectF &bounds, const Plot &plot)
@@ -739,6 +877,8 @@ void ScopeItem::paintVectorscope(QPainter *painter, const QRectF &bounds, const 
         painter->drawLine(QPointF(center.x(), area.top()), QPointF(center.x(), area.bottom()));
         return;
     }
+    painter->save();
+    painter->setOpacity(plot.options.overlay);
     painter->setPen(QPen(QColor(255, 255, 255, 60), 1));
     painter->drawEllipse(center, radius, radius);
     painter->drawEllipse(center, radius * 0.5, radius * 0.5);
@@ -763,6 +903,15 @@ void ScopeItem::paintVectorscope(QPainter *painter, const QRectF &bounds, const 
     const QPointF direction = (skin - center) / std::max(1e-6, std::hypot(skin.x() - center.x(), skin.y() - center.y()));
     painter->setPen(QPen(QColor(230, 180, 140, 110), 1, Qt::DashLine));
     painter->drawLine(center, center + direction * radius);
+    // Hue Angles: a line from the center through each primary and secondary.
+    if (plot.options.hueAngles)
+        for (const Target &t : targets) {
+            const QPointF p = place(t.r, t.g, t.b);
+            const QPointF d = (p - center) / std::max(1e-6, std::hypot(p.x() - center.x(), p.y() - center.y()));
+            painter->setPen(QPen(QColor(int(t.r * 340), int(t.g * 340), int(t.b * 340), 120), 1));
+            painter->drawLine(center, center + d * radius);
+        }
+    painter->restore();
 }
 
 void ScopeItem::paintHistogram(QPainter *painter, const QRectF &area, const Plot &plot, const QString &scale)
@@ -870,6 +1019,25 @@ void ScopeItem::draw(QPainter *painter, const QRectF &bounds, const Plot &plot, 
     }
     const QRectF area = bounds.adjusted(30, 10, -34, -10);
     painter->drawImage(area, plot.image);
+    if (plot.mode == "texture") {
+        // Detail, not levels: quarter lines, flat at the bottom, edges on top.
+        QFont font = painter->font();
+        font.setPixelSize(9);
+        painter->setFont(font);
+        painter->save();
+        painter->setOpacity(plot.options.overlay);
+        for (int q = 0; q <= 4; ++q) {
+            const double y = area.bottom() - area.height() * q / 4;
+            painter->setPen(QPen(QColor(255, 255, 255, q % 2 ? 32 : 70), 1));
+            painter->drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+        }
+        painter->setPen(QColor(200, 200, 200, 170));
+        painter->drawText(QRectF(0, area.top() - 7, area.left() - 5, 14), Qt::AlignRight | Qt::AlignVCenter, QObject::tr("Edge"));
+        painter->drawText(QRectF(0, area.bottom() - 7, area.left() - 5, 14), Qt::AlignRight | Qt::AlignVCenter, QObject::tr("Flat"));
+        painter->drawText(QRectF(area.left() + 4, area.top() + 2, 80, 12), Qt::AlignLeft, QObject::tr("Texture"));
+        painter->restore();
+        return;
+    }
     paintGraticule(painter, area, plot, scale);
     if (plot.mode == "parade" || plot.mode == "paradeYuv") {
         painter->setPen(QPen(QColor(255, 255, 255, 50), 1));

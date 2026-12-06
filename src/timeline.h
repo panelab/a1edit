@@ -762,6 +762,54 @@ public:
     Q_INVOKABLE int addColorMask(int id, int adjustment, int kind, qint64 frame, double fx = -1, double fy = -1,
                                  const QVariantMap &box = {});
     int styleClipId() const { return TimelineState::kStyleClip; }
+
+    // ---- Color Mode (colormode.cpp) ----
+    // The Clip Grid: the sequence's video clips flattened into record
+    // order (clips starting together stack in track order), each as
+    // {id, start, end, track, name, label, path, kind, in, enabled, hidden,
+    // markers, graded, groups, shot, stamp, codec, fps, width, height,
+    // colorSpace}. `stamp` changes only when what the clip's thumbnail shows
+    // changes (its effects, its groups', the Sequence Style's, its source).
+    // Options: hidden (bool: keep disabled clips and clips on disabled
+    // tracks, marked hidden), filter ("all", "selected", "graded",
+    // "ungraded"), label (-1 any), sort ("sequence", "source", "date",
+    // "fps", "resolution", "clipTimecode", "name", "codec", "sequenceTimecode").
+    Q_INVOKABLE QVariantList clipGrid(const QVariantMap &options = {}) const;
+    // Operations, at any level (a clip, a Custom Group or the Sequence
+    // Style). An operation is a Color Mode effect (Adjust) or a Color Style
+    // effect (Style) with its masks. Each call is one undo step.
+    Q_INVOKABLE int addColorStyle(int id, const QVariantMap &preset = {});
+    Q_INVOKABLE int duplicateColorOperation(int id, int index);
+    // Moves the operation at `from` (with its masks) to sit before the
+    // operation now at `to` (or last, for -1).
+    Q_INVOKABLE bool moveColorOperation(int id, int from, int to);
+    // Moves (or with `copy`, copies) an operation to another level. Masks,
+    // keyframes and tracking stay only on Clip operations. Returns its
+    // index there.
+    Q_INVOKABLE int moveColorOperationTo(int id, int index, int targetId, bool copy = false);
+    Q_INVOKABLE bool resetColorOperations(int id, const QVariantList &indexes);
+    Q_INVOKABLE bool setColorOperationsEnabled(int id, const QVariantList &indexes, bool on);
+    Q_INVOKABLE bool removeColorOperations(int id, const QVariantList &indexes);
+    // Custom Groups: [{id (its clip id), name, members, operations}].
+    Q_INVOKABLE QVariantList colorGroups() const;
+    Q_INVOKABLE QVariantList colorGroupsOf(int clipId) const;
+    // A new group of `ids` with an Adjust 1 operation; returns its clip id.
+    Q_INVOKABLE int addColorGroup(const QString &name, const QVariantList &ids);
+    Q_INVOKABLE bool renameColorGroup(int groupId, const QString &name);
+    Q_INVOKABLE bool addToColorGroups(const QVariantList &groupIds, const QVariantList &ids);
+    Q_INVOKABLE bool removeFromColorGroup(int groupId, const QVariantList &ids);
+    Q_INVOKABLE bool removeColorGroup(int groupId);
+    // Grades. copyGrade gives the clip's operations by level:
+    // {clip: [effects JSON], groups: [group ids], operation (index or -1
+    // for all)}. pasteGrade's modes: "replace" (the clip's operations and
+    // groups become the copied ones), "append" (after its own), "clip"
+    // (the group operations pasted as Clip operations, no groups),
+    // "groups" (preserve group relationships: only join the copied groups).
+    Q_INVOKABLE QVariantMap copyGrade(int id, int operation = -1) const;
+    Q_INVOKABLE bool pasteGrade(const QVariantList &ids, const QVariantMap &grade, const QString &mode);
+    // One control or zone: the params `values` set on each clip's first
+    // Adjust operation (made when there is none).
+    Q_INVOKABLE bool pasteColorValues(const QVariantList &ids, const QVariantMap &values, const QString &undoText);
     Q_INVOKABLE QVariantList sharedProperties(const QVariantList &ids, qint64 frame) const;
     // A short key for what the Properties panel shows of `ids` at `frame`:
     // sharedProperties(), and each clip without its effects' values (their
@@ -1082,6 +1130,8 @@ signals:
     // The first clip in an empty sequence differs from its settings (and
     // Preferences asks to be told): QML offers to change the sequence.
     void clipMismatch(const QString &name, int width, int height, int fpsNum, int fpsDen);
+    // The first clip (HDR) chose the sequence's working color space.
+    void colorSetupFromClip(const QString &name, const QString &space);
     void changed();
     void stateChanged();
     void displayFormatChanged();
@@ -1118,6 +1168,7 @@ private:
     quint64 m_remixGeneration = 0;
     bool m_remixBusy = false;
 
+    bool refuseLevelOperation(int id, int index, const QString &what);
     const Clip *holdTarget(qint64 frame) const;
     // The Object Mask's outline of what is under (fx, fy) in clip `id` at
     // `frame`, as mask values ({maskShape, maskX, ..., maskPoints}); empty

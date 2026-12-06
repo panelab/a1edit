@@ -40,6 +40,9 @@ layout(std140, binding = 0) uniform Fx {
     vec4 fx11;      // silhouette color rgb, Field Options (1 keep upper field, 2 keep lower, 3 flicker removal)
     vec4 fx12;      // HDR tone mapping: method (0 clip, 1 neutral, 2 filmic), SDR Conform gain, contrast, knee
     vec4 fx13;      // HDR tone mapping: highlight saturation (1 keeps all), gamut compression on; vignette roundness
+    vec4 fx14;      // Style Vignette: center x, y (uv), angle (radians), aspect
+    vec4 fx15;      // Style Vignette: amount, size, feather, roundness
+    vec4 fx16;      // Style Vignette: color (0 black, 1 white), softness, opacity
 };
 
 layout(binding = 1) uniform sampler2D t0;
@@ -590,6 +593,21 @@ void main()
             }
             float edge = smoothstep(fx3.w, fx3.w + max(fx4.x, 0.02), d);
             color.rgb = clamp(color.rgb * (1.0 + fx3.z * edge), 0.0, 1.0);
+        }
+        if (fx15.x != 0.0) {
+            // Color Mode's Style Vignette (styleVignette() in compositor.cpp).
+            float frameAspect = fx4.z / max(fx4.y, 1e-6);
+            vec2 p = lv - fx14.xy;
+            p.x *= mix(1.0, frameAspect, max(fx15.w, 0.0));
+            p *= vec2(exp(-fx14.w * 0.6), exp(fx14.w * 0.6));
+            float ca = cos(fx14.z), sa = sin(fx14.z);
+            p = vec2(ca * p.x + sa * p.y, -sa * p.x + ca * p.y);
+            float pn = 2.0 + max(-fx15.w, 0.0) * 8.0;
+            float d = 2.0 * pow(pow(abs(p.x), pn) + pow(abs(p.y), pn), 1.0 / pn);
+            float edge = smoothstep(fx15.y, fx15.y + max(fx15.z, 0.02), d);
+            edge = pow(edge, 0.5 + 1.5 * (1.0 - fx16.y));
+            vec3 target = vec3(fx15.x < 0.0 ? fx16.x : 1.0 - fx16.x);
+            color.rgb = mix(color.rgb, target, clamp(edge * abs(fx15.x) * fx16.z, 0.0, 1.0));
         }
         if (fx4.w != 0.0) {
             // A Lumetri mask: the grade only where it covers (green of the

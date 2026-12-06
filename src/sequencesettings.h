@@ -48,6 +48,10 @@ struct SequenceSettings {
     // The format template the sequence was set up with (formattemplates.h),
     // "" for none: the Export dialog starts from its preset.
     QString formatTemplate;
+    // Set when the first clip's HDR (an iPhone's HLG, say) chose the
+    // working color space: the clip's name, until the setup is confirmed
+    // or changed. Color Management shows a warning while it is set.
+    QString colorFromClip;
 
     QJsonObject toJson() const;
     static SequenceSettings fromJson(const QJsonObject &json);

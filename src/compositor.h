@@ -36,6 +36,13 @@ struct ColorParams {
     QColor tintBlack = Qt::black, tintWhite = Qt::white;
     float brightness = 0, gamma = 1, vignette = 0, vignetteMid = 0.5f, vignetteFeather = 0.5f;
     float vignetteRound = 0; // Lumetri Roundness: -1 squarer, 0 the frame's oval, 1 a circle
+    // Color Mode's Style Vignette: amount (-1 toward the color, + toward
+    // its opposite), center (frame fractions), angle (radians), aspect
+    // (-1..1), size, feather, roundness (-1 squarer, 1 a circle in pixels),
+    // color (0 black, 1 white), softness and opacity (0..1).
+    float styleVig = 0, styleVigX = 0.5f, styleVigY = 0.5f, styleVigAngle = 0, styleVigAspect = 0;
+    float styleVigSize = 0.5f, styleVigFeather = 0.5f, styleVigRound = 0, styleVigColor = 0, styleVigSoftness = 0.5f,
+          styleVigOpacity = 1;
     // Lumetri's Creative, Curves, Wheels and HSL Secondary, applied after
     // the numbers above.
     std::shared_ptr<const ColorLut> lut;

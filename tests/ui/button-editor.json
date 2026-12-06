@@ -12,14 +12,14 @@
  { "run": "monitor.buttonEditor" },
  { "wait": 300 },
  { "eval": "buttonEditor.insert('addMarker', 0); buttonEditor.remove(buttonEditor.draft.indexOf('safe'))" },
- { "click": [1168, 569] },
+ { "click": "(() => { const f = function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible !== false) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], o.footer ? [o.footer] : [], Array.from(o.children || [])); for (const c of kids) { const r = f(c, n); if (r) return r } return null }; const x = f(buttonEditor, 'buttonEditorOk'); const p = x.mapToItem(null, x.width / 2, x.height / 2); return [buttonEditor.x + p.x, buttonEditor.y + p.y] })()" },
  { "wait": 200 },
  { "check": "!buttonEditor.visible && prefs.monitorProgramButtons[0] === 'addMarker' && prefs.monitorProgramButtons.indexOf('safe') < 0", "note": "OK saves the row in Preferences" },
  { "check": "programPanel.transport.layout[0] === 'addMarker'", "note": "the monitor follows" },
  { "run": "monitor.buttonEditor" },
  { "wait": 300 },
- { "click": [521, 569] },
- { "click": [1168, 569] },
+ { "click": "(() => { const f = function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible !== false) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], o.footer ? [o.footer] : [], Array.from(o.children || [])); for (const c of kids) { const r = f(c, n); if (r) return r } return null }; const x = f(buttonEditor, 'buttonEditorReset'); const p = x.mapToItem(null, x.width / 2, x.height / 2); return [buttonEditor.x + p.x, buttonEditor.y + p.y] })()" },
+ { "click": "(() => { const f = function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible !== false) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], o.footer ? [o.footer] : [], Array.from(o.children || [])); for (const c of kids) { const r = f(c, n); if (r) return r } return null }; const x = f(buttonEditor, 'buttonEditorOk'); const p = x.mapToItem(null, x.width / 2, x.height / 2); return [buttonEditor.x + p.x, buttonEditor.y + p.y] })()" },
  { "wait": 200 },
  { "check": "JSON.stringify(prefs.monitorProgramButtons) === JSON.stringify(prefs.defaultValue('monitorProgramButtons'))", "note": "Reset Layout brings back the default" }
 ]

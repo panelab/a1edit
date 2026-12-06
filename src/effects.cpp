@@ -1092,9 +1092,21 @@ static QVector<EffectDef> builtinCatalog()
                                             {"balanceY" + s, tr("%1 Balance Y").arg(name), 0, -1, 1, 0.01, 2, ""},
                                             {"saturation" + s, tr("%1 Saturation").arg(name), 1, 0, 2, 0.01, 2, ""}};
             }
+            // Where the Shadows zone ends and the Highlights zone starts:
+            // analyzed from the frame (half of each weight at its 25 % and
+            // 75 % luma points), 0.5 each until then.
+            params += QVector<ParamDef>{{"zoneShadow", tr("Shadow Zone"), 0.5, 0.05, 0.95, 0.01, 2, "", {}, false},
+                                        {"zoneHighlight", tr("Highlight Zone"), 0.5, 0.05, 0.95, 0.01, 2, "", {}, false}};
             params += QVector<ParamDef>{{"detailOn", tr("Detail"), 1, 0, 1, 1, 0, ""},
                                         {"texture", tr("Texture"), 0, -1, 1, 0.01, 2, ""},
                                         {"sharpness", tr("Sharpness"), 0, -1, 1, 0.01, 2, ""},
+                                        // Advanced Texture and Sharpness: the size of the
+                                        // detail each one works on, and how much contrast
+                                        // an edge needs before it is touched.
+                                        {"textureRadius", tr("Texture Radius"), 4, 1, 20, 0.1, 1, " px"},
+                                        {"textureThreshold", tr("Texture Threshold"), 0, 0, 1, 0.01, 2, ""},
+                                        {"sharpRadius", tr("Sharpness Radius"), 1, 0.5, 5, 0.1, 1, " px"},
+                                        {"sharpThreshold", tr("Sharpness Threshold"), 0, 0, 1, 0.01, 2, ""},
                                         {"shiftOn", tr("Color Shift"), 1, 0, 1, 1, 0, "", {}, false},
                                         {"shiftCount", tr("Shift Colors"), 5, 1, 8, 1, 0, "", {}, false}};
             // Color Shift's swatches: red, orange, blue, purple and pink,
@@ -1103,11 +1115,86 @@ static QVector<EffectDef> builtinCatalog()
             for (int i = 1; i <= 8; ++i) {
                 const QString n = QString::number(i);
                 params += QVector<ParamDef>{{"shiftHue" + n, tr("Color %1 Hue").arg(i), centers[i - 1], 0, 360, 1, 0, "°", {}, false},
+                                            {"shiftWidth" + n, tr("Color %1 Range").arg(i), 40, 10, 120, 1, 0, "°"},
                                             {"hueShift" + n, tr("Color %1 Hue Shift").arg(i), 0, -90, 90, 0.5, 1, "°"},
                                             {"satShift" + n, tr("Color %1 Sat Shift").arg(i), 0, -1, 1, 0.01, 2, ""},
                                             {"lumShift" + n, tr("Color %1 Lum Shift").arg(i), 0, -1, 1, 0.01, 2, ""}};
             }
             d.append({"colorMode", tr("Color Mode"), "Video Effects/Color Correction", true, false, params, {}});
+        }
+        // Color Mode's Style operation: creative modules in the order the
+        // "modules" string lists them (cc Color & Contrast, shift Color
+        // Shift, kit Contrast Kit, detail Detail, film Film Color, flare
+        // Flare, mid Midtones, vib Variable Vibrance, vig Vignette, look a
+        // LUT). Each module has a mute switch; "pins" lists the controls
+        // pinned to the top. Made by the Color panel's Style Browser, so it
+        // is not in the Effects panel.
+        {
+            QVector<ParamDef> params{
+                {"ccMute", tr("Color & Contrast Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"ccContrast", tr("Contrast"), 1, 0, 2, 0.01, 2, ""},
+                {"ccPivot", tr("Pivot"), 0, -1, 1, 0.01, 2, ""},
+                {"ccExposure", tr("Exposure"), 0, -4, 4, 0.01, 2, ""},
+                {"ccTemperature", tr("Temperature"), 0, -1, 1, 0.01, 2, ""},
+                {"ccTint", tr("Tint"), 0, -1, 1, 0.01, 2, ""},
+                {"ccBalanceX", tr("Balance X"), 0, -1, 1, 0.01, 2, ""},
+                {"ccBalanceY", tr("Balance Y"), 0, -1, 1, 0.01, 2, ""},
+                {"ccSaturation", tr("Saturation"), 1, 0, 2, 0.01, 2, ""},
+                {"shiftMute", tr("Color Shift Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"kitMute", tr("Contrast Kit Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"kitCompression", tr("Compression"), 0, 0, 1, 0.01, 2, ""},
+                {"kitRange", tr("Range"), 0, -1, 1, 0.01, 2, ""},
+                {"kitHighlights", tr("Highlights"), 0, -1, 1, 0.01, 2, ""},
+                {"kitShadows", tr("Shadows"), 0, -1, 1, 0.01, 2, ""},
+                {"detailMute", tr("Detail Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"dtTexture", tr("Texture"), 0, -1, 1, 0.01, 2, ""},
+                {"dtSharpness", tr("Sharpness"), 0, -1, 1, 0.01, 2, ""},
+                {"dtRadius", tr("Radius"), 1, 0.5, 5, 0.1, 1, " px"},
+                {"dtThreshold", tr("Threshold"), 0, 0, 1, 0.01, 2, ""},
+                {"filmMute", tr("Film Color Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"filmNegative", tr("Negative"), 0, 0, 1, 0.01, 2, ""},
+                {"filmPrint", tr("Print"), 0, 0, 1, 0.01, 2, ""},
+                {"filmStrength", tr("Strength"), 1, 0, 1, 0.01, 2, ""},
+                {"flareMute", tr("Flare Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"flAmount", tr("Flare"), 0, 0, 1, 0.01, 2, ""},
+                {"flMidProtect", tr("Midtone Protection"), 0.5, 0, 1, 0.01, 2, ""},
+                {"flHiProtect", tr("Highlight Protection"), 0.5, 0, 1, 0.01, 2, ""},
+                {"flHiBalance", tr("Highlight Balance"), 0, -1, 1, 0.01, 2, ""},
+                {"flShadowProtect", tr("Shadow Protection"), 0.5, 0, 1, 0.01, 2, ""},
+                {"flShadowBalance", tr("Shadow Balance"), 0, -1, 1, 0.01, 2, ""},
+                {"midMute", tr("Midtones Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"midSlope", tr("Slope"), 1, 0.2, 2, 0.01, 2, ""},
+                {"midComp", tr("Compensation"), 0, -1, 1, 0.01, 2, ""},
+                {"midRange", tr("Range"), 0.5, 0.1, 1, 0.01, 2, ""},
+                {"midPivot", tr("Pivot"), 0.45, 0.1, 0.9, 0.01, 2, ""},
+                {"vibMute", tr("Variable Vibrance Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"vibAmount", tr("Variable Vibrance"), 50, 0, 100, 0.5, 1, " %"},
+                {"vigMute", tr("Vignette Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"vigAmount", tr("Amount"), 0, -1, 1, 0.01, 2, ""},
+                {"vigFeather", tr("Feather"), 0.5, 0, 1, 0.01, 2, ""},
+                {"vigSize", tr("Size"), 0.5, 0, 1.5, 0.01, 2, ""},
+                {"vigRoundness", tr("Roundness"), 0, -1, 1, 0.01, 2, ""},
+                {"vigAspect", tr("Aspect"), 0, -1, 1, 0.01, 2, ""},
+                {"vigX", tr("Center X"), 50, -50, 150, 0.2, 1, " %"},
+                {"vigY", tr("Center Y"), 50, -50, 150, 0.2, 1, " %"},
+                {"vigAngle", tr("Angle"), 0, -180, 180, 0.5, 1, "°"},
+                {"vigColor", tr("Color"), 0, 0, 1, 0.01, 2, ""},
+                {"vigSoftness", tr("Softness"), 0.5, 0, 1, 0.01, 2, ""},
+                {"vigOpacity", tr("Opacity"), 100, 0, 100, 0.5, 1, " %"},
+                {"lookMute", tr("Look Muted"), 0, 0, 1, 1, 0, "", {}, false},
+                {"lookAmount", tr("Look Intensity"), 100, 0, 200, 0.5, 1, " %"}};
+            const double centers[] = {0, 30, 225, 270, 330};
+            for (int i = 1; i <= 5; ++i) {
+                const QString n = QString::number(i);
+                params += QVector<ParamDef>{{"shHue" + n, tr("Color %1 Hue").arg(i), centers[i - 1], 0, 360, 1, 0, "°", {}, false},
+                                            {"shWidth" + n, tr("Color %1 Range").arg(i), 40, 10, 120, 1, 0, "°"},
+                                            {"shHueShift" + n, tr("Color %1 Color Shift").arg(i), 0, -90, 90, 0.5, 1, "°"},
+                                            {"shSat" + n, tr("Color %1 Sat Shift").arg(i), 0, -1, 1, 0.01, 2, ""},
+                                            {"shLum" + n, tr("Color %1 Lum Shift").arg(i), 0, -1, 1, 0.01, 2, ""}};
+            }
+            d.append({"colorStyle", tr("Style"), "", true, false, params,
+                      {{"modules", tr("Modules"), "cc", "hidden"}, {"pins", tr("Pinned Controls"), "", "hidden"},
+                       {"preset", tr("Preset"), "", "hidden"}, {"lookPath", tr("Look"), "", "hidden"}}});
         }
         // A mask of a Color Mode Adjustment (the colorMode before it): a
         // shape (Ellipse, Rectangle, a polygon from the Object Mask Tool, a
@@ -2512,9 +2599,10 @@ bool gradesColor(const QString &type)
 QVector<int> adjustmentMasks(const QVector<Effect> &list, int index)
 {
     QVector<int> out;
-    if (index < 0 || index >= list.size() || list[index].type != QLatin1String("colorMode"))
+    const auto operation = [](const Effect &e) { return e.type == QLatin1String("colorMode") || e.type == QLatin1String("colorStyle"); };
+    if (index < 0 || index >= list.size() || !operation(list[index]))
         return out;
-    for (int i = index + 1; i < list.size() && list[i].type != QLatin1String("colorMode"); ++i)
+    for (int i = index + 1; i < list.size() && !operation(list[i]); ++i)
         if (list[i].type == QLatin1String("colorMask"))
             out.append(i);
     return out;
