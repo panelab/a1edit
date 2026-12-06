@@ -1624,6 +1624,16 @@ static QVector<EffectDef> builtinCatalog()
         d.append({"directionalBlur", tr("Directional Blur"), "Video Effects/Blur & Sharpen", true, false,
                   {{"direction", tr("Direction"), 0, -360, 360, 0.5, 1, "°"},
                    {"length", tr("Blur Length"), 10, 0, 500, 0.5, 1, ""}}, {}});
+        // Pixel Motion Blur: footage blurred along each pixel's own motion,
+        // found by block matching, over the time a shutter would stay open
+        // (pixelblur.cpp). It renders once in the background like Warp
+        // Stabilizer and plays the render; its settings are not
+        // keyframable because each value is a whole new render.
+        d.append({"pixelMotionBlur", tr("Pixel Motion Blur"), "Video Effects/Blur & Sharpen", true, false,
+                  {{"useSequence", tr("Use Sequence Shutter Angle"), 1, 0, 1, 1, 0, "", {}, false},
+                   {"shutterAngle", tr("Shutter Angle"), 180, 0, 720, 1, 0, "°", {}, false},
+                   {"samples", tr("Shutter Samples"), 1, 0, 1, 1, 0, "", {tr("Draft"), tr("Full")}, false},
+                   {"detail", tr("Vector Detail"), 1, 0, 2, 1, 0, "", {tr("Low"), tr("Medium"), tr("High")}, false}}, {}});
         d.append({"vignette", tr("Vignette"), "Video Effects/Stylize", true, false,
                   {{"amount", tr("Amount"), -40, -100, 100, 0.5, 1, ""},
                    {"midpoint", tr("Midpoint"), 50, 0, 100, 0.5, 1, ""},
@@ -3046,6 +3056,7 @@ QStringList searchAliases(const QString &type)
         {"bevelAlphaModern", {"Bevel", "Edge"}},
         {"magnifyModern", {"Zoom", "Loupe", "Lens"}},
         {"warpStabilizer", {"Stabilize", "Shaky"}},
+        {"pixelMotionBlur", {"Motion Blur", "Shutter", "Optical Flow", "Cinematic", "RSMB"}},
         {"ultraKey", {"Green Screen", "Chroma Key", "Blue Screen", "Keying"}},
         {"vignette", {"Darken Edges"}},
         {"crossDissolve", {"Fade", "Mix", "Blend"}},

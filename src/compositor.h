@@ -333,6 +333,8 @@ public:
         QString path;
         double flowFactor = 0;  // an Optical Flow render: source seconds per second of the file
         QString stabilizing;    // the stabilized file still being made, if any
+        QString blurring;       // the Pixel Motion Blur file still being made, if any
+        bool blurred = false;   // `path` is a Pixel Motion Blur render
     };
     static MediaSource mediaSource(const TimelineState &state, const Clip &clip, QVector<MediaJob> *missing = nullptr);
     // The renders a range of `scene` needs that aren't in the cache yet.
@@ -441,5 +443,15 @@ EdgeState edgeState(const TimelineState &state, const Clip &clip, double frame, 
 // `clip`, from the last frame of the clip before it. False when either side
 // isn't a media file.
 bool morphCutJob(const TimelineState &state, const Clip &clip, MediaJob *job);
+// The Pixel Motion Blur render `clip` needs from `source` (its own file or
+// the stabilized one): the shutter is the sequence's Shutter Angle or the
+// effect's own, stretched by the clip's speed. False when the clip has no
+// such effect switched on, or nothing would blur (a closed shutter, or a
+// frame rate not probed yet).
+bool pixelBlurJob(const TimelineState &state, const Clip &clip, const QString &source, MediaJob *job);
+// The owners (MediaJob::owner) of every Pixel Motion Blur `scene` still
+// has, so renders for removed or switched-off effects can be dropped.
+QSet<QString> pixelBlurOwners(const SequenceSet &scene);
+inline const QString kPixelBlurOwner = QStringLiteral("pixelblur|");
 double clipStrength(const TimelineState &state, const Clip &clip, double frame, bool audio);
 inline double dbToGain(double db) { return db <= -95.9 ? 0.0 : std::pow(10.0, db / 20.0); }
