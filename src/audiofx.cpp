@@ -207,12 +207,25 @@ void AudioFx::runChain(const QVector<Effect> &effects, int from, int to, double 
         if (m_routing.size() < size_t(effects.size()))
             m_routing.resize(size_t(effects.size()));
         Routing &route = m_routing[size_t(slot)];
-        const QString mapText = stored.strings.value(QStringLiteral("channelMap")).toString();
+        static const QString channelMapKey = QStringLiteral("channelMap");
+        const auto mapIt = stored.strings.constFind(channelMapKey);
+        const QString mapText = mapIt != stored.strings.cend() ? mapIt->toString() : QString();
         if (mapText != route.text) {
             route.text = mapText;
             route.map = audiorack::channelMap(stored);
         }
-        const int latency = audiorack::latency(e, time, rate);
+        // Worked out again only when the effect (a shared copy compares in
+        // O(1)) or the rate changes; keyframed effects every block.
+        bool animated = false;
+        for (auto it = e.params.cbegin(); it != e.params.cend() && !animated; ++it)
+            animated = it->animated();
+        if (animated || !route.latencyKnown || route.latencyRate != rate || !(route.latencyOf == e)) {
+            route.latencyValue = audiorack::latency(e, time, rate);
+            route.latencyOf = e;
+            route.latencyRate = rate;
+            route.latencyKnown = true;
+        }
+        const int latency = route.latencyValue;
         if (latency != route.latency) {
             route.latency = latency;
             route.dry.resize(size_t(std::max(0, latency)) + 1);

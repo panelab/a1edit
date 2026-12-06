@@ -137,6 +137,12 @@ private:
     void next();
     void startEngine();
     void finish(bool ok, const QString &error);
+    void finished(const QString &path, bool ok, const QVariantList &segments, const QString &error);
+    void launchEngine();
+    static QString findVadModel(const QString &engine, const QString &model);
+    static QVector<silence::Range> gateFile(const QString &wav);
+    static void writeStoreFile(const QString &store, const QString &path, const QString &engineName, const QVariantList &segments);
+    quint64 m_jobSerial = 0; // bumps per job and on cancel; late worker results check it
     bool loadStore(const QString &path) const;
     QString storePath(const QString &path) const;
     bool isCpp() const;
@@ -144,7 +150,6 @@ private:
     void writeStore(const QString &path, const QVariantList &segments) const;
     QString promptText() const;
     QString vadModel() const;
-    void gateSilence(const QString &wav);
 
     Timeline *m_timeline;
     Options m_options;
@@ -154,6 +159,8 @@ private:
     QVariantMap m_job;                        // the current file's
     double m_progress = 0;
     int m_revision = 0;
+    mutable QString m_engine, m_model; // found once per set of options
+    mutable bool m_engineKnown = false, m_modelKnown = false;
     // sequenceTranscript(), built once per change: the Text panel and the
     // transcript tools read it many times per edit.
     mutable QVariantList m_sequenceTranscript;

@@ -37,7 +37,7 @@ public:
         const double location = e.param(u"location"_s, time) / 100;
         const double lowK = std::exp(-2 * M_PI * std::clamp(e.param(u"lowPass"_s, time), 200.0, rate * 0.45) / rate);
         const double highK = std::exp(-2 * M_PI * std::clamp(e.param(u"highPass"_s, time), 10.0, 2000.0) / rate);
-        m_dry.set(e.param(u"dry"_s, time) / 100);
+        m_dry.set(m_wetOnly ? 0.0 : e.param(u"dry"_s, time) / 100);
         m_wet.set(e.param(u"wet"_s, time) / 100);
         m_width.set(e.param(u"width"_s, time) / 100);
         m_preDelay.set(std::max(1.0, e.param(u"preDelay"_s, time) * 0.001 * rate));
@@ -115,13 +115,17 @@ public:
     bool wide() const override { return true; }
     void processWide(const Effect &e, double time, float *samples, int frames, int channels, int rate) override
     {
+        // Scratch buffers kept between blocks; no copy of the effect: the
+        // two rooms are made wet-only instead.
+        if (m_scratch.size() < size_t(frames) * 4)
+            m_scratch.resize(size_t(frames) * 4);
         if (channels < 6) {
-            std::vector<float> pair(size_t(frames) * 2);
+            float *pair = m_scratch.data();
             for (int i = 0; i < frames; ++i) {
                 pair[size_t(i) * 2] = samples[size_t(i) * channels];
                 pair[size_t(i) * 2 + 1] = samples[size_t(i) * channels + std::min(1, channels - 1)];
             }
-            process(e, time, pair.data(), frames, rate);
+            process(e, time, pair, frames, rate);
             for (int i = 0; i < frames; ++i) {
                 samples[size_t(i) * channels] = pair[size_t(i) * 2];
                 if (channels > 1)
@@ -132,11 +136,10 @@ public:
         if (!m_front) {
             m_front = std::make_unique<SurroundReverbNode>();
             m_rear = std::make_unique<SurroundReverbNode>();
+            m_front->m_wetOnly = m_rear->m_wetOnly = true;
         }
-        Effect wetOnly = e;
-        wetOnly.params[u"dry"_s] = Param{0, {}};
         const double dry = e.param(u"dry"_s, time) / 100;
-        std::vector<float> front(size_t(frames) * 2), rear(size_t(frames) * 2);
+        float *front = m_scratch.data(), *rear = m_scratch.data() + size_t(frames) * 2;
         for (int i = 0; i < frames; ++i) {
             const float *s = samples + size_t(i) * channels;
             front[size_t(i) * 2] = s[0] + 0.7071f * s[2] + 0.3f * s[4];
@@ -144,8 +147,8 @@ public:
             rear[size_t(i) * 2] = s[4] + 0.5f * s[0];
             rear[size_t(i) * 2 + 1] = s[5] + 0.5f * s[1];
         }
-        m_front->process(wetOnly, time, front.data(), frames, rate);
-        m_rear->process(wetOnly, time, rear.data(), frames, rate);
+        m_front->process(e, time, front, frames, rate);
+        m_rear->process(e, time, rear, frames, rate);
         for (int i = 0; i < frames; ++i) {
             float *s = samples + size_t(i) * channels;
             const float fl = front[size_t(i) * 2], fr = front[size_t(i) * 2 + 1];
@@ -188,6 +191,8 @@ private:
     std::array<double, 2> m_high{};
     Smoothed m_dry, m_wet, m_width, m_preDelay;
     std::unique_ptr<SurroundReverbNode> m_front, m_rear; // the 5.1 rooms
+    bool m_wetOnly = false;       // a 5.1 room: the parent mixes the dry sound
+    std::vector<float> m_scratch; // processWide's buffers, kept between blocks
 };
 
 // ---- Convolution Reverb ----------------------------------------------------------------
@@ -725,12 +730,14 @@ public:
     void processWide(const Effect &e, double time, float *samples, int frames, int channels, int rate) override
     {
         if (channels < 4) {
-            std::vector<float> pair(size_t(frames) * 2);
+            if (m_pair.size() < size_t(frames) * 2)
+                m_pair.resize(size_t(frames) * 2);
+            float *pair = m_pair.data();
             for (int i = 0; i < frames; ++i) {
                 pair[size_t(i) * 2] = samples[size_t(i) * channels];
                 pair[size_t(i) * 2 + 1] = samples[size_t(i) * channels + std::min(1, channels - 1)];
             }
-            process(e, time, pair.data(), frames, rate);
+            process(e, time, pair, frames, rate);
             for (int i = 0; i < frames; ++i) {
                 samples[size_t(i) * channels] = pair[size_t(i) * 2];
                 if (channels > 1)
@@ -922,6 +929,7 @@ private:
     int m_speakerRate = 0;
 
     bool m_rotate;
+    std::vector<float> m_pair; // the stereo fallback's buffer, kept between blocks
     int m_rate = 0;
     DelayLine m_line;
     Smoothed m_a, m_b, m_c, m_delay[2][2];
