@@ -94,7 +94,7 @@ public:
         VideoRole, LinkRole, SelectedRole, SourceUsRole, InUsRole, PrevRole, NextRole, TransInRole, TransOutRole,
         TransInTypeRole, TransOutTypeRole, SpeedRole, ReverseRole, LabelRole, EnabledRole, EffectCountRole,
         VolumeRole, KeyframedRole, SequenceIdRole, BandRole, ThroughRole, SyncOffsetRole, DuplicatesRole,
-        ClipMarkersRole, SourceNameRole, LayoutRole, ChannelModeRole, SoundTypeRole, FxStateRole, HoldRole, InViewRole
+        ClipMarkersRole, SourceNameRole, LayoutRole, ChannelModeRole, SoundTypeRole, FxStateRole, HoldRole, InViewRole, TransInLeadRole, TransOutLeadRole
     };
 
     explicit Timeline(MediaPool *pool = nullptr, QObject *parent = nullptr);

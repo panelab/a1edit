@@ -60,6 +60,8 @@ Item {
     // Near the view (the panel's cull span), from the model: it changes
     // only for the clips that come in or go out on a zoom or scroll step.
     required property bool inView
+    required property int transInLead
+    required property int transOutLead
     // Typed, so its properties (ppf, viewLeft...) are looked up once, not by name on every zoom step.
     property Item panel // the TimelinePanel; typed as it, the panel and this file load each other in a cycle
 
@@ -1841,12 +1843,9 @@ Item {
         readonly property bool picked: Ui.selectedTransition !== null && Ui.selectedTransition.clipId === clipItem.clipId
                                        && Ui.selectedTransition.head === head
         // Frames before the cut, from the transition's Alignment.
-        property real lead: Math.floor(frames / 2)
-        function updateLead() { lead = paired ? timeline.transitionLead(clipItem.clipId, head) : 0 }
-        onFramesChanged: updateLead()
-        onPairedChanged: updateLead()
-        Component.onCompleted: updateLead()
-        Connections { target: timeline; function onChanged() { box.updateLead() } }
+        // (The clip's role, not a call on every edit: hundreds of boxes each
+        // asked the timeline again after any edit anywhere.)
+        readonly property real lead: paired ? (head ? clipItem.transInLead : clipItem.transOutLead) : 0
         // The cut it sits on, so either half picked lights the whole box.
         readonly property real cut: head ? clipItem.start : clipItem.start + clipItem.length
         readonly property bool lit: picked || (paired && Ui.selectedTransition !== null && Ui.selectedTransition.track === clipItem.track

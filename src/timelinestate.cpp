@@ -144,10 +144,13 @@ const Param *Clip::remap() const
 {
     if (!video || reverse)
         return nullptr;
-    const Effect *e = effect("timeRemap");
+    // sourceAt and frameAt ask this on every call: strings made once, not
+    // built and freed each time.
+    static const QString timeRemap = QStringLiteral("timeRemap"), speedKey = QStringLiteral("speed");
+    const Effect *e = effect(timeRemap);
     if (!e || !e->enabled)
         return nullptr;
-    auto it = e->params.constFind("speed");
+    auto it = e->params.constFind(speedKey);
     if (it == e->params.constEnd() || (!it->animated() && std::abs(it->value - 100) < 1e-9))
         return nullptr;
     return &*it;

@@ -244,7 +244,8 @@ QHash<int, QByteArray> Timeline::roleNames() const
             {ThroughRole, "throughEdit"}, {SyncOffsetRole, "syncOffset"}, {DuplicatesRole, "duplicates"},
             {ClipMarkersRole, "clipMarkers"}, {SourceNameRole, "sourceName"},
             {LayoutRole, "layout"}, {ChannelModeRole, "channelMode"}, {SoundTypeRole, "soundType"},
-            {FxStateRole, "fxState"}, {HoldRole, "holdAt"}, {InViewRole, "inView"}};
+            {FxStateRole, "fxState"}, {HoldRole, "holdAt"}, {InViewRole, "inView"},
+            {TransInLeadRole, "transInLead"}, {TransOutLeadRole, "transOutLead"}};
 }
 
 void Timeline::setViewRange(double from, double to, double minFrames, double wideFrames)
@@ -382,6 +383,10 @@ QVariant Timeline::data(const QModelIndex &index, int role) const
     case RowRole: return m_state.displayRow(clip.track);
     case StartRole: return clip.start;
     case InViewRole: return m_view.contains(clip);
+    // Frames of each transition before the cut (its Alignment): a role, so
+    // only the edited clip's boxes follow an edit.
+    case TransInLeadRole: return ::transitionLead(clip, true);
+    case TransOutLeadRole: return ::transitionLead(clip, false);
     case DurationRole: return clip.duration;
     case InRole: return clip.in;
     case VideoRole: return clip.video;
