@@ -1337,7 +1337,7 @@ Relinking, several open projects, 26.x and 27.0 timeline preferences, Search pan
 - [x] 995. Follows the desktop high-contrast setting — Appearance > Follow the desktop: the portal's high contrast (org.freedesktop.appearance contrast, GNOME high-contrast) raises Contrast
 - [x] 996. Follows the desktop text scale and cursor size — the desktop's text-scaling-factor multiplies the interface font size; its cursor size (or XCURSOR_SIZE) redraws the trim and tool cursors
 - [~] 997. Screen magnifier friendly focus tracking — focused Qt Quick controls report focus to the accessibility bus; custom canvases (timeline lanes, monitors) do not
-- [ ] 998. Audio description track on export (a second audio stream flagged as descriptive)
+- [x] 998. Audio description track on export (a second audio stream flagged as descriptive) — Audio Description Track in the track header menu; Export leaves it out of the main mix and writes the full mix as a second stream flagged descriptions + visually impaired (MP4, TS; MKV keeps visually impaired; MOV only the track name)
 - [x] 999. Reduce motion setting for UI animations — Appearance > Reduce motion, also on when the desktop asks: panel scrolls, glides, track height, menus, toasts and indeterminate bars stop animating
 
 ### P11.6 Updates and diagnostics

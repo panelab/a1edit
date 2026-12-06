@@ -150,6 +150,10 @@ public:
         bool smartRender = true;
         bool useProxies = false;
         bool importIntoProject = false;
+        // Audio description tracks (Track::description): left out of the
+        // main mix, the full mix with them written as a second audio stream
+        // flagged descriptive. Off: mixed in like any track.
+        bool audioDescription = true;
         // Destinations > FTP: the finished export sent to a server as well
         // (by curl). The password is kept out of saved presets.
         bool ftp = false;

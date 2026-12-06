@@ -1429,7 +1429,7 @@ QVariantList Timeline::tracks() const
                                      return true;
                                  }()},
                                 {"automation", t.automation}, {"output", t.output}, {"effectCount", int(t.effects.size())},
-                                {"safe", t.safe}, {"frozen", !t.frozen.isEmpty()},
+                                {"safe", t.safe}, {"frozen", !t.frozen.isEmpty()}, {"description", t.description},
                                 {"effectNames", [&t] {
                                      QStringList names;
                                      for (const Effect &e : t.effects)

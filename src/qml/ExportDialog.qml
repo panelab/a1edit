@@ -796,6 +796,14 @@ PDialog {
                         visible: dialog.caps.audioCodecs.indexOf("aac") >= 0 || dialog.caps.audioCodecs.indexOf("libmp3lame") >= 0
                         Choice { key: "audioPrecedence"; options: [{ value: "bitrate", label: qsTr("Bitrate") }, { value: "sampleRate", label: qsTr("Sample Rate") }] }
                     }
+                    // Audio description tracks (track header menu) as their own
+                    // stream: the main mix without them, the full mix flagged
+                    // descriptive.
+                    Row2 {
+                        label: ""
+                        visible: dialog.preset.kind !== "audio" && timeline.tracks.some(t => t.video === false && t.description === true)
+                        Toggle { objectName: "exportAudioDescription"; key: "audioDescription"; text: qsTr("Audio Description as a second stream") }
+                    }
                 }
 
                 Section {
