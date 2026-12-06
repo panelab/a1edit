@@ -581,6 +581,34 @@ bool PresetLibrary::savePreset(const QString &name, int clipId, const QVariantLi
     return true;
 }
 
+bool PresetLibrary::setPresetProperties(const QString &path, const QString &name, const QString &type,
+                                        const QString &description)
+{
+    // Only my own presets, in the presets folder.
+    if (name.trimmed().isEmpty() || QFileInfo(path).absolutePath() != QFileInfo(presetDir()).absoluteFilePath())
+        return false;
+    QJsonObject json = readJson(path);
+    if (json.value("effects").toArray().isEmpty())
+        return false;
+    const QString kind = type == "in" || type == "out" ? type : QStringLiteral("scale");
+    const QString text = description.trimmed();
+    if (json.value("name").toString() == name.trimmed() && json.value("type").toString("in") == kind
+            && json.value("description").toString() == text)
+        return true;    // nothing changed: no write, no list rebuild
+    json.insert("name", name.trimmed());
+    json.insert("type", kind);
+    if (text.isEmpty())
+        json.remove("description");
+    else
+        json.insert("description", text);
+    if (!writeJson(path, json)) {
+        emit message(tr("Couldn't save the preset."));
+        return false;
+    }
+    emit changed();
+    return true;
+}
+
 bool PresetLibrary::applyPreset(const QString &path, const QVariantList &clipIds)
 {
     if (const BuiltInChain *chain = builtInChain(path))

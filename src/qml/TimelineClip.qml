@@ -57,6 +57,11 @@ Item {
     required property var clipMarkers
     required property string sourceName
     required property int fxState
+    // Near the view (the panel's cull span), from the model: it changes
+    // only for the clips that come in or go out on a zoom or scroll step.
+    required property bool inView
+    required property int transInLead
+    required property int transOutLead
     // Typed, so its properties (ppf, viewLeft...) are looked up once, not by name on every zoom step.
     property Item panel // the TimelinePanel; typed as it, the panel and this file load each other in a cycle
 
@@ -118,15 +123,23 @@ Item {
     readonly property color audioTint: Qt.tint(Qt.lighter(baseColor, 2.3), Qt.rgba(0.82, 0.9, 0.86, 0.38))
     readonly property bool trackOff: isVideo ? trackInfo.hidden === true : trackInfo.muted === true
 
-    x: shownStart * panel.ppf
+    // Whether the clip is drawn. An off-screen clip keeps a fixed place
+    // and size, so a zoom or scroll step moves and resizes only the clips
+    // in view (each resize ran through every child of all 2,000 clips of a
+    // long sequence, and each re-checked its bounds). A clip being dragged
+    // or trimmed checks its shown place itself.
+    readonly property bool near: inGroup || trimming
+                                 ? shownStart * panel.ppf + Math.max(2, shownLength * panel.ppf) >= panel.cullLeft && shownStart * panel.ppf <= panel.cullRight
+                                 : inView
+    x: near ? shownStart * panel.ppf : 0
     // Dragged over the blank space past the top (or bottom) track: on the
     // new track the drop makes.
     readonly property bool toNewTrack: moving && panel.dragZone === (isVideo ? 1 : 2)
     y: toNewTrack ? panel.newTrackRect(panel.dragZone).y : panel.rowY(shownRow) + 1
-    width: Math.max(2, shownLength * panel.ppf)
+    width: near ? Math.max(2, shownLength * panel.ppf) : 2
     height: toNewTrack ? panel.newTrackRect(panel.dragZone).height : panel.heightOf(shownRow) - 2
     z: moving || trimming ? 20 : selected ? 2 : 1
-    visible: x + width >= panel.cullLeft && x <= panel.cullRight
+    visible: near
     // The clip marker right-clicked, for its menu (built on first use).
     property real markerMenuFrame: 0
     property real markerMenuAt: 0
@@ -150,12 +163,16 @@ Item {
     // The content (thumbnails, waveform, badges, edges) is made when the clip
     // comes near the view and kept until the view rests with it away: a zoom
     // or scroll back and forth no longer builds and drops it at every step.
+    // A clip under 4 px wide (a long sequence zoomed out) is a bar of its
+    // colour: none of that would show, and making it for the hundreds that
+    // come into view on each zoom step cost 0.25 ms a clip.
+    readonly property bool showsContent: visible && width >= 4
     property bool holdContent: false
-    onVisibleChanged: if (visible) holdContent = true
-    readonly property bool contentActive: visible || holdContent
+    onShowsContentChanged: if (showsContent) holdContent = true
+    readonly property bool contentActive: showsContent || holdContent
     Connections {
         target: panel
-        function onSweepContent() { if (!clipItem.visible) clipItem.holdContent = false }
+        function onSweepContent() { if (!clipItem.showsContent) clipItem.holdContent = false }
     }
 
     // The part of the clip in view, for its thumbnails, waveform and the
@@ -177,7 +194,8 @@ Item {
         opacity: clipItem.trackOff || !clipItem.clipEnabled ? 0.35 : (clipItem.moving ? 0.8 : 1)
         border.width: clipItem.selected ? 2 : 1
         border.color: clipItem.selected ? "white" : Qt.darker(color, 1.5)
-        clip: true
+        // Clips its content; a clip too narrow for any has no clip node.
+        clip: clipItem.contentActive
 
         // The body's content is made only for clips near the view: a long
         // sequence built every clip's thumbnails, waveform, header and
@@ -589,23 +607,27 @@ Item {
 
     // A through edit at the head: a cut where the media plays straight on,
     // drawn as Premiere's dotted line with a pair of small triangles.
-    Item {
-        visible: clipItem.throughEdit && typeof prefs !== "undefined" && prefs.timelineThroughEdits
+    // Made for clips near the view that have one (a dozen items a clip).
+    Loader {
+        active: clipItem.contentActive && clipItem.throughEdit && typeof prefs !== "undefined" && prefs.timelineThroughEdits
         x: -1
-        width: 2
-        height: parent.height
         z: 6
-        Column {
-            y: 2
-            spacing: 2
-            Repeater {
-                model: Math.max(0, Math.floor((clipItem.height - 4) / 4))
-                Rectangle { width: 2; height: 2; color: "white" }
+        sourceComponent: Component {
+            Item {
+                width: 2
+                height: clipItem.height
+                Column {
+                    y: 2
+                    spacing: 2
+                    Repeater {
+                        model: Math.max(0, Math.floor((clipItem.height - 4) / 4))
+                        Rectangle { width: 2; height: 2; color: "white" }
+                    }
+                }
+                Text { x: -5; y: clipItem.height / 2 - 6; text: "◀"; color: "white"; font.pixelSize: 7 }
+                Text { x: 2; y: clipItem.height / 2 - 6; text: "▶"; color: "white"; font.pixelSize: 7 }
             }
         }
-        Text { x: -5; y: clipItem.height / 2 - 6; text: "◀"; color: "white"; font.pixelSize: 7 }
-        Text { x: 2; y: clipItem.height / 2 - 6; text: "▶"; color: "white"; font.pixelSize: 7 }
-
     }
 
     MouseArea {
@@ -1000,7 +1022,7 @@ Item {
         // button can hide them or show the track's own instead.
         visible: ((typeof prefs !== "undefined" && (clipItem.isVideo ? prefs.timelineBands : prefs.timelineAudioBands)) || clipItem.height >= 60
                   || clipItem.trackInfo.keyframes === "timeRemap")
-                 && clipItem.height >= 26 && clipItem.kind !== "adjustment"
+                 && clipItem.height >= 26 && clipItem.width >= 4 && clipItem.kind !== "adjustment"
                  && clipItem.trackInfo.keyframes !== "none" && clipItem.trackInfo.keyframes !== "track" && clipItem.trackInfo.keyframes !== "trackPan"
         z: 5
         readonly property var keys: clipItem.band && clipItem.band.keys ? clipItem.band.keys : []
@@ -1051,9 +1073,20 @@ Item {
                 return t * t * (3 - 2 * t)
             return outCurved ? 1 - (1 - t) * (1 - t) : t * t
         }
+        // The line as the value moves, sampled in C++ from the keys' own
+        // interpolation and handles (timeline.bandCurve): {ys, keys}. Only
+        // for keyed clips that show their band, refreshed with the drawing;
+        // about one sample every 3 pixels.
+        property var curve: null
         function lineAt(fx) {
             if (keys.length === 0)
                 return level
+            if (curve && curve.ys && curve.ys.length > 1) {
+                const ys = curve.ys
+                const f = Math.max(0, Math.min(1, fx)) * (ys.length - 1)
+                const i = Math.min(ys.length - 2, Math.floor(f))
+                return ys[i] + (ys[i + 1] - ys[i]) * (f - i)
+            }
             if (fx <= keys[0].x)
                 return keys[0].y
             for (let i = 0; i + 1 < keys.length; ++i)
@@ -1063,7 +1096,15 @@ Item {
                 }
             return keys[keys.length - 1].y
         }
-        function repaint() { if (lineLoader.item) lineLoader.item.requestPaint() }
+        // Once per change, however many of keys, level and size moved with it.
+        function repaint() { Qt.callLater(redraw) }
+        function redraw() {
+            curve = keys.length > 0 && visible && clipItem.band
+                    ? timeline.bandCurve(clipItem.clipId, Math.max(8, Math.min(1024, Math.round(width / 3)))) : null
+            if (lineLoader.item)
+                lineLoader.item.requestPaint()
+        }
+        onVisibleChanged: if (visible) repaint()
         // A band position as the value it stands for.
         function label(v) {
             const kind = clipItem.band ? clipItem.band.kind : ""
@@ -1110,7 +1151,12 @@ Item {
                 ctx.lineWidth = 1
                 ctx.beginPath()
                 const k = rubber.keys
-                if (k.length === 0) {
+                const ys = rubber.curve && rubber.curve.ys ? rubber.curve.ys : null
+                if (k.length > 0 && ys && ys.length > 1) {
+                    ctx.moveTo(0, (1 - ys[0]) * height)
+                    for (let i = 1; i < ys.length; ++i)
+                        ctx.lineTo(i / (ys.length - 1) * width, (1 - ys[i]) * height)
+                } else if (k.length === 0) {
                     const y = Math.round((1 - rubber.level) * height) + 0.5
                     ctx.moveTo(0, y)
                     ctx.lineTo(width, y)
@@ -1189,10 +1235,8 @@ Item {
                     if (segment.length === 0)
                         return
                     const dy = -(event.y - startY) / height
-                    const moves = segment.map(k => ({ frame: k.frame, y: Math.max(0, Math.min(1, k.y + dy)) }))
-                    for (const m of moves)
-                        timeline.moveBandKey(clipItem.clipId, m.frame, m.frame, m.y)
-                    panel.showHint(rubber.label(moves[0].y), rubber, event.x, event.y)
+                    timeline.shiftBandKeys(clipItem.clipId, segment.map(k => k.time), segment.map(k => k.y), dy)
+                    panel.showHint(rubber.label(Math.max(0, Math.min(1, segment[0].y + dy))), rubber, event.x, event.y)
                     return
                 }
                 const value = Math.max(0, Math.min(1, startLevel - (event.y - startY) / height))
@@ -1218,9 +1262,16 @@ Item {
                     const fx = event.x / width
                     const keys = rubber.keys.slice().sort((a, b) => a.x - b.x)
                     const after = keys.findIndex(k => k.x > fx)
-                    segment = (after < 0 ? [keys[keys.length - 1]] : after === 0 ? [keys[0]] : [keys[after - 1], keys[after]])
-                              .map(k => ({ frame: Math.round(k.frame), y: k.y }))
-                    timeline.beginGesture()
+                    let seg = after < 0 ? [keys[keys.length - 1]] : after === 0 ? [keys[0]] : [keys[after - 1], keys[after]]
+                    // A Speed line: a ramp between halves stays put; a flat
+                    // stretch is its left key's speed, and the next key's too
+                    // when that is a left half (holding it).
+                    if (after > 0 && keys[after - 1].half)
+                        seg = keys[after - 1].half === "left" ? []
+                            : keys[after].half === "left" ? seg : [keys[after - 1]]
+                    segment = seg.map(k => ({ time: k.time, y: k.y }))
+                    if (segment.length > 0)
+                        timeline.beginGesture()
                 }
             }
             onReleased: {
@@ -1232,12 +1283,84 @@ Item {
             }
             onCanceled: if (segment.length > 0) { segment = []; timeline.endGesture() }
         }
+        // Bezier handles on the picked Bezier keys, as Premiere shows them on
+        // the timeline: drag one to bend the curve, Ctrl to move that side
+        // alone. Keyed by count, so an edit mid-drag keeps the handle under
+        // the pointer (a new list would rebuild it).
+        readonly property var handleKeys: {
+            if (!curve || !curve.keys || grouping || !Ui.selectedKeys.some(k => k.band && k.clipId === clipItem.clipId))
+                return []
+            return curve.keys.filter(k => k.handles && picked(k))
+        }
+        Repeater {
+            model: rubber.handleKeys.length * 2
+            Item {
+                id: handle
+                objectName: "bandHandle"
+                required property int index
+                readonly property var key: rubber.handleKeys[Math.floor(index / 2)] || null
+                readonly property bool outSide: index % 2 === 1
+                readonly property bool shown: !!key && (outSide ? key.outX !== undefined : key.inX !== undefined)
+                visible: shown
+                readonly property real kx: key ? key.x * rubber.width : 0
+                readonly property real ky: key ? (1 - key.y) * rubber.height : 0
+                readonly property real hx: shown ? (outSide ? key.outX : key.inX) * rubber.width : kx
+                readonly property real hy: shown ? (1 - Math.max(-0.5, Math.min(1.5, outSide ? key.outY : key.inY))) * rubber.height : ky
+                z: 2
+                // The arm, key to handle.
+                Rectangle {
+                    x: handle.kx
+                    y: handle.ky
+                    width: Math.hypot(handle.hx - handle.kx, handle.hy - handle.ky)
+                    height: 1
+                    transformOrigin: Item.TopLeft
+                    rotation: Math.atan2(handle.hy - handle.ky, handle.hx - handle.kx) * 180 / Math.PI
+                    color: Style.accent
+                    antialiasing: true
+                }
+                Rectangle {
+                    objectName: "bandHandleDot"
+                    x: handle.hx - 3.5
+                    y: handle.hy - 3.5
+                    width: 7
+                    height: 7
+                    radius: 3.5
+                    color: handleMouse.pressed ? "white" : Style.accent
+                    border.color: "#202020"
+                    MouseArea {
+                        id: handleMouse
+                        anchors.fill: parent
+                        anchors.margins: -3
+                        cursorShape: Qt.SizeAllCursor
+                        preventStealing: true
+                        property real keyFrame
+                        onPressed: {
+                            Ui.activePanel = "timeline"
+                            keyFrame = handle.key.frame
+                            timeline.beginGesture()
+                        }
+                        onPositionChanged: (event) => {
+                            if (!pressed)
+                                return
+                            const p = mapToItem(rubber, event.x, event.y)
+                            const frame = clipItem.start + p.x / Math.max(1, rubber.width) * clipItem.length
+                            timeline.setBandHandle(clipItem.clipId, keyFrame, handle.outSide, frame, 1 - p.y / Math.max(1, rubber.height),
+                                                   (event.modifiers & Qt.ControlModifier) !== 0)
+                            panel.showHint(rubber.label(1 - p.y / Math.max(1, rubber.height)), rubber, p.x, p.y)
+                        }
+                        onReleased: { panel.hint = ""; timeline.endGesture() }
+                        onCanceled: { panel.hint = ""; timeline.endGesture() }
+                    }
+                }
+            }
+        }
         Repeater {
             model: rubber.keys
             Rectangle {
                 id: dot
                 objectName: "bandKey"
                 required property var modelData
+                required property int index
                 readonly property bool shifted: rubber.grouping && picked
                 x: (modelData.x + (shifted ? rubber.groupShift / Math.max(1, clipItem.length) : 0)) * rubber.width - 3.5
                 y: (1 - Math.max(0, Math.min(1, modelData.y + (shifted ? rubber.groupDy : 0)))) * rubber.height - 3.5
@@ -1247,7 +1370,10 @@ Item {
                 // Effect Controls' glyphs, smaller: a diamond for Linear, an
                 // hourglass for Bezier and the eases, a circle for Auto Bezier,
                 // a half diamond and block for Hold. Blue when picked.
-                readonly property string shape: ["kfLinear", "kfHold", "kfBezier", "kfBezier", "kfBezier", "kfAuto", "kfBezier"][modelData.interpolation] || "kfLinear"
+                readonly property string shape: modelData.half === "left" ? "kfSpeedLeft"
+                                              : modelData.half === "right" ? "kfSpeedRight"
+                                              : modelData.half === "whole" ? "kfLinear"
+                                              : ["kfLinear", "kfHold", "kfBezier", "kfBezier", "kfBezier", "kfAuto", "kfBezier"][modelData.interpolation] || "kfLinear"
                 color: "transparent"
                 Icon {
                     anchors.centerIn: parent
@@ -1274,6 +1400,10 @@ Item {
                     property real startY
                     // Picked keys moving together: where each started, where each is.
                     property var group: []
+                    // A Speed key's half dragged (A13): previewed as a move,
+                    // applied once on release.
+                    property bool speedDrag: false
+                    property bool speedWhole: false
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     onPressed: (event) => {
                         Ui.activePanel = "timeline"
@@ -1295,6 +1425,18 @@ Item {
                             group = []
                             return
                         }
+                        // Speed keys: a drag pulls the halves apart or moves
+                        // one, Alt-drag moves the keyframe, both halves.
+                        if (dot.modelData.half && !(event.modifiers & Qt.ControlModifier)) {
+                            speedWhole = (event.modifiers & Qt.AltModifier) !== 0
+                            const partner = dot.modelData.half === "left" ? rubber.keys[dot.index + 1]
+                                          : dot.modelData.half === "right" ? rubber.keys[dot.index - 1] : null
+                            Ui.selectedKeys = [rubber.entry(dot.modelData)].concat(speedWhole && partner ? [rubber.entry(partner)] : [])
+                            speedDrag = true
+                            group = []
+                            press = mapToItem(rubber, event.x, event.y)
+                            return
+                        }
                         if (!dot.picked)
                             Ui.selectedKeys = [rubber.entry(dot.modelData)]
                         group = rubber.keys.filter(k => rubber.picked(k)).map(k => ({ from: Math.round(k.frame), now: Math.round(k.frame), y: k.y }))
@@ -1313,6 +1455,14 @@ Item {
                         if (!pressed || (event.modifiers & Qt.ControlModifier))
                             return
                         const p = mapToItem(rubber, event.x, event.y)
+                        if (speedDrag) {
+                            const df = Math.round((p.x - press.x) / Math.max(1, rubber.width) * clipItem.length)
+                            rubber.groupShift = Math.max(clipItem.start - dot.modelData.frame, Math.min(clipItem.start + clipItem.length - 1 - dot.modelData.frame, df))
+                            rubber.groupDy = 0
+                            rubber.grouping = true
+                            panel.showHint(panel.signedTimecode(rubber.groupShift), rubber, p.x, p.y)
+                            return
+                        }
                         if (group.length > 0) {
                             // Shift keeps the drag to one way, as Premiere's: in
                             // time or in level, whichever it has gone further.
@@ -1332,8 +1482,27 @@ Item {
                                            + rubber.label(level), rubber, p.x, p.y)
                         }
                     }
+                    onCanceled: {
+                        panel.hint = ""
+                        speedDrag = false
+                        rubber.grouping = false
+                        rubber.groupShift = 0
+                        rubber.groupDy = 0
+                    }
                     onReleased: {
                         panel.hint = ""
+                        if (speedDrag) {
+                            const shift = rubber.grouping ? rubber.groupShift : 0
+                            speedDrag = false
+                            rubber.grouping = false
+                            rubber.groupShift = 0
+                            if (shift !== 0) {
+                                // The band rebuilds this dot: nothing of it after.
+                                timeline.dragSpeedKey(clipItem.clipId, dot.modelData.time, dot.modelData.frame + shift, speedWhole)
+                                Ui.selectedKeys = []
+                            }
+                            return
+                        }
                         if (rubber.grouping) {
                             // The ones furthest along the way go first.
                             const shift = rubber.groupShift, dy = rubber.groupDy
@@ -1694,19 +1863,20 @@ Item {
         readonly property bool picked: Ui.selectedTransition !== null && Ui.selectedTransition.clipId === clipItem.clipId
                                        && Ui.selectedTransition.head === head
         // Frames before the cut, from the transition's Alignment.
-        property real lead: Math.floor(frames / 2)
+        // (The clip's role, not a call on every edit: hundreds of boxes each
+        // asked the timeline again after any edit anywhere.)
+        readonly property real lead: paired ? (head ? clipItem.transInLead : clipItem.transOutLead) : 0
         // Frames the clips lack under it, repeated: drawn as warning stripes.
         property var shortfall: ({ start: 0, end: 0 })
-        function updateLead() {
-            lead = paired ? timeline.transitionLead(clipItem.clipId, head) : 0
+        function updateShortfall() {
             const s = paired ? timeline.transitionShortfall(clipItem.clipId, head) : { start: 0, end: 0 }
             if (s.start !== shortfall.start || s.end !== shortfall.end)
                 shortfall = s
         }
-        onFramesChanged: updateLead()
-        onPairedChanged: updateLead()
-        Component.onCompleted: updateLead()
-        Connections { target: timeline; function onChanged() { box.updateLead() } }
+        onFramesChanged: updateShortfall()
+        onPairedChanged: updateShortfall()
+        Component.onCompleted: updateShortfall()
+        Connections { target: timeline; function onChanged() { box.updateShortfall() } }
         // The cut it sits on, so either half picked lights the whole box.
         readonly property real cut: head ? clipItem.start : clipItem.start + clipItem.length
         readonly property bool lit: picked || (paired && Ui.selectedTransition !== null && Ui.selectedTransition.track === clipItem.track
@@ -1967,9 +2137,9 @@ Item {
         }
         }
     }
-    // Only clips with a transition at that end make a box.
-    Loader { active: clipItem.transIn > 0; z: 30; sourceComponent: Component { TransitionBox { head: true } } }
-    Loader { active: clipItem.transOut > 0; z: 30; x: clipItem.width - width; sourceComponent: Component { TransitionBox { head: false } } }
+    // Only clips with a transition at that end, near the view, make a box.
+    Loader { active: clipItem.transIn > 0 && clipItem.contentActive; z: 30; sourceComponent: Component { TransitionBox { head: true } } }
+    Loader { active: clipItem.transOut > 0 && clipItem.contentActive; z: 30; x: clipItem.width - width; sourceComponent: Component { TransitionBox { head: false } } }
     // Smart Zoom's zoom blocks (ZoomLane.qml), along the bottom of the clip.
     Loader {
         active: clipItem.isVideo && typeof screenTools !== "undefined" && (screenTools.revision, screenTools.hasZoom(clipItem.clipId))

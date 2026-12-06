@@ -28,8 +28,17 @@ struct Keyframe {
     double outSpeed = 0;
     double outInfluence = 0;
     // Spatial interpolation, for Position-like pairs: 0 linear (a straight
-    // path between keys), 1 auto Bezier (a curved path through them).
+    // path between keys), 1 auto Bezier (a curved path through them), 2
+    // continuous Bezier (no overshoot), 3 Bezier (the path's handles set by
+    // hand: `spatialIn` and `spatialOut`, offsets from the value, the
+    // motion path's handle on each side of the key).
     int spatial = 0;
+    double spatialIn = 0;
+    double spatialOut = 0;
+    // Rove Across Time: the key's time follows from the keys around it, so
+    // the value (a motion path) moves at one speed from the key before that
+    // doesn't rove to the one after (effects::applyRove()).
+    bool rove = false;
     bool operator==(const Keyframe &) const = default;
 };
 
@@ -46,6 +55,13 @@ struct Param {
     // Setting an interpolation drops any handles I dragged on that key.
     bool setInterpolation(double time, int interpolation);
     bool setSpatial(double time, int spatial);
+    bool setRove(double time, bool rove);
+    // A Bezier key's path handles (offsets from its value); the key becomes
+    // Bezier if it wasn't.
+    bool setSpatialHandles(double time, double in, double out);
+    // The automatic path handle after key `index` (its offset, Catmull-Rom),
+    // what a key turned Bezier starts with.
+    double autoSpatialOut(int index) const;
     // Drags a key's handles. Auto Bezier becomes Continuous (the two sides
     // stay in line) and Linear or an ease becomes Bezier, as in Premiere.
     bool setHandles(double time, double inSpeed, double inInfluence, double outSpeed, double outInfluence);
@@ -62,6 +78,15 @@ struct Param {
 // files without them read the same as before.
 QJsonArray keyframeToJson(const Keyframe &key);
 bool keyframeFromJson(const QJsonArray &array, Keyframe &key);
+
+struct Effect;
+namespace effects {
+// Times the effect's roving keys so each run between two fixed keys moves
+// at an even speed: by the distance between key values, over every
+// parameter keyed at the same times (Position's x and y together). The
+// first and last keys never rove. True when a key moved.
+bool applyRove(Effect &effect);
+}
 
 struct Effect {
     QString type;

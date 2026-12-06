@@ -1,5 +1,7 @@
 #include "previewcache.h"
 
+#include <QTimer>
+
 #include "audiopreview.h"
 #include "compositor.h"
 #include "exporter.h"
@@ -32,6 +34,10 @@ PreviewCache *PreviewCache::instance()
 PreviewCache::PreviewCache(QObject *parent)
     : QObject(parent)
 {
+    m_barTimer = new QTimer(this);
+    m_barTimer->setSingleShot(true);
+    m_barTimer->setInterval(120);
+    connect(m_barTimer, &QTimer::timeout, this, [this] { updateBar(true); });
 }
 
 PreviewCache::~PreviewCache()
@@ -211,6 +217,17 @@ QVector<int> PreviewCache::costs(const SequenceSet &scene, const QVector<qint64>
     };
     std::vector<Item> items;
     items.reserve(state->clips.size());
+    // What a clip's effects make it cost, kept per clip while its effects
+    // are the same shared data: an edit rescans only the clips it touched
+    // (scanning all of them was 1.5 ms an edit at 500 clips). Holding the
+    // effects keeps their data alive, so the pointer can't be reused.
+    struct EffectCost {
+        QVector<Effect> effects;
+        bool heavy = false, live = false;
+    };
+    thread_local QHash<int, EffectCost> known;
+    QHash<int, EffectCost> seen;
+    seen.reserve(state->clips.size());
     for (const Clip &clip : state->clips) {
         if (!visibleVideo(*state, clip))
             continue;
@@ -221,18 +238,29 @@ QVector<int> PreviewCache::costs(const SequenceSet &scene, const QVector<qint64>
             item.heavy = true;
         if (clip.speed != 1.0 || clip.reverse)
             item.live = true;
-        for (const Effect &effect : clip.effects) {
-            if (!effect.enabled)
-                continue;
-            if (effect.type == "blur" && effect.param("blurriness", 0) > 0)
-                item.heavy = true;
-            else if (effect.type == "motion" || effect.type == "opacity")
-                item.live |= effect.param("blend", 0) != 0 || effects::hasMask(effect, 0);
-            else if (effect.type != "volume" && effect.type != "panner" && effect.type != "channelGain" && effect.type != "timeRemap" && effect.type != "masks" && !effects::isLayer(effect.type))
-                item.live = true;
+        EffectCost cost;
+        const auto was = known.constFind(clip.id);
+        if (was != known.constEnd() && was->effects.constData() == clip.effects.constData() && was->effects.size() == clip.effects.size()) {
+            cost = *was;
+        } else {
+            cost.effects = clip.effects;
+            for (const Effect &effect : clip.effects) {
+                if (!effect.enabled)
+                    continue;
+                if (effect.type == "blur" && effect.param("blurriness", 0) > 0)
+                    cost.heavy = true;
+                else if (effect.type == "motion" || effect.type == "opacity")
+                    cost.live |= effect.param("blend", 0) != 0 || effects::hasMask(effect, 0);
+                else if (effect.type != "volume" && effect.type != "panner" && effect.type != "channelGain" && effect.type != "timeRemap" && effect.type != "masks" && !effects::isLayer(effect.type))
+                    cost.live = true;
+            }
         }
+        item.heavy |= cost.heavy;
+        item.live |= cost.live;
+        seen.insert(clip.id, cost);
         items.push_back(item);
     }
+    known = std::move(seen);
     std::sort(items.begin(), items.end(), [](const Item &a, const Item &b) { return a.span.from < b.span.from; });
     std::vector<const Item *> active;
     size_t next = 0;
@@ -305,7 +333,23 @@ void PreviewCache::revalidate()
         m_valid = valid;
         m_validRoot = m_scene.root;
     }
+    m_barDirty = true;
+    // Started by the first edit of a burst and not restarted by the rest:
+    // a long drag's bar still follows it, a few times a second.
+    if (!m_barTimer->isActive())
+        m_barTimer->start();
+}
 
+void PreviewCache::updateBar(bool announce)
+{
+    if (!m_barDirty)
+        return;
+    m_barDirty = false;
+    QVector<Segment> valid;
+    {
+        QMutexLocker lock(&m_mutex);
+        valid = m_valid;
+    }
     // The render bar: cost per interval, then green over valid previews.
     QVariantList bar;
     if (const TimelineState *state = m_scene.find(m_scene.root)) {
@@ -350,12 +394,20 @@ void PreviewCache::revalidate()
             }
         }
     }
+    // Most edits leave the bar as it was: a new list each time re-ran every
+    // segment's bindings in the ruler.
+    if (bar == m_bar)
+        return;
     m_bar = bar;
-    emit changed();
+    if (announce)
+        emit changed();
 }
 
 QVariantList PreviewCache::renderBar() const
 {
+    // Asked before the timer ran: made now (quietly, this is a read).
+    if (m_barDirty)
+        const_cast<PreviewCache *>(this)->updateBar(false);
     return m_bar;
 }
 

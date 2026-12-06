@@ -1128,6 +1128,9 @@ QtObject {
     signal buttonEditorRequested(string monitor)
     // View > Add Guide… on the Program Monitor.
     signal addGuideRequested()
+    // The effect last picked in Effect Controls ({clipId, index}, or null):
+    // a Transform effect picked gets the Program Monitor's box.
+    property var pickedEffect: null
     function editMarker(frame) { markerEditRequested(frame) }
     function markerNames() {
         return [qsTr("Green"), qsTr("Red"), qsTr("Purple"), qsTr("Orange"), qsTr("Yellow"), qsTr("White"), qsTr("Blue"), qsTr("Cyan")]

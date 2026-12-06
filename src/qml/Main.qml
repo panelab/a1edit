@@ -97,6 +97,10 @@ ApplicationWindow {
         else
             openFiles("fileCallback", heading, false, filterName, patterns)
     }
+    // Effects panel > Preset Properties on the saved preset at `path`.
+    function presetProperties(path) {
+        savePresetDialog.openProperties(library.presets.find(p => p.path === path))
+    }
     // A preset pack of `paths` (every effect preset when empty).
     function exportPresets(paths) {
         chooseFile(true, qsTr("Export Effect Presets"), paths.length === 1 ? "Preset.a1presets" : "Presets.a1presets",

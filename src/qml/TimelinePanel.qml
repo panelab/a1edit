@@ -13,7 +13,10 @@ Item {
     // Once the view rests, clips that left it drop their content.
     signal sweepContent()
     Timer { id: sweepTimer; interval: 700; onTriggered: tl.sweepContent() }
-    onPpfChanged: sweepTimer.restart()
+    onPpfChanged: {
+        sweepTimer.restart()
+        pushViewRange()
+    }
     // The track headers' width: drag their right edge; double-click it for
     // the default. Stored in preferences on release.
     property int resizingHeaderWidth: -1
@@ -111,7 +114,76 @@ Item {
     // Clips show inside these bounds. They move in 256 px steps, with a
     // screen of margin, so a scroll re-checks every clip's visibility only
     // when it crosses a step, not on every pixel (500-clip timelines).
-    onCullLeftChanged: sweepTimer.restart()
+    onCullLeftChanged: { sweepTimer.restart(); pushViewRange() }
+    onCullRightChanged: pushViewRange()
+    // The clips' inView role follows the cull span, once per change of
+    // zoom or scroll (a zoom moves both), after the step's values settle.
+    property bool viewRangePending: false
+    function pushViewRange() {
+        if (viewRangePending)
+            return
+        viewRangePending = true
+        Qt.callLater(() => {
+            viewRangePending = false
+            timeline.setViewRange(cullLeft / ppf, cullRight / ppf, 2 / ppf, narrowWidth / ppf)
+        })
+    }
+    Component.onCompleted: timeline.setViewRange(cullLeft / ppf, cullRight / ppf, 2 / ppf, narrowWidth / ppf)
+    // Clips narrower than this (pixels) get no item: a ClipStrip per half
+    // draws them as bars of their colour, one item for all of them.
+    readonly property real narrowWidth: 4
+    // The sequence (the strips' own `timeline` property hides the name).
+    readonly property QtObject timelineModel: timeline
+    readonly property var stripRows: rowOffsets.map((y, row) => [y, heightOf(row)])
+    readonly property var stripDefaults: {
+        const out = {}
+        for (const k of ["title", "sequence", "adjustment", "video", "still", "audio", "movie"])
+            out[k] = Style.defaultLabel(k)
+        return out
+    }
+    readonly property var stripPalette: Style.labels.map(l => l.color)
+    readonly property var stripFallbacks: ({ video: Style.videoClip, audio: Style.audioClip, audioSelected: Style.audioClipSelected,
+                                             title: Style.titleClip, sequence: Style.sequenceClip })
+    // A click on a narrow clip: picked (Shift adds), its menu, or cut.
+    function stripPress(strip, mouse) {
+        const id = strip.clipAt(mouse.x, mouse.y)
+        if (!id || (Ui.tool !== "select" && Ui.tool !== "razor")) {
+            mouse.accepted = false
+            return
+        }
+        Ui.activePanel = "timeline"
+        Ui.activeMonitor = "program"
+        if (mouse.button === Qt.RightButton) {
+            if (!timeline.isSelected(id))
+                timeline.select(id, false)
+            openClipMenu(id, 0)
+        } else if (Ui.tool === "razor") {
+            timeline.splitClip(id, Math.round((strip.x + mouse.x) / ppf))
+        } else {
+            timeline.select(id, (mouse.modifiers & Qt.ShiftModifier) !== 0)
+        }
+    }
+    component Strip: ClipStrip {
+        id: strip
+        timeline: tl.timelineModel
+        x: lanes.contentX
+        width: lanes.width
+        height: lanes.height
+        z: 0.5
+        ppf: tl.ppf
+        minWidth: tl.narrowWidth
+        rows: tl.stripRows
+        labelColors: tl.stripPalette
+        defaultLabels: tl.stripDefaults
+        fallbackColors: tl.stripFallbacks
+        hidden: tl.dragIds
+        MouseArea {
+            anchors.fill: parent
+            enabled: strip.count > 0
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onPressed: (mouse) => tl.stripPress(strip, mouse)
+        }
+    }
     readonly property real cullLeft: Math.floor(lanes.contentX / 256) * 256 - 512
     readonly property real cullRight: cullLeft + Math.ceil(lanes.width / 256) * 256 + 1024
 
@@ -1515,8 +1587,10 @@ Item {
                     Instantiator {
                         model: timeline
                         // Each clip sits in its half, which clips it.
-                        delegate: TimelineClip { panel: tl; parent: isVideo ? videoFront.inner : audioFront.inner }
+                        delegate: TimelineClip { panel: tl; parent: !near ? null : isVideo ? videoFront.inner : audioFront.inner }
                     }
+                    Strip { objectName: "videoClipStrip"; video: true; parent: videoFront.inner }
+                    Strip { objectName: "audioClipStrip"; video: false; parent: audioFront.inner }
 
                     // Show Track Keyframes: the track's volume line over its
                     // clips, so its points can be grabbed anywhere; presses

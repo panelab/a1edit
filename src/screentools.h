@@ -71,6 +71,8 @@ signals:
 private:
     Timeline *m_timeline;
     int m_revision = 0;
+    size_t m_signature = 0;
+    size_t signature() const;
     QVariantMap m_editing;
     bool m_analyzing = false;
 };

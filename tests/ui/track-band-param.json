@@ -1,0 +1,77 @@
+[
+ {
+  "wait": 800
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard = {}; const v = timeline.clipSummaries().filter(c => c.video).sort((a, b) => a.start - b.start)[0]; C.id = v.id; C.track = v.track; timeline.setTrackHeight(v.track, 90); C.find = (root, pred) => { let out = null; (function w(o) { if (!o || out) return; if (pred(o)) { out = o; return } for (const c of Array.from(o.children || [])) w(c) })(root); return out }; C.choices = timeline.trackBandChoices(v.track); C.motion = C.choices.find(e => e.type === 'motion'); C.scale = C.motion ? C.motion.params.find(p => p.key === 'scale') : null; true"
+ },
+ {
+  "check": "!!Ui.transitionClipboard.scale && Ui.transitionClipboard.scale.spec === 'fx:motion/scale'",
+  "note": "the track's keyframe menu lists Motion > Scale from its clips"
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard; const b = C.find(win.contentItem, o => o.tip === qsTr('Show Keyframes: clip, track or none') && o.visible && (() => { let p = o; while (p && !(p.track && p.track.index !== undefined && p.keyframeMode !== undefined)) p = p.parent; return p && p.track.index === C.track })()); C.button = b; if (b) b.clicked(); true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "Ui.transitionClipboard.button !== null && Ui.openMenus > 0",
+  "note": "the header's keyframe button opens the menu"
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard; let menu = null; (function w(o) { if (!o || menu) return; if (o.objectName === 'trackKeyframeMenu' && o.visible) { menu = o; return } for (const c of Array.from(o.data || [])) w(c) })(win.contentItem); C.sub = null; for (let i = 0; menu && i < menu.count; ++i) { const s = menu.menuAt(i); if (s && s.title === C.motion.name) C.sub = s } if (C.sub) for (let i = 0; i < C.sub.count; ++i) { const it = C.sub.itemAt(i); if (it && it.objectName === 'trackBand:fx:motion/scale') { it.triggered(); break } } if (menu) menu.close(); true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "!!Ui.transitionClipboard.sub",
+  "note": "Motion is a submenu of it"
+ },
+ {
+  "check": "timeline.tracks.find(t => t.index === Ui.transitionClipboard.track).keyframes === 'fx:motion/scale'",
+  "note": "picking Scale shows it on the track's clips"
+ },
+ {
+  "check": "(() => { const b = timeline.bandOf(Ui.transitionClipboard.id); return b.key === 'scale' && b.kind === 'param' && b.effect >= 0 })()",
+  "note": "the clip's line edits Motion's Scale"
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard; const s = timeline.clip(C.id).start; timeline.setBand(C.id, 0.7, s + 20, true); timeline.setBand(C.id, 0.3, s + 60, true); true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "(() => { const C = Ui.transitionClipboard; const e = timeline.clip(C.id).effects[timeline.bandOf(C.id).effect]; const p = e.params.find(p => p.key === 'scale'); return e.type === 'motion' && p.keys.length === 2 && p.keys[0].value > p.keys[1].value })()",
+  "note": "keys added on the line land on Scale"
+ },
+ {
+  "check": "(() => { const C = Ui.transitionClipboard; let n = 0; (function w(o) { if (!o) return; if (o.objectName === 'bandKey' && o.visible) { let p = o; while (p && p.clipId === undefined) p = p.parent; if (p && p.clipId === C.id) n++ } for (const c of Array.from(o.children || [])) w(c) })(win.contentItem); return n === 2 })()",
+  "note": "and are drawn on the clip"
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard; C.op = timeline.clip(C.id).effects.findIndex(e => e.type === 'opacity'); timeline.setClipBand(C.id, C.op, 'opacity'); true"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "timeline.bandOf(Ui.transitionClipboard.id).key === 'opacity'",
+  "note": "a clip's own pick wins over the track's"
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard; timeline.setClipBand(C.id, -1, ''); timeline.setTrackKeyframes(C.track, ''); true"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "timeline.bandOf(Ui.transitionClipboard.id).key === 'opacity' && timeline.tracks.find(t => t.index === Ui.transitionClipboard.track).keyframes === ''",
+  "note": "back to Opacity"
+ },
+ {
+  "quit": 0
+ }
+]

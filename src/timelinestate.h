@@ -579,6 +579,9 @@ struct TimelineState {
     int markerAt(qint64 frame) const;
     // Gives every sequence marker without an id (or with a duplicate) a new one.
     void assignMarkerIds();
+    // Re-times roving keys (effects::applyRove) in the clips whose effects
+    // differ from `before`'s: an edit elsewhere costs a pointer compare a clip.
+    void applyRove(const TimelineState &before);
     bool setInOut(qint64 in, qint64 out);
     // Clips copied from any sequence, starts relative to the first one.
     QList<int> paste(const QVector<Clip> &clips, qint64 at, bool insert);

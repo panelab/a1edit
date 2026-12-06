@@ -1,0 +1,20 @@
+[
+ {"wait": 800},
+ {"eval": "const id = timeline.topVideoClipAt(30); program.seek(30); timeline.selectIds([id]); const pts = []; for (let i = 0; i < 8; ++i) { const a = i / 8 * 2 * Math.PI; pts.push({ x: 0.5 + 0.3 * Math.cos(a), y: 0.5 + 0.3 * Math.sin(a) }) } timeline.setMaskPoints(id, 30, pts, 4); Ui.transitionClipboard = { id: id, all: function f(o, n, out) { if (!o) return out; if (o.objectName === n && o.visible) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out } }; true"},
+ {"wait": 500},
+ {"eval": "const C = Ui.transitionClipboard; C.o = C.all(programPanel, 'maskOverlay', [])[0]; C.h = C.all(C.o, 'maskPoint', []).sort((a, b) => a.index - b.index); C.near = (h, i) => { const q = C.o.viewPoints[i]; return Math.abs(h.x + 4.5 - q.x) < 0.5 && Math.abs(h.y + 4.5 - q.y) < 0.5 }; C.x0 = C.h[0].x; C.x3 = C.h[3].x; C.h.length"},
+ {"check": "Ui.transitionClipboard.h.length === 8 && Ui.transitionClipboard.h.every((h, i) => Ui.transitionClipboard.near(h, i))", "note": "each vertex handle sits on its vertex"},
+ {"eval": "const C = Ui.transitionClipboard; const g = timeline.layerGeometry(C.id, 30); timeline.moveMaskPoint(C.id, 30, 3, 0.2, 0.2, g.w, g.h); true"},
+ {"wait": 100},
+ {"check": "(() => { const C = Ui.transitionClipboard; return C.h[3].x !== C.x3 && C.near(C.h[3], 3) })()", "note": "an edited vertex's handle follows it"},
+ {"check": "Ui.transitionClipboard.h[0].x === Ui.transitionClipboard.x0", "note": "the others stay put"},
+ {"eval": "timeline.undo(); true"},
+ {"wait": 100},
+ {"check": "(() => { const C = Ui.transitionClipboard; return C.h[3].x === C.x3 && C.h.every((h, i) => C.near(h, i)) })()", "note": "undo puts it back"},
+ {"eval": "program.seek(10); true"},
+ {"wait": 300},
+ {"eval": "program.seek(30); true"},
+ {"wait": 300},
+ {"check": "(() => { const C = Ui.transitionClipboard; const h = C.all(C.o, 'maskPoint', []).sort((a, b) => a.index - b.index); return h.length === 8 && h.every((x, i) => C.near(x, i)) })()", "note": "and the handles come back on their vertices after the playhead leaves and returns"},
+ {"quit": 0}
+]

@@ -142,7 +142,7 @@ double Param::at(double time) const
         const double t = (time - a.time) / dt;
         // A curved motion path: a Catmull-Rom curve through the neighboring
         // keys' values, travelled at the pace the easing sets.
-        if (a.spatial >= 1 && a.outInfluence <= 0 && b.inInfluence <= 0) {
+        if ((a.spatial >= 1 || b.spatial == 3) && a.outInfluence <= 0 && b.inInfluence <= 0) {
             const double p0 = i > 0 ? keys[i - 1].value : a.value;
             const double p3 = i + 2 < keys.size() ? keys[i + 2].value : b.value;
             const double u = easedProgress(t, a.interpolation, b.interpolation), u2 = u * u, u3 = u2 * u;
@@ -161,6 +161,14 @@ double Param::at(double time) const
                 ma = limit(ma);
                 mb = limit(mb);
             }
+            // Bezier keys: their own handles (a Bezier control point a third
+            // of the tangent away); a linear key heads straight on.
+            if (a.spatial == 3)
+                ma = 3 * a.spatialOut;
+            else if (a.spatial == 0)
+                ma = b.value - a.value;
+            if (b.spatial == 3)
+                mb = -3 * b.spatialIn;
             return (2 * u3 - 3 * u2 + 1) * a.value + (u3 - 2 * u2 + u) * ma + (-2 * u3 + 3 * u2) * b.value + (u3 - u2) * mb;
         }
         // Everything else is one cubic Bezier per segment from the two
@@ -208,6 +216,13 @@ void Param::setKey(double time, double v, int interpolation)
     key.spatial = spatial;
     keys.append(key);
     std::sort(keys.begin(), keys.end(), [](const Keyframe &a, const Keyframe &b) { return a.time < b.time; });
+    // A new Bezier key gets handles along the path through its neighbours.
+    if (spatial == 3)
+        for (int i = 0; i < keys.size(); ++i)
+            if (keys[i].time == time) {
+                keys[i].spatialOut = autoSpatialOut(i);
+                keys[i].spatialIn = -keys[i].spatialOut;
+            }
 }
 
 bool Param::moveKey(double from, double to, double v)
@@ -225,6 +240,9 @@ bool Param::moveKey(double from, double to, double v)
     keys.removeAt(best);
     // Landing on another key replaces it.
     keys.removeIf([to](const Keyframe &k) { return std::abs(k.time - to) < 0.5; });
+    // A roving key moved in time is placed there by hand: it stops roving.
+    if (std::abs(to - from) >= 0.5)
+        key.rove = false;
     key.time = to;
     key.value = v;
     keys.append(key);
@@ -247,7 +265,119 @@ bool Param::setSpatial(double time, int spatial)
 {
     for (Keyframe &key : keys)
         if (std::abs(key.time - time) < 0.5) {
-            key.spatial = qBound(0, spatial, 2);
+            const int was = key.spatial;
+            key.spatial = qBound(0, spatial, 3);
+            // Bezier starts from the curve it had, so the path doesn't jump.
+            if (key.spatial == 3 && was != 3) {
+                const int i = int(&key - keys.data());
+                key.spatialOut = autoSpatialOut(i);
+                key.spatialIn = -key.spatialOut;
+            }
+            return true;
+        }
+    return false;
+}
+
+double Param::autoSpatialOut(int i) const
+{
+    if (i < 0 || i >= keys.size() || keys.size() < 2)
+        return 0;
+    const double prev = i > 0 ? keys[i - 1].value : keys[i].value;
+    const double next = i + 1 < keys.size() ? keys[i + 1].value : keys[i].value;
+    return (next - prev) / 6;
+}
+
+bool Param::setRove(double time, bool rove)
+{
+    for (int i = 0; i < keys.size(); ++i)
+        if (std::abs(keys[i].time - time) < 0.5) {
+            // The first and last keys hold the run: they can't rove.
+            const bool can = i > 0 && i + 1 < keys.size();
+            keys[i].rove = rove && can;
+            return can || !rove;
+        }
+    return false;
+}
+
+namespace effects {
+bool applyRove(Effect &effect)
+{
+    // The parameters with a roving key, grouped by their key times.
+    QVector<QVector<Param *>> groups;
+    for (auto it = effect.params.begin(); it != effect.params.end(); ++it) {
+        const QVector<Keyframe> &keys = it->keys;
+        if (keys.size() < 3 || std::none_of(keys.begin(), keys.end(), [](const Keyframe &k) { return k.rove; }))
+            continue;
+        Param *param = &it.value();
+        bool placed = false;
+        for (QVector<Param *> &group : groups) {
+            const QVector<Keyframe> &other = group.first()->keys;
+            if (other.size() != keys.size())
+                continue;
+            bool same = true;
+            for (int i = 0; i < keys.size() && same; ++i)
+                same = std::abs(other[i].time - keys[i].time) < 1e-6;
+            if (same) {
+                group.append(param);
+                placed = true;
+                break;
+            }
+        }
+        if (!placed)
+            groups.append({param});
+    }
+    bool moved = false;
+    for (const QVector<Param *> &group : groups) {
+        const int n = int(group.first()->keys.size());
+        const auto roves = [&](int i) {
+            if (i == 0 || i == n - 1)
+                return false;
+            return std::any_of(group.begin(), group.end(), [i](const Param *p) { return p->keys[i].rove; });
+        };
+        int a = 0;
+        while (a < n - 1) {
+            int b = a + 1;
+            while (b < n - 1 && roves(b))
+                ++b;
+            if (b > a + 1) {
+                // Distance along the run, key to key, over the whole group.
+                QVector<double> along(b - a + 1, 0.0);
+                for (int i = a + 1; i <= b; ++i) {
+                    double d2 = 0;
+                    for (const Param *p : group) {
+                        const double d = p->keys[i].value - p->keys[i - 1].value;
+                        d2 += d * d;
+                    }
+                    along[i - a] = along[i - a - 1] + std::sqrt(d2);
+                }
+                const double total = along.last();
+                const double ta = group.first()->keys[a].time, tb = group.first()->keys[b].time;
+                for (int i = a + 1; i < b; ++i) {
+                    const double share = total > 1e-9 ? along[i - a] / total : double(i - a) / (b - a);
+                    const double t = ta + (tb - ta) * share;
+                    for (Param *p : group)
+                        if (std::abs(p->keys[i].time - t) > 1e-6) {
+                            p->keys[i].time = t;
+                            moved = true;
+                        }
+                }
+            }
+            a = b;
+        }
+    }
+    return moved;
+}
+}
+
+bool Param::setSpatialHandles(double time, double in, double out)
+{
+    if (!std::isfinite(in) || !std::isfinite(out))
+        return false;
+    for (Keyframe &key : keys)
+        if (std::abs(key.time - time) < 0.5) {
+            key.spatial = 3;
+            key.spatialIn = in;
+            key.spatialOut = out;
             return true;
         }
     return false;
@@ -275,8 +405,12 @@ bool Param::setHandles(double time, double inSpeed, double inInfluence, double o
 QJsonArray keyframeToJson(const Keyframe &key)
 {
     QJsonArray array{key.time, key.value, key.interpolation};
-    if (key.inInfluence > 0 || key.outInfluence > 0 || key.spatial != 0)
+    if (key.inInfluence > 0 || key.outInfluence > 0 || key.spatial != 0 || key.rove)
         array << key.inSpeed << key.inInfluence << key.outSpeed << key.outInfluence << key.spatial;
+    if (key.spatial == 3 || key.rove)
+        array << key.spatialIn << key.spatialOut;
+    if (key.rove)
+        array << 1;
     return array;
 }
 
@@ -293,7 +427,12 @@ bool keyframeFromJson(const QJsonArray &k, Keyframe &key)
             key.inInfluence = qBound(0.01, inInf, 1.0);
             key.outInfluence = qBound(0.01, outInf, 1.0);
         }
-        key.spatial = qBound(0, k.at(7).toInt(), 2);
+        key.spatial = qBound(0, k.at(7).toInt(), 3);
+        if (key.spatial == 3 && k.size() >= 10 && std::isfinite(k.at(8).toDouble()) && std::isfinite(k.at(9).toDouble())) {
+            key.spatialIn = k.at(8).toDouble();
+            key.spatialOut = k.at(9).toDouble();
+        }
+        key.rove = k.size() >= 11 && k.at(10).toInt() == 1;
     }
     return true;
 }
@@ -1494,8 +1633,12 @@ static QVector<EffectDef> builtinCatalog()
                    {"softness", tr("Softness"), 12, 0, 100, 0.5, 1, " %"},
                    {"spill", tr("Spill Suppression"), 50, 0, 100, 0.5, 1, " %"}},
                   {{"color", tr("Key Color"), "#00b140", "color"}}});
+        // Anchor Point: what Rotation turns about, from the layer's center
+        // (sequence pixels), as Motion's.
         d.append({"transform", tr("Transform"), "Video Effects/Distort", true, false,
-                  {{"x", tr("Position X"), 0, -20000, 20000, 1, 1, ""},
+                  {{"anchorX", tr("Anchor Point X"), 0, -20000, 20000, 1, 1, ""},
+                   {"anchorY", tr("Anchor Point Y"), 0, -20000, 20000, 1, 1, ""},
+                   {"x", tr("Position X"), 0, -20000, 20000, 1, 1, ""},
                    {"y", tr("Position Y"), 0, -20000, 20000, 1, 1, ""},
                    {"scale", tr("Scale"), 100, 0, 2000, 1, 1, " %"},
                    {"rotation", tr("Rotation"), 0, -36000, 36000, 1, 1, "°"},

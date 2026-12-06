@@ -3,9 +3,13 @@ import QtQuick.Layouts
 
 // Effect Controls > Save Preset: a name, Premiere's three types for what
 // happens to keyframes on a clip of another length, and a description.
+// The Effects panel's Preset Properties reuses it on a saved preset.
 PDialog {
     id: dialog
-    title: qsTr("Save Preset")
+    objectName: "savePresetDialog"
+    title: editPath !== "" ? qsTr("Preset Properties") : qsTr("Save Preset")
+    // The saved preset being edited (Preset Properties), "" when saving.
+    property string editPath: ""
     width: 420
     property int clipId: 0
     property var indexes: []
@@ -18,9 +22,22 @@ PDialog {
             return
         clipId = id
         indexes = list
+        editPath = ""
         type = "scale"
         nameField.text = list.length === 1 ? clip.effects[list[0]].name : qsTr("Preset")
         descriptionField.text = ""
+        open()
+        nameField.forceActiveFocus()
+        nameField.selectAll()
+    }
+    // `preset`: an entry of library.presets.
+    function openProperties(preset) {
+        if (!preset || !preset.path)
+            return
+        editPath = preset.path
+        type = preset.type === "in" || preset.type === "out" ? preset.type : "scale"
+        nameField.text = preset.name
+        descriptionField.text = preset.description || ""
         open()
         nameField.forceActiveFocus()
         nameField.selectAll()
@@ -29,7 +46,8 @@ PDialog {
         const name = nameField.text.trim()
         if (name === "")
             return
-        if (library.savePreset(name, clipId, indexes, type, descriptionField.text))
+        if (editPath !== "" ? library.setPresetProperties(editPath, name, type, descriptionField.text)
+                            : library.savePreset(name, clipId, indexes, type, descriptionField.text))
             close()
     }
     ColumnLayout {
@@ -55,6 +73,7 @@ PDialog {
             ]
             PCheckBox {
                 required property var modelData
+                objectName: "presetType_" + modelData.key
                 Layout.leftMargin: 8
                 text: modelData.label
                 checked: dialog.type === modelData.key
@@ -66,6 +85,7 @@ PDialog {
         Text { text: qsTr("Description:"); color: Style.text; font.pixelSize: Style.body }
         PTextField {
             id: descriptionField
+            objectName: "presetDescription"
             Layout.fillWidth: true
             onAccepted: dialog.apply()
         }
