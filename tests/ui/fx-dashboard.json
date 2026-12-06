@@ -2,7 +2,7 @@
  { "eval": "program.seek(30); timeline.selectIds([timeline.clipAt(0, 10)])" },
  { "run": "window.dashboard" },
  { "wait": 400 },
- { "check": "fxDashboard.visible && fxDashboard.effectItems.length === 31 && fxDashboard.transitionItems.length === 65", "note": "Window > Extensions > Dashboard lists the 31 modern effects and 65 modern transitions" },
+ { "check": "fxDashboard.visible && fxDashboard.effectItems.length === 31 && fxDashboard.transitionItems.length === 66", "note": "Window > Extensions > Dashboard lists the 31 modern effects and 66 modern transitions" },
  { "check": "fxDashboard.items.length === 31 && fxDashboard.categories.indexOf('Video Effects/Lights & Glows') >= 0", "note": "effects first, by category" },
  { "eval": "fxDashboard.category = 'Video Effects/Lights & Glows'" },
  { "check": "fxDashboard.items.length === 9 && fxDashboard.items.every(i => i.category === 'Video Effects/Lights & Glows')", "note": "a category narrows the tiles" },

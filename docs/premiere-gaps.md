@@ -129,9 +129,9 @@ The modern GPU effects Premiere added from 25.5 to 27.0 (most built with Film Im
 
 ### P1.7 Effect workflow added in 25.5 to 27.0
 
-- [x] 83. **Surprise Me** button on every modern effect and transition: random new look per click — done: Surprise Me on all 30 modern effects and 64 modern transitions: each setting picked near its good-looking range, one undo step per click
+- [x] 83. **Surprise Me** button on every modern effect and transition: random new look per click — done: Surprise Me on all 31 modern effects and 66 modern transitions: each setting picked near its good-looking range, one undo step per click
 - [x] 84. Surprise Me in the Effect Controls header of the applied effect — done: a dice button in the effect's Effect Controls header, and a Surprise Me button by the transition's name in its Effect Controls
-- [x] 85. **Film Impact Dashboard** style panel: live previews of all modern effects (Window > Extensions) — done: Window > Extensions > Dashboard: every modern effect (31) and transition (64) as a live tile by category, with search; resting on one plays it, a double-click or Apply puts it on the selected clips or at the playhead's edit
+- [x] 85. **Film Impact Dashboard** style panel: live previews of all modern effects (Window > Extensions) — done: Window > Extensions > Dashboard: every modern effect (31) and transition (66) as a live tile by category, with search; resting on one plays it, a double-click or Apply puts it on the selected clips or at the playhead's edit
 - [x] 86. Effects panel **thumbnail images** for every video effect and transition (27.0) — done: the grid button turns on a thumbnail in every effect and transition row, rendered off the GUI thread (image://fxpreview) only for rows in view; the hover card plays it larger
 - [x] 87. Effects panel **preview videos** on hover (27.0) — done: hovering a row for 450 ms opens a preview card; transitions and animated effects loop in 110 ms steps only while the card is visible; previews cached in a 6 MB QCache
 - [x] 88. **Preview from source**: see an effect on my own footage before applying it (27.0) — done: the film button in the Effects panel renders the preview on the selected clip's frame at the playhead instead of bars
@@ -269,7 +269,7 @@ The modern transition sets and the on-clip transition workflow.
 - [x] 196. Shape Dissolve motion — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
 - [x] 197. Shape Dissolve feathering — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
 - [x] 198. Shape Dissolve timing — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
-- [ ] 199. **Shape Flow**: flowing shape animation for transitions, backgrounds or accents
+- [x] 199. **Shape Flow**: flowing shape animation for transitions, backgrounds or accents — done: Video Transitions > Smart Tools > Shape Flow: circles, squares, diamonds or hexagons stream in along the angle and grow into place, lanes staggered, with a band of colored shapes (Color Lead, Color) running ahead of the reveal; Flow, Timing Spread, Random Seed, Surprise Me; the same shader on GPU and CPU. As a background or accent it works over a color matte or transparent video (the transition between them)
 - [~] 200. **Text Animator**: preset text animations with alpha-based character isolation — partly: text layers have the Text Animator and its Typewriter preset (range speed); missing: the transition form that isolates characters by alpha on any picture
 - [~] 201. **Typewriter**: reveal text or visuals one character at a time — partly: text layers have the Text Animator and its Typewriter preset (range speed); missing: the transition form that isolates characters by alpha on any picture
 - [~] 202. Typewriter speed — partly: text layers have the Text Animator and its Typewriter preset (range speed); missing: the transition form that isolates characters by alpha on any picture

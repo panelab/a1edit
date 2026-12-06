@@ -12432,7 +12432,7 @@ private slots:
             }
             ++transitionsChecked;
         }
-        QCOMPARE(transitionsChecked, 65);
+        QCOMPARE(transitionsChecked, 66);
         QVERIFY(transitions::surprise("crossDissolve", 1).isEmpty()); // the classic ones have no Surprise Me
 
         // On the timeline: one undo step per click.
@@ -13986,7 +13986,7 @@ private slots:
                 QVERIFY2(share < 0.03, qPrintable(QString("%1 at %2: %3 of the pixels differ").arg(info.type).arg(t).arg(share)));
             }
         }
-        QCOMPARE(checked, 107);
+        QCOMPARE(checked, 108);
         // Motion Tween carries the pictures along the two clips' Motion:
         // a move and a zoom between them change the in-between frame, the
         // same on both renderers.
