@@ -1281,7 +1281,9 @@ public:
     // Panels that refresh on every edit compare the texts and parse only
     // the parts that changed (Ui.shareParts), far cheaper than turning the
     // whole map into script objects each time.
-    Q_INVOKABLE QStringList clipJson(int id, qint64 frame = -1) const;
+    // `types`: only effects of those types are made and sent (EffectPoints
+    // parses only effects with on-screen points).
+    Q_INVOKABLE QStringList clipJson(int id, qint64 frame = -1, const QStringList &types = {}) const;
     // clipJson() cut finer, for panels that refresh on every step of a
     // drag. The parts are the clip's own values, then for each effect its
     // own values (with paramCount and stringCount) followed by one text per
@@ -1341,6 +1343,9 @@ public:
     // LADSPA plug-ins and adds new ones to the catalog; returns how many
     // were new. audioPlugins lists every one found: {type, name, maker, file, channels}.
     Q_INVOKABLE int scanAudioPlugins(const QStringList &extra);
+    // The same on a worker (start-up: dlopen and instantiate every plug-in
+    // off the GUI thread); pluginsChanged when they're in.
+    void scanAudioPluginsLater(const QStringList &extra);
     Q_INVOKABLE QVariantList audioPlugins() const;
     Q_INVOKABLE QStringList audioPluginFolders(const QStringList &extra) const;
     // Video Plug-in Manager (OpenFX): every plug-in binary found, {file,
@@ -1515,7 +1520,8 @@ private:
                    && inStart == o.inStart && inEnd == o.inEnd && outStart == o.outStart && outEnd == o.outEnd;
         }
     };
-    QHash<int, Derived> computeDerived() const;
+    // `only`: just these clips' entries (the rest are unchanged by the edit).
+    QHash<int, Derived> computeDerived(const QSet<int> *only = nullptr) const;
     // parseTimecode's work; `relative` for the +/- forms, which don't count
     // from the sequence's Start Time.
     qint64 parseTimecodeIn(const QString &text, qint64 fallback, bool relative) const;
@@ -1551,6 +1557,8 @@ private:
     int m_gestureDepth = 0;
     int m_gestureSerial = 0;
     QSet<int> m_selection;
+    // clip() leaves out effects not of these types, while set (clipJson).
+    mutable QStringList m_effectFilter;
     // Each sequence's selection while another tab is shown.
     QHash<int, QSet<int>> m_selections;
     mutable QVariantList m_selectionList; // selection(), in clip order

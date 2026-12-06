@@ -888,7 +888,7 @@ int main(int argc, char *argv[])
     app.installEventFilter(keyWatch);
     // Audio plug-ins in the folders added in Audio Plug-in Manager.
     if (const QStringList folders = prefs.get("audioPluginFolders").toStringList(); !folders.isEmpty())
-        timeline.scanAudioPlugins(folders);
+        timeline.scanAudioPluginsLater(folders);
     // A mouse press to its release is one undo step (see gesturewatch.h).
     auto *gestureWatch = new GestureWatch(&timeline, &app);
     app.installEventFilter(gestureWatch);
