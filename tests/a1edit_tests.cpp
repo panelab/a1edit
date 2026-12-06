@@ -13773,6 +13773,35 @@ private slots:
     // Color Mode's scope options: Min and Max levels found from the frame,
     // the nits scale, and the overlay, hue angle and reference white
     // options drawing without changing the plot.
+    void colorModeTextureScope()
+    {
+        // Left half flat gray, right half a fine checkerboard: the Texture
+        // graph's left columns sit on the bottom row, the right ones high.
+        const int w = 384, h = 216;
+        QImage frame(w, h, QImage::Format_RGBA8888);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const int v = x < w / 2 ? 128 : ((x + y) % 2 ? 200 : 56);
+                frame.setPixel(x, y, qRgba(v, v, v, 255));
+            }
+        ScopeItem::Options options;
+        QElapsedTimer t;
+        t.start();
+        const ScopeItem::Plot plot = ScopeItem::compute(frame, "texture", options);
+        const double ms = t.nsecsElapsed() / 1e6;
+        QCOMPARE(plot.image.size(), QSize(w, 256));
+        auto brightest = [&](int x) {
+            int best = 0, row = -1;
+            for (int y = 0; y < 256; ++y)
+                if (qGreen(plot.image.pixel(x, y)) > best) { best = qGreen(plot.image.pixel(x, y)); row = y; }
+            return row;
+        };
+        QCOMPARE(brightest(w / 4), 255);      // flat: no detail
+        QVERIFY(brightest(w * 3 / 4) < 64);   // checkerboard: near the top
+        qInfo("texture scope %dx%d: %.2f ms", w, h, ms);
+        QVERIFY(ms < 30);
+    }
+
     void colorModeScopeOptions()
     {
         QImage frame(64, 32, QImage::Format_RGB32);

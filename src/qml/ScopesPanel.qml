@@ -33,7 +33,10 @@ Rectangle {
         { id: "vectorscopeHls", name: qsTr("Vectorscope HLS") },
         { id: "histogram", name: qsTr("Histogram") },
         { id: "parade", name: qsTr("Parade") },
-        { id: "waveform", name: qsTr("Waveform") }
+        { id: "waveform", name: qsTr("Waveform") },
+        // Overlay: red, green and blue traced over each other in one graph,
+        // whatever type the Waveform shows.
+        { id: "overlay", name: qsTr("Overlay (RGB)") }
     ]
     readonly property var waveformTypes: [
         { id: "rgb", name: qsTr("RGB") }, { id: "luma", name: qsTr("Luma") },
@@ -78,6 +81,8 @@ Rectangle {
     }
     // The ScopeItem mode for a shown scope.
     function modeFor(id) {
+        if (id === "overlay")
+            return "waveformRgb"
         if (id !== "waveform")
             return id
         return { luma: "waveform", rgb: "waveformRgb", yc: "waveformYc", ycNoChroma: "waveformYcNoChroma" }[waveformType]

@@ -32,6 +32,11 @@
  { "check": "Ui.transitionClipboard.find(programPanel, 'colorScopeHud') === null", "note": "Show HUDs when using Color Controls off" },
  { "eval": "prefs.set('colorModeHud', true); prefs.set('colorHudNumbers', true); prefs.set('colorHudAnchor', 'monitor'); prefs.set('colorHudSize', 'medium'); true" },
 
+ { "eval": "prefs.set('colorDetailSliders', false); Ui.colorHudKey = 'texture'; Ui.colorScopeStamp = Date.now(); true" },
+ { "wait": 200 },
+ { "check": "(() => { const h = Ui.transitionClipboard.find(programPanel, 'colorScopeHud'); return h !== null && h.graph === 'texture' })()", "note": "Texture controls show the Texture graph: fine detail per column" },
+ { "eval": "scopesPanel.toggle('overlay'); true" },
+ { "check": "scopesPanel.shown.includes('overlay') && scopesPanel.modeFor('overlay') === 'waveformRgb' && scopesPanel.titleFor('overlay') === 'Overlay (RGB)'", "note": "Add Scopes: Overlay, the RGB channels traced over each other" },
  { "eval": "scopesPanel.shown = ['vectorscope', 'parade', 'waveform']; prefs.set('scopesLayout', 'horizontal'); true" },
  { "check": "scopesPanel.columns === 3", "note": "Video Scopes: Horizontal puts them in one row" },
  { "eval": "prefs.set('scopesLayout', 'vertical'); true" },

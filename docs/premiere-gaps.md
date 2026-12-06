@@ -486,7 +486,7 @@ Premiere 27.0's Color Mode, which replaced the Lumetri panel workflow: the Clip 
 - [x] 377. HUD Min and Max lines on Waveform and Parade HUDs
 - [x] 378. HUD Reference White line on HDR outputs
 - [x] 379. HUD Hue Angles graticule on vectorscope HUDs
-- [ ] 380. HUD Texture graphs for Texture controls
+- [x] 380. HUD Texture graphs for Texture controls
 - [x] 381. Show a control's HUD without adjusting (click once without moving)
 - [x] 382. Preference: Show HUDs when using Color Controls
 - [x] 383. HUD positioning: Anchor to Program Monitor, Freeform, Anchor to Tools Tray
@@ -495,7 +495,7 @@ Premiere 27.0's Color Mode, which replaced the Lumetri panel workflow: the Clip 
 - [x] 386. HUD Saturation setting
 - [x] 387. HUD Show number values
 - [x] 388. **Video Scopes** panel layout: Automatic, Grid, Horizontal, Vertical
-- [~] 389. Add Scopes menu: Vectorscope, Waveform Monitor, Parade, Overlay — partial: the scopes menu adds or removes Vectorscope, Waveform, Parade and Histogram; the Overlay scope is missing
+- [x] 389. Add Scopes menu: Vectorscope, Waveform Monitor, Parade, Overlay
 - [x] 390. Scope scales: 10-bit code values, Percentage, HDR nits
 - [x] 391. Video Scope Settings: Scope Opacity and Overlay Opacity
 
