@@ -8987,8 +8987,12 @@ QVariantList Timeline::effectCatalog() const
     QVariantList list = effects::catalogForQml();
     for (QVariant &v : list) {
         QVariantMap e = v.toMap();
-        if (e.value("video").toBool() == false)
+        if (e.value("video").toBool() == false) {
+            // Badges are a video effect's; an audio effect has none.
+            if (e.remove("accelerated"))
+                v = e;
             continue;
+        }
         const int badges = e.value("transition").toBool() ? Compositor::BadgeAccelerated : Compositor::effectBadges(e.value("type").toString());
         e.insert("accelerated", (badges & Compositor::BadgeAccelerated) != 0);
         e.insert("bits32", (badges & Compositor::Badge32) != 0);

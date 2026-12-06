@@ -530,3 +530,93 @@ The pause shows in the Color workspace, where Effect Controls and Lumetri drags 
 
 - [x] 418. **No GC pause at drag start**: `Timeline::clipParts` + `Ui.shareClip` send only changed params (50 Lumetri edits: 16.9 MB to 3.4 MB of script heap). Then (qmlprofiler memory events, 50 Lumetri edits in the Color workspace): the Properties panel's refresh compared the whole clip, fetched twice, as JSON on every edit (43 MB); it now asks `timeline.propertiesKey()` and fetches only on a change. 46.3 MB to 2.7 MB allocated, and 200 edits run 10 GC cycles instead of 73. Lumetri reads the one param it shows instead of a 72-entry map, Effect Controls rebuilds only the edited effect's rows without throwaway arrays, the Monitor transform overlay gets null from `clipBoundsIfChanged()` when the clip didn't move, and a script GC runs half a second after a drag when nothing plays (`GestureWatch::setAfterDrag`).
 - [x] 419. **Scrub audio stream on the GUI thread**: each trim or playhead drag start created a PipeWire context and stream (`QAudioSink::start`), and the stop 500 ms after a scrub ran `malloc_trim` (about 19 ms). The sink is suspended after a scrub and resumed by the next one (or by Play), and let go after 30 s without a scrub. Not run against a real audio device here (no PipeWire on this machine).
+
+## M33. Premiere gaps still open
+
+What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 1003 items are done and 232 are dropped there (199 cloud, AI and stock items skipped for now, the rest with a reason). These are its 39 open and 23 partial items, with their number there as (gaps N); a partial one says what is missing.
+
+### Several projects and Productions
+
+- [ ] 420. Several projects open at once, each closed with no memory cost (gaps 794)
+- [ ] 421. **Several projects open at once**, each with its own Project panel tab (gaps 967)
+- [ ] 422. Drag items between open projects (gaps 968)
+- [ ] 423. Close one project while others stay open (gaps 969)
+- [ ] 424. Folders inside the Production panel mirrored as folders on disk (gaps 782)
+- [~] 425. Production settings shared by every project (renderer, scratch disks, color) — partly: the media cache is shared by every project; renderer, scratch disks and color settings are still per project (gaps 784)
+- [ ] 426. Production scratch disk paths relative to the Production folder (gaps 785)
+- [~] 427. Media referencing across projects: a sequence clip points to its source clip in another project — partly: a sequence of another project is referenced (plays, nests, follows its project) and media imports as the same file; a single clip doesn't point at a master clip in another project (gaps 786)
+- [ ] 428. Markers on a source clip follow the read/write state of its owning project (gaps 788)
+- [~] 429. Move clips and sequences between projects by dragging onto a project name — partly: drag a bin onto a project name (or use its menu) to move it with its clips and sequences; single clips don't drag (gaps 789)
+- [~] 430. Copy clips across projects with references kept — partly: Import from another project brings the same file in (no copy); clip markers and labels don't come along (gaps 790)
+- [ ] 431. Find the source clip of a sequence clip in another project (Reveal in Project across projects) (gaps 791)
+- [~] 432. Read-only projects still allow Source Monitor edits into another project, playback and export — partly: read-only keeps playback, Source Monitor and export working; one project opens at a time, so there's no editing into another open project (gaps 802)
+
+### Wide-gamut and HDR color
+
+- [ ] 433. **Wide Gamut (Tone Mapped)** color setup (gaps 411)
+- [ ] 434. Working Color Space choice: Rec. 709, Rec. 2100 PQ, Rec. 2100 HLG, ACEScct (gaps 412)
+- [~] 435. **Output Tone Mapping** with algorithm choice — *(A1Edit: the algorithm choice is on media tone mapping (Sequence Settings) and on export; no separate sequence Output Tone Mapping stage yet)* (gaps 413)
+- [ ] 436. **Apply Inverse Tone Mapping and Gamut Compression** so SDR graphics are not darkened in wide-gamut sequences (gaps 417)
+- [ ] 437. **Output Gamut Compression** (gaps 418)
+- [ ] 438. Look LUTs applied in a color-space-aware way (gaps 425)
+- [ ] 439. Lumetri working in the sequence working space (Lumetri color space note) (gaps 426)
+- [~] 440. Lumetri HDR White, HDR Specular and HDR Range in an HDR sequence — HDR Range on the color wheels is already built (96e1eca). HDR White and HDR Specular aren't: Lumetri bakes into an 8-bit 33³ LUT over display-encoded values, and highlights above white need a float grading path first (gaps 961)
+- [~] 441. 16-bit PNG decoded at full depth — 16-bit PNG imports and decodes, but frames reach the compositor at 8 bits a channel: VideoFrame has no 16-bit RGB format yet (gaps 939)
+
+### Masks
+
+- [ ] 442. Graphics Pen tool can edit mask points too (gaps 438)
+- [~] 443. Any number of object and vector masks combined into one — *(A1Edit: up to four vector masks per effect combine with blend modes; object masks still apply on their own effect)* (gaps 456)
+- [~] 444. Mask cards in the Properties panel (Tracker, Sharpness, Feather, Opacity, Expansion, Blend Mode, Inverted) — *(A1Edit: Properties' Video tab: a card per mask (on any effect or unassigned) with Tracker (back, both ways, forward), Feather, Opacity, Expansion, Blend Mode and Inverted, foldable, delete; no Sharpness control (A1Edit masks have no separate sharpness))* (gaps 469)
+- [ ] 445. Path keyframes on vector masks shown and edited (gaps 472)
+- [ ] 446. **Perspective** tracking for vector masks (signs and screens seen at an angle) (gaps 500)
+- [~] 447. HSL and luminance masks usable in Edit and Color modes — *(A1Edit: Color mode only; Edit mode effects take vector and object masks)* (gaps 509)
+
+### Audio channels and merged clips
+
+- [~] 448. Waveform follows trim, roll, ripple, rate stretch, slip and slide live — partly: the waveform follows trim, ripple, rate stretch and slip live; the neighbour of a roll and the neighbours of a slide still update on release (gaps 629)
+- [ ] 449. Request Layout dialog: pick the input type (gaps 636)
+- [ ] 450. Custom channel layout: assign and edit channel labels, add or remove channels (gaps 637)
+- [ ] 451. Save a custom channel layout as a preset (gaps 638)
+- [~] 452. **Track Output Assignment** matrix for adaptive and multichannel tracks — partly: an adaptive track's Routing matrix (each source channel to an output channel); multichannel tracks route by position (gaps 639)
+- [ ] 453. Map source audio channels automatically on import (preset per channel layout) (gaps 641)
+- [~] 454. Map sequence channels to audio hardware output channels — partly: Preferences > Audio Hardware maps the sequence's left and right to any device channel; 5.1 and multichannel mixes go out in order (gaps 642)
+- [ ] 455. Trim merged clips with gaps (component clip rules) (gaps 650)
+- [ ] 456. **Multi-clip link** edited in the Source Monitor (gaps 651)
+
+### Plug-ins, scripting and round trips
+
+- [ ] 457. **VST3** audio plug-ins (gaps 851)
+- [ ] 458. Audio plug-in manager entry for VST3 folders (gaps 852)
+- [ ] 459. UXP extensions panel framework for scripted panels (gaps 854)
+- [~] 460. Scripting API for automation (Premiere's UXP API) — partly: every command is scriptable over the MCP server (stdio, local socket, localhost HTTP); no UXP-compatible API (gaps 855)
+- [ ] 461. Import an After Effects composition as a live clip (gaps 841)
+- [~] 462. Make a linked composition offline and relink it — partly: Restore Unrendered goes back to the original clip; there's no offline/relink state for a link (gaps 842)
+- [ ] 463. Copy clips from Premiere and paste into After Effects as layers (gaps 843)
+- [~] 464. Edit in Adobe Audition: whole sequence as a multitrack session with video — partly: File > Export > AAF takes the sequence's tracks to a DAW; no video reference goes with it and nothing comes back automatically (gaps 845)
+- [ ] 465. PSD layer comps chosen at import (gaps 850)
+
+### Export and formats
+
+- [~] 466. Smart rendering for AVC-Intra and XDCAM HD — a new MXF OP1a · AVC-Intra 100 preset smart renders: untouched AVC-Intra 100 stretches are copied byte for byte (every frame is a key frame). Not done: XDCAM HD (long-GOP MPEG-2 can only be cut at GOP edges) and P2 card output (gaps 881)
+- [ ] 467. Render bar state for segments that will smart render (gaps 883)
+- [~] 468. **Adobe SRT** transmit device: stream the Program or Source Monitor over SRT — Program or Source Monitor sent over SRT (H.264 + AAC in MPEG-TS through ffmpeg libsrt), Preferences > Playback; Linux and macOS (named pipes), not yet Windows (gaps 884)
+- [~] 469. **Preset Manager**: import and export .epr preset files — presets import and export as files (with their group); Adobe .epr files are not read (gaps 913)
+- [~] 470. XDCAM and P2 card structures read as clips with spanned files joined — importing a card folder (or its CONTENTS / XDROOT / BPAV / PRIVATE folder) brings in its clips, not the files, whether folder import is on or not (cards.h). P2 joins a clip's OP-Atom video and per-channel audio, and spans the camera tied together with the XML Connection on the same card, into one MOV by stream copy on a worker (the media cache's Card Clips folder, reused while it's newer than the card). XDCAM HD and EX clips import as they are. Not done: spans that continue on another card, and XDCAM EX spanned clip folders (gaps 943)
+
+### Hardware and displays (need the hardware or OS to test)
+
+- [ ] 471. **Windows on ARM** native build (gaps 948)
+- [ ] 472. Hardware 4:2:2 10-bit decode for H.264 and HEVC (NVIDIA Blackwell NVDEC) (gaps 950)
+- [ ] 473. Intel Quick Sync decode and encode on Linux (QSV/oneVPL) (gaps 952)
+- [ ] 474. **HDR UI and monitors on Linux** (Wayland color management, PQ output to an HDR display) (gaps 957)
+- [ ] 475. DirectX HDR on Windows: HDR in the Source and Program Monitors (gaps 958)
+- [ ] 476. Extended Dynamic Range monitoring on macOS (EDR) (gaps 959)
+
+### Touch and accessibility
+
+- [ ] 477. One-finger tap to select and drag clips to the timeline or Program Monitor (gaps 987)
+- [ ] 478. Two-finger scroll in panels with scroll bars (gaps 988)
+- [ ] 479. Two-finger scrub in Icon View and the Program Monitor (gaps 989)
+- [~] 480. Dialogs fully usable with Tab, arrow keys and Enter — Enter presses the default button in every dialog and Tab moves through its buttons, fields, checkboxes and dropdowns; icon-only buttons are not in the Tab chain yet (gaps 993)
+- [~] 481. Screen magnifier friendly focus tracking — focused Qt Quick controls report focus to the accessibility bus; custom canvases (timeline lanes, monitors) do not (gaps 997)

@@ -104,17 +104,7 @@ Item {
     // "Noise Reduction" finds DeNoise).
     // Premiere 27's synonyms come with each effect; a typo of a letter
     // (one wrong, missing or extra, in words of four letters or more)
-    // still finds it, as does the Accelerated filter.
-    property bool acceleratedOnly: prefs.effectsFilterAccelerated === true
-    // The Accelerated, 32-bit and YUV filters (the buttons by the search):
-    // with any on, only video effects and transitions with every badge
-    // turned on show, and no presets or looks.
-    readonly property bool only32: prefs.effectsFilter32 === true
-    readonly property bool onlyYuv: prefs.effectsFilterYuv === true
-    readonly property bool badgeFilter: acceleratedOnly || only32 || onlyYuv
-    function hasBadges(item) {
-        return (!acceleratedOnly || item.accelerated === true) && (!only32 || item.bits32 === true) && (!onlyYuv || item.yuv === true)
-    }
+    // still finds it; the badge filters below narrow it.
     // The hover preview (Premiere 27): one shared view, shown after a short
     // rest on an effect or transition; transitions and animated effects
     // play while it shows, and nothing runs once it hides.
@@ -197,6 +187,16 @@ Item {
         const text = [item.name.toLowerCase()].concat((item.aliases || []).map(a => a.toLowerCase())).join(" ")
         return filterWords.every(w => wordMatches(w, text))
     }
+    // The Accelerated, 32-bit and YUV filters (the buttons by the search):
+    // with any on, only video effects and transitions with every badge
+    // turned on show, and no presets or looks.
+    readonly property bool onlyAccelerated: prefs.effectsFilterAccelerated === true
+    readonly property bool only32: prefs.effectsFilter32 === true
+    readonly property bool onlyYuv: prefs.effectsFilterYuv === true
+    readonly property bool badgeFilter: onlyAccelerated || only32 || onlyYuv
+    function hasBadges(item) {
+        return (!onlyAccelerated || item.accelerated === true) && (!only32 || item.bits32 === true) && (!onlyYuv || item.yuv === true)
+    }
 
     // Flattened tree rows: folders then their items.
     readonly property var rows: {
@@ -220,7 +220,7 @@ Item {
                                 transition: false, type: "", source: p.source })
         }
         // Animation Presets (Premiere 25.5): grow, pop, wiggle and light
-        // sweep for titles and logos.
+        // sweep for titles and logos; presets, so not under a badge filter.
         const animations = badgeFilter ? [] : library.builtInPresets.filter(p => p.video && (filter === "" || p.name.toLowerCase().indexOf(filter) >= 0))
         if (animations.length > 0) {
             list.push({ folder: true, name: qsTr("Animation Presets"), depth: 0, key: "Animation Presets" })
@@ -361,6 +361,20 @@ Item {
                 tip: qsTr("Preview from Source: show effects on the selected clip at the playhead")
                 onClicked: panel.previewSource = !panel.previewSource
             }
+            IconButton {
+                objectName: "effectsThumbnails"
+                icon: "grid"
+                checked: panel.thumbnails
+                tip: qsTr("Show a thumbnail of each effect and transition")
+                onClicked: prefs.set("effectsPanelThumbnails", !panel.thumbnails)
+            }
+            IconButton {
+                objectName: "effectsByTask"
+                icon: "list"
+                checked: panel.byTask
+                tip: qsTr("Group video effects by task")
+                onClicked: prefs.set("effectsPanelByTask", !panel.byTask)
+            }
             // Show only effects that are accelerated, 32-bit or YUV.
             Repeater {
                 model: [
@@ -398,20 +412,6 @@ Item {
                     ToolTip.delay: 600
                     ToolTip.text: modelData.tip
                 }
-            }
-            IconButton {
-                objectName: "effectsThumbnails"
-                icon: "grid"
-                checked: panel.thumbnails
-                tip: qsTr("Show a thumbnail of each effect and transition")
-                onClicked: prefs.set("effectsPanelThumbnails", !panel.thumbnails)
-            }
-            IconButton {
-                objectName: "effectsByTask"
-                icon: "list"
-                checked: panel.byTask
-                tip: qsTr("Group video effects by task")
-                onClicked: prefs.set("effectsPanelByTask", !panel.byTask)
             }
             IconButton { icon: "folder"; tip: qsTr("Import Premiere Pro presets (.prfpst)"); onClicked: Ui.run("effects.importPremiere") }
             IconButton { icon: "plus"; tip: qsTr("New Custom Bin (Ctrl+/)"); onClicked: panel.newCustomBin() }
