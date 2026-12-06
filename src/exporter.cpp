@@ -125,6 +125,7 @@ QList<Exporter::Preset> allPresets()
         {"mxf_prores", Exporter::tr("Apple ProRes MXF OP1a"), "mxf", "prores_ks", false, "video", pro},
         {"mxf_jpeg2000", Exporter::tr("JPEG 2000 MXF OP1a"), "mxf", "libopenjpeg", false, "video", pro},
         {"p2", Exporter::tr("P2 Movie · AVC-Intra 100"), "mxf", "libx264", false, "video", pro},
+        {"mxf_avcintra", Exporter::tr("MXF OP1a · AVC-Intra 100"), "mxf", "libx264", false, "video", pro},
         // Copies the source's essence into a new MXF when the range is one
         // untouched clip; otherwise encodes in the source's own codec.
         {"mxf_rewrap", Exporter::tr("MXF OP1a · Match Source (Rewrap)"), "mxf", "dnxhd", false, "video", pro},
@@ -153,6 +154,8 @@ bool isProres(const QString &id) { return id == "prores" || id == "prores_lt" ||
 bool isDnx(const QString &id) { return id == "dnxhr" || id == "mxf_dnxhr"; }
 bool isMpeg2(const QString &id) { return id == "mpeg2" || id == "mpeg2_dvd" || id == "mpeg2_bluray" || id == "mxf_xdcam"; }
 bool isX264(const QString &id) { return id == "h264" || id == "h264_bluray"; }
+// AVC-Intra 100: 10-bit 4:2:2, every frame a key frame.
+bool isAvcIntra(const QString &id) { return id == "p2" || id == "mxf_avcintra"; }
 bool isNvenc(const QString &id) { return id.endsWith("_nvenc"); }
 // Long-GOP codecs: key frame distance and bitrate control apply.
 bool isLongGop(const QString &id)
@@ -161,7 +164,7 @@ bool isLongGop(const QString &id)
 }
 bool takesInterlace(const QString &id)
 {
-    return isX264(id) || id == "h264_nvenc" || isMpeg2(id) || isProres(id) || isDnx(id) || id == "p2";
+    return isX264(id) || id == "h264_nvenc" || isMpeg2(id) || isProres(id) || isDnx(id) || isAvcIntra(id);
 }
 bool takesHdr(const QString &id)
 {
@@ -381,7 +384,7 @@ QString Exporter::pixelFormat(const Preset &preset, const Settings &s, bool enco
 {
     const QString id = preset.id, profile = profileOf(preset, s);
     const bool deep = wideSpace(s) || s.maxDepth;
-    if (id == "p2")
+    if (isAvcIntra(id))
         return "yuv422p10le"; // AVC-Intra 100 is 10-bit 4:2:2
     if (isX264(id))
         return profile == "high10" ? "yuv420p10le" : profile == "high422" ? "yuv422p" : "yuv420p";
@@ -609,7 +612,7 @@ QStringList videoArguments(const Exporter::Preset &preset, const Exporter::Setti
             a += QStringList{"-alpha_bits", "16"};
     } else if (isDnx(id)) {
         a += QStringList{"-c:v", "dnxhd", "-profile:v", "dnxhr_" + profile};
-    } else if (id == "p2") {
+    } else if (isAvcIntra(id)) {
         // AVC-Intra 100: libx264 fixes the bitrate and GOP for the class.
         a += QStringList{"-c:v", "libx264", "-avcintra-class", "100"};
         if (s.fieldOrder != "progressive")
@@ -873,7 +876,7 @@ QVariantMap Exporter::capabilitiesOf(const QString &presetId)
             {"vr", ext == "mp4" || ext == "mov"},
             {"maxDepth", preset.kind != "audio"},
             {"yuv", yuvFormat(pix)},
-            {"fixedSize", id == "mpeg2_dvd" || id == "mpeg2_bluray" || id == "h264_bluray" || id == "mxf_xdcam" || id == "p2"}};
+            {"fixedSize", id == "mpeg2_dvd" || id == "mpeg2_bluray" || id == "h264_bluray" || id == "mxf_xdcam" || isAvcIntra(id)}};
 }
 
 QString Exporter::summary(const QString &presetId, const QVariantMap &map, double seconds) const
@@ -1356,6 +1359,19 @@ void conform(const Exporter::Preset &preset, const TimelineState &state, Exporte
         s.fpsDen = best.second;
         if ((best.first == 25 || best.first == 30000) && s.fieldOrder == "progressive")
             s.fieldOrder = "upper";
+    } else if (preset.id == "mxf_avcintra") {
+        // AVC-Intra 100 in MXF OP1a: 1080 at 23.976, 25 or 29.97 (progressive
+        // or interlaced, as set), or 720p at 50 or 59.94.
+        s.pixelAspect = 1;
+        const double wanted = s.fpsNum > 0 ? double(s.fpsNum) / s.fpsDen : rate;
+        const bool small = (s.height > 0 ? s.height : state.height) <= 720 && wanted > 40;
+        const bool pal = std::abs(wanted - 25) < 1 || std::abs(wanted - 50) < 1;
+        s.width = small ? 1280 : 1920;
+        s.height = small ? 720 : 1080;
+        s.fpsNum = small ? (pal ? 50 : 60000) : pal ? 25 : wanted < 24.5 ? 24000 : 30000;
+        s.fpsDen = s.fpsNum == 25 || s.fpsNum == 50 ? 1 : 1001;
+        if (small)
+            s.fieldOrder = "progressive";
     } else if (preset.id == "p2") {
         // AVC-Intra 100 on P2: 720p at 50 or 59.94, 1080i at 25 or 29.97
         // frames, or 1080p at 23.976.
@@ -1816,6 +1832,8 @@ QString probedProfile(const Exporter::Preset &preset, const Exporter::Settings &
                                                    {"4444", "4444"}, {"4444xq", "XQ"}, {"xq", "XQ"}};
         return names.value(profile);
     }
+    if (isAvcIntra(preset.id))
+        return "High 4:2:2 Intra";
     if (isDnx(preset.id)) {
         static const QHash<QString, QString> names{{"lb", "DNXHR LB"}, {"lq", "DNXHR LB"}, {"sq", "DNXHR SQ"}, {"hq", "DNXHR HQ"},
                                                    {"hqx", "DNXHR HQX"}, {"444", "DNXHR 444"}};
@@ -1910,7 +1928,8 @@ int Exporter::smartEncode(const SequenceSet &scene, qint64 from, qint64 to, cons
     // Only a plain export: nothing done to the whole picture or sound that
     // a copied frame would miss.
     const bool plain = (s.width <= 0 || s.width == state->width) && (s.height <= 0 || s.height == state->height)
-                       && (s.fpsNum <= 0 || qint64(s.fpsNum) * state->fpsDen == qint64(state->fpsNum) * s.fpsDen) && s.pixelAspect <= 0
+                       && (s.fpsNum <= 0 || qint64(s.fpsNum) * state->fpsDen == qint64(state->fpsNum) * s.fpsDen)
+                       && (s.pixelAspect <= 0 || std::abs(s.pixelAspect - state->settings.pixelAspect) < 1e-6)
                        && s.colorSpace == "rec709" && !s.alpha && !s.alphaOnly && !s.vr && s.fieldOrder == "progressive"
                        && s.cropLeft == 0 && s.cropTop == 0 && s.cropRight == 0 && s.cropBottom == 0 && s.tuneSeconds <= 0
                        && s.channels <= 2 && (s.muxer.isEmpty() || s.muxer == preset.extension) && s.startTimecode.isEmpty()
@@ -1924,7 +1943,7 @@ int Exporter::smartEncode(const SequenceSet &scene, qint64 from, qint64 to, cons
     if (!plain)
         return -1;
     const QString wantProfile = probedProfile(preset, s), wantFormat = pixelFormat(preset, s, false);
-    const QString wantCodec = isProres(preset.id) ? "prores" : "dnxhd";
+    const QString wantCodec = isProres(preset.id) ? "prores" : isAvcIntra(preset.id) ? "h264" : "dnxhd";
     if (wantProfile.isEmpty())
         return -1;
     // Every place the picture can change: clip edges and transition ends.
@@ -2144,7 +2163,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         return fail(tr("The folder %1 doesn't exist.").arg(target.absolutePath()));
     const QString partial = target.dir().filePath("." + target.fileName() + ".partial");
 
-    if (settings.smartRender && (isProres(presetId) || isDnx(presetId))) {
+    if (settings.smartRender && (isProres(presetId) || isDnx(presetId) || presetId == "mxf_avcintra")) {
         const int smart = smartEncode(scene, from, to, path, *preset, progress, error, preferGpu, options, rendererName, settings);
         if (smart >= 0)
             return smart == 1;
