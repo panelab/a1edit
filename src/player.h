@@ -273,6 +273,13 @@ public:
     // Sample-level scrub (the Sample View with Shift): a short grain of
     // the sequence's sound from exactly `sample`, the picture on its frame.
     Q_INVOKABLE void scrubSample(qint64 sample);
+    // A frame shown in the monitor without moving the playhead or playing
+    // sound: an edge trim's new edit point, as Premiere shows it. Drafted
+    // like a scrub; endPreview() puts the playhead's frame back.
+    Q_INVOKABLE void preview(qint64 frame);
+    Q_INVOKABLE void endPreview();
+    // The frame the monitor has now (the playhead's, or preview()'s).
+    Q_INVOKABLE qint64 shownFrame() const;
     void setScrubAudio(bool on) { m_scrubAudio = on; }
     Q_INVOKABLE void step(int frames);
     // Top bar playback volume, 0..1 as the slider shows it (curved so the
@@ -332,7 +339,8 @@ signals:
 private:
     void startPlayback();
     void tick();
-    void requestRender();
+    void requestRender(qint64 frame = -1);
+    qint64 m_previewFrame = -1; // preview()'s frame while it shows, else -1
     void renderLoop();
     void startAudio();
     void stopAudio();
