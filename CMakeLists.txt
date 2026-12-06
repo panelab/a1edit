@@ -22,7 +22,7 @@ endif()
 option(A1EDIT_TESTS "Build the unit tests" ON)
 
 set(QT_NO_PRIVATE_MODULE_WARNING ON) # rhi headers are Qt private; I pin Qt in CI
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Multimedia Concurrent ShaderTools)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Multimedia Concurrent ShaderTools Network)
 # Qt 6.10 and later want private modules asked for by name.
 find_package(Qt6 QUIET COMPONENTS GuiPrivate MultimediaPrivate)
 if(A1EDIT_TESTS)
@@ -77,7 +77,7 @@ if(VULKAN_HEADERS_DIR)
     target_include_directories(a1edit_core PUBLIC "${VULKAN_HEADERS_DIR}")
 endif()
 target_link_libraries(a1edit_core PUBLIC
-    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia Qt6::Concurrent a1edit_ffmpeg)
+    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia Qt6::Concurrent Qt6::Network a1edit_ffmpeg)
 if(TARGET Qt6::GuiPrivate)
     target_link_libraries(a1edit_core PUBLIC Qt6::GuiPrivate)
 endif()
@@ -184,6 +184,30 @@ set_target_properties(a1edit PROPERTIES
 if(APPLE AND EXISTS "${CMAKE_CURRENT_BINARY_DIR}/a1edit.icns")
     target_sources(a1edit PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/a1edit.icns")
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/a1edit.icns" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+endif()
+# Signed after each build with a real identity when the machine has one:
+# the linker's ad-hoc signature changes with every build, and macOS keys
+# privacy grants (the microphone, for voice-overs) to the signature, so it
+# asked again after each rebuild. A1EDIT_CODESIGN_IDENTITY picks one ("-"
+# keeps ad-hoc); left empty, the first code-signing identity in the
+# keychain is used. CI has none and stays ad-hoc; bin/package-macos.sh
+# signs packages itself.
+if(APPLE)
+    set(A1EDIT_CODESIGN_IDENTITY "" CACHE STRING "Code-signing identity for the app bundle after each build (\"-\" for ad-hoc)")
+    set(_a1edit_identity "${A1EDIT_CODESIGN_IDENTITY}")
+    if(_a1edit_identity STREQUAL "" AND NOT DEFINED ENV{CI})
+        execute_process(COMMAND security find-identity -v -p codesigning
+                        OUTPUT_VARIABLE _a1edit_identities ERROR_QUIET RESULT_VARIABLE _a1edit_security)
+        if(_a1edit_security EQUAL 0 AND _a1edit_identities MATCHES "\\) ([0-9A-F]+) \"")
+            set(_a1edit_identity "${CMAKE_MATCH_1}")
+        endif()
+    endif()
+    if(NOT _a1edit_identity STREQUAL "" AND NOT _a1edit_identity STREQUAL "-")
+        message(STATUS "A1Edit: signing the app bundle with ${_a1edit_identity}")
+        add_custom_command(TARGET a1edit POST_BUILD
+            COMMAND codesign --force --deep --identifier io.github.a1edit --sign "${_a1edit_identity}" "$<TARGET_BUNDLE_DIR:a1edit>"
+            VERBATIM)
+    endif()
 endif()
 if(WIN32 AND EXISTS "${CMAKE_CURRENT_BINARY_DIR}/a1edit.ico")
     file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/a1edit.rc"

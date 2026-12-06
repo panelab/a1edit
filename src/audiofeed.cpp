@@ -91,6 +91,13 @@ void AudioFeed::start(const SequenceSet &scene, qint64 sample, double speed)
     m_ready.wait_for(lock, std::chrono::milliseconds(250), [this] { return available() >= 4096 || m_quit; });
 }
 
+void AudioFeed::update(const SequenceSet &scene)
+{
+    std::lock_guard lock(m_mutex);
+    m_scene = scene;
+    m_wake.notify_all();
+}
+
 void AudioFeed::setLoop(qint64 from, qint64 to)
 {
     std::lock_guard lock(m_mutex);

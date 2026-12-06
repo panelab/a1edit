@@ -54,14 +54,18 @@ QtObject {
     readonly property color menuDisabled: light ? Qt.rgba(0, 0, 0, 0.26) : Qt.rgba(1, 1, 1, 0.26)
     readonly property color menuSeparator: light ? Qt.rgba(0, 0, 0, 0.1) : Qt.rgba(1, 1, 1, 0.1)
     readonly property int menuFont: body + 2
-    readonly property int menuRow: 22
-    // Native macOS menu geometry: the sheet's corners concentric with the
-    // rows' highlight (menuRowRadius plus the side inset), rows clear of
-    // the top and bottom curves.
-    readonly property int menuRadius: 9
-    readonly property int menuRowRadius: 4
+    // Native macOS menu geometry (measured off a system menu at 2x): 24 pt
+    // rows, the highlight 5 pt in from the sheet with 7 pt corners, the
+    // sheet's 12 pt corners concentric with it, 5 pt above and below.
+    readonly property int menuRow: 24
+    readonly property int menuRadius: 12
+    readonly property int menuRowRadius: 7
     readonly property int menuInsetX: 5
-    readonly property int menuInsetY: 6
+    readonly property int menuInsetY: 5
+    // Labels 12 pt in from the highlight's left; a submenu arrow (or a
+    // shortcut) 16 pt in from its right.
+    readonly property int menuLabelInset: 12
+    readonly property int menuTrailInset: 16
     readonly property color text: ink(0.925)
     readonly property color textDim: ink(0.663)
     readonly property color textFaint: ink(0.431)

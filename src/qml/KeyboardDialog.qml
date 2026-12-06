@@ -11,8 +11,10 @@ import QtQuick.Layouts
 PDialog {
     id: dialog
     title: qsTr("Keyboard Shortcuts")
-    width: 1060
-    bodyHeight: 700
+    // Roomy, within the window it opens over: the keyboard draws to the
+    // width it's given (up to 34 px a key), the list gets the height.
+    width: Math.min(1240, transientParent ? transientParent.width - 40 : 1240)
+    bodyHeight: Math.min(820, transientParent ? transientParent.height - 150 : 820)
     property string filter: ""
     property string recording: ""
     property string notice: ""
@@ -55,6 +57,8 @@ PDialog {
         pending = null
         notice = ""
         clipboardButton = (keymap.keyboardModifiers() & (Qt.ControlModifier | Qt.ShiftModifier)) === (Qt.ControlModifier | Qt.ShiftModifier)
+        // Most visits are to find a command: the search has the keyboard.
+        Qt.callLater(() => { searchField.forceActiveFocus(); searchField.selectAll() })
     }
     function selectCommand(id) {
         filter = ""
@@ -181,9 +185,22 @@ PDialog {
                 onClicked: { keymap.copyText(keymap.listText()); dialog.notice = qsTr("Copied every command and its keys.") }
             }
             Item { Layout.fillWidth: true }
+        }
+        // Find a command (or a key, "Shift+F") in the list, within a scope.
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            PTextField {
+                id: searchField
+                objectName: "keyboardSearch"
+                Layout.fillWidth: true
+                placeholderText: qsTr("Search commands or keys")
+                onTextChanged: dialog.filter = text.toLowerCase()
+                Keys.onDownPressed: list.forceActiveFocus()
+            }
             PComboBox {
                 objectName: "keyboardScope"
-                Layout.preferredWidth: 170
+                Layout.preferredWidth: 200
                 model: dialog.scopes.map(s => s.name)
                 currentIndex: Math.max(0, dialog.scopes.findIndex(s => s.id === dialog.scope))
                 onActivated: (index) => {
@@ -191,7 +208,6 @@ PDialog {
                     board.panelScope = dialog.scope === "app" || dialog.scope === "tools" ? "" : dialog.scope
                 }
             }
-            PTextField { id: searchField; Layout.preferredWidth: 220; placeholderText: qsTr("Search commands or keys"); onTextChanged: dialog.filter = text.toLowerCase() }
         }
 
         // Modifier toggles and the legend.
@@ -212,7 +228,21 @@ PDialog {
                     onClicked: board.toggleModifier(modelData[0])
                 }
             }
-            Item { Layout.fillWidth: true }
+            Item { Layout.preferredWidth: 12 }
+            // The legend wraps rather than running past the window's edge.
+            Flow {
+                Layout.fillWidth: true
+                spacing: 6
+                layoutDirection: Qt.RightToLeft
+                LegendItem { text: qsTr("Used with other modifiers"); dot: true }
+                LegendItem { text: qsTr("Both"); both: true }
+                LegendItem { text: qsTr("Panel"); swatch: board.panelColor; visible: board.panelScope !== "" }
+                LegendItem { text: qsTr("Tools"); swatch: board.toolColor }
+                LegendItem { text: qsTr("Application"); swatch: board.appColor }
+            }
+        }
+        RowLayout {
+            visible: false
             Rectangle { width: 12; height: 12; radius: 2; color: board.appColor }
             Text { text: qsTr("Application"); color: Style.textDim; font.pixelSize: Style.small }
             Rectangle { width: 12; height: 12; radius: 2; color: board.toolColor; Layout.leftMargin: 8 }
@@ -299,7 +329,7 @@ PDialog {
                             anchors.rightMargin: 8
                             spacing: 6
                             Text {
-                                Layout.preferredWidth: 300
+                                Layout.preferredWidth: Math.min(340, line.width * 0.42)
                                 text: line.modelData.label + (line.modelData.modified ? "  •" : "")
                                 color: Style.text
                                 font.pixelSize: Style.body
@@ -311,12 +341,16 @@ PDialog {
                                 Rectangle {
                                     required property string modelData
                                     required property int index
-                                    height: 20
-                                    width: chip.implicitWidth + 30
+                                    // A layout width of its own: the plain width was
+                                    // ignored and the next item cut the key's text.
+                                    Layout.preferredWidth: chip.implicitWidth + 32
+                                    Layout.minimumWidth: chip.implicitWidth + 32
+                                    Layout.preferredHeight: 22
+                                    height: 22
                                     radius: 3
                                     color: Style.raised
                                     border.color: "#5a5a5a"
-                                    Text { id: chip; x: 7; anchors.verticalCenter: parent.verticalCenter; text: line.modelData.display[index]; color: "white"; font.pixelSize: Style.small; renderType: Text.NativeRendering }
+                                    Text { id: chip; x: 8; anchors.verticalCenter: parent.verticalCenter; text: line.modelData.display[index]; color: "white"; font.pixelSize: Style.small; renderType: Text.NativeRendering }
                                     IconButton {
                                         anchors.right: parent.right
                                         anchors.verticalCenter: parent.verticalCenter
@@ -338,7 +372,7 @@ PDialog {
                                 checked: dialog.recording === line.modelData.id
                                 onClicked: {
                                     dialog.recording = line.modelData.id
-                                    dialog.notice = qsTr("Press the new shortcut for “%1” (Escape cancels).").arg(line.modelData.label)
+                                    dialog.notice = qsTr("Press the new shortcut for “%1”: a key, or a mouse button (middle, back, forward), with any modifiers. Escape cancels.").arg(line.modelData.label)
                                     catcher.forceActiveFocus()
                                 }
                             }
@@ -357,7 +391,7 @@ PDialog {
 
             // The picked key: what it does with each set of modifiers.
             Rectangle {
-                Layout.preferredWidth: 300
+                Layout.preferredWidth: 280
                 Layout.fillHeight: true
                 color: Style.field
                 border.color: Style.fieldBorder
@@ -396,12 +430,23 @@ PDialog {
                             IconButton { icon: "close"; iconSize: 8; width: 18; height: 18; tip: qsTr("Remove"); onClicked: keymap.removeKey(modelData.id, modelData.sequence) }
                         }
                     }
+                    // The command picked in the list, on its own line (it used to
+                    // sit in the button's text and run past the panel).
+                    Text {
+                        Layout.fillWidth: true
+                        visible: dialog.selectedCommand !== ""
+                        text: qsTr("Selected: %1").arg(keymap.labelFor(dialog.selectedCommand))
+                        color: Style.textDim
+                        font.pixelSize: Style.small
+                        elide: Text.ElideRight
+                    }
                     PButton {
                         objectName: "assignKey"
                         Layout.fillWidth: true
                         enabled: board.selectedKey !== "" && dialog.selectedCommand !== ""
                         text: dialog.selectedCommand === "" ? qsTr("Pick a command to assign")
-                              : qsTr("Assign “%1” to %2").arg(keymap.labelFor(dialog.selectedCommand)).arg(dialog.sequenceFor(board.selectedKey))
+                              : board.selectedKey === "" ? qsTr("Pick a key to assign")
+                              : qsTr("Assign to %1").arg(keymap.nativeText(dialog.sequenceFor(board.selectedKey)))
                         onClicked: dialog.assign(dialog.selectedCommand, dialog.sequenceFor(board.selectedKey))
                     }
                 }
@@ -492,6 +537,44 @@ PDialog {
         Drag.hotSpot.x: 10
         Drag.hotSpot.y: 11
         Text { id: ghostText; anchors.centerIn: parent; text: commandGhost.label; color: "white"; font.pixelSize: Style.small }
+    }
+    // While recording, a mouse button past left and right (middle, back,
+    // forward, extras) with its modifiers becomes the shortcut. Left and
+    // right clicks pass through to the dialog.
+    MouseArea {
+        objectName: "mouseRecorder"
+        parent: dialog.contentItem
+        anchors.fill: parent
+        z: 90
+        enabled: dialog.recording !== ""
+        acceptedButtons: Qt.MiddleButton | Qt.BackButton | Qt.ForwardButton | Qt.ExtraButton3 | Qt.ExtraButton4
+                         | Qt.ExtraButton5 | Qt.ExtraButton6 | Qt.ExtraButton7 | Qt.ExtraButton8 | Qt.ExtraButton9
+        onPressed: (mouse) => {
+            const sequence = keymap.mouseSequenceFor(mouse.button, mouse.modifiers)
+            if (sequence === "")
+                return
+            dialog.assign(dialog.recording, sequence)
+            dialog.recording = ""
+            if (!dialog.pending)
+                dialog.notice = ""
+        }
+    }
+    component LegendItem: Row {
+        property string text
+        property color swatch: "transparent"
+        property bool both: false
+        property bool dot: false
+        spacing: 4
+        height: 16
+        Rectangle { visible: !parent.both && !parent.dot; width: 12; height: 12; radius: 2; color: parent.swatch; anchors.verticalCenter: parent.verticalCenter }
+        Row {
+            visible: parent.both
+            anchors.verticalCenter: parent.verticalCenter
+            Rectangle { width: 6; height: 12; color: board.appColor }
+            Rectangle { width: 6; height: 12; color: board.toolColor }
+        }
+        Rectangle { visible: parent.dot; width: 6; height: 6; radius: 3; color: Style.textDim; anchors.verticalCenter: parent.verticalCenter }
+        Text { text: parent.text; color: Style.textDim; font.pixelSize: Style.small; anchors.verticalCenter: parent.verticalCenter; rightPadding: 6 }
     }
     // Captures the next key press while recording.
     Item {

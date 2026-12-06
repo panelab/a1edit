@@ -16,6 +16,10 @@ class Keymap : public QObject {
     // saved, and the one in use ("" once I've changed a key since loading one).
     Q_PROPERTY(QStringList presets READ presets NOTIFY presetsChanged)
     Q_PROPERTY(QString currentPreset READ currentPreset NOTIFY changed)
+    // Mouse buttons past left and right (middle, back, forward, extras) can
+    // be shortcuts too, written "Shift+Mouse4". Off while a dialog or menu
+    // has the input, so the Keyboard Shortcuts dialog can record them.
+    Q_PROPERTY(bool mouseShortcutsEnabled MEMBER m_mouseEnabled NOTIFY mouseShortcutsEnabledChanged)
 
 public:
     explicit Keymap(const QString &file = {}, QObject *parent = nullptr);
@@ -53,6 +57,10 @@ public:
     // Turns a key press from QML into a portable sequence, or "" for a lone modifier.
     Q_INVOKABLE static QString sequenceFor(int key, int modifiers);
     Q_INVOKABLE static QString nativeText(const QString &sequence);
+    // A mouse button (Qt::MouseButton flag, not left or right) with the
+    // modifiers held, as a sequence ("Ctrl+Mouse4"); "" for left and right.
+    Q_INVOKABLE static QString mouseSequenceFor(int button, int modifiers);
+    static bool isMouseSequence(const QString &sequence);
 
     QStringList presets() const;
     QString currentPreset() const { return m_preset; }
@@ -80,6 +88,17 @@ public:
 
 signals:
     void changed();
+    void mouseShortcutsEnabledChanged();
+    // A bound mouse button was pressed: run `id` as its key would.
+    void mouseShortcut(const QString &id, const QString &sequence);
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    bool m_mouseEnabled = true;
+
+signals:
     void presetsChanged();
 
 private:

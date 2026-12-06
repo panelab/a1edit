@@ -1619,7 +1619,7 @@ FrameLayers Compositor::layers(const SequenceSet &set, qint64 frame, double scal
         const TimelineState *state = set.find(set.root);
         if (state && PreviewCache::instance()->lookup(set.root, frame, &path, &us)) {
             VideoDecoder *decoder = video(qint64(qHash(path)) | (qint64(1) << 62), path);
-            if (const VideoFramePtr picture = decoder->isOpen() ? (decoder->setDraft(m_options.draft), decoder->frame(us)) : nullptr) {
+            if (const VideoFramePtr picture = decoder->isOpen() ? (decoder->setDraft(m_options.draft), decoder->setPreferSoftware(m_options.paused), decoder->frame(us)) : nullptr) {
                 Layer layer;
                 layer.kind = Layer::Frame;
                 layer.frame = picture;
@@ -1886,7 +1886,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 // frames is the one shown.
                 if (flowFactor > 0)
                     us = us / flowFactor + 0.5e6 * state->fpsDen / state->fpsNum;
-                const VideoFramePtr picture = decoder && decoder->isOpen() ? (decoder->setDraft(m_options.draft), decoder->frame(std::llround(us))) : nullptr;
+                const VideoFramePtr picture = decoder && decoder->isOpen() ? (decoder->setDraft(m_options.draft), decoder->setPreferSoftware(m_options.paused), decoder->frame(std::llround(us))) : nullptr;
                 if (picture && flowFactor <= 0 && morphPath.isEmpty()) {
                     shownDecoder = decoder;
                     shownUs = us;
@@ -2401,7 +2401,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                         VideoDecoder *second = video(decoderKey(sequenceId, clip.id) | (qint64(1) << 61), mediaPath);
                         const double next = clip.reverse ? whole : whole + 1;
                         const qint64 us = std::llround(next * 1e6 * state->fpsDen / state->fpsNum * MediaInfo::interpretation(clip.path));
-                        if (const VideoFramePtr picture = second->isOpen() ? (second->setDraft(m_options.draft), second->frame(us)) : nullptr) {
+                        if (const VideoFramePtr picture = second->isOpen() ? (second->setDraft(m_options.draft), second->setPreferSoftware(m_options.paused), second->frame(us)) : nullptr) {
                             Layer blended = layer;
                             blended.frame = picture;
                             blended.opacity = layer.opacity * (clip.reverse ? 1 - fraction : fraction);

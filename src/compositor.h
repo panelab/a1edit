@@ -205,6 +205,8 @@ struct RenderOptions {
     // Scrubbing: decoders show the nearest keyframe instead of decoding a
     // long way to the exact frame (VideoDecoder::setDraft).
     bool draft = false;
+    // Not playing: decoders prefer software, far quicker to seek (VideoDecoder::setPreferSoftware).
+    bool paused = false;
 };
 
 struct MediaJob;
