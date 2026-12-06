@@ -41,8 +41,12 @@ Item {
     readonly property var pointTypes: new RegExp('"type":"(' + Object.keys(pointKeys).join("|") + ')"')
     readonly property var pointTypeList: Object.keys(pointKeys)
     property string handlesJson: "[]"
+    // Whether any shown point is keyframed: only then does a new playhead
+    // position move a handle (each frame of playback re-read the clip).
+    property bool animated: false
     function refresh() {
         const list = []
+        let keyed = false
         // Runs on every edit: the clip as JSON text costs far less than
         // timeline.clip(), whose map JS converts value by value.
         // Most clips have no effect with points: then the clip isn't read
@@ -59,8 +63,11 @@ Item {
                 continue
             const params = fx.params
             const byKey = {}
-            for (let j = 0; j < params.length; ++j)
+            for (let j = 0; j < params.length; ++j) {
                 byKey[params[j].key] = params[j].value
+                if (params[j].animated)
+                    keyed = true
+            }
             // Lighting Effects shows only its lights that are on; VR Color
             // Gradients only the points in use.
             for (let k = 0; k < keys.length; ++k) {
@@ -73,6 +80,7 @@ Item {
                                 x: byKey[keys[k][0]], y: byKey[keys[k][1]] })
             }
         }
+        animated = keyed
         // Each new list repaints the outline canvas, as big as the monitor.
         const json = JSON.stringify(list)
         if (json === handlesJson)
@@ -81,7 +89,7 @@ Item {
         handles = list
     }
     onClipIdChanged: refresh()
-    onPositionChanged: refresh()
+    onPositionChanged: if (animated) refresh()
     Connections { target: timeline; function onChanged() { points.refresh() } }
     Component.onCompleted: refresh()
     onHandlesChanged: outline.requestPaint()
@@ -139,17 +147,10 @@ Item {
                 property point start
                 property real startX
                 property real startY
-                onPressed: (event) => {
-                    start = mapToItem(points, event.x, event.y)
-                    startX = handle.modelData.x
-                    startY = handle.modelData.y
-                }
-                onPositionChanged: (event) => {
-                    if (!pressed)
-                        return
-                    const p = mapToItem(points, event.x, event.y)
-                    const x = startX + (p.x - start.x) / Math.max(1, points.width) * points.frameW
-                    const y = startY + (p.y - start.y) / Math.max(1, points.height) * points.frameH
+                // Escape puts the point back (through Ui.scrubbing, as a
+                // scrub); Shift keeps it on one axis.
+                property bool cancelled: false
+                function place(x, y) {
                     if (points.editor) {
                         points.editor.set(points.clipId, handle.modelData.index, handle.modelData.xKey, x)
                         points.editor.set(points.clipId, handle.modelData.index, handle.modelData.yKey, y)
@@ -158,7 +159,48 @@ Item {
                         timeline.setParam(points.clipId, handle.modelData.index, handle.modelData.yKey, y, points.position)
                     }
                 }
-                onReleased: if (points.editor) points.editor.flush()
+                function cancelScrub() {
+                    if (Ui.scrubbing === pointMouse)
+                        Ui.scrubbing = null
+                    cancelled = true
+                    place(startX, startY)
+                    if (points.editor)
+                        points.editor.flush()
+                }
+                id: pointMouse
+                onPressed: (event) => {
+                    start = mapToItem(points, event.x, event.y)
+                    startX = handle.modelData.x
+                    startY = handle.modelData.y
+                    cancelled = false
+                    Ui.scrubbing = pointMouse
+                }
+                onCanceled: if (Ui.scrubbing === pointMouse) Ui.scrubbing = null
+                onPositionChanged: (event) => {
+                    if (!pressed || cancelled)
+                        return
+                    const p = mapToItem(points, event.x, event.y)
+                    let dx = p.x - start.x, dy = p.y - start.y
+                    if (event.modifiers & Qt.ShiftModifier) {
+                        if (Math.abs(dx) < Math.abs(dy)) dx = 0
+                        else dy = 0
+                    }
+                    const x = startX + dx / Math.max(1, points.width) * points.frameW
+                    const y = startY + dy / Math.max(1, points.height) * points.frameH
+                    if (points.editor) {
+                        points.editor.set(points.clipId, handle.modelData.index, handle.modelData.xKey, x)
+                        points.editor.set(points.clipId, handle.modelData.index, handle.modelData.yKey, y)
+                    } else {
+                        timeline.setParam(points.clipId, handle.modelData.index, handle.modelData.xKey, x, points.position)
+                        timeline.setParam(points.clipId, handle.modelData.index, handle.modelData.yKey, y, points.position)
+                    }
+                }
+                onReleased: {
+                    if (Ui.scrubbing === pointMouse)
+                        Ui.scrubbing = null
+                    if (!cancelled && points.editor)
+                        points.editor.flush()
+                }
                 PTip { visible: parent.containsMouse && !parent.pressed; text: handle.modelData.name }
             }
         }

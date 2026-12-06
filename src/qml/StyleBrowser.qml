@@ -237,6 +237,12 @@ Popup {
     PMenu {
         id: presetMenu
         PMenuItem { text: qsTr("Rename…"); onTriggered: prompt.ask(qsTr("Rename Style Preset"), browser.menuPreset.name, (n) => library.renameStylePreset(browser.menuPreset.path, n)) }
-        PMenuItem { text: qsTr("Delete"); onTriggered: library.deleteStylePreset(browser.menuPreset.path) }
+        PMenuItem {
+            text: qsTr("Delete")
+            onTriggered: {
+                const p = browser.menuPreset || {}
+                confirm.ask(qsTr("Delete style “%1”?").arg(p.name || ""), qsTr("This can't be undone."), qsTr("Delete"), () => library.deleteStylePreset(p.path))
+            }
+        }
     }
 }

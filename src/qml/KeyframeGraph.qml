@@ -17,7 +17,7 @@ Item {
     property bool locked: false
     readonly property real valueHeight: 92
     readonly property real velocityHeight: 58
-    readonly property var colors: ["#e8e8e8", "#e0a040"]
+    readonly property var colors: [Style.graphValue, Style.graphSpeed]
     height: valueHeight + velocityHeight + 6
 
     // {key: paramGraph(...)}; refreshed on every edit.
@@ -57,8 +57,24 @@ Item {
     }
     Component.onCompleted: refresh()
     onParamKeysChanged: refresh()
-    onLaneWidthChanged: refresh()
-    Connections { target: timeline; function onChanged() { graph.refresh() } }
+    // A burst of edits or a panel resize refreshes once, and a hidden graph
+    // not at all until it shows (every timeline change anywhere, and every
+    // pixel of a resize, re-ran paramGraph for each curve).
+    onLaneWidthChanged: refreshLater.restart()
+    onVisibleChanged: if (visible && stale) refreshLater.restart()
+    property bool stale: false
+    Timer { id: refreshLater; interval: 30; onTriggered: { graph.stale = false; graph.refresh() } }
+    Connections {
+        target: timeline
+        function onChanged() {
+            if (graph.frozen)
+                graph.refresh() // a drag here shows at once
+            else if (graph.visible)
+                refreshLater.restart()
+            else
+                graph.stale = true
+        }
+    }
 
     function xOf(frame) { return laneLeft + (frame - clipStart) / clipLength * laneWidth }
     function frameOf(x) { return clipStart + (x - laneLeft) / laneWidth * clipLength }
@@ -99,7 +115,7 @@ Item {
             ctx.rect(graph.laneLeft, 0, graph.laneWidth, graph.height)
             ctx.clip()
             // Zero velocity and the playhead.
-            ctx.strokeStyle = "#333"
+            ctx.strokeStyle = Style.line
             ctx.lineWidth = 1
             ctx.beginPath()
             ctx.moveTo(graph.laneLeft, graph.vyOf(0) + 0.5)
@@ -131,8 +147,8 @@ Item {
                     const k = keys[i], s = graph.spans(keys, i)
                     const x = graph.xOf(k.frame), y = graph.yOf(k.value)
                     if (graph.hasHandles(k)) {
-                        ctx.strokeStyle = "#7aa7e0"
-                        ctx.fillStyle = "#7aa7e0"
+                        ctx.strokeStyle = Style.graphKeyHandle
+                        ctx.fillStyle = Style.graphKeyHandle
                         ctx.lineWidth = 1
                         for (const side of [-1, 1]) {
                             const span = side < 0 ? s.before : s.after
@@ -162,7 +178,7 @@ Item {
         y: canvas.y
         width: 1
         height: canvas.height
-        color: "#3d7fd6"
+        color: Style.graphKey
         visible: px >= graph.laneLeft && px <= graph.laneLeft + graph.laneWidth
     }
 
@@ -210,6 +226,7 @@ Item {
         cursorShape: pressed ? Qt.ClosedHandCursor : Qt.ArrowCursor
         onPressed: (event) => {
             Ui.activePanel = "effectControls"
+            cancelled = false
             grab = hit(event.x, event.y)
             if (!grab) {
                 // A click on an empty graph moves the playhead, as on the lane.
@@ -220,10 +237,34 @@ Item {
             keyFrame = graph.graphs[grab.key].keys[grab.index].frame
             // One drag (a Ctrl-drag's switch to Bezier included) is one undo step.
             timeline.beginGesture()
+            dragged = false
+            Ui.scrubbing = mouse
+        }
+        // Escape (general.escape, through Ui.scrubbing) undoes the drag so far.
+        property bool dragged: false
+        property bool cancelled: false // the rest of this press does nothing
+        function cancelScrub() {
+            if (Ui.scrubbing === mouse)
+                Ui.scrubbing = null
+            cancelled = true
+            if (!grab)
+                return
+            timeline.endGesture()
+            if (dragged)
+                timeline.undo()
+            grab = null
+            graph.frozen = false
+            graph.refresh()
         }
         onPositionChanged: (event) => {
+            if (pressed && !grab && !cancelled) {
+                // Dragging on empty graph space scrubs, as the lane does.
+                program.seek(Math.round(Math.max(graph.clipStart, Math.min(graph.clipStart + graph.clipLength - 1, graph.frameOf(event.x + graph.laneLeft)))))
+                return
+            }
             if (!pressed || !grab)
                 return
+            dragged = true
             const g = graph.graphs[grab.key]
             const list = g.keys
             const i = list.findIndex(k => Math.abs(k.frame - keyFrame) < 0.5)
@@ -257,7 +298,7 @@ Item {
             }
             timeline.setKeyHandles(graph.clipId, graph.effectIndex, grab.key, k.frame, inSpeed, inInf, outSpeed, outInf)
         }
-        onReleased: { if (grab) timeline.endGesture(); grab = null; graph.frozen = false; graph.refresh() }
-        onCanceled: { if (grab) timeline.endGesture(); grab = null; graph.frozen = false; graph.refresh() }
+        onReleased: { if (Ui.scrubbing === mouse) Ui.scrubbing = null; if (grab) timeline.endGesture(); grab = null; graph.frozen = false; graph.refresh() }
+        onCanceled: { if (Ui.scrubbing === mouse) Ui.scrubbing = null; if (grab) timeline.endGesture(); grab = null; graph.frozen = false; graph.refresh() }
     }
 }
