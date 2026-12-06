@@ -1368,7 +1368,9 @@ static QVector<EffectDef> builtinCatalog()
         // keyframe like any audio effect's (held between keys).
         d.append({"volume", tr("Volume"), "", false, true,
                   {{"bypass", tr("Bypass"), 0, 0, 1, 1, 0, "", {}, true},
-                   {"level", tr("Level"), 0, -96, 15, 0.1, 1, " dB"}}, {}});
+                   {"level", tr("Level"), 0, -96, 15, 0.1, 1, " dB"},
+                   // The Clip Mixer's Mute: silence, keyframable (held between keys).
+                   {"mute", tr("Mute"), 0, 0, 1, 1, 0, "", {}, true}}, {}});
         // The fixed Channel Volume: each side's level, between Volume and Panner.
         d.append({"channelGain", tr("Channel Volume"), "", false, true,
                   {{"bypass", tr("Bypass"), 0, 0, 1, 1, 0, "", {}, true},
