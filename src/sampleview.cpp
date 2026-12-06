@@ -267,7 +267,13 @@ void SampleViewItem::paint(QPainter *painter)
             return 0.0f;
         return m_buffer[size_t(sample - m_bufferFrom) * 2 + size_t(c)];
     };
+    // One lookup for the whole view: most views hold no edited samples,
+    // and then none is looked up per sample.
+    const auto firstEdit = m_edits.lower_bound(first);
+    const bool editsShown = firstEdit != m_edits.end() && firstEdit->first < first + count;
     auto shown = [&](qint64 i, int c) {
+        if (!editsShown)
+            return stored(first + i, c);
         if (auto it = m_edits.find(first + i); it != m_edits.end()) {
             const float v = c == 0 ? it->second.first : it->second.second;
             if (!std::isnan(v))

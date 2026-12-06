@@ -1,3 +1,4 @@
+#include <cstring>
 #include <algorithm>
 #include "programview.h"
 
@@ -121,9 +122,14 @@ public:
                 ScopeSource::instance()->deliverLater([data, size, crop, part, upsideDown, viewerGamma, signal] {
                     QImage image(reinterpret_cast<const uchar *>(data.constData()), size.width(), size.height(),
                                  QImage::Format_RGBA8888);
-                    if (upsideDown)
-                        image = image.flipped(Qt::Vertical);
-                    ProgramView::feedScopes(image.copy(crop), viewerGamma, part, signal);
+                    // Crop first, then flip only the crop (one small copy,
+                    // not two of the whole read-back texture).
+                    if (!upsideDown) {
+                        ProgramView::feedScopes(image.copy(crop), viewerGamma, part, signal);
+                        return;
+                    }
+                    const QRect source(crop.x(), size.height() - crop.y() - crop.height(), crop.width(), crop.height());
+                    ProgramView::feedScopes(image.copy(source).flipped(Qt::Vertical), viewerGamma, part, signal);
                 });
             };
             QRhiResourceUpdateBatch *batch = rhi()->nextResourceUpdateBatch();
@@ -291,14 +297,19 @@ FrameLayers ProgramView::layersForDisplay(const FrameLayers &frame, const QStrin
     const QSize size = gridSize.expandedTo(QSize(16, 16));
     if (checker.size() != size) {
         checker = QImage(size, QImage::Format_RGBA8888_Premultiplied);
-        for (int y = 0; y < size.height(); ++y) {
-            uchar *line = checker.scanLine(y);
+        // Two rows (the bands start light or dark) built once, then copied.
+        const qsizetype rowBytes = qsizetype(size.width()) * 4;
+        QByteArray rows[2] = {QByteArray(rowBytes, Qt::Uninitialized), QByteArray(rowBytes, Qt::Uninitialized)};
+        for (int band = 0; band < 2; ++band) {
+            uchar *line = reinterpret_cast<uchar *>(rows[band].data());
             for (int x = 0; x < size.width(); ++x) {
-                const uchar v = ((x / 8) + (y / 8)) % 2 == 0 ? 0xcc : 0x99;
+                const uchar v = ((x / 8) + band) % 2 == 0 ? 0xcc : 0x99;
                 line[4 * x] = line[4 * x + 1] = line[4 * x + 2] = v;
                 line[4 * x + 3] = 0xff;
             }
         }
+        for (int y = 0; y < size.height(); ++y)
+            std::memcpy(checker.scanLine(y), rows[(y / 8) % 2].constData(), size_t(rowBytes));
     }
     Layer board;
     board.kind = Layer::Image;
@@ -369,7 +380,18 @@ ProgramView::ProgramView(QQuickItem *parent)
             }
         }
     });
-    m_scopeTick.start();
+    // Ticking only while some scope (or Auto, an eyedropper) wants frames:
+    // every monitor ran it 9 times a second for the app's whole life.
+    auto followScopes = [this] {
+        if (ScopeSource::instance()->wanted())
+            m_scopeTick.start();
+        else {
+            m_scopeTick.stop();
+            m_scopesWanted = false; // so the next open asks for this frame again
+        }
+    };
+    connect(ScopeSource::instance(), &ScopeSource::wantedChanged, this, followScopes);
+    followScopes();
 }
 
 ProgramView::~ProgramView()

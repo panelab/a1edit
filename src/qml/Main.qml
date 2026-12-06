@@ -20,7 +20,7 @@ ApplicationWindow {
     font.pixelSize: Style.body
 
     property bool quitting: false
-    readonly property bool modalOpen: (exportDialog && exportDialog.visible) || (preferencesDialog && preferencesDialog.visible) || projectSettingsDialog.visible || (keyboardDialog && keyboardDialog.visible)
+    readonly property bool modalOpen: (exportDialog && exportDialog.visible) || (preferencesDialog && preferencesDialog.visible) || (projectSettingsDialog && projectSettingsDialog.visible) || (keyboardDialog && keyboardDialog.visible)
                                       || resetDialog.visible || (sequenceDialog && sequenceDialog.visible) || speedDialog.visible || audioGainDialog.visible
                                       || linkDialog.visible
                                       || prompt.visible || confirm.visible || markerDialog.visible || interpretDialog.visible
@@ -692,7 +692,7 @@ ApplicationWindow {
     function play(player) { player.togglePlay() }
     // New Item: synthetic clips land at the playhead on the targeted tracks.
     // New Item: its Video Settings first (and the leader's setup).
-    function addItem(kind) { newItemDialog.openFor(kind) }
+    function addItem(kind) { win.dlg(newItemLoader).openFor(kind) }
 
     EditorOps { id: ops; confirm: confirm; prompt: prompt }
     // Screen recording and workflow commands, and the Command Palette.
@@ -933,7 +933,7 @@ ApplicationWindow {
             ops.projectCommand("thumbnails", qsTr("Thumbnails"), [], () => ops.projectView().thumbnails !== false),
             ops.projectCommand("previewArea", qsTr("Preview Area"), [], () => ops.projectView().previewArea === true),
             ops.projectCommand("refreshSort", qsTr("Refresh Sort"), []),
-            Object.assign(ops.projectCommand("metadataDisplay", qsTr("Metadata Display…"), []), { run: () => metadataDisplayDialog.open() }),
+            Object.assign(ops.projectCommand("metadataDisplay", qsTr("Metadata Display…"), []), { run: () => win.dlg(metadataDisplayLoader).open() }),
             ops.projectCommand("fontSmall", qsTr("Font Size: Small"), [], () => ops.projectView().fontSize === "small"),
             ops.projectCommand("fontMedium", qsTr("Font Size: Medium"), [], () => !ops.projectView().fontSize || ops.projectView().fontSize === "medium"),
             ops.projectCommand("fontLarge", qsTr("Font Size: Large"), [], () => ops.projectView().fontSize === "large"),
@@ -1033,7 +1033,7 @@ ApplicationWindow {
             { id: "captions.fromTranscript", label: qsTr("Create Captions from Transcript…"), category: qsTr("Captions"), keys: [],
               run: () => createCaptionsDialog.openNew() },
             { id: "captions.alignScript", label: qsTr("Align Script…"), category: qsTr("Captions"), keys: [], run: () => alignScriptDialog.openNow() },
-            { id: "file.projectSettings", label: qsTr("Project Settings…"), category: qsTr("File"), keys: [], run: () => projectSettingsDialog.open(0) },
+            { id: "file.projectSettings", label: qsTr("Project Settings…"), category: qsTr("File"), keys: [], run: () => win.dlg(projectSettingsLoader).open(0) },
             { id: "edit.preferences", label: qsTr("Preferences…"), category: qsTr("Edit"), keys: ["Ctrl+,"], run: () => win.dlg(preferencesLoader).open(0) },
             { id: "edit.reset", label: qsTr("Reset Options…"), category: qsTr("Edit"), keys: [], run: () => resetDialog.open() },
             // Clip
@@ -2141,7 +2141,7 @@ ApplicationWindow {
         function onToast(text) { toast.show(text) }
         function onSourceTabRequested() { Ui.showPanel("source") }
         function onEffectControlsRequested() { Ui.showPanel("effectControls") }
-        function onLeaderEditRequested(id) { newItemDialog.editLeader(id) }
+        function onLeaderEditRequested(id) { win.dlg(newItemLoader).editLeader(id) }
     }
 
     onClosing: (close) => {
@@ -2335,7 +2335,7 @@ ApplicationWindow {
                 title: qsTr("Project Settings")
                 Repeater {
                     model: [qsTr("General…"), qsTr("Color…"), qsTr("Scratch Disks…"), qsTr("Ingest Settings…")]
-                    PMenuItem { required property string modelData; required property int index; text: modelData; onTriggered: projectSettingsDialog.open(index) }
+                    PMenuItem { required property string modelData; required property int index; text: modelData; onTriggered: win.dlg(projectSettingsLoader).open(index) }
                 }
             }
             AppMenu {
@@ -3701,7 +3701,13 @@ ApplicationWindow {
         running: true
         onTriggered: { for (const l of [preferencesLoader, keyboardLoader, sequenceLoader]) l.active = true }
     }
-    ProjectSettingsDialog { id: projectSettingsDialog }
+    // Built when first opened (they were most of the launch cost of the
+    // dialogs: ProjectSettings ~10 ms, NewItem ~3, MetadataDisplay ~2).
+    Loader { id: projectSettingsLoader; active: scripted; sourceComponent: Component { ProjectSettingsDialog {} } }
+    Loader { id: newItemLoader; active: scripted; sourceComponent: Component { NewItemDialog {} } }
+    Loader { id: metadataDisplayLoader; active: scripted; sourceComponent: Component { MetadataDisplayDialog {} } }
+    readonly property var projectSettingsDialog: projectSettingsLoader.item
+    readonly property var newItemDialog: newItemLoader.item
     MixerTracksDialog { id: mixerTracksDialog; objectName: "mixerTracksDialog" }
     Connections {
         target: Ui
@@ -3767,7 +3773,6 @@ ApplicationWindow {
     VoiceOverRecorder { id: voiceOverRecorder }
     VoiceOverSettingsDialog { id: voiceOverSettings; transientParent: win }
     TransitionDialog { id: transitionDialog; transientParent: win }
-    NewItemDialog { id: newItemDialog }
     LinkMediaDialog { id: linkDialog }
     Connections {
         target: project
@@ -3819,7 +3824,6 @@ ApplicationWindow {
     EditSubclipDialog { id: editSubclipDialog }
     AutomateDialog { id: automateDialog }
     DeleteOptionsDialog { id: deleteOptionsDialog }
-    MetadataDisplayDialog { id: metadataDisplayDialog }
     EditWorkspacesDialog { id: editWorkspacesDialog }
     // The mode tab's workspace menu: the mode's own workspaces, then
     // Reset, Save Changes, Save as New and Edit Workspaces. One shared menu;

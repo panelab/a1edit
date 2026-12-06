@@ -337,6 +337,7 @@ QImage ScopeItem::waveform(const QImage &frame, const QString &type, const Optio
     }
     QImage plot(w, rows.count, QImage::Format_RGB32);
     const float scale = float(options.brightness) * 40.0f / std::max(1, h);
+    const bool ycNoChroma = type == "ycNoChroma"; // once, not per output pixel
     for (int y = 0; y < rows.count; ++y) {
         QRgb *out = reinterpret_cast<QRgb *>(plot.scanLine(y));
         for (int x = 0; x < w; ++x) {
@@ -347,7 +348,7 @@ QImage ScopeItem::waveform(const QImage &frame, const QString &type, const Optio
                 const float l = at(0), c = at(1);
                 out[x] = qRgb(int(std::min(255.0f, l * 190 + c * 60)), int(std::min(255.0f, l * 255 + c * 120)),
                               int(std::min(255.0f, l * 190 + c * 255)));
-            } else if (type == "ycNoChroma") {
+            } else if (ycNoChroma) {
                 const float l = at(0);
                 out[x] = qRgb(int(l * 210), int(l * 225), int(l * 255));
             } else {
@@ -435,6 +436,13 @@ QImage ScopeItem::vectorscope(const QImage &frame, bool hls, const Options &opti
     const float kg = 1 - kr - kb;
     // HLS puts red where the YUV scope does, hue turning counterclockwise.
     const float redAngle = std::atan2(0.5f, -kr / (2 * (1 - kb)));
+    float hueCos[1024], hueSin[1024];
+    if (hls)
+        for (int i = 0; i < 1024; ++i) {
+            const float a = redAngle + float(i) / 1024.0f * 2 * float(M_PI);
+            hueCos[i] = std::cos(a);
+            hueSin[i] = std::sin(a);
+        }
     std::vector<int> counts(256 * 256, 0);
     for (int y = 0; y < frame.height(); ++y) {
         const uchar *line = frame.constScanLine(y);
@@ -456,9 +464,10 @@ QImage ScopeItem::vectorscope(const QImage &frame, bool hls, const Options &opti
                         hue = (r - g) / d + 4;
                     hue /= 6;
                 }
-                const float a = redAngle + hue * 2 * float(M_PI);
-                cx = std::cos(a) * s * 0.5f;
-                cy = std::sin(a) * s * 0.5f;
+                // Hue in 1024 steps from a table: no cos/sin per pixel.
+                const int step = int(hue * 1024.0f + 0.5f) & 1023;
+                cx = hueCos[step] * s * 0.5f;
+                cy = hueSin[step] * s * 0.5f;
             } else {
                 const float luma = kr * r + kg * g + kb * b;
                 cx = (b - luma) / (2 * (1 - kb));
@@ -659,8 +668,23 @@ ScopeItem::Plot ScopeItem::compute(const Request &request)
     plot.mode = mode;
     plot.options = options;
     if (mode == "histogram") {
+        // R, G, B and luma in one pass over the frame (it was four).
+        float kr, kb;
+        weights(options.colorspace, kr, kb);
+        const float kg = 1 - kr - kb;
         for (int c = 0; c < 4; ++c)
-            plot.hist[c] = histogram(frame, c, options.colorspace);
+            plot.hist[c] = QVector<int>(256, 0);
+        int *bins[4] = {plot.hist[0].data(), plot.hist[1].data(), plot.hist[2].data(), plot.hist[3].data()};
+        for (int y = 0; y < frame.height(); ++y) {
+            const uchar *line = frame.constScanLine(y);
+            for (int x = 0; x < frame.width(); ++x) {
+                const uchar *px = line + x * 4;
+                ++bins[0][px[0]];
+                ++bins[1][px[1]];
+                ++bins[2][px[2]];
+                ++bins[3][std::clamp(int(kr * px[0] + kg * px[1] + kb * px[2] + 0.5f), 0, 255)];
+            }
+        }
         plot.image = frame.isNull() ? QImage() : QImage(1, 1, QImage::Format_RGB32);
     } else if (mode == "parade" || mode == "paradeYuv") {
         // The monitors' Display Mode asks for YCbCr Parade by name.

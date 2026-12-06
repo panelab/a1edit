@@ -200,7 +200,11 @@ Window {
         abSlot = "a"
     }
     // Listen (an EQ band solo) is for while the editor is open.
-    onVisibleChanged: if (!visible && fx && param("listen") && value("listen") !== 0) set("listen", 0)
+    onVisibleChanged: {
+        analysed = false // a fresh reading when it shows again
+        if (!visible && fx && param("listen") && value("listen") !== 0)
+            set("listen", 0)
+    }
 
     function show(trackIndex, slotIndex) {
         resetAb()
@@ -355,12 +359,17 @@ Window {
     // 30 times a second: what one tick reads is cheap (a 120-band Goertzel
     // spectrum of 2048 samples, peak levels; under a millisecond).
     // Only while the sound moves and the window can be seen: stopped or
-    // minimised, each tick still built and handed over new arrays.
+    // minimised, each tick still built and handed over new arrays. One
+    // reading is still taken after opening or switching effect, so a still
+    // picture has its spectrum and meters.
+    property bool analysed: false
+    onTypeChanged: analysed = false
     Timer {
         interval: 33
         repeat: true
-        running: editor.visible && editor.visibility !== Window.Minimized && program.playing
+        running: editor.visible && editor.visibility !== Window.Minimized && (program.playing || !editor.analysed)
         onTriggered: {
+            editor.analysed = true
             const input = editor.type === "multiband" && editor.value("spectrumInput") >= 0.5
             editor.spectrum = audioTap.spectrum(input, 120)
             editor.inputLevels = audioTap.levels(true)

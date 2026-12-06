@@ -236,6 +236,8 @@ std::shared_ptr<const ImpulseFile> impulseFile(const QString &path, int rate)
     if (decoder.isOpen()) {
         const int most = int(kMaxImpulseSeconds * rate), chunk = 4096;
         std::vector<float> buffer(size_t(chunk) * 2);
+        for (auto &side : file->samples)
+            side.reserve(size_t(most) + size_t(chunk));
         for (int at = 0; at < most && !decoder.atEnd(); at += chunk) {
             decoder.read(at, chunk, buffer.data());
             for (int i = 0; i < chunk; ++i)

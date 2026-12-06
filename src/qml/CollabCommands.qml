@@ -186,7 +186,9 @@ Item {
         // Latest is cancelled, as the Cancel button does.
         property bool merged: false
         onAboutToShow: { choices = ({}); merged = false }
-        onClosed: if (!merged && teamProject.conflicts.length > 0) teamProject.cancelResolve()
+        // Checked once the close has run its course: a resolve() that
+        // follows the close at once (Merge, scripts) clears the conflicts first.
+        onClosed: Qt.callLater(() => { if (!merged && !visible && teamProject.conflicts.length > 0) teamProject.cancelResolve() })
         function choose(path, side) {
             const next = Object.assign({}, choices)
             next[path] = side

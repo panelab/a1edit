@@ -50,7 +50,7 @@ private:
     QString m_catalogDirectory;
     QString m_language;
     QString m_override;
-    QHash<QString, QJsonValue> m_strings;
+    QHash<QByteArray, QJsonValue> m_strings;
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;
 };

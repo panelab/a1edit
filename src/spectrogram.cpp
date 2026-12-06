@@ -245,8 +245,11 @@ SpectrogramStore::Data SpectrogramStore::spectrogram(const QString &path, int ff
 {
     const QString key = path + QLatin1Char('#') + QString::number(fftSize);
     QMutexLocker lock(&m_mutex);
-    if (m_data.contains(key))
-        return m_data.value(key);
+    if (const auto it = m_data.constFind(key); it != m_data.constEnd()) {
+        m_lru.removeOne(key);
+        m_lru.append(key);
+        return *it;
+    }
     if (!m_running.contains(key)) {
         m_running.insert(key);
         if (!m_pool) {
@@ -260,6 +263,16 @@ SpectrogramStore::Data SpectrogramStore::spectrogram(const QString &path, int ff
             {
                 QMutexLocker lock(&m_mutex);
                 m_data.insert(key, data);
+                m_lru.removeOne(key);
+                m_lru.append(key);
+                m_bytes += data.levels.size();
+                // Least recently shown out first past the cap (about 46 MB
+                // an hour of sound each; the views keep their own copy).
+                while (m_bytes > kCacheBytes && m_lru.size() > 1) {
+                    const QString old = m_lru.takeFirst();
+                    m_bytes -= m_data.value(old).levels.size();
+                    m_data.remove(old);
+                }
                 m_running.remove(key);
             }
             QMetaObject::invokeMethod(this, [this, path] { emit ready(path); }, Qt::QueuedConnection);
@@ -271,8 +284,15 @@ SpectrogramStore::Data SpectrogramStore::spectrogram(const QString &path, int ff
 void SpectrogramStore::forget(const QString &path)
 {
     QMutexLocker lock(&m_mutex);
-    for (auto it = m_data.begin(); it != m_data.end();)
-        it = it.key().section(QLatin1Char('#'), 0, -2) == path ? m_data.erase(it) : std::next(it);
+    for (auto it = m_data.begin(); it != m_data.end();) {
+        if (it.key().section(QLatin1Char('#'), 0, -2) == path) {
+            m_bytes -= it->levels.size();
+            m_lru.removeOne(it.key());
+            it = m_data.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 SpectrogramItem::SpectrogramItem(QQuickItem *parent)

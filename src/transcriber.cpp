@@ -1,4 +1,5 @@
 #include "transcriber.h"
+#include <QSet>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QCoreApplication>
 #include <QPointer>
@@ -351,11 +352,15 @@ void Transcriber::transcribeWith(const QStringList &paths, const QVariantMap &op
 QStringList Transcriber::sequencePathsWithout() const
 {
     QStringList paths;
+    QSet<QString> seen; // each file looked at once, however many clips use it
     const TimelineState &state = m_timeline->state();
-    for (const Clip &clip : state.clips)
-        if (!clip.video && !clip.path.isEmpty() && !clip.path.contains("://") && !paths.contains(clip.path)
-            && !hasTranscript(clip.path) && !m_failed.contains(clip.path))
+    for (const Clip &clip : state.clips) {
+        if (clip.video || clip.path.isEmpty() || seen.contains(clip.path))
+            continue;
+        seen.insert(clip.path);
+        if (!clip.path.contains("://") && !hasTranscript(clip.path) && !m_failed.contains(clip.path))
             paths.append(clip.path);
+    }
     return paths;
 }
 
@@ -904,8 +909,10 @@ QVariantList Transcriber::pauses(double minSeconds) const
     // (on any clip) covers.
     QVector<QPair<qint64, qint64>> spans;
     for (const QVariant &l : sequenceTranscript())
-        for (const QVariant &w : l.toMap().value("words").toList())
-            spans.append({w.toMap().value("start").toLongLong(), w.toMap().value("end").toLongLong()});
+        for (const QVariant &w : l.toMap().value("words").toList()) {
+            const QVariantMap word = w.toMap();
+            spans.append({word.value("start").toLongLong(), word.value("end").toLongLong()});
+        }
     std::sort(spans.begin(), spans.end());
     QVariantList found;
     qint64 reach = -1;

@@ -1,4 +1,5 @@
 #include "mcpserver.h"
+#include <QElapsedTimer>
 
 #include "timeline.h"
 
@@ -170,8 +171,14 @@ QJsonObject McpServer::callTool(const QJsonObject &params, const QJsonValue &id,
     const QString key = idKey(id);
     m_cancelled.remove(key);
     double lastSent = -1;
+    QElapsedTimer sincePump;
     auto progress = [&](double value, const QString &text) {
-        QCoreApplication::processEvents(); // a cancel may be waiting
+        // A cancel may be waiting: events are let through at most ten times
+        // a second (every frame of a long render re-entered the loop).
+        if (!sincePump.isValid() || sincePump.elapsed() >= 100) {
+            sincePump.restart();
+            QCoreApplication::processEvents();
+        }
         if (!token.isUndefined() && !token.isNull() && std::abs(value - lastSent) >= 0.01) {
             lastSent = value;
             QJsonObject p{{"progressToken", token}, {"progress", std::round(value * 1000) / 10}, {"total", 100}};

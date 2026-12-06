@@ -87,8 +87,10 @@ PDialog {
                 timeline.placeMedia(paths[i], 0, video[i], false, -1, -1, 0, 1)
         }
         close()
-        Qt.callLater(next)
     }
+    // However it closes (OK, Cancel, Escape, the title bar), the next
+    // queued file comes up.
+    onClosed: Qt.callLater(next)
 
     ColumnLayout {
         width: parent.width
@@ -151,7 +153,7 @@ PDialog {
         }
     }
     buttons: [
-        PButton { text: qsTr("Cancel"); onClicked: { dialog.close(); Qt.callLater(dialog.next) } },
+        PButton { text: qsTr("Cancel"); onClicked: dialog.close() },
         PButton {
             objectName: "layeredImportOk"
             text: qsTr("OK")
