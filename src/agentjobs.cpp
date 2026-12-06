@@ -1,6 +1,9 @@
 #include "agentjobs.h"
 
 #include "bgremove.h"
+#include "captionanim.h"
+#include "compositor.h"
+#include "facefind.h"
 #include "exporter.h"
 #include "formattemplates.h"
 #include "motiontools.h"
@@ -166,6 +169,75 @@ void builtIns()
             });
             return silence::summary(levels, threshold, minFrames, pad, 60);
         });
+        return true;
+    });
+
+    // Move Off Faces from the Caption Style panel: composing a frame and
+    // finding faces under every caption takes seconds on a long track, so
+    // it runs on a worker and the move lands as one edit when it's done.
+    addKind("dodgeFaces", [](agent::Context &context, const QJsonObject &, Job &job, QString *error) {
+        if (!context.timeline) {
+            *error = "no timeline here";
+            return false;
+        }
+        if (context.readOnly) {
+            *error = "read-only mode: this job changes the captions";
+            return false;
+        }
+        const TimelineState &state = context.timeline->state();
+        // Faces from the picture without its captions.
+        TimelineState bare = state;
+        bare.showCaptions = false;
+        SequenceSet scene = context.timeline->scene();
+        scene.sequences[scene.root] = bare;
+        struct Item {
+            Caption caption;
+            CaptionStyle style;
+        };
+        QVector<Item> items;
+        for (const Caption &c : state.captions)
+            if (c.track == state.activeCaptionTrack)
+                items.append({c, state.captionStyleFor(c)});
+        const QSize frameSize(state.width, state.height);
+        const double scale = std::min(1.0, 480.0 / std::max(1, state.width));
+        runThreaded(job, [=](std::atomic<double> &progress, std::atomic<bool> &cancel, QString *) -> QJsonValue {
+            Compositor compositor;
+            QJsonObject places;
+            int i = 0;
+            for (const Item &item : items) {
+                if (cancel.load())
+                    break;
+                const Caption &c = item.caption;
+                const QImage picture = Compositor::flatten(compositor.layers(scene, c.start + c.duration / 2, scale),
+                                                           (QSizeF(frameSize) * scale).toSize());
+                places.insert(QString::number(c.id), captionanim::dodge(c, item.style, frameSize, facefind::faces(picture)));
+                progress = double(++i) / std::max<qsizetype>(1, items.size());
+            }
+            return places;
+        });
+        // When the worker is done, apply its places here on the main thread.
+        QPointer<Timeline> timeline(context.timeline);
+        const auto finish = job.poll;
+        job.poll = [finish, timeline](Job &j) {
+            finish(j);
+            if (j.state != "done")
+                return;
+            const QJsonObject places = j.result.toObject();
+            int moved = 0;
+            if (timeline) {
+                timeline->editWith(QObject::tr("Move Captions off Faces"), [&](TimelineState &next) {
+                    for (Caption &c : next.captions) {
+                        const QJsonValue place = places.value(QString::number(c.id));
+                        if (place.isUndefined())
+                            continue;
+                        c.place = place.toString();
+                        if (!c.place.isEmpty())
+                            ++moved;
+                    }
+                });
+            }
+            j.result = QJsonObject{{"moved", moved}, {"checked", int(places.size())}};
+        };
         return true;
     });
 

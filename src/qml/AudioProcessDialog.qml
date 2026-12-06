@@ -307,7 +307,7 @@ PDialog {
         op = preset || (catalog[which][0].op)
         resetValues()
         report = ""
-        levels = op === "clipFix" ? clipOps.levelHistogram(ids) : []
+        refreshLevels()
         open()
     }
     function openForFiles(paths) {
@@ -414,10 +414,20 @@ PDialog {
             close()
         }
     }
-    onOpChanged: { resetValues(); spectrum = null; measured = null; report = ""; levels = op === "clipFix" ? clipOps.levelHistogram(ids) : [] }
+    onOpChanged: { resetValues(); spectrum = null; measured = null; report = ""; refreshLevels() }
     // Clip Fix: the clips' level histogram, for how many samples the threshold catches.
+    // Measuring decodes every clip: opening on Clip Fix asked for it up to
+    // three times (ids, op, open). Now once, just after the dialog draws.
     property var levels: []
-    onIdsChanged: if (op === "clipFix") levels = clipOps.levelHistogram(ids)
+    onIdsChanged: refreshLevels()
+    function refreshLevels() {
+        levels = []
+        if (op === "clipFix")
+            levelTimer.restart()
+        else
+            levelTimer.stop()
+    }
+    Timer { id: levelTimer; interval: 50; onTriggered: if (dialog.op === "clipFix") dialog.levels = clipOps.levelHistogram(dialog.ids) }
     readonly property real caught: {
         if (op !== "clipFix" || levels.length !== 201)
             return -1
@@ -609,6 +619,12 @@ PDialog {
                 text: qsTr("Delete")
                 onClicked: dialog.deleteMacro(dialog.macroNames[macroPick.currentIndex])
             }
+        }
+        Text {
+            visible: dialog.op === "clipFix" && dialog.levels.length === 0
+            text: qsTr("Measuring…")
+            color: Style.textDim
+            font.pixelSize: Style.body
         }
         Text {
             objectName: "clipFixCount"

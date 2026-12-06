@@ -455,7 +455,7 @@ PDialog {
                     // ALSA's plug layer resamples and remaps anything; JACK runs at its server's rate.
                     // Asked of the device only while Preferences is open.
                     readonly property var info: nativeClass ? {"channels": 8, "minRate": 44100, "maxRate": 192000, "name": ""}
-                                              : !dialog.visible ? {"channels": 2, "minRate": 44100, "maxRate": 48000, "name": ""}
+                                              : !(dialog.visible && hardware.visible) ? {"channels": 2, "minRate": 44100, "maxRate": 48000, "name": ""}
                                               : prefs.audioOutputInfo(prefs.audioDevice)
                     readonly property var rates: [44100, 48000, 88200, 96000, 176400, 192000].filter(r => r >= info.minRate && r <= info.maxRate)
                     // The rate the buffer size is counted in.
@@ -469,9 +469,9 @@ PDialog {
                             objectName: "deviceClassChoice"
                             Layout.preferredWidth: 340
                             // Device lists are asked of the system only while
-                            // Preferences is open: enumerating them took seconds
-                            // at startup for a closed dialog.
-                            readonly property var classes: dialog.visible ? program.audioDeviceClasses() : []
+                            // this page shows: enumerating them takes seconds,
+                            // and every open of Preferences did it twice.
+                            readonly property var classes: dialog.visible && hardware.visible ? program.audioDeviceClasses() : []
                             model: classes.map(c => c.available ? c.name : qsTr("%1 (not installed)").arg(c.name))
                             currentIndex: Math.max(0, classes.findIndex(c => c.id === hardware.deviceClass))
                             onActivated: (index) => {
@@ -495,7 +495,7 @@ PDialog {
                         PComboBox {
                             objectName: "inputChoice"
                             Layout.preferredWidth: 340
-                            readonly property var inputs: dialog.visible ? prefs.audioInputs() : []
+                            readonly property var inputs: dialog.visible && hardware.visible ? prefs.audioInputs() : []
                             model: inputs.map(o => o.name)
                             currentIndex: Math.max(0, inputs.findIndex(o => o.id === prefs.audioInputDevice))
                             onActivated: (index) => prefs.set("audioInputDevice", inputs[index].id)
@@ -506,7 +506,7 @@ PDialog {
                         PComboBox {
                             objectName: "outputChoice"
                             Layout.preferredWidth: 340
-                            readonly property var outputs: !dialog.visible ? [] : hardware.nativeClass ? program.audioDevices(hardware.deviceClass) : prefs.audioOutputs()
+                            readonly property var outputs: !(dialog.visible && hardware.visible) ? [] : hardware.nativeClass ? program.audioDevices(hardware.deviceClass) : prefs.audioOutputs()
                             model: outputs.map(o => o.name)
                             currentIndex: Math.max(0, outputs.findIndex(o => o.id === prefs.audioDevice))
                             onActivated: (index) => prefs.set("audioDevice", outputs[index].id)
@@ -993,6 +993,11 @@ PDialog {
                     id: cachePage
                     spacing: 10
                     function refresh() { usedText.text = (prefs.cacheSize() / 1e9).toFixed(2) + " GB" }
+                    // Sizing the cache walks every file in it: only when this
+                    // page shows (it ran when the dialog was built at launch),
+                    // just after the page has drawn.
+                    onVisibleChanged: if (visible) cacheSizeTimer.restart()
+                    Timer { id: cacheSizeTimer; interval: 30; onTriggered: if (cachePage.visible) cachePage.refresh() }
                     Heading { text: qsTr("Media Cache Files") }
                     Row2 {
                         label: qsTr("Location:")
@@ -1010,7 +1015,7 @@ PDialog {
                     Heading { text: qsTr("Media Cache Management") }
                     Row2 {
                         label: qsTr("In use:")
-                        Value { id: usedText; text: (prefs.cacheSize() / 1e9).toFixed(2) + " GB" }
+                        Value { id: usedText; objectName: "cacheUsedText"; text: "…" }
                         PButton { objectName: "deleteCacheButton"; text: qsTr("Delete…"); onClicked: deleteCacheDialog.open() }
                     }
                     Row2 { label: qsTr("Automatic deletion:"); Choice { key: "mediaCacheManage"; values: ["never", "age", "size"]; labels: [qsTr("Do not automatically delete cache files"), qsTr("Delete cache files older than…"), qsTr("Delete oldest files when cache exceeds…")]; Layout.preferredWidth: 320 } }
@@ -1077,6 +1082,7 @@ PDialog {
                     Note { text: qsTr("Memory caps open decoders at four and read-ahead at two frames.") }
                 }
                 ColumnLayout { // Playback
+                    id: playbackPage
                     spacing: 10
                     Row2 { label: qsTr("Preroll:"); NumberField { key: "playbackPreroll"; from: 0; to: 30; suffix: qsTr("seconds") } }
                     Row2 { label: qsTr("Postroll:"); NumberField { key: "playbackPostroll"; from: 0; to: 30; suffix: qsTr("seconds") } }
@@ -1093,7 +1099,7 @@ PDialog {
                         PComboBox {
                             objectName: "playbackAudioDevice"
                             Layout.preferredWidth: 300
-                            readonly property var choices: !dialog.visible ? [] : program.audioDeviceClasses().filter(c => c.available).reduce((all, c) =>
+                            readonly property var choices: !(dialog.visible && playbackPage.visible) ? [] : program.audioDeviceClasses().filter(c => c.available).reduce((all, c) =>
                                 all.concat((c.id === "pulse" ? prefs.audioOutputs() : program.audioDevices(c.id))
                                     .map(d => ({ "cls": c.id, "id": d.id, "name": c.name + ": " + d.name }))), [])
                             model: choices.map(c => c.name)

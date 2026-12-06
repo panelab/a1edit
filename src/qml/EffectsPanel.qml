@@ -115,6 +115,16 @@ Item {
     readonly property bool previewAnimates: !!hovered && (hovered.transition === true || String(hovered.type).startsWith("behavior")
                                                          || ["lightLeaks", "strobeLightModern"].indexOf(hovered.type) >= 0)
     readonly property int previewClip: previewSource ? (timeline.selection.find(id => timeline.clipIsVideo(id)) || 0) : 0
+    // The playhead while it rests: the clip preview doesn't re-render on
+    // every frame of playback.
+    property int previewFrame: 0
+    Connections {
+        target: program
+        enabled: panel.previewClip > 0
+        function onPositionChanged() { if (!program.playing) panel.previewFrame = program.position }
+        function onPlayingChanged() { if (!program.playing) panel.previewFrame = program.position }
+    }
+    onPreviewClipChanged: previewFrame = program.position
     function hoverItem(item, y) {
         if (!item || item.folder || item.preset || item.look || (item.video === false)) {
             hovered = null
@@ -144,8 +154,10 @@ Item {
         ? catalog.map(i => i.task ? Object.assign({}, i, { category: "Video Effects/" + i.task }) : i)
         : catalog
     Timer { id: previewDelay; interval: 450; onTriggered: panel.hovered = panel.pending }
+    // On the selected clip each step composes the frame on the GUI thread,
+    // so it steps a third as often there.
     Timer {
-        interval: 110
+        interval: panel.previewClip > 0 ? 330 : 110
         repeat: true
         running: panel.previewAnimates && previewPopup.visible
         onTriggered: panel.previewAt = panel.previewAt >= 1 ? 0 : Math.min(1, panel.previewAt + 0.08)
@@ -595,7 +607,7 @@ Item {
             cache: false
             source: !previewPopup.visible ? ""
                     : panel.previewClip > 0
-                      ? timeline.effectPreview(panel.hovered.type, panel.hovered.transition === true, panel.previewClip, program.position,
+                      ? timeline.effectPreview(panel.hovered.type, panel.hovered.transition === true, panel.previewClip, panel.previewFrame,
                                                panel.previewAnimates ? panel.previewAt : 0.5)
                       : panel.previewUrl(panel.hovered, panel.previewAnimates ? panel.previewAt : 0.5)
         }

@@ -24828,6 +24828,32 @@ private slots:
                              [](const Effect &e) { return e.type == "blur"; }));
     }
 
+    // Audit B: Move Off Faces as a background job (the Caption Style panel's
+    // button): the faces are found on a worker, the move is one edit.
+    void dodgeFacesJob()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        QVERIFY(timeline.editWith("captions", [](TimelineState &state) {
+            state.addCaption(0, 30, "One");
+            state.addCaption(40, 30, "Two");
+        }));
+        agent::Context context;
+        context.timeline = &timeline;
+        QString error;
+        const int before = timeline.historyIndex();
+        const int id = jobs::start(context, "dodgeFaces", {}, &error);
+        QVERIFY2(id > 0, qPrintable(error));
+        const QJsonObject done = jobs::wait(id, 30, [](double, const QString &) { return true; });
+        QCOMPARE(done.value("state").toString(), QString("done"));
+        QCOMPARE(done.value("result").toObject().value("checked").toInt(), 2);
+        QCOMPARE(done.value("result").toObject().value("moved").toInt(), 0); // no faces on an empty sequence
+        QVERIFY(timeline.historyIndex() <= before + 1);
+        context.readOnly = true;
+        QCOMPARE(jobs::start(context, "dodgeFaces", {}, &error), 0);
+        QVERIFY(error.contains("read-only"));
+    }
+
     // The matte, auto zoom and track jobs agents start, on a headless
     // timeline (no app tools in the context: the jobs make their own).
     void agentMediaJobs()
