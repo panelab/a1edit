@@ -53,6 +53,13 @@ layout(binding = 5) uniform sampler2D t4; // masks drawn across the layer: red O
 
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
+// A loop bound the shader compiler can't see through (fx7.y, a radius, is
+// never that low), so it keeps one copy of the loop body instead of
+// unrolling it. The source reads and their camera-log conversions are big;
+// unrolled into every tap they made the Metal compile take over a minute
+// (the window stays blank until it's done).
+int rolled(int n) { return fx7.y < -1e30 ? 0 : n; }
+
 // Keep in step with gradePixel() in compositor.cpp, the software path.
 vec3 gradeSdr(vec3 c)
 {
@@ -247,7 +254,9 @@ mat3 gamutToRec709(int t)
 }
 vec3 logToSdr(vec3 e, int t)
 {
-    vec3 l = vec3(logToLinear(e.r, t), logToLinear(e.g, t), logToLinear(e.b, t));
+    vec3 l;
+    for (int k = 0; k < rolled(3); ++k)
+        l[k] = logToLinear(e[k], t);
     if (t == 21) {
         float refWhite = clamp(fx9.w > 0.0 ? fx9.w : 203.0, 50.0, 1000.0);
         float y = dot(l, vec3(0.2627, 0.6780, 0.0593)) * 0.26496256;
@@ -427,10 +436,17 @@ vec4 sampleRaw(int mode, vec2 uv)
             s *= fx9.y;
         vec3 rgb = (yuv * vec4(s, 1.0)).rgb;
         int transfer = int(fx9.x + 0.5);
-        if (working > 0)
-            rgb = toWorking(clamp(rgb, 0.0, 1.0), transfer, working);
-        else if (transfer > 0)
-            rgb = toSdr(clamp(rgb, 0.0, 1.0), transfer);
+        rgb = clamp(rgb, 0.0, 1.0);
+        if (transfer >= 3) {
+            // One camera-log conversion for both cases (see rolled()).
+            rgb = logToSdr(rgb, transfer);
+            if (working > 0)
+                rgb = sdrToWorking(rgb, working);
+        } else if (working > 0) {
+            rgb = toWorking(rgb, transfer, working);
+        } else if (transfer > 0) {
+            rgb = toSdr(rgb, transfer);
+        }
         return vec4(rgb, 1.0);
     }
     vec4 c = texture(t0, uv);
@@ -448,14 +464,24 @@ vec4 sampleRaw(int mode, vec2 uv)
 vec4 sampleSource(int mode, vec2 uv)
 {
     int fields = int(fx11.w + 0.5);
-    if (fields == 0 || fx4.z <= 0.0)
-        return sampleRaw(mode, uv);
     vec2 dy = vec2(0.0, fx4.z);
-    if (fields == 3)
-        return 0.25 * sampleRaw(mode, uv - dy) + 0.5 * sampleRaw(mode, uv) + 0.25 * sampleRaw(mode, uv + dy);
-    float row = floor(uv.y / fx4.z);
-    bool dropped = mod(row, 2.0) == (fields == 1 ? 1.0 : 0.0);
-    return dropped ? 0.5 * (sampleRaw(mode, uv - dy) + sampleRaw(mode, uv + dy)) : sampleRaw(mode, uv);
+    // Taps at -dy, 0, +dy with these weights; one sampleRaw() in a loop
+    // (see rolled()).
+    vec3 w = vec3(0.0, 1.0, 0.0);
+    if (fields != 0 && fx4.z > 0.0) {
+        if (fields == 3) {
+            w = vec3(0.25, 0.5, 0.25);
+        } else {
+            float row = floor(uv.y / fx4.z);
+            if (mod(row, 2.0) == (fields == 1 ? 1.0 : 0.0))
+                w = vec3(0.5, 0.0, 0.5);
+        }
+    }
+    vec4 sum = vec4(0.0);
+    for (int k = 0; k < rolled(3); ++k)
+        if (w[k] != 0.0)
+            sum += w[k] * sampleRaw(mode, uv + dy * float(k - 1));
+    return sum;
 }
 
 // Blend modes, after the W3C Compositing and Blending spec.
@@ -637,8 +663,11 @@ void main()
     vec4 color = sampleSource(mode, suv);
     if (fx1.w != 0.0) {
         vec2 texel = fx4.yz;
-        vec4 around = sampleSource(mode, suv + vec2(texel.x, 0.0)) + sampleSource(mode, suv - vec2(texel.x, 0.0))
-                    + sampleSource(mode, suv + vec2(0.0, texel.y)) + sampleSource(mode, suv - vec2(0.0, texel.y));
+        vec4 around = vec4(0.0);
+        for (int k = 0; k < rolled(4); ++k) {
+            vec2 o = k == 0 ? vec2(texel.x, 0.0) : k == 1 ? vec2(-texel.x, 0.0) : k == 2 ? vec2(0.0, texel.y) : vec2(0.0, -texel.y);
+            around += sampleSource(mode, suv + o);
+        }
         color.rgb = color.rgb * (1.0 + 4.0 * fx1.w) - around.rgb * fx1.w;
     }
     if (fx7.x != 0.0) {
@@ -648,8 +677,9 @@ void main()
         float sigma = max(fx7.y, 0.1);
         vec3 sum = vec3(0.0);
         float total = 0.0;
-        for (int j = -3; j <= 3; ++j)
-            for (int i = -3; i <= 3; ++i) {
+        int reach = rolled(3);
+        for (int j = -reach; j <= reach; ++j)
+            for (int i = -reach; i <= reach; ++i) {
                 vec2 o = vec2(float(i), float(j)) * 0.75;
                 float w = exp(-0.5 * dot(o, o));
                 sum += sampleSource(mode, suv + o * sigma * fx4.yz).rgb * w;
