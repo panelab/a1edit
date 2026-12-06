@@ -4,11 +4,13 @@
 
 #include "audiopreview.h"
 #include "colorlut.h"
+#include "parallel.h"
 #include "compositor.h"
 #include "exporter.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -397,8 +399,15 @@ void PreviewCache::revalidate()
     AudioPreviews::instance()->setScene(m_scene);
     QVector<Segment> valid;
     QHash<QString, qint64> mtimes;
+    // Each preview file checked once per pass; one gone from disk leaves the
+    // index for good (the list only grew, and every file was statted again
+    // on every edit).
+    const qsizetype before = m_all.size();
+    m_all.removeIf([](const Segment &segment) { return !QFileInfo::exists(segment.path); });
+    if (m_all.size() != before)
+        saveIndex();
     for (const Segment &segment : std::as_const(m_all))
-        if (QFileInfo::exists(segment.path) && signature(m_scene, segment.from, segment.to, &mtimes) == segment.signature)
+        if (signature(m_scene, segment.from, segment.to, &mtimes) == segment.signature)
             valid.append(segment);
     {
         QMutexLocker lock(&m_mutex);
@@ -754,10 +763,15 @@ void PreviewCache::deleteAll()
 {
     m_cancel = true;
     AudioPreviews::instance()->removeAll();
-    for (const Segment &segment : std::as_const(m_all))
-        QFile::remove(segment.path);
     m_all.clear();
-    QDir(directory()).removeRecursively();
+    // The folder renamed aside at once and deleted on a worker (gigabytes
+    // of render files took seconds on the GUI thread).
+    const QString folder = directory();
+    const QString aside = folder + QStringLiteral(".deleting-%1").arg(QDateTime::currentMSecsSinceEpoch());
+    if (QFileInfo(folder).isDir() && QDir().rename(folder, aside))
+        ioPool()->start([aside] { QDir(aside).removeRecursively(); });
+    else
+        QDir(folder).removeRecursively();
     saveIndex();
     revalidate();
     emit message(tr("Deleted the render files."));

@@ -307,6 +307,8 @@ public:
     qint64 timecodeStart() const { return m_timecodeStart; }
     // Export Frame: the current frame at full sequence size.
     Q_INVOKABLE bool saveFrame(const QString &path);
+    // The same on a worker; frameSaved(ok, path) when written.
+    Q_INVOKABLE bool saveFrameLater(const QString &path);
     double measuredFps() const { return m_measuredFps; }
     int droppedFrames() const { return m_droppedFrames; }
     Q_INVOKABLE void resetStats();
@@ -316,6 +318,7 @@ public:
     void resetPerf();
 
 signals:
+    void frameSaved(bool ok, const QString &path);
     void positionChanged();
     void playingChanged();
     void durationChanged();
@@ -371,7 +374,18 @@ private:
     bool m_prefetch = false;
     qint64 m_prefetchLimit = 0;
     FrameLayers m_frame;
+    // frame()'s Compare split of m_frame, kept while it and the split stay.
+    mutable FrameLayers m_split;
+    mutable QVector<Layer> m_splitFor;
+    mutable std::shared_ptr<FrameLayers> m_splitBefore;
+    mutable double m_splitAt = -1;
+    mutable bool m_splitVertical = false, m_splitSwap = false;
     std::map<qint64, FrameLayers> m_ahead;
+    // The last few frames shown or passed, for scrubbing back over them.
+    std::map<qint64, FrameLayers> m_behind;
+    // Fx Mute: each sequence as it came in and as muted, reused while its
+    // clips are the same list.
+    QHash<int, TimelineState> m_muteInput, m_muteOutput;
     int m_prefetchFrames = 6;
     double m_prefetchBudget = 1024.0 * 1024.0 * 1024.0;
     int m_renderWidth = 1920, m_renderHeight = 1080;
