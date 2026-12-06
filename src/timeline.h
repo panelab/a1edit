@@ -654,8 +654,10 @@ public:
     // Picks a mask shape (1 ellipse, 2 rectangle, 3 polygon, 4 path, 0
     // none), polygons and paths starting from the box's corners.
     Q_INVOKABLE bool setMaskShape(int id, qint64 frame, int shape, int effect = -1, int mask = 1);
-    // A drawn path: `points` in the layer's fractions; the mask's box is
-    // fitted around them. One undo step.
+    // A drawn path: `points` in the layer's fractions ({x, y}, with the
+    // Pen's handles as offsets: `hx, hy` out and `ix, iy` in, the in the
+    // out mirrored when left out); the mask's box is fitted around them.
+    // One undo step.
     Q_INVOKABLE bool setMaskPoints(int id, qint64 frame, const QVariantList &points, int shape, int effect = -1, int mask = 1);
     // Moves one polygon or path point to (u, v), layer fractions.
     Q_INVOKABLE bool moveMaskPoint(int id, qint64 frame, int point, double u, double v, double w = 1000, double h = 1000, int effect = -1, int mask = 1);
@@ -664,6 +666,15 @@ public:
     // in Premiere. Removing one keeps at least three.
     Q_INVOKABLE bool insertMaskPoint(int id, qint64 frame, double u, double v, double w = 1000, double h = 1000, int effect = -1, int mask = 1);
     Q_INVOKABLE bool removeMaskPoint(int id, qint64 frame, int point, int effect = -1, int mask = 1);
+    // Pen handles, as in Illustrator: point `point`'s in (side 0) or out
+    // (side 1) handle with its tip dragged to (u, v), layer fractions.
+    // `mode` 0 keeps a smooth point smooth (the other handle turns to stay
+    // in line), 1 moves this handle alone (Alt), 2 pulls both out alike
+    // (dragging handles out of a corner). A drag merges into one undo step.
+    Q_INVOKABLE bool setMaskHandle(int id, qint64 frame, int point, int side, double u, double v, double w = 1000, double h = 1000,
+                                   int effect = -1, int mask = 1, int mode = 0);
+    // Alt-click a point: a smooth point becomes a corner, a corner smooth.
+    Q_INVOKABLE bool convertMaskPoint(int id, qint64 frame, int point, int effect = -1, int mask = 1);
     // `effect` in the mask calls: the effect whose mask (an index; -1 for
     // Opacity's). Lumetri Color has one too. `mask`: which of its masks,
     // 1 to effects::kMaxMasks (Mask (1), (2)...).
@@ -674,6 +685,11 @@ public:
     Q_INVOKABLE QVariantList masksOf(int id, int effect = -1) const;
     // The mask's name: its own, or "Mask (n)".
     Q_INVOKABLE QString maskName(int id, int effect, int mask) const;
+    // Each mask's own Track Method (0 Location, 1 and Scale, 2 Scale and
+    // Rotation), kept with the mask; -1 when it hasn't one (the last
+    // picked, Preferences' maskTrackMethod, applies).
+    Q_INVOKABLE int maskTrackMethod(int id, int effect, int mask) const;
+    Q_INVOKABLE bool setMaskTrackMethod(int id, int effect, int mask, int method);
     Q_INVOKABLE bool renameMask(int id, int effect, int mask, const QString &name);
     // Deletes the mask: every value and key of it. One undo step.
     Q_INVOKABLE bool deleteMask(int id, int effect, int mask);
@@ -859,10 +875,19 @@ public:
     // ("opacity", "volume" or "speed"), with the value <-> 0..1 mapping.
     struct BandTarget {
         QString type, key, kind;
+        int index = -1;          // the effect, when the clip picked one (kind "param")
+        double lo = 0, hi = 1;   // a picked parameter's values across the band
         double toBand(double value) const;
         double fromBand(double band) const;
     };
     BandTarget bandTarget(const Clip &clip) const;
+    // Show Clip Keyframes on one clip, as Premiere's fx badge menu: the
+    // band shows effect `index`'s parameter `key` (empty: back to the
+    // track's choice, Opacity, Volume or Time Remapping).
+    Q_INVOKABLE bool setClipBand(int id, int index, const QString &key);
+    // Every keyframable number on the clip, by effect, for that menu:
+    // [{index, name, params: [{key, label}]}], and the one shown.
+    Q_INVOKABLE QVariantList bandChoices(int id) const;
     static double bandFromValue(bool video, double value);
     static double valueFromBand(bool video, double band);
 

@@ -1,0 +1,17 @@
+[
+ {"eval": "Ui.showPanel('lumetri'); Ui.maximizedPanel = 'lumetri'; program.seek(20)"},
+ {"wait": 500},
+ {"eval": "lumetriPanel.set('gammaL', -25); lumetriPanel.saveCube(project.path.replace(/[^/]*$/, '') + 'one.look'); lumetriPanel.set('gammaL', 25); lumetriPanel.saveCube(project.path.replace(/[^/]*$/, '') + 'two.look'); library.importLook(project.path.replace(/[^/]*$/, '') + 'one.look'); library.importLook(project.path.replace(/[^/]*$/, '') + 'two.look'); lumetriPanel.set('gammaL', 0); Ui.transitionClipboard = {}; Ui.transitionClipboard.find = (name) => (function f(item) { if (item.objectName === name && item.visible) return item; for (const c of item.children) { const r = f(c); if (r) return r } return null })(lumetriPanel); library.looks.length"},
+ {"wait": 300},
+ {"eval": "const b = Ui.transitionClipboard.find('lumetriLookNext'); const g = b.mapToItem(null, b.width / 2, b.height / 2); Ui.transitionClipboard.next = [g.x, g.y]; const p = Ui.transitionClipboard.find('lumetriLookPrevious'); const q = p.mapToItem(null, p.width / 2, p.height / 2); Ui.transitionClipboard.prev = [q.x, q.y]; true"},
+ {"click": "Ui.transitionClipboard.next"},
+ {"wait": 200},
+ {"check": "lumetriPanel.text('look', '') === library.looks[0].path", "note": "the next arrow applies the first look"},
+ {"click": "Ui.transitionClipboard.next"},
+ {"wait": 200},
+ {"check": "lumetriPanel.text('look', '') === library.looks[1].path", "note": "and then the next"},
+ {"click": "Ui.transitionClipboard.prev"},
+ {"click": "Ui.transitionClipboard.prev"},
+ {"wait": 200},
+ {"check": "lumetriPanel.text('look', '') === ''", "note": "the previous arrow steps back to None"}
+]

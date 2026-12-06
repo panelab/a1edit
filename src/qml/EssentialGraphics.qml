@@ -489,7 +489,9 @@ Item {
                         required property var modelData
                         how: modelData.how
                         tip: modelData.tip
-                        enabled: !modelData.how.startsWith("distribute") || panel.targetLayers().length >= 3
+                        // Read without targetLayers(): its catch-up refresh inside a
+                        // binding looped.
+                        enabled: !modelData.how.startsWith("distribute") || (panel.picked.length >= 3 ? true : panel.picked.length === 0 && panel.layers.length >= 3)
                         onClicked: panel.align(modelData.how)
                     }
                 }
@@ -742,37 +744,4 @@ Item {
         }
     }
 
-    // An align button drawn as Premiere's: the edge line and two bars.
-    component AlignButton: IconButton {
-        id: alignButton
-        property string how
-        width: 24
-        height: 22
-        Canvas {
-            anchors.centerIn: parent
-            width: 14
-            height: 14
-            onPaint: {
-                const ctx = getContext("2d")
-                ctx.reset()
-                ctx.fillStyle = alignButton.enabled ? "#d0d0d0" : "#666"
-                const h = alignButton.how
-                const horizontal = ["left", "hcenter", "right", "distributeH"].includes(h)
-                if (h.startsWith("distribute")) {
-                    for (let i = 0; i < 3; ++i)
-                        horizontal ? ctx.fillRect(i * 5.5, 2, 3, 10) : ctx.fillRect(2, i * 5.5, 10, 3)
-                    return
-                }
-                // The line the bars line up on.
-                const at = h === "left" || h === "top" ? 0.5 : h === "right" || h === "bottom" ? 12.5 : 6.5
-                horizontal ? ctx.fillRect(at, 0, 1, 14) : ctx.fillRect(0, at, 14, 1)
-                const bars = [[10, 2], [6, 8]]
-                for (const [length, offset] of bars) {
-                    const start = h === "left" || h === "top" ? 1.5 : h === "right" || h === "bottom" ? 12.5 - length : 7 - length / 2
-                    horizontal ? ctx.fillRect(start, offset + 1, length, 3) : ctx.fillRect(offset + 1, start, 3, length)
-                }
-            }
-            Connections { target: alignButton; function onEnabledChanged() { parent.requestPaint() } }
-        }
-    }
 }

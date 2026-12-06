@@ -32,12 +32,132 @@ QString formatPoints(const QVector<QPointF> &points)
     return parts.join(';');
 }
 
+QVector<QPointF> parseHandles(const QString &text)
+{
+    QVector<QPointF> out;
+    bool any = false;
+    const QStringList pairs = text.split(';', Qt::SkipEmptyParts);
+    for (const QString &pair : pairs) {
+        const QStringList v = pair.split(',');
+        bool okX = false, okY = false;
+        const double x = v.value(0).toDouble(&okX), y = v.value(1).toDouble(&okY);
+        if (!okX || !okY || !std::isfinite(x) || !std::isfinite(y))
+            continue; // as parsePoints skips it
+        double h[4] = {0, 0, 0, 0};
+        if (v.size() >= 6) {
+            for (int k = 0; k < 4; ++k) {
+                bool ok = false;
+                const double d = v[2 + k].toDouble(&ok);
+                h[k] = ok && std::isfinite(d) ? d : 0;
+            }
+            any = true;
+        }
+        out.append(QPointF(h[0], h[1]));
+        out.append(QPointF(h[2], h[3]));
+    }
+    return any ? out : QVector<QPointF>();
+}
+
+QString formatPoints(const QVector<QPointF> &points, const QVector<QPointF> &handles)
+{
+    if (handles.size() != points.size() * 2)
+        return formatPoints(points);
+    QStringList parts;
+    const auto n = [](double d) { return QString::number(d, 'f', 4); };
+    for (int i = 0; i < points.size(); ++i) {
+        const QPointF p = points[i], in = handles[2 * i], out = handles[2 * i + 1];
+        parts << n(p.x()) + "," + n(p.y()) + "," + n(in.x()) + "," + n(in.y()) + "," + n(out.x()) + "," + n(out.y());
+    }
+    return parts.join(';');
+}
+
+QVector<QPointF> smoothHandles(const QVector<QPointF> &pts)
+{
+    // The Catmull-Rom curve path() draws: segment i's controls are
+    // p1 + (p2 - p0) / 6 and p2 - (p3 - p1) / 6.
+    const int n = int(pts.size());
+    QVector<QPointF> out;
+    out.reserve(2 * n);
+    for (int i = 0; i < n; ++i) {
+        const QPointF tangent = (pts[(i + 1) % n] - pts[(i - 1 + n) % n]) / 6.0;
+        out.append(-tangent);
+        out.append(tangent);
+    }
+    return out;
+}
+
+namespace {
+QPointF cubicAt(QPointF a, QPointF b, QPointF c, QPointF d, double t)
+{
+    const double u = 1 - t;
+    return a * (u * u * u) + b * (3 * u * u * t) + c * (3 * u * t * t) + d * (t * t * t);
+}
+}
+
+Split splitSegment(const QVector<QPointF> &pts, const QVector<QPointF> &handles, int i, double t)
+{
+    const int n = int(pts.size());
+    Split s;
+    if (n < 2 || handles.size() != 2 * n) {
+        s.point = n ? pts[i % n] : QPointF();
+        return s;
+    }
+    const int j = (i + 1) % n;
+    const QPointF p0 = pts[i], p1 = pts[i] + handles[2 * i + 1], p2 = pts[j] + handles[2 * j], p3 = pts[j];
+    // de Casteljau.
+    const QPointF a = p0 + (p1 - p0) * t, b = p1 + (p2 - p1) * t, c = p2 + (p3 - p2) * t;
+    const QPointF d = a + (b - a) * t, e = b + (c - b) * t;
+    const QPointF m = d + (e - d) * t;
+    s.point = m;
+    s.in = d - m;
+    s.out = e - m;
+    s.prevOut = a - p0;
+    s.nextIn = c - p3;
+    return s;
+}
+
+void nearestOnPath(const QVector<QPointF> &pts, const QVector<QPointF> &handles, QPointF p, QSizeF scale, int *segment, double *t)
+{
+    const int n = int(pts.size());
+    *segment = 0;
+    *t = 0.5;
+    double best = 1e300;
+    const bool curved = handles.size() == 2 * n;
+    const auto px = [&](QPointF q) { return QPointF(q.x() * scale.width(), q.y() * scale.height()); };
+    const QPointF target = px(p);
+    for (int i = 0; i < n; ++i) {
+        const int j = (i + 1) % n;
+        const QPointF a = pts[i], d = pts[j];
+        const QPointF b = curved ? a + handles[2 * i + 1] : a, c = curved ? d + handles[2 * j] : d;
+        // Coarse samples, then a finer look around the best.
+        double localT = 0, localBest = 1e300;
+        for (int k = 0; k <= 32; ++k) {
+            const double u = k / 32.0;
+            const QPointF q = px(cubicAt(a, b, c, d, u)) - target;
+            const double dist = QPointF::dotProduct(q, q);
+            if (dist < localBest) { localBest = dist; localT = u; }
+        }
+        for (int k = -8; k <= 8; ++k) {
+            const double u = std::clamp(localT + k / 256.0, 0.0, 1.0);
+            const QPointF q = px(cubicAt(a, b, c, d, u)) - target;
+            const double dist = QPointF::dotProduct(q, q);
+            if (dist < localBest) { localBest = dist; localT = u; }
+        }
+        if (localBest < best) {
+            best = localBest;
+            *segment = i;
+            *t = localT;
+        }
+    }
+}
+
 QVector<QPointF> defaultPoints()
 {
     return {QPointF(-0.5, -0.5), QPointF(0.5, -0.5), QPointF(0.5, 0.5), QPointF(-0.5, 0.5)};
 }
 
-QPainterPath path(int shape, const QRectF &box, double rotation, double expansion, const QVector<QPointF> &given)
+QPainterPath path(int shape, const QRectF &box, double rotation, double expansion, const QVector<QPointF> &given,
+                  const QVector<QPointF> &handles)
 {
     QPainterPath out;
     if (shape == Ellipse || shape == Rectangle) {
@@ -51,7 +171,22 @@ QPainterPath path(int shape, const QRectF &box, double rotation, double expansio
         QVector<QPointF> pts;
         for (const QPointF &p : rel)
             pts.append(QPointF(box.center().x() + p.x() * box.width(), box.center().y() + p.y() * box.height()));
-        if (shape == Polygon) {
+        if (given.size() >= 3 && handles.size() == 2 * given.size()) {
+            // Pen handles: each segment its own cubic, corners where both
+            // handles are zero.
+            const int n = int(pts.size());
+            const auto scaled = [&](QPointF h) { return QPointF(h.x() * box.width(), h.y() * box.height()); };
+            out.moveTo(pts[0]);
+            for (int i = 0; i < n; ++i) {
+                const int j = (i + 1) % n;
+                const QPointF c1 = pts[i] + scaled(handles[2 * i + 1]), c2 = pts[j] + scaled(handles[2 * j]);
+                if (c1 == pts[i] && c2 == pts[j])
+                    out.lineTo(pts[j]);
+                else
+                    out.cubicTo(c1, c2, pts[j]);
+            }
+            out.closeSubpath();
+        } else if (shape == Polygon) {
             out.addPolygon(QPolygonF(pts));
             out.closeSubpath();
         } else {
@@ -125,7 +260,7 @@ void blur(QImage &image, double radius)
 }
 
 QImage coverage(int shape, const QRectF &box, double rotation, double expansion, double feather, const QVector<QPointF> &points,
-                QSizeF layerSize, QSize size)
+                QSizeF layerSize, QSize size, const QVector<QPointF> &handles)
 {
     QImage out(size.expandedTo(QSize(1, 1)), QImage::Format_Grayscale8);
     out.fill(0);
@@ -135,7 +270,7 @@ QImage coverage(int shape, const QRectF &box, double rotation, double expansion,
     QPainter painter(&out);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.scale(sx, sy);
-    painter.fillPath(path(shape, box, rotation, expansion, points), Qt::white);
+    painter.fillPath(path(shape, box, rotation, expansion, points, handles), Qt::white);
     painter.end();
     blur(out, feather * std::min(sx, sy));
     return out;

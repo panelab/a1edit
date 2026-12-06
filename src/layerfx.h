@@ -47,6 +47,7 @@ struct Pass {
         double rotation = 0, expansion = 0, feather = 0, opacity = 1;
         bool invert = false;
         QVector<QPointF> points;
+        QVector<QPointF> handles; // pen Bezier handles, two per point, or none
         QSizeF layerSize;
         // The effect's other masks (Mask (2), (3)...), added to this one.
         std::vector<Mask> more;

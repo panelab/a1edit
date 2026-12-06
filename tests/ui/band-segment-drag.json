@@ -1,0 +1,16 @@
+[
+ {"wait": 1500},
+ {"eval": "prefs.set('timelineBands', true); prefs.set('timelineTrackHeight', 90); const v = timeline.tracks.filter(t => t.video).map(t => timeline.clipAt(t.index, 10)).find(id => id > 0); timeline.setBand(v, 0.7, 20, true); timeline.setBand(v, 0.5, 40, true); timeline.setBand(v, 0.6, 60, true); Ui.transitionClipboard = { id: v }; true"},
+ {"wait": 400},
+ {"eval": "const C = Ui.transitionClipboard; C.dots = () => { const all = []; (function f(o) { if (!o) return; if (o.objectName === 'bandKey' && o.visible) all.push(o); for (const c of Array.from(o.children || [])) f(c) })(timelinePanel); return all.sort((a, b) => a.modelData.frame - b.modelData.frame) }; const d = C.dots(); const a = d[0].mapToItem(null, d[0].width / 2, d[0].height / 2), b = d[1].mapToItem(null, d[1].width / 2, d[1].height / 2); C.mid = [(a.x + b.x) / 2, (a.y + b.y) / 2]; C.ys = d.map(x => x.modelData.y); true"},
+ {"press": "Ui.transitionClipboard.mid"},
+ {"move": "[Ui.transitionClipboard.mid[0], Ui.transitionClipboard.mid[1] - 5]"},
+ {"move": "[Ui.transitionClipboard.mid[0], Ui.transitionClipboard.mid[1] - 12]", "wait": 60},
+ {"release": "[Ui.transitionClipboard.mid[0], Ui.transitionClipboard.mid[1] - 12]"},
+ {"wait": 300},
+ {"check": "(() => { const C = Ui.transitionClipboard, d = C.dots(); const da = d[0].modelData.y - C.ys[0], db = d[1].modelData.y - C.ys[1]; return da > 0.05 && Math.abs(da - db) < 1e-6 && Math.abs(d[2].modelData.y - C.ys[2]) < 1e-6 })()", "note": "dragging the line between two keys moves both up together, the next key stays"},
+ {"eval": "timeline.undo(); true"},
+ {"wait": 200},
+ {"check": "(() => { const C = Ui.transitionClipboard, d = C.dots(); return d.every((x, i) => Math.abs(x.modelData.y - C.ys[i]) < 1e-6) })()", "note": "in one undo step"},
+ {"quit": 0}
+]

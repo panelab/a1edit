@@ -492,6 +492,64 @@ Item {
                 return i
         return -1
     }
+    // Finder files dropped at lane point (x, y): each is imported (now,
+    // so it can be placed) and goes on the track under the drop, the next
+    // one after it; a project file opens instead.
+    function dropFiles(urls, x, y, insert) {
+        const paths = urls.map(u => { const t = String(u); return t.startsWith("file://") ? decodeURIComponent(t.slice(7)) : t })
+        const projects = paths.filter(p => p.toLowerCase().endsWith(".a1edit"))
+        if (projects.length > 0)
+            project.openOrImport(projects)
+        const media = paths.filter(p => !p.toLowerCase().endsWith(".a1edit"))
+        if (media.length === 0)
+            return
+        let frame = Math.max(0, frameAt(x))
+        const track = timeline.trackAtRow(rowAt(y))
+        timeline.beginGesture()
+        for (const path of media) {
+            if (!mediaPool.paths().includes(path) && !mediaPool.addNow(path, 0))
+                continue
+            const ids = timeline.placeMedia(path, frame, track, insert)
+            const first = ids && ids.length > 0 ? timeline.clip(ids[0]) : null
+            if (first)
+                frame = first.start + first.length
+        }
+        timeline.endGesture()
+    }
+    // A typed offset ("+15", "-1.00", "+115" for 1 second 15 frames, as
+    // Premiere reads digits): the picked edit points trim by it, else the
+    // picked clips move by it. Returns whether anything changed.
+    function offsetFrames(text) {
+        const t = text.trim()
+        const sign = t.startsWith("-") ? -1 : 1
+        const body = t.replace(/^[+-]/, "")
+        if (body === "")
+            return 0
+        let frames
+        if (/^\d+$/.test(body)) {
+            const n = parseInt(body, 10), fps = Math.round(timeline.fps)
+            frames = (((Math.floor(n / 1000000) * 60 + Math.floor(n / 10000) % 100) * 60 + Math.floor(n / 100) % 100) * fps) + n % 100
+        } else {
+            frames = timeline.parseTimecode(body, 0)
+            if (!(frames >= 0))
+                return 0
+        }
+        return sign * frames
+    }
+    function applyOffset(text) {
+        const frames = offsetFrames(text)
+        if (frames === 0)
+            return false
+        if (Ui.selectedEdits.length > 0)
+            return Ui.trimSelectedEdits(frames)
+        return timeline.nudgeSelection(frames)
+    }
+    property bool offsetTyping: false
+    function startOffset(sign) {
+        offsetEntry.text = sign
+        offsetTyping = true
+        offsetEntry.forceActiveFocus()
+    }
     function updateDrop(x, y) {
         const media = Ui.dragMedia
         if (!media)
@@ -632,6 +690,33 @@ Item {
                     }
                     font.pixelSize: 16
                     onDone: tl.forceActiveFocus()
+                    // The typed offset (keypad + or -), over the timecode while it's typed.
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: tl.offsetTyping
+                        color: Style.panel
+                        border.color: Style.accent
+                        radius: 3
+                        TextInput {
+                            id: offsetEntry
+                            objectName: "timelineOffsetEntry"
+                            anchors.fill: parent
+                            anchors.leftMargin: 4
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: Style.accent
+                            font.family: Style.font
+                            font.pixelSize: 16
+                            font.features: { "tnum": 1 }
+                            validator: RegularExpressionValidator { regularExpression: /[+-][0-9:;.]*/ }
+                            // Every key is the entry's while typing: Enter is also
+                            // Render, digits switch workspaces...
+                            Keys.onShortcutOverride: (event) => event.accepted = true
+                            Keys.onReturnPressed: { tl.applyOffset(text); tl.offsetTyping = false; tl.forceActiveFocus() }
+                            Keys.onEnterPressed: { tl.applyOffset(text); tl.offsetTyping = false; tl.forceActiveFocus() }
+                            Keys.onEscapePressed: { tl.offsetTyping = false; tl.forceActiveFocus() }
+                            onActiveFocusChanged: if (!activeFocus) tl.offsetTyping = false
+                        }
+                    }
                 }
                 RowLayout {
                 spacing: 4
@@ -1357,6 +1442,23 @@ Item {
                                                 (drop.modifiers & Qt.ControlModifier) !== 0, media.inUs, media.outUs, 0, media.streams || 0)
                             timeline.endGesture()
                             drop.accept()
+                        }
+                    }
+
+                    // Files from Finder dropped on the lanes: imported and
+                    // placed at the drop, one after another, as one undo
+                    // step, as Premiere does.
+                    DropArea {
+                        width: lanes.contentWidth
+                        height: lanes.contentHeight
+                        keys: ["text/uri-list"]
+                        onEntered: (drag) => drag.accept(Qt.CopyAction)
+                        onDropped: (drop) => {
+                            if (!drop.hasUrls)
+                                return
+                            drop.accept(Qt.CopyAction)
+                            Ui.activePanel = "timeline"
+                            tl.dropFiles(drop.urls, drop.x, drop.y, (drop.modifiers & Qt.ControlModifier) !== 0)
                         }
                     }
 
@@ -2124,6 +2226,48 @@ Item {
         PMenuItem { command: "clip.removeTransitions" }
         PMenuItem { command: "sequence.renderSelection" }
         PMenuItem { command: "window.effectControls" }
+    }
+    // Show Clip Keyframes for one clip (its fx badge, as Premiere's): the
+    // track's own choice, or any keyframable number of its effects.
+    function openBandMenu(id, item) {
+        bandMenu.clipId = id
+        bandMenu.choices = timeline.bandChoices(id)
+        bandMenu.popup(item, 0, item.height + 2)
+    }
+    PMenu {
+        id: bandMenu
+        objectName: "bandMenu"
+        property int clipId: 0
+        property var choices: []
+        readonly property bool anyShown: choices.some(e => e.params.some(p => p.shown))
+        PMenuItem {
+            text: qsTr("Track Default")
+            checkable: true
+            checked: { const c = timeline.clip(bandMenu.clipId); return !!c && !(c.item && c.item.bandParam) }
+            onTriggered: timeline.setClipBand(bandMenu.clipId, -1, "")
+        }
+        PMenuSeparator {}
+        Instantiator {
+            model: bandMenu.choices
+            delegate: PMenu {
+                id: effectMenu
+                required property var modelData
+                readonly property int effectIndex: modelData.index
+                title: modelData.name
+                Repeater {
+                    model: effectMenu.modelData.params
+                    PMenuItem {
+                        required property var modelData
+                        text: modelData.label
+                        checkable: true
+                        checked: modelData.shown
+                        onTriggered: timeline.setClipBand(bandMenu.clipId, effectMenu.effectIndex, modelData.key)
+                    }
+                }
+            }
+            onObjectAdded: (index, object) => bandMenu.insertMenu(bandMenu.count, object)
+            onObjectRemoved: (index, object) => bandMenu.removeMenu(object)
+        }
     }
     // Essential Sound's tools for the clip menu's Enhance Audio, made on
     // first use; it works on the selection, as the panel does.

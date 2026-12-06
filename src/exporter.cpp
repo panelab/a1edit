@@ -368,7 +368,7 @@ QVariantMap Exporter::Settings::toMap() const
     return map;
 }
 
-QString Exporter::pixelFormat(const Preset &preset, const Settings &s)
+QString Exporter::pixelFormat(const Preset &preset, const Settings &s, bool encoderInput)
 {
     const QString id = preset.id, profile = profileOf(preset, s);
     const bool deep = wideSpace(s) || s.maxDepth;
@@ -388,7 +388,7 @@ QString Exporter::pixelFormat(const Preset &preset, const Settings &s)
         return profile == "main10" || deep ? "p010le" : "yuv420p";
     if (id == "vp9")
         return s.alpha ? "yuva420p" : profile == "2" || hdrSpace(s) ? "yuv420p10le" : "yuv420p";
-    if (isProres(id) && id != "mxf_prores" && ff::proresHardwareActive())
+    if (encoderInput && isProres(id) && id != "mxf_prores" && ff::proresHardwareActive())
         return profile.startsWith("4444") ? "ayuv64le" : "p210le"; // VideoToolbox's input formats
     if (isProres(id))
         return profile.startsWith("4444") ? (s.alpha && !s.alphaOnly ? "yuva444p10le" : "yuv444p10le") : "yuv422p10le";
@@ -563,12 +563,14 @@ QStringList videoArguments(const Exporter::Preset &preset, const Exporter::Setti
             a += QStringList{"-crf", QString::number(crf[q])};
         } else {
             a += QStringList{"-b:v", kbps};
-            // CBR is SVT-AV1's own rate control 2 (it lands within a percent);
-            // without it the bitrate is VBR. VBR's one pass settles over
-            // keyframe intervals: a 2 s one (rather than 161 frames) keeps it
-            // nearer the target on short exports.
+            // CBR is SVT-AV1's own rate control 2 (it lands within a percent),
+            // which newer SVT-AV1 allows only in its low-delay prediction
+            // structure (random access refuses to open); without it the
+            // bitrate is VBR. VBR's one pass settles over keyframe intervals:
+            // a 2 s one (rather than 161 frames) keeps it nearer the target
+            // on short exports.
             if (mode == "cbr")
-                svt << "rc=2";
+                svt << "rc=2" << "pred-struct=1";
             else if (s.keyframeDistance <= 0)
                 svt << "keyint=2s";
         }
@@ -1750,7 +1752,7 @@ int Exporter::smartEncode(const SequenceSet &scene, qint64 from, qint64 to, cons
                                           && !s.videoLimiter && s.toneMapping.isEmpty() && !s.sdrConform && !s.loudness));
     if (!plain)
         return -1;
-    const QString wantProfile = probedProfile(preset, s), wantFormat = pixelFormat(preset, s);
+    const QString wantProfile = probedProfile(preset, s), wantFormat = pixelFormat(preset, s, false);
     const QString wantCodec = isProres(preset.id) ? "prores" : "dnxhd";
     if (wantProfile.isEmpty())
         return -1;

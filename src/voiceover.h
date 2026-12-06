@@ -122,12 +122,17 @@ private:
     // play-through and the meter.
     void consume(const QByteArray &data);
     void fakeTick();
+    // Input samples to the speakers, resampled to the output's rate.
+    void playThrough(const QByteArray &data);
     bool begin(int track, qint64 frame, const QString &folder);
     bool sourceOpen() const { return m_source || m_fakeTimer; }
     std::unique_ptr<QAudioSource> m_source;
     QIODevice *m_sourceDevice = nullptr;
     std::unique_ptr<QAudioSink> m_playThrough;
     QIODevice *m_playThroughDevice = nullptr;
+    QAudioFormat m_playThroughFormat;
+    double m_playThroughPos = 0;
+    float m_playThroughLast = 0;
     std::unique_ptr<QAudioSink> m_cue;
     QBuffer *m_cueBuffer = nullptr;
     QAudioFormat m_outFormat; // what takes are written in: the input's, in mono

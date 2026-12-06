@@ -1,0 +1,17 @@
+[
+ {"wait": 1500},
+ {"eval": "const f = function f(o, out) { if (!o) return out; if (o.toString().indexOf('PComboBox') >= 0 && o.visible && o.count > 3) out.push(o); for (const c of Array.from(o.children || [])) f(c, out); return out }; const b = f(programPanel, [])[0]; const p = b.mapToItem(null, b.width / 2, b.height / 2); Ui.transitionClipboard = { b: b, at: [p.x, p.y], was: b.currentIndex }; Ui.activePanel = 'timeline'; true"},
+ {"click": "Ui.transitionClipboard.at"},
+ {"wait": 300},
+ {"key": "Down"}, {"key": "Down"},
+ {"wait": 100},
+ {"check": "Ui.transitionClipboard.b.popup.visible && Ui.transitionClipboard.b.highlightedIndex === Ui.transitionClipboard.was + 2", "note": "Down moves through an open dropdown's list"},
+ {"check": "program.position === 0", "note": "and doesn't reach the timeline's edit-point shortcut"},
+ {"key": "Return"},
+ {"wait": 200},
+ {"check": "!Ui.transitionClipboard.b.popup.visible && Ui.transitionClipboard.b.currentIndex === Ui.transitionClipboard.was + 2", "note": "Enter picks the highlighted entry"},
+ {"key": "Down"},
+ {"wait": 100},
+ {"check": "program.position > 0", "note": "once it closes the keys are the timeline's again"},
+ {"quit": 0}
+]
