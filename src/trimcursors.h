@@ -23,4 +23,9 @@ public:
     // already made are drawn again at the new size.
     Q_INVOKABLE void setCursorSize(int pixels);
     static int cursorSize();
+    // The cursor the window shows at a scene point, as Qt picks it (the
+    // topmost item there with a cursor of its own): a Qt::CursorShape,
+    // Qt::BitmapCursor for a drawn one, -1 for none or when unknown. For
+    // tests: an overlay's default arrow once hid every drawn cursor.
+    Q_INVOKABLE int cursorShapeAt(QQuickItem *anyItem, double sceneX, double sceneY) const;
 };

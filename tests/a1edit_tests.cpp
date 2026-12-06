@@ -21802,7 +21802,7 @@ private slots:
         for (int hw = 0; hw < 2; ++hw) {
             VideoDecoder decoder(path, hw == 1);
             decoder.setScrubCache(true);
-            decoder.setDraft(true);
+            decoder.setDraft(!qEnvironmentVariableIsSet("A1EDIT_SCRUB_EXACT")); // exact frames: what a click (not a drag) waits for
             QVector<qint64> frames;
             for (int k = 0; k < 40; ++k) frames << 40 + k * 9;
             for (int k = 0; k < 20; ++k) frames << 400 - k * 13;

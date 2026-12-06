@@ -1,5 +1,9 @@
 #include "trimcursors.h"
 
+#if defined(A1EDIT_QUICK_PRIVATE)
+#include <QtQuick/private/qquickwindow_p.h>
+#endif
+
 #include <QCursor>
 #include <QGuiApplication>
 #include <QHash>
@@ -301,4 +305,22 @@ void TrimCursors::apply(QQuickItem *item, const QString &kind, bool head) const
     if (it == cache.end())
         it = cache.insert(key, make(kind, head));
     item->setCursor(it.value());
+}
+
+int TrimCursors::cursorShapeAt(QQuickItem *anyItem, double sceneX, double sceneY) const
+{
+#if defined(A1EDIT_QUICK_PRIVATE) && QT_CONFIG(cursor)
+    QQuickWindow *window = anyItem ? anyItem->window() : nullptr;
+    if (!window)
+        return -1;
+    const QPointF scene(sceneX, sceneY);
+    const auto found = QQuickWindowPrivate::get(window)->findCursorItemAndHandler(
+        window->contentItem(), window->contentItem()->mapFromScene(scene), scene);
+    return found.first ? int(found.first->cursor().shape()) : -1;
+#else
+    Q_UNUSED(anyItem);
+    Q_UNUSED(sceneX);
+    Q_UNUSED(sceneY);
+    return -1;
+#endif
 }
