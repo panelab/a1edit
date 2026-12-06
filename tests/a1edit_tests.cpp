@@ -4573,6 +4573,20 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QVERIFY(std::abs(timed[1].start - 11.001) < 1e-6);
     }
 
+    // Audit B: a cue longer than 608's four rows becomes several pop-ons
+    // (its start was dropped), and two notes in a row stay two.
+    void scc608LongCuesAndSpecials()
+    {
+        const QString longText = "First sentence starts here and it runs on for a while. Second sentence follows it closely, "
+                                 "and a third one makes it much too long for four rows of thirty-two.";
+        const QVector<captionexport::Cue> cues{{1.0, 9.0, longText}, {10.0, 12.0, QString::fromUtf8("\u266a\u266a la")}};
+        const QByteArray scc = captionexport::write("scc", cues, 29.97, false, "T");
+        const QVector<captionexport::Cue> back = captionimport::read(scc, "scc");
+        QVERIFY2(back.size() >= 3, qPrintable(QString::number(back.size())));
+        QVERIFY(back.first().text.simplified().startsWith("First sentence"));
+        QVERIFY(back.last().text.contains(QString::fromUtf8("\u266a\u266a")));
+    }
+
     void captionImportFormats()
     {
         const QVector<captionexport::Cue> cues{{1.0, 3.5, "Hello there"},

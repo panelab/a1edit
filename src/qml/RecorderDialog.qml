@@ -282,5 +282,6 @@ PDialog {
             dialog.close()
         }
         function onFailed(message) { Ui.toast(message) }
+        function onWarning(message) { Ui.toast(message) }
     }
 }

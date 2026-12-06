@@ -206,6 +206,8 @@ signals:
     // The recording is on its sequence.
     void finished(int sequenceId, const QString &screenFile);
     void failed(const QString &message);
+    // Placed, but with something missing (a track that couldn't be joined).
+    void warning(const QString &message);
     // The area picker should show (state "area").
     void areaRequested();
 
@@ -228,7 +230,7 @@ private:
     void startSegment();
     void endSegment(const std::function<void()> &then);
     void finish();
-    void finishJoined(const Files &joined); // back on the GUI thread
+    void finishJoined(const Files &joined, const QStringList &lost = {}); // back on the GUI thread
     void pollCursor();
     void startInput();
     void stopInput();
