@@ -25,6 +25,11 @@ Window {
     // Enter anywhere that doesn't take it itself presses the default (blue)
     // button; true when there was one to press.
     function pressDefault() {
+        // A one-line field has had its Return already (its onAccepted, which
+        // may have closed the dialog), and TextInput passes the key on:
+        // pressing again would accept twice.
+        if (!dialog.visible || dialog.activeFocusItem instanceof TextInput)
+            return false
         for (let i = 0; i < buttonRow.children.length; ++i) {
             const b = buttonRow.children[i]
             if (b && b.primary === true && b.visible && b.enabled) {
