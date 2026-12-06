@@ -373,6 +373,10 @@ QtObject {
     // Whether the key clipboard came from the Timeline's bands (Paste there).
     property bool keyClipboardBand: false
     property int selectedCaption: 0      // a caption picked in the timeline
+    // Captions picked in the Text panel (Shift/Ctrl-click), for Merge and
+    // Shift; the last picked is selectedCaption.
+    property var pickedCaptions: []
+    onSelectedCaptionChanged: if (pickedCaptions.indexOf(selectedCaption) < 0) pickedCaptions = selectedCaption > 0 ? [selectedCaption] : []
     // Trim mode in the Program Monitor (Shift+T), and what a nudge trims:
     // "roll", "out" (ripple the outgoing clip) or "in" (ripple the incoming).
     property bool trimMode: false

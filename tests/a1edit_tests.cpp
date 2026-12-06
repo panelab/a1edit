@@ -35,6 +35,8 @@
 #include "audiorack.h"
 #include "audioprocess.h"
 #include "audiopresets.h"
+#include <array>
+#include <limits>
 #include "colorlut.h"
 #include "previewcache.h"
 #include "iconprovider.h"
@@ -6457,6 +6459,14 @@ private slots:
         // Generated media land in the pool.
         const QString made = ops.generateAudio("tone", {{"seconds", 2.0}, {"hz", 440.0}}, folder, 0);
         QVERIFY(!made.isEmpty() && pool.info(made) && pool.info(made)->hasAudio);
+        // Censored words: frameRanges silence only those frames, so the
+        // tone is heard as two sounds; ranges off the clip change nothing.
+        QCOMPARE(ops.processAudio({clip}, "silence", {{"frameRanges", QVariantList{QVariant(QVariantList{100000, 100010})}}}, folder), 0);
+        QCOMPARE(ops.processAudio({clip}, "silence", {{"frameRanges", QVariantList{QVariant(QVariantList{20, 35})}}}, folder), 1);
+        timeline.editWith("clear markers", [](TimelineState &state) { state.markers.clear(); });
+        QCOMPARE(ops.markAudio({clip}, "sounds", {{"threshold", -40.0}, {"minSilence", 0.2}}), 2);
+        QCOMPARE(ops.processAudio({clip}, "bleep", {{"frameRanges", QVariantList{QVariant(QVariantList{20, 35})}}}, folder), 1);
+        QVERIFY(ops.audioStats(clip).value("peakDb").toDouble() > -20);
     }
     void autoDuckFollowsTheKeyTrack()
     {
@@ -21423,6 +21433,489 @@ private slots:
             for (auto it = drawn.cbegin(); it != drawn.cend(); ++it)
                 if (it.key() != kind)
                     QVERIFY2(drawn[kind] != it.value(), qPrintable(kind + " looks like " + it.key()));
+    }
+
+    // ---- Premiere gaps P4/P5 (items 392-614) ----
+
+    // Every input color space decodes middle grey where its maker says,
+    // rises monotonically, and keeps neutrals neutral through its gamut.
+    void inputColorSpaces()
+    {
+        using namespace colorpipe;
+        const QList<int> spaces = inputSpaces();
+        QCOMPARE(spaces.size(), 28);
+        QCOMPARE(QSet<int>(spaces.begin(), spaces.end()).size(), spaces.size());
+        for (int t : spaces) {
+            if (t == 0)
+                continue;
+            QVERIFY2(!logTransferName(t).isEmpty(), qPrintable(QString::number(t)));
+            float last = -1e9f;
+            for (int i = 1; i <= 18; ++i) {
+                const float v = inputToLinear(i / 20.0f, t);
+                QVERIFY2(std::isfinite(v) && v > last, qPrintable(logTransferName(t)));
+                last = v;
+            }
+            // Equal X'Y'Z' is illuminant E's white, not D65's: DCDM's
+            // neutrals aren't equal code values, so it's left out here.
+            if (t == Dcdm)
+                continue;
+            float grey[3] = {0.45f, 0.45f, 0.45f};
+            logToSdr(grey, t);
+            QVERIFY2(std::abs(grey[0] - grey[1]) < 2e-3f && std::abs(grey[1] - grey[2]) < 2e-3f, qPrintable(logTransferName(t)));
+        }
+        auto decoded = [](double codeValue) { return float((codeValue - 64) / 876); };
+        QVERIFY(std::abs(inputToLinear(decoded(420), SLog3Gamut3) - 0.18f) < 0.002f);
+        QVERIFY(std::abs(inputToLinear(0.4135884f, AcesCct) - 0.18f) < 0.002f);
+        QVERIFY(std::abs(inputToLinear(decoded(0.278396 * 1023), LogC4) - 0.18f) < 0.003f);
+        QVERIFY(std::abs(inputToLinear(0.5f, SRgb) - 0.2140f) < 0.001f);
+        QVERIFY(std::abs(inputToLinear(0.5f, Rec601Pal) - 0.1895f) < 0.001f);
+        QVERIFY(std::abs(inputToLinear(1.0f, Dcdm) - 52.37f / 48) < 0.001f);
+        // DCDM: D65 grey as X'Y'Z' comes out neutral.
+        {
+            const float d65[3] = {0.9505f, 1.0f, 1.089f};
+            float xyz[3];
+            for (int i = 0; i < 3; ++i)
+                xyz[i] = std::pow(0.18f * d65[i] * 48 / 52.37f, 1 / 2.6f);
+            logToSdr(xyz, Dcdm);
+            QVERIFY2(std::abs(xyz[0] - xyz[1]) < 5e-3f && std::abs(xyz[1] - xyz[2]) < 5e-3f, qPrintable(QString("%1 %2 %3").arg(xyz[0]).arg(xyz[1]).arg(xyz[2])));
+        }
+        // Display-referred white stays white; a scene space rolls it off.
+        float white[3] = {1, 1, 1};
+        logToSdr(white, SRgb);
+        QVERIFY(white[0] > 0.999f);
+        // Rec. 709 (Scene): the camera curve undone (0.6 is 0.36 linear),
+        // shown on a 2.4 display a little brighter, and its white rolled off.
+        float scene[3] = {0.6f, 0.6f, 0.6f};
+        logToSdr(scene, Rec709Scene);
+        QVERIFY2(scene[0] > 0.62f && scene[0] < 0.7f, qPrintable(QString::number(scene[0])));
+        float sceneWhite[3] = {1, 1, 1};
+        logToSdr(sceneWhite, Rec709Scene);
+        QVERIFY(sceneWhite[0] < 0.999f && sceneWhite[0] > 0.9f);
+    }
+
+    // Input tone mapping: Hue Preservation keeps a bright color's channel
+    // ratios, By Channel sends it toward white, Max RGB in between.
+    void toneMapAlgorithms()
+    {
+        QCOMPARE(hdr::toneMapMethod("hue"), int(hdr::ToneMap::HuePreserve));
+        QCOMPARE(hdr::toneMapMethod("channel"), int(hdr::ToneMap::ByChannel));
+        QCOMPARE(hdr::toneMapMethod("maxrgb"), int(hdr::ToneMap::Neutral));
+        QCOMPARE(hdr::toneMapMethod("clip"), int(hdr::ToneMap::Clip));
+        auto run = [](int method) {
+            hdr::ToneMap map;
+            map.method = method;
+            float rgb[3] = {0.72f, 0.68f, 0.62f}; // a bright warm highlight, PQ coded
+            hdr::toSdr(rgb, VideoFrame::Pq, map);
+            return std::array<float, 3>{rgb[0], rgb[1], rgb[2]};
+        };
+        const auto hue = run(hdr::ToneMap::HuePreserve), channel = run(hdr::ToneMap::ByChannel), maxrgb = run(hdr::ToneMap::Neutral);
+        auto spread = [](const std::array<float, 3> &c) { return c[0] - c[2]; };
+        for (const auto &c : {hue, channel, maxrgb})
+            for (float v : c)
+                QVERIFY(v >= 0 && v <= 1);
+        QVERIFY2(spread(channel) < spread(maxrgb), "By Channel desaturates highlights");
+        QVERIFY(hue != channel);
+    }
+
+    // Mask Blend Mode joins a mask to the ones above it; Rounded Corners
+    // round a rectangle's and a polygon's corners.
+    void maskBlendAndRoundness()
+    {
+        using namespace maskshape;
+        QCOMPARE(blendCoverage(200, 100, Add), 200);
+        QCOMPARE(blendCoverage(255, 255, Subtract), 0);
+        QCOMPARE(blendCoverage(255, 128, Intersect), 128);
+        QCOMPARE(blendCoverage(200, 50, Difference), 150);
+        // Two overlapping halves: left 0..0.6, right 0.4..1 of a 100 px layer.
+        layerfx::Pass::Mask left;
+        left.shape = Rectangle;
+        left.rect = QRectF(0, 0, 0.6, 1);
+        left.layerSize = QSizeF(100, 20);
+        layerfx::Pass::Mask right = left;
+        right.rect = QRectF(0.4, 0, 0.6, 1);
+        auto at = [](const QImage &img, int x) { return int(img.constScanLine(10)[x]); };
+        const int modes[] = {Add, Subtract, Intersect, Difference};
+        const int expect[4][3] = {{255, 255, 255}, {255, 0, 0}, {0, 255, 0}, {255, 0, 255}}; // at x = 20, 50, 80
+        for (int m = 0; m < 4; ++m) {
+            layerfx::Pass::Mask both = left;
+            right.blend = modes[m];
+            both.more = {right};
+            const QImage cover = layerfx::maskCoverage(both, QSize(100, 20));
+            QCOMPARE(at(cover, 20), expect[m][0]);
+            QCOMPARE(at(cover, 50), expect[m][1]);
+            QCOMPARE(at(cover, 80), expect[m][2]);
+        }
+        // Rounded: the corner pixel leaves the mask, the middle stays.
+        const QRectF box(10, 10, 80, 80);
+        const QPainterPath sharp = path(Rectangle, box, 0, 0, {});
+        const QPainterPath round = path(Rectangle, box, 0, 0, {}, {}, 20);
+        QVERIFY(sharp.contains(QPointF(11, 11)) && !round.contains(QPointF(11, 11)) && round.contains(QPointF(50, 50)));
+        QVERIFY(round.contains(QPointF(50, 11)));
+        const QPainterPath poly = path(Polygon, box, 0, 0, defaultPoints(), {}, 20);
+        QVERIFY(!poly.contains(QPointF(11.5, 11.5)) && poly.contains(QPointF(50, 50)) && poly.contains(QPointF(50, 11.5)));
+        // The effects carry both rows, on every mask.
+        const EffectDef *opacity = effects::find("opacity");
+        auto has = [&](const QString &key) { return std::any_of(opacity->params.begin(), opacity->params.end(), [&](const ParamDef &p) { return p.key == key; }); };
+        QVERIFY(has("maskBlend") && has("mask3Blend") && has("maskRoundness") && has("mask4Roundness"));
+        // The feather is blurred only around the shape: the same pixels as
+        // the old blur over the whole picture (kept here as the reference).
+        auto fullBlur = [](QImage &image, double radius) {
+            const int r = int(std::round(radius / 1.7));
+            if (r < 1)
+                return;
+            const int w = image.width(), h = image.height();
+            for (int pass = 0; pass < 3; ++pass) {
+                for (int y = 0; y < h; ++y) {
+                    uchar *row = image.scanLine(y);
+                    std::vector<int> line(row, row + w);
+                    int sum = 0;
+                    for (int x = -r; x <= r; ++x)
+                        sum += line[size_t(std::clamp(x, 0, w - 1))];
+                    for (int x = 0; x < w; ++x) {
+                        row[x] = uchar(sum / (2 * r + 1));
+                        sum += line[size_t(std::min(x + r + 1, w - 1))] - line[size_t(std::max(x - r, 0))];
+                    }
+                }
+                for (int x = 0; x < w; ++x) {
+                    std::vector<int> line(static_cast<size_t>(h));
+                    for (int y = 0; y < h; ++y)
+                        line[size_t(y)] = image.scanLine(y)[x];
+                    int sum = 0;
+                    for (int y = -r; y <= r; ++y)
+                        sum += line[size_t(std::clamp(y, 0, h - 1))];
+                    for (int y = 0; y < h; ++y) {
+                        image.scanLine(y)[x] = uchar(sum / (2 * r + 1));
+                        sum += line[size_t(std::min(y + r + 1, h - 1))] - line[size_t(std::max(y - r, 0))];
+                    }
+                }
+            }
+        };
+        struct Case { int shape; QRectF box; double rotation, feather, roundness; };
+        const Case cases[] = {{Rectangle, QRectF(40, 30, 60, 40), 0, 12, 0}, {Ellipse, QRectF(-20, 50, 90, 60), 30, 20, 0},
+                              {Rectangle, QRectF(150, 100, 60, 50), 10, 8, 15}, {Polygon, QRectF(10, 10, 80, 80), 0, 30, 0}};
+        for (const Case &c : cases) {
+            const QImage got = coverage(c.shape, c.box, c.rotation, 0, c.feather, defaultPoints(), QSizeF(200, 150), QSize(200, 150), {}, c.roundness);
+            QImage want(200, 150, QImage::Format_Grayscale8);
+            want.fill(0);
+            {
+                QPainter painter(&want);
+                painter.setRenderHint(QPainter::Antialiasing);
+                painter.fillPath(path(c.shape, c.box, c.rotation, 0, defaultPoints(), {}, c.roundness), Qt::white);
+            }
+            fullBlur(want, c.feather);
+            QVERIFY2(got == want, qPrintable(QString("shape %1").arg(c.shape)));
+        }
+        // Cost at 1080p, feathered (drawn once per change, then cached):
+        // sharp, rounded, and four masks joined by each blend mode.
+        auto best = [](const layerfx::Pass::Mask &m) {
+            qint64 bestUs = std::numeric_limits<qint64>::max();
+            for (int i = 0; i < 5; ++i) {
+                layerfx::Pass::Mask k = m;
+                k.feather = 10 + i * 0.01; // a new cache key each time
+                QElapsedTimer clock;
+                clock.start();
+                layerfx::maskCoverage(k, QSize(1920, 1080));
+                bestUs = std::min(bestUs, clock.nsecsElapsed() / 1000);
+            }
+            return bestUs;
+        };
+        layerfx::Pass::Mask hd;
+        hd.shape = Rectangle;
+        hd.rect = QRectF(0.2, 0.2, 0.5, 0.5);
+        hd.layerSize = QSizeF(1920, 1080);
+        const qint64 sharpUs = best(hd);
+        hd.roundness = 80;
+        const qint64 roundUs = best(hd);
+        layerfx::Pass::Mask four = hd;
+        for (int k = 1; k < 4; ++k) {
+            layerfx::Pass::Mask more = hd;
+            more.rect.translate(0.05 * k, 0.05 * k);
+            more.blend = modes[k];
+            four.more.push_back(more);
+        }
+        const qint64 fourUs = best(four);
+        qDebug() << "mask coverage 1080p: sharp" << sharpUs << "us, rounded" << roundUs << "us, four blended" << fourUs << "us";
+        QVERIFY(roundUs < 50000 && fourUs < 100000);
+    }
+
+    // Assign to Opacity / Blur / another effect moves a mask in one step.
+    void maskAssign()
+    {
+        Timeline timeline;
+        timeline.setSequenceFormat(1920, 1080, 30, 1);
+        const int id = timeline.addTitle(0, "Masked", 60);
+        const auto fxOf = [&](const QString &type) {
+            const Clip *c = timeline.state().find(id);
+            for (int i = 0; i < c->effects.size(); ++i)
+                if (c->effects[i].type == type)
+                    return i;
+            return -1;
+        };
+        const int opacity = fxOf("opacity");
+        QVERIFY(opacity >= 0);
+        const int slot = timeline.addMask(id, 0, maskshape::Rectangle, opacity);
+        QCOMPARE(slot, 1);
+        QVERIFY(timeline.setParams(id, opacity, {{"maskWidth", 30.0}}, 0));
+        QVERIFY(fxOf("blur") < 0);
+        const QVariantMap toBlur = timeline.assignMask(id, opacity, slot, "blur");
+        const int blur = fxOf("blur");
+        QVERIFY(blur >= 0);
+        QCOMPARE(toBlur.value("effect").toInt(), blur);
+        QCOMPARE(toBlur.value("slot").toInt(), 1);
+        const Clip *c = timeline.state().find(id);
+        QCOMPARE(c->effects[blur].param("maskShape", 0), double(maskshape::Rectangle));
+        QCOMPARE(c->effects[blur].param("maskWidth", 0), 30.0);
+        QCOMPARE(c->effects[opacity].param("maskShape", 0), 0.0);
+        // Back to Opacity, then undo puts it on the blur again.
+        const QVariantMap back = timeline.assignMask(id, blur, 1, "opacity");
+        QCOMPARE(back.value("effect").toInt(), opacity);
+        QCOMPARE(timeline.state().find(id)->effects[opacity].param("maskWidth", 0), 30.0);
+        timeline.undo();
+        QCOMPARE(timeline.state().find(id)->effects[blur].param("maskShape", 0), double(maskshape::Rectangle));
+        QCOMPARE(timeline.state().find(id)->effects[opacity].param("maskShape", 0), 0.0);
+        // An effect without masks takes none.
+        QVERIFY(timeline.moveMask(id, blur, 1, fxOf("motion")).isEmpty());
+    }
+
+    // Text panel caption edits: split at a frame, merge, shift, find and
+    // replace, and plain text / CSV export.
+    // The Text panel's Graphics tab: every text layer, in time order, and
+    // find and replace across them as one undo step, literally.
+    void graphicsTextReplace()
+    {
+        Timeline timeline;
+        timeline.setSequenceFormat(1920, 1080, 30, 1);
+        const int late = timeline.addTitle(200, "Night Market", 30);
+        const int early = timeline.addTitle(10, "Opening night (part \\1)", 30);
+        QVERIFY(late > 0 && early > 0);
+        const QVariantList rows = timeline.graphicTexts();
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows[0].toMap().value("id").toInt(), early);
+        QCOMPARE(rows[1].toMap().value("text").toString(), QString("Night Market"));
+        QCOMPARE(timeline.countInGraphics("night"), 2);
+        QCOMPARE(timeline.countInGraphics("night", true), 1);
+        QCOMPARE(timeline.countInGraphics("nigh", false, true), 0);
+        const int undoBefore = timeline.historyIndex();
+        QCOMPARE(timeline.replaceInGraphics("night", "Day \\1"), 2);
+        QCOMPARE(timeline.historyIndex(), undoBefore + 1);
+        auto text = [&](int id) {
+            for (const QVariant &v : timeline.graphicTexts())
+                if (v.toMap().value("id").toInt() == id)
+                    return v.toMap().value("text").toString();
+            return QString();
+        };
+        QCOMPARE(text(late), QString("Day \\1 Market"));
+        QCOMPARE(text(early), QString("Opening Day \\1 (part \\1)"));
+        QCOMPARE(timeline.replaceInGraphics("absent", "x"), 0);
+        QCOMPARE(timeline.historyIndex(), undoBefore + 1);
+        timeline.undo();
+        QCOMPARE(text(late), QString("Night Market"));
+        // 500 titles: listing and counting stay well inside a frame.
+        Timeline big;
+        big.setSequenceFormat(1920, 1080, 30, 1);
+        for (int i = 0; i < 500; ++i)
+            big.addTitle(i * 10, QString("Title %1 night").arg(i), 10);
+        QElapsedTimer clock;
+        clock.start();
+        const int n = big.graphicTexts().size();
+        const qint64 listUs = clock.nsecsElapsed() / 1000;
+        clock.restart();
+        const int found = big.countInGraphics("night");
+        const qint64 countUs = clock.nsecsElapsed() / 1000;
+        clock.restart();
+        QCOMPARE(big.replaceInGraphics("night", "day"), 500);
+        const qint64 replaceUs = clock.nsecsElapsed() / 1000;
+        qDebug() << "graphics tab on 500 titles: list" << listUs << "us, count" << countUs << "us, replace all" << replaceUs << "us";
+        QCOMPARE(n, 500);
+        QCOMPARE(found, 500);
+        QVERIFY(listUs < 16000 && countUs < 16000);
+    }
+
+    void captionEdits()
+    {
+        Timeline timeline;
+        timeline.setSequenceFormat(1920, 1080, 30, 1);
+        const int a = timeline.addCaption(30, 60, "one two three four");
+        const int b = timeline.addCaption(120, 30, "Five, \"six\"");
+        QVERIFY(a > 0 && b > 0);
+        const int c = timeline.splitCaption(a, 60);
+        QVERIFY(c > 0);
+        QVariantList list = timeline.captions();
+        QCOMPARE(list.size(), 3);
+        QCOMPARE(list[0].toMap().value("text").toString(), QString("one two"));
+        QCOMPARE(list[0].toMap().value("duration").toLongLong(), 30);
+        QCOMPARE(list[1].toMap().value("text").toString(), QString("three four"));
+        QCOMPARE(list[1].toMap().value("start").toLongLong(), 60);
+        QCOMPARE(timeline.splitCaption(a, 10), 0); // not under it
+        // Merge back: one caption, its first's start, the last's end.
+        QCOMPARE(timeline.mergeCaptions({a, c}), a);
+        list = timeline.captions();
+        QCOMPARE(list.size(), 2);
+        QCOMPARE(list[0].toMap().value("text").toString(), QString("one two three four"));
+        QCOMPARE(list[0].toMap().value("duration").toLongLong(), 60);
+        // Shift all, never past 0.
+        QCOMPARE(timeline.shiftCaptions({}, 15), 2);
+        QCOMPARE(timeline.captions()[0].toMap().value("start").toLongLong(), 45);
+        QCOMPARE(timeline.shiftCaptions({}, -1000), 2);
+        QCOMPARE(timeline.captions()[0].toMap().value("start").toLongLong(), 0);
+        QCOMPARE(timeline.captions()[1].toMap().value("start").toLongLong(), 90);
+        timeline.undo();
+        QCOMPARE(timeline.captions()[0].toMap().value("start").toLongLong(), 45);
+        // Find and replace, whole words and case.
+        QCOMPARE(timeline.countInCaptions("o"), 3);
+        QCOMPARE(timeline.countInCaptions("two", false, true), 1);
+        QCOMPARE(timeline.replaceInCaptions("TWO", "2", false, true), 1);
+        QCOMPARE(timeline.captions()[0].toMap().value("text").toString(), QString("one 2 three four"));
+        QCOMPARE(timeline.replaceInCaptions("ONE", "1", true), 0);
+        // Export: text lines, and CSV with quotes doubled.
+        QCOMPARE(timeline.captionsText("txt"), QString("one 2 three four\n\nFive, \"six\"\n"));
+        const QString csv = timeline.captionsText("csv");
+        QVERIFY(csv.startsWith("Start,End,Duration,Text\n"));
+        QVERIFY(csv.contains(",\"Five, \"\"six\"\"\"\n"));
+        QVERIFY(timeline.captionsText("txt", true).contains(" - "));
+    }
+
+    // Transcript speaker filter source, Delete Speaker, word replace and
+    // export (TXT, CSV, SRT).
+    // Censored words: single words, * prefixes and phrases, the audio clips
+    // under them, and the list as a text file.
+    void censoredWords()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        const QString media = "/nowhere/rant.wav";
+        speechTimeline(timeline, media, 300);
+        Transcriber transcriber(&timeline);
+        Transcriber::Options options;
+        options.cache = "none";
+        transcriber.setOptions(options);
+        const QVariantList segments{
+            QVariantMap{{"start", 0.0}, {"end", 2.0}, {"text", "Damn, that hurt."}, {"speaker", "1"}},
+            QVariantMap{{"start", 2.0}, {"end", 4.0}, {"text", "This damned printer."}, {"speaker", "1"}},
+            QVariantMap{{"start", 4.0}, {"end", 6.0}, {"text", "Oh my god, Damnation!"}, {"speaker", "2"}}};
+        QVERIFY(transcriber.replaceTranscript(media, segments));
+        TranscriptTools tools(&transcriber, &timeline);
+        QCOMPARE(tools.censoredHits({"damn"}).size(), 1);
+        const QVariantList hits = tools.censoredHits({"damn*", "oh my god", "  ", "printer"});
+        QStringList texts;
+        for (const QVariant &h : hits)
+            texts << h.toMap().value("text").toString();
+        QCOMPARE(texts, (QStringList{"Damn,", "damned", "printer.", "Oh my god,", "Damnation!"}));
+        QVERIFY(tools.censoredHits({}).isEmpty());
+        const QVariantMap targets = tools.censorTargets(hits);
+        QCOMPARE(targets.value("ids").toList().size(), 1); // the audio, not the picture
+        const int audioId = targets.value("ids").toList().first().toInt();
+        QVERIFY(!timeline.state().find(audioId)->video);
+        const QVariantList ranges = targets.value("ranges").toList();
+        QCOMPARE(ranges.size(), 5);
+        for (int i = 1; i < ranges.size(); ++i)
+            QVERIFY(ranges[i].toList()[0].toLongLong() >= ranges[i - 1].toList()[0].toLongLong());
+        QVERIFY(tools.censorTargets({}).isEmpty());
+        // Hits past the clip find no audio.
+        QVERIFY(tools.censorTargets({QVariantMap{{"start", 5000}, {"end", 5010}}}).value("ids").toList().isEmpty());
+        QTemporaryDir dir;
+        const QString path = dir.filePath("words.txt");
+        QVERIFY(tools.exportWordList(path, {"damn*", " oh my god ", ""}));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(file.readAll()), QString("damn*\noh my god\n"));
+        file.close();
+        QFile more(dir.filePath("more.txt"));
+        QVERIFY(more.open(QIODevice::WriteOnly));
+        more.write("heck, Damn*\r\nheck\n\n  darn  \n");
+        more.close();
+        QCOMPARE(tools.importWordList(more.fileName()), (QStringList{"heck", "Damn*", "darn"}));
+    }
+
+    void transcriptSpeakersAndExport()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        const QString media = "/nowhere/interview.wav";
+        speechTimeline(timeline, media, 300);
+        Transcriber transcriber(&timeline);
+        Transcriber::Options options;
+        options.cache = "none";
+        transcriber.setOptions(options);
+        const QVariantList segments{
+            QVariantMap{{"start", 0.0}, {"end", 2.0}, {"text", "Hello there, Ana."}, {"speaker", "1"}},
+            QVariantMap{{"start", 2.0}, {"end", 4.0}, {"text", "Hi, thanks for having me."}, {"speaker", "2"}},
+            QVariantMap{{"start", 4.0}, {"end", 6.0}, {"text", "Tell us about Ana's app."}, {"speaker", "1"}}};
+        QVERIFY(transcriber.replaceTranscript(media, segments));
+        TranscriptTools tools(&transcriber, &timeline);
+        QCOMPARE(tools.speakers(), (QStringList{"1", "2"}));
+        // Export.
+        const QString txt = tools.transcriptText("txt");
+        QVERIFY(txt.contains("Speaker 2  00:00:02.000\nHi, thanks for having me."));
+        const QString csv = tools.transcriptText("csv");
+        QVERIFY(csv.startsWith("Speaker,Start,End,Text\n\"Speaker 1\",00:00:00.000,00:00:02.000,\"Hello there, Ana.\""));
+        QVERIFY(tools.transcriptText("srt").startsWith("1\n00:00:00,000 --> 00:00:02,000\nHello there, Ana.\n\n2\n"));
+        // Replace keeps punctuation around the word.
+        QCOMPARE(tools.replaceWords("ana", "Anna"), 1); // "Ana's" is another word
+        QVERIFY(tools.transcriptText("txt").contains("Hello there, Anna."));
+        // Delete all of speaker 2: the sequence loses their two seconds.
+        const qint64 before = timeline.state().duration();
+        QCOMPARE(tools.deleteSpeaker("2"), 1);
+        QVERIFY(timeline.state().duration() <= before - 55);
+        QCOMPARE(tools.deleteSpeaker("7"), 0);
+    }
+
+    // Properties panel keyframe button: one stopwatch for every selected clip.
+    void sharedAnimatedProperty()
+    {
+        Timeline timeline;
+        timeline.setSequenceFormat(1920, 1080, 30, 1);
+        const int a = timeline.addTitle(0, "A", 60);
+        const int b = timeline.addTitle(60, "B", 60);
+        QVERIFY(timeline.setSharedAnimated({a, b}, "opacity", "opacity", true, 10));
+        QCOMPARE(timeline.undoStack()->count() > 0, true);
+        for (int id : {a, b}) {
+            const Clip *c = timeline.state().find(id);
+            const Effect *op = c->effect("opacity");
+            QVERIFY(op && op->params.value("opacity").animated());
+        }
+        const QVariantList groups = timeline.sharedProperties({a, b}, 10);
+        bool shown = false;
+        for (const QVariant &g : groups)
+            if (g.toMap().value("type") == "opacity")
+                for (const QVariant &p : g.toMap().value("params").toList())
+                    if (p.toMap().value("key") == "opacity")
+                        shown = p.toMap().value("animated").toBool();
+        QVERIFY(shown);
+        QVERIFY(timeline.setSharedAnimated({a, b}, "opacity", "opacity", false, 10));
+        QVERIFY(!timeline.state().find(a)->effect("opacity")->params.value("opacity").animated());
+    }
+
+    // Speed/Duration: Automatic stretching goes by the audio's tag, and
+    // Pitch puts a Pitch Shifter on the clip's audio (off again at 0).
+    void speedPitchAndAutoStretch()
+    {
+        Clip clip;
+        clip.stretchMode = 3;
+        clip.soundType = "dialogue";
+        QCOMPARE(clip.stretchAlgorithm(), 1);
+        clip.soundType = "music";
+        QCOMPARE(clip.stretchAlgorithm(), 0);
+        clip.stretchMode = 2;
+        QCOMPARE(clip.stretchAlgorithm(), 2);
+        MediaPool pool;
+        Timeline timeline(&pool);
+        speechTimeline(timeline, "/nowhere/talk.wav", 120);
+        int audio = 0;
+        for (const Clip &c : timeline.state().clips)
+            if (!c.video)
+                audio = c.id;
+        QVERIFY(audio > 0);
+        QVERIFY(timeline.setClipValue({audio}, "stretchMode", 3));
+        QCOMPARE(timeline.state().find(audio)->stretchMode, 3);
+        QVERIFY(timeline.setClipPitch({audio}, 5));
+        QCOMPARE(timeline.clipPitch({audio}), 5.0);
+        QVERIFY(timeline.state().find(audio)->effect("pitch"));
+        QVERIFY(!timeline.setClipPitch({audio}, 5)); // nothing changes
+        QVERIFY(timeline.setClipPitch({audio}, 0));
+        QVERIFY(!timeline.state().find(audio)->effect("pitch"));
+        timeline.undo();
+        QCOMPARE(timeline.clipPitch({audio}), 5.0);
     }
 
 private:

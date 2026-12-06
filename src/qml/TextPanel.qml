@@ -37,11 +37,30 @@ Item {
         captionRows.values = timeline.captions
     }
     Connections { target: timeline; function onCaptionsChanged() { panel.refreshCaptions() } }
+    // Graphics tab rows, keyed on "clip:layer": every text layer on the
+    // sequence. Rebuilt after an edit only while the tab shows; hidden, it
+    // only notes it's behind.
+    KeyedListModel { id: graphicRows; keyProperty: "key" }
+    property bool graphicsStale: true
+    function refreshGraphics() {
+        if (panel.tab !== 2 || !panel.visible) {
+            graphicsStale = true
+            return
+        }
+        graphicsStale = false
+        graphicRows.values = timeline.graphicTexts()
+    }
+    Connections { target: timeline; function onHistoryChanged() { panel.refreshGraphics() } }
+    onTabChanged: if (tab === 2 && graphicsStale) refreshGraphics()
+    onVisibleChanged: if (visible && tab === 2 && graphicsStale) refreshGraphics()
     // Transcript lines keyed on their start frame: fixing a word or a new
     // pause updates the lines it touches instead of rebuilding the list.
     KeyedListModel { id: transcriptRows; keyProperty: "start"; values: transcriptView.shown }
 
-    // Premiere's Text panel tabs: Transcript, then Captions.
+    function exportTranscript(path, format) {
+        Ui.toast(transcriptTools.exportTranscript(path, format) ? qsTr("Saved %1").arg(path.split("/").pop()) : qsTr("Couldn't save the transcript."))
+    }
+    // Premiere's Text panel tabs: Transcript, Captions, Graphics.
     property int tab: 1
     // Delete in the Text panel: the transcript words picked, cut.
     function cutTranscriptSelection() { return tab === 0 && transcriptView.cutSelection() }
@@ -49,7 +68,7 @@ Item {
         id: tabs
         x: 8
         y: 4
-        labels: [qsTr("Transcript"), qsTr("Captions")]
+        labels: [qsTr("Transcript"), qsTr("Captions"), qsTr("Graphics")]
         current: panel.tab
         onPicked: (index) => panel.tab = index
     }
@@ -86,8 +105,31 @@ Item {
                 return true
             return (line.words || []).some(w => pauseEnds[w.start] !== undefined)
         }
+        // Censored words (Premiere 25.6): the list kept in Preferences,
+        // where its words are said, and their word indexes for marking.
+        readonly property var censorList: prefs.censoredWords || []
+        readonly property var censorHits: { transcriptView.stamp; transcriber.revision; return panel.tab === 0 && censorList.length ? transcriptTools.censoredHits(censorList) : [] }
+        readonly property var censorWords: { const m = {}; for (const h of censorHits) for (let i = h.from; i <= h.to; ++i) m[i] = true; return m }
+        readonly property var censorStarts: { const m = {}; for (const h of censorHits) m[h.start] = true; return m }
+        function censor(mode, hits) {
+            const t = transcriptTools.censorTargets(hits)
+            if (!t.ids || t.ids.length === 0) {
+                Ui.toast(qsTr("No audio under those words"))
+                return
+            }
+            const name = mode === "bleep" ? qsTr("Bleep Censored Words") : qsTr("Silence Censored Words")
+            if (!clipOps.processAudioLater(t.ids, mode, { frameRanges: t.ranges, hz: 1000, level: -12 }, audioProcessDialog.folder(), name))
+                Ui.toast(qsTr("Audio processing is busy; try again when it's done"))
+        }
+        function selectedHits() { return selCount > 0 && selTo < allWords.length ? [{ start: allWords[selFrom].start, end: allWords[selTo].end }] : [] }
+        function setCensorList(list) { prefs.set("censoredWords", list.map(w => String(w).trim()).filter(w => w !== "")) }
+        // Speaker filter: "" every speaker, else one speaker's key.
+        property string speakerFilter: ""
+        readonly property var speakerList: { transcriptView.stamp; transcriber.revision; return panel.tab === 0 ? transcriptTools.speakers() : [] }
         readonly property var shown: lines.filter(l => (search.text === "" || l.text.toLowerCase().includes(search.text.toLowerCase()))
+                                                        && (speakerFilter === "" || String(l.speaker || 1) === speakerFilter)
                                                         && (filter === "" || (filter === "fillers" ? (l.words || []).some(w => w.filler)
+                                                                             : filter === "censored" ? (l.words || []).some(w => censorStarts[w.start] === true)
                                                                              : filter === "takes" ? (l.words || []).some(w => inTake(w.start)) : hasPause(l))))
         function fixWord(link) {
             const parts = link.split(":")
@@ -173,6 +215,8 @@ Item {
                     text = "<a href='w:" + lineIndex + ":" + k + "'><font color='#e3b65a'>" + text + "</font></a>"
                 else
                     text = "<a href='s:" + lineIndex + ":" + k + "'>" + text + "</a>"
+                if (global !== undefined && censorWords[global])
+                    text = "<font color='#e5484d'>" + (filter === "censored" ? "<u>" + text + "</u>" : text) + "</font>"
                 if (takes.length && inTake(w.start))
                     text = "<s><font color='" + (filter === "takes" ? "#e5484d" : Style.textDim) + "'>" + text + "</font></s>"
                 out += text + " "
@@ -223,6 +267,60 @@ Item {
             }
             PButton { text: qsTr("Create Captions"); enabled: transcriptView.lines.length > 0; onClicked: { Ui.run("captions.fromTranscript"); panel.tab = 1 } }
             PButton { objectName: "alignScriptButton"; text: qsTr("Align Script…"); enabled: transcriptView.lines.length > 0; onClicked: Ui.run("captions.alignScript") }
+            IconButton { objectName: "transcriptMore"; icon: "more"; tip: qsTr("More"); enabled: transcriptView.lines.length > 0; onClicked: transcriptMenu.popup(this, 0, height) }
+        }
+        // The transcript's ⋯ menu: export, replace a word, drop a speaker.
+        PMenu {
+            id: transcriptMenu
+            objectName: "transcriptMenu"
+            PMenuItem { text: qsTr("Export Transcript as Text…"); onTriggered: win.chooseFile(true, qsTr("Export Transcript"), timeline.activeName + " transcript.txt", qsTr("Plain text"), ["*.txt"], (p) => panel.exportTranscript(p, "txt")) }
+            PMenuItem { text: qsTr("Export Transcript as CSV…"); onTriggered: win.chooseFile(true, qsTr("Export Transcript"), timeline.activeName + " transcript.csv", qsTr("Comma-separated values"), ["*.csv"], (p) => panel.exportTranscript(p, "csv")) }
+            PMenuItem { text: qsTr("Export Transcript as SRT…"); onTriggered: win.chooseFile(true, qsTr("Export Transcript"), timeline.activeName + " transcript.srt", qsTr("SubRip"), ["*.srt"], (p) => panel.exportTranscript(p, "srt")) }
+            PMenuSeparator {}
+            PMenuItem {
+                text: qsTr("Replace Word…")
+                onTriggered: prompt.ask(qsTr("Word to replace"), search.text.trim(), (from) => {
+                    if (from.trim() !== "")
+                        prompt.ask(qsTr("Replace “%1” with").arg(from.trim()), from.trim(), (to) => Ui.toast(qsTr("Replaced %n word(s)", "", transcriptTools.replaceWords(from, to, false))))
+                })
+            }
+            PMenu {
+                title: qsTr("Censored Words")
+                PMenuItem {
+                    objectName: "censorEditList"
+                    text: qsTr("Edit Word List…")
+                    onTriggered: prompt.ask(qsTr("Censored words and phrases, separated by commas (end a word with * for every word it begins)"),
+                                            transcriptView.censorList.join(", "), (text) => transcriptView.setCensorList(text.split(",")))
+                }
+                PMenuItem {
+                    text: qsTr("Add Selected Words")
+                    enabled: transcriptView.selCount > 0
+                    onTriggered: {
+                        const words = transcriptView.allWords.slice(transcriptView.selFrom, transcriptView.selTo + 1).map(w => w.text.trim()).join(" ")
+                        transcriptView.setCensorList(transcriptView.censorList.concat([words]))
+                    }
+                }
+                PMenuItem { text: qsTr("Import Word List…"); onTriggered: win.chooseFile(false, qsTr("Import Censored Words"), "", qsTr("Text files"), ["*.txt", "*.csv"], (p) => { const list = transcriptTools.importWordList(p); transcriptView.setCensorList(transcriptView.censorList.concat(list.filter(w => transcriptView.censorList.indexOf(w) < 0))); Ui.toast(qsTr("%n word(s) in the list", "", prefs.censoredWords.length)) }) }
+                PMenuItem { text: qsTr("Export Word List…"); enabled: transcriptView.censorList.length > 0; onTriggered: win.chooseFile(true, qsTr("Export Censored Words"), "censored words.txt", qsTr("Plain text"), ["*.txt"], (p) => Ui.toast(transcriptTools.exportWordList(p, transcriptView.censorList) ? qsTr("Saved %1").arg(p.split("/").pop()) : qsTr("Couldn't save the list."))) }
+                PMenuSeparator {}
+                PMenuItem { objectName: "censorBleepAll"; text: qsTr("Bleep All Censored Words"); enabled: transcriptView.censorHits.length > 0; onTriggered: transcriptView.censor("bleep", transcriptView.censorHits) }
+                PMenuItem { objectName: "censorSilenceAll"; text: qsTr("Silence All Censored Words"); enabled: transcriptView.censorHits.length > 0; onTriggered: transcriptView.censor("silence", transcriptView.censorHits) }
+                PMenuItem { text: qsTr("Bleep Selected Words"); enabled: transcriptView.selCount > 0; onTriggered: transcriptView.censor("bleep", transcriptView.selectedHits()) }
+                PMenuItem { text: qsTr("Silence Selected Words"); enabled: transcriptView.selCount > 0; onTriggered: transcriptView.censor("silence", transcriptView.selectedHits()) }
+            }
+            PMenu {
+                title: qsTr("Delete All Dialogue of")
+                enabled: transcriptView.speakerList.length > 1
+                Repeater {
+                    model: transcriptView.speakerList.length
+                    PMenuItem {
+                        required property int index
+                        readonly property string key: transcriptView.speakerList[index] || ""
+                        text: { transcriptView.stamp; return transcriptTools.speakerName(key) }
+                        onTriggered: Ui.toast(qsTr("Deleted %n line(s)", "", transcriptTools.deleteSpeaker(key)))
+                    }
+                }
+            }
         }
         // Text-based editing: filler words and pauses, found, shown and
         // deleted from the sequence in one go.
@@ -233,6 +331,14 @@ Item {
             Layout.bottomMargin: 4
             visible: transcriptView.lines.length > 0
             spacing: 6
+            PComboBox {
+                objectName: "speakerFilter"
+                visible: transcriptView.speakerList.length > 1
+                Layout.preferredWidth: 120
+                model: { transcriptView.stamp; return [qsTr("All Speakers")].concat(transcriptView.speakerList.map(k => transcriptTools.speakerName(k))) }
+                currentIndex: transcriptView.speakerFilter === "" ? 0 : transcriptView.speakerList.indexOf(transcriptView.speakerFilter) + 1
+                onActivated: (index) => transcriptView.speakerFilter = index === 0 ? "" : transcriptView.speakerList[index - 1]
+            }
             PButton {
                 objectName: "fillerFilter"
                 compact: true
@@ -247,6 +353,14 @@ Item {
                 text: qsTr("Repeated Takes (%1)").arg(transcriptView.takes.length)
                 primary: transcriptView.filter === "takes"
                 onClicked: transcriptView.filter = transcriptView.filter === "takes" ? "" : "takes"
+            }
+            PButton {
+                objectName: "censorFilter"
+                compact: true
+                visible: transcriptView.censorList.length > 0
+                text: qsTr("Censored (%1)").arg(transcriptView.censorHits.length)
+                primary: transcriptView.filter === "censored"
+                onClicked: transcriptView.filter = transcriptView.filter === "censored" ? "" : "censored"
             }
             PButton {
                 objectName: "pauseFilter"
@@ -268,7 +382,7 @@ Item {
             Item { Layout.fillWidth: true }
             PButton {
                 objectName: "deleteFiltered"
-                visible: transcriptView.filter !== ""
+                visible: transcriptView.filter !== "" && transcriptView.filter !== "censored"
                 compact: true
                 text: transcriptView.filter === "fillers" ? qsTr("Delete All Filler Words")
                     : transcriptView.filter === "takes" ? qsTr("Delete Earlier Takes") : qsTr("Delete All Pauses")
@@ -497,6 +611,7 @@ Item {
                     : transcriber.engine === "" ? qsTr("Transcription runs on this computer with whisper. Install whisper.cpp (whisper-cli) or OpenAI Whisper, then press Transcribe.")
                     : search.text !== "" ? qsTr("Nothing matches.")
                     : transcriptView.filter === "fillers" ? qsTr("No filler words.")
+                    : transcriptView.filter === "censored" ? qsTr("No censored words are said.")
                     : transcriptView.filter === "pauses" ? qsTr("No pauses that long.")
                     : transcriptView.filter === "takes" ? qsTr("No repeated takes.")
                     : qsTr("No transcript yet. Transcribe makes one from the sequence's audio.")
@@ -528,6 +643,47 @@ Item {
             IconButton { icon: "import"; tip: qsTr("Import Captions (SRT)"); onClicked: Ui.run("captions.import") }
             IconButton { icon: "exportArrow"; tip: qsTr("Export Captions (SRT)"); enabled: timeline.captions.length > 0; onClicked: Ui.run("captions.export") }
             IconButton { icon: "plus"; tip: qsTr("Add Caption at the Playhead"); onClicked: Ui.run("captions.add") }
+            IconButton {
+                objectName: "captionFindToggle"
+                icon: "search"; tip: qsTr("Find and Replace")
+                checked: findBar.visible
+                onClicked: { findBar.visible = !findBar.visible; if (findBar.visible) findField.forceActiveFocus() }
+            }
+            IconButton { objectName: "captionsMore"; icon: "more"; tip: qsTr("More"); onClicked: captionMenu.popup(this, 0, height) }
+        }
+        // Premiere's Captions menu: split, merge, shift, export as text.
+        PMenu {
+            id: captionMenu
+            objectName: "captionMenu"
+            PMenuItem { command: "captions.split" }
+            PMenuItem { command: "captions.merge" }
+            PMenuItem { command: "captions.shift" }
+            PMenuSeparator {}
+            PMenuItem { command: "captions.export" }
+            PMenuItem { command: "captions.exportTxt" }
+            PMenuItem { command: "captions.exportCsv" }
+        }
+        // Find and Replace in the active track's captions.
+        RowLayout {
+            id: findBar
+            objectName: "captionFindBar"
+            visible: false
+            Layout.fillWidth: true
+            Layout.leftMargin: 6
+            Layout.rightMargin: 6
+            spacing: 4
+            readonly property int matches: { timeline.historyIndex; return visible ? timeline.countInCaptions(findField.text, matchCase.checked, wholeWord.checked) : 0 }
+            PTextField { id: findField; objectName: "captionFind"; Layout.fillWidth: true; placeholderText: qsTr("Find") }
+            PTextField { id: replaceField; objectName: "captionReplace"; Layout.fillWidth: true; placeholderText: qsTr("Replace") }
+            PCheckBox { id: matchCase; text: qsTr("Match case") }
+            PCheckBox { id: wholeWord; text: qsTr("Whole word") }
+            Text { text: findField.text === "" ? "" : qsTr("%n match(es)", "", findBar.matches); color: Style.textDim; font.pixelSize: Style.small }
+            PButton {
+                objectName: "captionReplaceAll"
+                text: qsTr("Replace All")
+                enabled: findBar.matches > 0
+                onClicked: Ui.toast(qsTr("Replaced %n time(s)", "", timeline.replaceInCaptions(findField.text, replaceField.text, matchCase.checked, wholeWord.checked)))
+            }
         }
         CaptionStylePanel { id: styleEditor; Layout.fillWidth: true; Layout.bottomMargin: 4 }
         ListView {
@@ -548,7 +704,7 @@ Item {
                 readonly property bool live: program.position >= modelData.start && program.position < modelData.start + modelData.duration
                 width: ListView.view.width
                 height: Math.max(44, field.contentHeight + 26)
-                color: Ui.selectedCaption === modelData.id ? Style.selection : live ? Qt.alpha(Style.accent, 0.12) : index % 2 ? Style.panelAlt : "transparent"
+                color: Ui.selectedCaption === modelData.id || Ui.pickedCaptions.indexOf(modelData.id) >= 0 ? Style.selection : live ? Qt.alpha(Style.accent, 0.12) : index % 2 ? Style.panelAlt : "transparent"
                 Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.border }
                 Column {
                     x: 8
@@ -559,8 +715,24 @@ Item {
                 }
                 MouseArea {
                     anchors.fill: parent
-                    onClicked: {
-                        Ui.selectedCaption = row.modelData.id
+                    onClicked: (mouse) => {
+                        const id = row.modelData.id
+                        // Shift picks the run from the last pick, Ctrl adds or takes one.
+                        if ((mouse.modifiers & Qt.ShiftModifier) && Ui.selectedCaption > 0) {
+                            const all = timeline.captions
+                            const a = all.findIndex(c => c.id === Ui.selectedCaption), b = row.index
+                            if (a >= 0)
+                                Ui.pickedCaptions = all.slice(Math.min(a, b), Math.max(a, b) + 1).map(c => c.id)
+                            return
+                        }
+                        if (mouse.modifiers & Qt.ControlModifier) {
+                            const list = Ui.pickedCaptions
+                            Ui.pickedCaptions = list.indexOf(id) >= 0 ? list.filter(x => x !== id) : list.concat([id])
+                            Ui.selectedCaption = id
+                            return
+                        }
+                        Ui.pickedCaptions = [id]
+                        Ui.selectedCaption = id
                         program.seek(row.modelData.start)
                     }
                 }
@@ -572,6 +744,7 @@ Item {
                     width: parent.width - x - 34
                     height: parent.height - 8
                     text: row.modelData.text
+                    Connections { target: row; function onModelDataChanged() { if (!field.activeFocus) field.text = row.modelData.text } }
                     wrapMode: TextEdit.Wrap
                     color: Style.text
                     selectionColor: Style.selection
@@ -618,6 +791,107 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
                 text: qsTr("No captions yet. Add one at the playhead (+), or import a caption file (.srt, .vtt, .scc, .mcc, .stl or .xml).")
+                color: Style.textFaint
+                font.pixelSize: Style.body
+            }
+        }
+    }
+
+    // ---- Graphics: every text layer of the sequence, edited in place ----
+    ColumnLayout {
+        objectName: "graphicsTab"
+        anchors { fill: parent; topMargin: tabs.height + 8 }
+        visible: panel.tab === 2
+        spacing: 4
+        RowLayout {
+            id: graphicsFind
+            Layout.fillWidth: true
+            Layout.leftMargin: 6
+            Layout.rightMargin: 6
+            spacing: 4
+            readonly property int matches: { timeline.historyIndex; return panel.tab === 2 && graphicsFindField.text !== "" ? timeline.countInGraphics(graphicsFindField.text, graphicsCase.checked, graphicsWhole.checked) : 0 }
+            PTextField { id: graphicsFindField; objectName: "graphicsFind"; Layout.fillWidth: true; placeholderText: qsTr("Find") }
+            PTextField { id: graphicsReplaceField; objectName: "graphicsReplace"; Layout.fillWidth: true; placeholderText: qsTr("Replace") }
+            PCheckBox { id: graphicsCase; text: qsTr("Match case") }
+            PCheckBox { id: graphicsWhole; text: qsTr("Whole word") }
+            Text { text: graphicsFindField.text === "" ? "" : qsTr("%n match(es)", "", graphicsFind.matches); color: Style.textDim; font.pixelSize: Style.small }
+            PButton {
+                objectName: "graphicsReplaceAll"
+                text: qsTr("Replace All")
+                enabled: graphicsFind.matches > 0
+                onClicked: Ui.toast(qsTr("Replaced %n time(s)", "", timeline.replaceInGraphics(graphicsFindField.text, graphicsReplaceField.text, graphicsCase.checked, graphicsWhole.checked)))
+            }
+        }
+        ListView {
+            WheelScroller {}
+            id: graphicsList
+            objectName: "graphicsList"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            model: graphicRows
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar {}
+            delegate: Rectangle {
+                id: grow
+                required property var modelData
+                required property int index
+                width: ListView.view.width
+                height: Math.max(44, gfield.contentHeight + 26)
+                color: timeline.selection.length === 1 && timeline.selection[0] === modelData.id ? Style.selection : index % 2 ? Style.panelAlt : "transparent"
+                Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.border }
+                Column {
+                    x: 8
+                    y: 6
+                    width: 84
+                    spacing: 2
+                    Text { text: grow.modelData.timecode; color: Style.textDim; font.pixelSize: Style.small; font.features: { "tnum": 1 } }
+                    Text { width: parent.width; elide: Text.ElideRight; text: qsTr("V%1 · %2").arg(grow.modelData.track + 1).arg(grow.modelData.clipName); color: Style.textFaint; font.pixelSize: Style.small }
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: { timeline.selectIds([grow.modelData.id]); program.seek(grow.modelData.start) }
+                }
+                TextArea {
+                    id: gfield
+                    objectName: "graphicText"
+                    x: 96
+                    y: 4
+                    width: parent.width - x - 8
+                    height: parent.height - 8
+                    text: grow.modelData.text
+                    // Typing breaks the binding; a Replace All or an undo
+                    // still shows here.
+                    Connections { target: grow; function onModelDataChanged() { if (!gfield.activeFocus) gfield.text = grow.modelData.text } }
+                    wrapMode: TextEdit.Wrap
+                    color: Style.text
+                    selectionColor: Style.selection
+                    font.family: Style.font
+                    font.pixelSize: Style.body
+                    background: Rectangle {
+                        color: gfield.activeFocus ? Style.field : "transparent"
+                        border.color: gfield.activeFocus ? Style.accent : "transparent"
+                        radius: Style.radius
+                    }
+                    onActiveFocusChanged: {
+                        if (activeFocus) {
+                            timeline.selectIds([grow.modelData.id])
+                            program.seek(grow.modelData.start)
+                        } else if (text !== grow.modelData.text) {
+                            timeline.setString(grow.modelData.id, grow.modelData.index, "text", text)
+                        }
+                    }
+                    Keys.onShortcutOverride: (event) => { if (!(event.modifiers & Qt.ControlModifier) || event.key === Qt.Key_Z) event.accepted = event.key !== Qt.Key_Z }
+                    Keys.onEscapePressed: focus = false
+                }
+            }
+            Text {
+                anchors.centerIn: parent
+                visible: graphicsList.count === 0
+                width: parent.width - 40
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: qsTr("No text in this sequence's graphics yet. Add a title with the Type tool.")
                 color: Style.textFaint
                 font.pixelSize: Style.body
             }

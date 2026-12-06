@@ -690,25 +690,25 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [ ] 535. Select text in a source transcript and Insert or Overwrite that range into the sequence
 - [ ] 536. Set In and Out on the Source Monitor by selecting transcript text
 - [ ] 537. **Edit the sequence through its transcript**: select text and cut, copy or paste to move clips
-- [ ] 538. Delete transcript text to ripple-delete that stretch of the sequence
-- [ ] 539. Sequence transcript used as a navigation tool (click a word to move the playhead)
-- [ ] 540. Speaker filter: show only one speaker's dialogue
-- [ ] 541. Delete all dialogue of one speaker from the sequence
-- [ ] 542. **Edit speakers**: rename the speakers of a transcript
+- [x] 538. Delete transcript text to ripple-delete that stretch of the sequence — *(A1Edit: already in A1Edit)*
+- [x] 539. Sequence transcript used as a navigation tool (click a word to move the playhead) — *(A1Edit: already in A1Edit)*
+- [x] 540. Speaker filter: show only one speaker's dialogue — *(A1Edit: speaker filter in the Transcript tab)*
+- [x] 541. Delete all dialogue of one speaker from the sequence — *(A1Edit: transcript ⋯ menu > Delete All Dialogue of, one ripple step)*
+- [x] 542. **Edit speakers**: rename the speakers of a transcript — *(A1Edit: already in A1Edit)*
 - [ ] 543. Speaker labeling choice per transcription (separate speakers or not) in the Transcribe dialog
 - [ ] 544. Language choice per transcription
 - [ ] 545. Multichannel transcription: transcribe one chosen channel or a mix of all channels
-- [ ] 546. Export a transcript to a text file
+- [x] 546. Export a transcript to a text file — *(A1Edit: transcript ⋯ menu > Export as Text)*
 - [ ] 547. Import a corrected transcript (.txt) that only fixes spelling
 - [ ] 548. Spell check of transcripts
-- [ ] 549. Find and replace in the transcript
-- [ ] 550. Search transcripts across all source clips and the project (not just the sequence)
-- [ ] 551. Transcript export formats: TXT, CSV and SRT
+- [x] 549. Find and replace in the transcript — *(A1Edit: transcript ⋯ menu > Replace Word, keeps punctuation)*
+- [x] 550. Search transcripts across all source clips and the project (not just the sequence) — *(A1Edit: already in A1Edit: search every clip's transcript)*
+- [x] 551. Transcript export formats: TXT, CSV and SRT — *(A1Edit: TXT, CSV and SRT)*
 - [ ] 552. Transcribe only clips in sequences, or every imported clip, as a background job with a queue
-- [ ] 553. Language packs downloaded from inside the app with a progress bar
-- [ ] 554. Censored word list: add words, import and export the list
-- [ ] 555. Filter the transcript to censored words
-- [ ] 556. Apply a bleep tone or silence to one or all censored words
+- [-] 553. Language packs downloaded from inside the app with a progress bar — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [x] 554. Censored word list: add words, import and export the list — *(A1Edit: transcript ⋯ menu > Censored Words: edit list (with * prefixes and phrases), add selected words, import and export a text list)*
+- [x] 555. Filter the transcript to censored words — *(A1Edit: Censored filter button marks and shows only lines with censored words)*
+- [x] 556. Apply a bleep tone or silence to one or all censored words — *(A1Edit: Bleep or Silence All Censored Words, or the selected words: rendered on the audio clips under them (Process Audio, undoable))*
 
 ### P5.2 Captions
 
@@ -719,19 +719,19 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [ ] 559. Create Captions dialog: Stream choice for formats that need it
 - [ ] 560. Create Captions dialog: Style choice from saved caption styles
 - [ ] 561. Create captions from a selected range of the transcript only
-- [ ] 562. **Translate captions** into another language as a new caption track (Premiere uses cloud services)
-- [ ] 563. Translate from the Captions tab icon, the More menu, or the track context menu
-- [ ] 564. Translation progress in the Progress panel and on the track
+- [-] 562. **Translate captions** into another language as a new caption track (Premiere uses cloud services) — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 563. Translate from the Captions tab icon, the More menu, or the track context menu — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 564. Translation progress in the Progress panel and on the track — *(A1Edit: skipped for now (cloud / AI / stock))*
 - [ ] 565. Show several language tracks at once with the eye icons
 - [ ] 566. Apply a style to every caption track after styling one
 - [ ] 567. Single-word captions exported exactly as styled
-- [ ] 568. Split caption at the playhead
-- [ ] 569. Merge selected captions
-- [ ] 570. Shift all captions in time
-- [ ] 571. Caption find and replace
+- [x] 568. Split caption at the playhead — *(A1Edit: Captions ⋯ menu / command: Split Caption at the playhead, text split by time)*
+- [x] 569. Merge selected captions — *(A1Edit: Ctrl/Shift-click captions, then Merge Captions)*
+- [x] 570. Shift all captions in time — *(A1Edit: Shift Captions… (all, or the picked ones))*
+- [x] 571. Caption find and replace — *(A1Edit: find bar in the Captions tab: match case, whole word, Replace All in one undo step)*
 - [ ] 572. Spell check in captions
-- [ ] 573. Export captions as plain TXT
-- [ ] 574. Export captions as CSV
+- [x] 573. Export captions as plain TXT — *(A1Edit: Export Captions as Text)*
+- [x] 574. Export captions as CSV — *(A1Edit: Export Captions as CSV)*
 - [ ] 575. Import a caption file by dragging it onto the timeline
 - [ ] 576. Caption tracks for teletext and open captions with their own safe areas
 
@@ -750,8 +750,8 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [ ] 585. Spell Check Settings: language
 - [ ] 586. Learn and Forget words in the OS dictionary
 - [ ] 587. Red underline on misspelled words with right-click suggestions
-- [ ] 588. **Graphics tab** in the Text panel: every text layer of the sequence in one editable list
-- [ ] 589. Find and replace text across all graphics
+- [x] 588. **Graphics tab** in the Text panel: every text layer of the sequence in one editable list — *(A1Edit: Graphics tab in the Text panel: every text layer in time order, edited in place)*
+- [x] 589. Find and replace text across all graphics — *(A1Edit: find and replace across every graphic, one undo step)*
 - [ ] 590. **Color fonts** (OpenType SVG/COLR) rendered in color
 - [ ] 591. Emoji picker for titles
 - [ ] 592. **Source Graphics**: upgrade Legacy Titler titles to editable graphics

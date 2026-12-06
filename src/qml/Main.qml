@@ -187,6 +187,8 @@ ApplicationWindow {
             timeline.importSrt(paths[0])
         else if (purpose === "edl" || purpose === "xml" || purpose === "markers" || purpose === "ale" || purpose === "aaf")
             timeline.exportInterchange(purpose, paths[0]) ? toast.show(qsTr("Saved %1").arg(paths[0].split("/").pop())) : toast.show(qsTr("Couldn't save %1.").arg(paths[0].split("/").pop()))
+        else if (purpose === "captionsTxt" || purpose === "captionsCsv")
+            timeline.exportCaptionsText(paths[0], purpose === "captionsCsv" ? "csv" : "txt", false) ? toast.show(qsTr("Saved %1").arg(paths[0].split("/").pop())) : toast.show(qsTr("Couldn't save the captions."))
         else if (purpose === "srtExport")
             timeline.exportSrt(paths[0]) ? toast.show(qsTr("Saved %1").arg(paths[0].split("/").pop())) : toast.show(qsTr("Couldn't save the captions."))
         else if (purpose === "export")
@@ -1593,6 +1595,19 @@ ApplicationWindow {
               run: () => win.openFiles("srt", qsTr("Import Captions"), false, qsTr("Caption files"), ["*.srt", "*.vtt", "*.scc", "*.mcc", "*.stl", "*.xml", "*.dfxp", "*.ttml", "*.SRT", "*.VTT", "*.SCC", "*.MCC", "*.STL", "*.XML", "*.DFXP", "*.TTML"]) },
             { id: "captions.export", label: qsTr("Export Captions (SRT)…"), category: qsTr("Captions"), keys: [], enabled: () => timeline.captions.length > 0,
               run: () => win.saveFile("srtExport", qsTr("Export Captions"), timeline.activeName + ".srt", qsTr("SubRip captions"), ["*.srt"]) },
+            { id: "captions.exportTxt", label: qsTr("Export Captions as Text (TXT)…"), category: qsTr("Captions"), keys: [], enabled: () => timeline.captions.length > 0,
+              run: () => win.saveFile("captionsTxt", qsTr("Export Captions"), timeline.activeName + ".txt", qsTr("Plain text"), ["*.txt"]) },
+            { id: "captions.exportCsv", label: qsTr("Export Captions as CSV…"), category: qsTr("Captions"), keys: [], enabled: () => timeline.captions.length > 0,
+              run: () => win.saveFile("captionsCsv", qsTr("Export Captions"), timeline.activeName + ".csv", qsTr("Comma-separated values"), ["*.csv"]) },
+            { id: "captions.split", label: qsTr("Split Caption"), category: qsTr("Captions"), keys: [],
+              enabled: () => timeline.captions.some(c => program.position > c.start && program.position < c.start + c.duration),
+              run: () => { const c = timeline.captions.find(c => program.position > c.start && program.position < c.start + c.duration); if (c) Ui.selectedCaption = timeline.splitCaption(c.id, program.position) || Ui.selectedCaption } },
+            { id: "captions.merge", label: qsTr("Merge Captions"), category: qsTr("Captions"), keys: [], enabled: () => Ui.pickedCaptions.length > 1,
+              run: () => { const id = timeline.mergeCaptions(Ui.pickedCaptions); if (id > 0) { Ui.selectedCaption = id; Ui.pickedCaptions = [id] } } },
+            { id: "captions.shift", label: qsTr("Shift Captions…"), category: qsTr("Captions"), keys: [], enabled: () => timeline.captions.length > 0,
+              run: () => prompt.ask(Ui.pickedCaptions.length > 1 ? qsTr("Shift %n selected caption(s) by (frames, negative for earlier)", "", Ui.pickedCaptions.length)
+                                                                 : qsTr("Shift every caption by (frames, negative for earlier)"), "0",
+                                    (text) => { const n = parseInt(text); if (!isNaN(n) && n !== 0) { const moved = timeline.shiftCaptions(Ui.pickedCaptions.length > 1 ? Ui.pickedCaptions : [], n); toast.show(qsTr("Shifted %n caption(s)", "", moved)) } }) },
             { id: "file.sendToEncoder", label: qsTr("Send to Media Encoder"), category: qsTr("File"), keys: ["Alt+Shift+M"], enabled: () => timeline.duration > 0,
               run: () => { if (!exportDialog.visible) exportDialog.open(); exportDialog.sendToQueue(); toast.show(qsTr("Queued %1").arg(exportDialog.outputPath.split("/").pop())) } },
             { id: "file.exportAle", label: qsTr("Avid Log Exchange…"), category: qsTr("File"), keys: [], enabled: () => timeline.duration > 0,

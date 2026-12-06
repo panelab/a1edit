@@ -5,10 +5,13 @@
 #include "timeline.h"
 #include "transcriber.h"
 
+#include <QFile>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSet>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace transcript {
 
@@ -252,6 +255,58 @@ QVariantList fillers(const QVariantList &words, const QStringList &extra)
     return hits;
 }
 
+QVariantList censored(const QVariantList &words, const QStringList &list)
+{
+    QSet<QString> exact;
+    QStringList prefixes;
+    QStringList phrases;
+    for (const QString &entry : list) {
+        const QString t = entry.trimmed();
+        const QStringList parts = bareWords(t);
+        if (parts.isEmpty())
+            continue;
+        if (parts.size() > 1)
+            phrases.append(t);
+        else if (t.endsWith('*'))
+            prefixes.append(parts.first());
+        else
+            exact.insert(parts.first());
+    }
+    QVariantList hits;
+    QSet<int> taken;
+    // Phrases first (longest first), then single words in one pass.
+    std::sort(phrases.begin(), phrases.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
+    for (const QString &phrase : std::as_const(phrases))
+        for (const QVariant &h : find(words, phrase)) {
+            const QVariantMap hit = h.toMap();
+            bool free = true;
+            for (int i = hit.value("from").toInt(); i <= hit.value("to").toInt() && free; ++i)
+                free = !taken.contains(i);
+            if (!free)
+                continue;
+            for (int i = hit.value("from").toInt(); i <= hit.value("to").toInt(); ++i)
+                taken.insert(i);
+            hits.append(hit);
+        }
+    if (!exact.isEmpty() || !prefixes.isEmpty())
+        for (int i = 0; i < words.size(); ++i) {
+            if (taken.contains(i))
+                continue;
+            const QString w = bare(words[i].toMap().value("text").toString());
+            if (w.isEmpty())
+                continue;
+            bool hit = exact.contains(w);
+            for (int k = 0; k < prefixes.size() && !hit; ++k)
+                hit = w.startsWith(prefixes[k]);
+            if (hit)
+                hits.append(rangeOf(words, i, i));
+        }
+    std::sort(hits.begin(), hits.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value("from").toInt() < b.toMap().value("from").toInt();
+    });
+    return hits;
+}
+
 QVariantList sentences(const QVariantList &words, qint64 pauseFrames)
 {
     QVariantList out;
@@ -477,6 +532,75 @@ QVariantList TranscriptTools::fillerHits(const QStringList &extra) const
     return transcript::fillers(words(), extra);
 }
 
+QVariantList TranscriptTools::censoredHits(const QStringList &list) const
+{
+    return transcript::censored(words(), list);
+}
+
+QVariantMap TranscriptTools::censorTargets(const QVariantList &hits) const
+{
+    std::vector<std::pair<qint64, qint64>> ranges;
+    ranges.reserve(size_t(hits.size()));
+    for (const QVariant &h : hits) {
+        const QVariantMap m = h.toMap();
+        const qint64 a = m.value("start").toLongLong(), b = m.value("end").toLongLong();
+        if (b > a)
+            ranges.emplace_back(a, b);
+    }
+    std::sort(ranges.begin(), ranges.end());
+    QVariantList ids, out;
+    if (ranges.empty())
+        return {};
+    // The furthest end up to each range, so a clip finds its first overlap
+    // with one binary search.
+    std::vector<qint64> reach(ranges.size());
+    qint64 far = std::numeric_limits<qint64>::min();
+    for (size_t i = 0; i < ranges.size(); ++i)
+        reach[i] = far = std::max(far, ranges[i].second);
+    const TimelineState &state = m_timeline->state();
+    for (const Clip &clip : state.clips) {
+        if (clip.video || clip.kind != QLatin1String("media"))
+            continue;
+        const auto it = std::lower_bound(reach.begin(), reach.end(), clip.start + 1);
+        const size_t i = size_t(it - reach.begin());
+        bool under = false;
+        for (size_t k = i; k < ranges.size() && ranges[k].first < clip.end() && !under; ++k)
+            under = ranges[k].second > clip.start;
+        if (under)
+            ids.append(clip.id);
+    }
+    for (const auto &r : ranges)
+        out.append(QVariant(QVariantList{r.first, r.second}));
+    return {{"ids", ids}, {"ranges", out}};
+}
+
+bool TranscriptTools::exportWordList(const QString &path, const QStringList &list) const
+{
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+        return false;
+    for (const QString &w : list)
+        if (!w.trimmed().isEmpty())
+            file.write(w.trimmed().toUtf8() + '\n');
+    return file.commit();
+}
+
+QStringList TranscriptTools::importWordList(const QString &path) const
+{
+    QFile file(path);
+    QStringList out;
+    QSet<QString> seen;
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return out;
+    // One a line; commas split too, so a pasted list works.
+    for (const QString &line : QString::fromUtf8(file.readAll()).split(QRegularExpression("[\\r\\n,]+"), Qt::SkipEmptyParts))
+        if (const QString w = line.trimmed(); !w.isEmpty() && out.size() < 5000 && !seen.contains(w.toLower())) {
+            seen.insert(w.toLower());
+            out.append(w);
+        }
+    return out;
+}
+
 QVariantList TranscriptTools::repeatedTakes(double threshold) const
 {
     const qint64 pause = std::llround(m_timeline->state().fps() * 0.6);
@@ -640,4 +764,122 @@ int TranscriptTools::applyPreview()
                         : m_previewKind == "takes" ? tr("Remove Repeated Takes")
                         : m_previewKind == "fillers" ? tr("Delete Filler Words") : tr("Delete Ranges");
     return deleteRanges(m_preview, label);
+}
+
+QStringList TranscriptTools::speakers() const
+{
+    QStringList out;
+    for (const QVariant &v : m_transcriber->sequenceTranscript()) {
+        const QString key = v.toMap().value("speaker").toString().isEmpty() ? QStringLiteral("1") : v.toMap().value("speaker").toString();
+        if (!out.contains(key))
+            out.append(key);
+    }
+    return out;
+}
+
+int TranscriptTools::deleteSpeaker(const QVariant &speaker)
+{
+    const QString key = speaker.toString().isEmpty() ? QStringLiteral("1") : speaker.toString();
+    QVariantList ranges;
+    for (const QVariant &v : m_transcriber->sequenceTranscript()) {
+        const QVariantMap line = v.toMap();
+        const QString who = line.value("speaker").toString().isEmpty() ? QStringLiteral("1") : line.value("speaker").toString();
+        if (who != key)
+            continue;
+        // Touching lines become one range, so the cut is one stretch.
+        const qint64 start = line.value("start").toLongLong(), end = line.value("end").toLongLong();
+        if (!ranges.isEmpty() && ranges.last().toMap().value("end").toLongLong() >= start) {
+            QVariantMap last = ranges.last().toMap();
+            last["end"] = std::max(end, last.value("end").toLongLong());
+            ranges.last() = last;
+        } else if (end > start) {
+            ranges.append(QVariantMap{{"start", start}, {"end", end}});
+        }
+    }
+    if (ranges.isEmpty())
+        return 0;
+    return deleteRanges(ranges, tr("Delete %1").arg(speakerName(key)));
+}
+
+int TranscriptTools::replaceWords(const QString &find, const QString &replace, bool caseSensitive)
+{
+    static const QRegularExpression edge(QStringLiteral("^[^\\w']+|[^\\w']+$"));
+    const QString needle = QString(find).remove(edge);
+    if (needle.isEmpty() || replace.trimmed().isEmpty())
+        return 0;
+    const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    // Each file's transcript edited once, every hit in it.
+    QHash<QString, QVariantList> files;
+    QVector<std::pair<qint64, qint64>> spans;
+    QStringList olds;
+    int count = 0;
+    for (const QVariant &v : words()) {
+        const QVariantMap w = v.toMap();
+        const QString text = w.value("text").toString();
+        const QString bare = QString(text).trimmed().remove(edge);
+        if (bare.compare(needle, cs) != 0)
+            continue;
+        const QString path = w.value("path").toString();
+        if (!files.contains(path))
+            files.insert(path, m_transcriber->transcriptOf(path));
+        // The word's own punctuation stays around the new text.
+        QString next = text.trimmed();
+        next.replace(next.indexOf(bare), bare.size(), replace.trimmed());
+        if (transcript::fixWordInSegments(files[path], w.value("segment").toInt(), w.value("word").toInt(), next)) {
+            ++count;
+            spans.append({w.value("start").toLongLong(), w.value("end").toLongLong()});
+            olds.append(text.trimmed());
+        }
+    }
+    if (count == 0)
+        return 0;
+    for (auto it = files.begin(); it != files.end(); ++it)
+        m_transcriber->replaceTranscript(it.key(), it.value());
+    m_timeline->editWith(tr("Replace in Transcript"), [&](TimelineState &state) {
+        for (Caption &c : state.captions)
+            for (int i = 0; i < spans.size(); ++i)
+                if (c.start < spans[i].second && c.end() > spans[i].first)
+                    c.text = transcript::replaceWord(c.text, olds[i], QString(olds[i]).replace(QString(olds[i]).remove(edge), replace.trimmed()));
+    });
+    return count;
+}
+
+QString TranscriptTools::transcriptText(const QString &format) const
+{
+    const QVariantList lines = m_transcriber->sequenceTranscript();
+    const QString kind = format.toLower();
+    const double fps = std::max(1.0, m_timeline->state().fps());
+    auto clock = [fps](qint64 frame, bool srt) {
+        const qint64 ms = qint64(std::llround(frame / fps * 1000));
+        return QString("%1:%2:%3%4%5").arg(ms / 3'600'000, 2, 10, QChar('0')).arg(ms / 60'000 % 60, 2, 10, QChar('0'))
+            .arg(ms / 1000 % 60, 2, 10, QChar('0')).arg(srt ? QChar(',') : QChar('.')).arg(ms % 1000, 3, 10, QChar('0'));
+    };
+    QString out;
+    if (kind == "csv")
+        out += QStringLiteral("Speaker,Start,End,Text\n");
+    int index = 1;
+    for (const QVariant &v : lines) {
+        const QVariantMap line = v.toMap();
+        const qint64 start = line.value("start").toLongLong(), end = line.value("end").toLongLong();
+        const QString text = line.value("text").toString().simplified();
+        const QString who = speakerName(line.value("speaker"));
+        if (kind == "csv") {
+            out += u'"' + QString(who).replace('"', QLatin1String("\"\"")) + QStringLiteral("\",") + clock(start, false) + u',' + clock(end, false)
+                   + QStringLiteral(",\"") + QString(text).replace('"', QLatin1String("\"\"")) + QStringLiteral("\"\n");
+        } else if (kind == "srt") {
+            out += QString("%1\n%2 --> %3\n%4\n\n").arg(index++).arg(clock(start, true), clock(end, true), text);
+        } else {
+            out += who + QStringLiteral("  ") + clock(start, false) + u'\n' + text + QStringLiteral("\n\n");
+        }
+    }
+    return out;
+}
+
+bool TranscriptTools::exportTranscript(const QString &path, const QString &format) const
+{
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return false;
+    file.write(transcriptText(format).toUtf8());
+    return file.commit();
 }
