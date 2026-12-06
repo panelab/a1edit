@@ -253,6 +253,14 @@ void Transcriber::transcribe(const QStringList &paths)
         next();
 }
 
+void Transcriber::transcribeWith(const QStringList &paths, const QVariantMap &options)
+{
+    for (const QString &path : paths)
+        if (!path.isEmpty())
+            m_jobOptions.insert(path, options);
+    transcribe(paths);
+}
+
 QStringList Transcriber::sequencePathsWithout() const
 {
     QStringList paths;
@@ -279,6 +287,8 @@ void Transcriber::cancelAll()
         m_process.waitForFinished(2000);
     }
     m_current.clear();
+    m_jobOptions.clear();
+    m_job.clear();
     m_work.reset();
     emit changed();
 }
@@ -292,6 +302,7 @@ void Transcriber::next()
         return;
     }
     m_current = m_queue.takeFirst();
+    m_job = m_jobOptions.take(m_current);
     m_progress = 0;
     m_lastError.clear();
     if (engine().isEmpty()) {
@@ -307,8 +318,14 @@ void Transcriber::next()
     emit changed();
     // Step 1: the sound as 16 kHz mono, what whisper models take.
     m_step = 1;
-    m_process.start("ffmpeg", {"-hide_banner", "-loglevel", "error", "-y", "-i", m_current, "-vn", "-ac", "1", "-ar", "16000",
-                               "-c:a", "pcm_s16le", m_work->filePath("audio.wav")});
+    // One channel of a multichannel recording (a lav on channel 2, say),
+    // or every channel mixed.
+    const int channel = m_job.value("channel", 0).toInt();
+    QStringList mix{"-ac", "1"};
+    if (channel >= 1)
+        mix = {"-af", QStringLiteral("pan=mono|c0=c%1").arg(channel - 1)};
+    m_process.start("ffmpeg", QStringList{"-hide_banner", "-loglevel", "error", "-y", "-i", m_current, "-vn"} + mix
+                                  + QStringList{"-ar", "16000", "-c:a", "pcm_s16le", m_work->filePath("audio.wav")});
 }
 
 QString Transcriber::promptText() const
@@ -397,13 +414,18 @@ void Transcriber::startEngine()
     const QString wav = m_work->filePath("audio.wav");
     gateSilence(wav);
     QStringList args;
+    // This job's language and speaker choice, else Preferences'.
+    const QString jobLanguage = m_job.value("language").toString();
+    const bool autoLanguage = jobLanguage.isEmpty() ? m_options.autoLanguage : jobLanguage == QLatin1String("auto");
+    const QString language = jobLanguage.isEmpty() || jobLanguage == QLatin1String("auto") ? m_options.language : jobLanguage;
+    const bool speakers = m_job.contains("speakers") ? m_job.value("speakers").toBool() : m_options.speakers;
     if (isCpp()) {
         // Full JSON: each token's time, for word-level editing.
         args << "-m" << model() << "-f" << wav << "-ojf" << "-of" << m_work->filePath("out") << "-pp"
-             << "-l" << (m_options.autoLanguage ? QStringLiteral("auto") : m_options.language)
+             << "-l" << (autoLanguage ? QStringLiteral("auto") : language)
              << "-t" << QString::number(qBound(1, QThread::idealThreadCount() - 1, 8));
         // Speaker turns need a tinydiarize model.
-        if (m_options.speakers && model().contains("tdrz"))
+        if (speakers && model().contains("tdrz"))
             args << "-tdrz";
         if (const QString prompt = promptText(); !prompt.isEmpty())
             args << "--prompt" << prompt;
@@ -416,8 +438,8 @@ void Transcriber::startEngine()
              << "--verbose" << "True" << "--fp16" << "False" << "--word_timestamps" << "True";
         if (const QString prompt = promptText(); !prompt.isEmpty())
             args << "--initial_prompt" << prompt;
-        if (!m_options.autoLanguage)
-            args << "--language" << m_options.language;
+        if (!autoLanguage)
+            args << "--language" << language;
     }
     m_process.start(engine(), args);
 }
@@ -435,6 +457,9 @@ void Transcriber::finish(bool ok, const QString &error)
     }
     if (ok && !m_gate.isEmpty())
         segments = transcript::ungate(segments, m_gate, 16000);
+    // Speaker labeling off for this job: one speaker throughout.
+    if (ok && m_job.contains("speakers") && !m_job.value("speakers").toBool())
+        segments = transcript::singleSpeaker(segments);
     if (ok) {
         m_memory.insert(path, segments);
         writeStore(path, segments);

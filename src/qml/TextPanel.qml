@@ -10,6 +10,7 @@ Item {
     id: panel
     property int editing: 0
     property alias styleEditor: styleEditor
+    property alias transcribeDialog: transcribeDialog
 
     Connections {
         target: Ui
@@ -333,12 +334,7 @@ Item {
                 objectName: "transcribeSequence"
                 text: transcriber.busy ? qsTr("Transcribing %1%").arg(Math.round(transcriber.progress * 100)) : qsTr("Transcribe")
                 enabled: !transcriber.busy
-                onClicked: {
-                    if (transcribeScope.currentIndex === 0)
-                        Ui.run("captions.transcribe")
-                    else if (transcriptTools.transcribeScope(transcribeScope.currentIndex === 1 ? "inout" : "selection") === 0)
-                        Ui.toast(qsTr("Nothing new to transcribe there"))
-                }
+                onClicked: transcribeDialog.openNew()
             }
             // What Transcribe covers: the sequence, In to Out, or the
             // selected clips' media.
@@ -1199,5 +1195,60 @@ Item {
                 font.pixelSize: Style.body
             }
         }
+    }
+
+    // Transcribe: Premiere's dialog, for this run only: language, whether
+    // to separate speakers, and which audio channel (or a mix of all).
+    PDialog {
+        id: transcribeDialog
+        objectName: "transcribeDialog"
+        title: qsTr("Transcribe")
+        width: 400
+        readonly property var languages: ["auto", "en", "es", "fr", "de", "it", "pt", "nl", "ru", "ja", "ko", "zh", "hi", "ar", "tr", "pl", "sv"]
+        readonly property var languageNames: [qsTr("Detect automatically"), qsTr("English"), qsTr("Spanish"), qsTr("French"), qsTr("German"), qsTr("Italian"),
+            qsTr("Portuguese"), qsTr("Dutch"), qsTr("Russian"), qsTr("Japanese"), qsTr("Korean"), qsTr("Chinese"), qsTr("Hindi"), qsTr("Arabic"),
+            qsTr("Turkish"), qsTr("Polish"), qsTr("Swedish")]
+        function openNew() {
+            const lang = prefs.transcribeAutoLanguage ? "auto" : (prefs.transcribeLanguage || "en")
+            languageBox.currentIndex = Math.max(0, languages.indexOf(lang))
+            speakersBox.checked = prefs.transcribeSpeakers === "auto"
+            channelBox.currentIndex = 0
+            dialogScope.currentIndex = transcribeScope.currentIndex
+            open()
+        }
+        function options() {
+            return { language: languages[languageBox.currentIndex], speakers: speakersBox.checked, channel: channelBox.currentIndex }
+        }
+        function run() {
+            const scope = ["sequence", "inout", "selection"][dialogScope.currentIndex]
+            transcribeScope.currentIndex = dialogScope.currentIndex
+            const n = transcriptTools.transcribeScope(scope, 0, options())
+            Ui.toast(transcriber.engine === "" ? qsTr("Install whisper.cpp or OpenAI Whisper to transcribe (Preferences > Media Analysis & Transcription).")
+                     : n > 0 ? qsTr("Transcribing %n file(s)…", "", n) : qsTr("Nothing new to transcribe there"))
+            close()
+        }
+        GridLayout {
+            width: parent.width
+            columns: 2
+            rowSpacing: 10
+            columnSpacing: 10
+            Text { text: qsTr("Transcribe:"); color: Style.text; font.pixelSize: Style.body }
+            PComboBox { id: dialogScope; objectName: "transcribeDialogScope"; Layout.fillWidth: true; model: [qsTr("The sequence"), qsTr("In to Out"), qsTr("Selected clips")] }
+            Text { text: qsTr("Language:"); color: Style.text; font.pixelSize: Style.body }
+            PComboBox { id: languageBox; objectName: "transcribeLanguage"; Layout.fillWidth: true; model: transcribeDialog.languageNames }
+            Text { text: qsTr("Audio channel:"); color: Style.text; font.pixelSize: Style.body }
+            PComboBox {
+                id: channelBox
+                objectName: "transcribeChannel"
+                Layout.fillWidth: true
+                model: [qsTr("Mix of all channels"), qsTr("Channel 1"), qsTr("Channel 2"), qsTr("Channel 3"), qsTr("Channel 4"),
+                        qsTr("Channel 5"), qsTr("Channel 6"), qsTr("Channel 7"), qsTr("Channel 8")]
+            }
+            PCheckBox { id: speakersBox; objectName: "transcribeSpeakers"; text: qsTr("Separate speakers"); Layout.columnSpan: 2 }
+        }
+        buttons: [
+            PButton { text: qsTr("Cancel"); onClicked: transcribeDialog.close() },
+            PButton { objectName: "transcribeRun"; text: qsTr("Transcribe"); primary: true; onClicked: transcribeDialog.run() }
+        ]
     }
 }
