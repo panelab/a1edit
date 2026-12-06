@@ -393,6 +393,14 @@ int TimelineState::addCaption(qint64 start, qint64 duration, const QString &text
     int id = 1;
     for (const Caption &c : captions)
         id = qMax(id, c.id + 1);
+    placeCaption(id, start, duration, text);
+    std::sort(captions.begin(), captions.end(), [](const Caption &a, const Caption &b) { return a.start < b.start; });
+    return id;
+}
+
+// addCaption's work but the sort (addSrt adds many, then sorts once).
+void TimelineState::placeCaption(int id, qint64 start, qint64 duration, const QString &text)
+{
     ensureCaptionTrack();
     Caption caption{id, qMax<qint64>(0, start), qMax<qint64>(1, duration), text.left(2000), activeCaptionTrack};
     // A new caption takes its time from any it overlaps on its track.
@@ -402,18 +410,19 @@ int TimelineState::addCaption(qint64 start, qint64 duration, const QString &text
     }
     captions.removeIf([&](const Caption &c) { return c.track == caption.track && c.start >= caption.start && c.start < caption.end(); });
     captions.append(caption);
-    std::sort(captions.begin(), captions.end(), [](const Caption &a, const Caption &b) { return a.start < b.start; });
-    return id;
 }
 
 bool TimelineState::setCaption(int id, qint64 start, qint64 duration, const QString &text)
 {
     for (Caption &c : captions)
         if (c.id == id) {
+            const qint64 was = c.start;
             c.start = qMax<qint64>(0, start);
             c.duration = qMax<qint64>(1, duration);
             c.text = text.left(2000);
-            std::sort(captions.begin(), captions.end(), [](const Caption &a, const Caption &b) { return a.start < b.start; });
+            // Typing in the caption editor doesn't move it: no re-sort then.
+            if (c.start != was)
+                std::sort(captions.begin(), captions.end(), [](const Caption &a, const Caption &b) { return a.start < b.start; });
             return true;
         }
     return false;
@@ -426,10 +435,21 @@ bool TimelineState::removeCaption(int id)
 
 const Caption *TimelineState::captionAt(qint64 frame) const
 {
-    for (const Caption &c : captions)
-        if (c.track == activeCaptionTrack && frame >= c.start && frame < c.end())
-            return &c;
-    return nullptr;
+    // Captions are in start order and don't overlap on a track: the active
+    // track's last one starting at or before the frame is the only one that
+    // can show it (asked per frame while playing).
+    auto it = std::upper_bound(captions.cbegin(), captions.cend(), frame, [](qint64 f, const Caption &c) { return f < c.start; });
+    // A few more back for files whose captions overlap on a track.
+    const Caption *found = nullptr;
+    for (int looked = 0; it != captions.cbegin() && looked < 64;) {
+        --it;
+        if (it->track != activeCaptionTrack)
+            continue;
+        ++looked;
+        if (frame < it->end())
+            found = &*it; // the earliest that shows it, as a forward scan found
+    }
+    return found;
 }
 
 QVector<const Caption *> TimelineState::captionsShownAt(qint64 frame) const
@@ -481,6 +501,7 @@ int TimelineState::addSrt(const QString &srt, qint64 shift, qint64 windowFrom, q
         return usToFrames(ms * 1000);
     };
     int count = 0;
+    int nextId = 0; // the highest id, found once (each cue scanned them all)
     QString text = srt;
     text.replace("\r\n", "\n");
     for (const QString &block : text.split(QRegularExpression("\\n\\s*\\n"), Qt::SkipEmptyParts)) {
@@ -492,12 +513,17 @@ int TimelineState::addSrt(const QString &srt, qint64 shift, qint64 windowFrom, q
             const qint64 from = qMax(frames(m, 1), windowFrom), to = qMin(frames(m, 5), windowTo);
             const QString body = lines.mid(i + 1).join('\n').trimmed();
             if (to > from && !body.isEmpty()) {
-                addCaption(from + shift, to - from, body);
+                if (nextId == 0)
+                    for (const Caption &c : std::as_const(captions))
+                        nextId = qMax(nextId, c.id);
+                placeCaption(++nextId, from + shift, to - from, body);
                 ++count;
             }
             break;
         }
     }
+    if (count)
+        std::sort(captions.begin(), captions.end(), [](const Caption &a, const Caption &b) { return a.start < b.start; });
     return count;
 }
 
@@ -2115,14 +2141,19 @@ bool TimelineState::toggleMarker(qint64 frame)
     else {
         Marker marker;
         marker.frame = frame;
-        markers.append(marker);
-        std::sort(markers.begin(), markers.end(), [](const Marker &a, const Marker &b) { return a.frame < b.frame; });
+        // In frame order: inserted at its place, not appended and re-sorted.
+        markers.insert(std::upper_bound(markers.begin(), markers.end(), frame, [](qint64 f, const Marker &m) { return f < m.frame; }), marker);
     }
     return true;
 }
 
 int TimelineState::markerAt(qint64 frame) const
 {
+    // Kept in frame order: a binary search, then the first at that frame.
+    const auto it = std::lower_bound(markers.cbegin(), markers.cend(), frame, [](const Marker &m, qint64 f) { return m.frame < f; });
+    if (it != markers.cend() && it->frame == frame)
+        return int(it - markers.cbegin());
+    // A list that came in out of order (an old file): look the slow way.
     for (int i = 0; i < markers.size(); ++i)
         if (markers[i].frame == frame)
             return i;
@@ -2143,8 +2174,7 @@ bool TimelineState::setMarker(qint64 frame, const Marker &marker)
     next.comment = next.comment.left(4000);
     markers.removeAt(index);
     markers.removeIf([&](const Marker &m) { return m.frame == next.frame; });
-    markers.append(next);
-    std::sort(markers.begin(), markers.end(), [](const Marker &a, const Marker &b) { return a.frame < b.frame; });
+    markers.insert(std::upper_bound(markers.begin(), markers.end(), next.frame, [](qint64 f, const Marker &m) { return f < m.frame; }), next);
     return true;
 }
 

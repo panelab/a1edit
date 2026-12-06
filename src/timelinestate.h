@@ -403,6 +403,7 @@ struct TimelineState {
     const CaptionStyle *findCaptionStyle(int id) const;
     void ensureCaptionTrack();
     int addCaption(qint64 start, qint64 duration, const QString &text);
+    void placeCaption(int id, qint64 start, qint64 duration, const QString &text);
     bool setCaption(int id, qint64 start, qint64 duration, const QString &text);
     bool removeCaption(int id);
     const Caption *captionAt(qint64 frame) const;

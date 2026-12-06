@@ -26,6 +26,7 @@
 #include <QThreadPool>
 #include <QCryptographicHash>
 #include <QSet>
+#include <QMutex>
 #ifdef Q_OS_UNIX
 #include <unistd.h>
 #if defined(Q_OS_MACOS)
@@ -54,9 +55,26 @@ Settings::~Settings()
         save();
 }
 
+// The ~400 defaults are made once per cache folder (they were rebuilt on
+// every save and every defaultValue() call).
+static QVariantMap buildDefaults(const QString &cache);
+
 QVariantMap Settings::defaults()
 {
     const QString cache = apppaths::writable(QStandardPaths::GenericCacheLocation) + "/a1edit";
+    static QMutex mutex;
+    static QString madeFor;
+    static QVariantMap made;
+    QMutexLocker lock(&mutex);
+    if (made.isEmpty() || madeFor != cache) {
+        made = buildDefaults(cache);
+        madeFor = cache;
+    }
+    return made;
+}
+
+static QVariantMap buildDefaults(const QString &cache)
+{
     return {
         // Color setup presets (Color Management > Sequence): [{name, values}].
         {"colorSetupPresets", QVariantList()},
@@ -861,6 +879,8 @@ bool Settings::deleteLabelPreset(const QString &name)
 
 double Settings::installedRamGb()
 {
+    // The machine's RAM doesn't change while it runs: read once.
+    static const double total = [] {
 #if defined(Q_OS_LINUX)
     QFile meminfo("/proc/meminfo");
     if (meminfo.open(QIODevice::ReadOnly)) {
@@ -874,7 +894,9 @@ double Settings::installedRamGb()
     if (pages > 0 && size > 0)
         return double(pages) * double(size) / (1024.0 * 1024.0 * 1024.0);
 #endif
-    return 8;
+    return 8.0;
+    }();
+    return total;
 }
 
 double Settings::usedRamGb()
