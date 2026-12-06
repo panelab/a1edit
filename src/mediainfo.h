@@ -19,6 +19,10 @@ struct MediaInfo {
     int fpsNum = 30;
     int fpsDen = 1;
     QString videoCodec;
+    // The longest stretch between keyframes in seconds, from the container's
+    // index (0 when it has none, as MKV without cues and TS): long-GOP media
+    // a click on the timeline has to decode seconds of frames to reach.
+    double keyframeGapSec = 0;
     // The start timecode the camera or recorder wrote ("01:00:00:00"),
     // or empty; Preferences > Media decides whether monitors count from it.
     QString startTimecode;

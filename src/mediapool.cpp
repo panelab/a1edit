@@ -498,6 +498,12 @@ QVariantMap MediaPool::get(const QString &path) const
     return map;
 }
 
+double MediaPool::keyframeGap(const QString &path) const
+{
+    const MediaInfo *found = info(path);
+    return found ? found->keyframeGapSec : 0;
+}
+
 QVariantMap MediaPool::probe(const QString &path)
 {
     const MediaInfo info = MediaInfo::probe(path);
@@ -506,7 +512,7 @@ QVariantMap MediaPool::probe(const QString &path)
             {"fps", info.fps()}, {"videoCodec", info.videoCodec}, {"pixelAspect", info.pixelAspect},
             {"fieldOrder", info.fieldOrder}, {"bitDepth", info.bitDepth}, {"hdr", info.hdr},
             {"hasAudio", info.hasAudio}, {"sampleRate", info.sampleRate}, {"channels", info.channels},
-            {"audioCodec", info.audioCodec}};
+            {"audioCodec", info.audioCodec}, {"keyframeGapSec", info.keyframeGapSec}};
 }
 
 QStringList MediaPool::offlinePaths() const

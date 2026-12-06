@@ -1980,6 +1980,41 @@ ApplicationWindow {
     // ---- Wiring -----------------------------------------------------------------
 
     Connections { target: mediaPool; function onMessage(text) { toast.show(text) } }
+    // Long-GOP files (keyframes more than 2 s apart: phone footage, some
+    // screen recorders): every click on the timeline decodes seconds of
+    // frames to land. Offer proxies, once per import, as Premiere's ingest
+    // would make them. Scripted runs ask only when a test turns it on.
+    property bool proxyPromptInScripts: false
+    property var longGopArrivals: []
+    Connections {
+        target: mediaPool
+        function onImported(paths) {
+            if (prefs.mediaProxyPrompt === false || (scripted && !win.proxyPromptInScripts))
+                return
+            const slow = paths.filter(p => mediaPool.keyframeGap(p) > 2 && proxies.status(p) === "none")
+            if (slow.length === 0)
+                return
+            win.longGopArrivals = win.longGopArrivals.concat(slow.filter(p => win.longGopArrivals.indexOf(p) < 0))
+            longGopTimer.restart()
+        }
+    }
+    Timer {
+        id: longGopTimer
+        interval: 600 // one question for a batch of files arriving one by one
+        onTriggered: {
+            const files = win.longGopArrivals
+            win.longGopArrivals = []
+            if (files.length === 0)
+                return
+            const gap = Math.max(...files.map(p => mediaPool.keyframeGap(p)))
+            const name = files.length === 1 ? files[0].split("/").pop() : qsTr("%n file(s)", "", files.length)
+            confirm.ask(qsTr("Create proxies for smoother editing?"),
+                        qsTr("%1 has keyframes up to %2 s apart, so every jump on the timeline decodes seconds of video before it shows. Proxies are light copies used while you edit; exports still read the originals.")
+                            .arg(name).arg(gap.toFixed(1)),
+                        qsTr("Create Proxies"), () => { proxies.create(files); program.useProxies = true },
+                        qsTr("Don't Ask Again"), () => prefs.set("mediaProxyPrompt", false))
+        }
+    }
     // Project Read-Only stops timeline edits too.
     Binding { target: timeline; property: "readOnly"; value: projectPanel.readOnly }
     // Find Faces selects what it found in the Project panel.
