@@ -756,7 +756,7 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [ ] 591. Emoji picker for titles
 - [-] 592. **Source Graphics**: upgrade Legacy Titler titles to editable graphics — *(A1Edit: dropped: A1Edit doesn't import Premiere projects or Legacy Titler (.prtl) titles, so there's nothing to upgrade)*
 - [x] 593. Credit roll **Soften** option — *(A1Edit: Roll/Crawl Soften (Essential Graphics > Edit, and Effect Controls): the roll fades over that share of the frame at the edges it crosses)*
-- [ ] 594. Credit roll Document View: a scroll bar in the Program Monitor to scroll through the roll
+- [x] 594. Credit roll Document View: a scroll bar in the Program Monitor to scroll through the roll — *(A1Edit: with a credit roll selected under the playhead, a scroll bar on the Program Monitor picture's right edge scrolls through the roll (it moves the playhead along the roll's travel); the thumb shows how much of the roll one frame holds)*
 - [x] 595. Credit roll speed shown and set as a speed value — *(A1Edit: Essential Graphics shows the roll's Speed in pixels a second; typing one sets the graphic's length (preroll and postroll kept))*
 - [x] 596. Gradient fill on text and shapes: solid, linear or radial with stops — *(A1Edit: Fill Type Solid, Linear or Radial Gradient on text and shapes, with a gradient editor in Effect Controls: any number of stops, click the bar to add, drag to move, delete)*
 - [x] 597. Gradient angle and stop opacity on graphics — *(A1Edit: Gradient Angle, and each stop's own opacity and location)*
