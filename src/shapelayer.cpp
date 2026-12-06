@@ -6,6 +6,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <QHash>
+#include <QMutex>
+#include <list>
 
 namespace shapelayer {
 
@@ -52,6 +56,61 @@ double wave(double along, double time, int channel)
            / 1.9;
 }
 
+// An outline flattened once and walked by distance: pointAtPercent() and
+// angleAtPercent() measure the whole path again on every call, so sampling
+// an outline at n points with them costs n times its length (29 ms for a
+// Wiggle on one rounded star). Lengths along the outline as Qt counts them:
+// the pieces end to end, the jumps between them free.
+struct Walker {
+    QVector<QPointF> points;
+    QVector<double> along; // distance at each point
+    QVector<bool> starts;  // a point that begins a piece (no segment to it)
+    double length = 0;
+
+    explicit Walker(const QPainterPath &path)
+    {
+        for (const QPolygonF &piece : path.toSubpathPolygons()) {
+            for (int i = 0; i < piece.size(); ++i) {
+                if (i > 0)
+                    length += std::hypot(piece[i].x() - piece[i - 1].x(), piece[i].y() - piece[i - 1].y());
+                points.append(piece[i]);
+                along.append(length);
+                starts.append(i == 0);
+            }
+        }
+    }
+    // The segment holding distance d: its end point's index (> 0), and how
+    // far along it d is.
+    std::pair<int, double> locate(double d) const
+    {
+        int i = int(std::upper_bound(along.begin(), along.end(), d) - along.begin());
+        i = std::clamp(i, 1, int(points.size()) - 1);
+        while (i > 1 && starts[i])
+            --i; // the free jump into a piece: use the last real segment
+        while (i < points.size() - 1 && starts[i])
+            ++i;
+        const double span = along[i] - along[i - 1];
+        return {i, span > 1e-12 ? std::clamp((d - along[i - 1]) / span, 0.0, 1.0) : 0.0};
+    }
+    QPointF pointAt(double t) const
+    {
+        if (points.size() < 2)
+            return points.isEmpty() ? QPointF() : points.first();
+        const auto [i, f] = locate(std::clamp(t, 0.0, 1.0) * length);
+        return points[i - 1] + (points[i] - points[i - 1]) * f;
+    }
+    // Degrees counterclockwise from the x axis, y up (angleAtPercent's).
+    double angleAt(double t) const
+    {
+        if (points.size() < 2)
+            return 0;
+        const int i = locate(std::clamp(t, 0.0, 1.0) * length).first;
+        const QPointF d = points[i] - points[i - 1];
+        double a = std::atan2(-d.y(), d.x()) * 180 / M_PI;
+        return a < 0 ? a + 360 : a;
+    }
+};
+
 }
 
 QVector<ParamDef> params()
@@ -69,7 +128,161 @@ QVector<ParamDef> params()
             {"repeatX", tr("Repeater Position X"), 100, -10000, 10000, 1, 1, ""},
             {"repeatY", tr("Repeater Position Y"), 0, -10000, 10000, 1, 1, ""},
             {"repeatRotation", tr("Repeater Rotation"), 0, -3600, 3600, 0.5, 1, "°"},
-            {"repeatScale", tr("Repeater Scale"), 100, 1, 1000, 0.5, 1, " %"}};
+            {"repeatScale", tr("Repeater Scale"), 100, 1, 1000, 0.5, 1, " %"},
+            {"mergeMode", tr("Merge Paths"), 0, 0, 4, 1, 0, "",
+             {tr("Off"), tr("Merge"), tr("Subtract"), tr("Intersect"), tr("Exclude Intersections")}, false},
+            {"mergeShape", tr("Merge With"), 0, 0, 4, 1, 0, "",
+             {tr("Its Own Pieces"), tr("Rectangle"), tr("Ellipse"), tr("Polygon"), tr("Star")}, false},
+            {"mergeWidth", tr("Merge Shape Width"), 200, 1, 20000, 1, 0, ""},
+            {"mergeHeight", tr("Merge Shape Height"), 200, 1, 20000, 1, 0, ""},
+            {"mergeX", tr("Merge Shape Position X"), 0, -10000, 10000, 1, 1, ""},
+            {"mergeY", tr("Merge Shape Position Y"), 0, -10000, 10000, 1, 1, ""},
+            {"mergeRotation", tr("Merge Shape Rotation"), 0, -3600, 3600, 0.5, 1, "°"}};
+}
+
+QVector<QPainterPath> pieces(const QPainterPath &path)
+{
+    QVector<QPainterPath> out;
+    QPainterPath piece;
+    for (int i = 0; i < path.elementCount(); ++i) {
+        const QPainterPath::Element el = path.elementAt(i);
+        if (el.isMoveTo()) {
+            if (!piece.isEmpty())
+                out.append(piece);
+            piece = QPainterPath();
+            piece.moveTo(el);
+        } else if (el.isLineTo()) {
+            piece.lineTo(el);
+        } else if (el.isCurveTo() && i + 2 < path.elementCount()) {
+            piece.cubicTo(el, path.elementAt(i + 1), path.elementAt(i + 2));
+            i += 2;
+        }
+    }
+    if (!piece.isEmpty())
+        out.append(piece);
+    return out;
+}
+
+namespace {
+
+// The booleans' results for the last few inputs: a still shape (or one
+// whose merge isn't animated) gives the same outline every frame, and its
+// union of 100 copies costs ~24 ms, so it is worked out once. Keyed on
+// every coordinate (exact), at most 16 entries; the renderers call from
+// several threads.
+struct MergeCache {
+    QMutex lock;
+    std::list<std::pair<QByteArray, QPainterPath>> entries; // newest first
+};
+
+MergeCache &mergeCache()
+{
+    static MergeCache cache;
+    return cache;
+}
+
+QByteArray mergeKey(const QVector<QPainterPath> &shapes, int mode)
+{
+    QByteArray key;
+    int count = 0;
+    for (const QPainterPath &s : shapes)
+        count += s.elementCount();
+    key.reserve(8 + shapes.size() * 4 + count * 17);
+    key.append(char(mode));
+    for (const QPainterPath &s : shapes) {
+        const int n = s.elementCount();
+        key.append(reinterpret_cast<const char *>(&n), sizeof n);
+        for (int i = 0; i < n; ++i) {
+            const QPainterPath::Element el = s.elementAt(i);
+            key.append(char(el.type));
+            key.append(reinterpret_cast<const char *>(&el.x), sizeof el.x);
+            key.append(reinterpret_cast<const char *>(&el.y), sizeof el.y);
+        }
+    }
+    return key;
+}
+
+QPainterPath mergeUncached(const QVector<QPainterPath> &input, int mode);
+
+}
+
+QPainterPath merge(const QVector<QPainterPath> &input, int mode)
+{
+    if (input.isEmpty() || mode <= 0)
+        return {};
+    // Exclude and a lone piece need no boolean.
+    if (mode == 4 && input.size() != 2)
+        return mergeUncached(input, mode);
+    if (input.size() == 1)
+        return mergeUncached(input, mode);
+    const QByteArray key = mergeKey(input, mode);
+    MergeCache &cache = mergeCache();
+    {
+        QMutexLocker locker(&cache.lock);
+        for (auto it = cache.entries.begin(); it != cache.entries.end(); ++it) {
+            if (it->first == key) {
+                cache.entries.splice(cache.entries.begin(), cache.entries, it);
+                return it->second;
+            }
+        }
+    }
+    const QPainterPath out = mergeUncached(input, mode);
+    QMutexLocker locker(&cache.lock);
+    cache.entries.emplace_front(key, out);
+    while (cache.entries.size() > 16)
+        cache.entries.pop_back();
+    return out;
+}
+
+namespace {
+
+QPainterPath mergeUncached(const QVector<QPainterPath> &input, int mode)
+{
+    QVector<QPainterPath> shapes = input;
+    for (QPainterPath &s : shapes) {
+        s.closeSubpath();
+        s.setFillRule(Qt::WindingFill);
+    }
+    if (shapes.size() == 1)
+        return shapes.first();
+    // Combined in pairs, then pairs of pairs: each boolean sees two outlines
+    // of similar size. (One simplified() over all the pieces at once, or a
+    // running total, costs 50 to 60 times more on 100 copies.)
+    const std::function<QPainterPath(int, int)> tree = [&](int a, int b) -> QPainterPath {
+        if (b - a == 1)
+            return shapes[a];
+        const int m = (a + b) / 2;
+        return tree(a, m).united(tree(m, b));
+    };
+    switch (mode) {
+    case 1:
+        return tree(0, int(shapes.size()));
+    case 2:
+        return shapes.first().subtracted(tree(1, int(shapes.size())));
+    case 3: {
+        QPainterPath out = shapes.first();
+        for (int i = 1; i < shapes.size() && !out.isEmpty(); ++i)
+            out = out.intersected(shapes[i]);
+        return out;
+    }
+    default: {
+        // Where an odd number of them cover. Two shapes (an outline and the
+        // second shape): the union less the overlap, so an outline that
+        // overlaps itself stays whole. More (the Repeater's copies): all of
+        // them under the odd-even rule, which fills exactly that and whose
+        // every edge is a border of it, so the stroke follows too; no
+        // boolean (a pairwise one costs seconds on 100 copies).
+        if (shapes.size() == 2)
+            return shapes[0].united(shapes[1]).subtracted(shapes[0].intersected(shapes[1]));
+        QPainterPath all;
+        for (const QPainterPath &s : std::as_const(shapes))
+            all.addPath(s);
+        all.setFillRule(Qt::OddEvenFill);
+        return all;
+    }
+    }
+}
+
 }
 
 QPainterPath regular(const Effect &e, double time, double w, double h, bool star)
@@ -97,7 +310,8 @@ QPainterPath trim(const QPainterPath &path, double start, double end, double off
     QPainterPath out;
     if (end - start <= 1e-9)
         return out;
-    const double length = path.length();
+    const Walker walk(path);
+    const double length = walk.length;
     // Sampled every two units or so: smooth curves stay smooth.
     const int steps = std::clamp(int(length * (end - start) / 2), 8, 4000);
     offset -= std::floor(offset);
@@ -110,10 +324,10 @@ QPainterPath trim(const QPainterPath &path, double start, double end, double off
             t = 1;
         // Wrapping past the end starts a second piece at the beginning.
         if (drawing && t < last) {
-            out.lineTo(path.pointAtPercent(1));
-            out.moveTo(path.pointAtPercent(0));
+            out.lineTo(walk.pointAt(1));
+            out.moveTo(walk.pointAt(0));
         }
-        const QPointF p = path.pointAtPercent(std::clamp(t, 0.0, 1.0));
+        const QPointF p = walk.pointAt(t);
         if (!drawing)
             out.moveTo(p);
         else
@@ -141,13 +355,13 @@ QPainterPath operators(const QPainterPath &input, const Effect &e, double time)
     if (const double size = e.param("wiggleSize", time); size > 1e-3 && !path.isEmpty()) {
         const double detail = std::clamp(e.param("wiggleDetail", time), 1.0, 100.0);
         const double phase = time / 30.0 * e.param("wiggleSpeed", time) * 2 * M_PI;
-        const double length = path.length();
-        const int steps = std::clamp(int(length / 3), 24, 3000);
+        const Walker walk(path);
+        const int steps = std::clamp(int(walk.length / 3), 24, 3000);
         QPainterPath wiggled;
         for (int i = 0; i <= steps; ++i) {
             const double t = double(i % steps) / steps;
-            const QPointF p = path.pointAtPercent(t);
-            const double angle = path.angleAtPercent(t) * M_PI / 180;
+            const QPointF p = walk.pointAt(t);
+            const double angle = walk.angleAt(t) * M_PI / 180;
             const QPointF normal(std::sin(angle), std::cos(angle));
             const QPointF q = p + normal * size * wave(t * detail * 2 * M_PI, phase, 0);
             if (i == 0)
@@ -180,6 +394,28 @@ QPainterPath operators(const QPainterPath &input, const Effect &e, double time)
         // Centered on the copies, so the layer's anchor stays in the middle.
         const QPointF middle = all.boundingRect().center() - path.boundingRect().center();
         path = all.translated(-middle);
+    }
+    // Merge Paths: the outline's own pieces (the Repeater's copies, a Pen
+    // outline's separate loops) combined with each other, or the outline
+    // combined with a second shape laid over it.
+    if (const int mode = std::clamp(int(std::lround(e.param("mergeMode", time))), 0, 4); mode > 0 && !path.isEmpty()) {
+        const int with = std::clamp(int(std::lround(e.param("mergeShape", time))), 0, 4);
+        if (with == 0) {
+            path = merge(pieces(path), mode);
+        } else {
+            const double w = std::max(1.0, e.param("mergeWidth", time)), h = std::max(1.0, e.param("mergeHeight", time));
+            QPainterPath other;
+            if (with == 1)
+                other.addRect(-w / 2, -h / 2, w, h);
+            else if (with == 2)
+                other.addEllipse(QPointF(), w / 2, h / 2);
+            else
+                other = regular(e, time, w, h, with == 4);
+            QTransform place;
+            place.translate(e.param("mergeX", time), e.param("mergeY", time));
+            place.rotate(e.param("mergeRotation", time));
+            path = merge({path, place.map(other)}, mode);
+        }
     }
     return path;
 }
