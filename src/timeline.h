@@ -1084,6 +1084,8 @@ signals:
     // The first clip in an empty sequence differs from its settings (and
     // Preferences asks to be told): QML offers to change the sequence.
     void clipMismatch(const QString &name, int width, int height, int fpsNum, int fpsDen);
+    // The first clip (HDR) chose the sequence's working color space.
+    void colorSetupFromClip(const QString &name, const QString &space);
     void changed();
     void stateChanged();
     void displayFormatChanged();

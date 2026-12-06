@@ -13776,6 +13776,64 @@ private slots:
     // The Properties panel's Color section is the clip's first Adjust
     // operation (a Style operation before it doesn't count); deleting it
     // hands the section to the next Adjust.
+    // An HDR first clip (an iPhone's HLG) sets the sequence's color setup,
+    // flagged until it's confirmed or changed; an SDR one leaves Rec. 709.
+    void colorSetupFromFirstClip()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QByteArray raw;
+        for (int i = 0; i < 10 * (64 * 48 + 2 * 32 * 24); ++i)
+            raw.append(char(600 & 0xff)).append(char(600 >> 8));
+        const QString yuv = m_media.filePath("hlg-first.yuv");
+        QFile file(yuv);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(raw);
+        file.close();
+        const QString clip = m_media.filePath("iphone-hlg.mkv");
+        QVERIFY(ffmpeg({"-y", "-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-s", "64x48", "-r", "10", "-color_range", "tv",
+                        "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc", "-i", yuv,
+                        "-c:v", "ffv1", clip}));
+        MediaPool pool;
+        pool.load({clip, m_colors}, {});
+        {
+            Timeline sdr(&pool);
+            QSignalSpy spy(&sdr, &Timeline::colorSetupFromClip);
+            QVERIFY(!sdr.placeMedia(m_colors, 0).isEmpty());
+            QCOMPARE(spy.count(), 0);
+            QCOMPARE(sdr.sequenceSettings().value("workingColorSpace").toString(), QStringLiteral("rec709"));
+        }
+        Timeline timeline(&pool);
+        QSignalSpy spy(&timeline, &Timeline::colorSetupFromClip);
+        QSignalSpy format(&timeline, &Timeline::formatChanged);
+        QVERIFY(!timeline.placeMedia(clip, 0).isEmpty());
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(spy.first().at(1).toString(), QStringLiteral("rec2100hlg"));
+        QVERIFY(format.count() > 0);
+        QVariantMap settings = timeline.sequenceSettings();
+        QCOMPARE(settings.value("workingColorSpace").toString(), QStringLiteral("rec2100hlg"));
+        QVERIFY(settings.value("colorFromClip").toString().contains("iphone-hlg"));
+        // Saved and loaded, the flag stays.
+        QCOMPARE(SequenceSettings::fromMap(settings).colorFromClip, settings.value("colorFromClip").toString());
+        // A second clip doesn't ask again.
+        QVERIFY(!timeline.placeMedia(clip, 100).isEmpty());
+        QCOMPARE(spy.count(), 1);
+        // Undo takes the setup back with the clip.
+        timeline.undo();
+        timeline.undo();
+        QCOMPARE(timeline.sequenceSettings().value("workingColorSpace").toString(), QStringLiteral("rec709"));
+        timeline.redo();
+        QCOMPARE(timeline.sequenceSettings().value("workingColorSpace").toString(), QStringLiteral("rec2100hlg"));
+        // Use Rec. 709 settles it.
+        settings = timeline.sequenceSettings();
+        settings["workingColorSpace"] = "rec709";
+        const QVariantMap info = timeline.sequenceInfo(timeline.activeSequence());
+        QVERIFY(timeline.applySequenceSettings(info.value("width").toInt(), info.value("height").toInt(), info.value("fpsNum").toInt(),
+                                               info.value("fpsDen").toInt(), settings, false));
+        QCOMPARE(timeline.sequenceSettings().value("colorFromClip").toString(), QString());
+        QCOMPARE(timeline.sequenceSettings().value("workingColorSpace").toString(), QStringLiteral("rec709"));
+    }
+
     void colorModePropertiesFirstAdjust()
     {
         Timeline timeline;
