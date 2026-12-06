@@ -99,8 +99,14 @@ signals:
 
 private:
     QJsonObject currentJson() const;
-    // Writes `json` over the open project's file and reopens it.
-    bool apply(const QJsonObject &json);
+    mutable bool m_outgoingKnown = false, m_outgoing = false;
+    mutable int m_outgoingBase = -1;
+    mutable QString m_outgoingFolder;
+    mutable QString m_versionJsonFile; // versionJson's last read
+    mutable QJsonObject m_versionJson;
+    // Writes `json`, based on team version `base`, over the open project's
+    // file and reopens it; checks it loads first and keeps the old file if not.
+    bool apply(const QJsonObject &json, int base);
     bool publish(const QJsonObject &json, const QString &comment, const QJsonObject &previous);
     bool mergeLatest(const QHash<QString, QString> &choices);
     void loadSection(const QJsonValue &value);

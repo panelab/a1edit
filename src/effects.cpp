@@ -16,6 +16,9 @@
 #include "ofxhost.h"
 
 #include <QCoreApplication>
+#include <QHash>
+#include <QMutex>
+#include <atomic>
 #include <algorithm>
 #include <cmath>
 
@@ -575,6 +578,33 @@ const QVector<EffectDef> &catalog()
     return mutableCatalog();
 }
 
+// type -> definition, for find(): asked per effect per clip on every model
+// read and render, it was a scan of a catalog of hundreds of QStrings. A
+// snapshot rebuilt when plug-ins join (the catalog's capacity is reserved,
+// so the definitions never move); old snapshots are kept, readers may hold
+// them.
+namespace {
+std::atomic<const QHash<QString, const EffectDef *> *> g_findIndex{nullptr};
+QMutex g_findIndexMutex;
+
+const QHash<QString, const EffectDef *> *findIndex()
+{
+    if (const auto *index = g_findIndex.load(std::memory_order_acquire))
+        return index;
+    const QVector<EffectDef> &list = catalog(); // made first, outside the lock
+    QMutexLocker lock(&g_findIndexMutex);
+    if (const auto *index = g_findIndex.load(std::memory_order_acquire))
+        return index;
+    auto *index = new QHash<QString, const EffectDef *>;
+    for (const EffectDef &def : list)
+        if (!index->contains(def.type))
+            index->insert(def.type, &def);
+    g_findIndex.store(index, std::memory_order_release);
+    return index;
+}
+}
+
+
 int addPlugins(const QVector<EffectDef> &defs)
 {
     QVector<EffectDef> &list = mutableCatalog();
@@ -587,6 +617,11 @@ int addPlugins(const QVector<EffectDef> &defs)
         list.append(def);
         addAudioRouting(list.last());
         ++added;
+    }
+    if (added) {
+        // find() sees them from now on.
+        QMutexLocker lock(&g_findIndexMutex);
+        g_findIndex.store(nullptr, std::memory_order_release);
     }
     return added;
 }
@@ -2894,10 +2929,7 @@ QVector<int> adjustmentMasks(const QVector<Effect> &list, int index)
 
 const EffectDef *find(const QString &type)
 {
-    for (const EffectDef &def : catalog())
-        if (def.type == type)
-            return &def;
-    return nullptr;
+    return findIndex()->value(type, nullptr);
 }
 
 Effect make(const QString &type)

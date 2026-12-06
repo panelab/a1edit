@@ -217,6 +217,7 @@ struct RenderOptions {
     bool draft = false;
     // Not playing: decoders prefer software, far quicker to seek (VideoDecoder::setPreferSoftware).
     bool paused = false;
+    bool operator==(const RenderOptions &) const = default;
 };
 
 struct MediaJob;
@@ -402,11 +403,19 @@ private:
     QHash<quint64, QVector<double>> m_stretchOnsets;
     // `box`: the layers' bounds (graphicBounds), worked out only when an
     // Auto Align asks (`boxed`).
-    struct TitleCache { QString key; QImage image; QSizeF size; QRectF box; bool boxed = false; };
+    // `effects` (shared data) and `timeKey` let a graphic whose layers are
+    // the same objects skip building `key` (JSON of every layer) per frame.
+    struct TitleCache { QString key; QImage image; QSizeF size; QRectF box; bool boxed = false; QVector<Effect> effects; double scale = 0; QString timeKey; };
     std::unordered_map<qint64, TitleCache> m_titles;
     // One per caption drawn (the active track's, then shown tracks'), with
     // its painted rows once worked out (top < 0 until then).
-    struct CaptionCache { QString key; QImage image; int top = -1, bottom = -1; };
+    // The caption lists it was drawn from (shared data), so an unedited
+    // caption skips building `key` (JSON of its style) on every frame.
+    struct CaptionCache {
+        QString key; QImage image; int top = -1, bottom = -1;
+        QVector<Caption> captions; QVector<CaptionStyle> styles; QVector<CaptionTrack> tracks;
+        int id = -1, width = -1, height = -1; bool moving = false; qint64 offset = 0;
+    };
     QVector<CaptionCache> m_captions;
     QString m_bannerKey;
     QImage m_bannerImage;

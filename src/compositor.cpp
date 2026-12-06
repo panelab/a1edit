@@ -46,6 +46,7 @@
 #include <QGlyphRun>
 #include <QRawFont>
 #include <QTextLayout>
+#include <QElapsedTimer>
 #include <QMutex>
 #include <QPainter>
 #include <QPainterPath>
@@ -249,6 +250,7 @@ quint64 g_allChangedAt = 0; // every file, e.g. a color pipeline change
 
 void Compositor::flushFrames()
 {
+    MediaInfo::forgetProbes(); // e.g. Source Settings: the file probes differently
     QMutexLocker lock(&g_changedMutex);
     g_allChangedAt = ++g_fileEpoch;
 }
@@ -257,6 +259,45 @@ void Compositor::fileChanged(const QString &path)
 {
     QMutexLocker lock(&g_changedMutex);
     g_changedAt.insert(path, ++g_fileEpoch);
+}
+
+// The proxy a clip plays with proxies on, or empty: asked for every media
+// clip on every frame, so the answer (two stats and a SHA-1) is kept a couple
+// of seconds per file, or until the file is marked changed. A proxy that
+// finishes rendering shows up within that time.
+static QString existingProxy(const QString &path)
+{
+    struct Entry {
+        QString proxy; // empty: none on disk
+        qint64 checkedMs = 0;
+        quint64 epoch = 0;
+    };
+    static QMutex mutex;
+    static QHash<QString, Entry> known;
+    static QElapsedTimer clock;
+    QMutexLocker lock(&mutex);
+    if (!clock.isValid())
+        clock.start();
+    const qint64 now = clock.elapsed();
+    if (const auto it = known.constFind(path); it != known.constEnd() && now - it->checkedMs < 2000) {
+        bool changed = false;
+        if (g_fileEpoch.load(std::memory_order_relaxed) != it->epoch) {
+            QMutexLocker changedLock(&g_changedMutex);
+            changed = g_allChangedAt > it->epoch || g_changedAt.value(path, 0) > it->epoch;
+        }
+        if (!changed)
+            return it->proxy;
+    }
+    const quint64 epoch = g_fileEpoch.load();
+    lock.unlock();
+    QString proxy = Compositor::proxyPathFor(path);
+    if (!QFileInfo::exists(proxy))
+        proxy.clear();
+    lock.relock();
+    if (known.size() > 4096)
+        known.clear();
+    known.insert(path, {proxy, now, epoch});
+    return proxy;
 }
 
 bool Compositor::stale(const QString &path, quint64 *epoch)
@@ -1807,22 +1848,35 @@ FrameLayers Compositor::layers(const SequenceSet &set, qint64 frame, double scal
             const Caption *caption = shown[slot];
             CaptionCache &cache = m_captions[slot];
             const QSize pixels = (QSizeF(state->width, state->height) * qBound(0.05, scale, 1.0)).toSize();
-            const CaptionStyle style = state->captionStyleFor(*caption);
-            const QString standard = caption->track >= 0 && caption->track < state->captionTracks.size()
-                                         ? state->captionTracks[caption->track].format : QString();
-            const QRectF safe = captionSafeArea(standard, QSizeF(state->width, state->height));
-            // Animated captions change every frame; the key carries the
-            // frame only for them, so plain ones are still drawn once.
-            const bool moving = captionanim::animated(*caption, style);
-            const QString key = caption->text + QString::number(pixels.width()) + standard
-                                + QJsonDocument(captionStyleToJson(style)).toJson(QJsonDocument::Compact)
-                                + (moving ? QJsonDocument(captionToJson(*caption)).toJson(QJsonDocument::Compact)
-                                                + QString::number(frame - caption->start) : QString());
-            if (cache.key != key) {
-                cache.image = moving ? captionanim::render(*caption, style, frame - caption->start, state->fps(), pixels, safe)
-                                     : captionImage(caption->text, pixels, style, safe);
-                cache.key = key;
-                cache.top = cache.bottom = -1;
+            const bool unchanged = cache.id == caption->id && cache.width == pixels.width() && cache.height == pixels.height() && cache.captions.isSharedWith(state->captions)
+                                   && cache.styles.isSharedWith(state->captionStyles) && cache.tracks.isSharedWith(state->captionTracks)
+                                   && (!cache.moving || cache.offset == frame - caption->start) && !cache.image.isNull();
+            if (!unchanged) {
+                const CaptionStyle style = state->captionStyleFor(*caption);
+                const QString standard = caption->track >= 0 && caption->track < state->captionTracks.size()
+                                             ? state->captionTracks[caption->track].format : QString();
+                const QRectF safe = captionSafeArea(standard, QSizeF(state->width, state->height));
+                // Animated captions change every frame; the key carries the
+                // frame only for them, so plain ones are still drawn once.
+                const bool moving = captionanim::animated(*caption, style);
+                const QString key = caption->text + QString::number(pixels.width()) + standard
+                                    + QJsonDocument(captionStyleToJson(style)).toJson(QJsonDocument::Compact)
+                                    + (moving ? QJsonDocument(captionToJson(*caption)).toJson(QJsonDocument::Compact)
+                                                    + QString::number(frame - caption->start) : QString());
+                if (cache.key != key) {
+                    cache.image = moving ? captionanim::render(*caption, style, frame - caption->start, state->fps(), pixels, safe)
+                                         : captionImage(caption->text, pixels, style, safe);
+                    cache.key = key;
+                    cache.top = cache.bottom = -1;
+                }
+                cache.captions = state->captions;
+                cache.styles = state->captionStyles;
+                cache.tracks = state->captionTracks;
+                cache.id = caption->id;
+                cache.width = pixels.width();
+                cache.height = pixels.height();
+                cache.moving = moving;
+                cache.offset = frame - caption->start;
             }
             Layer layer;
             layer.kind = Layer::Image;
@@ -2080,27 +2134,43 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 // A graphic: every layer drawn into one frame-sized image,
                 // re-rendered only when a layer or its keyframed values change.
                 const qint64 key = decoderKey(sequenceId, clip.id);
-                QString cacheKey = QString::number(scale);
-                for (const Effect &e : clip.effects)
-                    if (effects::isLayer(e.type) || e.type == "spacer") {
-                        cacheKey += QString::fromUtf8(QJsonDocument(effectToJson(e)).toJson(QJsonDocument::Compact));
-                        // Keyframed layers and video clip layers depend on time; still ones don't.
-                        if (e.type == "image" && isVideoLayerFile(e.strings.value("path").toString())) {
-                            cacheKey += QString::number(time);
-                            continue;
-                        }
-                        for (const Param &p : e.params)
-                            if (p.animated()) {
-                                cacheKey += QString::number(time);
-                                break;
-                            }
-                    }
+                // Keyframed layers and video clip layers depend on time; still ones don't.
+                bool timed = false;
+                for (const Effect &e : clip.effects) {
+                    if (!(effects::isLayer(e.type) || e.type == "spacer"))
+                        continue;
+                    if (e.type == "image" && isVideoLayerFile(e.strings.value("path").toString()))
+                        timed = true;
+                    for (const Param &p : e.params)
+                        timed = timed || p.animated();
+                    if (timed)
+                        break;
+                }
+                const QString timeKey = timed ? QString::number(time) : QString();
                 auto cached = m_titles.find(key);
-                if (cached != m_titles.end() && cached->second.key == cacheKey) {
+                // The very same layers (an unedited graphic keeps sharing
+                // them from one frame's scene to the next): no key to build.
+                const bool same = cached != m_titles.end() && cached->second.effects.isSharedWith(clip.effects)
+                                  && cached->second.scale == scale && cached->second.timeKey == timeKey;
+                if (same) {
                     layer.image = cached->second.image;
                 } else {
-                    layer.image = renderGraphic(clip.effects, time, scale, QSize(state->width, state->height), state->fps());
-                    m_titles[key] = {cacheKey, layer.image, QSizeF(W, H)};
+                    QString cacheKey = QString::number(scale);
+                    for (const Effect &e : clip.effects)
+                        if (effects::isLayer(e.type) || e.type == "spacer") {
+                            cacheKey += QString::fromUtf8(QJsonDocument(effectToJson(e)).toJson(QJsonDocument::Compact));
+                            if (timed)
+                                cacheKey += timeKey;
+                        }
+                    if (cached != m_titles.end() && cached->second.key == cacheKey) {
+                        layer.image = cached->second.image;
+                        cached->second.effects = clip.effects;
+                        cached->second.scale = scale;
+                        cached->second.timeKey = timeKey;
+                    } else {
+                        layer.image = renderGraphic(clip.effects, time, scale, QSize(state->width, state->height), state->fps());
+                        m_titles[key] = {cacheKey, layer.image, QSizeF(W, H), {}, false, clip.effects, scale, timeKey};
+                    }
                 }
                 graphic = &m_titles[key];
                 layer.kind = Layer::Image;
@@ -2147,8 +2217,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 if (QSize edited; path != clip.path && !imageedit::renderedFor(clip.path, &edited).isEmpty())
                     native = edited;
                 if (m_options.useProxies && path == clip.path) {
-                    const QString proxy = proxyPathFor(clip.path);
-                    if (QFileInfo::exists(proxy))
+                    if (const QString proxy = existingProxy(clip.path); !proxy.isEmpty())
                         path = proxy;
                 }
                 VideoDecoder *decoder = forcedOffline(clip.path) ? nullptr : video(decoderKey(sequenceId, clip.id), path);

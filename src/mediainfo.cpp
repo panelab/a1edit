@@ -12,12 +12,16 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QMutex>
+#include <QReadWriteLock>
 #include <QScopeGuard>
 
 #include <cmath>
 #include <numeric>
 
 static QMutex sizesMutex;
+// Bumped by anything that changes what a probe reports for a file without
+// touching it (Interpret Footage, the indeterminate rate, forgetProbes).
+static std::atomic<quint64> probeGeneration{1};
 static QHash<QString, QSize> sizes;
 static QHash<QString, QString> knownFields; // path -> field order as probed (after Interpret Footage)
 static QHash<QString, double> knownRates;   // path -> the file's own frame rate
@@ -41,9 +45,10 @@ static std::atomic<int> indeterminateNum{30000}, indeterminateDen{1001};
 
 void MediaInfo::setIndeterminateRate(int num, int den)
 {
-    if (num > 0 && den > 0) {
+    if (num > 0 && den > 0 && (num != indeterminateNum || den != indeterminateDen)) {
         indeterminateNum = num;
         indeterminateDen = den;
+        ++probeGeneration;
     }
 }
 static QHash<QString, double> ratios;               // path -> assumed / native
@@ -51,6 +56,7 @@ static QHash<QString, double> ratios;               // path -> assumed / native
 void MediaInfo::setInterpretedRate(const QString &path, int num, int den)
 {
     QMutexLocker lock(&sizesMutex);
+    ++probeGeneration;
     if (num <= 0 || den <= 0) {
         interpreted.remove(path);
         ratios.remove(path);
@@ -77,6 +83,7 @@ static QHash<QString, QString> fieldOrders; // path -> assumed field order
 void MediaInfo::setInterpretedAspect(const QString &path, double pixelAspect)
 {
     QMutexLocker lock(&sizesMutex);
+    ++probeGeneration;
     if (pixelAspect > 0)
         aspects.insert(path, pixelAspect);
     else
@@ -86,6 +93,7 @@ void MediaInfo::setInterpretedAspect(const QString &path, double pixelAspect)
 void MediaInfo::setInterpretedFieldOrder(const QString &path, const QString &order)
 {
     QMutexLocker lock(&sizesMutex);
+    ++probeGeneration;
     if (order == "none" || order == "upper" || order == "lower")
         fieldOrders.insert(path, order);
     else
@@ -97,6 +105,7 @@ static QHash<QString, QString> alphaModes; // path -> Interpret Footage alpha
 void MediaInfo::setInterpretedAlpha(const QString &path, const QString &mode)
 {
     QMutexLocker lock(&sizesMutex);
+    ++probeGeneration;
     if (mode == "ignore" || mode == "invert" || mode == "premultiplied")
         alphaModes.insert(path, mode);
     else
@@ -163,7 +172,52 @@ QString MediaInfo::timecodeFromSamples(qint64 samples, int sampleRate, double fp
         .arg(seconds % 60, 2, 10, QChar('0')).arg(frames % nominal, 2, 10, QChar('0'));
 }
 
+void MediaInfo::forgetProbes()
+{
+    ++probeGeneration;
+}
+
+// Probes are kept per file while its size and modification time and the
+// probe generation hold: import, proxies, ingest, thumbnails and the audio
+// tools each probed the same file again (a container open and stream scan,
+// slow on a network disk). A file that changes is probed afresh; failures
+// aren't kept, so a file that turns up later is found.
+namespace {
+struct KnownProbe {
+    qint64 size = -1;
+    qint64 modified = 0;
+    quint64 generation = 0;
+    MediaInfo info;
+};
+QReadWriteLock knownProbesLock;
+QHash<QString, KnownProbe> knownProbes;
+}
+
 MediaInfo MediaInfo::probe(const QString &path)
+{
+    if (imageseq::isPattern(path))
+        return probeFile(path);
+    const QFileInfo file(path);
+    const qint64 size = file.size();
+    const qint64 modified = file.lastModified().toMSecsSinceEpoch();
+    const quint64 generation = probeGeneration.load();
+    {
+        QReadLocker lock(&knownProbesLock);
+        if (const auto it = knownProbes.constFind(path); it != knownProbes.constEnd() && it->size == size
+            && it->modified == modified && it->generation == generation && size >= 0)
+            return it->info;
+    }
+    MediaInfo info = probeFile(path);
+    if (info.valid) {
+        QWriteLocker lock(&knownProbesLock);
+        if (knownProbes.size() > 20000)
+            knownProbes.clear();
+        knownProbes.insert(path, {size, modified, generation, info});
+    }
+    return info;
+}
+
+MediaInfo MediaInfo::probeFile(const QString &path)
 {
     MediaInfo info;
     info.path = path;

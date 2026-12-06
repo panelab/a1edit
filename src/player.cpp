@@ -14,7 +14,20 @@
 #include <QMediaDevices>
 #include <cmath>
 #include <cstring>
+#include <future>
 #include <vector>
+
+namespace {
+// The system's audio outputs, listed once on a worker as the first player
+// is made: the first list is a ~65 ms Core Audio query (measured on a
+// MacBook), which the first Play or scrub paid on the GUI thread. Later
+// lists come from Qt's cache.
+std::shared_future<void> &audioDevicesListed()
+{
+    static std::shared_future<void> listed = std::async(std::launch::async, [] { QMediaDevices::audioOutputs(); }).share();
+    return listed;
+}
+}
 
 Player::Player(QObject *parent)
     : QObject(parent), m_state(TimelineState::makeDefault())
@@ -22,7 +35,12 @@ Player::Player(QObject *parent)
     m_scene.sequences.insert(0, m_state);
     m_renderScene = m_scene;
     m_renderOptions.paused = true; // opens paused
+    audioDevicesListed();
+    // The clock wakes for the next frame (and for the meters, at about 60
+    // Hz), not every 4 ms: 250 wakeups a second kept the GUI thread busy
+    // even when nothing new was due (tick()).
     m_timer.setTimerType(Qt::PreciseTimer);
+    m_timer.setSingleShot(true);
     m_timer.setInterval(4);
     connect(&m_timer, &QTimer::timeout, this, &Player::tick);
     // A moment after the last scrub the sound stops. A Qt Multimedia sink is
@@ -209,6 +227,10 @@ void Player::setScene(const SequenceSet &scene)
 
 void Player::setRenderOptions(const RenderOptions &options)
 {
+    // Unchanged options keep the read-ahead and the picture: preferences
+    // apply on every change of theirs, most of which aren't these.
+    if (options == m_options)
+        return;
     m_options = options;
     {
         std::lock_guard lock(m_mutex);
@@ -877,6 +899,24 @@ void Player::startPlayback()
 
 void Player::tick()
 {
+    advance();
+    if (!m_playing || m_timer.isActive())
+        return;
+    // Prerolling: the first frame is checked for every few ms. Then the
+    // next wakeup is just after the frame the clock reaches next, and at
+    // most 16 ms away so the meters keep moving.
+    int ms = 4;
+    const double perSecond = m_state.fps() * m_rate;
+    if (!m_prerolling && std::abs(perSecond) > 0) {
+        const double x = m_tickElapsed * perSecond;
+        const double toNext = perSecond > 0 ? (std::floor(x) + 1 - x) / perSecond : (x - std::floor(x)) / -perSecond;
+        ms = qBound(1, int(std::ceil(toNext * 1000.0 + 0.5)), 16);
+    }
+    m_timer.start(ms);
+}
+
+void Player::advance()
+{
     if (m_prerolling) {
         bool ready;
         {
@@ -914,6 +954,7 @@ void Player::tick()
         elapsed -= m_audioOffset;
     }
     elapsed = qMax(0.0, elapsed);
+    m_tickElapsed = elapsed;
     qint64 frame = m_playFrom + qint64(std::floor(elapsed * m_state.fps() * m_rate));
 
     // Running on (a recording) never reaches an end by itself.
@@ -944,7 +985,7 @@ void Player::tick()
             requestRender();
     }
 
-    // Meters move at about 60 Hz; the clock ticks every 4 ms so frames
+    // Meters move at about 60 Hz; the clock may wake more often so frames
     // land on time, but redrawing every meter that often costs the GUI.
     if (m_feed && (!m_levelsClock.isValid() || m_levelsClock.elapsed() >= 16)) {
         const double seconds = m_levelsClock.isValid() ? std::min<qint64>(m_levelsClock.elapsed(), 250) / 1000.0 : 0.016;
@@ -1187,6 +1228,7 @@ bool Player::ensureAudio()
     if (m_audioOptions.deviceClass == QLatin1String("alsa") || m_audioOptions.deviceClass == QLatin1String("jack"))
         return ensureNativeAudio();
     if (!m_sink) {
+        audioDevicesListed().wait(); // usually long done
         QAudioDevice device = QMediaDevices::defaultAudioOutput();
         for (const QAudioDevice &candidate : QMediaDevices::audioOutputs())
             if (!m_audioOptions.deviceId.isEmpty() && candidate.id() == m_audioOptions.deviceId)

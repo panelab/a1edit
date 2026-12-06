@@ -1,7 +1,10 @@
 #pragma once
 
 #include <QJsonArray>
+#include <QElapsedTimer>
+#include <QHash>
 #include <QObject>
+#include <QQuickAsyncImageProvider>
 #include <QVariantList>
 
 class Timeline;
@@ -148,4 +151,21 @@ private:
 
     Timeline *m_timeline;
     QString m_directory;
+    // templates(): the last list and when it was made, and each file's
+    // entry while its size and time hold (empty: not a template).
+    mutable QVariantList m_templates;
+    mutable QElapsedTimer m_templatesRead;
+    struct TemplateEntry {
+        qint64 size = -1;
+        qint64 modified = 0;
+        QVariantMap entry;
+    };
+    mutable QHash<QString, TemplateEntry> m_templateEntries;
+};
+
+// image://templthumb/…: a graphics template's thumbnail drawn on a worker
+// (PresetLibrary::templateThumbnail hands these out until it's saved).
+class TemplateThumbProvider : public QQuickAsyncImageProvider {
+public:
+    QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override;
 };

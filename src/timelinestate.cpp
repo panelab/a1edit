@@ -4,6 +4,7 @@
 #include <limits>
 
 #include <QRegularExpression>
+#include <QVarLengthArray>
 
 #include "layerfx.h"
 #include "mediainfo.h"
@@ -16,6 +17,9 @@
 namespace {
 
 constexpr qint64 kHuge = qint64(1) << 40;
+
+// clearRange's mark for a clip it covered, removed in one pass after.
+constexpr int kRemovedClip = std::numeric_limits<int>::min();
 
 int mapLink(TimelineState &state, int link, QHash<int, int> *links)
 {
@@ -598,8 +602,42 @@ Clip *TimelineState::find(int id)
         ColorGroup *group = colorGroup(id);
         return group ? &group->op : nullptr;
     }
-    const int index = indexOf(id);
+    const int index = rowOf(id);
     return index < 0 ? nullptr : &clips[index];
+}
+
+int TimelineState::rowOf(int id)
+{
+    Clip *base = clips.data(); // detaches now, as &clips[row] would after
+    RowIndex &index = m_rowIndex;
+    if (index.data != base || index.size != clips.size()) {
+        index.data = base;
+        index.size = clips.size();
+        index.rows.clear();
+        index.scans = 0;
+    }
+    if (!index.rows.isEmpty()) {
+        const auto it = index.rows.constFind(id);
+        if (it != index.rows.constEnd() && *it < clips.size() && base[*it].id == id)
+            return *it;
+        if (it != index.rows.constEnd()) // rows moved in place: build again
+            index.rows.clear();
+    }
+    // A few lookups scan (an edit touching one clip shouldn't pay for an
+    // index); more build the index once for the rest.
+    if (index.rows.isEmpty() && ++index.scans > 4) {
+        index.rows.reserve(clips.size());
+        for (int i = 0; i < clips.size(); ++i)
+            index.rows.insert(base[i].id, i);
+        const auto it = index.rows.constFind(id);
+        if (it != index.rows.constEnd())
+            return *it;
+    }
+    // Not indexed (absent, or added in place since): scan to be sure.
+    for (int i = 0; i < clips.size(); ++i)
+        if (base[i].id == id)
+            return i;
+    return -1;
 }
 
 const Clip *TimelineState::find(int id) const
@@ -694,20 +732,44 @@ TimelineState TimelineState::styled() const
     return out;
 }
 
+// find() for each of many ids: one pass over the clips instead of a scan
+// per id (a marquee over a thousand clips asked a million times a move).
+std::function<const Clip *(int)> TimelineState::finder(qsizetype lookups) const
+{
+    if (lookups <= 8)
+        return [this](int id) { return find(id); };
+    auto byId = std::make_shared<QHash<int, const Clip *>>();
+    byId->reserve(clips.size());
+    for (const Clip &clip : clips)
+        byId->insert(clip.id, &clip);
+    return [this, byId](int id) -> const Clip * {
+        if (const Clip *clip = byId->value(id, nullptr))
+            return clip;
+        return id == kStyleClip || isGroupClip(id) ? find(id) : nullptr;
+    };
+}
+
 QList<int> TimelineState::withLinked(const QList<int> &ids) const
 {
     QList<int> result;
-    QSet<int> links;
+    QSet<int> taken, links;
+    const auto lookup = finder(ids.size());
     for (const int id : ids)
-        if (const Clip *clip = find(id)) {
-            if (!result.contains(id))
+        if (const Clip *clip = lookup(id)) {
+            if (!taken.contains(id)) {
+                taken.insert(id);
                 result.append(id);
+            }
             if (clip->link)
                 links.insert(clip->link);
         }
+    if (links.isEmpty())
+        return result;
     for (const Clip &clip : clips)
-        if (clip.link && links.contains(clip.link) && !result.contains(clip.id))
+        if (clip.link && links.contains(clip.link) && !taken.contains(clip.id)) {
+            taken.insert(clip.id);
             result.append(clip.id);
+        }
     return result;
 }
 
@@ -864,13 +926,26 @@ void TimelineState::clearRange(int track, qint64 from, qint64 to, const QSet<int
 {
     if (!validTrack(track) || to <= from)
         return;
-    QVector<Clip> pieces;
+    // A read-only pass finds what's under the range (usually nothing, and
+    // then the clips aren't even copied); covered clips go in one compaction
+    // at the end rather than a removeAt (an array shift) each. Moves call
+    // this once per moved clip, so both added up on large selections.
+    QVarLengthArray<int, 16> hits;
     for (int i = clips.size() - 1; i >= 0; --i) {
-        Clip &clip = clips[i];
-        if (clip.track != track || keep.contains(clip.id) || clip.end() <= from || clip.start >= to)
+        const Clip &clip = std::as_const(clips)[i];
+        if (clip.track != track || clip.end() <= from || clip.start >= to || keep.contains(clip.id))
             continue;
+        hits.append(i);
+    }
+    if (hits.isEmpty())
+        return;
+    QVector<Clip> pieces;
+    bool removed = false;
+    for (const int i : hits) {
+        Clip &clip = clips[i];
         if (clip.start >= from && clip.end() <= to) {
-            clips.removeAt(i);
+            clip.id = kRemovedClip;
+            removed = true;
         } else if (clip.start < from && clip.end() > to) {
             Clip right = clip;
             right.id = nextId++;
@@ -888,6 +963,8 @@ void TimelineState::clearRange(int track, qint64 from, qint64 to, const QSet<int
             clip.transIn = 0;
         }
     }
+    if (removed)
+        clips.removeIf([](const Clip &clip) { return clip.id == kRemovedClip; });
     clips += pieces;
 }
 
@@ -1801,19 +1878,24 @@ bool TimelineState::group(const QList<int> &ids, bool grouped)
 QList<int> TimelineState::withGroups(const QList<int> &ids) const
 {
     QList<int> result;
-    QSet<int> groups;
+    QSet<int> taken, groups;
+    const auto lookup = finder(ids.size());
     for (const int id : ids)
-        if (const Clip *clip = find(id)) {
-            if (!result.contains(id))
+        if (const Clip *clip = lookup(id)) {
+            if (!taken.contains(id)) {
+                taken.insert(id);
                 result.append(id);
+            }
             if (clip->group)
                 groups.insert(clip->group);
         }
     if (groups.isEmpty())
         return result;
     for (const Clip &clip : clips)
-        if (clip.group && groups.contains(clip.group) && !result.contains(clip.id))
+        if (clip.group && groups.contains(clip.group) && !taken.contains(clip.id)) {
+            taken.insert(clip.id);
             result.append(clip.id);
+        }
     return result;
 }
 

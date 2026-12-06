@@ -271,6 +271,7 @@ private:
     QSet<QString> m_offlineSet;
     int m_offlineRevision = 0;
     void updateOffline();
+    void updateOfflineRows(int first, int last);
     QSet<QString> m_hidden;
     QHash<QString, int> m_colorOverrides;
     QHash<QString, QString> m_inputLuts;
@@ -305,12 +306,18 @@ private:
     QHash<QString, int> m_arrivingBin; // files on their way in, and the bin they go to
     void collectFolder(const QString &folder, int bin, QStringList *files, int depth);
     QVector<Item> m_items;
-    mutable QHash<QString, int> m_rowCache; // path -> row, verified on use (rowOf)
+    mutable QHash<QString, int> m_rowCache; // path -> row of every item, verified on use (rowOf)
+    mutable bool m_rowsIndexed = true;      // m_rowCache holds every row
     bool m_findingFaces = false;
     double m_findFacesDone = 0;
     std::shared_ptr<std::atomic<bool>> m_findFacesCancel;
     QSet<QString> m_inFlight;
     int m_pending = 0;
+    // Probed files waiting to be added together (arrive, flushArrived).
+    QVector<MediaInfo> m_arrived;
+    QTimer *m_arriveTimer = nullptr;
+    void arrive(const MediaInfo &info);
+    void flushArrived();
     double m_stillSeconds = 5;
     QTimer *m_growTimer = nullptr;
     QHash<QString, qint64> m_seenSize; // file sizes at the last growing-files pass

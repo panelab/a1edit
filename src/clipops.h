@@ -7,6 +7,7 @@
 #include "timelinestate.h"
 
 #include <QObject>
+#include <vector>
 #include <QVariant>
 #include <atomic>
 #include <functional>
@@ -353,4 +354,5 @@ private:
     std::shared_ptr<std::atomic_bool> m_cancel;
     QVariantMap m_lastLoudness;
     QHash<QString, QVariantMap> m_loudness; // by clipLoudness's key; {} while measuring
+    QHash<QString, std::vector<qint64>> m_histograms; // levelHistogram's counts per clip
 };
