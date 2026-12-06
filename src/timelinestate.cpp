@@ -1662,7 +1662,7 @@ QList<int> TimelineState::split(const QList<int> &ids, qint64 frame)
     QList<int> created;
     QHash<int, int> links;
     for (const int id : ids) {
-        const int index = indexOf(id);
+        const int index = rowOf(id);
         if (index < 0)
             continue;
         const Clip &clip = clips[index];
@@ -1674,16 +1674,16 @@ QList<int> TimelineState::split(const QList<int> &ids, qint64 frame)
 
 bool TimelineState::remove(const QList<int> &ids, bool ripple)
 {
+    // One pass: a lookup and an array shift per id made deleting a large
+    // selection O(selected x clips).
     QVector<Clip> removed;
-    for (const int id : ids) {
-        const int index = indexOf(id);
-        if (index >= 0 && editable(clips[index].track)) {
-            removed.append(clips[index]);
-            clips.removeAt(index);
-        }
-    }
+    const QSet<int> gone(ids.begin(), ids.end());
+    for (const Clip &clip : std::as_const(clips))
+        if (gone.contains(clip.id) && editable(clip.track))
+            removed.append(clip);
     if (removed.isEmpty())
         return false;
+    clips.removeIf([&](const Clip &clip) { return gone.contains(clip.id) && editable(clip.track); });
     if (ripple) {
         std::sort(removed.begin(), removed.end(), [](const Clip &a, const Clip &b) { return a.start > b.start; });
         QSet<int> touched;
