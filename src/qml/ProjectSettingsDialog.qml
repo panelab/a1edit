@@ -79,11 +79,14 @@ PDialog {
         Layout.preferredWidth: 56
         horizontalAlignment: Text.AlignHCenter
         text: String(Math.round(Number(dialog.draft[key]) * 10) / 10)
-        validator: DoubleValidator { bottom: 0; top: 50 }
+        // Any number, kept to 0..50 (the ranged validator held 60 or -1 back,
+        // so the clamp never ran and the field kept showing it).
+        validator: DoubleValidator {}
         onEditingFinished: {
-            const v = Number(text)
+            const v = Number(text.replace(",", "."))
             if (!isNaN(v))
                 dialog.set(key, Math.max(0, Math.min(50, v)))
+            text = Qt.binding(() => String(Math.round(Number(dialog.draft[key]) * 10) / 10))
         }
     }
     component DraftCheck: PCheckBox {
@@ -124,10 +127,13 @@ PDialog {
                                           : [qsTr("Same as Project"), qsTr("Documents"), scratch.custom ? scratch.choice : qsTr("Custom…")]
                 currentIndex: scratch.custom ? values.length - 1 : Math.max(0, values.indexOf(scratch.choice))
                 onActivated: (index) => {
-                    if (values[index] === "custom")
+                    if (values[index] === "custom") {
+                        // Cancelled, the combo goes back to what the draft says.
+                        currentIndex = Qt.binding(() => scratch.custom ? values.length - 1 : Math.max(0, values.indexOf(scratch.choice)))
                         win.chooseFolder(qsTr("Choose a folder for %1").arg(scratch.label.replace(":", "")), (path) => dialog.set(scratch.key, path))
-                    else
+                    } else {
                         dialog.set(scratch.key, values[index])
+                    }
                 }
             }
             PButton {
@@ -140,8 +146,10 @@ PDialog {
             Layout.fillWidth: true
             // Asks the disk (can stall on a sleeping drive): only on the
             // Scratch Disks and Ingest tabs while the window is up.
+            // An unsaved project's "same as project" is a sentence, not a
+            // path: the media cache it means is measured instead.
             readonly property double free: dialog.visible && dialog.tab >= 2
-                ? project.freeSpace(scratch.custom ? scratch.choice : scratch.choice === "cache" ? prefs.cacheDirectory : scratch.resolved) : -1
+                ? project.freeSpace(scratch.custom ? scratch.choice : scratch.choice === "cache" || (scratch.choice === "project" && project.path === "") ? prefs.cacheDirectory : scratch.resolved) : -1
             text: scratch.resolved + (free >= 0 ? "   ·   " + qsTr("%1 GB free").arg((free / 1e9).toFixed(1)) : "")
             color: Style.textDim
             elide: Text.ElideMiddle

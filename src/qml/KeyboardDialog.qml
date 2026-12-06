@@ -19,6 +19,12 @@ PDialog {
     property string filter: ""
     property string recording: ""
     property string notice: ""
+    property var lastRemoved: null // {id, sequence}, for Undo in the notice line
+    function removeWithUndo(id, sequence) {
+        keymap.removeKey(id, sequence)
+        lastRemoved = { id: id, sequence: sequence }
+        notice = qsTr("Removed %1 from “%2”.").arg(keymap.nativeText(sequence)).arg(keymap.labelFor(id))
+    }
     property string selectedCommand: ""
     property alias selectedKey: board.selectedKey
     property alias modifiers: board.modifiers
@@ -385,7 +391,7 @@ PDialog {
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: 18; height: 18
                                         icon: "close"; iconSize: 8
-                                        onClicked: keymap.removeKey(line.modelData.id, modelData)
+                                        onClicked: dialog.removeWithUndo(line.modelData.id, modelData)
                                     }
                                 }
                             }
@@ -456,7 +462,7 @@ PDialog {
                                 elide: Text.ElideRight
                             }
                             Text { Layout.fillWidth: true; text: modelData.label; color: Style.text; font.pixelSize: Style.small; elide: Text.ElideRight }
-                            IconButton { icon: "close"; iconSize: 8; width: 18; height: 18; tip: qsTr("Remove"); onClicked: keymap.removeKey(modelData.id, modelData.sequence) }
+                            IconButton { icon: "close"; iconSize: 8; width: 18; height: 18; tip: qsTr("Remove"); onClicked: dialog.removeWithUndo(modelData.id, modelData.sequence) }
                         }
                     }
                     // The command picked in the list, on its own line (it used to
@@ -481,14 +487,29 @@ PDialog {
                 }
             }
         }
-        Text {
+        RowLayout {
             Layout.fillWidth: true
             visible: dialog.notice !== "" || dialog.conflict === null
-            text: dialog.notice
-            color: Style.warning
-            font.pixelSize: Style.small
-            wrapMode: Text.Wrap
-            renderType: Text.NativeRendering
+            Text {
+                Layout.fillWidth: true
+                text: dialog.notice
+                color: Style.warning
+                font.pixelSize: Style.small
+                wrapMode: Text.Wrap
+                renderType: Text.NativeRendering
+            }
+            // A removed key can be put back (it went at once, no undo).
+            PButton {
+                visible: dialog.lastRemoved !== null
+                compact: true
+                text: qsTr("Undo")
+                onClicked: {
+                    const r = dialog.lastRemoved
+                    dialog.lastRemoved = null
+                    keymap.addKey(r.id, r.sequence)
+                    dialog.notice = ""
+                }
+            }
         }
         // A key in use: which command has it, and the choice.
         Rectangle {
@@ -609,6 +630,9 @@ PDialog {
     Item {
         id: catcher
         focus: dialog.recording !== "" || dialog.pending !== null
+        // A click elsewhere ends recording (the catcher lost the keyboard,
+        // "Type shortcut…" stayed up and took nothing).
+        onActiveFocusChanged: if (!activeFocus && dialog.recording !== "" && dialog.pending === null) { dialog.recording = ""; dialog.notice = "" }
         Keys.onPressed: (event) => {
             if (dialog.pending) {
                 event.accepted = true

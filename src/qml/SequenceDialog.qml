@@ -143,7 +143,7 @@ PDialog {
                     height: 26
                     radius: 3
                     color: dialog.tab === modelData ? Style.header : "transparent"
-                    border.color: dialog.tab === modelData ? Style.border : "transparent"
+                    border.color: activeFocus ? Style.accent : dialog.tab === modelData ? Style.border : "transparent"
                     Text {
                         id: label
                         anchors.centerIn: parent
@@ -153,6 +153,15 @@ PDialog {
                         renderType: Text.NativeRendering
                     }
                     MouseArea { anchors.fill: parent; onClicked: dialog.tab = parent.modelData }
+                    // Page tabs from the keyboard too.
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.PageTab
+                    Accessible.name: dialog.tabNames[modelData]
+                    Accessible.selected: dialog.tab === modelData
+                    Keys.onSpacePressed: dialog.tab = modelData
+                    Keys.onLeftPressed: dialog.tab = Math.max(0, dialog.tab - 1)
+                    Keys.onRightPressed: dialog.tab = Math.min(dialog.tabNames.length - 1, dialog.tab + 1)
+                    border.width: activeFocus ? 1 : (dialog.tab === modelData ? 1 : 0)
                 }
             }
         }
@@ -288,7 +297,7 @@ PDialog {
                         boxed: true
                         model: dialog.rateNames
                         currentIndex: dialog.rateIndex()
-                        onActivated: (index) => { dialog.set("fpsNum", dialog.rates[index][0]); dialog.set("fpsDen", dialog.rates[index][1]) }
+                        onActivated: (index) => { dialog.selected = null; dialog.set("fpsNum", dialog.rates[index][0]); dialog.set("fpsDen", dialog.rates[index][1]) }
                     }
                     Heading { text: qsTr("Video") }
                     Label { text: qsTr("Frame Size:") }
@@ -297,16 +306,16 @@ PDialog {
                             id: widthField
                             Layout.preferredWidth: 70
                             text: dialog.form.width
-                            validator: IntValidator { bottom: 16; top: 16384 }
-                            onEditingFinished: dialog.set("width", parseInt(text) || dialog.form.width)
+                            validator: IntValidator {}
+                            onEditingFinished: { dialog.selected = null; dialog.set("width", Math.max(16, Math.min(16384, parseInt(text) || dialog.form.width))); text = Qt.binding(() => dialog.form.width) }
                         }
                         Text { text: qsTr("horizontal"); color: Style.textDim; font.pixelSize: Style.small; renderType: Text.NativeRendering }
                         PTextField {
                             id: heightField
                             Layout.preferredWidth: 70
                             text: dialog.form.height
-                            validator: IntValidator { bottom: 16; top: 16384 }
-                            onEditingFinished: dialog.set("height", parseInt(text) || dialog.form.height)
+                            validator: IntValidator {}
+                            onEditingFinished: { dialog.selected = null; dialog.set("height", Math.max(16, Math.min(16384, parseInt(text) || dialog.form.height))); text = Qt.binding(() => dialog.form.height) }
                         }
                         Text {
                             text: qsTr("vertical   %1").arg((dialog.form.width * dialog.form.settings.pixelAspect / Math.max(1, dialog.form.height)).toFixed(3) + ":1")
@@ -423,15 +432,15 @@ PDialog {
                             visible: dialog.form.settings.previewWidth > 0
                             Layout.preferredWidth: 64
                             text: dialog.form.settings.previewWidth
-                            validator: IntValidator { bottom: 16; top: 16384 }
-                            onEditingFinished: dialog.setS("previewWidth", parseInt(text) || 0)
+                            validator: IntValidator {}
+                            onEditingFinished: dialog.setS("previewWidth", Math.max(16, Math.min(16384, parseInt(text) || 16)))
                         }
                         PTextField {
                             visible: dialog.form.settings.previewWidth > 0
                             Layout.preferredWidth: 64
                             text: dialog.form.settings.previewHeight
-                            validator: IntValidator { bottom: 16; top: 16384 }
-                            onEditingFinished: dialog.setS("previewHeight", parseInt(text) || 0)
+                            validator: IntValidator {}
+                            onEditingFinished: dialog.setS("previewHeight", Math.max(16, Math.min(16384, parseInt(text) || 16)))
                         }
                     }
                     Label { text: "" }
@@ -456,7 +465,7 @@ PDialog {
                             objectName: "shutterAngle"
                             Layout.preferredWidth: 60
                             text: dialog.form.settings.shutterAngle !== undefined ? dialog.form.settings.shutterAngle : 180
-                            validator: DoubleValidator { bottom: 0; top: 720 }
+                            validator: DoubleValidator {}
                             onEditingFinished: dialog.setS("shutterAngle", Math.max(0, Math.min(720, parseFloat(text) || 0)))
                         }
                         Text { text: "°"; color: Style.textDim; font.pixelSize: Style.small; renderType: Text.NativeRendering }
@@ -467,7 +476,7 @@ PDialog {
                             objectName: "shutterPhase"
                             Layout.preferredWidth: 60
                             text: dialog.form.settings.shutterPhase !== undefined ? dialog.form.settings.shutterPhase : -90
-                            validator: DoubleValidator { bottom: -360; top: 360 }
+                            validator: DoubleValidator {}
                             onEditingFinished: dialog.setS("shutterPhase", Math.max(-360, Math.min(360, parseFloat(text) || 0)))
                         }
                         Text { text: "°"; color: Style.textDim; font.pixelSize: Style.small; renderType: Text.NativeRendering }
@@ -477,7 +486,7 @@ PDialog {
                         objectName: "blurSamples"
                         Layout.preferredWidth: 60
                         text: dialog.form.settings.blurSamples !== undefined ? dialog.form.settings.blurSamples : 16
-                        validator: IntValidator { bottom: 2; top: 64 }
+                        validator: IntValidator {}
                         onEditingFinished: dialog.setS("blurSamples", Math.max(2, Math.min(64, parseInt(text) || 16)))
                     }
                     Label { text: qsTr("Adaptive Sample Limit:") }
@@ -485,7 +494,7 @@ PDialog {
                         objectName: "blurSampleLimit"
                         Layout.preferredWidth: 60
                         text: dialog.form.settings.blurSampleLimit !== undefined ? dialog.form.settings.blurSampleLimit : 128
-                        validator: IntValidator { bottom: 2; top: 256 }
+                        validator: IntValidator {}
                         onEditingFinished: dialog.setS("blurSampleLimit", Math.max(2, Math.min(256, parseInt(text) || 128)))
                     }
                     Text {
@@ -509,7 +518,7 @@ PDialog {
                     PTextField {
                         Layout.preferredWidth: 50
                         text: dialog.form.videoTracks
-                        validator: IntValidator { bottom: 1; top: 32 }
+                        validator: IntValidator {}
                         onEditingFinished: dialog.set("videoTracks", Math.max(1, Math.min(32, parseInt(text) || 3)))
                     }
                     Label { text: qsTr("video tracks") }
@@ -530,8 +539,8 @@ PDialog {
                         visible: dialog.form.settings.audioMix === "multichannel"
                         Layout.preferredWidth: 50
                         text: dialog.form.settings.audioChannels
-                        validator: IntValidator { bottom: 1; top: 32 }
-                        onEditingFinished: dialog.setS("audioChannels", parseInt(text) || 2)
+                        validator: IntValidator {}
+                        onEditingFinished: dialog.setS("audioChannels", Math.max(1, Math.min(32, parseInt(text) || 2)))
                     }
                 }
                 Rectangle {
@@ -580,7 +589,7 @@ PDialog {
                                 PTextField {
                                     width: 60
                                     text: trackRow.modelData.pan
-                                    validator: IntValidator { bottom: -100; top: 100 }
+                                    validator: IntValidator {}
                                     onEditingFinished: dialog.setTrack(trackRow.index, "pan", Math.max(-100, Math.min(100, parseInt(text) || 0)))
                                 }
                             }
@@ -631,10 +640,10 @@ PDialog {
                 Label { text: qsTr("Captured View:") }
                 RowLayout {
                     enabled: dialog.form.settings.vrProjection !== "none"
-                    PTextField { Layout.preferredWidth: 56; text: dialog.form.settings.vrHorizontal; validator: IntValidator { bottom: 1; top: 360 }
-                                 onEditingFinished: dialog.setS("vrHorizontal", parseInt(text) || 360) }
+                    PTextField { Layout.preferredWidth: 56; text: dialog.form.settings.vrHorizontal; validator: IntValidator {}
+                                 onEditingFinished: dialog.setS("vrHorizontal", Math.max(1, Math.min(360, parseInt(text) || 360))) }
                     Label { text: qsTr("° horizontal") }
-                    PTextField { Layout.preferredWidth: 56; text: dialog.form.settings.vrVertical; validator: IntValidator { bottom: 1; top: 180 }
+                    PTextField { Layout.preferredWidth: 56; text: dialog.form.settings.vrVertical; validator: IntValidator {}
                                  onEditingFinished: dialog.setS("vrVertical", parseInt(text) || 180) }
                     Label { text: qsTr("° vertical") }
                 }
@@ -706,7 +715,7 @@ PDialog {
         RowLayout {
             Layout.fillWidth: true
             Label { text: qsTr("Sequence Name:") }
-            PTextField { id: nameField; Layout.fillWidth: true }
+            PTextField { id: nameField; Layout.fillWidth: true; placeholderText: qsTr("A name is needed") }
         }
     }
 
@@ -740,6 +749,8 @@ PDialog {
         PButton {
             text: qsTr("OK")
             primary: true
+            // A name is needed (an empty one was silently ignored).
+            enabled: nameField.text.trim() !== ""
             onClicked: {
                 const f = dialog.form
                 if (dialog.settingsMode) {
