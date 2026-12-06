@@ -817,6 +817,7 @@ ApplicationWindow {
             // The Project panel's own keys (panel.project.*: only while it has the keyboard).
             ops.projectCommand("toggleView", qsTr("Toggle View"), ["|"]),
             ops.projectCommand("hoverScrub", qsTr("Hover Scrub"), ["Shift+H"], () => ops.projectView().hoverScrub !== false),
+            ops.projectCommand("thumbControlsAll", qsTr("Thumbnail Controls for All Pointing Devices"), [], () => ops.projectView().thumbControlsAll === true),
             ops.projectCommand("thumbnailNext", qsTr("Thumbnail Size Next"), ["}"]),
             ops.projectCommand("thumbnailPrevious", qsTr("Thumbnail Size Previous"), ["{"]),
             ops.projectCommand("zoomIn", qsTr("Zoom In"), ["=", "+"]),

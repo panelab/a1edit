@@ -1317,10 +1317,10 @@ Relinking, several open projects, 26.x and 27.0 timeline preferences, Search pan
 
 *Source: Adobe "Control Premiere through touch and gesture", "Use thumbnail controls in the Project panel"*
 
-- [ ] 983. **Thumbnail controls** on Icon View clips: Frame Step, Shuttle, In and Out buttons
-- [ ] 984. Shuttle button doubles speed up to 32x; drag for 1x to 32x
-- [ ] 985. Drag on the In or Out button to scrub and set the point
-- [ ] 986. "Thumbnail controls for all pointing devices" in the Project panel menu
+- [x] 983. **Thumbnail controls** on Icon View clips: Frame Step, Shuttle, In and Out buttons — Frame Step, Shuttle, In and Out under the picture of a touched tile (one bar, made only on that tile)
+- [x] 984. Shuttle button doubles speed up to 32x; drag for 1x to 32x — each tap doubles 1x to 32x; a drag sets 1x to 32x, left for reverse, stopping on release
+- [x] 985. Drag on the In or Out button to scrub and set the point — dragging In or Out scrubs across the tile and sets the point on release
+- [x] 986. "Thumbnail controls for all pointing devices" in the Project panel menu — Project panel menu: Thumbnail Controls for All Pointing Devices (saved with the project view)
 - [ ] 987. One-finger tap to select and drag clips to the timeline or Program Monitor
 - [ ] 988. Two-finger scroll in panels with scroll bars
 - [ ] 989. Two-finger scrub in Icon View and the Program Monitor
