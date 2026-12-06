@@ -17,7 +17,7 @@ linux:!android {
         DEFINES += A1EDIT_XCB
     }
 }
-win32: LIBS += -luser32
+win32: LIBS += -luser32 -ldxgi
 macx: LIBS += -framework Carbon -framework CoreGraphics -framework ApplicationServices
 
 HEADERS += $$files($$PWD/*.h)

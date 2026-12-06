@@ -98,6 +98,10 @@ public:
         // A1 139: one window instead of the screen (X11 and Windows): its
         // id from windows(), the title gdigrab finds it by, where it is.
         QString window, windowTitle;
+        // A1 138: Windows' Desktop Duplication (ddagrab) on this DXGI
+        // output, whose desktop rectangle is monitor; -1 for gdigrab.
+        int ddaOutput = -1;
+        QRect monitor;
         // Tones instead of the microphone and system audio (tests).
         bool testAudio = false;
         // Windows: the DirectShow devices for webcam and microphone.
@@ -168,6 +172,8 @@ public:
     static QStringList ffmpegArguments(const Options &options, const Files &files);
     // The one ffmpeg command line of a native segment.
     static QStringList nativeArguments(const Options &options, const Files &files);
+    // Whether `ffmpeg -h filter=ddagrab` describes the filter.
+    static bool hasDdagrab(const QString &help);
     // The backend for a Qt platform ("xcb", "wayland", "windows", "cocoa").
     static QString defaultBackend(const QString &platform = QString());
     // `fraction` of `screen` in its pixels, with an even size (H.264), at
@@ -269,4 +275,5 @@ private:
     recinput::KWinCursor *m_kwin = nullptr;
     unsigned m_buttons = 0;
     QString m_dshowVideo, m_dshowAudio;
+    bool m_ddaChecked = false, m_ddagrab = false, m_ddaFailed = false;
 };

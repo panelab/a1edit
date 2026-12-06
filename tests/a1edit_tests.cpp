@@ -21749,6 +21749,22 @@ private slots:
         const QString win = Recorder::nativeArguments(o, Recorder::segmentFiles(o, "/tmp/rec", 0)).join(' ');
         QVERIFY2(win.contains("-f gdigrab -framerate 30 -draw_mouse 1 -offset_x -1920 -offset_y 0 -video_size 1920x1080 -i desktop"), qPrintable(win));
         QVERIFY(win.contains("-f dshow -i video=Integrated Camera") && win.contains("-f dshow -i audio=Microphone (Realtek)"));
+        // A1 138: Desktop Duplication on the screen's DXGI output, the area
+        // within that monitor, read back from the GPU; not paced by -re.
+        o.ddaOutput = 1;
+        o.monitor = QRect(-1920, 0, 1920, 1080);
+        o.captureRect = QRect(-1920 + 100, 60, 1280, 720);
+        const QString dda = Recorder::nativeArguments(o, Recorder::segmentFiles(o, "/tmp/rec", 0)).join(' ');
+        QVERIFY2(dda.contains("-thread_queue_size 1024 -f lavfi -i ddagrab=output_idx=1:framerate=30:draw_mouse=1:"
+                              "video_size=1280x720:offset_x=100:offset_y=60"), qPrintable(dda));
+        QVERIFY2(dda.contains("-vf hwdownload,format=bgra,scale="), qPrintable(dda));
+        QVERIFY(!dda.contains("-re "));
+        o.captureRect = QRect(0, 0, 1280, 720); // another monitor: GDI
+        QVERIFY(Recorder::nativeArguments(o, Recorder::segmentFiles(o, "/tmp/rec", 0)).join(' ').contains("-f gdigrab"));
+        o.ddaOutput = -1;
+        QVERIFY(Recorder::hasDdagrab("Filter ddagrab\n  Grab Windows Desktop images using Desktop Duplication API.\n"
+                                     "ddagrab AVOptions:\n  output_idx        <int>        ..FV....... dxgi output index"));
+        QVERIFY(!Recorder::hasDdagrab("Unknown filter 'ddagrab'."));
 
         o.backend = "macos";
         o.screen = 1;
@@ -21900,16 +21916,25 @@ private slots:
         QCOMPARE(recorder.areaScreen(), QRectF(0, 0, 640, 480));
         // The middle half, around Xvfb's pointer (at the screen's centre).
         recorder.setArea(QRectF(160, 120, 320, 240));
+        QElapsedTimer wall;
+        wall.start();
         QTRY_COMPARE_WITH_TIMEOUT(recorder.state(), QString("recording"), 10000);
         QTest::qWait(1500);
         recorder.pause();
+        const double upToPause = wall.nsecsElapsed() / 1e9;
         QTRY_COMPARE_WITH_TIMEOUT(recorder.state(), QString("paused"), 15000);
+        // The time recorded, up to the pause: not less than the wait, not
+        // more than the wall clock (a busy CI runner stretches both).
         const double first = recorder.elapsed();
-        QVERIFY2(first > 1.2 && first < 2.5, qPrintable(QString::number(first)));
+        QVERIFY2(first > 1.2 && first <= upToPause + 0.05,
+                 qPrintable(QString("%1 recorded, %2 s to the pause").arg(first).arg(upToPause)));
         recorder.resume();
         QCOMPARE(recorder.state(), QString("recording"));
+        QElapsedTimer second;
+        second.start();
         QTest::qWait(1200);
         recorder.stop();
+        const double takeWall = upToPause + second.nsecsElapsed() / 1e9;
         QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1 || failed.count() > 0, 30000);
         QVERIFY2(failed.isEmpty(), failed.isEmpty() ? "" : qPrintable(failed.first().first().toString()));
         const QString screen = finished.first().at(1).toString();
@@ -21917,7 +21942,7 @@ private slots:
         QCOMPARE(info.width, 320);
         QCOMPARE(info.height, 240);
         const double seconds = info.durationUs / 1e6;
-        QVERIFY2(seconds > 1.8 && seconds < 4.0, qPrintable(QString::number(seconds)));
+        QVERIFY2(seconds > 1.8 && seconds < takeWall + 0.5, qPrintable(QString("%1 s, %2 s of wall clock").arg(seconds).arg(takeWall)));
         // The screen, two audio files and the sidecar.
         const QStringList written = QDir(folder.path()).entryList(QDir::Files);
         QVERIFY2(written.filter("-mic.m4a").size() == 1 && written.filter("-system.m4a").size() == 1, qPrintable(written.join(", ")));
