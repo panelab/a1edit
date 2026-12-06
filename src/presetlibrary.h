@@ -183,3 +183,10 @@ class TemplateThumbProvider : public QQuickAsyncImageProvider {
 public:
     QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override;
 };
+
+// image://stylethumb/: a text style's swatch, drawn on a worker and kept as
+// a PNG in the cache (PresetLibrary::textStyleThumbnail hands these out).
+class StyleThumbProvider : public QQuickAsyncImageProvider {
+public:
+    QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override;
+};

@@ -15,7 +15,20 @@
 
 QJsonObject SequenceSettings::toJson() const
 {
-    return QJsonObject::fromVariantMap(toMap());
+    // Written directly (through a QVariantMap it was two whole conversions
+    // per sequence on every save, autosave and snapshot compare).
+    return QJsonObject{{"editingMode", editingMode},       {"pixelAspect", pixelAspect},   {"fieldOrder", fieldOrder},
+            {"workingColorSpace", workingColorSpace}, {"autoToneMap", autoToneMap}, {"toneMapMethod", toneMapMethod},
+            {"graphicsWhite", graphicsWhite}, {"awareEffects", awareEffects},
+            {"audioRate", audioRate}, {"audioSamples", audioSamples},
+            {"previewFormat", previewFormat},   {"previewWidth", previewWidth}, {"previewHeight", previewHeight},
+            {"maxBitDepth", maxBitDepth},       {"maxRenderQuality", maxRenderQuality},
+            {"compositeLinear", compositeLinear}, {"audioMix", audioMix}, {"panLaw", panLaw},
+            {"audioChannels", audioChannels},   {"vrProjection", vrProjection}, {"vrLayout", vrLayout},
+            {"vrHorizontal", vrHorizontal},     {"vrVertical", vrVertical},
+            {"shutterAngle", shutterAngle},     {"shutterPhase", shutterPhase},
+            {"blurSamples", blurSamples},       {"blurSampleLimit", blurSampleLimit},
+            {"formatTemplate", formatTemplate}, {"colorFromClip", colorFromClip}};
 }
 
 SequenceSettings SequenceSettings::fromMap(const QVariantMap &map)
@@ -285,6 +298,11 @@ QString fileFor(const QString &name)
 
 QVariantList SequencePresets::custom() const
 {
+    // Read once, again after a save or removal (customChanged) or when the
+    // folder changed on disk (another window saved one).
+    const qint64 stamp = QFileInfo(folder()).lastModified().toMSecsSinceEpoch();
+    if (m_customValid && stamp == m_customStamp)
+        return m_custom;
     QVariantList list;
     const QDir dir(folder());
     for (const QString &file : dir.entryList({"*.json"}, QDir::Files, QDir::Name)) {
@@ -300,6 +318,9 @@ QVariantList SequencePresets::custom() const
             preset["name"] = QFileInfo(file).completeBaseName();
         list.append(preset);
     }
+    m_custom = list;
+    m_customStamp = stamp;
+    m_customValid = true;
     return list;
 }
 
@@ -317,6 +338,7 @@ bool SequencePresets::save(const QVariantMap &preset)
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(QJsonObject::fromVariantMap(clean)).toJson()) < 0
         || !file.commit())
         return false;
+    m_customValid = false;
     emit customChanged();
     return true;
 }
@@ -325,6 +347,7 @@ bool SequencePresets::remove(const QString &name)
 {
     if (!QFile::remove(fileFor(name)))
         return false;
+    m_customValid = false;
     emit customChanged();
     return true;
 }

@@ -73,6 +73,10 @@ private:
     Project *m_project;
     Timeline *m_timeline;
     QVariantList m_notes;
+    int m_announcedSequence = -1;
+    mutable QVariantList m_current, m_currentFor;
+    mutable int m_currentSequence = -1;
+    mutable bool m_currentResolved = false, m_currentValid = false;
     QString m_selected;
     QString m_author;
     bool m_showResolved = true;
