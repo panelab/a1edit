@@ -418,13 +418,18 @@ void registerReads(Registry &r)
                const qint64 to = call.integer("end") > from ? call.integer("end") : state.duration();
                const SequenceSet scene = timeline->scene();
                silence::Levels levels;
-               runInThread(call, [&](std::atomic<double> &progress, std::atomic<bool> &cancel) {
+               // Cancelled part way: an error, not a measurement of the first part.
+               const bool measured = runInThread(call, [&](std::atomic<double> &progress, std::atomic<bool> &cancel) {
                    levels = silence::measure(scene, from, to, [&](double p) {
                        progress = p;
                        return !cancel.load();
                    });
-                   return true;
+                   return !cancel.load();
                }, "Measuring audio");
+               if (!measured) {
+                   call.fail("cancelled");
+                   return {};
+               }
                return silence::summary(levels, call.number("threshold"), std::llround(call.number("minSeconds") * fps),
                                        std::llround(call.number("padSeconds") * fps), int(call.integer("buckets")));
            }});
@@ -442,13 +447,18 @@ void registerReads(Registry &r)
                const SequenceSet scene = timeline->scene();
                const qint64 to = timeline->state().duration();
                silence::Levels levels;
-               runInThread(call, [&](std::atomic<double> &progress, std::atomic<bool> &cancel) {
+               // Cancelled part way: an error, not a measurement of the first part.
+               const bool measured = runInThread(call, [&](std::atomic<double> &progress, std::atomic<bool> &cancel) {
                    levels = silence::measure(scene, 0, to, [&](double p) {
                        progress = p;
                        return !cancel.load();
                    });
-                   return true;
+                   return !cancel.load();
                }, "Measuring audio");
+               if (!measured) {
+                   call.fail("cancelled");
+                   return {};
+               }
                QVariantList ranges;
                for (const silence::Range &range : silence::silentRanges(levels.rmsDb, 0, call.number("threshold"),
                                                                         std::llround(call.number("minSeconds") * fps),
@@ -612,9 +622,16 @@ void registerEdits(Registry &r)
                if (!timeline)
                    return {};
                const QString path = QFileInfo(call.string("path")).absoluteFilePath();
+               const qint64 frame = call.integer("frame") >= 0 ? call.integer("frame") : timeline->duration();
+               // A dry run imports nothing (the import is not on the undo
+               // stack, so it would stay behind).
+               if (call.dryRun && call.context.pool && !call.context.pool->paths().contains(path)) {
+                   if (!QFileInfo::exists(path))
+                       return failed(call, "no such file: " + path);
+                   return QJsonObject{{"wouldImport", path}, {"frame", frame}};
+               }
                if (call.context.pool && !call.context.pool->paths().contains(path) && !call.context.pool->addNow(path))
                    return failed(call, "couldn't import " + path);
-               const qint64 frame = call.integer("frame") >= 0 ? call.integer("frame") : timeline->duration();
                const qint64 inUs = call.number("inSeconds") >= 0 ? qint64(call.number("inSeconds") * 1e6) : -1;
                const qint64 outUs = call.number("outSeconds") >= 0 ? qint64(call.number("outSeconds") * 1e6) : -1;
                const QVariantList placed = timeline->placeMedia(path, frame, int(call.integer("track")), call.boolean("insert"), inUs, outUs);
@@ -1145,6 +1162,11 @@ void registerApp(Registry &r)
            {arg("id", "string", "Command id"), opt("args", "object", "Arguments", QJsonObject())}, Edits, [](Call &call) -> QJsonValue {
                if (call.string("id") == "command.run" || call.string("id") == "command_run")
                    return failed(call, "command_run can't run itself");
+               // Inside this request's undo step, undo and redo can't move
+               // the stack (QUndoStack refuses mid-macro): say so, not "undid".
+               static const QStringList stepping{"edit.undo", "edit_undo", "edit.redo", "edit_redo"};
+               if (stepping.contains(call.string("id")))
+                   return failed(call, "call " + QString(call.string("id")).replace('.', '_') + " directly, not through command_run");
                // Already inside this request's undo step: no second one.
                Outcome o = Registry::instance().call(call.context, call.string("id"), call.args.value("args").toObject(), {}, call.progress);
                if (!o.ok)

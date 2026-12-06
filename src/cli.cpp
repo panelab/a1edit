@@ -1,4 +1,5 @@
 #include "cli.h"
+#include <cmath>
 
 #include "agentcli.h"
 
@@ -87,8 +88,22 @@ qint64 parseFrame(const TimelineState &state, const QString &text, bool *ok)
         return 0;
     }
     const qint64 nominal = qMax<qint64>(1, qRound64(state.fps()));
-    const qint64 count = ((parts[0].toLongLong() * 60 + parts[1].toLongLong()) * 60 + parts[2].toLongLong()) * nominal
-                         + parts[3].toLongLong();
+    // Every field a number, minutes and seconds under 60 and frames under
+    // the rate: "1:xx:00:00" read as an hour before.
+    qint64 field[4];
+    for (int i = 0; i < 4; ++i) {
+        bool numeric = false;
+        field[i] = parts[i].toLongLong(&numeric);
+        if (!numeric || field[i] < 0) {
+            *ok = false;
+            return 0;
+        }
+    }
+    if (field[1] >= 60 || field[2] >= 60 || field[3] >= nominal) {
+        *ok = false;
+        return 0;
+    }
+    const qint64 count = ((field[0] * 60 + field[1]) * 60 + field[2]) * nominal + field[3];
     // Drop-frame (";" before the frames, at 29.97 or 59.94): two (or four)
     // frame numbers are skipped each minute but every tenth, so the count
     // comes down by those.
@@ -350,9 +365,26 @@ int run(int argc, char *argv[])
         }
         if (!fps.isEmpty()) {
             const QStringList parts = fps.split('/');
-            const int num = parts[0].toInt(), den = parts.size() > 1 ? parts[1].toInt() : 1;
+            int num = parts[0].toInt(), den = parts.size() > 1 ? parts[1].toInt() : 1;
+            // Decimals too: 23.976, 29.97 and 59.94 are their /1001
+            // fractions, any other decimal kept to the thousandth.
+            if (parts.size() == 1 && fps.contains(QLatin1Char('.'))) {
+                bool ok = false;
+                const double rate = fps.toDouble(&ok);
+                num = den = 0;
+                if (ok && rate > 0) {
+                    const double ntsc = std::round(rate) * 1000.0 / 1001.0;
+                    if (std::abs(rate - ntsc) < 0.01 && std::round(rate) > 0) {
+                        num = int(std::round(rate)) * 1000;
+                        den = 1001;
+                    } else {
+                        num = int(std::round(rate * 1000));
+                        den = 1000;
+                    }
+                }
+            }
             if (num <= 0 || den <= 0)
-                return out.fail("--fps takes a rate like 24 or 30000/1001");
+                return out.fail("--fps takes a rate like 24, 29.97 or 30000/1001");
             overrides["fpsNum"] = num;
             overrides["fpsDen"] = den;
         }

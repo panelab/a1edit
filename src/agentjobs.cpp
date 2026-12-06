@@ -116,6 +116,7 @@ void builtIns()
             return false;
         }
         const QString scope = args.value("scope").toString("sequence");
+        const QStringList before = transcriber->pending();
         int queued = 0;
         if (args.contains("paths")) {
             QStringList paths;
@@ -129,7 +130,20 @@ void builtIns()
             queued = transcriber->transcribeSequence();
         }
         job.message = QStringLiteral("%1 file(s) to transcribe").arg(queued);
+        // What this job added, so Cancel drops only those (not files the
+        // user queued from the app).
+        QStringList mine = transcriber->pending();
+        mine.removeIf([&](const QString &p) { return before.contains(p); });
         QPointer<Transcriber> watched(transcriber);
+        if (queued == 0 || mine.isEmpty()) {
+            // Nothing to do (all transcribed already): done, whatever error
+            // the transcriber kept from an earlier file.
+            job.poll = [watched](Job &j) {
+                j.state = "done";
+                j.result = QJsonObject{{"lines", watched ? int(watched->sequenceTranscript().size()) : 0}};
+            };
+            return true;
+        }
         job.poll = [watched](Job &j) {
             if (!watched) {
                 j.state = "failed";
@@ -143,9 +157,9 @@ void builtIns()
             j.error = watched->lastError();
             j.result = QJsonObject{{"lines", int(watched->sequenceTranscript().size())}};
         };
-        job.onCancel = [watched] {
+        job.onCancel = [watched, mine] {
             if (watched)
-                watched->cancelAll();
+                watched->cancelPaths(mine);
         };
         return true;
     });
@@ -257,6 +271,11 @@ void builtIns()
         }
         if (QFileInfo::exists(output) && !args.value("overwrite").toBool()) {
             *error = output + " exists: pass \"overwrite\": true";
+            return false;
+        }
+        // The same in-app question export_run asks before replacing a file.
+        if (QFileInfo::exists(output) && context.confirm && !context.confirm("An agent wants to overwrite " + output + ".")) {
+            *error = "declined in the app";
             return false;
         }
         QString preset = args.value("preset").toString();
@@ -374,6 +393,9 @@ void builtIns()
             *error = "an auto zoom analysis is already running";
             return false;
         }
+        // ScreenTools applies the zooms when its analysis ends; it has no
+        // way to stop, so this job can't be cancelled.
+        job.cancellable = false;
         job.poll = [outcome, connection, watched, id, from](Job &j) {
             if (!watched) {
                 j.state = "failed";
@@ -550,6 +572,8 @@ bool cancel(int id)
     auto it = table().find(id);
     if (it == table().end() || it->state != "running")
         return false;
+    if (!it->cancellable)
+        return false;
     *it->cancelled = true;
     if (it->onCancel)
         it->onCancel();
@@ -560,7 +584,9 @@ bool cancel(int id)
 
 QJsonObject wait(int id, double timeoutSeconds, const std::function<bool(double, const QString &)> &progress)
 {
-    QDeadlineTimer deadline(qint64(timeoutSeconds * 1000));
+    // Negative or NaN meant "never expires": capped to an hour.
+    const double seconds = std::isfinite(timeoutSeconds) ? std::clamp(timeoutSeconds, 0.0, 3600.0) : 0.0;
+    QDeadlineTimer deadline(qint64(seconds * 1000));
     for (;;) {
         const QJsonObject o = status(id);
         if (o.isEmpty() || o.value("state").toString() != "running" || deadline.hasExpired())
