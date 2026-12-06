@@ -6,7 +6,8 @@ import A1Edit
 // right after a click on one), the scope that control is read on, drawn
 // over the Program picture. Each control has its graph (Waveform for
 // Contrast and Exposure, Vectorscope for Temperature, Balance and
-// Saturation...), picked again from the HUD's right-click menu. Waveforms
+// Saturation, a Texture graph of fine detail for Texture and
+// Sharpness...), picked again from the HUD's right-click menu. Waveforms
 // and parades show the frame's Min and Max levels, and Reference White on
 // HDR sequences; vectorscopes the hue angles. Anchored to the monitor's
 // corner, freeform (drag it), or along the bottom by the tools.
@@ -21,7 +22,7 @@ Item {
     readonly property var defaults: ({
         contrast: "waveform", pivot: "waveform", exposure: "waveform", black: "waveform", lumShift: "waveform",
         temperature: "vectorscope", tint: "vectorscope", balance: "vectorscope", saturation: "vectorscope",
-        satShift: "vectorscopeHls", hueShift: "vectorscopeHls", texture: "waveform", sharpness: "waveform"
+        satShift: "vectorscopeHls", hueShift: "vectorscopeHls", texture: "texture", textureRadius: "texture", textureThreshold: "texture", sharpness: "texture", sharpRadius: "texture", sharpThreshold: "texture"
     })
     readonly property string graph: (prefs.colorHudGraphs || {})[key] || defaults[key] || "waveform"
     readonly property bool roundGraph: graph.startsWith("vectorscope")
@@ -122,7 +123,8 @@ Item {
         Repeater {
             model: [{ id: "waveform", name: qsTr("Waveform (Luma)") }, { id: "waveformRgb", name: qsTr("Waveform (RGB)") },
                     { id: "parade", name: qsTr("Parade") }, { id: "vectorscope", name: qsTr("Vectorscope YUV") },
-                    { id: "vectorscopeHls", name: qsTr("Vectorscope HLS") }, { id: "histogram", name: qsTr("Histogram") }]
+                    { id: "vectorscopeHls", name: qsTr("Vectorscope HLS") }, { id: "histogram", name: qsTr("Histogram") },
+                    { id: "texture", name: qsTr("Texture") }]
             PMenuItem {
                 required property var modelData
                 text: modelData.name

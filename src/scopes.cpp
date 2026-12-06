@@ -236,6 +236,48 @@ void ScopeItem::weights(const QString &colorspace, float &kr, float &kb)
     }
 }
 
+QImage ScopeItem::texture(const QImage &frame, const Options &options)
+{
+    // The Texture HUD: how much fine detail each column holds. Each pixel's
+    // detail is its luma's difference from the mean of its four neighbours
+    // (a Laplacian), plotted like a waveform with no detail at the bottom
+    // and edges at the top, so Texture and Sharpness visibly lift the
+    // trace. One pass over two luma rows at a time.
+    if (frame.width() < 3 || frame.height() < 3)
+        return {};
+    const int w = frame.width(), h = frame.height(), rowsN = 256;
+    float kr, kb;
+    weights(options.colorspace, kr, kb);
+    const float kg = 1 - kr - kb;
+    std::vector<float> luma(size_t(w) * h);
+    for (int y = 0; y < h; ++y) {
+        const uchar *line = frame.constScanLine(y);
+        float *out = luma.data() + size_t(y) * w;
+        for (int x = 0; x < w; ++x)
+            out[x] = (kr * line[x * 4] + kg * line[x * 4 + 1] + kb * line[x * 4 + 2]) / 255.0f;
+    }
+    std::vector<int> counts(size_t(w) * rowsN, 0);
+    for (int y = 1; y < h - 1; ++y) {
+        const float *up = luma.data() + size_t(y - 1) * w, *at = up + w, *down = at + w;
+        for (int x = 1; x < w - 1; ++x) {
+            const float d = std::abs(at[x] - 0.25f * (at[x - 1] + at[x + 1] + up[x] + down[x]));
+            // 0..0.25 fills the height: a hard black-white edge is 0.25.
+            const int row = rowsN - 1 - std::min(rowsN - 1, int(d * 4 * (rowsN - 1) + 0.5f));
+            ++counts[size_t(row) * w + x];
+        }
+    }
+    QImage plot(w, rowsN, QImage::Format_RGB32);
+    const float scale = float(options.brightness) * 40.0f / std::max(1, h);
+    for (int y = 0; y < rowsN; ++y) {
+        QRgb *out = reinterpret_cast<QRgb *>(plot.scanLine(y));
+        for (int x = 0; x < w; ++x) {
+            const float v = glow(counts[size_t(y) * w + x], scale);
+            out[x] = qRgb(int(v * 255), int(v * 200), int(v * 120));
+        }
+    }
+    return plot;
+}
+
 QImage ScopeItem::waveform(const QImage &frame, bool rgb, double brightness)
 {
     Options options;
@@ -616,13 +658,15 @@ ScopeItem::Plot ScopeItem::compute(const Request &request)
         plot.options = built; // the labels name the columns drawn: Y Cb Cr here
     } else if (mode == "vectorscope" || mode == "vectorscopeHls") {
         plot.image = vectorscope(frame, mode == "vectorscopeHls", options);
+    } else if (mode == "texture") {
+        plot.image = texture(frame, options);
     } else {
         const QString type = mode == "waveformRgb" ? "rgb" : mode == "waveformYc" ? "yc"
                            : mode == "waveformYcNoChroma" ? "ycNoChroma" : "luma";
         plot.image = waveform(frame, type, options);
     }
     // The darkest and brightest luma, for the HUD's Min and Max lines.
-    if (options.minMax && !frame.isNull() && mode != "histogram" && mode != "vectorscope" && mode != "vectorscopeHls") {
+    if (options.minMax && !frame.isNull() && mode != "histogram" && mode != "texture" && mode != "vectorscope" && mode != "vectorscopeHls") {
         float kr, kb;
         weights(options.colorspace, kr, kb);
         const float kg = 1 - kr - kb;
@@ -971,6 +1015,25 @@ void ScopeItem::draw(QPainter *painter, const QRectF &bounds, const Plot &plot, 
     }
     const QRectF area = bounds.adjusted(30, 10, -34, -10);
     painter->drawImage(area, plot.image);
+    if (plot.mode == "texture") {
+        // Detail, not levels: quarter lines, flat at the bottom, edges on top.
+        QFont font = painter->font();
+        font.setPixelSize(9);
+        painter->setFont(font);
+        painter->save();
+        painter->setOpacity(plot.options.overlay);
+        for (int q = 0; q <= 4; ++q) {
+            const double y = area.bottom() - area.height() * q / 4;
+            painter->setPen(QPen(QColor(255, 255, 255, q % 2 ? 32 : 70), 1));
+            painter->drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+        }
+        painter->setPen(QColor(200, 200, 200, 170));
+        painter->drawText(QRectF(0, area.top() - 7, area.left() - 5, 14), Qt::AlignRight | Qt::AlignVCenter, QObject::tr("Edge"));
+        painter->drawText(QRectF(0, area.bottom() - 7, area.left() - 5, 14), Qt::AlignRight | Qt::AlignVCenter, QObject::tr("Flat"));
+        painter->drawText(QRectF(area.left() + 4, area.top() + 2, 80, 12), Qt::AlignLeft, QObject::tr("Texture"));
+        painter->restore();
+        return;
+    }
     paintGraticule(painter, area, plot, scale);
     if (plot.mode == "parade" || plot.mode == "paradeYuv") {
         painter->setPen(QPen(QColor(255, 255, 255, 50), 1));

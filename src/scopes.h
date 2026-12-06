@@ -243,6 +243,8 @@ public:
     static QImage parade(const QImage &frame, const Options &options);
     static QImage vectorscope(const QImage &frame, bool hls, const Options &options);
     static QVector<int> histogram(const QImage &frame, int channel, const QString &colorspace);
+    // Fine detail per column (Texture HUD): 256 high, no detail at the bottom.
+    static QImage texture(const QImage &frame, const Options &options);
 
 signals:
     void modeChanged();
