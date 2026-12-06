@@ -781,6 +781,10 @@ public:
     Q_INVOKABLE bool setKeyHandles(int id, int index, const QString &key, double frame, double inSpeed,
                                    double inInfluence, double outSpeed, double outInfluence);
     Q_INVOKABLE bool setKeySpatial(int id, int index, const QString &key, double frame, int spatial);
+    // The motion path's handle at the key at `frame` (the one leaving it when
+    // `outHandle`) to (x, y) in sequence pixels: the key turns Bezier, its
+    // other handle in line unless `broken`.
+    Q_INVOKABLE bool moveMotionHandle(int id, double frame, bool outHandle, double x, double y, bool broken);
     // Ctrl-click on a keyframe: Linear becomes Auto Bezier, anything else Linear.
     Q_INVOKABLE bool toggleKeyLinear(int id, int index, const QVariantList &keys, double frame);
     // Remove Effects: every effect that isn't intrinsic, from each clip.

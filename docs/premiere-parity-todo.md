@@ -77,7 +77,7 @@ Program Monitor
 - [x] A37 Rotate cursor outside the corners (curved arc, turned to each corner)
 - [x] A38 Crop handles
 - [x] A39 Transform effect box and anchor
-- [ ] A40 Motion path spatial Bezier handles
+- [x] A40 Motion path spatial Bezier handles
 Masks
 - [x] A41 Several masks per effect (Mask (2), (3)); up to four, a still one's coverage cached (4.1 to 0.001 ms a frame)
 - [x] A42 Mask buttons add a mask instead of replacing
@@ -95,7 +95,7 @@ Effect Controls
 - [x] A53 Effect header right-click menu
 - [x] A54 Cmd / Shift-click selects several effects (Delete and Copy take them all)
 - [x] A55 Stopwatch off asks before deleting keyframes
-- [ ] A56 Spatial Interpolation: Bezier
+- [x] A56 Spatial Interpolation: Bezier
 - [ ] A57 Rove Across Time
 - [x] A58 Motion: Anti-flicker Filter
 - [x] A59 Commands: Next / Previous Keyframe, Add / Remove Keyframe

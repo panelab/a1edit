@@ -1,5 +1,7 @@
 #include "timeline.h"
 
+#include <QPointF>
+
 #include <algorithm>
 #include <cmath>
 
@@ -101,6 +103,55 @@ bool Timeline::setKeySpatial(int id, int index, const QString &key, double frame
         if (target && state.editable(target->track))
             target->effects[index].params[key].setSpatial(time, spatial);
     });
+}
+
+bool Timeline::moveMotionHandle(int id, double frame, bool outHandle, double x, double y, bool broken)
+{
+    const Clip *clip = m_state.find(id);
+    int index = -1;
+    for (int i = 0; clip && i < clip->effects.size(); ++i)
+        if (clip->effects[i].type == QLatin1String("motion"))
+            index = i;
+    if (index < 0)
+        return false;
+    const double time = clip->sourceAt(frame);
+    const Param px = clip->effects[index].params.value("x"), py = clip->effects[index].params.value("y");
+    const auto keyAt = [time](const Param &p) -> int {
+        for (int i = 0; i < p.keys.size(); ++i)
+            if (std::abs(p.keys[i].time - time) < 0.5)
+                return i;
+        return -1;
+    };
+    const int ix = keyAt(px), iy = keyAt(py);
+    if (ix < 0 || iy < 0)
+        return false;
+    // The handles as they stand (auto ones worked out), in sequence pixels
+    // from the key.
+    const auto current = [](const Param &p, int i, bool out) {
+        const Keyframe &k = p.keys[i];
+        if (k.spatial == 3)
+            return out ? k.spatialOut : k.spatialIn;
+        const double a = p.autoSpatialOut(i);
+        return out ? a : -a;
+    };
+    const QPointF key(px.keys[ix].value, py.keys[iy].value);
+    const QPointF moved = QPointF(x - m_state.width / 2.0, y - m_state.height / 2.0) - key;
+    QPointF other(current(px, ix, !outHandle), current(py, iy, !outHandle));
+    // In line: the other handle points the opposite way, keeping its
+    // length; with Alt they go apart.
+    if (!broken) {
+        const double len = std::hypot(moved.x(), moved.y()), keep = std::hypot(other.x(), other.y());
+        if (len > 1e-9)
+            other = -moved / len * keep;
+    }
+    const QPointF in = outHandle ? other : moved, out = outHandle ? moved : other;
+    return editWith(tr("Motion Path"), [&](TimelineState &state) {
+        Clip *target = state.find(id);
+        if (!target || !state.editable(target->track))
+            return;
+        target->effects[index].params["x"].setSpatialHandles(time, in.x(), out.x());
+        target->effects[index].params["y"].setSpatialHandles(time, in.y(), out.y());
+    }, QString("motionHandle:%1:%2").arg(id).arg(frame));
 }
 
 bool Timeline::toggleKeyLinear(int id, int index, const QVariantList &keys, double frame)
