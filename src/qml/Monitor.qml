@@ -49,6 +49,17 @@ Item {
         Ui.recentSources = []
         session.loadSource("")
     }
+    // Zooms the picture keeping the frame point under (x, y) (in the view)
+    // where it is, as the timeline zooms about the pointer: the frame sits
+    // centred plus view.pan (ProgramView::frameRect).
+    function zoomAbout(x, y, from, to) {
+        const p = view.mapFromItem(pictureArea, x, y)
+        const cx = view.width / 2 + (view.zoom > 0 ? view.pan.x : 0)
+        const cy = view.height / 2 + (view.zoom > 0 ? view.pan.y : 0)
+        const k = to / Math.max(1e-6, from)
+        view.pan = Qt.point(p.x - view.width / 2 - (p.x - cx) * k, p.y - view.height / 2 - (p.y - cy) * k)
+        view.zoom = to
+    }
     // Nudge Selected Object: the selected clip's Motion position, in pixels.
     function nudgeMotion(dx, dy) {
         if (isSource)
@@ -58,6 +69,9 @@ Item {
             return false
         if (dx) overlay.set("x", overlay.bounds.x + dx)
         if (dy) overlay.set("y", overlay.bounds.y + dy)
+        // Lands now and lets the box follow the clip again (live stayed set,
+        // so an Undo left the box at the nudged spot).
+        overlay.finish()
         return true
     }
     // Shape and Vertical Type tools: a layer at a point of the picture (and
@@ -558,8 +572,11 @@ Item {
                 id: penPreview
                 objectName: "penPreview"
                 z: 7
-                anchors.fill: parent
+                // 1 x 1 while hidden: a Canvas repaints on every resize, shown or not.
+                width: visible ? parent.width : 1
+                height: visible ? parent.height : 1
                 visible: monitor.penPoints.length > 0
+                onVisibleChanged: if (visible) requestPaint()
                 Connections { target: monitor; function onPenPointsChanged() { penPreview.requestPaint() } }
                 onPaint: {
                     const ctx = getContext("2d")
@@ -607,6 +624,7 @@ Item {
                 border.width: 1
             }
             MouseArea {
+                id: pictureArea
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                 // Zoomed in, the picture pans with the Hand tool or a
@@ -625,7 +643,13 @@ Item {
                     target: null
                     property real startZoom: 1
                     onActiveChanged: if (active) startZoom = view.zoom > 0 ? view.zoom : view.frameRect.height / Math.max(1, timeline.frameHeight)
-                    onActiveScaleChanged: if (active) view.zoom = Math.max(0.05, Math.min(8, startZoom * activeScale))
+                    // About the pinch's centre, as the wheel zooms about the pointer.
+                    onActiveScaleChanged: {
+                        if (!active)
+                            return
+                        const current = view.zoom > 0 ? view.zoom : view.frameRect.height / Math.max(1, timeline.frameHeight)
+                        monitor.zoomAbout(centroid.position.x, centroid.position.y, current, Math.max(0.05, Math.min(8, startZoom * activeScale)))
+                    }
                 }
                 onPressed: (event) => {
                     monitor.activate()
@@ -790,7 +814,13 @@ Item {
                     // A click without a drag makes the default size.
                     monitor.placeLayer("shape", { shape: shape }, r.x, r.y, r.width > 4 ? r.width : 0, r.height > 4 ? r.height : 0)
                 }
-                onCanceled: if (mediaDragging) { mediaDragging = false; Ui.endMediaDrag() }
+                onCanceled: {
+                    if (mediaDragging) { mediaDragging = false; Ui.endMediaDrag() }
+                    // An interrupted shape drag or Pen pull leaves nothing behind.
+                    monitor.shapeDraw = Qt.rect(-1, -1, 0, 0)
+                    monitor.penDragging = false
+                    maskOverlay.penPulling = false
+                }
                 onDoubleClicked: (event) => {
                     // Double-click ends the Pen's outline.
                     if (Ui.tool === "pen" && !monitor.isSource) {
@@ -807,7 +837,8 @@ Item {
                 onWheel: (wheel) => {
                     if (wheel.modifiers & (Qt.ControlModifier | Qt.AltModifier)) {
                         const current = view.zoom > 0 ? view.zoom : view.frameRect.height / timeline.frameHeight
-                        view.zoom = Math.max(0.05, Math.min(8, current * (wheel.angleDelta.y > 0 ? 1.2 : 1 / 1.2)))
+                        const next = Math.max(0.05, Math.min(8, current * (wheel.angleDelta.y > 0 ? 1.2 : 1 / 1.2)))
+                        monitor.zoomAbout(wheel.x, wheel.y, current, next)
                     } else if (view.zoom > 0 && (wheel.pixelDelta.x !== 0 || wheel.pixelDelta.y !== 0)) {
                         // A trackpad swipe pans the zoomed picture.
                         view.pan = Qt.point(view.pan.x + wheel.pixelDelta.x, view.pan.y + wheel.pixelDelta.y)
@@ -1046,7 +1077,10 @@ Item {
                     anchors.bottomMargin: 30
                     fillMode: Image.PreserveAspectFit
                     cache: false
-                    source: Ui.referenceFrame !== "" ? "file://" + Ui.referenceFrame + "?" + Ui.referenceAt : ""
+                    // A 4K still decoded off the GUI thread, at the size shown.
+                    asynchronous: true
+                    sourceSize: Qt.size(Math.max(1, width * Ui.devicePixelRatio), Math.max(1, height * Ui.devicePixelRatio))
+                    source: Ui.referenceFrame !== "" ? (Ui.referenceFrame.startsWith("/") ? "file://" : "file:///") + Ui.referenceFrame + "?" + Ui.referenceAt : ""
                 }
                 Text {
                     anchors.centerIn: parent
@@ -1096,8 +1130,12 @@ Item {
                     anchors.margins: 4
                     columns: multicamView.columns
                     spacing: 4
+                    // Keyed by angle: each refresh (four times a second while
+                    // playing) updates the tiles in place instead of making
+                    // every tile and its thumbnail again.
+                    KeyedListModel { id: angleModel; keyProperty: "angle"; values: multicamView.angles }
                     Repeater {
-                        model: multicamView.angles
+                        model: angleModel
                         Rectangle {
                             required property var modelData
                             width: (parent.width - (multicamView.columns - 1) * 4) / multicamView.columns
@@ -1110,6 +1148,7 @@ Item {
                                 anchors.margins: 2
                                 fillMode: Image.PreserveAspectFit
                                 asynchronous: true
+                                retainWhileLoading: true
                                 cache: false
                                 source: modelData.us >= 0 ? "image://thumb/" + Math.round(modelData.us / 40000) * 40000 + "/" + encodeURIComponent(modelData.path) : ""
                             }
@@ -1736,6 +1775,8 @@ Item {
                                                              startY + timeline.frameHeight / 2 + (p.y - start.y) / motionPath.s)
                             }
                             onReleased: motionPath.finishDrag()
+                            // A drag that loses its grab drops the dragged key, not moves it later.
+                            onCanceled: motionPath.dragFrame = -1
                             onDoubleClicked: program.seek(Math.round(keyHandle.modelData.frame))
                         }
                     }
@@ -3217,6 +3258,17 @@ Item {
                     liveEdit.flush()
                     live = ({})
                     guideLayer.endMotion()
+                    if (inGesture) {
+                        inGesture = false
+                        timeline.endGesture()
+                    }
+                }
+                property bool inGesture: false
+                function beginDrag() {
+                    if (!inGesture) {
+                        inGesture = true
+                        timeline.beginGesture()
+                    }
                 }
 
                 Rectangle {
@@ -3234,6 +3286,7 @@ Item {
                     property real startX
                     property real startY
                     onPressed: (event) => {
+                        overlay.beginDrag() // one drag, one undo step, however long it pauses
                         monitor.activate()
                         start = mapToItem(monitor, event.x, event.y)
                         startX = overlay.bounds.x
@@ -3305,6 +3358,7 @@ Item {
                             }
                             preventStealing: true
                             onPressed: (event) => {
+                                overlay.beginDrag() // one drag, one undo step, however long it pauses
                                 const p = mapToItem(monitor, event.x, event.y)
                                 startDistance = Math.max(1, distance(p))
                                 startAlong = Math.max(1, along(p))
@@ -3352,6 +3406,7 @@ Item {
                             return Math.atan2(p.y - c.y, p.x - c.x) * 180 / Math.PI
                         }
                         onPressed: (event) => {
+                            overlay.beginDrag() // one drag, one undo step, however long it pauses
                             startAngle = angle(mapToItem(monitor, event.x, event.y))
                             startRotation = overlay.bounds.rotation
                         }
@@ -3405,6 +3460,7 @@ Item {
                         ToolTip.delay: 600
                         ToolTip.text: qsTr("Drag to rotate")
                         onPressed: (event) => {
+                            overlay.beginDrag() // one drag, one undo step, however long it pauses
                             monitor.activate()
                             startAngle = angle(mapToItem(monitor, event.x, event.y))
                             startRotation = overlay.bounds.rotation
@@ -3599,7 +3655,10 @@ Item {
                     monitor.setZoom(t === "fit" || !(v > 0) ? 0 : Math.max(0.05, Math.min(8, v / 100)))
                     editText = Qt.binding(() => view.zoom > 0 ? Math.round(view.zoom * 100) + "%" : qsTr("Fit"))
                     monitor.activate()
+                    // The keyboard back to the monitor, so J/K/L and Space work again.
+                    monitor.forceActiveFocus()
                 }
+                onEscaped: { monitor.activate(); monitor.forceActiveFocus() }
                 MouseArea {
                     anchors { fill: parent; rightMargin: 24 }
                     z: 2 // over the text field, which takes clicks only while editing
