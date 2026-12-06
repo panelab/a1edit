@@ -985,6 +985,9 @@ public:
     Q_INVOKABLE QString clipKind(int id) const { const Clip *c = m_state.find(id); return c ? c->kind : QString(); }
     Q_INVOKABLE QString clipPath(int id) const { const Clip *c = m_state.find(id); return c ? c->path : QString(); }
     Q_INVOKABLE QVariantList effectCatalog() const;
+    // Every transition, in the Effects panel's order: {type, name, video,
+    // category, listed}. Lighter than effectCatalog() for name lookups.
+    Q_INVOKABLE QVariantList transitionCatalog() const;
     // Audio Plug-in Manager: scans the plug-in folders (`extra` first) for
     // LADSPA plug-ins and adds new ones to the catalog; returns how many
     // were new. audioPlugins lists every one found: {type, name, maker, file, channels}.

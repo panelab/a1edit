@@ -13516,7 +13516,26 @@ private slots:
                 QVERIFY2(share < 0.03, qPrintable(QString("%1 at %2: %3 of the pixels differ").arg(info.type).arg(t).arg(share)));
             }
         }
-        QCOMPARE(checked, 42);
+        QCOMPARE(checked, 106);
+        // A1EDIT_BENCH: every modern transition's software frame at 1080p,
+        // the slowest first (the GPU runs the same lines as one draw).
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            const QImage bigA = red.scaled(1920, 1080), bigB = blue.scaled(1920, 1080);
+            QList<QPair<double, QString>> costs;
+            for (const transitions::Info &info : transitions::all()) {
+                if (!transitions::isModern(info.type))
+                    continue;
+                const transitions::Params params = transitions::paramsFor(info.type, {}, 0.5);
+                QElapsedTimer timer;
+                timer.start();
+                for (int i = 0; i < 3; ++i)
+                    transitions::render(bigA, bigB, params, QSizeF(1920, 1080));
+                costs.append({timer.nsecsElapsed() / 3e6, info.type});
+            }
+            std::sort(costs.begin(), costs.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+            for (const auto &[ms, type] : costs)
+                qInfo("transition %s: %.1f ms per 1080p frame on the CPU", qPrintable(type), ms);
+        }
         target.reset();
         pass.reset();
         texture.reset();

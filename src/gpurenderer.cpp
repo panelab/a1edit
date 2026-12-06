@@ -20,7 +20,7 @@ constexpr int kBlendAccumulate = 9; // adds color and alpha: motion blur's sampl
 struct alignas(16) TransitionUniforms {
     float mvp[16];
     float model[16];
-    float values[32];
+    float values[36];
 };
 
 QShader loadShader(const QString &name)
