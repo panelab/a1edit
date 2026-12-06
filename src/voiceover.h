@@ -33,6 +33,8 @@ class VoiceOver : public QObject {
     Q_PROPERTY(qint64 startFrame READ startFrame NOTIFY recordingChanged)
     // A punch-in take's Out, where its clip will end; -1 otherwise.
     Q_PROPERTY(qint64 punchOut READ punchOut NOTIFY recordingChanged)
+    // The take's file name ("Voice-over 21.wav"), for its clip on the timeline as it records.
+    Q_PROPERTY(QString takeName READ takeName NOTIFY recordingChanged)
     // A tone from a timer instead of a device (A1EDIT_FAKE_MIC=1 sets it):
     // takes record and land the same way on a machine without a microphone.
     Q_PROPERTY(bool fakeInput READ fakeInput WRITE setFakeInput NOTIFY recordingChanged)
@@ -41,6 +43,8 @@ class VoiceOver : public QObject {
     // The audio track whose header R button is lit (-1 for none): the
     // microphone buttons record onto it, and its meter shows the input.
     Q_PROPERTY(int armedTrack READ armedTrack WRITE setArmedTrack NOTIFY armedTrackChanged)
+    // macOS's microphone prompt is up: a take waits for the answer.
+    Q_PROPERTY(bool askingMicrophone READ askingMicrophone NOTIFY askingMicrophoneChanged)
 
 public:
     explicit VoiceOver(QObject *parent = nullptr);
@@ -50,12 +54,20 @@ public:
     int track() const { return m_track; }
     qint64 startFrame() const { return m_punchIn >= 0 ? m_punchIn : m_frame; }
     qint64 punchOut() const { return m_punchOut; }
+    QString takeName() const { return m_path.section(QLatin1Char('/'), -1); }
     bool fakeInput() const { return m_fake; }
     void setFakeInput(bool on);
     double level() const { return m_level; } // linear peak, decaying
     bool metering() const { return m_metering; }
     void setMetering(bool on);
     int armedTrack() const { return m_armed; }
+    bool askingMicrophone() const { return m_asking; }
+    // 0 allowed (or nothing to ask: the fake input, no permission API),
+    // 1 not asked yet, 2 refused.
+    Q_INVOKABLE int microphoneAccess() const;
+    // Asks once if not asked yet (microphoneAnswered follows); refused, it
+    // says where to allow it.
+    Q_INVOKABLE void requestMicrophone();
     void setArmedTrack(int track);
     // Audio Hardware > Default Input; empty is the system's.
     void setInputDevice(const QByteArray &id);
@@ -101,6 +113,8 @@ signals:
     void levelChanged();
     void meteringChanged();
     void armedTrackChanged();
+    void askingMicrophoneChanged();
+    void microphoneAnswered(bool allowed);
     // The take, ready to import and place.
     void recorded(const QString &path, int track, qint64 frame);
     // A punch-in take: the file began at sequence frame `frame` and runs

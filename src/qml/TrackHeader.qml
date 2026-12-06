@@ -681,15 +681,28 @@ Rectangle {
             readonly property int target: voiceOver.armedTrack >= 0 ? voiceOver.armedTrack : header.track.index
             readonly property bool live: voiceOver.recording && voiceOver.track === header.track.index
             readonly property bool counting: !!recorder && recorder.waiting && recorder.pendingTrack === header.track.index
+            // Waiting on macOS's microphone prompt: the microphone in amber.
+            readonly property bool asking: !!recorder && recorder.asking && recorder.askingTrack === header.track.index
             // Recording (or counting down to it), the microphone turns into
-            // a red Stop square, as Premiere's does.
+            // a red Stop square, as Premiere's does; while it records the
+            // square pulses, so a take running is plain at a glance.
             icon: live || counting ? "stop" : "mic"
             iconSize: live || counting ? 13 : 15
             implicitWidth: 22
-            tint: live || counting ? Style.danger : Style.text
+            tint: live || counting ? Style.danger : asking ? "#e0a030" : Style.text
+            opacity: live ? 0.55 + 0.45 * pulse.value : 1
             tip: live ? qsTr("Stop Voice-over Recording")
                  : counting ? qsTr("Cancel Voice-over Recording")
+                 : asking ? qsTr("Waiting for microphone access (click to cancel)")
                  : qsTr("Voice-over Record (right-click for Voice-Over Record Settings)")
+            QtObject { id: pulse; property real value: 1 }
+            SequentialAnimation {
+                running: parent.live
+                loops: Animation.Infinite
+                onStopped: pulse.value = 1
+                NumberAnimation { target: pulse; property: "value"; to: 0; duration: 500; easing.type: Easing.InOutSine }
+                NumberAnimation { target: pulse; property: "value"; to: 1; duration: 500; easing.type: Easing.InOutSine }
+            }
             onClicked: if (recorder) recorder.toggle(target)
             onRightClicked: if (Ui.voiceOverSettings) Ui.voiceOverSettings.open()
         }

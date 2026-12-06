@@ -25,7 +25,74 @@ Menu {
         }
         return w
     }
-    implicitWidth: Math.max(minWidth, Math.min(maxWidth, widestRow + leftPadding + rightPadding))
+    // Whether any row needs the check column or the submenu arrow's: each
+    // row lays out to them, so one menu's labels and arrows line up. As
+    // macOS does, the check column is there only while a row shows a check
+    // (or an icon), not for a checkable row that's off.
+    readonly property bool hasChecks: {
+        if (!measured)
+            return false
+        for (let i = 0; i < count; ++i) {
+            const row = itemAt(i)
+            if (row && row.visible && ((row.checkable && row.checked) || row.iconName))
+                return true
+        }
+        return false
+    }
+    readonly property bool hasSubmenus: {
+        if (!measured)
+            return false
+        for (let i = 0; i < count; ++i) {
+            const row = itemAt(i)
+            if (row && row.visible && row.subMenu)
+                return true
+        }
+        return false
+    }
+    implicitWidth: Math.max(minWidth, Math.min(maxWidth, widestRow + leftPadding + rightPadding), searchable ? 260 : 0)
+    // A long menu (an effect slot's, with its submenus) opens with a search
+    // field that has the keyboard: typing lists the commands from the menu
+    // and its submenus that match, with where each lives; Up and Down move,
+    // Enter runs one, Escape clears then closes.
+    property var leaves: []
+    property bool isSubmenu: false // set by the menu it opens from
+    readonly property bool searchable: leaves.length > 20
+    property string query: ""
+    readonly property string needle: query.trim().toLowerCase()
+    readonly property var results: needle === "" ? [] : leaves.filter(l => (l.label + " " + l.path).toLowerCase().indexOf(needle) >= 0).slice(0, 200)
+    property int resultIndex: 0
+    onResultsChanged: resultIndex = 0
+    function collectLeaves(m, path, out) {
+        for (let i = 0; i < m.count; ++i) {
+            const it = m.itemAt(i)
+            // A closed submenu's rows all read as hidden; only this menu's
+            // own visibility says anything.
+            if (!it || (path.length === 0 && it.visible === false))
+                continue
+            if (it.subMenu) {
+                if (it.subMenu.isSubmenu !== undefined)
+                    it.subMenu.isSubmenu = true
+                collectLeaves(it.subMenu, path.concat([it.subMenu.title]), out)
+            }
+            else if (typeof it.text === "string" && it.text !== "" && it.enabled !== false && it.triggered !== undefined)
+                out.push({ item: it, label: it.text.replace(/&/g, ""), path: path.join(" › ") })
+        }
+        return out
+    }
+    function runResult(index) {
+        const r = results[index]
+        if (!r)
+            return
+        const it = r.item
+        dismiss()
+        if (it.action)
+            it.action.trigger()
+        else {
+            if (it.checkable)
+                it.toggle()
+            it.triggered()
+        }
+    }
     // Never taller than the window, kept a few points inside it: a menu
     // longer than that (the timeline clip menu at 1389 px) used to be
     // shoved into the window's top-left corner with its last rows cut
@@ -65,6 +132,117 @@ Menu {
         // Arrow keys onto a row past the cut bring it into view.
         onCurrentIndexChanged: if (interactive && currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
         WheelScroller { enabled: rows.interactive }
+        header: menu.searchable ? searchHeader : null
+        Component {
+            id: searchHeader
+            Item {
+                width: rows.width
+                height: 32
+                PTextField {
+                    id: menuSearch
+                    objectName: "menuSearch"
+                    x: 2
+                    width: parent.width - 4
+                    height: 26
+                    placeholderText: qsTr("Search")
+                    text: menu.query
+                    onTextEdited: menu.query = text
+                    Component.onCompleted: Qt.callLater(() => { if (menu.opened) forceActiveFocus() })
+                    Connections { target: menu; function onOpened() { menuSearch.forceActiveFocus() } }
+                    Keys.onShortcutOverride: (event) => {
+                        if ([Qt.Key_Up, Qt.Key_Down, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Escape].includes(event.key))
+                            event.accepted = true
+                    }
+                    Keys.onPressed: (event) => {
+                        if (menu.needle === "") {
+                            // Nothing typed: the menu's own keys (arrows into its rows, Escape closes).
+                            if (event.key === Qt.Key_Escape) { menu.dismiss(); event.accepted = true }
+                            else if (event.key === Qt.Key_Down) { menu.currentIndex = 0; rows.forceActiveFocus(); event.accepted = true }
+                            return
+                        }
+                        if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
+                            menu.resultIndex = Math.max(0, Math.min(menu.results.length - 1, menu.resultIndex + (event.key === Qt.Key_Down ? 1 : -1)))
+                            resultList.positionViewAtIndex(menu.resultIndex, ListView.Contain)
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                            menu.runResult(menu.resultIndex)
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_Escape) {
+                            menu.query = ""
+                            event.accepted = true
+                        }
+                    }
+                }
+            }
+        }
+        // The matches, over the rows while something is typed.
+        Rectangle {
+            objectName: "menuResults"
+            parent: rows
+            visible: menu.needle !== ""
+            y: menu.searchable ? 32 : 0
+            z: 20
+            width: rows.width
+            height: Math.max(menu.results.length > 0 ? 0 : Style.menuRow, rows.height - y)
+            color: Style.menu
+            Text {
+                visible: menu.results.length === 0
+                x: Style.menuLabelInset
+                height: Style.menuRow
+                verticalAlignment: Text.AlignVCenter
+                text: qsTr("No matches")
+                color: Style.menuDisabled
+                font.pixelSize: Style.menuFont
+            }
+            ListView {
+                id: resultList
+                anchors.fill: parent
+                clip: true
+                model: menu.results.length
+                boundsBehavior: Flickable.StopAtBounds
+                delegate: Rectangle {
+                    required property int index
+                    readonly property var entry: menu.results[index] || ({ label: "", path: "" })
+                    readonly property bool lit: index === menu.resultIndex
+                    width: ListView.view.width
+                    height: Style.menuRow
+                    radius: Style.menuRowRadius
+                    color: lit ? Style.accent : "transparent"
+                    // The command, and the submenu it lives in, dim at the right
+                    // (where a shortcut sits).
+                    Text {
+                        id: pathText
+                        anchors.right: parent.right
+                        anchors.rightMargin: Style.menuTrailInset
+                        height: parent.height
+                        width: Math.min(implicitWidth, parent.width * 0.45)
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideLeft
+                        textFormat: Text.PlainText
+                        text: entry.path
+                        color: lit ? Qt.rgba(1, 1, 1, 0.85) : Style.menuSecondary
+                        font.pixelSize: Style.menuFont
+                    }
+                    Text {
+                        x: Style.menuLabelInset
+                        width: pathText.x - x - 12
+                        height: parent.height
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                        text: entry.label
+                        color: lit ? "white" : Style.strong
+                        font.pixelSize: Style.menuFont
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onEntered: menu.resultIndex = index
+                        onClicked: menu.runResult(index)
+                    }
+                }
+            }
+        }
         // Moved onto the view itself (not its scrolling content) so they
         // stay put over the cut edges.
         Component.onCompleted: { upArrow.parent = rows; downArrow.parent = rows }
@@ -76,6 +254,13 @@ Menu {
     property bool counted: false
     onAboutToShow: {
         measured = true
+        query = ""
+        // Submenus have no search of their own: the top menu's covers them.
+        leaves = isSubmenu ? [] : collectLeaves(menu, [], [])
+        // Again once the show's other handlers have run: menus that add
+        // their submenus as they open (the mixer's effect slots) have them then.
+        if (!isSubmenu)
+            Qt.callLater(() => { if (menu.visible) menu.leaves = menu.collectLeaves(menu, [], []) })
         if (!counted) { counted = true; Ui.openMenus += 1 }
     }
     onAboutToHide: if (counted) { counted = false; Ui.openMenus = Math.max(0, Ui.openMenus - 1) }

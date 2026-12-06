@@ -9,6 +9,29 @@ ComboBox {
     id: box
     property var sections: []
     property bool boxed: true
+    // A long list (fonts, presets, devices) opens with a search field that
+    // has the keyboard: typing narrows the entries, Up and Down move among
+    // those left, Enter picks, Escape clears then closes.
+    property bool searchable: count > 12
+    property string query: ""
+    readonly property string needle: query.trim().toLowerCase()
+    function matches(i) { return needle === "" || String(textAt(i)).toLowerCase().indexOf(needle) >= 0 }
+    property int searchPick: -1 // the entry Enter picks while searching
+    function firstMatch(from, step) {
+        for (let i = from; i >= 0 && i < count; i += step)
+            if (matches(i))
+                return i
+        return -1
+    }
+    onNeedleChanged: searchPick = needle === "" ? -1 : firstMatch(0, 1)
+    function pickSearched() {
+        const i = searchPick >= 0 ? searchPick : firstMatch(0, 1)
+        if (i < 0)
+            return
+        currentIndex = i
+        activated(i)
+        popup.close()
+    }
     // A tooltip on hover, as Premiere names its dropdowns ("Select Zoom
     // Level"); made only once one is wanted.
     property string tip: ""
@@ -77,27 +100,31 @@ ComboBox {
         id: option
         required property int index
         required property var modelData
-        readonly property bool divided: box.sections.indexOf(index) >= 0
+        readonly property bool shown: box.matches(index)
+        readonly property bool divided: box.sections.indexOf(index) >= 0 && box.needle === ""
         readonly property bool current: box.currentIndex === index
         width: ListView.view ? ListView.view.width : box.width
-        height: box.rowHeight + (divided ? 7 : 0)
-        highlighted: box.highlightedIndex === index
+        visible: shown
+        height: shown ? box.rowHeight + (divided ? 11 : 0) : 0
+        highlighted: box.needle !== "" ? (box.searchPick === index || hovered) : box.highlightedIndex === index
         hoverEnabled: true
         padding: 0
         contentItem: Item {
-            Rectangle { visible: option.divided; y: 3; x: 4; width: parent.width - 8; height: 1; color: Style.menuSeparator }
+            // A divider as the menus draw theirs: 5 pt clear above and below,
+            // inset to the labels.
+            Rectangle { visible: option.divided; y: 5; x: Style.menuLabelInset; width: parent.width - 2 * Style.menuLabelInset; height: 1; color: Style.menuSeparator }
             Icon {
-                x: 8
-                y: (option.divided ? 7 : 0) + (box.rowHeight - height) / 2
+                x: 9
+                y: (option.divided ? 11 : 0) + (box.rowHeight - height) / 2
                 name: "check"
                 size: 12
                 color: option.highlighted ? "white" : Style.strong
                 visible: option.current
             }
             Text {
-                x: 26
-                y: option.divided ? 7 : 0
-                width: parent.width - x - 8
+                x: 28
+                y: option.divided ? 11 : 0
+                width: parent.width - x - Style.menuLabelInset
                 height: box.rowHeight
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
@@ -108,7 +135,7 @@ ComboBox {
             }
         }
         background: Rectangle {
-            y: option.divided ? 7 : 0
+            y: option.divided ? 11 : 0
             width: parent.width
             height: box.rowHeight
             radius: Style.menuRowRadius
@@ -129,7 +156,9 @@ ComboBox {
         onAboutToShow: {
             box.focusBefore = box.activeFocus ? null : box.Window.activeFocusItem
             box.forceActiveFocus()
+            box.query = ""
         }
+        onOpened: if (box.searchable) Qt.callLater(() => { const f = listLoader.item ? listLoader.item.searchField : null; if (f) f.forceActiveFocus() })
         onClosed: {
             const back = box.focusBefore
             box.focusBefore = null
@@ -146,7 +175,7 @@ ComboBox {
         // room below); a list longer than that scrolls.
         topMargin: 6
         bottomMargin: 6
-        implicitHeight: Math.min((listLoader.item ? listLoader.item.contentHeight : 0) + topPadding + bottomPadding, 520,
+        implicitHeight: Math.min((listLoader.item ? listLoader.item.contentHeight + listLoader.item.searchHeight : 0) + topPadding + bottomPadding, 520,
                                  Overlay.overlay ? Overlay.overlay.height - 12 : 520)
         // Opens straight away, the list built once per opening.
         enter: null
@@ -161,8 +190,53 @@ ComboBox {
         }
         Component {
             id: listComponent
+            Item {
+                id: listRoot
+                readonly property real contentHeight: list.contentHeight
+                readonly property real searchHeight: box.searchable ? 32 : 0
+                readonly property Item searchField: box.searchable ? search : null
+                PTextField {
+                    id: search
+                    objectName: "comboSearch"
+                    visible: box.searchable
+                    x: 2
+                    width: parent.width - 4
+                    height: 26
+                    placeholderText: qsTr("Search")
+                    text: box.query
+                    onTextEdited: box.query = text
+                    // Ahead of the app's shortcuts, as the list's own keys are.
+                    Keys.onShortcutOverride: (event) => {
+                        if ([Qt.Key_Up, Qt.Key_Down, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Escape, Qt.Key_PageUp, Qt.Key_PageDown].includes(event.key))
+                            event.accepted = true
+                    }
+                    Keys.onPressed: (event) => {
+                        if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
+                            const step = event.key === Qt.Key_Down ? 1 : -1
+                            const from = box.searchPick >= 0 ? box.searchPick + step : (step > 0 ? 0 : box.count - 1)
+                            const next = box.firstMatch(from, step)
+                            if (next >= 0) {
+                                box.searchPick = next
+                                list.positionViewAtIndex(next, ListView.Contain)
+                            }
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                            box.pickSearched()
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_Escape) {
+                            if (box.query !== "")
+                                box.query = ""
+                            else
+                                box.popup.close()
+                            event.accepted = true
+                        }
+                    }
+                }
             ListView {
                 id: list
+                y: listRoot.searchHeight
+                width: parent.width
+                height: parent.height - listRoot.searchHeight
                 // Same as PMenu: a list that fits never shifts under a swipe.
                 clip: true
                 interactive: contentHeight > height + 1
@@ -175,6 +249,7 @@ ComboBox {
                 onCountChanged: if (count > 0 && box.currentIndex >= 0) positionViewAtIndex(box.currentIndex, ListView.Contain)
                 WheelScroller { enabled: list.interactive }
                 ScrollBar.vertical: PScrollBar {}
+            }
             }
         }
         // As PMenu's sheet: concentric with the rows (5 plus the padding).

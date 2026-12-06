@@ -1,0 +1,16 @@
+[
+ {"wait": 1500},
+ {"eval": "const t = timeline.tracks.find(t => !t.video).index; timeline.setTrackEffect(t, 0, 'pitchShifterLegacy'); Ui.trackFxRequested(t, 0); Ui.transitionClipboard = { track: t, all: function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out } }; true"},
+ {"wait": 400},
+ {"eval": "const C = Ui.transitionClipboard; const ed = trackFxEditor; ed.x = win.x + 300; ed.y = win.y + 200; const s = C.all(ed.contentItem, o => o.objectName === 'fxSlider_pitch', [])[0]; C.slider = s; const at = v => { const p = s.mapToItem(null, s.leftPadding + (v - s.from) / (s.to - s.from) * s.availableWidth, s.height / 2); return [p.x + ed.x - win.x, p.y + ed.y - win.y] }; C.p0 = at(0); C.p3 = at(3); C.p6 = at(6); C.p9 = at(9); true"},
+ {"wait": 200},
+ {"press": "Ui.transitionClipboard.p0"},
+ {"move": "Ui.transitionClipboard.p3", "wait": 40},
+ {"move": "Ui.transitionClipboard.p6", "wait": 40},
+ {"check": "(() => { const C = Ui.transitionClipboard; const s = C.all(trackFxEditor.contentItem, o => o.objectName === 'fxSlider_pitch', [])[0]; return s === C.slider && s.pressed && Math.round(timeline.trackEffects(C.track, 0)[0].params.find(p => p.key === 'pitch').value) - 6 <= 1 && Math.round(timeline.trackEffects(C.track, 0)[0].params.find(p => p.key === 'pitch').value) >= 5 })()", "note": "mid-drag the same slider stays pressed and the effect follows the pointer"},
+ {"move": "Ui.transitionClipboard.p9", "wait": 40},
+ {"release": "Ui.transitionClipboard.p9"},
+ {"wait": 200},
+ {"check": "Math.abs(timeline.trackEffects(Ui.transitionClipboard.track, 0)[0].params.find(p => p.key === 'pitch').value - 9) <= 1", "note": "the drag lands where it was let go (it used to snap back after one step)"},
+ {"quit": 0}
+]

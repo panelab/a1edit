@@ -56,6 +56,8 @@
 #include "scopes.h"
 #include "collab.h"
 #include "keymap.h"
+#include "klipy.h"
+#include "openverse.h"
 #include "presetlibrary.h"
 #include "clipops.h"
 #include "motiontools.h"
@@ -374,6 +376,8 @@ int main(int argc, char *argv[])
     SequencePresets sequencePresets;
     // Voice-over takes land on their track at the frame recording began.
     VoiceOver voiceOver;
+    Klipy klipy; // the GIF search window's KLIPY client
+    Openverse openverse; // the Stock Audio and Stock Images panels
     QObject::connect(&voiceOver, &VoiceOver::recorded, &app, [&](const QString &path, int track, qint64 frame) {
         program.pause();
         if (pool.addNow(path))
@@ -814,6 +818,10 @@ int main(int argc, char *argv[])
     app.installEventFilter(&project);
     project.setBusyCheck([&] { return program.playing() || source.playing(); });
     QQmlApplicationEngine engine;
+    // Network images and media the interface loads say they're A1Edit
+    // (Openverse refuses generic clients).
+    AppNetworkFactory networkFactory;
+    engine.setNetworkAccessManagerFactory(&networkFactory);
     // Collect the script heap while idle after a drag (gesturewatch.h), not
     // when the next drag runs out of budget in its first frames. Skipped
     // while playing: a full collection would cost a frame or two there.
@@ -835,6 +843,8 @@ int main(int argc, char *argv[])
     context->setContextProperty("previews", PreviewCache::instance());
     context->setContextProperty("audioTap", AudioTap::instance());
     context->setContextProperty("voiceOver", &voiceOver);
+    context->setContextProperty("klipy", &klipy);
+    context->setContextProperty("openverse", &openverse);
     context->setContextProperty("keyWatch", keyWatch);
     context->setContextProperty("mediaPool", &pool);
     context->setContextProperty("timeline", &timeline);

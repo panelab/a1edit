@@ -39,6 +39,10 @@ void ScriptDriver::mouse(QEvent::Type type, QPointF at, Qt::MouseButton button, 
     if (QWindow *modal = QGuiApplication::modalWindow(); modal && modal != m_window
         && modal->geometry().contains(global.toPoint()))
         target = modal;
+    else // or a tool window of the main one under it (the Track Fx Editor)
+        for (QWindow *w : QGuiApplication::topLevelWindows())
+            if (w != m_window && w->isVisible() && w->transientParent() == m_window && w->geometry().contains(global.toPoint()))
+                target = w;
     const QPointF local = target->mapFromGlobal(global);
     QMouseEvent event(type, local, local, global, button, buttons, modifiers);
     QCoreApplication::sendEvent(target, &event);

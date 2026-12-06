@@ -225,7 +225,8 @@ QtObject {
     // workspace until it is reset, as in Premiere.
     readonly property var allPanels: ["source", "effectControls", "mixer", "clipMixer", "lumetri", "scopes", "program",
                                       "project", "effects", "graphics", "markers", "history", "text", "sound",
-                                      "info", "metadata", "events", "progress", "browser", "reference", "timecode", "properties", "templates", "colorManagement", "audioAnalysis", "search"]
+                                      "info", "metadata", "events", "progress", "browser", "reference", "timecode", "properties", "templates", "colorManagement", "audioAnalysis", "search",
+                                      "stockAudio", "stockImages"]
     readonly property var builtInWorkspaces: [
         { id: "editing", name: qsTr("Editing"),
           frames: { A: ["source", "effectControls", "mixer", "lumetri", "scopes"], B: ["program"], C: [],
@@ -552,6 +553,8 @@ QtObject {
         case "templates": return qsTr("Graphics Templates")
         case "colorManagement": return qsTr("Color Management")
         case "audioAnalysis": return qsTr("Audio Analysis")
+        case "stockAudio": return qsTr("Stock Audio")
+        case "stockImages": return qsTr("Stock Images")
         case "motion": return qsTr("Motion")
         case "imageEditor": return qsTr("Image Editor")
         case "production": return production.active ? qsTr("Production: %1").arg(production.name) : qsTr("Production")

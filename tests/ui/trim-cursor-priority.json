@@ -1,0 +1,29 @@
+[
+ {
+  "wait": 1500
+ },
+ {
+  "eval": "const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const id = timeline.clipAt(0, 30); const clip = all(timelinePanel, o => o.clipId === id && o.width > 20 && o.holdAt !== undefined, [])[0]; const edges = all(clip, o => o.head !== undefined && o.cursorKind !== undefined, []); const band = all(clip, o => o.objectName === '' && o.keys !== undefined && o.z === 5, [])[0]; Ui.transitionClipboard = { clip: clip, edges: edges, band: band }; true"
+ },
+ {
+  "check": "(() => { const C = Ui.transitionClipboard; return C.edges.length === 2 && C.edges[0].parent.parent.z > (C.band ? C.band.z : 5) })()",
+  "note": "the trim edges sit over the keyframe band, so a key or the band line at the edge can't take the trim cursor"
+ },
+ {
+  "check": "Ui.transitionClipboard.edges.every(e => e.cursorKind === 'trim')",
+  "note": "Selection tool edges show the trim bracket"
+ },
+ {
+  "eval": "prefs.set('timelineVideoFades', true); true"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "(() => { const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const C = Ui.transitionClipboard; const fin = all(C.clip, o => o.objectName === 'fadeIn', [])[0], fout = all(C.clip, o => o.objectName === 'fadeOut', [])[0]; const e = C.edges[0].width; return fin && fout && fin.visible && fin.x >= e && fout.x + fout.width <= C.clip.width - e })()",
+  "note": "fade handles sit inside the trim edges, so a trim started at the top of an edge trims"
+ },
+ {
+  "quit": 0
+ }
+]

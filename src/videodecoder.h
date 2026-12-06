@@ -133,6 +133,14 @@ public:
     // long way ahead), so a drag across long-GOP 4K stays live. The monitor
     // turns it off when the drag rests and shows the exact frame.
     void setDraft(bool on) { m_draft = on; }
+    // Paused or scrubbing: a hardware decoder hands frame() to a software
+    // twin (made on first use). Measured on 1080p60 H.264 with a 5 s GOP,
+    // VideoToolbox took 145 ms a step back and 1075 ms a jump, software 12
+    // and 81: every hardware seek restarts its pipeline, decodes every
+    // frame (it can't skip the unreferenced ones) and copies each back from
+    // the GPU. Playback goes on in software while it keeps up, then moves to
+    // the hardware decoder, which plays 4K for little CPU.
+    void setPreferSoftware(bool on);
 
     static AVPixelFormat pickFormat(AVCodecContext *context, const AVPixelFormat *formats);
 
@@ -213,6 +221,13 @@ private:
     bool m_refill = false;
     bool m_scrubCache = true;
     bool m_draft = false;
+    bool m_preferSoftware = false;
+    std::unique_ptr<VideoDecoder> m_soft;
+    // Playback started from a pause plays on in the twin, already at the
+    // frame (a hardware seek there cost a second and 30 dropped frames on
+    // long-GOP files), for as long as it keeps up; then hardware takes over.
+    bool m_softPlaying = false;
+    double m_softCostUs = 0; // the twin's decode time, smoothed
     void keepBehind(qint64 from, qint64 until);
     VideoFramePtr cachedBehind(qint64 us, qint64 *start) const;
 };

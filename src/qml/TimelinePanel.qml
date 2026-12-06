@@ -1636,30 +1636,160 @@ Item {
                         objectName: "liveTake"
                         readonly property int row: voiceOver.recording ? tl.tracks.findIndex(t => t.index === voiceOver.track) : -1
                         readonly property real frames: Math.max(0, (voiceOver.punchOut >= 0 ? Math.min(program.position, voiceOver.punchOut) : program.position) - voiceOver.startFrame)
-                        visible: row >= 0
+                        // Drawn as the clip it will land as, Premiere's way: the
+                        // audio label's body, the take's name on its tab and its
+                        // waveform filling in behind the playhead.
+                        readonly property color base: Style.labelColor(Style.defaultLabel("audio"), Style.audioClip)
+                        readonly property color tint: Qt.tint(Qt.lighter(base, 2.3), Qt.rgba(0.82, 0.9, 0.86, 0.38))
+                        // The input's peak for each frame recorded so far (mutated
+                        // in place; peakCount says how many there are).
+                        property var peaks: []
+                        property int peakCount: 0
+                        property real lastFrame: -1
+                        readonly property bool live: row >= 0
+                        onLiveChanged: { peaks = []; peakCount = 0; lastFrame = -1 }
+                        Connections {
+                            target: program
+                            enabled: liveTake.live
+                            function onPositionChanged() {
+                                const f = Math.floor(liveTake.frames)
+                                if (f <= liveTake.lastFrame)
+                                    return
+                                const level = Math.min(1, voiceOver.level)
+                                for (let i = Math.max(0, liveTake.lastFrame + 1); i <= f; ++i)
+                                    liveTake.peaks[i] = level
+                                liveTake.lastFrame = f
+                                liveTake.peakCount = f + 1
+                            }
+                        }
+                        visible: live
                         x: voiceOver.startFrame * tl.ppf
                         y: row >= 0 ? tl.rowY(row) + 1 : 0
                         width: Math.max(2, frames * tl.ppf)
                         height: row >= 0 ? tl.heightOf(row) - 2 : 0
-                        radius: 3
-                        color: Qt.rgba(0.42, 0.1, 0.09, 0.94)
-                        border.color: "#e0483e"
-                        border.width: 2
+                        radius: Math.min(3, theme.radius)
+                        color: base
+                        border.color: Qt.darker(base, 1.5)
+                        border.width: 1
                         clip: true
                         z: 46
-                        // The input level, rising from the bottom.
+                        readonly property real header: height >= 34 ? 15 : 0
+                        // The waveform in 256 px tiles: only the newest repaints as
+                        // the take grows, so a long take costs no more a frame
+                        // than a short one.
+                        Repeater {
+                            model: Math.ceil(liveTake.width / 256)
+                            Canvas {
+                                id: tile
+                                required property int index
+                                readonly property bool newest: index === Math.ceil(liveTake.width / 256) - 1
+                                x: index * 256
+                                y: liveTake.header
+                                width: 256
+                                height: liveTake.height - liveTake.header
+                                renderStrategy: Canvas.Cooperative
+                                property int drawn: -1
+                                Connections {
+                                    target: liveTake
+                                    enabled: tile.newest
+                                    function onPeakCountChanged() { tile.requestPaint() }
+                                }
+                                Connections { target: tl; function onPpfChanged() { tile.requestPaint() } }
+                                onPaint: {
+                                    const ctx = getContext("2d")
+                                    ctx.clearRect(0, 0, width, height)
+                                    ctx.fillStyle = liveTake.tint
+                                    const ppf = tl.ppf, mid = height / 2, half = Math.max(1, height / 2 - 2)
+                                    const first = Math.max(0, Math.floor(x / ppf)), last = Math.min(liveTake.peakCount - 1, Math.ceil((x + width) / ppf))
+                                    const step = Math.max(1, Math.floor(1 / ppf)) // frames per pixel when zoomed out
+                                    for (let f = first; f <= last; f += step) {
+                                        let p = 0
+                                        for (let k = f; k < f + step && k <= last; ++k)
+                                            p = Math.max(p, liveTake.peaks[k] || 0)
+                                        const h = Math.max(1, Math.sqrt(p) * half)
+                                        ctx.fillRect(f * ppf - x, mid - h, Math.max(1, ppf * step + 0.5), h * 2)
+                                    }
+                                }
+                            }
+                        }
+                        // The name on a tab of the label colour, as the landed clip's.
+                        Text {
+                            visible: liveTake.header > 0 && liveTake.width > 30
+                            x: 4
+                            y: 2
+                            leftPadding: 5
+                            rightPadding: 6
+                            width: Math.min(implicitWidth, liveTake.width - 22)
+                            elide: Text.ElideRight
+                            text: voiceOver.takeName
+                            color: "#101410"
+                            font.pixelSize: Style.body
+                            font.weight: Font.Medium
+                            Rectangle { z: -1; y: -1; width: parent.width; height: parent.height + 1; radius: 2; color: liveTake.tint }
+                        }
+                        // Recording: a red dot at the growing edge.
                         Rectangle {
-                            anchors.bottom: parent.bottom
+                            objectName: "liveTakeDot"
+                            visible: liveTake.width > 18
                             anchors.right: parent.right
-                            anchors.margins: 2
-                            width: Math.min(parent.width - 4, 6)
-                            height: (parent.height - 4) * Math.min(1, voiceOver.level)
-                            color: "#ff8a80"
+                            anchors.rightMargin: 6
+                            y: liveTake.header > 0 ? 4 : (liveTake.height - height) / 2
+                            width: 7; height: 7; radius: 3.5
+                            color: "#ff4136"
+                            SequentialAnimation on opacity {
+                                running: liveTake.live
+                                loops: Animation.Infinite
+                                NumberAnimation { to: 0.3; duration: 500; easing.type: Easing.InOutSine }
+                                NumberAnimation { to: 1; duration: 500; easing.type: Easing.InOutSine }
+                            }
+                        }
+                    }
+                    // The take's status where it's happening, on its track at
+                    // the playhead: waiting for the microphone, counting
+                    // down, then recording with its length. Outside the
+                    // live clip, so it reads from the first frame (the clip
+                    // starts 2 px wide and clipped its label).
+                    Rectangle {
+                        id: takeStatus
+                        objectName: "takeStatus"
+                        readonly property var recorder: Ui.voiceOverRecorder
+                        readonly property int track: recorder ? recorder.activeTrack : -1
+                        readonly property int row: track >= 0 ? tl.tracks.findIndex(t => t.index === track) : -1
+                        readonly property bool live: voiceOver.recording && !(recorder && recorder.waiting)
+                        // While it records the take shows as its clip (liveTake);
+                        // the tag is for waiting on the microphone and the countdown.
+                        visible: row >= 0 && !live
+                        x: Math.max(0, program.position * tl.ppf + 6)
+                        y: row >= 0 ? tl.rowY(row) + Math.max(2, (tl.heightOf(row) - height) / 2) : 0
+                        width: statusText.implicitWidth + 22
+                        height: 20
+                        radius: 10
+                        color: live ? "#c8372d" : Qt.rgba(0, 0, 0, 0.78)
+                        border.color: live ? "#ff8a80" : recorder && recorder.asking ? "#e0a030" : "#e0483e"
+                        border.width: 1
+                        z: 51
+                        Rectangle {
+                            x: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 7; height: 7; radius: 3.5
+                            color: takeStatus.live ? "white" : takeStatus.recorder && takeStatus.recorder.asking ? "#e0a030" : "#e0483e"
+                            SequentialAnimation on opacity {
+                                running: takeStatus.visible && takeStatus.live
+                                loops: Animation.Infinite
+                                onStopped: parent.opacity = 1
+                                NumberAnimation { to: 0.25; duration: 500; easing.type: Easing.InOutSine }
+                                NumberAnimation { to: 1; duration: 500; easing.type: Easing.InOutSine }
+                            }
                         }
                         Text {
-                            x: 6
-                            y: 3
-                            text: qsTr("● REC %1 · Space to stop").arg(timeline.timecode(Math.round(liveTake.frames)))
+                            id: statusText
+                            x: 19
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: !takeStatus.recorder ? ""
+                                  : takeStatus.recorder.asking ? qsTr("Waiting for microphone access…")
+                                  : takeStatus.live ? qsTr("REC %1 · Space to stop").arg(timeline.timecode(Math.round(liveTake.frames)))
+                                  : takeStatus.recorder.countdown > 0 ? qsTr("Recording in %1…").arg(takeStatus.recorder.countdown)
+                                  : qsTr("Starting…")
                             color: "white"
                             font.family: Style.font
                             font.pixelSize: Style.small

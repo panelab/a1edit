@@ -249,6 +249,13 @@ Window {
         if (!fx && visible)
             close()
     }
+    // The rows' model: only a different effect or row count rebuilds them.
+    readonly property int paramCount: fx ? fx.params.length : 0
+    readonly property var emptyParam: ({ key: "", label: "", value: 0, min: 0, max: 1, step: 1, decimals: 0, suffix: "",
+                                         choices: [], animatable: false })
+    // Whether a value can change with the playhead (keyframes on a clip's
+    // effect, automation on a track's): only then does playback refresh it.
+    readonly property bool followsPlayhead: !!fx && fx.params.some(p => p.animated === true || p.automated === true)
     function value(key) {
         const p = fx ? fx.params.find(p => p.key === key) : null
         return p ? p.value : 0
@@ -342,7 +349,9 @@ Window {
     onClosing: audioTap.track = -1
     Connections { target: timeline; function onChanged() { if (editor.visible) editor.refresh() } }
     // Keyframed and automated values follow the playhead.
-    Connections { target: program; function onPositionChanged() { if (editor.visible) editor.refresh() } }
+    // Only when one is: refreshing every frame of playback rebuilt the
+    // editor's bindings 30 times a second for values that don't move.
+    Connections { target: program; function onPositionChanged() { if (editor.visible && editor.followsPlayhead) editor.refresh() } }
     // 30 times a second: what one tick reads is cheap (a 120-band Goertzel
     // spectrum of 2048 samples, peak levels; under a millisecond).
     Timer {
@@ -1691,11 +1700,16 @@ Window {
                         elide: Text.ElideRight
                     }
                 }
+                // Keyed by the effect and its row count, rows reading their
+                // entry: a fresh params array each refresh (every edit, so
+                // every step of a drag) destroyed and rebuilt every row,
+                // the slider being dragged with it, so drags stuck.
                 Repeater {
-                    model: editor.fx ? editor.fx.params : []
+                    model: editor.paramCount
                     Item {
                         id: paramRow
-                        required property var modelData
+                        required property int index
+                        readonly property var modelData: editor.fx && editor.fx.params[index] ? editor.fx.params[index] : editor.emptyParam
                         width: rows.width
                         height: 26
                         // Right-click: Safe During Write (amber label when on).
