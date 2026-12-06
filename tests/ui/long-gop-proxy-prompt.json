@@ -3,7 +3,7 @@
   "wait": 1500
  },
  {
-  "eval": "const p = mediaPool.paths().find(x => x.endsWith('/b.mp4')); Ui.transitionClipboard = { p: p, gap: mediaPool.keyframeGap(p) }; win.proxyPromptInScripts = true; 'b.mp4 keyframe gap ' + Ui.transitionClipboard.gap"
+  "eval": "const p = mediaPool.paths().find(x => x.endsWith('/b.mp4')); Ui.transitionClipboard = { p: p, gap: mediaPool.keyframeGap(p) }; win.proxyPromptInScripts = true; prefs.set('mediaProxyPromptCost', 1); prefs.set('mediaProxyPromptSeconds', 1); Ui.transitionClipboard.cost = mediaPool.seekCost(p); Ui.transitionClipboard.dur = mediaPool.durationSeconds(p); 'b.mp4 gap ' + Ui.transitionClipboard.gap + ' cost ' + Ui.transitionClipboard.cost + ' dur ' + Ui.transitionClipboard.dur"
  },
  {
   "check": "Ui.transitionClipboard.gap > 2",
@@ -47,6 +47,16 @@
  },
  {
   "eval": "prefs.set('mediaProxyPrompt', true); ''"
+ },
+ {
+  "eval": "prefs.set('mediaProxyPromptCost', 150); prefs.set('mediaProxyPromptSeconds', 15); mediaPool.remove(Ui.transitionClipboard.p); mediaPool.importFiles([Ui.transitionClipboard.p]); ''"
+ },
+ {
+  "wait": 1500
+ },
+ {
+  "check": "!confirm.visible",
+  "note": "with the defaults, a small short clip (its gap long but cheap to decode, like a GIF from KLIPY) isn't asked about"
  },
  {
   "quit": 0
