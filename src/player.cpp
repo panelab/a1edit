@@ -533,11 +533,11 @@ qint64 Player::lastFrame() const
     return qMax<qint64>(0, m_state.duration() - 1);
 }
 
-void Player::requestRender()
+void Player::requestRender(qint64 frame)
 {
     {
         std::lock_guard lock(m_mutex);
-        m_wantFrame = m_position;
+        m_wantFrame = frame >= 0 ? frame : m_previewFrame >= 0 ? m_previewFrame : m_position;
         m_wantAt = std::chrono::steady_clock::now();
         m_wantScale = previewScale();
         m_wantPending = true;
@@ -645,6 +645,7 @@ void Player::renderLoop()
 
 void Player::seek(qint64 frame)
 {
+    m_previewFrame = -1;
     frame = qBound<qint64>(0, frame, qMax<qint64>(0, m_state.duration()));
     if (m_playing) {
         m_position = frame;
@@ -1099,6 +1100,33 @@ void Player::scrub(qint64 frame)
         m_sink->start(m_feed);
     }
     m_scrubIdle.start();
+}
+
+void Player::preview(qint64 frame)
+{
+    if (m_playing)
+        pause();
+    {
+        std::lock_guard lock(m_mutex);
+        m_draft = true;
+    }
+    m_draftIdle.start();
+    m_previewFrame = qBound<qint64>(0, frame, qMax<qint64>(0, m_state.duration()));
+    requestRender();
+}
+
+qint64 Player::shownFrame() const
+{
+    std::lock_guard lock(m_mutex);
+    return m_frame.frame;
+}
+
+void Player::endPreview()
+{
+    if (m_previewFrame < 0)
+        return;
+    m_previewFrame = -1;
+    requestRender();
 }
 
 void Player::scrubSample(qint64 sample)

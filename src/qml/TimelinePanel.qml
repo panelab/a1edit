@@ -443,10 +443,10 @@ Item {
     function trimPreview(clipItem, head, d) {
         const frame = head ? clipItem.start + d : clipItem.start + clipItem.length + d - 1
         if (prefs.timelineTrimComposite) {
-            if (trimReturn < 0)
-                trimReturn = program.position
-            program.pause()
-            program.scrub(Math.max(0, frame))
+            // The monitor shows the edit point; the playhead stays where it
+            // is and nothing sounds (it used to move there and scrub).
+            trimReturn = program.position
+            program.preview(Math.max(0, frame))
         } else if (clipItem.isVideo && clipItem.kind === "media") {
             const into = head ? d : clipItem.length + d - 1
             const us = clipItem.inUs + into * clipItem.usPerFrame * clipItem.speed
@@ -456,7 +456,7 @@ Item {
     function endTrimPreview() {
         Ui.trimFrame = ""
         if (trimReturn >= 0) {
-            program.seek(trimReturn)
+            program.endPreview()
             trimReturn = -1
         }
     }
