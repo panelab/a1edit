@@ -52,8 +52,16 @@ PDialog {
         tab = 0
         form = blank()
         nameField.text = qsTr("Sequence %1").arg(String(timeline.sequences.length + 1).padStart(2, "0"))
-        const families = sequencePresets.families
-        pick(families[0].presets[4])
+        // The usual HD preset; any preset, or the blank form, if the list was trimmed.
+        const all = (sequencePresets.families || []).reduce((out, fam) => out.concat(fam.presets || []), [])
+        const usual = all.find(p => p.name === "HD 1080p 30") || (((sequencePresets.families || [])[0] || {}).presets || [])[4] || all[0]
+        try {
+            if (usual)
+                pick(usual)
+        } catch (e) {
+            console.warn("SequenceDialog: default preset", e)
+            form = blank()
+        }
         open()
     }
     function openSettings() {
@@ -214,7 +222,14 @@ PDialog {
                         PButton {
                             text: qsTr("Delete Preset")
                             enabled: dialog.selected !== null && !!dialog.selected.custom
-                            onClicked: { sequencePresets.remove(dialog.selected.name); dialog.selected = null }
+                            onClicked: {
+                                const name = dialog.selected.name
+                                confirm.ask(qsTr("Delete preset “%1”?").arg(name), qsTr("This can't be undone."), qsTr("Delete"), () => {
+                                    sequencePresets.remove(name)
+                                    if (dialog.selected && dialog.selected.name === name)
+                                        dialog.selected = null
+                                })
+                            }
                         }
                         PButton {
                             text: qsTr("Import Presets…")
@@ -728,9 +743,13 @@ PDialog {
             onClicked: {
                 const f = dialog.form
                 if (dialog.settingsMode) {
+                    // The rename is its own (library) step, so it goes first;
+                    // the format and drop-frame then undo together, as one.
+                    timeline.renameSequence(timeline.activeSequence, nameField.text)
+                    timeline.beginGesture()
                     timeline.applySequenceSettings(f.width, f.height, f.fpsNum, f.fpsDen, f.settings, f.scaleMotion)
                     timeline.dropFrame = f.dropFrame
-                    timeline.renameSequence(timeline.activeSequence, nameField.text)
+                    timeline.endGesture()
                 } else {
                     timeline.newSequenceFrom({ name: nameField.text, width: f.width, height: f.height, fpsNum: f.fpsNum, fpsDen: f.fpsDen,
                                                dropFrame: f.dropFrame, settings: f.settings, videoTracks: f.videoTracks, audioTracks: f.audioTracks })

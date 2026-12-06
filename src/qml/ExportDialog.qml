@@ -135,7 +135,7 @@ PDialog {
     function sendToQueue() { exporter.enqueue(outputPath, presetId, rangeMode === "inout", settings(), timeline.activeName + " · " + outputPath.split("/").pop()) }
 
     function suggestedPath() {
-        const folder = StandardPaths.writableLocation(StandardPaths.MoviesLocation).toString().replace("file://", "")
+        const folder = Ui.localPath(StandardPaths.writableLocation(StandardPaths.MoviesLocation))
         return folder + "/" + timeline.activeName + "." + exporter.extensionFor(presetId)
     }
     function retarget() {
@@ -325,8 +325,11 @@ PDialog {
         const fromTemplate = templatePreset()
         if (fromTemplate && (presetName === "" || templatePresets.some(p => p.name === presetName)))
             applyPreset(fromTemplate)
-        refreshPreview()
+        // Last session's frame (maybe another sequence) is not shown; the
+        // render waits until the window is up (refreshPreview checks visible).
+        previewUrl = ""
     }
+    onVisibleChanged: if (visible) refreshPreview()
     onPresetIdChanged: refreshPreview()
 
     RowLayout {
@@ -403,7 +406,13 @@ PDialog {
                     icon: "close"
                     enabled: dialog.presetName !== "" && !dialog.builtIns.some(p => p.name === dialog.presetName)
                     tip: qsTr("Delete Preset")
-                    onClicked: { exporter.deletePreset(dialog.presetName); dialog.presetName = "" }
+                    onClicked: {
+                        const name = dialog.presetName
+                        confirm.ask(qsTr("Delete preset “%1”?").arg(name), qsTr("The preset file is removed; this can't be undone."), qsTr("Delete"), () => {
+                            exporter.deletePreset(name)
+                            if (dialog.presetName === name) dialog.presetName = ""
+                        })
+                    }
                 }
             }
             RowLayout {
@@ -1126,7 +1135,10 @@ PDialog {
                         PButton {
                             text: qsTr("Delete"); compact: true
                             enabled: dialog.metadataTemplate !== ""
-                            onClicked: dialog.deleteMetadataTemplate(dialog.metadataTemplate)
+                            onClicked: {
+                                const name = dialog.metadataTemplate
+                                confirm.ask(qsTr("Delete template “%1”?").arg(name), qsTr("This can't be undone."), qsTr("Delete"), () => dialog.deleteMetadataTemplate(name))
+                            }
                         }
                     }
                     Row2 { label: qsTr("Title"); visible: dialog.opts.metadata !== "none"; Field { key: "title" } }
@@ -1277,6 +1289,9 @@ PDialog {
             Label {
                 Layout.fillWidth: true
                 text: {
+                    // Not while closed: every length edit would re-run it.
+                    if (!dialog.visible)
+                        return ""
                     const s = exporter.summary(dialog.presetId, dialog.settings(), dialog.seconds)
                     const base = dialog.matchSequence && dialog.hasVideo ? timeline.formatText : ""
                     return [base, s].filter(x => x !== "").join("  ·  ") + "  ·  " + timeline.timecode(Math.round(dialog.seconds * timeline.fps))
@@ -1425,7 +1440,17 @@ PDialog {
         PButton {
             text: qsTr("Send to Media Encoder")
             enabled: timeline.duration > 0 && dialog.outputPath !== "" && dialog.presetId !== ""
-            onClicked: { dialog.sendToQueue(); toast.show(qsTr("Queued %1").arg(dialog.outputPath.split("/").pop())) }
+            onClicked: {
+                const path = dialog.outputPath
+                const queued = (exporter.queue || []).some(j => j.path === path && (j.status === "queued" || j.status === "running" || j.status === "waiting"))
+                const go = () => { dialog.sendToQueue(); toast.show(qsTr("Queued %1").arg(path.split("/").pop())) }
+                if (queued)
+                    confirm.ask(qsTr("Already in the queue"), qsTr("A queued export already writes %1. Queue another one to the same file?").arg(path), qsTr("Queue"), go)
+                else if (prefs.fileExists(path))
+                    confirm.ask(qsTr("Replace the existing file?"), path, qsTr("Queue"), go)
+                else
+                    go()
+            }
         },
         PButton {
             text: qsTr("Export")

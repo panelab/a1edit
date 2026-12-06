@@ -4,7 +4,8 @@ import QtQuick.Layouts
 
 // Preferences, laid out like Premiere's: categories on the left, settings
 // on the right, in Premiere's order. Every control writes straight to
-// `prefs`, which saves and reaches the engine at once.
+// `prefs`, which saves and reaches the engine at once; Cancel puts back
+// every key changed while the window was open.
 PDialog {
     id: dialog
     title: qsTr("Preferences")
@@ -24,6 +25,34 @@ PDialog {
         visible = true
     }
     function openNamed(name) { open(Math.max(0, keys.indexOf(name))) }
+
+    // Values as they were when the window opened, and the keys changed
+    // since.
+    property var snapshot: ({})
+    property var touched: ({})
+    function takeSnapshot() {
+        const snap = {}
+        for (const k of Object.keys(prefs)) {
+            const v = prefs[k]
+            if (typeof v !== "function")
+                snap[k] = v !== null && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v
+        }
+        snapshot = snap
+        touched = {}
+    }
+    function revert() {
+        const keys = Object.keys(touched)
+        touched = {}
+        for (const k of keys)
+            if (k in snapshot)
+                prefs.set(k, snapshot[k])
+    }
+    Connections {
+        target: prefs
+        enabled: dialog.visible
+        // (Layouts, recents and windows are written as you work, not here.)
+        function onChanged(key) { if (!/^(workspace|recent|window|last)/.test(key)) dialog.touched[key] = true }
+    }
 
     // Units shown for audio times (Project Settings > General > Audio
     // Display Format).
@@ -198,6 +227,8 @@ PDialog {
     Connections {
         target: dialog
         function onAboutToShow() {
+            dialog.takeSnapshot()
+            labelsPage.presetNames = prefs.labelPresets()
             dialog.query = ""
             prefSearch.text = ""
             dialog.indexPages()
@@ -707,7 +738,13 @@ PDialog {
                         list[index] = value
                         prefs.set(key, list.every(v => v === "") ? [] : list)
                     }
-                    property var presetNames: prefs.labelPresets()
+                    // Listed again on every open and after Import.
+                    property var presetNames: []
+                    Connections {
+                        target: prefs
+                        enabled: dialog.visible
+                        function onChanged(key) { if (key === "labelNames" || key === "labelColors") labelsPage.presetNames = prefs.labelPresets() }
+                    }
                     // Label Color Presets, with icon buttons as Premiere has.
                     RowLayout {
                         spacing: 8
@@ -716,10 +753,12 @@ PDialog {
                             id: labelPresetChoice
                             objectName: "labelPresetChoice"
                             Layout.preferredWidth: 200
-                            model: labelsPage.presetNames.length > 0 ? labelsPage.presetNames : [qsTr("Premiere Pro (built-in)")]
+                            // "(Custom)" first: the labels in use need not match any preset.
+                            model: [qsTr("(Current labels)")].concat(labelsPage.presetNames.length > 0 ? labelsPage.presetNames : [qsTr("Premiere Pro (built-in)")])
+                            currentIndex: 0
                             onActivated: (index) => {
-                                if (labelsPage.presetNames.length > 0)
-                                    prefs.loadLabelPreset(labelsPage.presetNames[index])
+                                if (index > 0 && labelsPage.presetNames.length > 0)
+                                    prefs.loadLabelPreset(labelsPage.presetNames[index - 1])
                             }
                         }
                         PButton {
@@ -732,10 +771,14 @@ PDialog {
                         PButton { text: qsTr("Import…"); onClicked: win.openFiles("labelPreset", qsTr("Import Label Color Preset"), false, qsTr("Label presets"), ["*.json"]) }
                         PButton {
                             text: qsTr("Delete")
-                            enabled: labelsPage.presetNames.length > 0
+                            enabled: labelsPage.presetNames.length > 0 && labelPresetChoice.currentIndex > 0
                             onClicked: {
-                                prefs.deleteLabelPreset(labelsPage.presetNames[labelPresetChoice.currentIndex])
-                                labelsPage.presetNames = prefs.labelPresets()
+                                const name = labelsPage.presetNames[labelPresetChoice.currentIndex - 1]
+                                confirm.ask(qsTr("Delete preset “%1”?").arg(name), qsTr("This can't be undone."), qsTr("Delete"), () => {
+                                    prefs.deleteLabelPreset(name)
+                                    labelsPage.presetNames = prefs.labelPresets()
+                                    labelPresetChoice.currentIndex = 0
+                                })
                             }
                         }
                         PButton { text: qsTr("Folder"); onClicked: Qt.openUrlExternally("file://" + prefs.labelPresetFolder()) }
@@ -799,7 +842,8 @@ PDialog {
                             PButton {
                                 Layout.topMargin: 10
                                 text: qsTr("Reset Labels")
-                                onClicked: prefs.resetKeys(["labelNames", "labelColors", "labelBin", "labelSequence", "labelVideo", "labelAudio", "labelMovie", "labelStill", "labelTitle", "labelAdjustment", "labelCaptions"])
+                                onClicked: confirm.ask(qsTr("Reset labels?"), qsTr("All label names and colours and the default labels go back to the built-in ones."), qsTr("Reset"),
+                                    () => prefs.resetKeys(["labelNames", "labelColors", "labelBin", "labelSequence", "labelVideo", "labelAudio", "labelMovie", "labelStill", "labelTitle", "labelAdjustment", "labelCaptions"]))
                             }
                         }
                     }
@@ -865,7 +909,12 @@ PDialog {
                         PButton {
                             text: qsTr("Delete")
                             enabled: proxyPresetBox.currentIndex > 0
-                            onClicked: prefs.set("mediaProxyPresets", proxyPresetBox.presets.filter((p, i) => i !== proxyPresetBox.currentIndex - 1))
+                            onClicked: {
+                                const at = proxyPresetBox.currentIndex - 1
+                                const p = proxyPresetBox.presets[at] || {}
+                                confirm.ask(qsTr("Delete preset “%1”?").arg(p.name || ""), "", qsTr("Delete"),
+                                    () => prefs.set("mediaProxyPresets", proxyPresetBox.presets.filter((q, i) => i !== at)))
+                            }
                         }
                     }
                     Row2 {
@@ -903,7 +952,11 @@ PDialog {
                         Layout.fillWidth: true
                         implicitHeight: 0
                         property int revision: 0
-                        readonly property var status: { revision; prefs.brawSdkPath; prefs.r3dSdkPath; return mediaPool.rawSdkStatus() }
+                        // Loads the SDKs (dlopen): only while the Media page is shown.
+                        readonly property var status: {
+                            revision; prefs.brawSdkPath; prefs.r3dSdkPath
+                            return dialog.visible && dialog.category === 9 ? mediaPool.rawSdkStatus() : ({})
+                        }
                     }
                     Row2 {
                         label: qsTr("Blackmagic RAW SDK:")
@@ -1319,7 +1372,7 @@ PDialog {
 
     footerLeft: PButton { text: qsTr("Reset…"); onClicked: { dialog.close(); resetDialog.open() } }
     buttons: [
-        PButton { text: qsTr("Cancel"); onClicked: dialog.close() },
+        PButton { text: qsTr("Cancel"); onClicked: { dialog.revert(); dialog.close() } },
         PButton { text: qsTr("OK"); primary: true; onClicked: dialog.close() }
     ]
 }
