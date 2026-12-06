@@ -223,6 +223,14 @@ Rectangle {
         PMenuSeparator {}
         PMenuItem { text: header.track.locked ? qsTr("Unlock Track") : qsTr("Lock Track"); onTriggered: timeline.setTrackFlag(header.track.index, "locked", !header.track.locked) }
         PMenuItem {
+            objectName: "styleOmitItem"
+            visible: header.track.video === true; height: visible ? implicitHeight : 0
+            text: qsTr("Omit from Sequence Style")
+            checkable: true
+            checked: header.track.styleOmit === true
+            onTriggered: timeline.setTrackFlag(header.track.index, "styleOmit", checked)
+        }
+        PMenuItem {
             objectName: "freezeTrackItem"
             visible: header.track.video === false
             enabled: header.track.frozen === true || (!clipOps.busy && header.track.kind !== "5.1" && header.track.kind !== "adaptive" && header.track.empty === false)

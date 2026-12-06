@@ -1368,7 +1368,7 @@ QVariantList Timeline::tracks() const
                                 {"locked", t.locked}, {"volume", t.volume}, {"pan", t.pan}, {"height", t.height},
                                 {"surroundY", t.surroundY}, {"center", t.center}, {"lfe", t.lfe},
                                 {"routes", [&t] { QVariantList r; for (int v : t.routes) r.append(v); return r; }()},
-                                {"syncLock", t.syncLock}, {"keyframes", t.keyframes}, {"empty", [&] {
+                                {"syncLock", t.syncLock}, {"styleOmit", t.styleOmit}, {"keyframes", t.keyframes}, {"empty", [&] {
                                      for (const Clip &clip : m_state.clips)
                                          if (clip.track == track)
                                              return false;
@@ -7886,6 +7886,10 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
             adjustmentAt = i;
             if (!shown.isEmpty())
                 shown = tr("Adjustment (%1)").arg(shown);
+        } else if (effect.type == "colorStyle") {
+            adjustmentAt = i;
+            if (!shown.isEmpty())
+                shown = tr("Style (%1)").arg(shown);
         }
         effectList.append(QVariantMap{{"index", i}, {"type", effect.type}, {"name", shown.isEmpty() ? def->name : shown},
                                       {"adjustment", effect.type == "colorMask" ? adjustmentAt : -1},

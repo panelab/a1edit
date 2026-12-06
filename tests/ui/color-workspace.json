@@ -9,6 +9,8 @@
  { "check": "Ui.transitionClipboard.find(colorPanel, 'colorDial_contrast') && Ui.transitionClipboard.find(colorPanel, 'colorDial_balance') && Ui.transitionClipboard.find(colorPanel, 'colorDial_hueShift') && Ui.transitionClipboard.find(colorPanel, 'colorDial_sharpness') && Ui.transitionClipboard.find(colorPanel, 'colorSwatch_5') && !Ui.transitionClipboard.find(colorPanel, 'colorSwatch_6')", "note": "Color & Contrast, Color Shift with five swatches, and Detail" },
 
  { "click": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(colorPanel, 'colorAdd_clip'))" },
+ { "wait": 200 },
+ { "click": "Ui.transitionClipboard.at(colorPanel.addMenu.itemAt(0))", "note": "+ > Adjust" },
  { "wait": 300 },
  { "check": "Ui.transitionClipboard.fx().filter(e => e.type === 'colorMode').map(e => e.name).join() === 'Adjustment (Adjust 1)' && timeline.undoText === 'Add Adjustment'", "note": "+ adds Adjust 1 to the clip under the playhead" },
  { "drag": "(() => { const p = Ui.transitionClipboard.at(Ui.transitionClipboard.find(colorPanel, 'colorDial_exposure')); return [p[0], p[1] - 10, p[0], p[1] - 70] })()" },
@@ -24,6 +26,8 @@
  { "check": "(() => { const p = Ui.transitionClipboard.fx().find(e => e.type === 'colorMode').params; return p.find(x => x.key === 'balanceX').value < -0.3 && timeline.undoText === 'Balance' })()", "note": "the Balance puck moves toward cyan" },
 
  { "click": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(colorPanel, 'colorAdd_clip'))" },
+ { "wait": 200 },
+ { "click": "Ui.transitionClipboard.at(colorPanel.addMenu.itemAt(0))", "note": "+ > Adjust" },
  { "wait": 300 },
  { "check": "Ui.transitionClipboard.fx().filter(e => e.type === 'colorMode').map(e => e.instance).join() === 'Adjust 1,Adjust 2' && colorPanel.current.instance === 'Adjust 2'", "note": "Adjust 2 joins it and is the one the dials edit" },
  { "drag": "(() => { const p = Ui.transitionClipboard.at(Ui.transitionClipboard.find(colorPanel, 'colorDial_contrast')); return [p[0], p[1] - 10, p[0], p[1] - 60] })()" },
@@ -103,6 +107,8 @@
  { "shot": "color-workspace-clip.png" },
 
  { "click": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(colorPanel, 'colorAdd_sequence'))" },
+ { "wait": 200 },
+ { "click": "Ui.transitionClipboard.at(colorPanel.addMenu.itemAt(0))", "note": "+ > Adjust" },
  { "wait": 300 },
  { "check": "colorPanel.scope === 'sequence' && timeline.clip(timeline.styleClipId).effects.map(e => e.instance).join() === 'Sequence Style 1' && timeline.undoText === 'Add Sequence Style'", "note": "+ under Sequence adds Sequence Style 1" },
  { "drag": "(() => { const p = Ui.transitionClipboard.at(Ui.transitionClipboard.find(colorPanel, 'colorDial_saturation')); return [p[0], p[1] - 10, p[0], p[1] + 200] })()" },

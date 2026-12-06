@@ -1683,6 +1683,12 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
         // Where each clip's layers start, for transitions::pairLayers().
         QVector<QPair<int, int>> starts;
         for (const int index : state->clipsOnTrack(track)) {
+            // Off this frame: no copies of master or group effects (the
+            // span doesn't depend on effects).
+            if (const Clip &stored = state->clips[index]; !stored.enabled || !clipSpan(*state, stored).active(frame)) {
+                starts.append({index, int(out->layers.size())});
+                continue;
+            }
             Clip masterScratch, colorScratch;
             const Clip &mastered = state->withMasterEffects(state->clips[index], masterScratch);
             // Keyframed colors (Effect::resolveColors): this frame's color in
@@ -1950,7 +1956,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
             // they stay in order.
             QVector<bool> adjustPass(clip.effects.size(), false);
             for (int i = 0, routed = 0; i < clip.effects.size(); ++i)
-                if (clip.effects[i].type == "colorMode" && clip.effects[i].enabled) {
+                if ((clip.effects[i].type == "colorMode" || clip.effects[i].type == "colorStyle") && clip.effects[i].enabled) {
                     if (!routed)
                         for (const int m : effects::adjustmentMasks(clip.effects, i))
                             routed |= clip.effects[m].enabled;
@@ -2062,13 +2068,57 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 } else if (effect.type == "colorMode" && effect.param("detailOn", time) >= 0.5) {
                     // Color Mode's Detail: Sharpness is the fine edges (a
                     // negative value softens them), Texture the mid-size
-                    // detail through a wide unsharp mask.
+                    // detail through a wide unsharp mask, each with its
+                    // Advanced Radius and Threshold.
                     const double sharpness = effect.param("sharpness", time);
-                    src.sharpen += float(sharpness > 0 ? sharpness * 0.6 : sharpness * 0.2);
+                    const double sharpThreshold = effect.param("sharpThreshold", time);
+                    if (sharpness != 0 && (sharpThreshold > 0 || std::abs(effect.param("sharpRadius", time) - 1) > 1e-6)
+                        && src.unsharpAmount == 0 && sharpness > 0) {
+                        src.unsharpAmount = float(sharpness * 1.5);
+                        src.unsharpRadius = float(effect.param("sharpRadius", time));
+                        src.unsharpThreshold = float(sharpThreshold * 0.25);
+                    } else {
+                        src.sharpen += float(sharpness > 0 ? sharpness * 0.6 : sharpness * 0.2);
+                    }
                     if (const double texture = effect.param("texture", time); texture != 0 && src.unsharpAmount == 0) {
                         src.unsharpAmount = float(texture > 0 ? texture * 1.2 : texture * 0.8);
-                        src.unsharpRadius = 4;
-                        src.unsharpThreshold = 0;
+                        src.unsharpRadius = float(effect.param("textureRadius", time));
+                        src.unsharpThreshold = float(effect.param("textureThreshold", time) * 0.25);
+                    }
+                } else if (effect.type == "colorStyle") {
+                    const QStringList modules = effect.strings.value("modules").toString().split(',', Qt::SkipEmptyParts);
+                    const auto on = [&](const char *m) { return modules.contains(QLatin1String(m)) && effect.param(QLatin1String(m) + "Mute", time) < 0.5; };
+                    if (on("detail")) {
+                        // Detail: Sharpness on the fine edges, Texture wider,
+                        // both by Radius and Threshold.
+                        const double sharpness = effect.param("dtSharpness", time), texture = effect.param("dtTexture", time);
+                        const double radius = effect.param("dtRadius", time), threshold = effect.param("dtThreshold", time);
+                        if (sharpness < 0)
+                            src.sharpen += float(sharpness * 0.2);
+                        else if (sharpness > 0 && src.unsharpAmount == 0) {
+                            src.unsharpAmount = float(sharpness * 1.5);
+                            src.unsharpRadius = float(radius);
+                            src.unsharpThreshold = float(threshold * 0.25);
+                        }
+                        if (texture != 0 && src.unsharpAmount == 0) {
+                            src.unsharpAmount = float(texture > 0 ? texture * 1.2 : texture * 0.8);
+                            src.unsharpRadius = float(radius * 4);
+                            src.unsharpThreshold = float(threshold * 0.25);
+                        }
+                    }
+                    if (on("vig") && effect.param("vigAmount", time) != 0) {
+                        c.active = true;
+                        c.styleVig = float(effect.param("vigAmount", time));
+                        c.styleVigX = float(effect.param("vigX", time) / 100);
+                        c.styleVigY = float(effect.param("vigY", time) / 100);
+                        c.styleVigAngle = float(qDegreesToRadians(effect.param("vigAngle", time)));
+                        c.styleVigAspect = float(effect.param("vigAspect", time));
+                        c.styleVigSize = float(effect.param("vigSize", time));
+                        c.styleVigFeather = float(effect.param("vigFeather", time));
+                        c.styleVigRound = float(effect.param("vigRoundness", time));
+                        c.styleVigColor = float(effect.param("vigColor", time));
+                        c.styleVigSoftness = float(effect.param("vigSoftness", time));
+                        c.styleVigOpacity = float(effect.param("vigOpacity", time) / 100);
                     }
                 } else if (effect.type == "mosaic") {
                     src.mosaicX = effect.param("horizontal", time);
@@ -3433,6 +3483,29 @@ float vignetteFactor(float u, float v, const ColorParams &c, float aspect = 16.0
     return c.vignette < 0 ? 1 + c.vignette * edge : 1 + c.vignette * edge; // positive brightens the edge
 }
 
+// Color Mode's Style Vignette at (u, v) (the shader's twin is in fx.frag):
+// the color after it.
+void styleVignette(float u, float v, const ColorParams &c, float frameAspect, float &r, float &g, float &b)
+{
+    if (c.styleVig == 0)
+        return;
+    float px = u - c.styleVigX, py = v - c.styleVigY;
+    px *= 1 + (frameAspect - 1) * std::max(c.styleVigRound, 0.0f);
+    px *= std::exp(-c.styleVigAspect * 0.6f);
+    py *= std::exp(c.styleVigAspect * 0.6f);
+    const float ca = std::cos(c.styleVigAngle), sa = std::sin(c.styleVigAngle);
+    const float rx = ca * px + sa * py, ry = -sa * px + ca * py;
+    const float pn = 2 + std::max(-c.styleVigRound, 0.0f) * 8;
+    const float d = 2 * std::pow(std::pow(std::abs(rx), pn) + std::pow(std::abs(ry), pn), 1 / pn);
+    float edge = smooth(c.styleVigSize, c.styleVigSize + std::max(c.styleVigFeather, 0.02f), d);
+    edge = std::pow(edge, 0.5f + 1.5f * (1 - c.styleVigSoftness));
+    const float target = c.styleVig < 0 ? c.styleVigColor : 1 - c.styleVigColor;
+    const float k = std::clamp(edge * std::abs(c.styleVig) * c.styleVigOpacity, 0.0f, 1.0f);
+    r += (target - r) * k;
+    g += (target - g) * k;
+    b += (target - b) * k;
+}
+
 QImage sourceImage(const Layer &layer, QSize pixels)
 {
     switch (layer.kind) {
@@ -3830,6 +3903,7 @@ void Compositor::grade(QImage &image, const ColorParams &color)
                 color.lut->apply(r, g, b);
             const float v = vignetteFactor((x + 0.5f) / width, (y + 0.5f) / height, color, float(width) / std::max(1, height));
             r = std::clamp(r * v, 0.0f, 1.0f); g = std::clamp(g * v, 0.0f, 1.0f); b = std::clamp(b * v, 0.0f, 1.0f);
+            styleVignette((x + 0.5f) / width, (y + 0.5f) / height, color, float(width) / std::max(1, height), r, g, b);
             const float scale = premultiplied ? a : 1.0f;
             p[0] = uchar(std::lround(r * scale * 255));
             p[1] = uchar(std::lround(g * scale * 255));

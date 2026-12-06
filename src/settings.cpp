@@ -375,6 +375,16 @@ QVariantMap Settings::defaults()
         {"colorHudOpacity", 0.85},
         {"colorHudSeconds", 1.5},
         {"colorHudPixel", true},
+        // Color Mode's Clip Grid
+        {"colorGridView", false},            // Grid view, else Row mode
+        {"colorGridSize", 150},
+        {"colorGridThumb", "first"},         // first, middle or last frame
+        {"colorGridHidden", false},
+        {"colorGridMeta", true},
+        {"colorGridFields", QStringList{"name", "sequenceStart"}},
+        {"colorGridFilter", "all"},
+        {"colorGridLabel", -1},
+        {"colorGridSort", "sequence"},
         // Labels
         {"labelCaptions", 7},
         // Media
