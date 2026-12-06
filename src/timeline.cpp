@@ -354,7 +354,7 @@ const Timeline::Derived &Timeline::derived(int clipId) const
     return it == m_derived.constEnd() ? none : *it;
 }
 
-QHash<int, Timeline::Derived> Timeline::computeDerived() const
+QHash<int, Timeline::Derived> Timeline::computeDerived(const QSet<int> *only) const
 {
     const QVector<Clip> &clips = m_state.clips;
     QHash<int, Derived> out;
@@ -412,6 +412,8 @@ QHash<int, Timeline::Derived> Timeline::computeDerived() const
         }
     for (int self = 0; self < clips.size(); ++self) {
         const Clip &clip = clips[self];
+        if (only && !only->contains(clip.id))
+            continue;
         Derived d;
         const Clip *before = first(byEnd, clip.track, clip.start, clip.id);
         const Clip *after = first(byStart, clip.track, clip.end(), clip.id);
@@ -903,10 +905,23 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
     // derived pass was a third of each such edit on a 2,040-clip sequence.
     // A new frame rate changes every clip's room in its media too.
     bool placementChanged = tracksDiffer || format;
+    // What a placement change can reach: clips on the tracks it touched,
+    // its linked partners and (duplicate markers) clips of the same file.
+    // Removed or added clips, a track or format change: everything.
+    bool everyDerived = tracksDiffer || format;
+    QSet<int> touchedTracks, touchedLinks;
+    QSet<QString> touchedPaths;
+    const auto touch = [&](const Clip &c) {
+        touchedTracks.insert(c.track);
+        if (c.link)
+            touchedLinks.insert(c.link);
+        touchedPaths.insert(c.path);
+    };
 
     for (int row = m_state.clips.size() - 1; row >= 0; --row)
         if (!sameRows && !nextRows.contains(m_state.clips.at(row).id)) {
             placementChanged = true;
+            everyDerived = true;
             beginRemoveRows({}, row, row);
             m_state.clips.removeAt(row);
             endRemoveRows();
@@ -927,7 +942,11 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
             m_state.clips[row] = updated;
             emit dataChanged(index(row), index(row));
         } else if (!(updated == m_state.clips.at(row))) {
-            placementChanged = placementChanged || !samePlacement(m_state.clips.at(row), updated);
+            if (!samePlacement(m_state.clips.at(row), updated)) {
+                placementChanged = true;
+                touch(m_state.clips.at(row));
+                touch(updated);
+            }
             // A clip that only moved (a ripple shifts hundreds) announces
             // just what moved: with no roles every delegate re-read all of
             // them and re-ran every binding, over half of a ripple edit.
@@ -943,6 +962,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
                 added.append(clip);
     if (!added.isEmpty()) {
         placementChanged = true;
+        everyDerived = true;
         beginInsertRows({}, m_state.clips.size(), m_state.clips.size() + added.size() - 1);
         m_state.clips += added;
         endInsertRows();
@@ -963,16 +983,31 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
     if (!placementChanged) {
         m_applying = false;
     } else {
-        QHash<int, Derived> fresh = computeDerived();
+        QSet<int> only;
+        if (!everyDerived) {
+            for (const Clip &c : std::as_const(m_state.clips))
+                if (touchedTracks.contains(c.track) || (c.link && touchedLinks.contains(c.link))
+                    || (m_duplicateMarkers && touchedPaths.contains(c.path)))
+                    only.insert(c.id);
+            everyDerived = only.size() * 2 > m_state.clips.size();
+        }
+        QHash<int, Derived> fresh = computeDerived(everyDerived ? nullptr : &only);
         QVector<int> moved;
         for (int row = 0; row < m_state.clips.size(); ++row) {
             const int id = m_state.clips[row].id;
+            if (!everyDerived && !only.contains(id))
+                continue;
             const auto was = m_derived.constFind(id);
             const auto now = fresh.constFind(id);
             if (was == m_derived.constEnd() || now == fresh.constEnd() || !(*was == *now))
                 moved.append(row);
         }
-        m_derived = std::move(fresh);
+        if (everyDerived) {
+            m_derived = std::move(fresh);
+        } else {
+            for (auto it = fresh.begin(); it != fresh.end(); ++it)
+                m_derived.insert(it.key(), std::move(it.value()));
+        }
         m_applying = false;
         for (int row : moved)
             emit dataChanged(index(row), index(row), {PrevRole, NextRole, ThroughRole, SyncOffsetRole, DuplicatesRole,
@@ -5532,10 +5567,13 @@ struct DuckSettings {
 // merged across gaps shorter than two fades. With `measure` loudness not in
 // the cache is decoded now; without, those clips go to `missing` and count
 // as playing throughout until measured.
-QVector<QPair<qint64, qint64>> duckSpans(const TimelineState &state, const QList<int> &targets, const DuckSettings &d, bool measure,
+QVector<QPair<qint64, qint64>> duckSpans(const TimelineState &state, const QSet<int> &targets, const DuckSettings &d, bool measure,
                                          QVector<Clip> *missing)
 {
     QVector<QPair<qint64, qint64>> talk;
+    // Cached loudness is read under one lock for the whole pass (it was
+    // taken per dialogue clip, on every edit).
+    QMutexLocker cacheLock(&loudCache().mutex);
     for (const Clip &clip : state.clips) {
         if (clip.video || targets.contains(clip.id) || !d.against.contains(clip.soundType) || !clip.enabled
             || (clip.track >= 0 && clip.track < state.tracks.size() && state.tracks[clip.track].muted))
@@ -5547,17 +5585,15 @@ QVector<QPair<qint64, qint64>> duckSpans(const TimelineState &state, const QList
         const QString key = loudKey(clip, d.threshold());
         QVector<QPair<qint64, qint64>> spans;
         bool found = false;
-        {
-            QMutexLocker lock(&loudCache().mutex);
-            if (auto it = loudCache().spans.constFind(key); it != loudCache().spans.constEnd()) {
-                spans = *it;
-                found = true;
-            }
+        if (auto it = loudCache().spans.constFind(key); it != loudCache().spans.constEnd()) {
+            spans = *it;
+            found = true;
         }
         if (!found && measure) {
+            cacheLock.unlock(); // decoding takes a while: others may read meanwhile
             for (const auto &span : loudSpans(clip, state.fps(), d.threshold()))
                 spans.append({span.first - clip.start, span.second - clip.start});
-            QMutexLocker lock(&loudCache().mutex);
+            cacheLock.relock();
             if (loudCache().spans.size() > 4096)
                 loudCache().spans.clear();
             loudCache().spans.insert(key, spans);
@@ -5634,7 +5670,7 @@ int Timeline::duck(const QVariantList &ids, double reduceDb, int fadeFrames, con
     d.fade = fadeFrames;
     d.against = against;
     d.sensitivity = sensitivity;
-    const QVector<QPair<qint64, qint64>> merged = duckSpans(m_state, targets, d, true, nullptr);
+    const QVector<QPair<qint64, qint64>> merged = duckSpans(m_state, QSet<int>(targets.cbegin(), targets.cend()), d, true, nullptr);
     if (merged.isEmpty()) {
         emit message(against == QStringList{"dialogue"} ? tr("Tag some clips as Dialogue first; ducking dips under them.")
                                                          : tr("Nothing to duck against: no clips of those types play."));
@@ -5696,10 +5732,18 @@ bool Timeline::updateAutoDuck(TimelineState &next)
     }
     if (groups.isEmpty())
         return false;
+    // Settings strings parsed once each (every edit parsed every group's).
+    static QHash<QString, DuckSettings> parsed;
     for (auto group = groups.cbegin(); group != groups.cend(); ++group) {
-        const DuckSettings d = DuckSettings::parse(group.key());
+        auto known = parsed.constFind(group.key());
+        if (known == parsed.constEnd()) {
+            if (parsed.size() > 256)
+                parsed.clear();
+            known = parsed.insert(group.key(), DuckSettings::parse(group.key()));
+        }
+        const DuckSettings d = *known;
         QVector<Clip> missing;
-        const QVector<QPair<qint64, qint64>> merged = duckSpans(next, group.value(), d, false, &missing);
+        const QVector<QPair<qint64, qint64>> merged = duckSpans(next, QSet<int>(group.value().cbegin(), group.value().cend()), d, false, &missing);
         for (const int id : group.value()) {
             Clip *clip = next.find(id);
             if (!clip || !next.editable(clip->track))
@@ -8674,7 +8718,9 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
     const auto cancel = m_maskCancel;
     const int sequence = m_active;
     const QString effectType = clip->effects[index].type;
-    QThread *worker = QThread::create([self, cancel, id, index, path, usPerFrame, startTime, back, forward, backTimes, forwardTimes, start, sequence, effectType,
+    // On the background pool (a new thread per run before), stopped by the
+    // cancel token.
+    backgroundPool()->start([self, cancel, id, index, path, usPerFrame, startTime, back, forward, backTimes, forwardTimes, start, sequence, effectType,
                                        method, K] {
         VideoDecoder decoder(path, false);
         const QSize size(480, 480);
@@ -8688,7 +8734,7 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
                 [self, cancel, frames, done, total](double value) {
                     const qint64 reached = frames[qBound(0, int(std::lround(value * frames.size())) - 1, int(frames.size()) - 1)];
                     const double overall = (done + value * frames.size()) / total;
-                    QMetaObject::invokeMethod(self, [self, overall, reached] {
+                    QMetaObject::invokeMethod(qApp, [self, overall, reached] {
                         if (self) {
                             self->m_maskProgress = overall;
                             self->m_maskFrame = reached;
@@ -8706,7 +8752,7 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
             if (!forward.isEmpty() && !cancel->load())
                 run(forward, forwardTimes, back.size());
         }
-        QMetaObject::invokeMethod(self, [self, id, index, startTime, start, found, method, K, sequence, effectType] {
+        QMetaObject::invokeMethod(qApp, [self, id, index, startTime, start, found, method, K, sequence, effectType] {
             if (!self)
                 return;
             self->m_maskTracking = false;
@@ -8742,8 +8788,6 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
             emit self->maskTracked(id, int(found.size()));
         }, Qt::QueuedConnection);
     });
-    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
-    worker->start();
     return true;
 }
 
@@ -9686,6 +9730,21 @@ int Timeline::scanAudioPlugins(const QStringList &extra)
     return added;
 }
 
+void Timeline::scanAudioPluginsLater(const QStringList &extra)
+{
+    QPointer<Timeline> self(this);
+    processPool()->start([self, extra] {
+        const QVector<EffectDef> defs = ladspa::scan(ladspa::folders(extra));
+        QMetaObject::invokeMethod(qApp, [self, defs] {
+            if (!self)
+                return;
+            effects::addPlugins(defs);
+            ++self->m_pluginRevision;
+            emit self->pluginsChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
 QVariantList Timeline::audioPlugins() const
 {
     QVariantList list;
@@ -10091,6 +10150,11 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
     };
     for (int i = 0; i < clip->effects.size(); ++i) {
         const Effect &effect = clip->effects[i];
+        if (!m_effectFilter.isEmpty() && !m_effectFilter.contains(effect.type)) {
+            if (effect.type == "colorMode" || effect.type == "colorStyle")
+                adjustmentAt = i;
+            continue;
+        }
         const EffectDef *def = effects::find(effect.type);
         if (!def) {
             // An effect this version doesn't have (removed, a plug-in, a
@@ -10314,9 +10378,11 @@ static void writeJson(QString &out, const QVariant &value)
     }
 }
 
-QStringList Timeline::clipJson(int id, qint64 frame) const
+QStringList Timeline::clipJson(int id, qint64 frame, const QStringList &types) const
 {
+    m_effectFilter = types;
     QVariantMap map = clip(id, frame);
+    m_effectFilter.clear();
     if (map.isEmpty())
         return {};
     const QVariantList effects = map.take("effects").toList();

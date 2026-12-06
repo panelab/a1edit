@@ -27900,6 +27900,41 @@ private slots:
         timeline.undo();
         QCOMPARE(timeline.tracks(), tracks);
     }
+    // Neighbour/link/duplicate roles worked out only for the clips an edit
+    // can reach match a full recompute (a fresh model of the same state).
+    void auditA_derivedRolesAfterPartialRecompute()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        QList<int> ids;
+        for (int i = 0; i < 24; ++i)
+            ids += state.place(fakeMedia(QString("/media/f%1.mp4").arg(i % 3), 4, true, true), state.trackOfKind(true, 1 + i % 3),
+                               state.trackOfKind(false, 1 + i % 3), qint64(i / 3) * 90, 0, -1, false);
+        Timeline timeline;
+        timeline.reset(state);
+        const QList<int> roles{Timeline::PrevRole, Timeline::NextRole, Timeline::ThroughRole, Timeline::SyncOffsetRole, Timeline::DuplicatesRole,
+                               Timeline::ShortfallInRole, Timeline::ShortfallOutRole};
+        auto rolesOf = [&](const Timeline &t) {
+            QMap<int, QVariantList> out;
+            for (int row = 0; row < t.rowCount(); ++row) {
+                const QModelIndex index = t.index(row);
+                QVariantList values;
+                for (const int role : roles)
+                    values.append(t.data(index, role));
+                out.insert(t.data(index, Timeline::IdRole).toInt(), values);
+            }
+            return out;
+        };
+        for (int step = 0; step < 12; ++step) {
+            const int id = ids.at((step * 7) % ids.size());
+            if (step % 3 == 0)
+                timeline.moveClips({id}, (step % 2 ? 1 : -1) * 37, 0);
+            else
+                timeline.trimClip(id, step % 2 == 0, (step % 4 ? -1 : 1) * 11);
+            Timeline fresh;
+            fresh.reset(timeline.state());
+            QCOMPARE(rolesOf(timeline), rolesOf(fresh));
+        }
+    }
     // Ctrl+S on a worker: the file lands and the project turns clean.
     void auditA_saveInBackground()
     {
