@@ -325,3 +325,130 @@ double Timeline::dragSpeedKey(int id, double time, double toFrame, bool whole)
     }, QString("speedkey:%1").arg(id));
     return result;
 }
+
+namespace {
+// The effect a clip's band edits: the one picked, else the last of its type.
+int bandEffect(const Clip &clip, const Timeline::BandTarget &target)
+{
+    if (target.index >= 0)
+        return target.index < clip.effects.size() ? target.index : -1;
+    int index = -1;
+    for (int i = 0; i < clip.effects.size(); ++i)
+        if (clip.effects[i].type == target.type)
+            index = i;
+    return index;
+}
+}
+
+QVariantMap Timeline::bandCurve(int id, int samples) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return {};
+    const BandTarget target = bandTarget(*clip);
+    const Param *found = findParam(clip, bandEffect(*clip, target), target.key);
+    if (!found)
+        return {};
+    const Param &param = *found;
+    samples = std::clamp(samples, 2, 1024);
+    const double span = double(std::max<qint64>(1, clip->duration));
+    QVariantList ys;
+    ys.reserve(samples);
+    for (int i = 0; i < samples; ++i) {
+        // Sample i sits at x = i / (samples - 1) of the clip, where the band
+        // draws it (keys at (frame - start) / duration).
+        const double frame = clip->start + double(i) / (samples - 1) * span;
+        ys.append(target.toBand(param.at(clip->sourceAt(std::min(frame, double(clip->end()) - 1e-6)))));
+    }
+    const double rate = keyRate(*clip);
+    const int n = int(param.keys.size());
+    QVector<double> frames(n);
+    for (int i = 0; i < n; ++i)
+        frames[i] = clip->frameAt(param.keys[i].time);
+    QVariantList keys;
+    for (int i = 0; i < n; ++i) {
+        const Keyframe &k = param.keys[i];
+        QVariantMap key{{"frame", frames[i]}, {"x", (frames[i] - clip->start) / span}, {"y", target.toBand(k.value)},
+                        {"interpolation", k.interpolation}};
+        // Handles on the Bezier kinds, reaching toward the neighbours in
+        // sequence time (a reversed clip plays its keys backwards, so its
+        // sides swap); speeds per sequence frame are speed * rate.
+        const bool curved = (k.interpolation == 2 || k.interpolation == 5 || k.interpolation == 6) && n > 1;
+        key.insert("handles", curved);
+        if (curved) {
+            Param::Handle in = param.inHandle(i), out = param.outHandle(i);
+            int prev = i - 1, next = i + 1;
+            if (rate < 0) {
+                std::swap(in, out);
+                std::swap(prev, next);
+            }
+            if (prev >= 0 && prev < n) {
+                const double reach = std::abs(frames[i] - frames[prev]) * in.influence;
+                key.insert("inX", (frames[i] - reach - clip->start) / span);
+                key.insert("inY", target.toBand(k.value - in.speed * rate * reach));
+            }
+            if (next >= 0 && next < n) {
+                const double reach = std::abs(frames[next] - frames[i]) * out.influence;
+                key.insert("outX", (frames[i] + reach - clip->start) / span);
+                key.insert("outY", target.toBand(k.value + out.speed * rate * reach));
+            }
+        }
+        keys.append(key);
+    }
+    return {{"ys", ys}, {"keys", keys}};
+}
+
+bool Timeline::setBandHandle(int id, double keyFrame, bool outSide, double handleFrame, double handleBand, bool broken)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return false;
+    const BandTarget target = bandTarget(*clip);
+    const int index = bandEffect(*clip, target);
+    const Param *param = findParam(clip, index, target.key);
+    if (!param)
+        return false;
+    const double rate = keyRate(*clip);
+    if (std::abs(rate) < 1e-9)
+        return false;
+    int at = -1;
+    const double time = clip->sourceAt(keyFrame);
+    for (int i = 0; i < param->keys.size(); ++i)
+        if (std::abs(param->keys[i].time - time) < 0.5)
+            at = i;
+    if (at < 0)
+        return false;
+    // The key and its neighbours in sequence frames.
+    const double frame = clip->frameAt(param->keys[at].time);
+    const auto neighbour = [&](int step) -> double {
+        const int j = at + (rate < 0 ? -step : step);
+        return j >= 0 && j < param->keys.size() ? clip->frameAt(param->keys[j].time) : frame + step;
+    };
+    const double prevFrame = neighbour(-1), nextFrame = neighbour(1);
+    // A handle stays on its own side of the key.
+    const double reach = outSide ? std::max(0.01, handleFrame - frame) : std::max(0.01, frame - handleFrame);
+    const double segment = std::max(1e-6, std::abs(outSide ? nextFrame - frame : frame - prevFrame));
+    const double influence = std::clamp(reach / segment, 0.01, 1.0);
+    const double value = param->keys[at].value;
+    // The band height back to the parameter's value, as a speed per
+    // sequence frame (what setKeyHandles takes).
+    const double speed = (target.fromBand(handleBand) - value) / reach * (outSide ? 1 : -1);
+    Param::Handle in = param->inHandle(at), out = param->outHandle(at);
+    if (rate < 0)
+        std::swap(in, out);
+    double inSpeed = in.speed * rate, outSpeed = out.speed * rate;
+    double inInf = in.influence > 0 ? in.influence : 1.0 / 3, outInf = out.influence > 0 ? out.influence : 1.0 / 3;
+    // Unbroken (as Premiere's Continuous Bezier), the other side turns with it.
+    if (outSide) {
+        outSpeed = speed;
+        outInf = influence;
+        if (!broken)
+            inSpeed = speed;
+    } else {
+        inSpeed = speed;
+        inInf = influence;
+        if (!broken)
+            outSpeed = speed;
+    }
+    return setKeyHandles(id, index, target.key, frame, inSpeed, inInf, outSpeed, outInf);
+}
