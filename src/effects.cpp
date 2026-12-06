@@ -554,7 +554,15 @@ static QVector<EffectDef> builtinCatalog()
                                                      {"tabWidth", tr("Tab Width"), 100, 4, 2000, 1, 0, ""},
                                                      // Paragraph text (the Type tool dragged): lines wrap at this
                                                      // width; 0 is point text, one line per Return.
-                                                     {"boxWidth", tr("Text Box Width"), 0, 0, 20000, 1, 0, "", {}, false}} + appearance,
+                                                     {"boxWidth", tr("Text Box Width"), 0, 0, 20000, 1, 0, "", {}, false},
+                                                     // Text on a path (textpath.h): the guide's size, where
+                                                     // the text sits on it, and how.
+                                                     {"pathWidth", tr("Path Width"), 800, 1, 20000, 1, 0, ""},
+                                                     {"pathHeight", tr("Path Height"), 800, 1, 20000, 1, 0, ""},
+                                                     {"pathOffset", tr("Path Offset"), 50, -1000, 1000, 0.1, 1, " %"},
+                                                     {"pathShift", tr("Path Baseline Shift"), 0, -2000, 2000, 1, 0, ""},
+                                                     {"pathFlip", tr("Flip Path"), 0, 0, 1, 1, 0, "", {}, false},
+                                                     {"pathPerpendicular", tr("Perpendicular to Path"), 1, 0, 1, 1, 0, "", {}, false}} + appearance,
                        {{"text", tr("Text"), tr("Title"), "text"},
                         {"font", tr("Font"), "Noto Sans", "font"},
                         {"weight", tr("Weight"), "Bold", "choice", {"Regular", "Medium", "Bold", "Black"}},
@@ -564,6 +572,9 @@ static QVector<EffectDef> builtinCatalog()
                         {"script", tr("Position"), "Normal", "choice", {"Normal", "Superscript", "Subscript"}},
                         {"kerning", tr("Kerning"), "Metrics", "choice", {"Metrics", "None"}},
                         {"orientation", tr("Orientation"), "Horizontal", "choice", {"Horizontal", "Vertical"}},
+                        {"textPath", tr("Path"), "None", "choice", {"None", "Circle", "Arc", "Wave", "Shape Layer"}},
+                        // The Shape layer (its uid) whose outline the text follows.
+                        {"textPathLayer", tr("Path Layer"), "", "hidden"},
                         {"fillType", tr("Fill Type"), "Solid", "choice", {"Solid", "Linear Gradient", "Radial Gradient"}},
                         {"color", tr("Fill Color"), "#ffffff", "color"},
                         {"color2", tr("Gradient End Color"), "#3a6ea5", "color"},

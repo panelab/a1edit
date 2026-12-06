@@ -800,6 +800,11 @@ public:
     // (target -1), another layer (its index) or nothing (-2), by the given
     // edges ("l", "t", "r", "b").
     Q_INVOKABLE bool pinLayer(int id, int index, int target, const QString &edges, qint64 frame);
+    // Text on a path: the text layer at `index` follows the Shape layer at
+    // `target` (its outline, a Pen path), or a built-in guide when `target`
+    // is -1 and `kind` is "Circle", "Arc" or "Wave"; "None" puts it back on
+    // a straight line. One undo step.
+    Q_INVOKABLE bool setTextPath(int id, int index, const QString &kind, int target = -1);
     // Layer groups: name the picked layers' group (empty ungroups), show or
     // hide every member at once, rename a group.
     Q_INVOKABLE bool groupLayers(int id, const QVariantList &indexes, const QString &name);

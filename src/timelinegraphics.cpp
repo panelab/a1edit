@@ -129,6 +129,38 @@ bool Timeline::alignLayers(int id, const QVariantList &indexes, const QString &h
     });
 }
 
+bool Timeline::setTextPath(int id, int index, const QString &kind, int target)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || clip->kind != "title" || index < 0 || index >= clip->effects.size() || clip->effects[index].type != "text")
+        return false;
+    const bool onLayer = kind == "Shape Layer" || target >= 0;
+    if (onLayer && (target < 0 || target >= clip->effects.size() || clip->effects[target].type != "shape"))
+        return false;
+    if (!onLayer && !QStringList{"None", "Circle", "Arc", "Wave"}.contains(kind))
+        return false;
+    return editWith(tr("Text on Path"), [&](TimelineState &state) {
+        Clip *c = state.find(id);
+        Effect &text = c->effects[index];
+        if (!onLayer) {
+            text.strings.insert("textPath", kind);
+            text.strings.remove("textPathLayer");
+            return;
+        }
+        Effect &host = c->effects[target];
+        QString uid = host.strings.value("uid").toString();
+        if (uid.isEmpty()) {
+            int next = 1;
+            for (const Effect &e : c->effects)
+                next = std::max(next, e.strings.value("uid").toString().mid(1).toInt() + 1);
+            uid = QString("L%1").arg(next);
+            host.strings.insert("uid", uid);
+        }
+        text.strings.insert("textPath", QStringLiteral("Shape Layer"));
+        text.strings.insert("textPathLayer", uid);
+    });
+}
+
 bool Timeline::pinLayer(int id, int index, int target, const QString &edges, qint64 frame)
 {
     const Clip *clip = m_state.find(id);
