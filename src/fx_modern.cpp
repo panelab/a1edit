@@ -155,8 +155,8 @@ QVariantMap surprise(const QString &type, quint32 seed)
     for (const ParamDef &p : def->params) {
         const QString &key = p.key;
         // The layer it reads and Show Back are choices, not looks.
-        if (key == "customShape" || key == "blurLayer" || key == "showBack")
-            continue;
+        if (key == "customShape" || key == "blurLayer" || key == "showBack" || key.startsWith(QLatin1String("cop")))
+            continue; // the Copies are a choice too (and a cost)
         double v;
         if (!p.choices.isEmpty())
             v = random.bounded(int(p.choices.size()));
@@ -363,7 +363,13 @@ QVector<EffectDef> effectDefs()
               center() + QVector<ParamDef>{num("tileWidth", tr("Tile Width"), 50, 1, 1000, 0.5, 1, " %"),
                                            num("tileHeight", tr("Tile Height"), 50, 1, 1000, 0.5, 1, " %"),
                                            toggle("mirror", tr("Mirror Edges"), false), num("phase", tr("Phase"), 0, -1000, 1000, 1, 0, "°"),
-                                           toggle("horizontalPhase", tr("Horizontal Phase Shift"), false)}, {}});
+                                           toggle("horizontalPhase", tr("Horizontal Phase Shift"), false),
+                                           // Copies (Clone To Transform): drawn by the compositor.
+                                           num("copies", tr("Copies"), 0, 0, 16, 1, 0),
+                                           num("copyDelay", tr("Copy Delay"), 4, 0, 120, 1, 0, tr(" frames")),
+                                           num("copyX", tr("Copy Offset X"), 0, -4000, 4000, 1, 0, " px"),
+                                           num("copyY", tr("Copy Offset Y"), 0, -4000, 4000, 1, 0, " px"),
+                                           num("copyFade", tr("Copy Fade"), 20, 0, 100, 0.5, 1, " %")}, {}});
     d.append({"rotate3D", tr("3D Rotate"), transform, true, false,
               {num("rotateX", tr("X Rotation"), 0, -36000, 36000, 0.5, 1, "°"), num("rotateY", tr("Y Rotation"), 0, -36000, 36000, 0.5, 1, "°"),
                num("rotateZ", tr("Z Rotation"), 0, -36000, 36000, 0.5, 1, "°"),

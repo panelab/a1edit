@@ -46,6 +46,10 @@ struct Pose {
 enum Part { MotionPart = 1, TransformPart = 2, BehaviorPart = 4 };
 // `seconds` counts from the clip's start, for Behaviors.
 Pose pose(const Clip &clip, double time, double seconds, double fps, int parts);
+// How the clip's Motion, Transform and Behaviors place the layer `offset`
+// sequence frames from `frame` (`time`: the source time the layer was
+// built at), relative to where they place it at `frame`.
+Layer::Sample poseChange(const TimelineState &state, const Clip &clip, double frame, double time, double offset);
 
 // The sample count adaptive sampling picks for a layer whose corners travel
 // `travel` output pixels while the shutter is open: none when it barely
