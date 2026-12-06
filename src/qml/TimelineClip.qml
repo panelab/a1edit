@@ -68,6 +68,10 @@ Item {
     readonly property real shownStart: start + (moving || (inGroup && panel.dragMode === "slide") ? delta : 0)
                                        + (trimming && panel.trimHead && panel.dragMode !== "ripple" ? delta : 0)
     readonly property real shownLength: length + (trimming ? (panel.trimHead ? -delta : delta) : 0)
+    // Rate Stretch: while dragging, the picture and waveform play at the
+    // speed the new length gives (the same source over more or fewer
+    // frames), so they stretch live rather than looking like a trim.
+    readonly property real shownSpeed: trimming && panel.dragMode === "stretch" && shownLength > 0 ? speed * length / shownLength : speed
     readonly property int shownRow: {
         if (!moving || isVideo !== panel.dragVideo)
             return row
@@ -216,7 +220,7 @@ Item {
                     readonly property real thumbWidth: Math.max(8, thumbHeight * 16 / 9)
                     readonly property int first: Math.floor(clipItem.visLeft / thumbWidth)
                     readonly property int last: Math.ceil(clipItem.visRight / thumbWidth)
-                    function usAt(x) { return Math.round(clipItem.inUs + x / panel.ppf * clipItem.usPerFrame * clipItem.speed) }
+                    function usAt(x) { return Math.round(clipItem.inUs + x / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed) }
                     function url(us) { return "image://thumb/" + us + "/" + encodeURIComponent(clipItem.path) }
                     visible: shown
                     anchors.fill: parent
@@ -283,8 +287,8 @@ Item {
                     width: clipItem.visRight - clipItem.visLeft
                     height: (clipItem.height - clipItem.headerHeight - 2) / (view === "multi" ? 2 : 1)
                     path: visible ? clipItem.path : ""
-                    startUs: clipItem.inUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.speed
-                    endUs: clipItem.inUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.speed
+                    startUs: clipItem.inUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed
+                    endUs: clipItem.inUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed
                     scale: typeof prefs === "undefined" ? "log" : prefs.spectrogramScale
                     scheme: typeof prefs === "undefined" ? "color" : prefs.spectrogramScheme
                     gainDb: typeof prefs === "undefined" ? 20 : prefs.spectrogramGain
@@ -310,8 +314,8 @@ Item {
                         // Swapped channels show the source's right on the left lane.
                         channel: !clipItem.splitChannels ? -1 : clipItem.channelMode === 4 ? 1 - index : index
                         path: clipItem.isVideo || clipItem.kind !== "media" ? "" : clipItem.path
-                        startUs: clipItem.inUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.speed
-                        endUs: clipItem.inUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.speed
+                        startUs: clipItem.inUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed
+                        endUs: clipItem.inUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed
                         // Dynamic Waveforms follow the clip's volume.
                         gain: typeof prefs === "undefined" || prefs.timelineDynamicWaveforms ? Math.pow(10, clipItem.volume / 20) : 1
                         rectified: typeof prefs === "undefined" || prefs.timelineRectified
@@ -392,8 +396,8 @@ Item {
                         }
                         text: (typeof prefs !== "undefined" && prefs.timelineSourceNames ? clipItem.sourceName : clipItem.name)
                               + (clipItem.kind === "media" && clipItem.link !== 0 ? (clipItem.isVideo ? " [V]" : " [A]") : "")
-                              + (Math.abs(clipItem.speed - 1) > 1e-6 || clipItem.reverse
-                                 ? " [" + (clipItem.reverse ? "-" : "") + Math.round(clipItem.speed * 100) + "%]" : "")
+                              + (Math.abs(clipItem.shownSpeed - 1) > 1e-6 || clipItem.reverse
+                                 ? " [" + (clipItem.reverse ? "-" : "") + Math.round(clipItem.shownSpeed * 100) + "%]" : "")
                               + (clipItem.ixmlName !== "" ? " · " + clipItem.ixmlName : "")
                         color: clipItem.audioLook ? "#101410" : "#f2f4f7"
                         font.pixelSize: Style.body

@@ -670,7 +670,7 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 
 - [x] 525. Pitch control in the Speed/Duration dialog (shift pitch while stretching) — *(A1Edit: Pitch (semitones) in Speed/Duration: a Pitch Shifter on the clips' audio, 0 takes it off)*
 - [x] 526. Automatic stretching algorithm choice from Audio Auto-Tagging (dialogue to Monophonic, music to Polyphonic) — *(A1Edit: Automatic: dialogue tagged clips stretch Monophonic, others Polyphonic)*
-- [ ] 527. Rate Stretch with live waveform update
+- [x] 527. Rate Stretch with live waveform update
 
 ## P5. Text-based editing, captions, graphics and templates (87)
 
