@@ -2266,6 +2266,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 context.clip = &clip;
                 context.fps = state->fps();
                 context.background = m_options.backgroundJobs;
+                context.layer = &layer;
                 const int before = layer.fx.size();
                 layerfx::add(layer.fx, effect, context);
                 if (effects::hasMask(masked, time)) {

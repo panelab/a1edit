@@ -3,6 +3,7 @@
 #include "bgremove.h"
 #include "generators.h"
 #include "fx_modern.h"
+#include "fx_puppet.h"
 #include "shapelayer.h"
 #include "behaviors.h"
 #include "typewriterfx.h"
@@ -977,6 +978,25 @@ static QVector<EffectDef> builtinCatalog()
                        {"llY", tr("Lower Left Y"), 1080, -20000, 20000, 1, 1, ""},
                        {"lrX", tr("Lower Right X"), 1920, -20000, 20000, 1, 1, ""},
                        {"lrY", tr("Lower Right Y"), 1080, -20000, 20000, 1, 1, ""}}, {}});
+            {
+                // Puppet: pins put on the picture in the Program Monitor bend
+                // it (fx_puppet.cpp). Every pin has a slot of its own: where
+                // it was put (Rest, fixed) and where it is (Position, keyed
+                // as it moves); Effect Controls shows only the slots in use.
+                QVector<ParamDef> puppet{
+                    {"triangles", tr("Triangles"), 350, 50, 1500, 10, 0, "", {}, false},
+                    {"expansion", tr("Expansion"), 3, 0, 200, 0.5, 1, "", {}, false},
+                    {"showMesh", tr("Show Mesh"), 0, 0, 1, 1, 0, "", {}, false}};
+                for (int slot = 1; slot <= puppet::kMaxPins; ++slot) {
+                    const QString pin = tr("Pin %1").arg(slot);
+                    puppet.append({puppet::pinKey(slot, "X"), pin + " X", 0, -20000, 20000, 1, 1, ""});
+                    puppet.append({puppet::pinKey(slot, "Y"), pin + " Y", 0, -20000, 20000, 1, 1, ""});
+                    puppet.append({puppet::pinKey(slot, "RestX"), pin + " " + tr("Rest X"), 0, -20000, 20000, 1, 1, "", {}, false});
+                    puppet.append({puppet::pinKey(slot, "RestY"), pin + " " + tr("Rest Y"), 0, -20000, 20000, 1, 1, "", {}, false});
+                    puppet.append({puppet::pinKey(slot, "On"), pin, 0, 0, 1, 1, 0, "", {}, false});
+                }
+                d.append({"puppet", tr("Puppet"), "Video Effects/Distort", true, false, puppet, {}});
+            }
             d.append({"magnify", tr("Magnify"), "Video Effects/Distort", true, false,
                       {{"shape", tr("Shape"), 0, 0, 1, 1, 0, "", {tr("Circle"), tr("Square")}, false},
                        {"centerX", tr("Center X"), 960, -20000, 20000, 1, 1, ""},
@@ -2690,6 +2710,10 @@ static QVector<EffectDef> builtinCatalog()
         for (EffectDef &def : d) {
             if (!layerfx::handles(def.type) && !stylize::handles(def.type) && !masksAsStyle(def.type) && def.type != "blur"
                 && def.type != "fastBlur" && !gradesColor(def.type))
+                continue;
+            // Puppet redraws the picture through its mesh: there is no
+            // "outside the mask" left to keep.
+            if (puppet::handles(def.type))
                 continue;
             if (std::any_of(def.params.begin(), def.params.end(), [](const ParamDef &p) { return p.key == "maskShape"; }))
                 continue;
