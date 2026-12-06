@@ -15,7 +15,7 @@ PDialog {
         { value: "", label: qsTr("Subtitle (this track)") }, { value: "subtitle", label: qsTr("Subtitle (new track)") },
         { value: "cea608", label: qsTr("CEA-608") }, { value: "cea708", label: qsTr("CEA-708") },
         { value: "teletext", label: qsTr("Teletext") }, { value: "opensubtitling", label: qsTr("EBU Subtitle (Open Subtitling)") },
-        { value: "op47", label: qsTr("OP-47") }
+        { value: "op42", label: qsTr("OP-42") }, { value: "op47", label: qsTr("OP-47") }
     ]
     readonly property string format: standards[Math.max(0, formatBox.currentIndex)].value
     readonly property var info: visible ? timeline.captionFormatInfo(format === "" ? "subtitle" : format) : ({})

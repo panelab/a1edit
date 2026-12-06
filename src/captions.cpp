@@ -118,11 +118,19 @@ CaptionFormat captionFormat(const QString &format)
         return {42, 4, "mcc", {"Service 1", "Service 2", "Service 3", "Service 4", "Service 5", "Service 6"}};
     if (format == "teletext")
         return {37, 2, "stl", {"801", "888"}};
-    if (format == "op47")
+    // Australia's Free TV Teletext captions: OP-42 (page 801 in the
+    // picture's VBI) and OP-47 (the same pages carried in HD's VANC).
+    if (format == "op42" || format == "op47")
         return {37, 2, "stl", {"801", "888"}};
     if (format == "opensubtitling")
         return {37, 2, "stl", {}};
     return {0, 0, "srt", {}};
+}
+
+bool isCaptionStandard(const QString &format)
+{
+    static const QStringList standards{"cea608", "cea708", "teletext", "opensubtitling", "op42", "op47"};
+    return standards.contains(format);
 }
 
 QJsonArray captionTracksToJson(const TimelineState &state)
@@ -155,7 +163,7 @@ void captionsFromJson(TimelineState &state, const QJsonObject &json)
         const QJsonObject o = value.toObject();
         CaptionTrack track{o.value("name").toString(QStringLiteral("Subtitle")).left(80), o.value("style").toInt()};
         const QString format = o.value("format").toString();
-        if (QStringList{"cea608", "cea708", "teletext", "opensubtitling", "op47"}.contains(format))
+        if (isCaptionStandard(format))
             track.format = format;
         track.stream = o.value("stream").toString().left(20);
         track.shown = o.value("shown").toBool();
@@ -244,7 +252,7 @@ QVariantMap Timeline::captionFormatInfo(const QString &format) const
 int Timeline::addCaptionTrack(const QString &name, const QString &format, const QString &stream)
 {
     int index = -1;
-    const QString standard = QStringList{"cea608", "cea708", "teletext", "opensubtitling", "op47"}.contains(format) ? format : QString("subtitle");
+    const QString standard = isCaptionStandard(format) ? format : QString("subtitle");
     editWith(tr("Add Caption Track"), [&](TimelineState &state) {
         // The first track a sequence gets is plain "Subtitle".
         const QString fallback = state.captionTracks.isEmpty() ? QStringLiteral("Subtitle")

@@ -799,7 +799,7 @@ int Transcriber::createCaptionsWith(const QVariantMap &options)
             CaptionTrack track;
             const QString fallback = state.captionTracks.isEmpty() ? QStringLiteral("Subtitle") : QStringLiteral("Subtitle %1").arg(state.captionTracks.size() + 1);
             track.name = options.value("trackName").toString().trimmed().left(80);
-            track.format = QStringList{"cea608", "cea708", "teletext", "opensubtitling", "op47"}.contains(format) ? format : QStringLiteral("subtitle");
+            track.format = isCaptionStandard(format) ? format : QStringLiteral("subtitle");
             if (track.name.isEmpty())
                 track.name = track.format == QLatin1String("subtitle") ? fallback : track.format.toUpper() + (options.value("stream").toString().isEmpty() ? QString() : " " + options.value("stream").toString());
             const QStringList streams = captionFormat(track.format).streams;

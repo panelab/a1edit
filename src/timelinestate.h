@@ -154,7 +154,7 @@ struct CaptionTrack {
     QString name;
     int style = 0; // its Track Style, 0 for the default look
     // File > New > Captions: the standard (subtitle, cea608, cea708,
-    // teletext, opensubtitling, op47) and its stream (CC1..CC4, Service
+    // teletext, opensubtitling, op42, op47) and its stream (CC1..CC4, Service
     // 1..6, a Teletext page).
     QString format = "subtitle";
     QString stream;
@@ -172,6 +172,9 @@ struct CaptionFormat {
     QStringList streams;
 };
 CaptionFormat captionFormat(const QString &format);
+// The closed-caption standards a track can take; anything else is a plain
+// subtitle track.
+bool isCaptionStandard(const QString &format);
 
 struct Clip {
     int id = 0;
