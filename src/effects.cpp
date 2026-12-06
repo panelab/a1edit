@@ -2469,6 +2469,31 @@ const QVector<Obsolete> &obsoleteAudio()
 }
 }
 
+QString missingName(const QString &stored)
+{
+    // An OpenFX plug-in that isn't loaded: the last part of its
+    // reverse-domain identifier ("ofx:com.maker.GlowPro" -> "Glow Pro").
+    const bool plugin = stored.startsWith(QLatin1String("ofx:"));
+    const QString type = plugin ? stored.mid(stored.lastIndexOf('.') + 1).remove(QLatin1String("ofx:")) : stored;
+    QString words;
+    for (int i = 0; i < type.size(); ++i) {
+        const QChar c = type.at(i);
+        if (c == '_' || c == '-' || c == '.') {
+            words += ' ';
+            continue;
+        }
+        if (i > 0 && c.isUpper() && !type.at(i - 1).isUpper() && !words.endsWith(' '))
+            words += ' ';
+        words += i == 0 || words.endsWith(' ') ? c.toUpper() : c;
+    }
+    words = words.simplified();
+    if (words.isEmpty())
+        words = QCoreApplication::translate("Effects", "Unknown Effect");
+    if (plugin)
+        return QCoreApplication::translate("Effects", "%1 (plug-in off, will not render)").arg(words);
+    return QCoreApplication::translate("Effects", "%1 (will not render)").arg(words);
+}
+
 bool isObsoleteAudio(const QString &type)
 {
     for (const Obsolete &o : obsoleteAudio())

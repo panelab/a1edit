@@ -1,6 +1,7 @@
 #include "timeline.h"
 #include "transitions.h"
 #include "fx_modern.h"
+#include "ofxhost.h"
 
 #include <QRandomGenerator>
 #include <QCache>
@@ -3087,6 +3088,31 @@ QString Timeline::transitionPreview(int id, bool head, double at, bool actual) c
     return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64());
 }
 
+QImage Timeline::builtInPreview(const QString &type, bool transition, double at, QSize size)
+{
+    at = qBound(0.0, at, 1.0);
+    size = size.isValid() ? size.boundedTo(QSize(640, 360)) : QSize(192, 108);
+    if (transition) {
+        if (!transitions::find(type))
+            return {};
+        return transitions::preview(type, {}, at, transitions::letterPicture("A", QColor(52, 96, 160), size),
+                                    transitions::letterPicture("B", QColor(170, 70, 60), size));
+    }
+    const EffectDef *def = effects::find(type);
+    if (!def || !def->video)
+        return {};
+    // Color bars, two seconds long, for the animated ones, at four times
+    // the size so lengths in pixels read as they would on a frame.
+    TimelineState state = TimelineState::makeDefault();
+    state.width = size.width() * 4;
+    state.height = size.height() * 4;
+    const QList<int> ids = state.placeSynthetic("hdBars", 0, 0, -1, 60);
+    if (ids.isEmpty() || !state.addEffect(ids.first(), type))
+        return {};
+    Compositor compositor(RenderOptions{false});
+    return Compositor::flatten(compositor.layers(state, qRound(at * 59), 0.25), size);
+}
+
 QString Timeline::effectPreview(const QString &type, bool transition, int clipId, qint64 frame, double at) const
 {
     const QSize size(192, 108);
@@ -3107,38 +3133,28 @@ QString Timeline::effectPreview(const QString &type, bool transition, int clipId
         return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64());
     };
     QImage image;
-    if (transition) {
+    if (!source || !source->video) {
+        image = builtInPreview(type, transition, at, size);
+        if (image.isNull())
+            return {};
+    } else if (transition) {
         if (!transitions::find(type))
             return {};
-        QImage from = transitions::letterPicture("A", QColor(52, 96, 160), size);
-        if (source && source->video) {
-            Compositor compositor(RenderOptions{false});
-            from = Compositor::flatten(compositor.layers(scene(), qBound(source->start, frame, source->end() - 1),
-                                                         double(size.width()) / qMax(1, m_state.width)), size);
-        }
+        Compositor compositor(RenderOptions{false});
+        const QImage from = Compositor::flatten(compositor.layers(scene(), qBound(source->start, frame, source->end() - 1),
+                                                                  double(size.width()) / qMax(1, m_state.width)), size);
         image = transitions::preview(type, {}, at, from, transitions::letterPicture("B", QColor(170, 70, 60), size));
     } else {
         const EffectDef *def = effects::find(type);
         if (!def || !def->video)
             return {};
         Compositor compositor(RenderOptions{false});
-        if (source && source->video) {
-            SequenceSet set = scene();
-            TimelineState &state = set.sequences[set.root];
-            if (!state.addEffect(clipId, type))
-                return {};
-            image = Compositor::flatten(compositor.layers(set, qBound(source->start, frame, source->end() - 1),
-                                                          double(size.width()) / qMax(1, state.width)), size);
-        } else {
-            // Color bars, two seconds long, for the animated ones.
-            TimelineState state = TimelineState::makeDefault();
-            state.width = size.width() * 4;
-            state.height = size.height() * 4;
-            const QList<int> ids = state.placeSynthetic("hdBars", 0, 0, -1, 60);
-            if (ids.isEmpty() || !state.addEffect(ids.first(), type))
-                return {};
-            image = Compositor::flatten(compositor.layers(state, qRound(at * 59), 0.25), size);
-        }
+        SequenceSet set = scene();
+        TimelineState &state = set.sequences[set.root];
+        if (!state.addEffect(clipId, type))
+            return {};
+        image = Compositor::flatten(compositor.layers(set, qBound(source->start, frame, source->end() - 1),
+                                                      double(size.width()) / qMax(1, state.width)), size);
     }
     const QString url = encode(image);
     if (!source)
@@ -5540,6 +5556,18 @@ bool Timeline::addEffect(const QVariantList &ids, const QString &type)
     return done;
 }
 
+QString Timeline::masterEffectsKey(const QString &path) const
+{
+    const auto it = m_state.masterEffects.constFind(path);
+    if (it == m_state.masterEffects.constEnd() || it->isEmpty() || !masterEffectsEnabled(path))
+        return {};
+    QJsonArray list;
+    for (const Effect &e : *it)
+        list.append(effectToJson(e));
+    const QByteArray bytes = QJsonDocument(list).toJson(QJsonDocument::Compact);
+    return QString::number(quint64(qHash(bytes, 0)), 16);
+}
+
 QVariantList Timeline::masterEffects(const QString &path) const
 {
     QVariantList list;
@@ -5856,8 +5884,22 @@ QString Timeline::propertiesKey(const QVariantList &ids, qint64 frame) const
         QVariantList effects;
         for (const QVariant &value : map.take("effects").toList()) {
             const QVariantMap e = value.toMap();
-            effects.append(QVariantMap{{"type", e.value("type")}, {"name", e.value("name")}, {"index", e.value("index")},
-                                       {"enabled", e.value("enabled")}, {"intrinsic", e.value("intrinsic")}});
+            QVariantMap entry{{"type", e.value("type")}, {"name", e.value("name")}, {"index", e.value("index")},
+                              {"enabled", e.value("enabled")}, {"intrinsic", e.value("intrinsic")}};
+            // The Effects tab's cards show applied effects' values: those
+            // (numbers only, at `frame`) count too.
+            // Intrinsic ones (Opacity) count only for their masks, which
+            // the Masks cards show.
+            const bool intrinsic = e.value("intrinsic").toBool();
+            QVariantList values;
+            for (const QVariant &param : e.value("params").toList()) {
+                const QVariantMap p = param.toMap();
+                if (!intrinsic || p.value("key").toString().startsWith(QLatin1String("mask")))
+                    values << p.value("value") << p.value("animated");
+            }
+            if (!values.isEmpty())
+                entry.insert("values", values);
+            effects.append(entry);
         }
         map.insert("effects", effects);
         bytes += QJsonDocument(QJsonObject::fromVariantMap(map)).toJson(QJsonDocument::Compact);
@@ -7664,6 +7706,34 @@ QVariantList Timeline::audioPlugins() const
     return list;
 }
 
+QVariantList Timeline::videoPlugins() const
+{
+    QVariantList list;
+    for (const ofx::Binary &b : ofx::binaries(ofx::folders()))
+        list.append(QVariantMap{{"file", b.file}, {"name", b.name}, {"effects", b.labels}, {"enabled", b.enabled},
+                                {"crashed", b.crashed}, {"loaded", b.loaded}});
+    return list;
+}
+
+bool Timeline::setVideoPluginEnabled(const QString &file, bool enabled)
+{
+    const int added = effects::addPlugins(ofx::setEnabled(file, enabled));
+    ++m_pluginRevision;
+    emit pluginsChanged();
+    return added > 0;
+}
+
+QString Timeline::videoPluginCrash()
+{
+    const QString file = ofx::takeCrashed();
+    if (file.isEmpty())
+        return {};
+    for (const ofx::Binary &b : ofx::binaries(ofx::folders()))
+        if (b.file == file)
+            return b.name;
+    return QFileInfo(file).fileName();
+}
+
 QStringList Timeline::audioPluginFolders(const QStringList &extra) const
 {
     return ladspa::folders(extra);
@@ -8005,8 +8075,16 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
     for (int i = 0; i < clip->effects.size(); ++i) {
         const Effect &effect = clip->effects[i];
         const EffectDef *def = effects::find(effect.type);
-        if (!def)
+        if (!def) {
+            // An effect this version doesn't have (removed, a plug-in, a
+            // newer release): kept with its settings, listed so it can be
+            // seen and deleted, and drawn as nothing.
+            effectList.append(QVariantMap{{"index", i}, {"type", effect.type}, {"name", effects::missingName(effect.type)},
+                                          {"missing", true}, {"enabled", effect.enabled}, {"intrinsic", false},
+                                          {"video", clip->video}, {"params", QVariantList()}, {"strings", QVariantList()},
+                                          {"pin", QVariantMap()}, {"textPathTarget", -1}, {"styleId", 0}, {"group", QString()}});
             continue;
+        }
         QVariantList params;
         for (const ParamDef &p : def->params) {
             const Param param = effect.params.value(p.key, Param{p.defaultValue, {}});

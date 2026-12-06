@@ -328,6 +328,8 @@ QVariantMap Settings::defaults()
         {"programGuides", true},
         {"guideTemplates", QVariantList()},
         {"projectMulticamThumbs", "grid"},
+        {"projectSourceEffectThumbs", true}, // Project panel tiles show master clip effects
+        {"effectsPanelThumbnails", false}, // Effects panel rows show a preview thumbnail
         {"captions708Wide", false},
         {"lumetriFaceDetection", true},
         {"maskTrackMethod", 0},

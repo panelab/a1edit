@@ -495,6 +495,30 @@ int Timeline::obsoleteAudioEffects() const
     return count;
 }
 
+QVariantMap Timeline::missingEffects() const
+{
+    int count = 0;
+    QStringList types;
+    auto scan = [&](const QVector<Effect> &list) {
+        for (const Effect &e : list)
+            if (!effects::find(e.type)) {
+                ++count;
+                if (!types.contains(e.type))
+                    types.append(e.type);
+            }
+    };
+    for (const SequenceEntry &entry : library()) {
+        for (const Clip &clip : entry.state.clips)
+            scan(clip.effects);
+        for (const Track &track : entry.state.tracks)
+            scan(track.effects);
+    }
+    QStringList names;
+    for (const QString &type : types)
+        names.append(effects::missingName(type));
+    return {{"count", count}, {"names", names}};
+}
+
 int Timeline::replaceObsoleteAudioEffects()
 {
     QVector<SequenceEntry> next = library();

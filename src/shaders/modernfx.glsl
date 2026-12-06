@@ -455,6 +455,21 @@ vec4 mfLights(int kind, vec2 uv, vec4 here) MF_CONST
         }
         return mfAddLight(here, sum / max(total, 0.001) * mfRgb(p[2]) * p[0].w * 2.0);
     }
+    if (kind == 128) { // Light Sweep: a soft band of light crosses the layer
+        vec2 d = vec2(cos(p[0].y), sin(p[0].y));
+        float extent = 0.5 * (abs(d.x) * mfAspect() + abs(d.y));
+        float hw = p[0].z * 0.5;
+        float centre = mix(-extent - hw, extent + hw, p[0].x);
+        float dist = abs(dot(mfUnits(uv, vec2(0.5, 0.5)), d) - centre);
+        float soft = max(hw * p[0].w, 0.0001);
+        float band = 1.0 - smoothstep(hw - soft, hw, dist);
+        if (band <= 0.0)
+            return here;
+        vec3 light = mfRgb(p[1]) * band * p[2].x;
+        if (p[2].y > 0.5)
+            return vec4(min(mfRgb(here) + light * here.w, vec3(here.w)), here.w);
+        return mfAddLight(here, light);
+    }
     // 127 Wonder Glow: a wide radiant bloom with richer color
     float threshold = p[0].x, r = p[0].y;
     vec3 wide = mfGlowAt(uv, r, threshold), tight = mfGlowAt(uv, r * 0.3, threshold);

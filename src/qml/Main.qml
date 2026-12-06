@@ -858,6 +858,8 @@ ApplicationWindow {
               checked: () => (prefs.projectMulticamThumbs || "grid") === "grid", run: () => prefs.set("projectMulticamThumbs", "grid") },
             { id: "project.multicamThumbsCamera", label: qsTr("Multi-Camera Thumbnails: Camera 1"), category: qsTr("Project"), keys: [],
               checked: () => prefs.projectMulticamThumbs === "camera1", run: () => prefs.set("projectMulticamThumbs", "camera1") },
+            { id: "project.sourceEffectThumbs", label: qsTr("Show Source Clip Effects in Thumbnails"), category: qsTr("Project"), keys: [],
+              checked: () => prefs.projectSourceEffectThumbs !== false, run: () => prefs.set("projectSourceEffectThumbs", prefs.projectSourceEffectThumbs === false) },
             { id: "project.readOnly", label: qsTr("Project Read-Only"), category: qsTr("Project"), keys: [], checked: () => ops.projectView().readOnly === true,
               run: () => projectPanel.command("readOnly") },
             { id: "markers.splitVideoIn", label: qsTr("Mark Split Video In"), category: qsTr("Markers"), keys: [], run: () => ops.markSplit("videoIn") },
@@ -885,6 +887,7 @@ ApplicationWindow {
             ops.panelCommand("metadata", qsTr("Metadata Panel"), "play", qsTr("Play"), ["Space"]),
             ops.panelCommand("metadata", qsTr("Metadata Panel"), "loop", qsTr("Loop"), ["Ctrl+L"]),
             { id: "window.timecode", label: qsTr("Timecode"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("timecode"); Ui.focusPanelSearch("timecode") } },
+            { id: "window.dashboard", label: qsTr("Dashboard"), category: qsTr("Window"), keys: [], run: () => fxDashboard.open() },
             // Alt+Shift+1..6 pick by place in the menu, like 7..9, so Edit Workspaces' order counts.
             { id: "workspace.slot1", label: qsTr("Workspace 1"), category: qsTr("Workspaces"), keys: ["Alt+Shift+1"], run: () => win.workspaceSlot(0) },
             { id: "workspace.slot2", label: qsTr("Workspace 2"), category: qsTr("Workspaces"), keys: ["Alt+Shift+2"], run: () => win.workspaceSlot(1) },
@@ -1940,6 +1943,10 @@ ApplicationWindow {
                             qsTr("OK"), () => {},
                             qsTr("Don't Show Again"), () => prefs.set("generalCompatibilityCheck", false))
         }
+        // A video plug-in that crashed the last session is switched off.
+        const crashedPlugin = timeline.videoPluginCrash()
+        if (crashedPlugin !== "")
+            toast.show(qsTr("The plug-in %1 closed A1Edit last time, so it's switched off. Preferences > Graphics > Video Plug-in Manager turns it back on.").arg(crashedPlugin))
     }
 
     // ---- Menu bar -------------------------------------------------------------------
@@ -2676,6 +2683,13 @@ ApplicationWindow {
             Cmd { command: "window.motion" }
             Cmd { command: "window.timecode" }
             Cmd { command: "window.events" }
+            // Extensions: Premiere's panels from add-ons; the Dashboard of
+            // modern effects and transitions is built in.
+            AppMenu {
+                title: qsTr("Extensions")
+                objectName: "windowExtensions"
+                Cmd { command: "window.dashboard" }
+            }
             Cmd { command: "window.properties" }
             Cmd { command: "window.colorManagement" }
             Cmd { command: "window.progress" }
@@ -3395,11 +3409,17 @@ ApplicationWindow {
                     qsTr("This project uses %n obsolete audio effect(s). Replace them with the current versions? Their settings carry over.", "", obsolete),
                     qsTr("Replace"), () => toast.show(qsTr("Replaced %n obsolete audio effect(s).", "", timeline.replaceObsoleteAudioEffects())),
                     qsTr("Keep"), () => {})
+            // Effects this version doesn't have render as nothing: say so.
+            const missing = timeline.missingEffects()
+            if (missing.count > 0)
+                toast.show(qsTr("%n effect(s) in this project won't render: %1. Their settings are kept.", "", missing.count)
+                           .arg(missing.names.join(", ")))
         }
     }
     PromptDialog { id: prompt }
     NewCaptionsDialog { id: newCaptionsDialog }
     ConfirmDialog { id: obsoleteAudioDialog }
+    FxDashboard { id: fxDashboard; objectName: "fxDashboard" }
     MarkerDialog { id: markerDialog }
     InterpretDialog { id: interpretDialog }
     ImportLayeredDialog { id: importLayeredDialog }

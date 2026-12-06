@@ -2786,11 +2786,12 @@ void TimelineState::sanitize()
             clip.transInType = clip.video ? "dissolve" : "crossfade";
         if (!effects::transitionTypes(clip.video).contains(clip.transOutType))
             clip.transOutType = clip.video ? "dissolve" : "crossfade";
-        // Unknown or mismatched effects are dropped; the intrinsic ones are
-        // always present.
+        // Mismatched effects are dropped; the intrinsic ones are always
+        // present. Unknown ones (removed, a plug-in, a newer release) stay
+        // with their settings and draw nothing (Timeline::missingEffects).
         clip.effects.removeIf([&](const Effect &e) {
             const EffectDef *def = effects::find(e.type);
-            return !def || def->video != clip.video;
+            return e.type.isEmpty() || (def && def->video != clip.video);
         });
         const QStringList required = clip.video ? QStringList{"motion", "opacity"} : QStringList{"volume", "panner"};
         for (const QString &type : required)

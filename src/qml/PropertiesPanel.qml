@@ -13,6 +13,7 @@ Item {
     readonly property var ids: timeline.selection
     property var groups: []
     property var clipData: ({})
+    property var audioData: ({})
     property string groupsKey: ""
     // Collapsed sections, by effect type.
     property var collapsed: ({})
@@ -47,6 +48,10 @@ Item {
         groupsKey = key
         groups = ids.length ? timeline.sharedProperties(ids, program.position) : []
         clipData = ids.length ? timeline.clip(ids[0], program.position) : ({})
+        // The Effects tab's audio cards: the first audio clip selected
+        // (a linked clip's sound), unless that's the clip above.
+        const audioId = ids.find(id => id !== ids[0] && !timeline.clipIsVideo(id))
+        audioData = clipData.isVideo === false ? clipData : audioId !== undefined ? timeline.clip(audioId, program.position) : ({})
         speedInfo = speedOf(ids)
     }
     // Hidden, a new selection waits for the panel to show: its rows are
@@ -521,59 +526,38 @@ Item {
                     }
                 }
 
-                // ---- Effects: what's applied to the clip, in order ----
+                // ---- Effects: Premiere 27's effect cards ----
+                // The clip's video effects, its sound's audio effects and the
+                // masks on Opacity, each a card: switch, reset and remove in
+                // the header, the values inside, drag the header to change
+                // the order they process in.
                 Column {
+                    id: cards
                     width: parent.width
-                    spacing: 2
+                    spacing: 4
                     visible: panel.mode === "clip" && panel.shownTab === "effects"
-                    readonly property var applied: (panel.clipData.effects || []).filter(e => !e.intrinsic)
+                    readonly property var videoFx: panel.clipData.isVideo ? (panel.clipData.effects || []).filter(e => !e.intrinsic) : []
+                    readonly property var audioFx: (panel.audioData.effects || []).filter(e => !e.intrinsic)
+                    readonly property var opacityFx: panel.clipData.isVideo ? (panel.clipData.effects || []).find(e => e.type === "opacity") : undefined
+                    readonly property var opacityMasks: visible && opacityFx ? timeline.masksOf(panel.clipData.clipId, -1) : []
                     Text {
                         width: parent.width
-                        visible: parent.applied.length === 0
+                        visible: cards.videoFx.length === 0 && cards.audioFx.length === 0 && cards.opacityMasks.length === 0
                         wrapMode: Text.Wrap
                         text: qsTr("No effects applied. Drag one from the Effects panel onto the clip, or add one here.")
                         color: Style.textFaint
                         font.pixelSize: Style.small
                     }
-                    Repeater {
-                        model: parent.applied
-                        delegate: Rectangle {
-                            id: fxRow
-                            required property var modelData
-                            objectName: "propertiesEffect_" + modelData.type
-                            width: column.width
-                            height: 26
-                            radius: 3
-                            color: Style.panelAlt
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 6
-                                spacing: 4
-                                Icon { name: "fx"; size: 13; color: fxRow.modelData.enabled ? Style.text : Style.textFaint }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: fxRow.modelData.name
-                                    elide: Text.ElideRight
-                                    color: fxRow.modelData.enabled ? Style.text : Style.textFaint
-                                    font.pixelSize: Style.small
-                                }
-                                IconButton {
-                                    icon: "resetArrow"; iconSize: 13; tip: qsTr("Reset")
-                                    onClicked: timeline.resetEffect(panel.ids[0], fxRow.modelData.index)
-                                }
-                                IconButton {
-                                    objectName: "propertiesEffectOn_" + fxRow.modelData.type
-                                    icon: fxRow.modelData.enabled ? "power" : "eyeOff"; iconSize: 13
-                                    tip: fxRow.modelData.enabled ? qsTr("Turn off") : qsTr("Turn on")
-                                    checked: fxRow.modelData.enabled
-                                    onClicked: timeline.setEffectEnabled(panel.ids[0], fxRow.modelData.index, !fxRow.modelData.enabled)
-                                }
-                                IconButton {
-                                    icon: "trash"; iconSize: 13; tip: qsTr("Remove")
-                                    onClicked: timeline.removeEffect(panel.ids[0], fxRow.modelData.index)
-                                }
-                            }
-                            TapHandler { acceptedButtons: Qt.LeftButton; onDoubleTapped: Ui.showPanel("effectControls") }
+                    CardSection { title: qsTr("Video Effects"); clipId: panel.clipData.clipId || 0; list: cards.videoFx }
+                    CardSection { title: qsTr("Audio Effects"); clipId: panel.audioData.clipId || 0; list: cards.audioFx }
+                    Column {
+                        width: parent.width
+                        spacing: 4
+                        visible: cards.opacityMasks.length > 0
+                        SectionTitle { text: qsTr("Masks") }
+                        Repeater {
+                            model: cards.opacityMasks
+                            MaskCard { required property var modelData; clipId: panel.clipData.clipId; fx: cards.opacityFx; effectIndex: -1; slot: modelData }
                         }
                     }
                     Flow {
@@ -771,6 +755,310 @@ Item {
                 onClicked: panel.adjustSpeed()
             }
             Item { Layout.fillWidth: true }
+        }
+    }
+
+    // ---- The Effects tab's cards ----
+    component SectionTitle: Text {
+        topPadding: 4
+        color: Style.textDim
+        font.pixelSize: Style.small
+        font.weight: Font.DemiBold
+    }
+    // A list of effect cards for one clip, in processing order.
+    component CardSection: Column {
+        id: section
+        property string title
+        property int clipId
+        property var list: []
+        // While a card is dragged: its index in `list` and where it'd land.
+        property int dragFrom: -1
+        property int dropAt: -1
+        width: parent ? parent.width : 0
+        spacing: 4
+        visible: list.length > 0
+        SectionTitle { text: section.title }
+        Repeater {
+            id: cardRepeater
+            model: section.list
+            EffectCard {
+                required property var modelData
+                required property int index
+                clipId: section.clipId
+                fx: modelData
+                position: index
+                owner: section
+            }
+        }
+        // The slot a card dragged to `y` (in this column) lands in.
+        function slotAt(y) {
+            let slot = 0
+            for (let i = 0; i < cardRepeater.count; ++i) {
+                const card = cardRepeater.itemAt(i)
+                if (card && y > card.y + card.height / 2)
+                    slot = i + 1
+            }
+            return slot
+        }
+        function drop(from, slot) {
+            const to = slot > from ? slot - 1 : slot
+            if (to !== from && to >= 0 && to < list.length)
+                timeline.moveEffect(clipId, list[from].index, list[to].index)
+        }
+    }
+    component EffectCard: Rectangle {
+        id: card
+        property int clipId
+        property var fx: ({})
+        property int position
+        property var owner
+        objectName: "propertiesCard_" + fx.type
+        readonly property string key: clipId + ":" + fx.index + ":card"
+        readonly property bool open: panel.collapsed[key] !== true
+        readonly property bool missing: fx.missing === true
+        // Mask rows go on their own cards; an effect's own mask-like
+        // settings (Radial Blur's Mask Shape...) stay with it.
+        readonly property var maskSlots: open && !missing ? timeline.masksOf(clipId, fx.index) : []
+        readonly property var rows: open ? (fx.params || []).filter(p => !/^mask\d*(Shape|X|Y|Width|Height|Rotation|Feather|Opacity|Expansion|Invert)$/.test(p.key)) : []
+        width: parent ? parent.width : 0
+        height: body.height
+        radius: 4
+        color: Style.panelAlt
+        border.color: owner && owner.dropAt >= 0 && owner.dragFrom !== position && (owner.dropAt === position || owner.dropAt === position + 1) ? Style.accent : Style.border
+        opacity: owner && owner.dragFrom === position ? 0.6 : 1
+        Column {
+            id: body
+            width: parent.width
+            // Header: grip, twirl, name, then on/off, reset and remove.
+            Item {
+                width: parent.width
+                height: 28
+                Icon {
+                    id: grip
+                    x: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "list"; size: 12; color: Style.textFaint
+                }
+                Text {
+                    id: twirl
+                    anchors.left: grip.right
+                    anchors.leftMargin: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: card.open ? "▾" : "▸"
+                    color: Style.textDim
+                    font.pixelSize: Style.small
+                }
+                Icon {
+                    id: fxIcon
+                    anchors.left: twirl.right
+                    anchors.leftMargin: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: card.missing ? "warning" : "fx"; size: 13
+                    color: card.missing ? Style.warning : card.fx.enabled ? Style.text : Style.textFaint
+                }
+                Text {
+                    anchors.left: fxIcon.right
+                    anchors.leftMargin: 6
+                    anchors.right: buttons.left
+                    anchors.rightMargin: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: card.fx.name || ""
+                    elide: Text.ElideRight
+                    color: card.missing ? Style.warning : card.fx.enabled ? Style.text : Style.textFaint
+                    font.pixelSize: Style.small
+                    font.weight: Font.DemiBold
+                }
+                // Click to fold; drag to move it in the order.
+                MouseArea {
+                    id: headerMouse
+                    anchors.left: parent.left
+                    anchors.right: buttons.left
+                    height: parent.height
+                    cursorShape: dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+                    property real pressY: 0
+                    property bool dragging: false
+                    onPressed: (mouse) => { pressY = mouse.y; dragging = false }
+                    onPositionChanged: (mouse) => {
+                        if (!pressed || !card.owner)
+                            return
+                        if (!dragging && Math.abs(mouse.y - pressY) > 6) {
+                            dragging = true
+                            card.owner.dragFrom = card.position
+                        }
+                        if (dragging)
+                            card.owner.dropAt = card.owner.slotAt(card.y + mouse.y)
+                    }
+                    onReleased: {
+                        if (dragging && card.owner) {
+                            const from = card.owner.dragFrom, slot = card.owner.dropAt
+                            card.owner.dragFrom = -1
+                            card.owner.dropAt = -1
+                            card.owner.drop(from, slot)
+                        } else {
+                            panel.toggle(card.key)
+                        }
+                        dragging = false
+                    }
+                    onCanceled: if (card.owner) { card.owner.dragFrom = -1; card.owner.dropAt = -1 }
+                }
+                Row {
+                    id: buttons
+                    anchors.right: parent.right
+                    anchors.rightMargin: 2
+                    anchors.verticalCenter: parent.verticalCenter
+                    IconButton {
+                        objectName: "propertiesEffectOn_" + card.fx.type
+                        visible: !card.missing
+                        icon: card.fx.enabled ? "power" : "eyeOff"; iconSize: 13
+                        tip: card.fx.enabled ? qsTr("Turn off") : qsTr("Turn on")
+                        checked: card.fx.enabled === true
+                        onClicked: timeline.setEffectEnabled(card.clipId, card.fx.index, !card.fx.enabled)
+                    }
+                    IconButton {
+                        objectName: "propertiesEffectReset_" + card.fx.type
+                        visible: !card.missing
+                        icon: "resetArrow"; iconSize: 13; tip: qsTr("Reset")
+                        onClicked: timeline.resetEffect(card.clipId, card.fx.index)
+                    }
+                    IconButton {
+                        objectName: "propertiesEffectRemove_" + card.fx.type
+                        icon: "trash"; iconSize: 13; tip: qsTr("Remove")
+                        onClicked: timeline.removeEffect(card.clipId, card.fx.index)
+                    }
+                }
+            }
+            Text {
+                visible: card.open && card.missing
+                x: 10
+                width: card.width - 20
+                bottomPadding: 6
+                wrapMode: Text.Wrap
+                text: qsTr("Not available in this version, so it doesn't render. Its settings stay in the project.")
+                color: Style.warning
+                font.pixelSize: Style.small
+            }
+            Repeater {
+                model: card.rows
+                CardValue { required property var modelData; clipId: card.clipId; effectIndex: card.fx.index; param: modelData; width: card.width }
+            }
+            Repeater {
+                model: card.maskSlots
+                MaskCard { required property var modelData; clipId: card.clipId; fx: card.fx; effectIndex: card.fx.index; slot: modelData; x: 8; width: card.width - 16 }
+            }
+            Text {
+                visible: card.open && !card.missing && ((card.fx.strings || []).some(s => s.kind !== "hidden") || card.rows.length === 0)
+                x: 10
+                bottomPadding: 6
+                text: qsTr("More in Effect Controls")
+                color: Style.accent
+                font.pixelSize: Style.small
+                font.underline: moreMouse.containsMouse
+                MouseArea { id: moreMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: Ui.showPanel("effectControls") }
+            }
+            Item { width: 1; height: card.open ? 4 : 0 }
+        }
+    }
+    // One value on a card: a number, a menu or a switch, at the playhead.
+    component CardValue: RowLayout {
+        id: value
+        property int clipId
+        property int effectIndex
+        property var param: ({})
+        height: 24
+        spacing: 8
+        readonly property bool isChoice: (param.choices || []).length > 0
+        readonly property bool isSwitch: !isChoice && param.min === 0 && param.max === 1 && param.step === 1
+        function commit(v) { timeline.setParam(clipId, effectIndex, param.key, v, program.position) }
+        Text {
+            Layout.leftMargin: 10
+            Layout.preferredWidth: Math.min(130, value.width * 0.45)
+            text: (value.param.label || "") + (value.param.animated ? " ◆" : "")
+            color: Style.textDim
+            font.pixelSize: Style.small
+            elide: Text.ElideRight
+        }
+        HotNumber {
+            objectName: "cardValue_" + value.param.key
+            visible: !value.isChoice && !value.isSwitch
+            Layout.fillWidth: true
+            Layout.rightMargin: 8
+            value: value.param.value || 0
+            from: value.param.min
+            to: value.param.max
+            step: value.param.step
+            decimals: value.param.decimals
+            suffix: value.param.suffix || ""
+            onEdited: (v) => value.commit(v)
+        }
+        PComboBox {
+            visible: value.isChoice
+            Layout.fillWidth: true
+            Layout.rightMargin: 8
+            model: value.isChoice ? value.param.choices : []
+            currentIndex: Math.round(value.param.value || 0)
+            onActivated: (index) => value.commit(index)
+        }
+        PCheckBox {
+            visible: value.isSwitch
+            Layout.fillWidth: true
+            checked: (value.param.value || 0) >= 0.5
+            onToggled: value.commit(checked ? 1 : 0)
+        }
+    }
+    // A mask as a card: its name, then Feather, Opacity, Expansion and
+    // Inverted; the shape itself is drawn in the Program Monitor.
+    component MaskCard: Rectangle {
+        id: maskCard
+        property int clipId
+        property var fx: ({})
+        property int effectIndex: -1
+        property int slot: 1
+        readonly property string prefix: slot <= 1 ? "mask" : "mask" + slot
+        readonly property var rows: (fx && fx.params ? fx.params : []).filter(p => [prefix + "Feather", prefix + "Opacity", prefix + "Expansion", prefix + "Invert"].includes(p.key))
+        objectName: "propertiesMask_" + slot
+        width: parent ? parent.width : 0
+        height: maskBody.height
+        radius: 4
+        color: Style.panel
+        border.color: Style.border
+        Column {
+            id: maskBody
+            width: parent.width
+            Item {
+                width: parent.width
+                height: 26
+                Icon { id: maskIcon; x: 8; anchors.verticalCenter: parent.verticalCenter; name: "objectMask"; size: 13; color: Style.text }
+                Text {
+                    anchors.left: maskIcon.right
+                    anchors.leftMargin: 6
+                    anchors.right: maskRemove.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: timeline.maskName(maskCard.clipId, maskCard.effectIndex, maskCard.slot)
+                    elide: Text.ElideRight
+                    color: Style.text
+                    font.pixelSize: Style.small
+                }
+                IconButton {
+                    id: maskRemove
+                    objectName: "propertiesMaskRemove_" + maskCard.slot
+                    anchors.right: parent.right
+                    anchors.rightMargin: 2
+                    anchors.verticalCenter: parent.verticalCenter
+                    icon: "trash"; iconSize: 13; tip: qsTr("Delete Mask")
+                    onClicked: timeline.deleteMask(maskCard.clipId, maskCard.effectIndex, maskCard.slot)
+                }
+            }
+            Repeater {
+                model: maskCard.rows
+                CardValue {
+                    required property var modelData
+                    clipId: maskCard.clipId
+                    effectIndex: maskCard.effectIndex < 0 && maskCard.fx ? maskCard.fx.index : maskCard.effectIndex
+                    param: Object.assign({}, modelData, { label: modelData.label.replace(/^Mask /, "") })
+                    width: maskCard.width
+                }
+            }
+            Item { width: 1; height: 4 }
         }
     }
 }

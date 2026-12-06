@@ -123,6 +123,13 @@ Item {
         }
     }
     property var pending: null
+    // image://fxpreview for an item at a point of its run (0 to 1).
+    function previewUrl(item, at) {
+        return "image://fxpreview/" + (item.transition === true ? "t" : "e") + "/" + item.type + "/" + Math.round(at * 1000)
+    }
+    // Thumbnails in the rows (Premiere 27): off unless turned on; only
+    // rows in view load theirs, at row size, off the GUI thread.
+    readonly property bool thumbnails: prefs.effectsPanelThumbnails === true
     Timer { id: previewDelay; interval: 450; onTriggered: panel.hovered = panel.pending }
     Timer {
         interval: 110
@@ -189,8 +196,18 @@ Item {
                     list.push({ folder: false, depth: 1, preset: true, name: p.name, path: p.path, video: p.video,
                                 transition: false, type: "", source: p.source })
         }
+        // Animation Presets (Premiere 25.5): grow, pop, wiggle and light
+        // sweep for titles and logos.
+        const animations = library.builtInPresets.filter(p => p.video && (filter === "" || p.name.toLowerCase().indexOf(filter) >= 0))
+        if (animations.length > 0) {
+            list.push({ folder: true, name: qsTr("Animation Presets"), depth: 0, key: "Animation Presets" })
+            if (openFolders["Animation Presets"] !== false || filter !== "")
+                for (const p of animations)
+                    list.push({ folder: false, depth: 1, preset: true, name: p.name, path: p.path, video: true,
+                                transition: false, type: "", source: "" })
+        }
         // Audio Chains: the built-in restoration and speech chains.
-        const chains = library.builtInPresets.filter(p => filter === "" || p.name.toLowerCase().indexOf(filter) >= 0)
+        const chains = library.builtInPresets.filter(p => !p.video && (filter === "" || p.name.toLowerCase().indexOf(filter) >= 0))
         if (chains.length > 0) {
             list.push({ folder: true, name: qsTr("Audio Chains"), depth: 0, key: "Audio Chains" })
             if (openFolders["Audio Chains"] !== false || filter !== "")
@@ -327,6 +344,13 @@ Item {
                 tip: qsTr("Accelerated Effects: show only what the GPU draws")
                 onClicked: panel.acceleratedOnly = !panel.acceleratedOnly
             }
+            IconButton {
+                objectName: "effectsThumbnails"
+                icon: "grid"
+                checked: panel.thumbnails
+                tip: qsTr("Show a thumbnail of each effect and transition")
+                onClicked: prefs.set("effectsPanelThumbnails", !panel.thumbnails)
+            }
             IconButton { icon: "folder"; tip: qsTr("Import Premiere Pro presets (.prfpst)"); onClicked: Ui.run("effects.importPremiere") }
             IconButton { icon: "plus"; tip: qsTr("New Custom Bin (Ctrl+/)"); onClicked: panel.newCustomBin() }
         }
@@ -343,7 +367,8 @@ Item {
                 id: entry
                 required property var modelData
                 width: ListView.view.width
-                height: 24
+                readonly property bool showThumb: panel.thumbnails && !modelData.folder && modelData.video === true && !modelData.preset && !modelData.look
+                height: showThumb ? 34 : 24
                 // Only the one row: built-in effects carry no key, so they
                 // are told apart by type, path and name.
                 readonly property bool isPicked: panel.picked !== null && panel.identity(panel.picked) === panel.identity(entry.modelData)
@@ -377,6 +402,16 @@ Item {
                                                      : entry.modelData.preset || entry.modelData.look ? "star" : entry.modelData.transition ? "roll" : "fx"
                         size: entry.modelData.folder ? 10 : 13
                         color: entry.modelData.folder ? Style.textDim : entry.modelData.video ? Style.videoClip : Style.audioClip
+                    }
+                    Image {
+                        objectName: "effectThumb"
+                        visible: entry.showThumb
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 48
+                        height: 27
+                        asynchronous: true
+                        sourceSize: Qt.size(96, 54)
+                        source: entry.showThumb ? panel.previewUrl(entry.modelData, 0.5) : ""
                     }
                     Icon {
                         visible: entry.modelData.folder
@@ -477,11 +512,17 @@ Item {
             id: previewImage
             x: 6; y: 6
             width: 192; height: 108
+            // Built-in previews render off the GUI thread and keep the last
+            // frame up while the next one comes; on the selected clip it's
+            // drawn from the sequence here.
+            asynchronous: true
+            retainWhileLoading: true
             cache: false
-            source: previewPopup.visible
-                    ? timeline.effectPreview(panel.hovered.type, panel.hovered.transition === true, panel.previewClip, program.position,
-                                             panel.previewAnimates ? panel.previewAt : 0.5)
-                    : ""
+            source: !previewPopup.visible ? ""
+                    : panel.previewClip > 0
+                      ? timeline.effectPreview(panel.hovered.type, panel.hovered.transition === true, panel.previewClip, program.position,
+                                               panel.previewAnimates ? panel.previewAt : 0.5)
+                      : panel.previewUrl(panel.hovered, panel.previewAnimates ? panel.previewAt : 0.5)
         }
         Text {
             id: previewName

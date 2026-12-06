@@ -152,6 +152,10 @@ Effect make(const QString &type);
 // when `effect` is one; `modern` gets the replacement with its settings
 // and keyframes carried over.
 bool isObsoleteAudio(const QString &type);
+// An effect a project uses that this version doesn't have (removed in a
+// later Premiere, from a plug-in, or from a newer release): its stored type
+// as words ("lensBlurPro" -> "Lens Blur Pro (will not render)").
+QString missingName(const QString &type);
 bool modernize(const Effect &effect, Effect *modern);
 QVariantList catalogForQml();
 QVariantMap defForQml(const QString &type);

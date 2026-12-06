@@ -339,6 +339,7 @@ private slots:
         QVERIFY(m_media.isValid());
         // The GPU crash guard keeps its notes with the tests' files.
         gpuguard::setStateFile(m_media.filePath("gpu-state.json"));
+        ofx::setStateFile(m_media.filePath("ofx-state.json"));
         if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
             return;
         m_colors = m_media.filePath("colors.mp4");
@@ -12412,7 +12413,7 @@ private slots:
             QVERIFY(!a.contains("maskShape"));
             ++effectsChecked;
         }
-        QCOMPARE(effectsChecked, 30);
+        QCOMPARE(effectsChecked, 31);
         int transitionsChecked = 0;
         for (const transitions::Info &info : transitions::all()) {
             const QString &type = info.type;
@@ -12529,6 +12530,136 @@ private slots:
         }
     }
 
+    void missingEffectsWillNotRender()
+    {
+        // An effect this version doesn't have (removed, a plug-in, a newer
+        // release) survives a save, draws nothing, is listed with a warning
+        // and can be deleted; opening the project reports it.
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(160, 90, 30, 1);
+        const int id = state.placeSynthetic("bars", 0, 0, -1, 30).first();
+        Compositor compositor(RenderOptions{false});
+        const QImage before = Compositor::flatten(compositor.layers(state, 5, 1.0), QSize(160, 90));
+        Effect gone = effects::make("lensBlurPro");
+        gone.params.insert("radius", Param{12, {}});
+        state.find(id)->effects.append(gone);
+        const TimelineState loaded = TimelineState::fromJson(QJsonDocument::fromJson(QJsonDocument(state.toJson()).toJson()).object());
+        const Effect *kept = loaded.find(id)->effect("lensBlurPro");
+        QVERIFY(kept);
+        QCOMPARE(kept->params.value("radius").value, 12.0);
+        QCOMPARE(Compositor::flatten(compositor.layers(loaded, 5, 1.0), QSize(160, 90)), before);
+
+        QCOMPARE(effects::missingName("lensBlurPro"), QString("Lens Blur Pro (will not render)"));
+        Timeline timeline;
+        timeline.reset(loaded);
+        const QVariantMap missing = timeline.missingEffects();
+        QCOMPARE(missing.value("count").toInt(), 1);
+        QCOMPARE(missing.value("names").toStringList(), QStringList{"Lens Blur Pro (will not render)"});
+        QVariantMap last;
+        for (const QVariant &v : timeline.clip(id, 5).value("effects").toList())
+            if (v.toMap().value("type").toString() == "lensBlurPro")
+                last = v.toMap();
+        QVERIFY(last.value("missing").toBool());
+        QCOMPARE(last.value("name").toString(), QString("Lens Blur Pro (will not render)"));
+        QVERIFY(timeline.removeEffect(id, last.value("index").toInt()));
+        QCOMPARE(timeline.missingEffects().value("count").toInt(), 0);
+    }
+
+    void videoPluginCrashGuard()
+    {
+#if !defined(Q_OS_LINUX)
+        QSKIP("the fake bundle is laid out for Linux");
+#else
+        // A plug-in whose load or first render was under way when a
+        // process died is switched off and reported once; switching it
+        // back on loads it again; switched-off ones are skipped.
+        QTemporaryDir dir;
+#if defined(Q_PROCESSOR_ARM_64)
+        const QString arch = "Linux-aarch64";
+#else
+        const QString arch = "Linux-x86-64";
+#endif
+        const QString binDir = dir.filePath("Fake.ofx.bundle/Contents/" + arch);
+        QVERIFY(QDir().mkpath(binDir));
+        QFile binary(binDir + "/fake.ofx");
+        QVERIFY(binary.open(QIODevice::WriteOnly));
+        binary.write("not a library");
+        binary.close();
+        const QString file = QFileInfo(binary.fileName()).canonicalFilePath();
+        const QString stateFile = dir.filePath("ofx-state.json");
+        ofx::setStateFile(stateFile);
+        const auto restore = qScopeGuard([this] { ofx::setStateFile(m_media.filePath("ofx-state.json")); });
+        // A guard mark from a process that's gone.
+        QFile state(stateFile);
+        QVERIFY(state.open(QIODevice::WriteOnly));
+        state.write(QJsonDocument(QJsonObject{{"guard", QJsonObject{{"file", file}, {"pid", double(0x7ffffff0)}}}}).toJson());
+        state.close();
+
+        QVERIFY(ofx::scan({dir.path()}).isEmpty());
+        QCOMPARE(ofx::takeCrashed(), file);
+        QVERIFY(ofx::takeCrashed().isEmpty()); // reported once
+        QVector<ofx::Binary> found = ofx::binaries({dir.path()});
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(found.first().name, QString("Fake"));
+        QVERIFY(!found.first().enabled);
+        QVERIFY(found.first().crashed);
+        QVERIFY(!found.first().loaded);
+        QVERIFY(!ofx::isEnabled(file));
+
+        // Back on: tried now (this one isn't a real library, so it adds
+        // nothing), no longer marked, and no guard left behind.
+        QVERIFY(ofx::setEnabled(file, true).isEmpty());
+        found = ofx::binaries({dir.path()});
+        QVERIFY(found.first().enabled);
+        QVERIFY(!found.first().crashed);
+        QVERIFY(state.open(QIODevice::ReadOnly));
+        QVERIFY(!QJsonDocument::fromJson(state.readAll()).object().contains("guard"));
+        state.close();
+        // Off again: kept off.
+        ofx::setEnabled(file, false);
+        QVERIFY(!ofx::isEnabled(file));
+        QVERIFY(!ofx::binaries({dir.path()}).first().crashed);
+        QCOMPARE(effects::missingName("ofx:com.maker.GlowPro"), QString("Glow Pro (plug-in off, will not render)"));
+#endif
+    }
+
+    void sourceEffectThumbnails()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // Project panel tiles with Show Source Clip Effects: the media's
+        // frame with its master clip effects; a key that changes with them.
+        const QString card = nightCard();
+        Timeline timeline;
+        TimelineState state = TimelineState::makeDefault();
+        timeline.reset(state);
+        QVERIFY(timeline.masterEffectsKey(card).isEmpty());
+        state.masterEffects.insert(card, {effects::make("invert")});
+        timeline.reset(state);
+        const QString key = timeline.masterEffectsKey(card);
+        QVERIFY(!key.isEmpty());
+        SequenceThumbProvider::setScene(timeline.scene());
+        auto meanLuma = [](const QImage &image) {
+            const QImage rgb = image.convertToFormat(QImage::Format_RGB32);
+            double sum = 0;
+            for (int y = 0; y < rgb.height(); ++y)
+                for (int x = 0; x < rgb.width(); ++x)
+                    sum += qGray(rgb.pixel(x, y));
+            return sum / std::max(1, rgb.width() * rgb.height());
+        };
+        const QImage plain = ThumbnailProvider::render(card, 0, QSize(160, 90));
+        const QImage inverted = SourceFxThumbProvider::render(card, 0, QSize(160, 0));
+        QCOMPARE(inverted.size(), QSize(160, 90));
+        // The night card is dark; inverted it's bright.
+        QVERIFY2(meanLuma(plain) < 60 && meanLuma(inverted) > 190, qPrintable(QString("%1 %2").arg(meanLuma(plain)).arg(meanLuma(inverted))));
+        // Another setting, another key; media without any keep the plain tile.
+        state.masterEffects[card].first().params["amount"] = Param{50, {}};
+        timeline.reset(state);
+        QVERIFY(timeline.masterEffectsKey(card) != key);
+        QVERIFY(meanLuma(SourceFxThumbProvider::render(m_media.filePath("nothing-here.mp4"), 0, QSize(160, 0))) < 60);
+        SequenceThumbProvider::setScene(SequenceSet());
+    }
+
     void keyframeOnLastFrameStaysOnClip()
     {
         // A keyframe set with the playhead on the cut after a clip (its
@@ -12615,6 +12746,8 @@ private slots:
             {"rgbSplit", {{"mode", 1}, {"amount", 40}}},
             {"volumetricRays", {{"threshold", 30}}},
             {"wonderGlow", {{"threshold", 30}, {"radius", 20}}},
+            {"lightSweepFx", {{"mode", 0}, {"position", 50}, {"width", 300}, {"shapeOnly", 0}}},
+            {"lightSweepFx", {{"mode", 2}, {"delay", 0}, {"duration", 2}, {"gap", 0}, {"width", 300}}, true},
             {"bevelAlphaModern", {{"thickness", 30}}, true},
             {"longShadow", {{"length", 300}, {"color", QString("#ffffff")}}, true},
             {"mosaicModern", {{"cell", 200}}},
@@ -15762,8 +15895,13 @@ private slots:
             QVERIFY(library.deletePreset(library.presets().first().toMap().value("path").toString()));
         }
 
-        // The built-in audio chains sit apart from mine, and apply whole.
-        QCOMPARE(library.builtInPresets().size(), 5);
+        // The built-in audio chains and animation presets sit apart from
+        // mine, and apply whole.
+        int videoPresets = 0;
+        for (const QVariant &p : library.builtInPresets())
+            videoPresets += p.toMap().value("video").toBool();
+        QCOMPARE(library.builtInPresets().size() - videoPresets, 5);
+        QCOMPARE(videoPresets, 8);
         QCOMPARE(library.presets().size(), 1);
         int audio = 0;
         for (const QVariant &id : other)
@@ -15782,6 +15920,18 @@ private slots:
             QCOMPARE(c->effect("highpass")->param("cutoff", 0), 80.0);
         }
         QVERIFY(!library.applyPreset(QStringLiteral("builtin:nothing"), {other[0]}));
+        // Pop and Sweep: Pop, then a Light Sweep timed to run after it.
+        int picture = 0;
+        for (const QVariant &id : other)
+            if (timeline.state().find(id.toInt())->video)
+                picture = id.toInt();
+        QVERIFY(picture);
+        QVERIFY(library.applyPreset(QStringLiteral("builtin:animPopSweep"), {picture}));
+        const Clip *animated = timeline.state().find(picture);
+        QVERIFY(animated->effect("behaviorPop"));
+        QVERIFY(animated->effect("lightSweepFx"));
+        QCOMPARE(animated->effect("lightSweepFx")->param("mode", 0), 1.0);
+        QCOMPARE(animated->effect("lightSweepFx")->param("delay", 0), 0.55);
     }
 
     void importsPremierePresets()
