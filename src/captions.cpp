@@ -194,8 +194,28 @@ QVariantList Timeline::captionTracks() const
 QVariantList Timeline::captionStyles() const
 {
     QVariantList list;
-    for (const CaptionStyle &s : m_state.captionStyles)
-        list.append(captionStyleToJson(s).toVariantMap());
+    if (m_state.captionStyles.isEmpty())
+        return list;
+    // Usage: the caption tracks with it as their Track Style, and captions
+    // with it as their own (one pass; this runs after every edit).
+    QHash<int, int> ownUses;
+    for (const Caption &c : m_state.captions)
+        if (c.style > 0)
+            ++ownUses[c.style];
+    for (const CaptionStyle &s : m_state.captionStyles) {
+        QVariantMap entry = captionStyleToJson(s).toVariantMap();
+        int tracks = 0, first = -1;
+        for (int t = 0; t < m_state.captionTracks.size(); ++t)
+            if (m_state.captionTracks[t].style == s.id) {
+                ++tracks;
+                if (first < 0)
+                    first = t;
+            }
+        entry.insert("trackUses", tracks);
+        entry.insert("captionUses", ownUses.value(s.id));
+        entry.insert("firstTrack", first);
+        list.append(entry);
+    }
     return list;
 }
 

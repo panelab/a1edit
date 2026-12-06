@@ -69,7 +69,9 @@ ColumnLayout {
         PComboBox {
             objectName: "trackStyleBox"
             Layout.fillWidth: true
-            model: [qsTr("None")].concat(root.styles.map(s => s.name))
+            model: [qsTr("None")].concat(root.styles.map(s => s.trackUses + s.captionUses > 0
+                                         ? qsTr("%1   %n track(s), %2 caption(s)", "", s.trackUses).arg(s.name).arg(s.captionUses) : qsTr("%1   (unused)").arg(s.name)))
+            displayText: currentIndex > 0 && currentIndex <= root.styles.length ? root.styles[currentIndex - 1].name : currentText
             readonly property int wanted: root.track ? Math.max(0, root.styles.findIndex(s => s.id === root.track.style) + 1) : 0
             currentIndex: wanted
             // A new model resets the index, so I put the wanted one back.
