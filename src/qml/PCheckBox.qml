@@ -3,6 +3,14 @@ import QtQuick.Controls.Basic
 
 CheckBox {
     id: box
+    // A box that shows a value it doesn't own: give `source` (a function
+    // returning the value) instead of binding `checked`. A click toggles the
+    // box and so breaks a `checked` binding (Qt sets it); with `source` the
+    // box binds to it again once the click's handlers have run, so a later
+    // undo, preset or "All" button shows.
+    property var source: null
+    checked: source ? source() : false
+    onToggled: if (source) Qt.callLater(() => { if (box.source) box.checked = Qt.binding(() => box.source()) })
     font.family: Style.font
     font.pixelSize: Style.body
     spacing: 8

@@ -168,12 +168,15 @@ Item {
         enhanceMix = mix
         enhanceReverb = r
         enhanceVolume = v
+        // Five effects, one undo step.
+        timeline.beginGesture()
         set("denoise", { amount: Math.round(20 + 60 * m) })
         set("dereverb", { amount: Math.round(r * 10) })
         set("highpass", { cutoff: Math.round(60 + 40 * m) })
         set("compressor", { threshold: Math.round(-14 - 12 * m), ratio: Math.round((2 + 2 * m) * 10) / 10, makeup: Math.round(2 + 4 * m) + v })
         set("eq", { low: -Math.round(2 * m * 10) / 10, lowFrequency: 150, mid: Math.round(3 * m * 10) / 10, midFrequency: 3000, midQ: 1,
                     high: Math.round(1.5 * m * 10) / 10, highFrequency: 8000 })
+        timeline.endGesture()
     }
     // One Enhance Speech slider: label, slider, value.
     component EnhanceRow: RowLayout {
@@ -280,7 +283,7 @@ Item {
         width: parent ? parent.width - 24 : 0
         height: 26
         spacing: 8
-        PCheckBox { text: amount.label; checked: amount.on; Layout.preferredWidth: 130; onToggled: amount.toggled(checked) }
+        PCheckBox { text: amount.label; source: () => amount.on; Layout.preferredWidth: 130; onToggled: amount.toggled(checked) }
         PSlider {
             Layout.fillWidth: true
             enabled: amount.on
@@ -469,7 +472,7 @@ Item {
                     PCheckBox {
                         text: qsTr("DeHum")
                         Layout.preferredWidth: 130
-                        checked: panel.has("dehummer")
+                        source: () => panel.has("dehummer")
                         onToggled: panel.toggle("dehummer", checked, { frequency: 1 })
                     }
                     PComboBox {
@@ -497,7 +500,7 @@ Item {
                     x: 12
                     width: parent.width - 24
                     height: 26
-                    PCheckBox { text: qsTr("EQ"); Layout.preferredWidth: 130; checked: panel.has("eq"); onToggled: panel.toggle("eq", checked, panel.eqValues(panel.eqPreset, panel.eqAmount)) }
+                    PCheckBox { text: qsTr("EQ"); Layout.preferredWidth: 130; source: () => panel.has("eq"); onToggled: panel.toggle("eq", checked, panel.eqValues(panel.eqPreset, panel.eqAmount)) }
                     PComboBox {
                         enabled: panel.has("eq")
                         Layout.fillWidth: true
@@ -531,7 +534,7 @@ Item {
                         id: enhance
                         text: qsTr("Enhance Speech")
                         Layout.preferredWidth: 130
-                        checked: panel.has("eq") && panel.value("eq", "mid", 0) >= 2.5 && panel.value("eq", "midFrequency", 0) >= 2400
+                        source: () => panel.has("eq") && panel.value("eq", "mid", 0) >= 2.5 && panel.value("eq", "midFrequency", 0) >= 2400
                         onToggled: panel.set("eq", checked ? { mid: 3.5, midFrequency: voice.currentIndex === 0 ? 3200 : 2600, midQ: 1.2 } : { mid: 0 })
                     }
                     PComboBox {
@@ -694,7 +697,7 @@ Item {
                     objectName: "duckAutoUpdate"
                     x: 12
                     text: qsTr("Auto-update keyframes")
-                    checked: panel.first.clipId ? (timeline.historyIndex, timeline.autoDucked(panel.first.clipId)) : true
+                    source: () => panel.first.clipId ? (timeline.historyIndex, timeline.autoDucked(panel.first.clipId)) : true
                     onToggled: if (!checked && panel.ids.some(id => timeline.autoDucked(id))) timeline.clearAutoDuck(panel.ids)
                 }
                 PButton {
@@ -770,7 +773,7 @@ Item {
                 PCheckBox {
                     x: 12
                     text: qsTr("Mute")
-                    checked: panel.first.enabled === false
+                    source: () => panel.first.enabled === false
                     onToggled: timeline.setClipValue(panel.ids, "enabled", !checked)
                 }
             }

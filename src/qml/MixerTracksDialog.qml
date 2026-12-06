@@ -58,7 +58,7 @@ PDialog {
                     required property var modelData
                     height: 24
                     text: modelData.text
-                    checked: !dialog.hidden.includes(dialog.keyFor(modelData.label))
+                    source: () => !dialog.hidden.includes(dialog.keyFor(modelData.label))
                     onToggled: dialog.setShown(modelData.label, checked)
                 }
             }
