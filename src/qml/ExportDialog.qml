@@ -207,6 +207,30 @@ PDialog {
     }
     readonly property var builtIns: [adaptive("high"), adaptive("medium"), adaptive("low")].concat(destinationPresets, templatePresets)
     readonly property var allPresets: builtIns.concat(exporter.userPresets)
+    // Preset Browser: favorites first, then the built-ins, then the user's
+    // presets by group; the search narrows them by name or group.
+    property string presetFilter: ""
+    readonly property var favoritePresets: prefs.exportFavoritePresets || []
+    function isFavorite(name) { return favoritePresets.indexOf(name) >= 0 }
+    function toggleFavorite(name) {
+        const next = favoritePresets.filter(n => n !== name)
+        if (next.length === favoritePresets.length) next.push(name)
+        prefs.set("exportFavoritePresets", next)
+    }
+    readonly property var shownPresets: {
+        const needle = presetFilter.trim().toLowerCase()
+        const match = p => needle === "" || p.name.toLowerCase().indexOf(needle) >= 0 || (p.group || "").toLowerCase().indexOf(needle) >= 0
+        const tag = (p, section) => Object.assign({}, p, { section: section })
+        const favorites = allPresets.filter(p => isFavorite(p.name) && match(p)).map(p => tag(p, "favorites"))
+        const builtIn = builtIns.filter(p => !isFavorite(p.name) && match(p)).map(p => tag(p, "builtIn"))
+        const own = exporter.userPresets.filter(p => !isFavorite(p.name) && match(p))
+            .sort((a, b) => (a.group || "").localeCompare(b.group || "") || a.name.localeCompare(b.name))
+            .map(p => tag(p, "group:" + (p.group || "")))
+        return favorites.concat(builtIn, own)
+    }
+    function presetLabel(p) {
+        return (p.section === "favorites" ? "★ " : "") + (p.group ? p.group + " › " : "") + p.name
+    }
     function applyPreset(p) {
         presetName = p ? p.name : ""
         // Destinations aren't part of a preset: they stay as they are.
@@ -326,6 +350,13 @@ PDialog {
             }
             Heading { text: qsTr("Settings") }
             Label { text: qsTr("Preset"); dim: true }
+            PTextField {
+                objectName: "exportPresetSearch"
+                Layout.fillWidth: true
+                placeholderText: qsTr("Search presets")
+                text: dialog.presetFilter
+                onTextEdited: dialog.presetFilter = text
+            }
             RowLayout {
                 spacing: 4
                 PComboBox {
@@ -333,10 +364,27 @@ PDialog {
                     objectName: "exportPresetBox"
                     Layout.fillWidth: true
                     boxed: true
-                    readonly property var list: dialog.allPresets
-                    model: [qsTr("Match Source")].concat(list.map(p => p.name))
+                    readonly property var list: dialog.shownPresets
+                    model: [qsTr("Match Source")].concat(list.map(p => dialog.presetLabel(p)))
+                    // A divider where favorites, built-ins and each group start.
+                    sections: list.map((p, i) => i > 0 && p.section !== list[i - 1].section ? i + 1 : -1).filter(i => i > 0)
                     currentIndex: Math.max(0, list.findIndex(p => p.name === dialog.presetName) + 1)
                     onActivated: (index) => dialog.applyPreset(index > 0 ? list[index - 1] : null)
+                }
+                IconButton {
+                    objectName: "exportPresetFavorite"
+                    icon: "star"
+                    enabled: dialog.presetName !== ""
+                    checked: dialog.isFavorite(dialog.presetName)
+                    tip: dialog.isFavorite(dialog.presetName) ? qsTr("Remove from Favorites") : qsTr("Add to Favorites")
+                    onClicked: dialog.toggleFavorite(dialog.presetName)
+                }
+                IconButton {
+                    icon: "folder"
+                    enabled: dialog.presetName !== "" && !dialog.builtIns.some(p => p.name === dialog.presetName)
+                    tip: qsTr("Move to Group…")
+                    onClicked: prompt.ask(qsTr("Preset Group"), (exporter.userPresets.find(p => p.name === dialog.presetName) || {}).group || "",
+                                          (group) => exporter.setPresetGroup(dialog.presetName, group))
                 }
                 IconButton {
                     icon: "plus"
@@ -424,7 +472,7 @@ PDialog {
                         height: 34
                         color: ListView.isCurrentItem ? Style.hover : "transparent"
                         Column {
-                            anchors { left: parent.left; leftMargin: 6; right: removeButton.left; verticalCenter: parent.verticalCenter }
+                            anchors { left: parent.left; leftMargin: 6; right: addOutputButton.left; verticalCenter: parent.verticalCenter }
                             Text { width: parent.width; text: modelData.name; color: Style.text; font.pixelSize: Style.small; elide: Text.ElideMiddle; renderType: Text.NativeRendering }
                             Text {
                                 width: parent.width
@@ -436,6 +484,11 @@ PDialog {
                                 renderType: Text.NativeRendering
                             }
                         }
+                        // Media Encoder's Add Output: the same source again with the
+                        // dialog's current preset.
+                        IconButton { id: addOutputButton; objectName: "queueAddOutput"; anchors { right: removeButton.left; verticalCenter: parent.verticalCenter }
+                            icon: "plus"; iconSize: 8; tip: qsTr("Add Output (%1)").arg(dialog.presetName !== "" ? dialog.presetName : dialog.preset.label)
+                            onClicked: exporter.addOutput(index, dialog.presetId, dialog.settings(), dialog.presetName) }
                         IconButton { id: removeButton; anchors { right: parent.right; rightMargin: 2; verticalCenter: parent.verticalCenter }
                             icon: "close"; iconSize: 8; visible: modelData.status !== "running"; tip: qsTr("Remove"); onClicked: exporter.removeFromQueue(index) }
                     }
@@ -457,6 +510,31 @@ PDialog {
                 PButton { text: qsTr("Start Queue"); enabled: exporter.queue.some(j => j.status === "waiting"); onClicked: exporter.startQueue() }
                 PButton { text: qsTr("Clear Finished"); enabled: exporter.queue.some(j => j.status === "done" || j.status === "failed"); onClicked: exporter.clearFinished() }
                 PButton { text: qsTr("Watch Folders…"); onClicked: watchFoldersDialog.openNow() }
+            }
+            RowLayout {
+                spacing: 6
+                Label { text: qsTr("When done:"); dim: true }
+                PComboBox {
+                    objectName: "exportAfterQueue"
+                    Layout.fillWidth: true
+                    readonly property var values: ["none", "openFolder", "copy", "shutdown"]
+                    model: [qsTr("Do Nothing"), qsTr("Open the Output Folder"), qsTr("Copy to a Folder"), qsTr("Shut Down the Computer")]
+                    currentIndex: Math.max(0, values.indexOf(exporter.afterQueue))
+                    onActivated: (index) => {
+                        exporter.afterQueue = values[index]
+                        // Shut Down holds for this session only.
+                        if (values[index] !== "shutdown") prefs.set("exportAfterQueue", values[index])
+                    }
+                }
+                PButton { text: qsTr("Encode Log"); onClicked: Qt.openUrlExternally(exporter.encodeLogUrl()) }
+            }
+            PTextField {
+                objectName: "exportAfterQueueFolder"
+                visible: exporter.afterQueue === "copy"
+                Layout.fillWidth: true
+                placeholderText: qsTr("Folder to copy the exports to")
+                text: exporter.afterQueueFolder
+                onEditingFinished: { exporter.afterQueueFolder = text.trim(); prefs.set("exportAfterQueueFolder", text.trim()) }
             }
         }
 

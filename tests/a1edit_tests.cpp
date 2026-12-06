@@ -11199,6 +11199,76 @@ private slots:
         QVERIFY2(wide >= 15 && wide <= 17, qPrintable(QString::number(wide)));
     }
 
+    void exportQueueOutputsLogAndEndActions()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir home;
+        qputenv("A1EDIT_HOME", home.path().toUtf8());
+        const auto unset = qScopeGuard([] { qunsetenv("A1EDIT_HOME"); });
+        Exporter exporter;
+        // Preset Manager groups survive saving over and a round trip.
+        QVERIFY(exporter.savePreset("Review", "h264", {{"videoKbps", 2000}}));
+        QVERIFY(exporter.setPresetGroup("Review", "Clients"));
+        QVERIFY(exporter.savePreset("Review", "h264", {{"videoKbps", 3000}}));
+        QCOMPARE(exporter.userPresets().first().toMap().value("group").toString(), QString("Clients"));
+        const QString presetFile = home.filePath("review.json");
+        QVERIFY(exporter.exportPreset("Review", presetFile));
+        QVERIFY(exporter.deletePreset("Review"));
+        QCOMPARE(exporter.importPreset(presetFile), QString("Review"));
+        QCOMPARE(exporter.userPresets().first().toMap().value("group").toString(), QString("Clients"));
+        QVERIFY(!exporter.setPresetGroup("Nope", "x"));
+
+        // Two outputs of one source; the second lands beside the first.
+        const MediaInfo info = MediaInfo::probe(m_colors);
+        TimelineState state = TimelineState::makeDefault();
+        state.place(info, -1, -1, 0, 0, 3, false);
+        exporter.setScene(single(state));
+        QDir().mkpath(home.filePath("out"));
+        exporter.enqueue(home.filePath("out/film.mp4"), "h264", false, {}, "Film");
+        QCOMPARE(exporter.addOutput(0, "prores", {}, "Master"), 1);
+        QCOMPARE(exporter.addOutput(0, "h264", {}, {}), 1); // right after its source item
+        QCOMPARE(exporter.queue().size(), 3);
+        QCOMPARE(exporter.queue().at(1).toMap().value("path").toString(), home.filePath("out/film_1.mp4"));
+        QCOMPARE(exporter.queue().at(2).toMap().value("path").toString(), home.filePath("out/film.mov"));
+        QCOMPARE(exporter.queue().at(2).toMap().value("name").toString(), QString("film.mov · Master"));
+        QCOMPARE(exporter.addOutput(7, "h264", {}), -1);
+        exporter.removeFromQueue(1);
+
+        // The queue copies what it wrote when it's done, and logs each item.
+        exporter.setAfterQueue("bogus");
+        QCOMPARE(exporter.afterQueue(), QString("none"));
+        exporter.setAfterQueue("copy");
+        exporter.setAfterQueueFolder(home.filePath("delivery"));
+        QSignalSpy done(&exporter, &Exporter::afterQueueDone);
+        exporter.startQueue();
+        QTRY_VERIFY_WITH_TIMEOUT(done.size() == 1, 60'000);
+        QVERIFY2(done.first().first().toString().contains("Copied 2"), qPrintable(done.first().first().toString()));
+        QVERIFY(QFile::exists(home.filePath("delivery/film.mp4")) && QFile::exists(home.filePath("delivery/film.mov")));
+        QCOMPARE(QFileInfo(home.filePath("delivery/film.mov")).size(), QFileInfo(home.filePath("out/film.mov")).size());
+        const QStringList log = exporter.encodeLog();
+        QCOMPARE(log.size(), 2);
+        const QStringList fields = log.last().split('\t');
+        QCOMPARE(fields.size(), 7);
+        QCOMPARE(fields[1], QString("film.mov · Master"));
+        QCOMPARE(fields[4], QString("done"));
+        QVERIFY(fields[5].endsWith(" s"));
+        QVERIFY(QDateTime::fromString(fields[0], Qt::ISODate).isValid());
+        QVERIFY(Exporter::encodeLogPath().startsWith(home.path()));
+        exporter.clearEncodeLog();
+        QVERIFY(exporter.encodeLog().isEmpty());
+
+        // Open Folder asks for the output folder; a canceled queue does nothing.
+        exporter.setAfterQueue("openFolder");
+        QSignalSpy reveal(&exporter, &Exporter::revealRequested);
+        exporter.enqueue(home.filePath("out/again.mp4"), "h264", false, {}, "Again");
+        exporter.startQueue();
+        QTRY_VERIFY_WITH_TIMEOUT(reveal.size() == 1, 60'000);
+        QCOMPARE(reveal.first().first().toString(), home.filePath("out"));
+        QCOMPARE(exporter.encodeLog().size(), 1);
+        QVERIFY(!Exporter::shutdownCommand().isEmpty());
+    }
+
     void exportPresetsQueueAndCaptionFormats()
     {
         // Settings survive a round trip through a preset.

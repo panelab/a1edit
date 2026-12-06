@@ -21,6 +21,10 @@ class Exporter : public QObject {
     Q_PROPERTY(QVariantList presets READ presets CONSTANT)
     Q_PROPERTY(QVariantList queue READ queue NOTIFY queueChanged)
     Q_PROPERTY(QVariantList userPresets READ userPresets NOTIFY userPresetsChanged)
+    // Media Encoder's queue end actions: "none", "openFolder", "copy" (the
+    // outputs to afterQueueFolder) or "shutdown".
+    Q_PROPERTY(QString afterQueue READ afterQueue WRITE setAfterQueue NOTIFY afterQueueChanged)
+    Q_PROPERTY(QString afterQueueFolder READ afterQueueFolder WRITE setAfterQueueFolder NOTIFY afterQueueChanged)
 
 public:
     struct Preset {
@@ -169,6 +173,7 @@ public:
         bool preferGpu = true;
         QString status = "waiting"; // waiting, running, done, failed
         QString message;
+        qint64 startedMs = 0, elapsedMs = 0; // wall clock, for the encode log
     };
 
     explicit Exporter(QObject *parent = nullptr);
@@ -235,10 +240,28 @@ public:
     void setQueuePaused(bool paused) { m_queuePaused = paused; }
     Q_INVOKABLE void removeFromQueue(int index);
     Q_INVOKABLE void clearFinished();
+    // Another output of queued item `index` (Media Encoder's Add Output):
+    // the same source and range with another preset, next to the first
+    // output with the preset's extension. Returns the new item's index.
+    Q_INVOKABLE int addOutput(int index, const QString &presetId, const QVariantMap &settings, const QString &label = {});
+    // The encode log: a line per finished item (time, name, preset, output,
+    // result, duration, message). Kept in the app data folder.
+    static QString encodeLogPath();
+    Q_INVOKABLE QString encodeLogUrl() const;
+    Q_INVOKABLE QStringList encodeLog(int lines = 200) const;
+    Q_INVOKABLE void clearEncodeLog();
+    // What "shutdown" runs on this system.
+    static QStringList shutdownCommand();
+    QString afterQueue() const { return m_afterQueue; }
+    void setAfterQueue(const QString &action);
+    QString afterQueueFolder() const { return m_afterQueueFolder; }
+    void setAfterQueueFolder(const QString &folder);
 
     // Export presets of the user's own: {name, presetId, settings}.
     Q_INVOKABLE bool savePreset(const QString &name, const QString &presetId, const QVariantMap &settings);
     Q_INVOKABLE bool deletePreset(const QString &name);
+    // Preset Manager groups: a user preset's group ("" for none).
+    Q_INVOKABLE bool setPresetGroup(const QString &name, const QString &group);
     Q_INVOKABLE QString importPreset(const QString &path); // the preset's name, or empty
     Q_INVOKABLE bool exportPreset(const QString &name, const QString &path) const;
     static QString presetFolder();
@@ -287,6 +310,11 @@ signals:
     // An export asked to land in the Project panel when done.
     void importRequested(const QString &path);
     void previewReady(const QString &url);
+    void afterQueueChanged();
+    // The queue ended and its end action wants a folder shown.
+    void revealRequested(const QString &folder);
+    // The end action ran: what it did, for a toast.
+    void afterQueueDone(const QString &message);
 
 private:
     // run() without the destinations: the render and encode alone.
@@ -298,6 +326,8 @@ private:
                            const std::function<bool(double)> &progress, QString *error, bool preferGpu,
                            const RenderOptions &options, QString *renderer, const Settings &settings);
     void runJob(int index);
+    void queueEnded();
+    void logJob(const Job &job);
 
     SequenceSet m_scene;
     RenderOptions m_options;
@@ -312,4 +342,7 @@ private:
     std::atomic<bool> m_queueRunning{false};
     int m_current = -1;
     int m_previewSerial = 0;
+    QString m_afterQueue = "none";
+    QString m_afterQueueFolder;
+    QStringList m_queueOutputs; // written by this run of the queue
 };

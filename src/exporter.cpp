@@ -2748,6 +2748,7 @@ void Exporter::runJob(int index)
     }
     Job &job = m_queue[index];
     job.status = "running";
+    job.startedMs = QDateTime::currentMSecsSinceEpoch();
     m_current = index;
     m_cancel = false;
     m_running = true;
@@ -2787,10 +2788,15 @@ void Exporter::runJob(int index)
             self->m_running = false;
             self->m_status = ok ? tr("Done") : error;
             if (self->m_current >= 0 && self->m_current < self->m_queue.size()) {
-                self->m_queue[self->m_current].status = ok ? "done" : "failed";
-                self->m_queue[self->m_current].message = ok ? tr("Exported with the %1 renderer").arg(renderer)
-                                                                    + (loudness.isEmpty() ? QString() : QStringLiteral(" · ") + loudness)
-                                                            : error;
+                Job &done = self->m_queue[self->m_current];
+                done.status = ok ? "done" : "failed";
+                done.message = ok ? tr("Exported with the %1 renderer").arg(renderer)
+                                        + (loudness.isEmpty() ? QString() : QStringLiteral(" · ") + loudness)
+                                  : error;
+                done.elapsedMs = QDateTime::currentMSecsSinceEpoch() - done.startedMs;
+                self->logJob(done);
+                if (ok && self->m_queueRunning)
+                    self->m_queueOutputs << done.path;
             }
             const bool canceled = self->m_cancel.load();
             self->m_current = -1;
@@ -2812,6 +2818,8 @@ void Exporter::runJob(int index)
                         self->runJob(i);
                         return;
                     }
+                self->m_queueRunning = false;
+                self->queueEnded();
             }
             self->m_queueRunning = false;
         }, Qt::QueuedConnection);
@@ -2866,6 +2874,8 @@ void Exporter::enqueueScene(const SequenceSet &scene, qint64 from, qint64 to, co
 
 void Exporter::startQueue()
 {
+    if (!m_queueRunning)
+        m_queueOutputs.clear();
     m_queueRunning = true;
     if (m_running)
         return;
@@ -2885,6 +2895,147 @@ void Exporter::removeFromQueue(int index)
     if (m_current > index)
         --m_current;
     emit queueChanged();
+}
+
+int Exporter::addOutput(int index, const QString &presetId, const QVariantMap &settings, const QString &label)
+{
+    if (index < 0 || index >= m_queue.size() || presetById(presetId).id.isEmpty())
+        return -1;
+    Job job = m_queue[index];
+    const QFileInfo first(job.path);
+    // Beside the first output, not over any file or another item's output.
+    const QString ext = extensionFor(presetId);
+    QString path;
+    for (int n = 0;; ++n) {
+        path = first.absolutePath() + "/" + first.completeBaseName() + (n ? QString("_%1").arg(n) : QString()) + "." + ext;
+        const bool taken = QFileInfo::exists(path)
+                           || std::any_of(m_queue.cbegin(), m_queue.cend(), [&](const Job &j) { return j.path == path; });
+        if (!taken)
+            break;
+    }
+    job.path = path;
+    job.presetId = presetId;
+    job.settings = Settings::fromMap(settings);
+    job.name = QFileInfo(path).fileName() + (label.isEmpty() ? QString() : QStringLiteral(" · ") + label);
+    job.status = "waiting";
+    job.message.clear();
+    job.startedMs = job.elapsedMs = 0;
+    m_queue.insert(index + 1, job);
+    if (m_current > index)
+        ++m_current;
+    emit queueChanged();
+    return index + 1;
+}
+
+QString Exporter::encodeLogPath()
+{
+    return apppaths::writable(QStandardPaths::AppDataLocation) + "/Encode Log.txt";
+}
+
+QString Exporter::encodeLogUrl() const
+{
+    return QUrl::fromLocalFile(encodeLogPath()).toString();
+}
+
+void Exporter::logJob(const Job &job)
+{
+    QFile file(encodeLogPath());
+    if (!file.open(QIODevice::Append | QIODevice::Text))
+        return;
+    const QString line = QStringList{QDateTime::fromMSecsSinceEpoch(job.startedMs).toString(Qt::ISODate), job.name,
+                                     presetById(job.presetId).label, job.path, job.status,
+                                     QString::number(job.elapsedMs / 1000.0, 'f', 1) + " s",
+                                     QString(job.message).replace('\n', ' ')}
+                             .join('\t');
+    file.write(line.toUtf8() + "\n");
+}
+
+QStringList Exporter::encodeLog(int lines) const
+{
+    QFile file(encodeLogPath());
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return {};
+    // The tail only: the log grows with every export.
+    const qint64 tail = 256 * 1024;
+    if (file.size() > tail)
+        file.seek(file.size() - tail);
+    QStringList all = QString::fromUtf8(file.readAll()).split('\n', Qt::SkipEmptyParts);
+    if (file.size() > tail && !all.isEmpty())
+        all.removeFirst(); // cut mid-line
+    return all.mid(std::max<qsizetype>(0, all.size() - lines));
+}
+
+void Exporter::clearEncodeLog()
+{
+    QFile::remove(encodeLogPath());
+}
+
+QStringList Exporter::shutdownCommand()
+{
+#if defined(Q_OS_WIN)
+    return {"shutdown", "/s", "/t", "60"};
+#elif defined(Q_OS_MACOS)
+    return {"osascript", "-e", "tell application \"System Events\" to shut down"};
+#else
+    return {"systemctl", "poweroff"};
+#endif
+}
+
+void Exporter::setAfterQueue(const QString &action)
+{
+    const QString value = QStringList{"none", "openFolder", "copy", "shutdown"}.contains(action) ? action : "none";
+    if (value == m_afterQueue)
+        return;
+    m_afterQueue = value;
+    emit afterQueueChanged();
+}
+
+void Exporter::setAfterQueueFolder(const QString &folder)
+{
+    if (folder == m_afterQueueFolder)
+        return;
+    m_afterQueueFolder = folder;
+    emit afterQueueChanged();
+}
+
+void Exporter::queueEnded()
+{
+    const QStringList outputs = m_queueOutputs;
+    m_queueOutputs.clear();
+    if (outputs.isEmpty() || m_afterQueue == "none")
+        return;
+    if (m_afterQueue == "openFolder") {
+        emit revealRequested(QFileInfo(outputs.last()).absolutePath());
+        return;
+    }
+    if (m_afterQueue == "copy") {
+        if (m_afterQueueFolder.isEmpty() || !QDir().mkpath(m_afterQueueFolder)) {
+            emit afterQueueDone(tr("Couldn't copy the exports: no folder to copy to."));
+            return;
+        }
+        // On a worker: exports can be gigabytes.
+        const QString folder = m_afterQueueFolder;
+        QPointer<Exporter> self(this);
+        QThreadPool::globalInstance()->start([self, outputs, folder] {
+            int copied = 0;
+            for (const QString &path : outputs) {
+                const QString target = folder + "/" + QFileInfo(path).fileName();
+                QFile::remove(target);
+                copied += QFile::copy(path, target) ? 1 : 0;
+            }
+            QMetaObject::invokeMethod(self, [self, copied, total = outputs.size(), folder] {
+                if (self)
+                    emit self->afterQueueDone(copied == total ? tr("Copied %n export(s) to %1", nullptr, copied).arg(folder)
+                                                              : tr("Copied %1 of %2 exports to %3").arg(copied).arg(total).arg(folder));
+            }, Qt::QueuedConnection);
+        });
+        return;
+    }
+    if (m_afterQueue == "shutdown") {
+        const QStringList command = shutdownCommand();
+        const bool ok = QProcess::startDetached(command.first(), command.mid(1));
+        emit afterQueueDone(ok ? tr("The queue is done; shutting down.") : tr("The queue is done, but the system wouldn't shut down."));
+    }
 }
 
 void Exporter::clearFinished()
@@ -2923,6 +3074,7 @@ QVariantList Exporter::userPresets() const
             continue;
         list.append(QVariantMap{{"name", json.value("name").toString(QFileInfo(file).completeBaseName())},
                                 {"presetId", json.value("format").toString()},
+                                {"group", json.value("group").toString()},
                                 {"settings", json.value("settings").toObject().toVariantMap()}});
     }
     return list;
@@ -2937,10 +3089,37 @@ bool Exporter::savePreset(const QString &name, const QString &presetId, const QV
     // Destinations aren't part of a preset (and the password never is).
     for (auto it = clean.begin(); it != clean.end();)
         it = it.key().startsWith("ftp") ? clean.erase(it) : std::next(it);
-    const QJsonObject json{{"name", name.trimmed()}, {"format", presetId}, {"settings", QJsonObject::fromVariantMap(clean)},
-                           {"application", "A1Edit"}};
+    QJsonObject json{{"name", name.trimmed()}, {"format", presetId}, {"settings", QJsonObject::fromVariantMap(clean)},
+                     {"application", "A1Edit"}};
+    // Saving over a preset keeps its Preset Manager group.
+    QFile old(presetFileName(name.trimmed()));
+    if (old.open(QIODevice::ReadOnly)) {
+        const QString group = QJsonDocument::fromJson(old.readAll()).object().value("group").toString();
+        if (!group.isEmpty())
+            json.insert("group", group);
+    }
     QSaveFile file(presetFileName(name.trimmed()));
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(json).toJson()) < 0 || !file.commit())
+        return false;
+    emit userPresetsChanged();
+    return true;
+}
+
+bool Exporter::setPresetGroup(const QString &name, const QString &group)
+{
+    QFile file(presetFileName(name));
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+    if (json.value("format").toString().isEmpty())
+        return false;
+    if (group.trimmed().isEmpty())
+        json.remove("group");
+    else
+        json.insert("group", group.trimmed());
+    QSaveFile out(presetFileName(name));
+    if (!out.open(QIODevice::WriteOnly) || out.write(QJsonDocument(json).toJson()) < 0 || !out.commit())
         return false;
     emit userPresetsChanged();
     return true;
@@ -2964,7 +3143,11 @@ QString Exporter::importPreset(const QString &path)
     if (format.isEmpty() || presetById(format).id.isEmpty())
         return {};
     const QString name = json.value("name").toString(QFileInfo(path).completeBaseName());
-    return savePreset(name, format, json.value("settings").toObject().toVariantMap()) ? name : QString();
+    if (!savePreset(name, format, json.value("settings").toObject().toVariantMap()))
+        return {};
+    if (!json.value("group").toString().isEmpty())
+        setPresetGroup(name, json.value("group").toString());
+    return name;
 }
 
 bool Exporter::exportPreset(const QString &name, const QString &path) const

@@ -1889,7 +1889,13 @@ ApplicationWindow {
         function onStateChanged() { Ui.selectedGap = null }
     }
     Connections { target: program; function onAudioErrorChanged() { if (program.audioError) toast.show(program.audioError) } }
-    Connections { target: exporter; function onFinished(ok, path, message) { toast.show(message) } }
+    Connections {
+        target: exporter
+        function onFinished(ok, path, message) { toast.show(message) }
+        // The queue's end action (Export dialog > When the Queue Is Done).
+        function onRevealRequested(folder) { Qt.openUrlExternally("file://" + folder) }
+        function onAfterQueueDone(message) { toast.show(message) }
+    }
     Connections {
         target: Ui
         function onToast(text) { toast.show(text) }
