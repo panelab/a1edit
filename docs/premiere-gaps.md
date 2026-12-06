@@ -1218,23 +1218,23 @@ Camera raw formats, still and legacy formats, and platform or GPU work.
 
 *Source: Adobe "What's new" 25.x to 27.0, release notes 26.5 and 27.0, "Supported file formats"*
 
-- [ ] 916. **ARRIRAW** (.ari) decode with ARRI debayer settings
-- [ ] 917. **ARRICORE** media from ALEXA 35 Xtreme without transcoding
-- [ ] 918. ARRIRAW HDE (.arx) decode
-- [ ] 919. **ProRes RAW** decode
-- [ ] 920. ProRes RAW source settings on the timeline: ISO, exposure offset, color temperature, tint
-- [ ] 921. **Canon Cinema RAW Light** (.crm) decode, including EOS C50, R6 Mark III, R6 V and C400 files
-- [ ] 922. Canon RAW source settings (ISO, white balance, color space)
-- [ ] 923. **Sony X-OCN** (LT, ST, XT) decode, including BURANO V3 5.8K anamorphic and 3.8K Super 35
-- [ ] 924. Sony FX5 X-OCN LT, C1 and C2
-- [ ] 925. Sony RAW source settings (ISO, white balance, gamma)
-- [ ] 926. **CinemaDNG** image sequences
-- [ ] 927. Phantom Cine (.cine)
-- [ ] 928. Nikon N-RAW
-- [ ] 929. RED R3D: source settings panel on the timeline (ISO, Kelvin, tint, exposure, IPP2 output transform)
-- [ ] 930. Blackmagic RAW source settings panel (ISO, white balance, exposure, gamma)
-- [ ] 931. Camera raw settings applied to many clips at once
-- [ ] 932. RED and BRAW decoders bundled so they work without me setting SDK paths
+- [-] 916. **ARRIRAW** (.ari) decode with ARRI debayer settings — ARRIRAW needs ARRI's proprietary SDK; no open decoder (ffmpeg has none)
+- [-] 917. **ARRICORE** media from ALEXA 35 Xtreme without transcoding — ARRICORE needs ARRI's proprietary SDK
+- [-] 918. ARRIRAW HDE (.arx) decode — ARRIRAW HDE needs ARRI's proprietary SDK
+- [-] 919. **ProRes RAW** decode — ProRes RAW: the system ffmpeg 6.1 has no decoder (ffmpeg 8 adds prores_raw); revisit with it
+- [-] 920. ProRes RAW source settings on the timeline: ISO, exposure offset, color temperature, tint — follows 919
+- [-] 921. **Canon Cinema RAW Light** (.crm) decode, including EOS C50, R6 Mark III, R6 V and C400 files — Canon Cinema RAW Light needs Canon's SDK; no open decoder
+- [-] 922. Canon RAW source settings (ISO, white balance, color space) — follows 921
+- [-] 923. **Sony X-OCN** (LT, ST, XT) decode, including BURANO V3 5.8K anamorphic and 3.8K Super 35 — Sony X-OCN needs Sony's RAW SDK; no open decoder
+- [-] 924. Sony FX5 X-OCN LT, C1 and C2 — follows 923
+- [-] 925. Sony RAW source settings (ISO, white balance, gamma) — follows 923
+- [x] 926. **CinemaDNG** image sequences — numbered DNG runs import as one clip, debayered by ffmpeg's DNG reader
+- [x] 927. Phantom Cine (.cine) — .cine imports and debayers (checked with FFmpeg's FATE sample)
+- [-] 928. Nikon N-RAW — Nikon N-RAW needs Nikon's SDK; no open decoder
+- [-] 929. RED R3D: source settings panel on the timeline (ISO, Kelvin, tint, exposure, IPP2 output transform) — the R3D bridge exists only when built against RED's SDK, which isn't available here to build or test a settings panel against
+- [-] 930. Blackmagic RAW source settings panel (ISO, white balance, exposure, gamma) — same for Blackmagic's BRAW SDK
+- [-] 931. Camera raw settings applied to many clips at once — follows 929 and 930
+- [-] 932. RED and BRAW decoders bundled so they work without me setting SDK paths — RED's and Blackmagic's SDK licences don't allow bundling their decoders
 
 ### P10.2 Still image and other formats
 

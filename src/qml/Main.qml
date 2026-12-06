@@ -285,7 +285,7 @@ ApplicationWindow {
         for (const p of ["mp4", "mov", "mkv", "webm", "avi", "m4v", "mts", "m2ts", "mxf", "mpg", "mpeg", "wmv", "flv", "3gp",
                          "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "aif", "aiff", "wma", "caf", "bwf",
                          "dv", "m2t", "vob", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "heic", "heif",
-                         "avif", "jxl", "tga", "ico", "a1edit", "braw", "r3d"])
+                         "avif", "jxl", "tga", "ico", "a1edit", "braw", "r3d", "dng", "cine"])
             list.push("*." + p, "*." + p.toUpperCase())
         return list
     }
