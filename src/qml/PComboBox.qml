@@ -80,24 +80,26 @@ ComboBox {
         readonly property bool divided: box.sections.indexOf(index) >= 0
         readonly property bool current: box.currentIndex === index
         width: ListView.view ? ListView.view.width : box.width
-        height: box.rowHeight + (divided ? 7 : 0)
+        height: box.rowHeight + (divided ? 11 : 0)
         highlighted: box.highlightedIndex === index
         hoverEnabled: true
         padding: 0
         contentItem: Item {
-            Rectangle { visible: option.divided; y: 3; x: 4; width: parent.width - 8; height: 1; color: Style.menuSeparator }
+            // A divider as the menus draw theirs: 5 pt clear above and below,
+            // inset to the labels.
+            Rectangle { visible: option.divided; y: 5; x: Style.menuLabelInset; width: parent.width - 2 * Style.menuLabelInset; height: 1; color: Style.menuSeparator }
             Icon {
-                x: 8
-                y: (option.divided ? 7 : 0) + (box.rowHeight - height) / 2
+                x: 9
+                y: (option.divided ? 11 : 0) + (box.rowHeight - height) / 2
                 name: "check"
                 size: 12
                 color: option.highlighted ? "white" : Style.strong
                 visible: option.current
             }
             Text {
-                x: 26
-                y: option.divided ? 7 : 0
-                width: parent.width - x - 8
+                x: 28
+                y: option.divided ? 11 : 0
+                width: parent.width - x - Style.menuLabelInset
                 height: box.rowHeight
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
@@ -108,7 +110,7 @@ ComboBox {
             }
         }
         background: Rectangle {
-            y: option.divided ? 7 : 0
+            y: option.divided ? 11 : 0
             width: parent.width
             height: box.rowHeight
             radius: Style.menuRowRadius

@@ -10,7 +10,10 @@ import QtQuick.Layouts
 PDialog {
     id: dialog
     title: qsTr("Export Settings")
-    width: Math.min(1060, (transientParent ? transientParent.width : 1200) - 60)
+    // Room for its three columns (270 + 400 + 260 and the gaps) where the
+    // window allows, up to 1060.
+    width: Math.min(1060, Math.max(1000, (transientParent ? transientParent.width : 1200) - 60),
+                    transientParent ? transientParent.width - 20 : 1200)
     bodyHeight: Math.min(640, (transientParent ? transientParent.height : 800) - 170)
     closePolicy: exporter.running ? Popup.NoAutoClose : Popup.CloseOnEscape
     property string outputPath
@@ -311,9 +314,14 @@ PDialog {
         enabled: !exporter.running || true
 
         // ---- Left: preset, format, destination, queue ----
+        // Held at 270 and clipped: its rows (Location and Browse, the queue
+        // buttons) were wider and ran under the sections in the middle.
         ColumnLayout {
             Layout.preferredWidth: 270
+            Layout.minimumWidth: 270
+            Layout.maximumWidth: 270
             Layout.fillHeight: true
+            clip: true
             spacing: 8
             enabled: !exporter.running
             Heading { text: qsTr("Destinations") }
@@ -332,6 +340,7 @@ PDialog {
                     id: presetBox
                     objectName: "exportPresetBox"
                     Layout.fillWidth: true
+                    Layout.preferredWidth: 0
                     boxed: true
                     readonly property var list: dialog.allPresets
                     model: [qsTr("Match Source")].concat(list.map(p => p.name))
@@ -372,8 +381,12 @@ PDialog {
             }
             Label { text: dialog.preset.kind === "image" ? qsTr("Output Folder") : qsTr("Location"); dim: true }
             RowLayout {
+                Layout.fillWidth: true
                 PTextField {
+                    // Shrinks to what's left beside Browse, however long the path.
                     Layout.fillWidth: true
+                    Layout.preferredWidth: 0
+                    Layout.minimumWidth: 60
                     text: dialog.outputPath
                     onEditingFinished: dialog.outputPath = text
                 }
@@ -382,6 +395,7 @@ PDialog {
             Label { text: qsTr("Format"); dim: true }
             PComboBox {
                 Layout.fillWidth: true
+                Layout.preferredWidth: 0
                 boxed: true
                 readonly property var presets: exporter.presets
                 model: presets.map(p => p.label)
@@ -452,7 +466,9 @@ PDialog {
                     }
                 }
             }
-            RowLayout {
+            // Wraps onto a second line rather than running past the column.
+            Flow {
+                Layout.fillWidth: true
                 spacing: 6
                 PButton { text: qsTr("Start Queue"); enabled: exporter.queue.some(j => j.status === "waiting"); onClicked: exporter.startQueue() }
                 PButton { text: qsTr("Clear Finished"); enabled: exporter.queue.some(j => j.status === "done" || j.status === "failed"); onClicked: exporter.clearFinished() }
@@ -465,6 +481,7 @@ PDialog {
             WheelScroller {}
             id: scroll
             Layout.fillWidth: true
+            Layout.minimumWidth: 400
             Layout.fillHeight: true
             contentWidth: availableWidth
             enabled: !exporter.running
@@ -990,9 +1007,12 @@ PDialog {
         }
 
         // ---- Right: preview, range, scaling, crop, estimate ----
+        // Gives up some width before anything is cut at the window's edge.
         ColumnLayout {
             Layout.preferredWidth: 300
+            Layout.minimumWidth: 260
             Layout.fillHeight: true
+            clip: true
             spacing: 8
             Heading { text: qsTr("Preview") }
             Rectangle {
@@ -1028,6 +1048,7 @@ PDialog {
                 Label { text: qsTr("Range"); dim: true }
                 PComboBox {
                     Layout.fillWidth: true
+                    Layout.preferredWidth: 0
                     boxed: true
                     objectName: "exportRange"
                     readonly property var list: ["entire", "inout", "workarea", "custom"]
@@ -1042,16 +1063,20 @@ PDialog {
                     PTextField { Layout.preferredWidth: 92; text: timeline.timecode(dialog.customOut); onEditingFinished: dialog.customOut = Math.min(timeline.duration, Math.max(dialog.customIn + 1, timeline.parseTimecode(text, dialog.customOut))) }
                 }
                 Label { visible: dialog.hasVideo; text: qsTr("Scaling"); dim: true }
-                Choice { visible: dialog.hasVideo; key: "scaling"; fieldWidth: 180
+                Choice { visible: dialog.hasVideo; key: "scaling"; fieldWidth: 170
                          options: [{ value: "fit", label: qsTr("Scale To Fit") }, { value: "fill", label: qsTr("Scale To Fill") }, { value: "stretch", label: qsTr("Stretch To Fill") }] }
                 Label { visible: dialog.hasVideo; text: qsTr("Crop"); dim: true }
-                RowLayout {
+                // Two by two: in one row the four fields needed 306 px and
+                // pushed the column (and the preview) past the window's edge.
+                GridLayout {
                     visible: dialog.hasVideo
-                    spacing: 3
-                    NumberField { key: "cropLeft"; suffix: "L"; high: 8000; fieldWidth: 44 }
-                    NumberField { key: "cropTop"; suffix: "T"; high: 8000; fieldWidth: 44 }
-                    NumberField { key: "cropRight"; suffix: "R"; high: 8000; fieldWidth: 44 }
-                    NumberField { key: "cropBottom"; suffix: "B"; high: 8000; fieldWidth: 44 }
+                    columns: 2
+                    columnSpacing: 10
+                    rowSpacing: 4
+                    NumberField { key: "cropLeft"; suffix: "L"; high: 8000; fieldWidth: 52 }
+                    NumberField { key: "cropTop"; suffix: "T"; high: 8000; fieldWidth: 52 }
+                    NumberField { key: "cropRight"; suffix: "R"; high: 8000; fieldWidth: 52 }
+                    NumberField { key: "cropBottom"; suffix: "B"; high: 8000; fieldWidth: 52 }
                 }
             }
             Heading { text: qsTr("Summary") }
