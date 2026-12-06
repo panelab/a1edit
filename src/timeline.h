@@ -590,6 +590,10 @@ public:
     // 0 when there was nothing to learn from. On a DeHummer it learns the
     // hum instead: 50 or 60 Hz and how many harmonics stand out.
     Q_INVOKABLE double captureNoiseProfile(int id, int index);
+    // The same with the render and analysis on a worker; the edit lands on
+    // the GUI thread, then noiseProfileCaptured(id, index, seconds heard;
+    // 0 when nothing was captured).
+    Q_INVOKABLE bool captureNoiseProfileLater(int id, int index);
     // Sets each clip's volume so it plays at `target` LUFS; returns how many.
     Q_INVOKABLE int matchLoudness(const QVariantList &ids, double target);
     // The same, measured on a worker; loudnessMatched(count) when applied.
@@ -635,6 +639,11 @@ public:
     // one's volume dips `reduceDb`, with `fadeFrames` fades, as volume
     // keyframes (replacing any it had). Returns how many clips it changed.
     Q_INVOKABLE int separateCrosstalk(const QVariantList &ids, double reduceDb = 18, double marginDb = 6, int fadeFrames = 2);
+    // separateCrosstalk() and followEnvelope() with the level analysis (a
+    // decode of every clip) on a worker; the edit lands on the GUI thread,
+    // then levelEditDone(count).
+    Q_INVOKABLE bool separateCrosstalkLater(const QVariantList &ids, double reduceDb = 18, double marginDb = 6, int fadeFrames = 2);
+    Q_INVOKABLE bool followEnvelopeLater(const QVariantList &ids, double amountDb, bool invert, int releaseFrames = 6);
     // The frames (indexes into the level lists, which line up) where mic
     // `index` hears crosstalk: another mic is `marginDb` louder and above
     // `floorDb`. Runs shorter than `minFrames` are dropped and gaps
@@ -822,6 +831,11 @@ public:
     // rectangle fitted to it and turned to match, as one undo step. Returns
     // the mask set ({maskShape, maskX, ...}), empty when nothing stood out.
     Q_INVOKABLE QVariantMap objectMask(int id, qint64 frame, double fx, double fy);
+    // objectMask() and matchColor() with the render, segmentation or face
+    // detection on a worker: objectMaskReady(id, values; {} when nothing
+    // was masked) after the edit, colorMatched(id, wheel values).
+    Q_INVOKABLE bool objectMaskLater(int id, qint64 frame, double fx, double fy);
+    Q_INVOKABLE bool matchColorLater(int id, qint64 frame, const QString &referencePath, bool faces);
     // Program Monitor mask editing. Where clip `id`'s picture sits at
     // `frame`, in sequence pixels: {cx, cy, w, h, rotation, ax, ay}.
     Q_INVOKABLE QVariantMap layerGeometry(int id, qint64 frame) const;
@@ -1440,6 +1454,10 @@ signals:
     void sequencesChanged();
     void viewEdited(); // something to save that isn't an edit (track heights)
     void message(const QString &text);
+    void levelEditDone(int changed);
+    void noiseProfileCaptured(int id, int index, double seconds);
+    void objectMaskReady(int id, const QVariantMap &values);
+    void colorMatched(int id, const QVariantMap &values);
 
 private:
     // markers() as last built: QML reads the property again on every element
@@ -1522,6 +1540,23 @@ private:
     };
     // `only`: just these clips' entries (the rest are unchanged by the edit).
     QHash<int, Derived> computeDerived(const QSet<int> *only = nullptr) const;
+    // The clips' levels already measured (on a worker) for that range, or
+    // null to measure now.
+    struct MeasuredLevels {
+        qint64 from = 0, to = 0;
+        QVector<QVector<float>> levels;
+    };
+    // A noise capture's result, opaque here (timeline.cpp's NoiseCapture).
+    struct NoiseCaptureResult {
+        std::shared_ptr<const void> data;
+    };
+    static QVariantMap outlineIn(SequenceSet set, int id, qint64 frame, double fx, double fy, QString *problem);
+    QVariantMap applyObjectMask(int id, qint64 frame, QVariantMap values);
+    static QVariantMap matchColorIn(SequenceSet set, int id, qint64 frame, const QString &referencePath, bool faces);
+    bool noiseCaptureScene(int id, int index, SequenceSet *set, qint64 *from, qint64 *frames, int *rate, bool *hum) const;
+    double applyNoiseCapture(int id, int index, const NoiseCaptureResult &result);
+    int separateCrosstalkWith(const QVariantList &ids, double reduceDb, double marginDb, int fadeFrames, const MeasuredLevels *measured);
+    int followEnvelopeWith(const QVariantList &ids, double amountDb, bool invert, int releaseFrames, const MeasuredLevels *measured);
     // parseTimecode's work; `relative` for the +/- forms, which don't count
     // from the sequence's Start Time.
     qint64 parseTimecodeIn(const QString &text, qint64 fallback, bool relative) const;

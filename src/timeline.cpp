@@ -2226,9 +2226,17 @@ int Timeline::importInterchange(const QString &path)
             if (const MediaInfo *media = m_pool->info(p))
                 byName.insert(media->name.toLower(), p);
         }
+    // Each path's existence asked once (a stat per placement, slow on a
+    // network volume).
+    QHash<QString, bool> exists;
     auto resolve = [&](const interchange::Placement &p) -> QString {
-        if (!p.path.isEmpty() && QFileInfo::exists(p.path))
-            return p.path;
+        if (!p.path.isEmpty()) {
+            auto it = exists.constFind(p.path);
+            if (it == exists.constEnd())
+                it = exists.insert(p.path, QFileInfo::exists(p.path));
+            if (*it)
+                return p.path;
+        }
         for (const QString &key : {QFileInfo(p.path).fileName(), p.name, QFileInfo(p.name).completeBaseName(), p.reel})
             if (!key.isEmpty() && byName.contains(key.toLower()))
                 return byName.value(key.toLower());
@@ -2237,13 +2245,30 @@ int Timeline::importInterchange(const QString &path)
     // The sequence's format: the list's own rate when it gives one, else
     // (an EDL) the open sequence's, or the first picture's media when
     // nothing has set one yet, the list read again at that rate.
+    // The files the pool doesn't know yet: each probed once, side by side
+    // on the pool's threads (one after another, per placement, before).
+    QHash<QString, MediaInfo> probed;
+    {
+        QStringList unknown;
+        QSet<QString> seen;
+        for (const interchange::Placement &p : imported.clips) {
+            const QString media = resolve(p);
+            if (!media.isEmpty() && !seen.contains(media) && !(m_pool && m_pool->info(media))) {
+                seen.insert(media);
+                unknown.append(media);
+            }
+        }
+        const QList<MediaInfo> infos = QtConcurrent::blockingMapped<QList<MediaInfo>>(unknown, &MediaInfo::probe);
+        for (int i = 0; i < unknown.size(); ++i)
+            probed.insert(unknown[i], infos[i]);
+    }
     MediaInfo picture;
     for (const interchange::Placement &p : imported.clips) {
         const QString media = p.video ? resolve(p) : QString();
         if (media.isEmpty())
             continue;
         const MediaInfo *known = m_pool ? m_pool->info(media) : nullptr;
-        picture = known ? *known : MediaInfo::probe(media);
+        picture = known ? *known : probed.value(media);
         if (picture.valid && picture.hasVideo)
             break;
         picture = {};
@@ -2287,10 +2312,10 @@ int Timeline::importInterchange(const QString &path)
             missing.append(p.name.isEmpty() ? p.reel : p.name);
             continue;
         }
-        if (m_pool && !m_pool->info(media))
-            m_pool->addNow(media);
+        if (m_pool && !m_pool->info(media) && probed.contains(media))
+            m_pool->addProbed(probed.value(media));
         const MediaInfo *known = m_pool ? m_pool->info(media) : nullptr;
-        const MediaInfo info = known ? *known : MediaInfo::probe(media);
+        const MediaInfo info = known ? *known : probed.value(media);
         if (!info.valid || (p.video && !info.hasVideo) || (!p.video && !info.hasAudio)) {
             missing.append(QFileInfo(media).fileName());
             continue;
@@ -4086,10 +4111,14 @@ QString Timeline::effectPreview(const QString &type, bool transition, int clipId
     // loops from memory; bounded to about 6 MB of data URLs.
     static QCache<QString, QString> cache(6 * 1024 * 1024);
     const Clip *source = clipId > 0 ? m_state.find(clipId) : nullptr;
-    const QString key = QString("%1:%2:%3").arg(transition).arg(type).arg(qRound(at * 100));
-    if (!source)
-        if (const QString *hit = cache.object(key))
-            return *hit;
+    // On the clip itself, the preview is kept per (clip, frame, type, at)
+    // while nothing has been edited (each hover frame rendered and encoded
+    // again before).
+    const QString key = source ? QString("%1:%2:%3:%4@%5:%6:%7").arg(transition).arg(type).arg(qRound(at * 100)).arg(clipId)
+                                     .arg(qBound(source->start, frame, source->end() - 1)).arg(m_revision).arg(m_active)
+                               : QString("%1:%2:%3").arg(transition).arg(type).arg(qRound(at * 100));
+    if (const QString *hit = cache.object(key))
+        return *hit;
     auto encode = [](const QImage &image) {
         QByteArray png;
         QBuffer buffer(&png);
@@ -4122,8 +4151,7 @@ QString Timeline::effectPreview(const QString &type, bool transition, int clipId
                                                       double(size.width()) / qMax(1, state.width)), size);
     }
     const QString url = encode(image);
-    if (!source)
-        cache.insert(key, new QString(url), int(url.size() * 2));
+    cache.insert(key, new QString(url), int(url.size() * 2));
     return url;
 }
 
@@ -4942,55 +4970,26 @@ void Timeline::measureLoudnessLater(int id)
     });
 }
 
-double Timeline::captureNoiseProfile(int id, int index)
+namespace {
+// What a noise print or hum capture heard: the profile text, or the hum's
+// base (0 = 50 Hz, 1 = 60 Hz) and harmonics; `error` when nothing usable.
+struct NoiseCapture {
+    bool hum = false;
+    int which = 0, harmonics = 1;
+    QString profile, error;
+    double seconds = 0;
+};
+
+NoiseCapture measureNoise(const SequenceSet &set, qint64 from, qint64 frames, int rate, bool hum)
 {
-    const Clip *clip = m_state.find(id);
-    if (!clip || clip->video || index < 0 || index >= clip->effects.size()
-        || (clip->effects[index].type != "noiseReduction" && clip->effects[index].type != "dehummer"))
-        return 0;
-    const bool hum = clip->effects[index].type == "dehummer";
-    // The clip alone, through the effects before this one, at unity.
-    SequenceSet set = scene();
-    TimelineState alone = m_state;
-    alone.clips = {*clip};
-    Clip &c = alone.clips.first();
-    for (int i = c.effects.size() - 1; i >= index; --i) {
-        const EffectDef *def = effects::find(c.effects[i].type);
-        if (def && def->intrinsic)
-            continue;
-        c.effects.remove(i);
-    }
-    if (Effect *volume = c.effect("volume"))
-        volume->params["level"] = Param{0, {}};
-    for (Track &t : alone.tracks) {
-        t.volume = 0;
-        t.automation = "off";
-        t.muted = false;
-        t.solo = false;
-        t.effects.clear();
-        t.output = -1;
-        t.sends.clear();
-    }
-    alone.masterVolume = 0;
-    set.sequences.insert(set.root, alone);
-    qint64 fromFrame = clip->start, toFrame = clip->end();
-    if (m_state.inPoint >= 0 && m_state.outPoint > m_state.inPoint) {
-        const qint64 a = std::max(fromFrame, m_state.inPoint), b = std::min(toFrame, m_state.outPoint);
-        if (b - a > 0) {
-            fromFrame = a;
-            toFrame = b;
-        }
-    }
-    const int rate = alone.sampleRate();
-    const qint64 from = alone.framesToSamples(fromFrame), to = alone.framesToSamples(toFrame);
-    const qint64 frames = std::min<qint64>(to - from, qint64(rate) * 60); // a minute is plenty
-    if (frames < rate / 10)
-        return 0;
+    NoiseCapture out;
+    out.hum = hum;
     std::vector<float> buffer(size_t(frames) * 2);
     Compositor compositor;
     const int block = 4096;
     for (qint64 at = 0; at < frames; at += block)
         compositor.mixAudio(set, from + at, int(std::min<qint64>(block, frames - at)), buffer.data() + at * 2);
+    out.seconds = double(frames) / rate;
     if (hum) {
         // The hum's profile: 50 or 60 Hz by which family of harmonics
         // stands further above the spectrum beside it, then how many of
@@ -5017,35 +5016,127 @@ double Timeline::captureNoiseProfile(int id, int index)
         for (int b = 0; b < 2; ++b)
             for (int h = 1; h <= 4; ++h)
                 score[b] += std::max(0.0, clearance(b ? 60.0 : 50.0, h));
-        const int which = score[1] > score[0] ? 1 : 0;
+        out.which = score[1] > score[0] ? 1 : 0;
         if (std::max(score[0], score[1]) < 10) {
-            emit message(tr("No mains hum found in what was heard."));
-            return 0;
+            out.error = QCoreApplication::translate("Timeline", "No mains hum found in what was heard.");
+            return out;
         }
-        const double base = which ? 60.0 : 50.0;
-        int harmonics = 1;
+        const double base = out.which ? 60.0 : 50.0;
         for (int h = 1; h <= 8; ++h)
             if (clearance(base, h) >= 10)
-                harmonics = h;
-        if (!edit(tr("Learn Hum"), [&](TimelineState &state) {
-                if (Clip *target = state.find(id); target && index < target->effects.size()) {
-                    target->effects[index].params["frequency"] = Param{double(which), {}};
-                    target->effects[index].params["harmonics"] = Param{double(harmonics), {}};
-                }
-            }))
-            return 0;
-        return double(frames) / rate;
+                out.harmonics = h;
+        return out;
     }
     const std::vector<float> profile = noiseprofile::measure(buffer.data(), int(frames), rate);
     if (profile.empty())
+        out.error = QStringLiteral(" "); // nothing to say, nothing captured
+    else
+        out.profile = noiseprofile::encode(profile, rate);
+    return out;
+}
+}
+
+// The clip alone, through the effects before this one, at unity; false when
+// it can't be captured.
+bool Timeline::noiseCaptureScene(int id, int index, SequenceSet *set, qint64 *from, qint64 *frames, int *rate, bool *hum) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || clip->video || index < 0 || index >= clip->effects.size()
+        || (clip->effects[index].type != "noiseReduction" && clip->effects[index].type != "dehummer"))
+        return false;
+    *hum = clip->effects[index].type == "dehummer";
+    *set = scene();
+    TimelineState alone = m_state;
+    alone.clips = {*clip};
+    Clip &c = alone.clips.first();
+    for (int i = c.effects.size() - 1; i >= index; --i) {
+        const EffectDef *def = effects::find(c.effects[i].type);
+        if (def && def->intrinsic)
+            continue;
+        c.effects.remove(i);
+    }
+    if (Effect *volume = c.effect("volume"))
+        volume->params["level"] = Param{0, {}};
+    for (Track &t : alone.tracks) {
+        t.volume = 0;
+        t.automation = "off";
+        t.muted = false;
+        t.solo = false;
+        t.effects.clear();
+        t.output = -1;
+        t.sends.clear();
+    }
+    alone.masterVolume = 0;
+    set->sequences.insert(set->root, alone);
+    qint64 fromFrame = clip->start, toFrame = clip->end();
+    if (m_state.inPoint >= 0 && m_state.outPoint > m_state.inPoint) {
+        const qint64 a = std::max(fromFrame, m_state.inPoint), b = std::min(toFrame, m_state.outPoint);
+        if (b - a > 0) {
+            fromFrame = a;
+            toFrame = b;
+        }
+    }
+    *rate = alone.sampleRate();
+    *from = alone.framesToSamples(fromFrame);
+    const qint64 to = alone.framesToSamples(toFrame);
+    *frames = std::min<qint64>(to - *from, qint64(*rate) * 60); // a minute is plenty
+    return *frames >= *rate / 10;
+}
+
+double Timeline::applyNoiseCapture(int id, int index, const NoiseCaptureResult &result)
+{
+    const NoiseCapture &capture = *static_cast<const NoiseCapture *>(result.data.get());
+    if (!capture.error.isEmpty()) {
+        if (!capture.error.trimmed().isEmpty())
+            emit message(capture.error);
         return 0;
-    const QString text = noiseprofile::encode(profile, rate);
+    }
+    if (capture.hum) {
+        if (!edit(tr("Learn Hum"), [&](TimelineState &state) {
+                if (Clip *target = state.find(id); target && index < target->effects.size()) {
+                    target->effects[index].params["frequency"] = Param{double(capture.which), {}};
+                    target->effects[index].params["harmonics"] = Param{double(capture.harmonics), {}};
+                }
+            }))
+            return 0;
+        return capture.seconds;
+    }
     if (!edit(tr("Get Noise Profile"), [&](TimelineState &state) {
             if (Clip *target = state.find(id); target && index < target->effects.size())
-                target->effects[index].strings["profile"] = text;
+                target->effects[index].strings["profile"] = capture.profile;
         }))
         return 0;
-    return double(frames) / rate;
+    return capture.seconds;
+}
+
+double Timeline::captureNoiseProfile(int id, int index)
+{
+    SequenceSet set;
+    qint64 from = 0, frames = 0;
+    int rate = 0;
+    bool hum = false;
+    if (!noiseCaptureScene(id, index, &set, &from, &frames, &rate, &hum))
+        return 0;
+    return applyNoiseCapture(id, index, {std::make_shared<NoiseCapture>(measureNoise(set, from, frames, rate, hum))});
+}
+
+bool Timeline::captureNoiseProfileLater(int id, int index)
+{
+    SequenceSet set;
+    qint64 from = 0, frames = 0;
+    int rate = 0;
+    bool hum = false;
+    if (!noiseCaptureScene(id, index, &set, &from, &frames, &rate, &hum))
+        return false;
+    QPointer<Timeline> self(this);
+    QThreadPool::globalInstance()->start([self, id, index, set, from, frames, rate, hum] {
+        NoiseCaptureResult result{std::make_shared<NoiseCapture>(measureNoise(set, from, frames, rate, hum))};
+        QMetaObject::invokeMethod(qApp, [self, id, index, result] {
+            if (self)
+                emit self->noiseProfileCaptured(id, index, self->applyNoiseCapture(id, index, result));
+        }, Qt::QueuedConnection);
+    });
+    return true;
 }
 
 namespace {
@@ -5382,6 +5473,37 @@ QVector<QPair<int, int>> Timeline::crosstalkSpans(const QVector<QVector<float>> 
 
 int Timeline::separateCrosstalk(const QVariantList &ids, double reduceDb, double marginDb, int fadeFrames)
 {
+    return separateCrosstalkWith(ids, reduceDb, marginDb, fadeFrames, nullptr);
+}
+
+bool Timeline::separateCrosstalkLater(const QVariantList &ids, double reduceDb, double marginDb, int fadeFrames)
+{
+    QVector<Clip> mics;
+    for (const int id : idList(ids))
+        if (const Clip *clip = m_state.find(id); clip && !clip->video && !clip->path.isEmpty() && m_state.editable(clip->track))
+            mics.append(*clip);
+    if (mics.size() < 2)
+        return separateCrosstalkWith(ids, reduceDb, marginDb, fadeFrames, nullptr) > 0;
+    qint64 from = std::numeric_limits<qint64>::max(), to = 0;
+    for (const Clip &clip : mics) {
+        from = std::min(from, clip.start);
+        to = std::max(to, clip.end());
+    }
+    QPointer<Timeline> self(this);
+    QThreadPool::globalInstance()->start([self, mics, from, to, fps = m_state.fps(), ids, reduceDb, marginDb, fadeFrames] {
+        MeasuredLevels measured{from, to, {}};
+        for (const Clip &clip : mics)
+            measured.levels.append(clipLevels(clip, fps, from, to - from));
+        QMetaObject::invokeMethod(qApp, [self, measured, ids, reduceDb, marginDb, fadeFrames] {
+            if (self)
+                emit self->levelEditDone(self->separateCrosstalkWith(ids, reduceDb, marginDb, fadeFrames, &measured));
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+int Timeline::separateCrosstalkWith(const QVariantList &ids, double reduceDb, double marginDb, int fadeFrames, const MeasuredLevels *measured)
+{
     QVector<Clip> mics;
     for (const int id : idList(ids))
         if (const Clip *clip = m_state.find(id); clip && !clip->video && !clip->path.isEmpty() && m_state.editable(clip->track))
@@ -5402,8 +5524,13 @@ int Timeline::separateCrosstalk(const QVariantList &ids, double reduceDb, double
     }
     const double fps = m_state.fps();
     QVector<QVector<float>> levels;
-    for (const Clip &clip : mics)
-        levels.append(clipLevels(clip, fps, from, to - from));
+    // Measured on a worker for these very clips and range (an edit since
+    // may have moved them: then measured again here).
+    if (measured && measured->from == from && measured->to == to && measured->levels.size() == mics.size())
+        levels = measured->levels;
+    else
+        for (const Clip &clip : mics)
+            levels.append(clipLevels(clip, fps, from, to - from));
     int changed = 0;
     edit(tr("Separate Crosstalk"), [&](TimelineState &state) {
         for (int i = 0; i < mics.size(); ++i) {
@@ -5450,6 +5577,39 @@ int Timeline::separateCrosstalk(const QVariantList &ids, double reduceDb, double
 
 int Timeline::followEnvelope(const QVariantList &ids, double amountDb, bool invert, int releaseFrames)
 {
+    return followEnvelopeWith(ids, amountDb, invert, releaseFrames, nullptr);
+}
+
+bool Timeline::followEnvelopeLater(const QVariantList &ids, double amountDb, bool invert, int releaseFrames)
+{
+    const Clip *key = nullptr;
+    qint64 from = std::numeric_limits<qint64>::max(), to = 0;
+    int count = 0;
+    for (const int id : idList(ids)) {
+        const Clip *clip = m_state.find(id);
+        if (!clip || clip->video || clip->kind != "media")
+            continue;
+        ++count;
+        from = std::min(from, clip->start);
+        to = std::max(to, clip->end());
+        if (!key || clip->track < key->track || (clip->track == key->track && clip->start < key->start))
+            key = clip;
+    }
+    if (!key || count < 2)
+        return followEnvelopeWith(ids, amountDb, invert, releaseFrames, nullptr) > 0;
+    QPointer<Timeline> self(this);
+    QThreadPool::globalInstance()->start([self, copy = *key, from, to, fps = m_state.fps(), ids, amountDb, invert, releaseFrames] {
+        MeasuredLevels measured{from, to, {clipLevels(copy, fps, from, to - from)}};
+        QMetaObject::invokeMethod(qApp, [self, measured, ids, amountDb, invert, releaseFrames] {
+            if (self)
+                emit self->levelEditDone(self->followEnvelopeWith(ids, amountDb, invert, releaseFrames, &measured));
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+int Timeline::followEnvelopeWith(const QVariantList &ids, double amountDb, bool invert, int releaseFrames, const MeasuredLevels *measured)
+{
     const Clip *key = nullptr;
     QList<int> targets;
     for (const int id : idList(ids)) {
@@ -5473,7 +5633,9 @@ int Timeline::followEnvelope(const QVariantList &ids, double amountDb, bool inve
     }
     // The key's loudness, 0 at -60 dBFS or quieter up to 1 at its loudest,
     // following rises at once and falls over releaseFrames.
-    const QVector<float> levels = clipLevels(*key, m_state.fps(), from, to - from);
+    const QVector<float> levels = measured && measured->from == from && measured->to == to && measured->levels.size() == 1
+                                      ? measured->levels.first()
+                                      : clipLevels(*key, m_state.fps(), from, to - from);
     const float loudest = levels.isEmpty() ? -120 : *std::max_element(levels.begin(), levels.end());
     if (loudest <= -60) {
         emit message(tr("The clip to follow is silent."));
@@ -8410,9 +8572,19 @@ QVariantMap Timeline::objectOutline(int id, qint64 frame, double fx, double fy)
     const bool style = id == TimelineState::kStyleClip;
     if (!clip || (!style && !m_state.tracks.value(clip->track).video) || frame < clip->start || frame >= clip->end())
         return {};
+    QString problem;
+    const QVariantMap values = outlineIn(scene(), id, frame, fx, fy, &problem);
+    if (!problem.isEmpty())
+        emit message(problem);
+    return values;
+}
+
+// objectOutline()'s render and trace, from a copy of the scene (any thread).
+QVariantMap Timeline::outlineIn(SequenceSet set, int id, qint64 frame, double fx, double fy, QString *problem)
+{
+    const bool style = id == TimelineState::kStyleClip;
     // The clip alone, unmasked, at full opacity: what the click landed on.
     // For the Sequence Style, the whole sequence without it.
-    SequenceSet set = scene();
     TimelineState &state = set.sequences[set.root];
     state.style.effects.clear();
     if (!style)
@@ -8443,7 +8615,7 @@ QVariantMap Timeline::objectOutline(int id, qint64 frame, double fx, double fy)
     const objectmask::Selection selection = objectmask::select(picture, QPoint(int(fx * size.width()), int(fy * size.height())));
     const int total = selection.width * selection.height;
     if (selection.area < std::max(12, total / 2000) || selection.area > total * 0.9) {
-        emit message(tr("Object Mask: nothing there stands apart from its surroundings."));
+        *problem = tr("Object Mask: nothing there stands apart from its surroundings.");
         return {};
     }
     // Its outline, in the layer's own space (unturned, centered on 0), as
@@ -8456,7 +8628,7 @@ QVariantMap Timeline::objectOutline(int id, qint64 frame, double fx, double fy)
         points.append(QPointF(c * d.x() - sn * d.y() + layer->anchor.x(), sn * d.x() + c * d.y() + layer->anchor.y()));
     }
     if (points.size() < 3) {
-        emit message(tr("Object Mask: nothing there stands apart from its surroundings."));
+        *problem = tr("Object Mask: nothing there stands apart from its surroundings.");
         return {};
     }
     double x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
@@ -8494,8 +8666,35 @@ QVariantMap Timeline::objectMask(int id, qint64 frame, double fx, double fy)
     const int index = firstEffect(*clip, "opacity");
     if (index < 0)
         return {};
-    QVariantMap values = objectOutline(id, frame, fx, fy);
-    if (values.isEmpty())
+    return applyObjectMask(id, frame, objectOutline(id, frame, fx, fy));
+}
+
+bool Timeline::objectMaskLater(int id, qint64 frame, double fx, double fy)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || id == TimelineState::kStyleClip || firstEffect(*clip, "opacity") < 0 || !m_state.tracks.value(clip->track).video
+        || frame < clip->start || frame >= clip->end())
+        return false;
+    QPointer<Timeline> self(this);
+    QThreadPool::globalInstance()->start([self, set = scene(), id, frame, fx, fy] {
+        QString problem;
+        const QVariantMap values = outlineIn(set, id, frame, fx, fy, &problem);
+        QMetaObject::invokeMethod(qApp, [self, id, frame, values, problem] {
+            if (!self)
+                return;
+            if (!problem.isEmpty())
+                emit self->message(problem);
+            emit self->objectMaskReady(id, self->applyObjectMask(id, frame, values));
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+QVariantMap Timeline::applyObjectMask(int id, qint64 frame, QVariantMap values)
+{
+    const Clip *clip = m_state.find(id);
+    const int index = clip ? firstEffect(*clip, "opacity") : -1;
+    if (index < 0 || values.isEmpty())
         return {};
     const QString outline = values.take("maskPoints").toString();
     const double time = keyTime(*clip, frame);
@@ -8651,13 +8850,33 @@ int Timeline::addColorMask(int id, int adjustment, int kind, qint64 frame, doubl
 
 QVariantMap Timeline::matchColor(int id, qint64 frame, const QString &referencePath, bool faces)
 {
+    if (!m_state.find(id))
+        return {};
+    return matchColorIn(scene(), id, frame, referencePath, faces);
+}
+
+bool Timeline::matchColorLater(int id, qint64 frame, const QString &referencePath, bool faces)
+{
+    if (!m_state.find(id))
+        return false;
+    QPointer<Timeline> self(this);
+    QThreadPool::globalInstance()->start([self, set = scene(), id, frame, referencePath, faces] {
+        const QVariantMap values = matchColorIn(set, id, frame, referencePath, faces);
+        QMetaObject::invokeMethod(qApp, [self, id, values] {
+            if (self)
+                emit self->colorMatched(id, values);
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+QVariantMap Timeline::matchColorIn(SequenceSet set, int id, qint64 frame, const QString &referencePath, bool faces)
+{
     const QImage reference(referencePath);
-    const Clip *clip = m_state.find(id);
-    if (reference.isNull() || !clip)
+    if (reference.isNull())
         return {};
     // The frame as the clip would look without its wheels, so the match
     // replaces them rather than piling on.
-    SequenceSet set = scene();
     TimelineState &state = set.sequences[set.root];
     if (Clip *copy = state.find(id))
         for (Effect &effect : copy->effects)
