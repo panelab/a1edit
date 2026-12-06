@@ -17275,6 +17275,28 @@ private slots:
 
     // Spacer lays a graphic's layers out with even gaps; Auto Align puts
     // a clip's content at a corner, edge or center, a margin in.
+    // Premiere 26's Effects panel by task: every video effect has a task
+    // folder; the retired ones all land in Legacy.
+    void effectsByTask()
+    {
+        QSet<QString> folders;
+        for (const EffectDef &def : effects::catalog()) {
+            const QString task = effects::taskFolder(def);
+            if (!def.video || !def.category.startsWith("Video Effects/")) {
+                QVERIFY2(task.isEmpty(), qPrintable(def.type));
+                continue;
+            }
+            QVERIFY2(!task.isEmpty(), qPrintable(def.type));
+            folders.insert(task);
+            if (def.category.endsWith("/Obsolete") || def.category.endsWith("/Legacy"))
+                QCOMPARE(task, QString("Legacy"));
+        }
+        QCOMPARE(effects::taskFolder(*effects::find("warpStabilizer")), QString("Fix and Stabilize"));
+        QCOMPARE(effects::taskFolder(*effects::find("lumetri")), QString("Correct Color"));
+        QCOMPARE(effects::taskFolder(*effects::find("autoAlign")), QString("Move and Animate"));
+        QVERIFY2(folders.size() <= 14, qPrintable(QStringList(folders.values()).join(", ")));
+    }
+
     void spacerAndAutoAlign()
     {
         Effect a = effects::make("shape"), b = effects::make("shape"), spacer = effects::make("spacer");

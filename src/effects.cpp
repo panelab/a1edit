@@ -2781,9 +2781,56 @@ QVariantMap defForQml(const QString &type)
     for (const StringDef &s : def->strings)
         strings.append(QVariantMap{{"key", s.key}, {"label", s.label}, {"defaultValue", s.defaultValue},
                                    {"kind", s.kind}, {"choices", s.choices}});
-    return {{"type", def->type}, {"name", def->name}, {"category", def->category}, {"video", def->video},
+    return {{"type", def->type}, {"name", def->name}, {"category", def->category}, {"task", taskFolder(*def)}, {"video", def->video},
             {"intrinsic", def->intrinsic}, {"layer", def->layer}, {"params", params}, {"strings", strings},
             {"aliases", searchAliases(def->type)}, {"accelerated", accelerated(def->type)}};
+}
+
+QString taskFolder(const EffectDef &def)
+{
+    if (!def.video || !def.category.startsWith(QLatin1String("Video Effects/")))
+        return {};
+    if (def.category.endsWith(QLatin1String("/Obsolete")) || def.category.endsWith(QLatin1String("/Legacy")))
+        return QCoreApplication::translate("Effects", "Legacy");
+    // A few effects sit in a folder for what they are, not what they're for.
+    static const QHash<QString, const char *> byType{
+        {"warpStabilizer", QT_TRANSLATE_NOOP("Effects", "Fix and Stabilize")},
+        {"rollingShutter", QT_TRANSLATE_NOOP("Effects", "Fix and Stabilize")},
+        {"lensDistortion", QT_TRANSLATE_NOOP("Effects", "Fix and Stabilize")},
+        {"timecode", QT_TRANSLATE_NOOP("Effects", "Text and Overlays")},
+        {"clipName", QT_TRANSLATE_NOOP("Effects", "Text and Overlays")},
+    };
+    if (const auto it = byType.constFind(def.type); it != byType.cend())
+        return QCoreApplication::translate("Effects", it.value());
+    static const QHash<QString, const char *> byFolder{
+        {"Color Correction", QT_TRANSLATE_NOOP("Effects", "Correct Color")},
+        {"Adjust", QT_TRANSLATE_NOOP("Effects", "Correct Color")},
+        {"Image Control", QT_TRANSLATE_NOOP("Effects", "Correct Color")},
+        {"Channel", QT_TRANSLATE_NOOP("Effects", "Correct Color")},
+        {"Blur & Sharpen", QT_TRANSLATE_NOOP("Effects", "Blur and Sharpen")},
+        {"Stylize", QT_TRANSLATE_NOOP("Effects", "Stylize and Looks")},
+        {"Noise & Grain", QT_TRANSLATE_NOOP("Effects", "Stylize and Looks")},
+        {"Lights & Glows", QT_TRANSLATE_NOOP("Effects", "Lights and Glows")},
+        {"Transform", QT_TRANSLATE_NOOP("Effects", "Move and Animate")},
+        {"Behaviors", QT_TRANSLATE_NOOP("Effects", "Move and Animate")},
+        {"Perspective", QT_TRANSLATE_NOOP("Effects", "Move and Animate")},
+        {"Distort", QT_TRANSLATE_NOOP("Effects", "Distort and Warp")},
+        {"Keying", QT_TRANSLATE_NOOP("Effects", "Key and Composite")},
+        {"Transition", QT_TRANSLATE_NOOP("Effects", "Key and Composite")},
+        {"Generate", QT_TRANSLATE_NOOP("Effects", "Text and Overlays")},
+        {"Video", QT_TRANSLATE_NOOP("Effects", "Text and Overlays")},
+        {"Screen Recording", QT_TRANSLATE_NOOP("Effects", "Text and Overlays")},
+        {"Time", QT_TRANSLATE_NOOP("Effects", "Time and Utility")},
+        {"Utility", QT_TRANSLATE_NOOP("Effects", "Time and Utility")},
+        {"Expression Controls", QT_TRANSLATE_NOOP("Effects", "Time and Utility")},
+        {"Immersive Video", QT_TRANSLATE_NOOP("Effects", "Immersive Video")},
+        {"Legacy", QT_TRANSLATE_NOOP("Effects", "Legacy")},
+        {"Obsolete", QT_TRANSLATE_NOOP("Effects", "Legacy")},
+    };
+    const QString folder = def.category.section('/', 1, 1);
+    if (const auto it = byFolder.constFind(folder); it != byFolder.cend())
+        return QCoreApplication::translate("Effects", it.value());
+    return folder; // OpenFX and other plug-in folders stay as they are
 }
 
 QVariantList catalogForQml()

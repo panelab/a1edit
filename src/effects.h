@@ -157,6 +157,10 @@ bool isObsoleteAudio(const QString &type);
 // as words ("lensBlurPro" -> "Lens Blur Pro (will not render)").
 QString missingName(const QString &type);
 bool modernize(const Effect &effect, Effect *modern);
+// Premiere 26's Effects panel by task: the folder a video effect goes in
+// (Correct Color, Blur and Sharpen, Move and Animate…); empty for the
+// rest.
+QString taskFolder(const EffectDef &def);
 QVariantList catalogForQml();
 QVariantMap defForQml(const QString &type);
 QStringList searchAliases(const QString &type);
