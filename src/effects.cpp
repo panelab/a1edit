@@ -1363,8 +1363,12 @@ static QVector<EffectDef> builtinCatalog()
                    {"softness", tr("Softness"), 12, 0, 100, 0.5, 1, " %"},
                    {"spill", tr("Spill Suppression"), 50, 0, 100, 0.5, 1, " %"}},
                   {{"color", tr("Key Color"), "#00b140", "color"}}});
+        // Anchor Point: what Rotation turns about, from the layer's center
+        // (sequence pixels), as Motion's.
         d.append({"transform", tr("Transform"), "Video Effects/Distort", true, false,
-                  {{"x", tr("Position X"), 0, -20000, 20000, 1, 1, ""},
+                  {{"anchorX", tr("Anchor Point X"), 0, -20000, 20000, 1, 1, ""},
+                   {"anchorY", tr("Anchor Point Y"), 0, -20000, 20000, 1, 1, ""},
+                   {"x", tr("Position X"), 0, -20000, 20000, 1, 1, ""},
                    {"y", tr("Position Y"), 0, -20000, 20000, 1, 1, ""},
                    {"scale", tr("Scale"), 100, 0, 2000, 1, 1, " %"},
                    {"rotation", tr("Rotation"), 0, -36000, 36000, 1, 1, "°"},

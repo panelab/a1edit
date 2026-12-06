@@ -2122,7 +2122,12 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                     src.keySoftness = effect.param("softness", time) / 100;
                     src.keySpill = effect.param("spill", time) / 100;
                 } else if (effect.type == "transform") {
-                    layer.center += QPointF(effect.param("x", time), effect.param("y", time));
+                    // Turned about its Anchor Point: the center moves by the
+                    // anchor less the anchor turned (as the monitor's box).
+                    const double turn = qDegreesToRadians(effect.param("rotation", time));
+                    const QPointF a(effect.param("anchorX", time), effect.param("anchorY", time));
+                    const QPointF turned(std::cos(turn) * a.x() - std::sin(turn) * a.y(), std::sin(turn) * a.x() + std::cos(turn) * a.y());
+                    layer.center += QPointF(effect.param("x", time), effect.param("y", time)) + a - turned;
                     layer.size *= effect.param("scale", time) / 100;
                     layer.rotation += effect.param("rotation", time);
                     layer.opacity *= effect.param("opacity", time) / 100;

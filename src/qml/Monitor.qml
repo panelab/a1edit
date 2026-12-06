@@ -2628,11 +2628,17 @@ Item {
                     }
                     // clipBounds is empty for audio, so the first video clip wins.
                     for (const id of timeline.selection) {
+                        // A Transform effect picked in Effect Controls: its box.
+                        const pe = Ui.pickedEffect
+                        const fx = pe && pe.clipId === id && timeline.effectTypeAt(id, pe.index) === "transform" ? pe.index : -1
+                        if (fx !== targetEffect && id === clipId)
+                            bounds = ({})
+                        targetEffect = fx
                         // The shown clip's bounds come back null when they
                         // didn't change: an edit that didn't move it (a
                         // Lumetri drag) neither allocates nor fires bindings.
-                        const b = id === clipId && bounds.valid ? timeline.clipBoundsIfChanged(id, program.position, prefs.mediaScaling === "fit", bounds)
-                                                                : timeline.clipBounds(id, program.position, prefs.mediaScaling === "fit")
+                        const b = id === clipId && bounds.valid ? timeline.clipBoundsIfChanged(id, program.position, prefs.mediaScaling === "fit", bounds, fx)
+                                                                : timeline.clipBounds(id, program.position, prefs.mediaScaling === "fit", fx)
                         const now = b === null ? bounds : b
                         if (now.valid && program.position >= now.start && program.position < now.end) {
                             clipId = id
@@ -2644,7 +2650,10 @@ Item {
                     if (bounds.valid)
                         bounds = ({})
                 }
+                // The Transform effect the box drives, -1 for Motion.
+                property int targetEffect: -1
                 onWantedChanged: refresh()
+                Connections { target: Ui; function onPickedEffectChanged() { if (overlay.wanted) overlay.refresh() } }
                 Connections { target: timeline; function onChanged() { overlay.refresh() } function onSelectionChanged() { overlay.refresh() } }
                 Connections { target: program; function onPositionChanged() { if (overlay.wanted) overlay.refresh() } }
                 visible: wanted && bounds.valid === true
@@ -2676,7 +2685,7 @@ Item {
                 y: view.frameRect.y + (shownCy - shownH / 2) * s
                 width: shownW * sx
                 height: shownH * s
-                rotation: live.rotation !== undefined ? live.rotation : bounds.rotation || 0
+                rotation: (bounds.rotationBase || 0) + (live.rotation !== undefined ? live.rotation : bounds.rotation || 0)
 
                 function set(key, value) {
                     const next = Object.assign({}, live)

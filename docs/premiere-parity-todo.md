@@ -76,7 +76,7 @@ Program Monitor
 - [x] A36 Handle cursors per corner and edge
 - [x] A37 Rotate cursor outside the corners (curved arc, turned to each corner)
 - [x] A38 Crop handles
-- [ ] A39 Transform effect box and anchor
+- [x] A39 Transform effect box and anchor
 - [ ] A40 Motion path spatial Bezier handles
 Masks
 - [x] A41 Several masks per effect (Mask (2), (3)); up to four, a still one's coverage cached (4.1 to 0.001 ms a frame)

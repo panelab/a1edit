@@ -997,14 +997,24 @@ public:
     int pluginRevision() const { return m_pluginRevision; }
     // Where a video clip sits in the frame at `frame` (sequence pixels):
     // center, size and rotation, for the monitor's transform handles.
-    Q_INVOKABLE QVariantMap clipBounds(int id, qint64 frame, bool fitToFrame) const;
+    // `effect`: a Transform effect's index to give its box instead of
+    // Motion's (its own position, scale, rotation and anchor; `rotationBase`
+    // the turn Motion adds), -1 for Motion's.
+    Q_INVOKABLE QVariantMap clipBounds(int id, qint64 frame, bool fitToFrame, int effect = -1) const;
+    // The type of clip `id`'s effect `index` ("" when none): cheap, without
+    // handing over the whole clip.
+    Q_INVOKABLE QString effectTypeAt(int id, int index) const
+    {
+        const Clip *clip = m_state.find(id);
+        return clip && index >= 0 && index < clip->effects.size() ? clip->effects[index].type : QString();
+    }
     // The topmost video clip whose picture covers (x, y), sequence pixels,
     // at `frame`; 0 when none. A click in the Program Monitor selects it.
     Q_INVOKABLE int pictureClipAt(qint64 frame, double x, double y, bool fitToFrame) const;
     // clipBounds(), or null when it equals `previous` (what the last call
     // gave): the monitor's overlay asks on every edit, and an edit that
     // didn't move the clip then hands the script engine nothing to collect.
-    Q_INVOKABLE QVariant clipBoundsIfChanged(int id, qint64 frame, bool fitToFrame, const QVariantMap &previous) const;
+    Q_INVOKABLE QVariant clipBoundsIfChanged(int id, qint64 frame, bool fitToFrame, const QVariantMap &previous, int effect = -1) const;
     // Where each layer of a graphic sits in the sequence frame at `frame`:
     // [{index, type, text, cx, cy, w, h, rotation, fontSize, font, weight,
     //   italic, align, color}], with the clip's Motion applied.
