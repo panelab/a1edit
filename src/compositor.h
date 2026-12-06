@@ -176,6 +176,7 @@ struct FrameLayers {
     int width = 1920;
     int height = 1080;
     quint64 generation = 0;
+    double scale = 0; // the preview scale it was made at (Player)
     bool transparent = false; // no black under the layers (a track matte)
     // Composite in Linear Color: the layers mix in linear light (the GPU
     // renderer; the software one mixes as they are).

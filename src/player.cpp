@@ -1,4 +1,6 @@
 #include "player.h"
+#include <QPointer>
+#include <QThreadPool>
 
 #include <limits>
 #include "audiofeed.h"
@@ -171,6 +173,73 @@ void Player::setState(const TimelineState &state)
     setScene(scene);
 }
 
+namespace {
+// Everything about a sequence that shapes its picture apart from its clips.
+bool samePictureSetup(const TimelineState &a, const TimelineState &b)
+{
+    return a.width == b.width && a.height == b.height && a.fpsNum == b.fpsNum && a.fpsDen == b.fpsDen && a.settings == b.settings
+           && a.tracks == b.tracks && a.style == b.style && a.colorGroups == b.colorGroups && a.masterEffects == b.masterEffects
+           && a.showCaptions == b.showCaptions && (a.captions.isSharedWith(b.captions) || a.captions == b.captions)
+           && a.captionStyles == b.captionStyles && a.captionTracks == b.captionTracks;
+}
+
+// The frames of the root sequence whose picture an edit can have changed,
+// [*from, *to); false when it may be anywhere (another sequence, a track,
+// the format, captions...). An audio-only edit changes none: *from == *to.
+bool changedPicture(const SequenceSet &before, const SequenceSet &after, qint64 *from, qint64 *to)
+{
+    if (before.root != after.root || before.sequences.size() != after.sequences.size())
+        return false;
+    for (auto it = after.sequences.cbegin(); it != after.sequences.cend(); ++it) {
+        const auto was = before.sequences.constFind(it.key());
+        if (was == before.sequences.cend())
+            return false;
+        if (it.key() == after.root)
+            continue;
+        // Other sequences (nests): their picture anywhere they're used.
+        if (!(was->clips.isSharedWith(it->clips) || was->clips == it->clips) || !samePictureSetup(*was, *it))
+            return false;
+    }
+    const TimelineState &a = before.sequences.value(before.root), &b = after.sequences.value(after.root);
+    if (!samePictureSetup(a, b))
+        return false;
+    *from = std::numeric_limits<qint64>::max();
+    *to = std::numeric_limits<qint64>::min();
+    if (a.clips.isSharedWith(b.clips))
+        return true;
+    auto span = [&](const Clip &c) {
+        *from = std::min(*from, c.start - c.transIn);
+        *to = std::max(*to, c.end() + c.transOut);
+    };
+    QHash<int, const Clip *> old;
+    for (const Clip &c : a.clips)
+        if (c.video)
+            old.insert(c.id, &c);
+    for (const Clip &c : b.clips) {
+        if (!c.video)
+            continue;
+        const Clip *was = old.take(c.id);
+        if (!was || !(*was == c)) {
+            span(c);
+            if (was)
+                span(*was);
+        }
+    }
+    for (const Clip *gone : std::as_const(old))
+        span(*gone);
+    if (*from > *to) {
+        *from = *to = 0;
+        return true;
+    }
+    // Effects that look at other times (echo, time warps on an adjustment
+    // layer above) reach a little beyond the clips that changed.
+    const qint64 margin = qint64(std::ceil(b.fps() * 5));
+    *from -= margin;
+    *to += margin;
+    return true;
+}
+}
+
 void Player::setScene(const SequenceSet &scene)
 {
     const TimelineState *root = scene.find(scene.root);
@@ -188,11 +257,29 @@ void Player::setScene(const SequenceSet &scene)
     m_state = *root;
     {
         std::lock_guard lock(m_mutex);
+        const SequenceSet previous = m_renderScene;
+        const bool wasCompare = m_renderCompare;
         m_renderWidth = root->width;
         m_renderHeight = root->height;
         m_renderScene = scene;
-        if (m_fxMute)
-            for (TimelineState &state : m_renderScene.sequences) {
+        if (m_fxMute) {
+            // Only sequences the edit touched are muted again: the others
+            // reuse their muted copy from last time (every clip's every
+            // effect was rewritten, a deep copy of the project, per edit).
+            for (auto it = m_renderScene.sequences.begin(); it != m_renderScene.sequences.end(); ++it) {
+                const auto input = m_muteInput.constFind(it.key());
+                const auto output = m_muteOutput.constFind(it.key());
+                if (input != m_muteInput.constEnd() && output != m_muteOutput.constEnd() && input->clips.isSharedWith(it->clips)
+                    && input->colorGroups.isSharedWith(it->colorGroups) && input->style == it->style) {
+                    TimelineState muted = *it;
+                    muted.clips = output->clips;
+                    muted.colorGroups.clear();
+                    muted.style.effects.clear();
+                    *it = muted;
+                    continue;
+                }
+                m_muteInput.insert(it.key(), *it);
+                TimelineState &state = *it;
                 for (Clip &clip : state.clips)
                     for (Effect &effect : clip.effects)
                         if (const EffectDef *def = effects::find(effect.type); def && def->video && !def->intrinsic)
@@ -200,14 +287,38 @@ void Player::setScene(const SequenceSet &scene)
                 // Color Mode's Custom Groups and Sequence Style are effects too.
                 state.colorGroups.clear();
                 state.style.effects.clear();
+                m_muteOutput.insert(it.key(), state);
             }
+        } else {
+            m_muteInput.clear();
+            m_muteOutput.clear();
+        }
         if (m_soloClip > 0)
             soloScene(m_renderScene, m_soloClip);
         m_renderCompare = m_compare;
         m_beforeScene = m_compare ? beforeScene(m_renderScene, m_compareEffect) : SequenceSet();
         m_renderCompareFrame = m_compare ? m_compareEffect.value("frame", -1).toLongLong() : -1;
+        // Read-ahead frames the edit can't have changed stay (an audio edit
+        // while playing dropped every prefetched picture and stalled it):
+        // renders under way are dropped (new generation), kept frames are
+        // stamped with it.
+        const quint64 previousGeneration = m_generation;
         ++m_generation;
-        m_ahead.clear();
+        qint64 from = 0, to = 0;
+        if (!m_compare && !wasCompare && changedPicture(previous, m_renderScene, &from, &to)) {
+            for (auto it = m_ahead.begin(); it != m_ahead.end();) {
+                if ((it->first >= from && it->first < to) || it->second.generation != previousGeneration) {
+                    it = m_ahead.erase(it);
+                } else {
+                    it->second.generation = m_generation;
+                    ++it;
+                }
+            }
+            if (m_frame.generation == previousGeneration && !(m_frame.frame >= from && m_frame.frame < to))
+                m_frame.generation = m_generation;
+        } else {
+            m_ahead.clear();
+        }
     }
     if (format || oldDuration != m_state.duration())
         emit durationChanged();
@@ -259,6 +370,24 @@ QVariantList Player::trackLevels() const
     for (const float level : m_trackLevels)
         list.append(level);
     return list;
+}
+
+bool Player::saveFrameLater(const QString &path)
+{
+    // Render, flatten and PNG-encode on a worker; frameSaved(ok, path).
+    QPointer<Player> self(this);
+    QThreadPool::globalInstance()->start([self, path, options = m_options, scene = m_scene,
+                                          frame = qMin(m_position, qMax<qint64>(0, m_state.duration() - 1)),
+                                          size = QSize(m_state.width, m_state.height)] {
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        Compositor compositor(options);
+        const bool ok = Compositor::flatten(compositor.layers(scene, frame, 1.0), size).save(path);
+        QMetaObject::invokeMethod(qApp, [self, ok, path] {
+            if (self)
+                emit self->frameSaved(ok, path);
+        }, Qt::QueuedConnection);
+    });
+    return true;
 }
 
 bool Player::saveFrame(const QString &path)
@@ -386,8 +515,22 @@ void Player::setLoop(bool loop)
 FrameLayers Player::frame() const
 {
     std::lock_guard lock(m_mutex);
-    if (m_compare && m_frame.before)
-        return splitFrame(*m_frame.before, m_frame, m_compareSplit, m_compareVertical, m_compareSwap);
+    if (m_compare && m_frame.before) {
+        // Built once per frame and split setting (every read built it again
+        // while holding the lock the render thread needs).
+        if (!(m_splitFor.isSharedWith(m_frame.layers) && m_splitBefore == m_frame.before && m_splitAt == m_compareSplit
+              && m_splitVertical == m_compareVertical && m_splitSwap == m_compareSwap && m_split.frame == m_frame.frame)) {
+            m_split = splitFrame(*m_frame.before, m_frame, m_compareSplit, m_compareVertical, m_compareSwap);
+            m_splitFor = m_frame.layers;
+            m_splitBefore = m_frame.before;
+            m_splitAt = m_compareSplit;
+            m_splitVertical = m_compareVertical;
+            m_splitSwap = m_compareSwap;
+        }
+        FrameLayers out = m_split;
+        out.generation = m_frame.generation;
+        return out;
+    }
     return m_frame;
 }
 
@@ -572,6 +715,14 @@ void Player::requestRender(qint64 frame)
 void Player::renderLoop()
 {
     Compositor compositor(m_renderOptions);
+    // Compare view's pinned "before" frame: made once per (frame, scene
+    // generation, scale) instead of a second full render per frame.
+    struct Pinned {
+        std::shared_ptr<FrameLayers> layers;
+        qint64 frame = -1;
+        quint64 generation = 0;
+        double scale = 0;
+    } pinned;
     std::unique_lock lock(m_mutex);
     auto nextPrefetch = [this] {
         qint64 next = m_frame.frame + 1;
@@ -605,13 +756,34 @@ void Player::renderLoop()
         m_wantPending = false;
 
         if (requested) {
-            // Frames behind the playhead are no use any more.
-            while (!m_ahead.empty() && m_ahead.begin()->first < frame)
+            // Frames behind the playhead leave the read-ahead, but the last
+            // few are kept: scrubbing back over them shows them again rather
+            // than rendering what was just made.
+            while (!m_ahead.empty() && m_ahead.begin()->first < frame) {
+                m_behind.insert_or_assign(m_ahead.begin()->first, std::move(m_ahead.begin()->second));
                 m_ahead.erase(m_ahead.begin());
+            }
+            if (m_frame.generation == generation && m_frame.frame != frame)
+                m_behind.insert_or_assign(m_frame.frame, m_frame);
+            while (m_behind.size() > 12) {
+                // The one farthest from where the playhead is now.
+                auto farthest = std::abs(m_behind.begin()->first - frame) > std::abs(std::prev(m_behind.end())->first - frame)
+                                    ? m_behind.begin()
+                                    : std::prev(m_behind.end());
+                m_behind.erase(farthest);
+            }
             auto ready = m_ahead.find(frame);
             if (ready != m_ahead.end() && ready->second.generation == generation) {
                 m_frame = ready->second;
                 m_ahead.erase(ready);
+                seekDone();
+                QMetaObject::invokeMethod(this, &Player::frameReady, Qt::QueuedConnection);
+                continue;
+            }
+            if (auto kept = m_behind.find(frame); kept != m_behind.end() && kept->second.generation == generation
+                && kept->second.scale == m_wantScale) {
+                m_frame = kept->second;
+                m_behind.erase(kept);
                 seekDone();
                 QMetaObject::invokeMethod(this, &Player::frameReady, Qt::QueuedConnection);
                 continue;
@@ -639,8 +811,13 @@ void Player::renderLoop()
         const auto started = std::chrono::steady_clock::now();
         try {
             result = compositor.layers(scene, frame, scale);
-            if (compare)
-                result.before = std::make_shared<FrameLayers>(compositor.layers(before, beforeFrame >= 0 ? beforeFrame : frame, scale));
+            if (compare && beforeFrame >= 0) {
+                if (!pinned.layers || pinned.frame != beforeFrame || pinned.generation != generation || pinned.scale != scale)
+                    pinned = {std::make_shared<FrameLayers>(compositor.layers(before, beforeFrame, scale)), beforeFrame, generation, scale};
+                result.before = pinned.layers;
+            } else if (compare) {
+                result.before = std::make_shared<FrameLayers>(compositor.layers(before, frame, scale));
+            }
         } catch (...) {
             ok = false;
         }
@@ -655,6 +832,7 @@ void Player::renderLoop()
         if (!ok || generation != m_generation)
             continue;
         result.generation = generation;
+        result.scale = scale;
         if (requested) {
             m_frame = result;
             seekDone();
