@@ -24,6 +24,10 @@ class PresetLibrary : public QObject {
     // Local template folders (Essential Graphics' Browse > Local Templates
     // Folder): templates read in place from folders of my choosing.
     Q_PROPERTY(QStringList templateFolders READ templateFolders NOTIFY changed)
+    // Color Mode's Style Presets I saved: [{name, category, path, modules,
+    // values, lookPath}], each a JSON file in stylePresetFolder.
+    Q_PROPERTY(QVariantList stylePresets READ stylePresets NOTIFY changed)
+    Q_PROPERTY(QString stylePresetFolder READ stylePresetDir CONSTANT)
 
 public:
     explicit PresetLibrary(Timeline *timeline, const QString &directory = {}, QObject *parent = nullptr);
@@ -77,6 +81,14 @@ public:
     // beside Premiere's .prfpst.
     Q_INVOKABLE bool exportPresetPack(const QString &path, const QStringList &presetPaths = {});
     Q_INVOKABLE QString importPresetPack(const QString &path);
+    QVariantList stylePresets() const;
+    // Saves a Style operation's modules and values ({modules, values,
+    // lookPath}) as a preset; returns its file.
+    Q_INVOKABLE QString saveStylePreset(const QString &name, const QString &category, const QVariantMap &style);
+    Q_INVOKABLE bool deleteStylePreset(const QString &path);
+    Q_INVOKABLE bool renameStylePreset(const QString &path, const QString &name);
+    // Opens the folder in the file manager (Manage Style Presets).
+    Q_INVOKABLE void revealStylePresets() const;
 
     // The parsing half of the importer, without saving: for tests.
     struct Imported {
@@ -94,6 +106,7 @@ private:
     QString presetDir() const;
     QString templateDir() const;
     QString lookDir() const;
+    QString stylePresetDir() const;
     QString customBinsFile() const;
     QString templateFoldersFile() const;
     bool writeCustomBins(const QJsonArray &bins);

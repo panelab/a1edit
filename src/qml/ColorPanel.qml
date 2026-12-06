@@ -19,7 +19,12 @@ Rectangle {
     border.color: Style.border
     clip: true
 
-    Component.onCompleted: Ui.colorPanel = panel
+    Component.onCompleted: {
+        Ui.colorPanel = panel
+        // (Set here: inside those objects `panel` names their own property.)
+        styleViewItem.panel = panel
+        styleBrowser.panel = panel
+    }
     // The mask tools belong to this workspace.
     onVisibleChanged: {
         if (!visible && Ui.tool.startsWith("mask"))
@@ -28,8 +33,10 @@ Rectangle {
             refresh()
     }
 
-    // ---- Target ---------------------------------------------------------------
-    property string scope: "clip" // or "sequence"
+    // ---- Target ---------------------------------------------------------------------
+    // The level the operations area edits: "clip", "group" (a Custom
+    // Group's operations, shared by its clips) or "sequence".
+    property string scope: "clip"
     readonly property int clipTargetId: {
         program.position
         for (const id of timeline.selection)
@@ -37,9 +44,18 @@ Rectangle {
                 return id
         return timeline.topVideoClipAt(program.position)
     }
-    readonly property int targetId: scope === "sequence" ? timeline.styleClipId : clipTargetId
+    // The Custom Group shown: picked from its menu, else the first one the
+    // current clip belongs to.
+    property int groupId: 0
+    readonly property var clipGroups: { timeline.historyIndex; return clipTargetId > 0 ? timeline.colorGroupsOf(clipTargetId) : [] }
+    readonly property int shownGroup: groupId > 0 && allGroups.some(g => g.id === groupId) ? groupId : (clipGroups.length ? clipGroups[0] : 0)
+    readonly property var allGroups: { timeline.historyIndex; return visible ? timeline.colorGroups() : [] }
+    readonly property string groupName: { const g = allGroups.find(g => g.id === shownGroup); return g ? g.name : "" }
+    function idOf(which) { return which === "sequence" ? timeline.styleClipId : which === "group" ? shownGroup : clipTargetId }
+    readonly property int targetId: idOf(scope)
     property var clipData: ({})
     property var styleData: ({})
+    property var groupData: ({})
     // Replaced only when they changed, keeping what didn't (Ui.shareClip):
     // a dial drag then redraws that dial, not the chips and every control.
     function refresh() {
@@ -47,8 +63,10 @@ Rectangle {
             return
         clipData = Ui.shareClip(clipTargetId, program.position, clipData)
         styleData = Ui.shareClip(timeline.styleClipId, program.position, styleData)
+        groupData = shownGroup > 0 ? Ui.shareClip(shownGroup, program.position, groupData) : ({})
     }
-    onClipTargetIdChanged: { clipPick = 0; refresh() }
+    onClipTargetIdChanged: { clipPick = 0; picked = []; refresh() }
+    onShownGroupChanged: { groupPick = 0; refresh() }
     Connections { target: timeline; function onChanged() { panel.refresh() } }
     Connections {
         target: program
@@ -56,14 +74,24 @@ Rectangle {
     }
     Timer { id: refreshTimer; interval: program.playing ? 120 : 40; onTriggered: panel.refresh() }
 
-    readonly property var clipAdjustments: Ui.stable("color.clipAdjustments", (clipData.effects || []).filter(e => e.type === "colorMode"))
-    readonly property var styleAdjustments: Ui.stable("color.styleAdjustments", (styleData.effects || []).filter(e => e.type === "colorMode"))
+    function isOperation(e) { return e.type === "colorMode" || e.type === "colorStyle" }
+    readonly property var clipAdjustments: Ui.stable("color.clipAdjustments", (clipData.effects || []).filter(isOperation))
+    readonly property var styleAdjustments: Ui.stable("color.styleAdjustments", (styleData.effects || []).filter(isOperation))
+    readonly property var groupAdjustments: Ui.stable("color.groupAdjustments", (groupData.effects || []).filter(isOperation))
     property int clipPick: 0
     property int stylePick: 0
-    readonly property var targetData: scope === "sequence" ? styleData : clipData
-    readonly property var adjustments: scope === "sequence" ? styleAdjustments : clipAdjustments
-    readonly property int pick: scope === "sequence" ? stylePick : clipPick
+    property int groupPick: 0
+    function listOf(which) { return which === "sequence" ? styleAdjustments : which === "group" ? groupAdjustments : clipAdjustments }
+    function pickOf(which) { return which === "sequence" ? stylePick : which === "group" ? groupPick : clipPick }
+    readonly property var targetData: scope === "sequence" ? styleData : scope === "group" ? groupData : clipData
+    readonly property var adjustments: listOf(scope)
+    readonly property int pick: pickOf(scope)
     readonly property var current: adjustments.length ? adjustments[Math.min(pick, adjustments.length - 1)] : null
+    readonly property bool styleCurrent: current !== null && current.type === "colorStyle"
+    // Operations picked with Ctrl-click (effect indexes at the current level),
+    // for turning several off, resetting or deleting them together.
+    property var picked: []
+    function pickedOrCurrent() { return picked.length ? picked : current ? [current.index] : [] }
     readonly property var masks: Ui.stable("color.masks", current ? (targetData.effects || []).filter(e => e.type === "colorMask" && e.adjustment === current.index) : [])
     readonly property var values: {
         const map = {}
@@ -87,31 +115,54 @@ Rectangle {
             return current.index
         return addAdjustment(scope)
     }
-    function addAdjustment(which) {
-        scope = which
-        const id = which === "sequence" ? timeline.styleClipId : clipTargetId
-        if (!id)
-            return -1
-        const index = timeline.addColorAdjustment(id)
-        refresh()
-        if (index >= 0) {
-            const list = which === "sequence" ? styleAdjustments : clipAdjustments
-            const at = list.findIndex(e => e.index === index)
-            if (which === "sequence") stylePick = Math.max(0, at)
-            else clipPick = Math.max(0, at)
-        }
-        return index
-    }
-    function choose(which, at) {
-        scope = which
+    function setPick(which, at) {
         if (which === "sequence") stylePick = at
+        else if (which === "group") groupPick = at
         else clipPick = at
     }
+    function afterAdd(which, index) {
+        refresh()
+        if (index >= 0)
+            setPick(which, Math.max(0, listOf(which).findIndex(e => e.index === index)))
+        return index
+    }
+    function addAdjustment(which) {
+        scope = which
+        const id = idOf(which)
+        if (!id)
+            return -1
+        return afterAdd(which, timeline.addColorAdjustment(id))
+    }
+    function addStyle(which, preset) {
+        scope = which
+        const id = idOf(which)
+        if (!id)
+            return -1
+        return afterAdd(which, timeline.addColorStyle(id, preset || {}))
+    }
+    // A Custom Group's operations (from the Clip Grid's menu).
+    function showGroup(id) {
+        groupId = id
+        scope = "group"
+    }
+    function choose(which, at, modifiers) {
+        if (modifiers && (modifiers & Qt.ControlModifier) && which === scope) {
+            const index = listOf(which)[at].index
+            picked = picked.includes(index) ? picked.filter(i => i !== index) : picked.concat([index])
+            return
+        }
+        if (which !== scope)
+            picked = []
+        scope = which
+        setPick(which, at)
+        if (!(modifiers & Qt.ControlModifier))
+            picked = []
+    }
     function removeAdjustment(which, fx) {
-        const id = which === "sequence" ? timeline.styleClipId : clipTargetId
-        timeline.removeColorAdjustment(id, fx.index)
-        if (which === "sequence") stylePick = Math.max(0, stylePick - 1)
-        else clipPick = Math.max(0, clipPick - 1)
+        const indexes = which === scope && picked.length ? picked : [fx.index]
+        timeline.removeColorOperations(idOf(which), indexes)
+        picked = []
+        setPick(which, Math.max(0, pickOf(which) - 1))
     }
     function hud(key, v) {
         if (typeof prefs !== "undefined" && prefs.colorHud) {
@@ -266,33 +317,48 @@ Rectangle {
     function hueColor(degrees) { return Qt.hsva(((degrees % 360) + 360) % 360 / 360, 0.72, 0.86, 1) }
 
     // ---- Layout ---------------------------------------------------------------------
-    // Clip and Sequence, each with its Adjustments.
+    // The operations area: Clip, Custom Group and Sequence, applied in that
+    // order, each with its operations (Adjust or Style). Click a chip to edit
+    // it, Ctrl-click to pick several, drag to reorder, right-click for the rest.
     Row {
         id: scopes
         x: 14
         y: 10
         spacing: 14
         Repeater {
-            model: [{ id: "clip", label: qsTr("Clip"), icon: "clipBars" }, { id: "sequence", label: qsTr("Sequence"), icon: "sequence" }]
+            model: [{ id: "clip", label: qsTr("Clip"), icon: "clipBars" }, { id: "group", label: qsTr("Custom Group"), icon: "grid" },
+                    { id: "sequence", label: qsTr("Sequence"), icon: "sequence" }]
             Column {
                 id: scopeColumn
                 required property var modelData
                 readonly property string which: modelData.id
-                readonly property var list: which === "sequence" ? panel.styleAdjustments : panel.clipAdjustments
+                readonly property var list: panel.listOf(which)
                 readonly property bool active: panel.scope === which
-                readonly property int picked: which === "sequence" ? panel.stylePick : panel.clipPick
+                readonly property int picked: panel.pickOf(which)
+                readonly property int ownerId: panel.idOf(which)
                 spacing: 6
                 Row {
                     spacing: 6
                     height: 18
                     Icon { anchors.verticalCenter: parent.verticalCenter; name: scopeColumn.modelData.icon; size: 13; color: scopeColumn.active ? Style.accent : Style.textDim }
                     Text {
+                        id: levelLabel
+                        objectName: "colorLevel_" + scopeColumn.which
                         anchors.verticalCenter: parent.verticalCenter
-                        text: scopeColumn.modelData.label
+                        text: scopeColumn.which === "group" && panel.groupName !== "" ? panel.groupName : scopeColumn.modelData.label
                         color: scopeColumn.active ? Style.strong : Style.textDim
                         font.pixelSize: Style.body
-                        MouseArea { anchors.fill: parent; onClicked: panel.scope = scopeColumn.which }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: {
+                                if (scopeColumn.which === "group")
+                                    groupMenu.popup(levelLabel, 0, levelLabel.height)
+                                else
+                                    panel.scope = scopeColumn.which
+                            }
+                        }
                     }
+                    Icon { visible: scopeColumn.which === "group"; anchors.verticalCenter: parent.verticalCenter; name: "chevronDown"; size: 10; color: Style.textDim }
                 }
                 Rectangle {
                     objectName: "colorScope_" + scopeColumn.which
@@ -307,32 +373,79 @@ Rectangle {
                         x: 6
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 4
+                        // Every clip shows its Adjust 1 (and the sequence its
+                        // Sequence Style) before it exists: the first edit makes it.
+                        Rectangle {
+                            objectName: "colorChipPlaceholder_" + scopeColumn.which
+                            visible: scopeColumn.list.length === 0 && scopeColumn.ownerId > 0
+                            width: placeholderText.width + 16
+                            height: 24
+                            radius: 4
+                            color: scopeColumn.active ? Style.gray(0.24) : Style.gray(0.17)
+                            border.color: scopeColumn.active ? Style.gray(0.4) : "transparent"
+                            Text {
+                                id: placeholderText
+                                anchors.centerIn: parent
+                                text: scopeColumn.which === "sequence" ? qsTr("Sequence Style") : qsTr("Adjust 1")
+                                color: Style.textDim
+                                font.pixelSize: Style.body
+                                font.italic: true
+                            }
+                            MouseArea { anchors.fill: parent; onClicked: panel.scope = scopeColumn.which }
+                        }
                         Repeater {
                             // A count, so a dial drag (a new value in the
-                            // Adjustment) updates the chip instead of rebuilding it.
+                            // operation) updates the chip instead of rebuilding it.
                             model: scopeColumn.list.length
                             Rectangle {
                                 id: chip
                                 required property int index
                                 readonly property var modelData: scopeColumn.list[index] || ({})
                                 readonly property bool chosen: scopeColumn.active && index === Math.min(scopeColumn.picked, scopeColumn.list.length - 1)
+                                readonly property bool multi: scopeColumn.active && panel.picked.includes(modelData.index)
                                 property bool renaming: false
                                 objectName: "colorChip_" + panel.chipName(modelData)
                                 width: chipRow.width + 14
                                 height: 24
                                 radius: 4
-                                color: chosen ? Style.gray(0.27) : chipMouse.containsMouse ? Style.hover : Style.gray(0.19)
-                                border.color: chosen ? Style.gray(0.5) : "transparent"
+                                color: chosen || multi ? Style.gray(0.27) : chipMouse.containsMouse ? Style.hover : Style.gray(0.19)
+                                border.color: multi ? Style.accent : chosen ? Style.gray(0.5) : "transparent"
                                 opacity: modelData.enabled ? 1 : 0.5
+                                Drag.active: chipMouse.drag.active
                                 MouseArea {
                                     id: chipMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    drag.target: scopeColumn.list.length > 1 ? chip : null
+                                    drag.axis: Drag.XAxis
+                                    drag.threshold: 6
+                                    property real homeX: 0
+                                    onPressed: homeX = chip.x
+                                    onReleased: {
+                                        if (!drag.active && chip.x === homeX)
+                                            return
+                                        // Dropped: before the chip under its middle.
+                                        const middle = chip.x + chip.width / 2
+                                        let to = -1
+                                        for (let i = 0; i < chips.children.length; ++i) {
+                                            const other = chips.children[i]
+                                            if (other !== chip && other.modelData !== undefined && other.visible && other.x + other.width / 2 > middle
+                                                && (to < 0 || other.x < chips.children[to].x))
+                                                to = i
+                                        }
+                                        const target = to >= 0 ? chips.children[to].modelData.index : -1
+                                        chip.x = homeX
+                                        if (target !== chip.modelData.index)
+                                            timeline.moveColorOperation(scopeColumn.ownerId, chip.modelData.index, target)
+                                    }
                                     onClicked: (event) => {
-                                        panel.choose(scopeColumn.which, chip.index)
-                                        if (event.button === Qt.RightButton)
+                                        panel.choose(scopeColumn.which, chip.index, event.modifiers)
+                                        if (event.button === Qt.RightButton) {
+                                            panel.menuLevel = scopeColumn.which
+                                            panel.menuOp = chip.modelData
                                             chipMenu.popup()
+                                        }
                                     }
                                     onDoubleClicked: chip.renaming = true
                                 }
@@ -341,7 +454,11 @@ Rectangle {
                                     x: 7
                                     anchors.verticalCenter: parent.verticalCenter
                                     spacing: 5
-                                    Icon { anchors.verticalCenter: parent.verticalCenter; name: scopeColumn.which === "sequence" ? "globe" : "halfCircle"; size: 13; color: Style.text }
+                                    Icon {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        name: chip.modelData.type === "colorStyle" ? "star" : scopeColumn.which === "sequence" ? "globe" : "halfCircle"
+                                        size: 13; color: Style.text
+                                    }
                                     Text {
                                         visible: !chip.renaming
                                         anchors.verticalCenter: parent.verticalCenter
@@ -359,9 +476,8 @@ Rectangle {
                                         selectByMouse: true
                                         onVisibleChanged: if (visible) { forceActiveFocus(); selectAll() }
                                         onAccepted: {
-                                            const id = scopeColumn.which === "sequence" ? timeline.styleClipId : panel.clipTargetId
                                             if (text.trim() !== "")
-                                                timeline.setString(id, chip.modelData.index, "instanceName", text.trim())
+                                                timeline.setString(scopeColumn.ownerId, chip.modelData.index, "instanceName", text.trim())
                                             chip.renaming = false
                                         }
                                         Keys.onEscapePressed: chip.renaming = false
@@ -382,32 +498,143 @@ Rectangle {
                                         onClicked: maskMenu.popup(masksButton, 0, masksButton.height)
                                     }
                                 }
-                                PMenu {
-                                    id: chipMenu
-                                    PMenuItem { text: qsTr("Rename"); onTriggered: chip.renaming = true }
-                                    PMenuItem {
-                                        text: chip.modelData.enabled ? qsTr("Turn Off") : qsTr("Turn On")
-                                        onTriggered: timeline.setEffectEnabled(scopeColumn.which === "sequence" ? timeline.styleClipId : panel.clipTargetId,
-                                                                               chip.modelData.index, !chip.modelData.enabled)
-                                    }
-                                    PMenuSeparator {}
-                                    PMenuItem { text: qsTr("Remove"); onTriggered: panel.removeAdjustment(scopeColumn.which, chip.modelData) }
+                                Connections {
+                                    target: panel
+                                    function onRenameRequested(level, index) { if (level === scopeColumn.which && index === chip.modelData.index) chip.renaming = true }
                                 }
                             }
                         }
                         IconButton {
+                            id: addButton
                             objectName: "colorAdd_" + scopeColumn.which
                             width: 24
                             height: 24
                             icon: "plus"
                             iconSize: 13
-                            enabled: scopeColumn.which === "sequence" || panel.clipTargetId > 0
-                            tip: scopeColumn.which === "sequence" ? qsTr("Add a Sequence Style") : qsTr("Add an Adjustment")
-                            onClicked: panel.addAdjustment(scopeColumn.which)
+                            enabled: scopeColumn.which === "sequence" || (scopeColumn.which === "clip" ? panel.clipTargetId > 0 : true)
+                            tip: qsTr("Add Operation")
+                            onClicked: {
+                                panel.menuLevel = scopeColumn.which
+                                if (scopeColumn.which === "group" && panel.shownGroup <= 0)
+                                    groupMenu.popup(addButton, 0, addButton.height)
+                                else
+                                    addMenu.popup(addButton, 0, addButton.height)
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+    signal renameRequested(string level, int index)
+    // The chip the shared menu is for.
+    property string menuLevel: "clip"
+    property var menuOp: null
+    readonly property alias chipMenu: chipMenu
+    // One menu for every chip.
+    PMenu {
+        id: chipMenu
+        objectName: "colorChipMenu"
+        PMenuItem { text: qsTr("Rename"); onTriggered: panel.renameRequested(panel.menuLevel, panel.menuOp.index) }
+        PMenuItem {
+            objectName: "colorChipDuplicate"
+            text: qsTr("Duplicate")
+            onTriggered: {
+                const at = timeline.duplicateColorOperation(panel.idOf(panel.menuLevel), panel.menuOp.index)
+                panel.afterAdd(panel.menuLevel, at)
+            }
+        }
+        PMenuItem {
+            objectName: "colorChipToggle"
+            text: panel.menuOp && !panel.menuOp.enabled ? qsTr("Turn On") : qsTr("Turn Off")
+            onTriggered: timeline.setColorOperationsEnabled(panel.idOf(panel.menuLevel), panel.menuLevel === panel.scope ? panel.pickedOrCurrent() : [panel.menuOp.index],
+                                                            !panel.menuOp.enabled)
+        }
+        PMenuItem {
+            objectName: "colorChipReset"
+            text: panel.picked.length > 1 ? qsTr("Reset Operations") : qsTr("Reset")
+            onTriggered: timeline.resetColorOperations(panel.idOf(panel.menuLevel), panel.menuLevel === panel.scope ? panel.pickedOrCurrent() : [panel.menuOp.index])
+        }
+        PMenu {
+            title: qsTr("Move To")
+            PMenuItem {
+                text: qsTr("Clip"); enabled: panel.menuLevel !== "clip" && panel.clipTargetId > 0
+                onTriggered: timeline.moveColorOperationTo(panel.idOf(panel.menuLevel), panel.menuOp.index, panel.clipTargetId)
+            }
+            PMenuItem {
+                text: panel.groupName !== "" ? qsTr("Custom Group: %1").arg(panel.groupName) : qsTr("Custom Group")
+                enabled: panel.menuLevel !== "group" && panel.shownGroup > 0
+                onTriggered: timeline.moveColorOperationTo(panel.idOf(panel.menuLevel), panel.menuOp.index, panel.shownGroup)
+            }
+            PMenuItem {
+                text: qsTr("Sequence"); enabled: panel.menuLevel !== "sequence"
+                onTriggered: timeline.moveColorOperationTo(panel.idOf(panel.menuLevel), panel.menuOp.index, timeline.styleClipId)
+            }
+        }
+        PMenuItem {
+            text: qsTr("Copy Operation")
+            onTriggered: Ui.gradeClipboard = timeline.copyGrade(panel.idOf(panel.menuLevel), panel.menuOp.index)
+        }
+        PMenuSeparator {}
+        PMenuItem { objectName: "colorChipDelete"; text: qsTr("Delete"); onTriggered: panel.removeAdjustment(panel.menuLevel, panel.menuOp) }
+    }
+    // Add Operation: an Adjust (corrective) or a Style (creative, from the
+    // Style Browser).
+    readonly property alias addMenu: addMenu
+    PMenu {
+        id: addMenu
+        objectName: "colorAddMenu"
+        PMenuItem { objectName: "colorAddAdjust"; text: qsTr("Adjust"); onTriggered: panel.addAdjustment(panel.menuLevel) }
+        PMenuItem { objectName: "colorAddStyle"; text: qsTr("Style…"); onTriggered: panel.openStyleBrowser("add", panel.menuLevel) }
+    }
+    // The Custom Groups: pick one to show, or make one from the selection.
+    PMenu {
+        id: groupMenu
+        objectName: "colorGroupMenu"
+        Instantiator {
+            model: panel.allGroups
+            onObjectAdded: (index, object) => groupMenu.insertItem(index, object)
+            onObjectRemoved: (index, object) => groupMenu.removeItem(object)
+            delegate: PMenuItem {
+                required property var modelData
+                text: modelData.name + (panel.clipGroups.includes(modelData.id) ? "  •" : "")
+                checkable: true
+                bullet: true
+                checked: panel.shownGroup === modelData.id
+                onTriggered: panel.showGroup(modelData.id)
+            }
+        }
+        PMenuSeparator {}
+        PMenuItem {
+            objectName: "colorGroupNew"
+            text: qsTr("New Custom Group from Selection")
+            enabled: timeline.selection.length > 0 || panel.clipTargetId > 0
+            onTriggered: {
+                const ids = timeline.selection.filter(id => timeline.clipIsVideo(id))
+                const g = timeline.addColorGroup("", ids.length ? ids : [panel.clipTargetId])
+                if (g > 0)
+                    panel.showGroup(g)
+            }
+        }
+        PMenuItem {
+            text: qsTr("Add Selection to %1").arg(panel.groupName)
+            enabled: panel.shownGroup > 0 && timeline.selection.length > 0
+            onTriggered: timeline.addToColorGroups([panel.shownGroup], timeline.selection)
+        }
+        PMenuItem {
+            text: qsTr("Remove Selection from %1").arg(panel.groupName)
+            enabled: panel.shownGroup > 0 && timeline.selection.length > 0
+            onTriggered: timeline.removeFromColorGroup(panel.shownGroup, timeline.selection)
+        }
+        PMenuItem {
+            text: qsTr("Rename %1…").arg(panel.groupName)
+            enabled: panel.shownGroup > 0
+            onTriggered: prompt.ask(qsTr("Rename Group"), panel.groupName, (name) => timeline.renameColorGroup(panel.shownGroup, name))
+        }
+        PMenuItem {
+            text: qsTr("Delete %1").arg(panel.groupName)
+            enabled: panel.shownGroup > 0
+            onTriggered: { timeline.removeColorGroup(panel.shownGroup); panel.groupId = 0; panel.scope = "clip" }
         }
     }
     PMenu {
@@ -445,10 +672,30 @@ Rectangle {
         font.pixelSize: Style.body
     }
 
+    // A Style operation's modules.
+    StyleView {
+        id: styleViewItem
+        objectName: "styleView"
+        anchors { left: parent.left; right: sideButtons.left; top: scopes.bottom; bottom: parent.bottom; topMargin: 10; leftMargin: 14; bottomMargin: 6 }
+        visible: panel.styleCurrent
+        targetId: panel.targetId
+        op: panel.styleCurrent ? panel.current : null
+        onBrowse: (mode) => panel.openStyleBrowser(mode, panel.scope)
+    }
+    readonly property alias styleView: styleViewItem
+    function openStyleBrowser(mode, which) {
+        styleBrowser.x = Math.max(0, (width - styleBrowser.width) / 2)
+        styleBrowser.y = Math.max(0, height - styleBrowser.height - 8)
+        styleBrowser.openFor(mode, which)
+    }
+    StyleBrowser { id: styleBrowser }
+    readonly property alias styleBrowser: styleBrowser
+
     // The three groups of dials.
     Flickable {
         id: groupsView
         anchors { left: parent.left; right: sideButtons.left; top: scopes.bottom; bottom: parent.bottom; topMargin: 12; leftMargin: 10 }
+        visible: !panel.styleCurrent
         contentWidth: groups.width
         contentHeight: groups.height
         flickableDirection: Flickable.HorizontalFlick
@@ -622,7 +869,7 @@ Rectangle {
             iconSize: 15
             enabled: panel.current !== null
             tip: qsTr("Turn the Adjustment on or off")
-            onClicked: timeline.setEffectEnabled(panel.targetId, panel.current.index, !panel.current.enabled)
+            onClicked: timeline.setColorOperationsEnabled(panel.targetId, panel.pickedOrCurrent(), !panel.current.enabled)
         }
         IconButton {
             objectName: "colorAdjustmentReset"
@@ -630,7 +877,7 @@ Rectangle {
             iconSize: 15
             enabled: panel.current !== null
             tip: qsTr("Reset the Adjustment")
-            onClicked: timeline.resetEffect(panel.targetId, panel.current.index)
+            onClicked: timeline.resetColorOperations(panel.targetId, panel.pickedOrCurrent())
         }
         IconButton {
             icon: "wrench"

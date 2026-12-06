@@ -1372,7 +1372,10 @@ ApplicationWindow {
             { id: "play.stepForward", label: qsTr("Step Forward 1 Frame"), category: qsTr("Playback"), keys: ["Right"], run: () => Ui.player().step(1) },
             { id: "play.stepBackMany", label: qsTr("Step Back Many Frames"), category: qsTr("Playback"), keys: ["Shift+Left"], run: () => Ui.player().step(-prefs.playbackStepLarge) },
             { id: "play.stepForwardMany", label: qsTr("Step Forward Many Frames"), category: qsTr("Playback"), keys: ["Shift+Right"], run: () => Ui.player().step(prefs.playbackStepLarge) },
-            { id: "play.previousEdit", label: qsTr("Go to Previous Edit Point"), category: qsTr("Playback"), keys: ["Up"], run: () => { program.pause(); program.seek(timeline.nextTargetedEdit(program.position, false)) } },
+            { id: "play.previousEdit", label: qsTr("Go to Previous Edit Point"), category: qsTr("Playback"), keys: ["Up"], run: () => {
+                  // Color Mode: the previous or next clip of the Clip Grid.
+                  if (win.colorWorkspace && Ui.clipGrid && Ui.clipGrid.visible) { Ui.clipGrid.step(-1); return }
+                   program.pause(); program.seek(timeline.nextTargetedEdit(program.position, false)) } },
             // Effect Controls' keyframe navigator as commands (Premiere has
             // them in Keyboard Shortcuts): the clip shown there, or the
             // first selected clip.
@@ -1382,7 +1385,10 @@ ApplicationWindow {
               run: () => { const id = effectControlsPanel.videoId || timeline.selection[0] || 0; if (id) { program.pause(); program.seek(timeline.nextKey(id, program.position, false)) } } },
             { id: "keyframe.toggle", label: qsTr("Add or Remove Keyframe"), category: qsTr("Effect Controls"), keys: [],
               run: () => effectControlsPanel.toggleKeyAtPlayhead() },
-            { id: "play.nextEdit", label: qsTr("Go to Next Edit Point"), category: qsTr("Playback"), keys: ["Down"], run: () => { program.pause(); program.seek(timeline.nextTargetedEdit(program.position, true)) } },
+            { id: "play.nextEdit", label: qsTr("Go to Next Edit Point"), category: qsTr("Playback"), keys: ["Down"], run: () => {
+                  // Color Mode: the previous or next clip of the Clip Grid.
+                  if (win.colorWorkspace && Ui.clipGrid && Ui.clipGrid.visible) { Ui.clipGrid.step(1); return }
+                   program.pause(); program.seek(timeline.nextTargetedEdit(program.position, true)) } },
             { id: "play.start", label: qsTr("Go to Sequence-Clip Start"), category: qsTr("Playback"), keys: ["Home"], run: () => Ui.player().seek(0) },
             { id: "play.end", label: qsTr("Go to Sequence-Clip End"), category: qsTr("Playback"), keys: ["End"], run: () => Ui.player().seek(Ui.player().duration) },
             { id: "play.inToOut", label: qsTr("Play In to Out"), category: qsTr("Playback"), keys: ["Ctrl+Shift+Space"],
@@ -1583,6 +1589,7 @@ ApplicationWindow {
             { id: "window.metadata", label: qsTr("Metadata"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("metadata"); Ui.focusPanelSearch("metadata") } },
             { id: "window.events", label: qsTr("Events"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("events"); Ui.focusPanelSearch("events") } },
             { id: "window.properties", label: qsTr("Properties"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("properties"); Ui.focusPanelSearch("properties") } },
+            { id: "window.clipGrid", label: qsTr("Clip Grid"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("clipGrid") },
             { id: "window.colorManagement", label: qsTr("Color Management"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("colorManagement"); Ui.focusPanelSearch("colorManagement") } },
             { id: "window.graphicsTemplates", label: qsTr("Graphics Templates"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("templates"); Ui.focusPanelSearch("templates") } },
             { id: "window.progress", label: qsTr("Progress"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("progress"); Ui.focusPanelSearch("progress") } },
@@ -2674,6 +2681,7 @@ ApplicationWindow {
             Cmd { command: "window.timecode" }
             Cmd { command: "window.events" }
             Cmd { command: "window.properties" }
+            Cmd { command: "window.clipGrid" }
             Cmd { command: "window.colorManagement" }
             Cmd { command: "window.progress" }
             Cmd { command: "window.lumetri" }
@@ -2853,6 +2861,7 @@ ApplicationWindow {
         PropertiesPanel { id: propertiesPanel }
         GraphicsTemplatesPanel { id: templatesPanel }
         ColorManagementPanel { id: colorManagementPanel }
+        ClipGrid { id: clipGridPanel }
         MotionPanel { id: motionPanel }
         ImageEditor { id: imageEditorPanel }
         ProductionPanel { id: productionPanel }
@@ -2874,7 +2883,7 @@ ApplicationWindow {
                               info: infoPanel, metadata: metadataPanel, events: eventsPanel, progress: progressPanel, browser: browserPanel, reference: referencePanel,
                               timecode: timecodePanel, properties: propertiesPanel, templates: templatesPanel, colorManagement: colorManagementPanel, motion: motionPanel,
                               imageEditor: imageEditorPanel, production: productionPanel, teamProject: teamPanel, review: reviewPanel,
-                              libraries: librariesPanel, audioAnalysis: audioAnalysisPanel, search: searchPanel }
+                              libraries: librariesPanel, audioAnalysis: audioAnalysisPanel, search: searchPanel, clipGrid: clipGridPanel }
             // Bin tabs and windows saved in the layout come back with it.
             win.restoreBinPanels()
             // Out of the window while waiting (still hidden, so the panels'

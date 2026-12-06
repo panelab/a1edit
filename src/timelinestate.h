@@ -36,6 +36,9 @@ struct Track {
     // Sync Lock: insert, extract and ripple edits on other tracks shift this
     // one too, so it stays in step with them.
     bool syncLock = true;
+    // Color Mode: left out of the Sequence operations (the Sequence Style
+    // doesn't grade this track's clips).
+    bool styleOmit = false;
     // What the track's clips show as their keyframe line: "" their own
     // (Opacity or Volume), "track" the track's volume automation, "none".
     QString keyframes;
@@ -342,7 +345,9 @@ struct TimelineState {
     static std::function<QVariantList(const QString &path)> mediaMarkers;
     // `stored` with its media's master effects after its fixed ones, in
     // `scratch`; `stored` itself when there are none.
+    // Also adds the Custom Groups' operations the clip belongs to, after its own.
     const Clip &withMasterEffects(const Clip &stored, Clip &scratch) const;
+    const Clip &withMasterOnly(const Clip &stored, Clip &scratch) const;
     // Sequence Style (the Color panel's Sequence tab): a look over the whole
     // sequence. It is an adjustment clip on no track that spans any length;
     // find(kStyleClip) returns it, so effect edits, keyframes (on sequence
@@ -352,6 +357,23 @@ struct TimelineState {
     static constexpr int kStyleTrack = -100;
     static Clip makeStyleClip();
     Clip style = makeStyleClip();
+    // Color Mode's Custom Groups: operations shared by many clips, applied
+    // after each member's own (Clip, then Custom Group, then Sequence). A
+    // group is a clip on no track like the style, at id kGroupClipBase + n,
+    // so effect edits, renames and undo reach it through find(); a clip can
+    // belong to several, in the order they were made.
+    struct ColorGroup {
+        Clip op;
+        QVector<int> members;
+        bool operator==(const ColorGroup &) const = default;
+    };
+    QVector<ColorGroup> colorGroups;
+    static constexpr int kGroupClipBase = kStyleClip + 4096;
+    static bool isGroupClip(int id) { return id >= kGroupClipBase && id < kGroupClipBase + 1000000; }
+    ColorGroup *colorGroup(int id);
+    const ColorGroup *colorGroup(int id) const;
+    // The groups' enabled effects for clip `id`, in order (empty for most clips).
+    QVector<Effect> groupEffectsFor(int id) const;
     bool hasStyle() const;
     // A copy with the style placed as an adjustment clip on a new top video
     // track, so rendering needs nothing else to draw it.

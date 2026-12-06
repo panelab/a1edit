@@ -225,7 +225,7 @@ QtObject {
     // workspace until it is reset, as in Premiere.
     readonly property var allPanels: ["source", "effectControls", "mixer", "clipMixer", "lumetri", "scopes", "program",
                                       "project", "effects", "graphics", "markers", "history", "text", "sound",
-                                      "info", "metadata", "events", "progress", "browser", "reference", "timecode", "properties", "templates", "colorManagement", "audioAnalysis", "search"]
+                                      "info", "metadata", "events", "progress", "browser", "reference", "timecode", "properties", "templates", "colorManagement", "audioAnalysis", "search", "clipGrid"]
     readonly property var builtInWorkspaces: [
         { id: "editing", name: qsTr("Editing"),
           frames: { A: ["source", "effectControls", "mixer", "lumetri", "scopes"], B: ["program"], C: [],
@@ -239,7 +239,7 @@ QtObject {
         // panel (Main puts it where the timeline goes), the clip's panels
         // on the right.
         { id: "color", name: qsTr("Color"),
-          frames: { A: [], B: ["program"], C: ["properties", "effectControls", "lumetri", "scopes", "project", "colorManagement"],
+          frames: { A: [], B: ["program"], C: ["clipGrid", "properties", "effectControls", "lumetri", "scopes", "project", "colorManagement"],
                     D: ["source", "effects", "markers", "history", "mixer", "graphics"] },
           sizes: { a: 0, c: 0.25, d: 0.24, top: 0.68 } },
         { id: "effects", name: qsTr("Effects"),
@@ -386,6 +386,20 @@ QtObject {
     property string trimFrame: ""
     // A cut or copied transition: { video, type, frames }.
     property var transitionClipboard: null
+    // Color Mode: the Clip Grid and Color panel (set by them), the copied
+    // grade (Timeline.copyGrade) and the copied single control or zone
+    // ({values, label}).
+    property Item clipGrid: null
+    property var gradeClipboard: null
+    property var colorValueClipboard: null
+    // Copied Style Modules ({modules, values, lookPath}).
+    property var styleClipboard: null
+    // Comparison View against another clip of the Clip Grid: its id (0 none).
+    property int compareClipId: 0
+    function compareClip(id) {
+        compareClipId = id
+        comparisonView = id > 0
+    }
     // Productions, Team Projects, review notes and libraries (CollabCommands):
     // its file choosers and prompts, for their panels.
     property var collab: null
@@ -551,6 +565,7 @@ QtObject {
         case "properties": return qsTr("Properties")
         case "templates": return qsTr("Graphics Templates")
         case "colorManagement": return qsTr("Color Management")
+        case "clipGrid": return qsTr("Clip Grid")
         case "audioAnalysis": return qsTr("Audio Analysis")
         case "motion": return qsTr("Motion")
         case "imageEditor": return qsTr("Image Editor")
@@ -583,7 +598,7 @@ QtObject {
             movePanel(id, frameOf("project") || "D", -1)
     }
     function defaultSlot(id) {
-        return ["program", "reference", "imageEditor"].includes(id) ? "B" : ["source", "effectControls", "mixer", "clipMixer", "lumetri", "scopes", "timecode", "colorManagement", "audioAnalysis"].includes(id) ? "A" : "D"
+        return ["program", "reference", "imageEditor"].includes(id) ? "B" : ["source", "effectControls", "mixer", "clipMixer", "lumetri", "scopes", "timecode", "colorManagement", "audioAnalysis"].includes(id) ? "A" : id === "clipGrid" ? "C" : "D"
     }
     function frameOf(id) {
         for (const slot of Object.keys(layout.frames || {}))
