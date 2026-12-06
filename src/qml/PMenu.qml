@@ -25,6 +25,30 @@ Menu {
         }
         return w
     }
+    // Whether any row needs the check column or the submenu arrow's: each
+    // row lays out to them, so one menu's labels and arrows line up. As
+    // macOS does, the check column is there only while a row shows a check
+    // (or an icon), not for a checkable row that's off.
+    readonly property bool hasChecks: {
+        if (!measured)
+            return false
+        for (let i = 0; i < count; ++i) {
+            const row = itemAt(i)
+            if (row && row.visible && ((row.checkable && row.checked) || row.iconName))
+                return true
+        }
+        return false
+    }
+    readonly property bool hasSubmenus: {
+        if (!measured)
+            return false
+        for (let i = 0; i < count; ++i) {
+            const row = itemAt(i)
+            if (row && row.visible && row.subMenu)
+                return true
+        }
+        return false
+    }
     implicitWidth: Math.max(minWidth, Math.min(maxWidth, widestRow + leftPadding + rightPadding))
     // Never taller than the window, kept a few points inside it: a menu
     // longer than that (the timeline clip menu at 1389 px) used to be
