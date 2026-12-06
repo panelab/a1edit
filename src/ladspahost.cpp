@@ -122,6 +122,16 @@ public:
         for (unsigned long p = 0; p < m_d->portCount; ++p)
             if ((m_d->portDescriptors[p] & PortControl) && (m_d->portDescriptors[p] & PortInput))
                 m_controlKeys.push_back({p, QStringLiteral("p%1").arg(p)});
+        // The lookahead a plug-in reports, by LADSPA custom on a control
+        // output named "latency" (in samples).
+        for (unsigned long p = 0; p < m_d->portCount; ++p)
+            if ((m_d->portDescriptors[p] & PortControl) && (m_d->portDescriptors[p] & PortOutput) && m_d->portNames
+                && QByteArray(m_d->portNames[p]).trimmed().toLower() == "latency")
+                m_latencyPort = long(p);
+    }
+    int latency() const override
+    {
+        return m_latencyPort >= 0 && !m_instances.empty() ? std::max(0, int(std::lround(m_controls[size_t(m_latencyPort)]))) : 0;
     }
     ~LadspaNode() override { release(); }
 
@@ -147,10 +157,13 @@ public:
                 m_d->run(m_instances[1], n);
             }
             const bool stereoOut = m_outPorts.size() >= 2;
+            // A plug-in gone unstable (NaN, Inf) would poison every node
+            // after it, filters keeping the NaN in their state for good.
+            auto finite = [](float v) { return std::isfinite(v) ? v : 0.0f; };
             for (int i = 0; i < n; ++i) {
-                samples[(done + i) * 2] = m_out[0][i];
+                samples[(done + i) * 2] = finite(m_out[0][i]);
                 // A stereo-in, mono-out plug-in feeds both sides.
-                samples[(done + i) * 2 + 1] = stereo && !stereoOut ? m_out[0][i] : m_out[1][i];
+                samples[(done + i) * 2 + 1] = finite(stereo && !stereoOut ? m_out[0][i] : m_out[1][i]);
             }
             done += n;
         }
@@ -233,6 +246,7 @@ private:
     std::vector<std::pair<unsigned long, QString>> m_controlKeys; // input control port -> "p<n>"
     std::vector<float> m_in[2], m_out[2], m_scratch = std::vector<float>(kBlock);
     std::vector<Handle> m_instances;
+    long m_latencyPort = -1;
     int m_rate = 0;
 };
 
@@ -353,6 +367,13 @@ QVector<EffectDef> scan(const QStringList &dirs, QVector<Plugin> *found)
                 defs.append(def);
             }
         }
+    }
+    // Plug-ins from folders no longer scanned are forgotten (the libraries
+    // stay loaded: nodes made earlier may still point into them).
+    {
+        QMutexLocker lock(&mutex());
+        for (auto it = plugins().begin(); it != plugins().end();)
+            it = seen.contains(it.key()) ? std::next(it) : plugins().erase(it);
     }
     return defs;
 }
