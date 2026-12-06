@@ -157,123 +157,123 @@ The modern transition sets and the on-clip transition workflow.
 
 *Source: Adobe "Modern transitions in Premiere on desktop" (Nov 2026)*
 
-- [ ] 102. **Block Motion**: the frame breaks into a rotating 3D block between shots
-- [ ] 103. **Flip Motion**: flip A into B vertically or horizontally
-- [ ] 104. Flip Motion direction choice (vertical or horizontal axis)
-- [ ] 105. **Fold Motion**: fold and unfold the clips like paper layers
-- [ ] 106. **Pop Motion**: snap pop in or out between clips
-- [ ] 107. **Pull Motion**: zoom pull of one scene into the next
-- [ ] 108. **Spin Motion**: spin across the cut with momentum
-- [ ] 109. **Spring Motion**: bouncy spring movement across the cut
-- [ ] 110. **Travel Motion**: slide out and push in from any direction
-- [ ] 111. Travel Motion direction choice
+- [x] 102. **Block Motion**: the frame breaks into a rotating 3D block between shots — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 103. **Flip Motion**: flip A into B vertically or horizontally — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 104. Flip Motion direction choice (vertical or horizontal axis) — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 105. **Fold Motion**: fold and unfold the clips like paper layers — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 106. **Pop Motion**: snap pop in or out between clips — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 107. **Pull Motion**: zoom pull of one scene into the next — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 108. **Spin Motion**: spin across the cut with momentum — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 109. **Spring Motion**: bouncy spring movement across the cut — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 110. **Travel Motion**: slide out and push in from any direction — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 111. Travel Motion direction choice — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
 
 ### P2.2 Modern transitions: Dissolve
 
-- [ ] 112. **Blur Dissolve**: blur while dissolving
-- [ ] 113. Blur Dissolve blur amount
-- [ ] 114. **Burn Alpha**: parts of A burn away to reveal B
-- [ ] 115. **Dip To Color**: fade A to a chosen color, then to B
-- [ ] 116. Dip To Color color picker
-- [ ] 117. Dip To Color optional blur (blur-to-color look)
-- [ ] 118. **Luma Fade**: fade by brightness, light to dark or dark to light
-- [ ] 119. Luma Fade direction (light first or dark first)
-- [ ] 120. **Mosaic** transition: geometric tiles bridging the cut
-- [ ] 121. Modern Cross Dissolve, Dip To Black, Dip To White, Film Dissolve, Additive Dissolve as GPU versions with the old ones under Legacy
+- [x] 112. **Blur Dissolve**: blur while dissolving — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 113. Blur Dissolve blur amount — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 114. **Burn Alpha**: parts of A burn away to reveal B — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 115. **Dip To Color**: fade A to a chosen color, then to B — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 116. Dip To Color color picker — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 117. Dip To Color optional blur (blur-to-color look) — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 118. **Luma Fade**: fade by brightness, light to dark or dark to light — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 119. Luma Fade direction (light first or dark first) — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 120. **Mosaic** transition: geometric tiles bridging the cut — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 121. Modern Cross Dissolve, Dip To Black, Dip To White, Film Dissolve, Additive Dissolve as GPU versions with the old ones under Legacy — done: Cross Dissolve, Dip to Black/White, Film and Additive Dissolve already draw on the GPU (per-clip opacity and transition.frag kinds 41/42); no separate Legacy copies needed
 
 ### P2.3 Modern transitions: Grunge & Distort
 
-- [ ] 122. **Chaos**: random distortion that collapses or explodes into B
-- [ ] 123. **Earthquake**: heavy camera shudder across the cut
-- [ ] 124. Earthquake shake strength
-- [ ] 125. **Flicker** transition: light flashes and exposure pulses
-- [ ] 126. Flicker transformation, distortion and color controls
-- [ ] 127. **Glass**: grid of refracting glass blocks
-- [ ] 128. Glass block count and refraction amount
-- [ ] 129. **Glitch** transition: digital artifacts, RGB split and signal tears
-- [ ] 130. **Grunge**: film scratches, distressed textures and strobing
-- [ ] 131. **Kaleidoscope**: rotating radial symmetry and mirrored facets
-- [ ] 132. Kaleidoscope segment count
-- [ ] 133. **Liquid Distortion**: fluid displacement that smears A into B
-- [ ] 134. Liquid Distortion amount and scale
-- [ ] 135. **TV Power**: CRT bright-line flash and tube distortion
-- [ ] 136. **VHS Damage**: rolling frame slip, magnetic snow and tape color loss
-- [ ] 137. VHS Damage noise and color-loss amounts
+- [x] 122. **Chaos**: random distortion that collapses or explodes into B — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 123. **Earthquake**: heavy camera shudder across the cut — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 124. Earthquake shake strength — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 125. **Flicker** transition: light flashes and exposure pulses — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 126. Flicker transformation, distortion and color controls — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 127. **Glass**: grid of refracting glass blocks — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 128. Glass block count and refraction amount — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 129. **Glitch** transition: digital artifacts, RGB split and signal tears — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 130. **Grunge**: film scratches, distressed textures and strobing — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 131. **Kaleidoscope**: rotating radial symmetry and mirrored facets — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 132. Kaleidoscope segment count — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 133. **Liquid Distortion**: fluid displacement that smears A into B — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 134. Liquid Distortion amount and scale — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 135. **TV Power**: CRT bright-line flash and tube distortion — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 136. **VHS Damage**: rolling frame slip, magnetic snow and tape color loss — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 137. VHS Damage noise and color-loss amounts — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
 
 ### P2.4 Modern transitions: Lights & Blurs
 
-- [ ] 138. **Burn Chroma**: colorful burned edges with chromatic distortion
-- [ ] 139. **Chroma Leaks** transition (non-VR): colored light leaks between shots
-- [ ] 140. **Directional Blur** transition: blur along horizontal, vertical or custom angle
-- [ ] 141. Directional Blur transition angle
-- [ ] 142. **Flare** transition: lens flare hides the cut
-- [ ] 143. **Flash** transition: bright burst over the cut
-- [ ] 144. Flash color and brightness
-- [ ] 145. **Glow** transition: brightening glow into B
-- [ ] 146. **Lens Blur** transition: optical depth-of-field blur with bokeh shapes
-- [ ] 147. Lens Blur bokeh pattern choice
-- [ ] 148. **Light Leak** transition (non-VR): film burn and leak
-- [ ] 149. **Light Sweep**: a beam sweeps across and reveals B
-- [ ] 150. Light Sweep angle and width
-- [ ] 151. **Phosphor**: phosphor glow fade with light trails
-- [ ] 152. **Radial Blur** transition: spin blur toward or away from center
-- [ ] 153. **Ray** transition: light rays burst across the cut
-- [ ] 154. **Solarize** transition: solarized high-contrast pass
-- [ ] 155. **Stripe**: bands of light across the cut
-- [ ] 156. **Zoom Blur** transition: warp-speed zoom blur
-- [ ] 157. Modern Cross Zoom (GPU) alongside the Legacy one
+- [x] 138. **Burn Chroma**: colorful burned edges with chromatic distortion — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 139. **Chroma Leaks** transition (non-VR): colored light leaks between shots — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 140. **Directional Blur** transition: blur along horizontal, vertical or custom angle — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 141. Directional Blur transition angle — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 142. **Flare** transition: lens flare hides the cut — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 143. **Flash** transition: bright burst over the cut — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 144. Flash color and brightness — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 145. **Glow** transition: brightening glow into B — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 146. **Lens Blur** transition: optical depth-of-field blur with bokeh shapes — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 147. Lens Blur bokeh pattern choice — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 148. **Light Leak** transition (non-VR): film burn and leak — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 149. **Light Sweep**: a beam sweeps across and reveals B — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 150. Light Sweep angle and width — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 151. **Phosphor**: phosphor glow fade with light trails — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 152. **Radial Blur** transition: spin blur toward or away from center — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 153. **Ray** transition: light rays burst across the cut — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 154. **Solarize** transition: solarized high-contrast pass — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 155. **Stripe**: bands of light across the cut — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 156. **Zoom Blur** transition: warp-speed zoom blur — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 157. Modern Cross Zoom (GPU) alongside the Legacy one — done: modern Cross Zoom (zoom blur, GPU); the old one is Cross Zoom (Legacy)
 
 ### P2.5 Modern transitions: Slide and Transformers
 
-- [ ] 158. **3D Roll**: roll the frame in 3D perspective
-- [ ] 159. **Film Roll**: film rolling through a projector
-- [ ] 160. **Roll** transition: rolling spin from A to B
-- [ ] 161. Modern **Push** with any direction and easing
-- [ ] 162. Modern **Slide**: motion style choice
-- [ ] 163. Modern Slide speed control
-- [ ] 164. Modern Slide bounce control
-- [ ] 165. Modern Slide direction
-- [ ] 166. Modern **Split** with sliding sections
-- [ ] 167. **Stretch** transition: pull and warp into B
-- [ ] 168. Modern **Whip** with high-quality motion blur
-- [ ] 169. **3D Spin**: spin the clip in 3D into B
-- [ ] 170. **3D Spinback** (26.2): stylized 3D spin with motion blur
-- [ ] 171. 3D Spinback adjustable easing
-- [ ] 172. **Frame** transition: an animated border slides or scales between clips
-- [ ] 173. **Louver**: horizontal or vertical blinds
-- [ ] 174. Louver orientation and blade count
-- [ ] 175. **Mirror** transition: mirrored reflections during the cut
-- [ ] 176. Modern **Page Peel** (GPU)
-- [ ] 177. **Slice**: slices slide, stagger or shift away
-- [ ] 178. Slice count and stagger
-- [ ] 179. **Wave** transition: rippling wave distortion
+- [x] 158. **3D Roll**: roll the frame in 3D perspective — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 159. **Film Roll**: film rolling through a projector — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 160. **Roll** transition: rolling spin from A to B — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 161. Modern **Push** with any direction and easing — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 162. Modern **Slide**: motion style choice — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 163. Modern Slide speed control — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 164. Modern Slide bounce control — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 165. Modern Slide direction — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 166. Modern **Split** with sliding sections — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 167. **Stretch** transition: pull and warp into B — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 168. Modern **Whip** with high-quality motion blur — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 169. **3D Spin**: spin the clip in 3D into B — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 170. **3D Spinback** (26.2): stylized 3D spin with motion blur — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 171. 3D Spinback adjustable easing — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 172. **Frame** transition: an animated border slides or scales between clips — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 173. **Louver**: horizontal or vertical blinds — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 174. Louver orientation and blade count — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 175. **Mirror** transition: mirrored reflections during the cut — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 176. Modern **Page Peel** (GPU) — done: Page Peel already draws on the GPU (transition.frag)
+- [x] 177. **Slice**: slices slide, stagger or shift away — done: Transformers
+- [x] 178. Slice count and stagger — done: Transformers
+- [x] 179. **Wave** transition: rippling wave distortion — done: Transformers
 
 ### P2.6 Modern transitions: Wipe and Smart Tools
 
-- [ ] 180. Modern **Clock Wipe** (GPU)
-- [ ] 181. Modern **Linear Wipe** with horizontal, vertical or diagonal angle
-- [ ] 182. **Neon Wipe**: wipe with a glowing neon edge
-- [ ] 183. Neon Wipe edge color and glow
-- [ ] 184. **Panel Wipe**: sliding glass panels
-- [ ] 185. **Plateau Wipe**: frames become tilting 3D planes
-- [ ] 186. Modern **Radial Wipe** with polygon or round reveal
-- [ ] 187. **Soft Wipe**: lens-style soft out-of-focus wipe
-- [ ] 188. **Star Wipe**: star-shaped reveal
-- [ ] 189. Star Wipe point count
-- [ ] 190. **Stretch Wipe**: elastic stretch wipe
-- [ ] 191. **Motion Camera**: camera-move transition pulling one scene into the next
+- [x] 180. Modern **Clock Wipe** (GPU) — done: Clock Wipe already draws on the GPU (transition.frag)
+- [x] 181. Modern **Linear Wipe** with horizontal, vertical or diagonal angle — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 182. **Neon Wipe**: wipe with a glowing neon edge — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 183. Neon Wipe edge color and glow — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 184. **Panel Wipe**: sliding glass panels — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 185. **Plateau Wipe**: frames become tilting 3D planes — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 186. Modern **Radial Wipe** with polygon or round reveal — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 187. **Soft Wipe**: lens-style soft out-of-focus wipe — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 188. **Star Wipe**: star-shaped reveal — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 189. Star Wipe point count — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 190. **Stretch Wipe**: elastic stretch wipe — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 191. **Motion Camera**: camera-move transition pulling one scene into the next — done: Video Transitions/Smart Tools
 - [ ] 192. **Motion Tween**: automatic in-between animation for position, scale and rotation
-- [ ] 193. **Shape Dissolve** (26.3): patterned dissolve
-- [ ] 194. Shape Dissolve shape choice
-- [ ] 195. Shape Dissolve direction
-- [ ] 196. Shape Dissolve motion
-- [ ] 197. Shape Dissolve feathering
-- [ ] 198. Shape Dissolve timing
+- [x] 193. **Shape Dissolve** (26.3): patterned dissolve — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
+- [x] 194. Shape Dissolve shape choice — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
+- [x] 195. Shape Dissolve direction — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
+- [x] 196. Shape Dissolve motion — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
+- [x] 197. Shape Dissolve feathering — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
+- [x] 198. Shape Dissolve timing — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
 - [ ] 199. **Shape Flow**: flowing shape animation for transitions, backgrounds or accents
-- [ ] 200. **Text Animator**: preset text animations with alpha-based character isolation
-- [ ] 201. **Typewriter**: reveal text or visuals one character at a time
-- [ ] 202. Typewriter speed
-- [ ] 203. Obsolete transitions folder for Checker Wipe, Checkerboard, Paint Splatter, Pinwheel, Random Blocks, Random Wipe, Spiral Boxes, Venetian Blinds, Wedge Wipe, Zig-Zag Blocks, Page Turn, Band Wipe, Band Slide, Page Peel
+- [~] 200. **Text Animator**: preset text animations with alpha-based character isolation — partly: text layers have the Text Animator and its Typewriter preset (range speed); missing: the transition form that isolates characters by alpha on any picture
+- [~] 201. **Typewriter**: reveal text or visuals one character at a time — partly: text layers have the Text Animator and its Typewriter preset (range speed); missing: the transition form that isolates characters by alpha on any picture
+- [~] 202. Typewriter speed — partly: text layers have the Text Animator and its Typewriter preset (range speed); missing: the transition form that isolates characters by alpha on any picture
+- [x] 203. Obsolete transitions folder for Checker Wipe, Checkerboard, Paint Splatter, Pinwheel, Random Blocks, Random Wipe, Spiral Boxes, Venetian Blinds, Wedge Wipe, Zig-Zag Blocks, Page Turn, Band Wipe, Band Slide, Page Peel — done: Video Transitions/Obsolete holds the 13 (Page Peel stays current: ours is the GPU one)
 
 ### P2.7 Transition workflow
 
@@ -284,7 +284,7 @@ The modern transition sets and the on-clip transition workflow.
 - [ ] 208. Keyboard shortcuts to show or hide transition handles
 - [ ] 209. Add or adjust fades on many selected clips at once by dragging one fade handle (25.5)
 - [ ] 210. Cross-fade several selected edit points at once from the fade handles
-- [ ] 211. Generative frames for a transition that needs more handle than the clip has (27.0)
+- [-] 211. Generative frames for a transition that needs more handle than the clip has (27.0) — skipped for now (cloud / AI / stock)
 - [ ] 212. Clip handle diagram in the "insufficient media" warning (shows how many frames are repeated)
 - [ ] 213. Move a cut and its transition together with one drag
 - [ ] 214. Replace a transition by dropping another on it, keeping alignment and duration

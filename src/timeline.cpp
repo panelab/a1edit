@@ -1,4 +1,5 @@
 #include "timeline.h"
+#include "transitions.h"
 
 #include <QElapsedTimer>
 #include <QSet>
@@ -7473,6 +7474,15 @@ QVariantMap Timeline::motionPath(int id) const
 QVariantList Timeline::effectCatalog() const
 {
     return effects::catalogForQml();
+}
+
+QVariantList Timeline::transitionCatalog() const
+{
+    QVariantList list;
+    for (const transitions::Info &info : transitions::all())
+        list.append(QVariantMap{{"type", info.type}, {"name", effects::transitionName(info.type)}, {"video", info.video},
+                                {"category", info.category}, {"listed", info.listed}});
+    return list;
 }
 
 int Timeline::scanAudioPlugins(const QStringList &extra)

@@ -187,34 +187,21 @@ QtObject {
     // Looked up for every transition box; built once (and again when the
     // language changes), not on each call.
     function transitionName(type) { return transitionNames[type] || type }
-    readonly property var transitionNames: ({ dissolve: qsTr("Cross Dissolve"), additive: qsTr("Additive Dissolve"), film: qsTr("Film Dissolve"),
-                        nonAdditive: qsTr("Non-Additive Dissolve"), dipBlack: qsTr("Dip to Black"), dipWhite: qsTr("Dip to White"),
-                        morphCut: qsTr("Morph Cut"), cubeSpin: qsTr("Cube Spin"), flipOver: qsTr("Flip Over"),
-                        wipe: qsTr("Wipe"), wipeLeft: qsTr("Wipe Left"), wipeUp: qsTr("Wipe Up"), wipeDown: qsTr("Wipe Down"),
-                        barnDoors: qsTr("Barn Doors"), clockWipe: qsTr("Clock Wipe"), bandWipe: qsTr("Band Wipe"),
-                        checkerWipe: qsTr("Checker Wipe"), checkerBoard: qsTr("CheckerBoard"), gradientWipe: qsTr("Gradient Wipe"),
-                        inset: qsTr("Inset"), paintSplatter: qsTr("Paint Splatter"), pinwheel: qsTr("Pinwheel"),
-                        radialWipe: qsTr("Radial Wipe"), randomBlocks: qsTr("Random Blocks"), randomWipe: qsTr("Random Wipe"),
-                        spiralBoxes: qsTr("Spiral Boxes"), venetianBlinds: qsTr("Venetian Blinds"), wedgeWipe: qsTr("Wedge Wipe"),
-                        zigZagBlocks: qsTr("Zig-Zag Blocks"), irisRound: qsTr("Iris Round"), irisBox: qsTr("Iris Box"),
-                        irisCross: qsTr("Iris Cross"), irisDiamond: qsTr("Iris Diamond"), push: qsTr("Push"), slide: qsTr("Slide"),
-                        bandSlide: qsTr("Band Slide"), centerSplit: qsTr("Center Split"), split: qsTr("Split"), whip: qsTr("Whip"),
-                        crossZoom: qsTr("Cross Zoom"), pagePeel: qsTr("Page Peel"), pageTurn: qsTr("Page Turn"),
-                        vrChromaLeaks: qsTr("VR Chroma Leaks"), vrGradientWipe: qsTr("VR Gradient Wipe"), vrIrisWipe: qsTr("VR Iris Wipe"),
-                        vrLightLeaks: qsTr("VR Light Leaks"), vrLightRays: qsTr("VR Light Rays"), vrMobiusZoom: qsTr("VR Mobius Zoom"),
-                        vrRandomBlocks: qsTr("VR Random Blocks"), vrSphericalBlur: qsTr("VR Spherical Blur"),
-                        crossfade: qsTr("Constant Gain"), constantPower: qsTr("Constant Power"), exponential: qsTr("Exponential Fade"),
-                        logarithmic: qsTr("Logarithmic Fade"), sCurve: qsTr("S-Curve"), powerSCurve: qsTr("Equal Power S-Curve") })
-    // In the Effects panel's order; the old one-way wipes are Wipe with a direction now.
-    readonly property var videoTransitions: ["cubeSpin", "flipOver", "additive", "dissolve", "dipBlack", "dipWhite", "film",
-                                             "morphCut", "nonAdditive", "vrChromaLeaks", "vrGradientWipe", "vrIrisWipe",
-                                             "vrLightLeaks", "vrLightRays", "vrMobiusZoom", "vrRandomBlocks", "vrSphericalBlur",
-                                             "irisBox", "irisCross", "irisDiamond", "irisRound", "pagePeel", "pageTurn",
-                                             "bandSlide", "centerSplit", "push", "slide", "split", "whip", "bandWipe", "barnDoors",
-                                             "checkerWipe", "checkerBoard", "clockWipe", "gradientWipe", "inset", "paintSplatter",
-                                             "pinwheel", "radialWipe", "randomBlocks", "randomWipe", "spiralBoxes", "venetianBlinds",
-                                             "wedgeWipe", "wipe", "zigZagBlocks", "crossZoom"]
-    readonly property var audioTransitions: ["crossfade", "constantPower", "exponential", "logarithmic", "sCurve", "powerSCurve"]
+    // Names and the Effects panel's order come from the app's one list of
+    // transitions (transitions.cpp); the old one-way wipes and other kept
+    // types aren't offered but still have names.
+    readonly property var transitionInfo: {
+        const names = {}, video = [], audio = []
+        for (const t of timeline.transitionCatalog()) {
+            names[t.type] = t.name
+            if (t.listed)
+                (t.video ? video : audio).push(t.type)
+        }
+        return { names: names, video: video, audio: audio }
+    }
+    readonly property var transitionNames: transitionInfo.names
+    readonly property var videoTransitions: transitionInfo.video
+    readonly property var audioTransitions: transitionInfo.audio
     property var registry: null
 
     // ---- Workspaces ----------------------------------------------------------------
