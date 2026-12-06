@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <new>
 
+#include "cards.h"
 #include "ofxhost.h"
 #include "audioautotag.h"
 #include "keyedlistmodel.h"
@@ -82,6 +83,8 @@
 #include "psd.h"
 #include "presetlibrary.h"
 #include "rawsdk.h"
+#include "desktopaccess.h"
+#include "srtstream.h"
 #include "project.h"
 #include "assetlibrary.h"
 #include "production.h"
@@ -360,6 +363,61 @@ private slots:
     }
 
     // ---- Import: image sequences and layered PSDs ----------------------------
+
+    void moreStillAndLegacyFormatsImport()
+    {
+        // Broadcast WAV time reference: 4 hours at 48 kHz is 04:00:00:00.
+        QCOMPARE(MediaInfo::timecodeFromSamples(qint64(4) * 3600 * 48000, 48000, 25), QString("04:00:00:00"));
+        QCOMPARE(MediaInfo::timecodeFromSamples(48000 + 24000, 48000, 30), QString("00:00:01:15"));
+        QCOMPARE(MediaInfo::timecodeFromSamples(48000, 48000, 29.97), QString("00:00:01:00"));
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir dir;
+        const QStringList picture{"-f", "lavfi", "-i", "testsrc=s=64x48:d=1", "-frames:v", "1"};
+        struct Case {
+            QString name;
+            QStringList args;
+            bool still, video, audio;
+        };
+        const QList<Case> cases{
+            {"a.avif", picture, true, true, false},
+            {"a.jxl", picture, true, true, false},
+            {"a.tga", picture, true, true, false},
+            {"a.ico", {"-f", "lavfi", "-i", "testsrc=s=32x32:d=1", "-frames:v", "1"}, true, true, false},
+            {"deep.png", picture + QStringList{"-pix_fmt", "rgb48be"}, true, true, false},
+            {"a.dv", {"-f", "lavfi", "-i", "testsrc=s=720x480:r=30000/1001:d=1", "-f", "lavfi", "-i", "sine=d=1:r=48000", "-target", "ntsc-dv"}, false, true, true},
+            {"a.vob", {"-f", "lavfi", "-i", "testsrc=s=64x48:d=1", "-f", "lavfi", "-i", "sine=d=1", "-target", "ntsc-dvd"}, false, true, true},
+            {"a.m2t", {"-f", "lavfi", "-i", "testsrc=s=64x48:d=1", "-c:v", "mpeg2video", "-f", "mpegts"}, false, true, false},
+            {"a.wma", {"-f", "lavfi", "-i", "sine=d=1", "-c:a", "wmav2"}, false, false, true},
+            {"a.caf", {"-f", "lavfi", "-i", "sine=d=1"}, false, false, true},
+        };
+        for (const Case &c : cases) {
+            const QString path = dir.filePath(c.name);
+            if (!ffmpeg(c.args + QStringList{path})) {
+                qInfo("ffmpeg can't write %s here; skipped", qPrintable(c.name));
+                continue;
+            }
+            const MediaInfo info = MediaInfo::probe(path);
+            QVERIFY2(info.valid, qPrintable(c.name + ": " + info.error));
+            QCOMPARE(info.isStill, c.still);
+            QCOMPARE(info.hasVideo, c.video);
+            QCOMPARE(info.hasAudio, c.audio);
+            if (c.video) {
+                VideoDecoder decoder(path, false);
+                QVERIFY2(!decoder.frameAt(0).isNull(), qPrintable(c.name));
+            }
+        }
+        // The folder import picks them all up.
+        const QStringList files = QDir(dir.path()).entryList(MediaPool::mediaFilePatterns(), QDir::Files);
+        QVERIFY2(files.size() >= 8, qPrintable(files.join(", ")));
+        // Broadcast WAV: the bext time reference becomes the start timecode.
+        const QString bwf = dir.filePath("take.wav");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "sine=d=1:r=48000", "-write_bext", "1", "-metadata", "time_reference=172800000", bwf}));
+        MediaInfo::setIndeterminateRate(25, 1);
+        const QString tc = MediaInfo::probe(bwf).startTimecode;
+        MediaInfo::setIndeterminateRate(30000, 1001);
+        QCOMPARE(tc, QString("01:00:00:00"));
+    }
 
     void imageSequenceImportsAsOneClip()
     {
@@ -2078,6 +2136,206 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         const FrameLayers frame = compositor.layers(state, 3, 0.25);
         QCOMPARE(frame.layers.size(), 1);
         QVERIFY(QColor(frame.layers[0].image.pixel(2, 2)).red() > 100);
+    }
+
+    void cinemaDngAndPhantomCineImport()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // A CinemaDNG run: 16-bit RGGB Bayer frames, red on the left half,
+        // blue on the right, as numbered DNG files.
+        auto dng = [](const QString &path) {
+            const int w = 64, h = 64;
+            QByteArray pixels;
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const bool left = x < w / 2;
+                    const quint16 r = left ? 50000 : 6000, g = 12000, b = left ? 8000 : 50000;
+                    const quint16 v = (y % 2 == 0 && x % 2 == 0) ? r : (y % 2 == 1 && x % 2 == 1) ? b : g;
+                    pixels.append(char(v & 0xff)).append(char(v >> 8));
+                }
+            struct Tag { quint16 tag, type; quint32 count, value; };
+            const int count = 15;
+            const quint32 imageAt = 8 + 2 + count * 12 + 4;
+            const QList<Tag> tags{{254, 4, 1, 0}, {256, 3, 1, w}, {257, 3, 1, h}, {258, 3, 1, 16}, {259, 3, 1, 1},
+                                  {262, 3, 1, 32803}, {273, 4, 1, imageAt}, {277, 3, 1, 1}, {278, 3, 1, h},
+                                  {279, 4, 1, quint32(pixels.size())}, {284, 3, 1, 1}, {33421, 3, 2, 2 | (2u << 16)},
+                                  {33422, 1, 4, 0 | (1u << 8) | (1u << 16) | (2u << 24)}, {50706, 1, 4, 1 | (4u << 8)}, {50717, 3, 1, 65535}};
+            QByteArray file("II*\0", 4);
+            auto u16 = [&](quint16 v) { file.append(char(v & 0xff)).append(char(v >> 8)); };
+            auto u32 = [&](quint32 v) { u16(quint16(v & 0xffff)); u16(quint16(v >> 16)); };
+            u32(8);
+            u16(count);
+            for (const Tag &t : tags) {
+                u16(t.tag);
+                u16(t.type);
+                u32(t.count);
+                u32(t.value);
+            }
+            u32(0);
+            file.append(pixels);
+            QFile out(path);
+            return out.open(QIODevice::WriteOnly) && out.write(file) == file.size();
+        };
+        QTemporaryDir dir;
+        for (int i = 1; i <= 3; ++i)
+            QVERIFY(dng(dir.filePath(QString("A001_C001_%1.dng").arg(i, 6, 10, QChar('0')))));
+        QVERIFY(MediaPool::mediaFilePatterns().contains("*.dng") && MediaPool::mediaFilePatterns().contains("*.cine"));
+        QVERIFY(WatchFolders::isMedia("/m/shot.dng") && WatchFolders::isMedia("/m/shot.cine"));
+        const QString pattern = imageseq::patternFor(dir.filePath("A001_C001_000001.dng"));
+        QVERIFY2(!pattern.isEmpty(), "a numbered DNG run imports as one clip");
+        const MediaInfo info = MediaInfo::probe(pattern);
+        QVERIFY(info.valid && info.hasVideo && !info.isStill);
+        QCOMPARE(info.width, 64);
+        QVERIFY(info.durationUs > 0);
+        VideoDecoder decoder(pattern, false);
+        const QImage frame = decoder.frameAt(0).convertToFormat(QImage::Format_RGB32);
+        QVERIFY(!frame.isNull());
+        const QColor left = frame.pixelColor(10, 32), right = frame.pixelColor(54, 32);
+        QVERIFY2(left.red() > left.blue() + 60 && right.blue() > right.red() + 60,
+                 qPrintable(QString("%1 %2").arg(left.name(), right.name()))); // debayered, not grey
+
+        // Phantom Cine: needs a real camera file (FFmpeg's FATE sample
+        // cine/bayer_gbrg8.cine was used); set A1EDIT_CINE_SAMPLE to one.
+        const QString cine = qEnvironmentVariable("A1EDIT_CINE_SAMPLE");
+        if (cine.isEmpty())
+            QSKIP("no Phantom Cine sample (A1EDIT_CINE_SAMPLE)");
+        const MediaInfo cineInfo = MediaInfo::probe(cine);
+        QVERIFY(cineInfo.valid && cineInfo.hasVideo && !cineInfo.isStill);
+        VideoDecoder cineDecoder(cine, false);
+        const QImage cineFrame = cineDecoder.frameAt(0).convertToFormat(QImage::Format_RGB32);
+        QCOMPARE(cineFrame.size(), QSize(cineInfo.width, cineInfo.height));
+        int colorful = 0;
+        for (int y = 0; y < cineFrame.height(); y += 37)
+            for (int x = 0; x < cineFrame.width(); x += 37) {
+                const QColor c = cineFrame.pixelColor(x, y);
+                colorful += std::max({c.red(), c.green(), c.blue()}) - std::min({c.red(), c.green(), c.blue()}) > 40 ? 1 : 0;
+            }
+        QVERIFY2(colorful > 20, qPrintable(QString::number(colorful))); // debayered to color
+    }
+
+    void exportContentCredentials()
+    {
+        // The manifest and the summary line need no tool.
+        Exporter::Settings s;
+        s.credentialsAuthor = "Sam Editor";
+        const QJsonObject manifest = Exporter::credentialsManifest(s, "/out/film.mp4");
+        QCOMPARE(manifest.value("title").toString(), QString("film.mp4"));
+        QCOMPARE(manifest.value("claim_generator_info").toArray().first().toObject().value("name").toString(), QString("A1Edit"));
+        QVERIFY(QJsonDocument(manifest).toJson().contains("Sam Editor"));
+        QVERIFY(!manifest.contains("private_key")); // no certificate: the tool's test signer
+        s.credentialsCert = "/k/cert.pem";
+        s.credentialsKey = "/k/key.pem";
+        QCOMPARE(Exporter::credentialsManifest(s, "/out/film.mp4").value("private_key").toString(), QString("/k/key.pem"));
+        QVERIFY(Exporter::credentialsFormat("MOV") && Exporter::credentialsFormat("mp4") && !Exporter::credentialsFormat("webm"));
+        Exporter exporter;
+        QVariantMap map{{"contentCredentials", true}};
+        QVERIFY(exporter.summary("h264", map, 10).contains("Content Credentials:"));
+        QVERIFY(!exporter.summary("h264", {}, 10).contains("Content Credentials"));
+
+        if (m_colors.isEmpty() || Exporter::c2patool().isEmpty())
+            QSKIP("no c2patool on the PATH");
+        QVERIFY(exporter.summary("h264", map, 10).endsWith("Content Credentials: Applied (test certificate)"));
+        const MediaInfo info = MediaInfo::probe(m_colors);
+        TimelineState state = TimelineState::makeDefault();
+        state.place(info, -1, -1, 0, 0, 3, false);
+        const QString out = m_media.filePath("credentials.mp4");
+        Exporter::Settings settings;
+        settings.contentCredentials = true;
+        settings.credentialsAuthor = "Sam Editor";
+        QString error;
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY2(Exporter::run(single(state), 0, state.duration(), out, "h264", [](double) { return true; }, &error, false, {}, nullptr, settings),
+                 qPrintable(error));
+        const qint64 signedMs = timer.elapsed();
+        const QJsonObject report = Exporter::readCredentials(out);
+        QCOMPARE(report.value("validation_state").toString(), QString("Valid"));
+        // The only complaint: the test certificate isn't a trusted one.
+        for (const QJsonValue &f : report.value("validation_results").toObject().value("activeManifest").toObject().value("failure").toArray())
+            QCOMPARE(f.toObject().value("code").toString(), QString("signingCredential.untrusted"));
+        const QByteArray text = QJsonDocument(report).toJson();
+        QVERIFY(text.contains("A1Edit") && text.contains("c2pa.created") && text.contains("Sam Editor"));
+        QVERIFY(MediaInfo::probe(out).hasVideo); // still plays
+        // Half a key pair is refused before anything is written.
+        settings.credentialsCert = "/nowhere/cert.pem";
+        QVERIFY(!Exporter::run(single(state), 0, state.duration(), out, "h264", [](double) { return true; }, &error, false, {}, nullptr, settings));
+        QVERIFY(error.contains("private key"));
+        // A format that can't carry them says so.
+        settings.credentialsCert.clear();
+        QVERIFY(!Exporter::run(single(state), 0, state.duration(), m_media.filePath("credentials.webm"), "vp9", [](double) { return true; }, &error,
+                               false, {}, nullptr, settings));
+        QVERIFY(error.contains(".webm"));
+
+        // Kept through the queue.
+        exporter.setScene(single(state));
+        const QString queued = m_media.filePath("credentials-queued.mov");
+        exporter.enqueue(queued, "prores", false, {{"contentCredentials", true}}, "Queued");
+        QSignalSpy finished(&exporter, &Exporter::finished);
+        exporter.startQueue();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.size() == 1, 60'000);
+        QVERIFY2(finished.first().value(0).toBool(), qPrintable(finished.first().value(2).toString()));
+        QCOMPARE(Exporter::readCredentials(queued).value("validation_state").toString(), QString("Valid"));
+        timer.restart();
+        settings.contentCredentials = false;
+        QVERIFY(Exporter::run(single(state), 0, state.duration(), out, "h264", [](double) { return true; }, &error, false, {}, nullptr, settings));
+        qInfo("1 s export: %lld ms signed, %lld ms without", signedMs, timer.elapsed());
+        QVERIFY(Exporter::readCredentials(out).isEmpty() || !Exporter::readCredentials(out).contains("active_manifest"));
+    }
+
+    void exportsAudioDescriptionStream()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // Picture and a 1 kHz tone on V1/A1, a 440 Hz narration on A2.
+        const QString narration = m_media.filePath("narration.wav");
+        QVERIFY(ffmpeg({"-y", "-f", "lavfi", "-i", "sine=f=440:d=2", narration}));
+        TimelineState state = TimelineState::makeDefault();
+        state.place(MediaInfo::probe(m_colors), -1, -1, 0, 0, 3, false, true, false);
+        state.place(MediaInfo::probe(m_tone), -1, -1, 0, 0, 3, false);
+        state.place(MediaInfo::probe(narration), -1, -1, 0, 0, 4, false);
+        QVERIFY(!state.setTrackFlag(0, "description", true)); // audio tracks only
+        QVERIFY(state.setTrackFlag(4, "description", true));
+        QVERIFY(TimelineState::fromJson(state.toJson()).tracks[4].description); // saved
+        state.setWorkArea(0, 30);
+        const QString out = m_media.filePath("described.mp4");
+        QString error;
+        Exporter::Settings settings;
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY2(Exporter::run(single(state), 0, 30, out, "h264", [](double) { return true; }, &error, false, {}, nullptr, settings),
+                 qPrintable(error));
+        const qint64 describedMs = timer.elapsed();
+        QProcess probe;
+        probe.start("ffprobe", {"-v", "error", "-select_streams", "a", "-show_entries",
+                                "stream=index:stream_disposition=descriptions,visual_impaired:stream_tags=title,handler_name", "-of", "csv=p=0", out});
+        probe.waitForFinished(10'000);
+        const QStringList streams = QString::fromUtf8(probe.readAllStandardOutput()).split('\n', Qt::SkipEmptyParts);
+        QCOMPARE(streams.size(), 2);
+        QVERIFY2(streams[0].startsWith("1,0,0"), qPrintable(streams[0]));
+        QVERIFY2(streams[1].startsWith("2,1,1") && streams[1].contains("Audio Description"), qPrintable(streams[1]));
+        // The narration is only in the described stream: its 440 Hz band.
+        auto band = [&](int stream) {
+            QProcess f;
+            f.start("ffmpeg", {"-v", "info", "-i", out, "-map", QString("0:a:%1").arg(stream), "-af", "bandpass=f=440:width_type=q:w=8,volumedetect",
+                               "-f", "null", "-"});
+            f.waitForFinished(20'000);
+            const QRegularExpressionMatch m = QRegularExpression("mean_volume: (-?[0-9.]+) dB").match(QString::fromUtf8(f.readAllStandardError()));
+            return m.hasMatch() ? m.captured(1).toDouble() : 0.0;
+        };
+        const double mainBand = band(0), describedBand = band(1);
+        QVERIFY2(describedBand - mainBand > 20, qPrintable(QString("%1 %2").arg(mainBand).arg(describedBand)));
+
+        // Off: one stream, the narration mixed in.
+        settings.audioDescription = false;
+        timer.restart();
+        QVERIFY(Exporter::run(single(state), 0, 30, out, "h264", [](double) { return true; }, &error, false, {}, nullptr, settings));
+        const qint64 plainMs = timer.elapsed();
+        probe.start("ffprobe", {"-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", out});
+        probe.waitForFinished(10'000);
+        QCOMPARE(QString::fromUtf8(probe.readAllStandardOutput()).split('\n', Qt::SkipEmptyParts).size(), 1);
+        QVERIFY(band(0) - mainBand > 20);
+        qInfo("1 s export: %lld ms with the described stream, %lld ms without", describedMs, plainMs);
     }
 
     void exportsAFile()
@@ -11290,7 +11548,9 @@ private slots:
         QVERIFY(cache->renderBar().size() >= 1);
         QCOMPARE(cache->renderBar().last().toMap()["state"].toString(), QString("heavy"));
         QStringList messages;
-        connect(cache, &PreviewCache::message, this, [&](const QString &text) { messages.append(text); });
+        // Tied to a local context: the cache is a singleton that outlives this test.
+        QObject listening;
+        connect(cache, &PreviewCache::message, &listening, [&](const QString &text) { messages.append(text); });
         cache->render(0, 20);
         QTRY_VERIFY_WITH_TIMEOUT(!cache->busy(), 60'000);
         QVERIFY2(!messages.join(" ").contains("stopped"), qPrintable(messages.join(" | ")));
@@ -11488,6 +11748,385 @@ private slots:
         QVERIFY2(m.hasMatch() && std::abs(m.captured(1).toDouble() + 16) < 1.5, qPrintable(m.captured(1)));
     }
 
+    void srtStreamSettingsAndLoopback()
+    {
+        // The address ffmpeg writes to.
+        SrtStream::Settings s;
+        QString error;
+        QCOMPARE(SrtStream::url(s), QString("srt://0.0.0.0:9000?mode=listener&latency=120000&transtype=live"));
+        s.mode = "caller";
+        QVERIFY(SrtStream::url(s, &error).isEmpty() && error.contains("address"));
+        s.address = "10.0.0.5";
+        s.streamId = "#!::r=live/cam";
+        s.passphrase = "short";
+        QVERIFY(SrtStream::url(s, &error).isEmpty() && error.contains("passphrase"));
+        s.passphrase = "open sesame 123";
+        QCOMPARE(SrtStream::url(s), QString("srt://10.0.0.5:9000?mode=caller&latency=120000&transtype=live"
+                                            "&passphrase=open%20sesame%20123&pbkeylen=16&streamid=%23%21%3A%3Ar%3Dlive%2Fcam"));
+        s.mode = "rendezvous";
+        s.address = "::1";
+        s.port = 70000;
+        QVERIFY(SrtStream::url(s, &error).isEmpty() && error.contains("port"));
+        s.port = 5000;
+        QVERIFY(SrtStream::url(s).startsWith("srt://[::1]:5000?mode=rendezvous")); // no stream ID but for a caller
+        QVERIFY(!SrtStream::url(s).contains("streamid"));
+        // Sizes and the encoder.
+        QCOMPARE(SrtStream::streamSize("low", QSize(3840, 2160)), QSize(1280, 720));
+        QCOMPARE(SrtStream::streamSize("high", QSize(1080, 1920)), QSize(608, 1080));
+        QCOMPARE(SrtStream::streamSize("medium", QSize(640, 360)), QSize(640, 360)); // never scaled up
+        SrtStream::Settings plain;
+        QStringList args = SrtStream::arguments(plain, QSize(1280, 720), 25, "/v", "/a");
+        QVERIFY(args.join(' ').contains("-f rawvideo -pix_fmt rgba -s 1280x720 -framerate 25.000 -i /v"));
+        QVERIFY(args.join(' ').contains("-map 0:v -map 1:a -c:v libx264"));
+        QVERIFY(args.join(' ').contains("-b:v 6000k") && args.join(' ').contains("-g 25") && args.join(' ').contains("-c:a aac"));
+        QCOMPARE(args.last(), SrtStream::url(plain));
+        plain.video = false;
+        args = SrtStream::arguments(plain, QSize(1280, 720), 25, {}, "/a");
+        QVERIFY(!args.contains("rawvideo") && !args.contains("libx264") && args.join(' ').contains("-map 0:a"));
+
+        // A real stream: a listener on this machine, an ffmpeg receiver
+        // calling it, pictures and sound arriving.
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
+            QSKIP("no ffmpeg");
+        QProcess probe;
+        probe.start("ffmpeg", {"-hide_banner", "-protocols"});
+        probe.waitForFinished(10'000);
+        if (!probe.readAllStandardOutput().contains("srt"))
+            QSKIP("ffmpeg has no libsrt");
+        const int port = 20000 + int(QCoreApplication::applicationPid() % 20000);
+        SrtStream stream;
+        SrtStream::Settings live;
+        live.address = "127.0.0.1";
+        live.port = port;
+        live.quality = "low";
+        live.passphrase = "a1edit test passphrase";
+        QVERIFY(stream.startWithFrames(QSize(640, 360), 25, live));
+        QCOMPARE(stream.state(), QString("waiting"));
+        QImage red(640, 360, QImage::Format_RGBA8888);
+        red.fill(QColor(220, 30, 30));
+        stream.pushImage(red);
+        // A tone arriving from the mix (any rate; resampled to 48 kHz).
+        std::vector<float> tone(44100 * 2);
+        for (size_t i = 0; i < 44100; ++i)
+            tone[i * 2] = tone[i * 2 + 1] = 0.5f * float(std::sin(2 * M_PI * 440 * double(i) / 44100));
+        QElapsedTimer pushCost;
+        pushCost.start();
+        for (int i = 0; i < 44100; i += 441)
+            SrtStream::pushAudio(tone.data() + i * 2, 441, 44100);
+        const qint64 pushNs = pushCost.nsecsElapsed();
+        QProcess receiver;
+        const QString out = QDir::temp().filePath(QString("a1edit-srt-%1.ts").arg(port));
+        receiver.start("ffmpeg", {"-hide_banner", "-y", "-i",
+                                  QString("srt://127.0.0.1:%1?mode=caller&passphrase=%2&pbkeylen=16").arg(port).arg("a1edit%20test%20passphrase"),
+                                  "-t", "2", "-c", "copy", out});
+        QVERIFY(receiver.waitForStarted(5000));
+        QTRY_COMPARE_WITH_TIMEOUT(stream.state(), QString("streaming"), 10'000);
+        QVERIFY2(receiver.waitForFinished(20'000), receiver.readAllStandardError().constData());
+        // The receiver left: the listener waits for the next one, which gets
+        // pictures too.
+        QTRY_COMPARE_WITH_TIMEOUT(stream.state(), QString("waiting"), 10'000);
+        QProcess second;
+        second.start("ffmpeg", {"-hide_banner", "-i",
+                                QString("srt://127.0.0.1:%1?mode=caller&passphrase=%2&pbkeylen=16").arg(port).arg("a1edit%20test%20passphrase"),
+                                "-frames:v", "5", "-f", "null", "-"});
+        QTRY_COMPARE_WITH_TIMEOUT(stream.state(), QString("streaming"), 10'000);
+        QVERIFY(second.waitForFinished(20'000) && second.exitCode() == 0);
+        stream.stop();
+        QCOMPARE(stream.state(), QString("off"));
+        QVERIFY(stream.written() >= 40); // two seconds' worth went out at 25 fps
+        QProcess check;
+        check.start("ffprobe", {"-v", "error", "-show_entries", "stream=codec_name,width,height,sample_rate", "-of", "csv=p=0", out});
+        check.waitForFinished(10'000);
+        const QString streams = QString::fromUtf8(check.readAllStandardOutput());
+        QVERIFY2(streams.contains("h264,640,360") && streams.contains("aac,48000"), qPrintable(streams));
+        // The picture is the one pushed.
+        QProcess frame;
+        // (A second in: the black start-up picture may lead the stream.)
+        frame.start("ffmpeg", {"-v", "error", "-ss", "1", "-i", out, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"});
+        frame.waitForFinished(10'000);
+        const QByteArray rgb = frame.readAllStandardOutput();
+        QVERIFY(rgb.size() >= 640 * 360 * 3);
+        const int centre = (180 * 640 + 320) * 3;
+        QVERIFY2(uchar(rgb[centre]) > 180 && uchar(rgb[centre + 1]) < 70, qPrintable(QString("%1,%2").arg(uchar(rgb[centre])).arg(uchar(rgb[centre + 1]))));
+        QFile::remove(out);
+        qInfo("SRT: %lld pictures in the stream; pushAudio 100 blocks %.1f us", stream.written(), pushNs / 1000.0);
+    }
+
+    void desktopAccessibilitySettings()
+    {
+        DesktopAccess access(nullptr, false);
+        QSignalSpy changed(&access, &DesktopAccess::changed);
+        QVERIFY(!access.highContrast() && !access.reduceMotion() && access.textScale() == 1);
+        QVERIFY(access.apply("org.freedesktop.appearance", "contrast", 1u));
+        QVERIFY(access.highContrast());
+        QVERIFY(!access.apply("org.freedesktop.appearance", "contrast", 1u)); // no change, no signal
+        QVERIFY(access.apply("org.gnome.desktop.a11y.interface", "high-contrast", false));
+        QVERIFY(!access.highContrast());
+        QVERIFY(access.apply("org.gnome.desktop.interface", "enable-animations", false));
+        QVERIFY(access.reduceMotion());
+        QVERIFY(access.apply("org.freedesktop.appearance", "reduced-motion", 0u));
+        QVERIFY(!access.reduceMotion());
+        QVERIFY(access.apply("org.gnome.desktop.interface", "text-scaling-factor", 1.25));
+        QCOMPARE(access.textScale(), 1.25);
+        access.apply("org.gnome.desktop.interface", "text-scaling-factor", 9.0);
+        QCOMPARE(access.textScale(), 3.0); // within reason
+        QVERIFY(access.apply("org.gnome.desktop.interface", "cursor-size", 48));
+        QCOMPARE(access.cursorSize(), 48);
+        QVERIFY(!access.apply("org.example", "whatever", 1));
+        QCOMPARE(changed.size(), 7);
+
+        // The trim cursors follow the desktop's cursor size.
+        TrimCursors cursors;
+        QTemporaryDir dir;
+        cursors.setCursorSize(48);
+        QVERIFY(cursors.save("ripple", true, dir.filePath("big.png")));
+        cursors.setCursorSize(24);
+        QVERIFY(cursors.save("ripple", true, dir.filePath("normal.png")));
+        const QImage big(dir.filePath("big.png")), normal(dir.filePath("normal.png"));
+        QCOMPARE(big.width(), normal.width() * 2);
+    }
+
+    void transitionInsufficientMedia()
+    {
+        // A uses its media to the last frame; B starts 4 frames into its own.
+        TimelineState state = TimelineState::makeDefault();
+        const MediaInfo media = fakeMedia("/m/a.mp4", 2, true, false);
+        const qint64 a = state.place(media, 0, -1, 0, 0, -1, false, true, false).value(0);
+        const qint64 aEnd = state.find(int(a))->end();
+        const qint64 b = state.place(media, state.framesToUs(4), -1, aEnd, 0, -1, false, true, false).value(0);
+        QVERIFY(a > 0 && b > 0 && state.find(int(b))->start == aEnd);
+        MediaPool pool;
+        Timeline timeline(&pool);
+        timeline.reset(state);
+        // A centred 20-frame dissolve: 10 frames each side of the cut.
+        QVERIFY(timeline.setClipTransition(int(a), false, 20, "crossDissolve")); // both halves
+        QCOMPARE(timeline.state().find(int(b))->transIn, 20);
+        QVariantMap s = timeline.transitionShortfall(int(b), true);
+        const qint64 bIn = timeline.state().find(int(b))->in;
+        QVERIFY(bIn >= 3 && bIn <= 4);
+        QCOMPARE(s.value("start").toLongLong(), 10 - bIn);  // B has bIn of the 10 frames before its start
+        QCOMPARE(s.value("end").toLongLong(), 10);   // A has none after its end
+        QCOMPARE(timeline.transitionShortfall(int(a), false), s); // either half says the same
+        // Starting at the cut: B needs nothing before; A still 20 after.
+        QVERIFY(timeline.setClipTransitionSetting(int(b), true, "alignment", 1));
+        timeline.setClipTransitionSetting(int(a), false, "alignment", 1); // the cut's, may be shared
+        s = timeline.transitionShortfall(int(b), true);
+        QCOMPARE(s.value("start").toLongLong(), 0);
+        QCOMPARE(s.value("end").toLongLong(), 20);
+        // A fade on a clip's own end needs no handles.
+        QVERIFY(timeline.setClipTransition(int(b), false, 10, "crossDissolve"));
+        QCOMPARE(timeline.transitionShortfall(int(b), false).value("end").toLongLong(), 0);
+        // A still has media forever.
+        TimelineState stills = TimelineState::makeDefault();
+        MediaInfo still = fakeMedia("/m/s.png", 0, true, false);
+        still.isStill = true;
+        const int s1 = stills.place(still, -1, -1, 0, 0, -1, false, true, false, 2).value(0);
+        const int s2 = stills.place(still, -1, -1, stills.find(s1)->end(), 0, -1, false, true, false, 2).value(0);
+        timeline.reset(stills);
+        QVERIFY(timeline.setClipTransition(s1, false, 20, "crossDissolve"));
+        QCOMPARE(timeline.transitionShortfall(s2, true), (QVariantMap{{"start", 0}, {"end", 0}}));
+    }
+
+    void liveRippleFollowers()
+    {
+        // Three mattes back to back on V1 and one on V2 further on: a ripple
+        // trim of the first one's tail carries the clips after it.
+        TimelineState state = TimelineState::makeDefault();
+        const int a = state.placeSynthetic("black", 0, 0, -1, 30).value(0);
+        const int b = state.placeSynthetic("black", 30, 0, -1, 30).value(0);
+        const int c = state.placeSynthetic("black", 60, 0, -1, 30).value(0);
+        QVERIFY(a && b && c);
+        MediaPool pool;
+        Timeline timeline(&pool);
+        timeline.reset(state);
+        QVariantMap followers = timeline.rippleFollowers(a, false);
+        QVERIFY(followers.value(QString::number(b)).toBool() && followers.value(QString::number(c)).toBool());
+        QVERIFY(!followers.contains(QString::number(a)));
+        followers = timeline.rippleFollowers(c, false);
+        QVERIFY(followers.isEmpty()); // nothing after the last clip
+        followers = timeline.rippleFollowers(b, true);
+        QVERIFY(followers.contains(QString::number(c)) && !followers.contains(QString::number(a)));
+        // Looking doesn't edit.
+        QCOMPARE(timeline.state().find(b)->start, qint64(30));
+        QVERIFY(!timeline.canUndo());
+
+        // Cost on a 500-clip timeline: found once per drag, well inside a frame.
+        TimelineState big = TimelineState::makeDefault();
+        QList<int> ids;
+        for (int i = 0; i < 500; ++i)
+            ids.append(big.placeSynthetic("black", i * 10, i % 2 ? 0 : 1, -1, 10).value(0));
+        timeline.reset(big);
+        QElapsedTimer timer;
+        timer.start();
+        followers = timeline.rippleFollowers(ids[0], false);
+        const qint64 us = timer.nsecsElapsed() / 1000;
+        qInfo("rippleFollowers on 500 clips: %lld us, %d followers", us, int(followers.size()));
+        QVERIFY(followers.size() >= 249);
+        QVERIFY2(us < 16000, qPrintable(QString::number(us)));
+    }
+
+    void exportOverlayFormatsOffsetsAndSizing()
+    {
+        // Text Overlay formats with prefix and suffix.
+        Exporter::Settings s;
+        s.nameOverlay = "Seq 1";
+        s.namePrefix = "[";
+        s.nameSuffix = "]";
+        QCOMPARE(Exporter::overlayText(s, "/m/clip.mov", "/o/out.mp4"), QString("[Seq 1]"));
+        s.nameFormat = "prefixSuffix";
+        QCOMPARE(Exporter::overlayText(s, "/m/clip.mov", "/o/out.mp4"), QString("[]"));
+        s.nameFormat = "source";
+        QCOMPARE(Exporter::overlayText(s, "/m/clip.mov", "/o/out.mp4"), QString("[clip.mov]"));
+        s.nameFormat = "sourceNoExt";
+        QCOMPARE(Exporter::overlayText(s, "/m/clip.v2.mov", "/o/out.mp4"), QString("[clip.v2]"));
+        s.nameFormat = "output";
+        QCOMPARE(Exporter::overlayText(s, "", "/o/out.mp4"), QString("[out.mp4]"));
+        s.nameFormat = "outputNoExt";
+        QCOMPARE(Exporter::overlayText(s, "", "/o/out.mp4"), QString("[out]"));
+        // Media timecode counts on from the file's start timecode; or a frame count.
+        QCOMPARE(Exporter::mediaTimecode("01:00:00:00", 25, 2.0, false), QString("01:00:02:00"));
+        QCOMPARE(Exporter::mediaTimecode("", 25, 2.0, true), QString("50"));
+        QCOMPARE(Exporter::mediaTimecode("00:00:01:00", 24, 0.5, true), QString("36"));
+        // Every overlay setting survives the settings map (and so a saved preset).
+        Exporter::Settings all;
+        all.imageAbsolute = true;
+        all.imagePixels = 120;
+        all.nameFormat = "sourceNoExt";
+        all.namePrefix = "P";
+        all.nameSuffix = "S";
+        all.nameOffsetX = 7;
+        all.nameOffsetY = -3;
+        all.timecodeSource = "media";
+        all.timecodeFormat = "frames";
+        all.timecodeOffsetX = 4;
+        all.timecodeOffsetY = 9;
+        all.outputNameHint = "not saved";
+        const QVariantMap map = all.toMap();
+        QVERIFY(!map.contains("outputNameHint"));
+        const Exporter::Settings back = Exporter::Settings::fromMap(map);
+        QVERIFY(back.imageAbsolute && back.imagePixels == 120 && back.nameFormat == "sourceNoExt" && back.namePrefix == "P"
+                && back.nameSuffix == "S" && back.nameOffsetX == 7 && back.nameOffsetY == -3 && back.timecodeSource == "media"
+                && back.timecodeFormat == "frames" && back.timecodeOffsetX == 4 && back.timecodeOffsetY == 9);
+
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const MediaInfo info = MediaInfo::probe(m_colors);
+        TimelineState state = TimelineState::makeDefault();
+        state.place(info, -1, -1, 0, 0, 3, false);
+        QString error;
+        auto frame = [&](const QString &name, const QVariantMap &map) {
+            const QString out = m_media.filePath(name);
+            if (!Exporter::run(single(state), 0, 2, out, "png", [](double) { return true; }, &error, false, {}, nullptr,
+                               Exporter::Settings::fromMap(map)))
+                return QImage();
+            return QImage(QDir(m_media.filePath(QFileInfo(name).completeBaseName())).filePath(QFileInfo(name).completeBaseName() + "_00001.png"));
+        };
+        auto lightIn = [](const QImage &image, QRect r) {
+            int n = 0;
+            for (int y = r.top(); y <= r.bottom(); ++y)
+                for (int x = r.left(); x <= r.right(); ++x)
+                    n += QColor(image.pixel(x, y)).lightness() > 200;
+            return n;
+        };
+        // The source file name lands bottom centre; an X offset moves it right.
+        const QVariantMap text{{"width", 320}, {"height", 240}, {"nameOverlay", "x"}, {"nameFormat", "source"}, {"nameSize", 8}};
+        QImage plain = frame("tname.png", text);
+        QVERIFY(!plain.isNull());
+        QVariantMap moved = text;
+        moved["nameOffsetX"] = 100;
+        QImage shifted = frame("tnamemoved.png", moved);
+        const QRect middle(130, 180, 60, 59);
+        QVERIFY2(lightIn(plain, middle) > 10, qPrintable(QString::number(lightIn(plain, middle))));
+        QVERIFY(lightIn(shifted, middle) < lightIn(plain, middle) / 2);
+        QVERIFY(lightIn(shifted, QRect(260, 180, 59, 59)) > 10);
+        // Timecode offset Y moves the plate up out of the bottom corner.
+        QImage tc = frame("tcmoved.png", {{"width", 320}, {"height", 240}, {"timecodeOverlay", true}, {"timecodeSize", 10},
+                                          {"timecodeFormat", "frames"}, {"timecodeSource", "media"}, {"timecodeOffsetY", -120}});
+        QVERIFY(lightIn(tc, QRect(0, 200, 160, 39)) < 5);
+        QVERIFY(lightIn(tc, QRect(0, 60, 160, 80)) > 5);
+        // Absolute Sizing: a 16-pixel-wide image overlay is 16 pixels wide whatever the frame.
+        QImage logo(8, 8, QImage::Format_RGB32);
+        logo.fill(Qt::white);
+        const QString logoPath = m_media.filePath("logo.png");
+        QVERIFY(logo.save(logoPath));
+        QImage abs = frame("absolute.png", {{"width", 320}, {"height", 240}, {"imageOverlay", logoPath}, {"imageAbsolute", true},
+                                            {"imagePixels", 16}, {"imagePosition", "center"}});
+        int wide = 0;
+        for (int x = 0; x < 320; ++x)
+            wide += QColor(abs.pixel(x, 120)).lightness() > 200;
+        QVERIFY2(wide >= 15 && wide <= 17, qPrintable(QString::number(wide)));
+    }
+
+    void exportQueueOutputsLogAndEndActions()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir home;
+        qputenv("A1EDIT_HOME", home.path().toUtf8());
+        const auto unset = qScopeGuard([] { qunsetenv("A1EDIT_HOME"); });
+        Exporter exporter;
+        // Preset Manager groups survive saving over and a round trip.
+        QVERIFY(exporter.savePreset("Review", "h264", {{"videoKbps", 2000}}));
+        QVERIFY(exporter.setPresetGroup("Review", "Clients"));
+        QVERIFY(exporter.savePreset("Review", "h264", {{"videoKbps", 3000}}));
+        QCOMPARE(exporter.userPresets().first().toMap().value("group").toString(), QString("Clients"));
+        const QString presetFile = home.filePath("review.json");
+        QVERIFY(exporter.exportPreset("Review", presetFile));
+        QVERIFY(exporter.deletePreset("Review"));
+        QCOMPARE(exporter.importPreset(presetFile), QString("Review"));
+        QCOMPARE(exporter.userPresets().first().toMap().value("group").toString(), QString("Clients"));
+        QVERIFY(!exporter.setPresetGroup("Nope", "x"));
+
+        // Two outputs of one source; the second lands beside the first.
+        const MediaInfo info = MediaInfo::probe(m_colors);
+        TimelineState state = TimelineState::makeDefault();
+        state.place(info, -1, -1, 0, 0, 3, false);
+        exporter.setScene(single(state));
+        QDir().mkpath(home.filePath("out"));
+        exporter.enqueue(home.filePath("out/film.mp4"), "h264", false, {}, "Film");
+        QCOMPARE(exporter.addOutput(0, "prores", {}, "Master"), 1);
+        QCOMPARE(exporter.addOutput(0, "h264", {}, {}), 1); // right after its source item
+        QCOMPARE(exporter.queue().size(), 3);
+        QCOMPARE(exporter.queue().at(1).toMap().value("path").toString(), home.filePath("out/film_1.mp4"));
+        QCOMPARE(exporter.queue().at(2).toMap().value("path").toString(), home.filePath("out/film.mov"));
+        QCOMPARE(exporter.queue().at(2).toMap().value("name").toString(), QString("film.mov · Master"));
+        QCOMPARE(exporter.addOutput(7, "h264", {}), -1);
+        exporter.removeFromQueue(1);
+
+        // The queue copies what it wrote when it's done, and logs each item.
+        exporter.setAfterQueue("bogus");
+        QCOMPARE(exporter.afterQueue(), QString("none"));
+        exporter.setAfterQueue("copy");
+        exporter.setAfterQueueFolder(home.filePath("delivery"));
+        QSignalSpy done(&exporter, &Exporter::afterQueueDone);
+        exporter.startQueue();
+        QTRY_VERIFY_WITH_TIMEOUT(done.size() == 1, 60'000);
+        QVERIFY2(done.first().first().toString().contains("Copied 2"), qPrintable(done.first().first().toString()));
+        QVERIFY(QFile::exists(home.filePath("delivery/film.mp4")) && QFile::exists(home.filePath("delivery/film.mov")));
+        QCOMPARE(QFileInfo(home.filePath("delivery/film.mov")).size(), QFileInfo(home.filePath("out/film.mov")).size());
+        const QStringList log = exporter.encodeLog();
+        QCOMPARE(log.size(), 2);
+        const QStringList fields = log.last().split('\t');
+        QCOMPARE(fields.size(), 7);
+        QCOMPARE(fields[1], QString("film.mov · Master"));
+        QCOMPARE(fields[4], QString("done"));
+        QVERIFY(fields[5].endsWith(" s"));
+        QVERIFY(QDateTime::fromString(fields[0], Qt::ISODate).isValid());
+        QVERIFY(Exporter::encodeLogPath().startsWith(home.path()));
+        exporter.clearEncodeLog();
+        QVERIFY(exporter.encodeLog().isEmpty());
+
+        // Open Folder asks for the output folder; a canceled queue does nothing.
+        exporter.setAfterQueue("openFolder");
+        QSignalSpy reveal(&exporter, &Exporter::revealRequested);
+        exporter.enqueue(home.filePath("out/again.mp4"), "h264", false, {}, "Again");
+        exporter.startQueue();
+        QTRY_VERIFY_WITH_TIMEOUT(reveal.size() == 1, 60'000);
+        QCOMPARE(reveal.first().first().toString(), home.filePath("out"));
+        QCOMPARE(exporter.encodeLog().size(), 1);
+        QVERIFY(!Exporter::shutdownCommand().isEmpty());
+    }
+
     void exportPresetsQueueAndCaptionFormats()
     {
         // Settings survive a round trip through a preset.
@@ -11557,7 +12196,7 @@ private slots:
             {"qt_png", "png"}, {"mxf_xdcam", "mpeg2video"}, {"mxf_dnxhr", "dnxhd"}, {"mxf_prores", "prores"}, {"mxf_jpeg2000", "jpeg2000"}, {"mxf_rewrap", ""},
             {"h264_bluray", "h264"}, {"mpeg2_bluray", "mpeg2video"}, {"mpeg2_dvd", "mpeg2video"}, {"mpeg2", "mpeg2video"},
             {"mpeg4", "mpeg4"}, {"wmv", "wmv2"}, {"png", "png"}, {"jpeg", "mjpeg"}, {"tiff", "tiff"}, {"targa", "targa"},
-            {"bmp", "bmp"}, {"dpx", "dpx"}, {"exr", "exr"}, {"p2", "h264"}, {"wav", "pcm_"}, {"aiff", "pcm_"}, {"mp3", "mp3"}, {"aac", "aac"}};
+            {"bmp", "bmp"}, {"dpx", "dpx"}, {"exr", "exr"}, {"p2", "h264"}, {"mxf_avcintra", "h264"}, {"wav", "pcm_"}, {"aiff", "pcm_"}, {"mp3", "mp3"}, {"aac", "aac"}};
         const MediaInfo info = MediaInfo::probe(m_colors);
         TimelineState state = TimelineState::makeDefault();
         state.place(info, -1, -1, 0, 0, 3, false);
@@ -11851,6 +12490,180 @@ private slots:
         QFile mxf(root + "/VIDEO/" + name + ".MXF");
         QVERIFY(mxf.open(QIODevice::ReadOnly) && mxf.seek(range.offset));
         QVERIFY(mxf.read(12) == QByteArray::fromHex("060e2b34010201010d010301"));
+    }
+
+    void importCameraCards()
+    {
+        if (m_colors.isEmpty() || QStandardPaths::findExecutable("ffprobe").isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // A P2 card whose shot the camera split in two (spanned): two P2
+        // exports, the second's files moved onto the first card under its
+        // own clip name, the XMLs tied by Connection.
+        TimelineState state = TimelineState::makeDefault();
+        state.place(MediaInfo::probe(m_colors), -1, -1, 0, 0, 3, false);
+        state.fpsNum = 25;
+        state.fpsDen = 1;
+        QTemporaryDir work;
+        QString error;
+        for (const QString &card : {QString("A"), QString("B")})
+            QVERIFY2(Exporter::run(single(state), card == "A" ? 0 : 10, card == "A" ? 10 : 22, work.filePath(card + ".mxf"), "p2",
+                                   [](double) { return true; }, &error, false, {}, nullptr, Exporter::Settings::fromMap({})),
+                     qPrintable(error));
+        const QString a = work.filePath("A/CONTENTS"), b = work.filePath("B/CONTENTS");
+        const QString first = QFileInfo(QDir(a + "/CLIP").entryList({"*.XML"}).value(0)).completeBaseName();
+        const QString second = QFileInfo(QDir(b + "/CLIP").entryList({"*.XML"}).value(0)).completeBaseName();
+        QVERIFY(!first.isEmpty() && !second.isEmpty());
+        const QString moved = "0002ZZ";
+        QVERIFY(QFile::rename(b + "/VIDEO/" + second + ".MXF", a + "/VIDEO/" + moved + ".MXF"));
+        for (int c = 0; c < 2; ++c)
+            QVERIFY(QFile::rename(b + QString("/AUDIO/%1%2.MXF").arg(second).arg(c, 2, 10, QChar('0')),
+                                  a + QString("/AUDIO/%1%2.MXF").arg(moved).arg(c, 2, 10, QChar('0'))));
+        auto readXml = [](const QString &path) {
+            QFile f(path);
+            f.open(QIODevice::ReadOnly);
+            return QString::fromUtf8(f.readAll());
+        };
+        QString xmlA = readXml(a + "/CLIP/" + first + ".XML"), xmlB = readXml(b + "/CLIP/" + second + ".XML");
+        const QRegularExpression idRe("<GlobalClipID>([0-9A-F]+)</GlobalClipID>");
+        const QString idA = idRe.match(xmlA).captured(1), idB = idRe.match(xmlB).captured(1);
+        QVERIFY(!idA.isEmpty() && !idB.isEmpty() && idA != idB);
+        auto relation = [](const QString &top, const QString &previous, const QString &next) {
+            QString r = "<Relation><Connection><Top><GlobalClipID>" + top + "</GlobalClipID></Top>";
+            if (!previous.isEmpty())
+                r += "<Previous><GlobalClipID>" + previous + "</GlobalClipID></Previous>";
+            if (!next.isEmpty())
+                r += "<Next><GlobalClipID>" + next + "</GlobalClipID></Next>";
+            return r + "</Connection></Relation>";
+        };
+        xmlA.replace("<EssenceList>", relation(idA, {}, idB) + "<EssenceList>");
+        xmlB.replace("<EssenceList>", relation(idA, idA, {}) + "<EssenceList>");
+        xmlB.replace("<ClipName>" + second + "</ClipName>", "<ClipName>" + moved + "</ClipName>");
+        auto write = [](const QString &path, const QString &text) {
+            QFile f(path);
+            return f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(text.toUtf8()) > 0;
+        };
+        QVERIFY(write(a + "/CLIP/" + first + ".XML", xmlA) && write(a + "/CLIP/" + moved + ".XML", xmlB));
+
+        // The card, picked by its root or its CONTENTS folder, is one clip.
+        const QString root = work.filePath("A");
+        QCOMPARE(cards::cardRoot(root), QFileInfo(root).absoluteFilePath());
+        QCOMPARE(cards::cardRoot(a), QFileInfo(root).absoluteFilePath());
+        QVERIFY(cards::cardRoot(work.path()).isEmpty());
+        const QVector<cards::Clip> clips = cards::scan(root);
+        QCOMPARE(clips.size(), 1);
+        QCOMPARE(clips[0].name, first);
+        QCOMPARE(clips[0].video.size(), 2);
+        QCOMPARE(clips[0].audio.size(), 2);
+        QVERIFY(!clips[0].selfContained());
+
+        // Sony layouts: XAVC S / HS, XDCAM EX and XDCAM HD / XAVC-I.
+        QDir(work.path()).mkpath("S/PRIVATE/M4ROOT/CLIP");
+        QDir(work.path()).mkpath("EX/BPAV/CLPR/431_0001_01");
+        QDir(work.path()).mkpath("HD/XDROOT/Clip");
+        QVERIFY(QFile::copy(m_colors, work.filePath("S/PRIVATE/M4ROOT/CLIP/C0001.MP4")));
+        QVERIFY(QFile::copy(m_colors, work.filePath("EX/BPAV/CLPR/431_0001_01/431_0001_01.MP4")));
+        QVERIFY(QFile::copy(m_colors, work.filePath("HD/XDROOT/Clip/C0002.MXF")));
+        QCOMPARE(cards::scan(work.filePath("S")).value(0).kind, QString("xavc"));
+        QCOMPARE(cards::scan(work.filePath("EX")).value(0).kind, QString("xdcamEx"));
+        QCOMPARE(cards::scan(work.filePath("HD/XDROOT")).size(), 0); // scan takes the root
+        QCOMPARE(cards::scan(cards::cardRoot(work.filePath("HD/XDROOT"))).value(0).kind, QString("xdcam"));
+
+        // Importing: the P2 spans are joined (stream copy) into one file
+        // with its video and both channels; nothing on the card is touched.
+        MediaPool pool;
+        pool.setProperty("cardFolder", work.filePath("cache"));
+        pool.setProperty("importFolders", false); // cards come in regardless
+        QElapsedTimer timer;
+        timer.start();
+        pool.importFiles({root, work.filePath("S"), work.filePath("HD")});
+        const qint64 syncMs = timer.elapsed();
+        QTRY_COMPARE_WITH_TIMEOUT(pool.count(), 3, 30'000);
+        const qint64 doneMs = timer.elapsed();
+        qInfo("card import: %lld ms on the GUI thread, %lld ms until all three clips were in", syncMs, doneMs);
+        QString joined;
+        for (const QString &path : pool.paths())
+            if (path.endsWith(first + ".mov"))
+                joined = path;
+        QVERIFY2(!joined.isEmpty(), qPrintable(pool.paths().join(", ")));
+        QVERIFY(joined.startsWith(work.filePath("cache")));
+        QCOMPARE(pool.binName(pool.binOf(joined)), QString("A"));
+        const MediaInfo info = MediaInfo::probe(joined);
+        QVERIFY(info.hasVideo && info.hasAudio);
+        QVERIFY2(qAbs(info.durationUs - 880'000) < 50'000, qPrintable(QString::number(info.durationUs))); // 10 + 12 frames
+        QProcess probe;
+        probe.start("ffprobe", {"-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name", "-of", "csv=p=0", joined});
+        probe.waitForFinished(30'000);
+        QCOMPARE(QString::fromUtf8(probe.readAllStandardOutput()).trimmed().split('\n').size(), 2);
+        QVERIFY(pool.paths().contains(QFileInfo(work.filePath("S/PRIVATE/M4ROOT/CLIP/C0001.MP4")).absoluteFilePath()));
+        QVERIFY(QFile::exists(a + "/VIDEO/" + moved + ".MXF"));
+
+        // A full card: 500 clips with four channels each scans off the GUI
+        // thread's way (import runs it once per pick) in a few ms.
+        const QString big = work.filePath("Big/CONTENTS");
+        for (const QString &sub : {"CLIP", "VIDEO", "AUDIO"})
+            QDir().mkpath(big + "/" + sub);
+        for (int i = 0; i < 500; ++i) {
+            const QString name = QString("%1AA").arg(i + 1, 4, 10, QChar('0'));
+            write(big + "/CLIP/" + name + ".XML", "<P2Main><ClipContent><ClipName>" + name + "</ClipName><GlobalClipID>" + name
+                                                   + "</GlobalClipID></ClipContent></P2Main>");
+            write(big + "/VIDEO/" + name + ".MXF", "x");
+            for (int c = 0; c < 4; ++c)
+                write(big + QString("/AUDIO/%1%2.MXF").arg(name).arg(c, 2, 10, QChar('0')), "x");
+        }
+        timer.restart();
+        const QVector<cards::Clip> many = cards::scan(cards::cardRoot(work.filePath("Big")));
+        qInfo("scan of a 500-clip P2 card: %lld ms", timer.elapsed());
+        QCOMPARE(many.size(), 500);
+        QCOMPARE(many[499].audio.size(), 4);
+    }
+
+    void compatibilityReportGpuAndOs()
+    {
+        // GPU memory from the kernel's DRM files: amdgpu's VRAM, Intel
+        // discrete local memory; connectors skipped; the largest GPU wins.
+        QTemporaryDir drm;
+        QDir(drm.path()).mkpath("card0/device");
+        QDir(drm.path()).mkpath("card1/device");
+        QDir(drm.path()).mkpath("card1-HDMI-A-1/device");
+        auto put = [&](const QString &file, const QByteArray &text) {
+            QFile f(drm.filePath(file));
+            return f.open(QIODevice::WriteOnly) && f.write(text) == text.size();
+        };
+        QVERIFY(put("card0/device/mem_info_vram_total", "4294967296\n"));
+        QVERIFY(put("card1/device/lmem_total_bytes", "17179869184\n"));
+        QVERIFY(put("card1-HDMI-A-1/device/mem_info_vram_total", "99999999999999\n"));
+#ifdef Q_OS_LINUX
+        QCOMPARE(Settings::gpuMemoryMb(drm.path(), false), qint64(16384));
+        QTemporaryDir none;
+        QCOMPARE(Settings::gpuMemoryMb(none.path(), false), qint64(-1)); // integrated or virtual: unknown, no issue
+#endif
+        QVERIFY(Settings::gpuMemoryIssue(-1).isEmpty());
+        QVERIFY(Settings::gpuMemoryIssue(8192).isEmpty());
+        QVERIFY(Settings::gpuMemoryIssue(1024).value("title").toString().contains("below the minimum"));
+        QVERIFY(Settings::gpuMemoryIssue(3072).value("title").toString().contains("4K"));
+        // The OS minimums.
+        QVERIFY(!Settings::osIssue("windows", 10, 0, 17134).isEmpty());
+        QVERIFY(Settings::osIssue("windows", 10, 0, 19045).isEmpty());
+        QVERIFY(!Settings::osIssue("windows", 6, 1, 7601).isEmpty());
+        QVERIFY(!Settings::osIssue("macos", 11, 7, 0).isEmpty());
+        QVERIFY(Settings::osIssue("macos", 14, 0, 0).isEmpty());
+        QVERIFY(!Settings::osIssue("linux", 4, 19, 0).isEmpty());
+        QVERIFY(Settings::osIssue("linux", 6, 8, 0).isEmpty());
+        QVERIFY(Settings::osIssue("windows", 10, 0, 17134).value("detail").toString().contains("1809"));
+        // The check runs on a worker and answers with a signal; the GUI
+        // thread only asks.
+        QTemporaryDir dir;
+        Settings prefs(dir.path() + "/preferences.json");
+        QSignalSpy spy(&prefs, &Settings::compatibilityChecked);
+        QElapsedTimer timer;
+        timer.start();
+        prefs.checkCompatibility(true);
+        const qint64 askMs = timer.elapsed();
+        QVERIFY(spy.wait(10'000));
+        qInfo("compatibility check: %lld ms on the GUI thread, answered after %lld ms", askMs, timer.elapsed());
+        QCOMPARE(spy.first().at(1).toBool(), true);
+        const QVariantMap summary = spy.first().at(2).toMap();
+        QVERIFY(summary.value("cpus").toInt() >= 1 && summary.value("ramGb").toDouble() > 0 && !summary.value("os").toString().isEmpty());
     }
 
     void exportToFtp()
@@ -16910,6 +17723,132 @@ private slots:
         }
     }
 
+    void smartRenderCopiesUntouchedAvcIntra()
+    {
+        // AVC-Intra 100 in MXF OP1a: every frame a key frame, so untouched
+        // stretches copy byte for byte like ProRes.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString source = m_media.filePath("smart-avci.mxf");
+        if (!ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=25:d=2", "-f", "lavfi", "-i", "sine=d=2:sample_rate=48000",
+                     "-pix_fmt", "yuv422p10le", "-c:v", "libx264", "-avcintra-class", "100", "-c:a", "pcm_s24le", "-f", "mxf", source}))
+            QSKIP("this ffmpeg can't write AVC-Intra");
+        const MediaInfo info = MediaInfo::probe(source);
+        TimelineState state = TimelineState::makeDefault();
+        state.width = 1920;
+        state.height = 1080;
+        state.fpsNum = 25;
+        state.fpsDen = 1;
+        state.place(info, -1, -1, 0, 0, 3, false);
+        for (int id : state.place(info, -1, -1, 50, 0, 3, false))
+            if (state.find(id)->video)
+                state.find(id)->effects.append(effects::make("bw"));
+        const QString out = m_media.filePath("smart-avci-out.mxf");
+        QString renderer, error;
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY2(Exporter::run(single(state), 0, 100, out, "mxf_avcintra", [](double) { return true; }, &error, false, {}, &renderer,
+                               Exporter::Settings()), qPrintable(error));
+        const qint64 smartMs = timer.elapsed();
+        QVERIFY2(renderer.startsWith("smart render: 1 of 2"), qPrintable(renderer));
+        auto packets = [&](const QString &file) {
+            QProcess p;
+            p.start("ffmpeg", {"-v", "error", "-i", file, "-map", "0:v:0", "-c", "copy", "-f", "framemd5", "-"});
+            p.waitForFinished(60000);
+            QStringList hashes;
+            for (const QString &line : QString::fromUtf8(p.readAllStandardOutput()).split('\n'))
+                if (!line.startsWith('#') && line.count(',') >= 5)
+                    hashes << line.section(',', 5).trimmed();
+            return hashes;
+        };
+        const QStringList made = packets(out), original = packets(source);
+        QCOMPARE(made.size(), 100);
+        QCOMPARE(made.mid(0, 50), original.mid(0, 50));
+        QVERIFY(made.mid(50) != original.mid(0, 50));
+        QProcess probe;
+        probe.start("ffprobe", {"-v", "error", "-select_streams", "v:0", "-show_entries", "stream=profile,pix_fmt", "-of", "csv=p=0", out});
+        probe.waitForFinished(30000);
+        QCOMPARE(QString::fromUtf8(probe.readAllStandardOutput()).trimmed(), QString("High 4:2:2 Intra,yuv422p10le"));
+        QVERIFY(MediaInfo::probe(out).hasAudio);
+        QProcess decode;
+        decode.start("ffmpeg", {"-v", "error", "-i", out, "-f", "null", "-"});
+        decode.waitForFinished(60000);
+        QVERIFY2(decode.readAllStandardError().trimmed().isEmpty(), "the joined file decodes cleanly");
+        Exporter::Settings full;
+        full.smartRender = false;
+        timer.restart();
+        QVERIFY2(Exporter::run(single(state), 0, 100, out, "mxf_avcintra", [](double) { return true; }, &error, false, {}, &renderer, full),
+                 qPrintable(error));
+        qInfo() << "AVC-Intra 1080p25, 4 s, half graded: smart" << smartMs << "ms; encoding all:" << timer.elapsed() << "ms";
+        QVERIFY(!renderer.startsWith("smart"));
+    }
+
+    void smartRenderReusesMatchingPreviews()
+    {
+        // The graded half has a ProRes HQ render preview: exporting ProRes
+        // HQ with Use Previews copies the preview's frames too.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString source = m_media.filePath("smart-preview.mov");
+        if (!ffmpeg({"-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=10:d=3", "-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", source}))
+            QSKIP("this ffmpeg can't write ProRes");
+        const MediaInfo info = MediaInfo::probe(source);
+        TimelineState state = TimelineState::makeDefault();
+        state.width = 320;
+        state.height = 240;
+        state.fpsNum = 10;
+        state.fpsDen = 1;
+        state.settings.previewFormat = "prores";
+        state.place(info, -1, -1, 0, 0, -1, false, true, false);
+        for (int id : state.place(info, -1, -1, 30, 0, -1, false, true, false))
+            state.find(id)->effects.append(effects::make("bw"));
+        const SequenceSet scene = single(state);
+        PreviewCache *cache = PreviewCache::instance();
+        cache->deleteAll();
+        cache->setScene(scene);
+        cache->render(0, 60);
+        QTRY_VERIFY_WITH_TIMEOUT(!cache->busy(), 60'000);
+        QString preview;
+        double start = -1;
+        QVERIFY(cache->previewFor(scene, 35, 50, &preview, &start));
+        QVERIFY(start >= 0.5 - 1e-6);
+        // Another state (an edit made since) gets no preview.
+        SequenceSet edited = scene;
+        edited.sequences[edited.root].clips.last().effects.append(effects::make("invert"));
+        QVERIFY(!cache->previewFor(edited, 35, 50, &preview, &start));
+
+        const QString out = m_media.filePath("smart-preview-out.mov");
+        QString renderer, error;
+        Exporter::Settings settings;
+        settings.usePreviews = true;
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY2(Exporter::run(scene, 0, 60, out, "prores", [](double) { return true; }, &error, false, {}, &renderer, settings), qPrintable(error));
+        const qint64 reusedMs = timer.elapsed();
+        QVERIFY2(renderer.startsWith("smart render: 2 of 2"), qPrintable(renderer));
+        auto packets = [&](const QString &file) {
+            QProcess p;
+            p.start("ffmpeg", {"-v", "error", "-i", file, "-map", "0:v:0", "-c", "copy", "-f", "framemd5", "-"});
+            p.waitForFinished(60000);
+            QStringList hashes;
+            for (const QString &line : QString::fromUtf8(p.readAllStandardOutput()).split('\n'))
+                if (!line.startsWith('#') && line.count(',') >= 5)
+                    hashes << line.section(',', 5).trimmed();
+            return hashes;
+        };
+        const QStringList made = packets(out), fromPreview = packets(preview);
+        QCOMPARE(made.size(), 60);
+        QVERIFY(!fromPreview.isEmpty());
+        QVERIFY(fromPreview.contains(made[45])); // a graded frame, copied from the preview
+        // Without Use Previews the graded half is encoded again.
+        settings.usePreviews = false;
+        timer.restart();
+        QVERIFY(Exporter::run(scene, 0, 60, out, "prores", [](double) { return true; }, &error, false, {}, &renderer, settings));
+        QVERIFY2(renderer.startsWith("smart render: 1 of 2"), qPrintable(renderer));
+        qInfo() << "60 frames, preview reused:" << reusedMs << "ms; graded half encoded:" << timer.elapsed() << "ms";
+        cache->deleteAll();
+    }
+
     void mxfMatchSourceRewrap()
     {
         if (m_colors.isEmpty())
@@ -19267,6 +20206,167 @@ private slots:
         const QImage frame = Compositor::flatten(pictures.layers(small, 0, 0.25), QSize(small.width / 4, small.height / 4));
         QCOMPARE(QColor(frame.pixel(2, 2)).value(), 0);
         QVERIFY(QColor(frame.pixel(frame.width() / 2, frame.height() / 2)).value() > 100);
+    }
+
+    void relinkFewerAudioChannels()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // Which clips a smaller file orphans.
+        Clip clip;
+        clip.kind = "media";
+        clip.video = false;
+        clip.channels = Clip::PickChannel + 3;
+        QVERIFY(Timeline::lacksChannels(clip, 2) && !Timeline::lacksChannels(clip, 4));
+        clip.channels = Clip::PairChannel + 1; // channels 3 and 4
+        QVERIFY(Timeline::lacksChannels(clip, 3) && !Timeline::lacksChannels(clip, 4));
+        clip.channels = Clip::Surround51;
+        QVERIFY(Timeline::lacksChannels(clip, 2) && !Timeline::lacksChannels(clip, 6));
+        clip.channels = 2; // right only
+        QVERIFY(Timeline::lacksChannels(clip, 1) && !Timeline::lacksChannels(clip, 2));
+        clip.channels = 0;
+        QVERIFY(!Timeline::lacksChannels(clip, 1) && Timeline::lacksChannels(clip, 0));
+        clip.video = true;
+        QVERIFY(!Timeline::lacksChannels(clip, 0));
+
+        QTemporaryDir work, state;
+        const QString quad = work.filePath("quad.wav"), stereo = work.filePath("stereo.wav");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "sine=f=440:d=2", "-ac", "4", quad}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "sine=f=440:d=2", "-ac", "2", stereo}));
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, state.path());
+        project.setAutoRelink(false);
+        pool.load({quad}, {});
+        QCOMPARE(pool.info(quad)->channels, 4);
+        timeline.placeMedia(quad, 0);
+        timeline.placeMedia(quad, 100);
+        QVariantList audio;
+        for (const Clip &c : timeline.state().clips)
+            if (!c.video)
+                audio << c.id;
+        QVERIFY(audio.size() >= 2);
+        QVERIFY(timeline.setClipValue(audio, "channels", Clip::PickChannel + 3));
+        QVERIFY(timeline.setClipValue({audio.first()}, "channels", Clip::PickChannel + 1));
+        const int orphaned = int(audio.size()) - 1;
+        QCOMPARE(timeline.orphanedAudioClips(quad, 2), orphaned);
+
+        // The relink stops and asks.
+        QSignalSpy asked(&project, &Project::fewerAudioChannels);
+        QVERIFY(!project.relinkFile(quad, stereo));
+        QCOMPARE(asked.size(), 1);
+        QCOMPARE(asked.first().value(2).toInt(), 4);
+        QCOMPARE(asked.first().value(3).toInt(), 2);
+        QCOMPARE(asked.first().value(4).toInt(), orphaned);
+        QCOMPARE(timeline.state().clips.first().path, quad); // nothing changed
+
+        // Disable keeps them, off; the rest play channel 2 of the new file.
+        QVERIFY(project.relinkFile(quad, stereo, "disable"));
+        int disabled = 0;
+        for (const Clip &c : timeline.state().clips) {
+            QCOMPARE(c.path, stereo);
+            if (!c.video) {
+                QCOMPARE(c.sourceChannels, 2);
+                disabled += c.enabled ? 0 : 1;
+                QCOMPARE(c.enabled, c.id == audio.first().toInt());
+            }
+        }
+        QCOMPARE(disabled, orphaned);
+        QCOMPARE(pool.info(stereo)->channels, 2);
+
+        // Remove takes them out, in one undo step with the link.
+        const int before = int(timeline.state().clips.size());
+        timeline.undo();
+        QCOMPARE(timeline.state().clips.first().path, quad);
+        QVERIFY(project.relinkFile(stereo, quad)); // back to four channels: no question
+        QVERIFY(project.relinkFile(quad, stereo, "remove"));
+        QCOMPARE(int(timeline.state().clips.size()), before - orphaned);
+        QCOMPARE(timeline.orphanedAudioClips(stereo, 2), 0);
+    }
+
+    void relinkHistoryTwoPassAndCrossPlatform()
+    {
+        // Windows, macOS and Linux paths mapped to this system's mounts and the project folder.
+        const QStringList win = Project::crossPlatformCandidates("D:\\Shoot\\Day1\\a.mov", "/p/job", {"/media/me"}, {"/media/me/SSD"});
+        QCOMPARE(win.value(0), QString("/media/me/SSD/Shoot/Day1/a.mov"));
+        QVERIFY(win.contains("/p/job/Shoot/Day1/a.mov") && win.contains("/p/job/Day1/a.mov") && win.contains("/p/job/a.mov"));
+        QVERIFY(win.indexOf("/p/job/Shoot/Day1/a.mov") < win.indexOf("/p/job/a.mov")); // longest end first
+        const QStringList mac = Project::crossPlatformCandidates("/Volumes/SSD/Shoot/a.mov", "/p", {"/media/me", "/mnt"});
+        QCOMPARE(mac.value(0), QString("/media/me/SSD/Shoot/a.mov"));
+        QCOMPARE(mac.value(1), QString("/mnt/SSD/Shoot/a.mov"));
+        const QStringList onLinux = Project::crossPlatformCandidates("/run/media/you/SSD/a.mov", "", {"/Volumes"});
+        QCOMPARE(onLinux, QStringList{"/Volumes/SSD/a.mov"});
+        QVERIFY(Project::crossPlatformCandidates("\\\\server\\share\\x\\b.wav", "/p").contains("/p/x/b.wav"));
+
+        // Two-pass search: the project folder first, then the parent; a budget stops it.
+        QTemporaryDir work;
+        QDir(work.path()).mkpath("parent/job/deep/er");
+        QDir(work.path()).mkpath("parent/other");
+        auto touch = [](const QString &path) { QFile f(path); return f.open(QIODevice::WriteOnly); };
+        QVERIFY(touch(work.filePath("parent/job/deep/er/A.MOV")));
+        QVERIFY(touch(work.filePath("parent/other/a.mov")));
+        QVERIFY(touch(work.filePath("parent/other/b.wav")));
+        QHash<QString, QString> found = Project::searchFolders({"/gone/a.mov", "C:\\gone\\b.wav", "/gone/c.mp4"},
+                                                               {work.filePath("parent/job"), work.filePath("parent")}, 1000);
+        QCOMPARE(found.value("/gone/a.mov"), work.filePath("parent/job/deep/er/A.MOV")); // the project's own folder wins
+        QCOMPARE(found.value("C:\\gone\\b.wav"), work.filePath("parent/other/b.wav"));
+        QVERIFY(!found.contains("/gone/c.mp4"));
+        QVERIFY(Project::searchFolders({"/gone/b.wav"}, {work.filePath("parent")}, 2).isEmpty());
+        std::atomic<bool> stop{true};
+        QVERIFY(Project::searchFolders({"/gone/b.wav"}, {work.filePath("parent")}, 1000, &stop).isEmpty());
+
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // Relinking keeps the two earlier paths, saved with the project; an
+        // earlier path that exists again is used on open.
+        QTemporaryDir state;
+        QDir(work.path()).mkpath("m1");
+        QDir(work.path()).mkpath("m2");
+        QDir(work.path()).mkpath("m3");
+        const QString first = work.filePath("m1/clip.mp4"), second = work.filePath("m2/clip.mp4"), third = work.filePath("m3/clip.mp4");
+        QVERIFY(QFile::copy(m_colors, first));
+        const QString projectPath = work.filePath("parent/job/edit.a1edit");
+        {
+            MediaPool pool;
+            Timeline timeline(&pool);
+            Project project(&pool, &timeline, state.path());
+            project.setAutoRelink(false);
+            pool.load({first}, {});
+            timeline.placeMedia(first, 0);
+            QVERIFY(QFile::rename(first, second));
+            QVERIFY(project.relinkFile(first, second));
+            QVERIFY(QFile::rename(second, third));
+            QVERIFY(project.relinkFile(second, third));
+            QCOMPARE(project.pathHistory(third), (QStringList{second, first}));
+            QVERIFY(project.save(projectPath));
+        }
+        Project::Document doc;
+        QString error;
+        QVERIFY(QFile::rename(third, first)); // back where it began
+        QVERIFY(Project::readFile(projectPath, &doc, &error));
+        QCOMPARE(doc.media, QStringList{first});
+        QCOMPARE(doc.history.value(first), (QStringList{third, second}));
+        QCOMPARE(doc.sequences.first().state.clips.first().path, first);
+
+        // Automatic relink on open finds it in the parent folder, off the interface thread.
+        QVERIFY(QFile::rename(first, work.filePath("parent/other/clip.mp4")));
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, state.path());
+        // Saved with the old history so neither earlier path helps.
+        QVERIFY(project.open(projectPath));
+        QSignalSpy relinked(&project, &Project::autoRelinked);
+        QVERIFY(relinked.wait(10000) || relinked.size() == 1);
+        QCOMPARE(relinked.first().value(0).toInt(), 1);
+        QVERIFY(pool.offlinePaths().isEmpty());
+        QCOMPARE(timeline.state().clips.first().path, work.filePath("parent/other/clip.mp4"));
+        QCOMPARE(project.pathHistory(work.filePath("parent/other/clip.mp4")).value(0), third);
+
+        // Link Media: Make Offline, then Reset brings it back.
+        pool.makeOffline({work.filePath("parent/other/clip.mp4")});
+        QCOMPARE(pool.offlinePaths().size(), 1);
+        project.resetOffline(work.filePath("parent/other/clip.mp4"));
+        QVERIFY(pool.offlinePaths().isEmpty());
     }
 
     void mediaLinksSurviveMovesAndCollect()

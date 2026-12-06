@@ -11,6 +11,7 @@ import QtQuick.Layouts
 PDialog {
     id: dialog
     title: qsTr("Keyboard Shortcuts")
+    categoryList: list
     width: 1060
     bodyHeight: 700
     property string filter: ""
@@ -250,6 +251,10 @@ PDialog {
                 ListView {
                     WheelScroller {}
                     id: list
+                    activeFocusOnTab: true
+                    keyNavigationEnabled: true
+                    Accessible.role: Accessible.List
+                    Accessible.name: qsTr("Commands")
                     anchors.fill: parent
                     anchors.margins: 1
                     clip: true

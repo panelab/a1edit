@@ -21,7 +21,10 @@
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QUrl>
+#include <QRegularExpression>
+#include <QThreadPool>
 #include <QtConcurrent/QtConcurrentRun>
+#include <optional>
 
 namespace {
 constexpr int kFormatVersion = 2;
@@ -135,6 +138,9 @@ Project::Document Project::document() const
     document.active = m_timeline->activeSequence();
     document.open = m_timeline->openIds();
     document.organization = m_pool->organization();
+    for (const QString &path : std::as_const(document.media))
+        if (const auto it = m_history.constFind(path); it != m_history.cend())
+            document.history.insert(path, it.value());
     document.settings = QJsonObject::fromVariantMap(m_settings);
     for (const Section &section : m_sections)
         if (const QJsonValue value = section.save(); !value.isUndefined() && !value.isNull())
@@ -181,8 +187,11 @@ QJsonObject Project::toJson(const QString &path, const Document &document)
     QJsonArray mediaArray;
     for (const QString &file : document.media) {
         const auto mark = document.marks.value(file, {-1, -1});
-        mediaArray.append(QJsonObject{{"path", file}, {"relative", base.relativeFilePath(file)},
-                                      {"in", double(mark.first)}, {"out", double(mark.second)}});
+        QJsonObject entry{{"path", file}, {"relative", base.relativeFilePath(file)},
+                          {"in", double(mark.first)}, {"out", double(mark.second)}};
+        if (const QStringList earlier = document.history.value(file); !earlier.isEmpty())
+            entry.insert("history", QJsonArray::fromStringList(earlier));
+        mediaArray.append(entry);
     }
     QJsonArray sequenceArray;
     for (const SequenceEntry &entry : document.sequences)
@@ -225,6 +234,8 @@ bool Project::writeFile(const QString &path, const Document &document, QString *
     return true;
 }
 
+static QStringList defaultMountRoots();
+
 bool Project::readFile(const QString &path, Document *document, QString *error)
 {
     QFile file(path);
@@ -252,17 +263,53 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
     }
     *document = Document{};
     const QDir base = QFileInfo(path).absoluteDir();
+    const QStringList mountRoots = defaultMountRoots();
+    // Mounted volumes, listed once and only when a file is missing.
+    std::optional<QStringList> mounted;
+    auto volumes = [&]() -> const QStringList & {
+        if (!mounted) {
+            mounted = QStringList();
+            for (const QString &root : mountRoots)
+                for (const QString &name : QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+                    mounted->append(root + "/" + name);
+        }
+        return *mounted;
+    };
     for (const QJsonValue value : root.value("media").toArray()) {
         const QJsonObject object = value.toObject();
         QString media = object.value("path").toString();
         const QString relative = object.value("relative").toString();
-        if (!QFileInfo::exists(media) && !relative.isEmpty() && QFileInfo::exists(base.filePath(relative))) {
+        QStringList earlier;
+        for (const QJsonValue p : object.value("history").toArray())
+            if (const QString e = p.toString(); !e.isEmpty() && e != media && earlier.size() < 2)
+                earlier.append(e);
+        if (!media.isEmpty() && !imageseq::isPattern(media) && !QFileInfo::exists(media)) {
+            // Next to the project as it was, then where it lived before,
+            // then the same path on this system's mounts.
+            QStringList tries;
+            if (!relative.isEmpty())
+                tries.append(base.filePath(relative));
+            tries += earlier;
+            tries += crossPlatformCandidates(media, base.absolutePath(), mountRoots, volumes());
+            for (const QString &candidate : std::as_const(tries))
+                if (QFileInfo(candidate).isFile()) {
+                    const QString found = QFileInfo(candidate).absoluteFilePath();
+                    document->relocated.insert(media, found);
+                    earlier.removeAll(found);
+                    earlier.prepend(media);
+                    media = found;
+                    break;
+                }
+        } else if (!QFileInfo::exists(media) && !relative.isEmpty() && QFileInfo::exists(base.filePath(relative))) {
             const QString found = QFileInfo(base.filePath(relative)).absoluteFilePath();
             document->relocated.insert(media, found);
+            earlier.prepend(media);
             media = found;
         }
         if (media.isEmpty() || document->media.contains(media))
             continue;
+        if (!earlier.isEmpty())
+            document->history.insert(media, earlier.mid(0, 2));
         document->media.append(media);
         const qint64 in = qint64(object.value("in").toDouble(-1)), out = qint64(object.value("out").toDouble(-1));
         if (in >= 0 || out >= 0)
@@ -480,9 +527,12 @@ bool Project::open(const QString &path)
         return false;
     }
     const QStringList media = doc.media;
+    if (m_searchCancel)
+        *m_searchCancel = true;
     m_pool->load(doc.media, doc.marks);
     m_pool->setOrganization(doc.organization);
     m_timeline->reset(doc.sequences, doc.active, doc.open);
+    m_history = doc.history;
     m_path = QFileInfo(path).absoluteFilePath();
     applySettings(doc.settings);
     loadSections(doc.extra);
@@ -501,12 +551,17 @@ bool Project::open(const QString &path)
     if (!offline.isEmpty()) {
         emit message(tr("%n media file(s) are offline.", "", int(offline.size())));
         emit loadProblems(tr("%n media file(s) in this project are offline.", "", int(offline.size())), offline, true);
+        if (m_autoRelink)
+            searchOffline();
     }
     return true;
 }
 
 void Project::newProject()
 {
+    if (m_searchCancel)
+        *m_searchCancel = true;
+    m_history.clear();
     m_pool->clear();
     m_timeline->reset(TimelineState::makeDefault());
     m_path.clear();
@@ -525,6 +580,7 @@ bool Project::restoreRecovery()
     QString error;
     const bool ok = readFile(file, &doc, &error);
     if (ok) {
+        m_history = doc.history;
         m_pool->load(doc.media, doc.marks);
         m_pool->setOrganization(doc.organization);
         m_timeline->reset(doc.sequences, doc.active, doc.open);
@@ -750,6 +806,17 @@ void Project::saveVersion()
         save();
 }
 
+// Folders that hold mounted volumes on this system.
+static QStringList defaultMountRoots()
+{
+    const QString user = qEnvironmentVariable("USER");
+    QStringList roots{"/Volumes", "/mnt"};
+    if (!user.isEmpty())
+        roots << "/media/" + user << "/run/media/" + user;
+    roots << "/media";
+    return roots;
+}
+
 // Where a relinked item now lives: an image sequence takes the run of the
 // still that was picked (as MediaPool::relink does).
 static QString linkedPath(const QString &from, const QString &to)
@@ -785,8 +852,10 @@ int Project::relinkFromFolder(const QString &folder)
                     }
         if (candidates.isEmpty())
             continue;
-        if (m_pool->relink(path, candidates.first()))
+        if (m_pool->relink(path, candidates.first())) {
             moves.insert(path, linkedPath(path, candidates.first()));
+            rememberMove(path, linkedPath(path, candidates.first()));
+        }
     }
     if (!moves.isEmpty())
         m_timeline->remapMedia(moves, true);
@@ -794,14 +863,194 @@ int Project::relinkFromFolder(const QString &folder)
     return int(moves.size());
 }
 
-bool Project::relinkFile(const QString &from, const QString &to)
+bool Project::relinkFile(const QString &from, const QString &to, const QString &orphans)
 {
-    if (!m_pool->relink(from, to)) {
+    // Premiere's Fewer Audio Channels check, before anything changes.
+    const MediaInfo *old = m_pool->info(from);
+    MediaInfo next;
+    if (old && old->hasAudio && !imageseq::isPattern(from)) {
+        next = MediaInfo::probe(to); // once: the relink below uses it too
+        const int has = next.hasAudio ? next.channels : 0;
+        if (next.valid && has < old->channels) {
+            const int orphaned = m_timeline->orphanedAudioClips(from, has);
+            if (orphaned > 0 && orphans != "remove" && orphans != "disable") {
+                emit fewerAudioChannels(from, to, old->channels, has, orphaned);
+                return false;
+            }
+            // The clips learn the new count (and lose what it orphans) in
+            // the same undo step as the link.
+            if (!m_pool->relinkProbed(from, next))
+                return false;
+            m_timeline->remapMediaChannels(from, linkedPath(from, to), has, orphans);
+            rememberMove(from, linkedPath(from, to));
+            return true;
+        }
+    }
+    if (!(next.valid ? m_pool->relinkProbed(from, next) : m_pool->relink(from, to))) {
         emit message(tr("%1 can't be used: it isn't a readable media file.").arg(QFileInfo(to).fileName()));
         return false;
     }
     m_timeline->remapMedia({{from, linkedPath(from, to)}}, true);
+    rememberMove(from, linkedPath(from, to));
     return true;
+}
+
+void Project::rememberMove(const QString &from, const QString &to)
+{
+    if (from == to)
+        return;
+    QStringList earlier = m_history.take(from);
+    earlier.prepend(from);
+    earlier.removeAll(to);
+    earlier.removeDuplicates();
+    m_history.insert(to, earlier.mid(0, 2));
+}
+
+void Project::resetOffline(const QString &path)
+{
+    if (!m_pool->isForcedOffline(path))
+        return;
+    if (!m_pool->relink(path, path))
+        emit message(tr("%1 is still missing.").arg(QFileInfo(path).fileName()));
+}
+
+QStringList Project::crossPlatformCandidates(const QString &path, const QString &projectFolder, const QStringList &mountRoots,
+                                             const QStringList &volumes)
+{
+    QString p = path;
+    p.replace('\\', '/');
+    QString volume; // the volume's name when the path says it
+    QStringList rest;
+    static const QRegularExpression drive("^[A-Za-z]:/");
+    if (drive.match(p).hasMatch()) {
+        rest = p.mid(3).split('/', Qt::SkipEmptyParts);
+    } else if (p.startsWith("//")) { // \\server\share\...
+        rest = p.mid(2).split('/', Qt::SkipEmptyParts).mid(2);
+    } else {
+        const QStringList parts = p.split('/', Qt::SkipEmptyParts);
+        int skip = 0;
+        if (parts.value(0) == "Volumes" || parts.value(0) == "mnt")
+            skip = 2;
+        else if (parts.value(0) == "media")
+            skip = parts.size() > 3 ? 3 : 2; // /media/user/NAME or /media/NAME
+        else if (parts.value(0) == "run" && parts.value(1) == "media")
+            skip = 4;
+        if (skip > 0 && parts.size() > skip) {
+            volume = parts[skip - 1];
+            rest = parts.mid(skip);
+        } else {
+            rest = parts;
+        }
+    }
+    if (rest.isEmpty())
+        return {};
+    const QString tail = rest.join('/');
+    QStringList out;
+    auto add = [&](const QString &candidate) {
+        if (candidate != p && !out.contains(candidate) && out.size() < 24)
+            out.append(candidate);
+    };
+    if (!volume.isEmpty())
+        for (const QString &root : mountRoots)
+            add(root + "/" + volume + "/" + tail);
+    // Drive letters and UNC shares carry no volume name: try each mounted one.
+    if (volume.isEmpty() && (drive.match(p).hasMatch() || p.startsWith("//")))
+        for (const QString &mounted : volumes)
+            add(mounted + "/" + tail);
+    // The longest end of the path that sits under the project's folder.
+    if (!projectFolder.isEmpty())
+        for (int i = 0; i < rest.size(); ++i)
+            add(projectFolder + "/" + rest.mid(i).join('/'));
+    return out;
+}
+
+QHash<QString, QString> Project::searchFolders(const QStringList &offline, const QStringList &folders, int budget,
+                                               const std::atomic<bool> *cancel)
+{
+    QHash<QString, QStringList> wanted; // file name, lower case -> offline paths
+    for (const QString &path : offline)
+        if (!imageseq::isPattern(path))
+            wanted[QFileInfo(QString(path).replace('\\', '/')).fileName().toLower()].append(path);
+    QHash<QString, QString> found;
+    QSet<QString> searched;
+    for (const QString &top : folders) {
+        const QString start = QDir(top).absolutePath();
+        if (top.isEmpty() || searched.contains(start))
+            continue;
+        QStringList stack{start};
+        while (!stack.isEmpty() && budget > 0 && !wanted.isEmpty()) {
+            if (cancel && *cancel)
+                return found;
+            const QString folder = stack.takeLast();
+            if (searched.contains(folder))
+                continue;
+            searched.insert(folder);
+            const QFileInfoList entries = QDir(folder).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable,
+                                                                     QDir::Name | QDir::DirsLast);
+            for (const QFileInfo &entry : entries) {
+                if (--budget <= 0)
+                    break;
+                if (entry.isDir()) {
+                    if (!entry.isSymLink())
+                        stack.prepend(entry.absoluteFilePath()); // breadth first: near folders first
+                    continue;
+                }
+                const auto it = wanted.find(entry.fileName().toLower());
+                if (it == wanted.end())
+                    continue;
+                for (const QString &path : it.value())
+                    found.insert(path, entry.absoluteFilePath());
+                wanted.erase(it);
+            }
+        }
+    }
+    return found;
+}
+
+void Project::searchOffline()
+{
+    if (m_path.isEmpty())
+        return;
+    QStringList offline;
+    for (const QString &path : m_pool->offlinePaths())
+        if (!m_pool->isForcedOffline(path))
+            offline.append(path);
+    if (offline.isEmpty())
+        return;
+    if (m_searchCancel)
+        *m_searchCancel = true;
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_searchCancel = cancel;
+    const QString folder = QFileInfo(m_path).absolutePath();
+    const QString parent = QFileInfo(folder).absolutePath();
+    QPointer<Project> self(this);
+    QThreadPool::globalInstance()->start([self, cancel, offline, folder, parent] {
+        // Two passes: the project's folder, then its parent (that part
+        // only), at most 200,000 entries.
+        const QHash<QString, QString> found = searchFolders(offline, {folder, parent}, 200'000, cancel.get());
+        QHash<QString, MediaInfo> probed;
+        for (auto it = found.cbegin(); it != found.cend() && !*cancel; ++it)
+            if (const MediaInfo info = MediaInfo::probe(it.value()); info.valid)
+                probed.insert(it.key(), info);
+        if (*cancel)
+            return;
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, cancel, probed, total = int(offline.size())] {
+            if (!self || *cancel)
+                return;
+            QHash<QString, QString> moves;
+            for (auto it = probed.cbegin(); it != probed.cend(); ++it)
+                if (self->m_pool->isOffline(it.key()) && !self->m_pool->isForcedOffline(it.key())
+                    && self->m_pool->relinkProbed(it.key(), it.value())) {
+                    moves.insert(it.key(), it.value().path);
+                    self->rememberMove(it.key(), it.value().path);
+                }
+            if (!moves.isEmpty()) {
+                self->m_timeline->remapMedia(moves, true);
+                emit self->message(tr("Found and linked %1 of %2 offline files.").arg(moves.size()).arg(total));
+            }
+            emit self->autoRelinked(int(moves.size()), total);
+        }, Qt::QueuedConnection);
+    });
 }
 
 int Project::consolidateDuplicates()

@@ -8,6 +8,7 @@ import QtQuick.Layouts
 PDialog {
     id: dialog
     title: qsTr("Preferences")
+    categoryList: categoryList
     width: 900
     bodyHeight: 560
     property int category: 0
@@ -143,13 +144,23 @@ PDialog {
             Layout.preferredWidth: 210
             Layout.fillHeight: true
             color: Style.field
-            border.color: Style.fieldBorder
+            border.color: categoryList.activeFocus ? Style.accent : Style.fieldBorder
+            // A keyboard focus ring when Ctrl+Tab (or Tab) lands on the list.
+            border.width: categoryList.activeFocus ? 2 : 1
             ListView {
+                id: categoryList
                 WheelScroller {}
                 objectName: "preferenceCategories"
                 anchors.fill: parent
                 anchors.margins: 1
                 model: dialog.categories
+                // Up and Down pick a category while the list has the focus.
+                activeFocusOnTab: true
+                keyNavigationEnabled: true
+                currentIndex: dialog.category
+                onCurrentIndexChanged: if (activeFocus && currentIndex >= 0) dialog.category = currentIndex
+                Accessible.role: Accessible.List
+                Accessible.name: qsTr("Preference categories")
                 delegate: Rectangle {
                     required property int index
                     required property string modelData
@@ -282,6 +293,8 @@ PDialog {
                     Note { text: qsTr("Raises the contrast of text, lines and field borders against the panels.") }
                     Row2 { label: qsTr("Contrast:"); Choice { key: "appearanceContrast"; values: ["low", "normal", "high"]; labels: [qsTr("Low Contrast"), qsTr("Normal"), qsTr("High Contrast")] } }
                     Row2 { label: qsTr("Interface font size:"); NumberField { key: "appearanceFontSize"; from: 10; to: 18; suffix: qsTr("px") } }
+                    Row2 { label: ""; Check { objectName: "prefFollowDesktop"; key: "appearanceFollowDesktop"; text: qsTr("Follow the desktop's high contrast, text size and cursor size") } }
+                    Row2 { label: ""; Check { objectName: "prefReduceMotion"; key: "appearanceReduceMotion"; text: qsTr("Reduce motion (also on when the desktop asks for it)") } }
                 }
                 ColumnLayout { // Audio
                     spacing: 10
@@ -777,6 +790,7 @@ PDialog {
                     Row2 { label: ""; Check { key: "mediaProresHardware"; text: qsTr("Enable hardware accelerated ProRes encoding when available") } }
                     Heading { text: qsTr("Growing Files") }
                     Row2 { label: ""; Check { key: "mediaGrowingRefresh"; text: qsTr("Automatically refresh growing files") } }
+                    Row2 { label: ""; Check { key: "mediaAutoRelink"; text: qsTr("Automatically relink offline media when a project opens") } }
                     Row2 { label: qsTr("Refresh growing files every:"); enabled: prefs.mediaGrowingRefresh; NumberField { key: "mediaGrowingSeconds"; from: 1; to: 3600; suffix: qsTr("seconds") } }
                     Row2 { label: ""; Check { key: "mediaGrowingResume"; text: qsTr("Automatically resume playback for growing files in Source monitor") } }
                     // Camera RAW: the vendors' SDKs, loaded from these folders.
@@ -1020,6 +1034,68 @@ PDialog {
                     }
                     Row2 { label: ""; enabled: prefs.playbackTransmit; Check { key: "transmitFullScreen"; text: qsTr("Full screen on the device") } }
                     Note { text: qsTr("The picture shows on that display while Transmit is on; the offset delays (or advances) it against the sound.") }
+                    // Premiere's Adobe SRT device: the picture and the mix over Secure
+                    // Reliable Transport (srtstream.h), sent while Start is on.
+                    Heading { text: qsTr("SRT Streaming") }
+                    Row2 { label: ""; Check { objectName: "srtVideo"; key: "srtVideo"; text: qsTr("Video Stream") } }
+                    Row2 { label: ""; Check { objectName: "srtAudio"; key: "srtAudio"; text: qsTr("Audio Stream") } }
+                    Row2 { label: qsTr("Source:"); Choice { key: "srtSource"; values: ["program", "source"]; labels: [qsTr("Program Monitor"), qsTr("Source Monitor")] } }
+                    Row2 { label: qsTr("Mode:"); Choice { objectName: "srtMode"; key: "srtMode"; values: ["listener", "caller", "rendezvous"]; labels: [qsTr("Listener"), qsTr("Caller"), qsTr("Rendezvous")] } }
+                    Row2 {
+                        label: prefs.srtMode === "listener" ? qsTr("Listen On:") : qsTr("Address:")
+                        PTextField {
+                            objectName: "srtAddress"
+                            Layout.preferredWidth: 240
+                            placeholderText: prefs.srtMode === "listener" ? qsTr("Every address") : qsTr("Host name or IP address")
+                            text: prefs.srtAddress
+                            onEditingFinished: prefs.set("srtAddress", text.trim())
+                        }
+                    }
+                    Row2 { label: qsTr("Port:"); NumberField { objectName: "srtPort"; key: "srtPort"; from: 1; to: 65535 } }
+                    Row2 {
+                        label: qsTr("Stream ID:")
+                        visible: prefs.srtMode === "caller"
+                        PTextField { objectName: "srtStreamId"; Layout.preferredWidth: 240; placeholderText: qsTr("Optional"); text: prefs.srtStreamId; onEditingFinished: prefs.set("srtStreamId", text) }
+                    }
+                    Row2 {
+                        label: qsTr("Passphrase:")
+                        PTextField {
+                            objectName: "srtPassphrase"
+                            Layout.preferredWidth: 240
+                            echoMode: TextInput.Password
+                            placeholderText: qsTr("None (10 to 79 characters to encrypt)")
+                            text: prefs.srtPassphrase
+                            onEditingFinished: prefs.set("srtPassphrase", text)
+                        }
+                    }
+                    Row2 { label: qsTr("Latency:"); NumberField { key: "srtLatencyMs"; from: 20; to: 8000; suffix: qsTr("ms") } }
+                    Row2 { label: qsTr("Quality:"); Choice { key: "srtQuality"; values: ["low", "medium", "high"]; labels: [qsTr("Low (720p, 2.5 Mb/s)"), qsTr("Medium (1080p, 6 Mb/s)"), qsTr("High (1080p, 12 Mb/s)")] } }
+                    Row2 {
+                        label: ""
+                        PButton {
+                            objectName: "srtStart"
+                            text: srtStream.running ? qsTr("Stop Streaming") : qsTr("Start Streaming")
+                            onClicked: {
+                                if (srtStream.running) { srtStream.stop(); return }
+                                srtStream.start(prefs.srtSource === "source" ? source : program, {
+                                    mode: prefs.srtMode, address: prefs.srtAddress, port: prefs.srtPort,
+                                    streamId: prefs.srtStreamId, passphrase: prefs.srtPassphrase,
+                                    latencyMs: prefs.srtLatencyMs, quality: prefs.srtQuality,
+                                    video: prefs.srtVideo, audio: prefs.srtAudio
+                                })
+                            }
+                        }
+                        Text {
+                            objectName: "srtStatus"
+                            Layout.fillWidth: true
+                            text: srtStream.message || ({ off: "", waiting: qsTr("Waiting for a receiver…"), streaming: qsTr("Streaming"), error: qsTr("Stopped") })[srtStream.state]
+                            color: srtStream.state === "error" ? Style.danger : Style.textDim
+                            font.pixelSize: Style.small
+                            elide: Text.ElideRight
+                            renderType: Text.NativeRendering
+                        }
+                    }
+                    Note { text: qsTr("Receivers open srt://this-computer:port (listener), or A1Edit calls theirs (caller). Needs ffmpeg built with libsrt.") }
                 }
                 ColumnLayout { // Timeline
                     spacing: 8
@@ -1045,6 +1121,7 @@ PDialog {
                     Row2 { label: ""; Check { key: "timelineMatchFrameIn"; text: qsTr("Match frame sets in point") } }
                     Row2 { label: ""; Check { key: "timelineRestoreSequences"; text: qsTr("Restore open sequences when opening projects") } }
                     Row2 { label: ""; Check { key: "timelineAutoTracks"; text: qsTr("Add tracks automatically when editing source clips onto the Timeline") } }
+                    Row2 { label: ""; Check { objectName: "prefLiveRipple"; key: "timelineLiveRipple"; text: qsTr("Live Ripple Edit: update the timeline while dragging a ripple trim") } }
                     Row2 { label: ""; Check { key: "timelineWaveforms"; text: qsTr("Show audio waveforms") } }
                     Row2 { label: ""; PButton { text: qsTr("Reset Fit Clip Dialog"); enabled: prefs.timelineFitClip !== ""; onClicked: prefs.set("timelineFitClip", "") } }
                 }
@@ -1059,6 +1136,7 @@ PDialog {
                     Row2 { label: ""; Check { key: "trimNoModifier"; text: qsTr("Allow Selection tool to choose Roll and Ripple trims without modifier key") } }
                     Row2 { label: ""; Check { key: "trimShiftOverlapping"; text: qsTr("Shift clips that overlap trim point during ripple trimming") } }
                     Row2 { label: ""; Check { key: "trimAddEdits"; text: qsTr("Ripple trim adds edits to keep both sides of trim in sync") } }
+                    Row2 { label: ""; Check { key: "timelineLiveRipple"; text: qsTr("Dynamic timeline updates during ripple trims (off: the ripple applies on release)") } }
                     Note { text: qsTr("Ripple trims move sync-locked tracks along. A clip on such a track that straddles the trim point is shifted with the first option, or cut at the trim point with the second; with neither it stays and limits the trim.") }
                     Row2 { label: ""; Check { key: "trimLoopFromPlayhead"; text: qsTr("Playhead position determines trim monitor loop playback") } }
                 }

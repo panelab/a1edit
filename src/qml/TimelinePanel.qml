@@ -119,6 +119,8 @@ Item {
     property var dragIds: []
     property string dragMode: ""
     property real dragFrames: 0
+    // Live Ripple Edit: {clip id: true} for the clips a ripple trim drags along.
+    property var rippleFollowers: ({})
     // What the Program Monitor's Timecode Overlay During Edit shows: set
     // while a clip edit runs, only when the frame count changes.
     readonly property var editFeedback: {
@@ -319,6 +321,8 @@ Item {
     }
     function resetDrag() {
         snapLineFrame = -1
+        if (Object.keys(rippleFollowers).length > 0)
+            rippleFollowers = ({})
         dragIds = []
         dragMode = ""
         dragFrames = 0

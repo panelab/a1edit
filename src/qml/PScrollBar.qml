@@ -19,8 +19,8 @@ ScrollBar {
         radius: Math.min(width, height) / 2
         color: bar.pressed ? Style.gray(0.62) : bar.lit ? Style.gray(0.52) : Style.gray(0.38)
         opacity: bar.policy === ScrollBar.AlwaysOn || bar.size < 1 ? 1 : 0
-        Behavior on implicitWidth { NumberAnimation { duration: 90 } }
-        Behavior on implicitHeight { NumberAnimation { duration: 90 } }
+        Behavior on implicitWidth { NumberAnimation { duration: Style.motion(90) } }
+        Behavior on implicitHeight { NumberAnimation { duration: Style.motion(90) } }
     }
     background: Rectangle {
         color: bar.lit ? Qt.alpha(Style.gray(0.5), 0.10) : "transparent"

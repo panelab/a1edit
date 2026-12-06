@@ -3,6 +3,7 @@
 #include "compositor.h"
 #include "timelinestate.h"
 
+#include <QJsonObject>
 #include <QObject>
 #include <QVariantList>
 #include <atomic>
@@ -21,6 +22,11 @@ class Exporter : public QObject {
     Q_PROPERTY(QVariantList presets READ presets CONSTANT)
     Q_PROPERTY(QVariantList queue READ queue NOTIFY queueChanged)
     Q_PROPERTY(QVariantList userPresets READ userPresets NOTIFY userPresetsChanged)
+    Q_PROPERTY(bool c2paAvailable READ c2paAvailable CONSTANT) // c2patool found at start
+    // Media Encoder's queue end actions: "none", "openFolder", "copy" (the
+    // outputs to afterQueueFolder) or "shutdown".
+    Q_PROPERTY(QString afterQueue READ afterQueue WRITE setAfterQueue NOTIFY afterQueueChanged)
+    Q_PROPERTY(QString afterQueueFolder READ afterQueueFolder WRITE setAfterQueueFolder NOTIFY afterQueueChanged)
 
 public:
     struct Preset {
@@ -93,17 +99,35 @@ public:
         QString imageOverlay;
         QString imagePosition = "bottomRight";
         double imageSize = 15;    // percent of the frame width
+        // Absolute Sizing: the image `imagePixels` wide (output pixels;
+        // 0 its own width) instead of a percent of the frame.
+        bool imageAbsolute = false;
+        int imagePixels = 0;
         double imageOpacity = 100;
         int imageOffsetX = 0, imageOffsetY = 0;
+        // Text Overlay: on while nameOverlay (the Custom Text) isn't empty.
+        // nameFormat picks what it shows: custom, prefixSuffix,
+        // source, sourceNoExt (the topmost clip's file at each frame), output,
+        // outputNoExt; the prefix and suffix go either side of it.
         QString nameOverlay;
+        QString nameFormat = "custom";
+        QString namePrefix, nameSuffix;
         QString namePosition = "bottom";
         double nameSize = 5;      // percent of the frame height
         double nameOpacity = 100;
+        int nameOffsetX = 0, nameOffsetY = 0;
         bool timecodeOverlay = false;
         QString timecodePosition = "bottomLeft";
         double timecodeSize = 5;
         double timecodeOpacity = 100;
-        QString timecodeSource = "sequence"; // sequence, or output (from the start timecode)
+        // sequence, output (from the start timecode), or media (the topmost
+        // clip's own source timecode)
+        QString timecodeSource = "sequence";
+        QString timecodeFormat = "timecode"; // timecode, or frames (a frame count)
+        int timecodeOffsetX = 0, timecodeOffsetY = 0;
+        // The output file name the Text Overlay shows when that differs from
+        // the path written (the dialog's preview); not saved.
+        QString outputNameHint;
         double tuneSeconds = 0;   // Time Tuner: the output's length, within 10% of the source
         bool videoLimiter = false;
         double limiterLevel = 100; // percent of white, 100 to 109
@@ -132,6 +156,19 @@ public:
         bool smartRender = true;
         bool useProxies = false;
         bool importIntoProject = false;
+        // Audio description tracks (Track::description): left out of the
+        // main mix, the full mix with them written as a second audio stream
+        // flagged descriptive. Off: mixed in like any track.
+        bool audioDescription = true;
+        // Content Credentials (C2PA), signed by c2patool when it's on the
+        // PATH or beside A1Edit: a manifest naming A1Edit (and the author,
+        // when given) as the maker. Without a certificate and key of the
+        // user's own, c2patool's built-in test certificate signs it, which
+        // viewers show as untrusted.
+        bool contentCredentials = false;
+        QString credentialsAuthor;
+        QString credentialsCert; // PEM certificate chain
+        QString credentialsKey;  // PEM private key
         // Destinations > FTP: the finished export sent to a server as well
         // (by curl). The password is kept out of saved presets.
         bool ftp = false;
@@ -155,6 +192,7 @@ public:
         bool preferGpu = true;
         QString status = "waiting"; // waiting, running, done, failed
         QString message;
+        qint64 startedMs = 0, elapsedMs = 0; // wall clock, for the encode log
     };
 
     explicit Exporter(QObject *parent = nullptr);
@@ -176,6 +214,12 @@ public:
     static QStringList encodeArguments(const Preset &preset, const Settings &settings, int pass = 0,
                                        const QString &passLog = {});
     // The video filter chain after the rendered frames, empty for none.
+    // The Text Overlay's text for a frame whose topmost clip is `source`.
+    static QString overlayText(const Settings &settings, const QString &source, const QString &output);
+    // A media file's own timecode `seconds` into it: its start timecode
+    // (empty for 00:00:00:00) counted on at its rate; `frames` gives the
+    // frame number instead.
+    static QString mediaTimecode(const QString &startTimecode, double mediaFps, double seconds, bool frames);
     static QString videoFilters(const Preset &preset, const Settings &settings, QSize output, QSize rendered);
     // encoderInput false: the format the written stream decodes as, which
     // differs from the encoder's input for hardware ProRes (p210le in,
@@ -218,10 +262,39 @@ public:
     void setQueuePaused(bool paused) { m_queuePaused = paused; }
     Q_INVOKABLE void removeFromQueue(int index);
     Q_INVOKABLE void clearFinished();
+    // Another output of queued item `index` (Media Encoder's Add Output):
+    // the same source and range with another preset, next to the first
+    // output with the preset's extension. Returns the new item's index.
+    Q_INVOKABLE int addOutput(int index, const QString &presetId, const QVariantMap &settings, const QString &label = {});
+    // The encode log: a line per finished item (time, name, preset, output,
+    // result, duration, message). Kept in the app data folder.
+    static QString encodeLogPath();
+    Q_INVOKABLE QString encodeLogUrl() const;
+    Q_INVOKABLE QStringList encodeLog(int lines = 200) const;
+    Q_INVOKABLE void clearEncodeLog();
+    // Content Credentials: the c2patool found (empty: none), whether a
+    // format can carry them, the manifest written for an export, and the
+    // signing itself (the file at `path` replaced by the signed one).
+    static QString c2patool();
+    bool c2paAvailable() const { return !c2patool().isEmpty(); }
+    static bool credentialsFormat(const QString &extension);
+    static QJsonObject credentialsManifest(const Settings &settings, const QString &path);
+    static bool applyCredentials(const QString &path, const Settings &settings, QString *error);
+    // What c2patool reads back from a file (its JSON report), for tests and
+    // the Output summary.
+    static QJsonObject readCredentials(const QString &path);
+    // What "shutdown" runs on this system.
+    static QStringList shutdownCommand();
+    QString afterQueue() const { return m_afterQueue; }
+    void setAfterQueue(const QString &action);
+    QString afterQueueFolder() const { return m_afterQueueFolder; }
+    void setAfterQueueFolder(const QString &folder);
 
     // Export presets of the user's own: {name, presetId, settings}.
     Q_INVOKABLE bool savePreset(const QString &name, const QString &presetId, const QVariantMap &settings);
     Q_INVOKABLE bool deletePreset(const QString &name);
+    // Preset Manager groups: a user preset's group ("" for none).
+    Q_INVOKABLE bool setPresetGroup(const QString &name, const QString &group);
     Q_INVOKABLE QString importPreset(const QString &path); // the preset's name, or empty
     Q_INVOKABLE bool exportPreset(const QString &name, const QString &path) const;
     static QString presetFolder();
@@ -270,6 +343,11 @@ signals:
     // An export asked to land in the Project panel when done.
     void importRequested(const QString &path);
     void previewReady(const QString &url);
+    void afterQueueChanged();
+    // The queue ended and its end action wants a folder shown.
+    void revealRequested(const QString &folder);
+    // The end action ran: what it did, for a toast.
+    void afterQueueDone(const QString &message);
 
 private:
     // run() without the destinations: the render and encode alone.
@@ -281,6 +359,8 @@ private:
                            const std::function<bool(double)> &progress, QString *error, bool preferGpu,
                            const RenderOptions &options, QString *renderer, const Settings &settings);
     void runJob(int index);
+    void queueEnded();
+    void logJob(const Job &job);
 
     SequenceSet m_scene;
     RenderOptions m_options;
@@ -295,4 +375,7 @@ private:
     std::atomic<bool> m_queueRunning{false};
     int m_current = -1;
     int m_previewSerial = 0;
+    QString m_afterQueue = "none";
+    QString m_afterQueueFolder;
+    QStringList m_queueOutputs; // written by this run of the queue
 };

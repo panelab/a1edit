@@ -1056,6 +1056,60 @@ bool Timeline::remapMedia(const QHash<QString, QString> &moves, bool undoable)
     return true;
 }
 
+bool Timeline::lacksChannels(const Clip &clip, int channels)
+{
+    if (clip.video || clip.kind != "media")
+        return false;
+    if (channels <= 0)
+        return true;
+    if (clip.channels >= Clip::PairChannel)
+        return 2 * (clip.channels - Clip::PairChannel) + 2 > channels;
+    if (clip.channels >= Clip::PickChannel)
+        return clip.channels - Clip::PickChannel + 1 > channels;
+    if (clip.channels == Clip::Surround51)
+        return channels < 6;
+    // Right only and swapped need a second channel; stereo, left and the
+    // mono mix play from one.
+    return (clip.channels == 2 || clip.channels == 4) && channels < 2;
+}
+
+int Timeline::orphanedAudioClips(const QString &path, int channels) const
+{
+    int count = 0;
+    for (const SequenceEntry &entry : library())
+        for (const Clip &clip : entry.state.clips)
+            count += clip.path == path && lacksChannels(clip, channels) ? 1 : 0;
+    return count;
+}
+
+bool Timeline::remapMediaChannels(const QString &from, const QString &to, int channels, const QString &orphans)
+{
+    QVector<SequenceEntry> next = library();
+    bool changed = false;
+    for (SequenceEntry &entry : next) {
+        QSet<int> removed;
+        for (Clip &clip : entry.state.clips) {
+            if (clip.kind != "media" || clip.path != from)
+                continue;
+            if (lacksChannels(clip, channels)) {
+                if (orphans == "remove")
+                    removed.insert(clip.id);
+                else
+                    clip.enabled = false;
+            }
+            clip.path = to;
+            if (!clip.video)
+                clip.sourceChannels = channels;
+            changed = true;
+        }
+        if (!removed.isEmpty())
+            entry.state.remove(QList<int>(removed.cbegin(), removed.cend()), false);
+    }
+    if (!changed)
+        return false;
+    return editLibrary(tr("Link Media"), next, m_active);
+}
+
 void Timeline::updateSourceLength(const QString &path, qint64 durationUs)
 {
     QVector<SequenceEntry> next = library();
@@ -1391,7 +1445,7 @@ QVariantList Timeline::tracks() const
                                      return true;
                                  }()},
                                 {"automation", t.automation}, {"output", t.output}, {"effectCount", int(t.effects.size())},
-                                {"safe", t.safe}, {"frozen", !t.frozen.isEmpty()},
+                                {"safe", t.safe}, {"frozen", !t.frozen.isEmpty()}, {"description", t.description},
                                 {"effectNames", [&t] {
                                      QStringList names;
                                      for (const Effect &e : t.effects)
@@ -2668,6 +2722,32 @@ bool Timeline::trimClip(int id, bool head, qint64 delta, bool ripple)
     });
 }
 
+QVariantMap Timeline::rippleFollowers(int id, bool head) const
+{
+    QVariantMap followers;
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return followers;
+    QHash<int, qint64> before;
+    before.reserve(m_state.clips.size());
+    for (const Clip &c : m_state.clips)
+        before.insert(c.id, c.start);
+    // A frame each way: the edge may have no room to grow, or no room to shrink.
+    for (const qint64 delta : {qint64(head ? 1 : -1), qint64(head ? -1 : 1)}) {
+        TimelineState trial = m_state;
+        if (!m_linkedSelection)
+            if (Clip *c = trial.find(id))
+                c->link = 0;
+        if (!trial.trim(id, head, delta, true))
+            continue;
+        for (const Clip &c : std::as_const(trial.clips))
+            if (c.id != id && before.contains(c.id) && before.value(c.id) != c.start)
+                followers.insert(QString::number(c.id), true);
+        break;
+    }
+    return followers;
+}
+
 bool Timeline::trimAudioToSample(int id, bool head, double sourceSec)
 {
     const Clip *clip = m_state.find(id);
@@ -3267,6 +3347,21 @@ qint64 Timeline::transitionLead(int id, bool head) const
 {
     const Clip *clip = m_state.find(id);
     return clip ? ::transitionLead(*clip, head) : 0;
+}
+
+QVariantMap Timeline::transitionShortfall(int id, bool head) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return {{"start", 0}, {"end", 0}};
+    const Clip *outgoing = head ? m_state.adjacentBefore(*clip) : clip;
+    const Clip *incoming = head ? clip : m_state.adjacentAfter(*clip);
+    if (!outgoing || !incoming)
+        return {{"start", 0}, {"end", 0}}; // a fade within the clip needs no handles
+    const qint64 frames = qMin(head ? clip->transIn : clip->transOut, clip->duration);
+    const qint64 lead = ::transitionLead(*clip, head);
+    return {{"start", qMax<qint64>(0, lead - m_state.roomBefore(*incoming))},
+            {"end", qMax<qint64>(0, frames - lead - m_state.roomAfter(*outgoing))}};
 }
 
 bool Timeline::removeTransitions()

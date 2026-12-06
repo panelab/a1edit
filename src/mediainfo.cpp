@@ -149,6 +149,19 @@ static MediaInfo finishProbe(MediaInfo info)
     return info;
 }
 
+QString MediaInfo::timecodeFromSamples(qint64 samples, int sampleRate, double fps)
+{
+    if (samples < 0 || sampleRate <= 0)
+        return {};
+    const int nominal = qMax(1, int(std::lround(fps)));
+    // Whole seconds of wall clock, then the frames into the last one.
+    const qint64 whole = samples / sampleRate;
+    const qint64 frames = whole * nominal + (samples % sampleRate) * nominal / sampleRate;
+    const qint64 seconds = frames / nominal;
+    return QString("%1:%2:%3:%4").arg(seconds / 3600 % 24, 2, 10, QChar('0')).arg(seconds / 60 % 60, 2, 10, QChar('0'))
+        .arg(seconds % 60, 2, 10, QChar('0')).arg(frames % nominal, 2, 10, QChar('0'));
+}
+
 MediaInfo MediaInfo::probe(const QString &path)
 {
     MediaInfo info;
@@ -253,6 +266,14 @@ MediaInfo MediaInfo::probe(const QString &path)
     if (info.startTimecode.isEmpty())
         if (const AVDictionaryEntry *tc = av_dict_get(format->metadata, "timecode", nullptr, 0))
             info.startTimecode = QString::fromUtf8(tc->value);
+    // Broadcast WAV: the bext chunk's time reference, in samples since midnight.
+    if (info.startTimecode.isEmpty() && audio >= 0)
+        if (const AVDictionaryEntry *ref = av_dict_get(format->metadata, "time_reference", nullptr, 0)) {
+            const qint64 samples = QByteArray(ref->value).toLongLong();
+            if (samples > 0)
+                info.startTimecode = timecodeFromSamples(samples, format->streams[audio]->codecpar->sample_rate,
+                                                         double(indeterminateNum) / qMax(1, int(indeterminateDen)));
+        }
 
     if (video >= 0) {
         const AVStream *stream = format->streams[video];
@@ -297,7 +318,7 @@ MediaInfo MediaInfo::probe(const QString &path)
         info.hdr = par->color_trc == AVCOL_TRC_SMPTE2084 ? QStringLiteral("PQ")
                  : par->color_trc == AVCOL_TRC_ARIB_STD_B67 ? QStringLiteral("HLG") : QString();
         const QString demuxer = QString::fromUtf8(format->iformat->name);
-        info.isStill = demuxer.startsWith("image2") || demuxer.endsWith("_pipe") || stream->nb_frames == 1;
+        info.isStill = demuxer.startsWith("image2") || demuxer.endsWith("_pipe") || demuxer == "ico" || stream->nb_frames == 1;
         // Photos say their orientation in EXIF rather than a display matrix.
         int rotation = ff::displayRotation(stream);
         if (rotation == 0 && info.isStill)
