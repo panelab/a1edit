@@ -1334,7 +1334,7 @@ Item {
                             objectName: "trimApplyTransitions"
                             icon: "transition"
                             tip: qsTr("Apply Default Transitions")
-                            onClicked: timeline.addTransition(trimView.point.frame >= 0 ? trimView.point.frame : program.position, true, true, "", Ui.transitionFrames(true))
+                            onClicked: timeline.addTransition(trimView.point.frame >= 0 ? trimView.point.frame : program.position, true, true, "", Ui.transitionFrames(true), false)
                         }
                         Text { text: timeline.timecode(trimView.point.frame || 0); color: Style.accent; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
                         IconButton { icon: "close"; tip: qsTr("Leave Trim Mode (Shift+T)"); onClicked: Ui.trimMode = false }

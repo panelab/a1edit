@@ -1,4 +1,5 @@
 #include "timeline.h"
+#include <QCoreApplication>
 #include "transitions.h"
 #include "fx_modern.h"
 #include "ofxhost.h"
@@ -3394,11 +3395,11 @@ bool Timeline::liftInOut(bool extract)
     return done;
 }
 
-bool Timeline::addTransition(qint64 frame, bool video, bool audio, const QString &type, qint64 frames)
+bool Timeline::addTransition(qint64 frame, bool video, bool audio, const QString &type, qint64 frames, bool useSelection)
 {
     const qint64 length = frames > 0 ? frames : qMax<qint64>(2, std::llround(m_state.fps()));
     QList<int> candidates;
-    if (!m_selection.isEmpty()) {
+    if (useSelection && !m_selection.isEmpty()) {
         candidates = QList<int>(m_selection.begin(), m_selection.end());
     } else {
         QList<int> tracks;
@@ -3421,7 +3422,7 @@ bool Timeline::addTransition(qint64 frame, bool video, bool audio, const QString
                 candidates.append(best);
         }
     }
-    const bool picked = !m_selection.isEmpty();
+    const bool picked = useSelection && !m_selection.isEmpty();
     const bool done = edit(tr("Add Transition"), [&](TimelineState &state) {
         for (const int id : candidates) {
             const Clip *clip = state.find(id);
@@ -3535,20 +3536,22 @@ QVariantList Timeline::transitionSettings(const QString &type) const
     return transitions::settingsFor(type);
 }
 
-QString Timeline::transitionPreview(int id, bool head, double at, bool actual) const
+namespace {
+// One transition preview frame as a PNG data URL, from `scene` (a copy),
+// with `compositor` (whose decoders may stay open between calls).
+QString renderTransitionPreview(Compositor *compositor, SequenceSet scene, int id, bool head, double at)
 {
-    const Clip *clip = m_state.find(id);
+    TimelineState &state = scene.sequences[scene.root];
+    const Clip *clip = state.find(id);
     if (!clip || !clip->video)
         return {};
     const QString type = head ? clip->transInType : clip->transOutType;
     const QVariantMap settings = head ? clip->transInSettings : clip->transOutSettings;
-    const QSize size(160, qMax(1, int(std::lround(160.0 * m_state.height / qMax(1, m_state.width)))));
+    const QSize size(160, qMax(1, int(std::lround(160.0 * state.height / qMax(1, state.width)))));
     QImage from, to;
-    if (actual) {
+    if (compositor) {
         // The clips' own pictures: the transition made a two-sided one for
         // the moment, so the compositor hands both sides over separately.
-        SequenceSet scene = this->scene();
-        TimelineState &state = scene.sequences[scene.root];
         if (Clip *copy = state.find(id)) {
             (head ? copy->transInType : copy->transOutType) = "nonAdditive";
             const Clip *neighbor = head ? state.adjacentBefore(*copy) : state.adjacentAfter(*copy);
@@ -3558,8 +3561,7 @@ QString Timeline::transitionPreview(int id, bool head, double at, bool actual) c
             const qint64 lead = neighbor ? ::transitionLead(*copy, head) : head ? 0 : length;
             const qint64 start = head ? copy->start - lead : copy->end() - lead;
             const qint64 frame = start + qBound<qint64>(0, std::llround(at * (length - 1)), length - 1);
-            Compositor compositor(RenderOptions{false});
-            const FrameLayers layers = compositor.layers(scene, frame, double(size.width()) / qMax(1, state.width));
+            const FrameLayers layers = compositor->layers(scene, frame, double(size.width()) / qMax(1, state.width));
             for (const Layer &layer : layers.layers)
                 if (layer.kind == Layer::Transition && layer.from && layer.to) {
                     from = Compositor::flatten(*layer.from, size);
@@ -3577,6 +3579,80 @@ QString Timeline::transitionPreview(int id, bool head, double at, bool actual) c
     buffer.open(QIODevice::WriteOnly);
     image.save(&buffer, "PNG");
     return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64());
+}
+
+// The worker behind requestTransitionPreview(): one thread, one compositor
+// that keeps its decoders, and only the newest requests waiting (the last
+// few distinct ones: Effect Controls asks for its A and B pictures at once).
+struct PreviewRequest {
+    SequenceSet scene;
+    int id = 0;
+    bool head = false;
+    double at = 0;
+};
+struct PreviewWorker {
+    QMutex mutex;
+    bool running = false;
+    QList<PreviewRequest> pending;
+    std::unique_ptr<Compositor> compositor;
+};
+PreviewWorker &previewWorker()
+{
+    static PreviewWorker worker;
+    return worker;
+}
+} // namespace
+
+QString Timeline::transitionPreview(int id, bool head, double at, bool actual) const
+{
+    Compositor compositor(RenderOptions{false});
+    return renderTransitionPreview(actual ? &compositor : nullptr, scene(), id, head, at);
+}
+
+void Timeline::requestTransitionPreview(int id, bool head, double at)
+{
+    PreviewWorker &worker = previewWorker();
+    {
+        QMutexLocker lock(&worker.mutex);
+        // A newer ask for the same picture replaces the older one; at most
+        // four wait.
+        for (int i = int(worker.pending.size()) - 1; i >= 0; --i)
+            if (worker.pending[i].id == id && worker.pending[i].head == head
+                && (std::abs(worker.pending[i].at - at) < 1e-9 || (at > 0 && at < 1 && worker.pending[i].at > 0 && worker.pending[i].at < 1)))
+                worker.pending.removeAt(i);
+        worker.pending.append({scene(), id, head, at});
+        while (worker.pending.size() > 4)
+            worker.pending.removeFirst();
+        if (worker.running)
+            return; // the running one picks these up when it's done
+        worker.running = true;
+    }
+    QPointer<Timeline> self(this);
+    QThread *thread = QThread::create([self, &worker] {
+        for (;;) {
+            PreviewRequest request;
+            {
+                QMutexLocker lock(&worker.mutex);
+                if (worker.pending.isEmpty()) {
+                    worker.running = false;
+                    return;
+                }
+                request = worker.pending.takeFirst();
+            }
+            if (!worker.compositor)
+                worker.compositor = std::make_unique<Compositor>(RenderOptions{false});
+            const QString url = renderTransitionPreview(worker.compositor.get(), request.scene, request.id, request.head, request.at);
+            const int id = request.id;
+            const bool head = request.head;
+            const double at = request.at;
+            QMetaObject::invokeMethod(qApp, [self, id, head, at, url] {
+                if (self)
+                    emit self->transitionPreviewReady(id, head, at, url);
+            }, Qt::QueuedConnection);
+        }
+    });
+    QObject::connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    thread->start(QThread::LowPriority);
 }
 
 QImage Timeline::builtInPreview(const QString &type, bool transition, double at, QSize size)

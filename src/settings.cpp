@@ -468,6 +468,8 @@ QVariantMap Settings::defaults()
         {"mediaXmpLinking", false},
         {"mediaShowIxml", false},
         {"mediaProxyPrompt", true}, // offer proxies on importing long-GOP files
+        {"mediaProxyPromptCost", 150}, // MediaPool::seekCost above which to offer them
+        {"mediaProxyPromptSeconds", 15}, // and only for files at least this long
         {"mediaIncludeCaptions", true},
         {"mediaEnableProxies", false},
         {"mediaAllowDuplicates", false},
