@@ -36,6 +36,20 @@ struct ToneMap {
     bool operator==(const ToneMap &) const = default;
 };
 void toSdr(float rgb[3], int transfer, const ToneMap &map = {});
+// HDR timelines. A sequence's working color space as a transfer: 0 for
+// Rec. 709 (and anything else SDR), 1 PQ, 2 HLG.
+int workingTransfer(const QString &workingColorSpace);
+// Linear Rec. 2020 light in nits to PQ or HLG (HLG's inverse OOTF for a
+// 1000 nit display), and back. The same math as fx.frag's.
+void encodeHdr(float rgb[3], int transfer);
+void decodeHdr(float rgb[3], int transfer);
+// An SDR Rec. 709 color (0..1, BT.1886) as an HDR signal: white at
+// `white` nits (HDR Graphics White), Rec. 2020 primaries.
+void sdrToHdr(float rgb[3], int transfer, float white);
+// A 16-bit RGBA picture (QImage::Format_RGBA64, straight alpha) from SDR
+// to `transfer`, in place:
+// the software path's frames for an HDR export of an HDR sequence.
+void sdrImageToHdr(uchar *rgba64, qsizetype pixels, int transfer, float white);
 }
 
 // A decoded picture ready for the GPU: 8-bit YUV 4:2:0 planes, NV12 (from

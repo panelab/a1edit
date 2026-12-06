@@ -164,6 +164,15 @@ struct FrameLayers {
     // Composite in Linear Color: the layers mix in linear light (the GPU
     // renderer; the software one mixes as they are).
     bool linear = false;
+    // The sequence's working space (A1 HDR timelines): 0 Rec. 709, or the
+    // HDR transfer its layers composite in (VideoFrame::Pq, Hlg), with
+    // Rec. 2020 primaries and SDR white at HDR Graphics White. The GPU
+    // renderer converts every source into it and the result to `output`:
+    // 0 SDR for the monitors (tone-mapped by toneMap), or an HDR transfer
+    // for an HDR export. The software renderer composites SDR either way.
+    int working = 0;
+    int output = 0;
+    hdr::ToneMap toneMap;
     // Before/After compare (Player): the same frame with the compared
     // effects off, set only while the monitor compares.
     std::shared_ptr<FrameLayers> before;
