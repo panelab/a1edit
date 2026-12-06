@@ -67,14 +67,14 @@ PDialog {
         width: parent.width
         spacing: 10
         Text { text: qsTr("Frame Rate"); color: Style.textDim; font.pixelSize: Style.small; font.weight: Font.DemiBold }
-        PCheckBox {
+        PRadio {
             text: qsTr("Use Frame Rate from File: %1 fps").arg(dialog.nativeRate ? dialog.nativeRate.toFixed(3).replace(/\.?0+$/, "") : "?")
-            checked: !dialog.assume
-            onToggled: dialog.assume = !checked
+            source: () => !dialog.assume
+            onClicked: dialog.assume = false
         }
         RowLayout {
             spacing: 8
-            PCheckBox { text: qsTr("Assume this frame rate:"); checked: dialog.assume; onToggled: dialog.assume = checked }
+            PRadio { text: qsTr("Assume this frame rate:"); source: () => dialog.assume; onClicked: dialog.assume = true }
             PTextField {
                 id: rateField
                 enabled: dialog.assume
@@ -99,19 +99,19 @@ PDialog {
         }
 
         Text { Layout.topMargin: 6; text: qsTr("Pixel Aspect Ratio"); color: Style.textDim; font.pixelSize: Style.small; font.weight: Font.DemiBold }
-        PCheckBox {
+        PRadio {
             enabled: dialog.info.hasVideo === true || dialog.info.isStill === true
             text: qsTr("Use Pixel Aspect Ratio from File: %1").arg(Number(dialog.info.nativePixelAspect || 1).toFixed(4))
-            checked: !dialog.conformAspect
-            onToggled: dialog.conformAspect = !checked
+            source: () => !dialog.conformAspect
+            onClicked: dialog.conformAspect = false
         }
         RowLayout {
             spacing: 8
-            PCheckBox {
+            PRadio {
                 enabled: dialog.info.hasVideo === true || dialog.info.isStill === true
                 text: qsTr("Conform to:")
-                checked: dialog.conformAspect
-                onToggled: dialog.conformAspect = checked
+                source: () => dialog.conformAspect
+                onClicked: dialog.conformAspect = true
             }
             PComboBox {
                 id: aspectBox
@@ -123,19 +123,19 @@ PDialog {
         }
 
         Text { Layout.topMargin: 6; text: qsTr("Field Order"); color: Style.textDim; font.pixelSize: Style.small; font.weight: Font.DemiBold }
-        PCheckBox {
+        PRadio {
             enabled: dialog.info.hasVideo === true
             text: qsTr("Use Field Order from File: %1").arg(dialog.fieldName(dialog.info.nativeFieldOrder || "none"))
-            checked: !dialog.conformFields
-            onToggled: dialog.conformFields = !checked
+            source: () => !dialog.conformFields
+            onClicked: dialog.conformFields = false
         }
         RowLayout {
             spacing: 8
-            PCheckBox {
+            PRadio {
                 enabled: dialog.info.hasVideo === true
                 text: qsTr("Conform to:")
-                checked: dialog.conformFields
-                onToggled: dialog.conformFields = checked
+                source: () => dialog.conformFields
+                onClicked: dialog.conformFields = true
             }
             PComboBox {
                 id: fieldBox
@@ -158,7 +158,13 @@ PDialog {
     // sequence, since their size comes from the file's display size.
     function apply() {
         if (assume) {
-            const r = rateFraction(parseFloat(rateField.text) || nativeRate)
+            // Only a rate in range (a rejected 500 or 0.5 was used anyway).
+            const typed = Number(rateField.text.trim().replace(",", "."))
+            if (isNaN(typed) || typed < 1 || typed > 240) {
+                Ui.toast(qsTr("The frame rate has to be between 1 and 240 fps."))
+                return false
+            }
+            const r = rateFraction(typed)
             mediaPool.interpret(paths, r[0], r[1])
         } else {
             mediaPool.interpret(paths, 0, 1)
@@ -174,8 +180,8 @@ PDialog {
             text: qsTr("OK")
             primary: true
             onClicked: {
-                dialog.apply()
-                dialog.close()
+                if (dialog.apply() !== false)
+                    dialog.close()
             }
         }
     ]

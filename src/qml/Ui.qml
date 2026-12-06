@@ -452,6 +452,7 @@ QtObject {
     property string dragPanel: ""   // the tab being dragged to another frame
     // Keyframes picked in Effect Controls: [{clipId, index, type, key, frame, value, interpolation}],
     // and the last ones copied: [{type, index, key, offset, value, interpolation}].
+    property var dialogSizes: ({}) // resizable dialogs' last sizes, by title (PDialog)
     property var selectedKeys: []
     // The same as a lookup ("clip:index:key:frame"), made once per change:
     // every key dot asks isKeySelected, which scanned the whole list.

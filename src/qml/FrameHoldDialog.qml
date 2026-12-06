@@ -34,6 +34,8 @@ PDialog {
         choiceBox.currentIndex = 0
         sourceField.text = timeline.timecode(Math.round(clip.holdAt >= 0 ? clip.holdAt : clip.inPoint))
         open()
+        // The one value it is for has the keyboard at once.
+        Qt.callLater(() => { sourceField.forceActiveFocus(); sourceField.selectAll() })
     }
     GridLayout {
         width: parent.width

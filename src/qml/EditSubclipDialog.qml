@@ -42,6 +42,8 @@ PDialog {
         startField.text = toTimecode(found.inUs)
         endField.text = toTimecode(found.outUs)
         open()
+        // The one value it is for has the keyboard at once.
+        Qt.callLater(() => { startField.forceActiveFocus(); startField.selectAll() })
     }
     // Shown in the dialog (a toast drew behind it in the main window), and
     // the master clip's length checked too.
