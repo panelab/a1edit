@@ -2970,6 +2970,60 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         // Crawl left moves sideways.
         clip->effect("roll")->params["mode"] = Param{1, {}};
         QVERIFY(Compositor::rollOffset(*clip, 0, 0, frame).x() > Compositor::rollOffset(*clip, 100, 0, frame).x());
+
+        // Speed: the travel over the time between preroll and postroll, in
+        // pixels a second; setting it sets the graphic's length.
+        Timeline timeline;
+        timeline.setSequenceFormat(1920, 1080, 30, 1);
+        const int credits = timeline.addTitle(0, "Credits", 300);
+        QCOMPARE(timeline.rollSpeed(credits), 0.0);
+        QVERIFY(timeline.addEffect({credits}, "roll"));
+        const double distance = Compositor::rollDistance(*timeline.state().find(credits), 0, QSizeF(1920, 1080));
+        QVERIFY(distance > 1080);
+        QVERIFY(std::abs(timeline.rollSpeed(credits) - distance / 10) < 0.01);
+        QVERIFY(timeline.setRollSpeed(credits, distance / 5)); // twice as fast: half as long
+        QCOMPARE(timeline.state().find(credits)->duration, qint64(150));
+        QVERIFY(std::abs(timeline.rollSpeed(credits) - distance / 5) < 1);
+
+        // Soften: a tall graphic filling the frame mid-roll fades at the
+        // top and bottom edges, not in the middle.
+        TimelineState tall = TimelineState::makeDefault();
+        tall.setFormat(320, 180, 30, 1);
+        const int board = tall.placeTitle(0, 0, 100, "x");
+        Clip *bc = tall.find(board);
+        for (Effect &e : bc->effects)
+            if (e.type == "text")
+                e.enabled = false;
+        Effect panel = effects::make("shape");
+        panel.params["width"].value = 400;
+        panel.params["height"].value = 2000;
+        bc->effects.insert(0, panel);
+        bc->effects.append(effects::make("roll"));
+        Compositor compositor(RenderOptions{false});
+        auto edgeAndMiddle = [&]() {
+            const QImage img = Compositor::flatten(compositor.layers(tall, 50, 1.0), QSize(320, 180));
+            return std::pair{qGray(img.pixel(160, 1)), qGray(img.pixel(160, 90))};
+        };
+        const auto [hardEdge, hardMiddle] = edgeAndMiddle();
+        QVERIFY2(hardEdge > 60 && std::abs(hardEdge - hardMiddle) < 4, qPrintable(QString("%1 %2").arg(hardEdge).arg(hardMiddle)));
+        bc->effect("roll")->params["soften"] = Param{20, {}};
+        const auto [softEdge, softMiddle] = edgeAndMiddle();
+        QVERIFY2(softEdge < hardEdge / 2 && std::abs(softMiddle - hardMiddle) < 4, qPrintable(QString("%1 %2").arg(softEdge).arg(softMiddle)));
+        // 1080p: the cost of Soften per frame (its box moves every frame).
+        tall.setFormat(1920, 1080, 30, 1);
+        auto perFrame = [&](double soften) {
+            bc->effect("roll")->params["soften"] = Param{soften, {}};
+            double best = 1e9;
+            for (int f = 40; f < 46; ++f) {
+                QElapsedTimer t;
+                t.start();
+                Compositor::flatten(compositor.layers(tall, f, 1.0), QSize(1920, 1080));
+                best = std::min(best, t.nsecsElapsed() / 1e6);
+            }
+            return best;
+        };
+        const double plain = perFrame(0), soft = perFrame(20);
+        qInfo() << "roll frame 1080p, software: plain" << plain << "ms, soften" << soft << "ms";
     }
 
     void dropFrameTimecode()
