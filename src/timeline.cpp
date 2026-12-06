@@ -7488,9 +7488,31 @@ QVariantMap Timeline::motionPath(int id) const
     for (const Keyframe &k : px.keys) times.append(k.time);
     for (const Keyframe &k : py.keys) if (!times.contains(k.time)) times.append(k.time);
     std::sort(times.begin(), times.end());
-    for (const double t : times)
-        keys.append(QVariantMap{{"frame", clip->frameAt(t)}, {"x", m_state.width / 2.0 + px.at(t)},
-                                {"y", m_state.height / 2.0 + py.at(t)}});
+    // A Bezier key (spatial) has its two path handles, in sequence pixels.
+    const auto keyIndex = [](const Param &p, double t) {
+        for (int i = 0; i < p.keys.size(); ++i)
+            if (std::abs(p.keys[i].time - t) < 0.5)
+                return i;
+        return -1;
+    };
+    for (const double t : times) {
+        const double x = m_state.width / 2.0 + px.at(t), y = m_state.height / 2.0 + py.at(t);
+        QVariantMap key{{"frame", clip->frameAt(t)}, {"x", x}, {"y", y}};
+        const int ix = keyIndex(px, t), iy = keyIndex(py, t);
+        if (ix >= 0 && iy >= 0 && (px.keys[ix].spatial == 3 || py.keys[iy].spatial == 3)) {
+            const auto side = [](const Param &p, int i, bool out) {
+                const Keyframe &k = p.keys[i];
+                const double a = p.autoSpatialOut(i);
+                return k.spatial == 3 ? (out ? k.spatialOut : k.spatialIn) : (out ? a : -a);
+            };
+            key["bezier"] = true;
+            key["inX"] = x + side(px, ix, false);
+            key["inY"] = y + side(py, iy, false);
+            key["outX"] = x + side(px, ix, true);
+            key["outY"] = y + side(py, iy, true);
+        }
+        keys.append(key);
+    }
     int index = 0;
     for (int i = 0; i < clip->effects.size(); ++i)
         if (clip->effects[i].type == "motion")

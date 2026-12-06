@@ -3010,9 +3010,12 @@ Item {
                         const k = p ? p.keys.find(k => Math.abs(k.frame - menu.frame) < 0.5) : null
                         return k || ({ interpolation: -1, spatial: -1 })
                     }
+                    // Both halves of the pair (and every picked key) as one step.
                     function setSpatial(kind) {
+                        timeline.beginGesture()
                         for (const k of targets)
                             timeline.setKeySpatial(k.clipId, k.index, k.key, k.frame, kind)
+                        timeline.endGesture()
                     }
                     PMenuItem { command: "edit.undo" }
                     PMenuSeparator {}
@@ -3049,6 +3052,8 @@ Item {
                         title: qsTr("Spatial Interpolation")
                         enabled: propertyRow.row.kind === "pair"
                         PMenuItem { text: qsTr("Linear"); checkable: true; checked: menu.current.spatial === 0; onTriggered: menu.setSpatial(0) }
+                        // Bezier: the motion path's handles at this key, set by hand.
+                        PMenuItem { objectName: "spatialBezier"; text: qsTr("Bezier"); checkable: true; checked: menu.current.spatial === 3; onTriggered: menu.setSpatial(3) }
                         PMenuItem { text: qsTr("Auto Bezier"); checkable: true; checked: menu.current.spatial === 1; onTriggered: menu.setSpatial(1) }
                         PMenuItem { text: qsTr("Continuous Bezier"); checkable: true; checked: menu.current.spatial === 2; onTriggered: menu.setSpatial(2) }
                     }

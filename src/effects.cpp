@@ -140,7 +140,7 @@ double Param::at(double time) const
         const double t = (time - a.time) / dt;
         // A curved motion path: a Catmull-Rom curve through the neighboring
         // keys' values, travelled at the pace the easing sets.
-        if (a.spatial >= 1 && a.outInfluence <= 0 && b.inInfluence <= 0) {
+        if ((a.spatial >= 1 || b.spatial == 3) && a.outInfluence <= 0 && b.inInfluence <= 0) {
             const double p0 = i > 0 ? keys[i - 1].value : a.value;
             const double p3 = i + 2 < keys.size() ? keys[i + 2].value : b.value;
             const double u = easedProgress(t, a.interpolation, b.interpolation), u2 = u * u, u3 = u2 * u;
@@ -159,6 +159,14 @@ double Param::at(double time) const
                 ma = limit(ma);
                 mb = limit(mb);
             }
+            // Bezier keys: their own handles (a Bezier control point a third
+            // of the tangent away); a linear key heads straight on.
+            if (a.spatial == 3)
+                ma = 3 * a.spatialOut;
+            else if (a.spatial == 0)
+                ma = b.value - a.value;
+            if (b.spatial == 3)
+                mb = -3 * b.spatialIn;
             return (2 * u3 - 3 * u2 + 1) * a.value + (u3 - 2 * u2 + u) * ma + (-2 * u3 + 3 * u2) * b.value + (u3 - u2) * mb;
         }
         // Everything else is one cubic Bezier per segment from the two
@@ -206,6 +214,13 @@ void Param::setKey(double time, double v, int interpolation)
     key.spatial = spatial;
     keys.append(key);
     std::sort(keys.begin(), keys.end(), [](const Keyframe &a, const Keyframe &b) { return a.time < b.time; });
+    // A new Bezier key gets handles along the path through its neighbours.
+    if (spatial == 3)
+        for (int i = 0; i < keys.size(); ++i)
+            if (keys[i].time == time) {
+                keys[i].spatialOut = autoSpatialOut(i);
+                keys[i].spatialIn = -keys[i].spatialOut;
+            }
 }
 
 bool Param::moveKey(double from, double to, double v)
@@ -245,7 +260,37 @@ bool Param::setSpatial(double time, int spatial)
 {
     for (Keyframe &key : keys)
         if (std::abs(key.time - time) < 0.5) {
-            key.spatial = qBound(0, spatial, 2);
+            const int was = key.spatial;
+            key.spatial = qBound(0, spatial, 3);
+            // Bezier starts from the curve it had, so the path doesn't jump.
+            if (key.spatial == 3 && was != 3) {
+                const int i = int(&key - keys.data());
+                key.spatialOut = autoSpatialOut(i);
+                key.spatialIn = -key.spatialOut;
+            }
+            return true;
+        }
+    return false;
+}
+
+double Param::autoSpatialOut(int i) const
+{
+    if (i < 0 || i >= keys.size() || keys.size() < 2)
+        return 0;
+    const double prev = i > 0 ? keys[i - 1].value : keys[i].value;
+    const double next = i + 1 < keys.size() ? keys[i + 1].value : keys[i].value;
+    return (next - prev) / 6;
+}
+
+bool Param::setSpatialHandles(double time, double in, double out)
+{
+    if (!std::isfinite(in) || !std::isfinite(out))
+        return false;
+    for (Keyframe &key : keys)
+        if (std::abs(key.time - time) < 0.5) {
+            key.spatial = 3;
+            key.spatialIn = in;
+            key.spatialOut = out;
             return true;
         }
     return false;
@@ -275,6 +320,8 @@ QJsonArray keyframeToJson(const Keyframe &key)
     QJsonArray array{key.time, key.value, key.interpolation};
     if (key.inInfluence > 0 || key.outInfluence > 0 || key.spatial != 0)
         array << key.inSpeed << key.inInfluence << key.outSpeed << key.outInfluence << key.spatial;
+    if (key.spatial == 3)
+        array << key.spatialIn << key.spatialOut;
     return array;
 }
 
@@ -291,7 +338,11 @@ bool keyframeFromJson(const QJsonArray &k, Keyframe &key)
             key.inInfluence = qBound(0.01, inInf, 1.0);
             key.outInfluence = qBound(0.01, outInf, 1.0);
         }
-        key.spatial = qBound(0, k.at(7).toInt(), 2);
+        key.spatial = qBound(0, k.at(7).toInt(), 3);
+        if (key.spatial == 3 && k.size() >= 10 && std::isfinite(k.at(8).toDouble()) && std::isfinite(k.at(9).toDouble())) {
+            key.spatialIn = k.at(8).toDouble();
+            key.spatialOut = k.at(9).toDouble();
+        }
     }
     return true;
 }

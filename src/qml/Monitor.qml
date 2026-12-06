@@ -1512,8 +1512,88 @@ Item {
                         ctx.fillStyle = "rgba(255,255,255,0.5)"
                         for (const p of pts)
                             ctx.fillRect(f.x + p.x * scx - 1, f.y + p.y * sc - 1, 2, 2)
+                        // Bezier keys' handles: a line through the key.
+                        ctx.strokeStyle = "rgba(255,255,255,0.85)"
+                        for (const k of motionPath.pathData.keys || []) {
+                            if (!k.bezier)
+                                continue
+                            const h = motionPath.handleDrag && Math.abs(motionPath.handleDrag.frame - k.frame) < 0.5 ? motionPath.handleDrag : k
+                            ctx.beginPath()
+                            ctx.moveTo(f.x + h.inX * scx, f.y + h.inY * sc)
+                            ctx.lineTo(f.x + k.x * scx, f.y + k.y * sc)
+                            ctx.lineTo(f.x + h.outX * scx, f.y + h.outY * sc)
+                            ctx.stroke()
+                        }
                     }
                 }
+                // A path handle being dragged: its key's handles as they'll be
+                // ({frame, inX, inY, outX, outY}), applied once a frame.
+                property var handleDrag: null
+                onHandleDragChanged: if (pathCanvas.visible) pathCanvas.requestPaint()
+                Repeater {
+                    model: motionPath.pathData.keys || []
+                    Item {
+                        id: handlePair
+                        required property var modelData
+                        visible: modelData.bezier === true
+                        Repeater {
+                            model: handlePair.visible ? ["in", "out"] : []
+                            Rectangle {
+                                id: handleKnob
+                                required property string modelData
+                                objectName: "motionHandle_" + modelData
+                                readonly property var key: handlePair.modelData
+                                readonly property var shown: motionPath.handleDrag && Math.abs(motionPath.handleDrag.frame - key.frame) < 0.5 ? motionPath.handleDrag : key
+                                readonly property real hx: modelData === "in" ? shown.inX : shown.outX
+                                readonly property real hy: modelData === "in" ? shown.inY : shown.outY
+                                x: motionPath.frame.x + hx * motionPath.sx - 4
+                                y: motionPath.frame.y + hy * motionPath.s - 4
+                                width: 8; height: 8; radius: 4
+                                color: "white"
+                                border.color: "#202020"
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -4
+                                    cursorShape: Qt.SizeAllCursor
+                                    preventStealing: true
+                                    property point start
+                                    property point from
+                                    onPressed: (event) => {
+                                        monitor.activate()
+                                        start = mapToItem(monitor, event.x, event.y)
+                                        from = Qt.point(handleKnob.hx, handleKnob.hy)
+                                        timeline.beginGesture()
+                                    }
+                                    onPositionChanged: (event) => {
+                                        if (!pressed)
+                                            return
+                                        const p = mapToItem(monitor, event.x, event.y)
+                                        const x = from.x + (p.x - start.x) / motionPath.sx, y = from.y + (p.y - start.y) / motionPath.s
+                                        const out = handleKnob.modelData === "out", broken = (event.modifiers & Qt.AltModifier) !== 0
+                                        motionPath.queueHandle(handleKnob.key.frame, out, x, y, broken)
+                                    }
+                                    onReleased: { motionPath.flushHandle(); timeline.endGesture() }
+                                    onCanceled: { motionPath.flushHandle(); timeline.endGesture() }
+                                }
+                            }
+                        }
+                    }
+                }
+                // Handle drags land at most once a frame.
+                property var pendingHandle: null
+                function queueHandle(frame, out, x, y, broken) {
+                    pendingHandle = { frame: frame, out: out, x: x, y: y, broken: broken }
+                    if (!handleTimer.running)
+                        handleTimer.start()
+                }
+                function flushHandle() {
+                    handleTimer.stop()
+                    const h = pendingHandle
+                    pendingHandle = null
+                    if (h)
+                        timeline.moveMotionHandle(overlay.clipId, h.frame, h.out, h.x, h.y, h.broken)
+                }
+                Timer { id: handleTimer; interval: 16; onTriggered: motionPath.flushHandle() }
                 Repeater {
                     model: motionPath.pathData.keys || []
                     Rectangle {
