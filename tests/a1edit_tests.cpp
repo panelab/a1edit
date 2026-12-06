@@ -13773,6 +13773,41 @@ private slots:
     // Color Mode's scope options: Min and Max levels found from the frame,
     // the nits scale, and the overlay, hue angle and reference white
     // options drawing without changing the plot.
+    // The Properties panel's Color section is the clip's first Adjust
+    // operation (a Style operation before it doesn't count); deleting it
+    // hands the section to the next Adjust.
+    void colorModePropertiesFirstAdjust()
+    {
+        Timeline timeline;
+        const int a = timeline.addSynthetic("bars", 0, 30, {}).first().toInt();
+        const QVariantList ids{a};
+        QVERIFY(timeline.addEffect(ids, "colorStyle"));
+        const int first = timeline.addColorAdjustment(a);
+        const int second = timeline.addColorAdjustment(a);
+        QVERIFY(first >= 0 && second > first);
+        QVERIFY(timeline.setParam(a, second, "saturation", 0.5, 0));
+        auto shown = [&](const QString &key) {
+            for (const QVariant &g : timeline.sharedProperties(ids, 0))
+                if (g.toMap().value("type") == "colorMode")
+                    for (const QVariant &p : g.toMap().value("params").toList())
+                        if (p.toMap().value("key") == key)
+                            return p.toMap().value("value").toDouble();
+            return -1.0;
+        };
+        auto value = [&](int index, const QString &key) {
+            return timeline.state().find(a)->effects[index].param(key, 0);
+        };
+        QCOMPARE(shown("saturation"), 1.0);   // Adjust 1's, not Adjust 2's 0.5
+        QVERIFY(timeline.setSharedProperty(ids, "colorMode", "contrast", 1.3, 0));
+        QCOMPARE(value(first, "contrast"), 1.3);
+        QCOMPARE(value(second, "contrast"), 1.0);
+        QVERIFY(timeline.removeEffect(a, first));
+        QCOMPARE(shown("saturation"), 0.5);   // Adjust 2 now
+        QVERIFY(timeline.setSharedProperty(ids, "colorMode", "exposure", 0.4, 0));
+        QCOMPARE(value(first, "exposure"), 0.4); // Adjust 2 moved into its place
+        QCOMPARE(timeline.state().find(a)->effects[first].strings.value("instanceName").toString(), QStringLiteral("Adjust 2"));
+    }
+
     void colorModeTextureScope()
     {
         // Left half flat gray, right half a fine checkerboard: the Texture
