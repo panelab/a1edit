@@ -3,6 +3,7 @@
 #include <QTimer>
 
 #include "audiopreview.h"
+#include "colorlut.h"
 #include "compositor.h"
 #include "exporter.h"
 
@@ -144,6 +145,38 @@ QByteArray PreviewCache::signature(const SequenceSet &scene, qint64 from, qint64
     for (const Track &track : state->tracks)
         tracks.append(track.video && !track.hidden);
     parts.append(tracks);
+    // What draws over every clip: the Sequence Style, Color Mode's custom
+    // groups, burned-in captions, the sequence's settings (working color
+    // space, tone mapping) and the app's color management.
+    {
+        QJsonArray style;
+        for (const Effect &effect : state->style.effects)
+            style.append(effectToJson(effect));
+        parts.append(QJsonObject{{"style", style}, {"styleEnabled", state->style.enabled}});
+        QJsonArray groups;
+        for (const TimelineState::ColorGroup &group : state->colorGroups) {
+            QJsonArray ops, members;
+            for (const Effect &effect : group.op.effects)
+                ops.append(effectToJson(effect));
+            for (const int member : group.members)
+                members.append(member);
+            groups.append(QJsonObject{{"ops", ops}, {"members", members}, {"enabled", group.op.enabled}});
+        }
+        parts.append(groups);
+        QJsonArray captions;
+        if (state->showCaptions) {
+            for (const Caption &caption : state->captions)
+                if (caption.end() > from && caption.start < to)
+                    captions.append(captionToJson(caption));
+            parts.append(captionStylesToJson(*state));
+            parts.append(captionTracksToJson(*state));
+        }
+        parts.append(QJsonObject{{"showCaptions", state->showCaptions}, {"captions", captions}});
+        parts.append(look.toJson());
+        const colorpipe::Options &color = colorpipe::options();
+        parts.append(QJsonArray{color.tetrahedral.load(), double(color.hdrWhite.load()), color.manageLog.load(), color.linearEffects.load(),
+                                color.passthrough.load()});
+    }
     QSet<int> nested;
     for (const Clip &clip : state->clips) {
         if (!visibleVideo(*state, clip))
@@ -298,9 +331,10 @@ void PreviewCache::setScene(const SequenceSet &scene)
 {
     if (!m_indexLoaded)
         loadIndex();
-    m_scene = scene;
     {
+        // Under the lock: render threads read the scene in lookup().
         QMutexLocker lock(&m_mutex);
+        m_scene = scene;
         m_validFresh = false;
     }
     // Re-signed once the edits pause, or every half second through a long
@@ -598,10 +632,6 @@ void PreviewCache::render(qint64 from, qint64 to, int minCost)
             }
             if (!ok)
                 break;
-            // Render audio when rendering video: the stretch's mix as well.
-            if (AudioPreviews::instance()->enabled()
-                && !AudioPreviews::instance()->render(scene, run.from, run.to, audioFolder, [this](double) { return !m_cancel.load(); }))
-                break;
             done += run.to - run.from;
             ++rendered;
             QMetaObject::invokeMethod(self, [self, run, key, path] {
@@ -624,6 +654,12 @@ void PreviewCache::render(qint64 from, qint64 to, int minCost)
                         self->m_barTimer->start();
                 }
             }, Qt::QueuedConnection);
+            // Render audio when rendering video: the stretch's mix as well
+            // (after the video is indexed, so a failed or canceled audio
+            // render doesn't orphan a finished video preview).
+            if (AudioPreviews::instance()->enabled()
+                && !AudioPreviews::instance()->render(scene, run.from, run.to, audioFolder, [this](double) { return !m_cancel.load(); }))
+                break;
         }
         QMetaObject::invokeMethod(self, [self, rendered, error] {
             if (!self)

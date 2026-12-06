@@ -733,6 +733,7 @@ void Player::playRange(qint64 from, qint64 to)
     if (to <= from || m_state.duration() <= 0)
         return;
     m_position = qBound<qint64>(0, from, lastFrame());
+    m_loopFrom = m_position;
     m_stopAt = qMin(to, m_state.duration());
     m_rate = 1;
     startPlayback();
@@ -960,7 +961,7 @@ void Player::advance()
     // Running on (a recording) never reaches an end by itself.
     const qint64 end = m_stopAt >= 0 ? m_stopAt : m_runOn && m_rate > 0 ? std::numeric_limits<qint64>::max() : m_state.duration();
     bool finished = false;
-    const qint64 loopFrom = m_stopAt >= 0 ? m_playFrom : 0;
+    const qint64 loopFrom = m_stopAt >= 0 ? qMin(m_loopFrom, m_stopAt) : 0;
     if (frame >= end && looping() && m_audioLive && m_rate == 1 && end > loopFrom) {
         // The sound wraps by itself (AudioFeed::setLoop); the picture
         // follows it round instead of restarting, so there's no gap.
@@ -1296,7 +1297,7 @@ void Player::armLoop()
     if (!m_feed)
         return;
     const qint64 end = m_stopAt >= 0 ? m_stopAt : m_state.duration();
-    const qint64 from = m_stopAt >= 0 ? m_playFrom : 0;
+    const qint64 from = m_stopAt >= 0 ? qMin(m_loopFrom, m_stopAt) : 0;
     if (looping() && m_rate == 1 && end > from)
         m_feed->setLoop(m_state.framesToSamples(from), m_state.framesToSamples(end));
     else

@@ -2311,6 +2311,14 @@ bool Timeline::exportInterchange(const QString &kind, const QString &path) const
         text = avidexport::ale(m_state);
     } else if (kind == "aaf") {
         bytes = avidexport::aaf(activeName(), m_state);
+        // The AAF carries each clip's media range at 100%, forward: say so
+        // when the sequence has speed changes or reversed clips.
+        int changed = 0;
+        for (const Clip &clip : m_state.clips)
+            changed += clip.kind == "media" && (std::abs(clip.speed - 1) > 1e-9 || clip.reverse) ? 1 : 0;
+        if (changed)
+            emit const_cast<Timeline *>(this)->message(
+                tr("%n clip(s) with a speed change or reverse play at 100% forward in the AAF.", "", changed));
     } else if (kind == "markers") {
         text = path.endsWith(".html", Qt::CaseInsensitive) || path.endsWith(".htm", Qt::CaseInsensitive)
                    ? interchange::markersHtml(activeName(), m_state)

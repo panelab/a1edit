@@ -385,7 +385,7 @@ private slots:
         // Broadcast WAV time reference: 4 hours at 48 kHz is 04:00:00:00.
         QCOMPARE(MediaInfo::timecodeFromSamples(qint64(4) * 3600 * 48000, 48000, 25), QString("04:00:00:00"));
         QCOMPARE(MediaInfo::timecodeFromSamples(48000 + 24000, 48000, 30), QString("00:00:01:15"));
-        QCOMPARE(MediaInfo::timecodeFromSamples(48000, 48000, 29.97), QString("00:00:01:00"));
+        QCOMPARE(MediaInfo::timecodeFromSamples(48000, 48000, 29.97), QString("00:00:01;00")); // drop frame at 29.97
         if (m_colors.isEmpty())
             QSKIP("ffmpeg isn't installed");
         QTemporaryDir dir;
