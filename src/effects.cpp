@@ -2366,6 +2366,21 @@ static QVector<EffectDef> builtinCatalog()
                    {"highCut", tr("Feedback High Cut"), 20000, 500, 20000, 10, 0, " Hz"}}, {}});
         // Behaviors (behaviors.cpp): keyframe-free animation blocks.
         d += behaviors::definitions();
+        // Layout (compositor.cpp): Spacer lays a graphic's text and shape
+        // layers out in a row or column with even gaps; Auto Align puts
+        // the clip's content (a graphic's layers, or the picture) at a
+        // corner, an edge or the center of the frame, a margin in.
+        d.append({"spacer", tr("Spacer"), "Video Effects/Transform", true, false,
+                  {{"direction", tr("Direction"), 0, 0, 1, 1, 0, "", {tr("Vertical"), tr("Horizontal")}, false},
+                   {"gap", tr("Spacing"), 24, -2000, 2000, 1, 0, " px"},
+                   {"align", tr("Align"), 1, 0, 2, 1, 0, "", {tr("Start"), tr("Center"), tr("End")}, false}}, {}});
+        d.append({"autoAlign", tr("Auto Align"), "Video Effects/Transform", true, false,
+                  {{"position", tr("Position"), 7, 0, 8, 1, 0, "",
+                    {tr("Top Left"), tr("Top"), tr("Top Right"), tr("Left"), tr("Center"), tr("Right"), tr("Bottom Left"),
+                     tr("Bottom"), tr("Bottom Right")}, false},
+                   {"marginX", tr("Horizontal Margin"), 5, 0, 50, 0.1, 1, " %"},
+                   {"marginY", tr("Vertical Margin"), 8, 0, 50, 0.1, 1, " %"},
+                   {"axis", tr("Align"), 0, 0, 2, 1, 0, "", {tr("Both"), tr("Horizontally"), tr("Vertically")}, false}}, {}});
         d += expressions::controlDefinitions();
         // Remove Background and the other matte tools (bgremove.cpp).
         d += bgremove::effectDefs();
