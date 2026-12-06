@@ -7,6 +7,8 @@
 #include "parallel.h"
 #include "player.h"
 
+#include <QHash>
+#include <QElapsedTimer>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -468,11 +470,45 @@ void setRecipes(const QJsonObject &all)
     registry().recipes = all;
 }
 
+static QString renderedForNow(const QString &path, const QJsonObject &r, QSize *size);
+
 QString renderedFor(const QString &path, QSize *size)
 {
     const QJsonObject r = recipe(path);
     if (r.isEmpty())
         return {};
+    // Asked for every edited still on every frame: the answer for the same
+    // recipe is kept a second (a stat, the recipe's JSON and a SHA-1 per
+    // call before).
+    struct Known { QJsonObject recipe; qint64 at; QString out; QSize size; };
+    static QMutex knownMutex;
+    static QHash<QString, Known> known;
+    static QElapsedTimer clock;
+    {
+        QMutexLocker lock(&knownMutex);
+        if (!clock.isValid())
+            clock.start();
+        if (const auto it = known.constFind(path); it != known.constEnd() && clock.elapsed() - it->at < 1000 && it->recipe == r) {
+            if (size)
+                *size = it->size;
+            return it->out;
+        }
+    }
+    QSize madeSize;
+    const QString made = renderedForNow(path, r, &madeSize);
+    if (size)
+        *size = madeSize;
+    if (!made.isEmpty()) {
+        QMutexLocker lock(&knownMutex);
+        if (known.size() > 1024)
+            known.clear();
+        known.insert(path, {r, clock.elapsed(), made, madeSize});
+    }
+    return made;
+}
+
+static QString renderedForNow(const QString &path, const QJsonObject &r, QSize *size)
+{
     const QFileInfo file(path);
     QCryptographicHash hash(QCryptographicHash::Sha1);
     hash.addData(path.toUtf8());

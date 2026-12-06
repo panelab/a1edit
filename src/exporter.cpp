@@ -36,6 +36,8 @@ class QOffscreenSurface;
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPointer>
+#include <QHash>
+#include <QMutex>
 #include <atomic>
 #include <QProcess>
 #include <QRegularExpression>
@@ -104,7 +106,46 @@ const QSet<QString> &workingHardwareEncoders()
     return working;
 }
 
+QList<Exporter::Preset> buildAllPresets();
+
+// The preset table, made once per interface language (the labels are
+// translated) rather than ~40 Presets per call: availablePresets, presetById
+// and the dialog's bindings asked for it on every settings edit.
+struct PresetTables {
+    QString language;
+    QList<Exporter::Preset> all, available;
+    QHash<QString, int> byId;
+    bool availableMade = false;
+};
+
+QMutex &presetTablesMutex()
+{
+    static QMutex mutex;
+    return mutex;
+}
+
+PresetTables &presetTables()
+{
+    static PresetTables tables;
+    const QString language = Exporter::tr("Video") + u'|' + Exporter::tr("Audio Only");
+    if (tables.language != language || tables.all.isEmpty()) {
+        tables = PresetTables{};
+        tables.language = language;
+        tables.all = buildAllPresets();
+        for (int i = 0; i < tables.all.size(); ++i)
+            if (!tables.byId.contains(tables.all[i].id))
+                tables.byId.insert(tables.all[i].id, i);
+    }
+    return tables;
+}
+
 QList<Exporter::Preset> allPresets()
+{
+    QMutexLocker lock(&presetTablesMutex());
+    return presetTables().all;
+}
+
+QList<Exporter::Preset> buildAllPresets()
 {
     const QString video = Exporter::tr("Video"), pro = Exporter::tr("Mastering and Broadcast"),
                   disc = Exporter::tr("Disc and Legacy"), stills = Exporter::tr("Image Sequences"),
@@ -331,21 +372,27 @@ Exporter::~Exporter()
 
 QList<Exporter::Preset> Exporter::availablePresets()
 {
-    QList<Preset> available;
+    // The encoders are known once (function-local statics); outside the
+    // table's lock, since finding them out may take seconds.
     const QSet<QString> &encoders = encoderCache();
     const QSet<QString> &hardware = workingHardwareEncoders();
-    for (const Preset &preset : allPresets())
-        if (encoders.contains(preset.encoder) && (!preset.hardware || hardware.contains(preset.encoder)))
-            available.append(preset);
-    return available;
+    QMutexLocker lock(&presetTablesMutex());
+    PresetTables &tables = presetTables();
+    if (!tables.availableMade) {
+        for (const Preset &preset : std::as_const(tables.all))
+            if (encoders.contains(preset.encoder) && (!preset.hardware || hardware.contains(preset.encoder)))
+                tables.available.append(preset);
+        tables.availableMade = true;
+    }
+    return tables.available;
 }
 
 Exporter::Preset Exporter::presetById(const QString &id)
 {
-    for (const Preset &preset : allPresets())
-        if (preset.id == id)
-            return preset;
-    return {};
+    QMutexLocker lock(&presetTablesMutex());
+    const PresetTables &tables = presetTables();
+    const int at = tables.byId.value(id, -1);
+    return at >= 0 ? tables.all[at] : Preset{};
 }
 
 Exporter::Settings Exporter::Settings::fromMap(const QVariantMap &map)
@@ -959,9 +1006,15 @@ QVariantList Exporter::presets() const
     QVariantList list;
     if (!g_presetsKnown)
         return list; // presetsChanged follows (never wait on ffmpeg here)
+    // Read by several bindings of the Export dialog: made once per language.
+    const QString language = tr("Video");
+    if (!m_presetList.isEmpty() && m_presetListLanguage == language)
+        return m_presetList;
     for (const Preset &preset : availablePresets())
         list.append(QVariantMap{{"id", preset.id}, {"label", preset.label}, {"extension", preset.extension},
                                 {"hardware", preset.hardware}, {"kind", preset.kind}, {"group", preset.group}});
+    m_presetList = list;
+    m_presetListLanguage = language;
     return list;
 }
 
@@ -3448,7 +3501,11 @@ void Exporter::renderPreview(qint64 frame, const QVariantMap &map)
         const QString folder = QDir::tempPath() + "/a1edit-preview";
         QDir().mkpath(folder);
         const QString name = QString("preview-%1").arg(serial);
-        QDir(folder + QString("/preview-%1").arg(serial - 4)).removeRecursively();
+        // Every older preview folder, not just serial - 4 (a serial that
+        // never rendered left its folder behind for good).
+        for (const QString &old : QDir(folder).entryList({"preview-*"}, QDir::Dirs | QDir::NoDotAndDotDot))
+            if (bool ok = false; old.mid(8).toInt(&ok) <= serial - 4 && ok)
+                QDir(folder + "/" + old).removeRecursively();
         QString error;
         if (!run(scene, frame, frame + 1, folder + "/" + name + ".png", "png", [](double) { return true; }, &error, false, options,
                  nullptr, s))

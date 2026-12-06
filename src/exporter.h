@@ -367,6 +367,8 @@ private:
     void logJob(const Job &job);
 
     SequenceSet m_scene;
+    mutable QVariantList m_presetList; // presets(), per language
+    mutable QString m_presetListLanguage;
     RenderOptions m_options;
     bool m_preferGpu = true;
     QThread *m_thread = nullptr;

@@ -1,4 +1,5 @@
 #include "ofxhost.h"
+#include "parallel.h"
 
 #include "effects.h"
 #include "apppaths.h"
@@ -788,15 +789,16 @@ OfxStatus multiThread(OfxThreadFunctionV1 func, unsigned int n, void *arg)
             func(i, n, arg);
         return kOfxStatOK;
     }
-    std::vector<std::thread> threads;
-    threads.reserve(n);
-    for (unsigned int i = 0; i < n; ++i)
-        threads.emplace_back([=] {
-            t_threadIndex = int(i);
-            func(i, n, arg);
-        });
-    for (std::thread &t : threads)
-        t.join();
+    // On the shared pixel pool (plug-ins call this per render, often per
+    // frame: n new threads each time before). Each index runs once.
+    parallelFor(int(n), qint64(1) << 40, [&](int from, int to) {
+        for (int i = from; i < to; ++i) {
+            const int outer = t_threadIndex;
+            t_threadIndex = i;
+            func(unsigned(i), n, arg);
+            t_threadIndex = outer;
+        }
+    });
     return kOfxStatOK;
 }
 OfxStatus multiThreadNumCPUs(unsigned int *n)
