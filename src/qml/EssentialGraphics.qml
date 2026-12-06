@@ -101,6 +101,8 @@ Item {
     }
     function layerName(e) {
         const string = (key) => (e.strings.find(s => s.key === key) || {}).value || ""
+        if (string("layerName") !== "")
+            return string("layerName")
         if (e.type === "text")
             return string("text") || qsTr("Text")
         if (e.type === "image")
@@ -260,6 +262,10 @@ Item {
     }
     function ungroupPicked() {
         return graphicId !== 0 && timeline.groupLayers(graphicId, targetLayers(), "")
+    }
+    function renameLayer(e) {
+        const id = graphicId, index = e.index
+        prompt.ask(qsTr("Rename Layer"), layerName(e), (text) => timeline.setString(id, index, "layerName", text.trim()))
     }
     function renameGroup(name) {
         const id = graphicId
@@ -463,13 +469,14 @@ Item {
                                 if (event.button === Qt.RightButton)
                                     layerMenu.popup()
                             }
-                            onDoubleClicked: if (rowItem.isHeader) panel.renameGroup(rowItem.modelData.group)
+                            onDoubleClicked: if (rowItem.isHeader) panel.renameGroup(rowItem.modelData.group); else panel.renameLayer(rowItem.entry)
                         }
                         PMenu {
                             id: layerMenu
                             PMenuItem { text: qsTr("Group…"); onTriggered: panel.groupPicked() }
                             PMenuItem { text: qsTr("Ungroup"); enabled: rowItem.modelData.group !== ""; onTriggered: panel.ungroupPicked() }
                             PMenuItem { text: qsTr("Rename Group…"); enabled: rowItem.modelData.group !== ""; onTriggered: panel.renameGroup(rowItem.modelData.group) }
+                            PMenuItem { text: qsTr("Rename Layer…"); enabled: !rowItem.isHeader; onTriggered: panel.renameLayer(rowItem.entry) }
                         }
                     }
                 }

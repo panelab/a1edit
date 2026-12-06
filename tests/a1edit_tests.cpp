@@ -3671,6 +3671,17 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         MediaPool pool;
         Timeline timeline(&pool);
         QCOMPARE(timeline.importSrt(path), 3);
+
+        // Dropped on the timeline at frame 300: the first caption starts
+        // there, the next keeps its gap.
+        const QString srt = dir.filePath("drop.srt");
+        write(srt, "1\n00:00:10,000 --> 00:00:11,000\nOne\n\n2\n00:00:12,000 --> 00:00:13,000\nTwo\n");
+        Timeline dropped(&pool);
+        dropped.setSequenceFormat(1920, 1080, 30, 1);
+        QCOMPARE(dropped.importSrt(srt, 300), 2);
+        QCOMPARE(dropped.state().captions.size(), 2);
+        QCOMPARE(dropped.state().captions[0].start, qint64(300));
+        QCOMPARE(dropped.state().captions[1].start, qint64(360));
     }
 
     void timeRemapping()
@@ -22092,6 +22103,100 @@ private slots:
         QVERIFY(shown);
         QVERIFY(timeline.setSharedAnimated({a, b}, "opacity", "opacity", false, 10));
         QVERIFY(!timeline.state().find(a)->effect("opacity")->params.value("opacity").animated());
+    }
+
+    // Properties panel cards: Transform, Crop, Opacity, every applied
+    // effect; Volume's Mute and Level, Channel Volume, Panner.
+    void propertiesCards()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        timeline.setSequenceFormat(1920, 1080, 30, 1);
+        const int title = timeline.addTitle(0, "A", 60);
+        QVERIFY(timeline.addEffect({title}, "blur"));
+        QVERIFY(timeline.addEffect({title}, "lumetri"));
+        auto group = [&](const QVariantList &groups, const QString &type) {
+            for (const QVariant &g : groups)
+                if (g.toMap().value("type") == type)
+                    return g.toMap();
+            return QVariantMap();
+        };
+        auto keys = [](const QVariantMap &g) {
+            QStringList out;
+            for (const QVariant &p : g.value("params").toList())
+                out << p.toMap().value("key").toString();
+            return out;
+        };
+        QVariantList groups = timeline.sharedProperties({title}, 10);
+        const QVariantMap blur = group(groups, "blur");
+        QVERIFY(blur.value("applied").toBool());
+        QCOMPARE(keys(blur), QStringList{"blurriness"});
+        QVERIFY(group(groups, "lumetri").isEmpty()); // the Color panel's
+        QVERIFY(!group(groups, "motion").value("applied").toBool());
+        for (const char *k : {"x", "y", "scale", "uniform", "rotation", "anchorX", "anchorY", "antiFlicker"})
+            QVERIFY2(keys(group(groups, "motion")).contains(k), k);
+        QCOMPARE(keys(group(groups, "crop")), (QStringList{"left", "top", "right", "bottom"}));
+        QCOMPARE(keys(group(groups, "opacity")), (QStringList{"opacity", "blend"}));
+        QVERIFY(timeline.setSharedProperty({title}, "blur", "blurriness", 40, 10));
+        QCOMPARE(timeline.state().find(title)->effect("blur")->params.value("blurriness").value, 40.0);
+
+        Timeline sound(&pool);
+        speechTimeline(sound, "/nowhere/talk.wav", 120);
+        int audio = 0;
+        for (const Clip &c : sound.state().clips)
+            if (!c.video)
+                audio = c.id;
+        sound.editWith("fixed effects", [&](TimelineState &state) {
+            for (const char *type : {"volume", "channelGain", "panner"})
+                state.find(audio)->effects.append(effects::make(type));
+        });
+        groups = sound.sharedProperties({audio}, 10);
+        QCOMPARE(keys(group(groups, "volume")), (QStringList{"level", "mute"}));
+        QCOMPARE(keys(group(groups, "channelGain")), (QStringList{"bypass", "left", "right"}));
+        QCOMPARE(keys(group(groups, "panner")), QStringList{"pan"});
+        QVERIFY(sound.setSharedProperty({audio}, "volume", "mute", 1, 10));
+
+        // White Balance Selector: a warm gray, picked through an existing
+        // pair, comes out level.
+        for (const auto &[t0, n0] : {std::pair{0.0, 0.0}, std::pair{0.3, -0.2}}) {
+            const double r0 = 0.5, g0 = 0.46, b0 = 0.38; // before Color Mode
+            auto apply = [&](double t, double n, double out[3]) {
+                out[0] = r0 * (1 + 0.25 * t + 0.1 * n);
+                out[2] = b0 * (1 - 0.25 * t + 0.1 * n);
+                out[1] = g0 * (1 - 0.2 * n);
+            };
+            double seen[3], fixed[3];
+            apply(t0, n0, seen);
+            double t = t0, n = n0;
+            lumetri::colorModeWhiteBalance(seen[0], seen[1], seen[2], t, n);
+            apply(t, n, fixed);
+            QVERIFY2(std::abs(fixed[0] - fixed[1]) < 1e-6 && std::abs(fixed[2] - fixed[1]) < 1e-6, qPrintable(QString("%1 %2").arg(t).arg(n)));
+            QVERIFY(t < 0); // a warm cast is cooled
+        }
+        QVERIFY(!timeline.whiteBalanceColorMode({title}, QColor::fromRgbF(0.5, 0.46, 0.38), 10)); // no Color Mode yet
+        QVERIFY(timeline.addEffect({title}, "colorMode"));
+        QVERIFY(timeline.whiteBalanceColorMode({title}, QColor::fromRgbF(0.5, 0.46, 0.38), 10));
+        QVERIFY(timeline.state().find(title)->effect("colorMode")->params.value("temperature").value < -0.1);
+
+        // 500 selected clips with three effects each: the panel's key.
+        Timeline big(&pool);
+        big.setSequenceFormat(1920, 1080, 30, 1);
+        QVariantList all;
+        for (int i = 0; i < 500; ++i)
+            all << big.addTitle(i * 30, "T", 30);
+        big.addEffect(all, "blur");
+        big.addEffect(all, "brightness");
+        QElapsedTimer t;
+        t.start();
+        double best = 1e9;
+        QString key;
+        for (int run = 0; run < 5; ++run) {
+            t.restart();
+            key = big.propertiesKey(all, 100);
+            best = std::min(best, t.nsecsElapsed() / 1e6);
+        }
+        qInfo() << "properties key, 500 clips with effects" << best << "ms";
+        QVERIFY(!key.isEmpty());
     }
 
     // Speed/Duration: Automatic stretching goes by the audio's tag, and

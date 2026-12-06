@@ -13,5 +13,9 @@
  {"click": "Ui.transitionClipboard.alignLeft"},
  {"wait": 200},
  {"check": "Ui.transitionClipboard.text().params.find(p => p.key === 'x').value < Ui.transitionClipboard.x0 - 50", "note": "Align Left moves the layer to the frame's left edge"},
+ {"eval": "const f = Ui.transitionClipboard.find('propertiesLayerName'); f.text = 'Lower third'; f.editingFinished(); true"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.text().strings.find(s => s.key === 'layerName').value === 'Lower third'", "note": "Properties renames the layer"},
+ {"check": "timeline.clip(Ui.transitionClipboard.id).name !== 'Lower third'", "note": "without touching the text or the clip's name"},
  {"quit": 0}
 ]

@@ -3,6 +3,7 @@
 #include "timelinestate.h"
 
 #include <QAbstractListModel>
+#include <QColor>
 #include <QJsonArray>
 #include <QElapsedTimer>
 #include <QUndoStack>
@@ -146,7 +147,9 @@ public:
     Q_INVOKABLE int addCaption(qint64 start, qint64 duration, const QString &text);
     Q_INVOKABLE bool setCaption(int id, qint64 start, qint64 duration, const QString &text);
     Q_INVOKABLE bool removeCaption(int id);
-    Q_INVOKABLE int importSrt(const QString &path);
+    // `at` >= 0 (a caption file dropped on the timeline): the first caption
+    // starts there and the rest keep their spacing.
+    Q_INVOKABLE int importSrt(const QString &path, qint64 at = -1);
     // Media > Include captions on import: where a placed file's own captions
     // come from (SubRip text, or empty). Set by main.
     static std::function<QString(const QString &)> &captionSource();
@@ -788,6 +791,9 @@ public:
     // for every clip in `ids` (on keys the value at `frame`), one undo step.
     Q_INVOKABLE bool setSharedAnimated(const QVariantList &ids, const QString &type, const QString &key, bool animated, qint64 frame);
     Q_INVOKABLE bool setSharedEffectEnabled(const QVariantList &ids, const QString &type, bool enabled);
+    // Properties' White Balance Selector: sets the selected clips' Color
+    // Mode Temperature and Tint so the picked color reads neutral, one undo step.
+    Q_INVOKABLE bool whiteBalanceColorMode(const QVariantList &ids, const QColor &picked, qint64 frame);
     // Lumetri's Apply Match: the color wheels that bring clip `id` at
     // `frame` to the look of the reference frame saved at `referencePath`
     // (colormatch.h); with `faces`, skin tones lead.

@@ -139,4 +139,9 @@ std::shared_ptr<const ColorLut> loadCube(const QString &path, QString *error = n
 // wheel shifts hue without brightening.
 void wheelColor(double x, double y, float rgb[3]);
 
+// Color Mode's White Balance Selector: from a color picked off the graded
+// picture and the Temperature and Tint already applied, the pair that
+// makes that color neutral (each clamped to -1..1).
+void colorModeWhiteBalance(double r, double g, double b, double &temperature, double &tint);
+
 }
