@@ -29,102 +29,102 @@ The modern GPU effects Premiere added from 25.5 to 27.0 (most built with Film Im
 
 *Source: Adobe "Modern effects in Premiere" (Nov 2026), "List of effects and transitions"*
 
-- [ ] 1. **Bokeh Blur** effect under that name in Blur & Sharpen (Camera Blur already gives round bokeh)
-- [ ] 2. Bokeh Blur iris shapes: circle, hexagon and other polygon shapes
-- [ ] 3. Bokeh Blur custom shape taken from a layer or image
-- [ ] 4. **Channel Blur** (modern): blur each channel on its own, alpha included
-- [ ] 5. Channel Blur color modes: RGB, HSV and YUV
-- [ ] 6. Channel Blur uses a Gaussian kernel and replaces the legacy Channel Blur in place
-- [ ] 7. **Compound Blur** (modern) that takes any timeline layer (depth map, matte or clip) as the blur source
-- [ ] 8. **Directional Blur** (modern, GPU) with the legacy one moved to the Legacy folder
-- [ ] 9. **Focus Blur** effect: blur the frame edges to fake depth
-- [ ] 10. Focus Blur width and height of the sharp area
-- [ ] 11. Focus Blur point type (round focus area)
-- [ ] 12. Focus Blur Tilt Shift mode (a sharp band across the frame)
-- [ ] 13. **Gaussian Blur** (modern) with horizontal, vertical or custom-angle direction
-- [ ] 14. **Radial Blur** effect: rotational blur around a center point
-- [ ] 15. Radial Blur anchor point
-- [ ] 16. Radial Blur feathering
-- [ ] 17. Radial Blur Slices option for a segmented look
-- [ ] 18. **Zoom Blur** effect: blur toward a point
-- [ ] 19. Zoom Blur anchor and feathering
-- [ ] 20. **Sharpen** (modern) edge contrast control in the new category
+- [x] 1. **Bokeh Blur** effect under that name in Blur & Sharpen (Camera Blur already gives round bokeh) — done: Blur & Sharpen > Bokeh Blur, polygon irises (3 to 8 sides) or round, highlight boost, or the iris taken from another video track (fx_modern.cpp, GPU modernfx.frag + matching CPU)
+- [x] 2. Bokeh Blur iris shapes: circle, hexagon and other polygon shapes — done: Blur & Sharpen > Bokeh Blur, polygon irises (3 to 8 sides) or round, highlight boost, or the iris taken from another video track (fx_modern.cpp, GPU modernfx.frag + matching CPU)
+- [x] 3. Bokeh Blur custom shape taken from a layer or image — done: Blur & Sharpen > Bokeh Blur, polygon irises (3 to 8 sides) or round, highlight boost, or the iris taken from another video track (fx_modern.cpp, GPU modernfx.frag + matching CPU)
+- [x] 4. **Channel Blur** (modern): blur each channel on its own, alpha included — done: modern Channel Blur, a Gaussian per channel incl. alpha, in RGB, HSV or YUV; the old one is Legacy > Channel Blur (Legacy), old projects keep it
+- [x] 5. Channel Blur color modes: RGB, HSV and YUV — done: modern Channel Blur, a Gaussian per channel incl. alpha, in RGB, HSV or YUV; the old one is Legacy > Channel Blur (Legacy), old projects keep it
+- [x] 6. Channel Blur uses a Gaussian kernel and replaces the legacy Channel Blur in place — done: modern Channel Blur, a Gaussian per channel incl. alpha, in RGB, HSV or YUV; the old one is Legacy > Channel Blur (Legacy), old projects keep it
+- [x] 7. **Compound Blur** (modern) that takes any timeline layer (depth map, matte or clip) as the blur source — done: modern Compound Blur reads any video track's brightness (or the clip's own), with Invert
+- [x] 8. **Directional Blur** (modern, GPU) with the legacy one moved to the Legacy folder — done: Directional Blur already runs on the GPU (the renderer's directional blur pass), so it stays in Blur & Sharpen
+- [x] 9. **Focus Blur** effect: blur the frame edges to fake depth — done: Focus Blur with center, width, height, angle, feather; Rectangle, Round or Tilt Shift
+- [x] 10. Focus Blur width and height of the sharp area — done: Focus Blur with center, width, height, angle, feather; Rectangle, Round or Tilt Shift
+- [x] 11. Focus Blur point type (round focus area) — done: Focus Blur with center, width, height, angle, feather; Rectangle, Round or Tilt Shift
+- [x] 12. Focus Blur Tilt Shift mode (a sharp band across the frame) — done: Focus Blur with center, width, height, angle, feather; Rectangle, Round or Tilt Shift
+- [x] 13. **Gaussian Blur** (modern) with horizontal, vertical or custom-angle direction — done: Gaussian Blur > Blur Dimensions: both, horizontal, vertical or a custom Blur Angle
+- [x] 14. **Radial Blur** effect: rotational blur around a center point — done: Radial Blur (spin) with center handle, sharp radius, feather and Slices that alternate direction
+- [x] 15. Radial Blur anchor point — done: Radial Blur (spin) with center handle, sharp radius, feather and Slices that alternate direction
+- [x] 16. Radial Blur feathering — done: Radial Blur (spin) with center handle, sharp radius, feather and Slices that alternate direction
+- [x] 17. Radial Blur Slices option for a segmented look — done: Radial Blur (spin) with center handle, sharp radius, feather and Slices that alternate direction
+- [x] 18. **Zoom Blur** effect: blur toward a point — done: Zoom Blur with center handle, sharp radius, feather, In/Out/Both
+- [x] 19. Zoom Blur anchor and feathering — done: Zoom Blur with center handle, sharp radius, feather, In/Out/Both
+- [x] 20. **Sharpen** (modern) edge contrast control in the new category — done: modern Sharpen (amount, radius, edge threshold); old one is Sharpen (Legacy)
 
 ### P1.2 Modern video effects: Color Correction
 
 - [ ] 21. **Color Mixer** effect (27.0 rename of Channel Mix): remix channels
 - [ ] 22. Color Mixer works in RGB, HSV or YUV space
-- [ ] 23. **Gradient Tint** effect: tint the clip through a gradient
-- [ ] 24. Gradient Tint colors, angle and feathering
-- [ ] 25. Gradient Tint type: Linear, Radial or Luma
+- [x] 23. **Gradient Tint** effect: tint the clip through a gradient — done: Gradient Tint: Linear, Radial or Luma, two colors, angle, length, feather, 8 blend modes, amount
+- [x] 24. Gradient Tint colors, angle and feathering — done: Gradient Tint: Linear, Radial or Luma, two colors, angle, length, feather, 8 blend modes, amount
+- [x] 25. Gradient Tint type: Linear, Radial or Luma — done: Gradient Tint: Linear, Radial or Luma, two colors, angle, length, feather, 8 blend modes, amount
 - [ ] 26. **Hue/Saturation** effect: hue, saturation and lightness
 - [ ] 27. Hue/Saturation Colorize option for a single-color tint
 - [ ] 28. Color Correction category order and names as in Premiere 26+ (ASC CDL, Alpha Adjust, Black & White, Brightness & Contrast, Color Mixer, Color Pass, Color Replace, Gamma Correction, Gradient Tint, Hue/Saturation, Invert, Levels, Lumetri Color, ProcAmp, Tint, Video Limiter, Vignette)
 
 ### P1.3 Modern video effects: Distort and Generate
 
-- [ ] 29. **Magnify** (26.3 modern version): lens size control
-- [ ] 30. Magnify magnification amount
-- [ ] 31. Magnify edge softness
-- [ ] 32. Magnify border (width and color)
-- [ ] 33. Magnify drop shadow
-- [ ] 34. Magnify position handle in the Program Monitor
-- [ ] 35. **Fill** effect: solid color that keeps alpha
-- [ ] 36. Fill color, opacity and invert
-- [ ] 37. **Gradient** effect (26.2): linear or radial
-- [ ] 38. Gradient tone color and ambient color
-- [ ] 39. Gradient repeats
-- [ ] 40. Gradient feathering
-- [ ] 41. Gradient grain and texture to stop banding
-- [ ] 42. Gradient color depth option
-- [ ] 43. Generate category shows only 4-Color Gradient, Fill and Gradient (others move to Legacy)
+- [x] 29. **Magnify** (26.3 modern version): lens size control — done: modern Magnify (Distort): size, magnification, edge softness, border width and color, drop shadow, Center handle in the Program Monitor; old one is Magnify (Legacy)
+- [x] 30. Magnify magnification amount — done: modern Magnify (Distort): size, magnification, edge softness, border width and color, drop shadow, Center handle in the Program Monitor; old one is Magnify (Legacy)
+- [x] 31. Magnify edge softness — done: modern Magnify (Distort): size, magnification, edge softness, border width and color, drop shadow, Center handle in the Program Monitor; old one is Magnify (Legacy)
+- [x] 32. Magnify border (width and color) — done: modern Magnify (Distort): size, magnification, edge softness, border width and color, drop shadow, Center handle in the Program Monitor; old one is Magnify (Legacy)
+- [x] 33. Magnify drop shadow — done: modern Magnify (Distort): size, magnification, edge softness, border width and color, drop shadow, Center handle in the Program Monitor; old one is Magnify (Legacy)
+- [x] 34. Magnify position handle in the Program Monitor — done: modern Magnify (Distort): size, magnification, edge softness, border width and color, drop shadow, Center handle in the Program Monitor; old one is Magnify (Legacy)
+- [x] 35. **Fill** effect: solid color that keeps alpha — done: Fill: color, opacity, Invert fills the transparent part
+- [x] 36. Fill color, opacity and invert — done: Fill: color, opacity, Invert fills the transparent part
+- [x] 37. **Gradient** effect (26.2): linear or radial — done: Gradient: Linear or Radial, tone and ambient colors, repeats (mirrored or not), feather, grain, 8-bit or dithered, blend with original
+- [x] 38. Gradient tone color and ambient color — done: Gradient: Linear or Radial, tone and ambient colors, repeats (mirrored or not), feather, grain, 8-bit or dithered, blend with original
+- [x] 39. Gradient repeats — done: Gradient: Linear or Radial, tone and ambient colors, repeats (mirrored or not), feather, grain, 8-bit or dithered, blend with original
+- [x] 40. Gradient feathering — done: Gradient: Linear or Radial, tone and ambient colors, repeats (mirrored or not), feather, grain, 8-bit or dithered, blend with original
+- [x] 41. Gradient grain and texture to stop banding — done: Gradient: Linear or Radial, tone and ambient colors, repeats (mirrored or not), feather, grain, 8-bit or dithered, blend with original
+- [x] 42. Gradient color depth option — done: Gradient: Linear or Radial, tone and ambient colors, repeats (mirrored or not), feather, grain, 8-bit or dithered, blend with original
+- [x] 43. Generate category shows only 4-Color Gradient, Fill and Gradient (others move to Legacy) — done: Ramp, Lens Flare (old) and Lightning moved to Legacy; Generate keeps 4-Color Gradient, Fill, Gradient plus this app's extras (Fractal Noise, Particles, Audiogram, Progress Bar, Roll/Crawl)
 
 ### P1.4 Modern video effects: Lights & Glows
 
-- [ ] 44. **Echo Glow** effect: glow with echoing light trails
-- [ ] 45. **Edge Glow** effect: glow on outlines and contours
-- [ ] 46. **Glint** effect: short sparkles on highlights
-- [ ] 47. **Lens Flare** (26.5): flare shape choice
-- [ ] 48. Lens Flare streak intensity
-- [ ] 49. Lens Flare color
-- [ ] 50. **Light Leaks** effect (Lights & Glows, modern) with occasional flare
-- [ ] 51. **RGB Split** effect: channel offset for chromatic distortion
-- [ ] 52. **Volumetric Rays** effect: light rays from bright areas
-- [ ] 53. **Wonder Glow** effect: bright radiant glow
+- [x] 44. **Echo Glow** effect: glow with echoing light trails — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 45. **Edge Glow** effect: glow on outlines and contours — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 46. **Glint** effect: short sparkles on highlights — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 47. **Lens Flare** (26.5): flare shape choice — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 48. Lens Flare streak intensity — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 49. Lens Flare color — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 50. **Light Leaks** effect (Lights & Glows, modern) with occasional flare — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 51. **RGB Split** effect: channel offset for chromatic distortion — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 52. **Volumetric Rays** effect: light rays from bright areas — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 53. **Wonder Glow** effect: bright radiant glow — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
 
 ### P1.5 Modern video effects: Noise, Perspective, Stylize, Time
 
-- [ ] 54. **Bevel Alpha** back as a current GPU effect (27.0), out of Obsolete
-- [ ] 55. **Long Shadow** effect: long flat shadow behind graphics
-- [ ] 56. **Mosaic** (modern): polygonal and grid segmentation
-- [ ] 57. Mosaic Softness control (26.5)
-- [ ] 58. **Posterize** (27.0 modern): step intervals
-- [ ] 59. Posterize amount and phase shift for color splits
-- [ ] 60. Posterize built-in saturation and exposure
-- [ ] 61. Posterize blend with original
-- [ ] 62. **Posterize Alpha** option for stepped transparency
-- [ ] 63. **Strobe Light** (modern): duration, gap and easing per flash
-- [ ] 64. Strobe Light intensity and base color
-- [ ] 65. Strobe Light variation and hue variation for random colors
-- [ ] 66. **Emboss** (27.0 modern): amount, edge lighting and angle
-- [ ] 67. Emboss refraction and distortion for surface warp
-- [ ] 68. Emboss softness, custom color and built-in blend modes
-- [ ] 69. **Bevel & Emboss** effect (27.0)
+- [x] 54. **Bevel Alpha** back as a current GPU effect (27.0), out of Obsolete — done: Bevel Alpha back in Stylize as a GPU effect; the old one is Bevel Alpha (Legacy)
+- [x] 55. **Long Shadow** effect: long flat shadow behind graphics — done: Long Shadow: angle, length, opacity, fade, color
+- [x] 56. **Mosaic** (modern): polygonal and grid segmentation — done: modern Mosaic: Grid, Hexagon or Polygon cells, Softness, seed
+- [x] 57. Mosaic Softness control (26.5) — done: modern Mosaic: Grid, Hexagon or Polygon cells, Softness, seed
+- [x] 58. **Posterize** (27.0 modern): step intervals — done: modern Posterize: steps, phase shift per channel, saturation, exposure, amount (blend), Posterize Alpha Steps
+- [x] 59. Posterize amount and phase shift for color splits — done: modern Posterize: steps, phase shift per channel, saturation, exposure, amount (blend), Posterize Alpha Steps
+- [x] 60. Posterize built-in saturation and exposure — done: modern Posterize: steps, phase shift per channel, saturation, exposure, amount (blend), Posterize Alpha Steps
+- [x] 61. Posterize blend with original — done: modern Posterize: steps, phase shift per channel, saturation, exposure, amount (blend), Posterize Alpha Steps
+- [x] 62. **Posterize Alpha** option for stepped transparency — done: modern Posterize: steps, phase shift per channel, saturation, exposure, amount (blend), Posterize Alpha Steps
+- [x] 63. **Strobe Light** (modern): duration, gap and easing per flash — done: modern Strobe Light: flash duration, gap, easing, intensity, base color, variation and hue variation per flash (seeded), Color or Transparent
+- [x] 64. Strobe Light intensity and base color — done: modern Strobe Light: flash duration, gap, easing, intensity, base color, variation and hue variation per flash (seeded), Color or Transparent
+- [x] 65. Strobe Light variation and hue variation for random colors — done: modern Strobe Light: flash duration, gap, easing, intensity, base color, variation and hue variation per flash (seeded), Color or Transparent
+- [x] 66. **Emboss** (27.0 modern): amount, edge lighting and angle — done: modern Emboss: amount, light angle, softness, refraction, custom color with colorize, 8 blend modes
+- [x] 67. Emboss refraction and distortion for surface warp — done: modern Emboss: amount, light angle, softness, refraction, custom color with colorize, 8 blend modes
+- [x] 68. Emboss softness, custom color and built-in blend modes — done: modern Emboss: amount, light angle, softness, refraction, custom color with colorize, 8 blend modes
+- [x] 69. **Bevel & Emboss** effect (27.0) — done: Bevel & Emboss: Inner, Outer, Emboss, Pillow; size, depth, angle, soften, highlight and shadow colors and opacities
 
 ### P1.6 Modern video effects: Transform and animation
 
-- [ ] 70. **3D Rotate** effect: full 3D rotation of the clip
-- [ ] 71. **Spin** effect: continuous rotation
+- [x] 70. **3D Rotate** effect: full 3D rotation of the clip — done: 3D Rotate: X, Y, Z rotation, perspective, Show Back (a true projective warp)
+- [x] 71. **Spin** effect: continuous rotation — done: Spin (the Spin behavior, now in Transform)
 - [ ] 72. **Spacer** effect: deliberate spacing between elements
-- [ ] 73. **Shrink** effect: animate the element smaller over time
-- [ ] 74. **Move** effect: smooth motion across the frame
-- [ ] 75. **Grow** effect: animate the element larger
-- [ ] 76. **Wiggle** effect: random lively motion
-- [ ] 77. **Camera Shake** effect: handheld shake on a locked shot
+- [x] 73. **Shrink** effect: animate the element smaller over time — done: Shrink, Move, Grow, Wiggle, Camera Shake in Transform: timed blocks like the behaviors, eased, seeded smooth noise, Camera Shake zooms to hide edges
+- [x] 74. **Move** effect: smooth motion across the frame — done: Shrink, Move, Grow, Wiggle, Camera Shake in Transform: timed blocks like the behaviors, eased, seeded smooth noise, Camera Shake zooms to hide edges
+- [x] 75. **Grow** effect: animate the element larger — done: Shrink, Move, Grow, Wiggle, Camera Shake in Transform: timed blocks like the behaviors, eased, seeded smooth noise, Camera Shake zooms to hide edges
+- [x] 76. **Wiggle** effect: random lively motion — done: Shrink, Move, Grow, Wiggle, Camera Shake in Transform: timed blocks like the behaviors, eased, seeded smooth noise, Camera Shake zooms to hide edges
+- [x] 77. **Camera Shake** effect: handheld shake on a locked shot — done: Shrink, Move, Grow, Wiggle, Camera Shake in Transform: timed blocks like the behaviors, eased, seeded smooth noise, Camera Shake zooms to hide edges
 - [ ] 78. **Auto Align** effect: place titles or logos in the layout automatically
-- [ ] 79. **Motion Tile** effect (27.0 rename of Clone To Transform): duplicate and animate copies with offset timing
-- [ ] 80. **Rounded Crop** effect: crop with rounded corners
-- [ ] 81. **Stroke** effect: outline text, shapes or footage
+- [~] 79. **Motion Tile** effect (27.0 rename of Clone To Transform): duplicate and animate copies with offset timing — partly: Motion Tile tiles the picture with tile size, mirror edges and phase shift; copies with offset timing are missing
+- [x] 80. **Rounded Crop** effect: crop with rounded corners — done: Rounded Crop: four edges, corner radius, feather
+- [x] 81. **Stroke** effect: outline text, shapes or footage — done: Stroke: width, Outside/Center/Inside, color, opacity, on the layer's alpha
 - [ ] 82. Animation presets bin from 25.5 (grow, pop, wiggle and light sweep on titles)
 
 ### P1.7 Effect workflow added in 25.5 to 27.0
@@ -136,7 +136,7 @@ The modern GPU effects Premiere added from 25.5 to 27.0 (most built with Film Im
 - [ ] 87. Effects panel **preview videos** on hover (27.0)
 - [ ] 88. **Preview from source**: see an effect on my own footage before applying it (27.0)
 - [ ] 89. Improved Effects panel search with synonyms and fuzzy matching (27.0)
-- [ ] 90. **Legacy** folder in the Effects panel holding replaced effects, each named "(Legacy)"
+- [x] 90. **Legacy** folder in the Effects panel holding replaced effects, each named "(Legacy)" — done: Video Effects/Legacy holds the replaced effects, each named (Legacy) (and Video Transitions/Legacy the transitions)
 - [ ] 91. Removed effects (26.0 list) shown as "will not render" with a warning on old projects
 - [ ] 92. Effects panel categories reorganized by task (26.0 layout)
 - [ ] 93. Effect and transition renames carried in projects (Channel Mix to Color Mixer, Clone To Transform to Motion Tile)

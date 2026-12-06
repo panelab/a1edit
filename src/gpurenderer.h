@@ -130,6 +130,7 @@ private:
     Texture *applyFx(QRhiCommandBuffer *cb, Texture *layerTexture, const Layer &layer);
     QShader m_fxVertex;
     QShader m_fxFragment;
+    QShader m_fxModernFragment; // modernfx.frag, for pass kinds 100 and up (fx_modern.h)
     QHash<QByteArray, QRhiGraphicsPipeline *> m_fxPipelines;
 
     QRhi *m_rhi;

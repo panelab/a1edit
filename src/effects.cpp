@@ -2,6 +2,7 @@
 
 #include "bgremove.h"
 #include "generators.h"
+#include "fx_modern.h"
 #include "shapelayer.h"
 #include "behaviors.h"
 #include "expressions.h"
@@ -1146,7 +1147,10 @@ static QVector<EffectDef> builtinCatalog()
         stylize::appendCatalog(d);
         screenfx::appendCatalog(d);
         d.append({"blur", tr("Gaussian Blur"), "Video Effects/Blur & Sharpen", true, false,
-                  {{"blurriness", tr("Blurriness"), 20, 0, 500, 0.5, 1, ""}}, {}});
+                  {{"blurriness", tr("Blurriness"), 20, 0, 500, 0.5, 1, ""},
+                   {"dimensions", tr("Blur Dimensions"), 0, 0, 3, 1, 0, "",
+                    {tr("Horizontal and Vertical"), tr("Horizontal"), tr("Vertical"), tr("Custom Angle")}, false},
+                   {"angle", tr("Blur Angle"), 0, -360, 360, 1, 0, "°"}}, {}});
         d.append({"brightness", tr("Brightness & Contrast"), "Video Effects/Color Correction", true, false,
                   {{"brightness", tr("Brightness"), 0, -100, 100, 0.5, 1, ""},
                    {"contrast", tr("Contrast"), 0, -100, 100, 0.5, 1, ""}}, {}});
@@ -2356,6 +2360,19 @@ static QVector<EffectDef> builtinCatalog()
         // Remove Background and the other matte tools (bgremove.cpp).
         d += bgremove::effectDefs();
         d += generators::effectDefs();
+        // The modern effects (fx_modern.cpp), and the ones they replace:
+        // kept for old projects, as in Premiere 26 and 27, in a Legacy
+        // folder and each named "(Legacy)".
+        d += modernfx::effectDefs();
+        {
+            static const QSet<QString> legacy{"channelBlur", "compoundBlur", "sharpen", "magnify", "mosaic", "posterize",
+                                              "strobeLight", "emboss", "bevelAlpha", "lensFlare", "ramp", "lightning"};
+            for (EffectDef &def : d)
+                if (legacy.contains(def.type)) {
+                    def.name = tr("%1 (Legacy)").arg(def.name);
+                    def.category = QStringLiteral("Video Effects/Legacy");
+                }
+        }
         // Masks on the effects that run as passes of their own (and the
         // blurs, which run as one when masked) and on the color effects:
         // the effect changes the picture only inside the mask, as in
