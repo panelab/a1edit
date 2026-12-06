@@ -73,6 +73,41 @@ Item {
     // The speed every selected clip shares (`same` false when they differ),
     // and whether they're all reversed; set by refresh().
     property var speedInfo: ({ speed: 1, reverse: false, same: true, any: false })
+    // Suggested: up to three commands that suit the selected clip, for
+    // people new to the app (Premiere's smart tool suggestions). Read from
+    // the clip once per refresh, not per frame; the ⋯ menu or × turns
+    // them off.
+    readonly property var suggestions: {
+        if (typeof prefs === "undefined" || prefs.propertiesSuggestions === false || ids.length !== 1 || mode !== "clip")
+            return []
+        const c = clipData
+        if (c.clipId === undefined)
+            return []
+        const out = []
+        const fx = (c.effects || []).map(e => e.type)
+        if (c.kind === "title") {
+            out.push("graphics.newRectangle", "graphics.alignHCenter", "graphics.exportTemplate")
+        } else if (c.isVideo && c.kind === "media") {
+            const media = mediaPool.get(c.path) || {}
+            const fps = timeline.fps || 30
+            // A picture that isn't the sequence's size: fit it first.
+            if (media.mediaWidth > 0 && (media.mediaWidth !== timeline.frameWidth || media.mediaHeight !== timeline.frameHeight) && !c.fit)
+                out.push("clip.scaleToFrame")
+            // A long take: find its cuts.
+            if (c.length > fps * 60)
+                out.push("clip.sceneDetect")
+            if (Math.abs((c.speed || 1) - 1) < 1e-6)
+                out.push("clip.speed")
+            out.push("clip.addFrameHold", "clip.makeSubclip")
+        } else if (!c.isVideo && c.kind === "media") {
+            if (!fx.some(t => t === "loudness" || t === "loudnessNormalize"))
+                out.push("clip.loudnessNormalize")
+            if (c.soundType === "dialogue" || c.soundType === undefined || c.soundType === "")
+                out.push("clip.autoEqSpeech")
+            out.push("clip.truncateSilence", "clip.audioGain")
+        }
+        return out.filter(id => Ui.commandLabel(id) !== "").slice(0, 3)
+    }
     function speedOf(list) {
         let speed = -2, reverse = false, same = true
         for (const id of list) {
@@ -169,6 +204,14 @@ Item {
             PMenuItem { text: qsTr("Lumetri Color"); enabled: panel.hasVideo; onTriggered: Ui.showPanel("lumetri") }
             PMenuItem { text: qsTr("Essential Sound"); enabled: panel.hasAudio; onTriggered: Ui.showPanel("sound") }
             PMenuItem { command: "clip.revealInProject" }
+            PMenuSeparator {}
+            PMenuItem {
+                objectName: "propertiesShowSuggestions"
+                text: qsTr("Show Suggestions")
+                checkable: true
+                checked: typeof prefs !== "undefined" && prefs.propertiesSuggestions !== false
+                onTriggered: prefs.set("propertiesSuggestions", checked)
+            }
         }
 
         // The tabs (Clip mode).
@@ -221,6 +264,38 @@ Item {
             }
         }
         Rectangle { Layout.fillWidth: true; height: 1; color: Style.border; visible: panel.mode === "clip" }
+
+        // Suggested next steps for this clip.
+        Flow {
+            objectName: "propertiesSuggestions"
+            Layout.fillWidth: true
+            visible: panel.suggestions.length > 0
+            spacing: 4
+            Text {
+                text: qsTr("Suggested")
+                color: Style.textDim
+                font.pixelSize: Style.small
+                height: 22
+                verticalAlignment: Text.AlignVCenter
+                rightPadding: 2
+            }
+            Repeater {
+                model: panel.suggestions
+                PButton {
+                    required property string modelData
+                    objectName: "suggestion_" + modelData
+                    text: Ui.commandLabel(modelData).replace(/…$/, "").replace(/\.\.\.$/, "")
+                    enabled: Ui.commandEnabled(modelData)
+                    onClicked: Ui.run(modelData)
+                }
+            }
+            IconButton {
+                objectName: "propertiesHideSuggestions"
+                icon: "close"
+                tip: qsTr("Hide suggestions (⋯ > Show Suggestions brings them back)")
+                onClicked: prefs.set("propertiesSuggestions", false)
+            }
+        }
 
         Flickable {
             WheelScroller {}

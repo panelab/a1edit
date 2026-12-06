@@ -275,6 +275,8 @@ QVariantMap Settings::defaults()
         {"playbackMonitorMute", false},
         {"monitorScrollBars", true},
         {"monitorEditOverlay", true},
+        // Properties: the Suggested row of next steps for the selection.
+        {"propertiesSuggestions", true},
         {"monitorShowMarkers_source", true},
         {"monitorShowMarkers_program", true},
         {"monitorRulerNumbers_source", false},

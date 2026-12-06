@@ -660,7 +660,7 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 - [x] 519. Audio effect cards: Channel Volume (Bypass, Left, Right) — *(A1Edit: Channel Volume card: Bypass, Left, Right)*
 - [x] 520. Audio effect cards: Panner (Balance) — *(A1Edit: Panner card: Balance)*
 - [x] 521. Keyframe button next to each card parameter — *(A1Edit: stopwatch beside each Properties value, for every selected clip at once, one undo step)*
-- [ ] 522. Smart tool suggestions in the Properties panel for new users
+- [x] 522. Smart tool suggestions in the Properties panel for new users
 - [x] 523. Properties Color section in Edit mode: Temperature with White Balance eyedropper — *(A1Edit: eyedropper beside Color Mode's Temperature: a gray picked in the Program Monitor sets Temperature and Tint so it reads neutral, one undo step)*
 - [x] 524. Rename layers from the Properties panel — *(A1Edit: Layer name field on a graphic in Properties, and Rename Layer (menu or double-click) in Essential Graphics; the name is what the layer list shows)*
 
