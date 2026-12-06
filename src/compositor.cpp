@@ -1,3 +1,4 @@
+#include "hdrsoft.h"
 #include "compositor.h"
 #include "ofxhost.h"
 #include "imageedit.h"
@@ -1992,6 +1993,10 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                     c.tint += effect.param("tint", time);
                     c.saturation = c.saturation * effect.param("saturation", time) / 100;
                     c.vibrance += effect.param("vibrance", time);
+                    c.hdrWhite = float(effect.param("hdrWhite", time));
+                    c.hdrSpecular += float(effect.param("hdrSpecular", time));
+                    if (const double range = effect.param("hdrPeak", time); range < 9999.5)
+                        c.hdrPeak = c.hdrPeak > 0 ? std::min(c.hdrPeak, float(range)) : float(range);
                     src.sharpen += effect.param("creativeSharpen", time) / 100;
                     if (const double amount = effect.param("vignetteAmount", time); amount != 0) {
                         c.vignette = float(amount / 3);
@@ -3846,15 +3851,10 @@ void Compositor::grade(QImage &image, const ColorParams &color)
     });
 }
 
-QImage Compositor::flatten(const FrameLayers &frame, QSize size)
+// QPainter has the separable modes; the rest draw Normal in the software
+// renderer and exactly on the GPU.
+static const QHash<int, QPainter::CompositionMode> &blendModes()
 {
-    QImage image(size, QImage::Format_ARGB32_Premultiplied);
-    image.fill(frame.transparent ? Qt::transparent : Qt::black);
-    QPainter painter(&image);
-    const double sx = double(size.width()) / qMax(1, frame.width);
-    const double sy = double(size.height()) / qMax(1, frame.height);
-    // QPainter has the separable modes; the rest draw Normal here and
-    // exactly on the GPU.
     static const QHash<int, QPainter::CompositionMode> modes{
         {effects::Darken, QPainter::CompositionMode_Darken}, {effects::Multiply, QPainter::CompositionMode_Multiply},
         {effects::ColorBurn, QPainter::CompositionMode_ColorBurn}, {effects::Lighten, QPainter::CompositionMode_Lighten},
@@ -3862,6 +3862,116 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
         {effects::LinearDodge, QPainter::CompositionMode_Plus}, {effects::Overlay, QPainter::CompositionMode_Overlay},
         {effects::SoftLight, QPainter::CompositionMode_SoftLight}, {effects::HardLight, QPainter::CompositionMode_HardLight},
         {effects::Difference, QPainter::CompositionMode_Difference}, {effects::Exclusion, QPainter::CompositionMode_Exclusion}};
+    return modes;
+}
+
+// A layer the 16-bit HDR path draws itself: a picture or solid moved,
+// cropped, masked, faded, blended and graded. Anything with the 8-bit
+// passes (source effects, stylize, blurs, layer effects, Lumetri masks,
+// motion blur, transitions, track mattes) is drawn alone in SDR, as the
+// monitors would show it, and lifted in at graphics white.
+static bool hdrNative(const Layer &layer)
+{
+    return (layer.kind == Layer::Frame || layer.kind == Layer::Image || layer.kind == Layer::Solid || layer.kind == Layer::Nested)
+        && !layer.source.active() && layer.styles.isEmpty() && !layer.silhouette && layer.pad <= 0 && layer.fx.isEmpty()
+        && layer.blur <= 0.5 && layer.colorMask.shape <= 0 && layer.motionSamples.isEmpty() && !layer.matte;
+}
+
+QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
+{
+    const int working = frame.working;
+    QImage image(size, QImage::Format_RGBA64_Premultiplied);
+    image.fill(frame.transparent ? Qt::transparent : Qt::black);
+    QPainter painter(&image);
+    const double sx = double(size.width()) / qMax(1, frame.width);
+    const double sy = double(size.height()) / qMax(1, frame.height);
+    for (const Layer &layer : frame.layers) {
+        const QPainter::CompositionMode mode = blendModes().value(layer.blend, QPainter::CompositionMode_SourceOver);
+        if (!hdrNative(layer)) {
+            FrameLayers alone = frame;
+            alone.layers = {layer};
+            alone.layers.front().blend = 0;
+            alone.working = 0;
+            alone.transparent = true;
+            alone.before.reset();
+            painter.save();
+            painter.setCompositionMode(layer.kind == Layer::Transition ? QPainter::CompositionMode_SourceOver : mode);
+            painter.drawImage(0, 0, hdrsoft::sdrToWorking(flatten(alone, size), working));
+            painter.restore();
+            continue;
+        }
+        painter.save();
+        painter.setCompositionMode(mode);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setOpacity(layer.opacity * (layer.maskShape > 0 ? layer.maskOpacity : 1.0));
+        painter.scale(sx, sy);
+        painter.translate(layer.center + layer.anchor);
+        painter.rotate(layer.rotation);
+        painter.translate(-layer.anchor);
+        const QRectF rect(-layer.size.width() / 2, -layer.size.height() / 2, layer.size.width(), layer.size.height());
+        if (layer.kind == Layer::Solid) {
+            painter.fillRect(rect, hdrsoft::colorToWorking(layer.solid, working));
+            painter.restore();
+            continue;
+        }
+        const QSize pixels = QSizeF(layer.size.width() * sx, layer.size.height() * sy).toSize().expandedTo(QSize(1, 1));
+        QImage source;
+        if (layer.kind == Layer::Frame && layer.frame)
+            source = hdrsoft::frameToWorking(*layer.frame, pixels, working, layer.toneMap);
+        else if (layer.kind == Layer::Image && !layer.image.isNull())
+            source = hdrsoft::sdrToWorking(layer.image, working);
+        else if (layer.kind == Layer::Nested && layer.nested) {
+            FrameLayers nested = *layer.nested;
+            nested.working = working;
+            source = flattenHdr(nested, pixels);
+        }
+        if (source.isNull()) {
+            painter.restore();
+            continue;
+        }
+        if (layer.color.active)
+            hdrsoft::grade(source, layer.color, working);
+        if (!layer.crop.isNull())
+            painter.setClipRect(rect.adjusted(rect.width() * layer.crop.left(), rect.height() * layer.crop.top(),
+                                              -rect.width() * layer.crop.right(), -rect.height() * layer.crop.bottom()),
+                                Qt::IntersectClip);
+        if (layer.maskShape > 0) {
+            const QRectF box(rect.x() + layer.maskRect.x() * rect.width(), rect.y() + layer.maskRect.y() * rect.height(),
+                             layer.maskRect.width() * rect.width(), layer.maskRect.height() * rect.height());
+            QPainterPath shape = maskshape::path(layer.maskShape, box, layer.maskRotation, layer.maskExpansion, layer.maskPoints, layer.maskHandles);
+            QPainterPath all;
+            all.addRect(rect.adjusted(-1, -1, 1, 1));
+            if (layer.maskInvert)
+                shape = all.subtracted(shape);
+            for (const layerfx::Pass::Mask &other : layer.maskMore) {
+                const QRectF otherBox(rect.x() + other.rect.x() * rect.width(), rect.y() + other.rect.y() * rect.height(),
+                                      other.rect.width() * rect.width(), other.rect.height() * rect.height());
+                const QPainterPath more = maskshape::path(other.shape, otherBox, other.rotation, other.expansion, other.points, other.handles);
+                shape = shape.united(other.invert ? all.subtracted(more) : more);
+            }
+            painter.setClipPath(shape, Qt::IntersectClip);
+        }
+        painter.drawImage(rect, source);
+        painter.restore();
+    }
+    return image;
+}
+
+QImage Compositor::flatten(const FrameLayers &frame, QSize size)
+{
+    // An HDR sequence composites in its working space and is tone-mapped
+    // once, as the GPU renderer does.
+    if (frame.working > 0) {
+        QImage sdr = hdrsoft::toOutput(flattenHdr(frame, size), frame.working, 0, frame.toneMap);
+        return sdr.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    }
+    QImage image(size, QImage::Format_ARGB32_Premultiplied);
+    image.fill(frame.transparent ? Qt::transparent : Qt::black);
+    QPainter painter(&image);
+    const double sx = double(size.width()) / qMax(1, frame.width);
+    const double sy = double(size.height()) / qMax(1, frame.height);
+    const QHash<int, QPainter::CompositionMode> &modes = blendModes();
 
     // Draws one layer with `p`, which is set to the layer's opacity; the
     // caller has picked the blend mode.
@@ -4086,6 +4196,11 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
 void gradeColor(float &r, float &g, float &b, const ColorParams &c)
 {
     gradePixel(r, g, b, c);
+}
+
+float colorVignette(float u, float v, const ColorParams &c, float aspect)
+{
+    return vignetteFactor(u, v, c, aspect);
 }
 
 int shutterSamples(double sourceFps, double sequenceFps, double speed, double angle)

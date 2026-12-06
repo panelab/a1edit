@@ -64,8 +64,13 @@ public:
 
     void render(QRhiCommandBuffer *cb) override
     {
-        if (m_renderer && m_renderer->isValid())
+        const bool scopesDue = m_feedScopes && (!m_scopeClock.isValid() || m_scopeClock.elapsed() >= 100) && colorTexture();
+        if (m_renderer && m_renderer->isValid()) {
+            // An HDR sequence's scopes read its signal, not the SDR the
+            // monitor shows (A1 144).
+            m_renderer->setKeepWorking(scopesDue && m_frame.working > 0);
             m_renderer->render(cb, renderTarget(), m_frame, m_viewport, QColor("#0b0b0b"), m_overlays);
+        }
         // A frame drawn inside the 100 ms is not read back. When it is the
         // last one (the end of a drag), nothing would draw again and the
         // scopes would keep the picture before it: ask for one more draw
@@ -94,8 +99,11 @@ public:
                          viewport.width() / m_viewport.width(), viewport.height() / m_viewport.height())
                 : QRectF(0, 0, 1, 1);
             const bool flip = rhi()->isYUpInFramebuffer();
-            const float gamma = m_displayGamma;
-            result->completed = [result, viewport, covered, flip, gamma] {
+            QRhiTexture *working = m_renderer ? m_renderer->workingCopy() : nullptr;
+            const int transfer = working ? m_renderer->workingTransfer() : 0;
+            // The working-space copy is the signal itself: no Viewer Gamma.
+            const float gamma = working ? 1.0f : m_displayGamma;
+            result->completed = [result, viewport, covered, flip, gamma, transfer] {
                 // The render thread only hands the bytes on (shared, not
                 // copied): flipping, cropping and shrinking them for the
                 // scopes runs on the scopes' worker. Deleting `result` ends
@@ -106,19 +114,20 @@ public:
                 const QRectF part = covered;
                 const bool upsideDown = flip;
                 const float viewerGamma = gamma;
+                const int signal = transfer;
                 delete result;
                 if (crop.isEmpty())
                     return;
-                ScopeSource::instance()->deliverLater([data, size, crop, part, upsideDown, viewerGamma] {
+                ScopeSource::instance()->deliverLater([data, size, crop, part, upsideDown, viewerGamma, signal] {
                     QImage image(reinterpret_cast<const uchar *>(data.constData()), size.width(), size.height(),
                                  QImage::Format_RGBA8888);
                     if (upsideDown)
                         image = image.flipped(Qt::Vertical);
-                    ProgramView::feedScopes(image.copy(crop), viewerGamma, part);
+                    ProgramView::feedScopes(image.copy(crop), viewerGamma, part, signal);
                 });
             };
             QRhiResourceUpdateBatch *batch = rhi()->nextResourceUpdateBatch();
-            batch->readBackTexture(QRhiReadbackDescription(colorTexture()), result);
+            batch->readBackTexture(QRhiReadbackDescription(working ? working : colorTexture()), result);
             cb->resourceUpdate(batch);
         }
     }
@@ -138,7 +147,7 @@ private:
 
 }
 
-void ProgramView::feedScopes(QImage image, float gamma, const QRectF &covered)
+void ProgramView::feedScopes(QImage image, float gamma, const QRectF &covered, int transfer)
 {
     if (image.isNull())
         return;
@@ -156,7 +165,7 @@ void ProgramView::feedScopes(QImage image, float gamma, const QRectF &covered)
                     line[4 * x + c] = table[line[4 * x + c]];
         }
     }
-    ScopeSource::instance()->deliver(image, covered);
+    ScopeSource::instance()->deliver(image, covered, transfer);
 }
 
 // Display Color Management with Viewer Gamma: the finished frame goes

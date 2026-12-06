@@ -214,8 +214,8 @@ display can only be tried on a real machine.
 - [x] 140. **Rebindable stop key**: Preferences sets the global stop shortcut; every backend (portal, X11, Windows, Carbon, /dev/input) follows it.
 - [x] 141. **Keystrokes on macOS** through Input Monitoring (asks for the permission, then polls the key state).
 - [x] 142. **The native recorder end to end on every OS in CI**: start, pause, resume, stop, join and place, with lavfi test sources standing in for the screen and devices.
-- [ ] 143. **Composite in Linear Color in an HDR sequence**: layers mix as linear light relative to graphics white, encoded back at the end.
-- [ ] 144. **HDR scopes**: Waveform and Parade in nits (PQ scale) for an HDR sequence, read from the HDR composite rather than the SDR preview.
-- [ ] 145. **Lumetri HDR White, HDR Specular and HDR Range** in an HDR sequence.
-- [ ] 146. **HDR output to an HDR display**: the monitors draw PQ / extended linear on Windows and macOS (Qt's HDR swapchain) instead of tone-mapping to SDR.
-- [ ] 147. **True HDR in the software renderer**: the CPU compositor in floats, so an HDR sequence keeps its highlights without a GPU.
+- [x] 143. **Composite in Linear Color in an HDR sequence**: layers mix as linear light relative to graphics white, encoded back at the end. (GPU; the software renderer mixes code values.)
+- [x] 144. **HDR scopes**: Waveform and Parade in nits (PQ scale) for an HDR sequence, read from the HDR composite rather than the SDR preview.
+- [x] 145. **Lumetri HDR White, HDR Specular and HDR Range** in an HDR sequence. (HDR Range is the Color Wheels one, already there; Basic also has HDR Peak, a roll-off ceiling.)
+- [x] 146. **HDR output to an HDR display**: Transmit's "HDR to an HDR display" opens a window of its own with an HDR10 swapchain (D3D11 on Windows, Metal on macOS, Vulkan under Wayland), SDR with the reason where the display has no HDR. X11 keeps the ordinary window. Not tried on a real HDR display.
+- [x] 147. **True HDR in the software renderer**: the CPU compositor in 16 bits in the working space, so an HDR sequence keeps its highlights without a GPU. Layers with 8-bit passes (source effects, stylize, blurs, layer effects, Lumetri masks, motion blur, transitions, mattes) are drawn in SDR and lifted.
