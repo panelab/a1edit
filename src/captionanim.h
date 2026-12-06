@@ -60,6 +60,11 @@ CaptionStyle preset(const QString &name);
 // returns how many.
 int install(TimelineState &state, const QVector<Caption> &made, CaptionStyle style, const QString &name);
 
+// The caption's text as its style shows it (upper case, keyword emoji
+// after their words, its lines), with `emphasis` getting the indexes of the
+// emphasized words (split at spaces and line breaks), for sidecar export.
+QString styledText(const Caption &caption, const CaptionStyle &style, QVector<int> *emphasis);
+
 // Whether a word is emphasized by the style, and its emoji if any.
 bool emphasized(const CaptionStyle &style, const QString &word, bool longestInCaption, QString *emoji = nullptr);
 
