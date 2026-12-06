@@ -17485,6 +17485,34 @@ private slots:
 
     // ---- Keyboard presets -----------------------------------------------------------
 
+    void frameHoldHoldsAndExtends()
+    {
+        // Add Frame Hold, Premiere's way: from the playhead on the picture
+        // stays on that frame, however long the held piece is made.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        MediaPool pool;
+        pool.load({m_colors}, {});
+        Timeline timeline(&pool);
+        timeline.placeMedia(m_colors, 0, 0);
+        auto colorAt = [&](qint64 frame) {
+            Compositor compositor(RenderOptions{false});
+            return QColor(Compositor::flatten(compositor.layers(timeline.state(), frame, 1.0), QSize(64, 36)).pixel(32, 18));
+        };
+        QVERIFY(colorAt(25).blue() > 200); // blue before the hold
+        timeline.selectIds({timeline.clipAt(0, 15)});
+        QVERIFY(timeline.addFrameHold(15));
+        const int held = timeline.clipAt(0, 15);
+        QCOMPARE(timeline.state().find(held)->start, qint64(15));
+        QVERIFY(timeline.state().find(timeline.clipAt(0, 5))->holdAt < 0); // before the playhead plays on
+        QVERIFY2(colorAt(25).green() > 200 && colorAt(25).blue() < 80, qPrintable(colorAt(25).name()));
+        QVERIFY2(colorAt(15).green() > 200, qPrintable(colorAt(15).name())); // its first frame too
+        // Longer than the media: a held frame has no end.
+        QVERIFY(timeline.trimClip(held, false, 40, false));
+        QCOMPARE(timeline.state().find(held)->end(), qint64(70));
+        QVERIFY2(colorAt(60).green() > 200, qPrintable(colorAt(60).name()));
+    }
+
     void openverseResponses()
     {
         // Openverse's answer: items with their license and credit, audio in

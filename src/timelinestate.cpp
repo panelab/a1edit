@@ -317,7 +317,10 @@ qint64 TimelineState::roomBefore(const Clip &clip) const
 
 qint64 TimelineState::roomAfter(const Clip &clip) const
 {
-    if (clip.sourceUs < 0)
+    // A frame hold (still media too) shows one frame however long it runs:
+    // its tail goes as far as wanted, as Premiere's does, rather than
+    // stopping where the media would have ended.
+    if (clip.sourceUs < 0 || (clip.video && clip.holdAt >= 0))
         return kHuge;
     const double source = sourceFrames(clip);
     const double room = clip.reverse ? clip.in / clip.speed : (source - clip.in) / clip.speed - clip.duration;
