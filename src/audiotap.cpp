@@ -31,6 +31,7 @@ void AudioTap::setTrack(int track)
         m_before.clear();
         m_after.clear();
         m_reduction = {};
+        ++m_tapSerial;
         emit trackChanged();
     }
 }
@@ -42,14 +43,25 @@ void AudioTap::push(int track, const float *before, const float *after, int fram
         return;
     m_rate = rate;
     QMutexLocker lock(&m_mutex);
+    // Appended to room for twice what's kept and moved down only when that
+    // fills (once per 4096 frames, not a 32 KB move on every push); readers
+    // see the last 4096 through kept().
     auto keep = [frames](std::vector<float> &into, const float *from) {
-        into.insert(into.end(), from, from + size_t(frames) * 2);
-        if (into.size() > kKeep * 2)
-            into.erase(into.begin(), into.end() - kKeep * 2);
+        const size_t add = size_t(frames) * 2;
+        if (add >= kKeep * 2) {
+            into.assign(from + add - kKeep * 2, from + add);
+            return;
+        }
+        if (into.capacity() < kKeep * 4)
+            into.reserve(kKeep * 4);
+        if (into.size() + add > kKeep * 4)
+            into.erase(into.begin(), into.end() - (kKeep * 2 - add));
+        into.insert(into.end(), from, from + add);
     };
     keep(m_before, before);
     keep(m_after, after);
     m_reduction = reduction;
+    ++m_tapSerial;
 }
 
 QVariantList AudioTap::spectrum(bool input, int bands) const
@@ -60,9 +72,16 @@ QVariantList AudioTap::spectrum(bool input, int bands) const
 QVariantList AudioTap::spectrumOf(int which, int bands) const
 {
     std::vector<float> mono;
+    quint64 serial = 0;
     {
         QMutexLocker lock(&m_mutex);
-        const std::vector<float> &from = kept(which);
+        // The same block asked for again (the Track FX editor asks twice a
+        // tick): the bands already worked out.
+        serial = which == 2 ? m_mixSerial : m_tapSerial;
+        const SpectrumCache &cached = m_spectra[std::clamp(which, 0, 2)];
+        if (cached.serial == serial && cached.bands == bands && serial != 0)
+            return cached.values;
+        const std::span<const float> from = kept(which);
         const size_t n = std::min<size_t>(2048, from.size() / 2);
         mono.resize(n);
         const size_t start = from.size() / 2 - n;
@@ -99,13 +118,23 @@ QVariantList AudioTap::spectrumOf(int which, int bands) const
         const double magnitude = 2 * std::sqrt(std::max(0.0, power)) / windowSum;
         out.append(std::max(-90.0, 20 * std::log10(std::max(magnitude, 1e-9))));
     }
+    QMutexLocker lock(&m_mutex);
+    m_spectra[std::clamp(which, 0, 2)] = {serial, bands, out};
     return out;
 }
 
-const std::vector<float> &AudioTap::kept(int which) const
+std::span<const float> AudioTap::kept(int which) const
 {
-    if (which != 2)
-        return which == 1 ? m_before : m_after;
+    if (which != 2) {
+        const std::vector<float> &v = which == 1 ? m_before : m_after;
+        const size_t n = std::min(v.size(), kKeep * 2);
+        return std::span<const float>(v.data() + (v.size() - n), n);
+    }
+    // In order again only when the ring has moved since the last reader
+    // (the panels ask for several measures of the same block in a row).
+    if (m_mixOrderedSerial == m_mixSerial && m_mixOrdered.size() == m_mixFill * 2)
+        return m_mixOrdered;
+    m_mixOrderedSerial = m_mixSerial;
     m_mixOrdered.resize(m_mixFill * 2);
     const size_t ring = m_mix.size() / 2, first = (m_mixPos + ring - m_mixFill) % std::max<size_t>(1, ring);
     for (size_t i = 0; i < m_mixFill; ++i) {
@@ -121,6 +150,7 @@ void AudioTap::setWatchMix(bool on)
     QMutexLocker lock(&m_mutex);
     m_mix.assign(on ? kKeep * 2 : 0, 0.0f);
     m_mixPos = m_mixFill = 0;
+    ++m_mixSerial;
     m_watchMix = on;
 }
 
@@ -142,6 +172,7 @@ void AudioTap::pushMix(const float *stereo, int frames, int rate)
             m_mixPos = (m_mixPos + 1) % ring;
         }
         m_mixFill = std::min(ring, m_mixFill + n);
+        ++m_mixSerial;
     }
     m_mutex.unlock();
 }
@@ -160,7 +191,7 @@ QVariantList AudioTap::levels(bool input) const
 QVariantList AudioTap::levelsOf(int which) const
 {
     QMutexLocker lock(&m_mutex);
-    const std::vector<float> &from = kept(which);
+    const std::span<const float> from = kept(which);
     float peak[2] = {0, 0};
     const size_t n = std::min<size_t>(1024, from.size() / 2);
     for (size_t i = from.size() / 2 - n; i < from.size() / 2; ++i)
@@ -177,7 +208,7 @@ double AudioTap::correlation(bool input) const
 double AudioTap::correlationOf(int which) const
 {
     QMutexLocker lock(&m_mutex);
-    const std::vector<float> &from = kept(which);
+    const std::span<const float> from = kept(which);
     double lr = 0, ll = 0, rr = 0;
     for (size_t i = 0; i + 1 < from.size(); i += 2) {
         lr += double(from[i]) * from[i + 1];
@@ -196,7 +227,7 @@ double AudioTap::monoLoss(bool input) const
 double AudioTap::monoLossOf(int which) const
 {
     QMutexLocker lock(&m_mutex);
-    const std::vector<float> &from = kept(which);
+    const std::span<const float> from = kept(which);
     double stereo = 0, mono = 0;
     for (size_t i = 0; i + 1 < from.size(); i += 2) {
         const double l = from[i], r = from[i + 1];
@@ -216,7 +247,7 @@ QVariantList AudioTap::goniometer(bool input, int count) const
 QVariantList AudioTap::goniometerOf(int which, int count) const
 {
     QMutexLocker lock(&m_mutex);
-    const std::vector<float> &from = kept(which);
+    const std::span<const float> from = kept(which);
     const size_t frames = from.size() / 2, n = std::min<size_t>(std::clamp(count, 0, 4096), frames);
     QVariantList out;
     out.reserve(int(n) * 2);
@@ -262,11 +293,15 @@ QImage AudioTap::spectrogramImage() const
     if (m_gram.isNull())
         return {};
     // Oldest column on the left.
+    // Two copies per row, no painter.
     QImage out(m_gram.size(), m_gram.format());
-    QPainter painter(&out);
-    const int w = m_gram.width();
-    painter.drawImage(0, 0, m_gram, m_gramNext, 0, w - m_gramNext, m_gram.height());
-    painter.drawImage(w - m_gramNext, 0, m_gram, 0, 0, m_gramNext, m_gram.height());
+    const int w = m_gram.width(), split = w - m_gramNext;
+    for (int y = 0; y < m_gram.height(); ++y) {
+        const QRgb *from = reinterpret_cast<const QRgb *>(m_gram.constScanLine(y));
+        QRgb *to = reinterpret_cast<QRgb *>(out.scanLine(y));
+        std::copy(from + m_gramNext, from + w, to);
+        std::copy(from, from + m_gramNext, to + split);
+    }
     return out;
 }
 

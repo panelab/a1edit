@@ -8,6 +8,7 @@
 #include <QQuickPaintedItem>
 #include <algorithm>
 #include <QSet>
+#include <QStringList>
 #include <QThreadPool>
 #include <QVector>
 
@@ -49,6 +50,9 @@ signals:
 private:
     QMutex m_mutex;
     QHash<QString, Data> m_data; // by path and size
+    QStringList m_lru; // keys, least recently used first
+    qint64 m_bytes = 0;
+    static constexpr qint64 kCacheBytes = 256LL << 20;
     QSet<QString> m_running;
     QThreadPool *m_pool = nullptr;
 };

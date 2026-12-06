@@ -155,7 +155,22 @@ public:
             done += n;
         }
     }
-    void reset() override { setup(m_rate); }
+    // A seek or jump: the spec's deactivate/activate pair clears a plug-in's
+    // state; re-instantiating every instance on the audio thread was heavy.
+    void reset() override
+    {
+        if (m_instances.empty() || !m_d->activate) {
+            setup(m_rate);
+            return;
+        }
+        for (Handle h : m_instances) {
+            if (m_d->deactivate)
+                m_d->deactivate(h);
+            m_d->activate(h);
+        }
+        for (auto &b : m_out)
+            std::fill(b.begin(), b.end(), 0.0f);
+    }
 
 private:
     static constexpr int kBlock = 1024;

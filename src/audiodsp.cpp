@@ -1,5 +1,7 @@
 #include "audiodsp.h"
 
+#include <bit>
+
 namespace dsp {
 
 // Robert Bristow-Johnson's cookbook, plus first-order sections through the
@@ -120,6 +122,8 @@ void Fft::run(std::complex<float> *data, bool inverse) const
 void Stft::setup(int size, int overlap, Window window)
 {
     overlap = overlap >= 8 ? 8 : overlap <= 2 ? 2 : 4;
+    // A power of two (the radix-2 FFT needs it, and process() wraps with a mask).
+    size = int(std::bit_ceil(unsigned(std::max(8, size))));
     if (size == m_size && m_hop == size / overlap && window == m_windowType)
         return;
     m_size = size;

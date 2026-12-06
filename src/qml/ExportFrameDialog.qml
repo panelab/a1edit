@@ -35,9 +35,15 @@ PDialog {
         if (paths.length > 0)
             folder = paths[0]
     }
-    function save() {
+    // An existing file asks first (true: it's saved, or the question is up).
+    function save(replace) {
         if (name.trim() === "")
             return false
+        if (!replace && prefs.fileExists(path)) {
+            const file = path
+            confirm.ask(qsTr("Replace the existing file?"), file, qsTr("Replace"), () => dialog.save(true))
+            return true
+        }
         prefs.set("exportFrameFolder", folder)
         prefs.set("exportFrameFormat", formats[formatIndex].id)
         prefs.set("exportFrameImport", importIntoProject)

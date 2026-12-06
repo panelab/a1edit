@@ -9,6 +9,7 @@
 #include <QMetaProperty>
 #include <QRegularExpression>
 #include <QMetaType>
+#include <QMutex>
 #include <QSet>
 #include <QUndoStack>
 #include <QUrl>
@@ -125,7 +126,10 @@ const Command *Registry::findFor(const Context &context, const QString &idOrName
     if (const Command *c = find(idOrName))
         return (c->flags & NeedsWindow) && context.headless ? nullptr : c;
     // "timeline.splitClip" or "timeline_splitClip": a reflected invokable.
-    QString object = idOrName.section(QRegularExpression("[._]"), 0, 0);
+    qsizetype cut = 0;
+    while (cut < idOrName.size() && idOrName[cut] != u'.' && idOrName[cut] != u'_')
+        ++cut;
+    const QString object = idOrName.left(cut);
     if (!context.objects.contains(object) || !context.objects.value(object))
         return nullptr;
     const QString method = idOrName.mid(object.size() + 1);
@@ -643,7 +647,39 @@ bool looksReadOnly(const QString &name)
 
 } // namespace
 
+static QVector<Command> reflectUncached(const QString &objectName, QObject *object);
+
+// Reflected once per object and name: an MCP tools/list or a reflected call
+// read every meta-method (and built arg schemas) each time. The commands
+// hold a QPointer to the object, so a cached entry for an object that has
+// gone (or whose address was reused by another class) is rebuilt.
 QVector<Command> reflect(const QString &objectName, QObject *object)
+{
+    if (!object)
+        return {};
+    struct Entry {
+        QPointer<QObject> object;
+        const QMetaObject *meta = nullptr;
+        QVector<Command> commands;
+    };
+    static QMutex mutex;
+    static QHash<QString, Entry> cache;
+    const QString key = objectName + QLatin1Char('@') + QString::number(quintptr(object), 16);
+    {
+        QMutexLocker lock(&mutex);
+        const auto it = cache.constFind(key);
+        if (it != cache.constEnd() && it->object == object && it->meta == object->metaObject())
+            return it->commands;
+    }
+    QVector<Command> commands = reflectUncached(objectName, object);
+    QMutexLocker lock(&mutex);
+    for (auto it = cache.begin(); it != cache.end();)
+        it = it->object ? std::next(it) : cache.erase(it);
+    cache.insert(key, Entry{object, object->metaObject(), commands});
+    return commands;
+}
+
+static QVector<Command> reflectUncached(const QString &objectName, QObject *object)
 {
     QVector<Command> out;
     if (!object)
@@ -665,9 +701,9 @@ QVector<Command> reflect(const QString &objectName, QObject *object)
         const QString name = QString::fromLatin1(m.name());
         if (!usable)
             continue;
-        Shape &shape = shapes[name];
-        if (!order.contains(name))
+        if (!shapes.contains(name))
             order.append(name);
+        Shape &shape = shapes[name];
         if (!shape.widest.isValid() || m.parameterCount() > shape.widest.parameterCount())
             shape.widest = m;
         shape.fewest = std::min(shape.fewest, m.parameterCount());

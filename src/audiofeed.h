@@ -143,6 +143,8 @@ private:
     qint64 m_loopFrom = 0, m_loopTo = -1;
     double m_speed = 1;
     std::vector<float> m_buffer; // stereo at the device's rate
+    // readData's own buffers (the device thread only), kept between calls.
+    std::vector<float> m_deviceOut, m_deviceMapped;
     qint64 m_read = 0;
     // After start(): the device may ask before the first mix is ready. It
     // gets silence, and the same span of sound is skipped once it arrives,

@@ -75,6 +75,7 @@ void AgentBridge::setUiRegistry(QObject *registry)
 void AgentBridge::answer(bool yes)
 {
     m_answer = yes ? 1 : 0;
+    emit answered();
 }
 
 bool AgentBridge::confirm(const QString &question)
@@ -83,15 +84,16 @@ bool AgentBridge::confirm(const QString &question)
     // (or two minutes pass, which counts as no).
     m_answer = -1;
     emit confirmRequested(question);
+    // Woken by the answer itself or by the two-minute timer (it polled
+    // every 50 ms before).
     QEventLoop loop;
-    QTimer tick;
-    QDeadlineTimer deadline(120000);
-    connect(&tick, &QTimer::timeout, &loop, [&] {
-        if (m_answer >= 0 || deadline.hasExpired())
-            loop.quit();
-    });
-    tick.start(50);
-    loop.exec();
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    connect(this, &AgentBridge::answered, &loop, &QEventLoop::quit);
+    timeout.start(120000);
+    if (m_answer < 0)
+        loop.exec();
     // Unanswered in time counts as no: the dialog is told, so it closes
     // instead of taking an Allow that no longer reaches anything.
     if (m_answer < 0)

@@ -324,7 +324,9 @@ QString Keymap::conflictFor(const QString &id, const QString &sequence) const
 {
     const QString key = normalize(sequence), scope = scopeOf(id);
     for (const Command &command : m_commands)
-        if (command.id != id && scopeOf(command.id) == scope && command.keys.contains(key))
+        // The key test first: few commands hold it, so the scope's string
+        // work runs for those only.
+        if (command.keys.contains(key) && command.id != id && scopeOf(command.id) == scope)
             return command.id;
     return {};
 }
@@ -413,9 +415,19 @@ QString Keymap::sequenceFor(int key, int modifiers)
 
 QString Keymap::nativeText(const QString &sequence)
 {
-    if (isMouseSequence(sequence))
-        return mouseText(mouseModifiers(sequence), sequence.section(QLatin1Char('+'), -1).mid(5).toInt(), QKeySequence::NativeText);
-    return QKeySequence::fromString(sequence, QKeySequence::PortableText).toString(QKeySequence::NativeText);
+    // Each menu row and palette row asks; parsing and formatting a
+    // QKeySequence every time showed up. A sequence's text never changes.
+    thread_local QHash<QString, QString> cache;
+    const auto it = cache.constFind(sequence);
+    if (it != cache.constEnd())
+        return *it;
+    const QString text = isMouseSequence(sequence)
+        ? mouseText(mouseModifiers(sequence), sequence.section(QLatin1Char('+'), -1).mid(5).toInt(), QKeySequence::NativeText)
+        : QKeySequence::fromString(sequence, QKeySequence::PortableText).toString(QKeySequence::NativeText);
+    if (cache.size() > 4096)
+        cache.clear();
+    cache.insert(sequence, text);
+    return text;
 }
 
 QString Keymap::defaultPresetName()

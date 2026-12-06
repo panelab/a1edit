@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 // Premiere 25's Graphics Templates panel: every motion graphics template,
 // built in and installed, as a still of how it looks, to search, add at
-// the playhead (double-click, or drag onto the Program Monitor) and manage.
+// the playhead (double-click, or Add at Playhead in the card menu) and manage.
 // Editing what's added happens in the Properties panel and Essential
 // Graphics.
 Item {

@@ -32,9 +32,14 @@ PDialog {
             s.captions = timeline.showCaptions ? "burn" : "none"
         return s
     }
-    function start() {
+    // An existing file asks first: the suggested name is the same every time.
+    function start(replace) {
         if (outputPath.trim() === "" || exporter.running)
             return false
+        if (!replace && prefs.fileExists(outputPath)) {
+            confirm.ask(qsTr("Replace the existing file?"), outputPath, qsTr("Replace"), () => dialog.start(true))
+            return true
+        }
         exporter.start(outputPath, preset.presetId, false, settingsFor(preset))
         Ui.toast(qsTr("Exporting %1").arg(outputPath.split("/").pop()))
         close()

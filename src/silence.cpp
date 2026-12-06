@@ -35,25 +35,45 @@ Levels measure(const SequenceSet &scene, qint64 from, qint64 to, const std::func
     const qint64 frames = to - from;
     levels.rmsDb.reserve(frames);
     levels.peakDb.reserve(frames);
-    std::vector<float> buffer;
-    for (qint64 f = from; f < to; ++f) {
-        // Each video frame's share of samples, from the exact sample edges
-        // so drift never builds up at 29.97.
-        const qint64 a = qint64(std::llround(f * rate / levels.fps));
-        const qint64 b = qint64(std::llround((f + 1) * rate / levels.fps));
-        const int count = int(std::max<qint64>(1, b - a));
-        buffer.assign(size_t(count) * 2, 0.0f);
-        compositor.mixAudio(scene, a, count, buffer.data());
-        double sum = 0, peak = 0;
-        for (int i = 0; i < count * 2; ++i) {
-            sum += double(buffer[size_t(i)]) * buffer[size_t(i)];
-            peak = std::max(peak, double(std::abs(buffer[size_t(i)])));
+    std::vector<float> buffer, single;
+    // Each video frame's share of samples, from the exact sample edges so
+    // drift never builds up at 29.97.
+    auto edge = [&](qint64 f) { return qint64(std::llround(f * rate / levels.fps)); };
+    // Mixed about a second at a time, then measured frame by frame: one mix
+    // per frame paid the clip lookups and decoder setup 30 times a second.
+    const qint64 block = std::max<qint64>(1, qint64(std::ceil(levels.fps)));
+    bool stopped = false;
+    for (qint64 f0 = from; f0 < to && !stopped; f0 += block) {
+        const qint64 f1 = std::min(to, f0 + block);
+        const qint64 start = edge(f0), total = std::max<qint64>(1, edge(f1) - start);
+        buffer.assign(size_t(total) * 2, 0.0f);
+        compositor.mixAudio(scene, start, int(total), buffer.data());
+        for (qint64 f = f0; f < f1; ++f) {
+            const qint64 a = edge(f), b = edge(f + 1);
+            const int count = int(std::max<qint64>(1, b - a));
+            const float *samples = nullptr;
+            if (a - start + count <= total) {
+                samples = buffer.data() + size_t(a - start) * 2;
+            } else {
+                // A frame too short to have a sample of its own reaches
+                // past the block: mixed on its own, as before.
+                single.assign(size_t(count) * 2, 0.0f);
+                compositor.mixAudio(scene, a, count, single.data());
+                samples = single.data();
+            }
+            double sum = 0, peak = 0;
+            for (int i = 0; i < count * 2; ++i) {
+                sum += double(samples[i]) * samples[i];
+                peak = std::max(peak, double(std::abs(samples[i])));
+            }
+            levels.rmsDb.append(toDb(std::sqrt(sum / (count * 2))));
+            levels.peakDb.append(toDb(peak));
+            meter.run(samples, count);
+            if (progress && (f - from) % 50 == 0 && !progress(double(f - from) / frames)) {
+                stopped = true;
+                break;
+            }
         }
-        levels.rmsDb.append(toDb(std::sqrt(sum / (count * 2))));
-        levels.peakDb.append(toDb(peak));
-        meter.run(buffer.data(), count);
-        if (progress && (f - from) % 50 == 0 && !progress(double(f - from) / frames))
-            break;
     }
     levels.integratedLufs = meter.integrated();
     levels.truePeakDb = meter.truePeakDb();

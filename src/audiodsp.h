@@ -237,19 +237,30 @@ class ScopedFlushDenormals {
 public:
     ScopedFlushDenormals()
     {
+        // Already on (an outer scope, or the live audio thread holding it
+        // for its lifetime): nothing written, nothing to restore. The
+        // control-register write is the costly part, once per slot per block.
 #if defined(A1_DSP_MXCSR)
         m_saved = _mm_getcsr();
-        _mm_setcsr(m_saved | 0x8040); // FTZ (bit 15) and DAZ (bit 6)
+        if ((m_saved & 0x8040) != 0x8040) {
+            _mm_setcsr(unsigned(m_saved) | 0x8040); // FTZ (bit 15) and DAZ (bit 6)
+            m_changed = true;
+        }
 #elif defined(__aarch64__)
         uint64_t fpcr;
         __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
         m_saved = fpcr;
-        fpcr |= uint64_t(1) << 24;
-        __asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr));
+        if (!(fpcr & (uint64_t(1) << 24))) {
+            fpcr |= uint64_t(1) << 24;
+            __asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr));
+            m_changed = true;
+        }
 #endif
     }
     ~ScopedFlushDenormals()
     {
+        if (!m_changed)
+            return;
 #if defined(A1_DSP_MXCSR)
         _mm_setcsr(unsigned(m_saved));
 #elif defined(__aarch64__)
@@ -261,6 +272,7 @@ public:
 
 private:
     [[maybe_unused]] uint64_t m_saved = 0;
+    bool m_changed = false;
 };
 
 // DC blocker: subtracts a one-pole low-passed copy (corner `hz`), so a
@@ -436,7 +448,7 @@ public:
                 // again: half the transforms of one per channel.
                 const int n = m_size, half = n / 2;
                 for (int k = 0; k < n; ++k) {
-                    const int at = (m_fill + k) % n;
+                    const int at = (m_fill + k) & (n - 1); // n is a power of two
                     m_frame[k] = {m_in[0][at] * m_window[k], m_in[1][at] * m_window[k]};
                 }
                 m_fft.forward(m_frame.data());
@@ -459,7 +471,7 @@ public:
                     m_frame[n - k] = std::conj(m_left[k]) + i1 * std::conj(m_right[k]);
                 m_fft.inverse(m_frame.data());
                 for (int k = 0; k < n; ++k) {
-                    const int at = (m_fill + k) % n;
+                    const int at = (m_fill + k) & (n - 1); // n is a power of two
                     m_out[0][at] += m_frame[k].real() * m_window[k] * m_scale;
                     m_out[1][at] += m_frame[k].imag() * m_window[k] * m_scale;
                 }
@@ -485,7 +497,7 @@ public:
             if (++m_sinceHop == m_hop) {
                 m_sinceHop = 0;
                 for (int k = 0; k < n; ++k) {
-                    const int at = (m_fill + k) % n;
+                    const int at = (m_fill + k) & (n - 1); // n is a power of two
                     m_frame[k] = {m_in[0][at] * m_window[k], m_in[1][at] * m_window[k]};
                 }
                 m_fft.forward(m_frame.data());
@@ -502,7 +514,7 @@ public:
                     m_frame[n - k] = std::conj(m_left[k]) + i1 * std::conj(m_right[k]);
                 m_fft.inverse(m_frame.data());
                 for (int k = 0; k < n; ++k) {
-                    const int at = (m_fill + k) % n;
+                    const int at = (m_fill + k) & (n - 1); // n is a power of two
                     m_out[0][at] += m_frame[k].real() * m_window[k] * m_scale;
                     m_out[1][at] += m_frame[k].imag() * m_window[k] * m_scale;
                 }

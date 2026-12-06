@@ -117,7 +117,9 @@ Recorder::Recorder(Timeline *timeline, MediaPool *pool, QObject *parent)
     });
     m_tickTimer.setInterval(200);
     connect(&m_tickTimer, &QTimer::timeout, this, &Recorder::tick);
-    m_cursorTimer.setInterval(16);
+    // 30 times a second: the cursor overlay eases between points, and 60
+    // woke the GUI thread for nothing on a still pointer.
+    m_cursorTimer.setInterval(33);
     connect(&m_cursorTimer, &QTimer::timeout, this, &Recorder::pollCursor);
     m_shortcut = new GlobalShortcut("stop-recording", tr("Stop screen recording"), this);
     connect(m_shortcut, &GlobalShortcut::activated, this, &Recorder::stopFromShortcut);
@@ -1467,7 +1469,7 @@ void Recorder::pollCursor()
     if (native()) {
         // A recorded window that moves takes the cursor's frame with it
         // (checked twice a second: a few X round trips).
-        if (!m_options.window.isEmpty() && ++m_windowTicks % 30 == 0) {
+        if (!m_options.window.isEmpty() && ++m_windowTicks % 15 == 0) {
             const recinput::WindowInfo w = recinput::window(m_options.window);
             if (!w.rect.isEmpty())
                 m_captureRect.moveTopLeft(w.rect.topLeft());

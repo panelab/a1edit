@@ -10,7 +10,14 @@ PDialog {
     width: 520
     property var rows: []
     function openFor(path) {
-        const probe = mediaPool.probe(path)
+        // The pool already read this file: use that, and open the file
+        // again (on this thread) only for media it doesn't hold.
+        const known = mediaPool.get(path)
+        const probe = known.path && !known.offline ? Object.assign({}, known, {
+            videoCodec: String(known.codec || "").split(" / ")[0],
+            audioCodec: known.hasVideo ? String(known.codec || "").split(" / ")[1] || "" : String(known.codec || ""),
+            sampleRate: Number((String(known.audioInfo || "").match(/^(\d+) Hz/) || [0, 0])[1])
+        }) : mediaPool.probe(path)
         const file = prefs.fileDetails(path)
         const list = []
         list.push([qsTr("File Path"), path])

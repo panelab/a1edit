@@ -3,6 +3,7 @@
 #include "commandregistry.h"
 
 #include <QObject>
+#include <atomic>
 #include <QPointer>
 
 class McpServer;
@@ -55,6 +56,7 @@ signals:
     void changed();
     void confirmRequested(const QString &question);
     void confirmExpired(); // the question went unanswered for two minutes (a no)
+    void answered(); // answer() was called: confirm() stops waiting
     void acted(const QString &text); // for a toast
 
 private:
@@ -67,5 +69,5 @@ private:
     QString m_name;
     QString m_lastAction;
     bool m_listening = false;
-    int m_answer = -1; // -1 waiting, 0 no, 1 yes
+    std::atomic<int> m_answer{-1}; // -1 waiting, 0 no, 1 yes
 };

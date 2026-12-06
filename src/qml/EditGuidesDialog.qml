@@ -54,12 +54,14 @@ PDialog {
                 anchors.fill: parent
                 anchors.margins: 4
                 clip: true
-                model: dialog.guides ? dialog.guides.guides : []
+                // By count: an edit replaces the guides array, and rows bound
+                // to it by value were all rebuilt (focus and scroll lost).
+                model: dialog.guides ? dialog.guides.guides.length : 0
                 spacing: 2
                 delegate: RowLayout {
                     id: row
-                    required property var modelData
                     required property int index
+                    readonly property var modelData: (dialog.guides ? dialog.guides.guides[index] : null) || ({})
                     width: list.width
                     spacing: 6
                     PComboBox {

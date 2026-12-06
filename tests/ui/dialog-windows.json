@@ -3,7 +3,7 @@
  { "wait": 300 },
  { "check": "preferencesDialog.visible && preferencesDialog.opened && preferencesDialog.transientParent === win", "note": "Preferences opens in a window of its own over the app's" },
  { "check": "preferencesDialog.modality === Qt.ApplicationModal && preferencesDialog.active", "note": "it blocks the app and has the keyboard" },
- { "check": "Math.abs(preferencesDialog.x + preferencesDialog.width / 2 - (win.x + win.width / 2)) <= 1", "note": "centred over the app" },
+ { "check": "(function(){ const d = preferencesDialog, sc = win.screen; const fits = win.x >= sc.virtualX && win.x + win.width <= sc.virtualX + sc.width && win.y + win.height <= sc.virtualY + sc.height; return fits ? Math.abs(d.x + d.width / 2 - (win.x + win.width / 2)) <= 1 : d.x >= sc.virtualX && d.y >= sc.virtualY && d.y + d.height <= sc.virtualY + sc.height })()", "note": "centred over the app (kept on screen when the app runs past its edge)" },
  { "check": "preferencesDialog.minimumHeight < preferencesDialog.height", "note": "a dialog with a fixed body can be resized" },
  { "key": "Escape" },
  { "wait": 150 },

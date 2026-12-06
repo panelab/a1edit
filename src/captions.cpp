@@ -202,9 +202,14 @@ void captionsFromJson(TimelineState &state, const QJsonObject &json)
 QVariantList Timeline::captionTracks() const
 {
     QVariantList list;
+    // Captions per track in one pass (not one pass per track).
+    QVector<int> counts(m_state.captionTracks.size(), 0);
+    for (const Caption &c : m_state.captions)
+        if (c.track >= 0 && c.track < counts.size())
+            ++counts[c.track];
     for (int i = 0; i < m_state.captionTracks.size(); ++i) {
         const CaptionTrack &t = m_state.captionTracks[i];
-        const int count = int(std::count_if(m_state.captions.begin(), m_state.captions.end(), [i](const Caption &c) { return c.track == i; }));
+        const int count = counts[i];
         const CaptionFormat f = captionFormat(t.format);
         list.append(QVariantMap{{"index", i}, {"name", t.name}, {"style", t.style}, {"count", count}, {"format", t.format},
                                 {"stream", t.stream}, {"shown", t.shown || i == m_state.activeCaptionTrack}, {"maxChars", f.maxChars}, {"maxLines", f.maxLines}, {"sidecar", f.sidecar}});

@@ -4,6 +4,7 @@
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QObject>
+#include <vector>
 #include <QPointer>
 #include <QVector>
 #include <QtGlobal>
@@ -181,6 +182,9 @@ private:
     QElapsedTimer m_fakeClock;
     QString m_path;
     double m_level = 0;
+    QElapsedTimer m_levelClock;
+    std::vector<float> m_playThroughIn;
+    QByteArray m_playThroughOut;
     // Live peaks of the take (WaveformStore's 100 a second).
     void livePeaks(const char *data, qint64 bytes);
     QVector<float> m_live;

@@ -671,7 +671,7 @@ PDialog {
                     Heading { text: qsTr("Project color settings") }
                     Row2 {
                         label: ""
-                        PButton { text: qsTr("Project Settings > Color…"); onClicked: { dialog.close(); projectSettingsDialog.open(1) } }
+                        PButton { text: qsTr("Project Settings > Color…"); onClicked: { dialog.close(); win.dlg(projectSettingsLoader).open(1) } }
                     }
                     Note { text: qsTr("HDR Graphics White, 3D LUT Interpolation, Viewer Gamma and log media handling are saved with each project.") }
                 }
