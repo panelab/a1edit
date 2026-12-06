@@ -1162,26 +1162,26 @@ Export overlay details, Content Credentials, smart rendering, SRT streaming, vid
 
 *Source: Adobe "Overview of Secure Reliable Transport", "SRT modes", "SRT settings", "Enable SRT stream"*
 
-- [ ] 884. **Adobe SRT** transmit device: stream the Program or Source Monitor over SRT
-- [ ] 885. Video Stream and Audio Stream columns for SRT in Playback preferences
-- [ ] 886. SRT mode: Listener
-- [ ] 887. SRT mode: Caller
-- [ ] 888. SRT mode: Rendezvous
-- [ ] 889. Stream ID (Caller mode only)
-- [ ] 890. Address field
-- [ ] 891. Port field
-- [ ] 892. Passphrase (10 to 79 characters) for an encrypted stream
-- [ ] 893. Latency in milliseconds
-- [ ] 894. Quality Settings to trade bandwidth for picture
-- [ ] 895. Streaming indicator in the monitor while a client is connected
+- [~] 884. **Adobe SRT** transmit device: stream the Program or Source Monitor over SRT — Program or Source Monitor sent over SRT (H.264 + AAC in MPEG-TS through ffmpeg libsrt), Preferences > Playback; Linux and macOS (named pipes), not yet Windows
+- [x] 885. Video Stream and Audio Stream columns for SRT in Playback preferences — Video Stream / Audio Stream checkboxes; audio-only works
+- [x] 886. SRT mode: Listener — re-listens when a receiver leaves
+- [x] 887. SRT mode: Caller
+- [x] 888. SRT mode: Rendezvous
+- [x] 889. Stream ID (Caller mode only) — shown and sent only in Caller mode
+- [x] 890. Address field — empty listens on every address
+- [x] 891. Port field
+- [x] 892. Passphrase (10 to 79 characters) for an encrypted stream — AES-128, length checked
+- [x] 893. Latency in milliseconds
+- [x] 894. Quality Settings to trade bandwidth for picture — Low 720p 2.5 Mb/s, Medium 1080p 6, High 1080p 12
+- [x] 895. Streaming indicator in the monitor while a client is connected — SRT badge: grey while waiting, red once a receiver is connected
 
 ### P9.5 External video output
 
 *Source: Adobe "Display video on a second monitor", "Previewing on a television monitor", Playback preferences*
 
-- [ ] 896. Blackmagic DeckLink output on Linux (Desktop Video SDK)
-- [ ] 897. AJA output
-- [ ] 898. NDI output of the Program Monitor
+- [-] 896. Blackmagic DeckLink output on Linux (Desktop Video SDK) — no DeckLink SDK or ffmpeg decklink device on this system; Transmit to a second display covers monitoring
+- [-] 897. AJA output — no AJA SDK available
+- [-] 898. NDI output of the Program Monitor — NDI SDK is proprietary and not installed (ffmpeg has no libndi); SRT covers network output
 
 ### P9.6 Social and publishing
 

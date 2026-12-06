@@ -67,6 +67,7 @@
 #include "scriptdriver.h"
 #include "session.h"
 #include "desktopaccess.h"
+#include "srtstream.h"
 #include "theme.h"
 #include "timeline.h"
 #include "translator.h"
@@ -346,6 +347,7 @@ int main(int argc, char *argv[])
     app.installTranslator(&translator);
     Theme theme;
     DesktopAccess desktopAccess;
+    SrtStream srtStream;
 
     // Made here so the application owns it (parallel.h).
     backgroundPool();
@@ -833,6 +835,7 @@ int main(int argc, char *argv[])
     context->setContextProperty("translator", &translator);
     context->setContextProperty("theme", &theme);
     context->setContextProperty("desktopAccess", &desktopAccess);
+    context->setContextProperty("srtStream", &srtStream);
     static TrimCursors trimCursors;
     // Appearance > Follow the desktop: its cursor size reaches the trim cursors.
     auto applyCursorSize = [&] {

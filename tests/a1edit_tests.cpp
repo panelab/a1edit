@@ -82,6 +82,7 @@
 #include "presetlibrary.h"
 #include "rawsdk.h"
 #include "desktopaccess.h"
+#include "srtstream.h"
 #include "project.h"
 #include "assetlibrary.h"
 #include "production.h"
@@ -10928,6 +10929,110 @@ private slots:
         const QString log = QString::fromUtf8(measure.readAllStandardError());
         const QRegularExpressionMatch m = QRegularExpression("I:\\s+(-?[0-9.]+) LUFS\\s+Threshold").match(log, log.lastIndexOf("Summary"));
         QVERIFY2(m.hasMatch() && std::abs(m.captured(1).toDouble() + 16) < 1.5, qPrintable(m.captured(1)));
+    }
+
+    void srtStreamSettingsAndLoopback()
+    {
+        // The address ffmpeg writes to.
+        SrtStream::Settings s;
+        QString error;
+        QCOMPARE(SrtStream::url(s), QString("srt://0.0.0.0:9000?mode=listener&latency=120000&transtype=live"));
+        s.mode = "caller";
+        QVERIFY(SrtStream::url(s, &error).isEmpty() && error.contains("address"));
+        s.address = "10.0.0.5";
+        s.streamId = "#!::r=live/cam";
+        s.passphrase = "short";
+        QVERIFY(SrtStream::url(s, &error).isEmpty() && error.contains("passphrase"));
+        s.passphrase = "open sesame 123";
+        QCOMPARE(SrtStream::url(s), QString("srt://10.0.0.5:9000?mode=caller&latency=120000&transtype=live"
+                                            "&passphrase=open%20sesame%20123&pbkeylen=16&streamid=%23%21%3A%3Ar%3Dlive%2Fcam"));
+        s.mode = "rendezvous";
+        s.address = "::1";
+        s.port = 70000;
+        QVERIFY(SrtStream::url(s, &error).isEmpty() && error.contains("port"));
+        s.port = 5000;
+        QVERIFY(SrtStream::url(s).startsWith("srt://[::1]:5000?mode=rendezvous")); // no stream ID but for a caller
+        QVERIFY(!SrtStream::url(s).contains("streamid"));
+        // Sizes and the encoder.
+        QCOMPARE(SrtStream::streamSize("low", QSize(3840, 2160)), QSize(1280, 720));
+        QCOMPARE(SrtStream::streamSize("high", QSize(1080, 1920)), QSize(608, 1080));
+        QCOMPARE(SrtStream::streamSize("medium", QSize(640, 360)), QSize(640, 360)); // never scaled up
+        SrtStream::Settings plain;
+        QStringList args = SrtStream::arguments(plain, QSize(1280, 720), 25, "/v", "/a");
+        QVERIFY(args.join(' ').contains("-f rawvideo -pix_fmt rgba -s 1280x720 -framerate 25.000 -i /v"));
+        QVERIFY(args.join(' ').contains("-map 0:v -map 1:a -c:v libx264"));
+        QVERIFY(args.join(' ').contains("-b:v 6000k") && args.join(' ').contains("-g 25") && args.join(' ').contains("-c:a aac"));
+        QCOMPARE(args.last(), SrtStream::url(plain));
+        plain.video = false;
+        args = SrtStream::arguments(plain, QSize(1280, 720), 25, {}, "/a");
+        QVERIFY(!args.contains("rawvideo") && !args.contains("libx264") && args.join(' ').contains("-map 0:a"));
+
+        // A real stream: a listener on this machine, an ffmpeg receiver
+        // calling it, pictures and sound arriving.
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
+            QSKIP("no ffmpeg");
+        QProcess probe;
+        probe.start("ffmpeg", {"-hide_banner", "-protocols"});
+        probe.waitForFinished(10'000);
+        if (!probe.readAllStandardOutput().contains("srt"))
+            QSKIP("ffmpeg has no libsrt");
+        const int port = 20000 + int(QCoreApplication::applicationPid() % 20000);
+        SrtStream stream;
+        SrtStream::Settings live;
+        live.address = "127.0.0.1";
+        live.port = port;
+        live.quality = "low";
+        live.passphrase = "a1edit test passphrase";
+        QVERIFY(stream.startWithFrames(QSize(640, 360), 25, live));
+        QCOMPARE(stream.state(), QString("waiting"));
+        QImage red(640, 360, QImage::Format_RGBA8888);
+        red.fill(QColor(220, 30, 30));
+        stream.pushImage(red);
+        // A tone arriving from the mix (any rate; resampled to 48 kHz).
+        std::vector<float> tone(44100 * 2);
+        for (size_t i = 0; i < 44100; ++i)
+            tone[i * 2] = tone[i * 2 + 1] = 0.5f * float(std::sin(2 * M_PI * 440 * double(i) / 44100));
+        QElapsedTimer pushCost;
+        pushCost.start();
+        for (int i = 0; i < 44100; i += 441)
+            SrtStream::pushAudio(tone.data() + i * 2, 441, 44100);
+        const qint64 pushNs = pushCost.nsecsElapsed();
+        QProcess receiver;
+        const QString out = QDir::temp().filePath(QString("a1edit-srt-%1.ts").arg(port));
+        receiver.start("ffmpeg", {"-hide_banner", "-y", "-i",
+                                  QString("srt://127.0.0.1:%1?mode=caller&passphrase=%2&pbkeylen=16").arg(port).arg("a1edit%20test%20passphrase"),
+                                  "-t", "2", "-c", "copy", out});
+        QVERIFY(receiver.waitForStarted(5000));
+        QTRY_COMPARE_WITH_TIMEOUT(stream.state(), QString("streaming"), 10'000);
+        QVERIFY2(receiver.waitForFinished(20'000), receiver.readAllStandardError().constData());
+        // The receiver left: the listener waits for the next one, which gets
+        // pictures too.
+        QTRY_COMPARE_WITH_TIMEOUT(stream.state(), QString("waiting"), 10'000);
+        QProcess second;
+        second.start("ffmpeg", {"-hide_banner", "-i",
+                                QString("srt://127.0.0.1:%1?mode=caller&passphrase=%2&pbkeylen=16").arg(port).arg("a1edit%20test%20passphrase"),
+                                "-frames:v", "5", "-f", "null", "-"});
+        QTRY_COMPARE_WITH_TIMEOUT(stream.state(), QString("streaming"), 10'000);
+        QVERIFY(second.waitForFinished(20'000) && second.exitCode() == 0);
+        stream.stop();
+        QCOMPARE(stream.state(), QString("off"));
+        QVERIFY(stream.written() >= 40); // two seconds' worth went out at 25 fps
+        QProcess check;
+        check.start("ffprobe", {"-v", "error", "-show_entries", "stream=codec_name,width,height,sample_rate", "-of", "csv=p=0", out});
+        check.waitForFinished(10'000);
+        const QString streams = QString::fromUtf8(check.readAllStandardOutput());
+        QVERIFY2(streams.contains("h264,640,360") && streams.contains("aac,48000"), qPrintable(streams));
+        // The picture is the one pushed.
+        QProcess frame;
+        // (A second in: the black start-up picture may lead the stream.)
+        frame.start("ffmpeg", {"-v", "error", "-ss", "1", "-i", out, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"});
+        frame.waitForFinished(10'000);
+        const QByteArray rgb = frame.readAllStandardOutput();
+        QVERIFY(rgb.size() >= 640 * 360 * 3);
+        const int centre = (180 * 640 + 320) * 3;
+        QVERIFY2(uchar(rgb[centre]) > 180 && uchar(rgb[centre + 1]) < 70, qPrintable(QString("%1,%2").arg(uchar(rgb[centre])).arg(uchar(rgb[centre + 1]))));
+        QFile::remove(out);
+        qInfo("SRT: %lld pictures in the stream; pushAudio 100 blocks %.1f us", stream.written(), pushNs / 1000.0);
     }
 
     void desktopAccessibilitySettings()
