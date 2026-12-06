@@ -15,6 +15,8 @@ import A1Edit
 Window {
     id: gifs
     objectName: "gifSearchWindow"
+    // Escape or Cmd+W closes it, as a utility window over the editor.
+    Shortcut { sequences: [StandardKey.Cancel, StandardKey.Close]; context: Qt.WindowShortcut; onActivated: gifs.close() }
     title: qsTr("GIFs (KLIPY)")
     width: 720
     height: 620
@@ -291,7 +293,7 @@ Window {
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
                         cache: true
-                        sourceSize.width: width
+                        sourceSize.width: Math.ceil(width * Screen.devicePixelRatio / 50) * 50
                         visible: !play.visible || play.status !== AnimatedImage.Ready
                     }
                     AnimatedImage {

@@ -217,7 +217,10 @@ Item {
         Item { visible: !teamProject.shared; Layout.fillHeight: true }
     }
 
+    // Plain text: comments and change lines come from other machines, and
+    // markup in them must not be interpreted.
     component Label: Text {
+        textFormat: Text.PlainText
         color: Style.text
         font.family: Style.font
         font.pixelSize: Style.body

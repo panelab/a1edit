@@ -2,6 +2,7 @@ import QtCore
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtQuick.Window
 import A1Edit
 
 // Stock Images: openly licensed photos and illustrations from Openverse
@@ -169,6 +170,14 @@ Rectangle {
                     color: Style.textDim
                     font.pixelSize: Style.body
                 }
+                // A failed search (offline, rate-limited) can be tried again
+                // without retyping it.
+                PButton {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    visible: !openverse.imagesBusy && panel.message !== "" && panel.items.length === 0
+                    text: qsTr("Retry")
+                    onClicked: panel.reload()
+                }
             }
             delegate: Item {
                 id: cell
@@ -211,7 +220,9 @@ Rectangle {
                         asynchronous: true
                         cache: true
                         // Whole pixels: a fractional cell width asked again on every resize.
-                        sourceSize.width: Math.ceil(width / 50) * 50
+                        // Bucketed (a resize doesn't re-request each still)
+                        // and at the screen's density, so 2x isn't blurry.
+                        sourceSize.width: Math.ceil(width * Screen.devicePixelRatio / 50) * 50
                         opacity: status === Image.Ready ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: Style.motion(140) } }
                     }

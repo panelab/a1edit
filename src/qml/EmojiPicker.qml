@@ -153,6 +153,9 @@ Popup {
             onTextChanged: picker.query = text
             Keys.onReturnPressed: if (picker.shown.length > 0) picker.use(picker.shown[0])
             Keys.onEnterPressed: if (picker.shown.length > 0) picker.use(picker.shown[0])
+            // Down goes into the grid; the arrows move there and Enter
+            // inserts the highlighted one.
+            Keys.onDownPressed: if (grid.count > 0) { grid.currentIndex = 0; grid.forceActiveFocus() }
         }
         Row {
             visible: picker.query === ""
@@ -175,6 +178,13 @@ Popup {
                         hoverEnabled: true
                         onClicked: picker.category = parent.cat
                     }
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.PageTab
+                    Accessible.name: cat < 0 ? qsTr("Recently used") : picker.categories[cat].name
+                    Keys.onSpacePressed: picker.category = cat
+                    Keys.onReturnPressed: picker.category = cat
+                    border.width: activeFocus ? 1 : 0
+                    border.color: Style.accent
                     PTip { visible: catArea.containsMouse; text: parent.cat < 0 ? qsTr("Recently used") : picker.categories[parent.cat].name }
                 }
             }
@@ -190,10 +200,21 @@ Popup {
             model: picker.shown
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: PScrollBar {}
+            keyNavigationEnabled: true
+            currentIndex: -1
+            Keys.onReturnPressed: if (currentIndex >= 0) picker.use(picker.shown[currentIndex])
+            Keys.onEnterPressed: if (currentIndex >= 0) picker.use(picker.shown[currentIndex])
+            Keys.onUpPressed: (event) => {
+                if (currentIndex < Math.floor(width / cellWidth)) { search.forceActiveFocus(); event.accepted = true }
+                else event.accepted = false
+            }
             delegate: Rectangle {
                 required property string modelData
+                required property int index
                 width: 32; height: 32; radius: 5
-                color: cell.containsMouse ? Style.hover : "transparent"
+                color: cell.containsMouse ? Style.hover : grid.activeFocus && grid.currentIndex === index ? Style.selection : "transparent"
+                Accessible.role: Accessible.Button
+                Accessible.name: modelData
                 Text {
                     anchors.centerIn: parent
                     text: parent.modelData

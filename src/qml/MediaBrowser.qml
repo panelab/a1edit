@@ -162,7 +162,7 @@ Item {
                         width: parent.width
                         height: 24
                         color: browser.pathOf(modelData.url) === browser.folderPath ? Style.selection : placeMouse.containsMouse ? Style.hover : "transparent"
-                        Icon { x: 8; anchors.verticalCenter: parent.verticalCenter; name: "folder"; size: 12; color: "#b9a46a" }
+                        Icon { x: 8; anchors.verticalCenter: parent.verticalCenter; name: "folder"; size: 12; color: Style.binColor }
                         Text { x: 26; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 30; text: modelData.name; color: Style.text; font.pixelSize: Style.body; elide: Text.ElideRight }
                         MouseArea { id: placeMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { browser.activate(); browser.focusList = "directory"; browser.folder = modelData.url } }
                     }

@@ -302,7 +302,14 @@ Rectangle {
                 Keys.onReturnPressed: panel.open(panel.results[list.currentIndex >= 0 ? list.currentIndex : 0])
                 Keys.onDownPressed: list.incrementCurrentIndex()
                 Keys.onUpPressed: list.decrementCurrentIndex()
-                Keys.onEscapePressed: text = ""
+                // Escape clears the search; on an empty field it hands the
+                // keyboard back to the app (a second Escape did nothing).
+                Keys.onEscapePressed: {
+                    if (text !== "")
+                        text = ""
+                    else if (Window.window && Window.window.contentItem)
+                        Window.window.contentItem.forceActiveFocus()
+                }
                 Icon { x: 8; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 13; color: Style.textDim }
             }
         }
@@ -333,7 +340,14 @@ Rectangle {
                     color: on ? Style.markerColor(index) : "transparent"
                     border.color: Style.markerColor(index)
                     border.width: 1.5
-                    MouseArea { anchors.fill: parent; anchors.margins: -2; onClicked: panel.toggleMarkerColor(swatch.index) }
+                    MouseArea { id: swatchMouse; anchors.fill: parent; anchors.margins: -3; hoverEnabled: true; onClicked: panel.toggleMarkerColor(swatch.index) }
+                    PTip { visible: swatchMouse.containsMouse; text: Style.markerColorNames[swatch.index] }
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: Style.markerColorNames[swatch.index]
+                    Accessible.checked: on
+                    Accessible.onToggleAction: panel.toggleMarkerColor(swatch.index)
+                    Keys.onSpacePressed: panel.toggleMarkerColor(swatch.index)
                 }
             }
         }

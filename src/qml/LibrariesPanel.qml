@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import A1Edit
 
 // The Libraries panel (Creative Cloud Libraries on a folder): logos and
 // stills, color palettes, graphics and text styles, shared through a
@@ -95,7 +96,8 @@ Item {
             Layout.fillHeight: true
             clip: true
             spacing: 2
-            model: panel.shown
+            // Keyed: a search keystroke keeps the rows that stay.
+            model: KeyedListModel { keyProperty: "id"; values: panel.shown }
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: PScrollBar {}
             WheelScroller {}
@@ -115,8 +117,10 @@ Item {
                     // The list would take the drag for scrolling.
                     preventStealing: row.modelData.type !== "colors"
                     onPressed: (event) => {
-                        if (event.button === Qt.RightButton)
+                        if (event.button === Qt.RightButton) {
+                            panel.menuItem = row.modelData
                             itemMenu.popup()
+                        }
                         Ui.placeDragProxy(this, event.x, event.y)
                     }
                     onPositionChanged: (event) => Ui.followPointer(this, event.x, event.y)
@@ -212,35 +216,6 @@ Item {
                         }
                     }
                 }
-                PMenu {
-                    id: itemMenu
-                    PMenuItem {
-                        text: row.modelData.type === "textStyle" ? qsTr("Apply to Picked Text Layer") : qsTr("Insert at Playhead")
-                        visible: row.modelData.type !== "colors"
-                        onTriggered: panel.insertAtPlayhead(row.modelData)
-                    }
-                    PMenuItem {
-                        text: qsTr("Add Color...")
-                        visible: row.modelData.type === "colors"
-                        onTriggered: ask.ask(qsTr("Add a color (#rrggbb)"), "#", (c) => assetLibrary.setPaletteColors(row.modelData.id, row.modelData.colors.concat([c])))
-                    }
-                    PMenuItem {
-                        text: qsTr("Copy Colors")
-                        visible: row.modelData.type === "colors"
-                        onTriggered: panel.copyText(row.modelData.colors.join(" "))
-                    }
-                    PMenuItem { text: qsTr("Rename..."); onTriggered: ask.ask(qsTr("Rename"), row.modelData.name, (name) => assetLibrary.rename(row.modelData.id, name)) }
-                    PMenuSeparator {}
-                    PMenuItem {
-                        text: qsTr("Delete from Library")
-                        // The library folder may be shared with the whole team.
-                        onTriggered: {
-                            const id = row.modelData.id
-                            confirm.ask(qsTr("Delete from Library?"), qsTr("\"%1\" will be deleted from the library for everyone who uses it.").arg(row.modelData.name),
-                                        qsTr("Delete"), () => assetLibrary.remove(id))
-                        }
-                    }
-                }
             }
             Text {
                 anchors.centerIn: parent
@@ -306,4 +281,47 @@ Item {
         }
         PMenuItem { text: qsTr("Refresh"); onTriggered: assetLibrary.refresh() }
     }
+    // One menu for every row (each row built its own), acting on the row
+    // right-clicked.
+    property var menuItem: ({})
+        PMenu {
+            id: itemMenu
+            PMenuItem {
+                text: panel.menuItem.type === "textStyle" ? qsTr("Apply to Picked Text Layer") : qsTr("Insert at Playhead")
+                visible: panel.menuItem.type !== "colors"
+                onTriggered: panel.insertAtPlayhead(panel.menuItem)
+            }
+            PMenuItem {
+                text: qsTr("Add Color...")
+                visible: panel.menuItem.type === "colors"
+                // Only a real #rrggbb (or #rgb) goes into the shared palette.
+            onTriggered: {
+                const item = panel.menuItem
+                ask.ask(qsTr("Add a color (#rrggbb)"), "#", (c) => {
+                    const v = String(c).trim()
+                    if (!/^#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/.test(v)) {
+                        Ui.toast(qsTr("“%1” isn't a color: use #rrggbb.").arg(v))
+                        return
+                    }
+                    assetLibrary.setPaletteColors(item.id, item.colors.concat([v]))
+                })
+            }
+            }
+            PMenuItem {
+                text: qsTr("Copy Colors")
+                visible: panel.menuItem.type === "colors"
+                onTriggered: panel.copyText(panel.menuItem.colors.join(" "))
+            }
+            PMenuItem { text: qsTr("Rename..."); onTriggered: { const item = panel.menuItem; ask.ask(qsTr("Rename"), item.name, (name) => assetLibrary.rename(item.id, name)) } }
+            PMenuSeparator {}
+            PMenuItem {
+                text: qsTr("Delete from Library")
+                // The library folder may be shared with the whole team.
+                onTriggered: {
+                    const id = panel.menuItem.id
+                    confirm.ask(qsTr("Delete from Library?"), qsTr("\"%1\" will be deleted from the library for everyone who uses it.").arg(panel.menuItem.name),
+                                qsTr("Delete"), () => assetLibrary.remove(id))
+                }
+            }
+        }
 }

@@ -262,11 +262,31 @@ Rectangle {
                         const n = points.length
                         if (n === 0)
                             return
+                        // The bars as one path, filled twice: whole in the faint
+                        // colour, then the played part (clipped) in the accent;
+                        // not a fill and a colour change per column per tick.
+                        ctx.beginPath()
                         for (let x = 0; x < width; ++x) {
                             const p = points[Math.min(n - 1, Math.floor(x / width * n))]
                             const h = Math.max(1, p * height)
-                            ctx.fillStyle = x / width <= progress ? Style.accent : Style.textFaint
-                            ctx.fillRect(x, height - h, 1, h)
+                            ctx.rect(x, height - h, 1, h)
+                        }
+                        ctx.fillStyle = Style.textFaint
+                        ctx.fill()
+                        if (progress > 0) {
+                            ctx.save()
+                            ctx.beginPath()
+                            ctx.rect(0, 0, Math.ceil(progress * width), height)
+                            ctx.clip()
+                            ctx.beginPath()
+                            for (let x = 0; x < Math.ceil(progress * width); ++x) {
+                                const p = points[Math.min(n - 1, Math.floor(x / width * n))]
+                                const h = Math.max(1, p * height)
+                                ctx.rect(x, height - h, 1, h)
+                            }
+                            ctx.fillStyle = Style.accent
+                            ctx.fill()
+                            ctx.restore()
                         }
                     }
                 }

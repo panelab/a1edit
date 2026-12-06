@@ -76,10 +76,19 @@ Item {
                     MouseArea {
                         id: filterMouse
                         anchors.fill: parent
+                        anchors.margins: -3 // an 18 px target round the 12 px swatch
                         hoverEnabled: true
-                        onClicked: panel.hiddenColors = parent.shown ? panel.hiddenColors.concat([index])
-                                                                    : panel.hiddenColors.filter(c => c !== index)
+                        onClicked: parent.toggle()
                     }
+                    function toggle() {
+                        panel.hiddenColors = shown ? panel.hiddenColors.concat([index]) : panel.hiddenColors.filter(c => c !== index)
+                    }
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: qsTr("Show %1 markers").arg(Ui.markerNames()[index])
+                    Accessible.checked: shown
+                    Accessible.onToggleAction: toggle()
+                    Keys.onSpacePressed: toggle()
                 }
             }
         }

@@ -1167,8 +1167,10 @@ QtObject {
 
     // Events panel: what the app has told me, newest first.
     property var events: []
+    property int eventSerial: 0
     function logEvent(text) {
-        events = [{ time: new Date().toLocaleTimeString(Qt.locale(), "HH:mm:ss"), text: text }].concat(events).slice(0, 500)
+        // Each with its own number, so the Events list can keep its rows.
+        events = [{ id: ++eventSerial, time: new Date().toLocaleTimeString(Qt.locale(), "HH:mm:ss"), text: text }].concat(events).slice(0, 500)
     }
 
     signal toast(string text)

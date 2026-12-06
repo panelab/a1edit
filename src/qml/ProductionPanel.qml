@@ -175,7 +175,16 @@ Item {
                             }
                         }
                         PMenuSeparator {}
-                        PMenuItem { text: qsTr("Remove from Production"); enabled: !entry.modelData.current; onTriggered: production.removeProject(entry.modelData.path) }
+                        PMenuItem {
+                            text: qsTr("Remove from Production")
+                            enabled: !entry.modelData.current
+                            // It leaves the shared list for everyone: asked first.
+                            onTriggered: {
+                                const path = entry.modelData.path
+                                confirm.ask(qsTr("Remove “%1” from the production?").arg(path.split("/").pop()),
+                                            qsTr("It leaves the production's list for everyone in it."), qsTr("Remove"), () => production.removeProject(path))
+                            }
+                        }
                     }
                 }
 
