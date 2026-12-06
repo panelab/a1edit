@@ -18,6 +18,9 @@
 #include <QThread>
 #include <QUuid>
 #include <cmath>
+#include <QHash>
+#include <QElapsedTimer>
+#include <QMutex>
 
 namespace {
 
@@ -25,11 +28,36 @@ namespace {
 // changed source makes a new file and an old one is never shown by mistake.
 QString cacheName(const QString &folder, const QString &source, const QString &settings, const QString &extension)
 {
-    const QFileInfo info(source);
-    const QByteArray key = (source + QString::number(info.size()) + QString::number(info.lastModified().toMSecsSinceEpoch())
-                            + "|" + settings).toUtf8();
-    return Compositor::cacheDirectoryPath() + "/" + folder + "/"
-           + QString::fromLatin1(QCryptographicHash::hash(key, QCryptographicHash::Sha1).toHex().left(24)) + extension;
+    // Asked per clip per frame by the renderers: the source's size and time
+    // are looked at every two seconds, and each name is hashed once.
+    struct Stat { qint64 size, modified, checked; };
+    static QMutex mutex;
+    static QHash<QString, Stat> stats;
+    static QHash<QString, QString> names;
+    static QElapsedTimer clock;
+    QMutexLocker lock(&mutex);
+    if (!clock.isValid())
+        clock.start();
+    auto it = stats.find(source);
+    if (it == stats.end() || clock.elapsed() - it->checked > 2000) {
+        lock.unlock();
+        const QFileInfo info(source);
+        const Stat now{info.size(), info.lastModified().toMSecsSinceEpoch(), 0};
+        lock.relock();
+        if (stats.size() > 4096)
+            stats.clear();
+        it = stats.insert(source, {now.size, now.modified, clock.elapsed()});
+    }
+    const QString base = source + QString::number(it->size) + QString::number(it->modified) + "|" + settings;
+    const QString lookup = folder + u'\n' + base + u'\n' + extension + u'\n' + Compositor::cacheDirectoryPath();
+    if (const auto known = names.constFind(lookup); known != names.constEnd())
+        return *known;
+    const QString name = Compositor::cacheDirectoryPath() + "/" + folder + "/"
+                         + QString::fromLatin1(QCryptographicHash::hash(base.toUtf8(), QCryptographicHash::Sha1).toHex().left(24)) + extension;
+    if (names.size() > 4096)
+        names.clear();
+    names.insert(lookup, name);
+    return name;
 }
 
 }
@@ -492,8 +520,10 @@ void MediaJobs::work()
         lock.unlock();
         QMetaObject::invokeMethod(this, [this, ok, canceled, output, error, label = job.label()] {
             emit changed();
-            if (ok)
+            if (ok) {
+                Compositor::fileChanged(output); // renderers look for it again now
                 emit finished(output);
+            }
             else if (!canceled)
                 emit message(tr("%1 failed: %2").arg(label, error));
         }, Qt::QueuedConnection);

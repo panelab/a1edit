@@ -47,6 +47,7 @@
 #include <QRawFont>
 #include <QTextLayout>
 #include <QElapsedTimer>
+#include <QScopeGuard>
 #include <QMutex>
 #include <QPainter>
 #include <QPainterPath>
@@ -298,6 +299,40 @@ static QString existingProxy(const QString &path)
         known.clear();
     known.insert(path, {proxy, now, epoch});
     return proxy;
+}
+
+// A render job's output file is there: asked per clip per frame, so the
+// answer is kept a second (a stat per clip per frame before).
+// Set while listing what an export must render first: then every output
+// is looked at on disk (an export must not trust a second-old answer).
+static thread_local bool t_exactOutputs = false;
+
+static bool outputReady(const QString &path)
+{
+    if (t_exactOutputs)
+        return QFileInfo::exists(path);
+    static QMutex mutex;
+    struct Known { bool ready; qint64 at; quint64 epoch; };
+    static QHash<QString, Known> known;
+    static QElapsedTimer clock;
+    QMutexLocker lock(&mutex);
+    if (!clock.isValid())
+        clock.start();
+    const qint64 now = clock.elapsed();
+    // A finished job marks its output changed (a new file epoch): asked again then.
+    const quint64 epoch = g_fileEpoch.load(std::memory_order_relaxed);
+    if (const auto it = known.constFind(path); it != known.constEnd() && now - it->at < 1000 && it->epoch == epoch)
+        return it->ready;
+    lock.unlock();
+    const bool ready = QFileInfo::exists(path);
+    lock.relock();
+    if (known.size() > 4096)
+        known.clear();
+    // Only "there" is kept: a missing output is the job still to come (a
+    // few clips), and it must be seen the moment it lands.
+    if (ready)
+        known.insert(path, {ready, now, epoch});
+    return ready;
 }
 
 bool Compositor::stale(const QString &path, quint64 *epoch)
@@ -1728,7 +1763,7 @@ Compositor::MediaSource Compositor::mediaSource(const TimelineState &state, cons
     const Effect *warp = clip.effect("warpStabilizer");
     if (warp && warp->enabled) {
         const MediaJob job = MediaJob::stabilize(clip.path, *warp);
-        if (!QFileInfo::exists(job.output)) {
+        if (!outputReady(job.output)) {
             // Optical Flow waits for the stabilized file it would read.
             source.stabilizing = job.output;
             if (missing)
@@ -1740,7 +1775,7 @@ Compositor::MediaSource Compositor::mediaSource(const TimelineState &state, cons
     if (clip.interpolation == 2 && std::abs(clip.speed - 1) > 1e-6) {
         const double factor = clip.speed * MediaInfo::interpretation(clip.path);
         const MediaJob job = MediaJob::opticalFlow(source.path, factor, state.fpsNum, state.fpsDen);
-        if (QFileInfo::exists(job.output)) {
+        if (outputReady(job.output)) {
             source.path = job.output;
             source.flowFactor = factor;
         } else if (missing) {
@@ -1753,6 +1788,9 @@ Compositor::MediaSource Compositor::mediaSource(const TimelineState &state, cons
 QVector<MediaJob> Compositor::missingJobs(const SequenceSet &scene, qint64 from, qint64 to)
 {
     QVector<MediaJob> jobs;
+    QSet<QString> queued;
+    t_exactOutputs = true;
+    const auto exact = qScopeGuard([] { t_exactOutputs = false; });
     for (auto it = scene.sequences.begin(); it != scene.sequences.end(); ++it) {
         const TimelineState &state = it.value();
         for (const Clip &clip : state.clips) {
@@ -1765,13 +1803,13 @@ QVector<MediaJob> Compositor::missingJobs(const SequenceSet &scene, qint64 from,
                 continue;
             QVector<MediaJob> wanted;
             mediaSource(state, clip, &wanted);
-            if (MediaJob morph; morphCutJob(state, clip, &morph) && !QFileInfo::exists(morph.output))
+            if (MediaJob morph; morphCutJob(state, clip, &morph) && !outputReady(morph.output))
                 wanted.append(morph);
-            for (const MediaJob &job : wanted) {
-                const bool seen = std::any_of(jobs.begin(), jobs.end(), [&](const MediaJob &j) { return j.output == job.output; });
-                if (!seen)
+            for (const MediaJob &job : wanted)
+                if (!queued.contains(job.output)) { // a set, not a search of the list per job
+                    queued.insert(job.output);
                     jobs.append(job);
-            }
+                }
         }
     }
     // An Optical Flow render of a stabilized clip is named after the
@@ -2050,7 +2088,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
             if (edge.morph >= 0) {
                 MediaJob job;
                 if (!forcedOffline(clip.path) && morphCutJob(*state, clip, &job)) {
-                    if (QFileInfo::exists(job.output)) {
+                    if (outputReady(job.output)) {
                         morphPath = job.output;
                         edge.opacity = 1;
                         edge.zoom = 1;
