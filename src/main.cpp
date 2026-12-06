@@ -826,6 +826,8 @@ int main(int argc, char *argv[])
     engine.addImageProvider("thumb", new ThumbnailProvider);
     engine.addImageProvider("icon", new IconProvider);
     engine.addImageProvider("seqthumb", new SequenceThumbProvider);
+    engine.addImageProvider("srcfx", new SourceFxThumbProvider);
+    engine.addImageProvider("fxpreview", new FxPreviewProvider);
     engine.addImageProvider("imageedit", new imageedit::PreviewProvider);
     engine.addImageProvider("audiotap", AudioTap::imageProvider());
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);

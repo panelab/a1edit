@@ -1626,8 +1626,15 @@ Item {
                 const dx = fade.head ? at - pressX : pressX - at
                 const frames = Math.max(0, Math.min(clipItem.length, Math.round(dx / panel.ppf)))
                 const now = fade.head ? clipItem.transIn : clipItem.transOut
-                if (frames !== now)
-                    timeline.setClipTransition(clipItem.clipId, fade.head, frames, frames > 0 ? type : "")
+                // On one of several selected clips, every selected clip
+                // fades the same (and selected neighbors cross-fade), as one
+                // undo step for the drag.
+                if (frames !== now) {
+                    if (clipItem.selected && timeline.selection.length > 1)
+                        timeline.setClipFades(timeline.selection, fade.head, frames, type)
+                    else
+                        timeline.setClipTransition(clipItem.clipId, fade.head, frames, frames > 0 ? type : "")
+                }
                 panel.showHint((fade.head ? qsTr("Fade In %1") : qsTr("Fade Out %1")).arg(timeline.timecode(frames)), clipItem, at, 0)
             }
             onReleased: { fade.dragging = false; panel.hint = "" }
@@ -1788,14 +1795,37 @@ Item {
         MouseArea {
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton | Qt.RightButton
+            // Dragging the box of a transition between two clips moves the
+            // cut and the transition with it (a rolling edit), as in
+            // Premiere 26; screen x, since the clip moves under the pointer.
+            preventStealing: true
+            property real pressGlobalX
+            property int rolled: 0
+            property bool rolling: false
             onPressed: (event) => {
                 Ui.activePanel = "timeline"
                 box.pick()
+                pressGlobalX = mapToGlobal(event.x, 0).x
+                rolled = 0
+                rolling = false
                 if (event.button === Qt.RightButton) {
                     transitionMenuLoader.active = true
                     transitionMenuLoader.item.popup()
                 }
             }
+            onPositionChanged: (event) => {
+                if (!pressed || !box.paired || !(pressedButtons & Qt.LeftButton) || trackInfo.locked === true)
+                    return
+                const dx = mapToGlobal(event.x, 0).x - pressGlobalX
+                if (!rolling && Math.abs(dx) < 6)
+                    return
+                rolling = true
+                const want = Math.round(dx / panel.ppf)
+                if (want !== rolled && timeline.rollTransitionCut(clipItem.clipId, box.head, want - rolled))
+                    rolled = want
+                panel.showHint(qsTr("Move Cut %1").arg(timeline.timecode(Math.abs(rolled))), clipItem, mapToItem(clipItem, event.x, 0).x, 0)
+            }
+            onReleased: { rolling = false; panel.hint = "" }
             onDoubleClicked: {
                 box.pick()
                 if (Ui.transitionDialog)

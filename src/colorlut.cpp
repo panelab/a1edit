@@ -720,7 +720,7 @@ namespace {
 struct ColorOp {
     enum Kind { Lumetri, Levels, Balance, ChangeColor, Posterize, ProcAmp, Extract, AscCdl, VideoLimiter, BroadcastColors,
                 ColorPass, ColorReplace, SdrConform, Cineon, ChangeColorHls, ChannelMixer, FastColor, LeaveColor,
-                LumaCorrector, LumaCurve, RgbCurves, RgbCorrector, ThreeWay, Threshold, Solarize, ColorMode, Style } kind = Lumetri;
+                LumaCorrector, LumaCurve, RgbCurves, RgbCorrector, ThreeWay, Threshold, Solarize, ColorMode, Style, HueSaturation } kind = Lumetri;
     Look look;
     float v[24] = {};
     // Numbers past v[]: Color Mode's tonal ranges and Color Shift slots.
@@ -751,6 +751,44 @@ void rotateHue(float &r, float &g, float &b, float degrees)
     const float nu = u * c - v * s, nv = u * s + v * c;
     r = y + nv;
     b = y + nu;
+    g = (y - 0.2126f * r - 0.0722f * b) / 0.7152f;
+}
+
+// HSV with hue as a fraction of the circle, and back.
+void toHsv(float &r, float &g, float &b)
+{
+    const float mx = std::max({r, g, b}), mn = std::min({r, g, b}), d = mx - mn;
+    float h = 0;
+    if (d > 1e-6f) {
+        if (mx == r) h = std::fmod((g - b) / d + 6, 6.0f);
+        else if (mx == g) h = (b - r) / d + 2;
+        else h = (r - g) / d + 4;
+    }
+    const float sat = mx > 1e-6f ? d / mx : 0;
+    r = h / 6; g = sat; b = mx;
+}
+void fromHsv(float h, float sat, float val, float &r, float &g, float &b)
+{
+    h = std::fmod(std::fmod(h, 1.0f) + 1, 1.0f);
+    sat = std::clamp(sat, 0.0f, 1.0f);
+    auto k = [&](float n) {
+        const float x = std::fmod(n + h * 6, 6.0f);
+        return val - val * sat * std::clamp(std::min(x, 4 - x), 0.0f, 1.0f);
+    };
+    r = k(5); g = k(3); b = k(1);
+}
+void fromHsv(float &r, float &g, float &b) { fromHsv(r, g, b, r, g, b); }
+void toYuv(float &r, float &g, float &b)
+{
+    const float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+    const float u = (b - y) / 1.8556f, v = (r - y) / 1.5748f;
+    r = y; g = u; b = v;
+}
+void fromYuv(float &r, float &g, float &b)
+{
+    const float y = r, u = g, v = b;
+    r = y + 1.5748f * v;
+    b = y + 1.8556f * u;
     g = (y - 0.2126f * r - 0.0722f * b) / 0.7152f;
 }
 
@@ -1093,7 +1131,14 @@ void ColorOp::apply(float &r, float &g, float &b) const
         break;
     }
     case ChannelMixer: {
-        // v: three rows of red, green, blue, constant (fractions), monochrome.
+        // v: three rows of red, green, blue, constant (fractions),
+        // monochrome, then the space the rows mix in (Color Mixer): 0 RGB,
+        // 1 HSV (hue as a fraction of the circle), 2 YUV (BT.709).
+        const int space = int(v[13] + 0.5f);
+        if (space == 1)
+            toHsv(r, g, b);
+        else if (space == 2)
+            toYuv(r, g, b);
         const float in[3] = {r, g, b};
         float out[3];
         for (int c = 0; c < 3; ++c)
@@ -1101,6 +1146,31 @@ void ColorOp::apply(float &r, float &g, float &b) const
         if (v[12] > 0.5f)
             out[1] = out[2] = out[0];
         r = out[0]; g = out[1]; b = out[2];
+        if (space == 1)
+            fromHsv(r, g, b);
+        else if (space == 2)
+            fromYuv(r, g, b);
+        break;
+    }
+    case HueSaturation: {
+        // v: hue degrees, saturation and lightness (-1..1), colorize,
+        // colorize hue (degrees) and saturation (0..1).
+        if (v[3] > 0.5f) {
+            // Colorize: one hue at the picture's own lightness.
+            float h = std::fmod(v[4] / 360 + 1, 1.0f), sat = v[5], l = luma(r, g, b);
+            float cr = 1, cg = 1, cb = 1;
+            fromHsv(h, sat, l, cr, cg, cb);
+            setLuma(cr, cg, cb, l);
+            r = cr; g = cg; b = cb;
+        } else {
+            rotateHue(r, g, b, v[0]);
+            saturate(r, g, b, 1 + v[1]);
+        }
+        if (v[2] > 0) {
+            r += (1 - r) * v[2]; g += (1 - g) * v[2]; b += (1 - b) * v[2];
+        } else if (v[2] < 0) {
+            r *= 1 + v[2]; g *= 1 + v[2]; b *= 1 + v[2];
+        }
         break;
     }
     case FastColor: {
@@ -1469,7 +1539,7 @@ bool lumetri::isColorEffect(const QString &type)
                                      "ascCdl", "videoLimiter", "broadcastColors", "colorPass", "colorReplace", "sdrConform",
                                      "cineon", "changeColorHls", "channelMixer", "fastColor", "leaveColor", "lumaCorrector",
                                      "lumaCurve", "rgbCurves", "rgbCorrector", "threeWay", "threshold", "solarize", "colorMode",
-                                     "colorStyle"};
+                                     "colorStyle", "hueSaturation"};
     return types.contains(type);
 }
 
@@ -1648,7 +1718,18 @@ static bool otherOp(const Effect &e, double time, ColorOp &op)
             any |= std::abs(op.v[i] - identity[i]) > 1e-6f;
         }
         op.v[12] = p("mono");
+        op.v[13] = std::clamp(p("space"), 0.0f, 2.0f);
         return any || op.v[12] > 0.5f;
+    }
+    if (t == "hueSaturation") {
+        op.kind = ColorOp::HueSaturation;
+        op.v[0] = p("hue");
+        op.v[1] = p("saturation") / 100;
+        op.v[2] = p("lightness") / 100;
+        op.v[3] = p("colorize");
+        op.v[4] = p("colorizeHue");
+        op.v[5] = p("colorizeSaturation") / 100;
+        return op.v[0] != 0 || op.v[1] != 0 || op.v[2] != 0 || op.v[3] > 0.5f;
     }
     if (t == "fastColor" || t == "threeWay") {
         const bool fast = t == "fastColor";

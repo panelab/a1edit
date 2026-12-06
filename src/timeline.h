@@ -345,6 +345,9 @@ public:
         return {head, tail};
     }
     Q_INVOKABLE bool rollEdit(int id, bool head, qint64 delta);
+    // A transition's box dragged along: the cut and its transition move
+    // together (a rolling edit); a drag's steps merge into one undo step.
+    Q_INVOKABLE bool rollTransitionCut(int id, bool head, qint64 delta);
     // The edit point nearest `frame` on `track` (-1: the video target):
     // {frame, outgoing, incoming} with clip ids, 0 where there's no clip.
     Q_INVOKABLE QVariantMap editPointAt(qint64 frame, int track = -1) const;
@@ -382,16 +385,36 @@ public:
     Q_INVOKABLE bool applyTransitionToClip(int id, qint64 frame, const QString &type, qint64 frames = -1);
     Q_INVOKABLE bool removeTransitions();
     Q_INVOKABLE bool setClipTransition(int id, bool head, qint64 frames, const QString &type);
+    // A fade handle dragged on one of several selected clips: each takes the
+    // same fade in (or out) of `type`, 0 frames clearing it; where two of
+    // them meet, the cut cross-fades. Merges with the drag's other steps.
+    Q_INVOKABLE bool setClipFades(const QVariantList &ids, bool head, qint64 frames, const QString &type);
     // A transition's custom setting, for both clips at the cut; an undefined
     // value restores the default.
     Q_INVOKABLE bool setClipTransitionSetting(int id, bool head, const QString &key, const QVariant &value);
+    // Center X and Y together (the handle on the A and B preview), one undo step.
+    Q_INVOKABLE bool setClipTransitionCenter(int id, bool head, double x, double y);
     Q_INVOKABLE QVariantList transitionSettings(const QString &type) const;
     // Frames of a clip's transition before its cut (see transitionLead()).
     Q_INVOKABLE qint64 transitionLead(int id, bool head) const;
+    // The media a transition between two clips needs past each clip's edge
+    // and what the clips have ({frames, lead, outgoing: {name, needed,
+    // available, repeated}, incoming: {...}}), for Effect Controls' handle
+    // diagram and the Insufficient Media warning; empty for a transition on
+    // one clip.
+    Q_INVOKABLE QVariantMap transitionHandles(int id, bool head) const;
     // Effect Controls' A or B preview of a clip's transition `at` (0..1) of
     // its way, from the clips' own pictures when `actual`, else A and B
     // stand-ins: a PNG data URL.
     Q_INVOKABLE QString transitionPreview(int id, bool head, double at, bool actual) const;
+    // The Effects panel's hover preview (Premiere 27): an effect or
+    // transition `at` 0..1 through its animation, 192 x 108 as a PNG data
+    // URL, on built-in pictures or, with `clipId`, on that clip at `frame`
+    // (Preview from Source). The built-in ones are kept in a small cache.
+    Q_INVOKABLE QString effectPreview(const QString &type, bool transition, int clipId, qint64 frame, double at) const;
+    // The built-in preview alone (bars for effects, letter A and B frames
+    // for transitions) at `size`: thread-safe, for image://fxpreview.
+    static QImage builtInPreview(const QString &type, bool transition, double at, QSize size);
     Q_INVOKABLE bool setSpeed(const QVariantList &ids, double speed, bool reverse, bool ripple);
     Q_INVOKABLE bool setClipValue(const QVariantList &ids, const QString &key, const QVariant &value);
     Q_INVOKABLE bool setLinked(bool linked);
@@ -659,6 +682,9 @@ public:
     // Master clip effects (TimelineState::masterEffects), by media path, the
     // same in every sequence; each change is one undo step across them.
     Q_INVOKABLE QVariantList masterEffects(const QString &path) const;
+    // A short key that changes whenever `path`'s master clip effects do
+    // ("" with none): the Project panel's Source Clip Effects tiles ask again.
+    Q_INVOKABLE QString masterEffectsKey(const QString &path) const;
     Q_INVOKABLE bool addMasterEffect(const QString &path, const QString &type);
     Q_INVOKABLE bool removeMasterEffect(const QString &path, int index);
     Q_INVOKABLE bool setMasterParam(const QString &path, int index, const QString &key, double value);
@@ -846,6 +872,11 @@ public:
     Q_INVOKABLE bool setColorAnimated(int id, int index, const QString &key, bool on, qint64 frame);
     Q_INVOKABLE bool removeColorKey(int id, int index, const QString &key, qint64 frame);
     Q_INVOKABLE bool resetEffect(int id, int index);
+    // Surprise Me (Premiere 27): a random new look for a modern effect or
+    // transition, one undo step per click.
+    Q_INVOKABLE bool canSurprise(const QString &type) const;
+    Q_INVOKABLE bool surpriseEffect(int id, int index, qint64 frame);
+    Q_INVOKABLE bool surpriseTransition(int id, bool head);
     // Presets and templates. Keyframe times in the JSON are relative to the
     // clip's in point, so they land the same way on any clip.
     Q_INVOKABLE QJsonArray effectsJson(int id, const QVariantList &indexes) const;
@@ -926,6 +957,10 @@ public:
     // Obsolete Audio Effects in every sequence (clips and tracks): how many,
     // and swapping them for their replacements in one undo step.
     Q_INVOKABLE int obsoleteAudioEffects() const;
+    // Effects the project uses that this version doesn't have, in every
+    // sequence (clips and tracks): {count, names} with each kind once. They
+    // stay in the project but draw and play as nothing.
+    Q_INVOKABLE QVariantMap missingEffects() const;
     Q_INVOKABLE int replaceObsoleteAudioEffects();
     // Caption tracks and styles (captions.cpp). `captions` lists the active
     // track's captions; styles are maps as captionStyleToJson writes them.
@@ -1078,12 +1113,23 @@ public:
     Q_INVOKABLE QString clipKind(int id) const { const Clip *c = m_state.find(id); return c ? c->kind : QString(); }
     Q_INVOKABLE QString clipPath(int id) const { const Clip *c = m_state.find(id); return c ? c->path : QString(); }
     Q_INVOKABLE QVariantList effectCatalog() const;
+    // Every transition, in the Effects panel's order: {type, name, video,
+    // category, listed}. Lighter than effectCatalog() for name lookups.
+    Q_INVOKABLE QVariantList transitionCatalog() const;
     // Audio Plug-in Manager: scans the plug-in folders (`extra` first) for
     // LADSPA plug-ins and adds new ones to the catalog; returns how many
     // were new. audioPlugins lists every one found: {type, name, maker, file, channels}.
     Q_INVOKABLE int scanAudioPlugins(const QStringList &extra);
     Q_INVOKABLE QVariantList audioPlugins() const;
     Q_INVOKABLE QStringList audioPluginFolders(const QStringList &extra) const;
+    // Video Plug-in Manager (OpenFX): every plug-in binary found, {file,
+    // name, effects, enabled, crashed, loaded}; switching one on loads it
+    // now (true when it added effects), off takes effect at the next launch.
+    // videoPluginCrash names the plug-in that crashed the last session
+    // (once), so it can be reported.
+    Q_INVOKABLE QVariantList videoPlugins() const;
+    Q_INVOKABLE bool setVideoPluginEnabled(const QString &file, bool enabled);
+    Q_INVOKABLE QString videoPluginCrash();
     Q_PROPERTY(int pluginRevision READ pluginRevision NOTIFY pluginsChanged)
     int pluginRevision() const { return m_pluginRevision; }
     // Where a video clip sits in the frame at `frame` (sequence pixels):

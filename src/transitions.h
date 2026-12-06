@@ -55,6 +55,10 @@ struct Params {
     int direction = 0;
     QPointF center{0.5, 0.5};   // fractions of the frame
     double a = 0, b = 0, c = 0; // per kind: bands, slices, softness, amounts
+    double d = 0, e = 0, f = 0; // more of them, for the modern transitions
+    int easing = 3;             // modern: Linear, Ease In, Ease Out, Ease In and Out
+    double angle = 0;           // modern: a direction in degrees (0 points right, 90 down)
+    double seed = 0;            // modern: the random look (Surprise Me picks a new one)
     QColor fill = QColor(128, 128, 128);
     QImage gradient;            // Gradient Wipe's picture, grayscale; null for the built-in ramp
 };
@@ -76,8 +80,17 @@ QImage letterPicture(const QString &letter, const QColor &ground, QSize size);
 
 // The numbers both renderers read, as the shader's vec4s after mvp and
 // model: lengths turned into output pixels for a frame of `output` pixels
-// showing a sequence of `sequence` pixels.
-using Packed = std::array<float, 32>;
+// showing a sequence of `sequence` pixels. Slot 7 (floats 28-31) is the
+// renderer's own (where the frame sits); slot 8 holds the modern
+// transitions' easing, angle and seed.
+using Packed = std::array<float, 36>;
+
+// The modern transitions (Premiere 25.5 to 27.0), kinds 60 and up, drawn
+// by shaders/transition_modern.glsl on both renderers.
+bool isModern(const QString &type);
+// Surprise Me: settings for a new random look of `type`, every number and
+// choice picked within its range from `seed` (the same seed, the same look).
+QVariantMap surprise(const QString &type, quint32 seed);
 Packed pack(const Params &params, QSizeF sequence, QSizeF output);
 
 // The software path: `from` and `to` are the outgoing and incoming

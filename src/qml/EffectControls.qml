@@ -759,7 +759,17 @@ Item {
                 id: transitionColumn
                 width: parent.width
                 spacing: 10
-                Text { text: Ui.transitionName(transitionPanel.type); color: "white"; font.pixelSize: Style.title; font.weight: Font.DemiBold }
+                Row {
+                    spacing: 8
+                    Text { text: Ui.transitionName(transitionPanel.type); color: "white"; font.pixelSize: Style.title; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                    PButton {
+                        objectName: "ecTransitionSurprise"
+                        visible: timeline.canSurprise(transitionPanel.type)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Surprise Me")
+                        onClicked: timeline.surpriseTransition(controls.transitionPick.clipId, transitionPanel.head)
+                    }
+                }
                 Text {
                     text: qsTr("On %1, at its %2").arg(controls.transitionClip.name || "").arg(transitionPanel.head ? qsTr("start") : qsTr("end"))
                     color: Style.textDim
@@ -835,12 +845,48 @@ Item {
                                 color: "black"
                                 border.color: Style.border
                                 Image {
+                                    id: previewImage
                                     objectName: "transitionPreview" + previewColumn.index
                                     anchors.fill: parent
                                     anchors.margins: 1
                                     fillMode: Image.PreserveAspectFit
                                     cache: false
                                     source: transitionPanel.visible ? transitionPanel.preview(previewColumn.index) : ""
+                                    // The transition's center, dragged on the preview as
+                                    // Premiere's A and B handle; set on release.
+                                    readonly property bool hasCenter: transitionPanel.settings.some(e => e.key === "centerX")
+                                                                      && transitionPanel.settings.some(e => e.key === "centerY")
+                                    readonly property real offsetX: (width - paintedWidth) / 2
+                                    readonly property real offsetY: (height - paintedHeight) / 2
+                                    Rectangle {
+                                        id: centerHandle
+                                        objectName: "transitionCenterHandle" + previewColumn.index
+                                        visible: previewImage.hasCenter && previewImage.paintedWidth > 0
+                                        property real cx: centerDrag.pressed ? centerDrag.cx : Number(transitionPanel.values.centerX !== undefined ? transitionPanel.values.centerX : 50)
+                                        property real cy: centerDrag.pressed ? centerDrag.cy : Number(transitionPanel.values.centerY !== undefined ? transitionPanel.values.centerY : 50)
+                                        width: 11; height: 11; radius: 5.5
+                                        x: previewImage.offsetX + cx / 100 * previewImage.paintedWidth - width / 2
+                                        y: previewImage.offsetY + cy / 100 * previewImage.paintedHeight - height / 2
+                                        color: "transparent"
+                                        border.color: "white"
+                                        border.width: 1.5
+                                        Rectangle { anchors.centerIn: parent; width: 3; height: 3; radius: 1.5; color: Style.accent }
+                                    }
+                                    MouseArea {
+                                        id: centerDrag
+                                        enabled: previewImage.hasCenter
+                                        anchors.fill: parent
+                                        cursorShape: enabled ? Qt.CrossCursor : Qt.ArrowCursor
+                                        property real cx: 50
+                                        property real cy: 50
+                                        function track(mx, my) {
+                                            cx = Math.round(Math.max(0, Math.min(100, (mx - previewImage.offsetX) / Math.max(1, previewImage.paintedWidth) * 100)))
+                                            cy = Math.round(Math.max(0, Math.min(100, (my - previewImage.offsetY) / Math.max(1, previewImage.paintedHeight) * 100)))
+                                        }
+                                        onPressed: (mouse) => track(mouse.x, mouse.y)
+                                        onPositionChanged: (mouse) => track(mouse.x, mouse.y)
+                                        onReleased: timeline.setClipTransitionCenter(controls.transitionPick.clipId, transitionPanel.head, cx, cy)
+                                    }
                                 }
                             }
                             Row {
@@ -855,6 +901,72 @@ Item {
                                 to: 100
                                 value: previewColumn.percent
                                 onPressedChanged: if (!pressed && Math.round(value) !== previewColumn.percent) transitionPanel.set(previewColumn.modelData.key, Math.round(value))
+                            }
+                        }
+                    }
+                }
+                // The handle diagram: how much media each clip has under the
+                // transition, and the frames it repeats where it runs out
+                // (Premiere's Insufficient Media picture).
+                Column {
+                    id: handleDiagram
+                    objectName: "transitionHandleDiagram"
+                    readonly property var handles: transitionPanel.revision >= 0 && controls.transitionPick
+                                                   ? timeline.transitionHandles(controls.transitionPick.clipId, transitionPanel.head) : ({})
+                    readonly property int repeated: handles.frames ? handles.outgoing.repeated + handles.incoming.repeated : 0
+                    visible: !!handles.frames
+                    spacing: 3
+                    Text {
+                        text: handleDiagram.repeated > 0 ? qsTr("Insufficient media: %1 frames repeated").arg(handleDiagram.repeated) : qsTr("Media under the transition")
+                        color: handleDiagram.repeated > 0 ? Style.warning : Style.textDim
+                        font.pixelSize: Style.small
+                    }
+                    Repeater {
+                        model: handleDiagram.handles.frames ? [{ label: "A", side: handleDiagram.handles.outgoing, after: true },
+                                                              { label: "B", side: handleDiagram.handles.incoming, after: false }] : []
+                        delegate: Row {
+                            required property var modelData
+                            spacing: 6
+                            Text { width: 14; text: modelData.label; color: Style.text; font.pixelSize: Style.small; anchors.verticalCenter: parent.verticalCenter }
+                            // The transition is the bar, the cut its marked line:
+                            // A's media runs on after the cut, B's starts before it.
+                            Item {
+                                id: bar
+                                width: 300
+                                height: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                readonly property real total: Math.max(1, handleDiagram.handles.frames)
+                                readonly property real cutX: handleDiagram.handles.lead / total * width
+                                // The clip's own frames side of the cut.
+                                Rectangle {
+                                    x: modelData.after ? 0 : bar.cutX
+                                    width: modelData.after ? bar.cutX : bar.width - bar.cutX
+                                    height: parent.height
+                                    color: Style.videoClip
+                                }
+                                // The handle it has past the cut.
+                                Rectangle {
+                                    x: modelData.after ? bar.cutX : bar.cutX - modelData.side.available / bar.total * bar.width
+                                    width: modelData.side.available / bar.total * bar.width
+                                    height: parent.height
+                                    color: Qt.lighter(Style.videoClip, 1.4)
+                                }
+                                // What it lacks: the end frame held.
+                                Rectangle {
+                                    x: modelData.after ? bar.cutX + modelData.side.available / bar.total * bar.width : 0
+                                    width: modelData.side.repeated / bar.total * bar.width
+                                    height: parent.height
+                                    color: Qt.alpha(Style.warning, 0.75)
+                                }
+                                Rectangle { x: bar.cutX - 1; width: 2; height: parent.height + 4; y: -2; color: "white" }
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: (modelData.side.name || "") + (modelData.side.repeated > 0 ? "  " + qsTr("%1 repeated").arg(modelData.side.repeated) : "")
+                                color: modelData.side.repeated > 0 ? Style.warning : Style.textDim
+                                font.pixelSize: Style.small
+                                elide: Text.ElideRight
+                                width: 160
                             }
                         }
                     }
@@ -1803,6 +1915,13 @@ Item {
         Row {
             x: controls.leftWidth - width - 4
             anchors.verticalCenter: parent.verticalCenter
+            // Surprise Me on the modern effects: a random new look per click.
+            IconButton {
+                objectName: "ecSurprise"
+                visible: !!blockHeader.effectData && timeline.canSurprise(blockHeader.effectData.type)
+                icon: "dice"; iconSize: 15; tip: qsTr("Surprise Me")
+                onClicked: timeline.surpriseEffect(blockHeader.clipId, blockHeader.effectData.index, program.position)
+            }
             IconButton { visible: blockHeader.canToggle; icon: "star"; iconSize: 14; tip: qsTr("Save Preset…"); onClicked: Ui.run("internal.savePreset:" + blockHeader.clipId + ":" + blockHeader.blockKey) }
             IconButton { visible: blockHeader.removable; icon: "trash"; iconSize: 15; tip: qsTr("Remove Effect"); onClicked: blockHeader.removed() }
             IconButton { visible: blockHeader.canToggle; icon: "resetArrow"; iconSize: 17; tip: qsTr("Reset Effect"); onClicked: blockHeader.reset() }
@@ -1815,7 +1934,7 @@ Item {
         property var fx: ({ params: [], strings: [], index: 0, type: "" })
         // An audio effect lists Bypass, Custom Setup and Channel Map, then
         // its own parameters under Individual Parameters, as Premiere does.
-        readonly property bool audioFx: clipId === controls.audioId && fx.intrinsic === false && fx.video !== true
+        readonly property bool audioFx: clipId === controls.audioId && fx.intrinsic === false && fx.missing !== true && fx.video !== true
         readonly property var bypassParam: audioFx && fx.params ? (fx.params.find(p => p.key === "bypass") || null) : null
         readonly property var rows: {
             // Only a Color panel Adjustment or mask reads the clip's other
@@ -1903,6 +2022,26 @@ Item {
             width: parent.width
             topPadding: 2
             bottomPadding: 4
+
+            // An effect this version doesn't have: kept, drawn as nothing.
+            Item {
+                objectName: "ecMissingEffect"
+                visible: block.fx.missing === true
+                width: block.width
+                height: visible ? missingText.implicitHeight + 10 : 0
+                Icon { id: missingIcon; x: 26; y: 6; name: "warning"; size: 13; color: Style.warning }
+                Text {
+                    id: missingText
+                    x: 46
+                    y: 5
+                    width: parent.width - x - 10
+                    wrapMode: Text.Wrap
+                    text: qsTr("This effect isn't available in this version, so it doesn't render. Its settings stay in the project; delete it or open the project where it was made.")
+                    color: Style.warning
+                    font.family: Style.font
+                    font.pixelSize: Style.body
+                }
+            }
 
             // Audio effects as Premiere lists them: Bypass (a switch I can
             // keyframe), Custom Setup (the Clip Fx Editor), Channel Map, and

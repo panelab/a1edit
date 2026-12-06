@@ -1,0 +1,19 @@
+[
+ { "eval": "Ui.showPanel('effects'); Ui.activePanel = 'effects'; Ui.transitionClipboard = { find: function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible !== false) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], Array.from(o.children || [])); for (const c of kids) { const r = f(c, n); if (r) return r } return null }, at: function (o) { const p = o.mapToItem(null, o.width / 2, o.height / 2); return [p.x, p.y] } }" },
+ { "wait": 200 },
+ { "check": "effectsPanel.byTask === false && effectsPanel.rows.some(r => r.folder && r.key === 'Video Effects/Adjust')", "note": "the classic folders by default" },
+ { "click": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(effectsPanel, 'effectsByTask'))" },
+ { "wait": 300 },
+ { "check": "effectsPanel.byTask === true", "note": "the By Task button turns the task layout on" },
+ { "eval": "effectsPanel.filter = 'a'" },
+ { "check": "['Correct Color', 'Blur and Sharpen', 'Move and Animate', 'Distort and Warp', 'Key and Composite', 'Legacy'].every(n => effectsPanel.rows.some(r => r.folder && r.key === 'Video Effects/' + n))", "note": "video effects sit in folders by task" },
+ { "check": "!effectsPanel.rows.some(r => r.folder && (r.key === 'Video Effects/Adjust' || r.key === 'Video Effects/Obsolete'))", "note": "the old folders are folded in" },
+ { "eval": "effectsPanel.filter = 'warp stab'" },
+ { "check": "effectsPanel.rows.some(r => r.folder && r.key === 'Video Effects/Fix and Stabilize') && effectsPanel.rows.some(r => r.type === 'warpStabilizer')", "note": "Warp Stabilizer is under Fix and Stabilize" },
+ { "eval": "effectsPanel.filter = 'dissolve'" },
+ { "check": "effectsPanel.rows.some(r => r.folder && r.key === 'Video Transitions/Dissolve')", "note": "transitions keep their folders" },
+ { "eval": "effectsPanel.filter = ''" },
+ { "click": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(effectsPanel, 'effectsByTask'))" },
+ { "wait": 200 },
+ { "check": "effectsPanel.byTask === false", "note": "and back to the classic layout" }
+]

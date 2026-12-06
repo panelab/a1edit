@@ -61,5 +61,19 @@
  {
   "check": "timeline.masterEffectsEnabled(Ui.transitionClipboard.path)",
   "note": "undoable"
+ },
+ {
+  "check": "projectPanel.thumbSource({ path: Ui.transitionClipboard.path, mediaPath: Ui.transitionClipboard.path }).startsWith('image://srcfx/')",
+  "note": "Project panel tiles show the source clip effects"
+ },
+ {
+  "run": "project.sourceEffectThumbs"
+ },
+ {
+  "check": "projectPanel.thumbSource({ path: Ui.transitionClipboard.path, mediaPath: Ui.transitionClipboard.path }).startsWith('image://thumb/')",
+  "note": "and the panel menu turns that off"
+ },
+ {
+  "run": "project.sourceEffectThumbs"
  }
 ]
