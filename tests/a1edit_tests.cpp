@@ -1,4 +1,5 @@
 #include <QFontDatabase>
+#include <QXmlStreamReader>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -20927,6 +20928,97 @@ private slots:
     // black), Whole Frame fills the frame, and the move carries motion blur.
     // Paragraph text: with a box width the lines wrap at it, flush within
     // the box; without, point text keeps one line per Return.
+    void captionsExportAsStyled()
+    {
+        // A single-word caption style: upper case, a keyword with an emoji,
+        // yellow bold italic on a box, at the top, left aligned.
+        CaptionStyle style;
+        style.id = 7;
+        style.font = "Noto Serif";
+        style.size = 6;
+        style.bold = true;
+        style.italic = true;
+        style.color = "#ffd23f";
+        style.backgroundOpacity = 50;
+        style.align = "Left";
+        style.position = "Top";
+        style.uppercase = true;
+        style.keywords = {"launch=🚀"};
+        style.emphasisColor = "#ff5c5c";
+        Caption caption;
+        caption.duration = 30;
+        caption.text = "we launch today";
+        QVector<int> emphasis;
+        const QString text = captionanim::styledText(caption, style, &emphasis);
+        QCOMPARE(text, QString::fromUtf8("WE LAUNCH 🚀 TODAY"));
+        QCOMPARE(emphasis, QVector<int>{1});
+
+        captionexport::Cue cue{1, 2, text};
+        cue.emphasis = emphasis;
+        cue.style = {style.id, style.font, style.size, style.bold, style.italic, style.color, style.background,
+                     style.backgroundOpacity, style.align, true, style.emphasisColor};
+        captionexport::Cue plain{3, 4, "plain words"};
+        const QVector<captionexport::Cue> cues{cue, plain};
+
+        const QString srt = QString::fromUtf8(captionexport::write("srt", cues, 25, false));
+        QVERIFY2(srt.contains(QString::fromUtf8("{\\an8}<b><i><font color=\"#ffd23f\">WE <font color=\"#ff5c5c\">LAUNCH</font> 🚀 TODAY</font></i></b>")), qPrintable(srt));
+        QVERIFY(srt.contains("00:00:03,000 --> 00:00:04,000\nplain words\n"));
+
+        const QString vtt = QString::fromUtf8(captionexport::write("vtt", cues, 25, false));
+        QVERIFY2(vtt.contains("::cue(.s7) { font-family: \"Noto Serif\"; font-size: 6vh; color: #ffd23f; background-color: rgba(0,0,0,0.5); font-weight: bold; font-style: italic; }"), qPrintable(vtt));
+        QVERIFY(vtt.contains("::cue(.s7.em) { color: #ff5c5c; }"));
+        QVERIFY2(vtt.contains(QString::fromUtf8("line:10% align:start\n<c.s7>WE <c.s7.em>LAUNCH</c> 🚀 TODAY</c>")), qPrintable(vtt));
+        QVERIFY(vtt.contains("line:85% align:center\nplain words"));
+
+        const QString xml = QString::fromUtf8(captionexport::write("xml", cues, 25, false));
+        QVERIFY2(xml.contains("xml:id=\"s7\"") && xml.contains("tts:color=\"#ffd23f\"") && xml.contains("tts:fontWeight=\"bold\"")
+                 && xml.contains("tts:backgroundColor=\"#00000080\"") && xml.contains("tts:textAlign=\"left\""), qPrintable(xml));
+        QVERIFY2(xml.contains("style=\"s7\" region=\"top\"") && xml.contains("<span tts:color=\"#ff5c5c\">LAUNCH</span>"), qPrintable(xml));
+        QXmlStreamReader reader(xml);
+        while (!reader.atEnd())
+            reader.readNext();
+        QVERIFY2(!reader.hasError(), qPrintable(reader.errorString()));
+
+        // An export's sidecar carries the track's caption style.
+        if (!m_colors.isEmpty()) {
+            MediaPool pool;
+            Timeline timeline(&pool);
+            timeline.newSequence("Styled", 320, 180, 25, 1);
+            timeline.placeMedia(m_colors, 0);
+            const int styleId = timeline.newCaptionStyle("Loud", {{"color", "#00ff00"}, {"bold", true}, {"uppercase", true}});
+            QVERIFY(styleId > 0);
+            timeline.addCaption(0, 10, "hello there");
+            timeline.setCaptionTrackStyle(timeline.activeCaptionTrack(), styleId);
+            QCOMPARE(timeline.state().captionStyleFor(timeline.state().captions.first()).id, styleId);
+            Exporter::Settings settings;
+            settings.captions = "sidecar";
+            settings.captionFormat = "vtt";
+            const QString out = m_media.filePath("styled-captions.wav");
+            QString error;
+            QVERIFY2(Exporter::run(single(timeline.state()), 0, 10, out, "wav", [](double) { return true; }, &error, false, {}, nullptr, settings),
+                     qPrintable(error));
+            QFile side(m_media.filePath("styled-captions.vtt"));
+            QVERIFY(side.open(QIODevice::ReadOnly));
+            const QString written = QString::fromUtf8(side.readAll());
+            QVERIFY2(written.contains(QString("::cue(.s%1) {").arg(styleId)) && written.contains("color: #00ff00;")
+                     && written.contains("font-weight: bold;") && written.contains(QString("<c.s%1>HELLO THERE</c>").arg(styleId)), qPrintable(written));
+        }
+
+        // 1,000 styled cues write in well under a frame's budget.
+        QVector<captionexport::Cue> many;
+        for (int i = 0; i < 1000; ++i) {
+            captionexport::Cue c = cue;
+            c.start = i;
+            c.end = i + 0.9;
+            many.append(c);
+        }
+        QElapsedTimer timer;
+        timer.start();
+        for (const QString &f : {QString("srt"), QString("vtt"), QString("xml")})
+            QVERIFY(!captionexport::write(f, many, 25, false).isEmpty());
+        qInfo() << "styled caption export, 1000 cues x 3 formats" << timer.nsecsElapsed() / 1e6 << "ms";
+    }
+
     void captionStandardSafeAreas()
     {
         // Teletext on a wide frame: the centre 4:3, a small border inside it.

@@ -156,6 +156,26 @@ bool animated(const Caption &caption, const CaptionStyle &style)
            || style.autoEmphasis || style.uppercase;
 }
 
+QString styledText(const Caption &caption, const CaptionStyle &style, QVector<int> *emphasis)
+{
+    QString text;
+    int index = 0, line = -1;
+    for (const Word &w : wordsOf(caption, style)) {
+        if (line >= 0)
+            text += w.line != line ? '\n' : ' ';
+        line = w.line;
+        if (w.emphasis && emphasis)
+            emphasis->append(index);
+        text += w.text;
+        ++index;
+        if (!w.emoji.isEmpty()) {
+            text += ' ' + w.emoji;
+            ++index;
+        }
+    }
+    return text;
+}
+
 bool emphasized(const CaptionStyle &style, const QString &word, bool longestInCaption, QString *emoji)
 {
     const QString w = bare(word);

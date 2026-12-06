@@ -2,6 +2,7 @@
 #include "apppaths.h"
 #include "mediainfo.h"
 #include "captionexport.h"
+#include "captionanim.h"
 #include "p2export.h"
 #include "mediajobs.h"
 #include "ffmpeg.h"
@@ -2105,7 +2106,17 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     for (const Caption &c : state.captions) {
         if (c.end() <= from || c.start >= to)
             continue;
-        cues.append({relative(std::max(c.start, from)), relative(std::min(c.end(), to)), c.text});
+        // As styled: the caption style's look, upper case, keyword emoji
+        // and emphasized words go into the formats that can carry them.
+        const CaptionStyle style = state.captionStyleFor(c);
+        captionexport::Cue cue{relative(std::max(c.start, from)), relative(std::min(c.end(), to)), c.text};
+        cue.text = captionanim::styledText(c, style, &cue.emphasis);
+        if (cue.text.trimmed().isEmpty())
+            cue.text = c.text;
+        cue.style = {style.id > 0 ? style.id : captionexport::kDefaultStyle, style.font, style.size, style.bold, style.italic, style.color,
+                     style.background, style.backgroundOpacity, style.align, style.position == "Top",
+                     cue.emphasis.isEmpty() ? QString() : style.emphasisColor};
+        cues.append(cue);
     }
     QTemporaryDir side;
     QStringList sideInputs;

@@ -724,7 +724,7 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [-] 564. Translation progress in the Progress panel and on the track — *(A1Edit: skipped for now (cloud / AI / stock))*
 - [x] 565. Show several language tracks at once with the eye icons — *(A1Edit: Caption Track Options (CC) > Show <track>: each track's eye; shown tracks draw with the active one in the Program Monitor and burned-in exports, stacked above it, saved with the project)*
 - [x] 566. Apply a style to every caption track after styling one — *(A1Edit: Caption style section: Use this Track Style on every caption track, one undo step)*
-- [ ] 567. Single-word captions exported exactly as styled
+- [x] 567. Single-word captions exported exactly as styled
 - [x] 568. Split caption at the playhead — *(A1Edit: Captions ⋯ menu / command: Split Caption at the playhead, text split by time)*
 - [x] 569. Merge selected captions — *(A1Edit: Ctrl/Shift-click captions, then Merge Captions)*
 - [x] 570. Shift all captions in time — *(A1Edit: Shift Captions… (all, or the picked ones))*
