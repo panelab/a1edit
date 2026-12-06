@@ -1991,7 +1991,12 @@ ApplicationWindow {
         function onImported(paths) {
             if (prefs.mediaProxyPrompt === false || (scripted && !win.proxyPromptInScripts))
                 return
-            const slow = paths.filter(p => mediaPool.keyframeGap(p) > 2 && proxies.status(p) === "none")
+            // Worth it only where a jump decodes a lot: a long GOP of big
+            // frames in a file long enough to scrub (not a GIF clip from KLIPY).
+            const cost = Number(prefs.mediaProxyPromptCost) || 150
+            const longEnough = Number(prefs.mediaProxyPromptSeconds) || 15
+            const slow = paths.filter(p => mediaPool.keyframeGap(p) > 2 && mediaPool.seekCost(p) >= cost
+                                           && mediaPool.durationSeconds(p) >= longEnough && proxies.status(p) === "none")
             if (slow.length === 0)
                 return
             win.longGopArrivals = win.longGopArrivals.concat(slow.filter(p => win.longGopArrivals.indexOf(p) < 0))

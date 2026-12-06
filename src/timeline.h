@@ -492,6 +492,11 @@ public:
     // its way, from the clips' own pictures when `actual`, else A and B
     // stand-ins: a PNG data URL.
     Q_INVOKABLE QString transitionPreview(int id, bool head, double at, bool actual) const;
+    // The same off the GUI thread: renders on a worker that keeps its
+    // decoders open (the call above opened both clips' files and decoded
+    // from a keyframe on every slider step, freezing the window on long-GOP
+    // media), newest request first; transitionPreviewReady() brings it back.
+    Q_INVOKABLE void requestTransitionPreview(int id, bool head, double at);
     // The Effects panel's hover preview (Premiere 27): an effect or
     // transition `at` 0..1 through its animation, 192 x 108 as a PNG data
     // URL, on built-in pictures or, with `clipId`, on that clip at `frame`
@@ -1389,6 +1394,7 @@ signals:
     void captionsChanged();
     void durationChanged();
     void duplicateMarkersChanged();
+    void transitionPreviewReady(int id, bool head, double at, const QString &url);
     void inOutChanged();
     void markersChanged();
     void masterVolumeChanged();
