@@ -118,6 +118,21 @@ PDialog {
                 }
             }
         }
+        // How to stop from another app, once the take is under way.
+        Text {
+            objectName: "stopShortcutHint"
+            Layout.fillWidth: true
+            visible: dialog.phase === "countdown" || dialog.phase === "recording" || dialog.phase === "paused"
+            text: screenRecorder.stopShortcutMethod !== ""
+                  ? qsTr("Press %1 in any app to stop").arg(screenRecorder.stopShortcut)
+                  : qsTr("Stop here; this desktop has no global shortcut for it")
+            color: Style.textDim
+            font.family: Style.font
+            font.pixelSize: Style.small
+            wrapMode: Text.WordWrap
+            horizontalAlignment: Text.AlignHCenter
+            renderType: Text.NativeRendering
+        }
     }
 
     buttons: [
