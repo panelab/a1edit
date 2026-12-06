@@ -17488,12 +17488,7 @@ private slots:
     {
         // KLIPY's search answer (docs.klipy.com): GIFs mapped for the grid,
         // anything else (ads) left out, errors said, has_next read.
-        const QByteArray json = R"({"result":true,"data":{"current_page":1,"per_page":24,"has_next":true,"data":[
-            {"id":1,"slug":"hello-hi-662","title":"Hello","type":"gif","file":{
-              "hd":{"gif":{"url":"https://static.klipy.com/a/hd.gif","width":498,"height":498},"mp4":{"url":"https://static.klipy.com/a/hd.mp4","width":498,"height":498}},
-              "md":{"mp4":{"url":"https://static.klipy.com/a/md.mp4"}},
-              "sm":{"jpg":{"url":"https://static.klipy.com/a/sm.jpg","width":220,"height":220},"gif":{"url":"https://static.klipy.com/a/sm.gif"}}}},
-            {"id":2,"slug":"sponsored","type":"ad"}]}})";
+        const QByteArray json = "{\"result\":true,\"data\":{\"current_page\":1,\"per_page\":24,\"has_next\":true,\"data\":[{\"id\":1,\"slug\":\"hello-hi-662\",\"title\":\"Hello\",\"type\":\"gif\",\"file\":{\"hd\":{\"gif\":{\"url\":\"https://static.klipy.com/a/hd.gif\",\"width\":498,\"height\":498},\"mp4\":{\"url\":\"https://static.klipy.com/a/hd.mp4\",\"width\":498,\"height\":498}},\"md\":{\"mp4\":{\"url\":\"https://static.klipy.com/a/md.mp4\"}},\"sm\":{\"jpg\":{\"url\":\"https://static.klipy.com/a/sm.jpg\",\"width\":220,\"height\":220},\"gif\":{\"url\":\"https://static.klipy.com/a/sm.gif\"}}}},{\"id\":2,\"slug\":\"sponsored\",\"type\":\"ad\"}]}}";
         bool hasNext = false;
         QString error;
         const QVariantList items = Klipy::itemsFrom(json, &hasNext, &error);
