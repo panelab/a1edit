@@ -19,6 +19,7 @@ class Timeline;
 class QSocketNotifier;
 class QLocalSocket;
 class GlobalShortcut;
+class Loopback;
 namespace recinput {
 class KeyPoller;
 class KWinCursor;
@@ -276,4 +277,6 @@ private:
     unsigned m_buttons = 0;
     QString m_dshowVideo, m_dshowAudio;
     bool m_ddaChecked = false, m_ddagrab = false, m_ddaFailed = false;
+    std::unique_ptr<Loopback> m_loopback; // Windows' system audio
+
 };

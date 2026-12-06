@@ -106,6 +106,7 @@
 #include "screentools.h"
 #include "recorder.h"
 #include "globalshortcut.h"
+#include "loopback.h"
 #include "recorderinput.h"
 #include "mediameta.h"
 #include "timelinestate.h"
@@ -21867,7 +21868,8 @@ private slots:
         const QStringList written = QDir(folder.path()).entryList(QDir::Files);
         QVERIFY2(written.filter("-webcam.mp4").size() == 1 && written.filter("-mic.m4a").size() == 1, qPrintable(written.join(", ")));
         // System audio where the platform records it.
-        QCOMPARE(written.filter("-system.m4a").size(), recorder.systemAudioAvailable() ? 1 : 0);
+        // (test tones, on every OS).
+        QCOMPARE(written.filter("-system.m4a").size(), 1);
         const TimelineState &state = timeline.state();
         QCOMPARE(state.width, 320);
         QVERIFY(std::any_of(state.clips.begin(), state.clips.end(), [](const Clip &c) { return c.effect("webcamBubble"); }));
@@ -21953,6 +21955,35 @@ private slots:
         // Xvfb's pointer sits at (320, 240): (160, 120) in the area.
         QCOMPARE(QPointF(data.moves.first().x, data.moves.first().y), QPointF(160, 120));
         QCOMPARE(timeline.state().width, 320);
+    }
+
+    void systemAudioLoopback()
+    {
+        // A1 136/137: Windows records what plays through WASAPI loopback,
+        // macOS through ScreenCaptureKit, gaps filled with silence, as a
+        // WAV ffmpeg reads.
+        Loopback loopback;
+        QTemporaryDir folder;
+        const QString wav = folder.filePath("system.wav");
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
+        QVERIFY(!Loopback::available());
+        QVERIFY(!loopback.start(wav));
+        QVERIFY(!QFileInfo::exists(wav));
+#else
+        if (!Loopback::available())
+            QSKIP("no audio output device (a CI runner), or macOS before 13");
+        if (!loopback.start(wav))
+            QSKIP("the output couldn't be opened (macOS: no screen recording permission on a CI runner)");
+        QVERIFY(loopback.ok());
+        QTest::qWait(800);
+        loopback.stop();
+        QVERIFY(!loopback.running());
+        const MediaInfo info = MediaInfo::probe(wav);
+        QVERIFY(info.hasAudio);
+        // Silence or sound, the file is as long as it ran.
+        const double seconds = info.durationUs / 1e6;
+        QVERIFY2(seconds > 0.6 && seconds < 1.5, qPrintable(QString::number(seconds)));
+#endif
     }
 
     void screenRecorderWindow()

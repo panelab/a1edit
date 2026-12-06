@@ -101,7 +101,10 @@ PDialog {
         PCheckBox { id: mic; objectName: "recordMic"; text: qsTr("Microphone"); checked: true; enabled: !dialog.busy }
         PCheckBox {
             id: system
-            text: screenRecorder.systemAudioAvailable ? qsTr("System Audio") : qsTr("System Audio (needs a loopback device)")
+            text: screenRecorder.systemAudioAvailable ? qsTr("System Audio")
+                  : screenRecorder.backend === "macos" ? qsTr("System Audio (needs macOS 13 or later)")
+                  : screenRecorder.backend === "windows" ? qsTr("System Audio (no output device)")
+                  : qsTr("System Audio (needs a loopback device)")
             enabled: !dialog.busy && screenRecorder.systemAudioAvailable
         }
         PCheckBox {

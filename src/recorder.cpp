@@ -1,5 +1,6 @@
 #include "recorder.h"
 #include "globalshortcut.h"
+#include "loopback.h"
 #include "recorderinput.h"
 
 #include "effects.h"
@@ -142,6 +143,12 @@ bool Recorder::available() const
 bool Recorder::systemAudioAvailable() const
 {
     const QString b = defaultBackend();
+    if (b == "windows" || b == "macos") {
+        // WASAPI loopback on the default output (asked once: a COM call);
+        // ScreenCaptureKit's audio on macOS 13 and later.
+        static const bool output = Loopback::available();
+        return output;
+    }
     return b == "portal" || b == "x11";
 }
 
@@ -269,8 +276,12 @@ Recorder::Files Recorder::segmentFiles(const Options &options, const QString &ba
         files.webcam = base + "-webcam" + suffix + ".mp4";
     if (options.microphone)
         files.microphone = base + "-mic" + suffix + ".m4a";
+    // Windows and macOS record it themselves (WASAPI loopback,
+    // ScreenCaptureKit) as WAV.
     if (options.systemAudio)
-        files.system = base + "-system" + suffix + ".m4a";
+        files.system = base + "-system" + suffix
+                     + ((options.backend == "windows" || options.backend == "macos") && !options.testSource && !options.testAudio
+                            ? ".wav" : ".m4a");
     return files;
 }
 
@@ -542,8 +553,8 @@ bool Recorder::start(const QVariantMap &map)
     o.pickArea = map.value("pickArea", false).toBool() && o.area.isEmpty();
     o.screen = map.value("screen", -1).toInt();
     o.display = map.value("display", qEnvironmentVariable("DISPLAY")).toString();
-    if (o.backend == "windows" || o.backend == "macos")
-        o.systemAudio = false; // needs a loopback device
+    if ((o.backend == "windows" || o.backend == "macos") && !o.testSource && !o.testAudio && !systemAudioAvailable())
+        o.systemAudio = false; // no loopback here
     o.window = map.value("window").toString();
     if (!o.window.isEmpty()) {
         if (o.backend != "x11" && o.backend != "windows") {
@@ -926,6 +937,8 @@ void Recorder::startNativeSegment()
                 qWarning("ddagrab failed, recording with gdigrab: %s", ffmpeg->readAllStandardError().constData());
                 m_ddaFailed = true;
                 m_options.ddaOutput = -1;
+                if (m_loopback)
+                    m_loopback->stop();
                 const Files dropped = m_segments.takeLast();
                 for (const QString &f : {dropped.screen, dropped.webcam, dropped.microphone, dropped.system})
                     if (!f.isEmpty())
@@ -948,12 +961,25 @@ void Recorder::startNativeSegment()
     m_gst = nullptr;
     m_ffmpeg = ffmpeg;
     ffmpeg->start("ffmpeg", nativeArguments(m_options, files));
-    m_segments.append(files);
+    Files kept = files;
+    if (!files.system.isEmpty() && files.system.endsWith(".wav")) {
+        // What the computer plays, from WASAPI; a take goes on without it
+        // if the output can't be opened.
+        if (!m_loopback)
+            m_loopback = std::make_unique<Loopback>();
+        if (!m_loopback->start(files.system)) {
+            qWarning("System audio: the output device couldn't be recorded");
+            kept.system.clear();
+        }
+    }
+    m_segments.append(kept);
     beginSegment();
 }
 
 void Recorder::endSegment(const std::function<void()> &then)
 {
+    if (m_loopback)
+        m_loopback->stop();
     m_cursorTimer.stop();
     stopInput();
     m_doneSeconds += m_segmentClock.isValid() ? m_segmentClock.elapsed() / 1000.0 : 0;
