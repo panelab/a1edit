@@ -1,0 +1,19 @@
+[
+ {"wait": 1500},
+ {"eval": "klipy.apiKey = ''; Ui.run('file.searchGifs'); true"},
+ {"wait": 400},
+ {"check": "gifSearch.visible && !gifSearch.keyed", "note": "File > Search GIFs opens the KLIPY window; without a key it shows where to get the free one"},
+ {"check": "(() => { const f = function find(o) { if (!o) return null; if (o.objectName === 'gifKeySetup') return o; for (const c of Array.from(o.children || [])) { const r = find(c); if (r) return r } return null }; return f(gifSearch.contentItem).visible })()", "note": "the key setup panel shows"},
+ {"eval": "klipy.apiKey = 'TESTKEY'; gifSearch.query = ''; true"},
+ {"wait": 200},
+ {"check": "gifSearch.keyed && gifSearch.activeFocusItem && gifSearch.activeFocusItem.objectName === 'gifSearchField' && gifSearch.activeFocusItem.placeholderText === 'Search KLIPY'", "note": "with a key the search field (\"Search KLIPY\") has the keyboard"},
+ {"eval": "const src = timeline.clip(timeline.clipAt(0, 30)).path; Ui.transitionClipboard = { src: src, before: timeline.clipAt(0, 400) }; klipy.results('', 1, [ { slug: 'hello-hi-662', title: 'Hello', width: 640, height: 360, thumb: '', preview: '', mp4: 'file://' + src, gif: 'file://' + src } ], false); true"},
+ {"wait": 200},
+ {"check": "gifSearch.items.length === 1 && !gifSearch.hasNext", "note": "results fill the grid"},
+ {"eval": "program.seek(400); gifSearch.want(gifSearch.items[0], 'insert'); true"},
+ {"wait": 1500},
+ {"check": "(() => { const id = timeline.clipAt(0, 401); return id > 0 && timeline.clip(id).path.endsWith('/hello-hi-662.mp4') && gifSearch.ready['hello-hi-662'] !== undefined })()", "note": "Put at the playhead downloads it into the project's KLIPY folder, imports it and places it"},
+ {"check": "mediaPool.paths().some(p => p.endsWith('/hello-hi-662.mp4'))", "note": "and it's in the project"},
+ {"eval": "klipy.apiKey = ''; gifSearch.close(); true"},
+ {"quit": 0}
+]

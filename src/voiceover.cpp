@@ -320,6 +320,28 @@ void VoiceOver::setArmedTrack(int track)
     emit armedTrackChanged();
 }
 
+int VoiceOver::microphoneAccess() const
+{
+    if (m_fake)
+        return 0;
+#if QT_CONFIG(permissions)
+    switch (qApp->checkPermission(QMicrophonePermission())) {
+    case Qt::PermissionStatus::Granted:
+        return 0;
+    case Qt::PermissionStatus::Denied:
+        return 2;
+    case Qt::PermissionStatus::Undetermined:
+        return 1;
+    }
+#endif
+    return 0;
+}
+
+void VoiceOver::requestMicrophone()
+{
+    withMicrophone([] {});
+}
+
 void VoiceOver::withMicrophone(const std::function<void()> &then)
 {
     // The fake input (tests, demos) has no microphone to ask for.
@@ -340,12 +362,16 @@ void VoiceOver::withMicrophone(const std::function<void()> &then)
         if (m_asking)
             return;
         m_asking = true;
+        emit askingMicrophoneChanged();
         qApp->requestPermission(microphone, this, [this, then](const QPermission &permission) {
             m_asking = false;
-            if (permission.status() == Qt::PermissionStatus::Granted)
+            emit askingMicrophoneChanged();
+            const bool allowed = permission.status() == Qt::PermissionStatus::Granted;
+            if (allowed)
                 then();
             else
                 emit message(tr("A1Edit isn't allowed to use the microphone. Allow it in System Settings > Privacy & Security > Microphone, then try again."));
+            emit microphoneAnswered(allowed);
         });
         return;
     }

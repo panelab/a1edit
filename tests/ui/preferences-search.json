@@ -1,0 +1,15 @@
+[
+ {"wait": 1500},
+ {"eval": "preferencesDialog.open(); true"},
+ {"wait": 500},
+ {"check": "preferencesDialog.activeFocusItem && preferencesDialog.activeFocusItem.objectName === 'preferencesSearch'", "note": "Preferences opens with the search field focused"},
+ {"key": "W"}, {"key": "A"}, {"key": "V"}, {"key": "E"},
+ {"wait": 300},
+ {"check": "preferencesDialog.query.toLowerCase() === 'wave' && preferencesDialog.shownCategories.length >= 1 && preferencesDialog.shownCategories.length < preferencesDialog.categories.length", "note": "typing narrows the categories to the pages that mention it"},
+ {"check": "preferencesDialog.shownCategories.some(c => c.index === preferencesDialog.category)", "note": "and shows one of them"},
+ {"eval": "preferencesDialog.query = 'zzqqxx'; true"},
+ {"wait": 200},
+ {"check": "preferencesDialog.shownCategories.length === 0", "note": "nothing matching shows no categories"},
+ {"eval": "preferencesDialog.query = ''; preferencesDialog.close(); true"},
+ {"quit": 0}
+]

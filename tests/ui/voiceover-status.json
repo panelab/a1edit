@@ -1,0 +1,35 @@
+[
+ {
+  "wait": 1500
+ },
+ {
+  "eval": "voiceOver.fakeInput = true; prefs.set('voiceOverPrerollOn', false); prefs.set('voiceOverCountdown', true); timeline.clearInOut ? timeline.clearInOut() : 0; program.seek(10); const t = timeline.tracks.find(t => !t.video).index; Ui.transitionClipboard = { track: t, all: function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out } }; Ui.voiceOverRecorder.start(t); true"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "(() => { const s = Ui.transitionClipboard.all(timelinePanel, o => o.objectName === 'takeStatus', [])[0]; return s.visible && Ui.voiceOverRecorder.activeTrack === Ui.transitionClipboard.track && s.children[1].text.indexOf('Recording in 3') === 0 })()",
+  "note": "the countdown shows on the track the take is for, at the playhead"
+ },
+ {
+  "wait": 3300
+ },
+ {
+  "check": "(() => { const C = Ui.transitionClipboard; const s = C.all(timelinePanel, o => o.objectName === 'takeStatus', [])[0]; const t = C.all(timelinePanel, o => o.objectName === 'liveTake', [])[0]; return voiceOver.recording && !s.visible && t.visible && t.width > 2 && t.peakCount > 0 && voiceOver.takeName.endsWith('.wav') })()",
+  "note": "then the take shows as the clip it will land as, named and filling in its waveform (the tag goes)"
+ },
+ {
+  "eval": "Ui.voiceOverRecorder.stop(); true"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "(() => { const s = Ui.transitionClipboard.all(timelinePanel, o => o.objectName === 'takeStatus', [])[0]; return !voiceOver.recording && !s.visible && Ui.voiceOverRecorder.activeTrack === -1 })()",
+  "note": "and it goes when the take stops"
+ },
+ {
+  "quit": 0
+ }
+]
