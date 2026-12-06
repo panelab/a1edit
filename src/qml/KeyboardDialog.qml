@@ -27,26 +27,46 @@ PDialog {
     // "tools", or a panel's own (its scope name, as Keymap.scopeOf gives).
     property string scope: ""
     readonly property var scopes: {
-        keymap.revision
         const out = [{ id: "", name: qsTr("All") }, { id: "app", name: qsTr("Application") }, { id: "tools", name: qsTr("Tools") }]
-        for (const c of keymap.commandList()) {
-            const s = keymap.scopeOf(c.id)
-            if (s !== "" && !out.some(o => o.id === s))
-                out.push({ id: s, name: c.category })
+        for (const c of allCommands) {
+            if (c.scope !== "" && !out.some(o => o.id === c.scope))
+                out.push({ id: c.scope, name: c.category })
         }
         return out
     }
     function inScope(c) {
-        const s = keymap.scopeOf(c.id)
-        return scope === "" || (scope === "app" ? s === "" && c.category !== qsTr("Tools")
-                                : scope === "tools" ? c.category === qsTr("Tools") : s === scope)
+        return scope === "" || (scope === "app" ? c.scope === "" && c.category !== qsTr("Tools")
+                                : scope === "tools" ? c.category === qsTr("Tools") : c.scope === scope)
     }
-    readonly property var rows: {
-        keymap.revision // re-run when keys change
-        const list = keymap.commandList().filter(c => inScope(c) && (filter === "" || c.label.toLowerCase().indexOf(filter) >= 0
-                                             || c.display.join(" ").toLowerCase().indexOf(filter) >= 0))
+    // Every command once per key change (with its scope and search text),
+    // not once per letter typed; built only while the window is up.
+    property var allCommands: []
+    function loadCommands() {
+        const tools = qsTr("Tools")
+        const list = keymap.commandList()
+        for (const c of list) {
+            c.scope = keymap.scopeOf(c.id)
+            c.search = (c.label + "\n" + c.display.join(" ")).toLowerCase()
+        }
         list.sort((a, b) => a.category === b.category ? 0 : a.category < b.category ? -1 : 1)
-        return list
+        allCommands = list
+    }
+    // The list as shown. Set, not bound, so the view keeps its place when a
+    // key edit rebuilds it.
+    property var rows: []
+    function refreshRows() {
+        const y = list.contentY
+        const f = filter
+        rows = allCommands.filter(c => inScope(c) && (f === "" || c.search.indexOf(f) >= 0))
+        list.contentY = Math.max(list.originY, Math.min(y, list.originY + Math.max(0, list.contentHeight - list.height)))
+    }
+    onScopeChanged: refreshRows()
+    onFilterChanged: filterTimer.restart()
+    Timer { id: filterTimer; interval: 120; onTriggered: dialog.refreshRows() }
+    Connections {
+        target: keymap
+        enabled: dialog.visible
+        function onChanged() { dialog.loadCommands(); dialog.refreshRows() }
     }
     // The last assignment that took a key from another command, for the
     // warning under the list: {sequence, id, owner, idKeys, ownerKeys}.
@@ -54,6 +74,8 @@ PDialog {
     // Ctrl+Shift held while the dialog opens shows the Clipboard button.
     property bool clipboardButton: false
     onAboutToShow: {
+        loadCommands()
+        refreshRows()
         conflict = null
         pending = null
         notice = ""
@@ -64,6 +86,8 @@ PDialog {
     function selectCommand(id) {
         filter = ""
         searchField.text = ""
+        filterTimer.stop()
+        refreshRows()
         if (!rows.some(c => c.id === id))
             scope = ""
         selectedCommand = id
@@ -297,7 +321,7 @@ PDialog {
                         width: ListView.view.width
                         height: 24
                         color: Style.raised
-                        Text { anchors.verticalCenter: parent.verticalCenter; x: 8; text: section; color: "white"; font.pixelSize: Style.body; font.weight: Font.DemiBold; renderType: Text.NativeRendering }
+                        Text { anchors.verticalCenter: parent.verticalCenter; x: 8; text: section; color: Style.strong; font.pixelSize: Style.body; font.weight: Font.DemiBold; renderType: Text.NativeRendering }
                     }
                     delegate: Rectangle {
                         id: line
@@ -354,8 +378,8 @@ PDialog {
                                     height: 22
                                     radius: 3
                                     color: Style.raised
-                                    border.color: "#5a5a5a"
-                                    Text { id: chip; x: 8; anchors.verticalCenter: parent.verticalCenter; text: line.modelData.display[index]; color: "white"; font.pixelSize: Style.small; renderType: Text.NativeRendering }
+                                    border.color: Style.fieldBorder
+                                    Text { id: chip; x: 8; anchors.verticalCenter: parent.verticalCenter; text: line.modelData.display[index]; color: Style.strong; font.pixelSize: Style.small; renderType: Text.NativeRendering }
                                     IconButton {
                                         anchors.right: parent.right
                                         anchors.verticalCenter: parent.verticalCenter
@@ -407,7 +431,7 @@ PDialog {
                     Text {
                         Layout.fillWidth: true
                         text: board.selectedKey === "" ? qsTr("Click a key to see its commands.") : qsTr("Key: %1").arg(keymap.nativeText(board.selectedKey) || board.selectedKey)
-                        color: board.selectedKey === "" ? Style.textDim : "white"
+                        color: board.selectedKey === "" ? Style.textDim : Style.strong
                         font.pixelSize: Style.body
                         font.weight: Font.DemiBold
                         wrapMode: Text.Wrap
@@ -614,6 +638,9 @@ PDialog {
             dialog.recording = ""
         }
     }
-    footerLeft: PButton { text: qsTr("Reset All to Defaults"); onClicked: keymap.resetAll() }
+    footerLeft: PButton {
+        text: qsTr("Reset All to Defaults")
+        onClicked: confirm.ask(qsTr("Reset all shortcuts to defaults?"), qsTr("Every custom shortcut is removed; this can't be undone."), qsTr("Reset"), () => keymap.resetAll())
+    }
     buttons: PButton { text: qsTr("OK"); primary: true; onClicked: { dialog.recording = ""; dialog.close() } }
 }
