@@ -16908,6 +16908,14 @@ private slots:
             found += int(big.state().captionsShownAt(f * 1490).size());
         qInfo() << "captions shown at a frame, 10000 captions:" << t.nsecsElapsed() / 1e6 / 100 << "ms";
         QCOMPARE(found, 200);
+        // Style usage with the first caption showing it, after every edit.
+        const int styled = big.newCaptionStyle("Styled", {{"size", 8}});
+        QVERIFY(big.setCaptionTrackStyle(1, styled));
+        t.restart();
+        const QVariantMap first = big.captionStyles().first().toMap();
+        qInfo() << "caption style usage, 10000 captions:" << t.nsecsElapsed() / 1e6 << "ms";
+        QCOMPARE(first.value("firstCaptionTrack").toInt(), 1);
+        QCOMPARE(first.value("firstCaptionStart").toLongLong(), 0LL);
     }
 
     void captionTracksAndStyles()

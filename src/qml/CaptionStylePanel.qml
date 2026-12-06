@@ -79,6 +79,36 @@ ColumnLayout {
             onModelChanged: Qt.callLater(() => currentIndex = wanted)
             onActivated: (index) => timeline.setCaptionTrackStyle(timeline.activeCaptionTrack, index === 0 ? 0 : root.styles[index - 1].id)
         }
+        // Usage indicator: tracks and captions using the style; a click
+        // goes to the first caption showing it (its track made active).
+        Text {
+            id: captionStyleUsage
+            objectName: "captionStyleUsage"
+            readonly property var style: root.styleId ? root.styles.find(s => s.id === root.styleId) || null : null
+            visible: style !== null
+            text: style ? "◆ " + (style.trackUses + style.captionUses) : ""
+            color: Style.textDim
+            font.pixelSize: Style.small
+            function jump() {
+                if (!style || style.firstCaption === undefined)
+                    return
+                // Copied first: picking the caption rebinds `style`.
+                const id = style.firstCaption, at = style.firstCaptionStart, track = style.firstCaptionTrack
+                if (track !== timeline.activeCaptionTrack)
+                    timeline.setActiveCaptionTrack(track)
+                program.seek(at)
+                Ui.selectedCaption = id
+            }
+            MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: captionStyleUsage.jump()
+                ToolTip.visible: containsMouse
+                ToolTip.text: captionStyleUsage.style ? qsTr("Used by %n caption track(s) and %1 caption(s) of their own. Click to go to the first caption showing it.", "",
+                                                             captionStyleUsage.style.trackUses).arg(captionStyleUsage.style.captionUses) : ""
+            }
+        }
         IconButton {
             icon: "star"
             iconSize: 11
