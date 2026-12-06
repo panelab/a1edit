@@ -37,6 +37,12 @@ Item {
     property bool timelineView: true
     // The sequence markers that fall inside the clip, for the time ruler.
     readonly property var laneMarkers: timeline.markers.filter(m => m.frame >= clipStart && m.frame < clipStart + clipLength)
+    // The clip's own markers (at: their sequence frame), to time a graphic's
+    // animation against, as Premiere 25's Effect Controls shows them.
+    readonly property var laneClipMarkers: {
+        const c = videoId ? videoClip : audioClip
+        return (c && c.markers ? c.markers : []).filter(m => m.at >= clipStart && m.at < clipStart + clipLength)
+    }
     // The keyframe area shows while the panel has room for it beside the
     // properties; a narrow panel gives the properties the whole width.
     // Squeezed, it pushed the property column out of sight but for its
@@ -382,6 +388,10 @@ Item {
             consider(timeline.inPoint)
         if (timeline.outPoint >= 0)
             consider(timeline.outPoint)
+        for (const m of laneMarkers)
+            consider(m.frame)
+        for (const m of laneClipMarkers)
+            consider(m.at)
         for (const pair of [[videoId, videoClip], [audioId, audioClip]]) {
             const c = pair[1]
             if (!pair[0] || !c || !c.effects)
@@ -1147,6 +1157,24 @@ Item {
                         Rectangle { width: 7; height: 7; rotation: 45; color: Style.markerColor(modelData.color); border.color: "#111" }
                         PTip { visible: markerHover.containsMouse && text !== ""; text: modelData.name || modelData.comment || "" }
                         MouseArea { id: markerHover; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
+                    }
+                }
+                // The clip's markers: a line down the lanes from a notch on
+                // the ruler, so keys can be lined up with them (and snap there).
+                Repeater {
+                    model: controls.laneClipMarkers
+                    Item {
+                        required property var modelData
+                        objectName: "ecClipMarker"
+                        x: controls.laneX(modelData.at) - 4
+                        y: 1
+                        width: 8
+                        height: 10
+                        z: 2
+                        Rectangle { x: 0; y: 0; width: 8; height: 6; color: Style.markerColor(0); border.color: "#111" }
+                        Rectangle { x: 3.5; y: 6; width: 1; height: 4; color: Style.markerColor(0) }
+                        PTip { visible: clipMarkerHover.containsMouse; text: modelData.name || qsTr("Clip marker") }
+                        MouseArea { id: clipMarkerHover; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
                     }
                 }
                 MouseArea {
