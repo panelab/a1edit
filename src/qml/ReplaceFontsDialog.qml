@@ -8,7 +8,7 @@ PDialog {
     title: qsTr("Replace Fonts in Projects")
     width: 460
     property var used: []
-    readonly property var families: Qt.fontFamilies()
+    readonly property var families: Ui.fontFamilies()
     function openDialog() {
         used = timeline.fontsInUse()
         if (used.length === 0) {
