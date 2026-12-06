@@ -168,7 +168,10 @@ Item {
     // A clip under 4 px wide (a long sequence zoomed out) is a bar of its
     // colour: none of that would show, and making it for the hundreds that
     // come into view on each zoom step cost 0.25 ms a clip.
-    readonly property bool showsContent: visible && width >= 4
+    // In view already means at least 4 px (the model's inView role, set
+    // per zoom step), so the width is read only for a clip shown for a
+    // drag or trim: a zoom step doesn't re-run this for every clip.
+    readonly property bool showsContent: visible && (inView || width >= 4)
     property bool holdContent: false
     onShowsContentChanged: if (showsContent) holdContent = true
     readonly property bool contentActive: showsContent || holdContent
@@ -1024,7 +1027,7 @@ Item {
         // button can hide them or show the track's own instead.
         visible: ((typeof prefs !== "undefined" && (clipItem.isVideo ? prefs.timelineBands : prefs.timelineAudioBands)) || clipItem.height >= 60
                   || clipItem.trackInfo.keyframes === "timeRemap")
-                 && clipItem.height >= 26 && clipItem.width >= 4 && clipItem.kind !== "adjustment"
+                 && clipItem.height >= 26 && clipItem.showsContent && clipItem.kind !== "adjustment"
                  && clipItem.trackInfo.keyframes !== "none" && clipItem.trackInfo.keyframes !== "track" && clipItem.trackInfo.keyframes !== "trackPan"
         z: 5
         readonly property var keys: clipItem.band && clipItem.band.keys ? clipItem.band.keys : []
@@ -1099,7 +1102,12 @@ Item {
             return keys[keys.length - 1].y
         }
         // Once per change, however many of keys, level and size moved with it.
-        function repaint() { Qt.callLater(redraw) }
+        // A clip without keys draws a flat rectangle: nothing to redo when
+        // it is resized, so a zoom step doesn't queue a redraw per clip.
+        function repaint() {
+            if (keys.length > 0 || curve !== null)
+                Qt.callLater(redraw)
+        }
         function redraw() {
             curve = keys.length > 0 && visible && clipItem.band
                     ? timeline.bandCurve(clipItem.clipId, Math.max(8, Math.min(1024, Math.round(width / 3)))) : null
