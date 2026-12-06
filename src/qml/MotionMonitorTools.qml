@@ -41,22 +41,47 @@ Item {
         sketchStart = program.position
         sketchClock.startedAt = Date.now()
         sketching = true
+        Ui.scrubbing = tools // Escape (general.escape) cancels it, as a scrub
         step()
         sketchClock.start()
     }
+    // Escape or a cancelled press: the half-recorded sketch is dropped, not
+    // written as Position keys, and the playhead goes back.
+    function cancelSketch() {
+        if (!sketching)
+            return
+        sketchClock.stop()
+        sketching = false
+        path = []
+        if (Ui.scrubbing === tools)
+            Ui.scrubbing = null
+        program.seek(sketchStart)
+    }
+    function cancelScrub() { cancelSketch() }
     function finishSketch() {
         if (!sketching)
             return
         sketchClock.stop()
         step()
         sketching = false
+        if (Ui.scrubbing === tools)
+            Ui.scrubbing = null
         if (!motionTools.writeSketch(clipId, path, motionTools.sketchSmoothing))
             Ui.toast(qsTr("Motion Sketch needs a video clip selected and a drag that lasts more than a frame."))
         program.seek(sketchStart)
     }
 
     // ---- Anchor Point ----
-    readonly property var pivot: (timeline.historyIndex, program.position, clipId > 0 ? motionTools.pivot(clipId, program.position) : ({}))
+    // Held while playing (the crosshair matters when paused): it asked C++
+    // for the pivot on every playback frame.
+    readonly property var pivot: {
+        timeline.historyIndex
+        if (program.playing)
+            return heldPivot
+        return clipId > 0 ? motionTools.pivot(clipId, program.position) : ({})
+    }
+    property var heldPivot: ({})
+    onPivotChanged: heldPivot = pivot
     property point dragAt: Qt.point(-1, -1)
     readonly property point shownPivot: dragAt.x >= 0 ? dragAt : Qt.point((pivot.x || 0) * sx, (pivot.y || 0) * sy)
 
@@ -124,6 +149,6 @@ Item {
                 tools.dragAt = Qt.point(-1, -1)
             }
         }
-        onCanceled: { tools.finishSketch(); tools.dragAt = Qt.point(-1, -1) }
+        onCanceled: { tools.cancelSketch(); tools.dragAt = Qt.point(-1, -1) }
     }
 }

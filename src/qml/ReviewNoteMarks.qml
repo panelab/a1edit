@@ -21,7 +21,7 @@ Item {
             id: flag
             required property var modelData
             readonly property bool picked: reviewNotes.selected === modelData.id
-            readonly property color tint: modelData.resolved ? Style.textFaint : "#f5a524"
+            readonly property color tint: modelData.resolved ? Style.textFaint : Style.reviewNote
             objectName: "reviewNoteMark"
             x: Math.round(marks.xOf(modelData.frame))
             width: 1
@@ -42,14 +42,15 @@ Item {
                 radius: 2
                 color: flag.tint
                 border.width: flag.picked ? 1 : 0
-                border.color: "white"
+                border.color: Style.strong
             }
             Rectangle { x: -0.5; y: marks.flagSize - 3; width: 1.5; height: 4; color: flag.tint }
             MouseArea {
                 id: hit
+                // At least 12 px tall to hit (9 on the monitor scrubber).
                 x: -3
-                width: marks.flagSize + 4
-                height: marks.flagSize + 2
+                width: Math.max(10, marks.flagSize + 4)
+                height: Math.max(12, marks.flagSize + 4)
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
@@ -59,9 +60,15 @@ Item {
                 }
                 onDoubleClicked: Ui.showPanel("review")
             }
-            PTip {
-                visible: hit.containsMouse
-                text: flag.modelData.author + ": " + flag.modelData.text
+            // Made on hover only, as the markers' tips are.
+            Loader {
+                active: hit.containsMouse
+                sourceComponent: Component {
+                    PTip {
+                        visible: true
+                        text: flag.modelData.author + ": " + flag.modelData.text
+                    }
+                }
             }
         }
     }

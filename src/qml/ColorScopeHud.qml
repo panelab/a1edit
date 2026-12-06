@@ -35,10 +35,14 @@ Item {
     readonly property string space: timeline.sequenceSettings.workingColorSpace || "rec709"
     readonly property real referenceWhite: space === "rec2100pq" ? 0.58 : space === "rec2100hlg" ? 0.75 : -1
 
-    x: prefs.colorHudAnchor === "free" ? frame.x + (frame.width - width) * Math.max(0, Math.min(1, prefs.colorHudX))
+    // While dragged, the place is held here and saved once on release (two
+    // prefs writes per pointer move re-ran every prefs binding in the HUD).
+    property real dragX: -1
+    property real dragY: -1
+    x: prefs.colorHudAnchor === "free" ? frame.x + (frame.width - width) * Math.max(0, Math.min(1, dragX >= 0 ? dragX : prefs.colorHudX))
        : prefs.colorHudAnchor === "tray" ? frame.x + (frame.width - width) / 2
        : (prefs.colorHudScopeCorner || "bottomRight").endsWith("Left") ? frame.x + 12 : frame.x + frame.width - width - 12
-    y: prefs.colorHudAnchor === "free" ? frame.y + (frame.height - height) * Math.max(0, Math.min(1, prefs.colorHudY))
+    y: prefs.colorHudAnchor === "free" ? frame.y + (frame.height - height) * Math.max(0, Math.min(1, dragY >= 0 ? dragY : prefs.colorHudY))
        : prefs.colorHudAnchor === "tray" ? frame.y + frame.height - height - 8
        : (prefs.colorHudScopeCorner || "bottomRight").startsWith("top") ? frame.y + 12 : frame.y + frame.height - height - 12
 
@@ -108,9 +112,17 @@ Item {
             if (!pressed || prefs.colorHudAnchor !== "free" || (pressedButtons & Qt.RightButton))
                 return
             const p = mapToItem(hud.parent, e.x - grab.x, e.y - grab.y)
-            prefs.set("colorHudX", Math.max(0, Math.min(1, (p.x - hud.frame.x) / Math.max(1, hud.frame.width - hud.width))))
-            prefs.set("colorHudY", Math.max(0, Math.min(1, (p.y - hud.frame.y) / Math.max(1, hud.frame.height - hud.height))))
+            hud.dragX = Math.max(0, Math.min(1, (p.x - hud.frame.x) / Math.max(1, hud.frame.width - hud.width)))
+            hud.dragY = Math.max(0, Math.min(1, (p.y - hud.frame.y) / Math.max(1, hud.frame.height - hud.height)))
         }
+        onReleased: {
+            if (hud.dragX >= 0) {
+                prefs.set("colorHudX", hud.dragX)
+                prefs.set("colorHudY", hud.dragY)
+            }
+            hud.dragX = hud.dragY = -1
+        }
+        onCanceled: hud.dragX = hud.dragY = -1
     }
     function setGraph(g) {
         const map = Object.assign({}, prefs.colorHudGraphs || {})

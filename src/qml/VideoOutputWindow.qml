@@ -77,8 +77,8 @@ Window {
         anchors { right: parent.right; bottom: parent.bottom; margins: 16 }
         visible: hideCursor.running
         text: qsTr("Esc or double-click to return")
-        color: "#a0a0a0"
-        font.pixelSize: 13
+        color: Style.textDim
+        font.pixelSize: Style.body + 2
     }
     // The Program Monitor, whose picture size the player goes back to.
     property Item monitor: null
@@ -88,11 +88,9 @@ Window {
             hideCursor.restart()
             requestActivate()
         } else if (monitor) {
-            // The player renders at the last view's size; a zoom there and
-            // back hands it the monitor's size again.
-            const z = monitor.zoom
-            monitor.zoom = z + 0.001
-            monitor.zoom = z
+            // The player renders at the last view's size: the monitor's own
+            // size goes back (the zoom nudge rendered a frame at 0.1 % on Fit).
+            monitor.refreshViewSize()
         }
     }
 }

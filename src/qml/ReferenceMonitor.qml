@@ -7,7 +7,7 @@ import QtQuick.Layouts
 // Gang to Program makes it follow the playhead whenever it stops.
 Rectangle {
     id: reference
-    color: "#0b0b0b"
+    color: Style.monitorBack
     property bool ganged: false
     Timer {
         id: follow
@@ -52,7 +52,7 @@ Rectangle {
                 spacing: 6
                 Text {
                     Layout.fillWidth: true
-                    text: Ui.referenceAt >= 0 ? timeline.timecode(Ui.referenceAt) : "--:--:--:--"
+                    text: Ui.referenceAt >= 0 ? (timeline.displayFormat, timeline.timecode(Ui.referenceAt)) : "--:--:--:--"
                     color: Style.accent
                     font.pixelSize: Style.body
                     font.features: { "tnum": 1 }

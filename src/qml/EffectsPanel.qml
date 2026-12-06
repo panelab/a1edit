@@ -77,13 +77,28 @@ Item {
         PMenuItem { text: qsTr("Apply to Selection"); enabled: timeline.selection.length > 0; onTriggered: panel.apply(panel.picked) }
     }
     function keyOf(item) { return item.preset ? "p:" + item.path : (item.transition ? "t:" : "e:") + item.type }
+    // Shown names of the top groups (the keys stay English).
+    readonly property var topNames: ({ "Video Effects": qsTr("Video Effects"), "Video Transitions": qsTr("Video Transitions"),
+                                       "Audio Effects": qsTr("Audio Effects"), "Audio Transitions": qsTr("Audio Transitions") })
+    // Presets and catalog entries by key, made once per change of either:
+    // itemFor rebuilt the whole preset list for every custom-bin item, on
+    // every search keystroke.
+    readonly property var presetByPath: {
+        const map = {}
+        for (const p of library.presets.concat(library.builtInPresets))
+            map[p.path] = { folder: false, preset: true, name: p.name, path: p.path, video: p.video, transition: false, type: "" }
+        return map
+    }
+    readonly property var catalogByKey: {
+        const map = {}
+        for (const c of catalog)
+            map[(c.transition ? "t:" : "e:") + c.type] = c
+        return map
+    }
     function itemFor(key) {
         if (key.startsWith("p:"))
-            return library.presets.concat(library.builtInPresets)
-                                  .map(p => ({ folder: false, preset: true, name: p.name, path: p.path, video: p.video, transition: false, type: "" }))
-                                  .find(p => p.path === key.substring(2)) || null
-        const transition = key.startsWith("t:"), type = key.substring(2)
-        return catalog.find(c => c.type === type && !!c.transition === transition) || null
+            return presetByPath[key.substring(2)] || null
+        return catalogByKey[(key.startsWith("t:") ? "t:" : "e:") + key.substring(2)] || null
     }
     // New Custom Bin (Ctrl+/ while the Effects panel is in front).
     function newCustomBin() {
@@ -240,7 +255,7 @@ Item {
         // Presets first, as Premiere lists them.
         const presetItems = badgeFilter ? [] : library.presets.filter(p => filter === "" || p.name.toLowerCase().indexOf(filter) >= 0)
         if (presetItems.length > 0 || (filter === "" && !badgeFilter)) {
-            list.push({ folder: true, name: "Presets", depth: 0, key: "Presets" })
+            list.push({ folder: true, name: qsTr("Presets"), depth: 0, key: "Presets" })
             if (openFolders["Presets"] !== false || filter !== "")
                 for (const p of presetItems)
                     list.push({ folder: false, depth: 1, preset: true, name: p.name, path: p.path, video: p.video,
@@ -269,7 +284,7 @@ Item {
         // plus imported ones under Creative.
         const looks = badgeFilter ? [] : library.looks.filter(l => filter === "" || l.name.toLowerCase().indexOf(filter) >= 0)
         if (looks.length > 0 || (filter === "" && !badgeFilter)) {
-            list.push({ folder: true, name: "Lumetri Presets", depth: 0, key: "Lumetri Presets" })
+            list.push({ folder: true, name: qsTr("Lumetri Presets"), depth: 0, key: "Lumetri Presets" })
             if (openFolders["Lumetri Presets"] !== false || filter !== "")
                 for (const sub of ["Cinematic", "Creative", "Filmstocks", "SpeedLooks", "Technical"]) {
                     const items = looks.filter(l => (l.folder || "Creative") === sub)
@@ -290,7 +305,7 @@ Item {
             // A badge filter opens every folder with a match, as a search does.
             if (badgeFilter && !Object.keys(groups[top]).some(sub => groups[top][sub].length > 0))
                 continue
-            list.push({ folder: true, name: top, depth: 0, key: top })
+            list.push({ folder: true, name: panel.topNames[top] || top, depth: 0, key: top })
             if (!openFolders[top] && filter === "" && !badgeFilter)
                 continue
             // Plugins (third-party audio plug-ins) come last, as in Premiere.
@@ -376,9 +391,25 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             PTextField {
+                id: effectSearch
                 Layout.fillWidth: true
                 placeholderText: qsTr("Search effects and presets")
                 onTextChanged: panel.filter = text.toLowerCase()
+                // A keyboard path: Down into the results, Enter applies the
+                // top hit, Escape clears the search.
+                Keys.onDownPressed: {
+                    const first = panel.rows.findIndex(r => !r.folder)
+                    if (first >= 0) {
+                        effectsList.currentIndex = first
+                        effectsList.forceActiveFocus()
+                    }
+                }
+                Keys.onReturnPressed: {
+                    const top = panel.rows.find(r => !r.folder)
+                    if (top)
+                        panel.apply(top)
+                }
+                onEscaped: text = ""
             }
             // Preview from Source: the hover preview on the selected clip.
             IconButton {
@@ -444,7 +475,21 @@ Item {
             IconButton { icon: "plus"; tip: qsTr("New Custom Bin (Ctrl+/)"); onClicked: panel.newCustomBin() }
         }
         ListView {
+            id: effectsList
             objectName: "effectsList"
+            currentIndex: -1
+            keyNavigationEnabled: true
+            Keys.onReturnPressed: { const r = panel.rows[currentIndex]; if (r && !r.folder) panel.apply(r) }
+            Keys.onUpPressed: (event) => {
+                if (currentIndex <= panel.rows.findIndex(r => !r.folder)) {
+                    effectSearch.forceActiveFocus()
+                    event.accepted = true
+                } else {
+                    event.accepted = false
+                }
+            }
+            // The hover preview goes when the rows move under a still pointer.
+            onContentYChanged: if (panel.hovered || panel.pending) panel.hoverItem(null, 0)
             WheelScroller {}
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -461,7 +506,9 @@ Item {
                 // Only the one row: built-in effects carry no key, so they
                 // are told apart by type, path and name.
                 readonly property bool isPicked: panel.picked !== null && panel.identity(panel.picked) === panel.identity(entry.modelData)
-                color: drop.containsDrag ? Qt.alpha(Style.accent, 0.3) : isPicked ? Style.selection : mouse.containsMouse ? Style.hover : "transparent"
+                color: drop.containsDrag ? Qt.alpha(Style.accent, 0.3) : isPicked ? Style.selection
+                       : entry.ListView.isCurrentItem && entry.ListView.view.activeFocus ? Qt.alpha(Style.accent, 0.22)
+                       : mouse.containsMouse ? Style.hover : "transparent"
                 // Drag an effect, transition or preset onto a custom bin to add it.
                 DropArea {
                     id: drop
@@ -561,7 +608,9 @@ Item {
                     onContainsMouseChanged: {
                         if (containsMouse)
                             panel.hoverItem(entry.modelData, entry.mapToItem(panel, 0, 0).y)
-                        else if (panel.pending === entry.modelData || panel.hovered === entry.modelData)
+                        // By identity: rows are rebuilt as fresh objects.
+                        else if ((panel.pending && panel.identity(panel.pending) === panel.identity(entry.modelData))
+                                 || (panel.hovered && panel.identity(panel.hovered) === panel.identity(entry.modelData)))
                             panel.hoverItem(null, 0)
                     }
                     onPressed: (event) => Ui.placeDragProxy(this, event.x, event.y)

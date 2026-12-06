@@ -3532,7 +3532,10 @@ Item {
             property int effectIndex
             spacing: 4
             // The layer's Fill and Gradient End colors start it off.
-            readonly property var fx: (timeline.clip(clipId).effects || [])[effectIndex] || ({})
+            // Through the panel's refreshed clip, so a Fill change shows
+            // (timeline.clip() alone is read once).
+            readonly property var fx: ((controls.videoClip && controls.videoClip.id === clipId ? controls.videoClip
+                                        : (timeline.historyIndex, timeline.clip(clipId))).effects || [])[effectIndex] || ({})
             function str(key, fallback) { const s = (fx.strings || []).find(s => s.key === key); return s ? s.value : fallback }
             function argb(c) {
                 const q = Qt.color(c), h = (v) => ("0" + Math.round(v * 255).toString(16)).slice(-2)

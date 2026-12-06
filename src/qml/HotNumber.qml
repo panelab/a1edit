@@ -128,7 +128,8 @@ Item {
         // Up and Down step the value as it's typed (Shift ten steps), as in
         // Premiere; each step lands at once.
         function stepBy(n) {
-            const now = Number(text.replace(',', '.'))
+            // A blank (mixed) field steps from the value, not from 0.
+            const now = text.trim() === "" ? NaN : Number(text.replace(',', '.'))
             const v = Math.min(hot.to, Math.max(hot.from, (isNaN(now) ? hot.value : now) + n * hot.step))
             text = v.toFixed(hot.decimals)
             hot.commit(v)

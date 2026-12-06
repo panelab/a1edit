@@ -165,6 +165,17 @@ Item {
         }
         MouseArea { id: sbMouse; anchors.fill: parent; hoverEnabled: true; onClicked: split.player.compareVertical = sb.down }
         PTip { visible: sbMouse.containsMouse; text: sb.tip }
+        // A button to the keyboard and to screen readers, as the IconButtons
+        // beside it are.
+        activeFocusOnTab: true
+        Accessible.role: Accessible.RadioButton
+        Accessible.name: sb.tip
+        Accessible.checked: sb.on
+        Accessible.onPressAction: split.player.compareVertical = sb.down
+        Keys.onSpacePressed: split.player.compareVertical = sb.down
+        Keys.onReturnPressed: split.player.compareVertical = sb.down
+        border.width: activeFocus ? 1 : 0
+        border.color: Style.accent
     }
 
     // What to compare with: the ungraded original, the clip picked in the

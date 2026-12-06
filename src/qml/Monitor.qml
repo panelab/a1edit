@@ -256,6 +256,7 @@ Item {
     property real vrTilt: 0
     property real vrFov: 90
     property alias zoom: view.zoom
+    function refreshViewSize() { view.refreshSize() }
     function setZoom(level) {
         view.zoom = level
         view.pan = Qt.point(0, 0)
