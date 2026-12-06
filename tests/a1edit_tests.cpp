@@ -108,6 +108,7 @@
 #include "transitions.h"
 #include "translator.h"
 #include "keymap.h"
+#include "klipy.h"
 #include "settings.h"
 #include "videodecoder.h"
 #include "voiceover.h"
@@ -17482,6 +17483,42 @@ private slots:
     }
 
     // ---- Keyboard presets -----------------------------------------------------------
+
+    void klipyResponses()
+    {
+        // KLIPY's search answer (docs.klipy.com): GIFs mapped for the grid,
+        // anything else (ads) left out, errors said, has_next read.
+        const QByteArray json = R"({"result":true,"data":{"current_page":1,"per_page":24,"has_next":true,"data":[
+            {"id":1,"slug":"hello-hi-662","title":"Hello","type":"gif","file":{
+              "hd":{"gif":{"url":"https://static.klipy.com/a/hd.gif","width":498,"height":498},"mp4":{"url":"https://static.klipy.com/a/hd.mp4","width":498,"height":498}},
+              "md":{"mp4":{"url":"https://static.klipy.com/a/md.mp4"}},
+              "sm":{"jpg":{"url":"https://static.klipy.com/a/sm.jpg","width":220,"height":220},"gif":{"url":"https://static.klipy.com/a/sm.gif"}}}},
+            {"id":2,"slug":"sponsored","type":"ad"}]}})";
+        bool hasNext = false;
+        QString error;
+        const QVariantList items = Klipy::itemsFrom(json, &hasNext, &error);
+        QVERIFY(error.isEmpty());
+        QVERIFY(hasNext);
+        QCOMPARE(items.size(), 1);
+        const QVariantMap item = items.first().toMap();
+        QCOMPARE(item.value("slug").toString(), QString("hello-hi-662"));
+        QCOMPARE(item.value("mp4").toString(), QString("https://static.klipy.com/a/hd.mp4"));
+        QCOMPARE(item.value("gif").toString(), QString("https://static.klipy.com/a/hd.gif"));
+        QCOMPARE(item.value("thumb").toString(), QString("https://static.klipy.com/a/sm.jpg"));
+        QCOMPARE(item.value("preview").toString(), QString("https://static.klipy.com/a/sm.gif"));
+        QCOMPARE(item.value("width").toInt(), 498);
+        // A bad key: KLIPY's message comes through.
+        Klipy::itemsFrom(R"({"result":false,"errors":{"message":["The provided API key is invalid."]}})", &hasNext, &error);
+        QCOMPARE(error, QString("The provided API key is invalid."));
+        // Downloads are named by slug, with the media's extension, safely.
+        QTemporaryDir dir;
+        Klipy klipy(dir.filePath("klipy.json"));
+        QCOMPARE(klipy.fetchedPath("hello/../x", "https://static.klipy.com/a/hd.mp4?x=1", "/tmp/k"), QString("/tmp/k/hello----x.mp4"));
+        // The key and an anonymous customer id persist.
+        klipy.setApiKey("  abc  ");
+        Klipy again(dir.filePath("klipy.json"));
+        QCOMPARE(again.apiKey(), QString("abc"));
+    }
 
     void mouseButtonShortcuts()
     {
