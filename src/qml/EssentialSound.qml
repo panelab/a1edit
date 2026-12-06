@@ -73,8 +73,11 @@ Item {
             const i = fxIndex(clip, type)
             if (i < 0)
                 continue
+            // At the playhead, where the controls read it: on a keyframed
+            // parameter, writing at the clip's start changed another key.
+            const at = Math.max(clip.start, Math.min(clip.start + clip.length - 1, program.position))
             for (const key in values)
-                timeline.setParam(id, i, key, values[key], clip.start)
+                timeline.setParam(id, i, key, values[key], at)
         }
     }
     function toggle(type, on, values) { if (on) set(type, values); else remove(type) }
@@ -576,6 +579,9 @@ Item {
                         objectName: "durationTarget"
                         Layout.fillWidth: true
                         text: panel.first.length ? timeline.timecode(panel.first.length) : ""
+                        // Typing breaks the binding: another clip picked brings
+                        // the target back to that clip's length.
+                        Connections { target: panel; function onFirstChanged() { targetDuration.text = Qt.binding(() => panel.first.length ? timeline.timecode(panel.first.length) : "") } }
                     }
                     PButton {
                         objectName: "durationApply"

@@ -67,7 +67,7 @@ PDialog {
                 text: Number(prefs.voiceOverGain).toFixed(1)
                 horizontalAlignment: TextInput.AlignRight
                 validator: DoubleValidator { bottom: -48; top: 24; decimals: 1 }
-                onEditingFinished: prefs.set("voiceOverGain", Math.max(-48, Math.min(24, parseFloat(text) || 0)))
+                onEditingFinished: prefs.set("voiceOverGain", Math.max(-48, Math.min(24, Number(text.trim().replace(",", ".")) || 0))) // a comma decimal too
             }
             Text { text: qsTr("dB"); color: Style.textDim; font.pixelSize: Style.body }
         }
@@ -156,16 +156,16 @@ PDialog {
                     x: 1; y: 1
                     height: parent.height - 2
                     readonly property real lit: parent.parent.xOf(dialog.levelDb) - 1
-                    Rectangle { height: parent.height; width: Math.max(0, Math.min(parent.lit, track.parent.xOf(-12) - 1)); color: "#3fb950" }
-                    Rectangle { height: parent.height; width: Math.max(0, Math.min(parent.lit, track.parent.xOf(-6) - 1) - track.parent.xOf(-12) + 1); color: "#d6b62c" }
-                    Rectangle { height: parent.height; width: Math.max(0, parent.lit - track.parent.xOf(-6) + 1); color: "#e0483e" }
+                    Rectangle { height: parent.height; width: Math.max(0, Math.min(parent.lit, track.parent.xOf(-12) - 1)); color: Style.meterOk }
+                    Rectangle { height: parent.height; width: Math.max(0, Math.min(parent.lit, track.parent.xOf(-6) - 1) - track.parent.xOf(-12) + 1); color: Style.meterWarm }
+                    Rectangle { height: parent.height; width: Math.max(0, parent.lit - track.parent.xOf(-6) + 1); color: Style.meterHot }
                 }
                 Rectangle {
                     visible: dialog.peakDb > track.parent.floorDb
                     x: track.parent.xOf(dialog.peakDb) - 1
                     width: 2
                     height: parent.height
-                    color: dialog.peakDb > -6 ? "#ff6b61" : "white"
+                    color: dialog.peakDb > -6 ? Style.meterHot : Style.strong
                 }
             }
             Repeater {
