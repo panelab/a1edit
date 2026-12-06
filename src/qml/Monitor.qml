@@ -1983,6 +1983,26 @@ Item {
                 }
                 // The outline in this item's pixels, its centre and its top.
                 readonly property var viewOutline: (info.outline || []).map(p => toView(p.x, p.y))
+                // The vertices in this item's pixels, mapped once per change;
+                // each handle gets its place only when it moved (bound, all 64
+                // of a path's re-ran their mapping on every drag step).
+                readonly property var viewPoints: (info.points || []).map(p => toView(p.x, p.y))
+                onViewPointsChanged: syncHandles()
+                onDragAtChanged: syncHandles()
+                onDraggingChanged: syncHandles()
+                function syncHandle(item, i) {
+                    const dragged = dragging && dragPoint >= 0 && editMouse.what === "point" && (info.shape === 1 ? i * 2 : i) === dragPoint
+                    const at = dragged ? dragAt : i < viewPoints.length ? viewPoints[i] : Qt.point(-100, -100)
+                    if (item.at.x !== at.x || item.at.y !== at.y)
+                        item.at = at
+                }
+                function syncHandles() {
+                    for (let i = 0; i < pointHandles.count; ++i) {
+                        const item = pointHandles.itemAt(i)
+                        if (item)
+                            syncHandle(item, i)
+                    }
+                }
                 readonly property point viewCenter: info.center ? toView(info.center.x, info.center.y) : Qt.point(0, 0)
                 readonly property point viewTop: {
                     let best = Qt.point(0, 0), y = 1e9
@@ -2533,14 +2553,15 @@ Item {
                 // The vertices, keyed by their count so a drag's edits don't
                 // rebuild them; hover only (the area above takes the press).
                 Repeater {
+                    id: pointHandles
                     model: maskOverlay.drawing ? 0 : (maskOverlay.info.points || []).length
                     Rectangle {
                         id: pointHandle
                         objectName: "maskPoint"
                         required property int index
-                        readonly property var point: (maskOverlay.info.points || [])[index]
-                        readonly property point at: maskOverlay.dragPoint >= 0 && editMouse.what === "point" && (maskOverlay.info.shape === 1 ? index * 2 : index) === maskOverlay.dragPoint && maskOverlay.dragging
-                                                    ? maskOverlay.dragAt : point ? maskOverlay.toView(point.x, point.y) : Qt.point(-100, -100)
+                        // Set by maskOverlay.syncHandle(), only when they move.
+                        property point at: Qt.point(-100, -100)
+                        Component.onCompleted: maskOverlay.syncHandle(pointHandle, index)
                         x: at.x - 4.5; y: at.y - 4.5; width: 9; height: 9
                         // Filled when picked, as Illustrator fills a selected anchor.
                         color: pointHover.containsMouse || maskOverlay.selectedPoint === index || maskOverlay.selectedPoints.indexOf(index) >= 0 ? "#f5c518" : "white"

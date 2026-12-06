@@ -1015,6 +1015,17 @@ public:
         const Clip *clip = m_state.find(id);
         return clip && index >= 0 && index < clip->effects.size() ? clip->effects[index].type : QString();
     }
+    // Whether clip `id` has an effect of one of `types`: a panel that shows
+    // only those skips reading the clip on the (most) edits without one.
+    Q_INVOKABLE bool hasEffectOf(int id, const QStringList &types) const
+    {
+        const Clip *clip = m_state.find(id);
+        if (clip)
+            for (const Effect &effect : clip->effects)
+                if (types.contains(effect.type))
+                    return true;
+        return false;
+    }
     // The topmost video clip whose picture covers (x, y), sequence pixels,
     // at `frame`; 0 when none. A click in the Program Monitor selects it.
     Q_INVOKABLE int pictureClipAt(qint64 frame, double x, double y, bool fitToFrame) const;

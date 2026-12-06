@@ -9,6 +9,7 @@
 #include <atomic>
 
 class QThread;
+class QTimer;
 
 // Render previews, as Premiere's Render In to Out: a stretch of the sequence
 // rendered once to a file, then played from that file while nothing in the
@@ -78,6 +79,9 @@ private:
     };
     explicit PreviewCache(QObject *parent = nullptr);
     void revalidate();
+    // The render bar from the scene and valid previews; emits changed()
+    // when `announce` and it moved.
+    void updateBar(bool announce);
     QString directory() const;
     void loadIndex();
     void saveIndex() const;
@@ -91,6 +95,11 @@ private:
     QVector<Segment> m_valid;          // the ones the current scene can use
     int m_validRoot = -1;
     QVariantList m_bar;
+    // The bar is rebuilt at most every 120 ms, not on each edit: rebuilding
+    // it was 1.2 ms of every drag step at 500 clips. Read early, it's made
+    // then.
+    bool m_barDirty = false;
+    QTimer *m_barTimer = nullptr;
     QThread *m_thread = nullptr;
     std::atomic<bool> m_cancel{false};
     bool m_busy = false;

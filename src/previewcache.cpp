@@ -1,5 +1,7 @@
 #include "previewcache.h"
 
+#include <QTimer>
+
 #include "audiopreview.h"
 #include "compositor.h"
 #include "exporter.h"
@@ -32,6 +34,10 @@ PreviewCache *PreviewCache::instance()
 PreviewCache::PreviewCache(QObject *parent)
     : QObject(parent)
 {
+    m_barTimer = new QTimer(this);
+    m_barTimer->setSingleShot(true);
+    m_barTimer->setInterval(120);
+    connect(m_barTimer, &QTimer::timeout, this, [this] { updateBar(true); });
 }
 
 PreviewCache::~PreviewCache()
@@ -327,7 +333,23 @@ void PreviewCache::revalidate()
         m_valid = valid;
         m_validRoot = m_scene.root;
     }
+    m_barDirty = true;
+    // Started by the first edit of a burst and not restarted by the rest:
+    // a long drag's bar still follows it, a few times a second.
+    if (!m_barTimer->isActive())
+        m_barTimer->start();
+}
 
+void PreviewCache::updateBar(bool announce)
+{
+    if (!m_barDirty)
+        return;
+    m_barDirty = false;
+    QVector<Segment> valid;
+    {
+        QMutexLocker lock(&m_mutex);
+        valid = m_valid;
+    }
     // The render bar: cost per interval, then green over valid previews.
     QVariantList bar;
     if (const TimelineState *state = m_scene.find(m_scene.root)) {
@@ -373,11 +395,15 @@ void PreviewCache::revalidate()
         }
     }
     m_bar = bar;
-    emit changed();
+    if (announce)
+        emit changed();
 }
 
 QVariantList PreviewCache::renderBar() const
 {
+    // Asked before the timer ran: made now (quietly, this is a read).
+    if (m_barDirty)
+        const_cast<PreviewCache *>(this)->updateBar(false);
     return m_bar;
 }
 
