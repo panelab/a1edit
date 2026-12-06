@@ -828,6 +828,7 @@ PDialog {
                     Row2 { label: ""; Check { key: "mediaIncludeCaptions"; text: qsTr("Include captions on import") } }
                     Note { text: qsTr("XMP is written as a .xmp sidecar beside each file, so the media itself is never changed.") }
                     Heading { text: qsTr("Proxies") }
+                    Row2 { label: ""; Check { key: "mediaProxyPrompt"; text: qsTr("Offer proxies for files with keyframes far apart (slow to scrub)") } }
                     Row2 { label: ""; Check { objectName: "enableProxies"; key: "mediaEnableProxies"; text: qsTr("Enable proxies") } }
                     Row2 { label: ""; Check { key: "mediaCreateProxies"; text: qsTr("Create proxies on import") } }
                     Row2 { label: qsTr("Proxy resolution:"); Choice { key: "mediaProxyHeight"; values: [360, 540, 720, 1080]; labels: ["640 × 360", "960 × 540", "1280 × 720", "1920 × 1080"] } }
