@@ -135,7 +135,12 @@ double Param::at(double time) const
         return keys.first().value;
     if (time >= keys.last().time)
         return keys.last().value;
-    for (int i = 0; i + 1 < keys.size(); ++i) {
+    // The segment by binary search (tracked masks and positions have a key
+    // per frame, so a scan from the first key per lookup added up): the
+    // first key at or after `time` ends it.
+    const int after = int(std::lower_bound(keys.cbegin(), keys.cend(), time, [](const Keyframe &k, double t) { return k.time < t; })
+                          - keys.cbegin());
+    for (int i = std::max(0, after - 1); i + 1 < keys.size(); ++i) {
         const Keyframe &a = keys[i], &b = keys[i + 1];
         if (time < a.time || time > b.time)
             continue;
@@ -510,11 +515,18 @@ double Effect::param(const QString &key, double time) const
     if (it != params.end()) {
         base = it->at(time);
     } else if (const EffectDef *def = effects::find(type)) {
-        for (const ParamDef &p : def->params)
-            if (p.key == key) {
-                base = p.defaultValue;
-                break;
-            }
+        // The default from a per-thread index of (type, key) (Lumetri has
+        // 100+ defs, scanned per missing param per frame before).
+        thread_local QHash<const EffectDef *, QHash<QString, double>> defaults;
+        auto known = defaults.find(def);
+        if (known == defaults.end()) {
+            QHash<QString, double> map;
+            for (const ParamDef &p : def->params)
+                if (!map.contains(p.key))
+                    map.insert(p.key, p.defaultValue);
+            known = defaults.insert(def, map);
+        }
+        base = known->value(key, 0.0);
     }
     // Loop keyframes, wiggle and expressions (expressions.cpp) sit in the
     // strings; most effects have none, so this costs one look.
@@ -2876,12 +2888,19 @@ QString maskKey(int slot, QLatin1StringView suffix)
 
 bool hasMask(const Effect &effect, double time)
 {
-    if (effect.param(QStringLiteral("maskShape"), time) >= 1)
+    // The keys made once (this runs per effect per frame).
+    static const QVector<QString> shapeKeys = [] {
+        QVector<QString> keys;
+        for (int slot = 1; slot <= kMaxMasks; ++slot)
+            keys.append(maskKey(slot, QLatin1String("Shape")));
+        return keys;
+    }();
+    if (effect.param(shapeKeys[0], time) >= 1)
         return true;
     // The other masks are stored only once made, so most effects skip the
     // definition's defaults here.
     for (int slot = 2; slot <= kMaxMasks; ++slot)
-        if (const QString key = maskKey(slot, QLatin1String("Shape")); effect.params.contains(key) && effect.param(key, time) >= 1)
+        if (const QString &key = shapeKeys[slot - 1]; effect.params.contains(key) && effect.param(key, time) >= 1)
             return true;
     return false;
 }

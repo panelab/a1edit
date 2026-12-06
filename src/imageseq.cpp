@@ -64,6 +64,10 @@ QString Run::fileFor(qint64 index) const
 
 bool isPattern(const QString &path)
 {
+    // Only names with a %d token can be patterns: the rest skip the regex
+    // and the stat (this runs for every decoder and probe).
+    if (!path.contains(u'%'))
+        return false;
     const QString name = QFileInfo(path).fileName();
     return patternToken().match(name).hasMatch() && !QFileInfo::exists(path);
 }
