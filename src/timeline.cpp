@@ -978,6 +978,7 @@ template <typename Edit>
 bool Timeline::edit(const QString &label, Edit &&apply, const QString &mergeKey)
 {
     if (m_readOnly) {
+        m_forceDuck = false; // a refused forced update mustn't leak into the next edit
         // Said once, not for every step of a drag.
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         if (now - m_readOnlyToldMs > 3000)
@@ -1029,6 +1030,14 @@ const TimelineState *Timeline::sequenceState(int id) const
     return index < 0 ? nullptr : &m_sequences[index].state;
 }
 
+bool Timeline::refuseReadOnly()
+{
+    if (!m_readOnly)
+        return false;
+    emit message(tr("The project is read-only: turn off Project > Project Read-Only to edit."));
+    return true;
+}
+
 bool Timeline::editLibrary(const QString &label, const QVector<SequenceEntry> &next, int active)
 {
     if (m_readOnly) {
@@ -1054,6 +1063,10 @@ bool Timeline::editLibrary(const QString &label, const QVector<SequenceEntry> &n
 int Timeline::newSequence(const QString &name, int width, int height, int fpsNum, int fpsDen, int videoTracks,
                           int audioTracks)
 {
+    // Refused up front when read-only: editLibrary would refuse after the
+    // open tabs (and the returned id) had already changed.
+    if (refuseReadOnly())
+        return 0;
     SequenceEntry entry;
     entry.id = m_nextSequence++;
     entry.name = name.trimmed().isEmpty() ? tr("Sequence %1").arg(entry.id, 2, 10, QChar('0')) : name.trimmed().left(80);
@@ -1118,15 +1131,21 @@ bool Timeline::deleteSequence(int id)
             }
     QVector<SequenceEntry> next = library();
     next.removeAt(index);
-    m_open.removeAll(id);
     const int active = id == m_active ? next.first().id : m_active;
-    return editLibrary(tr("Delete Sequence"), next, active);
+    // The tab closes only once the delete is really made (read-only refuses).
+    const QList<int> open = m_open;
+    m_open.removeAll(id);
+    if (!editLibrary(tr("Delete Sequence"), next, active)) {
+        m_open = open;
+        return false;
+    }
+    return true;
 }
 
 int Timeline::duplicateSequence(int id)
 {
     const int index = entryIndex(id);
-    if (index < 0)
+    if (index < 0 || refuseReadOnly())
         return 0;
     QVector<SequenceEntry> next = library();
     SequenceEntry copy = next[index];
@@ -1148,6 +1167,7 @@ QHash<int, int> Timeline::addSequences(const QVector<SequenceEntry> &entries, co
     QSet<QString> names;
     for (const SequenceEntry &entry : next)
         names.insert(entry.name);
+    int dropped = 0;
     for (SequenceEntry entry : entries) {
         entry.id = ids.value(entry.id);
         // Same-named sequences get a number, as a second import would.
@@ -1155,12 +1175,23 @@ QHash<int, int> Timeline::addSequences(const QVector<SequenceEntry> &entries, co
         for (int n = 2; names.contains(entry.name); ++n)
             entry.name = QString("%1 (%2)").arg(base).arg(n);
         names.insert(entry.name);
+        // A nest of a sequence that came along follows its new id; one of a
+        // sequence already here keeps it; one of a sequence that's nowhere
+        // goes (a nest of sequence 0 was a broken clip with no word).
+        const qsizetype before = entry.state.clips.size();
+        entry.state.clips.removeIf([&](const Clip &clip) {
+            return clip.kind == QLatin1String("sequence") && !ids.contains(clip.sequenceId) && entryIndex(clip.sequenceId) < 0;
+        });
+        dropped += int(before - entry.state.clips.size());
         for (Clip &clip : entry.state.clips)
-            if (clip.kind == "sequence")
-                clip.sequenceId = ids.value(clip.sequenceId, 0);
+            if (clip.kind == "sequence" && ids.contains(clip.sequenceId))
+                clip.sequenceId = ids.value(clip.sequenceId);
         next.append(entry);
     }
-    editLibrary(undoText, next, m_active);
+    if (!editLibrary(undoText, next, m_active))
+        return {};
+    if (dropped)
+        emit message(tr("%n nested clip(s) left out: the sequence they nest wasn't included.", "", dropped));
     return ids;
 }
 
@@ -1233,6 +1264,10 @@ bool Timeline::applySequenceSettings(int width, int height, int fpsNum, int fpsD
 
 int Timeline::newSequenceFrom(const QVariantMap &spec)
 {
+    // Refused up front when read-only: editLibrary would refuse after the
+    // open tabs (and the returned id) had already changed.
+    if (refuseReadOnly())
+        return 0;
     const QVariantList audio = spec.value("audioTracks").toList();
     const int videoTracks = qBound(1, spec.value("videoTracks", 3).toInt(), 32);
     const int audioCount = qBound(1, audio.isEmpty() ? spec.value("audioTrackCount", 3).toInt() : int(audio.size()), 32);
@@ -1377,6 +1412,10 @@ void Timeline::updateSourceLength(const QString &path, qint64 durationUs)
 
 int Timeline::nestSelection()
 {
+    // Refused up front when read-only: editLibrary would refuse after the
+    // open tabs (and the returned id) had already changed.
+    if (refuseReadOnly())
+        return 0;
     if (m_selection.isEmpty()) {
         emit message(tr("Select clips to nest."));
         return 0;
@@ -1592,6 +1631,10 @@ bool Timeline::fitToFrame(const QVariantList &ids, bool fill)
 
 int Timeline::makeSubsequence()
 {
+    // Refused up front when read-only: editLibrary would refuse after the
+    // open tabs (and the returned id) had already changed.
+    if (refuseReadOnly())
+        return 0;
     if (m_selection.isEmpty()) {
         emit message(tr("Select clips to make a subsequence from."));
         return 0;
@@ -1704,6 +1747,10 @@ QVector<Clip> rangePieces(const TimelineState &state, const QVariantList &ranges
 
 int Timeline::sequenceFromRanges(const QVariantList &ranges, const QString &name)
 {
+    // Refused up front when read-only: editLibrary would refuse after the
+    // open tabs (and the returned id) had already changed.
+    if (refuseReadOnly())
+        return 0;
     SequenceEntry sub;
     sub.id = m_nextSequence++;
     sub.name = name.trimmed().isEmpty() ? activeName() + tr(" Paper Edit") : name.trimmed();
@@ -1777,22 +1824,26 @@ qint64 Timeline::reverseMatchFrame(const QString &path, qint64 sourceFrame) cons
 {
     // The sequence frame showing that source frame: the targeted video
     // track first, then any track, earliest use first.
+    // Through the clip's own mapping (speed, reverse, Time Remapping), and
+    // not frame holds, which show one frame wherever they are.
     const Clip *best = nullptr;
+    double bestAt = -1;
     for (const Clip &clip : m_state.clips) {
-        if (clip.path != path || clip.kind != "media")
+        if (clip.path != path || clip.kind != "media" || clip.holdAt >= 0)
             continue;
-        const double offset = (sourceFrame - clip.in) / clip.speed;
-        if (offset < 0 || offset >= clip.duration)
+        const double at = clip.frameAt(double(sourceFrame));
+        if (at < clip.start || at >= clip.end())
             continue;
         const bool targeted = clip.track == m_videoTarget || clip.track == m_audioTarget;
         const bool bestTargeted = best && (best->track == m_videoTarget || best->track == m_audioTarget);
-        if (!best || (targeted && !bestTargeted) || (targeted == bestTargeted && clip.start < best->start))
+        if (!best || (targeted && !bestTargeted) || (targeted == bestTargeted && clip.start < best->start)) {
             best = &clip;
+            bestAt = at;
+        }
     }
     if (!best)
         return -1;
-    const double offset = (sourceFrame - best->in) / best->speed;
-    return best->reverse ? best->end() - 1 - qint64(offset) : best->start + qint64(offset);
+    return qint64(std::floor(bestAt + 1e-6));
 }
 
 // ---- Properties ---------------------------------------------------------------------
@@ -2550,6 +2601,12 @@ QVariantList Timeline::placeSequenceClips(const TimelineState &source, qint64 fr
             c.track = state.trackOfKind(c.video, c.track);
         ids = state.paste(placed, frame, insert);
     });
+    // Nothing placed (read-only, every track locked): the selection stays
+    // as it was, and says so.
+    if (ids.isEmpty()) {
+        emit message(tr("Nothing was placed: the target tracks are locked or the project is read-only."));
+        return {};
+    }
     setSelection(QSet<int>(ids.begin(), ids.end()));
     QVariantList out;
     for (const int id : std::as_const(ids))
@@ -2820,8 +2877,16 @@ QVariantList Timeline::placePunchIn(const QString &path, int track, qint64 takeF
         emit message(tr("The punch-in stopped before the In point; nothing was recorded."));
         return {};
     }
-    if (takeFrame > in || !m_state.validTrack(track) || m_state.tracks[track].video || !m_pool || !m_pool->addNow(path))
+    // Said, not silent: the take is kept on disk either way.
+    if (takeFrame > in || !m_state.validTrack(track) || m_state.tracks[track].video) {
+        emit message(tr("The punch-in take %1 was kept but not placed: the record track or In point changed while recording.")
+                         .arg(QFileInfo(path).fileName()));
         return {};
+    }
+    if (!m_pool || !m_pool->addNow(path)) {
+        emit message(tr("The punch-in take %1 was kept but couldn't be read to place it.").arg(QFileInfo(path).fileName()));
+        return {};
+    }
     // The take's first sample is at takeFrame, so In is (in - takeFrame)
     // frames into the file; the handles either side stay in the media.
     const qint64 inUs = m_state.framesToUs(in - takeFrame), outUs = m_state.framesToUs(out - takeFrame);
@@ -3056,7 +3121,13 @@ bool Timeline::duplicateClips(const QVariantList &ids, qint64 frames, int rows)
     const bool ok = edit(tr("Duplicate"), [&](TimelineState &state) {
         // Copies keep their links among themselves, under new link ids,
         // then move as the drag says, overwriting what's there.
-        QHash<int, int> links;
+        const TimelineState before = state;
+        QHash<int, int> links, groups;
+        // Groups too: copies form their own groups (they joined the
+        // originals', so the next drag of a copy took the originals along).
+        int nextGroup = 1;
+        for (const Clip &clip : std::as_const(state.clips))
+            nextGroup = qMax(nextGroup, clip.group + 1);
         QVector<Clip> made;
         for (const int id : list) {
             const Clip *clip = state.find(id);
@@ -3070,11 +3141,21 @@ bool Timeline::duplicateClips(const QVariantList &ids, qint64 frames, int rows)
                     it = links.insert(copy.link, state.nextLink++);
                 copy.link = it.value();
             }
+            if (copy.group) {
+                auto it = groups.find(copy.group);
+                if (it == groups.end())
+                    it = groups.insert(copy.group, nextGroup++);
+                copy.group = it.value();
+            }
             made.append(copy);
             copies.append(copy.id);
         }
         state.clips += made;
-        state.move(copies, frames, rows);
+        // Copies that can't move (a locked row) would sit on the originals.
+        if (!state.move(copies, frames, rows)) {
+            state = before;
+            copies.clear();
+        }
     });
     if (ok) {
         m_selection = QSet<int>(copies.begin(), copies.end());
@@ -4369,8 +4450,11 @@ bool Timeline::writeTrackEffectAutomation(int track, int slot, const QString &ke
     const ParamDef p = *found;
     return edit(tr("Write Automation"), [&](TimelineState &state) {
         Effect &e = (*state.bus(track)).effects[slot];
+        // Whether it was stored, asked before operator[] stores it (after,
+        // contains() was always true and a new param started at 0).
+        const bool stored = e.params.contains(key);
         Param &param = e.params[key];
-        if (!param.animated() && !e.params.contains(key))
+        if (!stored)
             param.value = p.defaultValue;
         const double minFrames = m_thinIntervalMs > 0 ? m_thinIntervalMs / 1000.0 * state.fps() : 0;
         const double tolerance = qMax(1e-6, (p.max - p.min) * 0.0005);
@@ -4699,9 +4783,12 @@ void Timeline::measureLoudnessLater(int id)
         return;
     }
     QPointer<Timeline> self(this);
-    backgroundPool()->start([self, request, id, job = std::move(job)] {
+    // The latest request is read on the worker through a shared counter (a
+    // QPointer isn't safe off its thread: the timeline may go meanwhile).
+    m_loudnessLatest->store(request);
+    backgroundPool()->start([self, latest = m_loudnessLatest, request, id, job = std::move(job)] {
         becomeBackgroundThread();
-        if (!self || self->m_loudnessRequest != request)
+        if (latest->load() != request)
             return;
         const double lufs = gatedLoudness(job);
         QMetaObject::invokeMethod(qApp, [self, request, id, lufs] {
@@ -5301,7 +5388,10 @@ LoudCache &loudCache()
 }
 QString loudKey(const Clip &clip, double thresholdDb)
 {
-    return QStringLiteral("%1|%2|%3|%4|%5").arg(clip.path).arg(clip.in).arg(clip.duration).arg(clip.speed).arg(thresholdDb, 0, 'f', 1);
+    // Direction and channels too: two clips cut from one dual-mono file (one
+    // on L, one on R) or a reversed copy hear different sound.
+    return QStringLiteral("%1|%2|%3|%4|%5|%6|%7").arg(clip.path).arg(clip.in).arg(clip.duration).arg(clip.speed).arg(thresholdDb, 0, 'f', 1)
+        .arg(clip.reverse).arg(clip.channels);
 }
 
 struct DuckSettings {
@@ -5570,6 +5660,10 @@ int lagBetween(const QVector<float> &a, const QVector<float> &b)
 
 int Timeline::createMulticam(const QStringList &paths, const QString &name, bool syncByAudio)
 {
+    if (!m_pool) { // a timeline without a media pool (headless, tests)
+        emit message(tr("Multi-camera needs the project's media."));
+        return 0;
+    }
     QVector<MediaInfo> cameras;
     QVector<qint64> ins;
     for (const QString &path : paths)
@@ -5661,15 +5755,23 @@ QVariantList Timeline::multicamAngles(int id, qint64 frame) const
 bool Timeline::switchAngle(int id, qint64 frame, int angle)
 {
     const Clip *clip = m_state.find(id);
-    if (!clip || clip->kind != "sequence" || frame < clip->start || frame >= clip->end())
+    if (!clip || clip->kind != "sequence" || frame < clip->start || frame >= clip->end() || !m_state.editable(clip->track))
         return false;
+    // An angle the source sequence has (one per video track), and a disabled
+    // multicam (stored as -1 - angle) stays disabled.
+    int cameras = 0;
+    if (const int index = entryIndex(clip->sequenceId); index >= 0)
+        for (const Track &t : m_sequences[index].state.tracks)
+            cameras += t.video;
+    const int chosen = std::clamp(angle, 0, std::max(0, cameras - 1));
+    const int track = clip->track;
     return edit(tr("Switch Camera"), [&](TimelineState &state) {
-        if (frame > clip->start)
+        if (frame > state.find(id)->start)
             state.split({id}, frame);
         // The part that now starts at `frame` (or the whole clip) switches.
         for (Clip &c : state.clips)
-            if (c.kind == "sequence" && c.track == clip->track && c.start == frame)
-                c.angle = std::max(0, angle);
+            if (c.kind == "sequence" && c.track == track && c.start == frame)
+                c.angle = c.angle < 0 ? -1 - chosen : chosen;
     });
 }
 
@@ -5786,7 +5888,10 @@ bool Timeline::breakoutToMono(int id, int channels)
     const int count = channels > 0 ? channels : clip->layout();
     const bool stereo = count == 2;
     return edit(tr("Breakout to Mono"), [&](TimelineState &state) {
+        const TimelineState before = state;
         Clip *original = state.find(id);
+        if (!original || !state.editable(original->track))
+            return; // a locked track's clip isn't rewritten
         const Clip base = *original;
         // A 5.1 or adaptive track won't hold the mono clips: they all move.
         int previous = state.kindAccepts(state.tracks[base.track].kind, 1) ? base.track : -1;
@@ -5809,7 +5914,10 @@ bool Timeline::breakoutToMono(int id, int channels)
                 if (free)
                     return track;
             }
-            state.addTrack(false);
+            // No track left to add (64 is the limit): none, and the
+            // breakout is abandoned below rather than put on a wrong track.
+            if (!state.addTrack(false))
+                return -1;
             return int(state.tracks.size()) - 1;
         };
         for (int channel = 0; channel < count; ++channel) {
@@ -5824,6 +5932,10 @@ bool Timeline::breakoutToMono(int id, int channels)
                 continue;
             }
             const int track = nextTrack();
+            if (track < 0) {
+                state = before;
+                return;
+            }
             used.insert(track);
             previous = track;
             if (channel == 0) {
@@ -5845,6 +5957,9 @@ bool Timeline::breakoutToStereoPairs(int id, int channels)
         return false;
     const int pairs = (channels + 1) / 2;
     return edit(tr("Breakout to Stereo Pairs"), [&](TimelineState &state) {
+        const TimelineState before = state;
+        if (!state.editable(state.find(id)->track))
+            return; // a locked track's clip isn't rewritten
         const Clip base = *state.find(id);
         QSet<int> used;
         // Each pair after the first on the next audio track down that takes
@@ -5867,7 +5982,10 @@ bool Timeline::breakoutToStereoPairs(int id, int channels)
                 if (free)
                     return track;
             }
-            state.addTrack(false);
+            // No track left to add (64 is the limit): none, and the
+            // breakout is abandoned below rather than put on a wrong track.
+            if (!state.addTrack(false))
+                return -1;
             return int(state.tracks.size()) - 1;
         };
         int previous = base.track;
@@ -5884,6 +6002,10 @@ bool Timeline::breakoutToStereoPairs(int id, int channels)
                 continue;
             }
             const int track = trackFor(single ? 1 : 2, previous);
+            if (track < 0) {
+                state = before;
+                return;
+            }
             used.insert(track);
             previous = track;
             part.track = track;
@@ -6641,8 +6763,14 @@ bool Timeline::removeAttributes(const QVariantList &ids, const QStringList &type
             Clip *clip = state.find(id);
             if (!clip || !state.editable(clip->track))
                 continue;
-            if (types.contains("speed") && (std::abs(clip->speed - 1) > 1e-6 || clip->reverse))
-                state.setSpeed({id}, 1, false, false);
+            if (types.contains("speed") && (std::abs(clip->speed - 1) > 1e-6 || clip->reverse)) {
+                // With its linked partner, as Speed does (the audio of a pair
+                // kept its speed and drifted out of sync).
+                state.setSpeed(state.withLinked({id}), 1, false, false);
+                clip = state.find(id); // setSpeed may have moved clips
+                if (!clip)
+                    continue;
+            }
             QVector<Effect> kept;
             for (Effect effect : clip->effects) {
                 const EffectDef *def = effects::find(effect.type);
@@ -6746,9 +6874,17 @@ QVariantList Timeline::masterEffects(const QString &path) const
 
 void Timeline::applyMasterEffects(const QHash<QString, QVector<Effect>> &map)
 {
+    const QHash<QString, QVector<Effect>> before = m_state.masterEffects;
     m_state.masterEffects = map;
     for (SequenceEntry &entry : m_sequences)
         entry.state.masterEffects = map;
+    // The fx badge shows whether a clip's media has master effects: the
+    // clips of the media that gained or lost them draw it again.
+    for (int row = 0; row < m_state.clips.size(); ++row) {
+        const QString &path = m_state.clips.at(row).path;
+        if (m_state.clips.at(row).kind == QLatin1String("media") && before.contains(path) != map.contains(path))
+            emit dataChanged(index(row), index(row), {FxStateRole});
+    }
     emit changed();
     emit stateChanged();
 }
