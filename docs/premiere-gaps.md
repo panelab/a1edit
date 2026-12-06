@@ -1265,8 +1265,8 @@ Camera raw formats, still and legacy formats, and platform or GPU work.
 - [ ] 952. Intel Quick Sync decode and encode on Linux (QSV/oneVPL)
 - [-] 953. On-device AI features accelerated on NVIDIA TensorRT — skipped for now (cloud / AI / stock)
 - [-] 954. On-device AI features accelerated on an NPU — skipped for now (cloud / AI / stock)
-- [ ] 955. System Compatibility Report at launch with a minimum GPU memory check
-- [ ] 956. Alert when the OS falls below the minimum supported version
+- [x] 955. System Compatibility Report at launch with a minimum GPU memory check — the startup report (and Help > System Compatibility Report, which always answers and names the OS, CPU threads, RAM and GPU memory) checks GPU memory: under 2 GB is below the minimum, under 4 GB short for 4K. Read from DRM sysfs (amdgpu, Intel discrete) or nvidia-smi on Linux and DXGI on Windows (the Windows path isn't built here); macOS unified memory isn't checked. The check runs on a worker now
+- [x] 956. Alert when the OS falls below the minimum supported version — the report alerts below Windows 10 1809, macOS 12 or Linux kernel 5.4
 - [ ] 957. **HDR UI and monitors on Linux** (Wayland color management, PQ output to an HDR display)
 - [ ] 958. DirectX HDR on Windows: HDR in the Source and Program Monitors
 - [ ] 959. Extended Dynamic Range monitoring on macOS (EDR)

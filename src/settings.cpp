@@ -18,11 +18,18 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QOperatingSystemVersion>
+#include <QPointer>
 #include <QProcess>
+#include <QThread>
+#include <QThreadPool>
 #include <QCryptographicHash>
 #include <QSet>
 #ifdef Q_OS_UNIX
 #include <unistd.h>
+#endif
+#ifdef Q_OS_WIN
+#include <dxgi.h>
 #endif
 
 Settings::Settings(const QString &file, QObject *parent)
@@ -788,9 +795,121 @@ QString Settings::findProgram(const QStringList &names)
     return {};
 }
 
-QVariantList Settings::compatibilityIssues()
+qint64 Settings::gpuMemoryMb(const QString &drmRoot, bool askNvidia)
+{
+    qint64 best = -1;
+#if defined(Q_OS_LINUX)
+    const QDir drm(drmRoot);
+    for (const QString &card : drm.entryList({"card*"}, QDir::Dirs | QDir::NoDotAndDotDot)) {
+        if (card.contains('-'))
+            continue; // a connector (card0-HDMI-A-1), not a GPU
+        for (const char *name : {"mem_info_vram_total", "lmem_total_bytes"}) {
+            QFile f(drm.filePath(card + "/device/" + name));
+            if (f.open(QIODevice::ReadOnly))
+                best = std::max(best, f.readAll().trimmed().toLongLong() / (1024 * 1024));
+        }
+    }
+    if (best < 0 && askNvidia && !findProgram({"nvidia-smi"}).isEmpty()) {
+        QProcess smi;
+        smi.start("nvidia-smi", {"--query-gpu=memory.total", "--format=csv,noheader,nounits"});
+        if (smi.waitForFinished(3000))
+            for (const QByteArray &line : smi.readAllStandardOutput().split('\n'))
+                if (bool ok = false; line.trimmed().toLongLong(&ok), ok)
+                    best = std::max(best, line.trimmed().toLongLong());
+    }
+#elif defined(Q_OS_WIN)
+    Q_UNUSED(drmRoot);
+    Q_UNUSED(askNvidia);
+    IDXGIFactory1 *factory = nullptr;
+    if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory)))) {
+        IDXGIAdapter1 *adapter = nullptr;
+        for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) {
+            DXGI_ADAPTER_DESC1 desc;
+            if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && desc.DedicatedVideoMemory > 0)
+                best = std::max(best, qint64(desc.DedicatedVideoMemory / (1024 * 1024)));
+            adapter->Release();
+        }
+        factory->Release();
+    }
+#else
+    Q_UNUSED(drmRoot);
+    Q_UNUSED(askNvidia);
+#endif
+    return best;
+}
+
+QVariantMap Settings::gpuMemoryIssue(qint64 mb)
+{
+    if (mb < 0)
+        return {};
+    const QString gb = QString::number(mb / 1024.0, 'f', 1);
+    if (mb < 2048)
+        return {{"title", tr("GPU memory below the minimum: %1 GB").arg(gb)},
+                {"detail", tr("A1Edit needs 2 GB of GPU memory; effects, scaling and exports may fall back to the CPU or fail. "
+                              "Use proxies and a lower playback resolution.")}};
+    if (mb < 4096)
+        return {{"title", tr("Little GPU memory for 4K: %1 GB").arg(gb)},
+                {"detail", tr("4 GB or more is recommended for 4K and HDR editing. HD works as it is.")}};
+    return {};
+}
+
+QVariantMap Settings::osIssue(const QString &os, int major, int minor, int build)
+{
+    QString minimum;
+    if (os == "windows" && (major < 10 || (major == 10 && minor == 0 && build < 17763)))
+        minimum = tr("Windows 10 version 1809");
+    else if (os == "macos" && major < 12)
+        minimum = tr("macOS 12 Monterey");
+    else if (os == "linux" && (major < 5 || (major == 5 && minor < 4)))
+        minimum = tr("Linux kernel 5.4");
+    if (minimum.isEmpty())
+        return {};
+    return {{"title", tr("This system is older than A1Edit supports")},
+            {"detail", tr("A1Edit needs %1 or later. It may still start, but drawing, playback, audio devices and updates aren't "
+                          "tested here. Update the operating system.").arg(minimum)}};
+}
+
+QVariantMap Settings::systemSummary()
+{
+    return {{"os", QSysInfo::prettyProductName()}, {"cpus", QThread::idealThreadCount()}, {"ramGb", installedRamGb()},
+            {"gpuMemoryMb", gpuMemoryMb()}};
+}
+
+void Settings::checkCompatibility(bool always)
+{
+    const bool noAudio = QMediaDevices::defaultAudioOutput().isNull();
+    QPointer<Settings> self(this);
+    QThreadPool::globalInstance()->start([self, noAudio, always] {
+        QVariantList issues = compatibilityIssues(false);
+        if (noAudio)
+            issues.append(QVariantMap{{"title", tr("No audio output device")}, {"detail", tr("Playback will be silent. Check Preferences > Audio Hardware.")}});
+        const QVariantMap summary = always ? systemSummary() : QVariantMap();
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, issues, always, summary] {
+            if (self)
+                emit self->compatibilityChecked(issues, always, summary);
+        });
+    });
+}
+
+QVariantList Settings::compatibilityIssues(bool audio)
 {
     QVariantList issues;
+    {
+        const QOperatingSystemVersion v = QOperatingSystemVersion::current();
+#if defined(Q_OS_WIN)
+        const QVariantMap os = osIssue("windows", v.majorVersion(), v.minorVersion(), v.microVersion());
+#elif defined(Q_OS_MACOS)
+        const QVariantMap os = osIssue("macos", v.majorVersion(), v.minorVersion(), v.microVersion());
+#else
+        Q_UNUSED(v);
+        const QStringList kernel = QSysInfo::kernelVersion().split(QRegularExpression("[.-]"));
+        const QVariantMap os = osIssue(QSysInfo::kernelType(), kernel.value(0).toInt(), kernel.value(1).toInt(), kernel.value(2).toInt());
+#endif
+        if (!os.isEmpty())
+            issues.append(os);
+    }
+    if (const QVariantMap gpu = gpuMemoryIssue(gpuMemoryMb()); !gpu.isEmpty())
+        issues.append(gpu);
     if (findProgram({"ffmpeg"}).isEmpty())
         issues.append(QVariantMap{{"title", tr("ffmpeg isn't installed")},
                                   {"detail", tr("Proxies, ingest transcodes, render previews and some exports run the ffmpeg program. Install it from your package manager.")}});
@@ -800,7 +919,7 @@ QVariantList Settings::compatibilityIssues()
     if (ram < 8)
         issues.append(QVariantMap{{"title", tr("Low memory: %1 GB").arg(ram, 0, 'f', 1)},
                                   {"detail", tr("8 GB or more is recommended for HD editing; 16 GB for 4K. Lower Memory > RAM reserved for other applications, or use proxies.")}});
-    if (QAudioDevice output = QMediaDevices::defaultAudioOutput(); output.isNull())
+    if (audio && QMediaDevices::defaultAudioOutput().isNull())
         issues.append(QVariantMap{{"title", tr("No audio output device")}, {"detail", tr("Playback will be silent. Check Preferences > Audio Hardware.")}});
     const QStorageInfo cacheDisk(apppaths::writable(QStandardPaths::GenericCacheLocation));
     if (cacheDisk.isValid() && cacheDisk.bytesAvailable() < qint64(5) * 1024 * 1024 * 1024)

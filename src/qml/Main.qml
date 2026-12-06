@@ -1638,6 +1638,7 @@ ApplicationWindow {
             { id: "help.shortcuts", label: qsTr("Keyboard"), category: qsTr("Help"), keys: ["?"], run: () => keyboardDialog.open() },
             { id: "help.help", label: qsTr("A1Edit Help"), category: qsTr("Help"), keys: ["F1"], run: () => Qt.openUrlExternally("https://github.com/panelab/a1edit#readme") },
             { id: "help.about", label: qsTr("About A1Edit"), category: qsTr("Help"), keys: [], run: () => aboutDialog.open() },
+            { id: "help.compatibility", label: qsTr("System Compatibility Report"), category: qsTr("Help"), keys: [], run: () => prefs.checkCompatibility(true) },
             { id: "general.escape", label: qsTr("Deselect / Selection Tool"), category: qsTr("Application"), keys: ["Escape"],
               run: () => { if (ScopeSource.picking) ScopeSource.cancelPick(); else if (Ui.maskDrawClip) Ui.maskDrawClip = 0; else if (Ui.maximizedPanel !== "") Ui.maximizedPanel = ""; else { Ui.tool = "select"; Ui.selectedGap = null; Ui.selectedEdits = []; timeline.clearSelection() } } },
             { id: "project.newBin", label: qsTr("New Bin"), category: qsTr("Project"), keys: ["Ctrl+/"], run: () => { if (Ui.activePanel === "effects") { effectsPanel.newCustomBin(); return } Ui.showPanel("project"); Ui.newBinRequested() } },
@@ -1953,14 +1954,9 @@ ApplicationWindow {
             win.openPath(prefs.recentProjects[0])
         // General > Show system compatibility issues: what this machine
         // lacks, once at startup.
-        if (prefs.generalCompatibilityCheck && !scripted && !project.recoveryAvailable) {
-            const issues = prefs.compatibilityIssues()
-            if (issues.length > 0)
-                confirm.ask(qsTr("System Compatibility Report"),
-                            issues.map(i => "• " + i.title + (i.detail ? "\n   " + i.detail : "")).join("\n\n"),
-                            qsTr("OK"), () => {},
-                            qsTr("Don't Show Again"), () => prefs.set("generalCompatibilityCheck", false))
-        }
+        // Checked on a worker (the GPU memory read can run nvidia-smi).
+        if (prefs.generalCompatibilityCheck && !scripted && !project.recoveryAvailable)
+            prefs.checkCompatibility(false)
     }
 
     // ---- Menu bar -------------------------------------------------------------------
@@ -2717,6 +2713,7 @@ ApplicationWindow {
             title: qsTr("&Help")
             Cmd { command: "help.help" }
             Cmd { command: "help.shortcuts" }
+            Cmd { command: "help.compatibility" }
             PMenuSeparator {}
             Cmd { command: "help.about" }
         }
@@ -3153,6 +3150,23 @@ ApplicationWindow {
         function onChanged(key) {
             if (key === "playbackMonitorVolume" || key === "playbackMonitorMute")
                 program.setMonitorVolume(prefs.playbackMonitorMute ? 0 : prefs.playbackMonitorVolume)
+        }
+        // System Compatibility Report: at startup only when something's
+        // wrong; from Help always, with what the machine is.
+        function onCompatibilityChecked(issues, always, summary) {
+            if (issues.length === 0 && !always)
+                return
+            let text = issues.length > 0 ? issues.map(i => "• " + i.title + (i.detail ? "\n   " + i.detail : "")).join("\n\n")
+                                         : qsTr("No problems found.")
+            if (always && summary.os !== undefined)
+                text += "\n\n" + qsTr("%1 · %2 CPU threads · %3 GB RAM · GPU memory: %4")
+                    .arg(summary.os).arg(summary.cpus).arg(Number(summary.ramGb).toFixed(1))
+                    .arg(summary.gpuMemoryMb > 0 ? qsTr("%1 GB").arg((summary.gpuMemoryMb / 1024).toFixed(1)) : qsTr("not reported"))
+            if (always)
+                confirm.ask(qsTr("System Compatibility Report"), text, qsTr("OK"), () => {})
+            else
+                confirm.ask(qsTr("System Compatibility Report"), text, qsTr("OK"), () => {},
+                            qsTr("Don't Show Again"), () => prefs.set("generalCompatibilityCheck", false))
         }
     }
     // An empty side frame opens to take a dragged panel only once the tab

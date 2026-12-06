@@ -65,7 +65,26 @@ public:
     Q_INVOKABLE static double freeSystemRamGb();
     // Startup checks (General > Show system compatibility issues): what
     // this system lacks that A1Edit uses, each {title, detail}.
-    Q_INVOKABLE static QVariantList compatibilityIssues();
+    // `audio`: also check for an output device (GUI thread only).
+    Q_INVOKABLE static QVariantList compatibilityIssues(bool audio = true);
+    // The same on a worker, answered with compatibilityChecked: the GPU
+    // memory read may run a program (nvidia-smi), which startup shouldn't
+    // wait for. `always`: answered even with no issues (Help > System
+    // Compatibility Report).
+    Q_INVOKABLE void checkCompatibility(bool always = false);
+    // What the report says of the machine: {os, cpus, ramGb, gpuMemoryMb}
+    // (may run nvidia-smi: not for the GUI thread).
+    static QVariantMap systemSummary();
+    // Dedicated GPU memory in MB, the largest of the GPUs; -1 when the
+    // system doesn't say (integrated or virtual GPUs, macOS's unified memory).
+    // Linux reads `drmRoot` (amdgpu, Intel discrete) then asks nvidia-smi.
+    static qint64 gpuMemoryMb(const QString &drmRoot = QStringLiteral("/sys/class/drm"), bool askNvidia = true);
+    // The issue for `mb` of GPU memory, or an empty map when it's enough
+    // (or unknown): under 2 GB is below the minimum, under 4 GB short for 4K.
+    static QVariantMap gpuMemoryIssue(qint64 mb);
+    // The issue when the OS is older than A1Edit supports, else empty:
+    // Windows 10 1809 (build 17763), macOS 12, Linux kernel 5.4.
+    static QVariantMap osIssue(const QString &os, int major, int minor, int build);
     // Audio Hardware > Settings…: the desktop's sound settings, if one is
     // installed. False when none was found.
     Q_INVOKABLE static bool openSoundSettings();
@@ -80,6 +99,7 @@ public:
 
 signals:
     void changed(const QString &key);
+    void compatibilityChecked(const QVariantList &issues, bool always, const QVariantMap &summary);
     void cacheDirectoryChanged();
 
 protected:
