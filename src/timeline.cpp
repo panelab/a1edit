@@ -84,12 +84,15 @@ public:
             if (m_gesture != command->m_gesture)
                 return false;
             m_after = command->m_after;
+            // Dragged back to where it began: no step left in History.
+            setObsolete(m_after == m_before);
             return true;
         }
         if (command->m_mergeKey != m_mergeKey || m_clock.elapsed() > 1500)
             return false;
         m_after = command->m_after;
         m_clock.restart();
+        setObsolete(m_after == m_before);
         return true;
     }
 
@@ -176,7 +179,10 @@ MediaInfo sequenceMedia(const SequenceEntry &entry)
     info.height = entry.state.height;
     info.fpsNum = entry.state.fpsNum;
     info.fpsDen = entry.state.fpsDen;
-    info.durationUs = qMax<qint64>(entry.state.framesToUs(1), entry.state.framesToUs(entry.state.duration()));
+    // Plus half a frame, so place()'s truncating conversion back gives the
+    // same frame count (at 29.97 a 100-frame sequence came back as 99).
+    const qint64 halfFrame = entry.state.framesToUs(1) / 2;
+    info.durationUs = qMax<qint64>(entry.state.framesToUs(1), entry.state.framesToUs(entry.state.duration())) + halfFrame;
     return info;
 }
 
@@ -757,6 +763,13 @@ void Timeline::reset(const QVector<SequenceEntry> &sequences, int active, const 
         m_open.append(m_active);
     m_undo.clear();
     m_undo.setClean();
+    // Another project: copied nests would name its sequences of the same
+    // id (wrong content, or a sequence inside itself), and the copied
+    // effects' source clip id an unrelated clip. Media clips still paste.
+    const auto notNest = [](const Clip &clip) { return clip.kind == QLatin1String("sequence"); };
+    m_clipboard.removeIf(notNest);
+    m_rangeClipboard.removeIf(notNest);
+    m_effectSource.id = 0;
     loadActive(m_sequences[entryIndex(m_active)].state);
     emit historyChanged();
 }
@@ -1016,9 +1029,11 @@ bool Timeline::editAllWith(const QString &label, const std::function<void(QVecto
     apply(next);
     for (SequenceEntry &entry : next)
         entry.state.assignMarkerIds();
-    bool changed = false;
+    // A different count or order, a renamed sequence, or a changed state
+    // (indexes past `before` were read when a sequence was added).
+    bool changed = next.size() != before.size();
     for (int i = 0; i < next.size() && !changed; ++i)
-        changed = !(next[i].state == before[i].state);
+        changed = next[i].id != before[i].id || next[i].name != before[i].name || !(next[i].state == before[i].state);
     return changed && editLibrary(label, next, m_active);
 }
 
@@ -1028,6 +1043,29 @@ const TimelineState *Timeline::sequenceState(int id) const
         return &m_state;
     const int index = entryIndex(id);
     return index < 0 ? nullptr : &m_sequences[index].state;
+}
+
+bool Timeline::sequenceContains(int outer, int target) const
+{
+    // Whether sequence `outer` is `target` or nests it at any depth; each
+    // sequence is looked into once.
+    QSet<int> visited;
+    std::function<bool(int)> walk = [&](int id) {
+        if (id == target)
+            return true;
+        if (visited.contains(id))
+            return false;
+        visited.insert(id);
+        const int i = entryIndex(id);
+        if (i < 0)
+            return false;
+        const TimelineState &state = id == m_active ? m_state : m_sequences[i].state;
+        for (const Clip &clip : state.clips)
+            if (clip.kind == QLatin1String("sequence") && walk(clip.sequenceId))
+                return true;
+        return false;
+    };
+    return walk(outer);
 }
 
 bool Timeline::refuseReadOnly()
@@ -1420,6 +1458,12 @@ int Timeline::nestSelection()
         emit message(tr("Select clips to nest."));
         return 0;
     }
+    // A clip on a locked track would stay here and play again in the nest.
+    for (const Clip &clip : m_state.clips)
+        if (m_selection.contains(clip.id) && !m_state.editable(clip.track)) {
+            emit message(tr("Some selected clips are on locked tracks; unlock them to nest."));
+            return 0;
+        }
     qint64 first = std::numeric_limits<qint64>::max(), last = 0;
     int videoTrack = -1, audioTrack = -1;
     for (const Clip &clip : m_state.clips)
@@ -1805,7 +1849,16 @@ bool Timeline::pasteSequenceRanges(qint64 frame)
         state.openGap(frame, m_rangeClipboardLength, receivers);
         QHash<int, int> links;
         for (Clip copy : std::as_const(m_rangeClipboard)) {
-            if (!state.editable(copy.track))
+            // A track of the clip's kind that takes it here (the copied index
+            // could name an audio track in this sequence), and no nest of
+            // this sequence inside itself.
+            if (!state.validTrack(copy.track) || state.tracks[copy.track].video != copy.video)
+                copy.track = state.trackOfKind(copy.video, 999);
+            if (!copy.video && copy.track >= 0 && !state.accepts(copy.track, copy))
+                copy.track = state.compatibleAudioTrack(copy.track, copy.layout(), copy.start + frame, copy.end() + frame);
+            if (copy.track < 0 || !state.editable(copy.track))
+                continue;
+            if (copy.kind == QLatin1String("sequence") && sequenceContains(copy.sequenceId, m_active))
                 continue;
             copy.id = state.nextId++;
             copy.start += frame;
@@ -2185,7 +2238,9 @@ int Timeline::importInterchange(const QString &path)
         if (mediaFrames > 0 && sourceIn >= mediaFrames && hour > 0)
             sourceIn %= hour;
         const qint64 length = p.recordOut - p.recordIn;
-        const qint64 inUs = state.framesToUs(qMax<qint64>(0, sourceIn));
+        // Half a frame in: place() truncates, and the EDL's source In came
+        // back a frame early at NTSC rates.
+        const qint64 inUs = state.framesToUs(qMax<qint64>(0, sourceIn)) + state.framesToUs(1) / 2;
         // Half a frame over, so rounding back to frames keeps the length.
         const qint64 outUs = state.framesToUs(qMax<qint64>(0, sourceIn) + qint64(std::llround(length * p.speed))) + state.framesToUs(1) / 2;
         const int track = state.trackOfKind(p.video, p.track);
@@ -2889,7 +2944,10 @@ QVariantList Timeline::placePunchIn(const QString &path, int track, qint64 takeF
     }
     // The take's first sample is at takeFrame, so In is (in - takeFrame)
     // frames into the file; the handles either side stay in the media.
-    const qint64 inUs = m_state.framesToUs(in - takeFrame), outUs = m_state.framesToUs(out - takeFrame);
+    // Half a frame in, so place()'s truncation lands on the recorded frame
+    // (at 29.97 it was a frame early, the sound ~33 ms ahead of picture).
+    const qint64 half = m_state.framesToUs(1) / 2;
+    const qint64 inUs = m_state.framesToUs(in - takeFrame) + half, outUs = m_state.framesToUs(out - takeFrame) + half;
     return placeMedia(path, in, track, false, inUs, outUs, 0, 2);
 }
 
@@ -6537,6 +6595,14 @@ bool Timeline::paste(qint64 frame, bool insert, bool toTargets)
                     clip.track = m_state.trackOfKind(video, qMax(1, m_state.trackNumber(clip.track)) + shift);
         }
     }
+    // A nest of this sequence (directly or through others) can't go into
+    // it: it would contain itself.
+    const qsizetype copied = source.size();
+    source.removeIf([&](const Clip &clip) { return clip.kind == QLatin1String("sequence") && sequenceContains(clip.sequenceId, m_active); });
+    if (source.size() != copied)
+        emit message(tr("A sequence can't be nested inside itself."));
+    if (source.isEmpty())
+        return false;
     QList<int> ids;
     edit(insert ? tr("Paste Insert") : tr("Paste"), [&](TimelineState &state) { ids = state.paste(source, frame, insert); });
     setSelection(QSet<int>(ids.begin(), ids.end()));
@@ -8555,7 +8621,9 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
     emit maskTrackingChanged();
     QPointer<Timeline> self(this);
     const auto cancel = m_maskCancel;
-    QThread *worker = QThread::create([self, cancel, id, index, path, usPerFrame, startTime, back, forward, backTimes, forwardTimes, start,
+    const int sequence = m_active;
+    const QString effectType = clip->effects[index].type;
+    QThread *worker = QThread::create([self, cancel, id, index, path, usPerFrame, startTime, back, forward, backTimes, forwardTimes, start, sequence, effectType,
                                        method, K] {
         VideoDecoder decoder(path, false);
         const QSize size(480, 480);
@@ -8587,12 +8655,17 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
             if (!forward.isEmpty() && !cancel->load())
                 run(forward, forwardTimes, back.size());
         }
-        QMetaObject::invokeMethod(self, [self, id, index, startTime, start, found, method, K] {
+        QMetaObject::invokeMethod(self, [self, id, index, startTime, start, found, method, K, sequence, effectType] {
             if (!self)
                 return;
             self->m_maskTracking = false;
             emit self->maskTrackingChanged();
-            if (found.isEmpty() || !self->m_state.find(id))
+            // The same sequence, clip and effect it started on: clip ids are
+            // per sequence (another tab's clip of the same id isn't this
+            // one), and the effects may have been reordered meanwhile.
+            const Clip *now = self->m_state.find(id);
+            if (found.isEmpty() || !now || self->m_active != sequence || index >= now->effects.size()
+                || now->effects[index].type != effectType)
                 return;
             const int flags = masktrack::flagsOf(method);
             QStringList keys;

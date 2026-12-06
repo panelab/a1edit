@@ -479,7 +479,9 @@ QVector<const Caption *> TimelineState::captionsShownAt(qint64 frame) const
 QString TimelineState::toSrt() const
 {
     auto stamp = [this](qint64 frame) {
-        const qint64 ms = framesToUs(frame) / 1000;
+        // Rounded both ways (export and import): truncating moved most
+        // captions a frame early at 29.97 on every round trip.
+        const qint64 ms = (framesToUs(frame) + 500) / 1000;
         return QString("%1:%2:%3,%4").arg(ms / 3'600'000, 2, 10, QChar('0')).arg(ms / 60'000 % 60, 2, 10, QChar('0'))
             .arg(ms / 1000 % 60, 2, 10, QChar('0')).arg(ms % 1000, 3, 10, QChar('0'));
     };
@@ -498,7 +500,7 @@ int TimelineState::addSrt(const QString &srt, qint64 shift, qint64 windowFrom, q
     auto frames = [this](const QRegularExpressionMatch &m, int first) {
         const qint64 ms = m.captured(first).toLongLong() * 3'600'000 + m.captured(first + 1).toLongLong() * 60'000
                           + m.captured(first + 2).toLongLong() * 1000 + m.captured(first + 3).leftJustified(3, '0').left(3).toLongLong();
-        return usToFrames(ms * 1000);
+        return qint64(std::llround(double(ms) * fpsNum / (1000.0 * std::max(1, fpsDen))));
     };
     int count = 0;
     int nextId = 0; // the highest id, found once (each cue scanned them all)
@@ -1101,6 +1103,10 @@ bool TimelineState::joinThroughEdits(const QList<int> &ids)
                 keep.duration += gone.duration;
                 keep.transOut = gone.transOut;
                 keep.transOutType = gone.transOutType;
+                // The outgoing transition's own settings and the sound's
+                // sample-accurate tail come along with it.
+                keep.transOutSettings = gone.transOutSettings;
+                keep.tailSec = gone.tailSec;
                 for (const Marker &marker : gone.markers)
                     if (!keep.markers.contains(marker))
                         keep.markers.append(marker);
@@ -1858,6 +1864,10 @@ bool TimelineState::setTransition(int id, bool head, qint64 frames, const QStrin
     frames = qBound<qint64>(0, frames, clip->duration);
     const Clip *neighbor = head ? adjacentBefore(*clip) : adjacentAfter(*clip);
     const int neighborId = neighbor ? neighbor->id : 0;
+    // Both halves of one transition the same length: bounded by the
+    // shorter clip, not each by its own.
+    if (neighbor)
+        frames = qMin(frames, neighbor->duration);
     QString kind = type;
     // No type keeps the one there, or a new transition gets the default.
     if (kind.isEmpty() && (head ? clip->transIn : clip->transOut) > 0)
@@ -2172,8 +2182,12 @@ bool TimelineState::setMarker(qint64 frame, const Marker &marker)
     next.color = qBound(0, next.color, 7);
     next.name = next.name.left(200);
     next.comment = next.comment.left(4000);
+    // Onto another marker's frame: refused, rather than deleting that one
+    // (its name, comment and length went without a word).
+    for (int i = 0; i < markers.size(); ++i)
+        if (i != index && markers[i].frame == next.frame)
+            return false;
     markers.removeAt(index);
-    markers.removeIf([&](const Marker &m) { return m.frame == next.frame; });
     markers.insert(std::upper_bound(markers.begin(), markers.end(), next.frame, [](qint64 f, const Marker &m) { return f < m.frame; }), next);
     return true;
 }
@@ -2337,7 +2351,7 @@ bool TimelineState::moveEffect(int id, int index, int to)
 {
     Clip *clip = find(id);
     if (!clip || index < 0 || to < 0 || index >= clip->effects.size() || to >= clip->effects.size() || index == to
-        || intrinsic(clip->effects[index].type) || intrinsic(clip->effects[to].type))
+        || intrinsic(clip->effects[index].type) || intrinsic(clip->effects[to].type) || !editable(clip->track))
         return false;
     clip->effects.move(index, to);
     return true;
@@ -3080,8 +3094,13 @@ void TimelineState::sanitize()
         track.volume = std::isfinite(track.volume) ? qBound(-96.0, track.volume, 15.0) : 0;
         track.pan = std::isfinite(track.pan) ? qBound(-100.0, track.pan, 100.0) : 0;
     }
-    if (!hasVideo)
+    if (!hasVideo) {
         tracks.prepend(Track{});
+        // Every index moved up by one: the clips follow, or an audio-only
+        // file's clips pointed at the new video track and were dropped.
+        for (Clip &clip : clips)
+            ++clip.track;
+    }
     if (!hasAudio) {
         Track track;
         track.video = false;
@@ -3154,9 +3173,10 @@ void TimelineState::sanitize()
     nextLink = qMax(nextLink, maxLink + 1);
 
     markers.removeIf([](const Marker &m) { return m.frame < 0; });
-    std::sort(markers.begin(), markers.end(), [](const Marker &a, const Marker &b) { return a.frame < b.frame; });
-    markers.erase(std::unique(markers.begin(), markers.end(), [](const Marker &a, const Marker &b) { return a.frame == b.frame; }),
-                  markers.end());
+    std::stable_sort(markers.begin(), markers.end(), [](const Marker &a, const Marker &b) { return a.frame < b.frame; });
+    // Only exact copies go: two different markers on one frame (a range
+    // and a chapter) both stay, where one was lost on every load.
+    markers.erase(std::unique(markers.begin(), markers.end(), [](const Marker &a, const Marker &b) { return a == b; }), markers.end());
     for (Marker &m : markers) {
         m.duration = qMax<qint64>(0, m.duration);
         m.color = qBound(0, m.color, 7);

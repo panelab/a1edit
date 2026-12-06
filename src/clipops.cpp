@@ -128,6 +128,12 @@ bool ClipOps::replaceWithClip(const QVariantList &ids, const QString &path, qint
             clip->in = in;
             clip->sourceUs = media->isStill ? -1 : media->durationUs;
             clip->holdAt = -1;
+            // What belonged to the old media goes with it: its markers, its
+            // channel count, and the sound's sample-accurate edges in it.
+            clip->markers.clear();
+            clip->sourceChannels = media->channels;
+            clip->headSec = -1;
+            clip->tailSec = -1;
         }
     });
     if (!problem.isEmpty())
@@ -369,19 +375,25 @@ bool ClipOps::synchronize(const QVariantList &ids, const QString &mode, const QV
     if (moves.isEmpty())
         return false;
     return m_timeline->editWith(tr("Synchronize"), [&](TimelineState &state) {
-        for (auto it = moves.cbegin(); it != moves.cend(); ++it) {
-            Clip *clip = state.find(it.key());
-            if (!clip || it.value() == 0)
-                continue;
-            const qint64 to = qMax<qint64>(0, clip->start + it.value());
-            const int track = clip->track;
-            const qint64 duration = clip->duration;
-            // clearRange removes and appends clips, which moves them: the
-            // pointer is found again after it.
-            state.clearRange(track, to, to + duration, {it.key()});
-            if (Clip *moved = state.find(it.key()))
-                moved->start = to;
+        // Every clip moves first, then each landing spot is cleared of
+        // whatever else is there, none of the moving clips included (one at
+        // a time, the first one's landing trimmed or deleted a second clip
+        // on its track before that one had moved).
+        QSet<int> moving;
+        for (auto it = moves.cbegin(); it != moves.cend(); ++it)
+            if (it.value() != 0 && state.find(it.key()))
+                moving.insert(it.key());
+        for (const int id : std::as_const(moving)) {
+            Clip *clip = state.find(id);
+            clip->start = qMax<qint64>(0, clip->start + moves.value(id));
         }
+        for (const int id : std::as_const(moving))
+            if (const Clip *clip = state.find(id)) {
+                // clearRange removes and appends clips: copy what it needs.
+                const int track = clip->track;
+                const qint64 from = clip->start, to = clip->end();
+                state.clearRange(track, from, to, moving);
+            }
     });
 }
 
