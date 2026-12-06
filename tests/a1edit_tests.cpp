@@ -120,6 +120,7 @@
 #include <QSysInfo>
 #include "screenfx.h"
 #include "screentools.h"
+#include "clicksound.h"
 #include "recorder.h"
 #include "globalshortcut.h"
 #include "loopback.h"
@@ -25639,6 +25640,231 @@ private slots:
         const TimelineState loaded = TimelineState::fromJson(timeline.state().toJson());
         QCOMPARE(screenfx::zoomBlocks(*loaded.find(id)->effect("smartZoom")).size(), 2);
         QVERIFY(loaded.find(id)->item.contains("fxBypass"));
+    }
+
+    // ---- Click sounds (clicksound.cpp) ---------------------------------------------
+
+    void clickSoundRenderIsSampleAccurate()
+    {
+        // Presses at 0.5 s and 1 s: each click's first sample lands on its
+        // sample exactly, at any block split, and nothing sounds between.
+        const QString packed = clicksound::encodeTimes({1.0, 0.5});
+        const auto ticks = clicksound::decodeTimes(packed);
+        QCOMPARE(int(ticks->size()), 2);
+        QCOMPARE((*ticks)[0], 50000u); // sorted, in 10 us ticks
+        QVERIFY(clicksound::decodeTimes(packed) == ticks); // cached
+        const int rate = 48000;
+        const auto first = [&](int block) {
+            std::vector<float> out(size_t(rate) * 2 * 2, 0.0f);
+            for (int at = 0; at < 2 * rate; at += block)
+                clicksound::render(*ticks, clicksound::Mechanical, rate, at, std::min(block, 2 * rate - at), out.data() + size_t(at) * 2);
+            QVector<int> starts;
+            for (int i = 0; i < 2 * rate; ++i)
+                if (out[size_t(i) * 2] != 0.0f && (i == 0 || out[size_t(i - 1) * 2] == 0.0f) && (starts.isEmpty() || i - starts.last() > 4000))
+                    starts.append(i);
+            return starts;
+        };
+        // The attack ramp starts at zero, so the first audible sample is the next.
+        QCOMPARE(first(512), (QVector<int>{rate / 2 + 1, rate + 1}));
+        QCOMPARE(first(777), first(512));
+        for (int s = 0; s < clicksound::SoundCount; ++s) {
+            const std::vector<float> &w = clicksound::waveform(s, rate);
+            float peak = 0;
+            for (const float v : w)
+                peak = std::max(peak, std::abs(v));
+            QVERIFY(w.size() > 500 && w.size() < 3000);
+            QVERIFY(std::abs(peak - 0.7f) < 1e-3);
+            QVERIFY(std::abs(w.back()) < 1e-3); // faded out, no click at its end
+        }
+    }
+
+    void clickSoundsClipAndUndo()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString media = m_media.filePath("clicks-recording.mp4");
+        QFile::remove(media);
+        QVERIFY(QFile::copy(m_colors, media));
+        screenfx::Sidecar data;
+        data.width = 640;
+        data.height = 480;
+        for (const double t : {0.5, 1.25, 2.0})
+            data.moves.append({t, 100, 100, 1, {}});
+        QVERIFY(screenfx::writeSidecar(media, data));
+        MediaPool pool;
+        Timeline timeline(&pool);
+        pool.load({media}, {});
+        const int id = timeline.placeMedia(media, 0).first().toInt();
+        ScreenTools tools(&timeline);
+        QVERIFY(tools.hasSidecar(id));
+        QVERIFY(!tools.hasClickSounds(id));
+        const int clipsBefore = int(timeline.state().clips.size());
+
+        // The command: one linked clip on a free audio track, as long as the recording.
+        QCOMPARE(tools.addClickSounds(id), 3);
+        const auto clicks = [&]() { return clicksound::clipFor(timeline.state(), id); };
+        QVERIFY(clicks());
+        const Clip *video = timeline.state().find(id);
+        QCOMPARE(clicks()->kind, QString("clicks"));
+        QVERIFY(!clicks()->video && clicks()->link == video->link && video->link != 0);
+        QVERIFY(clicks()->start == video->start && clicks()->duration == video->duration && clicks()->in == video->in);
+        for (const Clip &c : timeline.state().clips)
+            if (c.id != clicks()->id && c.track == clicks()->track)
+                QVERIFY(c.end() <= clicks()->start || c.start >= clicks()->end());
+        QCOMPARE(int(timeline.state().clips.size()), clipsBefore + 1);
+        // Again: the same clip, not a second one.
+        QCOMPARE(tools.addClickSounds(id), 3);
+        QCOMPARE(int(timeline.state().clips.size()), clipsBefore + 1);
+        // One undo step takes it away.
+        timeline.undo();
+        QVERIFY(!clicks());
+        QCOMPARE(int(timeline.state().clips.size()), clipsBefore);
+        timeline.redo();
+        QVERIFY(clicks());
+        // Linked, it moves with the recording.
+        QVERIFY(timeline.editWith("move", [&](TimelineState &s) { s.move(s.withLinked({id}), 7, 0); }));
+        QCOMPARE(clicks()->start, timeline.state().find(id)->start);
+        QVERIFY(tools.removeClickSounds(id));
+        QVERIFY(!clicks());
+
+        // Through Cursor and Clicks: the checkbox places it, Sound and
+        // Volume change it, and turning it off removes it, each one step.
+        QVERIFY(timeline.addEffect({id}, "cursorFx"));
+        int fx = -1;
+        for (int i = 0; i < timeline.state().find(id)->effects.size(); ++i)
+            if (timeline.state().find(id)->effects[i].type == "cursorFx")
+                fx = i;
+        QVERIFY(fx >= 0);
+        QVERIFY(!clicks()); // off by default
+        QVERIFY(timeline.setParam(id, fx, "clickSound", 1, 0));
+        QVERIFY(clicks());
+        QCOMPARE(clicks()->item.value("sound").toInt(), 0);
+        QVERIFY(timeline.setParam(id, fx, "clickSoundType", 2, 0));
+        QVERIFY(timeline.setParam(id, fx, "clickVolume", -20, 0));
+        QCOMPARE(clicks()->item.value("sound").toInt(), 2);
+        QCOMPARE(clicks()->effect("volume")->params.value("level").value, -20.0);
+        // The command on a clip with the effect goes through it, no duplicate.
+        QCOMPARE(tools.addClickSounds(id), 3);
+        QCOMPARE(int(std::count_if(timeline.state().clips.begin(), timeline.state().clips.end(), [](const Clip &c) { return c.kind == "clicks"; })), 1);
+        QVERIFY(timeline.setParam(id, fx, "clickSound", 0, 0));
+        QVERIFY(!clicks());
+        timeline.undo();
+        QVERIFY(clicks());
+        // A save and load keeps it, presses and all.
+        const TimelineState loaded = TimelineState::fromJson(timeline.state().toJson());
+        QVERIFY(clicksound::clipFor(loaded, id));
+        QCOMPARE(clicksound::clipFor(loaded, id)->item.value("clicks").toString(), clicks()->item.value("clicks").toString());
+        // Removing the effect takes the sound with it.
+        QVERIFY(timeline.removeEffect(id, fx));
+        QVERIFY(!clicks());
+        timeline.undo();
+        QVERIFY(clicks());
+
+        // The mix: with the recording's own sound muted, the clicks sound at
+        // the presses (shifted by the 7-frame move), sample-accurately, and
+        // follow a speed change.
+        const auto onsets = [&](TimelineState state) {
+            for (const Clip &c : state.clips)
+                if (!c.video && c.kind == "media")
+                    state.tracks[c.track].muted = true;
+            const int rate = TimelineState::defaultSampleRate;
+            const qint64 total = qint64(4 * rate);
+            std::vector<float> out(size_t(total) * 2);
+            Compositor compositor(RenderOptions{false});
+            for (qint64 at = 0; at < total; at += 1024)
+                compositor.mixAudio(state, at, int(std::min<qint64>(1024, total - at)), out.data() + at * 2);
+            QVector<double> starts;
+            qint64 last = -100000;
+            for (qint64 i = 0; i < total; ++i)
+                if (std::abs(out[size_t(i) * 2]) > 1e-6) {
+                    if (i - last > 4000)
+                        starts.append(double(i) / rate);
+                    last = i;
+                }
+            return starts;
+        };
+        const double shift = 7 / timeline.fps();
+        QVector<double> heard = onsets(timeline.state());
+        QCOMPARE(heard.size(), 3);
+        for (int i = 0; i < 3; ++i)
+            QVERIFY2(std::abs(heard[i] - (QVector<double>{0.5, 1.25, 2.0}[i] + shift)) < 2.5 / 48000, qPrintable(QString::number(heard[i])));
+        TimelineState fast = timeline.state();
+        QVERIFY(fast.setSpeed(fast.withLinked({id}), 2, false, false));
+        QCOMPARE(clicksound::clipFor(fast, id)->speed, 2.0);
+        heard = onsets(fast);
+        QCOMPARE(heard.size(), 3);
+        QVERIFY2(std::abs(heard[1] - (shift + 1.25 / 2)) < 3.0 / 48000, qPrintable(QString::number(heard[1])));
+    }
+
+    void clickSoundsHourLongRecordingBench()
+    {
+        // A one-hour recording with 5,000 presses: placing the clip, its
+        // undo, and what it adds to the mix (an audio block every 1024
+        // samples, as playback asks).
+        const QString media = m_media.filePath("hour-recording.mov"); // only its sidecar exists
+        screenfx::Sidecar data;
+        data.width = 1920;
+        data.height = 1080;
+        // The cursor at 30 Hz for the hour, as the recorder writes it.
+        for (int i = 0; i < 3600 * 30; ++i)
+            data.moves.append({i / 30.0, 500.0 + i % 400, 500, 0, {}});
+        for (int i = 0; i < 5000; ++i)
+            data.moves.append({i * 0.72 + 0.1, 500, 500, 1, {}});
+        QVERIFY(screenfx::writeSidecar(media, data));
+        // Read once (the effect and the command's enabled check already
+        // have by the time the command runs); timed for the record.
+        QElapsedTimer cold;
+        cold.start();
+        QCOMPARE(screenfx::sidecar(media).clicks.size(), 5000);
+        const double readMs = cold.nsecsElapsed() / 1e6;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        int id = 0;
+        timeline.editWith("setup", [&](TimelineState &state) {
+            Clip clip;
+            clip.id = id = state.nextId++;
+            clip.path = media;
+            clip.track = 0;
+            clip.duration = qint64(3600 * state.fps());
+            clip.sourceUs = qint64(3600) * 1000000;
+            clip.effects = {effects::make("motion"), effects::make("opacity"), effects::make("timeRemap"), effects::make("cursorFx")};
+            state.clips.append(clip);
+        });
+        ScreenTools tools(&timeline);
+        QElapsedTimer clock;
+        clock.start();
+        QCOMPARE(tools.addClickSounds(id), 5000);
+        const double placeMs = clock.nsecsElapsed() / 1e6;
+        clock.restart();
+        timeline.undo();
+        const double undoMs = clock.nsecsElapsed() / 1e6;
+        QVERIFY(!tools.hasClickSounds(id));
+        timeline.redo();
+        QVERIFY(tools.hasClickSounds(id));
+
+        // 60 one-second stretches spread over the hour.
+        const auto mixCost = [&](const TimelineState &state) {
+            Compositor compositor(RenderOptions{false});
+            std::vector<float> out(2048);
+            const int rate = TimelineState::defaultSampleRate;
+            QElapsedTimer t;
+            t.start();
+            for (int s = 0; s < 60; ++s)
+                for (qint64 at = qint64(s) * 60 * rate; at < qint64(s) * 60 * rate + rate; at += 1024)
+                    compositor.mixAudio(state, at, 1024, out.data());
+            return t.nsecsElapsed() / 1e3 / 60; // microseconds per second of audio
+        };
+        TimelineState with = timeline.state();
+        TimelineState without = with;
+        without.clips.removeIf([](const Clip &c) { return c.kind == "clicks"; });
+        mixCost(with); // warm up: the sound and the decoded presses are made once
+        const double withUs = mixCost(with), withoutUs = mixCost(without);
+        qInfo("click sounds, 1 h / 5,000 presses: sidecar first read %.1f ms, place %.2f ms, undo %.2f ms, mix %.1f us/s with, %.1f us/s "
+              "without (%.4f%% of a core)",
+              readMs, placeMs, undoMs, withUs, withoutUs, (withUs - withoutUs) / 1e4);
+        QVERIFY2(placeMs < 50, qPrintable(QString::number(placeMs)));
+        QVERIFY2(undoMs < 50, qPrintable(QString::number(undoMs)));
+        QVERIFY2(withUs - withoutUs < 2000, qPrintable(QString::number(withUs - withoutUs))); // under 0.2% of a core
     }
 
 
