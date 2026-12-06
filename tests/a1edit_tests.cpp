@@ -18223,6 +18223,125 @@ private slots:
         QCOMPARE(matteOverlap(cut, cut), 0.0);
     }
 
+    void removeBackgroundBakesProRes4444()
+    {
+        if (m_colors.isEmpty() || QStandardPaths::findExecutable("ffprobe").isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        Compositor::setCacheDirectory(m_media.filePath("mattebake"));
+        bgremove::flush();
+        // The clean plate scene of removeBackgroundCleanPlate: an empty set,
+        // then someone walks in.
+        const QString folder = m_media.filePath("bakeframes");
+        QVERIFY(QDir().mkpath(folder));
+        QImage empty(640, 360, QImage::Format_RGB32);
+        for (int y = 0; y < 360; ++y)
+            for (int x = 0; x < 640; ++x) {
+                const int t = int((x * 7919 + y * 104729) % 23) - 11;
+                empty.setPixel(x, y, qRgb(90 + x / 20 + t, 120 + y / 10 + t, 80 + t));
+            }
+        for (int f = 0; f < 12; ++f)
+            QVERIFY((f < 2 ? empty : matteScene((f - 7) * 6)).save(QString("%1/f%2.png").arg(folder).arg(f, 2, 10, QChar('0'))));
+        const QString video = m_media.filePath("bake.mp4");
+        QVERIFY(ffmpeg({"-framerate", "30", "-i", folder + "/f%02d.png", "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p", video}));
+        MediaPool pool;
+        pool.load({video}, {});
+        Timeline timeline(&pool);
+        const int id = timeline.placeMedia(video, 0).first().toInt();
+        bgremove::MatteTool tool(&timeline);
+        QVERIFY(tool.setCleanPlate(id, 1));
+        const int index = tool.effectIndex(id);
+        const auto effect = [&]() -> const Effect & { return timeline.state().find(id)->effects[index]; };
+        const auto request = [&]() { return bgremove::request(effect(), *timeline.state().find(id), timeline.state().fps()); };
+        const double pixels = timeline.state().height;
+        QCOMPARE(tool.bakeState(id), QString("none"));
+        QVERIFY(!bgremove::isBaked(request(), effect(), pixels));
+        // The live matte, for comparison.
+        QVERIFY(bgremove::analyze(request()));
+        const QImage live = bgremove::finishedMatte(request(), effect(), 8, 8, pixels, true);
+        QVERIFY(!live.isNull());
+
+        // Bake in the background through the tool, as the button does.
+        QSignalSpy baked(&tool, &bgremove::MatteTool::baked);
+        QVERIFY(tool.bakeClip(id));
+        QVERIFY(tool.baking());
+        QCOMPARE(tool.bakeState(id), QString("baking"));
+        QVERIFY(!tool.bakeClip(id)); // one at a time
+        QVERIFY(baked.wait(120'000));
+        QVERIFY2(baked.first().at(0).toBool(), qPrintable(baked.first().at(1).toString()));
+        QVERIFY(!tool.baking());
+        QCOMPARE(tool.bakeState(id), QString("ready"));
+        const QString file = tool.bakedPath(id);
+        QVERIFY(QFileInfo::exists(file) && file.endsWith(".mov"));
+
+        // ProRes 4444 with alpha, one frame per frame of the analyzed range.
+        QProcess probe;
+        probe.start("ffprobe", {"-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
+                                "stream=codec_name,profile,pix_fmt,width,height,nb_read_frames", "-of", "default=nw=1", file});
+        QVERIFY(probe.waitForFinished(60'000));
+        QVariantMap v;
+        for (const QString &line : QString::fromUtf8(probe.readAllStandardOutput()).split('\n', Qt::SkipEmptyParts))
+            v.insert(line.section('=', 0, 0).trimmed(), line.section('=', 1).trimmed());
+        QCOMPARE(v.value("codec_name").toString(), QString("prores"));
+        QVERIFY2(v.value("profile").toString().contains("4444"), qPrintable(v.value("profile").toString()));
+        QVERIFY2(v.value("pix_fmt").toString().startsWith("yuva444p"), qPrintable(v.value("pix_fmt").toString()));
+        QCOMPARE(v.value("width").toInt(), 640);
+        QCOMPARE(v.value("nb_read_frames").toLongLong(), request().last - request().first + 1);
+
+        // Rendering now reads the baked alpha: the same matte as the live
+        // one (within ProRes and scaling), at the media's own size.
+        bgremove::flush();
+        const QImage fromFile = bgremove::finishedMatte(request(), effect(), 8, 8, pixels, true);
+        QCOMPARE(fromFile.size(), QSize(640, 360));
+        const QImage liveUp = live.convertToFormat(QImage::Format_Grayscale8).scaled(640, 360, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        double diff = 0;
+        for (int y = 0; y < 360; ++y)
+            for (int x = 0; x < 640; ++x)
+                diff += std::abs(int(fromFile.constScanLine(y)[x]) - int(liveUp.constScanLine(y)[x]));
+        diff /= 640.0 * 360.0;
+        QVERIFY2(diff < 3, qPrintable(QString("mean difference %1").arg(diff)));
+        QImage truth;
+        matteScene(6, &truth);
+        QVERIFY(matteOverlap(fromFile.scaled(truth.size()), truth) > 0.85);
+        // The plate frame: clear.
+        const QImage plateFrame = bgremove::finishedMatte(request(), effect(), 1, 1, pixels, true);
+        int lit = 0;
+        for (int y = 0; y < plateFrame.height(); ++y)
+            for (int x = 0; x < plateFrame.width(); ++x)
+                lit += plateFrame.constScanLine(y)[x] > 128;
+        QVERIFY(lit < plateFrame.width() * plateFrame.height() / 100);
+
+        // A change to the matte controls leaves the bake behind ("stale"):
+        // live again until it's baked anew.
+        QVERIFY(timeline.setParam(id, index, "feather", 12, 0));
+        QVERIFY(!bgremove::isBaked(request(), effect(), pixels));
+        QCOMPARE(tool.bakeState(id), QString("stale"));
+        timeline.undo();
+        QCOMPARE(tool.bakeState(id), QString("ready"));
+
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            // A matte per frame: live (cut, guided refine, smoothing) against
+            // baked (one ProRes frame's alpha), caches cleared each frame.
+            QElapsedTimer timer;
+            QVERIFY(timeline.setParam(id, index, "refine", 100, 0));
+            QVERIFY(timeline.setParam(id, index, "smoothing", 100, 0));
+            QVERIFY(bgremove::bake(request(), effect(), pixels));
+            for (const bool useBaked : {false, true}) {
+                const QString bakedName = bgremove::bakedFile(request(), effect(), pixels);
+                if (!useBaked)
+                    QFile::rename(bakedName, bakedName + ".off");
+                timer.start();
+                for (qint64 f = 2; f < 12; ++f) {
+                    bgremove::flush();
+                    bgremove::finishedMatte(request(), effect(), double(f), f, pixels, true);
+                }
+                qInfo("matte per frame (640x360, refine 100, smoothing 100), %s: %.2f ms", useBaked ? "baked" : "live",
+                      timer.nsecsElapsed() / 10e6);
+                if (!useBaked)
+                    QFile::rename(bakedName + ".off", bakedName);
+            }
+        }
+    }
+
     void removeBackgroundFollowsVideo()
     {
         if (m_colors.isEmpty())

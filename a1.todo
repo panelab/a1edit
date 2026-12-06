@@ -19,7 +19,7 @@ and transcription keeps calling the whisper.cpp binary.
 - [x] 7. **Matte controls**: choke, feather, shift edge, spill suppression.
 - [x] 8. **Replace background** in one dropdown: transparent, color, gradient, image, video, or the original blurred (portrait mode).
 - [x] 9. **Matte views** in the Program monitor: composite, alpha, red overlay.
-- [~] 10. **Bake the matte** to a cached alpha proxy (ProRes 4444) so the cut-out plays back in real time. *Left: the cut is baked to a disk cache of mattes per clip and composited on the GPU, so playback does not recompute it; there is no ProRes 4444 proxy file yet.*
+- [x] 10. **Bake the matte** to a cached alpha proxy (ProRes 4444) so the cut-out plays back in real time. *Done: Remove Background → Bake writes the finished cut-out (picture plus matte as 16-bit alpha) to a ProRes 4444 .mov in the matte cache, in the background with progress. Playback and export read each frame's matte from its alpha (11 ms vs 105 ms a frame live); changing the analysis or the matte controls marks it stale ("Bake Again") and goes back to the live matte.*
 - [x] 11. **Export with alpha** straight from a removed background: ProRes 4444, WebM VP9 alpha, PNG sequence.
 
 ## A2. Transcription with whisper.cpp, in depth
