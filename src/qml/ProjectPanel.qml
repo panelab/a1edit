@@ -899,6 +899,16 @@ Item {
     }
     // Moves what's being dragged (the selection when the dragged item is in
     // it) into `target`.
+    // An item dragged onto the trash button: it (with the rest of the
+    // selection, when it's part of it) is cleared, as Delete would.
+    function dropOnTrash() {
+        const dragged = Ui.dragMedia ? Ui.dragMedia.path : ""
+        if (dragged === "" || !editable())
+            return
+        if (!selected.includes(dragged))
+            setSelection([dragged])
+        Ui.run("project.removeItem")
+    }
     function dropInto(target) {
         const dragged = Ui.dragMedia ? Ui.dragMedia.path : ""
         if (dragged === "" || !editable())
@@ -1196,6 +1206,22 @@ Item {
                 keys: ["a1edit/media", "a1edit/bin"]
                 onDropped: bin.dropInto(bin.currentBin)
             }
+            // Files from Finder land in the open bin (a project file opens).
+            DropArea {
+                anchors.fill: parent
+                keys: ["text/uri-list"]
+                onEntered: (drag) => drag.accept(Qt.CopyAction)
+                onDropped: (drop) => {
+                    if (!drop.hasUrls)
+                        return
+                    drop.accept(Qt.CopyAction)
+                    const files = drop.urls.filter(u => !String(u).toLowerCase().endsWith(".a1edit"))
+                    if (files.length < drop.urls.length)
+                        project.openOrImport(drop.urls.filter(u => String(u).toLowerCase().endsWith(".a1edit")))
+                    if (files.length > 0)
+                        mediaPool.importFiles(files, bin.currentBin)
+                }
+            }
 
             Flickable {
                 WheelScroller {}
@@ -1348,7 +1374,22 @@ Item {
                 IconButton { icon: "newBin"; iconSize: 15; tip: qsTr("New Bin"); shortcut: "Ctrl+/"; onClicked: bin.newBin() }
                 IconButton { icon: "import"; iconSize: 15; tip: qsTr("Import"); shortcut: "Ctrl+I"; onClicked: Ui.run("file.import") }
                 IconButton { icon: "newItem"; iconSize: 15; tip: qsTr("New Item"); onClicked: newItemMenu.popup(this, 0, -newItemMenu.implicitHeight) }
-                IconButton { icon: "trashOutline"; iconSize: 15; tip: qsTr("Clear"); shortcut: "Delete"; enabled: bin.selected.length > 0; onClicked: Ui.run("project.removeItem") }
+                // Clear; items and bins dragged onto it are cleared too, as
+                // on Premiere's trash can (it lights while one is over it).
+                IconButton {
+                    objectName: "projectTrash"
+                    icon: "trashOutline"; iconSize: 15; tip: qsTr("Clear"); shortcut: "Delete"
+                    enabled: bin.selected.length > 0 || Ui.dragMedia !== null
+                    checked: trashDrop.containsDrag
+                    onClicked: Ui.run("project.removeItem")
+                    DropArea {
+                        id: trashDrop
+                        objectName: "projectTrashDrop"
+                        anchors { fill: parent; margins: -4 }
+                        keys: ["a1edit/media", "a1edit/bin"]
+                        onDropped: bin.dropOnTrash()
+                    }
+                }
             }
         }
     }

@@ -13,6 +13,7 @@
 #include <QTimer>
 #include <QtEndian>
 #include <cmath>
+#include <vector>
 
 namespace {
 QAudioDevice inputFor(const QByteArray &id)
@@ -173,6 +174,50 @@ void VoiceOver::writeTake(const QByteArray &data)
     m_dataBytes += data.size() - skip;
 }
 
+void VoiceOver::playThrough(const QByteArray &data)
+{
+    // The mono input as floats.
+    const int bytes = qMax(1, m_outFormat.bytesPerSample());
+    const qsizetype count = data.size() / bytes;
+    std::vector<float> in(static_cast<size_t>(count));
+    for (qsizetype i = 0; i < count; ++i) {
+        const char *p = data.constData() + i * bytes;
+        switch (m_outFormat.sampleFormat()) {
+        case QAudioFormat::Float: in[size_t(i)] = *reinterpret_cast<const float *>(p); break;
+        case QAudioFormat::Int32: in[size_t(i)] = float(*reinterpret_cast<const qint32 *>(p) / 2147483648.0); break;
+        default: in[size_t(i)] = *reinterpret_cast<const qint16 *>(p) / 32768.0f; break;
+        }
+    }
+    // Linear resampling to the output's rate (it's only for listening),
+    // carrying the position and last sample across chunks.
+    const double step = double(m_outFormat.sampleRate()) / qMax(1, m_playThroughFormat.sampleRate());
+    const int channels = qMax(1, m_playThroughFormat.channelCount());
+    const bool isFloat = m_playThroughFormat.sampleFormat() == QAudioFormat::Float;
+    QByteArray out;
+    out.reserve(qsizetype(double(count) / step + 2) * channels * (isFloat ? 4 : 2));
+    double pos = m_playThroughPos; // in input samples, -1 is m_playThroughLast
+    while (pos < double(count) - 1) {
+        const qsizetype i = qsizetype(std::floor(pos));
+        const float a = i < 0 ? m_playThroughLast : in[size_t(i)];
+        const float b = in[size_t(i + 1)];
+        const float v = a + (b - a) * float(pos - double(i));
+        for (int c = 0; c < channels; ++c) {
+            if (isFloat) {
+                out.append(reinterpret_cast<const char *>(&v), 4);
+            } else {
+                const qint16 s = qint16(qBound(-32768.0f, std::round(v * 32767.0f), 32767.0f));
+                out.append(reinterpret_cast<const char *>(&s), 2);
+            }
+        }
+        pos += step;
+    }
+    if (count > 0) {
+        m_playThroughLast = in[size_t(count - 1)];
+        m_playThroughPos = pos - double(count);
+    }
+    m_playThroughDevice->write(out);
+}
+
 void VoiceOver::consume(const QByteArray &input)
 {
     if (input.isEmpty())
@@ -183,7 +228,7 @@ void VoiceOver::consume(const QByteArray &input)
     if (m_recording && m_file)
         writeTake(data);
     if (m_playThroughDevice)
-        m_playThroughDevice->write(data);
+        playThrough(data);
     const QAudioFormat::SampleFormat kind = m_outFormat.sampleFormat();
     float peak = 0;
     if (kind == QAudioFormat::Float) {
@@ -276,8 +321,8 @@ void VoiceOver::withMicrophone(const std::function<void()> &then)
     then();
 }
 
-// The input, opened once for the meter and any take: 48 kHz mono 16-bit
-// when the device takes it, else what it prefers.
+// The input, opened once for the meter and any take, at the device's own
+// rate.
 bool VoiceOver::openSource()
 {
     if (sourceOpen())
@@ -298,15 +343,28 @@ bool VoiceOver::openSource()
     const QAudioDevice device = inputFor(m_inputId);
     if (device.isNull())
         return false;
-    // Every channel the input has, so Input can pick one; takes are mono.
+    // The device's own rate, in 32-bit float, every channel it has (so
+    // Input can pick one; takes are mono). Asking CoreAudio's input for
+    // another rate goes through a converter that hands back the wrong
+    // number of samples (about 53.5k a second for 48k from a 44.1 kHz USB
+    // mic), so the take came out stretched and garbled. Float keeps the
+    // mic's full resolution and Gain's headroom, as Premiere records.
+    const QAudioFormat preferred = device.preferredFormat();
     QAudioFormat format;
-    format.setSampleRate(48000);
+    format.setSampleRate(preferred.sampleRate() > 0 ? preferred.sampleRate() : 48000);
     format.setChannelCount(qBound(1, device.maximumChannelCount(), 8));
-    format.setSampleFormat(QAudioFormat::Int16);
-    if (!device.isFormatSupported(format))
+    format.setSampleFormat(QAudioFormat::Float);
+    for (const QAudioFormat::SampleFormat kind : {QAudioFormat::Float, QAudioFormat::Int32, QAudioFormat::Int16}) {
+        format.setSampleFormat(kind);
+        if (device.isFormatSupported(format))
+            break;
         format.setChannelCount(1);
+        if (device.isFormatSupported(format))
+            break;
+        format.setChannelCount(qBound(1, device.maximumChannelCount(), 8));
+    }
     if (!device.isFormatSupported(format))
-        format = device.preferredFormat();
+        format = preferred;
     if (format.sampleFormat() != QAudioFormat::Int16 && format.sampleFormat() != QAudioFormat::Float
         && format.sampleFormat() != QAudioFormat::Int32) {
         format.setSampleFormat(QAudioFormat::Int16);
@@ -314,7 +372,9 @@ bool VoiceOver::openSource()
             return false;
     }
     m_source = std::make_unique<QAudioSource>(device, format);
-    m_source->setBufferSize(format.bytesForDuration(50'000));
+    // Half a second of room: a busy UI thread (playback, a redraw) must not
+    // overrun it and drop samples from the take.
+    m_source->setBufferSize(format.bytesForDuration(500'000));
     m_sourceDevice = m_source->start();
     if (!m_sourceDevice) {
         m_source.reset();
@@ -430,8 +490,21 @@ bool VoiceOver::begin(int track, qint64 frame, const QString &folder)
                       * m_outFormat.bytesPerFrame();
         // Unless the input is muted while recording, it plays through.
         if (m_monitor) {
-            m_playThrough = std::make_unique<QAudioSink>(QMediaDevices::defaultAudioOutput(), m_outFormat);
-            m_playThroughDevice = m_playThrough->start();
+            // At the output's own rate too (the same converter is on that
+            // side); the input is resampled to it here.
+            const QAudioDevice output = QMediaDevices::defaultAudioOutput();
+            QAudioFormat sink = output.preferredFormat();
+            sink.setSampleFormat(QAudioFormat::Float);
+            if (!output.isFormatSupported(sink))
+                sink = output.preferredFormat();
+            if (sink.sampleFormat() == QAudioFormat::Float || sink.sampleFormat() == QAudioFormat::Int16) {
+                m_playThroughFormat = sink;
+                m_playThroughPos = 0;
+                m_playThroughLast = 0;
+                m_playThrough = std::make_unique<QAudioSink>(output, sink);
+                m_playThrough->setBufferSize(sink.bytesForDuration(40'000));
+                m_playThroughDevice = m_playThrough->start();
+            }
         }
     });
     // Denied: withMicrophone said so; nothing is recording.

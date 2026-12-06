@@ -807,6 +807,28 @@ QPainterPath layerPath(const Effect &e, double time, QRectF *background, QVector
         }
         line = out;
     }
+    // Paragraph text: each line wraps at the box's width, at spaces (a word
+    // longer than the box keeps its own line), as a text box in Premiere.
+    const double boxWidth = e.param("boxWidth", time);
+    const bool paragraph = boxWidth > 0 && e.strings.value("orientation").toString() != "Vertical";
+    if (paragraph) {
+        QStringList wrapped;
+        for (const QString &line : std::as_const(lines)) {
+            const QStringList words = line.split(' ');
+            QString current;
+            for (const QString &word : words) {
+                const QString candidate = current.isEmpty() ? word : current + ' ' + word;
+                if (!current.isEmpty() && metrics.horizontalAdvance(candidate) > boxWidth) {
+                    wrapped.append(current);
+                    current = word;
+                } else {
+                    current = candidate;
+                }
+            }
+            wrapped.append(current);
+        }
+        lines = wrapped;
+    }
     const double lineHeight = fullMetrics.lineSpacing() + e.param("leading", time);
     const QString align = e.strings.value("align", "Center").toString();
     const bool vertical = e.strings.value("orientation").toString() == "Vertical";
@@ -857,6 +879,9 @@ QPainterPath layerPath(const Effect &e, double time, QRectF *background, QVector
     } else {
         for (const QString &line : lines)
             width = qMax(width, metrics.horizontalAdvance(line));
+        // A text box aligns its lines across the box, not the longest line.
+        if (paragraph)
+            width = qMax(width, boxWidth);
         height = lineHeight * lines.size();
         const bool justify = align.startsWith("Justify");
         for (int i = 0; i < lines.size(); ++i) {
@@ -1186,12 +1211,21 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
             else
                 fillBox(background);
         }
-        // Mask with Text: the text cuts its shape out of the layers under
-        // it (or, inverted, keeps only that shape), showing the video below.
-        if (e.type == "text" && e.param("maskWithText", time) >= 0.5) {
-            painter.setCompositionMode(e.param("maskInvert", time) >= 0.5 ? QPainter::CompositionMode_DestinationIn
-                                                                           : QPainter::CompositionMode_DestinationOut);
-            painter.fillPath(path, Qt::black);
+        // Mask with Text (and Mask with Shape): the layer cuts its outline
+        // out of the layers under it (or, inverted, keeps only that),
+        // showing the video below.
+        if ((e.type == "text" && e.param("maskWithText", time) >= 0.5) || (e.type == "shape" && e.param("maskWithShape", time) >= 0.5)) {
+            // Inverted keeps only the outline: everything outside it is cut
+            // (a composition mode only touches what's drawn, so the outside
+            // is drawn as a shape of its own).
+            painter.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+            if (e.param("maskInvert", time) >= 0.5) {
+                QPainterPath outside;
+                outside.addRect(painter.worldTransform().inverted().mapRect(QRectF(QPointF(0, 0), QSizeF(painter.device()->width(), painter.device()->height()))));
+                painter.fillPath(outside.subtracted(path), Qt::black);
+            } else {
+                painter.fillPath(path, Qt::black);
+            }
             painter.restore();
             continue;
         }
@@ -2162,6 +2196,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 layer.maskOpacity = std::clamp(mask.opacity, 0.0, 1.0);
                 layer.maskRotation = mask.rotation;
                 layer.maskPoints = mask.points;
+                layer.maskHandles = mask.handles;
                 layer.maskMore = std::move(mask.more);
             }
             layer.size *= edge.zoom;
@@ -2592,6 +2627,10 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
                 const double frame = (from + at) / samplesPerFrame;
                 const double time = clip.sourceAt(frame);
                 const bool bypass = clip.param("volume", "bypass", time, 0) >= 0.5;
+                // Mute (the Clip Mixer's, keyframable): silence, eased over
+                // the 64-sample ramp so it doesn't click.
+                if (clip.param("volume", "mute", time, 0) >= 0.5)
+                    return 0.0;
                 double gain = (bypass ? 1.0 : dbToGain(clip.param("volume", "level", time, 0))) * edgeState(*state, clip, frame, true).opacity;
                 for (const Effect &effect : clip.effects)
                     if (effect.enabled && effect.type == "gain")
@@ -2879,7 +2918,9 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
             const double frame = double(std::min(from + at, spanTo - 1)) / samplesPerFrame;
             const double time = clip.sourceAt(frame);
             const bool bypass = clip.param("volume", "bypass", time, 0) >= 0.5;
-            double gain = (bypass ? 1.0 : dbToGain(clip.param("volume", "level", time, 0)))
+            // Mute (the Clip Mixer's): silence, ramped like any gain.
+            const bool muted = clip.param("volume", "mute", time, 0) >= 0.5;
+            double gain = muted ? 0.0 : (bypass ? 1.0 : dbToGain(clip.param("volume", "level", time, 0)))
                           * edgeState(*state, clip, frame, true).opacity;
             for (const Effect &effect : clip.effects)
                 if (effect.enabled && effect.type == "gain")
@@ -3774,7 +3815,7 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
         if (layer.maskShape > 0) {
             const QRectF box(rect.x() + layer.maskRect.x() * rect.width(), rect.y() + layer.maskRect.y() * rect.height(),
                              layer.maskRect.width() * rect.width(), layer.maskRect.height() * rect.height());
-            maskShape = maskshape::path(layer.maskShape, box, layer.maskRotation, layer.maskExpansion, layer.maskPoints);
+            maskShape = maskshape::path(layer.maskShape, box, layer.maskRotation, layer.maskExpansion, layer.maskPoints, layer.maskHandles);
             QPainterPath all;
             all.addRect(rect.adjusted(-1, -1, 1, 1));
             if (layer.maskInvert)
@@ -3783,7 +3824,7 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
             for (const layerfx::Pass::Mask &other : layer.maskMore) {
                 const QRectF otherBox(rect.x() + other.rect.x() * rect.width(), rect.y() + other.rect.y() * rect.height(),
                                       other.rect.width() * rect.width(), other.rect.height() * rect.height());
-                const QPainterPath shape = maskshape::path(other.shape, otherBox, other.rotation, other.expansion, other.points);
+                const QPainterPath shape = maskshape::path(other.shape, otherBox, other.rotation, other.expansion, other.points, other.handles);
                 maskShape = maskShape.united(other.invert ? all.subtracted(shape) : shape);
             }
         }

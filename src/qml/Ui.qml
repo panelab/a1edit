@@ -166,6 +166,10 @@ QtObject {
     function pickMask(clipId, effect, slot) { maskClip = clipId; maskEffect = effect; maskSlot = slot || 1 }
     property int projectBin: 0 // the bin open in the Project panel; imports land there  // Project panel keys: media paths, sequence://id, bin:id
     property var dragMedia: null
+    // Sequence markers picked on the Timeline's ruler (their frames): a
+    // click picks one, Shift or Cmd adds; Delete clears them, the color
+    // menu colors them all.
+    property var pickedMarkers: []
     // The timeline is drawing the dragged media as a ghost clip, so the
     // drag label hides, as Premiere's does.
     property bool dropPreview: false
@@ -366,6 +370,8 @@ QtObject {
     // and the last ones copied: [{type, index, key, offset, value, interpolation}].
     property var selectedKeys: []
     property var keyClipboard: []
+    // Whether the key clipboard came from the Timeline's bands (Paste there).
+    property bool keyClipboardBand: false
     property int selectedCaption: 0      // a caption picked in the timeline
     // Trim mode in the Program Monitor (Shift+T), and what a nudge trims:
     // "roll", "out" (ripple the outgoing clip) or "in" (ripple the incoming).
@@ -763,6 +769,35 @@ QtObject {
         next.current = next.current || {}
         next.current[slot] = id
         commit(next)
+    }
+    // A panel opened from its shortcut (Window > Effects, Shift+7...): its
+    // search field takes the keyboard, text selected, so typing searches
+    // straight away (Preferences > General, on by default). A panel with
+    // no search field is left as it is.
+    function focusPanelSearch(id) {
+        if (typeof prefs === "undefined" || prefs.generalFocusPanelSearch === false)
+            return
+        Qt.callLater(() => {
+            const panel = panelItems[id]
+            const find = (o) => {
+                if (!o || o.visible === false)
+                    return null
+                if (typeof o.placeholderText === "string" && /search/i.test(o.placeholderText + " " + (o.objectName || "")) && o.enabled !== false)
+                    return o
+                for (const c of Array.from(o.children || [])) {
+                    const f = find(c)
+                    if (f)
+                        return f
+                }
+                return null
+            }
+            const field = find(panel)
+            if (field) {
+                field.forceActiveFocus()
+                if (field.selectAll)
+                    field.selectAll()
+            }
+        })
     }
     function showPanel(id) {
         // The timeline has its own place below the frames, never a tab:

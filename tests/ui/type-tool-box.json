@@ -1,0 +1,17 @@
+[
+ {"wait": 1500},
+ {"eval": "Ui.tool = 'type'; const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const v = all(programPanel, o => o.objectName === 'maskOverlay', [])[0]; const g = v.mapToItem(null, v.width * 0.35, v.height * 0.4); Ui.transitionClipboard = { from: [g.x, g.y], to: [g.x + 200, g.y + 80], titles: timeline.state ? 0 : 0 }; true"},
+ {"press": "Ui.transitionClipboard.from"},
+ {"move": "[Ui.transitionClipboard.from[0] + 50, Ui.transitionClipboard.from[1] + 20]"},
+ {"move": "Ui.transitionClipboard.to", "wait": 60},
+ {"release": "Ui.transitionClipboard.to"},
+ {"wait": 400},
+ {"eval": "const id = timeline.selection[0]; Ui.transitionClipboard.id = id; const c = timeline.clip(id); const t = c.effects.find(e => e.type === 'text'); JSON.stringify([c.kind, t.params.find(p => p.key === 'boxWidth').value, t.strings ? t.strings.align : ''])"},
+ {"check": "(() => { const c = timeline.clip(Ui.transitionClipboard.id); const t = c.effects.find(e => e.type === 'text'); return c.kind === 'title' && t.params.find(p => p.key === 'boxWidth').value > 150 })()", "note": "dragging with the Type tool makes a paragraph text box as wide as the drag"},
+ {"key": "Escape"},
+ {"eval": "program.seek(program.position); Ui.tool = 'type'; true"},
+ {"click": "[Ui.transitionClipboard.from[0] + 120, Ui.transitionClipboard.from[1] + 140]"},
+ {"wait": 400},
+ {"check": "(() => { const c = timeline.clip(timeline.selection[0]); const t = c.effects.find(e => e.type === 'text'); return timeline.selection[0] !== Ui.transitionClipboard.id && t.params.find(p => p.key === 'boxWidth').value === 0 })()", "note": "a click still makes point text"},
+ {"quit": 0}
+]

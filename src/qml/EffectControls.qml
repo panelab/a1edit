@@ -62,6 +62,17 @@ Item {
     property bool audioUnits: false      // Show Audio Time Units
     property var expanded: ({})          // properties twirled open to their graphs
     property var selectedEffect: null    // {clipId, index}: Remove Selected Effect, Effect Enabled
+    // Every picked effect (Cmd or Shift-click adds, as in Premiere), the
+    // last one also `selectedEffect`; Delete and Copy take them all.
+    property var selectedEffects: []
+    onSelectedEffectChanged: if (!selectedEffect) selectedEffects = []
+                             else if (!selectedEffects.some(e => e.clipId === selectedEffect.clipId && e.index === selectedEffect.index)) selectedEffects = [selectedEffect]
+    function isEffectPicked(clipId, index) { return selectedEffects.some(e => e.clipId === clipId && e.index === index) }
+    // The picked effects' indexes on the picked clip, for copy and delete.
+    function pickedIndexes() {
+        const pick = selectedEffect
+        return pick ? selectedEffects.filter(e => e.clipId === pick.clipId).map(e => e.index) : []
+    }
     // The effect heading's right-click menu: one for every heading.
     property Item menuHeader: null
     function openEffectMenu(header) {
@@ -146,9 +157,17 @@ Item {
     }
     function removeSelectedEffect() {
         const fx = selectedFx
-        if (!fx || fx.intrinsic)
+        if (!fx)
             return false
-        timeline.removeEffect(selectedEffect.clipId, fx.index)
+        const clip = timeline.clip(selectedEffect.clipId)
+        // The last ones first, so the indexes still point at theirs.
+        const doomed = pickedIndexes().filter(i => { const e = clip.effects.find(x => x.index === i); return e && !e.intrinsic }).sort((a, b) => b - a)
+        if (doomed.length === 0)
+            return false
+        timeline.beginGesture()
+        for (const i of doomed)
+            timeline.removeEffect(selectedEffect.clipId, i)
+        timeline.endGesture()
         selectedEffect = null
         return true
     }
@@ -239,6 +258,75 @@ Item {
     property real viewEnd: 1
     readonly property real viewSpan: Math.max(1e-6, viewEnd - viewStart)
     function resetView() { viewStart = 0; viewEnd = 1 }
+    // The closest the lanes zoom: eight frames across (the whole clip when
+    // shorter), so single keyframes can be picked apart.
+    readonly property real leastSpan: Math.min(1, 8 / Math.max(1, clipLength))
+    // Zooms the lanes by `factor` (over 1 is in) keeping the frame at lane
+    // x `x` under it, as the timeline zooms about the pointer.
+    function zoomLanes(factor, x) {
+        if (laneWidth <= 0 || !(factor > 0))
+            return
+        const at = Math.max(0, Math.min(1, x / laneWidth))
+        const frame = viewStart + at * viewSpan
+        const span = Math.max(leastSpan, Math.min(1, viewSpan / factor))
+        const start = Math.max(0, Math.min(1 - span, frame - at * span))
+        viewStart = start
+        viewEnd = start + span
+    }
+    // Moves the view along the clip by `dx` lane pixels.
+    function panLanes(dx) {
+        if (laneWidth <= 0 || viewSpan >= 1)
+            return
+        const start = Math.max(0, Math.min(1 - viewSpan, viewStart + dx / laneWidth * viewSpan))
+        const span = viewSpan
+        viewStart = start
+        viewEnd = start + span
+    }
+    // Pinch, Alt or Ctrl (Cmd) + wheel zoom the lanes; a sideways swipe or
+    // Shift + wheel pans them; an upright wheel is let through to scroll
+    // the properties.
+    component LaneZoom: Item {
+        PinchHandler {
+            target: null
+            property real lastScale: 1
+            onActiveChanged: lastScale = 1
+            onActiveScaleChanged: {
+                if (!active)
+                    return
+                controls.zoomLanes(activeScale / lastScale, centroid.position.x)
+                lastScale = activeScale
+            }
+        }
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.NoButton
+            onWheel: (wheel) => {
+                const mods = wheel.modifiers
+                const zoom = (mods & (Qt.AltModifier | Qt.ControlModifier)) !== 0
+                const pixel = wheel.pixelDelta.x !== 0 || wheel.pixelDelta.y !== 0
+                if (zoom) {
+                    const d = pixel ? (wheel.pixelDelta.y || wheel.pixelDelta.x) * 0.01
+                                    : (wheel.angleDelta.y || wheel.angleDelta.x) / 120 * Math.log(1.25)
+                    if (d !== 0)
+                        controls.zoomLanes(Math.exp(d), wheel.x)
+                    wheel.accepted = true
+                    return
+                }
+                const shift = (mods & Qt.ShiftModifier) !== 0
+                const dx = pixel ? wheel.pixelDelta.x : wheel.angleDelta.x / 120 * 40
+                const dy = pixel ? wheel.pixelDelta.y : wheel.angleDelta.y / 120 * 40
+                if (shift && controls.viewSpan < 1) {
+                    controls.panLanes(-(dy || dx))
+                    wheel.accepted = true
+                } else if (Math.abs(dx) > Math.abs(dy) && controls.viewSpan < 1) {
+                    controls.panLanes(-dx)
+                    wheel.accepted = true
+                } else {
+                    wheel.accepted = false
+                }
+            }
+        }
+    }
     onPinnedChanged: resetView()
     // The first and last frame the lanes show.
     readonly property real viewFirst: clipStart + viewStart * clipLength
@@ -273,8 +361,11 @@ Item {
     // Keyframes dragged with snapping on catch the playhead, the clip's
     // ends, the sequence In and Out, and the other (unpicked) keyframes, as
     // in Premiere, within 5 pixels.
-    function snapKeyFrame(frame) {
-        if (!snapKeys)
+    // Snaps a dragged keyframe to the playhead, the clip's ends, In/Out,
+    // markers and the other keys: with Snap on, or while Shift is held (as
+    // Premiere's Shift-drag), whatever Snap says.
+    function snapKeyFrame(frame, force) {
+        if (!snapKeys && !force)
             return frame
         let best = frame, bestDistance = 5 / Math.max(1e-6, lanePxPerFrame)
         const consider = (f) => {
@@ -1022,6 +1113,7 @@ Item {
                     onPressed: (event) => program.seek(controls.frameAtLane(event.x))
                     onPositionChanged: (event) => program.seek(controls.frameAtLane(event.x))
                 }
+                LaneZoom { anchors.fill: parent; z: 4 }
             }
         }
 
@@ -1038,6 +1130,14 @@ Item {
                 width: controls.laneWidth
                 height: Math.max(column.implicitHeight, propertyFlick.height)
                 z: -1
+            }
+            LaneZoom {
+                objectName: "ecLaneZoom"
+                visible: controls.lanesShown
+                x: controls.leftWidth
+                width: controls.laneWidth
+                height: Math.max(column.implicitHeight, propertyFlick.height)
+                z: 20
             }
             // The playhead through every lane, unbroken between effects.
             Rectangle {
@@ -1213,8 +1313,7 @@ Item {
                 height: 14
                 readonly property real knob: 13
                 readonly property real room: Math.max(1, width - knob)
-                // At least a second, or the whole clip when shorter.
-                readonly property real least: Math.min(1, timeline.fps / controls.clipLength)
+                readonly property real least: controls.leastSpan
                 Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 8; radius: 4; color: Style.gray(0.17) }
                 Rectangle {
                     id: ecThumb
@@ -1491,6 +1590,7 @@ Item {
 
     component BlockHeader: Rectangle {
         id: blockHeader
+        objectName: "effectBlockHeader"
         property string title
         property int indent: 0
         property bool fxEnabled: true
@@ -1520,7 +1620,7 @@ Item {
         signal toggled()
         signal reset()
         signal removed()
-        signal pickedRequested()
+        signal pickedRequested(int modifiers)
         width: parent ? parent.width : 0
         height: 28
         color: picked ? Qt.alpha(Style.accent, 0.25) : Style.panel
@@ -1540,7 +1640,7 @@ Item {
             onPressed: (event) => {
                 Ui.activePanel = "effectControls"
                 Ui.selectedKeys = []
-                blockHeader.pickedRequested()
+                blockHeader.pickedRequested(event.button === Qt.RightButton ? -1 : event.modifiers)
                 // Right-click: Premiere's effect menu (one, shared).
                 if (event.button === Qt.RightButton) {
                     controls.openEffectMenu(blockHeader)
@@ -1688,7 +1788,7 @@ Item {
                             const at = controls.frameAtLane(mapToItem(summaryLane, event.x, 0).x)
                             if (!controls.keyDragging && Math.abs(at - pressFrame) < 1)
                                 return
-                            const landed = controls.snapKeyFrame(summaryKey.modelData.frame + at - pressFrame)
+                            const landed = controls.snapKeyFrame(summaryKey.modelData.frame + at - pressFrame, (event.modifiers & Qt.ShiftModifier) !== 0)
                             controls.keyDrag = landed - summaryKey.modelData.frame
                             controls.keyDragging = true
                         }
@@ -1768,9 +1868,21 @@ Item {
         BlockHeader {
             title: block.fx.name || ""
             indent: block.fx.type === "colorMask" ? 40 : block.adjustment ? 26 : 0
-            picked: controls.selectedEffect !== null && controls.selectedEffect.clipId === block.clipId && controls.selectedEffect.index === block.fx.index
-            onPickedRequested: {
-                controls.selectedEffect = { clipId: block.clipId, index: block.fx.index }
+            picked: controls.isEffectPicked(block.clipId, block.fx.index)
+            onPickedRequested: (modifiers) => {
+                const me = { clipId: block.clipId, index: block.fx.index }
+                const already = controls.isEffectPicked(me.clipId, me.index)
+                if (modifiers >= 0 && (modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) && controls.selectedEffect && controls.selectedEffect.clipId === me.clipId) {
+                    // Cmd or Shift-click: in or out of the picked effects.
+                    const rest = controls.selectedEffects.filter(e => !(e.clipId === me.clipId && e.index === me.index))
+                    controls.selectedEffects = already ? rest : rest.concat([me])
+                    controls.selectedEffect = controls.selectedEffects.length > 0 ? controls.selectedEffects[controls.selectedEffects.length - 1] : null
+                    return
+                }
+                // A right-click on one of several picked keeps them all.
+                if (!(modifiers < 0 && already))
+                    controls.selectedEffects = [me]
+                controls.selectedEffect = me
                 // A Color panel mask shows in the Program Monitor.
                 if (block.fx.type === "colorMask")
                     Ui.pickMask(block.clipId, block.fx.index)
@@ -2464,22 +2576,22 @@ Item {
                 IconButton {
                     icon: "stepBack"; iconSize: 12; enabled: !timeline.maskTracking
                     tip: qsTr("Track selected mask backward one frame")
-                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, -1, false, prefs.maskTrackMethod || 0, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, -1, false, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                 }
                 IconButton {
                     icon: "playBack"; iconSize: 12; enabled: !timeline.maskTracking
                     tip: qsTr("Track selected mask backward")
-                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, -1, true, prefs.maskTrackMethod || 0, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, -1, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                 }
                 IconButton {
                     icon: "play"; iconSize: 12; enabled: !timeline.maskTracking
                     tip: qsTr("Track selected mask forward")
-                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, true, prefs.maskTrackMethod || 0, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                 }
                 IconButton {
                     icon: "stepForward"; iconSize: 12; enabled: !timeline.maskTracking
                     tip: qsTr("Track selected mask forward one frame")
-                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, false, prefs.maskTrackMethod || 0, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, false, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                 }
                 IconButton {
                     visible: timeline.maskTracking
@@ -2487,19 +2599,48 @@ Item {
                     tip: qsTr("Stop tracking (%1%)").arg(Math.round(timeline.maskTrackProgress * 100))
                     onClicked: timeline.cancelMaskTracking()
                 }
-                PComboBox {
-                    objectName: "maskTrackMethod"
-                    width: 150
-                    model: [qsTr("Location"), qsTr("Location and Scale"), qsTr("Location, Scale and Rotation")]
-                    currentIndex: prefs.maskTrackMethod || 0
-                    onActivated: (index) => prefs.set("maskTrackMethod", index)
-                }
-                // Preview: the Program Monitor follows the mask as it tracks.
-                PCheckBox {
-                    objectName: "maskTrackPreview"
-                    text: qsTr("Preview")
-                    checked: !!prefs.maskTrackPreview
-                    onToggled: prefs.set("maskTrackPreview", checked)
+                // The tracking method and Preview, in a wrench menu as
+                // Premiere has them: the row stays as narrow as its buttons,
+                // where a dropdown and a check box ran into the lanes.
+                IconButton {
+                    id: trackOptions
+                    objectName: "maskTrackOptions"
+                    icon: "wrench"; iconSize: 12
+                    tip: qsTr("Tracking method")
+                    // This mask's own method, else the last one picked.
+                    readonly property int method: {
+                        timeline.historyIndex
+                        const own = timeline.maskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                        return own >= 0 ? own : (prefs.maskTrackMethod || 0)
+                    }
+                    onClicked: trackMenu.popup(trackOptions, 0, trackOptions.height)
+                    PMenu {
+                        id: trackMenu
+                        objectName: "maskTrackMenu"
+                        Repeater {
+                            model: [qsTr("Location"), qsTr("Location and Scale"), qsTr("Location, Scale and Rotation")]
+                            PMenuItem {
+                                required property int index
+                                required property string modelData
+                                text: modelData
+                                checkable: true
+                                checked: trackOptions.method === index
+                                onTriggered: {
+                                    timeline.setMaskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1, index)
+                                    prefs.set("maskTrackMethod", index)
+                                }
+                            }
+                        }
+                        PMenuSeparator {}
+                        // Preview: the Program Monitor follows the mask as it tracks.
+                        PMenuItem {
+                            objectName: "maskTrackPreview"
+                            text: qsTr("Preview")
+                            checkable: true
+                            checked: !!prefs.maskTrackPreview
+                            onTriggered: prefs.set("maskTrackPreview", !prefs.maskTrackPreview)
+                        }
+                    }
                 }
                 Connections {
                     target: propertyRow.row.kind === "maskPath" ? timeline : null
@@ -2684,7 +2825,7 @@ Item {
                             if (!controls.keyDragging && Math.abs(at - pressFrame) < 1)
                                 return
                             // The grabbed key snaps to the playhead; the rest follow by the same amount.
-                            const landed = controls.snapKeyFrame(keyItem.modelData.frame + at - pressFrame)
+                            const landed = controls.snapKeyFrame(keyItem.modelData.frame + at - pressFrame, (event.modifiers & Qt.ShiftModifier) !== 0)
                             controls.keyDrag = landed - keyItem.modelData.frame
                             controls.keyDragging = true
                             controls.showKeyHint(timeline.timecode(Math.round(landed)) + "   " + propertyRow.signedFrames(controls.keyDrag),

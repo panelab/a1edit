@@ -1,0 +1,20 @@
+[
+ {"wait": 1500},
+ {"eval": "program.seek(180); Ui.trimKind = 'out'; Ui.trimMode = true; Ui.transitionClipboard = {}; Ui.transitionClipboard.find = (name) => (function f(item) { if (item.objectName === name && item.visible) return item; for (const c of item.children) { const r = f(c); if (r) return r } return null })(programPanel); true"},
+ {"wait": 400},
+ {"eval": "const C = Ui.transitionClipboard; const p = timeline.editPointAt(180); C.out = p.outgoing; C.len = timeline.clip(p.outgoing).length; const pane = C.find('trimOutPane'); const g = pane.mapToItem(null, pane.width / 2, pane.height / 2); C.at = [g.x, g.y]; true"},
+ {"press": "Ui.transitionClipboard.at"},
+ {"move": "[Ui.transitionClipboard.at[0] - 10, Ui.transitionClipboard.at[1]]"},
+ {"move": "[Ui.transitionClipboard.at[0] - 40, Ui.transitionClipboard.at[1]]", "wait": 60},
+ {"release": "[Ui.transitionClipboard.at[0] - 40, Ui.transitionClipboard.at[1]]"},
+ {"wait": 300},
+ {"check": "timeline.clip(Ui.transitionClipboard.out).length === Ui.transitionClipboard.len - 10", "note": "dragging left across the Outgoing pane trims its end, a frame per 4 pixels"},
+ {"check": "Ui.transitionClipboard.find('trimOutShift').text.indexOf('-') >= 0 && Ui.transitionClipboard.find('trimOutShift').shift === -10", "note": "Out Shift counts it"},
+ {"eval": "timeline.undo(); true"},
+ {"check": "timeline.clip(Ui.transitionClipboard.out).length === Ui.transitionClipboard.len", "note": "the drag undoes in one step"},
+ {"eval": "const b = Ui.transitionClipboard.find('trimApplyTransitions'); const g = b.mapToItem(null, b.width / 2, b.height / 2); Ui.transitionClipboard.btn = [g.x, g.y]; true"},
+ {"click": "Ui.transitionClipboard.btn"},
+ {"wait": 300},
+ {"check": "timeline.clip(Ui.transitionClipboard.out).transOut > 0", "note": "Apply Default Transitions puts one on the edit"},
+ {"quit": 0}
+]
