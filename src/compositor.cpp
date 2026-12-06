@@ -16,6 +16,7 @@
 #include "audiopreview.h"
 #include "audiotap.h"
 #include "fx_auto.h"
+#include "generators.h"
 #include "fx_reframe.h"
 #include "screenfx.h"
 #include "behaviors.h"
@@ -1644,6 +1645,31 @@ FrameLayers Compositor::layers(const SequenceSet &set, qint64 frame, double scal
 
 static void refineKey(Layer &layer);
 static void applyOpenFx(Layer &layer, const Clip &clip, double time, double fps);
+
+// The Effects panel's badges, kept next to the switch in build() they
+// describe (keep them in step). Accelerated: drawn by the GPU renderer
+// (a source-pass value, a layer property, a stylize or layer pass); the
+// generators drawn on the CPU and OpenFX aren't. 32-bit: worked out in
+// floating point in the layer's source pass, straight from the decoded
+// frame (10 and 12-bit sources keep their precision through it). YUV:
+// a per-pixel color change made in the very shader that turns the
+// decoded YUV into RGB, so no pass or conversion of its own.
+int Compositor::effectBadges(const QString &type)
+{
+    static const QSet<QString> source{"sharpen", "colorMode", "mosaic", "flipH", "flipV", "ultraKey", "mirror", "noise",
+                                      "lensDistortion", "unsharpMask", "vignette"};
+    static const QSet<QString> geometry{"transform", "crop", "autoReframe", "roll", "smartZoom"};
+    // Shadows are the layer's silhouette, Echo and Ghosting nested layers of
+    // past frames, Track Matte a matte layer: all drawn by the GPU.
+    static const QSet<QString> passes{"blur", "fastBlur", "directionalBlur", "paintBucket", "dropShadow", "radialShadow",
+                                      "echo", "ghosting", "trackMatte", "webcamBubble"};
+    static const QSet<QString> cpuDrawn{"lightning", "particles"};
+    const bool grade = effects::gradesColor(type) || autofx::handles(type);
+    const bool float32 = grade || source.contains(type) || geometry.contains(type) || behaviors::handles(type);
+    const bool accelerated = float32 || passes.contains(type) || stylize::handles(type)
+                             || (layerfx::handles(type) && !generators::handles(type) && !cpuDrawn.contains(type));
+    return (accelerated ? BadgeAccelerated : 0) | (float32 ? Badge32 : 0) | (grade ? BadgeYuv : 0);
+}
 
 void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, double scale, int depth, FrameLayers *out,
                        int onlyTrack, bool matteSource)

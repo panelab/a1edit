@@ -282,6 +282,8 @@ QtObject {
         kfAutoEdge: { f: "M12 3.6 A8.4 8.4 0 1 1 11.99 3.6 Z" },
         kfHold: { f: "M12 4.5 L4.5 12 L12 19.5 Z M12 6 H18.5 V18 H12 Z" },
         kfHoldEdge: { f: "M13 2.6 L2.6 12 L13 21.4 V19.8 H20.2 V4.2 H13 Z" },
+        // The Effects panel's Accelerated badge: a bolt.
+        accelerated: { f: "M13.5 2 L5 13.5 H11 L9.5 22 L19 9.5 H13 Z" },
         sends: { c: [-1, -0.38], s: "M4 20 L13 11 M13 11 A4 4 0 1 1 18 6 M9 12 L12 15", f: "M15 4 A3 3 0 1 1 14.99 4 Z", w: 1.8 },
         // Properties panel (Premiere 25): its tabs, Clip/Source and buttons.
         ccBox: { s: "M3 6 H21 V18 H3 Z M10.5 10 A2.3 2.3 0 1 0 10.5 14 M17.5 10 A2.3 2.3 0 1 0 17.5 14", w: 1.6 },

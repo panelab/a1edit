@@ -102,7 +102,7 @@ Effect Controls
 - [x] A60 Keyframe drag snaps to keys, In / Out, clip edges
 - [x] A61 Up / Down arrows step a focused value (Shift x10)
 Effects panel
-- [ ] A62 Accelerated / 32-bit / YUV badges and filters
+- [x] A62 Accelerated / 32-bit / YUV badges and filters
 - [x] A63 Set Selected as Default Transition
 - [x] A64 Default transition marked in the list
 - [ ] A65 Preset Properties (scale / anchor to In or Out)
