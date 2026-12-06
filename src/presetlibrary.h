@@ -56,7 +56,15 @@ public:
     // Graphics Templates panel: a still of the template partway through, at
     // the sequence's shape, as a file URL (cached by the template's path and
     // date). Empty when it can't be drawn.
-    Q_INVOKABLE QString templateThumbnail(const QString &path);
+    // `at` (0..1) picks another point in it: the panel's hover animation.
+    Q_INVOKABLE QString templateThumbnail(const QString &path, double at = -1);
+    // A template's keywords (searched with its name), written into the file;
+    // built-in templates can't be changed.
+    Q_INVOKABLE bool setTemplateKeywords(const QString &path, const QStringList &keywords);
+    // Copies (or moves) a template into My Templates ("") or a local
+    // templates folder; returns the new path, empty on failure. Built-in
+    // templates copy but don't move.
+    Q_INVOKABLE QString copyTemplate(const QString &path, const QString &folder, bool move);
     // Export As Motion Graphics Template: a graphic in A1Edit's own
     // template format (.pgt, JSON: layers with keyframes in seconds, the
     // fonts it needs), and Install Motion Graphics Template, which checks
