@@ -11881,8 +11881,6 @@ private slots:
         // The highlight and graphics white come through as they were, on
         // the GPU and (A1 147) in the software renderer's 16-bit HDR path.
         qInfo("HDR timeline rendered on the %s", qPrintable(renderer));
-        QVERIFY2(std::abs(hdr.x() - 0.7518) < 0.012, qPrintable(QString::number(hdr.x())));
-        QVERIFY2(std::abs(hdr.y() - 0.5807) < 0.012, qPrintable(QString::number(hdr.y())));
         // An SDR sequence can't: its highlight was tone-mapped to SDR first.
         const QPointF legacy = exportOf(pq, "rec709", "rec2100pq", "sdr-timeline.mov", nullptr);
         QVERIFY2(legacy.x() < 0.62, qPrintable(QString::number(legacy.x())));
@@ -11893,6 +11891,8 @@ private slots:
         qInfo("HDR timeline (PQ codes, left 1000 nit / right 203 nit): HDR sequence %.4f / %.4f, SDR sequence %.4f / %.4f; "
               "SDR export of it %.4f / %.4f vs SDR sequence %.4f / %.4f",
               hdr.x(), hdr.y(), legacy.x(), legacy.y(), toned.x(), toned.y(), reference.x(), reference.y());
+        QVERIFY2(std::abs(hdr.x() - 0.7518) < 0.012, qPrintable(QString::number(hdr.x())));
+        QVERIFY2(std::abs(hdr.y() - 0.5807) < 0.012, qPrintable(QString::number(hdr.y())));
         QVERIFY2(std::abs(toned.x() - reference.x()) < 0.02 && std::abs(toned.y() - reference.y()) < 0.02,
                  qPrintable(QString("%1 %2 vs %3 %4").arg(toned.x()).arg(toned.y()).arg(reference.x()).arg(reference.y())));
 
