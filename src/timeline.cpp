@@ -2561,6 +2561,32 @@ bool Timeline::trimClip(int id, bool head, qint64 delta, bool ripple)
     });
 }
 
+QVariantMap Timeline::rippleFollowers(int id, bool head) const
+{
+    QVariantMap followers;
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return followers;
+    QHash<int, qint64> before;
+    before.reserve(m_state.clips.size());
+    for (const Clip &c : m_state.clips)
+        before.insert(c.id, c.start);
+    // A frame each way: the edge may have no room to grow, or no room to shrink.
+    for (const qint64 delta : {qint64(head ? 1 : -1), qint64(head ? -1 : 1)}) {
+        TimelineState trial = m_state;
+        if (!m_linkedSelection)
+            if (Clip *c = trial.find(id))
+                c->link = 0;
+        if (!trial.trim(id, head, delta, true))
+            continue;
+        for (const Clip &c : std::as_const(trial.clips))
+            if (c.id != id && before.contains(c.id) && before.value(c.id) != c.start)
+                followers.insert(QString::number(c.id), true);
+        break;
+    }
+    return followers;
+}
+
 bool Timeline::trimAudioToSample(int id, bool head, double sourceSec)
 {
     const Clip *clip = m_state.find(id);

@@ -307,6 +307,10 @@ public:
     Q_INVOKABLE bool rearrangeClips(const QVariantList &ids, qint64 frames, int rows);
     Q_INVOKABLE bool nudgeSelection(qint64 frames);
     Q_INVOKABLE bool trimClip(int id, bool head, qint64 delta, bool ripple = false);
+    // Live Ripple Edit: the clips a ripple trim of `id`'s edge moves along,
+    // as {clip id: true}; found once when the drag starts (a one-frame trial
+    // on a copy), so the timeline can show them moving with the drag.
+    Q_INVOKABLE QVariantMap rippleFollowers(int id, bool head) const;
     // Trims an audio clip's head or tail to a sample: `sourceSec` seconds
     // into its media. The frame edge moves to the frame holding that
     // sample and the sound starts (or stops) on it; linked clips stay put.

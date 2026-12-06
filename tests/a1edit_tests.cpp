@@ -10874,6 +10874,44 @@ private slots:
         QVERIFY2(m.hasMatch() && std::abs(m.captured(1).toDouble() + 16) < 1.5, qPrintable(m.captured(1)));
     }
 
+    void liveRippleFollowers()
+    {
+        // Three mattes back to back on V1 and one on V2 further on: a ripple
+        // trim of the first one's tail carries the clips after it.
+        TimelineState state = TimelineState::makeDefault();
+        const int a = state.placeSynthetic("black", 0, 0, -1, 30).value(0);
+        const int b = state.placeSynthetic("black", 30, 0, -1, 30).value(0);
+        const int c = state.placeSynthetic("black", 60, 0, -1, 30).value(0);
+        QVERIFY(a && b && c);
+        MediaPool pool;
+        Timeline timeline(&pool);
+        timeline.reset(state);
+        QVariantMap followers = timeline.rippleFollowers(a, false);
+        QVERIFY(followers.value(QString::number(b)).toBool() && followers.value(QString::number(c)).toBool());
+        QVERIFY(!followers.contains(QString::number(a)));
+        followers = timeline.rippleFollowers(c, false);
+        QVERIFY(followers.isEmpty()); // nothing after the last clip
+        followers = timeline.rippleFollowers(b, true);
+        QVERIFY(followers.contains(QString::number(c)) && !followers.contains(QString::number(a)));
+        // Looking doesn't edit.
+        QCOMPARE(timeline.state().find(b)->start, qint64(30));
+        QVERIFY(!timeline.canUndo());
+
+        // Cost on a 500-clip timeline: found once per drag, well inside a frame.
+        TimelineState big = TimelineState::makeDefault();
+        QList<int> ids;
+        for (int i = 0; i < 500; ++i)
+            ids.append(big.placeSynthetic("black", i * 10, i % 2 ? 0 : 1, -1, 10).value(0));
+        timeline.reset(big);
+        QElapsedTimer timer;
+        timer.start();
+        followers = timeline.rippleFollowers(ids[0], false);
+        const qint64 us = timer.nsecsElapsed() / 1000;
+        qInfo("rippleFollowers on 500 clips: %lld us, %d followers", us, int(followers.size()));
+        QVERIFY(followers.size() >= 249);
+        QVERIFY2(us < 16000, qPrintable(QString::number(us)));
+    }
+
     void exportOverlayFormatsOffsetsAndSizing()
     {
         // Text Overlay formats with prefix and suffix.
