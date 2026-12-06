@@ -593,8 +593,8 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 - [x] 467. Move masks between effects — *(A1Edit: Assign to Effect moves the mask with all its keys)*
 - [x] 468. Drag and drop masks between effects — *(A1Edit: drag a mask heading onto another effect's heading on the same clip; the mask moves with its keys)*
 - [ ] 469. Mask cards in the Properties panel (Tracker, Sharpness, Feather, Opacity, Expansion, Blend Mode, Inverted)
-- [ ] 470. **Clip-level** mask adjustments after tracking (offset the whole track)
-- [ ] 471. **Frame-level** mask adjustments that add a keyframe on that frame only
+- [x] 470. **Clip-level** mask adjustments after tracking (offset the whole track) — *(A1Edit: Mask Path's Clip toggle: moving, scaling or turning a tracked mask in the Program Monitor shifts every key by the same amount (clamped to range), one undo step)*
+- [x] 471. **Frame-level** mask adjustments that add a keyframe on that frame only — *(A1Edit: Frame (the default): moving a tracked mask keys that frame only, the rest of the track kept)*
 - [ ] 472. Path keyframes on vector masks shown and edited
 - [x] 473. Mask Transform controls (position, scale, rotation of the whole mask) — *(A1Edit: Mask Center, Width/Height and Rotation move, scale and turn the whole mask (its points are relative to that box), keyframable)*
 - [ ] 474. Isolated color adjustments with masks in Color Mode (Color Controls panel mask list)

@@ -5815,6 +5815,39 @@ bool Timeline::setParams(int id, int index, const QVariantMap &values, qint64 fr
     });
 }
 
+bool Timeline::offsetParams(int id, int index, const QVariantMap &values, qint64 frame, const QString &undoText)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || index < 0 || index >= clip->effects.size() || values.isEmpty())
+        return false;
+    const double time = keyTime(*clip, frame);
+    const EffectDef *def = effects::find(clip->effects[index].type);
+    return edit(!undoText.isEmpty() ? undoText : def ? def->name : tr("Effect"), [&](TimelineState &state) {
+        Effect &fx = state.find(id)->effects[index];
+        for (auto it = values.begin(); it != values.end(); ++it) {
+            if (!it.value().canConvert<double>())
+                continue;
+            const double target = it.value().toDouble();
+            auto p = fx.params.find(it.key());
+            if (p == fx.params.end() || !p->animated()) {
+                state.setParam(id, index, it.key(), target, time);
+                continue;
+            }
+            double low = -1e18, high = 1e18;
+            if (def)
+                for (const ParamDef &d : def->params)
+                    if (d.key == it.key()) {
+                        low = d.min;
+                        high = d.max;
+                    }
+            const double delta = target - p->at(time);
+            for (Keyframe &k : p->keys)
+                k.value = std::clamp(k.value + delta, low, high);
+            p->value = std::clamp(p->value + delta, low, high);
+        }
+    });
+}
+
 namespace {
 // The properties the Properties panel shows of each kind of effect (all of a
 // graphic layer's; of Opacity only the opacity and blend, not the mask).

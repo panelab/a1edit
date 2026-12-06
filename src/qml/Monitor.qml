@@ -1789,6 +1789,13 @@ Item {
             // or Enter to close it, Escape to stop).
             Item {
                 id: maskOverlay
+                // Moving, scaling or turning the mask: on this frame (a key
+                // there when animated), or with Ui.maskClipLevel every key
+                // shifted alike (Premiere 26's clip-level adjustment).
+                function setShape(clip, index, values, text) {
+                    return Ui.maskClipLevel ? timeline.offsetParams(clip, index, values, program.position, text)
+                                            : timeline.setParams(clip, index, values, program.position, text)
+                }
                 objectName: "maskOverlay"
                 anchors.fill: parent
                 z: 60
@@ -2508,7 +2515,7 @@ Item {
                             const values = { [key("X")]: Math.round(cx / o.geo.w * 1000) / 10, [key("Y")]: Math.round(cy / o.geo.h * 1000) / 10,
                                              [key("Width")]: Math.max(0.1, Math.round(w / o.geo.w * 1000) / 10),
                                              [key("Height")]: Math.max(0.1, Math.round(h / o.geo.h * 1000) / 10) }
-                            o.queue(() => timeline.setParams(clip, index, values, program.position, qsTr("Scale Mask")))
+                            o.queue(() => o.setShape(clip, index, values, qsTr("Scale Mask")))
                             canvas.requestPaint()
                             return
                         }
@@ -2519,7 +2526,7 @@ Item {
                             const c = o.viewCenter
                             const factor = Math.max(0.01, Math.hypot(event.x - c.x, event.y - c.y) / Math.max(1, Math.hypot(start.x - c.x, start.y - c.y)))
                             const width = Math.round(startCenter.x * factor * 10) / 10, height = Math.round(startCenter.y * factor * 10) / 10
-                            o.queue(() => timeline.setParams(clip, index, { [key("Width")]: width, [key("Height")]: height }, program.position, qsTr("Scale Mask")))
+                            o.queue(() => o.setShape(clip, index, { [key("Width")]: width, [key("Height")]: height }, qsTr("Scale Mask")))
                             return
                         }
                         if (what === "points") {
@@ -2556,7 +2563,7 @@ Item {
                         } else if (what === "move") {
                             const c = o.toView(startCenter.x, startCenter.y), d = shiftLock(event)
                             const to = o.toLayer(c.x + d.x, c.y + d.y)
-                            o.queue(() => timeline.setParams(clip, index, { [key("X")]: to.x * 100, [key("Y")]: to.y * 100 }, program.position, qsTr("Move Mask")))
+                            o.queue(() => o.setShape(clip, index, { [key("X")]: to.x * 100, [key("Y")]: to.y * 100 }, qsTr("Move Mask")))
                         } else if (what === "rotate") {
                             const c = o.viewCenter
                             const a0 = Math.atan2(start.y - c.y, start.x - c.x), a1 = Math.atan2(event.y - c.y, event.x - c.x)
@@ -2566,7 +2573,7 @@ Item {
                             if (event.modifiers & Qt.ShiftModifier)
                                 r = Math.round(r / 15) * 15
                             const value = Math.round(r * 10) / 10
-                            o.queue(() => timeline.setParams(clip, index, { [key("Rotation")]: value }, program.position, qsTr("Mask Rotation")))
+                            o.queue(() => o.setShape(clip, index, { [key("Rotation")]: value }, qsTr("Mask Rotation")))
                         } else if (what === "expansion") {
                             const value = Math.round((o.viewTop.y - event.y) / Math.max(0.001, o.s) * 10) / 10
                             o.expansion = value

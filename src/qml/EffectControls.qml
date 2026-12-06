@@ -2686,6 +2686,16 @@ Item {
                     tip: qsTr("Track selected mask forward one frame")
                     onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, false, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                 }
+                // Frame or Clip: what moving the tracked mask in the Program
+                // Monitor changes (this frame's key, or all of them).
+                IconButton {
+                    objectName: "maskClipLevel"
+                    icon: "film"; iconSize: 12
+                    checked: Ui.maskClipLevel
+                    tip: Ui.maskClipLevel ? qsTr("Clip-level adjustments: moving, scaling or turning the mask shifts every tracked key")
+                                          : qsTr("Frame-level adjustments: moving the mask keys this frame only (click for clip-level)")
+                    onClicked: Ui.maskClipLevel = !Ui.maskClipLevel
+                }
                 IconButton {
                     visible: timeline.maskTracking
                     icon: "close"; iconSize: 10
