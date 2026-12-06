@@ -147,7 +147,7 @@ Item {
                 scrollAnim.to = Math.max(0, Math.min(contentWidth - width, x))
                 scrollAnim.start()
             }
-            NumberAnimation { id: scrollAnim; target: tabStrip; property: "contentX"; duration: 140; easing.type: Easing.OutCubic }
+            NumberAnimation { id: scrollAnim; target: tabStrip; property: "contentX"; duration: Style.motion(140); easing.type: Easing.OutCubic }
             onWidthChanged: if (contentX > Math.max(0, contentWidth - width)) contentX = Math.max(0, contentWidth - width)
             WheelHandler {
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad

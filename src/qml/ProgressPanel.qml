@@ -56,7 +56,8 @@ Item {
                         SequentialAnimation on x {
                             // Only while it shows: hidden rows (and a hidden
                             // panel) kept it ticking every frame.
-                            running: modelData.progress < 0 && parent.visible
+                            // Reduce Motion: a still bar instead.
+                            running: modelData.progress < 0 && parent.visible && !Style.reduceMotion
                             loops: Animation.Infinite
                             NumberAnimation { from: 0; to: parent.width * 0.7; duration: 900 }
                             NumberAnimation { from: parent.width * 0.7; to: 0; duration: 900 }

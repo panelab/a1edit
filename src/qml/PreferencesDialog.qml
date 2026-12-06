@@ -8,6 +8,7 @@ import QtQuick.Layouts
 PDialog {
     id: dialog
     title: qsTr("Preferences")
+    categoryList: categoryList
     width: 900
     bodyHeight: 560
     property int category: 0
@@ -143,13 +144,23 @@ PDialog {
             Layout.preferredWidth: 210
             Layout.fillHeight: true
             color: Style.field
-            border.color: Style.fieldBorder
+            border.color: categoryList.activeFocus ? Style.accent : Style.fieldBorder
+            // A keyboard focus ring when Ctrl+Tab (or Tab) lands on the list.
+            border.width: categoryList.activeFocus ? 2 : 1
             ListView {
+                id: categoryList
                 WheelScroller {}
                 objectName: "preferenceCategories"
                 anchors.fill: parent
                 anchors.margins: 1
                 model: dialog.categories
+                // Up and Down pick a category while the list has the focus.
+                activeFocusOnTab: true
+                keyNavigationEnabled: true
+                currentIndex: dialog.category
+                onCurrentIndexChanged: if (activeFocus && currentIndex >= 0) dialog.category = currentIndex
+                Accessible.role: Accessible.List
+                Accessible.name: qsTr("Preference categories")
                 delegate: Rectangle {
                     required property int index
                     required property string modelData
@@ -282,6 +293,8 @@ PDialog {
                     Note { text: qsTr("Raises the contrast of text, lines and field borders against the panels.") }
                     Row2 { label: qsTr("Contrast:"); Choice { key: "appearanceContrast"; values: ["low", "normal", "high"]; labels: [qsTr("Low Contrast"), qsTr("Normal"), qsTr("High Contrast")] } }
                     Row2 { label: qsTr("Interface font size:"); NumberField { key: "appearanceFontSize"; from: 10; to: 18; suffix: qsTr("px") } }
+                    Row2 { label: ""; Check { objectName: "prefFollowDesktop"; key: "appearanceFollowDesktop"; text: qsTr("Follow the desktop's high contrast, text size and cursor size") } }
+                    Row2 { label: ""; Check { objectName: "prefReduceMotion"; key: "appearanceReduceMotion"; text: qsTr("Reduce motion (also on when the desktop asks for it)") } }
                 }
                 ColumnLayout { // Audio
                     spacing: 10

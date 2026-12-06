@@ -18,6 +18,22 @@ Window {
     property bool modal: true
     property int closePolicy: Popup.CloseOnEscape
     readonly property bool resizable: bodyHeight >= 0
+    // A dialog with a category list (Preferences, Keyboard Shortcuts) names
+    // it here: Ctrl+Tab puts the keyboard focus on it, as in Premiere.
+    property Item categoryList: null
+
+    // Enter anywhere that doesn't take it itself presses the default (blue)
+    // button; true when there was one to press.
+    function pressDefault() {
+        for (let i = 0; i < buttonRow.children.length; ++i) {
+            const b = buttonRow.children[i]
+            if (b && b.primary === true && b.visible && b.enabled) {
+                b.clicked()
+                return true
+            }
+        }
+        return false
+    }
 
     // As a Popup's: true from open() until close().
     readonly property bool opened: visible
@@ -109,6 +125,14 @@ Window {
                 dialog.close()
             else
                 event.accepted = false
+        }
+        Keys.onReturnPressed: (event) => { event.accepted = dialog.pressDefault() }
+        Keys.onEnterPressed: (event) => { event.accepted = dialog.pressDefault() }
+        Keys.onPressed: (event) => {
+            if (event.key === Qt.Key_Tab && (event.modifiers & Qt.ControlModifier) && dialog.categoryList) {
+                dialog.categoryList.forceActiveFocus(Qt.TabFocusReason)
+                event.accepted = true
+            }
         }
 
         ColumnLayout {

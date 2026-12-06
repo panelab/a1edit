@@ -1913,6 +1913,10 @@ ApplicationWindow {
     }
     property bool applyingSizes: false
     Component.onCompleted: {
+        // The GPU failed last time and the interface draws in software now:
+        // say so once, and where to try the GPU again.
+        if (typeof gpuFallbackReason !== "undefined" && gpuFallbackReason !== "")
+            Qt.callLater(() => toast.show(qsTr("Drawing without the GPU, which failed at the last start (%1). Preferences > Graphics can try it again.").arg(gpuFallbackReason)))
         Ui.dragProxy = dragProxy
         Ui.voiceOverRecorder = voiceOverRecorder
         Ui.voiceOverSettings = voiceOverSettings
@@ -3235,16 +3239,16 @@ ApplicationWindow {
         property real backY
         ParallelAnimation {
             id: settle
-            NumberAnimation { target: landing; property: "scale"; to: 0.82; duration: 140; easing.type: Easing.OutCubic }
-            NumberAnimation { target: landing; property: "opacity"; to: 0; duration: 140; easing.type: Easing.OutCubic }
+            NumberAnimation { target: landing; property: "scale"; to: 0.82; duration: Style.motion(140); easing.type: Easing.OutCubic }
+            NumberAnimation { target: landing; property: "opacity"; to: 0; duration: Style.motion(140); easing.type: Easing.OutCubic }
         }
         SequentialAnimation {
             id: goBack
             ParallelAnimation {
-                NumberAnimation { target: landing; property: "x"; to: landing.backX; duration: 220; easing.type: Easing.OutCubic }
-                NumberAnimation { target: landing; property: "y"; to: landing.backY; duration: 220; easing.type: Easing.OutCubic }
+                NumberAnimation { target: landing; property: "x"; to: landing.backX; duration: Style.motion(220); easing.type: Easing.OutCubic }
+                NumberAnimation { target: landing; property: "y"; to: landing.backY; duration: Style.motion(220); easing.type: Easing.OutCubic }
             }
-            NumberAnimation { target: landing; property: "opacity"; to: 0; duration: 90 }
+            NumberAnimation { target: landing; property: "opacity"; to: 0; duration: Style.motion(90) }
         }
     }
 

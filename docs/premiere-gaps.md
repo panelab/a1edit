@@ -1330,21 +1330,21 @@ Relinking, several open projects, 26.x and 27.0 timeline preferences, Search pan
 
 *Source: Adobe "Accessibility overview", "Navigate Premiere using the keyboard", "Screen reader, screen magnifier and OS accessibility support"*
 
-- [ ] 991. **Screen reader** names and roles on buttons, fields and panels (Qt Accessible properties)
-- [ ] 992. Panel focus ring that follows keyboard panel cycling
-- [ ] 993. Dialogs fully usable with Tab, arrow keys and Enter
-- [ ] 994. Ctrl+Tab moves focus to the category list in dialogs with one (Preferences, Keyboard Shortcuts)
-- [ ] 995. Follows the desktop high-contrast setting
-- [ ] 996. Follows the desktop text scale and cursor size
-- [ ] 997. Screen magnifier friendly focus tracking
+- [x] 991. **Screen reader** names and roles on buttons, fields and panels (Qt Accessible properties) — icon buttons (named by their tooltip, checkable chips report checked, press action), panels (named panes), dropdowns (their tooltip), the Preferences and Keyboard Shortcuts lists; Qt Quick buttons, fields and checkboxes name themselves
+- [x] 992. Panel focus ring that follows keyboard panel cycling — already built: Select Next/Previous Panel (Ctrl+Shift+. and ,) moves the blue panel outline
+- [~] 993. Dialogs fully usable with Tab, arrow keys and Enter — Enter presses the default button in every dialog and Tab moves through its buttons, fields, checkboxes and dropdowns; icon-only buttons are not in the Tab chain yet
+- [x] 994. Ctrl+Tab moves focus to the category list in dialogs with one (Preferences, Keyboard Shortcuts) — Preferences (categories, Up/Down pick one, focus ring) and Keyboard Shortcuts (command list)
+- [x] 995. Follows the desktop high-contrast setting — Appearance > Follow the desktop: the portal's high contrast (org.freedesktop.appearance contrast, GNOME high-contrast) raises Contrast
+- [x] 996. Follows the desktop text scale and cursor size — the desktop's text-scaling-factor multiplies the interface font size; its cursor size (or XCURSOR_SIZE) redraws the trim and tool cursors
+- [~] 997. Screen magnifier friendly focus tracking — focused Qt Quick controls report focus to the accessibility bus; custom canvases (timeline lanes, monitors) do not
 - [ ] 998. Audio description track on export (a second audio stream flagged as descriptive)
-- [ ] 999. Reduce motion setting for UI animations
+- [x] 999. Reduce motion setting for UI animations — Appearance > Reduce motion, also on when the desktop asks: panel scrolls, glides, track height, menus, toasts and indeterminate bars stop animating
 
 ### P11.6 Updates and diagnostics
 
 *Source: Adobe "Best practices for updating Premiere", technical requirements, release notes*
 
-- [ ] 1000. GPU detection that avoids falling back to software rendering, with a notice when it does
+- [x] 1000. GPU detection that avoids falling back to software rendering, with a notice when it does — detection and the software fallback were built (crash guard, Vulkan retry, CPU rasterizer check); now a notice at startup says the GPU failed last time and where to try it again
 - [-] 1001. Feedback and bug report form inside the app with logs attached — skipped for now (cloud / AI / stock)
 - [-] 1002. Beta channel next to the release build with its own preferences — skipped for now (cloud / AI / stock)
 - [-] 1003. Long-term support build line with security fixes only — skipped for now (cloud / AI / stock)
