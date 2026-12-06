@@ -9,7 +9,8 @@ import QtQuick.Layouts
 // List view columns, saved with the project.
 Item {
     id: panel
-    readonly property string path: Ui.selectedMedia !== "" && !Ui.selectedMedia.startsWith("sequence://") ? Ui.selectedMedia : ""
+    // A subclip shows its media's file (mediaPool.get gave {} for its key).
+    readonly property string path: Ui.mediaPathOf(Ui.selectedMedia)
     readonly property string key: Ui.selectedMedia
     readonly property var sequence: {
         if (!key.startsWith("sequence://"))

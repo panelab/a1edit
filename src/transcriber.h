@@ -97,6 +97,9 @@ public:
     // where the clip sits, in order: [{start, end (frames), text, speaker,
     // clipId, path}].
     Q_INVOKABLE QVariantList sequenceTranscript() const;
+    // Bumps only when what the sequence transcript is made from changed
+    // (the audible clips or the transcripts), not on every edit.
+    Q_INVOKABLE int sequenceTranscriptRevision() const;
     // Text-based editing. Filler words ("um", "uh"...) in the sequence
     // transcript: [{start, end (frames), text, clipId}].
     Q_INVOKABLE QVariantList fillerWords() const;
@@ -164,6 +167,10 @@ private:
     // sequenceTranscript(), built once per change: the Text panel and the
     // transcript tools read it many times per edit.
     mutable QVariantList m_sequenceTranscript;
+    mutable QByteArray m_sequenceTranscriptFor;      // the fingerprint it was built for
+    mutable QByteArray m_fingerprintSeen;
+    mutable int m_fingerprintRevision = 0;
+    QByteArray sequenceFingerprint() const;
     mutable bool m_sequenceTranscriptValid = false;
     QString m_lastError;
     qint64 m_durationUs = 0;

@@ -50,12 +50,19 @@ Rectangle {
         interval: 50
         repeat: false
         property int tries: 0
+        // Waits until the probes are done (a slow drive or many files took
+        // longer than the five seconds it gave them), checking as they land;
+        // a minute at most, then whatever is known, with a word if any
+        // file still isn't.
         onTriggered: {
             const infos = page.pending.map(p => mediaPool.get(p))
-            if (infos.some(i => !i || !i.durationUs) && ++tries < 100) {
+            const missing = infos.some(i => !i || !i.durationUs)
+            if (missing && (mediaPool.pending > 0 || tries < 20) && ++tries < 1200) {
                 restart()
                 return
             }
+            if (missing)
+                Ui.toast(qsTr("Some files couldn't be read in time and were left out of the sequence."))
             tries = 0
             const first = infos.find(i => i && i.mediaWidth > 0) || infos[0] || {}
             timeline.newSequence(page.pendingSequence, first.mediaWidth || 1920, first.mediaHeight || 1080, Math.round((first.fps || 30) * 1000), 1000)
@@ -103,14 +110,16 @@ Rectangle {
                     enabled: page.copyMedia
                     text: page.copyFolder
                     placeholderText: qsTr("Folder to copy into")
-                    onEditingFinished: page.copyFolder = text
+                    // Kept as typed: Import right after typing (its button takes
+                    // no focus) used the old name.
+                    onTextChanged: page.copyFolder = text
                 }
                 // Premiere's Image Sequence option: numbered stills come in as one clip.
                 PCheckBox { objectName: "importImageSequence"; text: qsTr("Image Sequence"); checked: prefs.mediaImportImageSequence === true; onToggled: prefs.set("mediaImportImageSequence", checked) }
                 PCheckBox { objectName: "importNewBin"; text: qsTr("New bin"); checked: page.newBin; onToggled: page.newBin = checked }
-                PTextField { Layout.fillWidth: true; enabled: page.newBin; text: page.binName; onEditingFinished: page.binName = text }
+                PTextField { Layout.fillWidth: true; enabled: page.newBin; text: page.binName; onTextChanged: page.binName = text }
                 PCheckBox { objectName: "importNewSequence"; text: qsTr("Create new sequence"); checked: page.newSequence; onToggled: page.newSequence = checked }
-                PTextField { Layout.fillWidth: true; enabled: page.newSequence; text: page.sequenceName; onEditingFinished: page.sequenceName = text }
+                PTextField { Layout.fillWidth: true; enabled: page.newSequence; text: page.sequenceName; onTextChanged: page.sequenceName = text }
                 Item { Layout.fillHeight: true }
                 Text {
                     Layout.fillWidth: true

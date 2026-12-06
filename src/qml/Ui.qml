@@ -51,6 +51,24 @@ QtObject {
         keymap.revision
         return keymap.shortcutText(id)
     }
+    // A local path as a file URL (each part percent-encoded, so "#" and "%"
+    // in folder names survive; a Windows drive keeps its colon).
+    function fileUrl(path) {
+        const p = String(path).replace(/\\/g, "/")
+        const parts = p.split("/").map((part, i) => i <= 1 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part))
+        return (p.startsWith("/") ? "file://" : "file:///") + parts.join("/")
+    }
+    // A picked Project item's file: a subclip (subclip://...) is its
+    // media's path, a sequence none; anything else as it is.
+    function mediaPathOf(key) {
+        if (!key || key.startsWith("sequence://"))
+            return ""
+        if (key.startsWith("subclip://")) {
+            const s = (mediaPool.subclips || []).find(x => x.key === key)
+            return s ? s.path : ""
+        }
+        return key
+    }
     function localPath(url) {
         const t = String(url)
         if (!t.startsWith("file:"))

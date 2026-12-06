@@ -163,8 +163,10 @@ Item {
         flow: grid.gridView || grid.vertical ? GridView.FlowLeftToRight : GridView.FlowTopToBottom
         cellWidth: grid.vertical ? width : grid.cellWidth
         cellHeight: grid.cellHeight
-        // A count, so a grade change updates a cell instead of rebuilding them all.
-        model: grid.items.length
+        // Keyed by clip: a grade change updates its cell in place, and a cut
+        // or delete adds or removes one cell instead of resetting the grid
+        // (and its scroll) as a count model did whenever the count changed.
+        model: KeyedListModel { keyProperty: "id"; values: grid.items }
         cacheBuffer: 0
         reuseItems: true
         boundsBehavior: Flickable.StopAtBounds
@@ -173,7 +175,8 @@ Item {
         delegate: Item {
             id: cell
             required property int index
-            readonly property var item: grid.items[index] || ({})
+            required property var modelData
+            readonly property var item: modelData || ({})
             readonly property bool current: item.id === grid.currentId
             readonly property bool chosen: grid.picked.includes(item.id)
             objectName: "clipGridCell_" + item.id
