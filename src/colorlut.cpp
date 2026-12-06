@@ -1,4 +1,5 @@
 #include "colorlut.h"
+#include "parallel.h"
 
 #include "effects.h"
 
@@ -43,8 +44,11 @@ void ColorLut::apply(float &r, float &g, float &b) const
     const int r0 = int(fr), g0 = int(fg), b0 = int(fb);
     const int r1 = std::min(r0 + 1, n - 1), g1 = std::min(g0 + 1, n - 1), b1 = std::min(b0 + 1, n - 1);
     const float dr = fr - r0, dg = fg - g0, db = fb - b0;
+    // The image's bytes once (constScanLine was an out-of-line call per texel).
+    const uchar *const bits = image.constBits();
+    const qsizetype stride = image.bytesPerLine();
     auto texel = [&](int ri, int gi, int bi, int channel) {
-        return image.constScanLine(gi)[(bi * n + ri) * 4 + channel] / 255.0f;
+        return bits[gi * stride + (bi * n + ri) * 4 + channel] / 255.0f;
     };
     float out[3];
     for (int c = 0; c < 3; ++c) {
@@ -72,8 +76,10 @@ void ColorLut::applyTetrahedral(float &r, float &g, float &b) const
                 fb = std::clamp(b, 0.0f, 1.0f) * scale;
     const int r0 = std::min(int(fr), n - 2), g0 = std::min(int(fg), n - 2), b0 = std::min(int(fb), n - 2);
     const float x = fr - r0, y = fg - g0, z = fb - b0;
+    const uchar *const bits = image.constBits();
+    const qsizetype stride = image.bytesPerLine();
     auto at = [&](int dr, int dg, int db, int channel) {
-        return image.constScanLine(g0 + dg)[((b0 + db) * n + r0 + dr) * 4 + channel] / 255.0f;
+        return bits[(g0 + dg) * stride + ((b0 + db) * n + r0 + dr) * 4 + channel] / 255.0f;
     };
     float out[3];
     for (int c = 0; c < 3; ++c) {
@@ -432,24 +438,33 @@ public:
     Value get(const QString &key)
     {
         QMutexLocker lock(&m_mutex);
-        for (auto it = m_entries.begin(); it != m_entries.end(); ++it)
-            if (it->first == key) {
-                m_entries.splice(m_entries.begin(), m_entries, it);
-                return it->second;
-            }
-        return {};
+        // A hash to the entry (a linear search compared long keys).
+        const auto found = m_index.constFind(key);
+        if (found == m_index.constEnd())
+            return {};
+        m_entries.splice(m_entries.begin(), m_entries, *found);
+        return m_entries.front().second;
     }
     void put(const QString &key, const Value &value)
     {
         QMutexLocker lock(&m_mutex);
+        if (const auto found = m_index.constFind(key); found != m_index.constEnd()) {
+            (*found)->second = value;
+            m_entries.splice(m_entries.begin(), m_entries, *found);
+            return;
+        }
         m_entries.emplace_front(key, value);
-        while (m_entries.size() > m_capacity)
+        m_index.insert(key, m_entries.begin());
+        while (m_entries.size() > m_capacity) {
+            m_index.remove(m_entries.back().first);
             m_entries.pop_back();
+        }
     }
 
 private:
     QMutex m_mutex;
     std::list<std::pair<QString, Value>> m_entries;
+    QHash<QString, typename std::list<std::pair<QString, Value>>::iterator> m_index;
     size_t m_capacity;
 };
 
@@ -1514,20 +1529,26 @@ std::shared_ptr<const ColorLut> bakeOps(const QVector<ColorOp> &ops)
     lut->size = kLutSize;
     lut->image = QImage(kLutSize * kLutSize, kLutSize, QImage::Format_RGBA8888);
     const float step = 1.0f / (kLutSize - 1);
-    for (int gi = 0; gi < kLutSize; ++gi) {
-        uchar *line = lut->image.scanLine(gi);
-        for (int bi = 0; bi < kLutSize; ++bi)
-            for (int ri = 0; ri < kLutSize; ++ri) {
-                float r = ri * step, g = gi * step, b = bi * step;
-                for (const ColorOp &op : ops)
-                    op.apply(r, g, b);
-                uchar *px = line + (bi * kLutSize + ri) * 4;
-                px[0] = uchar(std::lround(std::clamp(r, 0.0f, 1.0f) * 255));
-                px[1] = uchar(std::lround(std::clamp(g, 0.0f, 1.0f) * 255));
-                px[2] = uchar(std::lround(std::clamp(b, 0.0f, 1.0f) * 255));
-                px[3] = 255;
-            }
-    }
+    // The 33 green slices side by side (a keyframed grade bakes a new LUT
+    // every frame, on the render thread).
+    uchar *const bits = lut->image.bits();
+    const qsizetype stride = lut->image.bytesPerLine();
+    parallelFor(kLutSize, qint64(kLutSize) * kLutSize * kLutSize * qMax<qsizetype>(1, ops.size()) * 8, [&](int from, int to) {
+        for (int gi = from; gi < to; ++gi) {
+            uchar *line = bits + gi * stride;
+            for (int bi = 0; bi < kLutSize; ++bi)
+                for (int ri = 0; ri < kLutSize; ++ri) {
+                    float r = ri * step, g = gi * step, b = bi * step;
+                    for (const ColorOp &op : ops)
+                        op.apply(r, g, b);
+                    uchar *px = line + (bi * kLutSize + ri) * 4;
+                    px[0] = uchar(std::lround(std::clamp(r, 0.0f, 1.0f) * 255));
+                    px[1] = uchar(std::lround(std::clamp(g, 0.0f, 1.0f) * 255));
+                    px[2] = uchar(std::lround(std::clamp(b, 0.0f, 1.0f) * 255));
+                    px[3] = 255;
+                }
+        }
+    });
     return lut;
 }
 
@@ -1964,8 +1985,12 @@ std::shared_ptr<const ColorLut> lumetri::bakeWithInput(const QString &inputPath,
     lut->size = kLutSize;
     lut->image = QImage(kLutSize * kLutSize, kLutSize, QImage::Format_RGBA8888);
     const float step = 1.0f / (kLutSize - 1);
-    for (int gi = 0; gi < kLutSize; ++gi) {
-        uchar *line = lut->image.scanLine(gi);
+    // Green slices side by side, as bakeOps does.
+    uchar *const bits = lut->image.bits();
+    const qsizetype stride = lut->image.bytesPerLine();
+    parallelFor(kLutSize, qint64(kLutSize) * kLutSize * kLutSize * 16, [&](int from, int to) {
+    for (int gi = from; gi < to; ++gi) {
+        uchar *line = bits + gi * stride;
         for (int bi = 0; bi < kLutSize; ++bi)
             for (int ri = 0; ri < kLutSize; ++ri) {
                 float r = ri * step, g = gi * step, b = bi * step;
@@ -1984,6 +2009,7 @@ std::shared_ptr<const ColorLut> lumetri::bakeWithInput(const QString &inputPath,
                 px[3] = 255;
             }
     }
+    });
     std::shared_ptr<const ColorLut> done = lut;
     bakedCache().put(key, done);
     return done;

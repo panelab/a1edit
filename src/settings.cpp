@@ -1,6 +1,7 @@
 #include "settings.h"
 #include "apppaths.h"
 #include "parallel.h"
+#include "compositor.h"
 
 #include <QCoreApplication>
 
@@ -710,6 +711,8 @@ bool Settings::clearCache(bool includeProxies)
         if (directory.exists())
             ok &= directory.removeRecursively();
     }
+    // Renderers keep "this proxy/output is there" for a moment: not now.
+    Compositor::flushFrames();
     return ok;
 }
 

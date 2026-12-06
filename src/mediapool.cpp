@@ -501,6 +501,10 @@ void MediaPool::importFiles(const QVariantList &pathsOrUrls, int bin, int sequen
         // they queued behind card joins and caption extraction.
         ioPool()->start([self, path] {
             const MediaInfo info = MediaInfo::probe(path);
+            // The camera log encoding is looked up here too (it reads up to
+            // 8 MB of the file), not on the render thread at the first frame.
+            if (info.valid && info.hasVideo && !info.isStill)
+                colorpipe::logTransferFor(path);
             if (!self)
                 return;
             QMetaObject::invokeMethod(self, [self, info] {
