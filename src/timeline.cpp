@@ -7462,7 +7462,7 @@ bool Timeline::applyEffects(const QVariantList &ids, const QJsonArray &list, con
     });
 }
 
-int Timeline::addGraphic(const QJsonArray &layers, qint64 frame, qint64 frames, const QString &name)
+int Timeline::addGraphic(const QJsonArray &layers, qint64 frame, qint64 frames, const QString &name, const QVariantMap &item)
 {
     int id = 0;
     const qint64 length = frames > 0 ? frames : std::llround(5 * m_state.fps());
@@ -7502,6 +7502,8 @@ int Timeline::addGraphic(const QJsonArray &layers, qint64 frame, qint64 frames, 
         }
         if (!name.isEmpty())
             clip->name = name.left(60);
+        for (auto it = item.begin(); it != item.end(); ++it)
+            clip->item.insert(it.key(), it.value());
     });
     if (id)
         setSelection({id});

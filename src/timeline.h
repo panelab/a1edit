@@ -854,7 +854,8 @@ public:
     // from the clip's end, and anything else from its start.
     Q_INVOKABLE bool applyEffects(const QVariantList &ids, const QJsonArray &effects, const QString &label,
                                   const QString &anchor = {}, double span = 0);
-    Q_INVOKABLE int addGraphic(const QJsonArray &layers, qint64 frame, qint64 frames, const QString &name);
+    // `item`: values for the clip's item map (a template's name, "template").
+    Q_INVOKABLE int addGraphic(const QJsonArray &layers, qint64 frame, qint64 frames, const QString &name, const QVariantMap &item = {});
     Q_INVOKABLE bool addLayer(int id, const QString &type);
     Q_INVOKABLE qint64 nextKey(int id, qint64 frame, bool forward) const;
     // `fromFrame`/`toFrame` are sequence frames (keys sit on source time).

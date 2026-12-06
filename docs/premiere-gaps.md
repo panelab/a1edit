@@ -781,7 +781,7 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [x] 611. Keywords on templates for search — *(A1Edit: Keywords… on a card writes keywords into the template; search matches them with name and description)*
 - [x] 612. Sort templates by name, date or type in the Graphics Templates panel — *(A1Edit: sort box in the Graphics Templates panel: By Name, By Date (newest first), By Type (built in, mine, local folders))*
 - [x] 613. Template thumbnails animate on hover — *(A1Edit: a hovered card plays six stills through the template, each drawn once (about 3 ms) and cached)*
-- [ ] 614. Templates with Essential Properties groups shown collapsed
+- [x] 614. Templates with Essential Properties groups shown collapsed — *(A1Edit: a graphic inserted from a template remembers it and opens in Essential Graphics with its layer groups collapsed; a click opens one)*
 
 ## P6. Audio (54)
 

@@ -557,7 +557,10 @@ int PresetLibrary::insertTemplate(const QString &path, qint64 frame)
     // they play the same at any frame rate.
     if (json.value("keySeconds").toBool())
         layers = scaleKeyTimes(layers, fps);
-    return m_timeline->addGraphic(layers, frame, frames, json.value("name").toString());
+    // Marked as from a template: Essential Graphics opens its layer groups
+    // folded (Premiere 25's templates show their groups collapsed).
+    return m_timeline->addGraphic(layers, frame, frames, json.value("name").toString(),
+                                  {{"template", json.value("name").toString(QFileInfo(path).completeBaseName())}});
 }
 
 QString PresetLibrary::templateThumbnail(const QString &path, double point)

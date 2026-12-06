@@ -35,7 +35,18 @@ Item {
         if (!graphicId && Object.keys(graphic).length === 0)
             return
         graphic = graphicId ? timeline.clip(graphicId, program.position) : ({})
+        // A graphic from a template opens with its layer groups folded.
+        if (graphicId !== foldedFor) {
+            foldedFor = graphicId
+            const next = {}
+            if (graphic.item && graphic.item.template)
+                for (const e of graphic.effects || [])
+                    if (e.group)
+                        next[e.group] = true
+            collapsed = next
+        }
     }
+    property int foldedFor: 0
     onVisibleChanged: if (visible && stale) refresh()
     // Commands run with the panel hidden (Align, Arrange, nudges) read the
     // graphic as it is now.
