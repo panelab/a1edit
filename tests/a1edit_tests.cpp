@@ -11124,6 +11124,47 @@ private slots:
         QCOMPARE(big.width(), normal.width() * 2);
     }
 
+    void transitionInsufficientMedia()
+    {
+        // A uses its media to the last frame; B starts 4 frames into its own.
+        TimelineState state = TimelineState::makeDefault();
+        const MediaInfo media = fakeMedia("/m/a.mp4", 2, true, false);
+        const qint64 a = state.place(media, 0, -1, 0, 0, -1, false, true, false).value(0);
+        const qint64 aEnd = state.find(int(a))->end();
+        const qint64 b = state.place(media, state.framesToUs(4), -1, aEnd, 0, -1, false, true, false).value(0);
+        QVERIFY(a > 0 && b > 0 && state.find(int(b))->start == aEnd);
+        MediaPool pool;
+        Timeline timeline(&pool);
+        timeline.reset(state);
+        // A centred 20-frame dissolve: 10 frames each side of the cut.
+        QVERIFY(timeline.setClipTransition(int(a), false, 20, "crossDissolve")); // both halves
+        QCOMPARE(timeline.state().find(int(b))->transIn, 20);
+        QVariantMap s = timeline.transitionShortfall(int(b), true);
+        const qint64 bIn = timeline.state().find(int(b))->in;
+        QVERIFY(bIn >= 3 && bIn <= 4);
+        QCOMPARE(s.value("start").toLongLong(), 10 - bIn);  // B has bIn of the 10 frames before its start
+        QCOMPARE(s.value("end").toLongLong(), 10);   // A has none after its end
+        QCOMPARE(timeline.transitionShortfall(int(a), false), s); // either half says the same
+        // Starting at the cut: B needs nothing before; A still 20 after.
+        QVERIFY(timeline.setClipTransitionSetting(int(b), true, "alignment", 1));
+        timeline.setClipTransitionSetting(int(a), false, "alignment", 1); // the cut's, may be shared
+        s = timeline.transitionShortfall(int(b), true);
+        QCOMPARE(s.value("start").toLongLong(), 0);
+        QCOMPARE(s.value("end").toLongLong(), 20);
+        // A fade on a clip's own end needs no handles.
+        QVERIFY(timeline.setClipTransition(int(b), false, 10, "crossDissolve"));
+        QCOMPARE(timeline.transitionShortfall(int(b), false).value("end").toLongLong(), 0);
+        // A still has media forever.
+        TimelineState stills = TimelineState::makeDefault();
+        MediaInfo still = fakeMedia("/m/s.png", 0, true, false);
+        still.isStill = true;
+        const int s1 = stills.place(still, -1, -1, 0, 0, -1, false, true, false, 2).value(0);
+        const int s2 = stills.place(still, -1, -1, stills.find(s1)->end(), 0, -1, false, true, false, 2).value(0);
+        timeline.reset(stills);
+        QVERIFY(timeline.setClipTransition(s1, false, 20, "crossDissolve"));
+        QCOMPARE(timeline.transitionShortfall(s2, true), (QVariantMap{{"start", 0}, {"end", 0}}));
+    }
+
     void liveRippleFollowers()
     {
         // Three mattes back to back on V1 and one on V2 further on: a ripple

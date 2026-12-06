@@ -3094,6 +3094,21 @@ qint64 Timeline::transitionLead(int id, bool head) const
     return clip ? ::transitionLead(*clip, head) : 0;
 }
 
+QVariantMap Timeline::transitionShortfall(int id, bool head) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return {{"start", 0}, {"end", 0}};
+    const Clip *outgoing = head ? m_state.adjacentBefore(*clip) : clip;
+    const Clip *incoming = head ? clip : m_state.adjacentAfter(*clip);
+    if (!outgoing || !incoming)
+        return {{"start", 0}, {"end", 0}}; // a fade within the clip needs no handles
+    const qint64 frames = qMin(head ? clip->transIn : clip->transOut, clip->duration);
+    const qint64 lead = ::transitionLead(*clip, head);
+    return {{"start", qMax<qint64>(0, lead - m_state.roomBefore(*incoming))},
+            {"end", qMax<qint64>(0, frames - lead - m_state.roomAfter(*outgoing))}};
+}
+
 bool Timeline::removeTransitions()
 {
     const QList<int> ids(m_selection.begin(), m_selection.end());
