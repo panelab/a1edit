@@ -1,0 +1,87 @@
+#pragma once
+
+#include <QColor>
+#include <QPointer>
+#include <QQuickPaintedItem>
+#include <QVariantList>
+#include <QVariantMap>
+
+#include "timeline.h"
+
+// The timeline's clips too narrow to show anything but their colour (a
+// long sequence zoomed out): one painted bar per clip, all in one item,
+// instead of a clip item each. At full zoom-out a 2,000-clip sequence had
+// 2,000 items to move, resize and draw on every zoom step; the model leaves
+// those clips out of view (Timeline::setViewRange's `wideFrames`) and this
+// draws them. It sits over the visible part of the lanes (x = `viewLeft`
+// in the half's coordinates, `width` wide) and repaints only while it has
+// clips to show, or to clear.
+class ClipStrip : public QQuickPaintedItem
+{
+    Q_OBJECT
+    Q_PROPERTY(Timeline *timeline READ timeline WRITE setTimeline NOTIFY timelineChanged)
+    Q_PROPERTY(bool video MEMBER m_video WRITE setVideo NOTIFY layoutChanged)
+    Q_PROPERTY(double ppf MEMBER m_ppf WRITE setPpf NOTIFY layoutChanged)
+    Q_PROPERTY(double minWidth MEMBER m_minWidth WRITE setMinWidth NOTIFY layoutChanged)
+    // [[y, height], ...] for each display row, in this item's coordinates.
+    Q_PROPERTY(QVariantList rows MEMBER m_rows WRITE setRows NOTIFY layoutChanged)
+    // The label palette (colours by index), the label each kind takes by
+    // default ({"video": 3, ...}; -1 or missing keeps the fallback), and
+    // the fallbacks by kind.
+    Q_PROPERTY(QVariantList labelColors MEMBER m_labelColors WRITE setLabelColors NOTIFY layoutChanged)
+    Q_PROPERTY(QVariantMap defaultLabels MEMBER m_defaultLabels WRITE setDefaultLabels NOTIFY layoutChanged)
+    Q_PROPERTY(QVariantMap fallbackColors MEMBER m_fallbackColors WRITE setFallbackColors NOTIFY layoutChanged)
+    // Clips drawn elsewhere for now (those being dragged).
+    Q_PROPERTY(QVariantList hidden MEMBER m_hidden WRITE setHidden NOTIFY layoutChanged)
+    // How many clips it shows.
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+
+public:
+    explicit ClipStrip(QQuickItem *parent = nullptr);
+
+    Timeline *timeline() const;
+    void setTimeline(Timeline *timeline);
+    void setVideo(bool video);
+    void setPpf(double ppf);
+    void setMinWidth(double minWidth);
+    void setRows(const QVariantList &rows);
+    void setLabelColors(const QVariantList &colors);
+    void setDefaultLabels(const QVariantMap &labels);
+    void setFallbackColors(const QVariantMap &colors);
+    void setHidden(const QVariantList &hidden);
+    int count() const { return m_bars.size(); }
+
+    // The clip drawn under (x, y) in this item, 0 when none.
+    Q_INVOKABLE int clipAt(double x, double y) const;
+
+    void paint(QPainter *painter) override;
+
+signals:
+    void timelineChanged();
+    void layoutChanged();
+    void countChanged();
+
+protected:
+    void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
+
+private:
+    struct Bar {
+        QRectF rect;
+        QColor color;
+        int id = 0;
+    };
+    void refresh();
+    QColor colorOf(int label, const QString &kind, bool video, bool still, bool linked) const;
+
+    QPointer<Timeline> m_timeline;
+    bool m_video = true;
+    double m_ppf = 1;
+    double m_minWidth = 4;
+    QVariantList m_rows;
+    QVariantList m_labelColors;
+    QVariantMap m_defaultLabels;
+    QVariantMap m_fallbackColors;
+    QVariantList m_hidden;
+    QVector<Bar> m_bars;
+    bool m_refreshQueued = false;
+};

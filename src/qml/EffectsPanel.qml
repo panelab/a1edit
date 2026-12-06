@@ -34,6 +34,14 @@ Item {
             onTriggered: win.exportPresets(panel.picked && panel.picked.preset ? [panel.picked.path] : [])
         }
         PMenuItem { text: qsTr("Import Presets…"); onTriggered: Ui.run("effects.importPremiere") }
+        // My own presets (not the built-in chains): name, type, description.
+        PMenuItem {
+            objectName: "presetPropertiesItem"
+            visible: !!panel.picked && panel.picked.preset === true && !panel.picked.path.startsWith("builtin:")
+            height: visible ? implicitHeight : 0
+            text: qsTr("Preset Properties…")
+            onTriggered: win.presetProperties(panel.picked.path)
+        }
         PMenuItem {
             visible: !!panel.picked && panel.picked.preset === true
             height: visible ? implicitHeight : 0
@@ -96,8 +104,7 @@ Item {
     // "Noise Reduction" finds DeNoise).
     // Premiere 27's synonyms come with each effect; a typo of a letter
     // (one wrong, missing or extra, in words of four letters or more)
-    // still finds it, as does the Accelerated filter.
-    property bool acceleratedOnly: false
+    // still finds it; the badge filters below narrow it.
     // The hover preview (Premiere 27): one shared view, shown after a short
     // rest on an effect or transition; transitions and animated effects
     // play while it shows, and nothing runs once it hides.
@@ -170,7 +177,7 @@ Item {
     // that finds something never fills up with near misses.
     readonly property bool fuzzy: filter !== "" && !catalog.some(i => exactMatch(i))
     function matches(item) {
-        if (acceleratedOnly && !item.accelerated)
+        if (badgeFilter && !hasBadges(item))
             return false
         if (filter === "" || exactMatch(item))
             return true
@@ -179,6 +186,16 @@ Item {
         // Every word somewhere in the name or a synonym, typos allowed.
         const text = [item.name.toLowerCase()].concat((item.aliases || []).map(a => a.toLowerCase())).join(" ")
         return filterWords.every(w => wordMatches(w, text))
+    }
+    // The Accelerated, 32-bit and YUV filters (the buttons by the search):
+    // with any on, only video effects and transitions with every badge
+    // turned on show, and no presets or looks.
+    readonly property bool onlyAccelerated: prefs.effectsFilterAccelerated === true
+    readonly property bool only32: prefs.effectsFilter32 === true
+    readonly property bool onlyYuv: prefs.effectsFilterYuv === true
+    readonly property bool badgeFilter: onlyAccelerated || only32 || onlyYuv
+    function hasBadges(item) {
+        return (!onlyAccelerated || item.accelerated === true) && (!only32 || item.bits32 === true) && (!onlyYuv || item.yuv === true)
     }
 
     // Flattened tree rows: folders then their items.
@@ -194,8 +211,8 @@ Item {
         }
         const list = []
         // Presets first, as Premiere lists them.
-        const presetItems = library.presets.filter(p => filter === "" || p.name.toLowerCase().indexOf(filter) >= 0)
-        if (presetItems.length > 0 || filter === "") {
+        const presetItems = badgeFilter ? [] : library.presets.filter(p => filter === "" || p.name.toLowerCase().indexOf(filter) >= 0)
+        if (presetItems.length > 0 || (filter === "" && !badgeFilter)) {
             list.push({ folder: true, name: "Presets", depth: 0, key: "Presets" })
             if (openFolders["Presets"] !== false || filter !== "")
                 for (const p of presetItems)
@@ -213,7 +230,7 @@ Item {
                                 transition: false, type: "", source: "" })
         }
         // Audio Chains: the built-in restoration and speech chains.
-        const chains = library.builtInPresets.filter(p => !p.video && (filter === "" || p.name.toLowerCase().indexOf(filter) >= 0))
+        const chains = badgeFilter ? [] : library.builtInPresets.filter(p => !p.video && (filter === "" || p.name.toLowerCase().indexOf(filter) >= 0))
         if (chains.length > 0) {
             list.push({ folder: true, name: qsTr("Audio Chains"), depth: 0, key: "Audio Chains" })
             if (openFolders["Audio Chains"] !== false || filter !== "")
@@ -223,8 +240,8 @@ Item {
         }
         // Lumetri Presets: the built-in looks in Premiere's five subfolders,
         // plus imported ones under Creative.
-        const looks = library.looks.filter(l => filter === "" || l.name.toLowerCase().indexOf(filter) >= 0)
-        if (looks.length > 0 || filter === "") {
+        const looks = badgeFilter ? [] : library.looks.filter(l => filter === "" || l.name.toLowerCase().indexOf(filter) >= 0)
+        if (looks.length > 0 || (filter === "" && !badgeFilter)) {
             list.push({ folder: true, name: "Lumetri Presets", depth: 0, key: "Lumetri Presets" })
             if (openFolders["Lumetri Presets"] !== false || filter !== "")
                 for (const sub of ["Cinematic", "Creative", "Filmstocks", "SpeedLooks", "Technical"]) {
@@ -243,8 +260,11 @@ Item {
         for (const top of ["Video Effects", "Video Transitions", "Audio Effects", "Audio Transitions"]) {
             if (!groups[top])
                 continue
+            // A badge filter opens every folder with a match, as a search does.
+            if (badgeFilter && !Object.keys(groups[top]).some(sub => groups[top][sub].length > 0))
+                continue
             list.push({ folder: true, name: top, depth: 0, key: top })
-            if (!openFolders[top] && filter === "")
+            if (!openFolders[top] && filter === "" && !badgeFilter)
                 continue
             // Plugins (third-party audio plug-ins) come last, as in Premiere.
             const subs = Object.keys(groups[top]).sort((a, b) => (a === "Plugins") - (b === "Plugins") || a.localeCompare(b))
@@ -254,7 +274,7 @@ Item {
                     continue
                 const key = top + "/" + sub
                 list.push({ folder: true, name: sub, depth: 1, key: key })
-                if (openFolders[key] === false && filter === "")
+                if (openFolders[key] === false && filter === "" && !badgeFilter)
                     continue
                 // Deeper folders (Plugins > LADSPA > maker) nest further.
                 const nest = (prefix, depth, entries) => {
@@ -333,7 +353,6 @@ Item {
                 placeholderText: qsTr("Search effects and presets")
                 onTextChanged: panel.filter = text.toLowerCase()
             }
-            // Accelerated Effects: only what the GPU renderer draws.
             // Preview from Source: the hover preview on the selected clip.
             IconButton {
                 objectName: "effectsPreviewSource"
@@ -341,14 +360,6 @@ Item {
                 checked: panel.previewSource
                 tip: qsTr("Preview from Source: show effects on the selected clip at the playhead")
                 onClicked: panel.previewSource = !panel.previewSource
-            }
-            IconButton {
-                objectName: "effectsAccelerated"
-                icon: "fx"
-                text: qsTr("GPU")
-                checked: panel.acceleratedOnly
-                tip: qsTr("Accelerated Effects: show only what the GPU draws")
-                onClicked: panel.acceleratedOnly = !panel.acceleratedOnly
             }
             IconButton {
                 objectName: "effectsThumbnails"
@@ -363,6 +374,44 @@ Item {
                 checked: panel.byTask
                 tip: qsTr("Group video effects by task")
                 onClicked: prefs.set("effectsPanelByTask", !panel.byTask)
+            }
+            // Show only effects that are accelerated, 32-bit or YUV.
+            Repeater {
+                model: [
+                    { key: "effectsFilterAccelerated", label: "", tip: qsTr("Accelerated Effects") },
+                    { key: "effectsFilter32", label: "32", tip: qsTr("32-bit Color Effects") },
+                    { key: "effectsFilterYuv", label: "YUV", tip: qsTr("YUV Effects") }
+                ]
+                Rectangle {
+                    required property var modelData
+                    objectName: modelData.key
+                    readonly property bool on: prefs[modelData.key] === true
+                    implicitWidth: Math.max(22, badgeText.implicitWidth + 10)
+                    implicitHeight: 22
+                    radius: 3
+                    color: on ? Qt.alpha(Style.accent, 0.35) : badgeMouse.containsMouse ? Style.hover : "transparent"
+                    border.color: on ? Style.accent : Style.border
+                    Icon { visible: modelData.label === ""; anchors.centerIn: parent; name: "accelerated"; size: 13; color: parent.on ? Style.text : Style.textDim }
+                    Text {
+                        id: badgeText
+                        visible: modelData.label !== ""
+                        anchors.centerIn: parent
+                        text: modelData.label
+                        color: parent.on ? Style.text : Style.textDim
+                        font.family: Style.font
+                        font.pixelSize: Style.small
+                        font.bold: true
+                    }
+                    MouseArea {
+                        id: badgeMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: prefs.set(modelData.key, !parent.on)
+                    }
+                    ToolTip.visible: badgeMouse.containsMouse
+                    ToolTip.delay: 600
+                    ToolTip.text: modelData.tip
+                }
             }
             IconButton { icon: "folder"; tip: qsTr("Import Premiere Pro presets (.prfpst)"); onClicked: Ui.run("effects.importPremiere") }
             IconButton { icon: "plus"; tip: qsTr("New Custom Bin (Ctrl+/)"); onClicked: panel.newCustomBin() }
@@ -442,24 +491,37 @@ Item {
                         renderType: Text.NativeRendering
                     }
                 }
-                // The Accelerated badge, as Premiere marks effects.
-                Rectangle {
-                    visible: entry.modelData.accelerated === true && !entry.modelData.folder
+                // Its badges at the right, as Premiere's columns.
+                Row {
+                    objectName: "effectBadges"
+                    visible: !entry.modelData.folder && entry.modelData.video === true && (entry.modelData.accelerated === true || entry.modelData.bits32 === true || entry.modelData.yuv === true)
                     anchors.right: parent.right
                     anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
-                    width: gpuBadge.implicitWidth + 6
-                    height: 13
-                    radius: 2
-                    color: "transparent"
-                    border.color: Style.textFaint
+                    spacing: 4
+                    Item {
+                        width: 14; height: 14
+                        Icon { visible: entry.modelData.accelerated === true; objectName: "badgeAccelerated"; anchors.centerIn: parent; name: "accelerated"; size: 12; color: Style.textDim }
+                    }
                     Text {
-                        id: gpuBadge
-                        anchors.centerIn: parent
-                        text: "GPU"
+                        objectName: "badge32"
+                        width: 16
+                        horizontalAlignment: Text.AlignHCenter
+                        text: entry.modelData.bits32 === true ? "32" : ""
                         color: Style.textDim
                         font.family: Style.font
-                        font.pixelSize: 8
+                        font.pixelSize: Style.small
+                        font.bold: true
+                    }
+                    Text {
+                        objectName: "badgeYuv"
+                        width: 24
+                        horizontalAlignment: Text.AlignHCenter
+                        text: entry.modelData.yuv === true ? "YUV" : ""
+                        color: Style.textDim
+                        font.family: Style.font
+                        font.pixelSize: Style.small
+                        font.bold: true
                     }
                 }
                 MouseArea {

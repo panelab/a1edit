@@ -145,10 +145,13 @@ const Param *Clip::remap() const
 {
     if (!video || reverse)
         return nullptr;
-    const Effect *e = effect("timeRemap");
+    // sourceAt and frameAt ask this on every call: strings made once, not
+    // built and freed each time.
+    static const QString timeRemap = QStringLiteral("timeRemap"), speedKey = QStringLiteral("speed");
+    const Effect *e = effect(timeRemap);
     if (!e || !e->enabled)
         return nullptr;
-    auto it = e->params.constFind("speed");
+    auto it = e->params.constFind(speedKey);
     if (it == e->params.constEnd() || (!it->animated() && std::abs(it->value - 100) < 1e-9))
         return nullptr;
     return &*it;
@@ -2025,6 +2028,31 @@ bool TimelineState::setMarker(qint64 frame, const Marker &marker)
     markers.append(next);
     std::sort(markers.begin(), markers.end(), [](const Marker &a, const Marker &b) { return a.frame < b.frame; });
     return true;
+}
+
+void TimelineState::applyRove(const TimelineState &before)
+{
+    for (int i = 0; i < clips.size(); ++i) {
+        const Clip &c = clips.at(i);
+        // Untouched clips still share their effects with `before`.
+        if (i < before.clips.size() && before.clips.at(i).id == c.id && before.clips.at(i).effects.constData() == c.effects.constData())
+            continue;
+        bool any = false;
+        for (const Effect &e : c.effects) {
+            for (const Param &p : e.params)
+                if (std::any_of(p.keys.begin(), p.keys.end(), [](const Keyframe &k) { return k.rove; })) {
+                    any = true;
+                    break;
+                }
+            if (any)
+                break;
+        }
+        if (!any)
+            continue;
+        Clip &clip = clips[i];
+        for (Effect &e : clip.effects)
+            effects::applyRove(e);
+    }
 }
 
 void TimelineState::assignMarkerIds()

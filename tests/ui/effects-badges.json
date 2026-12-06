@@ -1,0 +1,22 @@
+[
+ {"wait": 800},
+ {"eval": "Ui.showPanel('effects'); true"},
+ {"wait": 400},
+ {"eval": "Ui.transitionClipboard = { find: (n) => { const out = []; (function f(o, d) { if (!o || d > 60) return; if (o.objectName === n && o.visible) out.push(o); for (const c of Array.from(o.children || [])) f(c, d + 1) })(win.contentItem, 0); return out }, cat: () => timeline.effectCatalog(), entry: (t) => timeline.effectCatalog().find(e => e.type === t) }; true"},
+ {"check": "(() => { const E = Ui.transitionClipboard.entry; const l = E('lumetri'), b = E('blur'), t = E('twirl'), p = E('particles'), x = E('transform'); return l.accelerated && l.bits32 && l.yuv && b.accelerated && !b.bits32 && !b.yuv && t.accelerated && !t.bits32 && !p.accelerated && x.accelerated && x.bits32 && !x.yuv })()", "note": "each video effect says how it runs: Lumetri on the GPU, 32-bit and YUV; Gaussian Blur on the GPU only; Particles on the CPU"},
+ {"check": "(() => { const c = Ui.transitionClipboard.cat(); return c.filter(e => e.transition && e.video).every(e => e.accelerated) && c.filter(e => e.video === false).every(e => e.accelerated === undefined) })()", "note": "video transitions are accelerated; audio effects carry no badges"},
+ {"check": "Ui.transitionClipboard.find('effectsFilterAccelerated').length === 1 && Ui.transitionClipboard.find('effectsFilter32').length === 1 && Ui.transitionClipboard.find('effectsFilterYuv').length === 1", "note": "the panel has the three filter buttons"},
+ {"eval": "const b = Ui.transitionClipboard.find('effectsFilterYuv')[0]; const p = b.mapToItem(null, b.width / 2, b.height / 2); Ui.transitionClipboard.yuvAt = [p.x, p.y]; true"},
+ {"click": "Ui.transitionClipboard.yuvAt"},
+ {"wait": 300},
+ {"eval": "Ui.transitionClipboard.list = Ui.transitionClipboard.find('effectsList')[0]; true"},
+ {"check": "prefs.effectsFilterYuv === true && (() => { const rows = Ui.transitionClipboard.list.model; const items = rows.filter(r => !r.folder); return items.length > 0 && items.every(r => r.yuv === true) && items.some(r => r.type === 'lumetri') && !items.some(r => r.type === 'blur') && !rows.some(r => r.preset || r.look) })()", "note": "YUV shows only YUV effects (Lumetri, not Gaussian Blur), no presets or looks"},
+ {"eval": "prefs.set('effectsFilterAccelerated', true); true"},
+ {"wait": 300},
+ {"check": "(() => { const items = Ui.transitionClipboard.list.model.filter(r => !r.folder); return items.length > 0 && items.every(r => r.yuv === true && r.accelerated === true) })()", "note": "filters combine: accelerated and YUV"},
+ {"click": "Ui.transitionClipboard.yuvAt"},
+ {"eval": "prefs.set('effectsFilterAccelerated', false); true"},
+ {"wait": 300},
+ {"check": "prefs.effectsFilterYuv === false && Ui.transitionClipboard.list.model.some(r => r.folder && r.name === 'Presets')", "note": "clicking again turns the filter off; presets are back"},
+ {"quit": 0}
+]

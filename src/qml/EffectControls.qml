@@ -71,8 +71,14 @@ Item {
     // Every picked effect (Cmd or Shift-click adds, as in Premiere), the
     // last one also `selectedEffect`; Delete and Copy take them all.
     property var selectedEffects: []
-    onSelectedEffectChanged: if (!selectedEffect) selectedEffects = []
-                             else if (!selectedEffects.some(e => e.clipId === selectedEffect.clipId && e.index === selectedEffect.index)) selectedEffects = [selectedEffect]
+    onSelectedEffectChanged: {
+        // A Transform effect picked gets the Program Monitor's box.
+        Ui.pickedEffect = selectedEffect
+        if (!selectedEffect)
+            selectedEffects = []
+        else if (!selectedEffects.some(e => e.clipId === selectedEffect.clipId && e.index === selectedEffect.index))
+            selectedEffects = [selectedEffect]
+    }
     function isEffectPicked(clipId, index) { return selectedEffects.some(e => e.clipId === clipId && e.index === index) }
     // The picked effects' indexes on the picked clip, for copy and delete.
     function pickedIndexes() {
@@ -2183,6 +2189,21 @@ Item {
         readonly property bool individualOpen: !audioFx || controls.onlyKeyframed || controls.expanded[individualKey] === true
         readonly property bool open: !controls.collapsed[clipId + ":" + fx.index]
         readonly property var clipData: clipId === controls.videoId ? controls.videoClip : controls.audioClip
+        // Scalars the rows read: these notify only when the value moves, the
+        // objects above are new on every edit.
+        readonly property int fxIndex: fx.index
+        readonly property string fxType: fx.type
+        readonly property bool clipLocked: clipData.locked === true
+        // Hands each row its entry when that entry is a different object.
+        function syncRows() {
+            for (let i = 0; i < rowRepeater.count; ++i) {
+                const item = rowRepeater.itemAt(i)
+                const next = rows[i] || ({})
+                if (item && item.rowData !== next)
+                    item.rowData = next
+            }
+        }
+        onRowsChanged: syncRows()
         // The Color panel's Adjustments sit under a Color Mode Effect >
         // Clip heading, each mask under its Adjustment.
         readonly property bool adjustment: fx.type === "colorMode" && !!fx.instance
@@ -2443,10 +2464,21 @@ Item {
                     // Color; other effects' curves (Luma Curve, RGB Curves) show here.
                     readonly property var shown: block.fx.strings ? block.fx.strings.filter(s => s.kind !== "look" && s.kind !== "hidden" && (s.kind !== "curve" || block.fx.type !== "lumetri")) : []
                     model: shown.length
+                    // As the property rows: a row gets its entry only when that
+                    // entry is a different object (shareClip keeps unchanged ones).
+                    onShownChanged: {
+                        for (let i = 0; i < count; ++i) {
+                            const item = itemAt(i)
+                            const next = shown[i] || ({})
+                            if (item && item.entry !== next)
+                                item.entry = next
+                        }
+                    }
                     Item {
                         id: stringRow
                         required property int index
-                        readonly property var entry: stringRows.shown[index] || ({})
+                        property var entry: ({})
+                        Component.onCompleted: entry = stringRows.shown[index] || ({})
                         width: controls.leftWidth + controls.laneWidth
                         height: entry.kind === "text" ? 66 : entry.kind === "curve" ? 150 : entry.kind === "gradient" ? 58 : 28
                         // A keyframed color's keys in the lane, as a number's:
@@ -2493,28 +2525,34 @@ Item {
                                            : entry.kind === "noiseProfile" ? noiseProfileEditor
                                            : entry.kind === "gradient" ? gradientEditor
                                            : entry.kind === "curve" ? curveEditor : choiceEditor
-                            onLoaded: { item.entry = Qt.binding(() => stringRow.entry); item.clipId = block.clipId; item.effectIndex = Qt.binding(() => block.fx.index) }
+                            onLoaded: { item.entry = Qt.binding(() => stringRow.entry); item.clipId = block.clipId; item.effectIndex = Qt.binding(() => block.fxIndex) }
                         }
                     }
                     }
                 }
 
                 Repeater {
+                    id: rowRepeater
                     model: block.rows.length
                     Column {
                         id: rowColumn
                         required property int index
                         // A row may belong to another effect (colorModeRows).
-                        readonly property var rowData: block.rows[index] || ({})
-                        readonly property int fxIndex: rowData.fxIndex !== undefined ? rowData.fxIndex : block.fx.index
+                        // Set by the block, and only when this row's object
+                        // changed (block.syncRows): bound to block.rows, every
+                        // row re-ran its bindings on each edit of any one value
+                        // (46 rows of a text layer, most of a graphic edit).
+                        property var rowData: ({})
+                        Component.onCompleted: rowData = block.rows[index] || ({})
+                        readonly property int fxIndex: rowData.fxIndex !== undefined ? rowData.fxIndex : block.fxIndex
                         width: parent ? parent.width : 0
                         PropertyRow {
                             id: propertyRow
                             row: rowColumn.rowData
                             clipId: block.clipId
                             effectIndex: rowColumn.fxIndex
-                            effectType: rowColumn.rowData.fxType || block.fx.type
-                            locked: block.clipData.locked === true
+                            effectType: rowColumn.rowData.fxType || block.fxType
+                            locked: block.clipLocked
                         }
                         // Twirled open: the Value and Velocity graphs.
                         Loader {
@@ -2591,7 +2629,7 @@ Item {
                 if (p)
                     for (const k of p.keys)
                         if (!frames.some(f => Math.abs(f.frame - k.frame) < 0.5))
-                            frames.push({ frame: k.frame, interpolation: k.interpolation })
+                            frames.push({ frame: k.frame, interpolation: k.interpolation, rove: k.rove === true })
             return frames
         }
         readonly property bool onKey: keyFrames.some(k => Math.abs(k.frame - program.position) < 0.5)
@@ -3201,7 +3239,7 @@ Item {
                     // Premiere's shapes: a diamond for Linear, an hourglass for
                     // Bezier, Continuous Bezier and the eases, a circle for Auto
                     // Bezier, a half diamond and block for Hold. Blue when picked.
-                    readonly property string shape: ["kfLinear", "kfHold", "kfBezier", "kfBezier", "kfBezier", "kfAuto", "kfBezier"][keyItem.modelData.interpolation] || "kfLinear"
+                    readonly property string shape: keyItem.modelData.rove ? "kfRove" : ["kfLinear", "kfHold", "kfBezier", "kfBezier", "kfBezier", "kfAuto", "kfBezier"][keyItem.modelData.interpolation] || "kfLinear"
                     Icon {
                         anchors.centerIn: parent
                         name: keyItem.shape + "Edge"
@@ -3285,11 +3323,14 @@ Item {
                     readonly property var current: {
                         const p = propertyRow.params[0]
                         const k = p ? p.keys.find(k => Math.abs(k.frame - menu.frame) < 0.5) : null
-                        return k || ({ interpolation: -1, spatial: -1 })
+                        return k || ({ interpolation: -1, spatial: -1, rove: false })
                     }
+                    // Both halves of the pair (and every picked key) as one step.
                     function setSpatial(kind) {
+                        timeline.beginGesture()
                         for (const k of targets)
                             timeline.setKeySpatial(k.clipId, k.index, k.key, k.frame, kind)
+                        timeline.endGesture()
                     }
                     PMenuItem { command: "edit.undo" }
                     PMenuSeparator {}
@@ -3320,12 +3361,30 @@ Item {
                         PMenuItem { text: qsTr("Ease In"); checkable: true; checked: menu.current.interpolation === 3; onTriggered: menu.set(3) }
                         PMenuItem { text: qsTr("Ease Out"); checkable: true; checked: menu.current.interpolation === 4; onTriggered: menu.set(4) }
                     }
+                    // Rove Across Time: the key's time follows from the keys
+                    // around it, for an even speed (not the first or last key).
+                    PMenuItem {
+                        objectName: "roveAcrossTime"
+                        text: qsTr("Rove Across Time")
+                        checkable: true
+                        checked: menu.current.rove === true
+                        enabled: {
+                            const p = propertyRow.params[0]
+                            if (!p || p.keys.length < 3)
+                                return false
+                            const i = p.keys.findIndex(k => Math.abs(k.frame - menu.frame) < 0.5)
+                            return i > 0 && i < p.keys.length - 1
+                        }
+                        onTriggered: timeline.setKeyRove(propertyRow.clipId, propertyRow.effectIndex, propertyRow.params.filter(p => !!p).map(p => p.key), menu.frame, !(menu.current.rove === true))
+                    }
                     // Spatial interpolation: the shape of the motion path, for
                     // Position-like pairs.
                     PMenu {
                         title: qsTr("Spatial Interpolation")
                         enabled: propertyRow.row.kind === "pair"
                         PMenuItem { text: qsTr("Linear"); checkable: true; checked: menu.current.spatial === 0; onTriggered: menu.setSpatial(0) }
+                        // Bezier: the motion path's handles at this key, set by hand.
+                        PMenuItem { objectName: "spatialBezier"; text: qsTr("Bezier"); checkable: true; checked: menu.current.spatial === 3; onTriggered: menu.setSpatial(3) }
                         PMenuItem { text: qsTr("Auto Bezier"); checkable: true; checked: menu.current.spatial === 1; onTriggered: menu.setSpatial(1) }
                         PMenuItem { text: qsTr("Continuous Bezier"); checkable: true; checked: menu.current.spatial === 2; onTriggered: menu.setSpatial(2) }
                     }

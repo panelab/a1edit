@@ -98,7 +98,7 @@ public:
         VideoRole, LinkRole, SelectedRole, SourceUsRole, InUsRole, PrevRole, NextRole, TransInRole, TransOutRole,
         TransInTypeRole, TransOutTypeRole, SpeedRole, ReverseRole, LabelRole, EnabledRole, EffectCountRole,
         VolumeRole, KeyframedRole, SequenceIdRole, BandRole, ThroughRole, SyncOffsetRole, DuplicatesRole,
-        ClipMarkersRole, SourceNameRole, LayoutRole, ChannelModeRole, SoundTypeRole, FxStateRole, HoldRole
+        ClipMarkersRole, SourceNameRole, LayoutRole, ChannelModeRole, SoundTypeRole, FxStateRole, HoldRole, InViewRole, TransInLeadRole, TransOutLeadRole
     };
 
     explicit Timeline(MediaPool *pool = nullptr, QObject *parent = nullptr);
@@ -106,6 +106,21 @@ public:
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
+    // The timeline view's span (frames), for the inView role: a clip ending
+    // at or after `from` (at least `minFrames` long, its drawn width) and
+    // starting at or before `to`, and at least `wideFrames` long (narrower
+    // ones are drawn together by a ClipStrip). A zoom or scroll step
+    // announces only the clips that came in or went out, so off-screen
+    // clips do no work. Until it is set every clip is in view.
+    Q_INVOKABLE void setViewRange(double from, double to, double minFrames, double wideFrames = 0);
+    struct ViewRange {
+        double from = -1e18, to = 1e18, minFrames = 0, wideFrames = 0;
+        bool contains(const Clip &clip) const
+        {
+            return clip.duration >= wideFrames && clip.start + std::max<double>(clip.duration, minFrames) >= from
+                   && clip.start <= to;
+        }
+    };
 
     const TimelineState &state() const { return m_state; }
     SequenceSet scene() const;
@@ -1016,6 +1031,13 @@ public:
     Q_INVOKABLE bool setKeyHandles(int id, int index, const QString &key, double frame, double inSpeed,
                                    double inInfluence, double outSpeed, double outInfluence);
     Q_INVOKABLE bool setKeySpatial(int id, int index, const QString &key, double frame, int spatial);
+    // The motion path's handle at the key at `frame` (the one leaving it when
+    // `outHandle`) to (x, y) in sequence pixels: the key turns Bezier, its
+    // other handle in line unless `broken`.
+    Q_INVOKABLE bool moveMotionHandle(int id, double frame, bool outHandle, double x, double y, bool broken);
+    // Rove Across Time on the key at `frame` of each of `keys` (a pair's
+    // halves together), as one step; the first and last keys can't rove.
+    Q_INVOKABLE bool setKeyRove(int id, int index, const QStringList &keys, double frame, bool rove);
     // Ctrl-click on a keyframe: Linear becomes Auto Bezier, anything else Linear.
     Q_INVOKABLE bool toggleKeyLinear(int id, int index, const QVariantList &keys, double frame);
     // Remove Effects: every effect that isn't intrinsic, from each clip.
@@ -1149,6 +1171,23 @@ public:
     // band's height, 0..1.
     Q_INVOKABLE bool setBand(int id, double value, qint64 frame, bool addKey);
     Q_INVOKABLE bool moveBandKey(int id, double fromFrame, double toFrame, double value);
+    // Drags the stretch between two band keys (or one end's flat run) up
+    // or down: the keys at source `times` move by `deltaBand` from the
+    // levels they had at `startLevels`. By key time, not frame: a Speed
+    // line's keys move along the timeline as the speed changes.
+    Q_INVOKABLE bool shiftBandKeys(int id, const QVariantList &times, const QVariantList &startLevels, double deltaBand);
+    // A Speed keyframe's half (the band key at source `time`) dragged to
+    // `toFrame`: splits, moves, or joins halves; `whole` moves the pair.
+    // The dragged half's new time, -1 when nothing was there.
+    Q_INVOKABLE double dragSpeedKey(int id, double time, double toFrame, bool whole);
+    // The band's line as the value moves, `samples` evenly along the clip
+    // (band units, 0..1), and its keys with their Bezier handles where the
+    // line draws them: {ys, keys: [{frame, x, y, interpolation, handles,
+    // inX, inY, outX, outY}]}.
+    Q_INVOKABLE QVariantMap bandCurve(int id, int samples) const;
+    // A band key's Bezier handle (`outSide` or in) dragged to (handleFrame,
+    // handleBand). Unbroken, the other side turns with it, as Premiere's.
+    Q_INVOKABLE bool setBandHandle(int id, double keyFrame, bool outSide, double handleFrame, double handleBand, bool broken);
     // What a clip's rubber band edits: effect type, param key and kind
     // ("opacity", "volume" or "speed"), with the value <-> 0..1 mapping.
     struct BandTarget {
@@ -1166,6 +1205,12 @@ public:
     // Every keyframable number on the clip, by effect, for that menu:
     // [{index, name, params: [{key, label}]}], and the one shown.
     Q_INVOKABLE QVariantList bandChoices(int id) const;
+    // The keyframable numbers of every effect on a track's clips, once per
+    // effect type, for the track header's keyframe menu: [{name, type,
+    // params: [{key, label, spec, shown}]}]; `spec` goes to setTrackKeyframes.
+    Q_INVOKABLE QVariantList trackBandChoices(int track) const;
+    // What the clip's band edits: {effect (index, -1 when missing), key, kind}.
+    Q_INVOKABLE QVariantMap bandOf(int id) const;
     static double bandFromValue(bool video, double value);
     static double valueFromBand(bool video, double band);
 
@@ -1288,14 +1333,35 @@ public:
     int pluginRevision() const { return m_pluginRevision; }
     // Where a video clip sits in the frame at `frame` (sequence pixels):
     // center, size and rotation, for the monitor's transform handles.
-    Q_INVOKABLE QVariantMap clipBounds(int id, qint64 frame, bool fitToFrame) const;
+    // `effect`: a Transform effect's index to give its box instead of
+    // Motion's (its own position, scale, rotation and anchor; `rotationBase`
+    // the turn Motion adds), -1 for Motion's.
+    Q_INVOKABLE QVariantMap clipBounds(int id, qint64 frame, bool fitToFrame, int effect = -1) const;
+    // The type of clip `id`'s effect `index` ("" when none): cheap, without
+    // handing over the whole clip.
+    Q_INVOKABLE QString effectTypeAt(int id, int index) const
+    {
+        const Clip *clip = m_state.find(id);
+        return clip && index >= 0 && index < clip->effects.size() ? clip->effects[index].type : QString();
+    }
+    // Whether clip `id` has an effect of one of `types`: a panel that shows
+    // only those skips reading the clip on the (most) edits without one.
+    Q_INVOKABLE bool hasEffectOf(int id, const QStringList &types) const
+    {
+        const Clip *clip = m_state.find(id);
+        if (clip)
+            for (const Effect &effect : clip->effects)
+                if (types.contains(effect.type))
+                    return true;
+        return false;
+    }
     // The topmost video clip whose picture covers (x, y), sequence pixels,
     // at `frame`; 0 when none. A click in the Program Monitor selects it.
     Q_INVOKABLE int pictureClipAt(qint64 frame, double x, double y, bool fitToFrame) const;
     // clipBounds(), or null when it equals `previous` (what the last call
     // gave): the monitor's overlay asks on every edit, and an edit that
     // didn't move the clip then hands the script engine nothing to collect.
-    Q_INVOKABLE QVariant clipBoundsIfChanged(int id, qint64 frame, bool fitToFrame, const QVariantMap &previous) const;
+    Q_INVOKABLE QVariant clipBoundsIfChanged(int id, qint64 frame, bool fitToFrame, const QVariantMap &previous, int effect = -1) const;
     // Where each layer of a graphic sits in the sequence frame at `frame`:
     // [{index, type, text, cx, cy, w, h, rotation, fontSize, font, weight,
     //   italic, align, color}], with the clip's Motion applied.
@@ -1395,6 +1461,7 @@ private:
     qint64 m_rangeClipboardLength = 0;
     int m_nextSequence = 2;
     TimelineState m_state;
+    ViewRange m_view;
     // Roles that depend on other clips (neighbours, through edits, sync,
     // duplicate frames): worked out for every clip at once after a change,
     // in one pass, instead of each row scanning the whole sequence; only rows
@@ -1413,6 +1480,7 @@ private:
     // from the sequence's Start Time.
     qint64 parseTimecodeIn(const QString &text, qint64 fallback, bool relative) const;
     static QList<int> movedRoles(const Clip &was, const Clip &now);
+    static bool samePlacement(const Clip &a, const Clip &b);
     const Derived &derived(int clipId) const;
     mutable QHash<int, Derived> m_derived;
     mutable bool m_derivedValid = false;

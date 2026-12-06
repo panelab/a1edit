@@ -53,6 +53,10 @@ public:
     // In or Out Point), with an optional description.
     Q_INVOKABLE bool savePreset(const QString &name, int clipId, const QVariantList &indexes,
                                 const QString &type = "scale", const QString &description = {});
+    // Effects panel > Preset Properties: a saved preset's name, type and
+    // description changed in place (its effects kept).
+    Q_INVOKABLE bool setPresetProperties(const QString &path, const QString &name, const QString &type,
+                                         const QString &description);
     Q_INVOKABLE bool applyPreset(const QString &path, const QVariantList &clipIds);
     // Lumetri Presets: a Lumetri Color using the look, added to each clip.
     Q_INVOKABLE bool applyLook(const QString &path, const QVariantList &clipIds);

@@ -1,0 +1,23 @@
+[
+ {"wait": 800},
+ {"eval": "const v = timeline.clipSummaries().filter(c => c.video).sort((a, b) => a.start - b.start); const a = timeline.clipSummaries().find(c => !c.video && c.start === v[0].start); Ui.transitionClipboard = { v0: v[0].id, v1: v[1].id, a0: a.id, item: function (id) { let out = null; (function f(o) { if (!o || out) return; if (o.clipId === id && o.hasPrev !== undefined && o.syncOffset !== undefined) { out = o; return } for (const c of Array.from(o.children || [])) f(c) })(timelinePanel); return out } }; timelinePanel.zoomToRange(0, timeline.clip(v[1].id).start + timeline.clip(v[1].id).length + 30); true"},
+ {"wait": 400},
+ {"check": "(() => { const C = Ui.transitionClipboard; const b = C.item(C.v1); return b !== null && b.hasPrev === true })()", "note": "the second clip butts against the first"},
+ {"check": "(() => { const C = Ui.transitionClipboard; const a = C.item(C.a0); return a !== null && a.syncOffset === 0 })()", "note": "the first audio clip is in sync"},
+ {"eval": "const C = Ui.transitionClipboard; for (let i = 0; i < 5; ++i) timeline.setBand(C.a0, 0.3 + i * 0.1, timeline.clip(C.a0).start + 10, true); true"},
+ {"wait": 200},
+ {"check": "(() => { const C = Ui.transitionClipboard; return C.item(C.v1).hasPrev === true && C.item(C.a0).syncOffset === 0 })()", "note": "value edits that leave every clip in place keep neighbours and sync"},
+ {"eval": "const C = Ui.transitionClipboard; timeline.moveClips([C.a0], 6, 0); true"},
+ {"wait": 200},
+ {"check": "(() => { const C = Ui.transitionClipboard; return C.item(C.a0).syncOffset !== 0 })()", "note": "moving the audio alone shows it out of sync"},
+ {"eval": "timeline.undo(); true"},
+ {"wait": 200},
+ {"check": "(() => { const C = Ui.transitionClipboard; return C.item(C.a0).syncOffset === 0 })()", "note": "undo puts it back in sync"},
+ {"eval": "const C = Ui.transitionClipboard; timeline.moveClips([C.v1], 12, 0); true"},
+ {"wait": 200},
+ {"check": "(() => { const C = Ui.transitionClipboard; return C.item(C.v1).hasPrev === false })()", "note": "moving the second clip away leaves a gap before it"},
+ {"eval": "timeline.undo(); true"},
+ {"wait": 200},
+ {"check": "(() => { const C = Ui.transitionClipboard; return C.item(C.v1).hasPrev === true })()", "note": "undo joins them again"},
+ {"quit": 0}
+]

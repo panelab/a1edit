@@ -39,12 +39,15 @@ Item {
     // Matches the JSON of an effect that has points, so the rest (Lumetri
     // with its hundreds of values) is never parsed.
     readonly property var pointTypes: new RegExp('"type":"(' + Object.keys(pointKeys).join("|") + ')"')
+    readonly property var pointTypeList: Object.keys(pointKeys)
     property string handlesJson: "[]"
     function refresh() {
         const list = []
         // Runs on every edit: the clip as JSON text costs far less than
         // timeline.clip(), whose map JS converts value by value.
-        const parts = clipId ? timeline.clipJson(clipId, Math.round(position)) : []
+        // Most clips have no effect with points: then the clip isn't read
+        // at all (a 64-point mask drag read and parsed it on every step).
+        const parts = clipId && timeline.hasEffectOf(clipId, pointTypeList) ? timeline.clipJson(clipId, Math.round(position)) : []
         const fxs = []
         for (let i = 1; i < parts.length; ++i)
             if (pointTypes.test(parts[i]))

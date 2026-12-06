@@ -1617,8 +1617,88 @@ Item {
                         ctx.fillStyle = "rgba(255,255,255,0.5)"
                         for (const p of pts)
                             ctx.fillRect(f.x + p.x * scx - 1, f.y + p.y * sc - 1, 2, 2)
+                        // Bezier keys' handles: a line through the key.
+                        ctx.strokeStyle = "rgba(255,255,255,0.85)"
+                        for (const k of motionPath.pathData.keys || []) {
+                            if (!k.bezier)
+                                continue
+                            const h = motionPath.handleDrag && Math.abs(motionPath.handleDrag.frame - k.frame) < 0.5 ? motionPath.handleDrag : k
+                            ctx.beginPath()
+                            ctx.moveTo(f.x + h.inX * scx, f.y + h.inY * sc)
+                            ctx.lineTo(f.x + k.x * scx, f.y + k.y * sc)
+                            ctx.lineTo(f.x + h.outX * scx, f.y + h.outY * sc)
+                            ctx.stroke()
+                        }
                     }
                 }
+                // A path handle being dragged: its key's handles as they'll be
+                // ({frame, inX, inY, outX, outY}), applied once a frame.
+                property var handleDrag: null
+                onHandleDragChanged: if (pathCanvas.visible) pathCanvas.requestPaint()
+                Repeater {
+                    model: motionPath.pathData.keys || []
+                    Item {
+                        id: handlePair
+                        required property var modelData
+                        visible: modelData.bezier === true
+                        Repeater {
+                            model: handlePair.visible ? ["in", "out"] : []
+                            Rectangle {
+                                id: handleKnob
+                                required property string modelData
+                                objectName: "motionHandle_" + modelData
+                                readonly property var key: handlePair.modelData
+                                readonly property var shown: motionPath.handleDrag && Math.abs(motionPath.handleDrag.frame - key.frame) < 0.5 ? motionPath.handleDrag : key
+                                readonly property real hx: modelData === "in" ? shown.inX : shown.outX
+                                readonly property real hy: modelData === "in" ? shown.inY : shown.outY
+                                x: motionPath.frame.x + hx * motionPath.sx - 4
+                                y: motionPath.frame.y + hy * motionPath.s - 4
+                                width: 8; height: 8; radius: 4
+                                color: "white"
+                                border.color: "#202020"
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -4
+                                    cursorShape: Qt.SizeAllCursor
+                                    preventStealing: true
+                                    property point start
+                                    property point from
+                                    onPressed: (event) => {
+                                        monitor.activate()
+                                        start = mapToItem(monitor, event.x, event.y)
+                                        from = Qt.point(handleKnob.hx, handleKnob.hy)
+                                        timeline.beginGesture()
+                                    }
+                                    onPositionChanged: (event) => {
+                                        if (!pressed)
+                                            return
+                                        const p = mapToItem(monitor, event.x, event.y)
+                                        const x = from.x + (p.x - start.x) / motionPath.sx, y = from.y + (p.y - start.y) / motionPath.s
+                                        const out = handleKnob.modelData === "out", broken = (event.modifiers & Qt.AltModifier) !== 0
+                                        motionPath.queueHandle(handleKnob.key.frame, out, x, y, broken)
+                                    }
+                                    onReleased: { motionPath.flushHandle(); timeline.endGesture() }
+                                    onCanceled: { motionPath.flushHandle(); timeline.endGesture() }
+                                }
+                            }
+                        }
+                    }
+                }
+                // Handle drags land at most once a frame.
+                property var pendingHandle: null
+                function queueHandle(frame, out, x, y, broken) {
+                    pendingHandle = { frame: frame, out: out, x: x, y: y, broken: broken }
+                    if (!handleTimer.running)
+                        handleTimer.start()
+                }
+                function flushHandle() {
+                    handleTimer.stop()
+                    const h = pendingHandle
+                    pendingHandle = null
+                    if (h)
+                        timeline.moveMotionHandle(overlay.clipId, h.frame, h.out, h.x, h.y, h.broken)
+                }
+                Timer { id: handleTimer; interval: 16; onTriggered: motionPath.flushHandle() }
                 Repeater {
                     model: motionPath.pathData.keys || []
                     Rectangle {
@@ -2140,6 +2220,26 @@ Item {
                 }
                 // The outline in this item's pixels, its centre and its top.
                 readonly property var viewOutline: (info.outline || []).map(p => toView(p.x, p.y))
+                // The vertices in this item's pixels, mapped once per change;
+                // each handle gets its place only when it moved (bound, all 64
+                // of a path's re-ran their mapping on every drag step).
+                readonly property var viewPoints: (info.points || []).map(p => toView(p.x, p.y))
+                onViewPointsChanged: syncHandles()
+                onDragAtChanged: syncHandles()
+                onDraggingChanged: syncHandles()
+                function syncHandle(item, i) {
+                    const dragged = dragging && dragPoint >= 0 && editMouse.what === "point" && (info.shape === 1 ? i * 2 : i) === dragPoint
+                    const at = dragged ? dragAt : i < viewPoints.length ? viewPoints[i] : Qt.point(-100, -100)
+                    if (item.at.x !== at.x || item.at.y !== at.y)
+                        item.at = at
+                }
+                function syncHandles() {
+                    for (let i = 0; i < pointHandles.count; ++i) {
+                        const item = pointHandles.itemAt(i)
+                        if (item)
+                            syncHandle(item, i)
+                    }
+                }
                 readonly property point viewCenter: info.center ? toView(info.center.x, info.center.y) : Qt.point(0, 0)
                 readonly property point viewTop: {
                     let best = Qt.point(0, 0), y = 1e9
@@ -2812,14 +2912,15 @@ Item {
                 // The vertices, keyed by their count so a drag's edits don't
                 // rebuild them; hover only (the area above takes the press).
                 Repeater {
+                    id: pointHandles
                     model: maskOverlay.drawing || maskOverlay.boxMode ? 0 : (maskOverlay.info.points || []).length
                     Rectangle {
                         id: pointHandle
                         objectName: "maskPoint"
                         required property int index
-                        readonly property var point: (maskOverlay.info.points || [])[index]
-                        readonly property point at: maskOverlay.dragPoint >= 0 && editMouse.what === "point" && (maskOverlay.info.shape === 1 ? index * 2 : index) === maskOverlay.dragPoint && maskOverlay.dragging
-                                                    ? maskOverlay.dragAt : point ? maskOverlay.toView(point.x, point.y) : Qt.point(-100, -100)
+                        // Set by maskOverlay.syncHandle(), only when they move.
+                        property point at: Qt.point(-100, -100)
+                        Component.onCompleted: maskOverlay.syncHandle(pointHandle, index)
                         x: at.x - 4.5; y: at.y - 4.5; width: 9; height: 9
                         // Filled when picked, as Illustrator fills a selected anchor.
                         color: pointHover.containsMouse || maskOverlay.selectedPoint === index || maskOverlay.selectedPoints.indexOf(index) >= 0 ? "#f5c518" : "white"
@@ -2987,11 +3088,17 @@ Item {
                     }
                     // clipBounds is empty for audio, so the first video clip wins.
                     for (const id of timeline.selection) {
+                        // A Transform effect picked in Effect Controls: its box.
+                        const pe = Ui.pickedEffect
+                        const fx = pe && pe.clipId === id && timeline.effectTypeAt(id, pe.index) === "transform" ? pe.index : -1
+                        if (fx !== targetEffect && id === clipId)
+                            bounds = ({})
+                        targetEffect = fx
                         // The shown clip's bounds come back null when they
                         // didn't change: an edit that didn't move it (a
                         // Lumetri drag) neither allocates nor fires bindings.
-                        const b = id === clipId && bounds.valid ? timeline.clipBoundsIfChanged(id, program.position, prefs.mediaScaling === "fit", bounds)
-                                                                : timeline.clipBounds(id, program.position, prefs.mediaScaling === "fit")
+                        const b = id === clipId && bounds.valid ? timeline.clipBoundsIfChanged(id, program.position, prefs.mediaScaling === "fit", bounds, fx)
+                                                                : timeline.clipBounds(id, program.position, prefs.mediaScaling === "fit", fx)
                         const now = b === null ? bounds : b
                         if (now.valid && program.position >= now.start && program.position < now.end) {
                             clipId = id
@@ -3003,7 +3110,10 @@ Item {
                     if (bounds.valid)
                         bounds = ({})
                 }
+                // The Transform effect the box drives, -1 for Motion.
+                property int targetEffect: -1
                 onWantedChanged: refresh()
+                Connections { target: Ui; function onPickedEffectChanged() { if (overlay.wanted) overlay.refresh() } }
                 Connections { target: timeline; function onChanged() { overlay.refresh() } function onSelectionChanged() { overlay.refresh() } }
                 Connections { target: program; function onPositionChanged() { if (overlay.wanted) overlay.refresh() } }
                 visible: wanted && bounds.valid === true
@@ -3035,7 +3145,7 @@ Item {
                 y: view.frameRect.y + (shownCy - shownH / 2) * s
                 width: shownW * sx
                 height: shownH * s
-                rotation: live.rotation !== undefined ? live.rotation : bounds.rotation || 0
+                rotation: (bounds.rotationBase || 0) + (live.rotation !== undefined ? live.rotation : bounds.rotation || 0)
 
                 function set(key, value) {
                     const next = Object.assign({}, live)
