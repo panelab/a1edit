@@ -1139,8 +1139,8 @@ Export overlay details, Content Credentials, smart rendering, SRT streaming, vid
 
 - [ ] 869. **Content Credentials** section in Export settings
 - [ ] 870. Automatic credentials when AI-generated or AI-edited media falls inside the export range
-- [ ] 871. Opt-in identity credentials: verified name
-- [ ] 872. Opt-in: linked social media accounts
+- [-] 871. Opt-in identity credentials: verified name — skipped for now (cloud / AI / stock)
+- [-] 872. Opt-in: linked social media accounts — skipped for now (cloud / AI / stock)
 - [ ] 873. Opt-in: generative AI training preference
 - [ ] 874. "Content Credentials: Applied" line in the Output summary
 - [ ] 875. C2PA manifest written into MP4 and MOV exports
@@ -1187,14 +1187,14 @@ Export overlay details, Content Credentials, smart rendering, SRT streaming, vid
 
 *Source: Adobe "Export videos for social media channels", "Best practices for exporting video for social media"*
 
-- [ ] 899. Publish to YouTube from Export mode (title, description, privacy, playlist, thumbnail)
-- [ ] 900. Publish to Vimeo
-- [ ] 901. Publish to TikTok
-- [ ] 902. Publish to X
-- [ ] 903. Publish to Facebook pages
-- [ ] 904. Publish to Behance
-- [ ] 905. Upload progress and published link in the Progress panel
-- [ ] 906. Social account sign-in managed in Export mode
+- [-] 899. Publish to YouTube from Export mode (title, description, privacy, playlist, thumbnail) — skipped for now (cloud / AI / stock)
+- [-] 900. Publish to Vimeo — skipped for now (cloud / AI / stock)
+- [-] 901. Publish to TikTok — skipped for now (cloud / AI / stock)
+- [-] 902. Publish to X — skipped for now (cloud / AI / stock)
+- [-] 903. Publish to Facebook pages — skipped for now (cloud / AI / stock)
+- [-] 904. Publish to Behance — skipped for now (cloud / AI / stock)
+- [-] 905. Upload progress and published link in the Progress panel — skipped for now (cloud / AI / stock)
+- [-] 906. Social account sign-in managed in Export mode — skipped for now (cloud / AI / stock)
 
 ### P9.7 Media Encoder queue features
 
@@ -1263,8 +1263,8 @@ Camera raw formats, still and legacy formats, and platform or GPU work.
 - [ ] 950. Hardware 4:2:2 10-bit decode for H.264 and HEVC (NVIDIA Blackwell NVDEC)
 - [ ] 951. Hardware decode of H.264 and HEVC in MXF
 - [ ] 952. Intel Quick Sync decode and encode on Linux (QSV/oneVPL)
-- [ ] 953. On-device AI features accelerated on NVIDIA TensorRT
-- [ ] 954. On-device AI features accelerated on an NPU
+- [-] 953. On-device AI features accelerated on NVIDIA TensorRT — skipped for now (cloud / AI / stock)
+- [-] 954. On-device AI features accelerated on an NPU — skipped for now (cloud / AI / stock)
 - [ ] 955. System Compatibility Report at launch with a minimum GPU memory check
 - [ ] 956. Alert when the OS falls below the minimum supported version
 - [ ] 957. **HDR UI and monitors on Linux** (Wayland color management, PQ output to an HDR display)
@@ -1289,7 +1289,7 @@ Relinking, several open projects, 26.x and 27.0 timeline preferences, Search pan
 - [ ] 967. **Several projects open at once**, each with its own Project panel tab
 - [ ] 968. Drag items between open projects
 - [ ] 969. Close one project while others stay open
-- [ ] 970. Adobe Stock previews with a cart icon to license in place
+- [-] 970. Adobe Stock previews with a cart icon to license in place — skipped for now (cloud / AI / stock)
 
 ### P11.2 Timeline and trim (26.x to 27.0)
 
@@ -1301,17 +1301,17 @@ Relinking, several open projects, 26.x and 27.0 timeline preferences, Search pan
 - [x] 974. Selection Follows Playhead button on the timeline header — already built: the Selection Follows Playhead chip on the timeline header (tests/ui/timeline-prefs)
 - [x] 975. Rounded clip corners and refreshed clip styling in the timeline (26.0 UI) — already built: rounded clip bodies (radius 3) and Premiere 26 clip colors (1c9f2d2)
 - [ ] 976. Separator lines between caption, video and audio content views drawn once
-- [ ] 977. Generative Extend stripes over the generated part of a clip
+- [-] 977. Generative Extend stripes over the generated part of a clip — skipped for now (cloud / AI / stock)
 - [ ] 978. Insufficient media warning drawn on a transition that repeats frames
 
 ### P11.3 Search panel extras
 
 *Source: Adobe release notes 26.0, 26.3*
 
-- [ ] 979. Search panel size slider for thumbnails, waveforms and transcript text
-- [ ] 980. Make a subclip from a marker result in the Search panel
-- [ ] 981. Search panel results update when transcribed clips leave the sequence
-- [ ] 982. Voice Activity Detection model before speech-to-text for cleaner transcripts
+- [-] 979. Search panel size slider for thumbnails, waveforms and transcript text — skipped for now (cloud / AI / stock)
+- [-] 980. Make a subclip from a marker result in the Search panel — skipped for now (cloud / AI / stock)
+- [-] 981. Search panel results update when transcribed clips leave the sequence — skipped for now (cloud / AI / stock)
+- [-] 982. Voice Activity Detection model before speech-to-text for cleaner transcripts — skipped for now (cloud / AI / stock)
 
 ### P11.4 Touch input
 
@@ -1345,6 +1345,6 @@ Relinking, several open projects, 26.x and 27.0 timeline preferences, Search pan
 *Source: Adobe "Best practices for updating Premiere", technical requirements, release notes*
 
 - [ ] 1000. GPU detection that avoids falling back to software rendering, with a notice when it does
-- [ ] 1001. Feedback and bug report form inside the app with logs attached
-- [ ] 1002. Beta channel next to the release build with its own preferences
-- [ ] 1003. Long-term support build line with security fixes only
+- [-] 1001. Feedback and bug report form inside the app with logs attached — skipped for now (cloud / AI / stock)
+- [-] 1002. Beta channel next to the release build with its own preferences — skipped for now (cloud / AI / stock)
+- [-] 1003. Long-term support build line with security fixes only — skipped for now (cloud / AI / stock)
