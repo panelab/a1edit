@@ -444,18 +444,18 @@ Premiere 27.0's Color Mode, which replaced the Lumetri panel workflow: the Clip 
 - [x] 341. **Custom Groups**: one operation shared by many clips
 - [x] 342. Overlapping groups: a clip in several groups at once
 - [x] 343. Build a group from Clip Grid filter and sort results
-- [ ] 344. Add a clip to a group by drag and drop
+- [x] 344. Add a clip to a group by drag and drop
 - [x] 345. Add a clip to grouped operations by copy and paste
 - [x] 346. Remove clips from a group
 - [x] 347. Rename groups
-- [ ] 348. Copy and paste of grades organized by level, operation, control group, control and zone
+- [x] 348. Copy and paste of grades organized by level, operation, control group, control and zone
 - [x] 349. **Paste and Replace**
 - [x] 350. **Paste and Append**
 - [x] 351. **Paste as Clip Operations**
 - [x] 352. **Paste to Preserve Group Relationships**
 - [x] 353. Paste Grade to This Clip and Paste Grade to Selection submenus
 - [x] 354. Copy and paste operations with their keyframes
-- [ ] 355. Copy a single control or zone between clips
+- [x] 355. Copy a single control or zone between clips
 
 ### P3.8 Color Mode: Color Monitor and comparison
 

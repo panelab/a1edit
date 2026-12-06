@@ -66,6 +66,14 @@
  { "eval": "Ui.clipGrid.menuFor = Ui.clipGrid.picked[0]; const g = timeline.addColorGroup('', Ui.clipGrid.picked); Ui.transitionClipboard.group = g; g > 0" },
  { "wait": 300 },
  { "check": "timeline.colorGroups().length === 1 && timeline.colorGroups()[0].members.length === 2 && Ui.clipGrid.items[0].groups.length === 1", "note": "a Custom Group from the picked thumbnails" },
+ { "eval": "Ui.clipGrid.pick(2, 0); Ui.transitionClipboard.dragId = Ui.clipGrid.items[2].id; true" },
+ { "press": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(Ui.clipGrid, 'clipGridCell_' + Ui.transitionClipboard.dragId))" },
+ { "move": "(() => { const p = Ui.transitionClipboard.at(Ui.transitionClipboard.find(Ui.clipGrid, 'clipGridCell_' + Ui.transitionClipboard.dragId)); return [p[0] + 20, p[1] + 5] })()" },
+ { "move": "(() => { const d = Ui.transitionClipboard.find(colorPanel, 'colorLevel_group'); const p = d.mapToItem(null, d.width / 2, d.height / 2); return [p.x + 0, p.y + 20] })()" },
+ { "move": "(() => { const d = Ui.transitionClipboard.find(colorPanel, 'colorLevel_group'); const p = d.mapToItem(null, d.width / 2, d.height / 2); return [p.x + 2, p.y + 20] })()" },
+ { "release": "(() => { const d = Ui.transitionClipboard.find(colorPanel, 'colorLevel_group'); const p = d.mapToItem(null, d.width / 2, d.height / 2); return [p.x + 2, p.y + 20] })()" },
+ { "wait": 300 },
+ { "check": "timeline.colorGroupsOf(Ui.transitionClipboard.dragId).length >= 1", "note": "dragging a thumbnail onto the Custom Group level adds it to a group" },
  { "eval": "prefs.set('colorGridView', false); prefs.set('colorGridHidden', false); true" },
  { "quit": 0 }
 ]
