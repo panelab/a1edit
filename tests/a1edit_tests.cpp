@@ -16214,6 +16214,51 @@ private slots:
         bar.strings["fillType"] = "Radial Gradient";
         g = Compositor::renderGraphic({bar}, 0, 0.25, QSize(1920, 1080));
         QVERIFY(g.pixelColor(240, 135).red() > 230 && g.pixelColor(50, 135).blue() > g.pixelColor(240, 135).blue());
+        // Stroke style: dashes break the outline into runs; joins and caps
+        // set per layer.
+        {
+            Effect box = effects::make("shape");
+            box.params["width"].value = 400;
+            box.params["height"].value = 400;
+            box.params["fillOn"].value = 0;
+            box.params["strokeOn"].value = 1;
+            box.params["outline"].value = 10;
+            box.params["strokePosition"].value = 1; // centered on the edge
+            auto runs = [&](const Effect &e) {
+                const QImage img = Compositor::renderGraphic({e}, 0, 1, QSize(1920, 1080));
+                int changes = 0;
+                bool was = false;
+                for (int x = 800; x < 1120; ++x) {
+                    const bool on = img.pixelColor(x, 340).alpha() > 128;
+                    changes += on != was && x > 800;
+                    was = on;
+                }
+                return changes;
+            };
+            QCOMPARE(runs(box), 0);
+            box.params["strokeDash"].value = 1;
+            box.params["dashLength"].value = 20;
+            box.params["dashGap"].value = 20;
+            QVERIFY2(runs(box) >= 12, qPrintable(QString::number(runs(box)))); // 320 px of 40 px periods
+            QPen pen(Qt::black, 10);
+            box.params["strokeJoin"].value = 3;
+            box.params["strokeCap"].value = 2;
+            styleStroke(pen, box, 0);
+            QCOMPARE(pen.joinStyle(), Qt::BevelJoin);
+            QCOMPARE(pen.capStyle(), Qt::RoundCap);
+            QCOMPARE(pen.dashPattern().value(0), 2.0); // 20 px over a 10 px pen
+        }
+        // Gradient stops, each with its own opacity: red, green in the
+        // middle, then blue fading out; out of order and junk ignored.
+        QCOMPARE(gradientStops("1:#000000ff;0:#ffff0000;0.5:#ff00ff00;x", Qt::white, Qt::black).size(), 3);
+        QCOMPARE(gradientStops("0:#ff0000", Qt::white, Qt::black).size(), 2); // too few: Fill to Gradient End
+        bar.strings["fillType"] = "Linear Gradient";
+        bar.params["gradientAngle"].value = 90;
+        bar.strings["gradientStops"] = "1:#000000ff;0:#ffff0000;0.5:#ff00ff00";
+        g = Compositor::renderGraphic({bar}, 0, 0.25, QSize(1920, 1080));
+        QVERIFY2(g.pixelColor(240, 135).green() > 200 && g.pixelColor(240, 135).red() < 60, qPrintable(g.pixelColor(240, 135).name(QColor::HexArgb)));
+        QVERIFY(g.pixelColor(50, 135).red() > 200);
+        QVERIFY2(g.pixelColor(435, 135).alpha() < 30, qPrintable(g.pixelColor(435, 135).name(QColor::HexArgb)));
         // A second stroke rings the shape beyond the first.
         Effect ringed = effects::make("shape");
         ringed.params["width"].value = 400;
@@ -16878,6 +16923,12 @@ private slots:
         timeline.setString(a, ta, "color", "#ff0000");
         timeline.setParam(a, ta, "size", 120, 0);
         timeline.setParam(a, ta, "x", 300, 0);
+        // Stroke style, background and gradient stops are part of the look.
+        timeline.setParam(a, ta, "strokeOn", 1, 0);
+        timeline.setParam(a, ta, "strokeDash", 1, 0);
+        timeline.setParam(a, ta, "bgOpacity", 60, 0);
+        timeline.setString(a, ta, "gradientStops", "0:#ffff0000;1:#000000ff");
+        timeline.setString(a, ta, "layerName", "Headline");
         const int style = timeline.createTextStyle(a, ta, "Red Title");
         QVERIFY(style > 0);
         QCOMPARE(timeline.textStyles().size(), 1);
@@ -16889,6 +16940,10 @@ private slots:
         QCOMPARE(eb->param("size", 0), 120.0);
         QCOMPARE(eb->param("x", 0), 0.0);
         QCOMPARE(eb->strings.value("text").toString(), QString("Second"));
+        QCOMPARE(eb->param("strokeDash", 0), 1.0);
+        QCOMPARE(eb->param("bgOpacity", 0), 60.0);
+        QCOMPARE(eb->strings.value("gradientStops").toString(), QString("0:#ffff0000;1:#000000ff"));
+        QVERIFY(eb->strings.value("layerName").toString().isEmpty()); // a layer's name is its own
         QCOMPARE(timeline.textStyles().first().toMap().value("uses").toInt(), 2);
         // An edit unlinks the look until it's pushed or synced.
         timeline.setString(a, ta, "font", "Noto Serif");

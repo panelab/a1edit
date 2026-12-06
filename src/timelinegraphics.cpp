@@ -269,7 +269,7 @@ bool styleParam(const QString &key)
 
 bool styleString(const QString &key)
 {
-    static const QStringList own{"text", "uid", "pinTo", "pinEdges", "pinRef", "styleId"};
+    static const QStringList own{"text", "uid", "pinTo", "pinEdges", "pinRef", "styleId", "layerName"};
     return !own.contains(key);
 }
 

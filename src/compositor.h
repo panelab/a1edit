@@ -9,6 +9,8 @@
 
 #include <array>
 #include <QColor>
+#include <QGradient>
+#include <QPen>
 #include <QHash>
 #include <QImage>
 #include <QMarginsF>
@@ -368,6 +370,13 @@ private:
     QString m_bannerKey;
     QImage m_bannerImage;
 };
+
+// A graphic's gradient: its stops ("0:#ffffffff;0.5:#80ff0000;1:#ff000000",
+// each a location 0..1 and an #AARRGGBB color, so each its own opacity), or
+// the Fill and Gradient End colors when there are none.
+QGradientStops gradientStops(const QString &stops, const QColor &start, const QColor &end);
+// A graphic layer's own stroke style (dashes, Line Join, Line Cap) on `pen`.
+void styleStroke(QPen &pen, const Effect &e, double time);
 
 // Where a clip is visible or audible once transitions extend it, and how it
 // looks at a given (fractional) sequence frame.

@@ -758,11 +758,11 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [ ] 593. Credit roll **Soften** option
 - [ ] 594. Credit roll Document View: a scroll bar in the Program Monitor to scroll through the roll
 - [ ] 595. Credit roll speed shown and set as a speed value
-- [ ] 596. Gradient fill on text and shapes: solid, linear or radial with stops
-- [ ] 597. Gradient angle and stop opacity on graphics
+- [x] 596. Gradient fill on text and shapes: solid, linear or radial with stops — *(A1Edit: Fill Type Solid, Linear or Radial Gradient on text and shapes, with a gradient editor in Effect Controls: any number of stops, click the bar to add, drag to move, delete)*
+- [x] 597. Gradient angle and stop opacity on graphics — *(A1Edit: Gradient Angle, and each stop's own opacity and location)*
 - [ ] 598. Pen tool shapes for graphics: open paths and straight lines
-- [ ] 599. Stroke style options (dash, line cap, line join) on shapes
-- [ ] 600. Stroke and background styles saved in linked styles
+- [x] 599. Stroke style options (dash, line cap, line join) on shapes — *(A1Edit: Stroke Dashes (dash length and gap), Line Join and Line Cap per layer, over Preferences > Graphics)*
+- [x] 600. Stroke and background styles saved in linked styles — *(A1Edit: linked text styles carry strokes (incl. dashes, joins, caps), background, shadows and gradient stops; a layer's name stays its own)*
 - [ ] 601. Markers in the Effect Controls panel timeline to time graphic animations
 
 ### P5.4 Motion Graphics templates
