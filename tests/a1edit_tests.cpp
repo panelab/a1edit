@@ -10934,7 +10934,9 @@ private slots:
         QVERIFY(cache->renderBar().size() >= 1);
         QCOMPARE(cache->renderBar().last().toMap()["state"].toString(), QString("heavy"));
         QStringList messages;
-        connect(cache, &PreviewCache::message, this, [&](const QString &text) { messages.append(text); });
+        // Tied to a local context: the cache is a singleton that outlives this test.
+        QObject listening;
+        connect(cache, &PreviewCache::message, &listening, [&](const QString &text) { messages.append(text); });
         cache->render(0, 20);
         QTRY_VERIFY_WITH_TIMEOUT(!cache->busy(), 60'000);
         QVERIFY2(!messages.join(" ").contains("stopped"), qPrintable(messages.join(" | ")));
