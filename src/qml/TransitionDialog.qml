@@ -53,14 +53,45 @@ PDialog {
             radius: 4
             color: "#0d0d0d"
             border.color: Style.line
+            // Rendered off the GUI thread (requestTransitionPreview): the last
+            // picture stays up, with a spinner, until the newest one is in.
+            // It used to render in this binding on every slider step.
             Image {
+                id: previewImage
+                objectName: "transitionPreviewImage"
                 anchors.fill: parent
                 anchors.margins: 1
                 fillMode: Image.PreserveAspectFit
-                asynchronous: true
                 cache: false
-                source: dialog.visible && dialog.video && dialog.clipId > 0 ? timeline.transitionPreview(dialog.clipId, dialog.head, previewAt.value, true) : ""
+                property string url: ""
+                property bool waiting: false
+                source: url
+                function ask() {
+                    if (!dialog.visible || !dialog.video || dialog.clipId <= 0)
+                        return
+                    waiting = true
+                    timeline.requestTransitionPreview(dialog.clipId, dialog.head, previewAt.value)
+                }
+                Connections {
+                    target: timeline
+                    function onTransitionPreviewReady(id, head, at, url) {
+                        if (id !== dialog.clipId || head !== dialog.head)
+                            return
+                        previewImage.url = url
+                        previewImage.waiting = Math.abs(at - previewAt.value) > 1e-6
+                    }
+                    // The type, duration or alignment changed: a new picture.
+                    function onChanged() { if (dialog.visible) previewImage.ask() }
+                }
+                Connections { target: previewAt; function onValueChanged() { previewImage.ask() } }
+                Connections {
+                    target: dialog
+                    function onVisibleChanged() { if (dialog.visible) { previewImage.url = ""; previewImage.ask() } }
+                    function onClipIdChanged() { previewImage.ask() }
+                    function onHeadChanged() { previewImage.ask() }
+                }
             }
+            Spinner { anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 8; size: 16; color: "white"; visible: previewImage.waiting }
         }
         RowLayout {
             visible: dialog.video

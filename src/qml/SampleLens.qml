@@ -186,8 +186,12 @@ Rectangle {
             path: lens.clipId >= 0 ? lens.clip.path : ""
             rate: lens.rate
             channels: lens.clipId >= 0 ? lens.clip.channels : 0
-            pixelsPerSample: 4
-            firstSample: lens.centerSample - width / 2 / pixelsPerSample
+            // One `changed` signal notifies every SampleView property, so reading
+            // pixelsPerSample here re-ran this binding when it set firstSample
+            // (a binding loop warned, and logged, many times a second).
+            readonly property real scale: 4
+            pixelsPerSample: scale
+            firstSample: lens.centerSample - width / 2 / scale
             color: Style.waveform
             // The playhead.
             Rectangle {

@@ -845,9 +845,35 @@ Item {
         // Bumped on every edit, so the A and B previews redraw.
         property int revision: 0
         property bool actualSources: false
+        // The A and B pictures. Stand-ins are drawn on the spot; with Show
+        // Actual Sources the clips' own frames are rendered off the GUI
+        // thread (they decoded both clips here after every edit anywhere).
+        property var actualUrls: ({})
         function preview(at) {
-            return controls.transitionPick && revision >= 0 && controls.transitionClip.isVideo
-                   ? timeline.transitionPreview(controls.transitionPick.clipId, head, at, actualSources) : ""
+            if (!controls.transitionPick || revision < 0 || !controls.transitionClip.isVideo)
+                return ""
+            if (!actualSources)
+                return timeline.transitionPreview(controls.transitionPick.clipId, head, at, false)
+            return actualUrls[at] || timeline.transitionPreview(controls.transitionPick.clipId, head, at, false)
+        }
+        function askActual() {
+            if (!actualSources || !controls.transitionPick || !controls.transitionClip.isVideo)
+                return
+            for (const at of [0, 1])
+                timeline.requestTransitionPreview(controls.transitionPick.clipId, head, at)
+        }
+        onRevisionChanged: askActual()
+        onActualSourcesChanged: { actualUrls = ({}); askActual() }
+        onHeadChanged: { actualUrls = ({}); askActual() }
+        Connections {
+            target: timeline
+            function onTransitionPreviewReady(id, head, at, url) {
+                if (!controls.transitionPick || id !== controls.transitionPick.clipId || head !== transitionPanel.head)
+                    return
+                const next = Object.assign({}, transitionPanel.actualUrls)
+                next[at] = url
+                transitionPanel.actualUrls = next
+            }
         }
         Connections {
             target: Ui
