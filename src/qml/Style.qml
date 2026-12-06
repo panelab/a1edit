@@ -103,6 +103,21 @@ QtObject {
     readonly property color transition: "#d9b7e3"
     readonly property color danger: "#ef5a52"
     readonly property color warning: "#e8b13c"
+    // Timeline tokens that follow the theme (they were literals, some
+    // unreadable on the light theme).
+    readonly property color tipText: light ? "#111111" : "#ececec"
+    readonly property color workArea: light ? "#8792a2" : "#6f7b8b"
+    readonly property color workAreaHover: light ? "#5f6b7b" : "#9aa7b8"
+    readonly property color captionBlock: light ? "#a9bad3" : "#8fa0b8"
+    readonly property color captionBlockPicked: light ? "#d2deee" : "#b8c8de"
+    readonly property color captionEdge: light ? "#55647a" : "#5d6b7e"
+    readonly property color captionText: "#14181e"
+    readonly property color muteOn: "#c9a227"
+    readonly property color gapPicked: light ? "#9a9a9a" : "#c4c4c4"
+    readonly property color ghostEdge: light ? "#1a1a1a" : "white"
+    readonly property color ghostFill: light ? Qt.rgba(0, 0, 0, 0.10) : Qt.rgba(1, 1, 1, 0.12)
+    readonly property color splitHover: light ? "#b8b8b8" : "#3a3a3a"
+    readonly property color fieldBorderHover: light ? "#8a8a8a" : "#4a4a4a"
     // The application's font (the system's interface font: SF Pro on macOS),
     // so every Text and control matches native windows and menus.
     readonly property string font: Qt.application.font.family
