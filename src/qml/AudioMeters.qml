@@ -56,6 +56,8 @@ Rectangle {
         return v <= -range + 0.01 ? -96 : Math.round(v * 10) / 10
     }
 
+    readonly property var loudnessRows: [{ key: "M", name: "meterMomentary", unit: "LUFS" }, { key: "S", name: "meterShortTerm", unit: "LUFS" },
+                                         { key: "I", name: "meterIntegrated", unit: "LUFS" }, { key: "TP", name: "meterTruePeak", unit: "dBTP" }]
     function db(level) { return level <= 0.000001 ? -999 : 20 * Math.log10(level) }
     function fraction(level) { return Math.max(0, Math.min(1, (db(level) + range) / range)) }
     function resetIndicators() {
@@ -67,21 +69,32 @@ Rectangle {
     function track(levels) {
         const now = Date.now()
         const p = peaks.slice(), v = valleys.slice(), c = clipped.slice(), t = peakTimes.slice()
+        let pc = false, vc = false, cc = false
         for (let i = 0; i < Math.min(levels.length, p.length); ++i) {
             const l = levels[i]
             // Dynamic peaks hold for two seconds, then follow the level.
             if (l >= p[i] || (!staticPeaks && now - t[i] > 2000)) {
+                pc = pc || p[i] !== l
                 p[i] = l
                 t[i] = now
             }
-            if (l > 0.000001 && (l < v[i] || now - t[i] > 2000))
+            if (l > 0.000001 && (l < v[i] || now - t[i] > 2000)) {
+                vc = vc || v[i] !== l
                 v[i] = l
-            if (l >= 0.999)
+            }
+            if (l >= 0.999 && !c[i]) {
                 c[i] = true
+                cc = true
+            }
         }
-        peaks = p
-        valleys = v
-        clipped = c
+        // Only what moved is handed back: each new array re-ran every bar's
+        // bindings on that array at the meter rate.
+        if (pc)
+            peaks = p
+        if (vc)
+            valleys = v
+        if (cc)
+            clipped = c
         peakTimes = t
     }
     Connections {
@@ -247,7 +260,21 @@ Rectangle {
             onReleased: timeline.endGesture()
             onCanceled: timeline.endGesture()
             onDoubleClicked: timeline.setMasterVolume(0)
-            onWheel: (wheel) => timeline.setMasterVolume(Math.max(-96, Math.min(12, (meters.masterDb <= -meters.range ? -meters.range : meters.masterDb) + (wheel.angleDelta.y > 0 ? 0.5 : -0.5))))
+            // Half a dB per wheel notch, scaled by how far it went; a sideways
+            // swipe isn't a volume change.
+            property real wheelRest: 0
+            onWheel: (wheel) => {
+                if (wheel.angleDelta.y === 0 || Math.abs(wheel.angleDelta.x) > Math.abs(wheel.angleDelta.y)) {
+                    wheel.accepted = false
+                    return
+                }
+                wheelRest += wheel.angleDelta.y
+                const steps = wheelRest > 0 ? Math.floor(wheelRest / 120) : Math.ceil(wheelRest / 120)
+                if (steps === 0)
+                    return
+                wheelRest -= steps * 120
+                timeline.setMasterVolume(Math.max(-96, Math.min(12, (meters.masterDb <= -meters.range ? -meters.range : meters.masterDb) + steps * 0.5)))
+            }
         }
         PTip {
             visible: faderMouse.containsMouse || faderMouse.pressed
@@ -270,12 +297,8 @@ Rectangle {
             model: 4
             Item {
                 required property int index
-                readonly property var modelData: [
-                    { key: "M", name: "meterMomentary", value: program.momentaryLufs, unit: "LUFS", color: Style.textDim },
-                    { key: "S", name: "meterShortTerm", value: program.shortTermLufs, unit: "LUFS", color: Style.textDim },
-                    { key: "I", name: "meterIntegrated", value: program.integratedLufs, unit: "LUFS", color: Style.accent },
-                    { key: "TP", name: "meterTruePeak", value: program.truePeakDb, unit: "dBTP", color: program.truePeakDb > -1 ? "#e5534b" : Style.textDim }
-                ][index]
+                // Fixed descriptors (four objects rebuilt per reading before).
+                readonly property var modelData: meters.loudnessRows[index]
                 objectName: modelData.name
                 readonly property real value: modelData.key === "M" ? program.momentaryLufs : modelData.key === "S" ? program.shortTermLufs
                                             : modelData.key === "I" ? program.integratedLufs : program.truePeakDb

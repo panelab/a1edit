@@ -13,6 +13,22 @@ Item {
     // The selected marker's id: it stays selected when it moves.
     property int selectedId: -1
     readonly property var selectedMarker: timeline.markers.find(m => m.id === selectedId) || null
+    function step(by) {
+        const count = rowModel.count
+        if (count === 0)
+            return
+        let at = -1
+        for (let i = 0; i < count; ++i)
+            if (rowModel.get(i).id === selectedId) {
+                at = i
+                break
+            }
+        const next = Math.max(0, Math.min(count - 1, at < 0 ? 0 : at + by))
+        const m = rowModel.get(next)
+        selectedId = m.id
+        list.positionViewAtIndex(next, ListView.Contain)
+        program.seek(m.frame)
+    }
     readonly property var rows: timeline.markers.filter(m =>
         !hiddenColors.includes(m.color)
         && (query.length === 0 || (m.name + " " + m.comment).toLowerCase().includes(query.toLowerCase())))
@@ -92,6 +108,10 @@ Item {
             model: rowModel
             readonly property real nameWidth: Math.max(90, Math.min(220, width * 0.28))
             ScrollBar.vertical: PScrollBar {}
+            // Up and Down move the selection (it's what the rows draw and what
+            // Delete and Return act on), and the playhead with it.
+            Keys.onUpPressed: panel.step(-1)
+            Keys.onDownPressed: panel.step(1)
             Keys.onDeletePressed: if (panel.selectedMarker) timeline.removeMarker(panel.selectedMarker.frame)
             Keys.onReturnPressed: if (panel.selectedMarker) Ui.editMarker(panel.selectedMarker.frame)
 

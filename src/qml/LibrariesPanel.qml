@@ -231,7 +231,15 @@ Item {
                     }
                     PMenuItem { text: qsTr("Rename..."); onTriggered: ask.ask(qsTr("Rename"), row.modelData.name, (name) => assetLibrary.rename(row.modelData.id, name)) }
                     PMenuSeparator {}
-                    PMenuItem { text: qsTr("Delete from Library"); onTriggered: assetLibrary.remove(row.modelData.id) }
+                    PMenuItem {
+                        text: qsTr("Delete from Library")
+                        // The library folder may be shared with the whole team.
+                        onTriggered: {
+                            const id = row.modelData.id
+                            confirm.ask(qsTr("Delete from Library?"), qsTr("\"%1\" will be deleted from the library for everyone who uses it.").arg(row.modelData.name),
+                                        qsTr("Delete"), () => assetLibrary.remove(id))
+                        }
+                    }
                 }
             }
             Text {

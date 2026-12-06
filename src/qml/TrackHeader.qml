@@ -610,9 +610,11 @@ Rectangle {
         RowLayout {
             visible: header.track.video === false && header.knobRowFits
             spacing: 8
-            Loader { active: header.buttons.indexOf("volume") >= 0; sourceComponent: volumeKnob }
-            Loader { active: header.buttons.indexOf("pan") >= 0; sourceComponent: panKnob }
-            Loader { Layout.fillWidth: true; active: header.buttons.indexOf("meter") >= 0; sourceComponent: meterBar }
+            // Made only while the row shows: a collapsed track's hidden meter
+            // still followed the levels at the meter rate.
+            Loader { active: parent.visible && header.buttons.indexOf("volume") >= 0; sourceComponent: volumeKnob }
+            Loader { active: parent.visible && header.buttons.indexOf("pan") >= 0; sourceComponent: panKnob }
+            Loader { Layout.fillWidth: true; active: parent.visible && header.buttons.indexOf("meter") >= 0; sourceComponent: meterBar }
         }
     }
 

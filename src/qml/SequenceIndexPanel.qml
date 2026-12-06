@@ -348,10 +348,12 @@ Rectangle {
                 height: parent.height
                 color: Style.accent
                 x: {
-                    const list = panel.columns.filter(k => k !== header.dragKey)
+                    // "keys", not "list": that name hid the ListView, whose
+                    // contentX came out undefined (and the marker NaN).
+                    const keys = panel.columns.filter(k => k !== header.dragKey)
                     let left = 0
                     for (let i = 0; i < header.dropIndex(header.dropX); ++i)
-                        left += panel.columnDefs[list[i]].width
+                        left += panel.columnDefs[keys[i]].width
                     return left - list.contentX - 1
                 }
             }
