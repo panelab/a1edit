@@ -586,7 +586,7 @@ int main(int argc, char *argv[])
         graphics.missingFont = prefs.get("graphicsMissingFont").toString();
         graphics.emojiFont = prefs.get("graphicsEmojiFont").toString();
         graphics.captionFont = prefs.get("graphicsCaptionFont").toString();
-        effects::graphicsOptions() = graphics;
+        effects::setGraphicsOptions(graphics);
     };
     prefs.watch(&app, applyEditPrefs);
     // Ingest Settings: copy or transcode each import into the destination

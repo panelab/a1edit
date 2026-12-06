@@ -222,7 +222,12 @@ struct GraphicsOptions {
     QString emojiFont = "Noto Color Emoji";
     QString captionFont = "Noto Sans";
 };
-GraphicsOptions &graphicsOptions();
+// A copy of the current options: set on the GUI thread, read on render
+// threads, so never a reference into shared strings being assigned.
+GraphicsOptions graphicsOptions();
+void setGraphicsOptions(const GraphicsOptions &options);
+// Bumped by every change, for caches of rendered text.
+int graphicsGeneration();
 // The text a layer draws, after smart quotes and digit shaping.
 QString shapeText(const QString &text);
 }

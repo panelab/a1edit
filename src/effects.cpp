@@ -2967,11 +2967,36 @@ Effect make(const QString &type)
     return effect;
 }
 
-GraphicsOptions &graphicsOptions()
+namespace {
+QMutex &graphicsMutex()
+{
+    static QMutex mutex;
+    return mutex;
+}
+GraphicsOptions &graphicsStorage()
 {
     static GraphicsOptions options;
     return options;
 }
+std::atomic<int> g_graphicsGeneration{0};
+}
+
+GraphicsOptions graphicsOptions()
+{
+    QMutexLocker lock(&graphicsMutex());
+    return graphicsStorage();
+}
+
+void setGraphicsOptions(const GraphicsOptions &options)
+{
+    {
+        QMutexLocker lock(&graphicsMutex());
+        graphicsStorage() = options;
+    }
+    ++g_graphicsGeneration;
+}
+
+int graphicsGeneration() { return g_graphicsGeneration.load(); }
 
 QString shapeText(const QString &text)
 {
