@@ -241,6 +241,7 @@ Item {
                             id: moreButton
                             visible: !card.isCollapsed
                             width: 20; height: 20; icon: "more"; iconSize: 11
+                            tip: qsTr("Module Options")
                             onClicked: { view.menuModule = card.modelData; moduleMenu.popup(moreButton, 0, moreButton.height) }
                         }
                     }

@@ -43,10 +43,26 @@ Item {
         Ui.activePanel = "browser"
         browser.forceActiveFocus()
     }
+    // Shift-click and Shift+Up/Down pick the run from the anchor (the last
+    // plain pick), as the Project panel does.
+    property int anchor: -1
+    function pickRange(index) {
+        if (index < 0 || index >= files.count)
+            return
+        if (anchor < 0)
+            anchor = cursor >= 0 ? cursor : index
+        const run = []
+        for (let i = Math.min(anchor, index); i <= Math.max(anchor, index); ++i)
+            run.push(pathOf(files.get(i, "fileUrl")))
+        cursor = index
+        picked = run
+        list.positionViewAtIndex(index, ListView.Contain)
+    }
     function pick(index) {
         if (index < 0 || index >= files.count)
             return
         cursor = index
+        anchor = index
         const path = pathOf(files.get(index, "fileUrl"))
         picked = [path]
         if (!files.get(index, "fileIsDir") && !/\.a1edit$/i.test(path))
@@ -74,6 +90,8 @@ Item {
             const step = name === "down" ? 1 : -1
             if (focusList === "directory")
                 folder = places[Math.max(0, Math.min(places.length - 1, placeIndex < 0 ? 0 : placeIndex + step))].url
+            else if (keymap.keyboardModifiers() & Qt.ShiftModifier)
+                pickRange(Math.max(0, Math.min(files.count - 1, cursor < 0 ? 0 : cursor + step)))
             else
                 pick(Math.max(0, Math.min(files.count - 1, cursor < 0 ? 0 : cursor + step)))
             break
@@ -197,7 +215,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         name: row.fileIsDir ? "folder" : /\.(wav|mp3|aac|m4a|flac|ogg|opus|aif|aiff)$/i.test(row.fileName) ? "wave" : "film"
                         size: 12
-                        color: row.fileIsDir ? "#b9a46a" : Style.textDim
+                        color: row.fileIsDir ? Style.binColor : Style.textDim
                     }
                     Text { x: 26; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 34; text: row.fileName; color: Style.text; font.pixelSize: Style.body; elide: Text.ElideMiddle }
                     MouseArea {
@@ -209,11 +227,17 @@ Item {
                         onClicked: (event) => {
                             browser.activate()
                             browser.focusList = "media"
-                            browser.cursor = row.index
-                            if (event.modifiers & Qt.ControlModifier)
+                            if (event.modifiers & Qt.ShiftModifier) {
+                                browser.pickRange(row.index)
+                            } else if (event.modifiers & Qt.ControlModifier) {
+                                browser.cursor = row.index
+                                browser.anchor = row.index
                                 browser.picked = row.chosen ? browser.picked.filter(p => p !== row.path) : browser.picked.concat([row.path])
-                            else
+                            } else {
+                                browser.cursor = row.index
+                                browser.anchor = row.index
                                 browser.picked = [row.path]
+                            }
                             if (!row.fileIsDir && !/\.a1edit$/i.test(row.fileName))
                                 browser.previewLater(row.path)
                             if (event.button === Qt.RightButton) {
@@ -247,7 +271,8 @@ Item {
                 Text {
                     anchors.centerIn: parent
                     visible: list.count === 0
-                    text: qsTr("No media here.")
+                    // A typo'd or unreadable folder says so (it looked empty).
+                    text: list.count === 0 && browser.folderPath !== "" && !prefs.fileExists(browser.folderPath) ? qsTr("Folder not found.") : qsTr("No media here.")
                     color: Style.textFaint
                     font.pixelSize: Style.body
                 }

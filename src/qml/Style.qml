@@ -140,6 +140,19 @@ QtObject {
     readonly property color waveText: light ? "#20402c" : "#cfe8d8"
     // Guides and rulers.
     readonly property color reviewNote: "#f5a524"
+    // Project panel.
+    readonly property color binColor: "#b9a46a"
+    readonly property color thumbBack: light ? "#d8d8d8" : "#0d0d0d"
+    readonly property color thumbEdge: light ? "#b0b0b0" : "#2c2c2c"
+    readonly property color badgeBack: "#b0000000"
+    readonly property color proxyReady: "#cc1f6f3a"
+    readonly property color proxyPending: "#cc7a5a10"
+    readonly property color onStrong: light ? "white" : "#1b1b1b" // ink on a Style.strong chip
+    readonly property color markerRim: "#111111"
+    readonly property color hintBack: "#e6111111"
+    readonly property color hintBorder: "#444444"
+    readonly property color keyEdge: light ? "#5a5a5a" : "#161616"
+    readonly property color keyHover: "#ffffff"
     readonly property color folder: light ? "#b08a3a" : "#c9a85a"
     // Curves and graphs.
     readonly property color curveRed: "#e5534b"
