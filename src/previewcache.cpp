@@ -394,6 +394,10 @@ void PreviewCache::updateBar(bool announce)
             }
         }
     }
+    // Most edits leave the bar as it was: a new list each time re-ran every
+    // segment's bindings in the ruler.
+    if (bar == m_bar)
+        return;
     m_bar = bar;
     if (announce)
         emit changed();
