@@ -42,10 +42,44 @@ bool editBlocks(Timeline *timeline, int clipId, const QString &label, const std:
 
 }
 
+// What the zoom lanes and the zoom overlay read: the Smart Zoom clips,
+// where they sit and all their effects (the overlay places the picture
+// through them). Clips without Smart Zoom don't count.
+size_t ScreenTools::signature() const
+{
+    const TimelineState &state = m_timeline->state();
+    size_t h = qHashMulti(0, state.width, state.height);
+    for (const Clip &clip : state.clips) {
+        if (!clip.effect("smartZoom"))
+            continue;
+        h = qHashMulti(h, clip.id, clip.track, clip.start, clip.duration, clip.in, clip.speed, clip.reverse);
+        for (const Effect &e : clip.effects) {
+            h = qHashMulti(h, e.type, e.enabled);
+            for (auto it = e.params.cbegin(); it != e.params.cend(); ++it) {
+                h = qHashMulti(h, it.key(), it->value);
+                for (const Keyframe &k : it->keys)
+                    h = qHashMulti(h, k.time, k.value, k.interpolation, k.inSpeed, k.inInfluence, k.outSpeed, k.outInfluence, k.spatial,
+                                   k.spatialIn, k.spatialOut);
+            }
+            for (auto it = e.strings.cbegin(); it != e.strings.cend(); ++it)
+                h = qHashMulti(h, it.key(), it->toString());
+        }
+    }
+    return h;
+}
+
 ScreenTools::ScreenTools(Timeline *timeline, QObject *parent)
     : QObject(parent), m_timeline(timeline)
 {
+    m_signature = signature();
+    // Only when a Smart Zoom clip changed: every video clip's zoom lane
+    // loader reads the revision, and bumping it on every edit re-ran all of
+    // them (1,020 bindings an edit on a 2,040-clip sequence).
     connect(timeline, &Timeline::changed, this, [this] {
+        const size_t now = signature();
+        if (now == m_signature)
+            return;
+        m_signature = now;
         ++m_revision;
         emit changed();
     });
