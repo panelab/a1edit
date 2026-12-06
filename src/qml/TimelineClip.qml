@@ -188,6 +188,23 @@ Item {
     // How far the transition boxes reach into this clip from each edge: the
     // name starts after the head one and stops before the tail one, as in
     // Premiere, instead of running under a "Cross Dissolve" label.
+    // The default video and audio transitions on one of this clip's cuts,
+    // for it and the clips linked to it at that cut, one undo step (the
+    // cut's right-click menu, as Premiere's Apply Default Transitions).
+    function applyCutTransitions(head) {
+        const frame = head ? start : start + length
+        const ids = timeline.dragGroup(clipId).filter(id => {
+            const c = timeline.clip(id)
+            return c && (head ? c.start === frame : c.start + c.length === frame)
+        })
+        timeline.beginGesture()
+        for (const id of ids.length ? ids : [clipId]) {
+            const c = timeline.clip(id)
+            timeline.applyTransitionToClip(id, frame, c.isVideo ? prefs.transitionVideoDefault : prefs.transitionAudioDefault,
+                                           Ui.transitionFrames(c.isVideo))
+        }
+        timeline.endGesture()
+    }
     readonly property real headCover: transIn > 0 ? Math.min(width, (hasPrev ? transIn - transInLead : transIn) * panel.ppf) : 0
     readonly property real tailCover: transOut > 0 ? Math.min(width, (hasNext ? transOutLead : transOut) * panel.ppf) : 0
     readonly property real visRight: visible ? Math.max(visLeft, Math.min(width, panel.viewRight - x)) : 0
@@ -1545,11 +1562,47 @@ Item {
         border.width: 1
     }
 
+    // A transition dragged over the clip: where it will land, on the nearer
+    // cut, as Premiere outlines it before the drop.
+    property int transitionDropSide: 0 // 1 head, 2 tail
+    Rectangle {
+        objectName: "transitionDropHint"
+        visible: clipItem.transitionDropSide !== 0
+        z: 40
+        readonly property real span: Math.min(clipItem.width, Math.max(12, Ui.transitionFrames(clipItem.isVideo) * panel.ppf
+                                                                          / ((clipItem.transitionDropSide === 1 ? clipItem.hasPrev : clipItem.hasNext) ? 2 : 1)))
+        x: clipItem.transitionDropSide === 1 ? 0 : clipItem.width - span
+        width: span
+        height: clipItem.height
+        radius: 4
+        color: Qt.alpha(Style.accent, 0.32)
+        border.color: Style.accent
+        border.width: 2
+        Text {
+            anchors.centerIn: parent
+            visible: parent.width > 44
+            text: Ui.dragMedia && Ui.dragMedia.transition ? (Ui.dragMedia.name || "") : ""
+            color: "white"
+            font.pixelSize: 10
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
+            width: Math.min(implicitWidth, parent.width - 8)
+        }
+    }
     // Effects and transitions dragged from the Effects panel.
     DropArea {
         anchors.fill: parent
         keys: ["a1edit/effect"]
+        function track(drag) {
+            const effect = Ui.dragMedia
+            clipItem.transitionDropSide = effect && effect.transition && effect.video === clipItem.isVideo
+                                          ? (drag.x < clipItem.width / 2 ? 1 : 2) : 0
+        }
+        onEntered: (drag) => track(drag)
+        onPositionChanged: (drag) => track(drag)
+        onExited: clipItem.transitionDropSide = 0
         onDropped: (drop) => {
+            clipItem.transitionDropSide = 0
             const effect = Ui.dragMedia
             if (!effect)
                 return
@@ -1614,8 +1667,28 @@ Item {
         onExited: if (!pressed) Ui.statusHint = ""
 
         property bool moved: false
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        // Right-click on a cut: its menu, as Premiere's edit point menu.
+        Loader {
+            id: cutMenuLoader
+            active: false
+            sourceComponent: PMenu {
+                PMenuItem {
+                    objectName: "cutApplyDefaultTransitions"
+                    text: qsTr("Apply Default Transitions")
+                    onTriggered: clipItem.applyCutTransitions(edge.head)
+                }
+            }
+        }
         onPressed: (event) => {
             Ui.activePanel = "timeline"
+            if (event.button === Qt.RightButton) {
+                if (!clipItem.selected)
+                    timeline.select(clipItem.clipId, false)
+                cutMenuLoader.active = true
+                cutMenuLoader.item.popup()
+                return
+            }
             // Shift-click adds an edit point; the clip selection stays.
             if (!clipItem.selected && !(event.modifiers & Qt.ShiftModifier))
                 timeline.select(clipItem.clipId, false)
@@ -1640,7 +1713,7 @@ Item {
             return joined && outer ? "roll" : "ripple"
         }
         onPositionChanged: (event) => {
-            if (!pressed)
+            if (!pressed || (pressedButtons & Qt.RightButton))
                 return
             const x = mapToItem(clipItem.parent, event.x, 0).x
             if (!moved && Math.abs(x - pressX) < 3)
@@ -1668,6 +1741,8 @@ Item {
                            clipItem, edge.x + event.x, event.y)
         }
         onReleased: (event) => {
+            if (event.button === Qt.RightButton)
+                return
             const d = panel.dragFrames, mode = panel.dragMode
             panel.resetDrag()
             panel.endTrimPreview()
