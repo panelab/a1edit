@@ -2129,6 +2129,61 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QVERIFY(QColor(frame.layers[0].image.pixel(2, 2)).red() > 100);
     }
 
+    void exportsAudioDescriptionStream()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // Picture and a 1 kHz tone on V1/A1, a 440 Hz narration on A2.
+        const QString narration = m_media.filePath("narration.wav");
+        QVERIFY(ffmpeg({"-y", "-f", "lavfi", "-i", "sine=f=440:d=2", narration}));
+        TimelineState state = TimelineState::makeDefault();
+        state.place(MediaInfo::probe(m_colors), -1, -1, 0, 0, 3, false, true, false);
+        state.place(MediaInfo::probe(m_tone), -1, -1, 0, 0, 3, false);
+        state.place(MediaInfo::probe(narration), -1, -1, 0, 0, 4, false);
+        QVERIFY(!state.setTrackFlag(0, "description", true)); // audio tracks only
+        QVERIFY(state.setTrackFlag(4, "description", true));
+        QVERIFY(TimelineState::fromJson(state.toJson()).tracks[4].description); // saved
+        state.setWorkArea(0, 30);
+        const QString out = m_media.filePath("described.mp4");
+        QString error;
+        Exporter::Settings settings;
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY2(Exporter::run(single(state), 0, 30, out, "h264", [](double) { return true; }, &error, false, {}, nullptr, settings),
+                 qPrintable(error));
+        const qint64 describedMs = timer.elapsed();
+        QProcess probe;
+        probe.start("ffprobe", {"-v", "error", "-select_streams", "a", "-show_entries",
+                                "stream=index:stream_disposition=descriptions,visual_impaired:stream_tags=title,handler_name", "-of", "csv=p=0", out});
+        probe.waitForFinished(10'000);
+        const QStringList streams = QString::fromUtf8(probe.readAllStandardOutput()).split('\n', Qt::SkipEmptyParts);
+        QCOMPARE(streams.size(), 2);
+        QVERIFY2(streams[0].startsWith("1,0,0"), qPrintable(streams[0]));
+        QVERIFY2(streams[1].startsWith("2,1,1") && streams[1].contains("Audio Description"), qPrintable(streams[1]));
+        // The narration is only in the described stream: its 440 Hz band.
+        auto band = [&](int stream) {
+            QProcess f;
+            f.start("ffmpeg", {"-v", "info", "-i", out, "-map", QString("0:a:%1").arg(stream), "-af", "bandpass=f=440:width_type=q:w=8,volumedetect",
+                               "-f", "null", "-"});
+            f.waitForFinished(20'000);
+            const QRegularExpressionMatch m = QRegularExpression("mean_volume: (-?[0-9.]+) dB").match(QString::fromUtf8(f.readAllStandardError()));
+            return m.hasMatch() ? m.captured(1).toDouble() : 0.0;
+        };
+        const double mainBand = band(0), describedBand = band(1);
+        QVERIFY2(describedBand - mainBand > 20, qPrintable(QString("%1 %2").arg(mainBand).arg(describedBand)));
+
+        // Off: one stream, the narration mixed in.
+        settings.audioDescription = false;
+        timer.restart();
+        QVERIFY(Exporter::run(single(state), 0, 30, out, "h264", [](double) { return true; }, &error, false, {}, nullptr, settings));
+        const qint64 plainMs = timer.elapsed();
+        probe.start("ffprobe", {"-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", out});
+        probe.waitForFinished(10'000);
+        QCOMPARE(QString::fromUtf8(probe.readAllStandardOutput()).split('\n', Qt::SkipEmptyParts).size(), 1);
+        QVERIFY(band(0) - mainBand > 20);
+        qInfo("1 s export: %lld ms with the described stream, %lld ms without", describedMs, plainMs);
+    }
+
     void exportsAFile()
     {
         if (m_colors.isEmpty())

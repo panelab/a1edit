@@ -276,7 +276,7 @@ const std::vector<Field> &fields()
         {"tuneSeconds", &S::tuneSeconds}, {"videoLimiter", &S::videoLimiter}, {"limiterLevel", &S::limiterLevel},
         {"toneMapping", &S::toneMapping}, {"sdrConform", &S::sdrConform}, {"sdrBrightness", &S::sdrBrightness},
         {"sdrContrast", &S::sdrContrast}, {"sdrKnee", &S::sdrKnee},
-        {"loudness", &S::loudness}, {"loudnessTarget", &S::loudnessTarget}, {"loudnessTolerance", &S::loudnessTolerance},
+        {"audioDescription", &S::audioDescription}, {"loudness", &S::loudness}, {"loudnessTarget", &S::loudnessTarget}, {"loudnessTolerance", &S::loudnessTolerance},
         {"truePeak", &S::truePeak}, {"metadata", &S::metadata}, {"title", &S::title}, {"author", &S::author},
         {"copyright", &S::copyright}, {"description", &S::description}, {"markers", &S::markers},
         {"startTimecode", &S::startTimecode}, {"usePreviews", &S::usePreviews}, {"useProxies", &S::useProxies},
@@ -1811,7 +1811,10 @@ int Exporter::smartEncode(const SequenceSet &scene, qint64 from, qint64 to, cons
                        && s.captions != "burn" && !(s.captions == "keep" && state->showCaptions && !state->captions.isEmpty())
                        && (!s.markers || state->markers.isEmpty())
                        && (!s.effects || (s.lut.isEmpty() && s.imageOverlay.isEmpty() && s.nameOverlay.isEmpty() && !s.timecodeOverlay
-                                          && !s.videoLimiter && s.toneMapping.isEmpty() && !s.sdrConform && !s.loudness));
+                                          && !s.videoLimiter && s.toneMapping.isEmpty() && !s.sdrConform && !s.loudness))
+                       // An audio description stream is mixed by the full encode.
+                       && !(s.audioDescription && std::any_of(state->tracks.cbegin(), state->tracks.cend(),
+                                                              [](const Track &t) { return !t.video && t.description; }));
     if (!plain)
         return -1;
     const QString wantProfile = probedProfile(preset, s), wantFormat = pixelFormat(preset, s, false);
@@ -2052,6 +2055,33 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
             }
     }
 
+    const QString ext = preset->extension;
+    QString muxer = ext == "mov" ? "mov" : ext == "webm" ? "webm" : ext == "gif" ? "gif" : ext == "wav" ? "wav"
+                  : ext == "mp3" ? "mp3" : ext == "m4a" ? "ipod" : ext == "mxf" ? "mxf" : ext == "m2ts" ? "mpegts"
+                  : ext == "wmv" ? "asf" : ext == "aif" ? "aiff" : presetId == "mpeg2_dvd" ? "dvd"
+                  : ext == "mpg" ? "mpeg" : preset->kind == "image" ? "image2" : "mp4";
+    const QStringList muxers = Exporter::capabilitiesOf(presetId).value("muxers").toStringList();
+    if (muxers.contains(settings.muxer) && settings.muxer != "none")
+        muxer = settings.muxer == "ts" ? "mpegts" : settings.muxer;
+    if (muxer == "mp4" && settings.compatibility == "3gpp")
+        muxer = "3gp";
+    const bool separate = settings.muxer == "none" && muxers.contains("none");
+    const bool card = presetId == "p2";
+
+    // Audio description: tracks flagged as such leave the main mix and the
+    // full mix goes out as a second stream, in containers that carry one.
+    const bool describe = settings.audioDescription && preset->kind != "audio" && preset->kind != "image" && presetId != "gif"
+                          && !separate && !card && QStringList{"mp4", "mov", "matroska", "mpegts", "mxf", "webm"}.contains(muxer)
+                          && std::any_of(state.tracks.cbegin(), state.tracks.cend(), [](const Track &t) { return !t.video && t.description; });
+    SequenceSet mainScene = scene;
+    if (describe)
+        for (Track &t : mainScene.sequences[mainScene.root].tracks)
+            if (!t.video && t.description)
+                t.muted = true;
+    QTemporaryFile describedAudio(QDir::tempPath() + "/a1edit-described-XXXXXX.raw");
+    if (describe && !describedAudio.open())
+        return fail(tr("Can't write the temporary audio file: %1").arg(describedAudio.errorString()));
+
     // Audio first, mixed to a temporary file the encoder reads alongside the
     // piped video.
     QTemporaryFile audio(QDir::tempPath() + "/a1edit-audio-XXXXXX.raw");
@@ -2070,16 +2100,26 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         std::vector<qint16> pcm(size_t(kChunk) * rawChannels);
         for (qint64 at = first; at < last; at += kChunk) {
             const int count = int(qMin<qint64>(kChunk, last - at));
-            compositor.mixAudio(scene, at, count, mix.data(), nullptr, rawChannels);
+            const qint64 bytes = qint64(count) * rawChannels * 2;
+            if (describe) {
+                // The described mix: every track, the narration included.
+                compositor.mixAudio(scene, at, count, mix.data(), nullptr, rawChannels);
+                for (int i = 0; i < count * rawChannels; ++i)
+                    pcm[i] = qint16(std::lround(std::clamp(mix[i], -1.0f, 1.0f) * 32767));
+                if (describedAudio.write(reinterpret_cast<const char *>(pcm.data()), bytes) != bytes)
+                    return fail(tr("Can't write the temporary audio file: %1").arg(describedAudio.errorString()));
+            }
+            compositor.mixAudio(describe ? mainScene : scene, at, count, mix.data(), nullptr, rawChannels);
             for (int i = 0; i < count * rawChannels; ++i)
                 pcm[i] = qint16(std::lround(std::clamp(mix[i], -1.0f, 1.0f) * 32767));
-            const qint64 bytes = qint64(count) * rawChannels * 2;
             if (audio.write(reinterpret_cast<const char *>(pcm.data()), bytes) != bytes)
                 return fail(tr("Can't write the temporary audio file: %1").arg(audio.errorString()));
             if (!progress(0.1 * double(at - first) / qMax<qint64>(1, last - first)))
                 return fail(tr("Export canceled."));
         }
         audio.flush();
+        if (describe)
+            describedAudio.flush();
     }
     const bool audioOnly = preset->kind == "audio";
     const bool imageSequence = preset->kind == "image";
@@ -2146,18 +2186,6 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
             return fail(tr("Couldn't create %1.").arg(partialFolder));
     }
     const QString output = imageSequence ? QDir(partialFolder).filePath(target.completeBaseName() + "_%05d." + preset->extension) : partial;
-    const QString ext = preset->extension;
-    QString muxer = ext == "mov" ? "mov" : ext == "webm" ? "webm" : ext == "gif" ? "gif" : ext == "wav" ? "wav"
-                  : ext == "mp3" ? "mp3" : ext == "m4a" ? "ipod" : ext == "mxf" ? "mxf" : ext == "m2ts" ? "mpegts"
-                  : ext == "wmv" ? "asf" : ext == "aif" ? "aiff" : presetId == "mpeg2_dvd" ? "dvd"
-                  : ext == "mpg" ? "mpeg" : imageSequence ? "image2" : "mp4";
-    const QStringList muxers = Exporter::capabilitiesOf(presetId).value("muxers").toStringList();
-    if (muxers.contains(settings.muxer) && settings.muxer != "none")
-        muxer = settings.muxer == "ts" ? "mpegts" : settings.muxer;
-    if (muxer == "mp4" && settings.compatibility == "3gpp")
-        muxer = "3gp";
-    const bool separate = settings.muxer == "none" && muxers.contains("none");
-    const bool card = presetId == "p2";
     const QString clipName = p2::clipName(target.completeBaseName());
     const int cardChannels = qBound(1, settings.channels, 2);
 
@@ -2252,6 +2280,10 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         a += {"-f", "s16le", "-ar", QString::number(state.sampleRate()), "-ac", QString::number(settings.channels > 2 ? settings.channels : 2), "-i", audio.fileName()};
         if (withSides)
             a += sideInputs;
+        // Last, so the side inputs keep their numbers.
+        if (withSides && describe)
+            a += {"-f", "s16le", "-ar", QString::number(state.sampleRate()), "-ac", QString::number(settings.channels > 2 ? settings.channels : 2),
+                  "-i", describedAudio.fileName()};
         return a;
     };
     auto videoMap = [&](QStringList &a) {
@@ -2329,6 +2361,12 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                     a += {"-map", QString("%1:s").arg(next), "-c:s", subtitleCodec, "-metadata:s:s:0", "language=eng"};
                 }
                 ++next;
+            }
+            if (describe && hasAudio) {
+                a += {"-map", QString("%1:a").arg(audioInput + 1 + sideMaps.size()), "-disposition:a:1", "descriptions+visual_impaired",
+                      // The track's name: title in Matroska and TS, the handler
+                      // name in MP4 and QuickTime.
+                      "-metadata:s:a:1", "title=" + tr("Audio Description"), "-metadata:s:a:1", "handler_name=" + tr("Audio Description")};
             }
             if (settings.metadata == "none")
                 a += {"-map_metadata", "-1", "-fflags", "+bitexact"};
