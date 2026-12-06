@@ -334,7 +334,7 @@ Item {
         }
         if (item.transition)
             timeline.addTransition(program.position, item.video, !item.video, item.type,
-                                   Ui.transitionFrames(item.video))
+                                   Ui.transitionFrames(item.video), false) // the playhead's cut
         else if (timeline.selection.length > 0) {
             timeline.addEffect(timeline.selection, item.type)
             Ui.effectControlsRequested()

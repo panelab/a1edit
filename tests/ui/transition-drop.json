@@ -1,0 +1,56 @@
+[
+ {
+  "wait": 1500
+ },
+ {
+  "eval": "Ui.showPanel('effects'); effectsPanel.filter = 'Cross Dissolve'; ''"
+ },
+ {
+  "wait": 700
+ },
+ {
+  "eval": "const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const rows = all(effectsPanel, o => o.modelData !== undefined && o.modelData && o.modelData.type === 'dissolve' && o.modelData.transition && o.visible && o.height > 0, []); const row = rows[0]; const p = row.mapToItem(null, row.width / 3, row.height / 2); const v1 = timeline.clipAt(timeline.videoTarget, 30); const items = all(timelinePanel, o => o.clipId === v1 && o.applyCutTransitions !== undefined, []); const clip = items[0]; const q = clip.mapToItem(null, clip.width - 4, clip.height / 2); Ui.transitionClipboard = { from: [Math.round(p.x), Math.round(p.y)], to: [Math.round(q.x), Math.round(q.y)], v1: v1 }; 'rows ' + rows.length + ' from ' + Ui.transitionClipboard.from + ' to ' + Ui.transitionClipboard.to"
+ },
+ {
+  "press": "Ui.transitionClipboard.from"
+ },
+ {
+  "move": "[Ui.transitionClipboard.from[0] + 10, Ui.transitionClipboard.from[1] + 4]"
+ },
+ {
+  "move": "[Ui.transitionClipboard.from[0] + 40, Ui.transitionClipboard.from[1] + 20]"
+ },
+ {
+  "move": "[(Ui.transitionClipboard.from[0] + Ui.transitionClipboard.to[0]) / 2, (Ui.transitionClipboard.from[1] + Ui.transitionClipboard.to[1]) / 2]"
+ },
+ {
+  "move": "[Ui.transitionClipboard.to[0] - 10, Ui.transitionClipboard.to[1]]"
+ },
+ {
+  "move": "Ui.transitionClipboard.to"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "(() => { const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; return all(timelinePanel, o => o.objectName === 'transitionDropHint' && o.visible, []).length === 1 })()",
+  "note": "dragging a transition over a cut outlines where it will land"
+ },
+ {
+  "release": "Ui.transitionClipboard.to"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "timeline.clip(Ui.transitionClipboard.v1).transOut > 0 && timeline.clip(Ui.transitionClipboard.v1).transOutType === 'dissolve'",
+  "note": "dropping Cross Dissolve from Effects on the cut applies it there"
+ },
+ {
+  "check": "(() => { const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; return all(timelinePanel, o => o.objectName === 'transitionDropHint' && o.visible, []).length === 0 })()",
+  "note": "and the outline goes"
+ },
+ {
+  "quit": 0
+ }
+]
