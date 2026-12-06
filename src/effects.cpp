@@ -1179,7 +1179,10 @@ static QVector<EffectDef> builtinCatalog()
                    {"preroll", tr("Preroll"), 0, 0, 600, 1, 0, tr(" frames"), {}, false},
                    {"postroll", tr("Postroll"), 0, 0, 600, 1, 0, tr(" frames"), {}, false},
                    {"easeIn", tr("Ease In"), 0, 0, 600, 1, 0, tr(" frames"), {}, false},
-                   {"easeOut", tr("Ease Out"), 0, 0, 600, 1, 0, tr(" frames"), {}, false}}, {}});
+                   {"easeOut", tr("Ease Out"), 0, 0, 600, 1, 0, tr(" frames"), {}, false},
+                   // Soften: the roll fades in and out over this much of the
+                   // frame at the edges it enters and leaves by.
+                   {"soften", tr("Soften"), 0, 0, 50, 0.5, 1, " %", {}, false}}, {}});
         d.append({"levels", tr("Levels"), "Video Effects/Adjust", true, false,
                   {{"inBlack", tr("Input Black Level"), 0, 0, 255, 1, 0, ""},
                    {"inWhite", tr("Input White Level"), 255, 0, 255, 1, 0, ""},

@@ -892,6 +892,11 @@ public:
     // layer to the video frame, several to their combined box) and
     // "distributeH", "distributeV" (three or more, even gaps).
     Q_INVOKABLE bool alignLayers(int id, const QVariantList &indexes, const QString &how, qint64 frame);
+    // A credit roll's speed in sequence pixels a second (its distance over
+    // the time between preroll and postroll), 0 without a roll; setting it
+    // changes the graphic's length.
+    Q_INVOKABLE double rollSpeed(int id) const;
+    Q_INVOKABLE bool setRollSpeed(int id, double pixelsPerSecond);
     Q_INVOKABLE QStringList fontsInUse() const;
     // Replace Fonts in Projects: every text layer and caption style using
     // `from`, in every sequence, as one undo step. Returns how many.

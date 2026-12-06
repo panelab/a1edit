@@ -976,24 +976,27 @@ QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVec
 
 }
 
-QPointF Compositor::rollOffset(const Clip &clip, double framesIn, double time, QSizeF frame)
+// The roll's start and end offsets along its direction; false without one.
+static bool rollSpan(const Clip &clip, double time, QSizeF frame, double *fromOut, double *toOut);
+
+static bool rollSpan(const Clip &clip, double time, QSizeF frame, double *fromOut, double *toOut)
 {
     const Effect *roll = clip.effect("roll");
     if (!roll || !roll->enabled)
-        return {};
+        return false;
     // The graphic's extent in the frame: every layer's box, transformed.
     QRectF content;
-    for (const Effect &e : pinLayers(clip.effects, time, frame)) {
+    for (const Effect &e : Compositor::pinLayers(clip.effects, time, frame)) {
         if (!e.enabled || !effects::isLayer(e.type))
             continue;
         QTransform t;
         t.translate(frame.width() / 2 + e.param("x", time), frame.height() / 2 + e.param("y", time));
         t.rotate(e.param("rotation", time));
         t.scale(e.param("scale", time) / 100.0, e.param("scale", time) / 100.0);
-        content = content.united(t.mapRect(layerBox(e, time)));
+        content = content.united(t.mapRect(Compositor::layerBox(e, time)));
     }
     if (content.isEmpty())
-        return {};
+        return false;
     const int mode = int(roll->param("mode", 0));
     const bool startOff = roll->param("startOff", 0) >= 0.5, endOff = roll->param("endOff", 0) >= 0.5;
     double from = 0, to = 0;
@@ -1007,6 +1010,24 @@ QPointF Compositor::rollOffset(const Clip &clip, double framesIn, double time, Q
         from = startOff ? -content.right() : 0;
         to = endOff ? frame.width() - content.left() : std::max(0.0, -content.left());
     }
+    *fromOut = from;
+    *toOut = to;
+    return true;
+}
+
+double Compositor::rollDistance(const Clip &clip, double time, QSizeF frame)
+{
+    double from = 0, to = 0;
+    return rollSpan(clip, time, frame, &from, &to) ? std::abs(to - from) : 0;
+}
+
+QPointF Compositor::rollOffset(const Clip &clip, double framesIn, double time, QSizeF frame)
+{
+    const Effect *roll = clip.effect("roll");
+    double from = 0, to = 0;
+    if (!roll || !roll->enabled || !rollSpan(clip, time, frame, &from, &to))
+        return {};
+    const int mode = int(roll->param("mode", 0));
     const double preroll = roll->param("preroll", 0), postroll = roll->param("postroll", 0);
     const double travel = std::max(1.0, clip.duration - preroll - postroll);
     double u = std::clamp((framesIn - preroll) / travel, 0.0, 1.0);
@@ -2336,6 +2357,20 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 layer.maskPoints = mask.points;
                 layer.maskHandles = mask.handles;
                 layer.maskMore = std::move(mask.more);
+            }
+            // Roll Soften: a feathered box over the frame (not the moving
+            // graphic), so the roll fades at the edges it crosses.
+            if (const Effect *roll = clip.kind == "title" ? clip.effect("roll") : nullptr;
+                roll && roll->enabled && layer.maskShape == 0 && roll->param("soften", time) > 0) {
+                const QPointF off = rollOffset(clip, frame - clip.start, time, QSizeF(W, H));
+                const bool vertical = int(roll->param("mode", 0)) == 0;
+                const double span = vertical ? H : W;
+                const double soft = std::clamp(roll->param("soften", time) / 100, 0.0, 0.5) * span;
+                const QPointF center(0.5 - off.x() / W, 0.5 - off.y() / H);
+                const QSizeF size = vertical ? QSizeF(4, (H - soft) / H) : QSizeF((W - soft) / W, 4);
+                layer.maskShape = 2;
+                layer.maskRect = QRectF(center.x() - size.width() / 2, center.y() - size.height() / 2, size.width(), size.height());
+                layer.maskFeather = soft * layer.size.height() / H;
             }
             layer.size *= edge.zoom;
             if (const int matteTrack = matteTrackOf(clip, time); matteTrack >= 0) {

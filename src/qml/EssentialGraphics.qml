@@ -747,6 +747,29 @@ Item {
                     onToggled: timeline.setParam(panel.graphicId, parent.host.rollIndex, "endOff", checked ? 1 : 0, program.position)
                 }
             }
+            // Speed (pixels a second; setting it sets the graphic's length) and Soften.
+            RowLayout {
+                readonly property var host: rollRow
+                visible: panel.graphicId !== 0 && rollRow.roll !== null
+                spacing: 8
+                Text { text: qsTr("Speed"); color: Style.textDim; font.pixelSize: Style.small }
+                HotNumber {
+                    objectName: "rollSpeed"
+                    Layout.preferredWidth: 80
+                    // Re-read when the graphic changes (panel.graphic is its clip map).
+                    value: { panel.graphic; return parent.visible ? Math.round(timeline.rollSpeed(panel.graphicId)) : 0 }
+                    from: 1; to: 20000; decimals: 0; suffix: qsTr(" px/s")
+                    onEdited: (v) => timeline.setRollSpeed(panel.graphicId, v)
+                }
+                Text { text: qsTr("Soften"); color: Style.textDim; font.pixelSize: Style.small }
+                HotNumber {
+                    objectName: "rollSoften"
+                    Layout.preferredWidth: 64
+                    value: parent.host ? parent.host.value("soften") : 0
+                    from: 0; to: 50; decimals: 1; suffix: " %"
+                    onEdited: (v) => timeline.setParam(panel.graphicId, parent.host.rollIndex, "soften", v, program.position)
+                }
+            }
             Item { Layout.fillHeight: true }
         }
     }

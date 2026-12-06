@@ -589,3 +589,28 @@ bool Timeline::renameLayerGroup(int id, const QString &from, const QString &to)
                 e.strings["group"] = name;
     });
 }
+
+double Timeline::rollSpeed(int id) const
+{
+    const Clip *clip = m_state.find(id);
+    const Effect *roll = clip ? clip->effect("roll") : nullptr;
+    if (!roll)
+        return 0;
+    const double distance = Compositor::rollDistance(*clip, 0, QSizeF(m_state.width, m_state.height));
+    const double travel = clip->duration - roll->param("preroll", 0) - roll->param("postroll", 0);
+    return travel > 0 ? distance / (travel / m_state.fps()) : 0;
+}
+
+bool Timeline::setRollSpeed(int id, double pixelsPerSecond)
+{
+    const Clip *clip = m_state.find(id);
+    const Effect *roll = clip ? clip->effect("roll") : nullptr;
+    if (!roll || pixelsPerSecond <= 0)
+        return false;
+    const double distance = Compositor::rollDistance(*clip, 0, QSizeF(m_state.width, m_state.height));
+    if (distance <= 0)
+        return false;
+    const qint64 travel = std::max<qint64>(1, std::llround(distance / pixelsPerSecond * m_state.fps()));
+    const qint64 wanted = travel + qint64(roll->param("preroll", 0)) + qint64(roll->param("postroll", 0));
+    return wanted != clip->duration && trimClip(id, false, wanted - clip->duration, false);
+}

@@ -268,6 +268,9 @@ public:
     // Where Roll/Crawl puts a graphic at `frame` (sequence frames into the
     // clip): an offset in sequence pixels.
     static QPointF rollOffset(const Clip &clip, double framesIn, double time, QSizeF frame);
+    // How far the roll travels from start to end, in sequence pixels (0
+    // with no roll or nothing to roll).
+    static double rollDistance(const Clip &clip, double time, QSizeF frame);
 
     // Software rendering of a layer list, for machines without a usable GPU
     // and for thumbnails of nested sequences.
