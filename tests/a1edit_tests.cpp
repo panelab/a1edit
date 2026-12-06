@@ -21818,6 +21818,25 @@ private slots:
         for (const QVariant &v : timeline.sequences())
             named = named || (v.toMap().value("id").toInt() == made && v.toMap().value("name").toString() == "Rough");
         QVERIFY(named);
+        // Copy and Paste of transcript text: the clips under the words go
+        // back in at a frame as a ripple insert on every track.
+        timeline.openSequence(source);
+        QVERIFY(!timeline.hasRangeClipboard());
+        QCOMPARE(timeline.pasteSequenceRanges(0), false);
+        QCOMPARE(timeline.copySequenceRanges({QVariant(QVariantList{100, 150})}), 2);
+        QVERIFY(timeline.hasRangeClipboard());
+        QCOMPARE(timeline.state().clips, before); // copying changes nothing
+        const int undoBefore = timeline.historyIndex();
+        QVERIFY(timeline.pasteSequenceRanges(0));
+        QCOMPARE(timeline.historyIndex(), undoBefore + 1);
+        QCOMPARE(timeline.state().duration(), 350);
+        int pasted = 0;
+        for (const Clip &c : timeline.state().clips)
+            if (c.start == 0 && c.duration == 50 && c.in == 100)
+                ++pasted;
+        QCOMPARE(pasted, 2);
+        timeline.undo();
+        QCOMPARE(timeline.state().clips, before);
         // 100 picks over 500 clips stay quick.
         Timeline big;
         big.setSequenceFormat(1920, 1080, 30, 1);
