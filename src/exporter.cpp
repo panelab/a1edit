@@ -2192,11 +2192,12 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
             return smart == 1;
     }
 
-    // Warp Stabilizer and Optical Flow renders the range needs are made
-    // first, so the export never carries a half-done clip. A second round
-    // catches Optical Flow on stabilized clips, which reads the first's result.
+    // Warp Stabilizer, Pixel Motion Blur and Optical Flow renders the range
+    // needs are made first, so the export never carries a half-done clip.
+    // Each reads the one before it (stabilized, then blurred, then
+    // retimed), so a later round finds what the earlier one made possible.
     if (preset->kind != "audio") {
-        for (int round = 0; round < 2; ++round)
+        for (int round = 0; round < 3; ++round)
             for (const MediaJob &job : Compositor::missingJobs(scene, from, to)) {
                 QString jobError;
                 if (!MediaJobs::runNow(job, [&](double) { return progress(0); }, &jobError)) {

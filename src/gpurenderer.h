@@ -70,6 +70,10 @@ private:
     struct Draw {
         QRhiBuffer *uniforms = nullptr;
         QRhiShaderResourceBindings *bindings = nullptr;
+        // Puppet's mesh for this draw (gpurenderer_fx.cpp), made on first
+        // use and kept, grown when a mesh needs more.
+        QRhiBuffer *meshVertices = nullptr;
+        QRhiBuffer *meshIndices = nullptr;
     };
     struct alignas(16) Uniforms {
         float mvp[16];
@@ -154,6 +158,7 @@ private:
     QShader m_fxVertex;
     QShader m_fxFragment;
     QShader m_fxModernFragment; // modernfx.frag, for pass kinds 100 and up (fx_modern.h)
+    QShader m_puppetVertex;     // puppet.vert: Puppet's mesh, with layerfx.frag
     QHash<QByteArray, QRhiGraphicsPipeline *> m_fxPipelines;
 
     QRhi *m_rhi;

@@ -14,6 +14,8 @@ struct Clip;
 struct ColorLut;
 struct FrameLayers;
 struct Effect;
+struct Layer;
+namespace puppet { struct Warp; }
 
 // Layer effects that work on the whole picture after its source pass:
 // Corner Pin, Magnify, Offset, Spherize, Turbulent Displace, Twirl, Wave
@@ -25,6 +27,9 @@ struct Effect;
 // clip's effect order by shaders/layerfx.frag on the GPU and by apply()
 // here on the CPU, with the same math.
 namespace layerfx {
+
+// Puppet's pass (fx_puppet.h): the layer drawn through a deformed mesh.
+constexpr int kPuppetKind = 37;
 
 struct Pass {
     int kind = 0;
@@ -60,6 +65,9 @@ struct Pass {
     // with its HSL and Luminance masks in order.
     std::shared_ptr<const ColorLut> lut;
     QVector<Mask> channels;
+    // Puppet: the mesh to draw the layer through, instead of a pass over
+    // every pixel.
+    std::shared_ptr<const puppet::Warp> warp;
 };
 
 // The mask's coverage at `size` pixels, 0..255 (Grayscale8), inverted and
@@ -94,6 +102,8 @@ struct Context {
     const Clip *clip = nullptr;
     double fps = 30;
     bool background = true; // analyses run in the background (monitors), or now (export)
+    // The layer as built so far (its picture, for Puppet's mesh), or null.
+    const Layer *layer = nullptr;
 };
 
 bool handles(const QString &type);

@@ -8,6 +8,7 @@
 #include "commandregistry.h"
 #include "compositor.h"
 #include "effects.h"
+#include "fx_puppet.h"
 #include "exporter.h"
 #include "facefind.h"
 #include "mediainfo.h"
@@ -802,6 +803,36 @@ void registerEdits(Registry &r)
                return QJsonObject{{"clip", id}, {"effect", index}, {"param", call.string("param")}, {"frame", double(frame)}};
            }});
 
+    r.add({"puppet.addPin", "Add a Puppet pin",
+           "Puts a pin on a Puppet effect where it should hold the picture (frame pixels), keyed at `frame`. Move it later "
+           "with effect_setParam on pin<N>X / pin<N>Y at another frame (each move keys there). Returns the pin's number N.",
+           {arg("clip", "integer", "Clip id"), arg("effect", "integer", "Index of the Puppet effect"), arg("x", "number", "X, frame pixels"),
+            arg("y", "number", "Y, frame pixels"), opt("frame", "integer", "Sequence frame", -1)},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const Clip *c = timeline->state().find(int(call.integer("clip")));
+               if (!c)
+                   return failed(call, "no such clip");
+               const qint64 frame = call.integer("frame") >= 0 ? call.integer("frame") : c->start;
+               const int slot = timeline->addPuppetPin(c->id, int(call.integer("effect")), call.number("x"), call.number("y"), frame);
+               if (!slot)
+                   return failed(call, "no pin added (not a Puppet effect, or all 32 pins in use)");
+               return QJsonObject{{"pin", slot}, {"xParam", puppet::pinKey(slot, "X")}, {"yParam", puppet::pinKey(slot, "Y")}};
+           }});
+
+    r.add({"puppet.removePin", "Remove a Puppet pin", "Takes pin N off a Puppet effect, with its keyframes.",
+           {arg("clip", "integer", "Clip id"), arg("effect", "integer", "Index of the Puppet effect"), arg("pin", "integer", "Pin number")},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               if (!timeline->removePuppetPin(int(call.integer("clip")), int(call.integer("effect")), int(call.integer("pin"))))
+                   return failed(call, "no such pin");
+               return true;
+           }});
+
     r.add({"preset.apply", "Apply a preset", "Applies an effect preset (a path from preset_list) to clips.",
            {arg("preset", "string", "Preset path"), list("clips", "integer", "Clip ids")}, Edits, [](Call &call) -> QJsonValue {
                if (!need(call, call.context.presets, "the preset library"))
@@ -1178,7 +1209,8 @@ void registerApp(Registry &r)
 
     r.add({"job.start", "Start a background job",
            "Starts long analysis in the background and returns a job id to poll with job_status: transcribe (scope: sequence, "
-           "selection, inout or bin), silences, export; matte (clip, mode subject|plate|key, frame, points [{x, y, include}] in "
+           "selection, inout or bin), silences, export; renders (inOut: makes the Warp Stabilizer, Pixel Motion Blur, Optical "
+           "Flow and Morph Cut renders the sequence plays from, which export also makes first); matte (clip, mode subject|plate|key, frame, points [{x, y, include}] in "
            "frame fractions: Remove Background, analyzed through the clip), autozoom (clip, from clicks|motion, scale) and "
            "track (clip, target, frame, x, y in sequence pixels; or face: true for the auto face blur).",
            {arg("kind", "string", "What to run", jobs::kinds()), opt("args", "object", "Arguments for it", QJsonObject())}, Reads,
