@@ -130,6 +130,14 @@ public:
 
     const TimelineState &state() const { return m_state; }
     SequenceSet scene() const;
+    // Pixel Motion Blur's status line in Effect Controls for clip `id`:
+    // {state, progress}, state one of off, idle (not asked for yet: the
+    // clip hasn't been shown), stabilizing (waits for Warp Stabilizer),
+    // waiting (queued, or letting a setting rest), rendering, ready, failed.
+    Q_INVOKABLE QVariantMap pixelBlurStatus(int id) const;
+    // Render Now: starts clip `id`'s render (or what it waits for) without
+    // waiting, retrying one that failed or was stopped.
+    Q_INVOKABLE bool renderPixelBlur(int id);
     QVector<SequenceEntry> library() const;
     int activeSequence() const { return m_active; }
     QString activeName() const;
