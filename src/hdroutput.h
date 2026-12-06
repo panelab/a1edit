@@ -60,7 +60,7 @@ private:
 
     QPointer<Player> m_player;
     FrameLayers m_frame;
-#if QT_CONFIG(vulkan)
+#if QT_CONFIG(vulkan) && !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)
     std::unique_ptr<QVulkanInstance> m_vulkan;
 #endif
     std::unique_ptr<QRhi> m_rhi;
