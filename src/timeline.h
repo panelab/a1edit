@@ -1542,7 +1542,8 @@ private:
     QVariantList m_announcedSequences;
     void checkProperties();
     QUndoStack m_undo;
-    std::atomic<int> m_loudnessRequest{0}; // measureLoudnessLater's latest
+    std::atomic<int> m_loudnessRequest{0};
+    std::shared_ptr<std::atomic<int>> m_loudnessLatest = std::make_shared<std::atomic<int>>(0); // measureLoudnessLater's latest
     int m_pluginRevision = 0;
     int m_gesture = 0;        // the press in progress, 0 outside one
     int m_gestureDepth = 0;
@@ -1554,6 +1555,7 @@ private:
     mutable qint64 m_shownDuration = 0;
     mutable quint64 m_durationRevision = ~quint64(0);
     bool anyAnimated(const QVariantList &ids) const;
+    bool refuseReadOnly(); // true (and says so) when the project is read-only
     int rowOfTrack(int track) const; // m_state.displayRow, cached
     mutable QVector<Track> m_rowOfTrackKey;
     mutable QVector<int> m_rowOfTrack;

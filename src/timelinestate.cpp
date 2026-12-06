@@ -2262,8 +2262,19 @@ QList<int> TimelineState::paste(const QVector<Clip> &source, qint64 at, bool ins
             receivers.insert(validTrack(clip.track) && tracks[clip.track].video == clip.video ? clip.track : trackOfKind(clip.video, 999));
         openGap(at, span, receivers);
     }
-    QHash<int, int> links;
+    QHash<int, int> links, groups;
+    // Pasted clips form their own groups (keeping the ids joined them to the
+    // originals', or to an unrelated group in another sequence).
+    int nextGroup = 1;
+    for (const Clip &clip : std::as_const(clips))
+        nextGroup = qMax(nextGroup, clip.group + 1);
     for (Clip clip : source) {
+        if (clip.group) {
+            auto it = groups.find(clip.group);
+            if (it == groups.end())
+                it = groups.insert(clip.group, nextGroup++);
+            clip.group = it.value();
+        }
         // Tracks beyond this sequence fall back to its last track of the kind.
         if (!validTrack(clip.track) || tracks[clip.track].video != clip.video)
             clip.track = trackOfKind(clip.video, 999);
