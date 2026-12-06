@@ -9,7 +9,9 @@
 #include <QPointer>
 #include <QVariantMap>
 
+#include <atomic>
 #include <functional>
+#include <memory>
 
 class Timeline;
 struct Clip;
@@ -68,6 +70,20 @@ void flush();
 QImage finishedMatte(const Request &request, const Effect &effect, double time, qint64 frame, double framePixels, bool run,
                      QColor *backdrop = nullptr);
 
+// Baking (A1 10): the clip's finished cut-out over its analyzed range,
+// written once to a ProRes 4444 file (the picture, the matte as its 16-bit
+// alpha) beside the matte's cache. While the file matches the analysis and
+// the matte controls (Refine, Smoothing, Shift, Choke, Feather, keys too),
+// rendering reads each frame's matte from its alpha instead of refining
+// and smoothing the cuts again; the file is also a cut-out another app can
+// use. Changing either goes back to the live matte until baked again.
+QString bakedFile(const Request &request, const Effect &effect, double framePixels);
+bool isBaked(const Request &request, const Effect &effect, double framePixels);
+// Bakes now on this thread (analyzing first when needed). `progress` gets
+// 0..1 and may stop it; `error` says why it failed.
+bool bake(const Request &request, const Effect &effect, double framePixels, const std::function<bool(double)> &progress = {},
+          QString *error = nullptr);
+
 // The interface's side: picking the subject on the Program Monitor,
 // fix-a-frame strokes, clean plates, the smart key and the analysis'
 // progress. Registered as "matteTool".
@@ -75,11 +91,15 @@ class MatteTool : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(double progress READ progressValue NOTIFY changed)
+    Q_PROPERTY(bool baking READ baking NOTIFY changed)
+    Q_PROPERTY(double bakeProgress READ bakeProgress NOTIFY changed)
 
 public:
     explicit MatteTool(Timeline *timeline, QObject *parent = nullptr);
     bool busy() const { return running() > 0; }
     double progressValue() const { return progress(); }
+    bool baking() const;
+    double bakeProgress() const;
 
     // The clip a click at `frame` works on: the selected clip, else the
     // topmost video clip there.
@@ -101,6 +121,12 @@ public:
     Q_INVOKABLE QVariantMap smartKey(int id, qint64 frame);
     // Starts the clip's analysis now rather than when the monitor needs it.
     Q_INVOKABLE bool analyzeClip(int id);
+    // Bakes the clip's cut-out to ProRes 4444 in the background (see
+    // bgremove::bake); bakeState(id): "none", "baking", "ready", "stale"
+    // (baked, but the matte changed since) or "failed".
+    Q_INVOKABLE bool bakeClip(int id);
+    Q_INVOKABLE QString bakeState(int id) const;
+    Q_INVOKABLE QString bakedPath(int id) const;
     // A point in sequence-frame fractions to the clip's own picture
     // fractions at `frame` (through Motion), {x, y}; empty if off the clip.
     Q_INVOKABLE QVariantMap toClip(int id, qint64 frame, double fx, double fy) const;
@@ -108,9 +134,12 @@ public:
 signals:
     void changed();
     void analyzed();
+    void baked(bool ok, const QString &error);
 
 private:
     QPointer<Timeline> m_timeline;
+    QString m_bakingFile, m_failedFile;
+    std::shared_ptr<std::atomic<double>> m_bakeProgress = std::make_shared<std::atomic<double>>(0);
 };
 
 }

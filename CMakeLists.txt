@@ -60,6 +60,12 @@ endif()
 set(SRC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 file(GLOB A1EDIT_SOURCES CONFIGURE_DEPENDS "${SRC}/*.cpp" "${SRC}/*.h")
 list(REMOVE_ITEM A1EDIT_SOURCES "${SRC}/main.cpp")
+# Objective-C++ for the macOS-only parts (loopback_mac.mm: ScreenCaptureKit).
+if(APPLE)
+    enable_language(OBJCXX)
+    file(GLOB A1EDIT_MM_SOURCES CONFIGURE_DEPENDS "${SRC}/*.mm")
+    list(APPEND A1EDIT_SOURCES ${A1EDIT_MM_SOURCES})
+endif()
 
 # Everything but main.cpp, shared by the app and the test binary.
 add_library(a1edit_core STATIC ${A1EDIT_SOURCES})
@@ -84,6 +90,24 @@ if(UNIX AND NOT APPLE)
     find_package(Qt6 REQUIRED COMPONENTS DBus)
     target_link_libraries(a1edit_core PUBLIC Qt6::DBus)
     target_compile_definitions(a1edit_core PUBLIC A1EDIT_PORTAL)
+    # The X11 global shortcut (globalshortcut.cpp) grabs its key with xcb.
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(XCB QUIET IMPORTED_TARGET xcb)
+        if(XCB_FOUND)
+            target_link_libraries(a1edit_core PUBLIC PkgConfig::XCB)
+            target_compile_definitions(a1edit_core PUBLIC A1EDIT_XCB)
+        endif()
+    endif()
+endif()
+if(WIN32)
+    target_link_libraries(a1edit_core PUBLIC user32 dxgi ole32)
+endif()
+if(APPLE)
+    # ScreenCaptureKit is weak: it exists from macOS 12.3, its audio from 13.
+    target_link_libraries(a1edit_core PUBLIC "-framework Carbon" "-framework CoreGraphics" "-framework ApplicationServices"
+                          "-framework CoreMedia" "-framework Foundation" "-weak_framework ScreenCaptureKit")
+    set_source_files_properties(${A1EDIT_MM_SOURCES} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 endif()
 # Camera RAW SDKs (src/rawsdk.h), each built in when its folder is given.
 set(BRAW_SDK_DIR "$ENV{BRAW_SDK_DIR}" CACHE PATH "Blackmagic RAW SDK folder (with Include/), for .braw")
@@ -205,6 +229,10 @@ if(A1EDIT_TESTS)
     enable_testing()
     qt_add_executable(a1edit_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/a1edit_tests.cpp")
     target_link_libraries(a1edit_tests PRIVATE a1edit_core Qt6::Test)
+    if(MSVC)
+        # One very large test file: more sections than an object holds.
+        target_compile_options(a1edit_tests PRIVATE /bigobj)
+    endif()
     a1edit_add_resources(a1edit_tests)
     add_test(NAME a1edit_tests COMMAND a1edit_tests)
     # No display on CI machines; the tests render on the CPU anyway.

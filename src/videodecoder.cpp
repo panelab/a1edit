@@ -12,6 +12,9 @@
 #include <QTransform>
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <mutex>
+#include <vector>
 #include <cstring>
 
 namespace {
@@ -625,8 +628,14 @@ VideoFramePtr VideoDecoder::normalize()
     }
     const AVPixelFormat format = AVPixelFormat(src->format);
     result->fullRange = src->color_range == AVCOL_RANGE_JPEG || format == AV_PIX_FMT_YUVJ420P;
-    result->transfer = src->color_trc == AVCOL_TRC_SMPTE2084 ? VideoFrame::Pq
-                     : src->color_trc == AVCOL_TRC_ARIB_STD_B67 ? VideoFrame::Hlg : VideoFrame::Sdr;
+    // The frame's own tag, or the stream's where a decoder leaves the frame
+    // untagged (some builds' ProRes decoder does), so HDR isn't read as SDR.
+    AVColorTransferCharacteristic trc = src->color_trc;
+    if (trc == AVCOL_TRC_UNSPECIFIED && m_codec)
+        trc = m_codec->color_trc;
+    if (trc == AVCOL_TRC_UNSPECIFIED && m_format && m_stream >= 0 && m_stream < int(m_format->nb_streams))
+        trc = m_format->streams[m_stream]->codecpar->color_trc;
+    result->transfer = trc == AVCOL_TRC_SMPTE2084 ? VideoFrame::Pq : trc == AVCOL_TRC_ARIB_STD_B67 ? VideoFrame::Hlg : VideoFrame::Sdr;
     // HDR without a matrix tag is Rec. 2020 in practice.
     if (result->transfer != VideoFrame::Sdr && src->colorspace == AVCOL_SPC_UNSPECIFIED)
         result->colorspace = 2020;
@@ -773,6 +782,15 @@ void toSdr(float rgb[3], int transfer, const ToneMap &map)
         for (float &v : l)
             v *= gain;
     }
+    toSdrFromLight(l, map);
+    // Display-referred Rec. 709 (BT.1886, gamma 2.4).
+    for (int i = 0; i < 3; ++i)
+        rgb[i] = std::pow(l[i], 1.0f / 2.4f);
+}
+
+void toSdrFromLight(float l[3], const ToneMap &map)
+{
+    const float kReferenceWhite = std::clamp(colorpipe::options().hdrWhite.load(), 50.0f, 1000.0f);
     // Rec. 2020 primaries to Rec. 709, in linear light.
     float c[3] = {1.6605f * l[0] - 0.5876f * l[1] - 0.0728f * l[2],
                   -0.1246f * l[0] + 1.1329f * l[1] - 0.0083f * l[2],
@@ -826,14 +844,142 @@ void toSdr(float rgb[3], int transfer, const ToneMap &map)
         for (float &v : c)
             v = y + (v - y) * keep;
     }
-    // Display-referred Rec. 709 (BT.1886, gamma 2.4).
     for (int i = 0; i < 3; ++i)
-        rgb[i] = std::pow(std::clamp(c[i], 0.0f, 1.0f), 1.0f / 2.4f);
+        l[i] = std::clamp(c[i], 0.0f, 1.0f);
+}
+
+int workingTransfer(const QString &space)
+{
+    return space == QLatin1String("rec2100pq") ? int(VideoFrame::Pq) : space == QLatin1String("rec2100hlg") ? int(VideoFrame::Hlg) : 0;
+}
+
+namespace {
+float nitsToPq(float nits)
+{
+    constexpr float m1 = 0.1593017578125f, m2 = 78.84375f, c1 = 0.8359375f, c2 = 18.8515625f, c3 = 18.6875f;
+    const float p = std::pow(std::clamp(nits / 10000.0f, 0.0f, 1.0f), m1);
+    return std::pow((c1 + c2 * p) / (1.0f + c3 * p), m2);
+}
+float sceneToHlg(float l)
+{
+    constexpr float a = 0.17883277f, b = 0.28466892f, c = 0.55991073f;
+    l = std::max(l, 0.0f);
+    return l <= 1.0f / 12.0f ? std::sqrt(3.0f * l) : a * std::log(12.0f * l - b) + c;
+}
+}
+
+void encodeHdr(float rgb[3], int transfer)
+{
+    if (transfer == VideoFrame::Pq) {
+        for (int i = 0; i < 3; ++i)
+            rgb[i] = nitsToPq(rgb[i]);
+        return;
+    }
+    // HLG: display light back to scene light through the inverse OOTF of a
+    // 1000 nit display (system gamma 1.2), then the OETF.
+    float d[3] = {std::max(rgb[0], 0.0f) / kPeak, std::max(rgb[1], 0.0f) / kPeak, std::max(rgb[2], 0.0f) / kPeak};
+    const float yd = 0.2627f * d[0] + 0.6780f * d[1] + 0.0593f * d[2];
+    const float gain = yd > 0 ? std::pow(yd, 1.0f / 1.2f - 1.0f) : 0.0f;
+    for (int i = 0; i < 3; ++i)
+        rgb[i] = sceneToHlg(d[i] * gain);
+}
+
+void decodeHdr(float rgb[3], int transfer)
+{
+    if (transfer == VideoFrame::Pq) {
+        for (int i = 0; i < 3; ++i)
+            rgb[i] = pqToNits(rgb[i]);
+        return;
+    }
+    for (int i = 0; i < 3; ++i)
+        rgb[i] = hlgToScene(rgb[i]);
+    const float y = 0.2627f * rgb[0] + 0.6780f * rgb[1] + 0.0593f * rgb[2];
+    const float gain = kPeak * std::pow(std::max(y, 1e-6f), 0.2f);
+    for (int i = 0; i < 3; ++i)
+        rgb[i] *= gain;
+}
+
+void sdrToHdr(float rgb[3], int transfer, float white)
+{
+    // BT.1886 to linear, Rec. 709 primaries to Rec. 2020, white to nits.
+    const float l[3] = {std::pow(std::clamp(rgb[0], 0.0f, 1.0f), 2.4f), std::pow(std::clamp(rgb[1], 0.0f, 1.0f), 2.4f),
+                        std::pow(std::clamp(rgb[2], 0.0f, 1.0f), 2.4f)};
+    rgb[0] = (0.6274f * l[0] + 0.3293f * l[1] + 0.0433f * l[2]) * white;
+    rgb[1] = (0.0691f * l[0] + 0.9195f * l[1] + 0.0114f * l[2]) * white;
+    rgb[2] = (0.0164f * l[0] + 0.0880f * l[1] + 0.8956f * l[2]) * white;
+    encodeHdr(rgb, transfer);
+}
+
+void sdrImageToHdr(uchar *data, qsizetype pixels, int transfer, float white)
+{
+    // A table per channel to linear light; the primaries mix; then a fine
+    // table from linear (0..1 of white) to the signal, interpolated. Made
+    // once per transfer and white, shared by the threads.
+    constexpr int kSteps = 4096;
+    struct Tables {
+        std::vector<float> toLinear, encode;
+        int transfer = -1;
+        float white = 0;
+    };
+    static std::mutex mutex;
+    static std::shared_ptr<const Tables> cached;
+    std::shared_ptr<const Tables> tables;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!cached || cached->transfer != transfer || cached->white != white) {
+            auto made = std::make_shared<Tables>();
+            made->toLinear.resize(65536);
+            for (int i = 0; i < 65536; ++i)
+                made->toLinear[size_t(i)] = std::pow(i / 65535.0f, 2.4f);
+            made->encode.resize(kSteps + 2);
+            for (int i = 0; i <= kSteps + 1; ++i) {
+                // Greys: HLG's inverse OOTF depends on luma, which for a
+                // grey is the level, so this is exact for greys and close
+                // for colors.
+                float v[3] = {white * i / kSteps, white * i / kSteps, white * i / kSteps};
+                encodeHdr(v, transfer);
+                made->encode[size_t(i)] = v[0];
+            }
+            made->transfer = transfer;
+            made->white = white;
+            cached = made;
+        }
+        tables = cached;
+    }
+    const float *toLinear = tables->toLinear.data(), *encode = tables->encode.data();
+    auto signal = [encode](float linear) {
+        const float x = std::clamp(linear, 0.0f, 1.0f) * kSteps;
+        const int i = int(x);
+        const float f = x - float(i);
+        return encode[i] + (encode[i + 1] - encode[i]) * f;
+    };
+    quint16 *all = reinterpret_cast<quint16 *>(data);
+    constexpr int kChunk = 4096;
+    const int chunks = int((pixels + kChunk - 1) / kChunk);
+    parallelFor(chunks, pixels, [&](int begin, int end) {
+        for (qsizetype n = qsizetype(begin) * kChunk, last = std::min(pixels, qsizetype(end) * kChunk); n < last; ++n) {
+            quint16 *p = all + n * 4;
+            const float l0 = toLinear[p[0]], l1 = toLinear[p[1]], l2 = toLinear[p[2]];
+            p[0] = quint16(signal(0.6274f * l0 + 0.3293f * l1 + 0.0433f * l2) * 65535.0f + 0.5f);
+            p[1] = quint16(signal(0.0691f * l0 + 0.9195f * l1 + 0.0114f * l2) * 65535.0f + 0.5f);
+            p[2] = quint16(signal(0.0164f * l0 + 0.0880f * l1 + 0.8956f * l2) * 65535.0f + 0.5f);
+        }
+    });
 }
 
 }
 
 QImage VideoFrame::toImage(QSize maxSize, const hdr::ToneMap &map) const
+{
+    return convertImage(maxSize, map, false);
+}
+
+QImage VideoFrame::toSignal(QSize maxSize) const
+{
+    return convertImage(maxSize, {}, true);
+}
+
+QImage VideoFrame::convertImage(QSize maxSize, const hdr::ToneMap &map, bool signal) const
 {
     if (!frame)
         return {};
@@ -848,16 +994,17 @@ QImage VideoFrame::toImage(QSize maxSize, const hdr::ToneMap &map) const
                                : AV_PIX_FMT_YUV420P;
     // HDR goes through 16-bit R'G'B' so tone mapping starts from the full
     // precision, then down to 8 bits after it.
-    const bool toneMap = transfer != Sdr && format != RGBA;
+    const bool toneMap = !signal && transfer != Sdr && format != RGBA;
+    const bool deepOut = toneMap || signal;
     SwsContext *sws = sws_getContext(width, height, source, scaled.width(), scaled.height(),
-                                     toneMap ? AV_PIX_FMT_RGBA64LE : AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+                                     deepOut ? AV_PIX_FMT_RGBA64LE : AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
     if (!sws)
         return {};
     if (format != RGBA) {
         const int *coefficients = sws_getCoefficients(colorspace == 601 ? SWS_CS_ITU601 : colorspace == 2020 ? SWS_CS_BT2020 : SWS_CS_ITU709);
         sws_setColorspaceDetails(sws, coefficients, fullRange ? 1 : 0, sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
     }
-    QImage image(scaled, toneMap ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
+    QImage image(scaled, deepOut ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
     uint8_t *planes[4] = {image.bits(), nullptr, nullptr, nullptr};
     int strides[4] = {int(image.bytesPerLine()), 0, 0, 0};
     sws_scale(sws, frame->data, frame->linesize, 0, height, planes, strides);

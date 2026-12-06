@@ -1,5 +1,6 @@
 #include "gpurenderer.h"
 
+#include "colorlut.h"
 #include "motionblur.h"
 
 #include <cstring>
@@ -71,6 +72,9 @@ GpuRenderer::Texture *GpuRenderer::motionBlur(QRhiCommandBuffer *cb, const Layer
         }
         put(u.seq, float(viewport.x()), float(viewport.y()), float(viewport.width()), float(viewport.height()));
         put(u.fx8, 0, 0, 0, linear ? 1 : 0);
+        // An HDR sequence's samples go to linear light from its working space.
+        put(u.wipe, float(m_working), 0, 0, 0);
+        put(u.fx9, 0, 1, 0, colorpipe::options().hdrWhite);
         updates->updateDynamicBuffer(draw->uniforms, 0, sizeof(Uniforms), &u);
         bind(draw, source ? source->texture : nullptr);
         draws.append(draw);

@@ -1,0 +1,23 @@
+[
+ { "check": "screenRecorder.backend === 'x11'", "note": "on X11 the recorder captures natively, without GStreamer" },
+ { "eval": "screenRecorder.start({ testSource: true, pickArea: true, countdown: 0, microphone: true, sidecar: true })" },
+ { "wait": 600 },
+ { "check": "screenRecorder.state === 'area' && screenCommands.areaPicker.item && screenCommands.areaPicker.item.visible", "note": "Area shows the picker over the screen first" },
+ { "check": "screenCommands.areaPicker.item.width === screenRecorder.areaScreen.width", "note": "covering that screen" },
+ { "eval": "screenCommands.areaPicker.item.selection = Qt.rect(100, 80, 640, 360)" },
+ { "check": "screenCommands.areaPicker.item.picked", "note": "a dragged rectangle is picked" },
+ { "eval": "screenCommands.areaPicker.item.confirm(false)" },
+ { "wait": 600 },
+ { "check": "screenRecorder.state === 'recording' && !screenCommands.areaPicker.item", "note": "Record Area starts the take and the picker goes" },
+ { "wait": 1500 },
+ { "eval": "screenRecorder.stop()" },
+ { "wait": 8000 },
+ { "check": "screenRecorder.state === 'idle' && timeline.activeName.startsWith('Recording')", "note": "the take lands on its own sequence" },
+ { "check": "timeline.frameWidth === 640 && timeline.frameHeight === 360", "note": "the size of the area" },
+ { "eval": "screenRecorder.start({ testSource: true, pickArea: true, countdown: 3 })" },
+ { "wait": 600 },
+ { "eval": "screenRecorder.cancel()" },
+ { "wait": 300 },
+ { "check": "screenRecorder.state === 'idle' && !screenCommands.areaPicker.item", "note": "cancelling at the picker ends the take and closes it" },
+ { "quit": 0 }
+]

@@ -1926,7 +1926,7 @@ Effect lumetri::withSections(const Effect &e)
                 out.strings[s.key] = s.defaultValue;
     };
     if (off("basicOn"))
-        neutral({"exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temperature", "tint", "saturation", "vibrance"});
+        neutral({"exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temperature", "tint", "saturation", "vibrance", "hdrWhite", "hdrSpecular", "hdrPeak"});
     if (off("creativeOn"))
         neutral({"look", "lookIntensity", "fadedFilm", "creativeSharpen", "creativeVibrance", "creativeSaturation", "shadowTintX",
                  "shadowTintY", "highlightTintX", "highlightTintY", "tintBalance"});

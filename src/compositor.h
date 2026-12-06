@@ -36,6 +36,10 @@ struct ColorParams {
     QColor tintBlack = Qt::black, tintWhite = Qt::white;
     float brightness = 0, gamma = 1, vignette = 0, vignetteMid = 0.5f, vignetteFeather = 0.5f;
     float vignetteRound = 0; // Lumetri Roundness: -1 squarer, 0 the frame's oval, 1 a circle
+    // HDR sequences: Lumetri's HDR White (nits Basic Correction calls white;
+    // 0 without Lumetri: graphics white) and HDR Specular (-100..100).
+    float hdrWhite = 0, hdrSpecular = 0;
+    float hdrPeak = 0; // the brightest the highlights roll off to, in nits (0: no ceiling)
     // Lumetri's Creative, Curves, Wheels and HSL Secondary, applied after
     // the numbers above.
     std::shared_ptr<const ColorLut> lut;
@@ -44,6 +48,8 @@ struct ColorParams {
 // The numbers above (not the table) on one color, as the shader does them:
 // for writing a grade out as a .cube.
 void gradeColor(float &r, float &g, float &b, const ColorParams &c);
+// Lumetri's vignette at (u, v) in 0..1 of the picture: what to scale it by.
+float colorVignette(float u, float v, const ColorParams &c, float aspect);
 
 // Per-pixel work on a layer's source besides color: sharpening, mosaic,
 // flips and chroma keying.
@@ -164,6 +170,16 @@ struct FrameLayers {
     // Composite in Linear Color: the layers mix in linear light (the GPU
     // renderer; the software one mixes as they are).
     bool linear = false;
+    // The sequence's working space (A1 HDR timelines): 0 Rec. 709, or the
+    // HDR transfer its layers composite in (VideoFrame::Pq, Hlg), with
+    // Rec. 2020 primaries and SDR white at HDR Graphics White. The GPU
+    // renderer converts every source into it and the result to `output`:
+    // 0 SDR for the monitors (tone-mapped by toneMap), or an HDR transfer
+    // for an HDR export. The software renderer composites in it too, in 16
+    // bits (Compositor::flattenHdr, A1 147).
+    int working = 0;
+    int output = 0;
+    hdr::ToneMap toneMap;
     // Before/After compare (Player): the same frame with the compared
     // effects off, set only while the monitor compares.
     std::shared_ptr<FrameLayers> before;
@@ -271,6 +287,9 @@ public:
     // Software rendering of a layer list, for machines without a usable GPU
     // and for thumbnails of nested sequences.
     static QImage flatten(const FrameLayers &frame, QSize size);
+    // An HDR sequence's frame in its working space, 16 bits a channel
+    // (Format_RGBA64_Premultiplied, A1 147); flatten() tone-maps it to SDR.
+    static QImage flattenHdr(const FrameLayers &frame, QSize size);
     static void grade(QImage &image, const ColorParams &color);
 
     void setOptions(const RenderOptions &options) { m_options = options; }

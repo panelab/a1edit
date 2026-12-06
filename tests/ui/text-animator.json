@@ -1,0 +1,20 @@
+[
+ { "eval": "Ui.showPanel('graphics'); graphicsPanel.tab = 1; program.seek(0); Ui.transitionClipboard = { find: function f(o, n) { if (!o) return null; if (o.objectName === n) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], Array.from(o.data || o.children || [])); for (const c of kids) { const r = f(c, n); if (r && r !== o) return r } return null } }" },
+ { "eval": "const id = timeline.addTitle(0, 'Animated', 90); timeline.selectIds([id])" },
+ { "wait": 300 },
+ { "eval": "graphicsPanel.pickLayer(timeline.clip(graphicsPanel.graphicId).effects.find(e => e.type === 'text').index, false)" },
+ { "wait": 200 },
+ { "check": "graphicsPanel.textPicked && !graphicsPanel.animated && graphicsPanel.animatorPresets.length >= 10", "note": "a text layer starts without an animator; the presets are listed" },
+ { "check": "Ui.transitionClipboard.find(graphicsPanel, 'textAnimator').visible && Ui.transitionClipboard.find(graphicsPanel, 'textAnimator').count === graphicsPanel.animatorPresets.length + 1", "note": "the Animate In menu shows every preset" },
+ { "eval": "program.seek(15); graphicsPanel.applyAnimator(1 + graphicsPanel.animatorPresets.findIndex(p => p.id === 'typewriter'))" },
+ { "wait": 200 },
+ { "check": "graphicsPanel.animated && (graphicsPanel.currentLayer.params.find(p => p.key === 'animStart') || {}).animated", "note": "Typewriter turns the animator on and keys its range" },
+ { "check": "(graphicsPanel.currentLayer.params.find(p => p.key === 'animStart').keys || [])[0].frame === 15", "note": "it starts at the playhead" },
+ { "check": "Ui.transitionClipboard.find(graphicsPanel, 'textAnimator').model[0] === qsTr('Remove Animator')", "note": "the menu offers to remove it" },
+ { "eval": "graphicsPanel.applyAnimator(0)" },
+ { "wait": 200 },
+ { "check": "!graphicsPanel.animated", "note": "Remove Animator switches it off" },
+ { "eval": "timeline.undo()" },
+ { "wait": 200 },
+ { "check": "graphicsPanel.animated", "note": "one undo step brings it back" }
+]

@@ -562,7 +562,29 @@ static QVector<EffectDef> builtinCatalog()
                                                      {"pathOffset", tr("Path Offset"), 50, -1000, 1000, 0.1, 1, " %"},
                                                      {"pathShift", tr("Path Baseline Shift"), 0, -2000, 2000, 1, 0, ""},
                                                      {"pathFlip", tr("Flip Path"), 0, 0, 1, 1, 0, "", {}, false},
-                                                     {"pathPerpendicular", tr("Perpendicular to Path"), 1, 0, 1, 1, 0, "", {}, false}} + appearance,
+                                                     {"pathPerpendicular", tr("Perpendicular to Path"), 1, 0, 1, 1, 0, "", {}, false},
+                                                     // Text animator (textpath.h): a range selector and what
+                                                     // the selected characters take.
+                                                     {"animOn", tr("Text Animator"), 0, 0, 1, 1, 0, "", {}, false},
+                                                     {"animBy", tr("Animate By"), 0, 0, 3, 1, 0, "",
+                                                      {tr("Characters"), tr("Characters Excluding Spaces"), tr("Words"), tr("Lines")}, false},
+                                                     {"animShape", tr("Range Shape"), 0, 0, 5, 1, 0, "",
+                                                      {tr("Square"), tr("Ramp Up"), tr("Ramp Down"), tr("Triangle"), tr("Round"), tr("Smooth")}, false},
+                                                     {"animStart", tr("Range Start"), 0, 0, 100, 0.1, 1, " %"},
+                                                     {"animEnd", tr("Range End"), 100, 0, 100, 0.1, 1, " %"},
+                                                     {"animOffset", tr("Range Offset"), 0, -200, 200, 0.1, 1, " %"},
+                                                     {"animAmount", tr("Animator Amount"), 100, -100, 100, 0.5, 0, " %"},
+                                                     {"animRandom", tr("Randomize Order"), 0, 0, 1, 1, 0, "", {}, false},
+                                                     {"animSeed", tr("Random Seed"), 0, 0, 10000, 1, 0, "", {}, false},
+                                                     {"animX", tr("Animator Position X"), 0, -10000, 10000, 1, 1, ""},
+                                                     {"animY", tr("Animator Position Y"), 0, -10000, 10000, 1, 1, ""},
+                                                     {"animScale", tr("Animator Scale"), 100, 0, 1000, 0.5, 1, " %"},
+                                                     {"animRotation", tr("Animator Rotation"), 0, -3600, 3600, 0.5, 1, "°"},
+                                                     {"animOpacity", tr("Animator Opacity"), 100, 0, 100, 0.5, 0, " %"},
+                                                     {"animTracking", tr("Animator Tracking"), 0, -500, 500, 0.5, 1, ""},
+                                                     {"animBlur", tr("Animator Blur"), 0, 0, 200, 0.5, 1, ""},
+                                                     {"animScramble", tr("Scramble"), 0, 0, 1, 1, 0, "", {}, false},
+                                                     {"animFillOn", tr("Animator Fill"), 0, 0, 1, 1, 0, "", {}, false}} + appearance,
                        {{"text", tr("Text"), tr("Title"), "text"},
                         {"font", tr("Font"), "Noto Sans", "font"},
                         {"weight", tr("Weight"), "Bold", "choice", {"Regular", "Medium", "Bold", "Black"}},
@@ -575,6 +597,7 @@ static QVector<EffectDef> builtinCatalog()
                         {"textPath", tr("Path"), "None", "choice", {"None", "Circle", "Arc", "Wave", "Shape Layer"}},
                         // The Shape layer (its uid) whose outline the text follows.
                         {"textPathLayer", tr("Path Layer"), "", "hidden"},
+                        {"animFillColor", tr("Animator Fill Color"), "#ffcc00", "color"},
                         {"fillType", tr("Fill Type"), "Solid", "choice", {"Solid", "Linear Gradient", "Radial Gradient"}},
                         {"color", tr("Fill Color"), "#ffffff", "color"},
                         {"color2", tr("Gradient End Color"), "#3a6ea5", "color"},
@@ -634,6 +657,12 @@ static QVector<EffectDef> builtinCatalog()
                    {"tint", tr("Tint"), 0, -100, 100, 0.5, 1, ""},
                    {"saturation", tr("Saturation"), 100, 0, 200, 0.5, 1, ""},
                    {"vibrance", tr("Vibrance"), 0, -100, 100, 0.5, 1, ""},
+                   // HDR sequences (A1 145): the level Basic Correction
+                   // treats as white, and how bright what's above it (the
+                   // specular highlights) comes out, about a stop either way.
+                   {"hdrWhite", tr("HDR White"), 203, 100, 10000, 10, 0, " nits"},
+                   {"hdrSpecular", tr("HDR Specular"), 0, -100, 100, 0.5, 1, ""},
+                   {"hdrPeak", tr("HDR Peak"), 10000, 400, 10000, 10, 0, " nits"},
                    // Creative
                    {"creativeOn", tr("Creative"), 1, 0, 1, 1, 0, "", {}, false},
                    {"lookIntensity", tr("Look Intensity"), 100, 0, 200, 0.5, 1, ""},

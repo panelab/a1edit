@@ -3,8 +3,8 @@ import QtQuick.Layouts
 
 // Remove Background's setup rows in Effect Controls, above its numbers:
 // the subject brushes (Select Subject and Exclude, with the brush size),
-// clearing a frame's strokes, the clean plate, the smart key and the
-// analysis' progress.
+// clearing a frame's strokes, the clean plate, the smart key, the
+// analysis' progress and baking the cut-out to ProRes 4444.
 Column {
     id: setup
     objectName: "matteSetup"
@@ -18,6 +18,14 @@ Column {
     }
     readonly property bool hasSubject: ((fx.strings || []).find(s => s.key === "strokes") || {}).value ? true : false
     readonly property bool hasPlate: ((fx.strings || []).find(s => s.key === "plate") || {}).value ? true : false
+    // The baked ProRes 4444 cut-out: none, baking, ready, stale or failed;
+    // read again whenever the effect or the bake changes.
+    readonly property string bakeState: {
+        setup.fx
+        matteTool.baking
+        matteTool.bakeProgress
+        return matteTool.bakeState(clipId)
+    }
     // Strokes on the frame under the playhead, refreshed as the effect changes.
     readonly property int frameStrokes: {
         setup.fx
@@ -112,6 +120,24 @@ Column {
             text: qsTr("Smart Key")
             onClicked: matteTool.smartKey(setup.clipId, program.position)
             PTip { visible: parent.hovered; text: qsTr("Sample the backdrop here and add Ultra Key tuned to it, for green and blue screens") }
+        }
+        PButton {
+            objectName: "matteBake"
+            compact: true
+            implicitHeight: 20
+            enabled: !matteTool.baking && (setup.method === 0 ? setup.hasSubject : setup.hasPlate) && setup.bakeState !== "ready"
+            text: setup.bakeState === "baking" ? qsTr("Baking %1%").arg(Math.round(matteTool.bakeProgress * 100))
+                : setup.bakeState === "ready" ? qsTr("Baked")
+                : setup.bakeState === "stale" ? qsTr("Bake Again")
+                : qsTr("Bake")
+            onClicked: matteTool.bakeClip(setup.clipId)
+            PTip {
+                visible: parent.hovered
+                text: setup.bakeState === "ready" ? qsTr("Playback reads the cut-out from its ProRes 4444 file")
+                    : setup.bakeState === "stale" ? qsTr("The matte changed since it was baked; it is worked out live until baked again")
+                    : setup.bakeState === "failed" ? qsTr("Baking failed; try again")
+                    : qsTr("Write the cut-out to a ProRes 4444 file with alpha once, so it plays back in real time")
+            }
         }
         PButton {
             objectName: "matteExportAlpha"

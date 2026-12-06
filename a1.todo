@@ -19,7 +19,7 @@ and transcription keeps calling the whisper.cpp binary.
 - [x] 7. **Matte controls**: choke, feather, shift edge, spill suppression.
 - [x] 8. **Replace background** in one dropdown: transparent, color, gradient, image, video, or the original blurred (portrait mode).
 - [x] 9. **Matte views** in the Program monitor: composite, alpha, red overlay.
-- [~] 10. **Bake the matte** to a cached alpha proxy (ProRes 4444) so the cut-out plays back in real time. *Left: the cut is baked to a disk cache of mattes per clip and composited on the GPU, so playback does not recompute it; there is no ProRes 4444 proxy file yet.*
+- [x] 10. **Bake the matte** to a cached alpha proxy (ProRes 4444) so the cut-out plays back in real time. *Done: Remove Background → Bake writes the finished cut-out (picture plus matte as 16-bit alpha) to a ProRes 4444 .mov in the matte cache, in the background with progress. Playback and export read each frame's matte from its alpha (11 ms vs 105 ms a frame live); changing the analysis or the matte controls marks it stale ("Bake Again") and goes back to the live matte.*
 - [x] 11. **Export with alpha** straight from a removed background: ProRes 4444, WebM VP9 alpha, PNG sequence.
 
 ## A2. Transcription with whisper.cpp, in depth
@@ -69,11 +69,17 @@ Keeps calling the `whisper-cli` binary the Transcriber already supports; nothing
 
 ## A6. Built-in recorder
 
-- [~] 43. **Record the screen** on Wayland through the xdg-desktop-portal ScreenCast and PipeWire, with native capture on Windows and macOS. *Left: the portal and PipeWire path is built but was only run here with GStreamer's test sources, not through a live portal picker; there is no native capture on Windows or macOS.*
-- [~] 44. **Pick a monitor, window or area** to record. *Left: the portal's own picker offers monitors and windows; an area is only offered where the desktop's portal has one, A1Edit has no crop of its own.*
+- [x] 43. **Record the screen** on Wayland through the xdg-desktop-portal ScreenCast and PipeWire, with native capture on Windows and macOS. *Done: on X11, Windows and macOS one ffmpeg records natively, with x11grab, gdigrab (plus DirectShow webcam and microphone) or avfoundation. It writes a file per source, ends cleanly on q, and pause and resume make segments as before. Recording asks first: macOS screen recording through CGPreflight/CGRequestScreenCaptureAccess, and the microphone and camera through Qt's permission API (the macOS camera usage text was added). Checked here: X11, a real x11grab recording under Xvfb with a pause, area and tones, plus the UI test, which no longer needs GStreamer. The Windows and macOS command lines are unit-tested and built in CI but not run on real machines. The Wayland portal path still hasn't been run through a live picker. No system audio on Windows or macOS, which need a loopback device.*
+- [x] 44. **Pick a monitor, window or area** to record. *Done: Record, then Area, shows a picker over the screen. You drag out the part to record (its size shows in pixels), then choose Record Area, Full Screen, or Esc. Natively the grabber reads only that rectangle (even size for H.264). The portal's stream and avfoundation are cropped to it. The cursor path is kept in the area's own coordinates. A Screen choice appears when there's more than one screen. Checked here with the unit and UI tests (a 640×360 area gives a 640×360 sequence).*
 - [x] 45. **Webcam, mic and system audio** on separate synced tracks.
-- [~] 46. **Cursor, clicks and keys saved as a sidecar**, with the real cursor hidden, so A5 can redraw it and A4 can zoom on it. *Left: clicks and keys need read access to /dev/input (the input group), and the cursor's path is read from Hyprland's socket only, so other desktops get no path yet; the real cursor is hidden through the portal.*
-- [~] 47. **Countdown, pause and resume**, plus a global hotkey to stop. *Left: countdown, pause and resume work; there is no global hotkey to stop, only the dialog's Stop button.*
+- [x] 46. **Cursor, clicks and keys saved as a sidecar**, with the real cursor hidden, so A5 can redraw it and A4 can zoom on it. *Done:*
+  - *X11: the pointer, buttons and keys come from X (query_pointer, query_keymap) when /dev/input can't be read.*
+  - *Windows: QCursor plus GetAsyncKeyState for clicks and keys.*
+  - *macOS: QCursor plus CGEventSourceButtonState for clicks. Keys need Input Monitoring, so none.*
+  - *KDE on Wayland: a KWin script that calls back over D-Bus as the pointer moves.*
+  - *Hyprland: its socket, as before.*
+  - *Checked here: X11 with real XTEST input under Xvfb (Ctrl+S, clicks, and a sidecar path in the area's pixels), and the KWin plumbing against a mock KWin. Real KWin, Windows and macOS are only built. Left: GNOME on Wayland still gives no cursor path, because the shell doesn't expose it.*
+- [x] 47. **Countdown, pause and resume**, plus a global hotkey to stop. *Done: Ctrl+Shift+F10 (⌘⇧F10 on macOS) stops a take from any app, or cancels the countdown. It is held only from the countdown to the end of the take: the GlobalShortcuts portal on Wayland, a root-window key grab on X11, RegisterHotKey on Windows, Carbon's RegisterEventHotKey on macOS (needs no Accessibility permission), and the /dev/input watch where none of those work. The dialog shows the key, or says when this desktop can't catch it. X11 was checked here with real XTEST key presses under Xvfb, and the portal path against a mock portal on a private bus; Windows and macOS are only built in CI.*
 - [x] 48. **Straight into a sequence**: stopping drops the recording on a new timeline with auto zoom already applied.
 
 ## A7. Motion blur
@@ -117,8 +123,8 @@ Keeps calling the `whisper-cli` binary the Transcriber already supports; nothing
 - [x] 76. **Shape layers**: rectangle, ellipse, star, polygon and pen paths, with fill and stroke.
 - [x] 77. **Trim Paths** to draw lines and outlines on over time.
 - [x] 78. **Shape operators**: repeater, offset paths, round corners, wiggle paths, merge paths. *Done: Merge Paths (Merge, Subtract, Intersect, Exclude Intersections) combines the outline's own pieces (Repeater copies, separate Pen loops) or the outline with a second Rectangle, Ellipse, Polygon or Star (size, position, rotation, all keyframable). Results are cached, and Wiggle/Trim walk the outline once (29 ms → 0.2 ms).*
-- [ ] 79. **Text animators**: per-character range selectors for position, scale, rotation, opacity, blur and tracking.
-- [ ] 80. **Text animation presets**: typewriter, cascade, scramble, fade by word.
+- [x] 79. **Text animators**: per-character range selectors for position, scale, rotation, opacity, blur and tracking. *Done: a text layer's Text Animator, a range selector (Start/End/Offset, by characters, characters without spaces, words or lines; Square, Ramp Up/Down, Triangle, Round, Smooth; amount; random order). Selected units take Position, Scale, Rotation, Opacity, Blur, Tracking, Fill Color and Scramble. Works on straight text and text on a path; shadows, strokes and depth follow each part.*
+- [x] 80. **Text animation presets**: typewriter, cascade, scramble, fade by word. *Done: Essential Graphics → Animate In, with 14 presets (Typewriter, Fade In by Character, Fade Up by Word, Pop In, Slide In from Left, Drop In by Line, Tracking In, Spin In, Random Fade, Wave, Cascade, Scramble, Blur In, Highlight Sweep), keyed from the playhead for one second, one undo step; Remove Animator.*
 - [x] 81. **Text on a path**. *Done: a text layer's Path (Essential Graphics → Text on Path, or Effect Controls) sets it along a Circle, Arc or Wave of Path Width x Height, or along another Shape layer's outline (draw it with the Pen; it may be hidden). Path Offset (keyframable, slides the text), Baseline Shift, Flip and Perpendicular. Glyphs come from the shaped layout, so kerning, ligatures and RTL hold; lines after the first stack inward.*
 - [ ] 82. **Particle generator**: emitter, birth rate, gravity, lifetime, sprite or shape particles.
 - [x] 83. **Fractal noise** generator for backgrounds and textures.
@@ -193,3 +199,23 @@ drivable by any AI agent, not just export.
 - [x] 133. **`a1edit run <command> --json`** on the CLI for every registry command, same names as the MCP tools.
 - [x] 134. **Update the bundled skill** (`src/skill/SKILL.md`) to teach agents the MCP tools and common recipes.
 - [x] 135. **MCP tests**: a test suite that drives the server end to end and checks the resulting project JSON.
+
+## A16. Recorder and HDR follow-ups
+
+What 10, 43, 44, 46, 47 and the HDR timelines left unbuilt. Windows and
+macOS parts are checked by CI's build and unit tests (the recorder runs
+end to end there on test sources); a real screen, microphone or HDR
+display can only be tried on a real machine.
+
+- [x] 136. **System audio on Windows**: WASAPI loopback of the default output, written per segment and joined like the rest.
+- [x] 137. **System audio on macOS**: ScreenCaptureKit (macOS 13+) audio capture, behind the Screen Recording permission.
+- [x] 138. **Desktop Duplication capture on Windows** (ffmpeg's ddagrab), matched to the picked monitor, gdigrab as the fallback.
+- [x] 139. **Record one window natively**: X11 (x11grab window_id) and Windows (gdigrab title), with a window list in the dialog.
+- [x] 140. **Rebindable stop key**: Preferences sets the global stop shortcut; every backend (portal, X11, Windows, Carbon, /dev/input) follows it.
+- [x] 141. **Keystrokes on macOS** through Input Monitoring (asks for the permission, then polls the key state).
+- [x] 142. **The native recorder end to end on every OS in CI**: start, pause, resume, stop, join and place, with lavfi test sources standing in for the screen and devices.
+- [x] 143. **Composite in Linear Color in an HDR sequence**: layers mix as linear light relative to graphics white, encoded back at the end. (GPU; the software renderer mixes code values.)
+- [x] 144. **HDR scopes**: Waveform and Parade in nits (PQ scale) for an HDR sequence, read from the HDR composite rather than the SDR preview.
+- [x] 145. **Lumetri HDR White, HDR Specular and HDR Range** in an HDR sequence. (HDR Range is the Color Wheels one, already there; Basic also has HDR Peak, a roll-off ceiling.)
+- [x] 146. **HDR output to an HDR display**: Transmit's "HDR to an HDR display" opens a window of its own with an HDR10 swapchain (D3D11 on Windows, Metal on macOS, Vulkan under Wayland), SDR with the reason where the display has no HDR. X11 keeps the ordinary window. Not tried on a real HDR display.
+- [x] 147. **True HDR in the software renderer**: the CPU compositor in 16 bits in the working space, so an HDR sequence keeps its highlights without a GPU. Layers with 8-bit passes (source effects, stylize, blurs, layer effects, Lumetri masks, motion blur, transitions, mattes) are drawn in SDR and lifted.

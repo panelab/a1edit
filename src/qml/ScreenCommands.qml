@@ -9,6 +9,7 @@ Item {
     required property var toast
     required property var host // the main window, for dialogs
     property alias recorderDialog: recorderDialog
+    property alias areaPicker: areaPickerLoader
     property alias commandPalette: paletteBox
 
     // The clip a zoom command works on: a selected video clip under the
@@ -97,6 +98,14 @@ Item {
     RecorderDialog {
         id: recorderDialog
         transientParent: screen.host
+    }
+
+    // Record Screen's area picker, only while it is asked for.
+    Loader {
+        id: areaPickerLoader
+        objectName: "areaPickerLoader"
+        active: screenRecorder.state === "area"
+        sourceComponent: AreaPicker {}
     }
 
     CommandPalette {

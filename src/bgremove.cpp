@@ -16,6 +16,9 @@
 #include <QHash>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QProcess>
+#include <QThreadPool>
+#include <QPointer>
 #include <QSet>
 #include <QThread>
 
@@ -25,6 +28,7 @@
 #include <memory>
 #include <mutex>
 #include <utility>
+#include <cstring>
 
 static QString tr(const char *text) { return QCoreApplication::translate("Effects", text); }
 
@@ -467,6 +471,182 @@ void flush()
     state().backdrops.clear();
 }
 
+namespace {
+
+// The matte controls as they are over the whole clip (values and keys),
+// for the baked file's name.
+QByteArray controlsKey(const Effect &effect, double framePixels)
+{
+    QByteArray key = QByteArray::number(framePixels, 'g', 10);
+    for (const char *name : {"refine", "smoothing", "shift", "choke", "feather"}) {
+        const Param p = effect.params.value(QString::fromLatin1(name), Param{effect.param(QString::fromLatin1(name), 0), {}});
+        key += '|' + QByteArray(name) + '=' + QByteArray::number(p.value, 'g', 10);
+        for (const Keyframe &k : p.keys)
+            key += ';' + QByteArray::number(k.time, 'g', 10) + ',' + QByteArray::number(k.value, 'g', 10) + ','
+                   + QByteArray::number(k.interpolation);
+    }
+    return key;
+}
+
+// One decoder per baked file, shared by the render threads (one frame at a
+// time each; they read forward, which a decoder does best).
+struct BakedReader {
+    std::mutex lock;
+    std::unique_ptr<VideoDecoder> decoder;
+};
+
+std::shared_ptr<BakedReader> readerFor(const QString &file)
+{
+    static std::mutex mapLock;
+    static std::map<QString, std::shared_ptr<BakedReader>> readers;
+    std::lock_guard<std::mutex> guard(mapLock);
+    auto &slot = readers[file];
+    if (!slot) {
+        // At most a few open at once: a long edit bakes many clips.
+        if (readers.size() > 8)
+            for (auto it = readers.begin(); it != readers.end();)
+                it = it->first != file && it->second.use_count() == 1 ? readers.erase(it) : std::next(it);
+        slot = std::make_shared<BakedReader>();
+    }
+    return slot;
+}
+
+}
+
+QImage bakedMatte(const QString &file, const Request &request, qint64 frame, QColor *backdrop)
+{
+    const qint64 n = request.still ? 0 : std::clamp(frame, request.first, request.last) - request.first;
+    const std::shared_ptr<BakedReader> reader = readerFor(file);
+    QImage picture;
+    {
+        std::lock_guard<std::mutex> guard(reader->lock);
+        if (!reader->decoder)
+            reader->decoder = std::make_unique<VideoDecoder>(file, false);
+        if (!reader->decoder->isOpen())
+            return {};
+        // A quarter frame in: the file's timestamps are rounded to its time base.
+        picture = reader->decoder->frameAt(qint64(std::llround((double(n) + 0.25) * request.usPerFrame)));
+    }
+    if (picture.isNull() || !picture.hasAlphaChannel())
+        return {};
+    const QImage alpha = picture.convertToFormat(QImage::Format_Alpha8);
+    QImage matteImage(alpha.width(), alpha.height(), QImage::Format_Grayscale8);
+    for (int y = 0; y < alpha.height(); ++y)
+        memcpy(matteImage.scanLine(y), alpha.constScanLine(y), size_t(alpha.width()));
+    if (backdrop) {
+        const QSize small = picture.size().scaled(kGuideSize, kGuideSize, Qt::KeepAspectRatio);
+        *backdrop = matte::backdrop(picture.convertToFormat(QImage::Format_RGB32).scaled(small, Qt::IgnoreAspectRatio, Qt::FastTransformation),
+                                    matteImage.scaled(small, Qt::IgnoreAspectRatio, Qt::FastTransformation));
+    }
+    return matteImage;
+}
+
+QString bakedFile(const Request &request, const Effect &effect, double framePixels)
+{
+    const QByteArray hash = QCryptographicHash::hash(controlsKey(effect, framePixels) + ' ' + QByteArray::number(request.first) + ' '
+                                                         + QByteArray::number(request.last),
+                                                     QCryptographicHash::Sha1).toHex().left(16);
+    return folderFor(request.signature()) + "/baked-" + QString::fromLatin1(hash) + ".mov";
+}
+
+bool isBaked(const Request &request, const Effect &effect, double framePixels)
+{
+    return QFileInfo::exists(bakedFile(request, effect, framePixels));
+}
+
+bool bake(const Request &request, const Effect &effect, double framePixels, const std::function<bool(double)> &progress, QString *error)
+{
+    auto fail = [&](const QString &why) {
+        if (error)
+            *error = why;
+        return false;
+    };
+    if (request.path.isEmpty())
+        return fail(QCoreApplication::translate("Effects", "The clip has no media."));
+    auto report = [&](double v) { return !progress || progress(std::clamp(v, 0.0, 1.0)); };
+    // The analysis first (its own progress is the first fifth).
+    if (!analyze(request, [&](double v) { return report(v * 0.2); }))
+        return fail(QCoreApplication::translate("Effects", "The matte couldn't be analyzed (pick the subject first)."));
+    const QString file = bakedFile(request, effect, framePixels);
+    if (QFileInfo::exists(file))
+        return report(1), true;
+    VideoDecoder decoder(request.path, false);
+    if (!decoder.isOpen())
+        return fail(QCoreApplication::translate("Effects", "The clip's media can't be opened."));
+    const qint64 first = request.still ? 0 : request.first, last = request.still ? 0 : request.last;
+    const QImage probe = decoder.frameAt(request.still ? 0 : qint64(std::llround(double(first) * request.usPerFrame)));
+    if (probe.isNull())
+        return fail(QCoreApplication::translate("Effects", "The clip's media can't be decoded."));
+    // Even sizes: 4:4:4 doesn't need them, but players expect them.
+    const int w = probe.width() & ~1, h = probe.height() & ~1;
+    const double fps = 1e6 / std::max(1.0, request.usPerFrame);
+    const QString partial = file + ".part.mov";
+    QFile::remove(partial);
+    QProcess ffmpeg;
+    ffmpeg.setStandardOutputFile(QProcess::nullDevice());
+    ffmpeg.setStandardErrorFile(QProcess::nullDevice());
+    ffmpeg.start("ffmpeg", {"-hide_banner", "-nostats", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s",
+                            QString("%1x%2").arg(w).arg(h), "-framerate", QString::number(fps, 'g', 12), "-i", "-", "-c:v",
+                            "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", "-alpha_bits", "16", "-vendor", "apl0",
+                            "-an", partial});
+    if (!ffmpeg.waitForStarted(10'000))
+        return fail(QCoreApplication::translate("Effects", "ffmpeg isn't available to write the ProRes file."));
+    bool ok = true;
+    for (qint64 n = first; n <= last && ok; ++n) {
+        const qint64 us = request.still ? 0 : qint64(std::llround(double(n) * request.usPerFrame));
+        QImage picture = decoder.frameAt(us).convertToFormat(QImage::Format_RGBA8888);
+        const QImage matteImage = finishedMatte(request, effect, double(n), n, framePixels, true);
+        if (picture.isNull())
+            picture = QImage(w, h, QImage::Format_RGBA8888), picture.fill(Qt::black);
+        if (picture.size() != QSize(w, h))
+            picture = picture.copy(0, 0, w, h);
+        // The matte (guide size) up to the picture's, as its straight alpha;
+        // a frame with no cut is clear.
+        const QImage alpha = matteImage.isNull() ? QImage()
+                                                 : matteImage.convertToFormat(QImage::Format_Grayscale8)
+                                                       .scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        for (int y = 0; y < h; ++y) {
+            uchar *row = picture.scanLine(y);
+            const uchar *a = alpha.isNull() ? nullptr : alpha.constScanLine(y);
+            for (int x = 0; x < w; ++x)
+                row[x * 4 + 3] = a ? a[x] : 0;
+        }
+        const QByteArray bytes(reinterpret_cast<const char *>(picture.constBits()), qsizetype(w) * h * 4);
+        // Rows are packed (RGBA8888 at an even width keeps bytesPerLine = w * 4).
+        if (picture.bytesPerLine() != w * 4) {
+            QByteArray packed;
+            packed.reserve(qsizetype(w) * h * 4);
+            for (int y = 0; y < h; ++y)
+                packed.append(reinterpret_cast<const char *>(picture.constScanLine(y)), w * 4);
+            ffmpeg.write(packed);
+        } else {
+            ffmpeg.write(bytes);
+        }
+        while (ffmpeg.bytesToWrite() > 8 * 1024 * 1024 && ffmpeg.state() == QProcess::Running)
+            ffmpeg.waitForBytesWritten(1000);
+        ok = ffmpeg.state() == QProcess::Running && report(0.2 + 0.8 * double(n - first + 1) / double(last - first + 1));
+    }
+    ffmpeg.closeWriteChannel();
+    if (!ok) {
+        ffmpeg.kill();
+        ffmpeg.waitForFinished(5'000);
+        QFile::remove(partial);
+        return fail(QCoreApplication::translate("Effects", "Baking was stopped."));
+    }
+    if (!ffmpeg.waitForFinished(600'000) || ffmpeg.exitStatus() != QProcess::NormalExit || ffmpeg.exitCode() != 0) {
+        QFile::remove(partial);
+        return fail(QCoreApplication::translate("Effects", "ffmpeg couldn't write the ProRes 4444 file."));
+    }
+    QFile::remove(file);
+    if (!QFile::rename(partial, file))
+        return fail(QCoreApplication::translate("Effects", "The baked file couldn't be saved."));
+    // Cached mattes from before were the live ones: the same, but go back
+    // to reading them from the file.
+    QMutexLocker lock(&state().mutex);
+    state().finished.clear();
+    return true;
+}
+
 QImage finishedMatte(const Request &request, const Effect &effect, double time, qint64 frame, double framePixels, bool run,
                      QColor *backdrop)
 {
@@ -482,6 +662,19 @@ QImage finishedMatte(const Request &request, const Effect &effect, double time, 
             if (backdrop)
                 *backdrop = state().backdrops.value(key);
             return *hit;
+        }
+    }
+    // Baked: the matte is the baked file's alpha, nothing to refine.
+    if (const QString file = bakedFile(request, effect, framePixels); QFileInfo::exists(file)) {
+        QColor back;
+        const QImage baked = bakedMatte(file, request, frame, &back);
+        if (!baked.isNull()) {
+            QMutexLocker lock(&state().mutex);
+            state().finished.insert(key, new QImage(baked));
+            state().backdrops.insert(key, back);
+            if (backdrop)
+                *backdrop = back;
+            return baked;
         }
     }
     QImage cut, guide;
@@ -841,6 +1034,84 @@ QVariantMap MatteTool::smartKey(int id, qint64 frame)
         return {};
     return {{"index", index}, {"color", setup.color.name()}, {"tolerance", setup.tolerance}, {"softness", setup.softness},
             {"spill", setup.spill}};
+}
+
+bool MatteTool::baking() const
+{
+    return !m_bakingFile.isEmpty();
+}
+
+double MatteTool::bakeProgress() const
+{
+    return m_bakeProgress->load();
+}
+
+QString MatteTool::bakedPath(int id) const
+{
+    const int index = effectIndex(id);
+    if (!m_timeline || index < 0)
+        return {};
+    const Clip *clip = m_timeline->state().find(id);
+    const Request r = request(clip->effects[index], *clip, m_timeline->state().fps());
+    return bakedFile(r, clip->effects[index], m_timeline->state().height);
+}
+
+QString MatteTool::bakeState(int id) const
+{
+    const QString file = bakedPath(id);
+    if (file.isEmpty())
+        return "none";
+    if (file == m_bakingFile)
+        return "baking";
+    if (QFileInfo::exists(file))
+        return "ready";
+    if (file == m_failedFile)
+        return "failed";
+    // Baked once for another matte: any baked file in this clip's folders.
+    const QDir folder = QFileInfo(file).dir();
+    return !folder.entryList({"baked-*.mov"}, QDir::Files).isEmpty() ? "stale" : "none";
+}
+
+bool MatteTool::bakeClip(int id)
+{
+    const int index = effectIndex(id);
+    if (!m_timeline || index < 0 || baking())
+        return false;
+    const Clip *clip = m_timeline->state().find(id);
+    const Effect effect = clip->effects[index];
+    const Request r = request(effect, *clip, m_timeline->state().fps());
+    if ((r.method == 0 && r.keys.isEmpty()) || (r.method == 1 && r.plateTime < 0))
+        return false;
+    const double pixels = m_timeline->state().height;
+    m_bakingFile = bakedFile(r, effect, pixels);
+    m_failedFile.clear();
+    m_bakeProgress->store(0);
+    emit changed();
+    QPointer<MatteTool> self(this);
+    const auto progress = m_bakeProgress;
+    QThreadPool::globalInstance()->start([self, r, effect, pixels, progress]() {
+        QString error;
+        double lastShown = 0;
+        const bool ok = bake(r, effect, pixels, [&](double v) {
+            progress->store(v);
+            // Tell the interface every few percent, not every frame.
+            if (v - lastShown >= 0.02 && self) {
+                lastShown = v;
+                QMetaObject::invokeMethod(self, [self]() { if (self) emit self->changed(); }, Qt::QueuedConnection);
+            }
+            return !QCoreApplication::closingDown();
+        }, &error);
+        QMetaObject::invokeMethod(self, [self, ok, error]() {
+            if (!self)
+                return;
+            if (!ok)
+                self->m_failedFile = self->m_bakingFile;
+            self->m_bakingFile.clear();
+            emit self->changed();
+            emit self->baked(ok, error);
+        }, Qt::QueuedConnection);
+    });
+    return true;
 }
 
 bool MatteTool::analyzeClip(int id)

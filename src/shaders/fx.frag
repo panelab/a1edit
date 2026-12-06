@@ -20,9 +20,9 @@ layout(std140, binding = 0) uniform Fx {
     vec4 tintBlack; // rgb, amount
     vec4 tintWhite; // rgb, size of the Lumetri look table in t3 (0 for none)
     vec4 misc;      // mode, flip y, opacity, grade on
-    vec4 wipe;      // unused, unused, unused, premultiplied source
+    vec4 wipe;      // HDR timelines: working space (0 SDR, 1 PQ, 2 HLG), an SDR source to lift into it, output conversion (final pass: 0 none, 1 to SDR, 2 to PQ, 3 to HLG); premultiplied source
     vec4 solid;     // rgba
-    vec4 blur;      // step x, step y, radius in texels
+    vec4 blur;      // step x, step y, radius in texels; Lumetri HDR Specular (layers)
     vec4 seq;       // viewport x, y, width, height in target pixels
     vec4 fx1;       // mosaic x, mosaic y, flips (1 h, 2 v), sharpen
     vec4 fx2;       // key on, tolerance, softness, spill
@@ -34,12 +34,12 @@ layout(std140, binding = 0) uniform Fx {
     vec4 fx5;       // mirror on, mirror center x, y (uv), mirror angle (radians)
     vec4 fx6;       // noise amount, noise in color, noise seed, lens curvature
     vec4 fx7;       // unsharp amount (fraction), radius in source pixels, threshold (0..1), mask rotation (radians)
-    vec4 fx8;       // track matte on, luma, reverse; Composite in Linear Color (1 gamma to linear, 2 linear to gamma)
+    vec4 fx8;       // track matte on, luma, reverse; Composite in Linear Color (1 to linear, 2 back; an HDR sequence's working space in wipe.x)
     vec4 fx9;       // transfer (0 SDR, 1 PQ, 2 HLG), sample scale for 16-bit planes, LUT tetrahedral, HDR graphics white (nits)
     vec4 fx10;      // padding around the layer as a fraction of the texture (x, y), silhouette on, exposure in linear light
     vec4 fx11;      // silhouette color rgb, Field Options (1 keep upper field, 2 keep lower, 3 flicker removal)
     vec4 fx12;      // HDR tone mapping: method (0 clip, 1 neutral, 2 filmic), SDR Conform gain, contrast, knee
-    vec4 fx13;      // HDR tone mapping: highlight saturation (1 keeps all), gamut compression on; vignette roundness
+    vec4 fx13;      // HDR tone mapping: highlight saturation (1 keeps all), gamut compression on; vignette roundness; Lumetri HDR White (nits)
 };
 
 layout(binding = 1) uniform sampler2D t0;
@@ -51,7 +51,7 @@ layout(binding = 5) uniform sampler2D t4; // masks drawn across the layer: red O
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 // Keep in step with gradePixel() in compositor.cpp, the software path.
-vec3 grade(vec3 c)
+vec3 gradeSdr(vec3 c)
 {
     if (fx10.w > 0.5)   // color space aware: exposure scales light, not the encoded signal
         c = pow(pow(max(c, vec3(0.0)), vec3(2.4)) * exp2(c1.x), vec3(1.0 / 2.4));
@@ -228,8 +228,97 @@ vec3 toSdr(vec3 e, int transfer)
     return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.4));
 }
 
+// HDR timelines (A1): the working space is PQ or HLG code values with
+// Rec. 2020 primaries. Keep in step with hdr::encodeHdr(), decodeHdr() and
+// sdrToHdr() in videodecoder.cpp.
+float nitsToPq(float n)
+{
+    float p = pow(clamp(n / 10000.0, 0.0, 1.0), 0.1593017578125);
+    return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), 78.84375);
+}
+float sceneToHlg(float l)
+{
+    l = max(l, 0.0);
+    return l <= 1.0 / 12.0 ? sqrt(3.0 * l) : 0.17883277 * log(12.0 * l - 0.28466892) + 0.55991073;
+}
+vec3 encodeHdr(vec3 nits, int t)
+{
+    if (t == 1)
+        return vec3(nitsToPq(nits.r), nitsToPq(nits.g), nitsToPq(nits.b));
+    vec3 d = max(nits, vec3(0.0)) / 1000.0;
+    float yd = dot(d, vec3(0.2627, 0.6780, 0.0593));
+    vec3 sc = yd > 0.0 ? d * pow(yd, 1.0 / 1.2 - 1.0) : vec3(0.0);
+    return vec3(sceneToHlg(sc.r), sceneToHlg(sc.g), sceneToHlg(sc.b));
+}
+vec3 decodeHdr(vec3 e, int t)
+{
+    if (t == 1)
+        return vec3(pqToNits(e.r), pqToNits(e.g), pqToNits(e.b));
+    vec3 l = vec3(hlgToScene(e.r), hlgToScene(e.g), hlgToScene(e.b));
+    return l * 1000.0 * pow(max(dot(l, vec3(0.2627, 0.6780, 0.0593)), 1e-6), 0.2);
+}
+vec3 sdrToWorking(vec3 c, int w)
+{
+    vec3 l = pow(clamp(c, 0.0, 1.0), vec3(2.4));
+    vec3 wide = vec3(dot(l, vec3(0.6274, 0.3293, 0.0433)), dot(l, vec3(0.0691, 0.9195, 0.0114)),
+                     dot(l, vec3(0.0164, 0.0880, 0.8956)));
+    return encodeHdr(wide * (fx9.w > 0.0 ? fx9.w : 203.0), w);
+}
+vec3 toWorking(vec3 rgb, int transfer, int w)
+{
+    if (transfer == w)
+        return rgb;
+    if (transfer == 1 || transfer == 2)
+        return encodeHdr(decodeHdr(rgb, transfer), w);
+    return sdrToWorking(transfer >= 3 ? logToSdr(rgb, transfer) : rgb, w);
+}
+
+// Composite in Linear Color: SDR code values through gamma 2.2; an HDR
+// sequence's PQ or HLG as linear light relative to HDR Graphics White
+// (1.0 = that white, highlights above), so layers mix as light does there
+// too (A1 143).
+vec3 toLinearLight(vec3 e, int w)
+{
+    if (w > 0)
+        return decodeHdr(clamp(e, 0.0, 1.0), w) / (fx9.w > 0.0 ? fx9.w : 203.0);
+    return pow(max(e, vec3(0.0)), vec3(2.2));
+}
+vec3 fromLinearLight(vec3 l, int w)
+{
+    if (w > 0)
+        return encodeHdr(max(l, vec3(0.0)) * (fx9.w > 0.0 ? fx9.w : 203.0), w);
+    return pow(max(l, vec3(0.0)), vec3(1.0 / 2.2));
+}
+
+// Basic Correction in an HDR sequence (A1 145): on light relative to
+// Lumetri's HDR White, so the sliders act on the picture up to that white
+// as they do in SDR (gamma-encoded for them), and what's above it, the
+// specular highlights, keeps its level: scaled by Exposure, and by HDR
+// Specular about a stop either way.
+vec3 grade(vec3 c)
+{
+    int w = int(wipe.x + 0.5);
+    if (w == 0 || fx13.w <= 0.0)
+        return gradeSdr(c);
+    vec3 l = decodeHdr(clamp(c, 0.0, 1.0), w) / fx13.w;
+    vec3 base = min(l, vec3(1.0));
+    vec3 above = max(l - vec3(1.0), vec3(0.0));
+    vec3 graded = pow(gradeSdr(pow(base, vec3(1.0 / 2.4))), vec3(2.4));
+    float gain = exp2(c1.x) * exp2(blur.w / 100.0);
+    vec3 v = graded + above * gain;
+    // HDR Peak (blur.z, nits): the highlights roll off into that ceiling
+    // instead of running to the format's peak.
+    if (blur.z > 0.0) {
+        float top = max(blur.z / fx13.w - 1.0, 0.001);
+        vec3 over = max(v - vec3(1.0), vec3(0.0));
+        v = min(v, vec3(1.0)) + top * (vec3(1.0) - exp(-over / top));
+    }
+    return encodeHdr(v * fx13.w, w);
+}
+
 vec4 sampleRaw(int mode, vec2 uv)
 {
+    int working = int(wipe.x + 0.5);
     if (mode == 1 || mode == 2) {
         vec3 s = mode == 1 ? vec3(texture(t0, uv).r, texture(t1, uv).r, texture(t2, uv).r)
                            : vec3(texture(t0, uv).r, texture(t1, uv).rg);
@@ -237,13 +326,19 @@ vec4 sampleRaw(int mode, vec2 uv)
             s *= fx9.y;
         vec3 rgb = (yuv * vec4(s, 1.0)).rgb;
         int transfer = int(fx9.x + 0.5);
-        if (transfer > 0)
+        if (working > 0)
+            rgb = toWorking(clamp(rgb, 0.0, 1.0), transfer, working);
+        else if (transfer > 0)
             rgb = toSdr(clamp(rgb, 0.0, 1.0), transfer);
         return vec4(rgb, 1.0);
     }
     vec4 c = texture(t0, uv);
     if (wipe.w > 0.5 && c.a > 0.0)
         c.rgb /= c.a;
+    // A picture made in SDR (a title, a still, a graphic) in an HDR
+    // sequence: white at HDR Graphics White.
+    if (working > 0 && wipe.y > 0.5)
+        c.rgb = sdrToWorking(c.rgb, working);
     return c;
 }
 
@@ -332,7 +427,10 @@ void main()
         uv.y = 1.0 - uv.y;
 
     if (mode == 3) {
-        vec3 rgb = fx8.w > 0.5 ? pow(solid.rgb, vec3(2.2)) : solid.rgb;
+        int w = int(wipe.x + 0.5);
+        vec3 rgb = w > 0 ? sdrToWorking(solid.rgb, w) : solid.rgb;
+        if (fx8.w > 0.5)
+            rgb = toLinearLight(rgb, w);
         fragColor = vec4(rgb * solid.a, solid.a) * misc.z;
         return;
     }
@@ -378,8 +476,20 @@ void main()
                 k = 0.0;
             c *= fx8.z > 0.5 ? 1.0 - k : k;
         }
-        if (fx8.w > 0.5 && c.a > 0.0)
-            c.rgb = pow(max(c.rgb / c.a, vec3(0.0)), vec3(fx8.w > 1.5 ? 1.0 / 2.2 : 2.2)) * c.a;
+        if (fx8.w > 0.5 && c.a > 0.0) {
+            int lw = int(wipe.x + 0.5);
+            vec3 s = c.rgb / c.a;
+            c.rgb = (fx8.w > 1.5 ? fromLinearLight(s, lw) : toLinearLight(s, lw)) * c.a;
+        }
+        if (wipe.z > 0.5 && c.a > 0.0) {
+            // An HDR sequence's composite to what the output takes: SDR
+            // tone-mapped for the monitors and SDR exports, or the other
+            // HDR transfer.
+            int w = int(wipe.x + 0.5), to = int(wipe.z + 0.5) - 1;
+            vec3 e = clamp(c.rgb / c.a, 0.0, 1.0);
+            e = to == 0 ? toSdr(e, w) : encodeHdr(decodeHdr(e, w), to);
+            c.rgb = e * c.a;
+        }
         fragColor = c * misc.z;
         return;
     }

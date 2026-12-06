@@ -83,6 +83,12 @@ Item {
         else
             timeline.setTextPath(graphicId, layerIndex, "Shape Layer", pathShapes[choice - 4].index)
     }
+    // Text animator: the picked text layer's preset, played from the playhead.
+    readonly property var animatorPresets: timeline.textAnimatorPresets()
+    readonly property bool animated: textPicked && ((currentLayer.params || []).find(p => p.key === "animOn") || {}).value >= 0.5
+    function applyAnimator(choice) {
+        timeline.applyTextAnimator(graphicId, layerIndex, choice === 0 ? "none" : animatorPresets[choice - 1].id, program.position, 1.0)
+    }
     // Text styles: the picked text layer's linked style, and whether it
     // still looks like it (graphic is read so this follows every edit).
     readonly property bool textPicked: currentLayer !== null && currentLayer.type === "text"
@@ -510,6 +516,26 @@ Item {
                     onWantedChanged: currentIndex = wanted
                     onModelChanged: Qt.callLater(() => currentIndex = wanted)
                     onActivated: (index) => panel.setTextPath(index)
+                }
+            }
+            // Text animator presets: Typewriter, Fade Up by Word, Pop In...
+            // The menu applies one at the playhead (After Effects' Animation
+            // Presets for text); Effect Controls shows its range and values.
+            RowLayout {
+                visible: panel.textPicked
+                Layout.fillWidth: true
+                spacing: 8
+                Text { text: qsTr("Animate In"); color: Style.text; font.pixelSize: Style.body }
+                PComboBox {
+                    id: animatorBox
+                    objectName: "textAnimator"
+                    Layout.fillWidth: true
+                    boxed: true
+                    model: [panel.animated ? qsTr("Remove Animator") : qsTr("None")].concat(panel.animatorPresets.map(p => p.name))
+                    currentIndex: 0
+                    onActivated: (index) => { panel.applyAnimator(index); currentIndex = 0 }
+                    ToolTip.visible: hovered && currentIndex > 0
+                    ToolTip.text: currentIndex > 0 ? panel.animatorPresets[currentIndex - 1].description : ""
                 }
             }
             // Responsive Design: Position. A pinned layer keeps its pinned
