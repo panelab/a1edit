@@ -161,6 +161,10 @@ void Player::setScene(const SequenceSet &scene)
     const bool meterWidth = Compositor::mixChannels(root->settings) != Compositor::mixChannels(m_state.settings);
     const bool format = root->fpsNum != m_state.fpsNum || root->fpsDen != m_state.fpsDen
                         || root->width != m_state.width || root->height != m_state.height;
+    // The sound restarts only when its clock changes; any other edit while
+    // playing goes to the running mix (AudioFeed::update).
+    const bool audioClock = root->sampleRate() != m_state.sampleRate() || root->fpsNum != m_state.fpsNum
+                            || root->fpsDen != m_state.fpsDen;
     m_scene = scene;
     m_state = *root;
     {
@@ -187,7 +191,10 @@ void Player::setScene(const SequenceSet &scene)
         seek(m_state.duration());
     if (m_playing && m_feed && m_audioLive) {
         armLoop();
-        m_feed->start(audioScene(), m_state.framesToSamples(m_position), m_rate);
+        if (audioClock)
+            m_feed->start(audioScene(), m_state.framesToSamples(m_position), m_rate);
+        else
+            m_feed->update(audioScene());
     }
     requestRender();
 }

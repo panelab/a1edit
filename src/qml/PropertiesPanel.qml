@@ -12,6 +12,9 @@ Item {
     id: panel
     readonly property var ids: timeline.selection
     property var groups: []
+    // The tab's sections (Video or Audio) in Clip mode.
+    readonly property var shownGroups: mode === "clip" && (shownTab === "video" || shownTab === "audio")
+                                       ? groups.filter(g => shownTab === "video" ? g.video : !g.video) : []
     property var clipData: ({})
     property string groupsKey: ""
     // Collapsed sections, by effect type.
@@ -353,12 +356,15 @@ Item {
                 }
 
                 // ---- Video and Audio: the shared properties ----
+                // Keyed by count, sections reading their entry: a fresh
+                // array on every value change (each step of a drag) rebuilt
+                // every section and dropped the control being dragged.
                 Repeater {
-                    model: panel.mode === "clip" && (panel.shownTab === "video" || panel.shownTab === "audio")
-                           ? panel.groups.filter(g => panel.shownTab === "video" ? g.video : !g.video) : []
+                    model: panel.shownGroups.length
                     delegate: Column {
                         id: group
-                        required property var modelData
+                        required property int index
+                        readonly property var modelData: panel.shownGroups[index] || ({ type: "", params: [] })
                         width: column.width
                         spacing: 2
                         readonly property bool open: !panel.collapsed[modelData.type]
@@ -414,10 +420,11 @@ Item {
                             }
                         }
                         Repeater {
-                            model: group.open ? group.modelData.params : []
+                            model: group.open ? (group.modelData.params || []).length : 0
                             delegate: RowLayout {
                                 id: prop
-                                required property var modelData
+                                required property int index
+                                readonly property var modelData: (group.modelData.params || [])[index] || ({ key: "", label: "", value: 0, min: 0, max: 1, step: 1 })
                                 width: group.width
                                 height: 24
                                 spacing: 8

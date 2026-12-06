@@ -1174,11 +1174,14 @@ Item {
                         color: Style.textFaint
                         font.pixelSize: Style.small
                     }
+                    // Keyed by count (and rows below by theirs): masterList is
+                    // a fresh array after every edit, each drag step too.
                     Repeater {
-                        model: controls.masterList
+                        model: controls.masterList.length
                         Column {
                             id: masterBlock
-                            required property var modelData
+                            required property int index
+                            readonly property var modelData: controls.masterList[index] || ({ index: -1, name: "", params: [] })
                             width: column.width
                             Rectangle {
                                 width: parent.width
@@ -1208,10 +1211,11 @@ Item {
                                 }
                             }
                             Repeater {
-                                model: masterBlock.modelData.params
+                                model: (masterBlock.modelData.params || []).length
                                 RowLayout {
                                     id: masterParam
-                                    required property var modelData
+                                    required property int index
+                                    readonly property var modelData: (masterBlock.modelData.params || [])[index] || ({ key: "", label: "", value: 0, min: 0, max: 1, step: 1 })
                                     width: column.width
                                     height: 24
                                     spacing: 8
