@@ -583,8 +583,17 @@ bool Recorder::join(const QStringList &segments, const QString &out)
     list.flush();
     QProcess ffmpeg;
     ffmpeg.start("ffmpeg", {"-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", list.fileName(), "-c", "copy", out});
-    if (!ffmpeg.waitForFinished(10 * 60 * 1000) || ffmpeg.exitCode() != 0)
+    // A crash or a timeout is a failure too, and its half-written output
+    // goes (the segments stay, so nothing recorded is lost).
+    const bool finished = ffmpeg.waitForFinished(10 * 60 * 1000);
+    if (!finished) {
+        ffmpeg.kill();
+        ffmpeg.waitForFinished(2000);
+    }
+    if (!finished || ffmpeg.exitStatus() != QProcess::NormalExit || ffmpeg.exitCode() != 0) {
+        QFile::remove(out);
         return false;
+    }
     for (const QString &s : segments)
         QFile::remove(s);
     return true;
@@ -1220,22 +1229,31 @@ void Recorder::finish()
             return list;
         };
         Files joined;
-        if (join(collect(&Files::screen), final.screen))
-            joined.screen = final.screen;
-        if (!final.webcam.isEmpty() && join(collect(&Files::webcam), final.webcam))
-            joined.webcam = final.webcam;
-        if (!final.microphone.isEmpty() && join(collect(&Files::microphone), final.microphone))
-            joined.microphone = final.microphone;
-        if (!final.system.isEmpty() && join(collect(&Files::system), final.system))
-            joined.system = final.system;
-        QMetaObject::invokeMethod(qApp, [self, joined] {
+        // Tracks that had something recorded but couldn't be joined: the
+        // take is placed without them, so the user is told (the segments
+        // stay on disk).
+        QStringList lost;
+        auto joinTrack = [&](QString Files::*member, const QString &label) {
+            if ((final.*member).isEmpty())
+                return;
+            const QStringList parts = collect(member);
+            if (join(parts, final.*member))
+                joined.*member = final.*member;
+            else if (!parts.isEmpty())
+                lost.append(label + " (" + QFileInfo(parts.first()).absolutePath() + ")");
+        };
+        joinTrack(&Files::screen, QStringLiteral("screen"));
+        joinTrack(&Files::webcam, QObject::tr("webcam"));
+        joinTrack(&Files::microphone, QObject::tr("microphone"));
+        joinTrack(&Files::system, QObject::tr("system audio"));
+        QMetaObject::invokeMethod(qApp, [self, joined, lost] {
             if (self && self->m_state == "finishing")
-                self->finishJoined(joined);
+                self->finishJoined(joined, lost);
         }, Qt::QueuedConnection);
     });
 }
 
-void Recorder::finishJoined(const Files &joined)
+void Recorder::finishJoined(const Files &joined, const QStringList &lost)
 {
     if (joined.screen.isEmpty()) {
         const QString error = m_error;
@@ -1253,6 +1271,8 @@ void Recorder::finishJoined(const Files &joined)
     cancel();
     const int sequence = place(m_timeline, m_pool, joined, QFileInfo(m_base).fileName());
     emit finished(sequence, joined.screen);
+    if (!lost.isEmpty())
+        emit warning(tr("Placed without: %1. Its recorded pieces are still on disk.").arg(lost.join(", ")));
 }
 
 int Recorder::place(Timeline *timeline, MediaPool *pool, const Files &files, const QString &name)
@@ -1545,6 +1565,9 @@ void Recorder::startInput()
 void Recorder::stopInput()
 {
     for (QSocketNotifier *n : std::as_const(m_inputs)) {
+        // Off before the fd closes: the event loop kept polling the number,
+        // which the next segment's pipe could reuse.
+        n->setEnabled(false);
 #ifdef Q_OS_UNIX
         ::close(int(n->socket()));
 #endif

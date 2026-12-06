@@ -1,4 +1,6 @@
 #include "srtstream.h"
+#include <QPointer>
+#include <cstring>
 
 #include "compositor.h"
 #include "player.h"
@@ -148,8 +150,11 @@ SrtStream::SrtStream(QObject *parent)
         // A listener whose receiver left listens again, as Premiere's does:
         // the whole pipeline anew, so pictures start on a frame boundary.
         if (m_settings.mode == "listener") {
-            QTimer::singleShot(300, this, [this] {
-                if (!running())
+            // A stop (and maybe a new stream) in the meantime wins: the
+            // restart must not reuse this stream's settings over it.
+            const quint64 serial = m_streamSerial;
+            QTimer::singleShot(300, this, [this, serial] {
+                if (!running() || serial != m_streamSerial)
                     return;
                 Player *player = m_player;
                 const Settings settings = m_settings;
@@ -364,6 +369,7 @@ void SrtStream::stopThreads()
 
 void SrtStream::stop()
 {
+    ++m_streamSerial;
     if (m_frameConnection)
         disconnect(m_frameConnection);
     m_frameConnection = {};
@@ -444,6 +450,23 @@ void SrtStream::clockLoop()
     // and a write never outlasts a stop.
     const int videoFd = m_video ? ::open(QFile::encodeName(m_videoFifo).constData(), O_RDWR | O_NONBLOCK) : -1;
     const int audioFd = m_audio && !m_fifo.isEmpty() ? ::open(QFile::encodeName(m_fifo).constData(), O_RDWR | O_NONBLOCK) : -1;
+    // A pipe ffmpeg reads that couldn't be opened would leave it waiting on
+    // that input for ever, the state stuck on "waiting": an error instead.
+    if ((m_video && videoFd < 0) || (m_audio && !m_fifo.isEmpty() && audioFd < 0)) {
+        const QString why = QString::fromLocal8Bit(std::strerror(errno));
+        if (videoFd >= 0)
+            ::close(videoFd);
+        if (audioFd >= 0)
+            ::close(audioFd);
+        QPointer<SrtStream> self(this);
+        QMetaObject::invokeMethod(this, [self, why] {
+            if (!self)
+                return;
+            self->stop();
+            self->setState("error", tr("Couldn't open the stream's pipe: %1").arg(why));
+        }, Qt::QueuedConnection);
+        return;
+    }
     using Clock = std::chrono::steady_clock;
     const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / m_fps));
     const auto start = Clock::now();
