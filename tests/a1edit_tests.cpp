@@ -16831,6 +16831,65 @@ private slots:
         QCOMPARE(again.templates().size(), before);
     }
 
+    // Graphics Templates: keywords, Copy To and Move To between My
+    // Templates and local folders, date and type for sorting, and the
+    // hover animation's stills.
+    void templateLibraryManagement()
+    {
+        QTemporaryDir data, shared, home;
+        // Thumbnails go to the cache: a throwaway one, never the user's.
+        qputenv("A1EDIT_HOME", home.path().toUtf8());
+        const auto unset = qScopeGuard([] { qunsetenv("A1EDIT_HOME"); });
+        Timeline timeline;
+        timeline.setSequenceFormat(1920, 1080, 30, 1);
+        PresetLibrary library(&timeline, data.path());
+        const int id = timeline.addTitle(0, "Strap", 60);
+        QVERIFY(library.saveTemplate("Strap", id));
+        auto find = [&](const QString &name, const QString &folder) {
+            for (const QVariant &v : library.templates()) {
+                const QVariantMap t = v.toMap();
+                if (t.value("name") == name && t.value("folder").toString() == folder)
+                    return t;
+            }
+            return QVariantMap();
+        };
+        QVariantMap mine = find("Strap", QString());
+        QVERIFY(!mine.isEmpty());
+        QCOMPARE(mine.value("type").toInt(), 1);
+        QVERIFY(mine.value("modified").toDouble() > 0);
+        const QString path = mine.value("path").toString();
+        QVERIFY(library.setTemplateKeywords(path, {"news", " lower third ", "News", ""}));
+        QCOMPARE(find("Strap", QString()).value("keywords").toStringList(), (QStringList{"news", "lower third"}));
+        // Built-in templates keep theirs.
+        for (const QVariant &v : library.templates())
+            if (v.toMap().value("builtIn").toBool()) {
+                QVERIFY(!library.setTemplateKeywords(v.toMap().value("path").toString(), {"x"}));
+                QVERIFY(library.copyTemplate(v.toMap().value("path").toString(), QString(), true).isEmpty() == false); // copies, never moves
+                break;
+            }
+        // Copy to a local folder, then move it back as a second copy.
+        QVERIFY(library.addTemplateFolder(shared.path()));
+        const QString folder = QDir::cleanPath(shared.path());
+        QVERIFY(library.copyTemplate(path, "/not/a/registered/folder", false).isEmpty());
+        const QString copied = library.copyTemplate(path, folder, false);
+        QVERIFY(QFileInfo::exists(copied) && QFileInfo::exists(path));
+        QCOMPARE(find("Strap", folder).value("type").toInt(), 2);
+        QCOMPARE(find("Strap", folder).value("keywords").toStringList().size(), 2);
+        const QString moved = library.copyTemplate(copied, QString(), true);
+        QVERIFY(!QFileInfo::exists(copied) && QFileInfo::exists(moved) && moved != path); // a free name beside the first
+        // Hover stills: other points in the template, each its own cached file.
+        const QString still = library.templateThumbnail(path), early = library.templateThumbnail(path, 0.1);
+        QVERIFY(!still.isEmpty() && !early.isEmpty() && still != early);
+        QElapsedTimer t;
+        t.start();
+        const QString again = library.templateThumbnail(path, 0.1);
+        qInfo() << "hover still, cached:" << t.nsecsElapsed() / 1e6 << "ms";
+        QCOMPARE(again, early);
+        t.restart();
+        library.templateThumbnail(path, 0.4);
+        qInfo() << "hover still, first draw:" << t.nsecsElapsed() / 1e6 << "ms";
+    }
+
     void videoClipLayerInGraphic()
     {
         if (m_colors.isEmpty())

@@ -324,10 +324,18 @@ QVariantList PresetLibrary::templates() const
             const QJsonObject json = readJson(path);
             if (local && json.value("layers").toArray().isEmpty())
                 continue;
+            QStringList keywords;
+            for (const QJsonValue k : json.value("keywords").toArray())
+                keywords.append(k.toString());
+            const bool builtIn = path.startsWith(":");
             list.append(QVariantMap{{"name", json.value("name").toString(QFileInfo(path).completeBaseName())},
-                                    {"path", path}, {"builtIn", path.startsWith(":")},
+                                    {"path", path}, {"builtIn", builtIn},
                                     {"description", json.value("description").toString()},
                                     {"seconds", json.value("seconds").toDouble(5)},
+                                    {"keywords", keywords},
+                                    // Sort by Date and Type: when it was saved, and where it lives.
+                                    {"modified", builtIn ? 0.0 : double(QFileInfo(path).lastModified().toMSecsSinceEpoch())},
+                                    {"type", builtIn ? 0 : local ? 2 : 1},
                                     {"folder", local ? directory : QString()}});
         }
     }
@@ -453,7 +461,7 @@ int PresetLibrary::insertTemplate(const QString &path, qint64 frame)
     return m_timeline->addGraphic(layers, frame, frames, json.value("name").toString());
 }
 
-QString PresetLibrary::templateThumbnail(const QString &path)
+QString PresetLibrary::templateThumbnail(const QString &path, double point)
 {
     const QFileInfo info(path);
     if (!info.exists())
@@ -462,7 +470,8 @@ QString PresetLibrary::templateThumbnail(const QString &path)
     const QSize size = QSize(std::max(16, sequence.width), std::max(16, sequence.height)).scaled(320, 180, Qt::KeepAspectRatio);
     const QString dir = apppaths::writable(QStandardPaths::GenericCacheLocation) + "/a1edit/template-thumbs";
     const QString key = QString::number(qHash(path + "|" + info.lastModified().toString(Qt::ISODateWithMs) + "|"
-                                              + QString::number(size.width()) + "x" + QString::number(size.height())), 16);
+                                              + QString::number(size.width()) + "x" + QString::number(size.height())
+                                              + (point >= 0 ? "@" + QString::number(std::clamp(point, 0.0, 1.0), 'f', 3) : QString())), 16);
     const QString file = dir + "/" + key + ".png";
     if (QFileInfo::exists(file))
         return QUrl::fromLocalFile(file).toString();
@@ -491,11 +500,61 @@ QString PresetLibrary::templateThumbnail(const QString &path)
             clip->effects.insert(at++, effect);
     }
     Compositor compositor(RenderOptions{false});
-    const QImage graphic = Compositor::flatten(compositor.layers(state, frames * 2 / 3, double(size.width()) / std::max(1, state.width)), size);
+    const qint64 frame = point >= 0 ? std::min(frames - 1, qint64(std::clamp(point, 0.0, 1.0) * frames)) : frames * 2 / 3;
+    const QImage graphic = Compositor::flatten(compositor.layers(state, frame, double(size.width()) / std::max(1, state.width)), size);
     QDir().mkpath(dir);
     if (graphic.isNull() || !graphic.save(file))
         return {};
     return QUrl::fromLocalFile(file).toString();
+}
+
+bool PresetLibrary::setTemplateKeywords(const QString &path, const QStringList &keywords)
+{
+    if (path.startsWith(":") || !QFileInfo(path).isFile())
+        return false;
+    QJsonObject json = readJson(path);
+    if (json.value("layers").toArray().isEmpty())
+        return false;
+    QJsonArray list;
+    QStringList seen;
+    for (const QString &k : keywords)
+        if (const QString word = k.trimmed(); !word.isEmpty() && !seen.contains(word, Qt::CaseInsensitive)) {
+            seen.append(word);
+            list.append(word.left(60));
+        }
+    if (list.isEmpty())
+        json.remove("keywords");
+    else
+        json.insert("keywords", list);
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return false;
+    file.write(QJsonDocument(json).toJson());
+    const bool ok = file.commit();
+    emit changed();
+    return ok;
+}
+
+QString PresetLibrary::copyTemplate(const QString &path, const QString &folder, bool move)
+{
+    const QString target = folder.isEmpty() ? templateDir() : folder;
+    if (!folder.isEmpty() && !templateFolders().contains(folder))
+        return {};
+    if (!QFileInfo(path).isFile() || QFileInfo(path).absolutePath() == QFileInfo(target).absoluteFilePath())
+        return {};
+    QDir().mkpath(target);
+    const QFileInfo info(path);
+    // A free name: "Lower Third.json", then "Lower Third 2.json"...
+    QString dest = target + "/" + info.fileName();
+    for (int n = 2; QFileInfo::exists(dest); ++n)
+        dest = target + "/" + info.completeBaseName() + " " + QString::number(n) + "." + info.suffix();
+    if (!QFile::copy(path, dest))
+        return {};
+    QFile(dest).setPermissions(QFile(dest).permissions() | QFileDevice::WriteOwner);
+    if (move && !path.startsWith(":"))
+        QFile::remove(path);
+    emit changed();
+    return dest;
 }
 
 bool PresetLibrary::deleteTemplate(const QString &path)

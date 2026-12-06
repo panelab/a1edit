@@ -777,10 +777,10 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [ ] 607. Mapped fields shown as labels and locked
 - [ ] 608. Charts (bar and line) driven by the spreadsheet
 - [ ] 609. **Media Replacement** fields: swap a placeholder image or video inside a template
-- [ ] 610. Template libraries: add, move and copy templates between locations
-- [ ] 611. Keywords on templates for search
-- [ ] 612. Sort templates by name, date or type in the Graphics Templates panel
-- [ ] 613. Template thumbnails animate on hover
+- [x] 610. Template libraries: add, move and copy templates between locations — *(A1Edit: template locations are My Templates plus local template folders (added or removed in the folders menu); a card's Copy To and Move To put a template in any of them (built-in ones copy))*
+- [x] 611. Keywords on templates for search — *(A1Edit: Keywords… on a card writes keywords into the template; search matches them with name and description)*
+- [x] 612. Sort templates by name, date or type in the Graphics Templates panel — *(A1Edit: sort box in the Graphics Templates panel: By Name, By Date (newest first), By Type (built in, mine, local folders))*
+- [x] 613. Template thumbnails animate on hover — *(A1Edit: a hovered card plays six stills through the template, each drawn once (about 3 ms) and cached)*
 - [ ] 614. Templates with Essential Properties groups shown collapsed
 
 ## P6. Audio (54)
