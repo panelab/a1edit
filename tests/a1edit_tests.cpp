@@ -12371,6 +12371,159 @@ private slots:
             qInfo("no Vulkan under this platform; compared through the export (%s)", qPrintable(renderer));
     }
 
+    void gaussianBlurDirection()
+    {
+        // Gaussian Blur's Blur Dimensions: every way, across, down or along
+        // a custom angle (the renderers' directional blur).
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(64, 48, 10, 1);
+        const int id = state.placeSynthetic("matte", 0, 0, -1, 30).first();
+        QVERIFY(state.addEffect(id, "blur"));
+        Compositor compositor(RenderOptions{false});
+        auto angle = [&](int dimensions, double degrees) {
+            Effect *blur = &state.find(id)->effects.last();
+            blur->params["dimensions"] = Param{double(dimensions), {}};
+            blur->params["angle"] = Param{degrees, {}};
+            return compositor.layers(state, 3, 1.0).layers.first().blurAngle;
+        };
+        QCOMPARE(angle(0, 0), -1.0);
+        QCOMPARE(angle(1, 0), 0.0);
+        QCOMPARE(angle(2, 0), 90.0);
+        QCOMPARE(angle(3, 30), 30.0);
+        QCOMPARE(angle(3, -30), 150.0);
+    }
+
+    void modernEffectsOnBothRenderers()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // The modern effects (fx_modern.cpp) on the night scene: each one
+        // changes the picture, and the GPU (modernfx.frag) draws what the
+        // CPU does from the same shader source. Effects that work on the
+        // layer's edges run after a Rounded Crop, so it has some.
+        struct Case { QString type; QVariantMap params; bool small = false; };
+        const QList<Case> cases{
+            {"bokehBlur", {{"radius", 6}}},
+            {"bokehBlur", {{"radius", 6}, {"iris", 1}, {"rotation", 20}}},
+            {"channelBlurModern", {{"c1", 6}, {"c3", 2}}},
+            {"channelBlurModern", {{"mode", 1}, {"c2", 6}, {"c3", 4}}},
+            {"channelBlurModern", {{"mode", 2}, {"c1", 15}, {"c2", 10}, {"alpha", 8}}, true},
+            {"compoundBlurModern", {{"maxBlur", 8}}},
+            {"focusBlur", {{"blurriness", 6}, {"width", 100}, {"height", 60}, {"feather", 20}}},
+            {"focusBlur", {{"blurriness", 6}, {"type", 2}, {"height", 40}, {"feather", 20}, {"angle", 15}}},
+            {"radialBlur", {{"amount", 20}, {"slices", 6}}},
+            {"zoomBlur", {{"amount", 30}, {"direction", 2}}},
+            {"sharpenModern", {{"amount", 400}, {"radius", 3}}},
+            {"gradientTint", {}},
+            {"gradientTint", {{"type", 2}, {"blendMode", 4}}},
+            {"fill", {{"opacity", 60}}},
+            {"fill", {{"invert", 1}}, true},
+            {"gradient", {{"repeats", 3}, {"mirror", 1}, {"grain", 0}, {"depth", 0}}},
+            {"gradient", {{"type", 1}, {"blend", 40}, {"grain", 0}, {"depth", 0}}},
+            {"magnifyModern", {{"size", 300}, {"border", 20}, {"shadowOpacity", 60}}},
+            {"echoGlow", {{"threshold", 30}, {"radius", 6}, {"distance", 10}}},
+            {"edgeGlow", {{"radius", 4}}},
+            {"glint", {{"threshold", 40}, {"length", 30}}},
+            {"lensFlareModern", {}},
+            {"lensFlareModern", {{"shape", 2}}},
+            {"lightLeaks", {}},
+            {"rgbSplit", {{"amount", 30}}},
+            {"rgbSplit", {{"mode", 1}, {"amount", 40}}},
+            {"volumetricRays", {{"threshold", 30}}},
+            {"wonderGlow", {{"threshold", 30}, {"radius", 20}}},
+            {"bevelAlphaModern", {{"thickness", 30}}, true},
+            {"longShadow", {{"length", 300}, {"color", QString("#ffffff")}}, true},
+            {"mosaicModern", {{"cell", 200}}},
+            {"mosaicModern", {{"type", 1}, {"cell", 200}, {"softness", 30}}},
+            {"mosaicModern", {{"type", 2}, {"cell", 200}}},
+            {"posterizeModern", {{"steps", 3}, {"phase", 0.5}, {"exposure", 1}}},
+            {"posterizeModern", {{"alphaSteps", 3}, {"amount", 0}}, true},
+            {"strobeLightModern", {{"gap", 0}}},
+            {"embossModern", {{"amount", 5}}},
+            {"bevelEmboss", {{"size", 40}}, true},
+            {"bevelEmboss", {{"size", 40}, {"style", 1}}, true},
+            {"bevelEmboss", {{"size", 40}, {"style", 3}}, true},
+            {"roundedCrop", {{"radius", 300}, {"left", 5}}},
+            {"stroke", {{"width", 40}}, true},
+            {"stroke", {{"width", 40}, {"position", 1}}, true},
+            {"motionTile", {{"tileWidth", 40}, {"tileHeight", 40}, {"mirror", 1}, {"phase", 90}}},
+            {"rotate3D", {{"rotateY", 35}, {"rotateX", 10}}},
+            {"rotate3D", {{"rotateY", 160}}},
+            {"radialBlur", {{"amount", 90}, {"maskShape", 2}, {"maskX", 25}, {"maskWidth", 50}, {"maskHeight", 100}, {"maskFeather", 0}}}};
+        const QString dump = qEnvironmentVariable("A1EDIT_DUMP");
+        const QSize size(320, 180);
+        Compositor compositor(RenderOptions{false});
+        auto scene = [&](const Case &c) {
+            if (!c.small)
+                return nightWith(c.type, c.params);
+            TimelineState state = nightWith("roundedCrop", {{"left", 20}, {"right", 20}, {"top", 20}, {"bottom", 20}, {"radius", 20}, {"feather", 12}});
+            const int id = state.clips.first().id;
+            state.addEffect(id, c.type);
+            Effect *effect = &state.find(id)->effects.last();
+            for (auto it = c.params.begin(); it != c.params.end(); ++it)
+                if (it.value().typeId() == QMetaType::QString)
+                    effect->strings[it.key()] = it.value();
+                else
+                    effect->params[it.key()] = Param{it.value().toDouble(), {}};
+            return state;
+        };
+        int direct = 0, checked = 0;
+        for (const Case &c : cases) {
+            Case none = c;
+            none.type = "vrSharpen";
+            none.params = {{"amount", 0}};
+            const QImage plain = Compositor::flatten(compositor.layers(scene(none), 10, 1.0), size);
+            const TimelineState state = scene(c);
+            QCOMPARE(state.clips.first().effects.last().type, c.type);
+            const FrameLayers frame = compositor.layers(state, 10, 1.0);
+            const QImage cpu = Compositor::flatten(frame, size);
+            const QString name = c.type + "-" + QString::number(checked);
+            if (!dump.isEmpty())
+                cpu.save(dump + "/" + name + "-cpu.png");
+            const double change = meanDifference(plain, cpu);
+            QVERIFY2(change > 0.5, qPrintable(QString("%1 changes nothing (%2)").arg(name).arg(change)));
+            const QImage gpu = gpuPicture(frame, size);
+            if (!gpu.isNull()) {
+                ++direct;
+                if (!dump.isEmpty())
+                    gpu.save(dump + "/" + name + "-gpu.png");
+                const double plainDifference = meanDifference(plain, gpuPicture(compositor.layers(scene(none), 10, 1.0), size));
+                const double difference = meanDifference(cpu, gpu);
+                QVERIFY2(difference < plainDifference + 1.5,
+                         qPrintable(QString("%1: %2 against %3").arg(name).arg(difference).arg(plainDifference)));
+            }
+            ++checked;
+        }
+        QCOMPARE(checked, int(cases.size()));
+        if (!direct)
+            qInfo("no Vulkan under this platform; checked the CPU only");
+        // Each effect's CPU fallback at 1080p (A1EDIT_BENCH=1).
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            QImage big(1920, 1080, QImage::Format_RGBA8888_Premultiplied);
+            for (int y = 0; y < big.height(); ++y)
+                for (int x = 0; x < big.width(); ++x)
+                    big.setPixel(x, y, qRgba(x * 255 / 1919, y * 255 / 1079, (x ^ y) & 255, 255));
+            QSet<QString> seen;
+            for (const Case &c : cases) {
+                if (seen.contains(c.type) || c.params.contains("maskShape"))
+                    continue;
+                seen.insert(c.type);
+                Effect effect = effects::make(c.type);
+                for (auto it = c.params.begin(); it != c.params.end(); ++it)
+                    effect.params[it.key()] = Param{it.value().toDouble(), {}};
+                layerfx::Context context;
+                context.frame = QSizeF(1920, 1080);
+                QVector<layerfx::Pass> passes;
+                layerfx::add(passes, effect, context);
+                QImage image = big;
+                QElapsedTimer timer;
+                timer.start();
+                layerfx::apply(image, passes);
+                qInfo("%s: %lld ms at 1080p on the CPU", qPrintable(c.type), timer.elapsed());
+            }
+        }
+    }
+
     void dropShadowOnBothRenderers()
     {
         if (m_colors.isEmpty())
@@ -19397,6 +19550,41 @@ private slots:
         Effect toss = effects::make("behaviorThrow");
         QVERIFY(behaviors::evaluate(toss, 0.5, 5).offset.x() > 0);
         QCOMPARE(behaviors::evaluate(toss, 9, 5).offset, behaviors::evaluate(toss, 1.5, 5).offset);
+
+        // Premiere 27's Transform animations: Shrink, Grow, Move, Wiggle
+        // and Camera Shake, as timed blocks too.
+        QCOMPARE(effects::find("behaviorShrink")->category, QString("Video Effects/Transform"));
+        QCOMPARE(effects::find("behaviorSpin")->category, QString("Video Effects/Transform"));
+        Effect shrink = effects::make("behaviorShrink"); // anchored at the Out, to nothing
+        QCOMPARE(behaviors::evaluate(shrink, 1, 5).scale, 1.0);
+        QVERIFY(behaviors::evaluate(shrink, 4.7, 5).scale < 1 && behaviors::evaluate(shrink, 4.7, 5).scale > 0);
+        QCOMPARE(behaviors::evaluate(shrink, 5, 5).scale, 0.0);
+        Effect grow = effects::make("behaviorGrow");
+        QCOMPARE(behaviors::evaluate(grow, 0, 5).scale, 0.0);
+        QCOMPARE(behaviors::evaluate(grow, 2, 5).scale, 1.0);
+        Effect move = effects::make("behaviorMove");
+        QCOMPARE(behaviors::evaluate(move, 0, 5).offset, QPointF(-400, 0));
+        QCOMPARE(behaviors::evaluate(move, 0.5, 5).offset, QPointF(-200, 0)); // eased in and out: halfway at the middle
+        QCOMPARE(behaviors::evaluate(move, 2, 5).offset, QPointF(0, 0));
+        Effect wiggle = effects::make("behaviorWiggle");
+        QCOMPARE(behaviors::evaluate(wiggle, 0, 5).offset, QPointF(0, 0));
+        double moved = 0, step = 0;
+        QPointF last = behaviors::evaluate(wiggle, 0.5, 5).offset;
+        for (double t = 0.5; t < 2.5; t += 1 / 30.0) {
+            const QPointF at = behaviors::evaluate(wiggle, t, 5).offset;
+            moved = std::max(moved, std::hypot(at.x(), at.y()));
+            step = std::max(step, std::hypot(at.x() - last.x(), at.y() - last.y()));
+            QVERIFY(std::abs(at.x()) <= 20 && std::abs(at.y()) <= 20);
+            last = at;
+        }
+        QVERIFY(moved > 5); // it moves
+        QVERIFY(step < 6);  // smoothly, frame to frame at 30 fps
+        QCOMPARE(behaviors::evaluate(wiggle, 1.3, 5).offset, behaviors::evaluate(wiggle, 1.3, 5).offset);
+        Effect shake = effects::make("behaviorCameraShake");
+        QVERIFY(behaviors::evaluate(shake, 1.37, 5).scale > 1); // zoomed in to hide the edges
+        QVERIFY(behaviors::evaluate(shake, 1.37, 5).offset != QPointF());
+        shake.params["seed"] = Param{7, {}};
+        QVERIFY(behaviors::evaluate(shake, 1.37, 5).offset != behaviors::evaluate(effects::make("behaviorCameraShake"), 1.37, 5).offset);
 
         // On a clip: the compositor fades the layer in over the block, and
         // the behavior saves with the project.

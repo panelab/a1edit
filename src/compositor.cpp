@@ -2109,6 +2109,11 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                     addLayerPass(lens, effect);
                 } else if (effect.type == "blur") {
                     layer.blur += effect.param("blurriness", time);
+                    // One way only: across, down or along an angle.
+                    if (const int dimensions = int(effect.param("dimensions", time)); dimensions > 0)
+                        layer.blurAngle = dimensions == 1 ? 0
+                                          : dimensions == 2 ? 90
+                                                            : std::fmod(std::fmod(effect.param("angle", time), 180.0) + 180.0, 180.0);
                 } else if (effect.type == "directionalBlur") {
                     layer.blur += effect.param("length", time);
                     layer.blurAngle = std::fmod(effect.param("direction", time) + 360.0, 180.0);
