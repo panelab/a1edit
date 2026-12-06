@@ -3034,6 +3034,59 @@ bool Timeline::setSpeed(const QVariantList &ids, double speed, bool reverse, boo
     return done;
 }
 
+namespace {
+int pitchIndex(const Clip &clip)
+{
+    for (int i = 0; i < clip.effects.size(); ++i)
+        if (clip.effects[i].type == QLatin1String("pitch"))
+            return i;
+    return -1;
+}
+}
+
+bool Timeline::setClipPitch(const QVariantList &ids, double semitones)
+{
+    semitones = std::clamp(semitones, -24.0, 24.0);
+    QList<int> audio;
+    for (const int id : expand(idList(ids)))
+        if (const Clip *clip = m_state.find(id); clip && !clip->video && clip->kind != QLatin1String("transition"))
+            audio.append(id);
+    if (audio.isEmpty())
+        return false;
+    // Nothing to change: no shift asked and none there, or the same one.
+    if (std::all_of(audio.begin(), audio.end(), [&](int id) {
+            const Clip *c = m_state.find(id);
+            const int i = pitchIndex(*c);
+            return i < 0 ? std::abs(semitones) < 1e-9 : std::abs(c->effects[i].param(QStringLiteral("semitones"), 0) - semitones) < 1e-9;
+        }))
+        return false;
+    return edit(tr("Pitch"), [&](TimelineState &state) {
+        for (const int id : audio) {
+            int index = pitchIndex(*state.find(id));
+            if (std::abs(semitones) < 1e-9) {
+                if (index >= 0)
+                    state.removeEffect(id, index);
+                continue;
+            }
+            if (index < 0) {
+                state.addEffect(id, QStringLiteral("pitch"));
+                index = pitchIndex(*state.find(id));
+            }
+            if (index >= 0)
+                state.find(id)->effects[index].params[QStringLiteral("semitones")] = Param{semitones, {}};
+        }
+    });
+}
+
+double Timeline::clipPitch(const QVariantList &ids) const
+{
+    for (const int id : expand(idList(ids)))
+        if (const Clip *clip = m_state.find(id); clip && !clip->video)
+            if (const int i = pitchIndex(*clip); i >= 0)
+                return clip->effects[i].param(QStringLiteral("semitones"), 0);
+    return 0;
+}
+
 bool Timeline::setClipValue(const QVariantList &ids, const QString &key, const QVariant &value)
 {
     QList<int> list = idList(ids);
@@ -5754,6 +5807,26 @@ bool Timeline::setSharedProperty(const QVariantList &ids, const QString &type, c
                 });
 }
 
+bool Timeline::setSharedAnimated(const QVariantList &ids, const QString &type, const QString &key, bool animated, qint64 frame)
+{
+    QList<int> targets;
+    for (const QVariant &id : ids)
+        if (const Clip *clip = m_state.find(id.toInt()); clip && (firstEffect(*clip, type) >= 0 || (animated && type == "crop" && clip->video)))
+            targets.append(clip->id);
+    if (targets.isEmpty())
+        return false;
+    return edit(animated ? tr("Toggle Animation On") : tr("Toggle Animation Off"), [&](TimelineState &state) {
+        for (const int id : targets) {
+            if (firstEffect(*state.find(id), type) < 0)
+                state.addEffect(id, type);
+            const Clip *clip = state.find(id);
+            const int index = firstEffect(*clip, type);
+            if (index >= 0)
+                state.setAnimated(id, index, key, animated, keyTime(*clip, qBound(clip->start, frame, clip->end() - 1)));
+        }
+    });
+}
+
 bool Timeline::setSharedEffectEnabled(const QVariantList &ids, const QString &type, bool enabled)
 {
     const QList<int> list = idList(ids);
@@ -5800,6 +5873,7 @@ struct MaskFrame {
     int shape = 0;
     QVector<QPointF> points;
     QVector<QPointF> handles; // pen handles, two per point, or none
+    double roundness = 0;
 };
 MaskFrame maskFrameOf(const Effect &op, double time, QSizeF layer, int slot = 1)
 {
@@ -5809,6 +5883,7 @@ MaskFrame maskFrameOf(const Effect &op, double time, QSizeF layer, int slot = 1)
     const double w = op.param(K("Width"), time) / 100 * layer.width(), h = op.param(K("Height"), time) / 100 * layer.height();
     m.box = QRectF(op.param(K("X"), time) / 100 * layer.width() - w / 2, op.param(K("Y"), time) / 100 * layer.height() - h / 2, w, h);
     m.rotation = op.param(K("Rotation"), time);
+    m.roundness = std::max(0.0, op.param(K("Roundness"), time));
     const QString text = op.strings.value(K("Points")).toString();
     m.points = maskshape::parsePoints(text);
     if (m.points.size() < 3)
@@ -5913,7 +5988,7 @@ QVariantMap Timeline::maskOutline(int id, qint64 frame, double w, double h, int 
     if (m.shape <= 0)
         return QVariantMap{{"shape", 0}};
     QVariantList outline, points;
-    const QPainterPath path = maskshape::path(m.shape, m.box, m.rotation, 0, m.points, m.handles);
+    const QPainterPath path = maskshape::path(m.shape, m.box, m.rotation, 0, m.points, m.handles, m.roundness);
     for (const QPolygonF &polygon : path.toFillPolygons())
         for (const QPointF &p : polygon)
             outline.append(QVariantMap{{"x", p.x() / layer.width()}, {"y", p.y() / layer.height()}});
@@ -6218,7 +6293,7 @@ namespace {
 // A mask's keys, without "mask" and its number.
 const QStringList &maskSuffixes()
 {
-    static const QStringList list{"Shape", "X", "Y", "Width", "Height", "Rotation", "Feather", "Opacity", "Expansion", "Invert"};
+    static const QStringList list{"Shape", "X", "Y", "Width", "Height", "Rotation", "Feather", "Opacity", "Expansion", "Invert", "Roundness", "Blend"};
     return list;
 }
 bool maskUsed(const Effect &effect, int slot)
@@ -6393,6 +6468,78 @@ int Timeline::duplicateMask(int id, int effect, int mask)
     m_maskClipParams = params;
     m_maskClipStrings = strings;
     return slot;
+}
+
+namespace {
+bool takesMasks(const Effect &effect)
+{
+    const EffectDef *def = effects::find(effect.type);
+    return def && std::any_of(def->params.begin(), def->params.end(), [](const ParamDef &p) { return p.key == QLatin1String("maskShape"); });
+}
+// Mask `from` of `source` into the free slot `to` of `target`.
+void carryMask(const Effect &source, int from, Effect &target, int to)
+{
+    clearMask(target, to);
+    for (const QString &suffix : maskSuffixes()) {
+        const QString key = effects::maskKey(from, QLatin1StringView(suffix.toLatin1()));
+        target.params[effects::maskKey(to, QLatin1StringView(suffix.toLatin1()))] =
+            source.params.contains(key) ? source.params.value(key) : Param{source.param(key, 0), {}};
+    }
+    for (const char *suffix : {"Points", "Name", "Track"})
+        if (const QString key = effects::maskKey(from, QLatin1StringView(suffix)); source.strings.contains(key))
+            target.strings[effects::maskKey(to, QLatin1StringView(suffix))] = source.strings.value(key);
+}
+}
+
+QVariantMap Timeline::moveMask(int id, int effect, int mask, int toEffect)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || effect < 0 || effect >= clip->effects.size() || toEffect < 0 || toEffect >= clip->effects.size() || effect == toEffect
+        || mask < 1 || mask > effects::kMaxMasks || !maskUsed(clip->effects[effect], mask) || !takesMasks(clip->effects[toEffect]))
+        return {};
+    const int slot = freeMask(clip->effects[toEffect]);
+    if (slot == 0) {
+        emit message(tr("This effect has %1 masks already.").arg(effects::kMaxMasks));
+        return {};
+    }
+    const bool done = edit(tr("Move Mask"), [&](TimelineState &state) {
+        Clip *c = state.find(id);
+        const Effect source = c->effects[effect];
+        carryMask(source, mask, c->effects[toEffect], slot);
+        clearMask(c->effects[effect], mask);
+    });
+    return done ? QVariantMap{{"effect", toEffect}, {"slot", slot}} : QVariantMap{};
+}
+
+QVariantMap Timeline::assignMask(int id, int effect, int mask, const QVariant &target)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || effect < 0 || effect >= clip->effects.size() || mask < 1 || mask > effects::kMaxMasks || !maskUsed(clip->effects[effect], mask))
+        return {};
+    const QString name = target.toString();
+    if (name == QLatin1String("opacity") || name == QLatin1String("blur")) {
+        int to = firstEffect(*clip, name);
+        if (to >= 0)
+            return moveMask(id, effect, mask, to);
+        if (name == QLatin1String("opacity"))
+            return {};
+        // No blur yet: one is added with the mask on it, as one step.
+        int added = -1;
+        const bool done = edit(tr("Assign Mask to Blur"), [&](TimelineState &state) {
+            state.addEffect(id, name);
+            Clip *c = state.find(id);
+            added = firstEffect(*c, name);
+            if (added < 0)
+                return;
+            const Effect source = c->effects[effect];
+            carryMask(source, mask, c->effects[added], 1);
+            clearMask(c->effects[effect], mask);
+        });
+        return done && added >= 0 ? QVariantMap{{"effect", added}, {"slot", 1}} : QVariantMap{};
+    }
+    bool ok = false;
+    const int to = target.toInt(&ok);
+    return ok ? moveMask(id, effect, mask, to) : QVariantMap{};
 }
 
 int Timeline::objectMaskTarget(qint64 frame) const

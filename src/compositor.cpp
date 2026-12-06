@@ -2297,6 +2297,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 layer.maskInvert = mask.invert;
                 layer.maskOpacity = std::clamp(mask.opacity, 0.0, 1.0);
                 layer.maskRotation = mask.rotation;
+                layer.maskRoundness = mask.roundness;
                 layer.maskPoints = mask.points;
                 layer.maskHandles = mask.handles;
                 layer.maskMore = std::move(mask.more);
@@ -2778,8 +2779,9 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
             // keeps phases together; Monophonic uses short grains for one
             // voice, Polyphonic long ones for music.
             const int quality = clip.stretchQuality;
-            const bool percussive = clip.stretchMode == 2;
-            const int kGrain = quality == 0 || percussive ? 2048 : clip.stretchMode == 1 ? 1024 : 4096;
+            const int algorithm = clip.stretchAlgorithm();
+            const bool percussive = algorithm == 2;
+            const int kGrain = quality == 0 || percussive ? 2048 : algorithm == 1 ? 1024 : 4096;
             const int kHop = kGrain / 2;
             const int search = quality == 0 ? 0 : quality == 1 ? kGrain / 4 : kGrain / 2;
             const int stride = quality == 2 ? 1 : 2;
@@ -2802,7 +2804,7 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
             constexpr qint64 kAnchor = 48;
             const quint64 stretchKey = qHash(QByteArray::number(clip.id) + ':' + QByteArray::number(clip.speed, 'g', 12) + ':'
                                              + QByteArray::number(clip.in) + ':' + QByteArray::number(clip.start) + ':'
-                                             + QByteArray::number(quality * 2 + clip.stretchMode) + ':'
+                                             + QByteArray::number(quality * 4 + algorithm) + ':'
                                              + QByteArray::number(qHash(clip.path)) + ':'
                                              + QByteArray::number(remapped ? remapKey(*remapped->remap()) : 0));
             auto bestShift = [&](qint64 j, int previous) {
@@ -3917,17 +3919,26 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
         if (layer.maskShape > 0) {
             const QRectF box(rect.x() + layer.maskRect.x() * rect.width(), rect.y() + layer.maskRect.y() * rect.height(),
                              layer.maskRect.width() * rect.width(), layer.maskRect.height() * rect.height());
-            maskShape = maskshape::path(layer.maskShape, box, layer.maskRotation, layer.maskExpansion, layer.maskPoints, layer.maskHandles);
+            maskShape = maskshape::path(layer.maskShape, box, layer.maskRotation, layer.maskExpansion, layer.maskPoints, layer.maskHandles,
+                                        layer.maskRoundness);
             QPainterPath all;
             all.addRect(rect.adjusted(-1, -1, 1, 1));
             if (layer.maskInvert)
                 maskShape = all.subtracted(maskShape);
-            // The other masks add their areas.
+            // The other masks join by their Mask Blend Mode.
             for (const layerfx::Pass::Mask &other : layer.maskMore) {
                 const QRectF otherBox(rect.x() + other.rect.x() * rect.width(), rect.y() + other.rect.y() * rect.height(),
                                       other.rect.width() * rect.width(), other.rect.height() * rect.height());
-                const QPainterPath shape = maskshape::path(other.shape, otherBox, other.rotation, other.expansion, other.points, other.handles);
-                maskShape = maskShape.united(other.invert ? all.subtracted(shape) : shape);
+                QPainterPath shape = maskshape::path(other.shape, otherBox, other.rotation, other.expansion, other.points, other.handles,
+                                                     other.roundness);
+                if (other.invert)
+                    shape = all.subtracted(shape);
+                switch (other.blend) {
+                case maskshape::Subtract: maskShape = maskShape.subtracted(shape); break;
+                case maskshape::Intersect: maskShape = maskShape.intersected(shape); break;
+                case maskshape::Difference: maskShape = maskShape.subtracted(shape).united(shape.subtracted(maskShape)); break;
+                default: maskShape = maskShape.united(shape); break;
+                }
             }
         }
         QRectF drawRect = rect;

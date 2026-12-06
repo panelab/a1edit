@@ -1815,7 +1815,47 @@ Item {
                 // Several vertices picked (Shift-click adds): a drag on any of
                 // them moves them all.
                 property var selectedPoints: []
-                onSlotChanged: { selectedPoint = -1; selectedPoints = [] }
+                onSlotChanged: { selectedPoint = -1; selectedPoints = []; boxToggled = false }
+                // Bounding box mode (Premiere 26): a double-click inside the
+                // mask swaps its vertices for a box with eight handles that
+                // scale it on one axis (sides) or both (corners), Shift in
+                // proportion, Alt from the center; just past a corner turns
+                // it. Ellipses start in it.
+                property bool boxToggled: false
+                readonly property bool boxMode: info.shape === 1 ? !boxToggled : boxToggled
+                // The mask's box in layer pixels: center, size, turn.
+                function boxFrame() {
+                    const c = info.center || { x: 0.5, y: 0.5 }
+                    return { cx: c.x * geo.w, cy: c.y * geo.h, w: maskValue("Width") / 100 * geo.w, h: maskValue("Height") / 100 * geo.h,
+                             a: maskRotation * Math.PI / 180 }
+                }
+                // Box handle (hx, hy each -1, 0 or 1) in this item's pixels.
+                function boxPoint(f, hx, hy) {
+                    const lx = hx * f.w / 2, ly = hy * f.h / 2, c = Math.cos(f.a), sn = Math.sin(f.a)
+                    return toView((f.cx + c * lx - sn * ly) / geo.w, (f.cy + sn * lx + c * ly) / geo.h)
+                }
+                readonly property var boxHandles: [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]]
+                // The handle under (x, y) as [hx, hy], "rotate" just past a
+                // corner, or null.
+                function hitBox(x, y) {
+                    if (!boxMode || !geo.w)
+                        return null
+                    const f = boxFrame()
+                    for (const h of boxHandles) {
+                        const q = boxPoint(f, h[0], h[1])
+                        if (Math.abs(q.x - x) <= 6 && Math.abs(q.y - y) <= 6)
+                            return h
+                    }
+                    for (const h of boxHandles) {
+                        if (h[0] === 0 || h[1] === 0)
+                            continue
+                        const q = boxPoint(f, h[0], h[1])
+                        const d = Math.hypot(q.x - x, q.y - y)
+                        if (d > 6 && d <= 20 && !inside(x, y))
+                            return "rotate"
+                    }
+                    return null
+                }
                 // A mask value (Width, Height...) of the shown mask now.
                 function maskValue(k) {
                     const c = clipId > 0 ? timeline.clip(clipId) : null
@@ -1976,7 +2016,7 @@ Item {
                     canvas.showing = true
                     canvas.requestPaint()
                 }
-                onClipIdChanged: refresh()
+                onClipIdChanged: { boxToggled = false; refresh() }
                 onDrawingChanged: { drawn = []; refresh() }
                 Connections { target: timeline; function onChanged() { maskOverlay.refresh() } function onSelectionChanged() { maskOverlay.refresh() } }
                 Connections { target: program; function onPositionChanged() { if (!program.playing) maskOverlay.refresh() } }
@@ -2091,6 +2131,21 @@ Item {
                             list.forEach((q, i) => { if (i === 0) ctx.moveTo(q.x, q.y); else ctx.lineTo(q.x, q.y) })
                             ctx.closePath()
                         }
+                        // Mask Overlay: the inside tinted, or the outside darkened.
+                        const overlay = prefs.maskOverlayMode || "outline"
+                        if (overlay === "fill") {
+                            ctx.fillStyle = "rgba(245,197,24,0.22)"
+                            path(pts)
+                            ctx.fill()
+                        } else if (overlay === "dim") {
+                            ctx.fillStyle = "rgba(0,0,0,0.55)"
+                            ctx.beginPath()
+                            ctx.rect(0, 0, canvas.width, canvas.height)
+                            pts.forEach((q, i) => { if (i === 0) ctx.moveTo(q.x, q.y); else ctx.lineTo(q.x, q.y) })
+                            ctx.closePath()
+                            ctx.fillRule = Qt.OddEvenFill
+                            ctx.fill()
+                        }
                         // A dark edge under the line keeps it readable on any picture.
                         ctx.strokeStyle = "rgba(0,0,0,0.55)"
                         ctx.lineWidth = 3
@@ -2109,6 +2164,22 @@ Item {
                             path(pts.map(q => { const dx = q.x - c.x, dy = q.y - c.y, l = Math.max(1, Math.hypot(dx, dy)); return Qt.point(c.x + dx * (l + reach) / l, c.y + dy * (l + reach) / l) }))
                             ctx.stroke()
                             ctx.setLineDash([])
+                        }
+                        // Bounding box mode: the box and its eight square handles.
+                        if (o.boxMode) {
+                            const f = o.boxFrame()
+                            const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(h => o.boxPoint(f, h[0], h[1]))
+                            ctx.lineWidth = 1
+                            ctx.strokeStyle = "#f5c518"
+                            path(corners)
+                            ctx.stroke()
+                            ctx.fillStyle = "white"
+                            for (const h of o.boxHandles) {
+                                const q = o.boxPoint(f, h[0], h[1])
+                                ctx.fillRect(q.x - 4, q.y - 4, 8, 8)
+                                ctx.strokeRect(q.x - 4, q.y - 4, 8, 8)
+                            }
+                            return
                         }
                         // The picked vertex's curve handles: a line to each tip
                         // and a round knob, Illustrator's look.
@@ -2154,9 +2225,19 @@ Item {
                             maskOverlay.finishDrawing()
                             return
                         }
-                        const p = maskOverlay.toLayer(event.x, event.y)
+                        // Shift: a straight segment from the last point, in
+                        // 45 degree steps.
+                        let at = Qt.point(event.x, event.y)
+                        const d0 = maskOverlay.drawn
+                        if ((event.modifiers & Qt.ShiftModifier) && d0.length > 0) {
+                            const prev = maskOverlay.toView(d0[d0.length - 1].x, d0[d0.length - 1].y)
+                            const dx = at.x - prev.x, dy = at.y - prev.y, l = Math.hypot(dx, dy)
+                            const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4)
+                            at = Qt.point(prev.x + Math.cos(angle) * l, prev.y + Math.sin(angle) * l)
+                        }
+                        const p = maskOverlay.toLayer(at.x, at.y)
                         maskOverlay.drawn = maskOverlay.drawn.concat([{ x: p.x, y: p.y, hx: 0, hy: 0, ix: 0, iy: 0 }])
-                        pressAt = Qt.point(event.x, event.y)
+                        pressAt = at
                         maskOverlay.penPulling = true
                         canvas.showing = true
                         canvas.requestPaint()
@@ -2265,10 +2346,31 @@ Item {
                         }
                         return -1
                     }
+                    property var boxHandle: null
+                    property var boxStart: null
+                    onDoubleClicked: (event) => {
+                        const o = maskOverlay
+                        if (o.inside(event.x, event.y) || o.boxMode) {
+                            o.boxToggled = !o.boxToggled
+                            o.selectedPoint = -1
+                            o.selectedPoints = []
+                            canvas.requestPaint()
+                        }
+                    }
                     onPressed: (event) => {
                         const o = maskOverlay
                         what = ""
                         const cmd = (event.modifiers & Qt.ControlModifier) !== 0
+                        const box = o.hitBox(event.x, event.y)
+                        if (box && o.fxIndex >= 0) {
+                            what = box === "rotate" ? "rotate" : "box"
+                            start = Qt.point(event.x, event.y)
+                            startCenter = Qt.point(o.maskRotation, 0)
+                            boxHandle = box
+                            boxStart = o.boxFrame()
+                            o.beginDrag()
+                            return
+                        }
                         const handle = !cmd ? hitHandle(event.x, event.y) : null
                         if (handle) {
                             what = "handle"
@@ -2330,6 +2432,8 @@ Item {
                             timeline.moveMaskPoint(o.clipId, program.position, point, p.x, p.y, o.geo.w, o.geo.h, o.effect, o.slot)
                             o.dragPoint = shape === 1 ? point * 2 : point
                             o.dragAt = q
+                            start = Qt.point(event.x, event.y)
+                            startCenter = q
                             return
                         }
                         o.selectedPoint = -1
@@ -2340,6 +2444,18 @@ Item {
                         if (cmd && o.nearPath(event.x, event.y, 6)) {
                             const p = o.toLayer(event.x, event.y)
                             timeline.insertMaskPoint(o.clipId, program.position, p.x, p.y, o.geo.w, o.geo.h, o.effect, o.slot)
+                            // Keep dragging to pull Bezier handles out of the
+                            // new point (a click leaves it a corner).
+                            o.refresh()
+                            const added = hitPoint(event.x, event.y)
+                            if (added >= 0) {
+                                what = "newPoint"
+                                o.beginDrag()
+                                handlePoint = added
+                                start = Qt.point(event.x, event.y)
+                                pulled = false
+                                o.selectedPoint = added
+                            }
                             return
                         }
                         // Just outside the edge: turn the mask about its center,
@@ -2367,6 +2483,37 @@ Item {
                             return
                         const clip = o.clipId, index = o.fxIndex, fx = o.effect, w = o.geo.w, h = o.geo.h, slot = o.slot
                         const key = (k) => Ui.maskKey(slot, k)
+                        if (what === "box") {
+                            // In the box's own frame (pixels, unturned): the
+                            // dragged side or corner follows the pointer, the
+                            // opposite one stays (Alt: the center stays).
+                            const f = boxStart, hx = boxHandle[0], hy = boxHandle[1]
+                            const p = o.toLayer(event.x, event.y)
+                            const px = p.x * o.geo.w - f.cx, py = p.y * o.geo.h - f.cy
+                            const c = Math.cos(-f.a), sn = Math.sin(-f.a)
+                            const lx = c * px - sn * py, ly = sn * px + c * py
+                            const fromCenter = (event.modifiers & Qt.AltModifier) !== 0
+                            let w = f.w, h = f.h
+                            if (hx !== 0)
+                                w = fromCenter ? 2 * Math.abs(lx) : Math.abs(lx + hx * f.w / 2)
+                            if (hy !== 0)
+                                h = fromCenter ? 2 * Math.abs(ly) : Math.abs(ly + hy * f.h / 2)
+                            if ((event.modifiers & Qt.ShiftModifier) && hx !== 0 && hy !== 0) {
+                                const k = Math.max(w / Math.max(1e-6, f.w), h / Math.max(1e-6, f.h))
+                                w = f.w * k
+                                h = f.h * k
+                            }
+                            // The center moves half the change, toward the dragged side.
+                            const mx = fromCenter ? 0 : hx * (w - f.w) / 2, my = fromCenter ? 0 : hy * (h - f.h) / 2
+                            const c2 = Math.cos(f.a), s2 = Math.sin(f.a)
+                            const cx = f.cx + c2 * mx - s2 * my, cy = f.cy + s2 * mx + c2 * my
+                            const values = { [key("X")]: Math.round(cx / o.geo.w * 1000) / 10, [key("Y")]: Math.round(cy / o.geo.h * 1000) / 10,
+                                             [key("Width")]: Math.max(0.1, Math.round(w / o.geo.w * 1000) / 10),
+                                             [key("Height")]: Math.max(0.1, Math.round(h / o.geo.h * 1000) / 10) }
+                            o.queue(() => timeline.setParams(clip, index, values, program.position, qsTr("Scale Mask")))
+                            canvas.requestPaint()
+                            return
+                        }
                         if (what === "shiftPoint") {
                             if (!pulled && Math.hypot(event.x - start.x, event.y - start.y) < 3)
                                 return
@@ -2378,13 +2525,14 @@ Item {
                             return
                         }
                         if (what === "points") {
-                            const dx = event.x - start.x, dy = event.y - start.y
+                            const d = shiftLock(event)
+                            const dx = d.x, dy = d.y
                             const moves = groupStart.map(g => ({ i: g.i, p: o.toLayer(g.at.x + dx, g.at.y + dy) }))
                             o.queue(() => { for (const m of moves) timeline.moveMaskPoint(clip, program.position, m.i, m.p.x, m.p.y, w, h, fx, slot) })
                             return
                         }
-                        if (what === "handle" || what === "altPoint") {
-                            if (what === "altPoint" && !pulled && Math.hypot(event.x - start.x, event.y - start.y) < 3)
+                        if (what === "handle" || what === "altPoint" || what === "newPoint") {
+                            if (what !== "handle" && !pulled && Math.hypot(event.x - start.x, event.y - start.y) < 3)
                                 return
                             pulled = true
                             const pt = o.info.points[handlePoint] || o.info.points[0]
@@ -2395,20 +2543,21 @@ Item {
                                 dx = Math.cos(ang) * l; dy = Math.sin(ang) * l
                             }
                             const tip = o.toLayer(a.x + dx, a.y + dy)
-                            const side = what === "altPoint" ? 1 : handleSide
-                            const mode = what === "altPoint" ? 2 : (event.modifiers & Qt.AltModifier) ? 1 : 0
+                            const side = what !== "handle" ? 1 : handleSide
+                            const mode = what !== "handle" ? 2 : (event.modifiers & Qt.AltModifier) ? 1 : 0
                             const point = handlePoint
                             o.queue(() => timeline.setMaskHandle(clip, program.position, point, side, tip.x, tip.y, w, h, fx, slot, mode))
                             canvas.requestPaint()
                             return
                         }
                         if (what === "point") {
-                            o.dragAt = Qt.point(event.x, event.y)
-                            const p = o.toLayer(event.x, event.y), point = o.dragPoint
+                            const d = shiftLock(event)
+                            o.dragAt = Qt.point(startCenter.x + d.x, startCenter.y + d.y)
+                            const p = o.toLayer(o.dragAt.x, o.dragAt.y), point = o.dragPoint
                             o.queue(() => timeline.moveMaskPoint(clip, program.position, point, p.x, p.y, w, h, fx, slot))
                         } else if (what === "move") {
-                            const c = o.toView(startCenter.x, startCenter.y)
-                            const to = o.toLayer(c.x + event.x - start.x, c.y + event.y - start.y)
+                            const c = o.toView(startCenter.x, startCenter.y), d = shiftLock(event)
+                            const to = o.toLayer(c.x + d.x, c.y + d.y)
                             o.queue(() => timeline.setParams(clip, index, { [key("X")]: to.x * 100, [key("Y")]: to.y * 100 }, program.position, qsTr("Move Mask")))
                         } else if (what === "rotate") {
                             const c = o.viewCenter
@@ -2430,6 +2579,19 @@ Item {
                             o.queue(() => timeline.setParams(clip, index, { [key("Feather")]: value }, program.position, qsTr("Mask Feather")))
                         }
                         canvas.requestPaint()
+                    }
+                    // How far the pointer moved since the press; with Shift
+                    // only along the axis it moved most (Premiere's
+                    // horizontal or vertical constraint).
+                    function shiftLock(event) {
+                        let dx = event.x - start.x, dy = event.y - start.y
+                        if (event.modifiers & Qt.ShiftModifier) {
+                            if (Math.abs(dx) >= Math.abs(dy))
+                                dy = 0
+                            else
+                                dx = 0
+                        }
+                        return Qt.point(dx, dy)
                     }
                     function finish() {
                         // An Alt-click that didn't drag: corner <-> smooth, in
@@ -2453,7 +2615,7 @@ Item {
                 // The vertices, keyed by their count so a drag's edits don't
                 // rebuild them; hover only (the area above takes the press).
                 Repeater {
-                    model: maskOverlay.drawing ? 0 : (maskOverlay.info.points || []).length
+                    model: maskOverlay.drawing || maskOverlay.boxMode ? 0 : (maskOverlay.info.points || []).length
                     Rectangle {
                         id: pointHandle
                         objectName: "maskPoint"
@@ -3159,6 +3321,23 @@ Item {
                 }
             }
         }
+        // Premiere 26's mask overlay: how a picked mask shows over the
+        // picture besides its outline.
+        PMenu {
+            title: qsTr("Mask Overlay")
+            enabled: !monitor.isSource
+            Repeater {
+                model: [["outline", qsTr("Outline Only")], ["fill", qsTr("Tint Inside")], ["dim", qsTr("Darken Outside")]]
+                PMenuItem {
+                    required property var modelData
+                    objectName: "maskOverlay_" + modelData[0]
+                    text: modelData[1]
+                    checkable: true
+                    checked: (prefs.maskOverlayMode || "outline") === modelData[0]
+                    onTriggered: { prefs.set("maskOverlayMode", modelData[0]); canvas.requestPaint() }
+                }
+            }
+        }
         PMenu {
             title: qsTr("Playback Resolution")
             Repeater {
@@ -3206,7 +3385,12 @@ Item {
         PMenuItem { objectName: "monitorAudioUnits"; text: qsTr("Show Audio Time Units"); checkable: true; checked: monitor.audioUnits; onTriggered: prefs.set("monitorAudioUnits_" + monitor.role, checked) }
         // Closed Captions Display: the sequence's captions over the Program picture.
         PMenu {
-            visible: !monitor.isSource
+            id: captionsDisplayMenu
+            // Program only. Not `visible:` (on a Menu that means open: bound
+            // true it opens the submenu while the window loads, and Qt 6.9
+            // crashes there); isSource never changes, so the Source Monitor
+            // takes it out once.
+            Component.onCompleted: if (monitor.isSource) Qt.callLater(() => monitorMenu.removeMenu(captionsDisplayMenu))
             title: qsTr("Closed Captions Display")
             PMenuItem { objectName: "captionsDisplayEnable"; text: qsTr("Enable"); checkable: true; checked: timeline.showCaptions; onTriggered: timeline.showCaptions = checked }
         }

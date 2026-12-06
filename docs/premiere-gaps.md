@@ -548,49 +548,49 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 
 *Source: Adobe "Redesigned Rectangle, Ellipse, and Pen tools", "Modifiers and conditions for masking", "Refining and combining masks"*
 
-- [ ] 428. **Mask tools in the toolbar**: Rectangle Mask, Ellipse Mask, Pen Mask, Object Mask, HSL Mask, Luminance Mask (long-press group)
+- [x] 428. **Mask tools in the toolbar**: Rectangle Mask, Ellipse Mask, Pen Mask, Object Mask, HSL Mask, Luminance Mask (long-press group) — *(A1Edit: already in A1Edit: Tools panel mask group (Object, Ellipse, Rectangle, Pen, HSL, Luminance))*
 - [ ] 429. Draw an **unassigned** mask on a selected clip with no effect selected
 - [ ] 430. Draw an effect mask when an effect is selected in Effect Controls
-- [ ] 431. Ellipse Mask Tool: Shift for a perfect circle
-- [ ] 432. Ellipse masks start in bounding-box mode
-- [ ] 433. Rectangle Mask Tool: Shift for a square
-- [ ] 434. Rectangle masks start with editable corner points
-- [ ] 435. **Rounded corner** control on rectangle and pen masks
-- [ ] 436. Pen Mask Tool: click for corners, click-drag for Bezier, click the first point to close
-- [ ] 437. Pen masks need at least three points
+- [x] 431. Ellipse Mask Tool: Shift for a perfect circle — *(A1Edit: already in A1Edit)*
+- [x] 432. Ellipse masks start in bounding-box mode — *(A1Edit: an ellipse mask opens in bounding-box mode; double-click inside for its vertices)*
+- [x] 433. Rectangle Mask Tool: Shift for a square — *(A1Edit: already in A1Edit)*
+- [x] 434. Rectangle masks start with editable corner points — *(A1Edit: rectangles show their four corner points, editable)*
+- [x] 435. **Rounded corner** control on rectangle and pen masks — *(A1Edit: Rounded Corners row on every mask (rectangle and pen/polygon shapes), drawn on both renderers)*
+- [x] 436. Pen Mask Tool: click for corners, click-drag for Bezier, click the first point to close — *(A1Edit: already in A1Edit)*
+- [x] 437. Pen masks need at least three points — *(A1Edit: already in A1Edit)*
 - [ ] 438. Graphics Pen tool can edit mask points too
-- [ ] 439. **Bounding box** on any vector mask: double-click inside to toggle
-- [ ] 440. Bounding box: drag a side to scale on one axis
-- [ ] 441. Bounding box: drag a corner to squash or stretch
-- [ ] 442. Bounding box: scale proportionally from center
-- [ ] 443. Bounding box: rotate by hovering just outside a handle
-- [ ] 444. Shift-drag a mask or points to constrain to horizontal or vertical
-- [ ] 445. Constrained straight lines while drawing
-- [ ] 446. Add an angle point by clicking a segment
-- [ ] 447. Add a Bezier point by click-dragging a segment
-- [ ] 448. Alt/Option-drag to adjust one side of a Bezier handle
-- [ ] 449. Shift to constrain a Bezier handle to 45 degree steps
-- [ ] 450. Click a point to convert between corner and Bezier
-- [ ] 451. Ctrl/Cmd-click to delete a point
-- [ ] 452. Multi-select control points by clicking each
-- [ ] 453. Move the whole shape by dragging inside it
-- [ ] 454. Mask shape values editable both numerically and visually
+- [x] 439. **Bounding box** on any vector mask: double-click inside to toggle — *(A1Edit: double-click inside toggles bounding-box mode on any vector mask)*
+- [x] 440. Bounding box: drag a side to scale on one axis — *(A1Edit: side handles scale one axis)*
+- [x] 441. Bounding box: drag a corner to squash or stretch — *(A1Edit: corner handles squash or stretch)*
+- [x] 442. Bounding box: scale proportionally from center — *(A1Edit: Shift keeps proportions, Alt scales from the center)*
+- [x] 443. Bounding box: rotate by hovering just outside a handle — *(A1Edit: just outside a corner handle rotates)*
+- [x] 444. Shift-drag a mask or points to constrain to horizontal or vertical — *(A1Edit: Shift-drag of a mask, a vertex or several picked vertices locks to horizontal or vertical)*
+- [x] 445. Constrained straight lines while drawing — *(A1Edit: Shift-click while drawing a pen mask: straight segment in 45 degree steps)*
+- [x] 446. Add an angle point by clicking a segment — *(A1Edit: already in A1Edit (Ctrl-click a segment))*
+- [x] 447. Add a Bezier point by click-dragging a segment — *(A1Edit: Ctrl-click-drag on a segment adds a point and pulls its Bezier handles)*
+- [x] 448. Alt/Option-drag to adjust one side of a Bezier handle — *(A1Edit: already in A1Edit)*
+- [x] 449. Shift to constrain a Bezier handle to 45 degree steps — *(A1Edit: already in A1Edit)*
+- [x] 450. Click a point to convert between corner and Bezier — *(A1Edit: already in A1Edit (Alt-click))*
+- [x] 451. Ctrl/Cmd-click to delete a point — *(A1Edit: already in A1Edit)*
+- [x] 452. Multi-select control points by clicking each — *(A1Edit: already in A1Edit)*
+- [x] 453. Move the whole shape by dragging inside it — *(A1Edit: already in A1Edit)*
+- [x] 454. Mask shape values editable both numerically and visually — *(A1Edit: already in A1Edit: Effect Controls rows and Program Monitor handles)*
 
 ### P4.3 Masks: refining, combining and managing
 
-- [ ] 455. **Mask Blend Mode** that combines a mask with the masks above it in the stack
-- [ ] 456. Any number of object and vector masks combined into one
-- [ ] 457. Mask overlay: semi-transparent fill showing the mask inside
-- [ ] 458. Mask overlay display choices
-- [ ] 459. Feather drag handle on vector masks in the Program Monitor
-- [ ] 460. **Assign to Opacity** button on a mask
-- [ ] 461. **Assign to Blur** button on a mask
-- [ ] 462. **Assign to Effect** by menu or by dragging the mask card onto an effect
+- [x] 455. **Mask Blend Mode** that combines a mask with the masks above it in the stack — *(A1Edit: Mask Blend Mode (Add, Subtract, Intersect, Difference) on each mask, combining with the masks above; GPU and software paths)*
+- [~] 456. Any number of object and vector masks combined into one — *(A1Edit: up to four vector masks per effect combine with blend modes; object masks still apply on their own effect)*
+- [x] 457. Mask overlay: semi-transparent fill showing the mask inside — *(A1Edit: Mask Overlay: Tint Inside)*
+- [x] 458. Mask overlay display choices — *(A1Edit: Program Monitor menu > Mask Overlay: Outline Only, Tint Inside, Darken Outside)*
+- [x] 459. Feather drag handle on vector masks in the Program Monitor — *(A1Edit: already in A1Edit)*
+- [x] 460. **Assign to Opacity** button on a mask — *(A1Edit: mask menu > Assign to Opacity)*
+- [x] 461. **Assign to Blur** button on a mask — *(A1Edit: mask menu > Assign to Blur (adds Gaussian Blur when the clip has none), one undo step)*
+- [~] 462. **Assign to Effect** by menu or by dragging the mask card onto an effect — *(A1Edit: Assign to Effect submenu lists the clip's effects that take masks; no drag of the mask card yet)*
 - [ ] 463. Assigned masks nest under their effect card
 - [ ] 464. Apply an existing unassigned mask to an effect later
-- [ ] 465. Cut, copy, clear and paste masks
+- [x] 465. Cut, copy, clear and paste masks — *(A1Edit: already in A1Edit)*
 - [ ] 466. Paste masks onto other clips
-- [ ] 467. Move masks between effects
+- [x] 467. Move masks between effects — *(A1Edit: Assign to Effect moves the mask with all its keys)*
 - [ ] 468. Drag and drop masks between effects
 - [ ] 469. Mask cards in the Properties panel (Tracker, Sharpness, Feather, Opacity, Expansion, Blend Mode, Inverted)
 - [ ] 470. **Clip-level** mask adjustments after tracking (offset the whole track)
@@ -603,31 +603,31 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 
 *Source: Adobe "Object masking in Premiere"*
 
-- [ ] 475. **Object Mask Tool** hover highlight: detectable objects and people light up before the click (the current tool needs a click and a GrabCut pass)
-- [ ] 476. Hover preview on or off
-- [ ] 477. Select by click, by Rectangle or by Lasso around the object
-- [ ] 478. Rectangle/Lasso dropdown at the bottom of the Program Monitor
-- [ ] 479. Add (+) and subtract (-) buttons; hold Alt/Option to flip between them
-- [ ] 480. Add or remove a section by drawing around it
-- [ ] 481. **Sharp** mode (binary edge)
-- [ ] 482. **Smooth** mode (soft edge for hair, fur and fabric)
-- [ ] 483. Sharpness control for the Smooth mode fringe
-- [ ] 484. Sharpness method S-Curve: Contrast and Midpoint
-- [ ] 485. Sharpness method Levels: Input Black, Input White and Gamma
-- [ ] 486. **Mask Expansion** centered at 0 to grow or shrink the boundary
-- [ ] 487. Object tracking through the clip with an AI tracker
-- [ ] 488. Tracking quality: Faster or Better Quality, set per mask
-- [ ] 489. The chosen tracking quality shown while tracking
-- [ ] 490. Model download on first use with a progress indicator in the Program Monitor
-- [ ] 491. Fallback detection model on older hardware
-- [ ] 492. Object mask data stored in a folder next to the project
-- [ ] 493. Offline object mask prompt on open: Locate, Restore all masks, Not now
-- [ ] 494. "Missing mask data" state in Effect Controls with Locate and Restore
-- [ ] 495. Restore regenerates a mask by replaying its selection, corrections and tracking
-- [ ] 496. Restore shows an estimated time and a progress bar with mask count
-- [ ] 497. Automatic cleanup of unused mask files when the project closes
-- [ ] 498. Notification when mask files go missing while the project is open
-- [ ] 499. Mask quality feedback button
+- [-] 475. **Object Mask Tool** hover highlight: detectable objects and people light up before the click (the current tool needs a click and a GrabCut pass) — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 476. Hover preview on or off — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 477. Select by click, by Rectangle or by Lasso around the object — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 478. Rectangle/Lasso dropdown at the bottom of the Program Monitor — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 479. Add (+) and subtract (-) buttons; hold Alt/Option to flip between them — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 480. Add or remove a section by drawing around it — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 481. **Sharp** mode (binary edge) — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 482. **Smooth** mode (soft edge for hair, fur and fabric) — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 483. Sharpness control for the Smooth mode fringe — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 484. Sharpness method S-Curve: Contrast and Midpoint — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 485. Sharpness method Levels: Input Black, Input White and Gamma — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 486. **Mask Expansion** centered at 0 to grow or shrink the boundary — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 487. Object tracking through the clip with an AI tracker — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 488. Tracking quality: Faster or Better Quality, set per mask — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 489. The chosen tracking quality shown while tracking — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 490. Model download on first use with a progress indicator in the Program Monitor — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 491. Fallback detection model on older hardware — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 492. Object mask data stored in a folder next to the project — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 493. Offline object mask prompt on open: Locate, Restore all masks, Not now — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 494. "Missing mask data" state in Effect Controls with Locate and Restore — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 495. Restore regenerates a mask by replaying its selection, corrections and tracking — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 496. Restore shows an estimated time and a progress bar with mask count — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 497. Automatic cleanup of unused mask files when the project closes — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 498. Notification when mask files go missing while the project is open — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 499. Mask quality feedback button — *(A1Edit: skipped for now (cloud / AI / stock))*
 
 ### P4.5 Masks: tracking and color masks
 
@@ -637,21 +637,21 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 - [ ] 501. Track any combination of Position, Scale and Rotation (independent check boxes)
 - [ ] 502. Rebuilt vector tracker on classic computer vision
 - [ ] 503. Track bi-directionally button
-- [ ] 504. **HSL Mask Tool**: click a color in the Program Monitor to build a mask
-- [ ] 505. HSL mask refined with Hue, Saturation and Luminance range controls
-- [ ] 506. **Luminance Mask Tool**: click a bright or dark area to build a mask
-- [ ] 507. Luminance mask range control
-- [ ] 508. Invert and combine HSL and luminance masks with other masks
-- [ ] 509. HSL and luminance masks usable in Edit and Color modes
-- [ ] 510. **Generative Remove** (beta): remove a masked object and fill the area
-- [ ] 511. Generative Remove: regenerate or revert a removal
+- [x] 504. **HSL Mask Tool**: click a color in the Program Monitor to build a mask — *(A1Edit: already in A1Edit (Color mode))*
+- [x] 505. HSL mask refined with Hue, Saturation and Luminance range controls — *(A1Edit: already in A1Edit (Color mode))*
+- [x] 506. **Luminance Mask Tool**: click a bright or dark area to build a mask — *(A1Edit: already in A1Edit (Color mode))*
+- [x] 507. Luminance mask range control — *(A1Edit: already in A1Edit (Color mode))*
+- [x] 508. Invert and combine HSL and luminance masks with other masks — *(A1Edit: already in A1Edit (Color mode))*
+- [~] 509. HSL and luminance masks usable in Edit and Color modes — *(A1Edit: Color mode only; Edit mode effects take vector and object masks)*
+- [-] 510. **Generative Remove** (beta): remove a masked object and fill the area — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 511. Generative Remove: regenerate or revert a removal — *(A1Edit: skipped for now (cloud / AI / stock))*
 
 ### P4.6 Properties panel (25.0 to 27.0)
 
 *Source: Adobe "Edit video using the Properties panel", "About the Properties panel"*
 
-- [ ] 512. Properties panel works on several selected clips at once
-- [ ] 513. Mixed values shown when selected clips differ (Matching, Different, Absolute values)
+- [x] 512. Properties panel works on several selected clips at once — *(A1Edit: already in A1Edit)*
+- [x] 513. Mixed values shown when selected clips differ (Matching, Different, Absolute values) — *(A1Edit: already in A1Edit: differing values show as a dash)*
 - [ ] 514. Effect cards for every applied video effect with all its parameters
 - [ ] 515. Opacity card with Blend Mode
 - [ ] 516. Motion card: Position, Scale, Rotation, Anchor Point, Uniform Scale, Anti-flicker Filter
@@ -659,7 +659,7 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 - [ ] 518. Audio effect cards: Volume (Mute, Level)
 - [ ] 519. Audio effect cards: Channel Volume (Bypass, Left, Right)
 - [ ] 520. Audio effect cards: Panner (Balance)
-- [ ] 521. Keyframe button next to each card parameter
+- [x] 521. Keyframe button next to each card parameter — *(A1Edit: stopwatch beside each Properties value, for every selected clip at once, one undo step)*
 - [ ] 522. Smart tool suggestions in the Properties panel for new users
 - [ ] 523. Properties Color section in Edit mode: Temperature with White Balance eyedropper
 - [ ] 524. Rename layers from the Properties panel
@@ -668,8 +668,8 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 
 *Source: Adobe "Change clip speed and duration using the Speed/Duration command" (27.0)*
 
-- [ ] 525. Pitch control in the Speed/Duration dialog (shift pitch while stretching)
-- [ ] 526. Automatic stretching algorithm choice from Audio Auto-Tagging (dialogue to Monophonic, music to Polyphonic)
+- [x] 525. Pitch control in the Speed/Duration dialog (shift pitch while stretching) — *(A1Edit: Pitch (semitones) in Speed/Duration: a Pitch Shifter on the clips' audio, 0 takes it off)*
+- [x] 526. Automatic stretching algorithm choice from Audio Auto-Tagging (dialogue to Monophonic, music to Polyphonic) — *(A1Edit: Automatic: dialogue tagged clips stretch Monophonic, others Polyphonic)*
 - [ ] 527. Rate Stretch with live waveform update
 
 ## P5. Text-based editing, captions, graphics and templates (87)
