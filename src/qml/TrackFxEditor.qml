@@ -11,6 +11,8 @@ import QtQuick.Window
 // Controls), where edits go through the clip's keyframes.
 Window {
     id: editor
+    // Escape or Cmd+W closes it, as the app's dialogs.
+    Shortcut { sequences: [StandardKey.Cancel, StandardKey.Close]; context: Qt.WindowShortcut; onActivated: editor.close() }
     property int track: -1
     property int slot: 0
     property int clipId: 0        // a clip's effect instead of a track's
@@ -25,6 +27,7 @@ Window {
     // for the dynamics graphs and the gate's noise floor.
     property var reductionHistory: []
     property var inputHistory: []
+    property int historyRevision: 0 // bumped as the histories grow in place
     // The effect's values by key, for the curve functions.
     // The repeats a delay makes, for its tap display: [{t (s), db, side}]
     // where side is -1 left, 1 right, 0 both; down to -60 dB.
@@ -394,9 +397,15 @@ Window {
             }
             editor.reduction = audioTap.reduction()
             if (editor.dynamicsType) {
+                // In place, then one revision bump for the history canvas
+                // (two fresh 150-value arrays 30 times a second before).
                 const keep = 150
-                editor.reductionHistory = editor.reductionHistory.concat([editor.reduction[0] || 0]).slice(-keep)
-                editor.inputHistory = editor.inputHistory.concat([Math.max(editor.inputLevels[0], editor.inputLevels[1])]).slice(-keep)
+                const r = editor.reductionHistory, inp = editor.inputHistory
+                r.push(editor.reduction[0] || 0)
+                inp.push(Math.max(editor.inputLevels[0], editor.inputLevels[1]))
+                if (r.length > keep) r.shift()
+                if (inp.length > keep) inp.shift()
+                ++editor.historyRevision
             }
             if (editor.meterType) {
                 // Nothing measured yet (or not playing): keep the last reading.
@@ -638,7 +647,7 @@ Window {
         property var levels: editor.spectrum
         property var crossovers: []   // Hz
         property var colors: []       // one per band (crossovers.length + 1)
-        property color fill: "#3d8a5b"
+        property color fill: Style.meterLow
         property var thresholds: []   // dB per band, drawn as draggable lines when given
         signal crossoverMoved(int index, real hz)
         signal thresholdMoved(int index, real db)
@@ -655,7 +664,7 @@ Window {
             onPaint: {
                 const ctx = getContext("2d")
                 ctx.reset()
-                ctx.strokeStyle = "#262626"
+                ctx.strokeStyle = Style.line
                 ctx.lineWidth = 1
                 for (const hz of [30, 40, 60, 100, 200, 300, 500, 1000, 2000, 3000, 4000, 6000, 10000, 20000]) {
                     const x = Math.round(graph.xOf(hz)) + 0.5
@@ -695,7 +704,7 @@ Window {
                 x: graph.xOf(graph.crossovers[index]) - 1
                 width: 2
                 height: graph.height
-                color: crossMouse.containsMouse || crossMouse.pressed ? "white" : "#b0b0b0"
+                color: crossMouse.containsMouse || crossMouse.pressed ? "white" : Style.textDim
                 MouseArea {
                     id: crossMouse
                     x: -4
@@ -719,7 +728,7 @@ Window {
                 width: Math.max(4, graph.xOf(hi) - graph.xOf(lo) - 4)
                 y: graph.yOf(graph.thresholds[index]) - 1
                 height: 2
-                color: threshMouse.containsMouse || threshMouse.pressed ? "white" : (graph.colors[index] || "#d0d0d0")
+                color: threshMouse.containsMouse || threshMouse.pressed ? "white" : (graph.colors[index] || Style.text)
                 MouseArea {
                     id: threshMouse
                     y: -4
@@ -775,15 +784,15 @@ Window {
         id: dbMeter
         property real level: -90
         width: 6
-        color: "#0b0b0b"
+        color: Style.meterWell
         Rectangle {
             anchors.bottom: parent.bottom
             width: parent.width
             height: parent.height * Math.max(0, Math.min(1, 1 + dbMeter.level / 60))
             gradient: Gradient {
-                GradientStop { position: 0.0; color: "#e8c341" }
-                GradientStop { position: 0.25; color: "#4cbf5c" }
-                GradientStop { position: 1.0; color: "#2d8a3f" }
+                GradientStop { position: 0.0; color: Style.meterWarm }
+                GradientStop { position: 0.25; color: Style.meterOk }
+                GradientStop { position: 1.0; color: Style.meterLow }
             }
         }
     }
@@ -811,14 +820,14 @@ Window {
                     x: gainSlider.leftPadding + gainSlider.availableWidth / 2 - width / 2
                     y: gainSlider.topPadding + gainSlider.visualPosition * (gainSlider.availableHeight - height)
                     width: 12; height: 12; radius: 6
-                    color: gainSlider.pressed ? "white" : "#cfcfcf"
+                    color: gainSlider.pressed ? "white" : Style.textDim
                 }
                 background: Rectangle {
                     x: gainSlider.leftPadding + gainSlider.availableWidth / 2 - 1
                     width: 2
                     height: gainSlider.availableHeight
                     y: gainSlider.topPadding
-                    color: "#3a3a3a"
+                    color: Style.fieldBorder
                 }
                 TapHandler { onDoubleTapped: editor.set(gainFader.key, 0) }
             }
@@ -876,7 +885,7 @@ Window {
                                 onPaint: {
                                     const ctx = getContext("2d")
                                     ctx.reset()
-                                    ctx.strokeStyle = on ? Style.accent : "#cfcfcf"
+                                    ctx.strokeStyle = on ? Style.accent : Style.textDim
                                     ctx.lineWidth = 2
                                     ctx.path = modelData.path
                                     ctx.stroke()
@@ -1055,24 +1064,24 @@ Window {
                                         x: threshSlider.leftPadding + threshSlider.availableWidth / 2 - width / 2
                                         y: threshSlider.topPadding + threshSlider.visualPosition * (threshSlider.availableHeight - height)
                                         width: 12; height: 12; radius: 6
-                                        color: threshSlider.pressed ? "white" : "#cfcfcf"
+                                        color: threshSlider.pressed ? "white" : Style.textDim
                                     }
                                     background: Rectangle {
                                         x: threshSlider.leftPadding + threshSlider.availableWidth / 2 - 1
                                         y: threshSlider.topPadding
                                         width: 2; height: threshSlider.availableHeight
-                                        color: "#3a3a3a"
+                                        color: Style.fieldBorder
                                     }
                                 }
                                 // Gain reduction, hanging down from the top.
                                 Rectangle {
                                     Layout.fillHeight: true
                                     width: 6
-                                    color: "#0b0b0b"
+                                    color: Style.meterWell
                                     Rectangle {
                                         width: parent.width
                                         height: parent.height * Math.min(1, (editor.reduction[band.index] || 0) / 24)
-                                        color: "#e8c341"
+                                        color: Style.meterWarm
                                     }
                                 }
                             }
@@ -1167,10 +1176,12 @@ Window {
                     Layout.preferredWidth: height
                     Layout.fillHeight: true
                     readonly property var inputs: Array.from({ length: 67 }, (_, i) => -60 + i)
-                    readonly property var outputs: editor.fx ? audioTap.transfer(editor.type, editor.valueMap(), inputs) : []
+                    // The settings map once per edit, not once per level tick.
+                    readonly property var settingsMap: editor.fx ? editor.valueMap() : ({})
+                    readonly property var outputs: editor.fx ? audioTap.transfer(editor.type, settingsMap, inputs) : []
                     readonly property real liveIn: Math.max(editor.inputLevels[0], editor.inputLevels[1])
                     readonly property real liveOut: {
-                        const o = audioTap.transfer(editor.type, editor.valueMap(), [liveIn])
+                        const o = audioTap.transfer(editor.type, settingsMap, [liveIn])
                         return o.length ? o[0] : -90
                     }
                     function xOf(db) { return width * Math.max(0, Math.min(1, (db + 60) / 66)) }
@@ -1185,19 +1196,19 @@ Window {
                         onPaint: {
                             const ctx = getContext("2d")
                             ctx.reset()
-                            ctx.strokeStyle = "#262626"
+                            ctx.strokeStyle = Style.line
                             ctx.lineWidth = 1
                             for (let d = -54; d <= 0; d += 6) {
                                 const x = Math.round(curve.xOf(d)) + 0.5, y = Math.round(curve.yOf(d)) + 0.5
                                 ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke()
                                 ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
                             }
-                            ctx.strokeStyle = "#4a4a4a"
+                            ctx.strokeStyle = Style.fieldBorder
                             ctx.beginPath(); ctx.moveTo(curve.xOf(-60), curve.yOf(-60)); ctx.lineTo(curve.xOf(6), curve.yOf(6)); ctx.stroke()
                             const out = curve.outputs
                             if (!out.length)
                                 return
-                            ctx.strokeStyle = "#e8c341"
+                            ctx.strokeStyle = Style.meterWarm
                             ctx.lineWidth = 2
                             ctx.beginPath()
                             for (let i = 0; i < out.length; ++i) {
@@ -1222,8 +1233,9 @@ Window {
                     id: history
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    readonly property var values: editor.reductionHistory
+                    readonly property var values: (editor.historyRevision, editor.reductionHistory)
                     onValuesChanged: historyCanvas.requestPaint()
+                    Connections { target: editor; function onHistoryRevisionChanged() { historyCanvas.requestPaint() } }
                     Rectangle { anchors.fill: parent; color: Style.gray(0.078); border.color: Style.line }
                     Canvas {
                         id: historyCanvas
@@ -1232,7 +1244,7 @@ Window {
                         onPaint: {
                             const ctx = getContext("2d")
                             ctx.reset()
-                            ctx.strokeStyle = "#262626"
+                            ctx.strokeStyle = Style.line
                             for (let d = 6; d < 24; d += 6) {
                                 const y = Math.round(height * d / 24) + 0.5
                                 ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
@@ -1242,7 +1254,7 @@ Window {
                                 return
                             const step = width / 149
                             const x0 = width - (v.length - 1) * step
-                            ctx.fillStyle = "#e8c341"
+                            ctx.fillStyle = Style.meterWarm
                             ctx.globalAlpha = 0.6
                             ctx.beginPath()
                             ctx.moveTo(x0, 0)
@@ -1331,7 +1343,7 @@ Window {
                     onPaint: {
                         const ctx = getContext("2d")
                         ctx.reset()
-                        ctx.fillStyle = "#0b0b0b"
+                        ctx.fillStyle = Style.meterWell
                         ctx.fillRect(0, 0, width, height)
                         const zero = 12, yMask = (db) => zero + (height - zero - 2) * Math.min(1, -Math.min(0, db) / 48)
                         ctx.fillStyle = Style.textFaint
@@ -1384,7 +1396,7 @@ Window {
                     onPaint: {
                         const ctx = getContext("2d")
                         ctx.reset()
-                        ctx.fillStyle = "#0b0b0b"
+                        ctx.fillStyle = Style.meterWell
                         ctx.fillRect(0, 0, width, height)
                         const c = curve
                         if (c.length < 2)
@@ -1429,7 +1441,7 @@ Window {
                     onPaint: {
                         const ctx = getContext("2d")
                         ctx.reset()
-                        ctx.fillStyle = "#0b0b0b"
+                        ctx.fillStyle = Style.meterWell
                         ctx.fillRect(0, 0, width, height)
                         const yOf = (db) => Math.min(height, -db / 80 * height)
                         ctx.strokeStyle = Style.line
@@ -1469,7 +1481,7 @@ Window {
                     onPaint: {
                         const ctx = getContext("2d")
                         ctx.reset()
-                        ctx.fillStyle = "#0b0b0b"
+                        ctx.fillStyle = Style.meterWell
                         ctx.fillRect(0, 0, width, height)
                         const list = taps
                         const span = Math.max(0.5, ...list.map(t => t.t)) * 1.05
@@ -1514,7 +1526,7 @@ Window {
                     onPaint: {
                         const ctx = getContext("2d")
                         ctx.reset()
-                        ctx.fillStyle = "#0b0b0b"
+                        ctx.fillStyle = Style.meterWell
                         ctx.fillRect(0, 0, width, height)
                         const xOf = (v) => (v + 1) / 2 * width, yOf = (v) => height * (1 - (Math.max(-1.2, Math.min(1.2, v)) + 1.2) / 2.4)
                         ctx.strokeStyle = Style.line
@@ -1539,6 +1551,10 @@ Window {
                 // sweep's current point, so the notches move as it plays.
                 Canvas {
                     id: phaserCanvas
+                    property bool previewing: true
+                    Timer { id: previewStop; interval: 4000; running: true; onTriggered: phaserCanvas.previewing = false }
+                    onVisibleChanged: if (visible) { previewing = true; previewStop.restart() }
+                    Connections { target: editor; function onFxChanged() { phaserCanvas.previewing = true; previewStop.restart() } }
                     objectName: "phaserNotches"
                     visible: editor.type === "phaser"
                     width: Math.min(rows.width, 320)
@@ -1549,7 +1565,11 @@ Window {
                     Timer {
                         interval: 33
                         repeat: true
-                        running: phaserCanvas.visible && editor.visible
+                        // While the sound plays; stopped, for a few seconds after it
+                        // shows or a setting changes (enough to see the sweep), not
+                        // for as long as the window is open; never minimised.
+                        running: phaserCanvas.visible && editor.visible && editor.visibility !== Window.Minimized
+                                 && (program.playing || phaserCanvas.previewing)
                         onTriggered: {
                             const v = editor.valueMap()
                             phaserCanvas.lfo = (phaserCanvas.lfo + Math.max(0.01, v.rate || 0.3) * 0.033) % 1
@@ -1584,7 +1604,7 @@ Window {
                     onPaint: {
                         const ctx = getContext("2d")
                         ctx.reset()
-                        ctx.fillStyle = "#0b0b0b"
+                        ctx.fillStyle = Style.meterWell
                         ctx.fillRect(0, 0, width, height)
                         if (!editor.fx)
                             return
@@ -1644,7 +1664,7 @@ Window {
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 8
-                                color: "#0b0b0b"
+                                color: Style.meterWell
                                 border.color: Style.line
                                 Rectangle { x: parent.width / 2; width: 1; height: parent.height; color: Style.textFaint }
                                 Rectangle {
@@ -1652,7 +1672,7 @@ Window {
                                     x: Math.min(at, parent.width / 2)
                                     width: Math.max(2, Math.abs(at - parent.width / 2))
                                     height: parent.height
-                                    color: parent.parent.value < 0 ? Style.danger : "#4cbf5c"
+                                    color: parent.parent.value < 0 ? Style.danger : Style.meterOk
                                 }
                             }
                             Text { text: parent.value.toFixed(2); color: Style.text; font.pixelSize: Style.small; Layout.preferredWidth: 32 }
@@ -1672,7 +1692,7 @@ Window {
                     onPaint: {
                         const ctx = getContext("2d")
                         ctx.reset()
-                        ctx.fillStyle = "#0b0b0b"
+                        ctx.fillStyle = Style.meterWell
                         ctx.fillRect(0, 0, width, height)
                         const cx = width / 2, cy = height / 2, r = width / 2 - 4
                         ctx.strokeStyle = Style.line
@@ -1786,7 +1806,7 @@ Window {
                         Text { Layout.preferredWidth: 140; text: modelData.label; color: Style.text; font.pixelSize: Style.body }
                         Text {
                             Layout.fillWidth: true
-                            text: modelData.value ? String(modelData.value).split("/").pop() : qsTr("None")
+                            text: modelData.value ? String(modelData.value).split(/[\\/]/).pop() : qsTr("None")
                             color: modelData.value ? Style.text : Style.textFaint
                             font.pixelSize: Style.body
                             elide: Text.ElideMiddle

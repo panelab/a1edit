@@ -335,7 +335,11 @@ Rectangle {
     // lock between them, then the track target.
     readonly property color cellBlue: Style.light ? Qt.lighter(Style.accent, 1.05) : "#2f68d8"
     readonly property real cellHeight: Math.min(20, Math.max(16, height - 6))
-    readonly property bool lockFirst: buttons.indexOf("lock") >= 0
+    // Lock at the top of the Header Editor's list (where it starts, after
+    // Sync Lock): between the patch and target cells, as Premiere draws it;
+    // moved further down, it takes its place among the buttons (moving it
+    // did nothing before).
+    readonly property bool lockFirst: { const i = buttons.indexOf("lock"); return i >= 0 && i <= 1 }
     Row {
         id: cells
         x: 4
@@ -503,7 +507,7 @@ Rectangle {
                 Layout.preferredHeight: 24
                 visible: item !== null
                 sourceComponent: ({
-                    syncLock: syncLockButton, lock: null, output: outputButton, mute: muteButton, solo: soloButton,
+                    syncLock: syncLockButton, lock: header.lockFirst ? null : lockButton, output: outputButton, mute: muteButton, solo: soloButton,
                     // The keyframe controls show on an expanded track, as in Premiere.
                     voiceOver: voiceOverButton, keyframes: header.expanded ? keyframesButton : null,
                     prevKey: header.expanded ? prevKeyButton : null, addKey: header.expanded ? addKeyButton : null,

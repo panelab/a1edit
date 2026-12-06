@@ -149,6 +149,7 @@ QtObject {
     readonly property color meterLow: "#2f8a45"
     readonly property color meterClipOff: "#3a2222"
     readonly property color meterValley: "#7fb2ff"
+    readonly property color automation: Qt.rgba(240 / 255, 210 / 255, 90 / 255, 0.95)
     // Mute and Solo, the same in the track headers and the mixer.
     readonly property color mute: "#3fbf6f"
     readonly property color solo: "#e9c63b"
