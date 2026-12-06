@@ -33,6 +33,8 @@ class VoiceOver : public QObject {
     Q_PROPERTY(qint64 startFrame READ startFrame NOTIFY recordingChanged)
     // A punch-in take's Out, where its clip will end; -1 otherwise.
     Q_PROPERTY(qint64 punchOut READ punchOut NOTIFY recordingChanged)
+    // The take's file name ("Voice-over 21.wav"), for its clip on the timeline as it records.
+    Q_PROPERTY(QString takeName READ takeName NOTIFY recordingChanged)
     // A tone from a timer instead of a device (A1EDIT_FAKE_MIC=1 sets it):
     // takes record and land the same way on a machine without a microphone.
     Q_PROPERTY(bool fakeInput READ fakeInput WRITE setFakeInput NOTIFY recordingChanged)
@@ -52,6 +54,7 @@ public:
     int track() const { return m_track; }
     qint64 startFrame() const { return m_punchIn >= 0 ? m_punchIn : m_frame; }
     qint64 punchOut() const { return m_punchOut; }
+    QString takeName() const { return m_path.section(QLatin1Char('/'), -1); }
     bool fakeInput() const { return m_fake; }
     void setFakeInput(bool on);
     double level() const { return m_level; } // linear peak, decaying
