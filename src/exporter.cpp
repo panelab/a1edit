@@ -57,6 +57,27 @@ class QOffscreenSurface;
 
 namespace {
 
+// Puts `from` at `to` (same folder): the file already there moves aside
+// first and comes back if the rename fails, and `from` stays where it was
+// then. (Removing `to` first lost the previous export whenever the rename
+// failed, an antivirus or indexer holding it, say.)
+bool replaceWith(const QString &from, const QString &to)
+{
+    const QString aside = to + QStringLiteral(".previous~");
+    const bool had = QFileInfo::exists(to);
+    QFile::remove(aside);
+    if (had && !QFile::rename(to, aside))
+        return false;
+    if (QFile::rename(from, to)) {
+        QFile::remove(aside);
+        return true;
+    }
+    if (had)
+        QFile::rename(aside, to);
+    return false;
+}
+
+
 const QSet<QString> &encoderCache()
 {
     // A function-local static: built once, safely, even when the start-up
@@ -1138,12 +1159,19 @@ public:
         const QRhiTexture::Format format = deep && m_rhi->isTextureFormatSupported(QRhiTexture::RGBA16F) ? QRhiTexture::RGBA16F
                                                                                                          : QRhiTexture::RGBA8;
         if (!m_texture || m_texture->pixelSize() != size || m_texture->format() != format) {
+            // Cleared as they go, so a failed create below can't leave
+            // dangling pointers for the destructor to delete again.
             delete m_target;
+            m_target = nullptr;
             delete m_pass;
+            m_pass = nullptr;
             delete m_texture;
             m_texture = m_rhi->newTexture(format, size, 1, QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource);
-            if (!m_texture->create())
+            if (!m_texture->create()) {
+                delete m_texture;
+                m_texture = nullptr;
                 return false;
+            }
             m_target = m_rhi->newTextureRenderTarget({QRhiColorAttachment(m_texture)});
             m_pass = m_target->newCompatibleRenderPassDescriptor();
             m_target->setRenderPassDescriptor(m_pass);
@@ -1771,10 +1799,14 @@ bool Exporter::applyCredentials(const QString &path, const Settings &s, QString 
         const QString output = QString::fromUtf8(process.readAll()).trimmed();
         return fail(tr("c2patool couldn't sign the file: %1").arg(output.section('\n', -1).left(300)));
     }
-    // Into place over the export (same folder, so a rename).
-    QFile::remove(path);
-    if (!QFile::rename(signedPath, path))
-        return fail(tr("Couldn't put the signed file in place."));
+    // Into place over the export (same folder, so a rename); if that fails
+    // the unsigned export stays, and the signed copy is kept beside it.
+    if (!replaceWith(signedPath, path)) {
+        const QString kept = path + QStringLiteral(".signed");
+        QFile::remove(kept);
+        QFile::rename(signedPath, kept);
+        return fail(tr("Couldn't put the signed file in place; it was saved as %1.").arg(kept));
+    }
     return true;
 }
 
@@ -1935,6 +1967,13 @@ bool runFfmpeg(const QStringList &arguments, const std::function<bool()> &keepGo
 {
     QProcess ffmpeg;
     ffmpeg.start("ffmpeg", arguments);
+    // Never started (no ffmpeg on PATH, not executable): a failure, not the
+    // NormalExit/0 a process that never ran reports.
+    if (!ffmpeg.waitForStarted(10000)) {
+        if (log)
+            *log = QCoreApplication::translate("Exporter", "ffmpeg couldn't be started.");
+        return false;
+    }
     while (!ffmpeg.waitForFinished(200)) {
         if (ffmpeg.state() == QProcess::NotRunning)
             break;
@@ -2145,9 +2184,15 @@ int Exporter::smartEncode(const SequenceSet &scene, qint64 from, qint64 to, cons
             compositor.mixAudio(scene, at, count, mix.data(), nullptr, 2);
             for (int i = 0; i < count * 2; ++i)
                 pcm[size_t(i)] = qint16(std::lround(std::clamp(mix[size_t(i)], -1.0f, 1.0f) * 32767));
-            audio.write(reinterpret_cast<const char *>(pcm.data()), qint64(count) * 4);
+            // A short write (a full temp disk) is a failed export, not one
+            // whose sound ends early; and Cancel works during the mixdown.
+            if (audio.write(reinterpret_cast<const char *>(pcm.data()), qint64(count) * 4) != qint64(count) * 4)
+                return fail(tr("Can't write the temporary audio file: %1").arg(audio.errorString()));
+            if (progress && !progress(0.9))
+                return fail(tr("Export canceled."));
         }
-        audio.flush();
+        if (!audio.flush())
+            return fail(tr("Can't write the temporary audio file: %1").arg(audio.errorString()));
     }
     const QString listPath = work.filePath("list.txt");
     {
@@ -2172,9 +2217,10 @@ int Exporter::smartEncode(const SequenceSet &scene, qint64 from, qint64 to, cons
         QFile::remove(partial);
         return fail(tr("Couldn't join the smart-rendered parts: %1").arg(log.trimmed()));
     }
-    QFile::remove(path);
-    if (!QFile::rename(partial, path))
+    if (!replaceWith(partial, path)) {
+        QFile::remove(partial); // the previous file at `path` is back as it was
         return fail(tr("Couldn't write %1.").arg(path));
+    }
     if (progress)
         progress(1);
     if (renderer)
@@ -2204,6 +2250,8 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
             ffmpeg.start("ffmpeg", {"-hide_banner", "-loglevel", "error", "-y", "-ss", QString::number(start, 'f', 6), "-i", source,
                                     "-t", QString::number(seconds, 'f', 6), "-map", "0:v:0", "-map", "0:a?", "-c:v", "copy",
                                     "-c:a", "pcm_s24le", "-ar", "48000", "-f", "mxf", path});
+            if (!ffmpeg.waitForStarted(10000))
+                return fail(tr("ffmpeg couldn't be started."));
             while (!ffmpeg.waitForFinished(200)) {
                 if (ffmpeg.state() == QProcess::NotRunning)
                     break;
@@ -2871,7 +2919,26 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     if (rendererName && !audioOnly)
         *rendererName = gpu ? QStringLiteral("GPU") : QStringLiteral("CPU");
 
+    // A folder of that name is replaced only when it holds what an earlier
+    // export of this name made (frames named like ours, or a P2 card): an
+    // unrelated folder of the user's was wiped with everything in it.
+    const auto ours = [&](bool p2Card) {
+        const QDir dir(folder);
+        if (!dir.exists())
+            return true;
+        const QStringList entries = dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden);
+        if (p2Card)
+            return std::all_of(entries.cbegin(), entries.cend(), [](const QString &e) {
+                return e == QLatin1String("CONTENTS") || e == QLatin1String("LASTCLIP.TXT");
+            });
+        const QRegularExpression frame(QStringLiteral("^%1_\\d+\\.[A-Za-z0-9]+$").arg(QRegularExpression::escape(target.completeBaseName())));
+        return std::all_of(entries.cbegin(), entries.cend(), [&](const QString &e) { return frame.match(e).hasMatch(); });
+    };
     if (imageSequence) {
+        if (!ours(false)) {
+            cleanup();
+            return fail(tr("%1 already exists and holds other files; choose another name.").arg(folder));
+        }
         QDir(folder).removeRecursively();
         if (!QDir().rename(partialFolder, folder)) {
             cleanup();
@@ -2893,6 +2960,10 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         clip.bitsPerSample = audioCodecOf(*preset, settings) == "pcm_s16le" ? 16 : 24;
         clip.created = QDateTime::currentDateTime().toOffsetFromUtc(QDateTime::currentDateTime().offsetFromUtc());
         QString cardError;
+        if (!ours(true)) {
+            cleanup();
+            return fail(tr("%1 already exists and holds other files; choose another name.").arg(folder));
+        }
         QDir(folder).removeRecursively();
         if (!p2::finish(partialFolder, clip, cardChannels, &cardError) || !QDir().rename(partialFolder, folder)) {
             cleanup();
@@ -2911,10 +2982,15 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
             if (!injectSpherical(partial, settings, QSize(width, height), &vrError))
                 qWarning("Couldn't mark the export as 360° video: %s", qPrintable(vrError));
         }
-        QFile::remove(path);
-        if (!QFile::rename(partial, path)) {
+        if (!replaceWith(partial, path)) {
+            // Neither file lost: the old one is back, the new one kept aside
+            // (cleanup() would have deleted it with the temporaries).
+            const QString kept = path + QStringLiteral(".unsaved");
+            QFile::remove(kept);
+            const bool saved = QFile::rename(partial, kept);
             cleanup();
-            return fail(tr("Couldn't move the export into place at %1.").arg(path));
+            return fail(saved ? tr("Couldn't move the export into place at %1; it was saved as %2.").arg(path, kept)
+                              : tr("Couldn't move the export into place at %1.").arg(path));
         }
     }
 
