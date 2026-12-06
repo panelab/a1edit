@@ -33,7 +33,7 @@
  { "check": "(function () { const l = timeline.graphicLayers(graphicsPanel.graphicId, program.position).filter(l => graphicsPanel.picked.includes(l.index)); return l.every(x => Math.abs((x.cy - x.h / 2) - (l[0].cy - l[0].h / 2)) < 1) })()", "note": "Align Top lines up their tops" },
  { "run": "graphics.replaceFonts" },
  { "wait": 300 },
- { "check": "replaceFontsDialog.opened && replaceFontsDialog.used.includes('Noto Sans')", "note": "Replace Fonts lists the fonts in use" },
+ { "check": "replaceFontsDialog.opened && replaceFontsDialog.used.includes(timeline.clip(graphicsPanel.graphicId).effects.find(e => e.type === 'text').strings.find(s => s.key === 'font').value)", "note": "Replace Fonts lists the fonts in use (the new text's default font: Noto Sans, or the platform's where that isn't installed)" },
  { "eval": "replaceFontsDialog.close()" },
  { "check": "Ui.commandEnabled('graphics.exportTemplate')", "note": "a graphic can be exported as a template" }
 ]

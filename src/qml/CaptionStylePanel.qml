@@ -17,7 +17,7 @@ ColumnLayout {
     // The style the editor shows: the picked caption's own, else the track's.
     readonly property int styleId: picked && picked.style ? picked.style : track ? track.style : 0
     readonly property var look: { timeline.captionStyles; Ui.selectedCaption; return timeline.captionStyleOf(picked ? picked.id : 0) }
-    readonly property var families: Qt.fontFamilies()
+    readonly property var families: Ui.fontFamilies()
 
     function edit(key, value) {
         let id = styleId

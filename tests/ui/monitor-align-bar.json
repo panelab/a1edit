@@ -1,0 +1,15 @@
+[
+ {"eval": "program.seek(30)"},
+ {"key": "Ctrl+T"},
+ {"wait": 400},
+ {"check": "timeline.selection.length === 1 && timeline.clip(timeline.selection[0]).kind === 'title'", "note": "a new graphic, selected"},
+ {"eval": "const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; Ui.transitionClipboard = { bar: all(programPanel, o => o.objectName === 'monitorAlignBar', [])[0], btn: all(programPanel, o => o.objectName === 'monitorAlign_left', [])[0] }; 'bar ' + !!Ui.transitionClipboard.bar"},
+ {"wait": 300},
+ {"check": "Ui.transitionClipboard.bar.visible", "note": "the Program Monitor shows Align and Transform while a graphic is selected"},
+ {"eval": "Ui.transitionClipboard.undo0 = timeline.undoText; Ui.transitionClipboard.btn.clicked(); timeline.undoText"},
+ {"check": "timeline.undoText !== '' && timeline.undoText !== Ui.transitionClipboard.undo0", "note": "a click aligns the layer, one undo step"},
+ {"eval": "timeline.clearSelection(); ''"},
+ {"wait": 300},
+ {"check": "!Ui.transitionClipboard.bar.visible", "note": "nothing selected, no bar"},
+ {"quit": 0}
+]

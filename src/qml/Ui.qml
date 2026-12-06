@@ -389,6 +389,15 @@ QtObject {
     property var layout: workspaceById("editing")
     property var customWorkspaces: []
     property var panelItems: ({})   // panel id -> its one Item, registered by Main
+    // The installed font families, read once (Qt.fontFamilies() builds a
+    // list of hundreds each call), without the system's hidden ones
+    // (".Apple Color Emoji UI", ".SF NS"...) that can't be picked by name.
+    property var cachedFontFamilies: null
+    function fontFamilies() {
+        if (!cachedFontFamilies)
+            cachedFontFamilies = Qt.fontFamilies().filter(f => !f.startsWith("."))
+        return cachedFontFamilies
+    }
     // The Source monitor's recent clips, newest first (its menu lists them).
     property var recentSources: []
     // Gang Source and Program (monitor menu).

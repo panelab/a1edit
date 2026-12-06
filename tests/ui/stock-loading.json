@@ -1,0 +1,11 @@
+[
+ {"wait": 1200},
+ {"eval": "Ui.showPanel('stockImages'); ''"},
+ {"wait": 300},
+ {"eval": "const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; Ui.transitionClipboard = { state: all(stockImagesPanel, o => o.objectName === 'stockImagesState', [])[0] }; stockImagesPanel.query = 'mountain lake'; stockImagesPanel.reload(); 'busy ' + openverse.imagesBusy"},
+ {"check": "openverse.imagesBusy && Ui.transitionClipboard.state.visible", "note": "a search shows its spinner and what it's looking for in the middle of the panel"},
+ {"wait": 6000},
+ {"check": "!openverse.imagesBusy && (stockImagesPanel.items.length > 0 ? !Ui.transitionClipboard.state.visible : Ui.transitionClipboard.state.visible)", "note": "results replace it (or, offline, the message stays in its place)"},
+ {"wait": 2500},
+ {"quit": 0}
+]
