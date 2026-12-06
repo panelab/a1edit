@@ -1579,7 +1579,14 @@ FrameLayers Compositor::layers(const SequenceSet &set, qint64 frame, double scal
         const TimelineState *state = set.find(set.root);
         if (!state || !state->showCaptions)
             return;
-        if (const Caption *caption = state->captionAt(frame)) {
+        const QVector<const Caption *> shown = state->captionsShownAt(frame);
+        if (m_captions.size() < shown.size())
+            m_captions.resize(shown.size());
+        // Each caption below the last's top, so languages stack rather than overlap.
+        double ceiling = -1; // in sequence pixels
+        for (int slot = 0; slot < shown.size(); ++slot) {
+            const Caption *caption = shown[slot];
+            CaptionCache &cache = m_captions[slot];
             const QSize pixels = (QSizeF(state->width, state->height) * qBound(0.05, scale, 1.0)).toSize();
             const CaptionStyle style = state->captionStyleFor(*caption);
             // Animated captions change every frame; the key carries the
@@ -1589,16 +1596,44 @@ FrameLayers Compositor::layers(const SequenceSet &set, qint64 frame, double scal
                                 + QJsonDocument(captionStyleToJson(style)).toJson(QJsonDocument::Compact)
                                 + (moving ? QJsonDocument(captionToJson(*caption)).toJson(QJsonDocument::Compact)
                                                 + QString::number(frame - caption->start) : QString());
-            if (m_captionKey != key) {
-                m_captionImage = moving ? captionanim::render(*caption, style, frame - caption->start, state->fps(), pixels)
-                                        : captionImage(caption->text, pixels, style);
-                m_captionKey = key;
+            if (cache.key != key) {
+                cache.image = moving ? captionanim::render(*caption, style, frame - caption->start, state->fps(), pixels)
+                                     : captionImage(caption->text, pixels, style);
+                cache.key = key;
+                cache.top = cache.bottom = -1;
             }
             Layer layer;
             layer.kind = Layer::Image;
-            layer.image = m_captionImage;
+            layer.image = cache.image;
             layer.size = QSizeF(state->width, state->height);
             layer.center = QPointF(state->width / 2.0, state->height / 2.0);
+            if (shown.size() > 1) {
+                // The painted rows, scanned once per new image (alpha only).
+                if (cache.top < 0) {
+                    const QImage img = cache.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                    cache.top = img.height();
+                    cache.bottom = 0;
+                    for (int y = 0; y < img.height(); ++y) {
+                        const QRgb *row = reinterpret_cast<const QRgb *>(img.constScanLine(y));
+                        for (int x = 0; x < img.width(); ++x)
+                            if (qAlpha(row[x])) {
+                                cache.top = std::min(cache.top, y);
+                                cache.bottom = y + 1;
+                                break;
+                            }
+                    }
+                }
+                const double toSeq = double(state->height) / std::max(1, cache.image.height());
+                const double top = cache.top * toSeq, bottom = cache.bottom * toSeq;
+                if (cache.bottom > cache.top) {
+                    double shift = 0;
+                    const double gap = state->height * 0.01;
+                    if (ceiling >= 0 && bottom + gap > ceiling)
+                        shift = ceiling - gap - bottom;
+                    layer.center.ry() += shift;
+                    ceiling = top + shift;
+                }
+            }
             into.layers.append(layer);
         }
     };

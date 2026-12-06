@@ -91,6 +91,14 @@ ColumnLayout {
                     timeline.setCaptionTrackStyle(timeline.activeCaptionTrack, id)
             })
         }
+        IconButton {
+            objectName: "styleAllTracks"
+            icon: "layers"; iconSize: 11
+            visible: timeline.captionTracks.length > 1
+            enabled: root.track !== null && root.track !== undefined
+            tip: qsTr("Use this Track Style on every caption track")
+            onClicked: timeline.setStyleOnAllCaptionTracks(root.track.style)
+        }
         IconButton { icon: "trash"; iconSize: 11; enabled: root.styleId !== 0; tip: qsTr("Delete Style"); onClicked: timeline.deleteCaptionStyle(root.styleId) }
     }
     RowLayout {

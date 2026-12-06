@@ -158,6 +158,8 @@ struct CaptionTrack {
     // 1..6, a Teletext page).
     QString format = "subtitle";
     QString stream;
+    // Shown with the active track (its eye on): several languages at once.
+    bool shown = false;
     bool operator==(const CaptionTrack &) const = default;
 };
 
@@ -367,6 +369,9 @@ struct TimelineState {
     bool setCaption(int id, qint64 start, qint64 duration, const QString &text);
     bool removeCaption(int id);
     const Caption *captionAt(qint64 frame) const;
+    // What the Program Monitor draws at `frame`: the active track's caption
+    // first, then one from each other shown track, in track order.
+    QVector<const Caption *> captionsShownAt(qint64 frame) const;
     // SubRip: "1\n00:00:01,000 --> 00:00:03,500\nText\n\n".
     QString toSrt() const;
     // Returns how many captions it read. With a window, only captions inside

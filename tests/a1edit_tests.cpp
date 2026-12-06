@@ -16454,6 +16454,65 @@ private slots:
         QCOMPARE(captionFormat("teletext").maxChars, 37);
     }
 
+    // Caption track eyes: a shown track draws with the active one, stacked
+    // above it; one Track Style for every track.
+    void captionTracksShownTogether()
+    {
+        Timeline timeline;
+        timeline.setSequenceFormat(640, 360, 30, 1);
+        timeline.addCaption(0, 30, "English line");
+        QCOMPARE(timeline.addCaptionTrack("French"), 1);
+        timeline.addCaption(0, 30, "Ligne en français");
+        QCOMPARE(timeline.state().captionsShownAt(10).size(), 1); // the active (French) only
+        QVERIFY(timeline.setCaptionTrackShown(0, true));
+        QVERIFY(!timeline.setCaptionTrackShown(0, true));
+        const QVector<const Caption *> both = timeline.state().captionsShownAt(10);
+        QCOMPARE(both.size(), 2);
+        QCOMPARE(both[0]->text, QString("Ligne en français"));
+        QCOMPARE(both[1]->text, QString("English line"));
+        QVERIFY(timeline.state().captionsShownAt(40).isEmpty());
+        QVERIFY(timeline.captionTracks()[0].toMap().value("shown").toBool());
+        const TimelineState back = TimelineState::fromJson(timeline.state().toJson());
+        QVERIFY(back.captionTracks[0].shown && !back.captionTracks[1].shown);
+        // Drawn: two caption layers, the second moved up clear of the first.
+        Compositor compositor(RenderOptions{false});
+        const FrameLayers frame = compositor.layers(timeline.state(), 10, 1.0);
+        QVector<QPointF> centers;
+        for (const Layer &l : frame.layers)
+            if (l.kind == Layer::Image)
+                centers.append(l.center);
+        QCOMPARE(centers.size(), 2);
+        QVERIFY2(centers[1].y() < centers[0].y() - 5, qPrintable(QString("%1 %2").arg(centers[0].y()).arg(centers[1].y())));
+        timeline.undo(); // the eye off again
+        QCOMPARE(timeline.state().captionsShownAt(10).size(), 1);
+        // One style on every track.
+        const int style = timeline.newCaptionStyle("Big", {{"size", 9}});
+        QVERIFY(timeline.setStyleOnAllCaptionTracks(style));
+        QVERIFY(!timeline.setStyleOnAllCaptionTracks(style));
+        for (const CaptionTrack &t : timeline.state().captionTracks)
+            QCOMPARE(t.style, style);
+        // 5000 captions on two tracks: the frame's lookup.
+        Timeline big;
+        big.setSequenceFormat(640, 360, 30, 1);
+        big.addCaption(0, 30, "A");
+        big.addCaptionTrack("B");
+        big.editWith("captions", [](TimelineState &state) {
+            for (int track : {0, 1}) {
+                state.activeCaptionTrack = track;
+                for (int i = track ? 0 : 1; i < 5000; ++i)
+                    state.addCaption(i * 30, 30, track ? "B" : "A");
+            }
+        });
+        big.setCaptionTrackShown(0, true);
+        QElapsedTimer t;
+        t.start();
+        int found = 0;
+        for (int f = 0; f < 100; ++f)
+            found += int(big.state().captionsShownAt(f * 1490).size());
+        qInfo() << "captions shown at a frame, 10000 captions:" << t.nsecsElapsed() / 1e6 / 100 << "ms";
+        QCOMPARE(found, 200);
+    }
+
     void captionTracksAndStyles()
     {
         Timeline timeline;

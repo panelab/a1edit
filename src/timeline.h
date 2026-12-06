@@ -919,6 +919,10 @@ public:
     Q_INVOKABLE bool updateCaptionStyle(int id, const QVariantMap &values);
     Q_INVOKABLE bool deleteCaptionStyle(int id);
     Q_INVOKABLE bool setCaptionTrackStyle(int index, int styleId);
+    // A caption track's eye: drawn with the active one (several languages at once).
+    Q_INVOKABLE bool setCaptionTrackShown(int index, bool shown);
+    // Track Style > Apply to Every Track: one style for all caption tracks.
+    Q_INVOKABLE bool setStyleOnAllCaptionTracks(int styleId);
     Q_INVOKABLE bool setCaptionsStyle(const QVariantList &ids, int styleId); // 0: back to the track's
     Q_INVOKABLE QVariantMap captionStyleOf(int captionId) const;
     // Upgrade Caption to Graphic: each caption becomes a title clip styled
