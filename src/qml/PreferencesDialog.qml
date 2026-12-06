@@ -137,50 +137,148 @@ PDialog {
         }
     }
 
+    // Search: every page's labels (built once a visit; the pages all exist
+    // in the stack), the categories narrowed to those with a match and the
+    // first match scrolled into view. The field has the keyboard on opening.
+    property string query: ""
+    property var pageTexts: []
+    function indexPages() {
+        const out = []
+        const walk = (o, acc) => {
+            if (!o)
+                return
+            // Every page, shown or not (the stack hides all but one).
+            if (typeof o.text === "string" && o.text.length > 1)
+                acc.push(o.text.toLowerCase())
+            for (const c of Array.from(o.children || []))
+                walk(c, acc)
+        }
+        for (let i = 0; i < pages.children.length; ++i) {
+            const acc = [dialog.categories[i] ? dialog.categories[i].toLowerCase() : ""]
+            walk(pages.children[i], acc)
+            out.push(acc.join("\n"))
+        }
+        pageTexts = out
+    }
+    readonly property var shownCategories: {
+        const q = query.trim().toLowerCase()
+        const all = categories.map((name, index) => ({ name: name, index: index }))
+        return q === "" ? all : all.filter(c => (pageTexts[c.index] || "").indexOf(q) >= 0)
+    }
+    onShownCategoriesChanged: if (query !== "" && shownCategories.length > 0 && !shownCategories.some(c => c.index === category)) category = shownCategories[0].index
+    onQueryChanged: Qt.callLater(scrollToMatch)
+    // The first item on the shown page whose text matches, brought into view.
+    function scrollToMatch() {
+        const q = query.trim().toLowerCase()
+        const page = pages.children[category]
+        if (q === "" || !page)
+            return
+        const find = (o) => {
+            if (!o || o.visible === false)
+                return null
+            if (typeof o.text === "string" && o.text.toLowerCase().indexOf(q) >= 0)
+                return o
+            for (const c of Array.from(o.children || [])) {
+                const r = find(c)
+                if (r)
+                    return r
+            }
+            return null
+        }
+        const hit = find(page)
+        if (hit) {
+            const y = hit.mapToItem(page, 0, 0).y
+            pageScroll.contentItem.contentY = Math.max(0, Math.min(y - 40, pageScroll.contentHeight - pageScroll.height))
+        }
+    }
+    Connections {
+        target: dialog
+        function onAboutToShow() {
+            dialog.query = ""
+            prefSearch.text = ""
+            dialog.indexPages()
+            Qt.callLater(() => prefSearch.forceActiveFocus())
+        }
+    }
+
     RowLayout {
         anchors.fill: parent
         spacing: 12
-        Rectangle {
+        ColumnLayout {
             Layout.preferredWidth: 210
+            Layout.maximumWidth: 210
+            Layout.fillHeight: true
+            spacing: 6
+        PTextField {
+            id: prefSearch
+            objectName: "preferencesSearch"
+            Layout.fillWidth: true
+            placeholderText: qsTr("Search settings")
+            onTextChanged: dialog.query = text
+            Keys.onReturnPressed: dialog.scrollToMatch()
+            Keys.onEnterPressed: dialog.scrollToMatch()
+            Keys.onDownPressed: {
+                const at = dialog.shownCategories.findIndex(c => c.index === dialog.category)
+                if (at >= 0 && at + 1 < dialog.shownCategories.length)
+                    dialog.category = dialog.shownCategories[at + 1].index
+            }
+            Keys.onUpPressed: {
+                const at = dialog.shownCategories.findIndex(c => c.index === dialog.category)
+                if (at > 0)
+                    dialog.category = dialog.shownCategories[at - 1].index
+            }
+        }
+        Rectangle {
+            Layout.fillWidth: true
             Layout.fillHeight: true
             color: Style.field
             border.color: categoryList.activeFocus ? Style.accent : Style.fieldBorder
             // A keyboard focus ring when Ctrl+Tab (or Tab) lands on the list.
             border.width: categoryList.activeFocus ? 2 : 1
+            Text {
+                visible: dialog.shownCategories.length === 0
+                anchors.centerIn: parent
+                text: qsTr("No settings match")
+                color: Style.textDim
+                font.pixelSize: Style.body
+            }
             ListView {
                 id: categoryList
                 WheelScroller {}
                 objectName: "preferenceCategories"
                 anchors.fill: parent
                 anchors.margins: 1
-                model: dialog.categories
-                // Up and Down pick a category while the list has the focus.
+                model: dialog.shownCategories.length
+                // Up and Down pick a category while the list has the focus
+                // (rows are the categories the search leaves).
                 activeFocusOnTab: true
                 keyNavigationEnabled: true
-                currentIndex: dialog.category
-                onCurrentIndexChanged: if (activeFocus && currentIndex >= 0) dialog.category = currentIndex
+                currentIndex: dialog.shownCategories.findIndex(c => c.index === dialog.category)
+                onCurrentIndexChanged: if (activeFocus && currentIndex >= 0 && dialog.shownCategories[currentIndex]) dialog.category = dialog.shownCategories[currentIndex].index
                 Accessible.role: Accessible.List
                 Accessible.name: qsTr("Preference categories")
                 delegate: Rectangle {
                     required property int index
-                    required property string modelData
+                    readonly property int pageIndex: dialog.shownCategories[index] ? dialog.shownCategories[index].index : -1
+                    readonly property string modelData: dialog.shownCategories[index] ? dialog.shownCategories[index].name : ""
                     width: ListView.view.width
                     height: 26
-                    color: index === dialog.category ? Style.accent : mouse.containsMouse ? Style.hover : "transparent"
+                    color: pageIndex === dialog.category ? Style.accent : mouse.containsMouse ? Style.hover : "transparent"
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         x: 10
                         width: parent.width - 16
                         elide: Text.ElideRight
                         text: modelData
-                        color: index === dialog.category ? Style.accentText : Style.text
+                        color: pageIndex === dialog.category ? Style.accentText : Style.text
                         font.family: Style.font
                         font.pixelSize: Style.body
                         renderType: Text.NativeRendering
                     }
-                    MouseArea { id: mouse; anchors.fill: parent; hoverEnabled: true; onClicked: dialog.category = index }
+                    MouseArea { id: mouse; anchors.fill: parent; hoverEnabled: true; onClicked: { dialog.category = pageIndex; Qt.callLater(dialog.scrollToMatch) } }
                 }
             }
+        }
         }
         ScrollView {
             id: pageScroll

@@ -253,7 +253,7 @@ QHash<int, QByteArray> Timeline::roleNames() const
             {ThroughRole, "throughEdit"}, {SyncOffsetRole, "syncOffset"}, {DuplicatesRole, "duplicates"},
             {ClipMarkersRole, "clipMarkers"}, {SourceNameRole, "sourceName"},
             {LayoutRole, "layout"}, {ChannelModeRole, "channelMode"}, {SoundTypeRole, "soundType"},
-            {FxStateRole, "fxState"}};
+            {FxStateRole, "fxState"}, {HoldRole, "holdAt"}};
 }
 
 const Timeline::Derived &Timeline::derived(int clipId) const
@@ -383,6 +383,7 @@ QVariant Timeline::data(const QModelIndex &index, int role) const
     case TransInTypeRole: return clip.transInType;
     case TransOutTypeRole: return clip.transOutType;
     case SpeedRole: return clip.speed;
+    case HoldRole: return clip.holdAt;
     case ReverseRole: return clip.reverse;
     case LabelRole: return clip.label;
     case EnabledRole: return clip.enabled;
@@ -3105,14 +3106,17 @@ bool Timeline::splitClipOnly(int id, qint64 frame)
     return edit(tr("Razor"), [&](TimelineState &state) { state.split({id}, frame); });
 }
 
-bool Timeline::splitAt(qint64 frame)
+bool Timeline::splitAt(qint64 frame, bool allTracks)
 {
     QList<int> ids;
-    if (!m_selection.isEmpty())
+    if (!m_selection.isEmpty() && !allTracks)
         ids = QList<int>(m_selection.begin(), m_selection.end());
     else
+        // Without a selection only the targeted tracks are cut: Add Edit
+        // used to cut every track, a voice-over's neighbours included.
         for (const Clip &clip : m_state.clips)
-            ids.append(clip.id);
+            if (allTracks || isTrackTargeted(clip.track))
+                ids.append(clip.id);
     return edit(tr("Add Edit"), [&](TimelineState &state) { state.split(ids, frame); });
 }
 
@@ -9219,11 +9223,20 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
             // A keyframed color: its color here and where its keys are.
             if (s.kind == QLatin1String("color") && effect.colorAnimated(s.key)) {
                 entry.insert("value", effect.colorAt(s.key, time, s.defaultValue).name());
-                QVariantList keys;
-                for (const double t : effect.colorKeyTimes(s.key))
+                QVariantList keys, interpolations;
+                const Param red = effect.params.value(s.key + QStringLiteral("@r"));
+                for (const double t : effect.colorKeyTimes(s.key)) {
                     keys.append(keyFrame(t));
+                    int interpolation = 0;
+                    for (const Keyframe &key : red.keys)
+                        if (std::abs(key.time - t) < 1e-9)
+                            interpolation = key.interpolation;
+                    interpolations.append(interpolation);
+                }
                 entry.insert("animated", true);
                 entry.insert("keys", keys);
+                // Each key's interpolation (the channels share it), for its shape in the lane.
+                entry.insert("keyInterpolations", interpolations);
             }
             strings.append(entry);
         }

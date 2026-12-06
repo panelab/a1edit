@@ -390,18 +390,42 @@ ApplicationWindow {
         if (ripple === undefined)
             ripple = true
         const at = program.position
-        let id = timeline.clipAt(timeline.videoTarget, at)
-        if (!id)
-            id = timeline.clipAt(timeline.audioTarget, at)
+        // A selected clip under the playhead (a voice-over picked on its
+        // audio track), as Premiere does; else one on a targeted track,
+        // video or audio. It used to take the video target's clip first and
+        // ignore the selection, so Q on a selected voice-over trimmed the
+        // picture above it instead.
+        const under = c => c && c.clipId && c.start < at && c.start + c.length > at
+        let id = 0
+        for (const s of timeline.selection) {
+            if (under(timeline.clip(s))) {
+                id = s
+                break
+            }
+        }
+        if (!id) {
+            for (const t of timeline.targetedTracks) {
+                const found = timeline.clipAt(t, at)
+                if (found && under(timeline.clip(found))) {
+                    id = found
+                    break
+                }
+            }
+        }
         if (!id)
             return
         const clip = timeline.clip(id)
-        if (head) {
-            if (timeline.trimClip(id, true, at - clip.start, ripple) && ripple)
+        const delta = head ? at - clip.start : at - (clip.start + clip.length)
+        if (timeline.trimClip(id, head, delta, ripple)) {
+            if (head && ripple)
                 program.seek(clip.start)
-        } else {
-            timeline.trimClip(id, false, at - (clip.start + clip.length), ripple)
+            return
         }
+        // A ripple the sync-locked tracks can't follow (picture running on
+        // across the edit above a voice-over) used to do nothing at all:
+        // the clip is still cut at the playhead, leaving a gap, and says why.
+        if (ripple && timeline.trimClip(id, head, delta, false))
+            toast.show(qsTr("Trimmed without rippling: sync-locked tracks have clips across the edit. Turn off their Sync Lock to ripple."))
     }
     // Alt+, and Alt+.: slide each selected clip (once per link) by frames.
     function slideSelection(frames) {
@@ -655,6 +679,7 @@ ApplicationWindow {
             { id: "file.projectManager", label: qsTr("Project Manager…"), category: qsTr("File"), keys: [],
               run: () => win.openFolder("collect", qsTr("Project Manager: collect the project and its media into…")) },
             { id: "file.import", label: qsTr("Import…"), category: qsTr("File"), keys: ["Ctrl+I"], run: () => win.openFiles("import", qsTr("Import"), true, qsTr("Media"), win.mediaPatterns) },
+            { id: "file.searchGifs", label: qsTr("Search GIFs (KLIPY)…"), category: qsTr("File"), keys: [], run: () => gifSearch.open() },
             { id: "file.importSequence", label: qsTr("Import Image Sequence..."), category: qsTr("File"), keys: [],
               run: () => win.openFiles("importSequence", qsTr("Import Image Sequence"), false, qsTr("Numbered stills"), ["*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp", "*.webp", "*.exr", "*.dpx", "*.tga"]) },
             { id: "file.importFolder", label: qsTr("Import Folder…"), category: qsTr("File"), keys: ["Ctrl+Alt+I"], run: () => win.openFolder("importFolder", qsTr("Import a folder as a bin")) },
@@ -1175,7 +1200,7 @@ ApplicationWindow {
                   Ui.showSourceTab()
               } },
             { id: "sequence.addEdit", label: qsTr("Add Edit"), category: qsTr("Sequence"), keys: ["Ctrl+K"], run: () => timeline.splitAt(program.position) },
-            { id: "sequence.addEditAll", label: qsTr("Add Edit to All Tracks"), category: qsTr("Sequence"), keys: ["Ctrl+Shift+K"], run: () => { timeline.clearSelection(); timeline.splitAt(program.position) } },
+            { id: "sequence.addEditAll", label: qsTr("Add Edit to All Tracks"), category: qsTr("Sequence"), keys: ["Ctrl+Shift+K"], run: () => { timeline.clearSelection(); timeline.splitAt(program.position, true) } },
             { id: "sequence.extendEdit", label: qsTr("Extend Selected Edit to Playhead"), category: qsTr("Sequence"), keys: ["E"], enabled: () => timeline.selection.length > 0,
               run: () => {
                   const clip = timeline.clip(timeline.selection[0])
@@ -1522,6 +1547,8 @@ ApplicationWindow {
             { id: "window.effectControls", label: qsTr("Effect Controls"), category: qsTr("Window"), keys: ["Shift+5"], run: () => { Ui.showPanel("effectControls"); Ui.focusPanelSearch("effectControls") } },
             { id: "window.audioMixer", label: qsTr("Audio Track Mixer"), category: qsTr("Window"), keys: ["Shift+6"], run: () => { Ui.showPanel("mixer"); Ui.focusPanelSearch("mixer") } },
             { id: "window.audioAnalysis", label: qsTr("Audio Analysis"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("audioAnalysis"); Ui.focusPanelSearch("audioAnalysis") } },
+            { id: "window.stockAudio", label: qsTr("Stock Audio"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("stockAudio"); Ui.focusPanelSearch("stockAudio") } },
+            { id: "window.stockImages", label: qsTr("Stock Images"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("stockImages"); Ui.focusPanelSearch("stockImages") } },
             { id: "window.effects", label: qsTr("Effects"), category: qsTr("Window"), keys: ["Shift+7"], run: () => { Ui.showPanel("effects"); Ui.focusPanelSearch("effects") } },
             { id: "window.essentialGraphics", label: qsTr("Essential Graphics"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("graphics"); Ui.focusPanelSearch("graphics") } },
             { id: "window.history", label: qsTr("History"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("history"); Ui.focusPanelSearch("history") } },
@@ -1862,7 +1889,8 @@ ApplicationWindow {
     // Live shortcuts, rebuilt whenever the keymap changes.
     Instantiator {
         // panel.* keys belong to their panel, which matches them while it has focus.
-        model: keymap.bindings.filter(b => !b.id.startsWith("panel."))
+        // Mouse buttons aren't key sequences: Keymap's filter runs those.
+        model: keymap.bindings.filter(b => !b.id.startsWith("panel.") && !/Mouse\d+$/.test(b.sequence))
         delegate: Shortcut {
             required property var modelData
             sequence: modelData.sequence
@@ -1877,11 +1905,21 @@ ApplicationWindow {
             onActivated: win.runShortcut(modelData.id, modelData.sequence)
         }
     }
+    // A mouse button bound as a shortcut (middle, back, forward, extras).
+    Connections {
+        target: keymap
+        function onMouseShortcut(id, sequence) { win.runShortcut(id, sequence) }
+    }
+    Binding { target: keymap; property: "mouseShortcutsEnabled"; value: !win.modalOpen && Ui.openMenus === 0 }
     // Momentary tools, as Premiere's: a tool's key held (longer than a tap)
     // gives that tool only while it's down; letting go brings the last tool
     // back. A tap switches for good.
     property var momentaryTool: null // { previous, key, at }
+    // The last shortcut that fired, for scripted checks that a key reaches
+    // its command (tests/ui/shortcut-sweep.json).
+    property string lastShortcut
     function runShortcut(id, sequence) {
+        lastShortcut = id
         const before = Ui.tool
         commands.runKey(id)
         const single = typeof sequence === "string" && sequence.length > 0 && sequence.indexOf("+") < 0
@@ -2179,6 +2217,7 @@ ApplicationWindow {
             Cmd { command: "file.revert" }
             PMenuSeparator {}
             Cmd { command: "file.import" }
+            Cmd { command: "file.searchGifs" }
             AppMenu {
                 title: qsTr("Import Recent File")
                 enabled: (prefs.recentImports || []).length > 0
@@ -2842,6 +2881,8 @@ ApplicationWindow {
             Cmd { command: "window.effectControls" }
             Cmd { command: "window.audioMixer" }
             Cmd { command: "window.audioAnalysis" }
+            Cmd { command: "window.stockAudio" }
+            Cmd { command: "window.stockImages" }
             Cmd { command: "window.audioClipEffectEditor" }
             Cmd { command: "window.clipMixer" }
             Cmd { command: "window.program" }
@@ -3048,6 +3089,8 @@ ApplicationWindow {
         ReviewPanel { id: reviewPanel }
         LibrariesPanel { id: librariesPanel }
         AudioAnalysisPanel { id: audioAnalysisPanel }
+        StockAudioPanel { id: stockAudioPanel }
+        StockImagesPanel { id: stockImagesPanel }
         Component {
             id: binPanelComponent
             ProjectPanel {}
@@ -3062,7 +3105,9 @@ ApplicationWindow {
                               info: infoPanel, metadata: metadataPanel, events: eventsPanel, progress: progressPanel, browser: browserPanel, reference: referencePanel,
                               timecode: timecodePanel, properties: propertiesPanel, templates: templatesPanel, colorManagement: colorManagementPanel, motion: motionPanel,
                               imageEditor: imageEditorPanel, production: productionPanel, teamProject: teamPanel, review: reviewPanel,
-                              libraries: librariesPanel, audioAnalysis: audioAnalysisPanel, search: searchPanel, sequenceIndex: sequenceIndexPanel, clipGrid: clipGridPanel }
+                              libraries: librariesPanel, audioAnalysis: audioAnalysisPanel, search: searchPanel,
+                              stockAudio: stockAudioPanel, stockImages: stockImagesPanel,
+                              sequenceIndex: sequenceIndexPanel, clipGrid: clipGridPanel }
             // Bin tabs and windows saved in the layout come back with it.
             win.restoreBinPanels()
             // Out of the window while waiting (still hidden, so the panels'
@@ -3689,6 +3734,7 @@ ApplicationWindow {
     OfflineFileDialog { id: offlineFileDialog }
     VideoOutputWindow { id: videoOutput; monitor: programPanel }
     TrackFxEditor { id: trackFxEditor; transientParent: win }
+    GifSearchWindow { id: gifSearch; transientParent: win }
     Connections {
         target: session
         function onSourceChanged() {

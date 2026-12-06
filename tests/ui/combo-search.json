@@ -1,0 +1,19 @@
+[
+ {"wait": 1500},
+ {"eval": "const names = []; for (let i = 0; i < 40; ++i) names.push((i % 3 === 0 ? 'Helvetica ' : i % 3 === 1 ? 'Arial ' : 'Menlo ') + i); const b = Qt.createQmlObject('import QtQuick; PComboBox { x: 300; y: 200; width: 200; z: 1000 }', win.contentItem, 'qrc:/qml/ComboSearchTest.qml'); b.model = names; b.currentIndex = 0; Ui.transitionClipboard = { box: b, picked: -1 }; b.activated.connect(i => Ui.transitionClipboard.picked = i); b.popup.open(); true"},
+ {"wait": 400},
+ {"check": "Ui.transitionClipboard.box.searchable && win.activeFocusItem && win.activeFocusItem.objectName === 'comboSearch'", "note": "a long dropdown opens with its search field focused"},
+ {"key": "M"}, {"key": "E"}, {"key": "N"},
+ {"wait": 200},
+ {"check": "(() => { const b = Ui.transitionClipboard.box; let shown = 0; for (let i = 0; i < b.count; ++i) if (b.matches(i)) shown++; return b.needle === 'men' && shown === 13 && b.searchPick === 2 })()", "note": "typing narrows the entries and lights the first match"},
+ {"key": "Down"},
+ {"check": "Ui.transitionClipboard.box.searchPick === 5", "note": "Down moves to the next match"},
+ {"key": "Return"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.box.currentIndex === 5 && Ui.transitionClipboard.picked === 5 && !Ui.transitionClipboard.box.popup.visible", "note": "Enter picks it and closes"},
+ {"eval": "const b = Ui.transitionClipboard.box; b.model = ['One', 'Two', 'Three']; b.popup.open(); true"},
+ {"wait": 300},
+ {"check": "!Ui.transitionClipboard.box.searchable && !(win.activeFocusItem && win.activeFocusItem.objectName === 'comboSearch')", "note": "a short dropdown has no search"},
+ {"eval": "Ui.transitionClipboard.box.popup.close(); Ui.transitionClipboard.box.destroy(); true"},
+ {"quit": 0}
+]

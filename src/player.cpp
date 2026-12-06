@@ -21,6 +21,7 @@ Player::Player(QObject *parent)
 {
     m_scene.sequences.insert(0, m_state);
     m_renderScene = m_scene;
+    m_renderOptions.paused = true; // opens paused
     m_timer.setTimerType(Qt::PreciseTimer);
     m_timer.setInterval(4);
     connect(&m_timer, &QTimer::timeout, this, &Player::tick);
@@ -161,6 +162,10 @@ void Player::setScene(const SequenceSet &scene)
     const bool meterWidth = Compositor::mixChannels(root->settings) != Compositor::mixChannels(m_state.settings);
     const bool format = root->fpsNum != m_state.fpsNum || root->fpsDen != m_state.fpsDen
                         || root->width != m_state.width || root->height != m_state.height;
+    // The sound restarts only when its clock changes; any other edit while
+    // playing goes to the running mix (AudioFeed::update).
+    const bool audioClock = root->sampleRate() != m_state.sampleRate() || root->fpsNum != m_state.fpsNum
+                            || root->fpsDen != m_state.fpsDen;
     m_scene = scene;
     m_state = *root;
     {
@@ -194,7 +199,10 @@ void Player::setScene(const SequenceSet &scene)
         seek(m_state.duration());
     if (m_playing && m_feed && m_audioLive) {
         armLoop();
-        m_feed->start(audioScene(), m_state.framesToSamples(m_position), m_rate);
+        if (audioClock)
+            m_feed->start(audioScene(), m_state.framesToSamples(m_position), m_rate);
+        else
+            m_feed->update(audioScene());
     }
     requestRender();
 }
@@ -205,6 +213,7 @@ void Player::setRenderOptions(const RenderOptions &options)
     {
         std::lock_guard lock(m_mutex);
         m_renderOptions = options;
+        m_renderOptions.paused = !m_playing;
         m_optionsDirty = true;
         ++m_generation;
         m_ahead.clear();
@@ -742,6 +751,9 @@ void Player::pause()
     {
         std::lock_guard lock(m_mutex);
         m_prefetch = false;
+        // Paused: the decoders seek in software (VideoDecoder::setPreferSoftware).
+        m_renderOptions.paused = true;
+        m_optionsDirty = true;
     }
     m_levels[0] = m_levels[1] = 0;
     m_rmsPower[0] = m_rmsPower[1] = 0;
@@ -831,6 +843,8 @@ void Player::startPlayback()
     {
         std::lock_guard lock(m_mutex);
         m_draft = false;
+        m_renderOptions.paused = false; // playing: the hardware decoders take over
+        m_optionsDirty = true;
     }
     if (!was && m_pausedResolution != playingDivisor()) {
         std::lock_guard lock(m_mutex);

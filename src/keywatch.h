@@ -11,15 +11,32 @@
 // left out; `released` carries the key as a shortcut would name it ("C").
 class KeyWatch : public QObject {
     Q_OBJECT
+    // The modifiers held now (Qt flags), for cursors that change with them
+    // (a trim edge turns to the ripple bracket while Cmd/Ctrl is down).
+    Q_PROPERTY(int modifiers READ modifiers NOTIFY modifiersChanged)
 public:
     using QObject::QObject;
+    int modifiers() const { return m_modifiers; }
 
 signals:
     void released(const QString &key);
+    void modifiersChanged();
 
-protected:
+public:
     bool eventFilter(QObject *watched, QEvent *event) override
     {
+        if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
+            // A modifier's own event carries the state before it: read it from the key.
+            auto *key = static_cast<QKeyEvent *>(event);
+            int mods = int(key->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier));
+            const int own = key->key() == Qt::Key_Shift ? Qt::ShiftModifier : key->key() == Qt::Key_Control ? Qt::ControlModifier
+                          : key->key() == Qt::Key_Alt ? Qt::AltModifier : key->key() == Qt::Key_Meta ? Qt::MetaModifier : 0;
+            if (own)
+                mods = event->type() == QEvent::KeyPress ? (mods | own) : (mods & ~own);
+            setModifiers(mods);
+        } else if (event->type() == QEvent::ApplicationDeactivate) {
+            setModifiers(0); // let go while away: nothing stays held
+        }
         if (event->type() == QEvent::KeyRelease) {
             auto *key = static_cast<QKeyEvent *>(event);
             // Each window in the chain sees the same release: report it once.
@@ -33,6 +50,14 @@ protected:
     }
 
 private:
+    void setModifiers(int mods)
+    {
+        if (mods == m_modifiers)
+            return;
+        m_modifiers = mods;
+        emit modifiersChanged();
+    }
+    int m_modifiers = 0;
     quint64 m_lastTime = 0;
     int m_lastKey = 0;
 };

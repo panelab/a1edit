@@ -98,7 +98,7 @@ public:
         VideoRole, LinkRole, SelectedRole, SourceUsRole, InUsRole, PrevRole, NextRole, TransInRole, TransOutRole,
         TransInTypeRole, TransOutTypeRole, SpeedRole, ReverseRole, LabelRole, EnabledRole, EffectCountRole,
         VolumeRole, KeyframedRole, SequenceIdRole, BandRole, ThroughRole, SyncOffsetRole, DuplicatesRole,
-        ClipMarkersRole, SourceNameRole, LayoutRole, ChannelModeRole, SoundTypeRole, FxStateRole
+        ClipMarkersRole, SourceNameRole, LayoutRole, ChannelModeRole, SoundTypeRole, FxStateRole, HoldRole
     };
 
     explicit Timeline(MediaPool *pool = nullptr, QObject *parent = nullptr);
@@ -432,7 +432,9 @@ public:
     Q_INVOKABLE bool splitClip(int id, qint64 frame);
     // The clip alone, not its linked partner (the Razor with Alt).
     Q_INVOKABLE bool splitClipOnly(int id, qint64 frame);
-    Q_INVOKABLE bool splitAt(qint64 frame);
+    // Add Edit: the selected clips, else the targeted tracks' (Premiere's
+    // Ctrl+K); allTracks cuts every track (Ctrl+Shift+K, Shift-click razor).
+    Q_INVOKABLE bool splitAt(qint64 frame, bool allTracks = false);
     Q_INVOKABLE bool deleteSelection(bool ripple);
     Q_INVOKABLE bool rippleDeleteGap(int track, qint64 frame);
     // The empty span around frame on track, bounded by its neighbouring

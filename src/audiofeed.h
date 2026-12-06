@@ -62,6 +62,11 @@ public:
 
     // Plays from `sample` at `speed` (1 is normal playback, others shuttle).
     void start(const SequenceSet &scene, qint64 sample, double speed = 1);
+    // An edit while playing: the mix carries on from where it is with the
+    // new scene, keeping what's buffered and every effect's state (a
+    // restart reset them, the Pitch Shifter's analysis among them, and
+    // waited on the GUI thread for a prebuffer, on each step of a drag).
+    void update(const SequenceSet &scene);
     // Plays `count` samples from `sample`, then silence: audio scrubbing.
     void burst(const SequenceSet &scene, qint64 sample, qint64 count);
     // Loop playback without a gap: at `to` (sequence samples) the feed goes

@@ -15,6 +15,8 @@ Item {
     required property real length
     required property real inPoint
     required property bool isVideo
+    // A frame hold: its source frame, -1 when it plays.
+    required property real holdAt
     required property int link
     required property bool selected
     required property string kind
@@ -692,7 +694,7 @@ Item {
                 const frame = panel.razorFrame(pressAt.x)
                 if (shift) {
                     timeline.clearSelection()
-                    timeline.splitAt(frame)
+                    timeline.splitAt(frame, true)
                 } else if (event.modifiers & Qt.AltModifier) {
                     // Alt: only the clicked side of a linked pair, as in Premiere.
                     timeline.splitClipOnly(clipItem.clipId, frame)
@@ -1408,8 +1410,11 @@ Item {
         // Slip and Slide the edges show that tool's cursor, and under any
         // other tool none, so a disabled edge never shows a trim bracket and
         // the clip body's cursor shows through.
+        // Cmd (Ctrl elsewhere) held over a Selection-tool edge makes the drag
+        // a ripple, so the cursor turns to the yellow ripple bracket then.
+        readonly property bool rippleHeld: typeof keyWatch !== "undefined" && (keyWatch.modifiers & Qt.ControlModifier) !== 0
         readonly property string cursorKind: Ui.tool === "ripple" || Ui.tool === "roll" || Ui.tool === "slip" || Ui.tool === "slide" ? Ui.tool
-                                           : Ui.tool === "rateStretch" ? "stretch" : Ui.tool === "select" ? "trim" : "none"
+                                           : Ui.tool === "rateStretch" ? "stretch" : Ui.tool === "select" ? (rippleHeld ? "ripple" : "trim") : "none"
         function applyCursor() {
             if (cursorKind === "none")
                 cursorShape = undefined
@@ -1466,8 +1471,10 @@ Item {
             if (panel.dragMode === "stretch")
                 d = head ? Math.min(clipItem.length - 1, d) : Math.max(1 - clipItem.length, d)
             else
+                // A frame hold's tail has no end of media: it's one frame.
                 d = head ? Math.max(-clipItem.inPoint, Math.min(clipItem.length - 1, d))
-                         : Math.max(1 - clipItem.length, Math.min(clipItem.sourceFrames - clipItem.inPoint - clipItem.length, d))
+                         : Math.max(1 - clipItem.length, clipItem.isVideo && clipItem.holdAt >= 0 ? d
+                                    : Math.min(clipItem.sourceFrames - clipItem.inPoint - clipItem.length, d))
             panel.dragFrames = d
             panel.trimPreview(clipItem, head, d)
             const label = panel.dragMode === "ripple" ? qsTr("Ripple") + " " : panel.dragMode === "roll" ? qsTr("Roll") + " "
@@ -1540,6 +1547,10 @@ Item {
     Loader {
         anchors.fill: parent
         active: clipItem.contentActive
+        // Over the keyframe band (z 5): at a clip's edge the trim wins, as in
+        // Premiere; a key on the edge showed the move cross there instead,
+        // and Cmd over the band's line its crosshair.
+        z: 6
         sourceComponent: Component {
             Item {
                 Edge { head: true; anchors.left: parent.left }
@@ -1582,14 +1593,18 @@ Item {
         // The part that doesn't move with zoom is worked out once per clip
         // (fadeHandlesOn): a zoom step then re-checks only the width here,
         // for both handles of every clip.
-        visible: clipItem.fadeHandlesOn && (frames <= 0 || dragging) && clipItem.width >= 24
+        visible: clipItem.fadeHandlesOn && (frames <= 0 || dragging) && clipItem.width >= 40
         // Drawn while the pointer is over the clip; the corner grabs either way.
         readonly property bool shown: clipHover.hovered || area.containsMouse || dragging
         z: 31
         width: 14
         height: 14
-        // Rides the fade's inner edge while dragging.
-        x: Math.max(0, Math.min(clipItem.width - width, head ? frames * panel.ppf : clipItem.width - width - frames * panel.ppf))
+        // Just inside the trim edge (Edge's width), never on it: flush in the
+        // corner it took the top of the edge, so a trim started there pulled a
+        // fade instead. Rides the fade's inner edge while dragging.
+        readonly property real edgeRoom: Math.max(3, Math.min(9, clipItem.width / 3))
+        x: Math.max(edgeRoom, Math.min(clipItem.width - width - edgeRoom,
+                                       head ? edgeRoom + frames * panel.ppf : clipItem.width - width - edgeRoom - frames * panel.ppf))
         y: 0
         Rectangle {
             x: fade.head ? 2 : parent.width - width - 2

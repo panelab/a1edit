@@ -22,6 +22,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <QWindow>
 #include <QVector3D>
 #include <atomic>
 #include <cstdlib>
@@ -129,6 +130,9 @@
 #include "fx_modern.h"
 #include "translator.h"
 #include "keymap.h"
+#include "keywatch.h"
+#include "klipy.h"
+#include "openverse.h"
 #include "settings.h"
 #include "videodecoder.h"
 #include "voiceover.h"
@@ -11524,6 +11528,117 @@ private slots:
             QVERIFY(std::isfinite(v) && std::abs(v) < 2);
     }
 
+    void feedKeepsEffectsThroughEdits()
+    {
+        const int rate = 48000;
+        QTemporaryDir dir;
+        const QString path = dir.filePath("tone.wav");
+        QVERIFY(audioprocess::writeWav(path, sine(440, 0.3, rate * 6), rate));
+        MediaPool pool;
+        pool.load({path}, {});
+        Timeline timeline(&pool);
+        int track = -1;
+        for (int i = 0; i < timeline.state().tracks.size() && track < 0; ++i)
+            if (!timeline.state().tracks[i].video)
+                track = i;
+        timeline.placeMedia(path, 0, track);
+        QVERIFY(timeline.setTrackEffect(track, 0, "pitchShifterLegacy"));
+        // Playing while a slider drags: 30 edits a second reach the running
+        // mix without restarting it. A restart per edit reset the track's
+        // effects each time and the Pitch Shifter, refilling its analysis,
+        // played silence (0.000 at 880 Hz; 3.3 ms of GUI time an edit,
+        // 7.7 at worst, waiting on a prebuffer).
+        {
+            AudioOutputOptions options;
+            AudioFeed feed(true, options);
+            feed.open(QIODevice::ReadOnly);
+            SequenceSet scene;
+            scene.root = 0;
+            scene.sequences.insert(0, timeline.state());
+            feed.start(scene, 0);
+            std::vector<float> heard;
+            double editMs = 0, worstMs = 0;
+            const int step = rate / 30; // a drag's edits, 30 a second
+            for (int e = 0; e < 60; ++e) {
+                std::vector<float> got(size_t(step) * 2);
+                qint64 have = 0;
+                QThread::msleep(33); // a sound card pulling in real time
+                have = feed.read(reinterpret_cast<char *>(got.data()), step * 8);
+                heard.insert(heard.end(), got.begin(), got.end());
+                timeline.setTrackEffectParam(track, 0, "pitch", 12);
+                scene.sequences.insert(0, timeline.state());
+                QElapsedTimer t;
+                t.start();
+                feed.update(scene);
+                const double ms = t.nsecsElapsed() / 1e6;
+                editMs += ms;
+                worstMs = std::max(worstMs, ms);
+            }
+            const int n = int(heard.size() / 2);
+            QVERIFY2(amplitudeAt(heard, n / 2, n, 880) > 0.2, qPrintable(QString::number(amplitudeAt(heard, n / 2, n, 880))));
+            QVERIFY(amplitudeAt(heard, n / 2, n, 440) < 0.02);
+            QVERIFY2(worstMs < 2, qPrintable(QString("an edit took %1 ms").arg(worstMs)));
+            Q_UNUSED(editMs)
+        }
+    }
+
+    void legacyAudioEffectsProcess()
+    {
+        // The Effects panel's Obsolete entries run on the effects that
+        // replaced them: PitchShifter (Legacy) moves the pitch, the others
+        // change the sound, where they used to pass it through untouched.
+        const int rate = 48000;
+        const std::vector<float> a440 = sine(440, 0.3, rate * 2);
+        const std::vector<float> up = runThrough(QVector<Effect>{rackEffect("pitchShifterLegacy", {{"pitch", 12}})}, a440);
+        QVERIFY2(amplitudeAt(up, rate, rate * 2, 880) > 0.2, qPrintable(QString::number(amplitudeAt(up, rate, rate * 2, 880))));
+        QVERIFY(amplitudeAt(up, rate, rate * 2, 440) < 0.01);
+        QCOMPARE(AudioFx::latency({rackEffect("pitchShifterLegacy")}, 0, rate), AudioFx::latency({rackEffect("pitch")}, 0, rate));
+        // Fine Tune is cents: +50 lands a quarter tone up.
+        const std::vector<float> fine = runThrough(QVector<Effect>{rackEffect("pitchShifterLegacy", {{"fineTune", 50}})}, a440);
+        QVERIFY(amplitudeAt(fine, rate, rate * 2, 440 * std::exp2(0.5 / 12)) > 4 * amplitudeAt(fine, rate, rate * 2, 440));
+        // A value changed between blocks takes effect (the translation follows it).
+        AudioFx fx;
+        Effect e = rackEffect("pitchShifterLegacy", {{"pitch", 0}});
+        std::vector<float> buffer = a440;
+        const int frames = int(buffer.size() / 2);
+        for (int at = 0; at < frames; at += 1024) {
+            if (at == 1024 * 8)
+                e.params["pitch"] = Param{12, {}};
+            fx.process(QVector<Effect>{e}, 0, buffer.data() + size_t(at) * 2, std::min(1024, frames - at), rate);
+        }
+        QVERIFY(amplitudeAt(buffer, rate, rate * 2, 880) > 0.2);
+        // End to end, as playback hears it: on a track's effect slot (the
+        // Audio Track Mixer's), a 440 Hz clip plays an octave up.
+        {
+            QTemporaryDir dir;
+            const QString path = dir.filePath("tone.wav");
+            QVERIFY(audioprocess::writeWav(path, sine(440, 0.3, rate * 2), rate));
+            MediaPool pool;
+            pool.load({path}, {});
+            Timeline timeline(&pool);
+            int track = -1;
+            for (int i = 0; i < timeline.state().tracks.size() && track < 0; ++i)
+                if (!timeline.state().tracks[i].video)
+                    track = i;
+            timeline.placeMedia(path, 0, track);
+            QVERIFY(timeline.setTrackEffect(track, 0, "pitchShifterLegacy"));
+            QVERIFY(timeline.setTrackEffectParam(track, 0, "pitch", 12));
+            Compositor compositor(RenderOptions{false});
+            std::vector<float> mixed(size_t(rate) * 2, 0.0f);
+            for (int at = 0; at < rate; at += 1024)
+                compositor.mixAudio(timeline.state(), at, std::min(1024, rate - at), mixed.data() + size_t(at) * 2);
+            const double octave = amplitudeAt(mixed, rate / 2, rate, 880), root = amplitudeAt(mixed, rate / 2, rate, 440);
+            QVERIFY2(octave > 0.1 && root < 0.2 * octave, qPrintable(QString("880 Hz %1, 440 Hz %2").arg(octave).arg(root)));
+        }
+        for (const char *type : {"reverbLegacy", "dynamicsLegacy", "denoiser"}) {
+            const std::vector<float> out = runThrough(QVector<Effect>{rackEffect(type)}, a440);
+            double diff = 0;
+            for (size_t i = 0; i < out.size(); ++i)
+                diff = std::max(diff, double(std::abs(out[i] - a440[i])));
+            QVERIFY2(diff > 0.01, type);
+        }
+    }
+
     void pitchShifterMeasuresRight()
     {
         auto near = [](double value, double wanted, double tolerance) { return std::abs(value - wanted) <= tolerance; };
@@ -13616,6 +13731,13 @@ private slots:
             make.closeWriteChannel();
             QVERIFY(make.waitForFinished(60000) && make.exitCode() == 0);
         }
+        // Some ffmpeg builds write ProRes without the transfer tag asked
+        // for; such a file is SDR to every reader, and the HDR checks mean
+        // nothing on it.
+        const QString pqTag = MediaInfo::probe(pq).hdr;
+        qInfo("PQ source tagged \"%s\"", qPrintable(pqTag));
+        if (pqTag.isEmpty())
+            QSKIP("this ffmpeg wrote the PQ test clip without its transfer tag");
         const QString sdr = m_media.filePath("sdr-white.mp4");
         QVERIFY(ffmpeg({"-f", "lavfi", "-i", QString("color=white:s=%1x%2:r=10:d=1").arg(W).arg(H), "-c:v", "libx264", "-qp", "0",
                         "-pix_fmt", "yuv444p", sdr}));
@@ -13659,8 +13781,6 @@ private slots:
         // The highlight and graphics white come through as they were, on
         // the GPU and (A1 147) in the software renderer's 16-bit HDR path.
         qInfo("HDR timeline rendered on the %s", qPrintable(renderer));
-        QVERIFY2(std::abs(hdr.x() - 0.7518) < 0.012, qPrintable(QString::number(hdr.x())));
-        QVERIFY2(std::abs(hdr.y() - 0.5807) < 0.012, qPrintable(QString::number(hdr.y())));
         // An SDR sequence can't: its highlight was tone-mapped to SDR first.
         const QPointF legacy = exportOf(pq, "rec709", "rec2100pq", "sdr-timeline.mov", nullptr);
         QVERIFY2(legacy.x() < 0.62, qPrintable(QString::number(legacy.x())));
@@ -13671,6 +13791,8 @@ private slots:
         qInfo("HDR timeline (PQ codes, left 1000 nit / right 203 nit): HDR sequence %.4f / %.4f, SDR sequence %.4f / %.4f; "
               "SDR export of it %.4f / %.4f vs SDR sequence %.4f / %.4f",
               hdr.x(), hdr.y(), legacy.x(), legacy.y(), toned.x(), toned.y(), reference.x(), reference.y());
+        QVERIFY2(std::abs(hdr.x() - 0.7518) < 0.012, qPrintable(QString::number(hdr.x())));
+        QVERIFY2(std::abs(hdr.y() - 0.5807) < 0.012, qPrintable(QString::number(hdr.y())));
         QVERIFY2(std::abs(toned.x() - reference.x()) < 0.02 && std::abs(toned.y() - reference.y()) < 0.02,
                  qPrintable(QString("%1 %2 vs %3 %4").arg(toned.x()).arg(toned.y()).arg(reference.x()).arg(reference.y())));
 
@@ -21657,6 +21779,214 @@ private slots:
 
     // ---- Keyboard presets -----------------------------------------------------------
 
+    void benchScrubDecode()
+    {
+        const QString path = qEnvironmentVariable("A1EDIT_SCRUB_FILE");
+        if (path.isEmpty())
+            QSKIP("set A1EDIT_SCRUB_FILE");
+        for (int hw = 0; hw < 2; ++hw) {
+            VideoDecoder decoder(path, hw == 1);
+            decoder.setScrubCache(true);
+            decoder.setDraft(true);
+            QVector<qint64> frames;
+            for (int k = 0; k < 40; ++k) frames << 40 + k * 9;
+            for (int k = 0; k < 20; ++k) frames << 400 - k * 13;
+            for (int k = 0; k < 20; ++k) frames << (k * 397) % 1700;
+            QVector<double> ms;
+            for (qint64 f : frames) {
+                QElapsedTimer t; t.start();
+                decoder.frame(f * 1000000 / 60);
+                ms << t.nsecsElapsed() / 1e6;
+            }
+            auto avg = [&](int a, int b) { double s = 0; for (int i = a; i < b; ++i) s += ms[i]; return s / (b - a); };
+            qWarning("SCRUB hw=%d fwd=%.1f back=%.1f jump=%.1f max=%.1f key(200)=%lld", hw, avg(0, 40), avg(40, 60), avg(60, 80),
+                     *std::max_element(ms.begin(), ms.end()), decoder.keyframeBefore(200 * 1000000 / 60));
+        }
+    }
+
+    void keyWatchTracksModifiers()
+    {
+        // The held modifiers, for a trim edge's cursor to follow Cmd/Ctrl.
+        KeyWatch watch;
+        QObject target;
+        auto send = [&](QEvent::Type type, int key, Qt::KeyboardModifiers mods) {
+            QKeyEvent event(type, key, mods);
+            watch.eventFilter(&target, &event);
+        };
+        QSignalSpy changed(&watch, &KeyWatch::modifiersChanged);
+        send(QEvent::KeyPress, Qt::Key_Control, Qt::NoModifier); // a modifier's press carries the state before it
+        QCOMPARE(watch.modifiers(), int(Qt::ControlModifier));
+        send(QEvent::KeyPress, Qt::Key_Shift, Qt::ControlModifier);
+        QCOMPARE(watch.modifiers(), int(Qt::ControlModifier | Qt::ShiftModifier));
+        send(QEvent::KeyRelease, Qt::Key_Control, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(watch.modifiers(), int(Qt::ShiftModifier));
+        QEvent away(QEvent::ApplicationDeactivate);
+        watch.eventFilter(&target, &away);
+        QCOMPARE(watch.modifiers(), 0); // nothing stays held while the app is away
+        QCOMPARE(changed.count(), 4);
+    }
+
+    void frameHoldHoldsAndExtends()
+    {
+        // Add Frame Hold, Premiere's way: from the playhead on the picture
+        // stays on that frame, however long the held piece is made.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        MediaPool pool;
+        pool.load({m_colors}, {});
+        Timeline timeline(&pool);
+        timeline.placeMedia(m_colors, 0, 0);
+        auto colorAt = [&](qint64 frame) {
+            Compositor compositor(RenderOptions{false});
+            return QColor(Compositor::flatten(compositor.layers(timeline.state(), frame, 1.0), QSize(64, 36)).pixel(32, 18));
+        };
+        QVERIFY(colorAt(25).blue() > 200); // blue before the hold
+        timeline.selectIds({timeline.clipAt(0, 15)});
+        QVERIFY(timeline.addFrameHold(15));
+        const int held = timeline.clipAt(0, 15);
+        QCOMPARE(timeline.state().find(held)->start, qint64(15));
+        QVERIFY(timeline.state().find(timeline.clipAt(0, 5))->holdAt < 0); // before the playhead plays on
+        QVERIFY2(colorAt(25).green() > 200 && colorAt(25).blue() < 80, qPrintable(colorAt(25).name()));
+        QVERIFY2(colorAt(15).green() > 200, qPrintable(colorAt(15).name())); // its first frame too
+        // Longer than the media: a held frame has no end.
+        QVERIFY(timeline.trimClip(held, false, 40, false));
+        QCOMPARE(timeline.state().find(held)->end(), qint64(70));
+        QVERIFY2(colorAt(60).green() > 200, qPrintable(colorAt(60).name()));
+    }
+
+    void openverseResponses()
+    {
+        // Openverse's answer: items with their license and credit, audio in
+        // seconds, the next page known; credits written once.
+        const QByteArray audio = "{\"result_count\":240,\"page_count\":120,\"page_size\":2,\"page\":1,\"results\":[{\"id\":\"eab8a6e2-0ac8\",\"title\":\"Deep Whoosh #1\",\"url\":\"https://cdn.freesound.org/previews/351/351256_2247456-hq.mp3\",\"creator\":\"Kinoton\",\"license\":\"cc0\",\"license_version\":\"1.0\",\"source\":\"freesound\",\"filetype\":\"mp3\",\"attribution\":\"Deep Whoosh #1 by Kinoton is marked with CC0 1.0.\",\"duration\":3155},{\"id\":\"b2\",\"title\":\"Hit\",\"url\":\"https://x/y.wav\",\"license\":\"by\",\"license_version\":\"4.0\",\"attribution\":\"Hit by Someone is licensed under CC BY 4.0.\",\"duration\":500}]}";
+        bool hasNext = false;
+        QString error;
+        const QVariantList items = Openverse::itemsFrom("audio", audio, &hasNext, &error);
+        QVERIFY(error.isEmpty());
+        QVERIFY(hasNext);
+        QCOMPARE(items.size(), 2);
+        const QVariantMap first = items[0].toMap(), second = items[1].toMap();
+        QCOMPARE(first.value("license").toString(), QString("CC0"));
+        QVERIFY(!first.value("needsCredit").toBool());
+        QCOMPARE(first.value("duration").toDouble(), 3.155);
+        QCOMPARE(first.value("ext").toString(), QString("mp3"));
+        QCOMPARE(second.value("license").toString(), QString("CC BY 4.0"));
+        QVERIFY(second.value("needsCredit").toBool());
+        QCOMPARE(second.value("ext").toString(), QString("wav")); // from the URL
+        const QByteArray images = "{\"page_count\":1,\"page\":1,\"results\":[{\"id\":\"f5\",\"title\":\"Mountains\",\"url\":\"https://live.staticflickr.com/a_b.jpg\",\"license\":\"by-sa\",\"license_version\":\"2.0\",\"width\":1024,\"height\":680,\"thumbnail\":\"https://api.openverse.org/v1/images/f5/thumb/\"}]}";
+        const QVariantList pics = Openverse::itemsFrom("images", images, &hasNext, &error);
+        QVERIFY(!hasNext);
+        QCOMPARE(pics.size(), 1);
+        QCOMPARE(pics[0].toMap().value("license").toString(), QString("CC BY-SA 2.0"));
+        QCOMPARE(pics[0].toMap().value("width").toInt(), 1024);
+        QCOMPARE(pics[0].toMap().value("ext").toString(), QString("jpg"));
+        // Credits: one line each, however often it's imported.
+        QTemporaryDir dir;
+        QVERIFY(Openverse::addCredit(dir.path(), "Hit by Someone is licensed under CC BY 4.0."));
+        QVERIFY(!Openverse::addCredit(dir.path(), "Hit by Someone is licensed under CC BY 4.0."));
+        QFile credits(dir.filePath("CREDITS.txt"));
+        QVERIFY(credits.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(credits.readAll()).count("CC BY 4.0"), 1);
+        Openverse openverse;
+        QCOMPARE(QFileInfo(openverse.fetchedPath("eab8a6e2-0ac8-4615", "/tmp/s", "Deep Whoosh #1", "mp3")).fileName(), QString("Deep Whoosh 1 - eab8a6e2.mp3"));
+    }
+
+    void klipyResponses()
+    {
+        // KLIPY's search answer (docs.klipy.com): GIFs mapped for the grid,
+        // anything else (ads) left out, errors said, has_next read.
+        const QByteArray json = "{\"result\":true,\"data\":{\"current_page\":1,\"per_page\":24,\"has_next\":true,\"data\":[{\"id\":1,\"slug\":\"hello-hi-662\",\"title\":\"Hello\",\"type\":\"gif\",\"file\":{\"hd\":{\"gif\":{\"url\":\"https://static.klipy.com/a/hd.gif\",\"width\":498,\"height\":498},\"mp4\":{\"url\":\"https://static.klipy.com/a/hd.mp4\",\"width\":498,\"height\":498}},\"md\":{\"mp4\":{\"url\":\"https://static.klipy.com/a/md.mp4\"}},\"sm\":{\"jpg\":{\"url\":\"https://static.klipy.com/a/sm.jpg\",\"width\":220,\"height\":220},\"gif\":{\"url\":\"https://static.klipy.com/a/sm.gif\"}}}},{\"id\":2,\"slug\":\"sponsored\",\"type\":\"ad\"}]}}";
+        bool hasNext = false;
+        QString error;
+        const QVariantList items = Klipy::itemsFrom(json, &hasNext, &error);
+        QVERIFY(error.isEmpty());
+        QVERIFY(hasNext);
+        QCOMPARE(items.size(), 1);
+        const QVariantMap item = items.first().toMap();
+        QCOMPARE(item.value("slug").toString(), QString("hello-hi-662"));
+        QCOMPARE(item.value("mp4").toString(), QString("https://static.klipy.com/a/hd.mp4"));
+        QCOMPARE(item.value("gif").toString(), QString("https://static.klipy.com/a/hd.gif"));
+        QCOMPARE(item.value("thumb").toString(), QString("https://static.klipy.com/a/sm.jpg"));
+        QCOMPARE(item.value("preview").toString(), QString("https://static.klipy.com/a/sm.gif"));
+        QCOMPARE(item.value("width").toInt(), 498);
+        // A bad key: KLIPY's message comes through.
+        Klipy::itemsFrom(R"({"result":false,"errors":{"message":["The provided API key is invalid."]}})", &hasNext, &error);
+        QCOMPARE(error, QString("The provided API key is invalid."));
+        // Downloads are named by slug, with the media's extension, safely.
+        QTemporaryDir dir;
+        Klipy klipy(dir.filePath("klipy.json"));
+        QCOMPARE(klipy.fetchedPath("hello/../x", "https://static.klipy.com/a/hd.mp4?x=1", "/tmp/k"), QString("/tmp/k/hello----x.mp4"));
+        // The key and an anonymous customer id persist.
+        klipy.setApiKey("  abc  ");
+        Klipy again(dir.filePath("klipy.json"));
+        QCOMPARE(again.apiKey(), QString("abc"));
+    }
+
+    void mouseButtonShortcuts()
+    {
+        // Middle, back, forward and extra buttons bind like keys and run
+        // their command; unbound ones (and any while a dialog has the input)
+        // go on to the app.
+        QTemporaryDir dir;
+        Keymap keymap(dir.path() + "/keyboard.json");
+        keymap.define("play.toggle", "Play", "Playback", {"Space"});
+        keymap.define("edit.undo", "Undo", "Edit", {"Ctrl+Z"});
+        QCOMPARE(Keymap::mouseSequenceFor(int(Qt::BackButton), int(Qt::ShiftModifier)), QString("Shift+Mouse4"));
+        QCOMPARE(Keymap::mouseSequenceFor(int(Qt::MiddleButton), 0), QString("Mouse3"));
+        QVERIFY(Keymap::mouseSequenceFor(int(Qt::LeftButton), 0).isEmpty());
+        QVERIFY(Keymap::mouseSequenceFor(int(Qt::RightButton), 0).isEmpty());
+        keymap.addKey("edit.undo", "Shift+Ctrl+Mouse4"); // either modifier order
+        QVERIFY(keymap.keys("edit.undo").contains(Keymap::mouseSequenceFor(int(Qt::BackButton), int(Qt::ControlModifier | Qt::ShiftModifier))));
+        QCOMPARE(keymap.commandFor("Ctrl+Shift+Mouse4"), QString("edit.undo"));
+        QVERIFY(Keymap::nativeText("Mouse5").contains("Forward"));
+        keymap.addKey("play.toggle", "Mouse5");
+        QStringList ran;
+        connect(&keymap, &Keymap::mouseShortcut, this, [&](const QString &id, const QString &) { ran << id; });
+        QWindow window;
+        auto press = [&](Qt::MouseButton button, Qt::KeyboardModifiers mods) {
+            QMouseEvent event(QEvent::MouseButtonPress, QPointF(5, 5), QPointF(5, 5), QPointF(5, 5), button, button, mods);
+            return QCoreApplication::sendEvent(&window, &event) && event.isAccepted();
+        };
+        press(Qt::ForwardButton, {});
+        QCOMPARE(ran, QStringList{"play.toggle"});
+        press(Qt::BackButton, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(ran, (QStringList{"play.toggle", "edit.undo"}));
+        press(Qt::MiddleButton, {}); // unbound: nothing runs
+        press(Qt::LeftButton, {});
+        QCOMPARE(ran.size(), 2);
+        keymap.setProperty("mouseShortcutsEnabled", false); // a dialog has the input
+        press(Qt::ForwardButton, {});
+        QCOMPARE(ran.size(), 2);
+    }
+
+    void macDeleteKeyAnswersBackspace()
+    {
+        // A Mac's delete key sends Backspace: Shift+Delete (Ripple Delete)
+        // answers to Shift+delete there, unless that is bound elsewhere.
+        QTemporaryDir dir;
+        Keymap keymap(dir.path() + "/keyboard.json");
+        keymap.define("edit.rippleDelete", "Ripple Delete", "Edit", {"Shift+Del", "Alt+Backspace"});
+        keymap.define("edit.clear", "Clear", "Edit", {"Del", "Backspace"});
+        keymap.define("other.thing", "Other", "Edit", {"Ctrl+Backspace"});
+        keymap.define("other.forward", "Forward", "Edit", {"Ctrl+Del"});
+        auto ids = [&](const QString &sequence) {
+            QStringList out;
+            for (const QVariant &b : keymap.bindings())
+                if (b.toMap().value("sequence").toString() == sequence)
+                    out << b.toMap().value("id").toString();
+            return out;
+        };
+#ifdef Q_OS_MACOS
+        QCOMPARE(ids("Shift+Backspace"), QStringList{"edit.rippleDelete"});
+        QCOMPARE(keymap.commandFor("Shift+Backspace"), QString("edit.rippleDelete"));
+#else
+        QVERIFY(ids("Shift+Backspace").isEmpty());
+#endif
+        QCOMPARE(ids("Backspace"), QStringList{"edit.clear"}); // bound already: no twin
+        QCOMPARE(ids("Ctrl+Backspace"), QStringList{"other.thing"}); // taken: the forward key keeps its own
+        QCOMPARE(ids("Shift+Del"), QStringList{"edit.rippleDelete"});
+    }
+
     void keyboardPresetsSaveLoadExportImport()
     {
         QTemporaryDir dir;
@@ -26218,8 +26548,15 @@ private slots:
         o.monitor = QRect(-1920, 0, 1920, 1080);
         o.captureRect = QRect(-1920 + 100, 60, 1280, 720);
         const QString dda = Recorder::nativeArguments(o, Recorder::segmentFiles(o, "/tmp/rec", 0)).join(' ');
-        QVERIFY2(dda.contains("-thread_queue_size 1024 -f lavfi -i ddagrab=output_idx=1:framerate=30:draw_mouse=1:"
+        // -thread_queue_size only for ffmpeg before 8, which refuses it on inputs.
+        const QString queue = Recorder::inputQueueOption() ? "-thread_queue_size 1024 " : "";
+        QVERIFY2(dda.contains(queue + "-f lavfi -i ddagrab=output_idx=1:framerate=30:draw_mouse=1:"
                               "video_size=1280x720:offset_x=100:offset_y=60"), qPrintable(dda));
+        QCOMPARE(Recorder::ffmpegMajor("ffmpeg version 8.0.1 Copyright (c) 2000-2025"), 8);
+        QCOMPARE(Recorder::ffmpegMajor("ffmpeg version 6.1.1-3ubuntu5 Copyright"), 6);
+        QCOMPARE(Recorder::ffmpegMajor("ffmpeg version n7.1 Copyright"), 7);
+        QCOMPARE(Recorder::ffmpegMajor("ffmpeg version N-118000-g1234abcd Copyright"), 99);
+        QCOMPARE(Recorder::ffmpegMajor("something else"), 0);
         QVERIFY2(dda.contains("-vf hwdownload,format=bgra,scale="), qPrintable(dda));
         QVERIFY(!dda.contains("-re "));
         o.captureRect = QRect(0, 0, 1280, 720); // another monitor: GDI

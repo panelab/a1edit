@@ -631,7 +631,7 @@ void registerEdits(Registry &r)
                if (!timeline)
                    return {};
                const bool ok = call.integer("clip") >= 0 ? timeline->splitClip(int(call.integer("clip")), call.integer("frame"))
-                                                         : timeline->splitAt(call.integer("frame"));
+                                                         : timeline->splitAt(call.integer("frame"), true);
                if (!ok)
                    return failed(call, "nothing to split there");
                return QJsonObject{{"clips", int(timeline->state().clips.size())}};

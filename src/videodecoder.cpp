@@ -1,4 +1,6 @@
 #include "videodecoder.h"
+
+#include <QElapsedTimer>
 #include "mediainfo.h"
 
 #include "colorlut.h"
@@ -474,8 +476,39 @@ QImage VideoDecoder::keyframeAt(qint64 us, QSize maxSize)
     return image;
 }
 
+void VideoDecoder::setPreferSoftware(bool on)
+{
+    if (on == m_preferSoftware)
+        return;
+    m_preferSoftware = on;
+    // Playing again: the twin plays on from where it stands (if it's there).
+    if (!on)
+        m_softPlaying = m_soft && m_soft->isOpen();
+}
+
 VideoFramePtr VideoDecoder::frame(qint64 us)
 {
+    if ((m_preferSoftware || m_softPlaying) && m_hardware && !m_still && !m_sequence && !m_raw) {
+        if (!m_soft)
+            m_soft = std::make_unique<VideoDecoder>(m_path, false);
+        if (m_soft->isOpen()) {
+            m_soft->setScrubCache(m_scrubCache && m_preferSoftware);
+            m_soft->setDraft(m_draft);
+            QElapsedTimer timer;
+            timer.start();
+            VideoFramePtr picture = m_soft->frame(us);
+            if (!m_preferSoftware) {
+                // Playing: it stays while it decodes in well under a frame.
+                m_softCostUs = m_softCostUs * 0.8 + timer.nsecsElapsed() / 1000.0 * 0.2;
+                if (m_framePeriodUs > 0 && m_softCostUs > m_framePeriodUs * 0.6) {
+                    m_softPlaying = false; // too heavy for software: hardware from here
+                    m_soft->setScrubCache(false);
+                }
+            }
+            if (picture)
+                return picture;
+        }
+    }
     if (m_sequence) {
         VideoDecoder *still = m_open ? sequenceStill(us) : nullptr;
         if (still)
@@ -604,8 +637,14 @@ VideoFramePtr VideoDecoder::normalize()
     }
     const AVPixelFormat format = AVPixelFormat(src->format);
     result->fullRange = src->color_range == AVCOL_RANGE_JPEG || format == AV_PIX_FMT_YUVJ420P;
-    result->transfer = src->color_trc == AVCOL_TRC_SMPTE2084 ? VideoFrame::Pq
-                     : src->color_trc == AVCOL_TRC_ARIB_STD_B67 ? VideoFrame::Hlg : VideoFrame::Sdr;
+    // The frame's own tag, or the stream's where a decoder leaves the frame
+    // untagged (some builds' ProRes decoder does), so HDR isn't read as SDR.
+    AVColorTransferCharacteristic trc = src->color_trc;
+    if (trc == AVCOL_TRC_UNSPECIFIED && m_codec)
+        trc = m_codec->color_trc;
+    if (trc == AVCOL_TRC_UNSPECIFIED && m_format && m_stream >= 0 && m_stream < int(m_format->nb_streams))
+        trc = m_format->streams[m_stream]->codecpar->color_trc;
+    result->transfer = trc == AVCOL_TRC_SMPTE2084 ? VideoFrame::Pq : trc == AVCOL_TRC_ARIB_STD_B67 ? VideoFrame::Hlg : VideoFrame::Sdr;
     // HDR without a matrix tag is Rec. 2020 in practice.
     if (result->transfer != VideoFrame::Sdr && src->colorspace == AVCOL_SPC_UNSPECIFIED)
         result->colorspace = 2020;

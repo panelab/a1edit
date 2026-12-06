@@ -1358,11 +1358,14 @@ Item {
                         color: Style.textFaint
                         font.pixelSize: Style.small
                     }
+                    // Keyed by count (and rows below by theirs): masterList is
+                    // a fresh array after every edit, each drag step too.
                     Repeater {
-                        model: controls.masterList
+                        model: controls.masterList.length
                         Column {
                             id: masterBlock
-                            required property var modelData
+                            required property int index
+                            readonly property var modelData: controls.masterList[index] || ({ index: -1, name: "", params: [] })
                             width: column.width
                             Rectangle {
                                 width: parent.width
@@ -1392,10 +1395,11 @@ Item {
                                 }
                             }
                             Repeater {
-                                model: masterBlock.modelData.params
+                                model: (masterBlock.modelData.params || []).length
                                 RowLayout {
                                     id: masterParam
-                                    required property var modelData
+                                    required property int index
+                                    readonly property var modelData: (masterBlock.modelData.params || [])[index] || ({ key: "", label: "", value: 0, min: 0, max: 1, step: 1 })
                                     width: column.width
                                     height: 24
                                     spacing: 8
@@ -1703,6 +1707,130 @@ Item {
                                                                        && k.key === e.key && Math.abs(k.frame - e.frame) < 0.5)))
         }
         onCanceled: controls.keyMarquee = Qt.rect(0, 0, 0, 0)
+    }
+
+    // A keyframed color's lane: its keys (stored on three hidden channels,
+    // <key>@r, @g and @b) drawn as a number's are, and picked, dragged,
+    // marqueed, deleted, copied and given an interpolation through the same
+    // selection, each key standing for its three channels.
+    component ColorKeyLane: Item {
+        id: colorLane
+        property int clipId
+        property int effectIndex
+        property string effectType
+        property var entry: ({})
+        readonly property var keys: entry && entry.keys ? entry.keys : []
+        readonly property var channels: entry && entry.key ? [entry.key + "@r", entry.key + "@g", entry.key + "@b"] : []
+        function entriesAt(frame, interpolation) {
+            return channels.map(key => ({ clipId: clipId, index: effectIndex, type: effectType, key: key, frame: frame,
+                                          interpolation: interpolation }))
+        }
+        clip: true
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.gray(0.1) }
+        MarqueeArea { anchors.fill: parent }
+        Rectangle {
+            visible: program.position >= controls.viewFirst && program.position <= controls.viewFirst + controls.viewFrames
+            x: controls.laneX(program.position)
+            width: 1; height: parent.height
+            color: Style.accent
+        }
+        Repeater {
+            model: colorLane.keys.length
+            Item {
+                id: colorKey
+                objectName: "ecColorKey"
+                required property int index
+                readonly property real frame: colorLane.keys[index] !== undefined ? colorLane.keys[index] : 0
+                readonly property int interpolation: colorLane.entry.keyInterpolations ? (colorLane.entry.keyInterpolations[index] || 0) : 0
+                readonly property bool picked: { Ui.selectedKeys; return colorLane.channels.length > 0 && Ui.isKeySelected(colorLane.clipId, colorLane.effectIndex, colorLane.channels[0], frame) }
+                readonly property real shownFrame: frame + (picked && controls.keyDragging ? controls.keyDrag : 0)
+                x: controls.laneX(shownFrame) - width / 2
+                width: 18
+                height: colorLane.height
+                z: picked ? 2 : 1
+                Connections {
+                    target: controls
+                    function onKeyMarqueeCommitted(area) {
+                        const c = colorKey.mapToItem(controls, colorKey.width / 2, colorKey.height / 2)
+                        if (c.x >= area.x && c.x <= area.x + area.width && c.y >= area.y && c.y <= area.y + area.height)
+                            controls.marqueePicks = controls.marqueePicks.concat(colorLane.entriesAt(colorKey.frame, colorKey.interpolation))
+                    }
+                }
+                readonly property string shape: ["kfLinear", "kfHold", "kfBezier", "kfBezier", "kfBezier", "kfAuto", "kfBezier"][interpolation] || "kfLinear"
+                Icon {
+                    anchors.centerIn: parent
+                    name: colorKey.shape + "Edge"
+                    size: colorKeyMouse.containsMouse || colorKeyMouse.pressed ? 20 : 19
+                    color: Style.light ? "#5a5a5a" : "#161616"
+                }
+                Icon {
+                    anchors.centerIn: parent
+                    name: colorKey.shape
+                    size: colorKeyMouse.containsMouse || colorKeyMouse.pressed ? 20 : 19
+                    color: colorKey.picked ? Style.accent : colorKeyMouse.containsMouse ? "#ffffff" : Style.gray(0.86)
+                }
+                MouseArea {
+                    id: colorKeyMouse
+                    anchors.fill: parent
+                    anchors.topMargin: -2
+                    anchors.bottomMargin: -2
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    preventStealing: true
+                    hoverEnabled: true
+                    cursorShape: pressed ? Qt.SizeHorCursor : Qt.PointingHandCursor
+                    property real pressFrame
+                    onPressed: (event) => {
+                        pressFrame = controls.frameAtLane(mapToItem(colorLane, event.x, 0).x)
+                        Ui.activePanel = "effectControls"
+                        const mine = colorLane.entriesAt(colorKey.frame, colorKey.interpolation)
+                        if (event.modifiers & Qt.ShiftModifier)
+                            Ui.selectedKeys = colorKey.picked
+                                ? Ui.selectedKeys.filter(k => !mine.some(e => e.clipId === k.clipId && e.index === k.index && e.key === k.key && Math.abs(e.frame - k.frame) < 0.5))
+                                : Ui.selectedKeys.concat(mine)
+                        else if (!colorKey.picked)
+                            Ui.selectedKeys = mine
+                        if (event.button === Qt.RightButton)
+                            colorKeyMenu.createObject(colorLane, { frame: colorKey.frame }).popup()
+                    }
+                    onPositionChanged: (event) => {
+                        if (!pressed || (pressedButtons & Qt.RightButton) || !colorKey.picked)
+                            return
+                        const at = controls.frameAtLane(mapToItem(colorLane, event.x, 0).x)
+                        if (!controls.keyDragging && Math.abs(at - pressFrame) < 1)
+                            return
+                        const landed = controls.snapKeyFrame(colorKey.frame + at - pressFrame, (event.modifiers & Qt.ShiftModifier) !== 0)
+                        controls.keyDrag = landed - colorKey.frame
+                        controls.keyDragging = true
+                        controls.showKeyHint(timeline.timecode(Math.round(landed)), colorKey, colorKey.width / 2)
+                    }
+                    onReleased: controls.finishKeyDrag()
+                    onCanceled: { controls.keyDrag = 0; controls.keyDragging = false; controls.keyHint = "" }
+                    onDoubleClicked: program.seek(Math.round(colorKey.frame))
+                }
+            }
+        }
+        Component {
+            id: colorKeyMenu
+            PMenu {
+                id: keyMenuPopup
+                onClosed: destroy()
+                property real frame
+                readonly property var targets: Ui.selectedKeys.length > 0 ? Ui.selectedKeys : colorLane.entriesAt(frame, 0)
+                function set(kind) {
+                    for (const k of targets)
+                        timeline.setKeyInterpolation(k.clipId, k.index, k.key, k.frame, kind)
+                }
+                PMenuItem { text: qsTr("Go to Keyframe"); onTriggered: program.seek(Math.round(keyMenuPopup.frame)) }
+                PMenuSeparator {}
+                PMenuItem { text: qsTr("Copy"); shortcut: keymap.shortcutText("edit.copy"); onTriggered: { Ui.activePanel = "effectControls"; Ui.run("edit.copy") } }
+                PMenuItem { text: qsTr("Clear"); shortcut: keymap.shortcutText("edit.clear"); onTriggered: { Ui.activePanel = "effectControls"; Ui.run("edit.clear") } }
+                PMenuSeparator {}
+                PMenuItem { text: qsTr("Linear"); onTriggered: keyMenuPopup.set(0) }
+                PMenuItem { text: qsTr("Hold"); onTriggered: keyMenuPopup.set(1) }
+                PMenuItem { text: qsTr("Ease In"); onTriggered: keyMenuPopup.set(3) }
+                PMenuItem { text: qsTr("Ease Out"); onTriggered: keyMenuPopup.set(4) }
+            }
+        }
     }
 
     // The keyframe navigator's buttons: a bare glyph, as in Premiere.
@@ -2315,11 +2443,28 @@ Item {
                     // Color; other effects' curves (Luma Curve, RGB Curves) show here.
                     readonly property var shown: block.fx.strings ? block.fx.strings.filter(s => s.kind !== "look" && s.kind !== "hidden" && (s.kind !== "curve" || block.fx.type !== "lumetri")) : []
                     model: shown.length
-                    RowLayout {
+                    Item {
+                        id: stringRow
                         required property int index
                         readonly property var entry: stringRows.shown[index] || ({})
-                        width: controls.leftWidth
+                        width: controls.leftWidth + controls.laneWidth
                         height: entry.kind === "text" ? 66 : entry.kind === "curve" ? 150 : entry.kind === "gradient" ? 58 : 28
+                        // A keyframed color's keys in the lane, as a number's:
+                        // its stopwatch used to key it with nothing to see,
+                        // pick or drag on the right.
+                        ColorKeyLane {
+                            visible: stringRow.entry.kind === "color" && stringRow.entry.animated === true && controls.lanesShown
+                            x: controls.leftWidth
+                            width: controls.laneWidth
+                            height: parent.height
+                            clipId: block.clipId
+                            effectIndex: block.fx.index
+                            effectType: block.fx.type
+                            entry: stringRow.entry
+                        }
+                    RowLayout {
+                        width: controls.leftWidth
+                        height: parent.height
                         spacing: 6
                         Item {
                             Layout.preferredWidth: 44
@@ -2348,8 +2493,9 @@ Item {
                                            : entry.kind === "noiseProfile" ? noiseProfileEditor
                                            : entry.kind === "gradient" ? gradientEditor
                                            : entry.kind === "curve" ? curveEditor : choiceEditor
-                            onLoaded: { item.entry = Qt.binding(() => parent.entry); item.clipId = block.clipId; item.effectIndex = Qt.binding(() => block.fx.index) }
+                            onLoaded: { item.entry = Qt.binding(() => stringRow.entry); item.clipId = block.clipId; item.effectIndex = Qt.binding(() => block.fx.index) }
                         }
+                    }
                     }
                 }
 
