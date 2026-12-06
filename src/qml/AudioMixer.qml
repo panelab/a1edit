@@ -89,6 +89,26 @@ Item {
         timeline.setParam(clip.clipId, fx.index, key, value, program.position)
     }
     Component.onCompleted: refresh()
+    // The one chip an insert drags as between mixer slots.
+    Rectangle {
+        id: fxDrag
+        objectName: "mixerFxDrag"
+        property int fromTrack: -1
+        property int fromSlot: -1
+        property bool copy: false
+        property alias text: fxDragText.text
+        visible: Drag.active
+        z: 1000
+        height: 18
+        radius: 3
+        color: Style.gray(0.2)
+        border.color: Style.accent
+        opacity: 0.9
+        Drag.keys: ["a1edit/mixer-fx"]
+        Drag.hotSpot.x: width / 2
+        Drag.hotSpot.y: height / 2
+        Text { id: fxDragText; x: 8; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 12; color: Style.strong; font.pixelSize: Style.small; elide: Text.ElideRight }
+    }
     onClipMixerChanged: refresh()
     Connections { target: timeline; function onChanged() { mixer.refresh() } function onTracksChanged() { mixer.refresh() } }
     Connections {
@@ -538,6 +558,9 @@ Item {
         function writeVolume(dbValue) {
             if (mixer.clipMixer && !master) {
                 mixer.setClipParam(clip, "volume", "level", dbValue)
+                heldValue = dbValue
+                if (mixer.writeKeys && program.playing && prefs.clipMixerWriteMode === "latch")
+                    clipLatched = true
                 return
             }
             // A safe fader that's automated keeps what was recorded.
@@ -572,11 +595,49 @@ Item {
                      && (strip.mode === "write" || (strip.mode === "latch" && strip.latched))
             onTriggered: timeline.writeTrackAutomation(strip.trackIndex, "volume", strip.heldValue, program.position)
         }
+        // Clip Mixer Latch: after the first move the held level keeps being
+        // keyed at the playhead (on whichever clip is under it) until
+        // playback stops.
+        property bool clipLatched: false
+        Timer {
+            objectName: "clipLatchTimer"
+            interval: 66
+            repeat: true
+            running: mixer.clipMixer && mixer.writeKeys && !strip.master && program.playing && !strip.touching && strip.clipLatched && strip.clip !== null
+            onTriggered: mixer.setClipParam(strip.clip, "volume", "level", strip.heldValue)
+        }
+        // Clip Mixer Touch: the clip's volume keys as they were when the
+        // fader was grabbed; on letting go, a key Automatch Time later puts
+        // the level back to what it was there, so the curve glides home.
+        property var touchKeys: null
+        function clipTouchReturn() {
+            const keys = touchKeys
+            touchKeys = null
+            if (!keys || !clip || !program.playing || prefs.clipMixerWriteMode === "latch" || !mixer.writeKeys)
+                return
+            const frame = program.position + Math.max(1, Math.round((prefs.audioAutomatchSeconds || 1) * timeline.fps))
+            if (frame >= clip.start + clip.length)
+                return
+            const fx = clip.effects.find(e => e.type === "volume")
+            if (!fx)
+                return
+            timeline.setParam(clip.clipId, fx.index, "level", Ui.keyValueAt(keys.keys, frame, keys.value), frame)
+        }
         // Touch: on letting go, the fader glides back to what was recorded
         // over Preferences > Audio > Automatch Time, writing as it goes.
         property real releasedAt: 0
         property real releasedValue: 0
         onTouchingChanged: {
+            if (mixer.clipMixer && !master) {
+                if (touching) {
+                    const fx = clip && clip.effects ? clip.effects.find(e => e.type === "volume") : null
+                    const p = fx ? fx.params.find(q => q.key === "level") : null
+                    touchKeys = p ? { keys: p.keys || [], value: p.value } : null
+                } else {
+                    clipTouchReturn()
+                }
+                return
+            }
             if (!touching && mode === "touch" && program.playing && !master && !mixer.clipMixer && !safeVolume && prefs.audioAutomatchSeconds > 0) {
                 releasedAt = Date.now()
                 releasedValue = heldValue
@@ -605,6 +666,7 @@ Item {
             function onPlayingChanged() {
                 if (!program.playing) {
                     strip.latched = false
+                    strip.clipLatched = false
                     // Switch to Touch after Write: the pass is done.
                     if (strip.mode === "write" && !mixer.clipMixer && prefs.mixerTouchAfterWrite)
                         timeline.setTrackAutomation(strip.trackIndex, "touch")
@@ -709,6 +771,18 @@ Item {
                             // An empty slot: a click picks its effect. A filled one:
                             // double-click edits it (its window opens), the arrow
                             // or a right-click gives its menu, as in Premiere.
+                            // Drop an insert dragged from another slot: it moves
+                            // here (Alt copies), settings and automation with it.
+                            DropArea {
+                                anchors.fill: parent
+                                keys: ["a1edit/mixer-fx"]
+                                enabled: !strip.master
+                                Rectangle { anchors.fill: parent; color: "transparent"; border.color: Style.accent; visible: parent.containsDrag; radius: 3 }
+                                onDropped: (drop) => {
+                                    drop.accept()
+                                    timeline.moveTrackEffect(fxDrag.fromTrack, fxDrag.fromSlot, strip.trackIndex, slot.index, fxDrag.copy)
+                                }
+                            }
                             MouseArea {
                                 id: slotMouse
                                 objectName: "mixerInsertArea"
@@ -716,6 +790,27 @@ Item {
                                 enabled: !strip.master
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 hoverEnabled: true
+                                // A filled slot drags out as a chip (the one shared chip).
+                                drag.target: slot.effect !== "" ? fxDrag : null
+                                drag.threshold: 6
+                                onPressed: (event) => {
+                                    if (slot.effect === "" || event.button !== Qt.LeftButton)
+                                        return
+                                    const p = slot.mapToItem(mixer, 0, 0)
+                                    fxDrag.x = p.x; fxDrag.y = p.y; fxDrag.width = slot.width
+                                    fxDrag.text = slot.effect
+                                    fxDrag.fromTrack = strip.trackIndex
+                                    fxDrag.fromSlot = slot.index
+                                }
+                                drag.onActiveChanged: if (drag.active) fxDrag.Drag.active = true
+                                onReleased: (event) => {
+                                    if (!fxDrag.Drag.active)
+                                        return
+                                    fxDrag.copy = (event.modifiers & Qt.AltModifier) !== 0
+                                    fxDrag.Drag.drop()
+                                    fxDrag.Drag.active = false
+                                }
+                                onCanceled: fxDrag.Drag.active = false
                                 onClicked: (event) => {
                                     if (slot.effect === "" || event.button === Qt.RightButton)
                                         slot.openMenu()
@@ -1184,6 +1279,13 @@ Item {
                     PMenuItem { visible: !mixer.clipMixer; command: "mixer.showHideTracks" }
                     PMenuItem { objectName: "clipMixerWriteKeys"; visible: mixer.clipMixer; height: visible ? implicitHeight : 0; text: qsTr("Write Keyframes"); checkable: true
                                 checked: prefs.clipMixerWriteKeys === true; onTriggered: prefs.set("clipMixerWriteKeys", checked) }
+                    // How a fader move keys the clip while playing: Touch
+                    // writes while held and returns over Automatch Time;
+                    // Latch keeps writing the last value until playback stops.
+                    PMenuItem { objectName: "clipMixerTouch"; visible: mixer.clipMixer; height: visible ? implicitHeight : 0; text: qsTr("Touch"); checkable: true
+                                enabled: prefs.clipMixerWriteKeys === true; checked: prefs.clipMixerWriteMode !== "latch"; onTriggered: prefs.set("clipMixerWriteMode", "touch") }
+                    PMenuItem { objectName: "clipMixerLatch"; visible: mixer.clipMixer; height: visible ? implicitHeight : 0; text: qsTr("Latch"); checkable: true
+                                enabled: prefs.clipMixerWriteKeys === true; checked: prefs.clipMixerWriteMode === "latch"; onTriggered: prefs.set("clipMixerWriteMode", "latch") }
                     PMenuItem { objectName: "clipMixerChannelVolume"; visible: mixer.clipMixer; height: visible ? implicitHeight : 0; text: qsTr("Show Channel Volume"); checkable: true
                                 checked: prefs.clipMixerChannelVolume === true; onTriggered: prefs.set("clipMixerChannelVolume", checked) }
                     // Show Audio Time Units: the mixer's times in seconds and samples (or ms).

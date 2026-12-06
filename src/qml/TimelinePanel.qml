@@ -143,21 +143,30 @@ Item {
     property bool dragInsert: false
     property bool dragRearrange: false
     // Where each dragged clip will land, as outlines in lane coordinates.
-    readonly property var dragGhosts: {
+    // The dragged clips looked up once per drag, not on every pointer step.
+    readonly property var dragGhostClips: {
         if (dragMode !== "move" || !(dragCopy || dragInsert))
             return []
         const out = []
         for (const id of dragIds) {
             const c = timeline.clip(id)
-            if (!c || c.track === undefined)
-                continue
+            if (c && c.track !== undefined)
+                out.push({ track: c.track, video: c.isVideo === true, start: c.start, length: c.length, speed: c.speed || 1,
+                           path: c.kind === "media" && !c.isVideo ? c.path : "", inUs: c.inPoint * 1e6 / timeline.fps })
+        }
+        return out
+    }
+    readonly property var dragGhosts: {
+        const out = []
+        for (const c of dragGhostClips) {
             const row = tracks.findIndex(t => t.index === c.track)
             if (row < 0)
                 continue
             const target = c.video === dragVideo
                 ? (c.video ? Math.max(0, Math.min(videoRows - 1, row + dragRows)) : Math.max(videoRows, Math.min(tracks.length - 1, row + dragRows)))
                 : row
-            out.push({ x: (c.start + dragFrames) * ppf, y: rowY(target) + 1, w: Math.max(2, c.length * ppf), h: heightOf(target) - 2 })
+            out.push({ x: (c.start + dragFrames) * ppf, y: rowY(target) + 1, w: Math.max(2, c.length * ppf), h: heightOf(target) - 2,
+                       path: c.path, inUs: c.inUs, endUs: c.inUs + c.length * c.speed * 1e6 / timeline.fps })
         }
         return out
     }
@@ -1579,18 +1588,40 @@ Item {
                     }
                     // Alt- and Ctrl-drags: where the copies or inserted clips land.
                     Repeater {
-                        model: tl.dragGhosts
+                        // Keyed on the count: a drag step moves the outlines
+                        // rather than making them (and their waveforms) again.
+                        model: tl.dragGhosts.length
                         Rectangle {
-                            required property var modelData
-                            x: modelData.x
-                            y: modelData.y
-                            width: modelData.w
-                            height: modelData.h
+                            required property int index
+                            readonly property var entry: tl.dragGhosts[index] || ({})
+                            x: entry.x || 0
+                            y: entry.y || 0
+                            width: entry.w || 0
+                            height: entry.h || 0
                             radius: 2
                             color: Qt.rgba(1, 1, 1, 0.12)
                             border.color: "white"
                             border.width: 1
                             z: 40
+                            clip: true
+                            // An Alt-drag copy of sound shows its waveform.
+                            // Only the part in view is drawn (a long clip zoomed in
+                            // would be tens of thousands of columns).
+                            Waveform {
+                                objectName: "ghostWaveform"
+                                readonly property real visL: Math.max(0, tl.viewLeft - parent.x)
+                                readonly property real visR: Math.max(visL, Math.min(parent.width, tl.viewRight - parent.x))
+                                readonly property real usPerPx: ((parent.entry.endUs || 1) - (parent.entry.inUs || 0)) / Math.max(1, parent.width)
+                                x: visL
+                                y: 1
+                                width: visR - visL
+                                height: parent.height - 2
+                                visible: path !== "" && (typeof prefs === "undefined" || prefs.timelineWaveforms)
+                                path: parent.entry.path || ""
+                                startUs: (parent.entry.inUs || 0) + visL * usPerPx
+                                endUs: (parent.entry.inUs || 0) + visR * usPerPx
+                                color: Qt.rgba(1, 1, 1, 0.55)
+                            }
                         }
                     }
                     // Insert point: a line through the tracks with Premiere's

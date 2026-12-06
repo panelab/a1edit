@@ -1,6 +1,7 @@
 // a1edit: a non-linear video editor in the shape of Premiere Pro.
 
 #include "keyedlistmodel.h"
+#include "sequenceindex.h"
 #include "audioautotag.h"
 #include "apppaths.h"
 #include "audiopreview.h"
@@ -490,6 +491,7 @@ int main(int argc, char *argv[])
         // Waveforms: threads, and where their .pek files go (Media Cache).
         const QString database = prefs.get("mediaCacheDatabase").toString();
         conform::setOptions(prefs.get("mediaCacheNextToMedia").toBool(), prefs.cacheDirectory());
+        conform::setMultithreaded(prefs.get("audioMultithreadWaveforms").toBool());
         WaveformStore::instance()->setOptions(prefs.get("audioMultithreadWaveforms").toBool(), prefs.get("mediaCacheNextToMedia").toBool(),
                                               database.isEmpty() ? prefs.cacheDirectory() : database);
         // Still images: Timeline > Still Image Default Duration, in seconds or frames.
@@ -795,6 +797,7 @@ int main(int argc, char *argv[])
     qmlRegisterType<SampleViewItem>("A1Edit", 1, 0, "SampleView");
     qmlRegisterType<ScopeItem>("A1Edit", 1, 0, "Scope");
     qmlRegisterType<KeyedListModel>("A1Edit", 1, 0, "KeyedListModel");
+    qmlRegisterType<SequenceIndexModel>("A1Edit", 1, 0, "SequenceIndexModel");
     qmlRegisterSingletonInstance("A1Edit", 1, 0, "ScopeSource", ScopeSource::instance());
     qmlRegisterUncreatableType<Player>("A1Edit", 1, 0, "Player", "Players come from C++");
     qmlRegisterUncreatableType<FilePicker>("A1Edit", 1, 0, "FilePicker", "Pickers come from C++");

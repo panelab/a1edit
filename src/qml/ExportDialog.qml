@@ -700,6 +700,23 @@ PDialog {
                             return list
                         } }
                     }
+                    // Automatic downmix: the format can't hold the mix's channels.
+                    Row2 {
+                        readonly property string codec: dialog.opts.audioCodec !== "" && dialog.caps.audioCodecs.indexOf(dialog.opts.audioCodec) >= 0 ? dialog.opts.audioCodec : dialog.caps.audioCodecs[0] || ""
+                        readonly property int limit: codec !== "" ? exporter.audioChannelLimit(codec) : 32
+                        readonly property int wanted: dialog.opts.channels || 2
+                        label: ""
+                        visible: wanted > limit
+                        Text {
+                            objectName: "downmixWarning"
+                            Layout.fillWidth: true
+                            text: qsTr("⚠ %1 can carry at most %n channel(s); the %2-channel mix will be downmixed.", "", parent.limit)
+                                  .arg(dialog.audioCodecNames[parent.codec] || parent.codec).arg(parent.wanted)
+                            color: Style.warning
+                            font.pixelSize: Style.small
+                            wrapMode: Text.Wrap
+                        }
+                    }
                     Row2 {
                         readonly property string codec: dialog.opts.audioCodec !== "" && dialog.caps.audioCodecs.indexOf(dialog.opts.audioCodec) >= 0 ? dialog.opts.audioCodec : dialog.caps.audioCodecs[0] || ""
                         label: qsTr("Bitrate")

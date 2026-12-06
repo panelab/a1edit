@@ -187,6 +187,8 @@ ApplicationWindow {
             timeline.importSrt(paths[0])
         else if (purpose === "edl" || purpose === "xml" || purpose === "markers" || purpose === "ale" || purpose === "aaf")
             timeline.exportInterchange(purpose, paths[0]) ? toast.show(qsTr("Saved %1").arg(paths[0].split("/").pop())) : toast.show(qsTr("Couldn't save %1.").arg(paths[0].split("/").pop()))
+        else if (purpose === "sequenceIndex")
+            sequenceIndexPanel.exportTo(paths[0])
         else if (purpose === "srtExport")
             timeline.exportSrt(paths[0]) ? toast.show(qsTr("Saved %1").arg(paths[0].split("/").pop())) : toast.show(qsTr("Couldn't save the captions."))
         else if (purpose === "export")
@@ -1053,6 +1055,14 @@ ApplicationWindow {
               run: () => timeline.setTargeted(true, !timeline.videoTargeted) },
             { id: "sequence.toggleAudioTargets", label: qsTr("Toggle All Audio Tracks Targeting"), category: qsTr("Sequence"), keys: ["Ctrl+9"],
               run: () => timeline.setTargeted(false, !timeline.audioTargeted) },
+            // Premiere 25.5: mute, solo and track output shortcuts acting on
+            // the targeted tracks (assign keys in Keyboard Shortcuts).
+            { id: "sequence.toggleTargetedMute", label: qsTr("Toggle Mute for All Targeted Audio Tracks"), category: qsTr("Sequence"), keys: [],
+              enabled: () => timeline.targetedTracks.length > 0, run: () => timeline.toggleTargetedFlag(false, "muted") },
+            { id: "sequence.toggleTargetedSolo", label: qsTr("Toggle Solo for All Targeted Audio Tracks"), category: qsTr("Sequence"), keys: [],
+              enabled: () => timeline.targetedTracks.length > 0, run: () => timeline.toggleTargetedFlag(false, "solo") },
+            { id: "sequence.toggleTargetedOutput", label: qsTr("Toggle Track Output for All Targeted Video Tracks"), category: qsTr("Sequence"), keys: [],
+              enabled: () => timeline.targetedTracks.length > 0, run: () => timeline.toggleTargetedFlag(true, "hidden") },
             { id: "sequence.toggleVideoPatch", label: qsTr("Toggle All Source Video"), category: qsTr("Sequence"), keys: ["Ctrl+Alt+0"], run: () => timeline.videoPatched = !timeline.videoPatched },
             { id: "sequence.toggleAudioPatch", label: qsTr("Toggle All Source Audio"), category: qsTr("Sequence"), keys: ["Ctrl+Alt+9"], run: () => timeline.audioPatched = !timeline.audioPatched },
             { id: "timeline.customizeVideoHeader", label: qsTr("Customize Video Header…"), category: qsTr("Timeline"), keys: [], run: () => timelinePanel.customizeHeader(true) },
@@ -1613,6 +1623,13 @@ ApplicationWindow {
               run: () => win.saveFile("markers", qsTr("Export Markers"), timeline.activeName + " markers.csv", qsTr("Markers (CSV or HTML)"), ["*.csv", "*.html"]) },
             { id: "captions.toggle", label: qsTr("Show Captions"), category: qsTr("Captions"), keys: [], run: () => timeline.showCaptions = !timeline.showCaptions },
             { id: "window.markers", label: qsTr("Markers"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("markers"); Ui.focusPanelSearch("markers") } },
+            { id: "audio.muteAll", label: qsTr("Mute All Audio"), category: qsTr("Audio"), keys: [],
+              checked: () => prefs.playbackMonitorMute && prefs.playbackMuteScope === "all", run: () => win.setGlobalMute("all") },
+            { id: "audio.muteSource", label: qsTr("Mute Source Monitor"), category: qsTr("Audio"), keys: [],
+              checked: () => prefs.playbackMonitorMute && prefs.playbackMuteScope === "source", run: () => win.setGlobalMute("source") },
+            { id: "audio.muteProgram", label: qsTr("Mute Program Monitor"), category: qsTr("Audio"), keys: [],
+              checked: () => prefs.playbackMonitorMute && prefs.playbackMuteScope === "program", run: () => win.setGlobalMute("program") },
+            { id: "window.sequenceIndex", label: qsTr("Sequence Index"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("sequenceIndex"); sequenceIndexPanel.focusField() } },
             { id: "window.search", label: qsTr("Search"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("search"); searchPanel.focusField() } },
             { id: "lumetri.browseLook", label: qsTr("Browse for a Look…"), category: qsTr("Color"), keys: [],
               run: () => win.openFiles("look", qsTr("Choose a Look (.cube LUT or .look)"), false, qsTr("Looks"), ["*.cube", "*.CUBE", "*.look", "*.LOOK"]) },
@@ -1911,12 +1928,29 @@ ApplicationWindow {
         onTriggered: { for (const id of startupCommands) commands.run(id.trim()) }
     }
     property bool applyingSizes: false
+    // Global Mute: the playback volume goes to both monitors; Mute silences
+    // all of them or only the Source or Program Monitor, leaving clip and
+    // track mutes, the mix, the meters and exports as they are.
+    function applyMute() {
+        program.setMonitorVolume(prefs.playbackMonitorVolume)
+        const on = prefs.playbackMonitorMute, scope = prefs.playbackMuteScope
+        program.muted = on && scope !== "source"
+        source.muted = on && scope !== "program"
+    }
+    function setGlobalMute(scope) {
+        if (prefs.playbackMonitorMute && prefs.playbackMuteScope === scope) {
+            prefs.set("playbackMonitorMute", false)
+            return
+        }
+        prefs.set("playbackMuteScope", scope)
+        prefs.set("playbackMonitorMute", true)
+    }
     Component.onCompleted: {
         Ui.dragProxy = dragProxy
         Ui.voiceOverRecorder = voiceOverRecorder
         Ui.voiceOverSettings = voiceOverSettings
         Ui.transitionDialog = transitionDialog
-        program.setMonitorVolume(prefs.playbackMonitorMute ? 0 : prefs.playbackMonitorVolume)
+        win.applyMute()
         Ui.restoreWorkspaces()
         Qt.callLater(applySizes)
         program.resolution = prefs.playbackResolution
@@ -2380,6 +2414,13 @@ ApplicationWindow {
                 Cmd { command: "sequence.trimNext" }
             }
             Cmd { command: "sequence.addSubmix" }
+            AppMenu {
+                title: qsTr("Global Mute")
+                objectName: "globalMuteMenu"
+                Cmd { command: "audio.muteAll"; checkable: true; checked: prefs.playbackMonitorMute && prefs.playbackMuteScope === "all" }
+                Cmd { command: "audio.muteSource"; checkable: true; checked: prefs.playbackMonitorMute && prefs.playbackMuteScope === "source" }
+                Cmd { command: "audio.muteProgram"; checkable: true; checked: prefs.playbackMonitorMute && prefs.playbackMuteScope === "program" }
+            }
             PMenu {
                 title: qsTr("Go to Gap")
                 Cmd { command: "sequence.nextGap" }
@@ -2660,6 +2701,7 @@ ApplicationWindow {
             Cmd { command: "window.libraries" }
             Cmd { command: "window.markers" }
             Cmd { command: "window.search" }
+            Cmd { command: "window.sequenceIndex" }
             Cmd { command: "window.production" }
             Cmd { command: "window.review" }
             Cmd { command: "window.teamProject" }
@@ -2756,11 +2798,14 @@ ApplicationWindow {
             IconButton {
                 id: volumeButton
                 objectName: "monitorVolumeButton"
-                readonly property real level: prefs.playbackMonitorMute ? 0 : prefs.playbackMonitorVolume
+                readonly property bool allMuted: prefs.playbackMonitorMute && prefs.playbackMuteScope === "all"
+                readonly property real level: allMuted ? 0 : prefs.playbackMonitorVolume
+                readonly property string muteText: !prefs.playbackMonitorMute ? "" : prefs.playbackMuteScope === "source" ? qsTr("Source Monitor muted")
+                                                   : prefs.playbackMuteScope === "program" ? qsTr("Program Monitor muted") : qsTr("muted")
                 icon: level <= 0 ? "speakerMuted" : level < 0.5 ? "speakerLow" : "speaker"
                 implicitHeight: 20; implicitWidth: 22; iconSize: 12
-                checked: volumePopup.opened
-                tip: qsTr("Playback Volume: %1 (what you hear; the mix and exports don't change)").arg(prefs.playbackMonitorMute ? qsTr("muted") : Math.round(prefs.playbackMonitorVolume * 100) + "%")
+                checked: volumePopup.opened || (prefs.playbackMonitorMute && !allMuted)
+                tip: qsTr("Playback Volume: %1 (what you hear; the mix and exports don't change)").arg(allMuted ? qsTr("muted") : Math.round(prefs.playbackMonitorVolume * 100) + "%" + (muteText ? ", " + muteText : ""))
                 onClicked: volumePopup.opened ? volumePopup.close() : volumePopup.open()
                 onRightClicked: prefs.set("playbackMonitorMute", !prefs.playbackMonitorMute)
                 Popup {
@@ -2771,7 +2816,9 @@ ApplicationWindow {
                     width: 200
                     padding: 10
                     background: Rectangle { color: Style.menu; border.color: Style.tipBorder; radius: 8 }
-                    contentItem: RowLayout {
+                    contentItem: ColumnLayout {
+                      spacing: 8
+                      RowLayout {
                         spacing: 8
                         IconButton {
                             icon: prefs.playbackMonitorMute ? "speakerMuted" : "speaker"
@@ -2789,11 +2836,25 @@ ApplicationWindow {
                         Text {
                             Layout.preferredWidth: 32
                             horizontalAlignment: Text.AlignRight
-                            text: prefs.playbackMonitorMute ? "—" : Math.round(prefs.playbackMonitorVolume * 100) + "%"
+                            text: volumeButton.allMuted ? "—" : Math.round(prefs.playbackMonitorVolume * 100) + "%"
                             color: Style.textDim
                             font.pixelSize: Style.small
                             font.features: { "tnum": 1 }
                         }
+                      }
+                      // Global Mute's reach: everything, or one monitor.
+                      RowLayout {
+                        spacing: 8
+                        Text { text: qsTr("Mute"); color: Style.textDim; font.pixelSize: Style.small }
+                        PComboBox {
+                            objectName: "globalMuteScope"
+                            Layout.fillWidth: true
+                            boxed: true
+                            model: [qsTr("All Audio"), qsTr("Source Monitor"), qsTr("Program Monitor")]
+                            currentIndex: ["all", "source", "program"].indexOf(prefs.playbackMuteScope)
+                            onActivated: (index) => prefs.set("playbackMuteScope", ["all", "source", "program"][index])
+                        }
+                      }
                     }
                 }
             }
@@ -2844,6 +2905,7 @@ ApplicationWindow {
         EssentialSound { id: soundPanel }
         InfoPanel { id: infoPanel }
         SearchPanel { id: searchPanel }
+        SequenceIndexPanel { id: sequenceIndexPanel }
         MetadataPanel { id: metadataPanel }
         EventsPanel { id: eventsPanel }
         ProgressPanel { id: progressPanel }
@@ -2874,7 +2936,7 @@ ApplicationWindow {
                               info: infoPanel, metadata: metadataPanel, events: eventsPanel, progress: progressPanel, browser: browserPanel, reference: referencePanel,
                               timecode: timecodePanel, properties: propertiesPanel, templates: templatesPanel, colorManagement: colorManagementPanel, motion: motionPanel,
                               imageEditor: imageEditorPanel, production: productionPanel, teamProject: teamPanel, review: reviewPanel,
-                              libraries: librariesPanel, audioAnalysis: audioAnalysisPanel, search: searchPanel }
+                              libraries: librariesPanel, audioAnalysis: audioAnalysisPanel, search: searchPanel, sequenceIndex: sequenceIndexPanel }
             // Bin tabs and windows saved in the layout come back with it.
             win.restoreBinPanels()
             // Out of the window while waiting (still hidden, so the panels'
@@ -3127,8 +3189,8 @@ ApplicationWindow {
     Connections {
         target: prefs
         function onChanged(key) {
-            if (key === "playbackMonitorVolume" || key === "playbackMonitorMute")
-                program.setMonitorVolume(prefs.playbackMonitorMute ? 0 : prefs.playbackMonitorVolume)
+            if (key === "playbackMonitorVolume" || key === "playbackMonitorMute" || key === "playbackMuteScope")
+                win.applyMute()
         }
     }
     // An empty side frame opens to take a dragged panel only once the tab
