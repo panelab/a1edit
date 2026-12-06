@@ -445,6 +445,9 @@ ApplicationWindow {
     // Copy and Paste work on keyframes while Effect Controls is in front
     // with keyframes picked, on clips otherwise.
     function copy() {
+        // Words picked in the Text panel's transcript: the clips under them.
+        if (Ui.activePanel === "text" && textPanel.copyTranscriptSelection())
+            return
         // Band keys picked on the Timeline: copied as keyframes, for Paste
         // at the playhead on the picked clip, as Premiere does.
         if (Ui.activePanel === "timeline" && Ui.selectedKeys.some(k => k.band)) {
@@ -490,6 +493,8 @@ ApplicationWindow {
                 timeline.setKeyInterpolation(k.clipId, k.index, k.key, k.frame, kind)
     }
     function paste() {
+        if (Ui.activePanel === "text" && textPanel.pasteTranscript())
+            return
         // Band keys copied on the Timeline go back on the picked clip under
         // the playhead (else the first picked).
         if (Ui.activePanel === "timeline" && Ui.keyClipboardBand && Ui.keyClipboard.length > 0 && timeline.selection.length > 0) {
@@ -671,8 +676,9 @@ ApplicationWindow {
             { id: "edit.undoSelection", label: qsTr("Undo Selection"), category: qsTr("Edit"), keys: ["Ctrl+Alt+Z"], enabled: () => timeline.canUndoSelection(), run: () => timeline.undoSelection() },
             { id: "edit.redoSelection", label: qsTr("Redo Selection"), category: qsTr("Edit"), keys: ["Ctrl+Alt+Shift+Z"], enabled: () => timeline.canRedoSelection(), run: () => timeline.redoSelection() },
             { id: "edit.redo", label: qsTr("Redo"), category: qsTr("Edit"), keys: ["Ctrl+Shift+Z", "Ctrl+Y"], enabled: () => timeline.canRedo, run: () => timeline.redo() },
-            { id: "edit.cut", label: qsTr("Cut"), category: qsTr("Edit"), keys: ["Ctrl+X"], enabled: () => timeline.selection.length > 0, run: () => { ops.copyMarkers(); timeline.cutSelection(false) } },
-            { id: "edit.copy", label: qsTr("Copy"), category: qsTr("Edit"), keys: ["Ctrl+C"], enabled: () => timeline.selection.length > 0 || Ui.selectedKeys.length > 0, run: () => win.copy() },
+            { id: "edit.cut", label: qsTr("Cut"), category: qsTr("Edit"), keys: ["Ctrl+X"], enabled: () => timeline.selection.length > 0 || (Ui.activePanel === "text" && textPanel.transcriptPicked),
+              run: () => { if (Ui.activePanel === "text" && textPanel.cutTranscriptToClipboard()) return; ops.copyMarkers(); timeline.cutSelection(false) } },
+            { id: "edit.copy", label: qsTr("Copy"), category: qsTr("Edit"), keys: ["Ctrl+C"], enabled: () => timeline.selection.length > 0 || Ui.selectedKeys.length > 0 || (Ui.activePanel === "text" && textPanel.transcriptPicked), run: () => win.copy() },
             { id: "edit.paste", label: qsTr("Paste"), category: qsTr("Edit"), keys: ["Ctrl+V"], run: () => win.paste() },
             { id: "edit.pasteInsert", label: qsTr("Paste Insert"), category: qsTr("Edit"), keys: ["Ctrl+Shift+V"], run: () => { const at = program.position; if (timeline.paste(at, true, prefs.timelinePasteToTargets !== false)) ops.pasteMarkers(at) } },
             { id: "edit.pasteAttributes", label: qsTr("Paste Attributes…"), category: qsTr("Edit"), keys: ["Ctrl+Alt+V"], enabled: () => timeline.selection.length > 0 && timeline.hasClipboard(), run: () => pasteAttributesDialog.openNow() },

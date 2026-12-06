@@ -262,6 +262,13 @@ public:
     // given) laid end to end in a new sequence, every track's clips cut at
     // the edges; this one doesn't change. The new sequence's id, or 0.
     Q_INVOKABLE int sequenceFromRanges(const QVariantList &ranges, const QString &name = QString());
+    // Text-based editing's Copy and Paste: the clips under `ranges` (every
+    // track, cut at the edges) kept, then pasted at `frame` as a ripple
+    // insert on every track, one undo step. Copy returns how many pieces.
+    Q_INVOKABLE int copySequenceRanges(const QVariantList &ranges);
+    Q_INVOKABLE bool pasteSequenceRanges(qint64 frame);
+    Q_PROPERTY(bool hasRangeClipboard READ hasRangeClipboard NOTIFY rangeClipboardChanged)
+    bool hasRangeClipboard() const { return !m_rangeClipboard.isEmpty(); }
     // Clip > Video Options. Add Frame Hold turns the video from the playhead
     // on into a hold of that frame; Insert Frame Hold Segment opens a gap
     // (two seconds unless told) holding it; Set to Frame Size scales the
@@ -1067,6 +1074,7 @@ public:
     void setEditPrefs(const EditPrefs &prefs) { m_prefs = prefs; }
 
 signals:
+    void rangeClipboardChanged();
     // Each fires only when its value moved (checkProperties(), after
     // changed()), so bindings on them skip the edits that leave them be.
     void audioUnitsChanged();
@@ -1123,6 +1131,8 @@ private:
     QVector<SequenceEntry> m_sequences; // the active one's state lives in m_state
     QList<int> m_open;
     int m_active = 1;
+    QVector<Clip> m_rangeClipboard; // copied transcript text's clips, from 0
+    qint64 m_rangeClipboardLength = 0;
     int m_nextSequence = 2;
     TimelineState m_state;
     // Roles that depend on other clips (neighbours, through edits, sync,

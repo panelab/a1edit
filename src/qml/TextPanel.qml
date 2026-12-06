@@ -67,6 +67,13 @@ Item {
     property bool sourceMode: false
     // Delete in the Text panel: the transcript words picked, cut.
     function cutTranscriptSelection() { return tab === 0 && !sourceMode && transcriptView.cutSelection() }
+    // Edit > Cut, Copy and Paste on transcript words: the clips under them
+    // copied (and for Cut ripple-deleted), pasted before the picked word
+    // or at the playhead, every track.
+    readonly property bool transcriptPicked: tab === 0 && !sourceMode && transcriptView.selCount > 0
+    function copyTranscriptSelection() { return transcriptPicked && transcriptView.copySelection() }
+    function cutTranscriptToClipboard() { return transcriptPicked && transcriptView.copySelection() && transcriptView.cutSelection() }
+    function pasteTranscript() { return tab === 0 && !sourceMode && timeline.hasRangeClipboard && transcriptView.pasteHere() }
     SettingsTabs {
         id: tabs
         x: 8
@@ -223,6 +230,16 @@ Item {
             if (!extend || selAnchor < 0)
                 selAnchor = index
             selEnd = index
+        }
+        function copySelection() {
+            if (selCount === 0 || selTo >= allWords.length)
+                return false
+            return timeline.copySequenceRanges([[allWords[selFrom].start, allWords[selTo].end]]) > 0
+        }
+        function pasteHere() {
+            const at = selCount > 0 && selFrom < allWords.length ? allWords[selFrom].start : program.position
+            selAnchor = selEnd = -1
+            return timeline.pasteSequenceRanges(at)
         }
         function cutSelection() {
             if (selCount === 0)

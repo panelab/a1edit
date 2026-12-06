@@ -1,0 +1,22 @@
+[
+ {"eval": "Ui.transitionClipboard = { find: (root, pred) => { let hit = null; (function f(o) { if (!o || hit) return; if (pred(o)) { hit = o; return } for (const c of Array.from(o.children || [])) f(c) })(root); return hit } }; Ui.transitionClipboard.view = () => Ui.transitionClipboard.find(textPanel, o => o.objectName === 'transcriptView'); true"},
+ {"eval": "transcriber.replaceTranscript(mediaPool.paths()[0], [{start: 0.2, end: 1.0, text: 'alpha beta gamma', speaker: 1}, {start: 1.5, end: 2.5, text: 'delta epsilon zeta', speaker: 1}]); Ui.showPanel('text'); textPanel.tab = 0; textPanel.sourceMode = false; true"},
+ {"wait": 400},
+ {"eval": "const v = Ui.transitionClipboard.view(); Ui.transitionClipboard.dur = timeline.duration; v.pickWord(3, false); v.pickWord(5, true); Ui.activePanel = 'text'; true"},
+ {"check": "textPanel.transcriptPicked", "note": "three words picked in the transcript"},
+ {"run": "edit.copy"},
+ {"wait": 200},
+ {"check": "timeline.hasRangeClipboard && timeline.duration === Ui.transitionClipboard.dur", "note": "Copy keeps the clips under the words and changes nothing"},
+ {"eval": "const v = Ui.transitionClipboard.view(); v.pickWord(0, false); true"},
+ {"run": "edit.paste"},
+ {"wait": 300},
+ {"check": "timeline.duration > Ui.transitionClipboard.dur", "note": "Paste before the picked word ripples the sequence longer"},
+ {"eval": "timeline.undo(); true"},
+ {"wait": 300},
+ {"check": "timeline.duration === Ui.transitionClipboard.dur", "note": "one undo step"},
+ {"eval": "const v = Ui.transitionClipboard.view(); v.pickWord(3, false); v.pickWord(5, true); Ui.activePanel = 'text'; true"},
+ {"run": "edit.cut"},
+ {"wait": 300},
+ {"check": "timeline.duration < Ui.transitionClipboard.dur && timeline.hasRangeClipboard", "note": "Cut ripple-deletes the words and keeps them to paste"},
+ {"quit": 0}
+]
