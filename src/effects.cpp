@@ -1264,7 +1264,9 @@ static QVector<EffectDef> builtinCatalog()
                    {"match", tr("Match Colors"), 1, 0, 2, 1, 0, "", {tr("Using RGB"), tr("Using Hue"), tr("Using Chroma")}, false},
                    {"invert", tr("Invert Color Correction Mask"), 0, 0, 1, 1, 0, "", {}, false}},
                   {{"color", tr("Color To Change"), "#d03030", "color"}}});
-        d.append({"channelMixer", tr("Channel Mixer"), "Video Effects/Obsolete", true, false,
+        // Color Mixer (Premiere 27's name for Channel Mixer; the type stays,
+        // so older projects open with it): the rows mix in RGB, HSV or YUV.
+        d.append({"channelMixer", tr("Color Mixer"), "Video Effects/Color Correction", true, false,
                   {{"rr", tr("Red-Red"), 100, -200, 200, 0.5, 0, ""},
                    {"rg", tr("Red-Green"), 0, -200, 200, 0.5, 0, ""},
                    {"rb", tr("Red-Blue"), 0, -200, 200, 0.5, 0, ""},
@@ -1277,7 +1279,15 @@ static QVector<EffectDef> builtinCatalog()
                    {"bg", tr("Blue-Green"), 0, -200, 200, 0.5, 0, ""},
                    {"bb", tr("Blue-Blue"), 100, -200, 200, 0.5, 0, ""},
                    {"bc", tr("Blue-Const"), 0, -200, 200, 0.5, 0, ""},
-                   {"mono", tr("Monochrome"), 0, 0, 1, 1, 0, "", {}, false}}, {}});
+                   {"mono", tr("Monochrome"), 0, 0, 1, 1, 0, "", {}, false},
+                   {"space", tr("Color Space"), 0, 0, 2, 1, 0, "", {tr("RGB"), tr("HSV"), tr("YUV")}, false}}, {}});
+        d.append({"hueSaturation", tr("Hue/Saturation"), "Video Effects/Color Correction", true, false,
+                  {{"hue", tr("Hue"), 0, -180, 180, 0.5, 1, "°"},
+                   {"saturation", tr("Saturation"), 0, -100, 100, 0.5, 1, ""},
+                   {"lightness", tr("Lightness"), 0, -100, 100, 0.5, 1, ""},
+                   {"colorize", tr("Colorize"), 0, 0, 1, 1, 0, "", {}, false},
+                   {"colorizeHue", tr("Colorize Hue"), 30, 0, 360, 0.5, 1, "°"},
+                   {"colorizeSaturation", tr("Colorize Saturation"), 40, 0, 100, 0.5, 1, ""}}, {}});
         d.append({"fastColor", tr("Fast Color Corrector"), "Video Effects/Obsolete", true, false,
                   {{"hueAngle", tr("Hue Angle"), 0, -180, 180, 0.5, 1, "°"},
                    {"balanceAngle", tr("Balance Angle"), 0, -180, 180, 0.5, 1, "°"},
@@ -2367,6 +2377,13 @@ static QVector<EffectDef> builtinCatalog()
         {
             static const QSet<QString> legacy{"channelBlur", "compoundBlur", "sharpen", "magnify", "mosaic", "posterize",
                                               "strobeLight", "emboss", "bevelAlpha", "lensFlare", "ramp", "lightning"};
+            // Premiere 26's Color Correction folder.
+            static const QSet<QString> colorCorrection{"ascCdl", "alphaAdjust", "bw", "brightness", "channelMixer", "colorPass",
+                                                       "colorReplace", "gamma", "gradientTint", "hueSaturation", "invert",
+                                                       "levels", "lumetri", "procAmp", "tint", "videoLimiter", "vignette"};
+            for (EffectDef &def : d)
+                if (colorCorrection.contains(def.type))
+                    def.category = QStringLiteral("Video Effects/Color Correction");
             for (EffectDef &def : d)
                 if (legacy.contains(def.type)) {
                     def.name = tr("%1 (Legacy)").arg(def.name);

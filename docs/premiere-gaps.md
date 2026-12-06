@@ -52,14 +52,14 @@ The modern GPU effects Premiere added from 25.5 to 27.0 (most built with Film Im
 
 ### P1.2 Modern video effects: Color Correction
 
-- [ ] 21. **Color Mixer** effect (27.0 rename of Channel Mix): remix channels
-- [ ] 22. Color Mixer works in RGB, HSV or YUV space
+- [x] 21. **Color Mixer** effect (27.0 rename of Channel Mix): remix channels — done: Channel Mixer is now Color Mixer in Color Correction (same type, so old projects open with it), with Color Space RGB, HSV or YUV; folded into the clip's color table
+- [x] 22. Color Mixer works in RGB, HSV or YUV space — done: Channel Mixer is now Color Mixer in Color Correction (same type, so old projects open with it), with Color Space RGB, HSV or YUV; folded into the clip's color table
 - [x] 23. **Gradient Tint** effect: tint the clip through a gradient — done: Gradient Tint: Linear, Radial or Luma, two colors, angle, length, feather, 8 blend modes, amount
 - [x] 24. Gradient Tint colors, angle and feathering — done: Gradient Tint: Linear, Radial or Luma, two colors, angle, length, feather, 8 blend modes, amount
 - [x] 25. Gradient Tint type: Linear, Radial or Luma — done: Gradient Tint: Linear, Radial or Luma, two colors, angle, length, feather, 8 blend modes, amount
-- [ ] 26. **Hue/Saturation** effect: hue, saturation and lightness
-- [ ] 27. Hue/Saturation Colorize option for a single-color tint
-- [ ] 28. Color Correction category order and names as in Premiere 26+ (ASC CDL, Alpha Adjust, Black & White, Brightness & Contrast, Color Mixer, Color Pass, Color Replace, Gamma Correction, Gradient Tint, Hue/Saturation, Invert, Levels, Lumetri Color, ProcAmp, Tint, Video Limiter, Vignette)
+- [x] 26. **Hue/Saturation** effect: hue, saturation and lightness — done: Hue/Saturation (hue, saturation, lightness) with Colorize (hue, saturation at the picture's own lightness), in the color table
+- [x] 27. Hue/Saturation Colorize option for a single-color tint — done: Hue/Saturation (hue, saturation, lightness) with Colorize (hue, saturation at the picture's own lightness), in the color table
+- [x] 28. Color Correction category order and names as in Premiere 26+ (ASC CDL, Alpha Adjust, Black & White, Brightness & Contrast, Color Mixer, Color Pass, Color Replace, Gamma Correction, Gradient Tint, Hue/Saturation, Invert, Levels, Lumetri Color, ProcAmp, Tint, Video Limiter, Vignette) — done: ASC CDL, Alpha Adjust, Black & White, Brightness & Contrast, Color Mixer, Color Pass, Color Replace, Gamma Correction, Gradient Tint, Hue/Saturation, Invert, Levels, Lumetri Color, ProcAmp, Tint, Video Limiter and Vignette in Color Correction (the panel sorts by name); this app's Color Mode, Color Balance and Broadcast Colors stay too
 
 ### P1.3 Modern video effects: Distort and Generate
 
@@ -139,7 +139,7 @@ The modern GPU effects Premiere added from 25.5 to 27.0 (most built with Film Im
 - [x] 90. **Legacy** folder in the Effects panel holding replaced effects, each named "(Legacy)" — done: Video Effects/Legacy holds the replaced effects, each named (Legacy) (and Video Transitions/Legacy the transitions)
 - [ ] 91. Removed effects (26.0 list) shown as "will not render" with a warning on old projects
 - [ ] 92. Effects panel categories reorganized by task (26.0 layout)
-- [ ] 93. Effect and transition renames carried in projects (Channel Mix to Color Mixer, Clone To Transform to Motion Tile)
+- [x] 93. Effect and transition renames carried in projects (Channel Mix to Color Mixer, Clone To Transform to Motion Tile) — done: renames keep the stored type: Channel Mixer saved in old projects opens as Color Mixer; Motion Tile is a new effect (there was no Clone To Transform here)
 - [ ] 94. Accelerated, 32-bit and YUV badges on each effect, with a filter for each
 - [ ] 95. List of accelerated, 32-bit and YUV effects kept in the app
 - [ ] 96. Effect cards in the Properties panel: video effects, audio effects and masks as cards (27.0)

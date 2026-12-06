@@ -11669,6 +11669,26 @@ private slots:
         QVERIFY(c[2] > 0.95f && c[0] < 0.05f);
         c = run("channelMixer", {{"rr", 0}, {"rb", 100}}, {}, 0, 0, 1);
         QVERIFY(c[0] > 0.95f);
+        // Color Mixer (27.0's name) mixes in HSV or YUV too: in HSV, Red row
+        // is hue, so hue + 1/3 of value turns pure red's hue toward green.
+        QCOMPARE(effects::find("channelMixer")->name, QString("Color Mixer"));
+        QCOMPARE(effects::find("channelMixer")->category, QString("Video Effects/Color Correction"));
+        c = run("channelMixer", {{"space", 1}, {"rc", 33.3333}}, {}, 1, 0, 0);
+        QVERIFY2(c[1] > 0.95f && c[0] < 0.05f, qPrintable(QString("%1 %2 %3").arg(c[0]).arg(c[1]).arg(c[2])));
+        c = run("channelMixer", {{"space", 2}, {"gg", 0}, {"bb", 0}}, {}, 1, 0, 0); // YUV without chroma: gray at red's luma
+        QVERIFY(std::abs(c[0] - 0.2126f) < 0.02f && std::abs(c[1] - 0.2126f) < 0.02f && std::abs(c[2] - 0.2126f) < 0.02f);
+        // Hue/Saturation, and Colorize: one hue at the picture's lightness.
+        QVERIFY(!lumetri::bakeStack({new Effect(effects::make("hueSaturation"))}, 0));
+        c = run("hueSaturation", {{"saturation", -100}}, {}, 1, 0, 0);
+        QVERIFY(std::abs(c[0] - c[1]) < 0.02f && std::abs(c[1] - c[2]) < 0.02f);
+        c = run("hueSaturation", {{"lightness", 50}}, {}, 0, 0, 0);
+        QVERIFY(std::abs(c[0] - 0.5f) < 0.03f);
+        c = run("hueSaturation", {{"colorize", 1}, {"colorizeHue", 240}, {"colorizeSaturation", 60}}, {}, 0.5f, 0.5f, 0.5f);
+        QVERIFY2(c[2] > c[0] + 0.1f && c[2] > c[1] + 0.1f, "gray turns blue");
+        QVERIFY(std::abs(0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2] - 0.5f) < 0.03f); // at the same lightness
+        QCOMPARE(effects::find("hueSaturation")->category, QString("Video Effects/Color Correction"));
+        for (const char *type : {"bw", "gamma", "invert", "levels", "procAmp", "tint", "vignette", "alphaAdjust", "colorPass"})
+            QVERIFY2(effects::find(type) && effects::find(type)->category == "Video Effects/Color Correction", type);
         c = run("lumaCorrector", {{"gain", 50}}, {}, 0.8f, 0.8f, 0.8f);
         QVERIFY(std::abs(c[0] - 0.4f) < 0.03f);
         c = run("lumaCurve", {}, {{"curveLuma", "0,0;1,0.5"}}, 1, 1, 1);
