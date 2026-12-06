@@ -11,7 +11,14 @@ QMAKE_CXXFLAGS_WARN_ON += -Wno-missing-field-initializers
 linux:!android {
     QT += dbus
     DEFINES += A1EDIT_PORTAL
+    # The X11 global shortcut (globalshortcut.cpp) grabs its key with xcb.
+    packagesExist(xcb) {
+        PKGCONFIG += xcb
+        DEFINES += A1EDIT_XCB
+    }
 }
+win32: LIBS += -luser32
+macx: LIBS += -framework Carbon -framework CoreGraphics -framework ApplicationServices
 
 HEADERS += $$files($$PWD/*.h)
 ALL_SOURCES = $$files($$PWD/*.cpp)

@@ -73,7 +73,7 @@ Keeps calling the `whisper-cli` binary the Transcriber already supports; nothing
 - [~] 44. **Pick a monitor, window or area** to record. *Left: the portal's own picker offers monitors and windows; an area is only offered where the desktop's portal has one, A1Edit has no crop of its own.*
 - [x] 45. **Webcam, mic and system audio** on separate synced tracks.
 - [~] 46. **Cursor, clicks and keys saved as a sidecar**, with the real cursor hidden, so A5 can redraw it and A4 can zoom on it. *Left: clicks and keys need read access to /dev/input (the input group), and the cursor's path is read from Hyprland's socket only, so other desktops get no path yet; the real cursor is hidden through the portal.*
-- [~] 47. **Countdown, pause and resume**, plus a global hotkey to stop. *Left: countdown, pause and resume work; there is no global hotkey to stop, only the dialog's Stop button.*
+- [x] 47. **Countdown, pause and resume**, plus a global hotkey to stop. *Done: Ctrl+Shift+F10 (⌘⇧F10 on macOS) stops a take from any app, or cancels the countdown. It is held only from the countdown to the end of the take: the GlobalShortcuts portal on Wayland, a root-window key grab on X11, RegisterHotKey on Windows, Carbon's RegisterEventHotKey on macOS (needs no Accessibility permission), and the /dev/input watch where none of those work. The dialog shows the key, or says when this desktop can't catch it. X11 was checked here with real XTEST key presses under Xvfb, and the portal path against a mock portal on a private bus; Windows and macOS are only built in CI.*
 - [x] 48. **Straight into a sequence**: stopping drops the recording on a new timeline with auto zoom already applied.
 
 ## A7. Motion blur

@@ -17,6 +17,7 @@ class MediaPool;
 class Timeline;
 class QSocketNotifier;
 class QLocalSocket;
+class GlobalShortcut;
 
 // The built-in screen recorder. On Linux it asks the desktop portal
 // (org.freedesktop.portal.ScreenCast over D-Bus) for a monitor, window or
@@ -40,6 +41,11 @@ class Recorder : public QObject {
     // Whether clicks and keys can be read (/dev/input), for the dialog.
     Q_PROPERTY(bool inputEvents READ inputEvents CONSTANT)
     Q_PROPERTY(bool webcamPresent READ webcamPresent CONSTANT)
+    // The system-wide stop key ("Ctrl+Shift+F10") and how it is caught
+    // while recording: "portal", "x11", "windows", "macos", "input" (only
+    // the /dev/input watch) or "" (not caught outside the app).
+    Q_PROPERTY(QString stopShortcut READ stopShortcut CONSTANT)
+    Q_PROPERTY(QString stopShortcutMethod READ stopShortcutMethod NOTIFY stateChanged)
 
 public:
     struct Options {
@@ -72,6 +78,8 @@ public:
     QString lastError() const { return m_error; }
     bool inputEvents() const;
     bool webcamPresent() const;
+    QString stopShortcut() const;
+    QString stopShortcutMethod() const;
 
     // Starts: the portal's picker, the countdown, then recording. `options`
     // carries microphone, systemAudio, webcam, sidecar, hideCursor,
@@ -85,6 +93,8 @@ public:
     // Stops, joins the segments and puts the recording on a new sequence.
     Q_INVOKABLE void stop();
     Q_INVOKABLE void cancel();
+    // What the global stop key does: stops a take, cancels a countdown.
+    Q_INVOKABLE void stopFromShortcut();
 
     // The command lines for one segment, for the tests: GStreamer's (reading
     // the PipeWire stream on fd 3, node `node`) and ffmpeg's.
@@ -156,4 +166,7 @@ private:
     QPointF m_cursor{-1, -1};
     QVector<QSocketNotifier *> m_inputs;
     unsigned m_modifiers = 0;
+
+    // Stop from anywhere (A1 47), held while a take is under way.
+    GlobalShortcut *m_shortcut = nullptr;
 };

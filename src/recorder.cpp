@@ -1,4 +1,5 @@
 #include "recorder.h"
+#include "globalshortcut.h"
 
 #include "effects.h"
 #include "mediainfo.h"
@@ -101,6 +102,8 @@ Recorder::Recorder(Timeline *timeline, MediaPool *pool, QObject *parent)
     connect(&m_tickTimer, &QTimer::timeout, this, &Recorder::tick);
     m_cursorTimer.setInterval(16);
     connect(&m_cursorTimer, &QTimer::timeout, this, &Recorder::pollCursor);
+    m_shortcut = new GlobalShortcut("stop-recording", tr("Stop screen recording"), this);
+    connect(m_shortcut, &GlobalShortcut::activated, this, &Recorder::stopFromShortcut);
 }
 
 Recorder::~Recorder()
@@ -145,7 +148,31 @@ void Recorder::setState(const QString &state)
     if (state == m_state)
         return;
     m_state = state;
+    // The stop key belongs to the take: held from the countdown until it
+    // ends, so it never steals Ctrl+Shift+F10 from other apps otherwise.
+    const bool live = state == "countdown" || state == "recording" || state == "paused";
+    if (live && !m_shortcut->enabled())
+        m_shortcut->enable();
+    else if (!live && m_shortcut->enabled())
+        m_shortcut->disable();
     emit stateChanged();
+}
+
+QString Recorder::stopShortcut() const { return GlobalShortcut::text(); }
+
+QString Recorder::stopShortcutMethod() const
+{
+    if (m_shortcut->enabled())
+        return m_shortcut->method();
+    return m_inputs.isEmpty() ? QString() : QStringLiteral("input");
+}
+
+void Recorder::stopFromShortcut()
+{
+    if (m_state == "countdown")
+        cancel();
+    else if (m_state == "recording" || m_state == "paused")
+        stop();
 }
 
 void Recorder::fail(const QString &message)
@@ -832,6 +859,13 @@ void Recorder::readInput(int fd)
             }
             if (e.value != 1)
                 continue;
+            // The stop key, seen here where no global shortcut could be
+            // registered (and kept out of the keystrokes either way).
+            if (GlobalShortcut::inputMatches(e.code, m_modifiers)) {
+                if (!m_shortcut->enabled())
+                    QMetaObject::invokeMethod(this, &Recorder::stopFromShortcut, Qt::QueuedConnection);
+                continue;
+            }
             const QString name = keyName(e.code);
             if (name.isEmpty())
                 continue;

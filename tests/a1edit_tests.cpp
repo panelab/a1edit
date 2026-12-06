@@ -102,6 +102,7 @@
 #include "screenfx.h"
 #include "screentools.h"
 #include "recorder.h"
+#include "globalshortcut.h"
 #include "mediameta.h"
 #include "timelinestate.h"
 #include "transitions.h"
@@ -21448,6 +21449,40 @@ private slots:
         QCOMPARE(Recorder::keyName(28), QString("Enter"));
         QCOMPARE(Recorder::keyName(59), QString("F1"));
         QVERIFY(Recorder::keyName(29).isEmpty()); // Ctrl alone
+    }
+
+    void globalStopShortcut()
+    {
+        // X11 state: Control|Shift, with or without Num Lock and Caps Lock;
+        // not with Alt or Super, not Control alone.
+        QVERIFY(GlobalShortcut::x11Matches(4 | 1));
+        QVERIFY(GlobalShortcut::x11Matches(4 | 1 | 16));     // Num Lock
+        QVERIFY(GlobalShortcut::x11Matches(4 | 1 | 2));      // Caps Lock
+        QVERIFY(!GlobalShortcut::x11Matches(4));
+        QVERIFY(!GlobalShortcut::x11Matches(4 | 1 | 8));     // Alt
+        QVERIFY(!GlobalShortcut::x11Matches(4 | 1 | 64));    // Super
+        // /dev/input: KEY_F10 with Ctrl and Shift held, nothing else.
+        QVERIFY(GlobalShortcut::inputMatches(68, 1 | 2));
+        QVERIFY(!GlobalShortcut::inputMatches(68, 1));
+        QVERIFY(!GlobalShortcut::inputMatches(68, 1 | 2 | 4));
+        QVERIFY(!GlobalShortcut::inputMatches(67, 1 | 2));   // F9
+        QVERIFY(!GlobalShortcut::text().isEmpty());
+
+        // The recorder holds the key only during a take, and the key stops
+        // or cancels it.
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Recorder recorder(&timeline, &pool);
+        QCOMPARE(recorder.stopShortcut(), GlobalShortcut::text());
+        QVERIFY(recorder.stopShortcutMethod().isEmpty());   // idle
+        recorder.stopFromShortcut();                         // idle: nothing
+        QCOMPARE(recorder.state(), QString("idle"));
+        QTemporaryDir folder;
+        QVERIFY(recorder.start({{"testSource", true}, {"countdown", 3}, {"folder", folder.path()}}));
+        QTRY_COMPARE(recorder.state(), QString("countdown"));
+        recorder.stopFromShortcut();
+        QCOMPARE(recorder.state(), QString("idle"));
+        QVERIFY(recorder.stopShortcutMethod().isEmpty());
     }
 
     void screenRecorderRecordsAndPlaces()
