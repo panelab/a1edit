@@ -194,7 +194,11 @@ QVariantMap ScopeSource::levelsOf(const QImage &frame)
         }
         return 1.0;
     };
-    return {{"low", point(0.005)}, {"high", point(0.995)}, {"median", point(0.5)}};
+    // Color Mode's analyzed zones: the Shadows weight is half at the 25 %
+    // luma point and the Highlights weight half at the 75 % point.
+    const double p25 = point(0.25), p75 = point(0.75);
+    return {{"low", point(0.005)}, {"high", point(0.995)}, {"median", point(0.5)},
+            {"shadowZone", std::clamp(2 * p25, 0.1, 0.9)}, {"highlightZone", std::clamp(2 * p75 - 1, 0.1, 0.9)}};
 }
 
 // ---- Plots ---------------------------------------------------------------------

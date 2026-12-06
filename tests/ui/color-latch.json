@@ -70,6 +70,12 @@
  { "eval": "(() => { const b = Ui.transitionClipboard.find(colorPanel, 'colorDetailSliderMode'); b.clicked(); return true })()" },
  { "wait": 300 },
  { "check": "prefs.colorDetailSliders && Ui.transitionClipboard.find(colorPanel, 'colorDetailSlider_sharpRadius') !== null && Ui.transitionClipboard.find(colorPanel, 'colorDial_sharpness') === null", "note": "Detail slider mode with Radius and Threshold" },
- { "eval": "prefs.set('colorDetailSliders', false); prefs.set('colorControlsLayout', 'auto'); prefs.set('colorStability', 4); true" },
+ { "eval": "prefs.set('colorDetailSliders', false); prefs.set('colorControlsLayout', 'auto'); true" },
+ { "wait": 300 },
+ { "click": "(() => { const b = Ui.transitionClipboard.find(colorPanel, 'colorRange_S'); const p = b.mapToItem(null, b.width / 2, b.height / 2); return [p.x, p.y] })()" },
+ { "wait": 2000 },
+ { "check": "colorPanel.range === 'S' && !colorPanel.zonePending && timeline.undoText === 'Analyze Zones' && Ui.transitionClipboard.v('zoneShadow') > 0 && Ui.transitionClipboard.v('zoneHighlight') > 0", "note": "picking Shadows the first time analyzes the zones from the frame (one undo step)" },
+ { "check": "Ui.transitionClipboard.find(colorPanel, 'colorZoneAnalyze') !== null", "note": "with a button to analyze again" },
+ { "eval": "colorPanel.range = ''; prefs.set('colorStability', 4); true" },
  { "quit": 0 }
 ]

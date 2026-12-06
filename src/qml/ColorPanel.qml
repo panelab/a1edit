@@ -473,6 +473,39 @@ Rectangle {
     // ---- What the dials edit -------------------------------------------------------
     // Color & Contrast's range: "" the whole picture, S, M or H.
     property string range: ""
+    // Zones are analyzed from the frame the first time one is picked on an
+    // Adjustment (and again from the analyze button): where its Shadows
+    // end and Highlights start, from the picture's 25 % and 75 % levels.
+    onRangeChanged: if (range !== "" && current && value("zoneShadow", 0.5) === 0.5 && value("zoneHighlight", 0.5) === 0.5) analyzeZones()
+    property bool zonePending: false
+    function analyzeZones() {
+        if (zonePending || !current)
+            return
+        zonePending = true
+        ScopeSource.watch(true)
+        zoneTimer.restart()
+    }
+    function finishZones() {
+        zonePending = false
+        zoneTimer.stop()
+        ScopeSource.watch(false)
+        const levels = ScopeSource.levels()
+        if (levels.shadowZone === undefined) {
+            Ui.toast(qsTr("Analyzing zones needs the Program monitor showing the clip."))
+            return
+        }
+        const index = ensure()
+        if (index >= 0)
+            timeline.setParams(targetId, index, { zoneShadow: Math.round(levels.shadowZone * 100) / 100,
+                                                  zoneHighlight: Math.round(levels.highlightZone * 100) / 100 },
+                               program.position, qsTr("Analyze Zones"))
+    }
+    Timer { id: zoneTimer; interval: 1500; onTriggered: if (panel.zonePending) panel.finishZones() }
+    Connections {
+        target: ScopeSource
+        enabled: panel.zonePending
+        function onFrameChanged() { panel.finishZones() }
+    }
     property bool showMidtones: false
     property int slot: 1 // the Color Shift swatch
     readonly property int slotCount: Math.round(value("shiftCount", 5))
@@ -958,6 +991,17 @@ Rectangle {
                             onClicked: panel.range = modelData.id
                             Rectangle { visible: parent.checked; anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter } width: 14; height: 2; radius: 1; color: Style.strong }
                         }
+                    }
+                    IconButton {
+                        objectName: "colorZoneAnalyze"
+                        visible: panel.range !== ""
+                        width: 24; height: 22
+                        icon: "wave"
+                        iconSize: 12
+                        checked: panel.zonePending
+                        tip: qsTr("Analyze Zones from the frame (Shadows end at %1, Highlights start at %2)")
+                                 .arg(Math.round(panel.value("zoneShadow", 0.5) * 100) + "%").arg(Math.round(panel.value("zoneHighlight", 0.5) * 100) + "%")
+                        onClicked: panel.analyzeZones()
                     }
                     IconButton {
                         objectName: "colorRange_more"

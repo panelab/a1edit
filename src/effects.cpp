@@ -1092,6 +1092,11 @@ static QVector<EffectDef> builtinCatalog()
                                             {"balanceY" + s, tr("%1 Balance Y").arg(name), 0, -1, 1, 0.01, 2, ""},
                                             {"saturation" + s, tr("%1 Saturation").arg(name), 1, 0, 2, 0.01, 2, ""}};
             }
+            // Where the Shadows zone ends and the Highlights zone starts:
+            // analyzed from the frame (half of each weight at its 25 % and
+            // 75 % luma points), 0.5 each until then.
+            params += QVector<ParamDef>{{"zoneShadow", tr("Shadow Zone"), 0.5, 0.05, 0.95, 0.01, 2, "", {}, false},
+                                        {"zoneHighlight", tr("Highlight Zone"), 0.5, 0.05, 0.95, 0.01, 2, "", {}, false}};
             params += QVector<ParamDef>{{"detailOn", tr("Detail"), 1, 0, 1, 1, 0, ""},
                                         {"texture", tr("Texture"), 0, -1, 1, 0.01, 2, ""},
                                         {"sharpness", tr("Sharpness"), 0, -1, 1, 0.01, 2, ""},

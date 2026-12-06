@@ -13952,6 +13952,43 @@ private slots:
         QVERIFY(std::abs(out(0.6f) - 0.7f) < 0.03f);
     }
 
+    // Zones analyzed from the frame: a dark picture's Shadows zone is
+    // narrower, so a Shadows exposure no longer reaches its lower mids.
+    void colorModeAnalyzedZones()
+    {
+        QImage frame(256, 64, QImage::Format_RGBA8888);
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 256; ++x) {
+                const int v = x / 2; // 0..127: a dark frame
+                frame.setPixel(x, y, qRgba(v, v, v, 255));
+            }
+        const QVariantMap levels = ScopeSource::levelsOf(frame);
+        QVERIFY(std::abs(levels.value("shadowZone").toDouble() - 0.25) < 0.02);
+        QCOMPARE(levels.value("highlightZone").toDouble(), 0.1);
+        // An even frame gives the fixed zones back.
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 256; ++x)
+                frame.setPixel(x, y, qRgba(x, x, x, 255));
+        QVERIFY(std::abs(ScopeSource::levelsOf(frame).value("shadowZone").toDouble() - 0.5) < 0.02);
+        QVERIFY(std::abs(ScopeSource::levelsOf(frame).value("highlightZone").toDouble() - 0.5) < 0.02);
+
+        Effect e = effects::make("colorMode");
+        e.params["exposureS"] = Param{1, {}};
+        auto out = [&](float v) {
+            const auto lut = lumetri::bakeStack({&e}, 0);
+            float r = v, g = v, b = v;
+            lut->apply(r, g, b);
+            return r;
+        };
+        QVERIFY(out(0.3f) > 0.31f);           // fixed zones: 0.3 is partly shadow
+        e.params["zoneShadow"] = Param{0.25, {}};
+        QVERIFY(std::abs(out(0.3f) - 0.3f) < 0.01f); // analyzed: it isn't
+        QVERIFY(out(0.1f) > 0.11f);           // the deep shadows still move
+        // The edges alone change nothing.
+        e.params["exposureS"] = Param{0, {}};
+        QVERIFY(!lumetri::bakeStack({&e}, 0));
+    }
+
     void colorModeGridScale()
     {
         Timeline timeline;

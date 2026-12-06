@@ -1211,7 +1211,9 @@ void ColorOp::apply(float &r, float &g, float &b) const
         const auto at = [&](size_t i, float fallback) { return i < more.size() ? more[i] : fallback; };
         // The tonal ranges are weighed on the color as it comes in.
         const float y0 = std::clamp(luma(r, g, b), 0.0f, 1.0f);
-        const float wS = 1 - smoothstep(0.0f, 0.5f, y0), wH = smoothstep(0.5f, 1.0f, y0);
+        // The zones' edges (v[9], v[10]): analyzed from the frame, or 0.5.
+        const float zS = v[9] > 0 ? std::clamp(v[9], 0.05f, 0.95f) : 0.5f, zH = v[10] > 0 ? std::clamp(v[10], 0.05f, 0.95f) : 0.5f;
+        const float wS = 1 - smoothstep(0.0f, zS, y0), wH = smoothstep(zH, 1.0f, y0);
         const float weights[3] = {wS, std::max(0.0f, 1 - wS - wH), wH};
         float stops = v[2], temperature = v[4], balanceX = v[7], balanceY = v[8], saturation = v[6];
         for (int k = 0; k < 3; ++k) {
@@ -1746,6 +1748,9 @@ static bool otherOp(const Effect &e, double time, ColorOp &op)
         op.v[6] = chroma ? p("saturation") : 1;
         op.v[7] = chroma ? p("balanceX") : 0;
         op.v[8] = chroma ? p("balanceY") : 0;
+        // The zones' edges change nothing alone (only the ranges' values use them).
+        op.v[9] = p("zoneShadow");
+        op.v[10] = p("zoneHighlight");
         const float identity[] = {1, 0, 0, 0, 0, 0, 1, 0, 0};
         bool any = false;
         for (int i = 0; i < 9; ++i)
