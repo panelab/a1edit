@@ -74,19 +74,6 @@ QHash<unsigned long, Loaded> &plugins()
     return map;
 }
 
-QLibrary *open(const QString &file)
-{
-    if (QLibrary *library = libraries().value(file))
-        return library;
-    auto *library = new QLibrary(file);
-    if (!library->load()) {
-        delete library;
-        return nullptr;
-    }
-    libraries().insert(file, library);
-    return library;
-}
-
 // The value a port starts at, from its hints, for `rate`.
 double defaultFor(const RangeHint &hint, double rate)
 {
@@ -130,6 +117,11 @@ public:
                 (flags & PortInput ? m_inPorts : m_outPorts).push_back(p);
         }
         m_controls.assign(m_d->portCount, 0.0f);
+        // The control ports' parameter keys, made once: building "p<n>" per
+        // port per block allocated on the audio thread.
+        for (unsigned long p = 0; p < m_d->portCount; ++p)
+            if ((m_d->portDescriptors[p] & PortControl) && (m_d->portDescriptors[p] & PortInput))
+                m_controlKeys.push_back({p, QStringLiteral("p%1").arg(p)});
     }
     ~LadspaNode() override { release(); }
 
@@ -139,9 +131,8 @@ public:
             setup(rate);
         if (m_instances.empty())
             return;
-        for (unsigned long p = 0; p < m_d->portCount; ++p)
-            if ((m_d->portDescriptors[p] & PortControl) && (m_d->portDescriptors[p] & PortInput))
-                m_controls[p] = float(e.param(QStringLiteral("p%1").arg(p), time));
+        for (const auto &[p, key] : m_controlKeys)
+            m_controls[p] = float(e.param(key, time));
         const bool stereo = m_inPorts.size() >= 2;
         for (int done = 0; done < frames;) {
             const int n = std::min(frames - done, kBlock);
@@ -224,6 +215,7 @@ private:
     const Descriptor *m_d;
     std::vector<unsigned long> m_inPorts, m_outPorts;
     std::vector<float> m_controls; // one per port; audio ports' entries unused
+    std::vector<std::pair<unsigned long, QString>> m_controlKeys; // input control port -> "p<n>"
     std::vector<float> m_in[2], m_out[2], m_scratch = std::vector<float>(kBlock);
     std::vector<Handle> m_instances;
     int m_rate = 0;
@@ -251,15 +243,31 @@ QStringList folders(const QStringList &extra)
 
 QVector<EffectDef> scan(const QStringList &dirs, QVector<Plugin> *found)
 {
-    QMutexLocker lock(&mutex());
+    // One scan at a time, but the module lock (which makeNode needs to
+    // build a node on the audio side) only around the shared tables: the
+    // dlopen of every plug-in in every folder ran under it.
+    static QMutex scanning;
+    QMutexLocker scanLock(&scanning);
     QVector<EffectDef> defs;
     QSet<unsigned long> seen;
     for (const QString &dir : dirs) {
         const QFileInfoList files = QDir(dir).entryInfoList({"*.so", "*.dll", "*.dylib"}, QDir::Files, QDir::Name);
         for (const QFileInfo &file : files) {
-            QLibrary *library = open(file.absoluteFilePath());
-            if (!library)
-                continue;
+            QLibrary *library = nullptr;
+            {
+                QMutexLocker lock(&mutex());
+                library = libraries().value(file.absoluteFilePath());
+            }
+            if (!library) {
+                auto *loaded = new QLibrary(file.absoluteFilePath());
+                if (!loaded->load()) {
+                    delete loaded;
+                    continue;
+                }
+                QMutexLocker lock(&mutex());
+                libraries().insert(file.absoluteFilePath(), loaded);
+                library = loaded;
+            }
             const auto function = reinterpret_cast<DescriptorFunction>(library->resolve("ladspa_descriptor"));
             if (!function)
                 continue;
@@ -321,7 +329,10 @@ QVector<EffectDef> scan(const QStringList &dirs, QVector<Plugin> *found)
                 if (info.audioIn < 1 || info.audioIn > 2 || info.audioOut < 1 || info.audioOut > 2)
                     continue;
                 seen.insert(d->uniqueId);
-                plugins().insert(d->uniqueId, Loaded{info, d});
+                {
+                    QMutexLocker lock(&mutex());
+                    plugins().insert(d->uniqueId, Loaded{info, d});
+                }
                 if (found)
                     found->append(info);
                 defs.append(def);
