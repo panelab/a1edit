@@ -57,6 +57,9 @@ Item {
     required property var clipMarkers
     required property string sourceName
     required property int fxState
+    // Near the view (the panel's cull span), from the model: it changes
+    // only for the clips that come in or go out on a zoom or scroll step.
+    required property bool inView
     // Typed, so its properties (ppf, viewLeft...) are looked up once, not by name on every zoom step.
     property Item panel // the TimelinePanel; typed as it, the panel and this file load each other in a cycle
 
@@ -107,15 +110,23 @@ Item {
     readonly property color audioTint: Qt.tint(Qt.lighter(baseColor, 2.3), Qt.rgba(0.82, 0.9, 0.86, 0.38))
     readonly property bool trackOff: isVideo ? trackInfo.hidden === true : trackInfo.muted === true
 
-    x: shownStart * panel.ppf
+    // Whether the clip is drawn. An off-screen clip keeps a fixed place
+    // and size, so a zoom or scroll step moves and resizes only the clips
+    // in view (each resize ran through every child of all 2,000 clips of a
+    // long sequence, and each re-checked its bounds). A clip being dragged
+    // or trimmed checks its shown place itself.
+    readonly property bool near: inGroup || trimming
+                                 ? shownStart * panel.ppf + Math.max(2, shownLength * panel.ppf) >= panel.cullLeft && shownStart * panel.ppf <= panel.cullRight
+                                 : inView
+    x: near ? shownStart * panel.ppf : 0
     // Dragged over the blank space past the top (or bottom) track: on the
     // new track the drop makes.
     readonly property bool toNewTrack: moving && panel.dragZone === (isVideo ? 1 : 2)
     y: toNewTrack ? panel.newTrackRect(panel.dragZone).y : panel.rowY(shownRow) + 1
-    width: Math.max(2, shownLength * panel.ppf)
+    width: near ? Math.max(2, shownLength * panel.ppf) : 2
     height: toNewTrack ? panel.newTrackRect(panel.dragZone).height : panel.heightOf(shownRow) - 2
     z: moving || trimming ? 20 : selected ? 2 : 1
-    visible: x + width >= panel.cullLeft && x <= panel.cullRight
+    visible: near
     // The clip marker right-clicked, for its menu (built on first use).
     property real markerMenuFrame: 0
     property real markerMenuAt: 0
@@ -139,12 +150,16 @@ Item {
     // The content (thumbnails, waveform, badges, edges) is made when the clip
     // comes near the view and kept until the view rests with it away: a zoom
     // or scroll back and forth no longer builds and drops it at every step.
+    // A clip under 4 px wide (a long sequence zoomed out) is a bar of its
+    // colour: none of that would show, and making it for the hundreds that
+    // come into view on each zoom step cost 0.25 ms a clip.
+    readonly property bool showsContent: visible && width >= 4
     property bool holdContent: false
-    onVisibleChanged: if (visible) holdContent = true
-    readonly property bool contentActive: visible || holdContent
+    onShowsContentChanged: if (showsContent) holdContent = true
+    readonly property bool contentActive: showsContent || holdContent
     Connections {
         target: panel
-        function onSweepContent() { if (!clipItem.visible) clipItem.holdContent = false }
+        function onSweepContent() { if (!clipItem.showsContent) clipItem.holdContent = false }
     }
 
     // The part of the clip in view, for its thumbnails, waveform and the
@@ -166,7 +181,8 @@ Item {
         opacity: clipItem.trackOff || !clipItem.clipEnabled ? 0.35 : (clipItem.moving ? 0.8 : 1)
         border.width: clipItem.selected ? 2 : 1
         border.color: clipItem.selected ? "white" : Qt.darker(color, 1.5)
-        clip: true
+        // Clips its content; a clip too narrow for any has no clip node.
+        clip: clipItem.contentActive
 
         // The body's content is made only for clips near the view: a long
         // sequence built every clip's thumbnails, waveform, header and
@@ -578,23 +594,27 @@ Item {
 
     // A through edit at the head: a cut where the media plays straight on,
     // drawn as Premiere's dotted line with a pair of small triangles.
-    Item {
-        visible: clipItem.throughEdit && typeof prefs !== "undefined" && prefs.timelineThroughEdits
+    // Made for clips near the view that have one (a dozen items a clip).
+    Loader {
+        active: clipItem.contentActive && clipItem.throughEdit && typeof prefs !== "undefined" && prefs.timelineThroughEdits
         x: -1
-        width: 2
-        height: parent.height
         z: 6
-        Column {
-            y: 2
-            spacing: 2
-            Repeater {
-                model: Math.max(0, Math.floor((clipItem.height - 4) / 4))
-                Rectangle { width: 2; height: 2; color: "white" }
+        sourceComponent: Component {
+            Item {
+                width: 2
+                height: clipItem.height
+                Column {
+                    y: 2
+                    spacing: 2
+                    Repeater {
+                        model: Math.max(0, Math.floor((clipItem.height - 4) / 4))
+                        Rectangle { width: 2; height: 2; color: "white" }
+                    }
+                }
+                Text { x: -5; y: clipItem.height / 2 - 6; text: "◀"; color: "white"; font.pixelSize: 7 }
+                Text { x: 2; y: clipItem.height / 2 - 6; text: "▶"; color: "white"; font.pixelSize: 7 }
             }
         }
-        Text { x: -5; y: clipItem.height / 2 - 6; text: "◀"; color: "white"; font.pixelSize: 7 }
-        Text { x: 2; y: clipItem.height / 2 - 6; text: "▶"; color: "white"; font.pixelSize: 7 }
-
     }
 
     MouseArea {
@@ -989,7 +1009,7 @@ Item {
         // button can hide them or show the track's own instead.
         visible: ((typeof prefs !== "undefined" && (clipItem.isVideo ? prefs.timelineBands : prefs.timelineAudioBands)) || clipItem.height >= 60
                   || clipItem.trackInfo.keyframes === "timeRemap")
-                 && clipItem.height >= 26 && clipItem.kind !== "adjustment"
+                 && clipItem.height >= 26 && clipItem.width >= 4 && clipItem.kind !== "adjustment"
                  && clipItem.trackInfo.keyframes !== "none" && clipItem.trackInfo.keyframes !== "track" && clipItem.trackInfo.keyframes !== "trackPan"
         z: 5
         readonly property var keys: clipItem.band && clipItem.band.keys ? clipItem.band.keys : []
@@ -1881,9 +1901,9 @@ Item {
         }
         }
     }
-    // Only clips with a transition at that end make a box.
-    Loader { active: clipItem.transIn > 0; z: 30; sourceComponent: Component { TransitionBox { head: true } } }
-    Loader { active: clipItem.transOut > 0; z: 30; x: clipItem.width - width; sourceComponent: Component { TransitionBox { head: false } } }
+    // Only clips with a transition at that end, near the view, make a box.
+    Loader { active: clipItem.transIn > 0 && clipItem.contentActive; z: 30; sourceComponent: Component { TransitionBox { head: true } } }
+    Loader { active: clipItem.transOut > 0 && clipItem.contentActive; z: 30; x: clipItem.width - width; sourceComponent: Component { TransitionBox { head: false } } }
     // Smart Zoom's zoom blocks (ZoomLane.qml), along the bottom of the clip.
     Loader {
         active: clipItem.isVideo && typeof screenTools !== "undefined" && (screenTools.revision, screenTools.hasZoom(clipItem.clipId))

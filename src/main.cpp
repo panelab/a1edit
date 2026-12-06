@@ -34,6 +34,7 @@
 #include "ffmpeg.h"
 #include "mediapool.h"
 #include "mediaviews.h"
+#include "clipstrip.h"
 #include "iconprovider.h"
 #include <QSocketNotifier>
 #ifdef Q_OS_UNIX
@@ -795,6 +796,7 @@ int main(int argc, char *argv[])
     QObject::connect(&imageEditor, &imageedit::Editor::changed, &program, syncSequence);
 
     qmlRegisterType<ProgramView>("A1Edit", 1, 0, "ProgramView");
+    qmlRegisterType<ClipStrip>("A1Edit", 1, 0, "ClipStrip");
     qmlRegisterType<WaveformItem>("A1Edit", 1, 0, "Waveform");
     qmlRegisterType<SpectrogramItem>("A1Edit", 1, 0, "Spectrogram");
     qmlRegisterType<SampleViewItem>("A1Edit", 1, 0, "SampleView");

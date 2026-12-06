@@ -244,7 +244,28 @@ QHash<int, QByteArray> Timeline::roleNames() const
             {ThroughRole, "throughEdit"}, {SyncOffsetRole, "syncOffset"}, {DuplicatesRole, "duplicates"},
             {ClipMarkersRole, "clipMarkers"}, {SourceNameRole, "sourceName"},
             {LayoutRole, "layout"}, {ChannelModeRole, "channelMode"}, {SoundTypeRole, "soundType"},
-            {FxStateRole, "fxState"}, {HoldRole, "holdAt"}};
+            {FxStateRole, "fxState"}, {HoldRole, "holdAt"}, {InViewRole, "inView"}};
+}
+
+void Timeline::setViewRange(double from, double to, double minFrames, double wideFrames)
+{
+    const ViewRange was = m_view;
+    if (was.from == from && was.to == to && was.minFrames == minFrames && was.wideFrames == wideFrames)
+        return;
+    m_view = {from, to, minFrames, wideFrames};
+    // One dataChanged per run of rows that flipped.
+    const QList<int> roles{InViewRole};
+    int first = -1;
+    for (int row = 0; row <= m_state.clips.size(); ++row) {
+        const bool flipped = row < m_state.clips.size()
+                             && was.contains(m_state.clips.at(row)) != m_view.contains(m_state.clips.at(row));
+        if (flipped && first < 0)
+            first = row;
+        else if (!flipped && first >= 0) {
+            emit dataChanged(index(first), index(row - 1), roles);
+            first = -1;
+        }
+    }
 }
 
 const Timeline::Derived &Timeline::derived(int clipId) const
@@ -360,6 +381,7 @@ QVariant Timeline::data(const QModelIndex &index, int role) const
     case TrackRole: return clip.track;
     case RowRole: return m_state.displayRow(clip.track);
     case StartRole: return clip.start;
+    case InViewRole: return m_view.contains(clip);
     case DurationRole: return clip.duration;
     case InRole: return clip.in;
     case VideoRole: return clip.video;
@@ -622,10 +644,10 @@ QList<int> Timeline::movedRoles(const Clip &was, const Clip &now)
     Clip probe = was;
     probe.start = now.start;
     if (probe == now)
-        return {StartRole, BandRole, ClipMarkersRole};
+        return {StartRole, BandRole, ClipMarkersRole, InViewRole};
     probe.track = now.track;
     if (probe == now)
-        return {StartRole, TrackRole, RowRole, BandRole, ClipMarkersRole};
+        return {StartRole, TrackRole, RowRole, BandRole, ClipMarkersRole, InViewRole};
     return {};
 }
 
