@@ -8917,6 +8917,47 @@ private slots:
         qInfo("drawMask with 500 clips: %.2f ms", drawMs);
         QVERIFY(drawMs < 16);
     }
+    void maskClipLevelOffset()
+    {
+        // Clip-level adjustments: every key moves by the change at the frame.
+        Timeline t;
+        t.setSequenceFormat(1920, 1080, 30, 1);
+        int id = 0;
+        t.editWith("matte", [&](TimelineState &state) { id = state.placeSynthetic("matte", 0, 0, -1, 60).first(); });
+        const int op = t.drawMask(id, -2, 0, 1).value("effect").toInt();
+        QVERIFY(t.setAnimated(id, op, "maskX", true, 0));
+        QVERIFY(t.setParam(id, op, "maskX", 30, 0));
+        QVERIFY(t.setParam(id, op, "maskX", 60, 30));
+        QVERIFY(t.offsetParams(id, op, {{"maskX", 55}, {"maskRotation", 12}}, 15));
+        const Effect &fx = t.state().find(id)->effects[op];
+        QCOMPARE(fx.params.value("maskX").keys.size(), 2);
+        QCOMPARE(fx.params.value("maskX").keys[0].value, 40.0); // 45 at frame 15, moved to 55: +10
+        QCOMPARE(fx.params.value("maskX").keys[1].value, 70.0);
+        QCOMPARE(fx.param("maskRotation", 0), 12.0);             // not animated: set
+        // Clamped to the param's range.
+        QVERIFY(t.offsetParams(id, op, {{"maskX", 1000}}, 15));
+        QCOMPARE(t.state().find(id)->effects[op].params.value("maskX").keys[1].value, 200.0);
+        t.undo();
+        t.undo();
+        QCOMPARE(t.state().find(id)->effects[op].params.value("maskX").keys[0].value, 30.0);
+        // A 900-frame track (X, Y, Width, Height, Rotation keyed): one drag step.
+        Timeline big;
+        big.setSequenceFormat(1920, 1080, 30, 1);
+        int clip = 0;
+        big.editWith("matte", [&](TimelineState &state) { clip = state.placeSynthetic("matte", 0, 0, -1, 900).first(); });
+        const int holder = big.drawMask(clip, -2, 0, 1).value("effect").toInt();
+        big.editWith("track", [&](TimelineState &state) {
+            for (const char *k : {"maskX", "maskY", "maskWidth", "maskHeight", "maskRotation"})
+                for (int f = 0; f < 900; ++f)
+                    state.find(clip)->effects[holder].params[k].setKey(f / 30.0, 40 + f % 7);
+        });
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(big.offsetParams(clip, holder, {{"maskX", 50}, {"maskY", 50}}, 450));
+        const double ms = timer.nsecsElapsed() / 1e6;
+        qInfo("offsetParams on a 900-frame track: %.2f ms", ms);
+        QVERIFY(ms < 16);
+    }
     void dspPiecesMeasureRight()
     {
         constexpr int rate = 48000, n = 4800; // 10 Hz bins; 3100 Hz makes 310 whole periods

@@ -732,6 +732,11 @@ public:
     // A new mask of `shape` in the effect's first free mask (Premiere's mask
     // buttons add one); returns its number, or 0 when all are taken.
     Q_INVOKABLE int addMask(int id, qint64 frame, int shape, int effect = -1);
+    // Clip-level adjustment (Premiere 26, after tracking): each value in
+    // `values` as setParams would set it at `frame`, but an animated one
+    // moves all its keys by the same amount, so a tracked mask shifts,
+    // grows or turns as a whole. Not animated: set as usual.
+    Q_INVOKABLE bool offsetParams(int id, int index, const QVariantMap &values, qint64 frame, const QString &undoText = {});
     // Unassigned masks (Premiere 26): the clip's Masks holder, where masks
     // drawn with no effect picked wait until assigned; -1 when it has none.
     Q_INVOKABLE int unassignedMasks(int id) const;
