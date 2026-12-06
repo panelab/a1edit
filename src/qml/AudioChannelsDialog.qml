@@ -24,9 +24,19 @@ PDialog {
         channels = mediaPool.get(paths[0]).channels || 2
         const current = mediaPool.audioFormat(paths[0])
         formatBox.currentIndex = Math.max(0, formats.findIndex(f => f[0] === current))
+        // Clips that differ show it, and keep their own formats unless a
+        // format is picked (OK overwrote them all with the first one's).
+        mixed = paths.some(p => mediaPool.audioFormat(p) !== current)
+        touched = false
         open()
     }
+    property bool mixed: false
+    property bool touched: false
     function accept() {
+        if (mixed && !touched) {
+            close()
+            return
+        }
         const format = formats[formatBox.currentIndex][0]
         // 5.1 needs six channels to read; media with fewer keeps its format.
         const fit = format === 4 ? paths.filter(p => (mediaPool.get(p).channels || 0) >= 6) : paths
@@ -54,6 +64,9 @@ PDialog {
                 Layout.fillWidth: true
                 boxed: true
                 model: dialog.formats.map(f => f[1])
+                displayText: dialog.mixed && !dialog.touched ? qsTr("(Mixed)") : currentText
+                onActivated: dialog.touched = true
+                onCurrentIndexChanged: if (dialog.visible) dialog.touched = true
             }
         }
         Text {

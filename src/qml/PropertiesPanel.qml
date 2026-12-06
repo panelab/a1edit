@@ -26,6 +26,14 @@ Item {
     property var collapsed: ({})
     // "clip" or "source"; and the tab Clip mode shows.
     property string mode: "clip"
+    // A title, graphic or sequence clip has no master clip to edit: back to
+    // the clip's own settings (the panel said changes went to the master).
+    onSourcePathChanged: if (sourcePath === "" && mode === "source") mode = "clip"
+    function stepTab(from, by) {
+        const order = ["video", "audio", "effects", "captions", "templates", "info"]
+        for (let i = order.indexOf(from) + by; i >= 0 && i < order.length; i += by)
+            if (tabEnabled(order[i])) { tab = order[i]; return }
+    }
     property string tab: "video"
     property int poolRevision: 0
 
@@ -276,6 +284,18 @@ Item {
                         color: Style.text
                     }
                     MouseArea { anchors.fill: parent; enabled: tabItem.on; onClicked: panel.tab = tabItem.modelData.id }
+                    // A page tab to screen readers and the keyboard: Tab to it,
+                    // Left/Right to the next enabled one, Space to show it.
+                    activeFocusOnTab: tabItem.on
+                    Accessible.role: Accessible.PageTab
+                    Accessible.name: tabItem.modelData.label || tabItem.modelData.id
+                    Accessible.selected: tabItem.current
+                    Accessible.onPressAction: if (tabItem.on) panel.tab = tabItem.modelData.id
+                    Keys.onSpacePressed: if (tabItem.on) panel.tab = tabItem.modelData.id
+                    Keys.onReturnPressed: if (tabItem.on) panel.tab = tabItem.modelData.id
+                    Keys.onLeftPressed: panel.stepTab(tabItem.modelData.id, -1)
+                    Keys.onRightPressed: panel.stepTab(tabItem.modelData.id, 1)
+                    Rectangle { anchors.fill: parent; anchors.margins: 1; color: "transparent"; border.color: Style.accent; visible: tabItem.activeFocus; radius: 3 }
                 }
             }
         }
@@ -767,7 +787,7 @@ Item {
                     visible: panel.mode === "clip" && panel.speedInfo.any && (panel.shownTab === "video" || (panel.shownTab === "audio" && !panel.hasVideo))
                     color: Style.panelAlt
                     radius: 3
-                    Text { x: 6; anchors.verticalCenter: parent.verticalCenter; text: "▾ " + qsTr("Speed"); color: Style.text; font.pixelSize: Style.small; font.weight: Font.DemiBold }
+                    Text { x: 6; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Speed"); color: Style.text; font.pixelSize: Style.small; font.weight: Font.DemiBold }
                 }
                 RowLayout {
                     width: parent.width
@@ -839,7 +859,9 @@ Item {
                     width: parent.width
                     spacing: 4
                     visible: panel.mode === "clip" && panel.shownTab === "captions"
-                    readonly property var over: panel.clipData.start === undefined ? []
+                    // Only while the Captions tab shows (it filtered on every
+                    // refresh, each playback step included).
+                    readonly property var over: panel.clipData.start === undefined || panel.shownTab !== "captions" ? []
                         : timeline.captions.filter(c => c.start < panel.clipData.start + panel.clipData.length && c.start + c.duration > panel.clipData.start)
                     Text {
                         width: parent.width

@@ -9,7 +9,7 @@ import A1Edit
 Rectangle {
     id: panel
     objectName: "audioAnalysisPanel"
-    color: "black"
+    color: Style.meterWell
     property var shown: ["spectrum", "spectrogram", "phase"]
     readonly property var kinds: [
         { id: "spectrum", name: qsTr("Spectrum") },
@@ -117,7 +117,7 @@ Rectangle {
                     const top = 4, bottom = height - 16, h = bottom - top
                     ctx.strokeStyle = "#262626"
                     ctx.fillStyle = "#777"
-                    ctx.font = "9px sans-serif"
+                    ctx.font = Math.max(8, Style.small - 2) + "px '" + Style.font + "'"
                     for (let db = 0; db >= -84; db -= 12) {
                         const y = top + h * (1 - panel.level(db))
                         ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
@@ -134,7 +134,7 @@ Rectangle {
                     const w = width / n
                     for (let i = 0; i < n; ++i) {
                         const v = panel.level(panel.spectrum[i])
-                        ctx.fillStyle = v > 0.93 ? "#e0483e" : v > 0.86 ? "#d6b62c" : "#3fb950"
+                        ctx.fillStyle = v > 0.93 ? Style.meterHot : v > 0.86 ? Style.meterWarm : Style.meterOk
                         ctx.fillRect(i * w + 0.5, bottom - h * v, Math.max(1, w - 1), h * v)
                         const p = panel.level(panel.peaks[i])
                         ctx.fillStyle = "#e6e6e6"
@@ -182,7 +182,7 @@ Rectangle {
                         ctx.beginPath(); ctx.moveTo(cx - r * 0.707, cy - r * 0.707); ctx.lineTo(cx + r * 0.707, cy + r * 0.707); ctx.stroke()
                         ctx.beginPath(); ctx.moveTo(cx + r * 0.707, cy - r * 0.707); ctx.lineTo(cx - r * 0.707, cy + r * 0.707); ctx.stroke()
                         ctx.fillStyle = "#777"
-                        ctx.font = "9px sans-serif"
+                        ctx.font = Math.max(8, Style.small - 2) + "px '" + Style.font + "'"
                         ctx.fillText("L", cx - r * 0.707 - 8, cy - r * 0.707)
                         ctx.fillText("R", cx + r * 0.707 + 2, cy - r * 0.707)
                         ctx.fillText("M", cx + 3, 10)
@@ -203,7 +203,7 @@ Rectangle {
                         height: 6
                         x: Math.min(corrTrack.width / 2, corrTrack.width / 2 * (1 + panel.correlation))
                         width: Math.abs(corrTrack.width / 2 * panel.correlation)
-                        color: panel.correlation < 0 ? "#e0483e" : "#3fb950"
+                        color: panel.correlation < 0 ? Style.meterHot : Style.meterOk
                     }
                     Text { y: 10; text: "-1"; color: Style.textDim; font.pixelSize: Style.small - 1 }
                     Text { y: 10; anchors.horizontalCenter: parent.horizontalCenter; text: panel.correlation.toFixed(2) + (panel.monoLoss > 0.05 ? "  " + qsTr("mono −%1 dB").arg(panel.monoLoss.toFixed(1)) : ""); color: Style.text; font.pixelSize: Style.small - 1 }

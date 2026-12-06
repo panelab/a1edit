@@ -107,7 +107,7 @@ ColumnLayout {
                         width: 16; height: 16; radius: 8
                         color: "transparent"
                         border.width: 2
-                        border.color: masterSlider.pressed ? "white" : "#cfcfcf"
+                        border.color: masterSlider.pressed ? "white" : Style.textDim
                     }
                     background: Item {
                         Rectangle {
@@ -146,7 +146,7 @@ ColumnLayout {
                 function hzAt(x) { return view.loHz * Math.pow(view.hiHz / view.loHz, Math.max(0, Math.min(1, x / width))) }
                 function yOf(db) { return height * (view.dbSpan - Math.max(-view.dbSpan, Math.min(view.dbSpan, db))) / (2 * view.dbSpan) }
                 function dbAt(y) { return view.dbSpan - Math.max(0, Math.min(1, y / height)) * 2 * view.dbSpan }
-                Rectangle { anchors.fill: parent; color: "#000000" }
+                Rectangle { anchors.fill: parent; color: Style.meterWell }
                 Canvas {
                     id: eqCanvas
                     anchors.fill: parent
@@ -164,12 +164,12 @@ ColumnLayout {
                         ctx.reset()
                         ctx.lineWidth = 1
                         const minor = [30, 40, 50, 60, 70, 80, 90, 200, 300, 400, 500, 600, 700, 800, 900, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 20000]
-                        ctx.strokeStyle = "#262626"
+                        ctx.strokeStyle = Style.line
                         for (const hz of minor) {
                             const x = Math.round(graph.xOf(hz)) + 0.5
                             ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke()
                         }
-                        ctx.strokeStyle = "#3c3c3c"
+                        ctx.strokeStyle = Style.fieldBorder
                         for (const hz of [100, 1000, 10000]) {
                             const x = Math.round(graph.xOf(hz)) + 0.5
                             ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke()
@@ -177,7 +177,7 @@ ColumnLayout {
                         const step = span > 20 ? 6 : 1
                         for (let d = -Math.floor(span / step) * step; d <= span; d += step) {
                             const y = Math.round(graph.yOf(d)) + 0.5
-                            ctx.strokeStyle = d === 0 ? "#3c3c3c" : "#1e1e1e"
+                            ctx.strokeStyle = d === 0 ? Style.fieldBorder : Style.gray(0.118)
                             ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
                         }
                         // The live spectrum (0 to -90 dB over the height), 20 Hz to 20 kHz.
@@ -243,6 +243,11 @@ ColumnLayout {
                             hoverEnabled: true
                             preventStealing: true
                             cursorShape: Qt.SizeAllCursor
+                            // One drag is one undo step (frequency, Q and gain
+                            // were two or three per pointer move).
+                            onPressed: timeline.beginGesture()
+                            onReleased: timeline.endGesture()
+                            onCanceled: timeline.endGesture()
                             onPositionChanged: (e) => {
                                 if (!pressed)
                                     return
@@ -425,8 +430,8 @@ ColumnLayout {
                     anchors.centerIn: parent
                     width: Math.min(parent.width, 58); height: 26
                     radius: 3
-                    color: on ? (bandMouse.containsMouse ? "#5a5a5a" : "#474747") : (bandMouse.containsMouse ? "#2a2a2a" : "#161616")
-                    border.color: on ? "#5f5f5f" : "#3a3a3a"
+                    color: on ? (bandMouse.containsMouse ? Style.textFaint : Style.fieldBorder) : (bandMouse.containsMouse ? Style.gray(0.165) : Style.gray(0.086))
+                    border.color: on ? Style.textFaint : Style.fieldBorder
                     Text {
                         anchors.centerIn: parent
                         text: modelData.label

@@ -84,6 +84,9 @@ Rectangle {
     Connections { target: timeline; function onChanged() { panel.refresh() } }
     Connections {
         target: program
+        // Hidden, nothing to refresh: it started the timer 8 times a second
+        // during playback for refresh() to return at once.
+        enabled: panel.visible
         function onPositionChanged() { if (!refreshTimer.running) refreshTimer.start() }
     }
     Timer { id: refreshTimer; interval: program.playing ? 120 : 40; onTriggered: panel.refresh() }
@@ -107,6 +110,7 @@ Rectangle {
     property var picked: []
     function pickedOrCurrent() { return picked.length ? picked : current ? [current.index] : [] }
     readonly property var masks: Ui.stable("color.masks", current ? (targetData.effects || []).filter(e => e.type === "colorMask" && e.adjustment === current.index) : [])
+    property var hudLabels: ({}) // param key -> its dial's label
     readonly property var values: {
         const map = {}
         if (current)
@@ -191,7 +195,9 @@ Rectangle {
             base = "balance"
         else if (base === "shiftWidth")
             base = "hueShift"
-        const name = key.replace(/[SMH]$|[0-9]$/, "").replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase())
+        // The dial's own (translated) label; the key spelled out only for a
+        // control without one.
+        const name = panel.hudLabels[key] || panel.hudLabels[base] || key.replace(/[SMH]$|[0-9]$/, "").replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase())
         Ui.colorHud = name + "  " + (Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(1))
         if (prefs.colorHud)
             Ui.colorHudStamp = Date.now()
@@ -451,7 +457,9 @@ Rectangle {
                 return
             panel.pendingPen = null
             const fx = (timeline.clip(pen.id).effects || [])[pen.index]
-            if (fx && fx.type === "colorMask" && fx.params.find(p => p.key === "maskShape").value < 1) {
+            // Guarded: the operation at that index may have changed meanwhile.
+            const shapeParam = fx && fx.type === "colorMask" ? (fx.params || []).find(p => p.key === "maskShape") : null
+            if (shapeParam && shapeParam.value < 1) {
                 timeline.removeEffect(pen.id, pen.index)
                 Ui.pickMask(0, -1)
             }
@@ -1357,14 +1365,14 @@ Rectangle {
                     Text { width: 120; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Size and Placement"); color: Style.text; font.pixelSize: Style.small }
                     PComboBox {
                         objectName: "colorOptHudSize"
-                        width: 70
+                        width: 92 // "Medium" whole, not elided
                         model: [qsTr("Small"), qsTr("Medium"), qsTr("Large")]
                         currentIndex: Math.max(0, ["small", "medium", "large"].indexOf(prefs.colorHudSize))
                         onActivated: (i) => prefs.set("colorHudSize", ["small", "medium", "large"][i])
                     }
                     PComboBox {
                         objectName: "colorOptHudCorner"
-                        width: 80
+                        width: 112 // "Bottom Right" whole
                         model: [qsTr("Top Left"), qsTr("Top Right"), qsTr("Bottom Left"), qsTr("Bottom Right")]
                         currentIndex: Math.max(0, ["topLeft", "topRight", "bottomLeft", "bottomRight"].indexOf(prefs.colorHudScopeCorner))
                         onActivated: (i) => prefs.set("colorHudScopeCorner", ["topLeft", "topRight", "bottomLeft", "bottomRight"][i])
@@ -1464,6 +1472,18 @@ Rectangle {
         readonly property real value: panel.value(key, neutral)
         readonly property real fraction: Math.max(0, Math.min(1, (value - from) / Math.max(1e-6, to - from)))
         objectName: "colorDial_" + baseKey
+        Component.onCompleted: { if (key !== "" && label !== "") panel.hudLabels[key] = label; if (secondKey !== "" && secondLabel !== "") panel.hudLabels[secondKey] = secondLabel }
+        // A dial to screen readers; Tab reaches it, Up/Down turn it a
+        // hundredth of its range (Shift a thousandth), Left/Right the second
+        // value.
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Dial
+        Accessible.name: label
+        Accessible.description: value.toFixed(2)
+        Keys.onUpPressed: (e) => turn(value + (to - from) / ((e.modifiers & Qt.ShiftModifier) ? 1000 : 100))
+        Keys.onDownPressed: (e) => turn(value - (to - from) / ((e.modifiers & Qt.ShiftModifier) ? 1000 : 100))
+        Keys.onRightPressed: (e) => { if (secondKey) panel.set(secondKey, clampSecond(secondValue + (secondTo - secondFrom) / ((e.modifiers & Qt.ShiftModifier) ? 1000 : 100))) }
+        Keys.onLeftPressed: (e) => { if (secondKey) panel.set(secondKey, clampSecond(secondValue - (secondTo - secondFrom) / ((e.modifiers & Qt.ShiftModifier) ? 1000 : 100))) }
         width: 66
         height: 74
         function turn(v) { panel.set(key, Math.round(Math.max(from, Math.min(to, v)) * 1000) / 1000) }
@@ -1509,8 +1529,9 @@ Rectangle {
             y: 4
             Shape {
                 anchors.fill: parent
-                layer.enabled: true
-                layer.samples: 4
+                // Smooth edges from the curve renderer, not a 4x multisampled
+                // offscreen layer per 46 px disc.
+                preferredRendererType: Shape.CurveRenderer
                 visible: dial.ring !== "gray"
                 ShapePath {
                     strokeColor: "transparent"
@@ -1545,7 +1566,7 @@ Rectangle {
                 readonly property real angle: (-135 + 270 * dial.fraction) * Math.PI / 180
                 width: 5; height: 5; radius: 2.5
                 color: "white"
-                border.color: "#202020"
+                border.color: Style.keyEdge
                 x: 23 + 20.5 * Math.sin(angle) - 2.5
                 y: 23 - 20.5 * Math.cos(angle) - 2.5
             }
@@ -1676,8 +1697,9 @@ Rectangle {
             y: 4
             Shape {
                 anchors.fill: parent
-                layer.enabled: true
-                layer.samples: 4
+                // Smooth edges from the curve renderer, not a 4x multisampled
+                // offscreen layer per 46 px disc.
+                preferredRendererType: Shape.CurveRenderer
                 ShapePath {
                     strokeColor: "transparent"
                     // Red to the right, going counterclockwise as the sums do.
@@ -1704,7 +1726,7 @@ Rectangle {
             Rectangle {
                 width: 7; height: 7; radius: 3.5
                 color: balance.bx !== 0 || balance.by !== 0 ? "white" : Style.textDim
-                border.color: "#202020"
+                border.color: Style.keyEdge
                 x: 23 + 15 * balance.bx - 3.5
                 y: 23 - 15 * balance.by - 3.5
             }

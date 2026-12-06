@@ -109,6 +109,7 @@ Item {
         refresh(true)
         return effectIndex
     }
+    property var hudLabels: ({}) // param key -> its slider's label
     function value(key, fallback) {
         const v = effect ? lookup(effect.params, slots.params, key) : undefined
         return v !== undefined ? v : fallback
@@ -124,7 +125,7 @@ Item {
             // Preferences > Color > Heads-up Display: what changed, shown
             // over the Program Monitor for a moment.
             if (prefs.colorHud) {
-                const name = key.replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase())
+                const name = panel.hudLabels[key] || key.replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase())
                 Ui.colorHud = name + "  " + (typeof v === "number" ? (Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(1)) : String(v))
                 Ui.colorHudStamp = Date.now()
             }
@@ -640,7 +641,15 @@ Item {
                                 border.color: Style.accent
                                 opacity: rgbCurve.channel === modelData.key ? 1 : 0.55
                                 PTip { text: modelData.tip; visible: dotMouse.containsMouse }
-                                MouseArea { id: dotMouse; anchors.fill: parent; hoverEnabled: true; onClicked: rgbCurve.channel = modelData.key }
+                                MouseArea { id: dotMouse; anchors.fill: parent; anchors.margins: -2; hoverEnabled: true; onClicked: rgbCurve.channel = modelData.key }
+                                activeFocusOnTab: true
+                                Accessible.role: Accessible.RadioButton
+                                Accessible.name: modelData.tip
+                                Accessible.checked: rgbCurve.channel === modelData.key
+                                Accessible.onPressAction: rgbCurve.channel = modelData.key
+                                Keys.onSpacePressed: rgbCurve.channel = modelData.key
+                                Keys.onLeftPressed: { const k = ["curveMaster", "curveRed", "curveGreen", "curveBlue"]; rgbCurve.channel = k[Math.max(0, k.indexOf(rgbCurve.channel) - 1)] }
+                                Keys.onRightPressed: { const k = ["curveMaster", "curveRed", "curveGreen", "curveBlue"]; rgbCurve.channel = k[Math.min(3, k.indexOf(rgbCurve.channel) + 1)] }
                             }
                         }
                     }
@@ -653,7 +662,7 @@ Item {
                         curveKey: channel
                         value: panel.text(channel, "0,0;1,1")
                         onEdited: (v) => panel.setText(channel, v)
-                        lineColor: channel === "curveRed" ? "#e5534b" : channel === "curveGreen" ? "#57c46a" : channel === "curveBlue" ? "#4a8ff0" : "#f0f0f0"
+                        lineColor: channel === "curveRed" ? Style.curveRed : channel === "curveGreen" ? Style.curveGreen : channel === "curveBlue" ? Style.curveBlue : Style.strong
                     }
                     Sub { text: qsTr("Hue Saturation Curves") }
                     HueCurve { key: "curveHueSat"; title: qsTr("Hue vs Saturation") }
@@ -1030,6 +1039,9 @@ Item {
         id: row
         property string key
         property string label
+        // The Heads-up Display names a change by this label (translated),
+        // not by the parameter key spelled out.
+        Component.onCompleted: if (key !== "" && label !== "") panel.hudLabels[key] = label
         property real from: -100
         property real to: 100
         property real fallback: 0
@@ -1063,7 +1075,7 @@ Item {
                 width: track.availableWidth
                 height: row.colors.length > 0 ? 4 : 2
                 radius: 2
-                color: "#3a3a3a"
+                color: Style.fieldBorder
                 gradient: row.colors.length > 0 ? trackGradient : null
                 Gradient {
                     id: trackGradient
@@ -1088,14 +1100,10 @@ Item {
                 height: 10
                 radius: 5
                 color: track.pressed ? "white" : "#d8d8d8"
-                border.color: "#202020"
+                border.color: Style.keyEdge
             }
-            MouseArea {
-                anchors.fill: parent
-                acceptedButtons: Qt.NoButton
-                cursorShape: undefined
-                onDoubleClicked: panel.reset(row.key, row.fallback)
-            }
+            // (A MouseArea that took no buttons could never see the double
+            // click; the TapHandler does the reset.)
             TapHandler { onDoubleTapped: panel.reset(row.key, row.fallback) }
         }
         HotNumber {
@@ -1160,7 +1168,7 @@ Item {
                     height: 6
                     radius: 2
                     color: level.pressed ? "white" : "#d8d8d8"
-                    border.color: "#202020"
+                    border.color: Style.keyEdge
                 }
                 TapHandler { onDoubleTapped: panel.reset(wheel.keyL, 0) }
             }
@@ -1169,8 +1177,9 @@ Item {
                 height: wheel.diameter
                 Shape {
                     anchors.fill: parent
-                    layer.enabled: true
-                    layer.samples: 4
+                    // Smooth edges from the curve renderer, not a 4x
+                    // multisampled offscreen layer per wheel.
+                    preferredRendererType: Shape.CurveRenderer
                     ShapePath {
                         strokeColor: "#151515"
                         strokeWidth: 1

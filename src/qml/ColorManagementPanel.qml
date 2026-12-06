@@ -117,11 +117,22 @@ Item {
         Row {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 6
-            Text { text: panel.collapsed[head.name] ? "▸" : "▾"; color: Style.text; font.pixelSize: Style.body }
+            Icon { anchors.verticalCenter: parent.verticalCenter; name: panel.collapsed[head.name] ? "chevronRight" : "chevronDown"; size: 11; color: Style.text }
             Text { text: head.title; color: Style.strong; font.pixelSize: Style.body; font.weight: Font.DemiBold }
             Text { text: head.detail; color: Style.text; font.pixelSize: Style.body; elide: Text.ElideMiddle; width: Math.max(0, head.width - 160) }
         }
         MouseArea { anchors.fill: parent; onClicked: panel.toggle(head.name) }
+        // A fold button to screen readers and the keyboard.
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: head.title
+        Accessible.checkable: true
+        Accessible.checked: !panel.collapsed[head.name]
+        Accessible.onPressAction: panel.toggle(head.name)
+        Keys.onSpacePressed: panel.toggle(head.name)
+        Keys.onReturnPressed: panel.toggle(head.name)
+        border.width: activeFocus ? 1 : 0
+        border.color: Style.accent
     }
     component Row2: RowLayout {
         property string label
@@ -299,8 +310,8 @@ Item {
                     Layout.fillWidth: true
                     implicitHeight: fromClipColumn.implicitHeight + 12
                     radius: 4
-                    color: Qt.rgba(0.85, 0.6, 0.1, 0.16)
-                    border.color: Qt.rgba(0.85, 0.6, 0.1, 0.6)
+                    color: Qt.alpha(Style.warning, 0.16)
+                    border.color: Qt.alpha(Style.warning, 0.6)
                     ColumnLayout {
                         id: fromClipColumn
                         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 6 }
@@ -332,12 +343,15 @@ Item {
                 }
                 Row2 {
                     label: qsTr("Output Color Space:")
+                    // The output follows the Color Setup here: shown, not a
+                    // second control that silently changed the working space.
+                    enabled: false
                     PComboBox {
                         width: parent.width
                         readonly property var values: ["rec709", "rec2100pq", "rec2100hlg"]
                         model: ["Rec. 709", "Rec. 2100 PQ", "Rec. 2100 HLG"]
                         currentIndex: Math.max(0, values.indexOf(panel.working))
-                        onActivated: (i) => panel.setSeq("workingColorSpace", values[i])
+                        PTip { visible: parent.hovered; text: qsTr("Follows the Color Setup above") }
                     }
                 }
                 Row2 {
