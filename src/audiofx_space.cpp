@@ -4,6 +4,10 @@
 #include "audiodecoder.h"
 #include "audiorack.h"
 
+#include <QThreadPool>
+#include <array>
+#include <mutex>
+
 using namespace Qt::StringLiterals;
 using namespace dsp;
 
@@ -245,9 +249,14 @@ std::shared_ptr<const ImpulseFile> impulseFile(const QString &path, int rate)
 }
 
 // One uniformly partitioned stage (overlap-save, stereo): its output lags
-// its input by exactly one block.
+// its input by exactly one block. Its impulse's spectra are a separate,
+// shared object, so they can be built off the audio thread and swapped in.
 class PartitionedStage {
 public:
+    struct Spectra {
+        int used = 0;
+        std::vector<std::complex<float>> parts[2];
+    };
     void setup(int block, int maxParts)
     {
         m_block = block;
@@ -257,30 +266,38 @@ public:
         for (int c = 0; c < 2; ++c) {
             m_input[c].assign(size_t(block) * 2, 0.0f);
             m_output[c].assign(size_t(block), 0.0f);
-            m_parts[c].assign(size_t(maxParts) * bins, {});
             m_history[c].assign(size_t(maxParts) * bins, {});
         }
         m_work.assign(size_t(block) * 2, {});
         m_sum.assign(size_t(bins), {});
-        m_used = m_fill = m_newest = 0;
+        m_spectra.reset();
+        m_fill = m_newest = 0;
     }
-    // Takes taps [0, length) of `ir` for channel `c`.
-    void load(int c, const float *ir, int length, float scale)
+    // Taps [0, length[c]) of ir[c] for each channel, transformed per
+    // partition. Any thread.
+    static std::shared_ptr<const Spectra> build(int block, int maxParts, const float *const ir[2], const int length[2], const float scale[2])
     {
-        const int bins = m_block + 1;
-        const int parts = std::min(m_maxParts, std::max(0, (length + m_block - 1) / m_block));
-        for (int part = 0; part < parts; ++part) {
-            for (int n = 0; n < m_block * 2; ++n) {
-                const int at = part * m_block + n;
-                m_work[size_t(n)] = n < m_block && at < length ? std::complex<float>(ir[at] * scale, 0) : 0.0f;
+        auto spectra = std::make_shared<Spectra>();
+        Fft fft;
+        fft.setup(block * 2);
+        std::vector<std::complex<float>> work(size_t(block) * 2);
+        const int bins = block + 1;
+        for (int c = 0; c < 2; ++c) {
+            spectra->parts[c].assign(size_t(maxParts) * bins, {});
+            const int parts = std::min(maxParts, std::max(0, (length[c] + block - 1) / block));
+            for (int part = 0; part < parts; ++part) {
+                for (int n = 0; n < block * 2; ++n) {
+                    const int at = part * block + n;
+                    work[size_t(n)] = n < block && at < length[c] ? std::complex<float>(ir[c][at] * scale[c], 0) : 0.0f;
+                }
+                fft.forward(work.data());
+                std::copy(work.begin(), work.begin() + bins, spectra->parts[c].begin() + size_t(part) * bins);
             }
-            m_fft.forward(m_work.data());
-            std::copy(m_work.begin(), m_work.begin() + bins, m_parts[c].begin() + size_t(part) * bins);
+            spectra->used = std::max(spectra->used, parts);
         }
-        m_used = c == 0 ? parts : std::max(m_used, parts);
-        // Partitions past this channel's end stay silent.
-        std::fill(m_parts[c].begin() + size_t(parts) * bins, m_parts[c].end(), std::complex<float>{});
+        return spectra;
     }
+    void setSpectra(std::shared_ptr<const Spectra> spectra) { m_spectra = std::move(spectra); }
     void clear()
     {
         for (int c = 0; c < 2; ++c) {
@@ -307,10 +324,12 @@ private:
     {
         const int bins = m_block + 1, size = m_block * 2;
         const float scale = 1.0f / size;
+        const int used = m_spectra ? m_spectra->used : 0;
         m_newest = (m_newest + 1) % m_maxParts;
         for (int c = 0; c < 2; ++c) {
-            if (m_used == 0) {
+            if (used == 0) {
                 std::fill(m_output[c].begin(), m_output[c].end(), 0.0f);
+                std::copy(m_input[c].begin() + m_block, m_input[c].end(), m_input[c].begin());
                 continue;
             }
             for (int n = 0; n < size; ++n)
@@ -318,10 +337,10 @@ private:
             m_fft.forward(m_work.data());
             std::copy(m_work.begin(), m_work.begin() + bins, m_history[c].begin() + size_t(m_newest) * bins);
             std::fill(m_sum.begin(), m_sum.end(), std::complex<float>{});
-            for (int part = 0; part < m_used; ++part) {
+            for (int part = 0; part < used; ++part) {
                 const int slot = (m_newest - part + m_maxParts) % m_maxParts;
                 const std::complex<float> *x = m_history[c].data() + size_t(slot) * bins;
-                const std::complex<float> *h = m_parts[c].data() + size_t(part) * bins;
+                const std::complex<float> *h = m_spectra->parts[c].data() + size_t(part) * bins;
                 for (int b = 0; b < bins; ++b)
                     m_sum[size_t(b)] += x[b] * h[b];
             }
@@ -336,25 +355,51 @@ private:
         }
     }
 
-    int m_block = 0, m_maxParts = 1, m_used = 0, m_fill = 0, m_newest = 0;
+    int m_block = 0, m_maxParts = 1, m_fill = 0, m_newest = 0;
     Fft m_fft;
+    std::shared_ptr<const Spectra> m_spectra;
     std::vector<float> m_input[2], m_output[2];
-    std::vector<std::complex<float>> m_parts[2], m_history[2], m_work, m_sum;
+    std::vector<std::complex<float>> m_history[2], m_work, m_sum;
 };
 
 class ConvolutionNode : public AudioNode {
 public:
     static constexpr int kHead = 64, kSmall = 64, kLarge = 1024;
+    static constexpr int kSmallParts = (kLarge - kHead) / kSmall;
+    static int largeParts(int rate) { return int(std::ceil(kMaxImpulseSeconds * rate / kLarge)) + 1; }
+
+    // A designed impulse: the direct head taps and the two stages' spectra.
+    struct Kernel {
+        int headLength = 0;
+        std::array<std::array<float, kHead>, 2> head{};
+        std::shared_ptr<const PartitionedStage::Spectra> small, large;
+    };
+    // Where a design made on a worker waits for the audio thread. Shared,
+    // so a worker that finishes after the node is gone writes into it safely.
+    struct Mailbox {
+        std::mutex mutex;
+        std::shared_ptr<const Kernel> ready;
+        int rate = 0;
+        bool busy = false;
+    };
 
     void process(const Effect &e, double time, float *samples, int frames, int rate) override
     {
         if (m_rate != rate) {
-            m_small.setup(kSmall, (kLarge - kHead) / kSmall);
-            m_large.setup(kLarge, int(std::ceil(kMaxImpulseSeconds * rate / kLarge)) + 1);
-            for (auto &ir : m_ir)
-                ir.assign(size_t(kMaxImpulseSeconds * rate) + kLarge, 0.0f);
+            m_small.setup(kSmall, kSmallParts);
+            m_large.setup(kLarge, largeParts(rate));
             m_rate = rate;
+            m_headLength = 0;
             m_designed[0] = NAN;
+        }
+        // A design finished on a worker: swap it in at this block.
+        if (m_mailbox->mutex.try_lock()) {
+            std::shared_ptr<const Kernel> ready = std::move(m_mailbox->ready);
+            const int readyRate = m_mailbox->rate;
+            m_mailbox->ready.reset();
+            m_mailbox->mutex.unlock();
+            if (ready && readyRate == rate)
+                use(*ready);
         }
         static const QString keys[5] = {u"impulse"_s, u"roomSize"_s, u"dampLow"_s, u"dampHigh"_s, u"preDelay"_s};
         double now[5];
@@ -371,10 +416,35 @@ public:
         now0Changed = std::isnan(m_designed[0]) || now[0] != m_designed[0];
         const QString file = int(now[0]) == kCustomImpulse ? e.strings.value(u"impulseFile"_s).toString() : QString();
         if (now0Changed || file != m_file || (changed && m_sinceDesign >= rate / 10)) {
-            m_file = file;
-            makeImpulse(now, rate);
-            std::copy(now, now + 5, m_designed);
-            m_sinceDesign = 0;
+            if (!tl_realtimeAudio) {
+                // Renders and exports: in place, so every render is the same.
+                use(*design(now, file, rate));
+                m_file = file;
+                std::copy(now, now + 5, m_designed);
+                m_sinceDesign = 0;
+            } else {
+                // Live playback: on a worker (decoding an impulse file or
+                // synthesising a 6 s room takes milliseconds the device
+                // can't wait); the old impulse plays until it's ready. One
+                // at a time: a change meanwhile is picked up after it.
+                std::unique_lock lock(m_mailbox->mutex, std::try_to_lock);
+                if (lock.owns_lock() && !m_mailbox->busy) {
+                    m_mailbox->busy = true;
+                    lock.unlock();
+                    std::array<double, 5> params;
+                    std::copy(now, now + 5, params.begin());
+                    QThreadPool::globalInstance()->start([mailbox = m_mailbox, params, file, rate] {
+                        std::shared_ptr<const Kernel> kernel = design(params.data(), file, rate);
+                        std::lock_guard done(mailbox->mutex);
+                        mailbox->ready = std::move(kernel);
+                        mailbox->rate = rate;
+                        mailbox->busy = false;
+                    });
+                    m_file = file;
+                    std::copy(now, now + 5, m_designed);
+                    m_sinceDesign = 0;
+                }
+            }
         }
         m_sinceDesign += frames;
         m_mix.set(e.param(u"mix"_s, time) / 100);
@@ -416,22 +486,31 @@ public:
     }
 
 private:
+    void use(const Kernel &kernel)
+    {
+        m_headLength = kernel.headLength;
+        m_headTaps = kernel.head;
+        m_small.setSpectra(kernel.small);
+        m_large.setSpectra(kernel.large);
+    }
     // Builds the stereo impulse (a built-in room, or the file stretched by
     // Room Size), shapes it with the damping and pre-delay, and splits it
-    // across the three stages.
-    void makeImpulse(const double *p, int rate)
+    // across the three stages. Any thread; touches no node state.
+    static std::shared_ptr<const Kernel> design(const double *p, const QString &file, int rate)
     {
         const double scale = std::clamp(p[1], 25.0, 200.0) / 100;
         const double dampLow = p[2] / 100, dampHigh = p[3] / 100;
         const int offset = int(std::max(0.0, p[4]) * 0.001 * rate);
-        const int room = int(m_ir[0].size()) - kLarge - offset;
-        const std::shared_ptr<const ImpulseFile> loaded = m_file.isEmpty() ? nullptr : impulseFile(m_file, rate);
+        std::vector<float> irs[2];
+        for (auto &ir : irs)
+            ir.assign(size_t(kMaxImpulseSeconds * rate) + kLarge, 0.0f);
+        const int room = int(irs[0].size()) - kLarge - offset;
+        const std::shared_ptr<const ImpulseFile> loaded = file.isEmpty() ? nullptr : impulseFile(file, rate);
         const bool fromFile = loaded && !loaded->samples[0].empty();
         int length = 0;
         float norm[2] = {1, 1};
         for (int c = 0; c < 2; ++c) {
-            std::vector<float> &ir = m_ir[c];
-            std::fill(ir.begin(), ir.end(), 0.0f);
+            std::vector<float> &ir = irs[c];
             if (fromFile) {
                 // Room Size stretches the recorded room, read with linear steps.
                 const std::vector<float> &source = loaded->samples[c];
@@ -553,30 +632,38 @@ private:
             // A recorded room comes in at its own level: bring its energy to
             // about that of a built-in one, the same on both sides.
             double energy = 0;
-            for (const auto &ir : m_ir)
+            for (const auto &ir : irs)
                 for (float v : ir)
                     energy += double(v) * v;
             norm[0] = norm[1] = float(0.35 / std::sqrt(std::max(energy / 2, 1e-9)));
         }
         const int total = offset + length;
+        auto kernel = std::make_shared<Kernel>();
+        kernel->headLength = std::min(kHead, total);
+        const float *heads[2], *larges[2];
+        int smallLength[2], largeLength[2];
         for (int c = 0; c < 2; ++c) {
-            const float *ir = m_ir[c].data();
-            m_headLength = std::min(kHead, total);
+            const float *ir = irs[c].data();
             for (int t = 0; t < kHead; ++t)
-                m_headTaps[c][size_t(t)] = t < total ? ir[t] * norm[c] : 0.0f;
-            m_small.load(c, ir + kHead, std::min(total, kLarge) - kHead, norm[c]);
-            m_large.load(c, ir + kLarge, total - kLarge, norm[c]);
+                kernel->head[c][size_t(t)] = t < total ? ir[t] * norm[c] : 0.0f;
+            heads[c] = ir + kHead;
+            larges[c] = ir + kLarge;
+            smallLength[c] = std::min(total, kLarge) - kHead;
+            largeLength[c] = total - kLarge;
         }
+        kernel->small = PartitionedStage::build(kSmall, kSmallParts, heads, smallLength, norm);
+        kernel->large = PartitionedStage::build(kLarge, largeParts(rate), larges, largeLength, norm);
+        return kernel;
     }
 
     int m_rate = 0, m_headLength = 0, m_recentAt = 0;
     PartitionedStage m_small, m_large;
     std::array<std::array<float, kHead>, 2> m_headTaps{}, m_recent{};
-    std::vector<float> m_ir[2];
     QString m_file;
     double m_designed[5] = {NAN, NAN, NAN, NAN, NAN};
     qint64 m_sinceDesign = 0; // samples since the impulse was last designed
     Smoothed m_mix, m_width, m_gain;
+    std::shared_ptr<Mailbox> m_mailbox = std::make_shared<Mailbox>();
 };
 
 // ---- Panner - Ambisonics and Binauralizer - Ambisonics ---------------------------------

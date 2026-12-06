@@ -9,6 +9,13 @@
 #include <memory>
 #include <vector>
 
+// True on the live playback mixer's thread (AudioFeed sets it). Effects
+// whose setup is slow (Convolution Reverb designing its impulse) do that
+// work on a worker there and swap the result in, so the device never
+// waits; renders and exports, on other threads, do it in place so the
+// result is the same every time.
+inline thread_local bool tl_realtimeAudio = false;
+
 // The newer audio effects, each a node with its own state, so two of the
 // same effect in one chain don't share filters or delay lines. AudioFx runs
 // a rack of them next to its older effects.

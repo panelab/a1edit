@@ -10665,6 +10665,48 @@ private slots:
         qWarning() << "BENCH keyframed room size, 10 s of audio, ms" << t.elapsed();
     }
 
+    // Audit B: on the live mixer's thread Convolution Reverb designs its
+    // impulse on a worker: the block that asks returns at once (dry), and
+    // the reverb arrives a few blocks later. Renders still design in place.
+    void convolutionDesignsOffTheLiveThread()
+    {
+        const Effect effect = rackEffect("convolutionReverb", {{"impulse", 4}, {"mix", 100}, {"preDelay", 0}});
+        QVector<Effect> chain{effect};
+        auto firstBlock = [&](bool live, std::vector<float> &buffer, AudioFx &fx) {
+            tl_realtimeAudio = live;
+            buffer.assign(512 * 2, 0.0f);
+            buffer[0] = buffer[1] = 1.0f;
+            QElapsedTimer timer;
+            timer.start();
+            fx.process(chain, 0, buffer.data(), 512, 48000);
+            tl_realtimeAudio = false;
+            return timer.nsecsElapsed() / 1e6;
+        };
+        std::vector<float> offline, live;
+        AudioFx offlineFx, liveFx;
+        const double offlineMs = firstBlock(false, offline, offlineFx);
+        const double liveMs = firstBlock(true, live, liveFx);
+        qInfo() << "Convolution first block: in place" << offlineMs << "ms, live" << liveMs << "ms";
+        float offlineWet = 0, liveWet = 0;
+        for (int i = 1; i < 512; ++i) {
+            offlineWet = std::max(offlineWet, std::abs(offline[size_t(i) * 2]));
+            liveWet = std::max(liveWet, std::abs(live[size_t(i) * 2]));
+        }
+        QVERIFY(offlineWet > 1e-4f);
+        QCOMPARE(liveWet, 0.0f); // not designed yet: dry only (mix 100 %)
+        QThreadPool::globalInstance()->waitForDone();
+        // The next live block picks the design up.
+        tl_realtimeAudio = true;
+        std::vector<float> next(512 * 2, 0.0f);
+        next[0] = next[1] = 1.0f;
+        liveFx.process(chain, 0.01, next.data(), 512, 48000);
+        tl_realtimeAudio = false;
+        float nextWet = 0;
+        for (int i = 1; i < 512; ++i)
+            nextWet = std::max(nextWet, std::abs(next[size_t(i) * 2]));
+        QVERIFY(nextWet > 1e-4f);
+    }
+
     void convolutionRoomsSoundLikeRooms()
     {
         const int rate = 48000;

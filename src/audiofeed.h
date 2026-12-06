@@ -144,6 +144,11 @@ private:
     double m_speed = 1;
     std::vector<float> m_buffer; // stereo at the device's rate
     qint64 m_read = 0;
+    // After start(): the device may ask before the first mix is ready. It
+    // gets silence, and the same span of sound is skipped once it arrives,
+    // so the sound opens in sync without start() waiting on the mixer.
+    bool m_opening = false;
+    qint64 m_openingSkip = 0;
     float m_peak[2] = {0, 0};
     double m_sumSquares[2] = {0, 0};
     double m_sumLR = 0, m_corrLL = 0, m_corrRR = 0;
