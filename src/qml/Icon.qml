@@ -23,8 +23,25 @@ Item {
     property bool made: showing
     onShowingChanged: made = true
 
+    // Base64url without padding, as iconprovider.h reads it. Done here:
+    // Qt.btoa(string) is deprecated and logged a warning (written to the
+    // log file) for every icon made.
     function encode(path) {
-        return path ? Qt.btoa(path).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : "~"
+        if (!path)
+            return "~"
+        const digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        let out = ""
+        for (let i = 0; i < path.length; i += 3) {
+            const a = path.charCodeAt(i) & 255, b = i + 1 < path.length ? path.charCodeAt(i + 1) & 255 : 0
+            const c = i + 2 < path.length ? path.charCodeAt(i + 2) & 255 : 0
+            const n = (a << 16) | (b << 8) | c
+            out += digits[(n >> 18) & 63] + digits[(n >> 12) & 63]
+            if (i + 1 < path.length)
+                out += digits[(n >> 6) & 63]
+            if (i + 2 < path.length)
+                out += digits[n & 63]
+        }
+        return out
     }
     // Device pixels, so it is crisp on Retina and on 1x screens alike.
     readonly property int pixels: Math.max(1, Math.round(size * Ui.devicePixelRatio))

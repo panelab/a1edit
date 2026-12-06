@@ -11,6 +11,37 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QSysInfo>
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <signal.h>
+#endif
+
+namespace {
+// Whether a process on this machine is still running.
+bool processAlive(qint64 pid)
+{
+    if (pid <= 0)
+        return false;
+#if defined(Q_OS_WIN)
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, DWORD(pid));
+    if (!h)
+        return GetLastError() == ERROR_ACCESS_DENIED; // there, but not ours to open
+    DWORD code = 0;
+    const bool running = GetExitCodeProcess(h, &code) && code == STILL_ACTIVE;
+    CloseHandle(h);
+    return running;
+#else
+    // Signal 0 checks without sending; EPERM means it's there under
+    // another user.
+    return pid <= qint64(INT32_MAX) && (::kill(pid_t(pid), 0) == 0 || errno == EPERM);
+#endif
+}
+}
 
 ProjectLock::ProjectLock(Project *project, Settings *prefs, QObject *parent)
     : QObject(parent), m_project(project), m_prefs(prefs)
@@ -86,7 +117,7 @@ QVariantMap ProjectLock::holder(const QString &projectPath)
     // nothing. Another machine's can't be checked, so it stands until that
     // editor closes the project.
     const bool here = note.value("host").toString() == QSysInfo::machineHostName();
-    if (here && QFileInfo::exists("/proc") && !QFileInfo::exists(QString("/proc/%1").arg(note.value("pid").toLongLong())))
+    if (here && !processAlive(note.value("pid").toLongLong()))
         return {};
     return note;
 }

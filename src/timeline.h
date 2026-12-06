@@ -58,6 +58,10 @@ class Timeline : public QAbstractListModel {
     Q_PROPERTY(int styleClipId READ styleClipId CONSTANT)
     Q_PROPERTY(QString formatText READ formatText NOTIFY formatChanged)
     Q_PROPERTY(qint64 duration READ duration NOTIFY durationChanged)
+    // Whether clips carry their duplicate-frame stretches (DuplicatesRole):
+    // the app follows Show Duplicate Frame Markers (off by default), so an
+    // edit skips comparing every clip with the others from its file.
+    Q_PROPERTY(bool duplicateMarkers READ duplicateMarkers WRITE setDuplicateMarkers NOTIFY duplicateMarkersChanged)
     Q_PROPERTY(QVariantList tracks READ tracks NOTIFY tracksChanged)
     Q_PROPERTY(QVariantList markers READ markers NOTIFY markersChanged)
     Q_PROPERTY(QVariantList captions READ captions NOTIFY captionsChanged)
@@ -93,6 +97,8 @@ class Timeline : public QAbstractListModel {
     Q_PROPERTY(QString activeName READ activeName NOTIFY sequencesChanged)
 
 public:
+    bool duplicateMarkers() const { return m_duplicateMarkers; }
+    void setDuplicateMarkers(bool on);
     enum Role {
         IdRole = Qt::UserRole + 1, NameRole, PathRole, KindRole, TrackRole, RowRole, StartRole, DurationRole, InRole,
         VideoRole, LinkRole, SelectedRole, SourceUsRole, InUsRole, PrevRole, NextRole, TransInRole, TransOutRole,
@@ -1382,6 +1388,7 @@ signals:
     void captionTracksChanged();
     void captionsChanged();
     void durationChanged();
+    void duplicateMarkersChanged();
     void inOutChanged();
     void markersChanged();
     void masterVolumeChanged();
@@ -1469,7 +1476,17 @@ private:
     struct Derived {
         bool prev = false, next = false, through = false;
         qint64 syncOffset = 0;
-        QVariantList duplicates;
+        // Stretches of this clip's source another clip also shows: plain
+        // values, made into the QML list only when a clip item asks
+        // (DuplicatesRole). As QVariantMaps, every edit built, compared and
+        // freed thousands of them (a third of a cut on a 1,200-clip
+        // sequence cut from a few files).
+        struct Duplicate {
+            double from = 0, to = 0;
+            int color = 0;
+            bool operator==(const Duplicate &o) const { return from == o.from && to == o.to && color == o.color; }
+        };
+        QVector<Duplicate> duplicates;
         // Frames each transition lacks media for, before and after its
         // cut (transitionShortfall()), at the head and the tail.
         qint64 inStart = 0, inEnd = 0, outStart = 0, outEnd = 0;
@@ -1488,6 +1505,7 @@ private:
     const Derived &derived(int clipId) const;
     mutable QHash<int, Derived> m_derived;
     mutable bool m_derivedValid = false;
+    bool m_duplicateMarkers = true;
     bool m_applying = false;
     // The values behind the per-property signals, as last announced.
     struct Announced {
