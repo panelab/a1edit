@@ -390,16 +390,38 @@ bool VideoDecoder::position(qint64 us)
 
 VideoDecoder *VideoDecoder::sequenceStill(qint64 us)
 {
-    const QString file = m_sequence->fileFor(qint64(std::floor(qMax<qint64>(0, us) * m_sequenceFps / 1e6 + 1e-3)));
+    const qint64 index = qint64(std::floor(qMax<qint64>(0, us) * m_sequenceFps / 1e6 + 1e-3));
+    const QString file = m_sequence->fileFor(index);
     if (file.isEmpty())
         return nullptr;
     if (file != m_sequenceFile || !m_sequenceStill) {
-        auto still = std::make_unique<VideoDecoder>(file, false);
+        std::unique_ptr<VideoDecoder> still;
+        if (m_sequenceNext.valid() && m_sequenceNextFile == file) {
+            still = m_sequenceNext.get().decoder; // usually ready by now
+            m_sequenceNextFile.clear();
+        }
+        if (!still)
+            still = std::make_unique<VideoDecoder>(file, false);
         // A still that won't decode keeps the frame before it on screen.
         if (!still->isOpen() && m_sequenceStill)
             return m_sequenceStill.get();
         m_sequenceStill = std::move(still);
         m_sequenceFile = file;
+    }
+    // Start on the next still once the last prefetch is done (a future in
+    // flight is never replaced: dropping it would wait for it here).
+    const qint64 step = index >= m_sequenceIndex ? 1 : -1;
+    m_sequenceIndex = index;
+    const QString next = index + step >= 0 ? m_sequence->fileFor(index + step) : QString();
+    const bool idle = !m_sequenceNext.valid() || m_sequenceNext.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    if (!next.isEmpty() && next != m_sequenceFile && next != m_sequenceNextFile && idle) {
+        m_sequenceNextFile = next;
+        m_sequenceNext = std::async(std::launch::async, [next] {
+            PrefetchedStill fetched{next, std::make_unique<VideoDecoder>(next, false)};
+            if (fetched.decoder->isOpen())
+                fetched.decoder->frame(0);
+            return fetched;
+        });
     }
     return m_sequenceStill.get();
 }

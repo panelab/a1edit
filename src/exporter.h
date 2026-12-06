@@ -19,7 +19,7 @@ class Exporter : public QObject {
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(double progress READ progress NOTIFY progressChanged)
     Q_PROPERTY(QString status READ status NOTIFY progressChanged)
-    Q_PROPERTY(QVariantList presets READ presets CONSTANT)
+    Q_PROPERTY(QVariantList presets READ presets NOTIFY presetsChanged)
     Q_PROPERTY(QVariantList queue READ queue NOTIFY queueChanged)
     Q_PROPERTY(QVariantList userPresets READ userPresets NOTIFY userPresetsChanged)
     Q_PROPERTY(bool c2paAvailable READ c2paAvailable CONSTANT) // c2patool found at start
@@ -241,6 +241,8 @@ public:
     // Export Frame: sequence frame `frame` as one still in an image
     // sequence's format (png, jpeg, tiff, targa, bmp, dpx, exr) at `path`.
     Q_INVOKABLE bool exportFrame(qint64 frame, const QString &path, const QString &presetId);
+    // The same on a worker: frameExported(ok, path, error) when it's done.
+    Q_INVOKABLE void exportFrameLater(qint64 frame, const QString &path, const QString &presetId);
     Q_INVOKABLE QString extensionFor(const QString &presetId) const;
     // The most channels `codec` can carry (MP3 and MPEG-1 audio 2, AC-3 5.1,
     // AAC 7.1, PCM and the rest 32): more in the mix are downmixed to that.
@@ -343,6 +345,8 @@ signals:
     // An export asked to land in the Project panel when done.
     void importRequested(const QString &path);
     void previewReady(const QString &url);
+    void presetsChanged();
+    void frameExported(bool ok, const QString &path, const QString &error);
     void afterQueueChanged();
     // The queue ended and its end action wants a folder shown.
     void revealRequested(const QString &folder);

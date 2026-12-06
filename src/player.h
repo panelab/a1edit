@@ -339,6 +339,7 @@ signals:
 private:
     void startPlayback();
     void tick();
+    void advance(); // tick()'s work: the clock to a frame, the meters
     void requestRender(qint64 frame = -1);
     qint64 m_previewFrame = -1; // preview()'s frame while it shows, else -1
     void renderLoop();
@@ -427,6 +428,7 @@ private:
     QSizeF m_viewSize{960, 540};
     bool m_zoomed = false;
     QTimer m_timer;
+    double m_tickElapsed = 0; // the clock's seconds at the last tick
     QTimer m_scrubIdle;
     QTimer m_scrubRelease; // lets the suspended scrub stream go
     bool m_scrubAudio = true;

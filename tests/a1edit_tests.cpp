@@ -27780,6 +27780,145 @@ private slots:
         QCOMPARE(timeline.clipPitch({audio}), 5.0);
     }
 
+    // ---- Audit A: data loss and caches (core engine) ----
+private slots:
+    // A malformed sequence entry skips only itself, not the good ones after it.
+    void auditA_projectKeepsSequencesAfterABadOne()
+    {
+        QTemporaryDir dir;
+        Project::Document doc;
+        for (int i = 1; i <= 3; ++i) {
+            TimelineState state = TimelineState::makeDefault();
+            state.place(fakeMedia("/media/a.mp4", 3, true, false), -1, -1, 0, 0, -1, false);
+            doc.sequences.append({i, QString("S%1").arg(i), state});
+        }
+        doc.active = 1;
+        doc.open = {1};
+        const QString path = dir.filePath("p.a1edit");
+        QString error;
+        QVERIFY2(Project::writeFile(path, doc, &error), qPrintable(error));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        QJsonArray sequences = root.value("sequences").toArray();
+        QCOMPARE(sequences.size(), 3);
+        QJsonObject second = sequences[1].toObject();
+        QJsonObject body = second.value("sequence").toObject();
+        body.remove("tracks");
+        second.insert("sequence", body);
+        sequences[1] = second;
+        root.insert("sequences", sequences);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(QJsonDocument(root).toJson());
+        file.close();
+        Project::Document read;
+        QVERIFY2(Project::readFile(path, &read, &error), qPrintable(error));
+        QList<int> ids;
+        for (const SequenceEntry &entry : read.sequences)
+            ids.append(entry.id);
+        QCOMPARE(ids, (QList<int>{1, 3}));
+    }
+
+    // A recovery file that can't be read is kept aside, never deleted.
+    void auditA_unreadableRecoveryIsKept()
+    {
+        QTemporaryDir dir;
+        const QString file = dir.filePath("autosave-999999999.a1edit");
+        write(file, "{\"app\": \"something else\"}");
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.path());
+        QVERIFY(project.recoveryAvailable());
+        QVERIFY(!project.restoreRecovery());
+        QVERIFY(QFileInfo::exists(file + ".unreadable"));
+    }
+
+    // Moving clips onto a locked track neither drops them nor edits anything.
+    void auditA_moveOntoLockedTrackKeepsClips()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        const QList<int> placed = state.place(fakeMedia("/media/a.mp4", 3, true, false), -1, -1, 0, 0, -1, false);
+        QCOMPARE(placed.size(), 1);
+        const int id = placed.first();
+        const int source = state.find(id)->track;
+        const QVector<int> order = state.displayOrder();
+        const int row = order.indexOf(source);
+        // Toward another video track, whichever side has one.
+        const int rows = row > 0 && state.tracks[order[row - 1]].video ? -1 : 1;
+        QVERIFY(state.tracks[order[row + rows]].video);
+        for (int t = 0; t < state.tracks.size(); ++t)
+            if (t != source)
+                state.tracks[t].locked = true;
+        Timeline timeline;
+        timeline.reset(state);
+        const TimelineState before = timeline.state();
+        timeline.insertMoveClips({id}, 0, rows, false);
+        QVERIFY(timeline.state().find(id));
+        QCOMPARE(timeline.state().clips.size(), before.clips.size());
+        timeline.rearrangeClips({id}, 0, rows);
+        QVERIFY(timeline.state().find(id));
+        QCOMPARE(timeline.state().clips.size(), before.clips.size());
+        QCOMPARE(timeline.state().find(id)->track, source);
+    }
+
+    // selection() is cached, but follows selection changes and deletes.
+    void auditA_selectionAndTracksFollowEdits()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        const int a = state.place(fakeMedia("/media/a.mp4", 3, true, false), -1, -1, 0, 0, -1, false).first();
+        const int b = state.place(fakeMedia("/media/b.mp4", 3, true, false), -1, -1, 200, 0, -1, false).first();
+        Timeline timeline;
+        timeline.reset(state);
+        QCOMPARE(timeline.selection(), QVariantList{});
+        timeline.select(b, false);
+        QCOMPARE(timeline.selection(), QVariantList{b});
+        timeline.select(a, true);
+        QCOMPARE(timeline.selection(), (QVariantList{a, b}));
+        const QVariantList tracks = timeline.tracks();
+        int emptyCount = 0;
+        for (const QVariant &t : tracks)
+            emptyCount += t.toMap().value("empty").toBool();
+        QCOMPARE(emptyCount, int(tracks.size()) - 1);
+        timeline.select(a, false);
+        QVERIFY(timeline.deleteSelection(false));
+        QCOMPARE(timeline.selection(), QVariantList{});
+        timeline.select(b, false);
+        QVERIFY(timeline.deleteSelection(false));
+        int emptyAfter = 0;
+        for (const QVariant &t : timeline.tracks())
+            emptyAfter += t.toMap().value("empty").toBool();
+        QCOMPARE(emptyAfter, int(tracks.size()));
+        timeline.undo();
+        QCOMPARE(timeline.tracks(), tracks);
+    }
+    // Ctrl+S on a worker: the file lands and the project turns clean.
+    void auditA_saveInBackground()
+    {
+        QTemporaryDir dir;
+        TimelineState state = TimelineState::makeDefault();
+        state.place(fakeMedia("/media/a.mp4", 3, true, false), -1, -1, 0, 0, -1, false);
+        MediaPool pool;
+        Timeline timeline(&pool);
+        timeline.reset(state);
+        Project project(&pool, &timeline, dir.path());
+        project.markChanged();
+        QVERIFY(project.dirty());
+        bool finished = false, ok = false;
+        connect(&project, &Project::saveFinished, &project, [&](bool success, const QString &) { finished = true; ok = success; });
+        const QString path = dir.filePath("bg.a1edit");
+        project.saveInBackground(path);
+        QTRY_VERIFY(finished);
+        QVERIFY(ok);
+        QVERIFY(!project.dirty());
+        QCOMPARE(project.path(), path);
+        Project::Document doc;
+        QString error;
+        QVERIFY2(Project::readFile(path, &doc, &error), qPrintable(error));
+        QCOMPARE(doc.sequences.size(), 1);
+    }
+    // ---- end Audit A block ----
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {

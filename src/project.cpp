@@ -38,6 +38,7 @@ Project::Project(MediaPool *pool, Timeline *timeline, const QString &stateDirect
     connect(m_pool, &MediaPool::edited, this, [this] {
         const bool was = dirty();
         m_mediaDirty = true;
+        ++m_mediaEdits;
         if (!was)
             emit dirtyChanged();
     });
@@ -45,6 +46,7 @@ Project::Project(MediaPool *pool, Timeline *timeline, const QString &stateDirect
     connect(m_timeline, &Timeline::viewEdited, this, [this] {
         if (!m_mediaDirty) {
             m_mediaDirty = true;
+            ++m_mediaEdits;
             emit dirtyChanged();
         }
     });
@@ -163,6 +165,7 @@ void Project::markChanged()
 {
     const bool was = dirty();
     m_mediaDirty = true;
+    ++m_mediaEdits;
     if (!was)
         emit dirtyChanged();
 }
@@ -323,8 +326,13 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
             SequenceEntry entry;
             entry.id = object.value("id").toInt();
             entry.name = object.value("name").toString().left(80);
-            entry.state = TimelineState::fromJson(object.value("sequence").toObject(), &sequenceError);
-            if (entry.id <= 0 || ids.contains(entry.id) || !sequenceError.isEmpty())
+            // Each entry's own error: one malformed sequence mustn't skip
+            // the good ones after it (the next save would drop them).
+            QString entryError;
+            entry.state = TimelineState::fromJson(object.value("sequence").toObject(), &entryError);
+            if (!entryError.isEmpty() && sequenceError.isEmpty())
+                sequenceError = entryError;
+            if (entry.id <= 0 || ids.contains(entry.id) || !entryError.isEmpty())
                 continue;
             ids.insert(entry.id);
             document->sequences.append(entry);
@@ -434,6 +442,7 @@ void Project::setSettings(const QVariantMap &values)
     emit settingsChanged();
     const bool was = dirty();
     m_mediaDirty = true;
+    ++m_mediaEdits;
     if (!was)
         emit dirtyChanged();
 }
@@ -506,6 +515,45 @@ bool Project::save(const QString &path)
     return true;
 }
 
+void Project::saveInBackground(const QString &path)
+{
+    const QString target = path.isEmpty() ? m_path : path;
+    if (target.isEmpty() || m_background.isRunning()) {
+        const bool ok = save(path);
+        emit saveFinished(ok, m_path);
+        return;
+    }
+    const QString finalPath = isProjectFile(target) ? target : target + ".a1edit";
+    const int generation = m_cleanGeneration;
+    const int undoIndex = m_timeline->undoStack()->index();
+    const quint64 mediaEdits = m_mediaEdits;
+    QPointer<Project> self(this);
+    runInBackground([doc = document(), finalPath, generation, undoIndex, mediaEdits, self] {
+        QString error;
+        const bool ok = writeFile(finalPath, doc, &error);
+        QMetaObject::invokeMethod(qApp, [self, ok, error, finalPath, generation, undoIndex, mediaEdits] {
+            if (!self)
+                return;
+            if (!ok) {
+                emit self->message(tr("Couldn't save %1: %2").arg(QFileInfo(finalPath).fileName(), error));
+                emit self->saveFinished(false, finalPath);
+                return;
+            }
+            if (self->m_path != finalPath) {
+                self->m_path = finalPath;
+                emit self->pathChanged();
+            }
+            // Edits made while it wrote keep the project changed.
+            if (self->m_cleanGeneration == generation && self->m_timeline->undoStack()->index() == undoIndex
+                && self->m_mediaEdits == mediaEdits)
+                self->markClean();
+            emit self->opened(finalPath);
+            emit self->message(tr("Saved %1").arg(QFileInfo(finalPath).fileName()));
+            emit self->saveFinished(true, finalPath);
+        }, Qt::QueuedConnection);
+    });
+}
+
 bool Project::saveCopy(const QString &path)
 {
     const QString target = isProjectFile(path) ? path : path + ".a1edit";
@@ -542,6 +590,7 @@ bool Project::open(const QString &path)
     emit opened(m_path);
     if (!doc.relocated.isEmpty()) {
         m_mediaDirty = true;
+        ++m_mediaEdits;
         emit dirtyChanged();
         emit message(tr("Relinked %n file(s) found next to the project.", "", int(doc.relocated.size())));
     }
@@ -590,12 +639,20 @@ bool Project::restoreRecovery()
         loadSections(doc.extra);
         emit pathChanged();
         m_mediaDirty = true;
+        ++m_mediaEdits;
         emit dirtyChanged();
         emit message(tr("Recovered the unsaved project. Save it to keep it."));
+        QFile::remove(file);
     } else {
-        emit message(tr("Couldn't recover the project: %1").arg(error));
+        // The only copy of the crashed session's work: kept aside (a newer
+        // A1Edit, or a later try, may still read it), never deleted.
+        const QString kept = file + ".unreadable";
+        QFile::remove(kept);
+        if (QFile::rename(file, kept))
+            emit message(tr("Couldn't recover the project: %1. The recovery file was kept as %2.").arg(error, kept));
+        else
+            emit message(tr("Couldn't recover the project: %1").arg(error));
     }
-    QFile::remove(file);
     m_recoveryFile.clear();
     emit recoveryChanged();
     return ok;
@@ -729,17 +786,25 @@ void Project::markClean()
 
 void Project::setAutosaveInterval(int seconds)
 {
-    m_autosaveTimer.setInterval(qBound(10, seconds, 3600) * 1000);
+    // setInterval restarts a running timer: only when it really changes.
+    const int ms = qBound(10, seconds, 3600) * 1000;
+    if (m_autosaveTimer.interval() != ms)
+        m_autosaveTimer.setInterval(ms);
 }
 
 void Project::setVersions(bool enabled, int minutes, int keep)
 {
     m_keepVersions = qBound(1, keep, 500);
+    // The same settings again keep the running timer's phase; restarting it
+    // on every preference change could keep versions from ever saving.
+    const int ms = qBound(1, minutes, 240) * 60'000;
+    if (enabled == m_versionTimer.isActive() && (!enabled || m_versionTimer.interval() == ms))
+        return;
     disconnect(&m_versionTimer, nullptr, this, nullptr);
     m_versionTimer.stop();
     if (!enabled)
         return;
-    m_versionTimer.setInterval(qBound(1, minutes, 240) * 60'000);
+    m_versionTimer.setInterval(ms);
     connect(&m_versionTimer, &QTimer::timeout, this, &Project::saveVersion);
     m_versionTimer.start();
 }
@@ -772,7 +837,9 @@ void Project::saveVersion()
     if (!m_pendingSince.isValid())
         m_pendingSince.start();
     const bool forced = m_pendingSince.elapsed() >= m_versionTimer.interval();
-    if (busy && !forced) {
+    // An auto-save still writing: try again in a moment rather than wait
+    // for it on the GUI thread.
+    if ((busy && !forced) || m_background.isRunning()) {
         if (!m_retryTimer.isActive())
             m_retryTimer.start();
         return;
@@ -783,10 +850,34 @@ void Project::saveVersion()
     const QString name = QString("%1-%2.a1edit").arg(info.completeBaseName(),
                                                    QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss"));
     // The version and its backup are serialized, written and pruned on a
-    // pool thread, after any auto-save still writing.
-    m_background.waitForFinished();
+    // pool thread; with Save Project on, the project file is written there
+    // too, from the same copy, and marked clean once it's on disk (if
+    // nothing changed meanwhile).
+    const QString projectPath = m_autosaveProject ? m_path : QString();
+    const int generation = m_cleanGeneration;
+    const int undoIndex = m_timeline->undoStack()->index();
+    const quint64 mediaEdits = m_mediaEdits;
+    QPointer<Project> self(this);
     runInBackground([doc = document(), folderPath = versionsFolder(), backupFolder = m_backupFolder,
-                     base = info.completeBaseName(), name, keep = m_keepVersions] {
+                     base = info.completeBaseName(), name, keep = m_keepVersions, projectPath, generation, undoIndex, mediaEdits, self] {
+        if (!projectPath.isEmpty()) {
+            QString error;
+            const bool saved = writeFile(projectPath, doc, &error);
+            QMetaObject::invokeMethod(qApp, [self, saved, error, projectPath, generation, undoIndex, mediaEdits] {
+                if (!self)
+                    return;
+                if (!saved) {
+                    emit self->message(tr("Couldn't save %1: %2").arg(QFileInfo(projectPath).fileName(), error));
+                    return;
+                }
+                // Clean only if what was written is still what's open.
+                if (self->m_path == projectPath && self->m_cleanGeneration == generation
+                    && self->m_timeline->undoStack()->index() == undoIndex && self->m_mediaEdits == mediaEdits) {
+                    self->markClean();
+                    emit self->opened(projectPath);
+                }
+            }, Qt::QueuedConnection);
+        }
         QDir folder(folderPath);
         folder.mkpath(".");
         QString error;
@@ -803,8 +894,6 @@ void Project::saveVersion()
                 QFile::remove(old[i].absoluteFilePath());
         }
     });
-    if (m_autosaveProject)
-        save();
 }
 
 // Folders that hold mounted volumes on this system.

@@ -5,6 +5,7 @@
 #include "compositor.h"
 
 #include "effects.h"
+#include "parallel.h"
 #include "timeline.h"
 
 #include <QCoreApplication>
@@ -19,6 +20,8 @@
 #include <QJsonObject>
 #include <QPainter>
 #include <QUrl>
+#include <QUrlQuery>
+#include <QPointer>
 #include <QDesktopServices>
 #include <QRegularExpression>
 #include <QUrl>
@@ -32,6 +35,8 @@ PresetLibrary::PresetLibrary(Timeline *timeline, const QString &directory, QObje
       m_directory(!directory.isEmpty() ? directory
                   : apppaths::writable(QStandardPaths::GenericDataLocation) + "/a1edit")
 {
+    // A change made here lists the templates afresh at the next read.
+    connect(this, &PresetLibrary::changed, this, [this] { m_templatesRead.invalidate(); });
 }
 
 QString PresetLibrary::presetDir() const { return m_directory + "/presets"; }
@@ -384,6 +389,11 @@ QVariantList PresetLibrary::presets() const
 
 QVariantList PresetLibrary::templates() const
 {
+    // Bound by the panels and read on every change: the list made in the
+    // last two seconds stands (files added outside show up after that),
+    // and each template file is parsed again only when it changed.
+    if (m_templatesRead.isValid() && m_templatesRead.elapsed() < 2000)
+        return m_templates;
     QVariantList list;
     QStringList directories{QStringLiteral(":/templates"), templateDir()};
     const QStringList folders = templateFolders();
@@ -409,24 +419,35 @@ QVariantList PresetLibrary::templates() const
             level = next;
         }
         for (const QString &path : std::as_const(files)) {
-            const QJsonObject json = readJson(path);
-            if (local && json.value("layers").toArray().isEmpty())
-                continue;
-            QStringList keywords;
-            for (const QJsonValue k : json.value("keywords").toArray())
-                keywords.append(k.toString());
-            const bool builtIn = path.startsWith(":");
-            list.append(QVariantMap{{"name", json.value("name").toString(QFileInfo(path).completeBaseName())},
-                                    {"path", path}, {"builtIn", builtIn},
-                                    {"description", json.value("description").toString()},
-                                    {"seconds", json.value("seconds").toDouble(5)},
-                                    {"keywords", keywords},
-                                    // Sort by Date and Type: when it was saved, and where it lives.
-                                    {"modified", builtIn ? 0.0 : double(QFileInfo(path).lastModified().toMSecsSinceEpoch())},
-                                    {"type", builtIn ? 0 : local ? 2 : 1},
-                                    {"folder", local ? directory : QString()}});
+            const QFileInfo info(path);
+            const qint64 size = info.size(), modified = info.lastModified().toMSecsSinceEpoch();
+            const QString key = path + u'\n' + (local ? directory : QString());
+            TemplateEntry &known = m_templateEntries[key];
+            if (known.size != size || known.modified != modified) {
+                known = TemplateEntry{size, modified, {}};
+                const QJsonObject json = readJson(path);
+                if (local && json.value("layers").toArray().isEmpty())
+                    continue;
+                QStringList keywords;
+                for (const QJsonValue k : json.value("keywords").toArray())
+                    keywords.append(k.toString());
+                const bool builtIn = path.startsWith(":");
+                known.entry = QVariantMap{{"name", json.value("name").toString(info.completeBaseName())},
+                                          {"path", path}, {"builtIn", builtIn},
+                                          {"description", json.value("description").toString()},
+                                          {"seconds", json.value("seconds").toDouble(5)},
+                                          {"keywords", keywords},
+                                          // Sort by Date and Type: when it was saved, and where it lives.
+                                          {"modified", builtIn ? 0.0 : double(modified)},
+                                          {"type", builtIn ? 0 : local ? 2 : 1},
+                                          {"folder", local ? directory : QString()}};
+            }
+            if (!known.entry.isEmpty())
+                list.append(known.entry);
         }
     }
+    m_templates = list;
+    m_templatesRead.start();
     return list;
 }
 
@@ -677,22 +698,14 @@ int PresetLibrary::insertTemplate(const QString &path, qint64 frame)
                                   {{"template", json.value("name").toString(QFileInfo(path).completeBaseName())}});
 }
 
-QString PresetLibrary::templateThumbnail(const QString &path, double point)
+// The template's graphic at `point` (0..1 of its length, -1 two thirds in)
+// on a sequence of this shape, saved to `file`. Any thread.
+static QImage renderTemplateThumb(const QString &path, double point, int width, int height, int fpsNum, int fpsDen, QSize size,
+                                  const QString &file)
 {
-    const QFileInfo info(path);
-    if (!info.exists())
-        return {};
-    const TimelineState &sequence = m_timeline->state();
-    const QSize size = QSize(std::max(16, sequence.width), std::max(16, sequence.height)).scaled(320, 180, Qt::KeepAspectRatio);
-    const QString dir = apppaths::writable(QStandardPaths::GenericCacheLocation) + "/a1edit/template-thumbs";
-    const QString key = QString::number(qHash(path + "|" + info.lastModified().toString(Qt::ISODateWithMs) + "|"
-                                              + QString::number(size.width()) + "x" + QString::number(size.height())
-                                              + (point >= 0 ? "@" + QString::number(std::clamp(point, 0.0, 1.0), 'f', 3) : QString())), 16);
-    const QString file = dir + "/" + key + ".png";
-    if (QFileInfo::exists(file))
-        return QUrl::fromLocalFile(file).toString();
-    const QJsonObject json = readJson(path);
-    const double fps = sequence.fps() > 0 ? sequence.fps() : 30;
+    QFile in(path);
+    const QJsonObject json = in.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(in.readAll()).object() : QJsonObject();
+    const double fps = fpsDen > 0 && fpsNum > 0 ? double(fpsNum) / fpsDen : 30;
     const qint64 frames = std::max<qint64>(1, std::llround(json.value("seconds").toDouble(5) * fps));
     QJsonArray layers = json.value("layers").toArray();
     if (json.value("keySeconds").toBool())
@@ -700,10 +713,10 @@ QString PresetLibrary::templateThumbnail(const QString &path, double point)
     // The graphic alone on a sequence of the same shape, two thirds in
     // (after most templates have animated on, before they leave).
     TimelineState state = TimelineState::makeDefault(1, 0);
-    state.width = sequence.width;
-    state.height = sequence.height;
-    state.fpsNum = sequence.fpsNum;
-    state.fpsDen = sequence.fpsDen;
+    state.width = width;
+    state.height = height;
+    state.fpsNum = fpsNum;
+    state.fpsDen = fpsDen;
     const int id = state.placeTitle(0, 0, frames, QString());
     Clip *clip = state.find(id);
     if (!clip)
@@ -718,10 +731,78 @@ QString PresetLibrary::templateThumbnail(const QString &path, double point)
     Compositor compositor(RenderOptions{false});
     const qint64 frame = point >= 0 ? std::min(frames - 1, qint64(std::clamp(point, 0.0, 1.0) * frames)) : frames * 2 / 3;
     const QImage graphic = Compositor::flatten(compositor.layers(state, frame, double(size.width()) / std::max(1, state.width)), size);
-    QDir().mkpath(dir);
-    if (graphic.isNull() || !graphic.save(file))
+    if (!graphic.isNull()) {
+        QDir().mkpath(QFileInfo(file).absolutePath());
+        graphic.save(file);
+    }
+    return graphic;
+}
+
+QString PresetLibrary::templateThumbnail(const QString &path, double point)
+{
+    const QFileInfo info(path);
+    if (!info.exists())
         return {};
-    return QUrl::fromLocalFile(file).toString();
+    const TimelineState &sequence = m_timeline->state();
+    const QSize size = QSize(std::max(16, sequence.width), std::max(16, sequence.height)).scaled(320, 180, Qt::KeepAspectRatio);
+    const QString dir = apppaths::writable(QStandardPaths::GenericCacheLocation) + "/a1edit/template-thumbs";
+    const QString key = QString::number(qHash(path + "|" + info.lastModified().toString(Qt::ISODateWithMs) + "|"
+                                              + QString::number(size.width()) + "x" + QString::number(size.height())
+                                              + (point >= 0 ? "@" + QString::number(std::clamp(point, 0.0, 1.0), 'f', 3) : QString())), 16);
+    const QString file = dir + "/" + key + ".png";
+    if (QFileInfo::exists(file))
+        return QUrl::fromLocalFile(file).toString();
+    // Not made yet: drawn on a worker by the templthumb provider (a whole
+    // compositor render and a PNG per card and per hover step was on the
+    // GUI thread here), which saves it for next time.
+    QUrlQuery query;
+    query.addQueryItem("path", path);
+    query.addQueryItem("point", QString::number(point));
+    query.addQueryItem("w", QString::number(sequence.width));
+    query.addQueryItem("h", QString::number(sequence.height));
+    query.addQueryItem("num", QString::number(sequence.fpsNum));
+    query.addQueryItem("den", QString::number(sequence.fpsDen));
+    query.addQueryItem("sw", QString::number(size.width()));
+    query.addQueryItem("sh", QString::number(size.height()));
+    query.addQueryItem("file", file);
+    return "image://templthumb/" + QString::fromLatin1(QUrl::toPercentEncoding(query.toString(QUrl::FullyEncoded)));
+}
+
+namespace {
+class TemplateThumbResponse : public QQuickImageResponse {
+public:
+    explicit TemplateThumbResponse(const QString &id)
+    {
+        const QUrlQuery query(QUrl::fromPercentEncoding(id.toLatin1()));
+        auto value = [&](const char *key) { return query.queryItemValue(QLatin1String(key), QUrl::FullyDecoded); };
+        const QString path = value("path"), file = value("file");
+        const double point = value("point").toDouble();
+        const int width = std::max(16, value("w").toInt()), height = std::max(16, value("h").toInt());
+        const int num = value("num").toInt(), den = value("den").toInt();
+        const QSize size(std::max(16, value("sw").toInt()), std::max(9, value("sh").toInt()));
+        QPointer<TemplateThumbResponse> self(this);
+        backgroundPool()->start([self, path, point, width, height, num, den, size, file] {
+            becomeBackgroundThread();
+            const QImage image = QFileInfo::exists(file) ? QImage(file)
+                                                         : renderTemplateThumb(path, point, width, height, num, den, size, file);
+            QMetaObject::invokeMethod(qApp, [self, image] {
+                if (!self)
+                    return;
+                self->m_image = image;
+                emit self->finished();
+            }, Qt::QueuedConnection);
+        });
+    }
+    QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
+
+private:
+    QImage m_image;
+};
+}
+
+QQuickImageResponse *TemplateThumbProvider::requestImageResponse(const QString &id, const QSize &)
+{
+    return new TemplateThumbResponse(id);
 }
 
 bool PresetLibrary::setTemplateKeywords(const QString &path, const QStringList &keywords)

@@ -836,15 +836,43 @@ bool ClipOps::markAudioLater(const QVariantList &ids, const QString &op, const Q
 
 QVariantList ClipOps::levelHistogram(const QVariantList &ids)
 {
+    // Each clip's counts are kept (by file, range, channels and rate), and
+    // the ones not known yet are read side by side: the Audio Process dialog
+    // asks again on every selection change, and decoded every clip each time.
     const TimelineState &state = m_timeline->state();
-    std::vector<qint64> counts(201, 0);
+    auto keyOf = [&](const Clip &clip) {
+        return QStringLiteral("%1|%2|%3|%4|%5|%6").arg(clip.path).arg(clip.in).arg(clip.duration).arg(clip.channels).arg(clip.speed)
+            .arg(state.sampleRate());
+    };
+    QVector<Clip> missing;
+    QStringList keys;
     for (const QVariant &v : ids) {
         const Clip *clip = state.find(v.toInt());
         if (!clip || clip->video || clip->kind != "media")
             continue;
-        int64_t before = 0, body = 0;
-        for (float sample : readClip(state, *clip, 0, &before, &body))
-            ++counts[size_t(std::min(200, int(std::abs(sample) * 200)))];
+        const QString key = keyOf(*clip);
+        keys.append(key);
+        if (!m_histograms.contains(key) && std::none_of(missing.cbegin(), missing.cend(), [&](const Clip &c) { return keyOf(c) == key; }))
+            missing.append(*clip);
+    }
+    if (!missing.isEmpty()) {
+        const QList<std::vector<qint64>> counted = QtConcurrent::blockingMapped<QList<std::vector<qint64>>>(missing, [state](const Clip &clip) {
+            std::vector<qint64> counts(201, 0);
+            int64_t before = 0, body = 0;
+            for (float sample : readClip(state, clip, 0, &before, &body))
+                ++counts[size_t(std::min(200, int(std::abs(sample) * 200)))];
+            return counts;
+        });
+        if (m_histograms.size() > 256)
+            m_histograms.clear();
+        for (int i = 0; i < missing.size(); ++i)
+            m_histograms.insert(keyOf(missing[i]), counted[i]);
+    }
+    std::vector<qint64> counts(201, 0);
+    for (const QString &key : std::as_const(keys)) {
+        const std::vector<qint64> one = m_histograms.value(key);
+        for (size_t i = 0; i < one.size() && i < counts.size(); ++i)
+            counts[i] += one[i];
     }
     QVariantList list;
     for (qint64 c : counts)

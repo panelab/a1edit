@@ -40,6 +40,12 @@ public:
     QString recoveryTime() const;
 
     Q_INVOKABLE bool save(const QString &path = {});
+    // Ctrl+S without the wait: the copy of the project is serialized and
+    // written on a pool thread; saveFinished says how it went (save()'s
+    // messages, opened and the clean state follow then). Falls back to
+    // save() while another write is still running. Use save() where the
+    // next step needs the file on disk (quitting).
+    Q_INVOKABLE void saveInBackground(const QString &path = {});
     Q_INVOKABLE bool saveCopy(const QString &path);
     Q_INVOKABLE bool open(const QString &path);
     Q_INVOKABLE void newProject();
@@ -164,6 +170,7 @@ signals:
     void recoveryChanged();
     void message(const QString &text);
     void opened(const QString &path);
+    void saveFinished(bool ok, const QString &path);
     // Opening hit trouble: the file didn't read, or media is offline.
     // QML shows the Project Load Error dialog when Preferences asks for it.
     void loadProblems(const QString &heading, const QStringList &details, bool offline);
@@ -188,6 +195,7 @@ private:
     QTimer m_autosaveTimer;
     std::unique_ptr<QLockFile> m_lock;
     QTimer m_versionTimer;
+    quint64 m_mediaEdits = 0; // counts changes outside the undo stack
     // Versions wait while I'm working (typing, dragging, playing) and are
     // written once things go quiet, or anyway when a whole further interval
     // has passed waiting.

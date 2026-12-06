@@ -35,7 +35,12 @@ struct MediaInfo {
     double fps() const { return fpsDen ? double(fpsNum) / fpsDen : 0; }
     QString summary() const;
 
+    // Kept per file (path, size, modification time) and answered again
+    // without opening it while those and the interpretations hold.
     static MediaInfo probe(const QString &path);
+    // Every kept probe goes (a file changed in a way its size and time
+    // don't show, such as Source Settings).
+    static void forgetProbes();
     // Display sizes of everything probed so far; proxies borrow them so a
     // smaller proxy still fills the frame like its original.
     static QSize knownDisplaySize(const QString &path);
@@ -76,6 +81,11 @@ struct MediaInfo {
     // empty uses the file's alpha as it is. Decoders opened after read it.
     static void setInterpretedAlpha(const QString &path, const QString &mode);
     static QString interpretedAlpha(const QString &path);
+
+private:
+    static MediaInfo probeFile(const QString &path); // probe() without the cache
+
+public:
 
     // Bits per sample of the picture, and its HDR transfer: "" for SDR,
     // "PQ" (SMPTE ST 2084) or "HLG". HDR is tone-mapped to the Rec. 709

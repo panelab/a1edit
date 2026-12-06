@@ -1,5 +1,6 @@
 #include "hdrsoft.h"
 #include "exporter.h"
+#include "parallel.h"
 #include "colorlut.h"
 #include "apppaths.h"
 #include "previewcache.h"
@@ -35,6 +36,7 @@ class QOffscreenSurface;
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPointer>
+#include <atomic>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QDirIterator>
@@ -296,9 +298,26 @@ const std::vector<Field> &fields()
 
 }
 
+namespace {
+// Set once the encoder list (ffmpeg -encoders, and the GPU encoder trials)
+// is known; until then the interface lists no presets rather than wait.
+std::atomic<bool> g_presetsKnown{false};
+}
+
 Exporter::Exporter(QObject *parent)
     : QObject(parent)
 {
+    // Finding out which encoders this ffmpeg and GPU can use takes a moment:
+    // on a worker while the window loads; `presets` follows when it's known.
+    QPointer<Exporter> self(this);
+    processPool()->start([self] {
+        availablePresets();
+        g_presetsKnown = true;
+        QMetaObject::invokeMethod(qApp, [self] {
+            if (self)
+                emit self->presetsChanged();
+        }, Qt::QueuedConnection);
+    });
 }
 
 Exporter::~Exporter()
@@ -938,6 +957,8 @@ QString Exporter::summary(const QString &presetId, const QVariantMap &map, doubl
 QVariantList Exporter::presets() const
 {
     QVariantList list;
+    if (!g_presetsKnown)
+        return list; // presetsChanged follows (never wait on ffmpeg here)
     for (const Preset &preset : availablePresets())
         list.append(QVariantMap{{"id", preset.id}, {"label", preset.label}, {"extension", preset.extension},
                                 {"hardware", preset.hardware}, {"kind", preset.kind}, {"group", preset.group}});
@@ -3237,8 +3258,25 @@ void Exporter::queueEnded()
             int copied = 0;
             for (const QString &path : outputs) {
                 const QString target = folder + "/" + QFileInfo(path).fileName();
-                QFile::remove(target);
-                copied += QFile::copy(path, target) ? 1 : 0;
+                // Already there (the copy folder is the export's own): removing
+                // the "old copy" would delete the export itself.
+                const QString source = QFileInfo(path).canonicalFilePath();
+                if (!source.isEmpty() && source == QFileInfo(target).canonicalFilePath()) {
+                    ++copied;
+                    continue;
+                }
+                // Copied under a temporary name, then swapped in: an older copy
+                // goes only once the new one is whole.
+                const QString partial = target + ".part";
+                QFile::remove(partial);
+                if (QFile::copy(path, partial)) {
+                    QFile::remove(target);
+                    if (QFile::rename(partial, target)) {
+                        ++copied;
+                        continue;
+                    }
+                }
+                QFile::remove(partial);
             }
             QMetaObject::invokeMethod(self, [self, copied, total = outputs.size(), folder] {
                 if (self)
@@ -3419,6 +3457,39 @@ void Exporter::renderPreview(qint64 frame, const QVariantMap &map)
         QMetaObject::invokeMethod(self, [self, file, serial] {
             if (self && serial == self->m_previewSerial)
                 emit self->previewReady(QUrl::fromLocalFile(file).toString());
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Exporter::exportFrameLater(qint64 frame, const QString &path, const QString &presetId)
+{
+    // Export Frame's render and encode on a worker; frameExported when done.
+    const TimelineState *state = m_scene.find(m_scene.root);
+    const Preset preset = presetById(presetId);
+    if (!state || state->duration() <= 0 || preset.kind != "image") {
+        emit frameExported(false, path, tr("Nothing to export."));
+        return;
+    }
+    frame = qBound<qint64>(0, frame, state->duration() - 1);
+    QPointer<Exporter> self(this);
+    QThreadPool::globalInstance()->start([self, scene = m_scene, frame, path, presetId, extension = preset.extension, options = m_options] {
+        QTemporaryDir folder;
+        QString error;
+        Settings s;
+        s.quality = "best";
+        s.captions = "keep";
+        s.metadata = "none";
+        bool ok = folder.isValid()
+                  && run(scene, frame, frame + 1, folder.filePath("frame." + extension), presetId, [](double) { return true; }, &error,
+                         false, options, nullptr, s);
+        if (ok) {
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile::remove(path);
+            ok = QFile::copy(folder.filePath("frame/frame_00001." + extension), path);
+        }
+        QMetaObject::invokeMethod(qApp, [self, ok, path, error] {
+            if (self)
+                emit self->frameExported(ok, path, error);
         }, Qt::QueuedConnection);
     });
 }

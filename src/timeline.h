@@ -7,12 +7,14 @@
 #include <QColor>
 #include <QJsonArray>
 #include <QElapsedTimer>
+#include <QImage>
 #include <QUndoStack>
 #include <atomic>
 #include <functional>
 #include <memory>
 
 class MediaPool;
+class Compositor;
 
 struct SequenceEntry {
     int id = 0;
@@ -578,6 +580,8 @@ public:
     Q_INVOKABLE double captureNoiseProfile(int id, int index);
     // Sets each clip's volume so it plays at `target` LUFS; returns how many.
     Q_INVOKABLE int matchLoudness(const QVariantList &ids, double target);
+    // The same, measured on a worker; loudnessMatched(count) when applied.
+    Q_INVOKABLE void matchLoudnessLater(const QVariantList &ids, double target);
     // Music and ambience dip under dialogue: volume keyframes `reduceDb`
     // down wherever a dialogue clip plays, fading over `fadeFrames`.
     // Essential Sound's Duration > Remix: makes a music clip `frames` long
@@ -1401,6 +1405,7 @@ signals:
     void readOnlyChanged();
     void maskTracked(int id, int frames);
     void loudnessMeasured(int id, double lufs);
+    void loudnessMatched(int count);
     // The first clip in an empty sequence differs from its settings (and
     // Preferences asks to be told): QML offers to change the sequence.
     void clipMismatch(const QString &name, int width, int height, int fpsNum, int fpsDen);
@@ -1430,7 +1435,8 @@ private:
     // Auto Ducking: the ducked clips' dips drawn again on `next` (inside
     // edit()); loudness a sensitivity needs that isn't measured yet is
     // measured on a worker, then an "Update Ducking" edit draws it.
-    void updateAutoDuck(TimelineState &next);
+    // False when no clip ducks (nothing could have changed).
+    bool updateAutoDuck(TimelineState &next);
     void measureForDuck(const QVector<Clip> &clips, double thresholdDb);
     bool m_measuringDuck = false;
     bool m_forceDuck = false;    // the next edit draws ducking even if nothing else changed
@@ -1514,6 +1520,12 @@ private:
         bool showCaptions = false, audioUnits = false;
         int activeCaptionTrack = -2;
         QVariantList markers, captions, textStyles, captionTracks, captionStyles;
+        // What the caption lists were built from.
+        QVector<Caption> captionsKey;
+        QVector<CaptionTrack> captionTracksKey;
+        QVector<CaptionStyle> captionStylesKey;
+        int captionTrackKey = -2;
+        QString formatKey;
         bool valid = false;
     } m_announced;
     QVariantList m_announcedSequences;
@@ -1525,6 +1537,41 @@ private:
     int m_gestureDepth = 0;
     int m_gestureSerial = 0;
     QSet<int> m_selection;
+    mutable QVariantList m_selectionList; // selection(), in clip order
+    // Bumped by any signal that may change what the panels show.
+    quint64 m_revision = 0;
+    bool anyAnimated(const QVariantList &ids) const;
+    int rowOfTrack(int track) const; // m_state.displayRow, cached
+    mutable QVector<Track> m_rowOfTrackKey;
+    mutable QVector<int> m_rowOfTrack;
+    // transitionPreview's renderer and the sides it drew, per frame, for
+    // this revision.
+    mutable std::shared_ptr<Compositor> m_previewCompositor;
+    mutable QHash<QString, QPair<QImage, QImage>> m_transitionSides;
+    mutable quint64 m_transitionSidesRevision = 0;
+    int applyLoudnessMatch(const QHash<int, double> &measured, double target);
+    QStringList clipPartTexts(int id, qint64 frame) const;
+    struct PropertiesMemo {
+        quint64 revision = ~quint64(0);
+        qint64 frame = 0;
+        QVariantList ids;
+        QString key;
+    };
+    mutable PropertiesMemo m_propertiesMemo;
+    struct PartsMemo {
+        quint64 revision;
+        int id;
+        qint64 frame;
+        QStringList texts;
+    };
+    mutable QVector<PartsMemo> m_partsMemo;
+    // tracks(), and what it was made from.
+    mutable QVariantList m_tracksCache;
+    mutable QVector<Track> m_tracksKey;
+    mutable QVector<bool> m_tracksUsed;
+    mutable int m_tracksRate = 0;
+    mutable bool m_tracksCacheValid = false;
+    mutable bool m_selectionListValid = false;
     QVector<QSet<int>> m_selectionUndo, m_selectionRedo;
     QElapsedTimer m_selectionPushed;
     bool m_restoringSelection = false;

@@ -1,4 +1,5 @@
 #include "mediapool.h"
+#include "parallel.h"
 
 #include <QJSValue>
 
@@ -33,10 +34,34 @@
 MediaPool::MediaPool(QObject *parent)
     : QAbstractListModel(parent)
 {
-    connect(this, &QAbstractItemModel::rowsInserted, this, &MediaPool::updateOffline);
+    // The offline set follows the rows a change touched (a scan of every
+    // item per change made an import of n files O(n^2)); removals and
+    // resets rebuild it.
+    connect(this, &QAbstractItemModel::rowsInserted, this, [this](const QModelIndex &, int first, int last) { updateOfflineRows(first, last); });
     connect(this, &QAbstractItemModel::rowsRemoved, this, &MediaPool::updateOffline);
     connect(this, &QAbstractItemModel::modelReset, this, &MediaPool::updateOffline);
-    connect(this, &QAbstractItemModel::dataChanged, this, &MediaPool::updateOffline);
+    connect(this, &QAbstractItemModel::dataChanged, this,
+            [this](const QModelIndex &from, const QModelIndex &to) { updateOfflineRows(from.row(), to.row()); });
+}
+
+void MediaPool::updateOfflineRows(int first, int last)
+{
+    bool moved = false;
+    for (int row = qMax(0, first); row <= last && row < m_items.size(); ++row) {
+        const MediaInfo &info = m_items[row].info;
+        const bool offline = !info.valid || m_forcedOffline.contains(info.path);
+        if (offline != m_offlineSet.contains(info.path)) {
+            if (offline)
+                m_offlineSet.insert(info.path);
+            else
+                m_offlineSet.remove(info.path);
+            moved = true;
+        }
+    }
+    if (moved) {
+        ++m_offlineRevision;
+        emit offlineChanged();
+    }
 }
 
 void MediaPool::updateOffline()
@@ -122,16 +147,23 @@ QString MediaPool::formatDuration(qint64 us, double fps)
 
 int MediaPool::rowOf(const QString &path) const
 {
-    // Views and the renderers ask for files by path all the time: a found
-    // row is remembered, and checked on use since rows move and relink.
-    if (const auto it = m_rowCache.constFind(path); it != m_rowCache.cend() && *it < m_items.size()
-                                                     && m_items[*it].info.path == path)
-        return *it;
-    for (int i = 0; i < m_items.size(); ++i)
-        if (m_items[i].info.path == path) {
-            m_rowCache.insert(path, i);
-            return i;
-        }
+    // Views and the renderers ask for files by path all the time, and every
+    // file of an import asks first whether it's already in: an index of
+    // every row, built again (one pass) after rows go or paths change, and
+    // checked on use. A path it doesn't hold isn't in the pool.
+    if (!m_rowsIndexed) {
+        m_rowCache.clear();
+        m_rowCache.reserve(m_items.size());
+        for (int i = 0; i < m_items.size(); ++i)
+            m_rowCache.insert(m_items[i].info.path, i);
+        m_rowsIndexed = true;
+    }
+    if (const auto it = m_rowCache.constFind(path); it != m_rowCache.cend()) {
+        if (*it < m_items.size() && m_items[*it].info.path == path)
+            return *it;
+        m_rowsIndexed = false; // out of date after all: once more, from scratch
+        return rowOf(path);
+    }
     return -1;
 }
 
@@ -169,6 +201,7 @@ void MediaPool::add(const MediaInfo &info)
     }
     beginInsertRows({}, m_items.size(), m_items.size());
     m_items.append(Item{info});
+    m_rowCache.insert(info.path, int(m_items.size()) - 1);
     endInsertRows();
     emit countChanged();
     bump();
@@ -190,6 +223,7 @@ void MediaPool::load(const QStringList &paths, const QHash<QString, QPair<qint64
         } else {
             row = int(m_items.size());
             m_items.append(Item{infos[i]});
+            m_rowCache.insert(infos[i].path, row);
         }
         const auto mark = marks.value(paths[i], {-1, -1});
         m_items[row].inUs = mark.first;
@@ -205,6 +239,7 @@ void MediaPool::clear()
     beginResetModel();
     m_items.clear();
     m_rowCache.clear();
+    m_rowsIndexed = true;
     m_subclips.clear();
     m_forcedOffline.clear();
     m_hidden.clear();
@@ -277,7 +312,7 @@ void MediaPool::importCard(const QString &root, int bin)
     ++m_pending;
     emit pendingChanged();
     QPointer<MediaPool> self(this);
-    QThreadPool::globalInstance()->start([self, root, bin] {
+    ioPool()->start([self, root, bin] {
         const QVector<cards::Clip> clips = cards::scan(root);
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, root, bin, clips] {
             if (!self)
@@ -312,7 +347,9 @@ void MediaPool::importCardClips(const QString &root, int bin, const QVector<card
         ++m_pending;
         emit pendingChanged();
         QPointer<MediaPool> self(this);
-        QThreadPool::globalInstance()->start([self, clip, output, out, bin] {
+        // Joins wait on ffmpeg: two at a time (processPool), not one per clip
+        // of the card on the global pool.
+        processPool()->start([self, clip, output, out, bin] {
             // Joined before and nothing newer since: used as it is.
             bool fresh = QFileInfo(output).exists();
             QStringList sources = clip.video;
@@ -362,15 +399,31 @@ void MediaPool::importCardClips(const QString &root, int bin, const QVector<card
 void MediaPool::importFiles(const QVariantList &pathsOrUrls, int bin, int sequence)
 {
     const bool asSequence = sequence < 0 ? m_importSequence : sequence > 0;
-    QStringList paths;
+    // One QFileInfo per dropped path (each was statted three or four times).
+    QVector<QFileInfo> dropped;
+    dropped.reserve(pathsOrUrls.size());
     for (const QVariant &value : pathsOrUrls) {
         const QString text = value.toString();
         const QUrl url = value.toUrl();
-        QString path = url.isLocalFile() ? url.toLocalFile() : text.startsWith("file:") ? QUrl(text).toLocalFile() : text;
-        path = QFileInfo(path).absoluteFilePath();
+        dropped.append(QFileInfo(url.isLocalFile() ? url.toLocalFile() : text.startsWith("file:") ? QUrl(text).toLocalFile() : text));
+    }
+    // Image Sequence: every dropped still's run, each folder listed once
+    // (a listing and a regex pass over it per still made 500 stills slow).
+    QHash<QString, QString> runOf;
+    if (asSequence) {
+        QStringList stills;
+        for (const QFileInfo &info : std::as_const(dropped))
+            if (!info.isDir())
+                stills.append(info.absoluteFilePath());
+        runOf = imageseq::patternsFor(stills);
+    }
+    QStringList paths;
+    QSet<QString> queued;
+    for (const QFileInfo &droppedInfo : std::as_const(dropped)) {
+        QString path = droppedInfo.absoluteFilePath();
         if (path.isEmpty() || rowOf(path) >= 0 || m_inFlight.contains(path))
             continue;
-        if (QFileInfo(path).isDir()) {
+        if (droppedInfo.isDir()) {
             // A camera card comes in as its clips, folder import or not.
             if (const QString root = cards::cardRoot(path); !root.isEmpty()) {
                 importCard(root, newBin(QFileInfo(root).fileName(), bin));
@@ -406,14 +459,14 @@ void MediaPool::importFiles(const QVariantList &pathsOrUrls, int bin, int sequen
         }
         // Image Sequence: a numbered still brings in its whole run, once.
         if (asSequence)
-            if (const QString pattern = imageseq::patternFor(path); !pattern.isEmpty()) {
-                if (rowOf(pattern) >= 0 || m_inFlight.contains(pattern) || paths.contains(pattern))
+            if (const QString pattern = runOf.value(path); !pattern.isEmpty()) {
+                if (rowOf(pattern) >= 0 || m_inFlight.contains(pattern) || queued.contains(pattern))
                     continue;
                 path = pattern;
             }
         // A PSD with layers asks how to come in (Import Layered File), when
         // there's a window to ask in; otherwise its flattened picture does.
-        if (QFileInfo(path).suffix().compare("psd", Qt::CaseInsensitive) == 0
+        if (droppedInfo.suffix().compare("psd", Qt::CaseInsensitive) == 0
             && isSignalConnected(QMetaMethod::fromSignal(&MediaPool::layeredFileImport)) && psd::layerCount(path) > 1) {
             emit layeredFileImport(path, bin);
             continue;
@@ -421,36 +474,95 @@ void MediaPool::importFiles(const QVariantList &pathsOrUrls, int bin, int sequen
         if (bin)
             m_arrivingBin.insert(path, bin);
         paths.append(path);
+        queued.insert(path);
     }
     for (const QString &path : paths) {
         m_inFlight.insert(path);
         ++m_pending;
         QPointer<MediaPool> self(this);
-        QThreadPool::globalInstance()->start([self, path] {
+        // Probes have threads of their own (ioPool): in the global pool
+        // they queued behind card joins and caption extraction.
+        ioPool()->start([self, path] {
             const MediaInfo info = MediaInfo::probe(path);
             if (!self)
                 return;
             QMetaObject::invokeMethod(self, [self, info] {
-                if (!self)
-                    return;
-                self->m_inFlight.remove(info.path);
-                --self->m_pending;
-                emit self->pendingChanged();
-                if (!info.valid) {
-                    self->m_arrivingBin.remove(info.path);
-                    emit self->message(info.error);
-                    return;
-                }
-                self->add(info);
-                if (const int target = self->m_arrivingBin.take(info.path))
-                    self->moveToBin({info.path}, target);
-                emit self->edited();
-                emit self->imported({info.path});
+                if (self)
+                    self->arrive(info);
             }, Qt::QueuedConnection);
         });
     }
     if (!paths.isEmpty())
         emit pendingChanged();
+}
+
+// A probed file: kept with the others that come in within the next moment
+// and added with them, so a big import is a few inserts and one `imported`,
+// not four signals (and every listener and view) per file. The last one
+// of an import goes in at once, so pending() reaching 0 means it's all in.
+void MediaPool::arrive(const MediaInfo &info)
+{
+    m_inFlight.remove(info.path);
+    --m_pending;
+    if (!info.valid) {
+        m_arrivingBin.remove(info.path);
+        emit message(info.error);
+    } else {
+        m_arrived.append(info);
+    }
+    if (m_pending <= 0) {
+        flushArrived();
+        return;
+    }
+    if (!m_arriveTimer) {
+        m_arriveTimer = new QTimer(this);
+        m_arriveTimer->setSingleShot(true);
+        m_arriveTimer->setInterval(80);
+        connect(m_arriveTimer, &QTimer::timeout, this, &MediaPool::flushArrived);
+    }
+    if (!m_arriveTimer->isActive())
+        m_arriveTimer->start();
+}
+
+void MediaPool::flushArrived()
+{
+    if (m_arriveTimer)
+        m_arriveTimer->stop();
+    const QVector<MediaInfo> arrived = std::exchange(m_arrived, {});
+    emit pendingChanged();
+    if (arrived.isEmpty())
+        return;
+    QStringList paths;
+    QVector<MediaInfo> fresh;
+    for (const MediaInfo &info : arrived) {
+        paths.append(info.path);
+        if (const int row = rowOf(info.path); row >= 0) {
+            m_items[row].info = info;
+            emit dataChanged(index(row), index(row));
+        } else {
+            fresh.append(info);
+        }
+    }
+    if (!fresh.isEmpty()) {
+        const int first = int(m_items.size());
+        beginInsertRows({}, first, first + int(fresh.size()) - 1);
+        for (const MediaInfo &info : std::as_const(fresh)) {
+            m_items.append(Item{info});
+            m_rowCache.insert(info.path, int(m_items.size()) - 1);
+        }
+        endInsertRows();
+        emit countChanged();
+    }
+    bump();
+    // Each bin's files moved in one go.
+    QMap<int, QStringList> byBin;
+    for (const QString &path : std::as_const(paths))
+        if (const int target = m_arrivingBin.take(path))
+            byBin[target].append(path);
+    for (auto it = byBin.cbegin(); it != byBin.cend(); ++it)
+        moveToBin(it.value(), it.key());
+    emit edited();
+    emit imported(paths);
 }
 
 bool MediaPool::addNow(const QString &path, int bin)
@@ -475,6 +587,7 @@ void MediaPool::remove(const QString &path)
         return;
     beginRemoveRows({}, row, row);
     m_items.removeAt(row);
+    m_rowsIndexed = false; // the rows after it moved up
     endRemoveRows();
     m_binOf.remove(path);
     m_labelOf.remove(path);
@@ -530,10 +643,14 @@ void MediaPool::setGrowingRefresh(bool on, int seconds)
         m_growTimer = new QTimer(this);
         connect(m_growTimer, &QTimer::timeout, this, &MediaPool::refreshGrowing);
     }
+    // The same settings keep the timer's phase (preferences apply often).
+    const int ms = qBound(1, seconds, 3600) * 1000;
+    if (on == m_growTimer->isActive() && (!on || m_growTimer->interval() == ms))
+        return;
     m_growTimer->stop();
     if (!on)
         return;
-    m_growTimer->setInterval(qBound(1, seconds, 3600) * 1000);
+    m_growTimer->setInterval(ms);
     m_growTimer->start();
 }
 
@@ -598,6 +715,10 @@ bool MediaPool::relinkProbed(const QString &from, const MediaInfo &info)
     if (row < 0 || !info.valid)
         return false;
     m_items[row].info = info;
+    if (from != info.path) {
+        m_rowsIndexed = false;
+        updateOffline(); // the old path leaves the offline set
+    }
     m_offlineFiles.remove(from);
     if (m_forcedOffline.remove(from) || m_forcedOffline.remove(info.path))
         publishOffline();

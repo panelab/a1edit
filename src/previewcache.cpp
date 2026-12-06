@@ -38,6 +38,10 @@ PreviewCache::PreviewCache(QObject *parent)
     m_barTimer->setSingleShot(true);
     m_barTimer->setInterval(120);
     connect(m_barTimer, &QTimer::timeout, this, [this] { updateBar(true); });
+    m_revalidateTimer = new QTimer(this);
+    m_revalidateTimer->setSingleShot(true);
+    m_revalidateTimer->setInterval(150);
+    connect(m_revalidateTimer, &QTimer::timeout, this, &PreviewCache::revalidate);
 }
 
 PreviewCache::~PreviewCache()
@@ -75,7 +79,6 @@ void PreviewCache::setFolders(const QString &video, const QString &audio)
     m_all.clear();
     loadIndex();
     revalidate();
-    AudioPreviews::instance()->setScene(m_scene);
 }
 
 // ---- What a stretch of the sequence depends on -------------------------------------
@@ -118,8 +121,16 @@ QVector<qint64> boundaries(const TimelineState &state, qint64 from, qint64 to)
 
 }
 
-QByteArray PreviewCache::signature(const SequenceSet &scene, qint64 from, qint64 to)
+QByteArray PreviewCache::signature(const SequenceSet &scene, qint64 from, qint64 to, QHash<QString, qint64> *mtimes)
 {
+    auto modified = [mtimes](const QString &path) -> qint64 {
+        if (!mtimes)
+            return QFileInfo(path).lastModified().toMSecsSinceEpoch();
+        auto it = mtimes->constFind(path);
+        if (it == mtimes->constEnd())
+            it = mtimes->insert(path, QFileInfo(path).lastModified().toMSecsSinceEpoch());
+        return *it;
+    };
     const TimelineState *state = scene.find(scene.root);
     if (!state)
         return {};
@@ -151,7 +162,7 @@ QByteArray PreviewCache::signature(const SequenceSet &scene, qint64 from, qint64
                                  {"transInType", clip.transInType}, {"transOutType", clip.transOutType},
                                  {"transInSettings", QJsonObject::fromVariantMap(clip.transInSettings)},
                                  {"transOutSettings", QJsonObject::fromVariantMap(clip.transOutSettings)},
-                                 {"modified", QFileInfo(clip.path).lastModified().toMSecsSinceEpoch()}});
+                                 {"modified", modified(clip.path)}});
         if (clip.kind == "sequence")
             collectNested(scene, clip.sequenceId, &nested);
     }
@@ -288,8 +299,30 @@ void PreviewCache::setScene(const SequenceSet &scene)
     if (!m_indexLoaded)
         loadIndex();
     m_scene = scene;
-    revalidate();
-    AudioPreviews::instance()->setScene(scene);
+    {
+        QMutexLocker lock(&m_mutex);
+        m_validFresh = false;
+    }
+    // Re-signed once the edits pause, or every half second through a long
+    // stream of them (automation written while playing).
+    if (!m_revalidateTimer->isActive())
+        m_pendingSince.start();
+    if (m_pendingSince.elapsed() >= 500) {
+        revalidate();
+    } else {
+        m_revalidateTimer->start();
+        // The bar's red and yellow follow the edit now; its green follows
+        // once the previews are re-signed.
+        m_barDirty = true;
+        if (!m_barTimer->isActive())
+            m_barTimer->start();
+    }
+}
+
+void PreviewCache::flushPending()
+{
+    if (m_revalidateTimer->isActive())
+        revalidate();
 }
 
 // The previews on disk are listed in an index beside them, so they're used
@@ -324,14 +357,20 @@ void PreviewCache::saveIndex() const
 
 void PreviewCache::revalidate()
 {
+    m_revalidateTimer->stop();
+    // The audio previews re-sign on the same schedule (that was a hash of
+    // the whole mix per preview on every drag step too).
+    AudioPreviews::instance()->setScene(m_scene);
     QVector<Segment> valid;
+    QHash<QString, qint64> mtimes;
     for (const Segment &segment : std::as_const(m_all))
-        if (QFileInfo::exists(segment.path) && signature(m_scene, segment.from, segment.to) == segment.signature)
+        if (QFileInfo::exists(segment.path) && signature(m_scene, segment.from, segment.to, &mtimes) == segment.signature)
             valid.append(segment);
     {
         QMutexLocker lock(&m_mutex);
         m_valid = valid;
         m_validRoot = m_scene.root;
+        m_validFresh = true;
     }
     m_barDirty = true;
     // Started by the first edit of a burst and not restarted by the rest:
@@ -414,7 +453,7 @@ QVariantList PreviewCache::renderBar() const
 bool PreviewCache::lookup(int root, qint64 frame, QString *path, qint64 *us) const
 {
     QMutexLocker lock(&m_mutex);
-    if (root != m_validRoot)
+    if (root != m_validRoot || !m_validFresh)
         return false;
     for (const Segment &segment : m_valid)
         if (frame >= segment.from && frame < segment.to) {
@@ -456,6 +495,7 @@ void PreviewCache::render(qint64 from, qint64 to, int minCost)
 {
     if (m_busy)
         return;
+    flushPending();
     const TimelineState *state = m_scene.find(m_scene.root);
     if (!state)
         return;

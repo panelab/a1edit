@@ -1,4 +1,5 @@
 #include "mediameta.h"
+#include "parallel.h"
 #include "colorlut.h"
 
 #include <QDateTime>
@@ -472,7 +473,8 @@ MediaMetaService::MediaMetaService(QObject *parent)
 
 MediaMetaService::~MediaMetaService()
 {
-    QThreadPool::globalInstance()->waitForDone(3000);
+    processPool()->waitForDone(3000);
+    ioPool()->waitForDone(3000);
 }
 
 void MediaMetaService::bump()
@@ -487,7 +489,8 @@ void MediaMetaService::imported(const QStringList &paths, bool writeId, bool inc
         return;
     QPointer<MediaMetaService> self(this);
     for (const QString &path : paths) {
-        QThreadPool::globalInstance()->start([self, path, writeId, includeCaptions] {
+        // ffprobe and ffmpeg runs: two at a time, on the pool for programs.
+        processPool()->start([self, path, writeId, includeCaptions] {
             if (writeId)
                 mediameta::ensureXmpId(path);
             if (!includeCaptions)
@@ -545,7 +548,7 @@ void MediaMetaService::syncMarkers(const QHash<QString, QVector<mediameta::XmpMa
         m_writtenMarkers.insert(it.key(), it.value());
     if (work.isEmpty())
         return;
-    QThreadPool::globalInstance()->start([work] {
+    ioPool()->start([work] {
         for (auto it = work.begin(); it != work.end(); ++it)
             if (QFileInfo::exists(it.key()))
                 mediameta::writeMarkers(it.key(), it.value());
@@ -589,7 +592,7 @@ QVariantMap MediaMetaService::credentials(const QString &path)
     m_credentialsPending.insert(path);
     lock.unlock();
     QPointer<MediaMetaService> self(this);
-    QThreadPool::globalInstance()->start([self, path] {
+    ioPool()->start([self, path] {
         const QVariantMap result = mediameta::contentCredentials(path);
         QMetaObject::invokeMethod(self, [self, path, result] {
             if (!self)

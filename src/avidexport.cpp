@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 
 namespace avidexport {
 
@@ -644,8 +645,8 @@ public:
 
     const Stored &object(int entry)
     {
-        if (auto it = m_objects.constFind(entry); it != m_objects.constEnd())
-            return *it;
+        if (auto it = m_objects.find(entry); it != m_objects.end())
+            return it->second;
         Stored stored;
         stored.entry = entry;
         stored.classId = m_file.classId(entry);
@@ -663,7 +664,7 @@ public:
                 at += size;
             }
         }
-        return *m_objects.insert(entry, stored);
+        return m_objects.emplace(entry, std::move(stored)).first->second;
     }
     // A strong reference's object, or -1.
     int strong(const Stored &object, quint16 pid)
@@ -703,7 +704,9 @@ public:
 
 private:
     const CompoundReader &m_file;
-    QHash<int, Stored> m_objects;
+    // Node-based: a reference object() handed out stays valid while later
+    // calls add objects (a QHash rehash moved them under callers that recurse).
+    std::unordered_map<int, Stored> m_objects;
 };
 
 bool isKind(const QByteArray &key, std::initializer_list<const char *> ids)

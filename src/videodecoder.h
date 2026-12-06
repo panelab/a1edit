@@ -7,6 +7,7 @@
 #include <QImage>
 #include <QSize>
 #include <QString>
+#include <future>
 #include <memory>
 
 namespace rawsdk { class Clip; }
@@ -174,6 +175,16 @@ private:
     QString m_sequenceFile;
     std::unique_ptr<VideoDecoder> m_sequenceStill;
     VideoDecoder *sequenceStill(qint64 us);
+    // The neighbouring still (in the direction it's played), opened and
+    // decoded on a worker while this one shows: opening a container and a
+    // codec per still on the render thread kept sequences from playing.
+    struct PrefetchedStill {
+        QString file;
+        std::unique_ptr<VideoDecoder> decoder;
+    };
+    std::future<PrefetchedStill> m_sequenceNext;
+    QString m_sequenceNextFile;
+    qint64 m_sequenceIndex = -1;
     int m_logTransfer = -1; // the file's camera log encoding, once looked up
     int m_logOverride = -1; // Source Settings' choice, -1 for none
     int m_logGeneration = -1;

@@ -496,6 +496,9 @@ struct TimelineState {
     Clip *find(int id);
     const Clip *find(int id) const;
     QList<int> withLinked(const QList<int> &ids) const;
+    // A find() to call `lookups` times: indexes the clips first when that's
+    // many (it points into `clips`, so only until they change).
+    std::function<const Clip *(int)> finder(qsizetype lookups) const;
     QVector<int> clipsOnTrack(int track) const;
     const Clip *clipAt(int track, qint64 frame) const;
     const Clip *adjacentBefore(const Clip &clip) const;
@@ -610,6 +613,36 @@ struct TimelineState {
     void sanitize();
 
     bool operator==(const TimelineState &) const = default;
+
+private:
+    // id -> row for find() on a state being edited (GUI thread): edits look
+    // clips up by id many times over, and a scan per lookup made a drag of
+    // a large selection O(selected x clips). Keyed on the clip array it was
+    // built for and checked on every hit, so any change to `clips` (which is
+    // edited directly everywhere) can only make it miss, never lie. Not part
+    // of the state: it never compares unequal.
+    struct RowIndex {
+        const Clip *data = nullptr;
+        qsizetype size = -1;
+        QHash<int, int> rows;
+        int scans = 0; // lookups by scan since the array last changed
+        bool operator==(const RowIndex &) const { return true; }
+        // Copies start empty: states kept for undo mustn't each hold one.
+        RowIndex() = default;
+        RowIndex(const RowIndex &) {}
+        RowIndex &operator=(const RowIndex &other)
+        {
+            if (this != &other) {
+                data = nullptr;
+                size = -1;
+                rows.clear();
+                scans = 0;
+            }
+            return *this;
+        }
+    };
+    RowIndex m_rowIndex;
+    int rowOf(int id);
 };
 
 // Clips that sit inside other sequences need those sequences to render; the

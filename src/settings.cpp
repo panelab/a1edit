@@ -1,5 +1,6 @@
 #include "settings.h"
 #include "apppaths.h"
+#include "parallel.h"
 
 #include <QCoreApplication>
 
@@ -27,6 +28,9 @@
 #include <QSet>
 #ifdef Q_OS_UNIX
 #include <unistd.h>
+#if defined(Q_OS_MACOS)
+#include <mach/mach.h>
+#endif
 #endif
 #ifdef Q_OS_WIN
 #include <dxgi.h>
@@ -618,16 +622,65 @@ void Settings::removeRecent(const QString &path)
 
 QString Settings::cacheDirectory() const
 {
-    return value("mediaCacheLocation").toString();
+    return get("mediaCacheLocation").toString();
+}
+
+qint64 Settings::folderSize(const QString &directory)
+{
+    qint64 total = 0;
+    QDirIterator it(directory, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext())
+        total += it.nextFileInfo().size();
+    return total;
 }
 
 qint64 Settings::cacheSize() const
 {
-    qint64 total = 0;
-    QDirIterator it(cacheDirectory(), QDir::Files, QDirIterator::Subdirectories);
-    while (it.hasNext())
-        total += it.nextFileInfo().size();
-    return total;
+    return folderSize(cacheDirectory());
+}
+
+void Settings::measureCacheSize()
+{
+    if (m_measuring)
+        return;
+    m_measuring = true;
+    QPointer<Settings> self(this);
+    const QString directory = cacheDirectory();
+    ioPool()->start([self, directory] {
+        const qint64 bytes = folderSize(directory);
+        QMetaObject::invokeMethod(qApp, [self, bytes] {
+            if (!self)
+                return;
+            self->m_measuring = false;
+            if (self->m_cacheBytes != bytes) {
+                self->m_cacheBytes = bytes;
+                emit self->cacheBytesChanged();
+            }
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Settings::pruneCacheLater()
+{
+    if (m_pruning)
+        return;
+    const QString mode = value("mediaCacheManage").toString();
+    if (mode == "never")
+        return;
+    m_pruning = true;
+    QPointer<Settings> self(this);
+    const QString directory = cacheDirectory();
+    const int days = value("mediaCacheMaxDays").toInt();
+    const double gb = value("mediaCacheMaxGb").toDouble();
+    ioPool()->start([self, directory, mode, days, gb] {
+        const int removed = prune(directory, mode, days, gb);
+        QMetaObject::invokeMethod(qApp, [self, removed] {
+            if (!self)
+                return;
+            self->m_pruning = false;
+            emit self->cachePruned(removed);
+        }, Qt::QueuedConnection);
+    });
 }
 
 bool Settings::clearCache(bool includeProxies)
@@ -644,19 +697,27 @@ bool Settings::clearCache(bool includeProxies)
 
 int Settings::pruneCache()
 {
-    const QString mode = value("mediaCacheManage").toString();
+    return prune(cacheDirectory(), value("mediaCacheManage").toString(), value("mediaCacheMaxDays").toInt(),
+                 value("mediaCacheMaxGb").toDouble());
+}
+
+int Settings::prune(const QString &directory, const QString &mode, int maxDays, double maxGb)
+{
     if (mode == "never")
         return 0;
     QFileInfoList files;
     for (const QString &sub : {QStringLiteral("waveforms"), QStringLiteral("thumbnails"), QStringLiteral("conformed")}) {
-        QDirIterator it(cacheDirectory() + "/" + sub, QDir::Files, QDirIterator::Subdirectories);
+        QDirIterator it(directory + "/" + sub, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext())
             files.append(it.nextFileInfo());
     }
+    // Each file's time read once (a QFileInfo caches it), not per comparison.
+    for (QFileInfo &file : files)
+        file.lastModified();
     std::sort(files.begin(), files.end(), [](const QFileInfo &a, const QFileInfo &b) { return a.lastModified() < b.lastModified(); });
     int removed = 0;
     if (mode == "age") {
-        const QDateTime cutoff = QDateTime::currentDateTime().addDays(-qMax(1, value("mediaCacheMaxDays").toInt()));
+        const QDateTime cutoff = QDateTime::currentDateTime().addDays(-qMax(1, maxDays));
         for (const QFileInfo &file : std::as_const(files))
             if (file.lastModified() < cutoff && QFile::remove(file.absoluteFilePath()))
                 ++removed;
@@ -664,8 +725,8 @@ int Settings::pruneCache()
     }
     // Over the size limit: the oldest go first. The limit counts the
     // whole cache folder, proxies and previews too, but only these go.
-    const qint64 limit = qint64(qMax(1.0, value("mediaCacheMaxGb").toDouble()) * 1e9);
-    qint64 total = cacheSize();
+    const qint64 limit = qint64(qMax(1.0, maxGb) * 1e9);
+    qint64 total = folderSize(directory);
     for (const QFileInfo &file : std::as_const(files)) {
         if (total <= limit)
             break;
@@ -825,6 +886,13 @@ double Settings::usedRamGb()
         if (fields.size() > 1)
             return fields[1].toDouble() * double(sysconf(_SC_PAGE_SIZE)) / (1024.0 * 1024.0 * 1024.0);
     }
+#elif defined(Q_OS_MACOS)
+    // What Activity Monitor calls Memory: the footprint, compressed and
+    // swapped pages included (the memory gate never engaged on macOS).
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, task_info_t(&info), &count) == KERN_SUCCESS)
+        return double(info.phys_footprint) / (1024.0 * 1024.0 * 1024.0);
 #endif
     return 0;
 }
@@ -835,17 +903,27 @@ double Settings::freeSystemRamGb()
     QFile meminfo("/proc/meminfo");
     if (meminfo.open(QIODevice::ReadOnly)) {
         const QString text = QString::fromLatin1(meminfo.readAll());
-        const QRegularExpressionMatch m = QRegularExpression(R"(MemAvailable:\s+(\d+)\s+kB)").match(text);
+        static const QRegularExpression available(R"(MemAvailable:\s+(\d+)\s+kB)");
+        const QRegularExpressionMatch m = available.match(text);
         if (m.hasMatch())
             return m.captured(1).toDouble() / (1024.0 * 1024.0);
     }
+#elif defined(Q_OS_MACOS)
+    // Free, inactive and purgeable pages: what the system can hand out
+    // without swapping.
+    vm_statistics64_data_t vm{};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    vm_size_t page = 0;
+    if (host_page_size(mach_host_self(), &page) == KERN_SUCCESS
+        && host_statistics64(mach_host_self(), HOST_VM_INFO64, host_info64_t(&vm), &count) == KERN_SUCCESS)
+        return double(quint64(vm.free_count) + vm.inactive_count + vm.purgeable_count) * double(page) / (1024.0 * 1024.0 * 1024.0);
 #endif
     return installedRamGb();
 }
 
 double Settings::availableRamGb() const
 {
-    return qMax(1.0, installedRamGb() - value("memoryReservedGb").toDouble());
+    return qMax(1.0, installedRamGb() - get("memoryReservedGb").toDouble());
 }
 
 QString Settings::findProgram(const QStringList &names)

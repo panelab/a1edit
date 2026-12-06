@@ -356,6 +356,8 @@ int main(int argc, char *argv[])
 
     // Made here so the application owns it (parallel.h).
     backgroundPool();
+    ioPool();
+    processPool();
     Settings prefs;
     // Before any window: the interface draws in software where the only
     // "GPU" is a CPU rasterizer (interfacebackend.h), or where the crash
@@ -396,9 +398,7 @@ int main(int argc, char *argv[])
                          program.pause();
                          timeline.placePunchIn(path, track, frame, in, out, seconds);
                      });
-    // Finding out which encoders this ffmpeg and GPU can use takes a moment;
-    // do it while the window loads rather than when Export opens.
-    QThreadPool::globalInstance()->start([] { Exporter::availablePresets(); });
+    // The encoder warm-up runs from the Exporter itself (presetsChanged).
 #ifdef A1EDIT_PORTAL
     PortalFilePicker portalPicker;
     FilePicker *picker = &portalPicker;
@@ -443,7 +443,11 @@ int main(int argc, char *argv[])
     // Memory gate: set while A1Edit is over the RAM Preferences > Memory
     // gives it (or the system is nearly out); everything then keeps less.
     bool memoryPressure = false;
-    auto applyPrefs = [&] {
+    // The preference keys applyPrefs reads, recorded as it runs: only a
+    // change of one of those applies them again (recentImports or the
+    // workspace layout, written on every import and tab switch, don't).
+    QSet<QString> enginePrefKeys;
+    auto applyPrefsNow = [&] {
         RenderOptions options;
         options.hardwareDecode = prefs.get("graphicsHardwareDecode").toBool();
         // Set to Frame Size fits through each placed clip's Motion > Scale,
@@ -511,8 +515,12 @@ int main(int argc, char *argv[])
         MediaInfo::setIndeterminateRate(std::llround(prefs.get("mediaIndeterminateFps").toDouble() * 1000), 1000);
         project.setBackupFolder(prefs.get("autosaveBackup").toBool() ? prefs.get("autosaveBackupFolder").toString() : QString());
     };
+    auto applyPrefs = [&] { prefs.recordReads(&enginePrefKeys, applyPrefsNow); };
     applyPrefs();
-    QObject::connect(&prefs, &Settings::changed, &app, applyPrefs);
+    QObject::connect(&prefs, &Settings::changed, &app, [&](const QString &key) {
+        if (enginePrefKeys.contains(key))
+            applyPrefs();
+    });
     QObject::connect(&session, &Session::sourceChanged, &app, applyAudio);
     // How ripple edits treat sync-locked tracks and markers (Trim
     // preferences, Markers > Ripple Sequence Markers).
@@ -580,8 +588,7 @@ int main(int argc, char *argv[])
         graphics.captionFont = prefs.get("graphicsCaptionFont").toString();
         effects::graphicsOptions() = graphics;
     };
-    applyEditPrefs();
-    QObject::connect(&prefs, &Settings::changed, &app, applyEditPrefs);
+    prefs.watch(&app, applyEditPrefs);
     // Ingest Settings: copy or transcode each import into the destination
     // and relink to it; proxies through the ProxyManager.
     Ingest ingest;
@@ -719,15 +726,21 @@ int main(int argc, char *argv[])
 
     // Media Cache management runs at start, when its settings change and
     // every hour after.
-    auto pruneCache = [&] { prefs.pruneCache(); };
+    auto pruneCache = [&] { prefs.pruneCacheLater(); };
     QTimer::singleShot(5000, &app, pruneCache);
     QTimer cacheTimer;
     cacheTimer.setInterval(3'600'000);
     QObject::connect(&cacheTimer, &QTimer::timeout, &app, pruneCache);
     cacheTimer.start();
+    // Typing a limit changes the preference on every keystroke: prune once
+    // the typing stops.
+    QTimer pruneSoon;
+    pruneSoon.setSingleShot(true);
+    pruneSoon.setInterval(1500);
+    QObject::connect(&pruneSoon, &QTimer::timeout, &app, pruneCache);
     QObject::connect(&prefs, &Settings::changed, &app, [&](const QString &key) {
         if (key.startsWith("mediaCache"))
-            pruneCache();
+            pruneSoon.start();
     });
     QObject::connect(&program, &Player::optionsChanged, &app, [&] {
         if (program.renderOptions().useProxies != program.useProxies())
@@ -802,7 +815,13 @@ int main(int argc, char *argv[])
         if (key == "audioForceDocumentRate")
             applyAudio();
     });
+    // Only a change of the sequence's audio rate matters here, not each edit.
+    int documentRate = timeline.state().settings.audioRate;
     QObject::connect(&timeline, &Timeline::stateChanged, &app, [&] {
+        const int rate = timeline.state().settings.audioRate;
+        if (rate == documentRate)
+            return;
+        documentRate = rate;
         if (prefs.get("audioForceDocumentRate").toBool())
             applyAudio();
     });
@@ -810,15 +829,26 @@ int main(int argc, char *argv[])
     applyProjectSettings();
     // A finished stabilize or Optical Flow render replaces what the monitors
     // drew; re-rendering the same scene picks it up.
-    QObject::connect(MediaJobs::instance(), &MediaJobs::finished, &program, syncSequence);
+    // These come in bursts (a batch of renders finishing, an analysis
+    // reporting every few frames, an image edit's slider): one re-sync per
+    // burst, a moment after it, rather than a whole re-sync each.
+    QTimer syncSoon;
+    syncSoon.setSingleShot(true);
+    syncSoon.setInterval(40);
+    QObject::connect(&syncSoon, &QTimer::timeout, &program, syncSequence);
+    auto resync = [&syncSoon] {
+        if (!syncSoon.isActive())
+            syncSoon.start();
+    };
+    QObject::connect(MediaJobs::instance(), &MediaJobs::finished, &program, resync);
     // So does a finished Auto Reframe analysis, which until then left the
     // clip centered.
-    reframe::onAnalyzed([&program, syncSequence] { QMetaObject::invokeMethod(&program, syncSequence, Qt::QueuedConnection); });
+    reframe::onAnalyzed([&program, resync] { QMetaObject::invokeMethod(&program, resync, Qt::QueuedConnection); });
     // Remove Background's analysis fills in the cut-out as it goes.
     bgremove::MatteTool matteTool(&timeline);
-    QObject::connect(&matteTool, &bgremove::MatteTool::changed, &program, syncSequence);
+    QObject::connect(&matteTool, &bgremove::MatteTool::changed, &program, resync);
     imageedit::Editor imageEditor(&pool, &program);
-    QObject::connect(&imageEditor, &imageedit::Editor::changed, &program, syncSequence);
+    QObject::connect(&imageEditor, &imageedit::Editor::changed, &program, resync);
 
     qmlRegisterType<ProgramView>("A1Edit", 1, 0, "ProgramView");
     qmlRegisterType<ClipStrip>("A1Edit", 1, 0, "ClipStrip");
@@ -862,6 +892,7 @@ int main(int argc, char *argv[])
     engine.addImageProvider("seqthumb", new SequenceThumbProvider);
     engine.addImageProvider("srcfx", new SourceFxThumbProvider);
     engine.addImageProvider("fxpreview", new FxPreviewProvider);
+    engine.addImageProvider("templthumb", new TemplateThumbProvider);
     engine.addImageProvider("imageedit", new imageedit::PreviewProvider);
     engine.addImageProvider("audiotap", AudioTap::imageProvider());
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
@@ -875,9 +906,8 @@ int main(int argc, char *argv[])
     auto applyCursorSize = [&] {
         trimCursors.setCursorSize(prefs.get("appearanceFollowDesktop").toBool() ? desktopAccess.cursorSize() : 24);
     };
-    applyCursorSize();
+    prefs.watch(&app, applyCursorSize);
     QObject::connect(&desktopAccess, &DesktopAccess::changed, &app, applyCursorSize);
-    QObject::connect(&prefs, &Settings::changed, &app, applyCursorSize);
     context->setContextProperty("trimCursors", &trimCursors);
     context->setContextProperty("previews", PreviewCache::instance());
     context->setContextProperty("audioTap", AudioTap::instance());

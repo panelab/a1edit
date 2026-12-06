@@ -85,3 +85,32 @@ inline QThreadPool *backgroundPool()
     }();
     return pool;
 }
+
+// File and media I/O that may block (probing, walking folders, the media
+// cache): its own few threads, so a probe never queues behind minutes-long
+// jobs in the global pool, and those jobs never wait for a slow disk.
+inline QThreadPool *ioPool()
+{
+    static QThreadPool *pool = [] {
+        QCoreApplication *app = QCoreApplication::instance();
+        auto *created = new QThreadPool(app && app->thread() == QThread::currentThread() ? app : nullptr);
+        created->setMaxThreadCount(6);
+        return created;
+    }();
+    return pool;
+}
+
+// Jobs that mostly wait on another program (ffmpeg joins, caption
+// extraction, encoder trials): two at a time, so a card of 200 clips
+// doesn't start 200 programs at once or starve the other pools.
+inline QThreadPool *processPool()
+{
+    static QThreadPool *pool = [] {
+        QCoreApplication *app = QCoreApplication::instance();
+        auto *created = new QThreadPool(app && app->thread() == QThread::currentThread() ? app : nullptr);
+        created->setMaxThreadCount(2);
+        created->setThreadPriority(QThread::LowPriority);
+        return created;
+    }();
+    return pool;
+}

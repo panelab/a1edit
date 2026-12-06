@@ -1,4 +1,5 @@
 #include "clipops.h"
+#include "audiosync.h"
 #include "psd.h"
 #include "mediaviews.h"
 #include <QUrl>
@@ -40,27 +41,10 @@ QList<int> toIds(const QVariantList &ids)
     return out;
 }
 
-// A loudness envelope at 100 per second over two minutes from `startUs`,
-// rises only so a clap stands out, as the multicam sync uses.
+// The loudness envelope the syncs compare (audiosync.cpp).
 QVector<float> envelope(const QString &path, qint64 startUs, int hops = 12000)
 {
-    AudioDecoder decoder(path, 48000);
-    QVector<float> out;
-    if (!decoder.isOpen())
-        return out;
-    constexpr int hop = 480;
-    std::vector<float> buffer(hop * 2);
-    const qint64 first = qMax<qint64>(0, startUs) * 48 / 1000;
-    for (int i = 0; i < hops; ++i) {
-        decoder.read(first + qint64(i) * hop, hop, buffer.data());
-        double sum = 0;
-        for (float v : buffer)
-            sum += double(v) * v;
-        out.append(float(std::sqrt(sum / buffer.size())));
-    }
-    for (int i = out.size() - 1; i > 0; --i)
-        out[i] = std::max(0.0f, out[i] - out[i - 1]);
-    return out;
+    return audiosync::envelope(path, startUs, hops);
 }
 
 // Where a clip's sound or picture is read from: its source time at its
@@ -154,21 +138,7 @@ int ClipOps::audioLag(const QString &a, qint64 aStartUs, const QString &b, qint6
     const QVector<float> second = envelope(b, bStartUs);
     if (first.isEmpty() || second.isEmpty())
         return 0;
-    int best = 0;
-    double bestScore = -1;
-    for (int lag = -6000; lag <= 6000; ++lag) {
-        double score = 0;
-        for (int i = 0; i < first.size(); i += 2) {
-            const int j = i + lag;
-            if (j >= 0 && j < second.size())
-                score += double(first[i]) * second[j];
-        }
-        if (score > bestScore) {
-            bestScore = score;
-            best = lag;
-        }
-    }
-    return best;
+    return audiosync::bestLag(first, second, -6000, 6000);
 }
 
 double ClipOps::audioDrift(const QString &a, qint64 aStartUs, const QString &b, qint64 bStartUs, qint64 spanUs)
@@ -399,8 +369,13 @@ bool ClipOps::synchronize(const QVariantList &ids, const QString &mode, const QV
             if (!clip || it.value() == 0)
                 continue;
             const qint64 to = qMax<qint64>(0, clip->start + it.value());
-            state.clearRange(clip->track, to, to + clip->duration, {clip->id});
-            clip->start = to;
+            const int track = clip->track;
+            const qint64 duration = clip->duration;
+            // clearRange removes and appends clips, which moves them: the
+            // pointer is found again after it.
+            state.clearRange(track, to, to + duration, {it.key()});
+            if (Clip *moved = state.find(it.key()))
+                moved->start = to;
         }
     });
 }

@@ -259,16 +259,24 @@ void Production::refresh()
     QVariantList list;
     for (const QFileInfo &file : QDir(m_folder).entryInfoList({"*.a1edit"}, QDir::Files, QDir::Name)) {
         const QString path = file.absoluteFilePath();
-        const QJsonObject json = readJson(path);
-        QVariantList sequences, bins;
-        const QJsonObject refs = json.value("production").toObject().value("references").toObject();
-        for (const QJsonValue v : json.value("sequences").toArray()) {
-            const QJsonObject o = v.toObject();
-            sequences.append(QVariantMap{{"id", o.value("id").toInt()}, {"name", o.value("name").toString()},
-                                         {"referenced", refs.contains(QString::number(o.value("id").toInt()))}});
+        // Each project is read and parsed again only when it changed on
+        // disk: this runs every 5 s, and a production's projects can be
+        // megabytes each.
+        Summary &summary = m_summaries[path];
+        const qint64 modified = file.lastModified().toMSecsSinceEpoch();
+        if (summary.size != file.size() || summary.modified != modified) {
+            const QJsonObject json = readJson(path);
+            summary = Summary{file.size(), modified, {}, {}, int(json.value("media").toArray().size())};
+            const QJsonObject refs = json.value("production").toObject().value("references").toObject();
+            for (const QJsonValue v : json.value("sequences").toArray()) {
+                const QJsonObject o = v.toObject();
+                summary.sequences.append(QVariantMap{{"id", o.value("id").toInt()}, {"name", o.value("name").toString()},
+                                                     {"referenced", refs.contains(QString::number(o.value("id").toInt()))}});
+            }
+            for (const QJsonValue v : json.value("organization").toObject().value("bins").toArray())
+                summary.bins.append(QVariantMap{{"id", v.toObject().value("id").toInt()}, {"name", v.toObject().value("name").toString()}});
         }
-        for (const QJsonValue v : json.value("organization").toObject().value("bins").toArray())
-            bins.append(QVariantMap{{"id", v.toObject().value("id").toInt()}, {"name", v.toObject().value("name").toString()}});
+        const QVariantList &sequences = summary.sequences, &bins = summary.bins;
         const QJsonObject use = readJson(QDir(m_folder).filePath(".inuse/" + file.fileName() + ".json"));
         QString inUseBy;
         if (!use.isEmpty() && path != current) {
@@ -285,7 +293,7 @@ void Production::refresh()
                                 {"modified", file.lastModified()},
                                 {"sequences", sequences},
                                 {"bins", bins},
-                                {"media", json.value("media").toArray().size()}});
+                                {"media", summary.media}});
     }
     if (list != m_projects) {
         m_projects = list;
