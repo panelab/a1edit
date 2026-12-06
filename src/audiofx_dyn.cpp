@@ -791,8 +791,9 @@ public:
         const double splitHz = e.param(u"above"_s, time) * 1000;
         const bool split = splitHz >= 20;
         const bool link = e.param(u"link"_s, time) >= 0.5;
-        if (split && splitHz != m_splitHz) {
+        if (split && (splitHz != m_splitHz || rate != m_splitRate)) {
             m_splitHz = splitHz;
+            m_splitRate = rate; // a new rate moves the crossover too
             m_split.design(splitHz, rate);
         }
         const int look = int(std::min(attackMs, 100.0) * 0.001 * rate);
@@ -858,6 +859,7 @@ public:
 private:
     Lr4Split m_split;
     double m_splitHz = -1;
+    int m_splitRate = 0;
     DelayLine m_delay, m_lowDelay;
     int m_look = -1;
     Detector m_det[2];

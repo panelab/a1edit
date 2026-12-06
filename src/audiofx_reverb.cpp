@@ -81,8 +81,10 @@ public:
             return;
         m_rate = rate;
         m_pre.resize(size_t(rate * 0.3));
+        // The longest line at Room Size 100 % is 257.9 ms: room for it (it
+        // was clamped shorter than the length its RT60 gain assumes).
         for (auto &l : m_lines)
-            l.resize(size_t(rate * 0.25) + 64);
+            l.resize(size_t(rate * 0.28) + 64);
         for (auto &d : m_diffusers)
             d.line.resize(size_t(rate * 0.03));
         m_early.resize(size_t(rate * 0.12));
@@ -192,9 +194,14 @@ private:
 // Wet low cut and high cut.
 struct WetFilter {
     Biquad low, high;
-    double lowHz = -1, highHz = -1;
+    double lowHz = -1, highHz = -1, designedRate = 0;
     void set(double lo, double hi, double rate)
     {
+        // A rate change moves both corners: designed again.
+        if (rate != designedRate) {
+            designedRate = rate;
+            lowHz = highHz = -1;
+        }
         if (lo != lowHz) { lowHz = lo; low.design(HighPass, std::max(10.0, lo), 0, M_SQRT1_2, rate); }
         if (hi != highHz) { highHz = hi; high.design(LowPass, std::min(hi, rate * 0.45), 0, M_SQRT1_2, rate); }
     }
@@ -329,7 +336,9 @@ public:
             for (int k = 0; k < 4; ++k)
                 m_in[k].line.resize(size_t(kInput[k] * most) + 4);
             for (int h = 0; h < 2; ++h) {
-                m_half[h].ap1.resize(size_t((kTank[h][0] + 16) * most) + 8);
+                // The modulated read reaches 32 samples (scaled) past the
+                // length: room for all of it, not just half.
+                m_half[h].ap1.resize(size_t((kTank[h][0] + 32) * most) + 8);
                 m_half[h].d1.resize(size_t(kTank[h][1] * most) + 4);
                 m_half[h].ap2.line.resize(size_t(kTank[h][2] * most) + 4);
                 m_half[h].d2.resize(size_t(kTank[h][3] * most) + 4);
@@ -587,10 +596,15 @@ class EchoNode : public AudioNode {
 public:
     void process(const Effect &e, double time, float *samples, int frames, int rate) override
     {
-        const size_t length = size_t(std::clamp(e.param(u"delay"_s, time), 0.001, 10.0) * rate);
-        if (m_line[0].buffer.size() != length + 4) {
+        const size_t length = std::max<size_t>(1, size_t(std::clamp(e.param(u"delay"_s, time), 0.001, 10.0) * rate));
+        // The line only grows (with room to spare), and a shorter delay
+        // taps nearer: a Delay Time tweak or keyframe wiped every pending
+        // echo when the line was resized to exactly the delay.
+        if (m_line[0].buffer.size() < length + 4 || rate != m_rate) {
+            m_rate = rate;
+            const size_t room = std::min(size_t(10.0 * rate) + 4, std::max(length * 2, size_t(rate)));
             for (auto &l : m_line)
-                l.resize(length);
+                l.resize(std::max(room, length));
         }
         const float decay = float(std::clamp(e.param(u"decay"_s, time), 0.0, 0.99));
         for (int i = 0; i < frames; ++i)
@@ -608,6 +622,7 @@ public:
 
 private:
     Line m_line[2];
+    int m_rate = 0;
 };
 
 // ---- Stereo Delay -------------------------------------------------------------------------
@@ -743,6 +758,7 @@ public:
                 s.line.clear();
             }
             m_inputHp.design(HighPass, 150, 0, M_SQRT1_2, rate);
+            m_tone = m_drip = -1; // damping and drip are designed for the rate too
         }
         const double decay = std::clamp(e.param(u"decay"_s, time), 0.2, 10.0);
         const double transit = std::clamp(e.param(u"tension"_s, time), 20.0, 120.0) * 0.001 * rate;

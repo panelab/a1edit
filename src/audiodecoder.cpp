@@ -112,6 +112,10 @@ bool AudioDecoder::setUpResampler(const AVFrame *frame)
         return true;
     }
 
+    // The old resampler's delayed samples go out first (a splice point
+    // or an SBR switch dropped them: a few ms gap and a click).
+    if (m_swr && m_positioned)
+        append(nullptr);
     swr_free(&m_swr);
     AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
     std::vector<double> matrix;

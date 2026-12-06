@@ -507,6 +507,12 @@ public:
                     m_right[k] = (z - zc) * std::complex<float>(0, -0.5f);
                 }
                 spectral(m_left.data(), m_right.data());
+                // DC and Nyquist of a real signal are real (as in process());
+                // a shifted phase there leaked into the other channel.
+                m_left[0] = m_left[0].real();
+                m_right[0] = m_right[0].real();
+                m_left[half] = m_left[half].real();
+                m_right[half] = m_right[half].real();
                 const std::complex<float> i1(0, 1);
                 for (int k = 0; k <= half; ++k)
                     m_frame[k] = m_left[k] + i1 * m_right[k];

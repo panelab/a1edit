@@ -1072,7 +1072,8 @@ public:
             m_designedDb[0] = NAN;
         }
         double db[8];
-        bool changed = false;
+        // A new rate moves every bin's frequency: designed again too.
+        bool changed = rate != m_designedRate;
         for (int i = 0; i < 8; ++i) {
             db[i] = e.param(keys[i], time);
             changed |= db[i] != m_designedDb[i];
@@ -1081,6 +1082,7 @@ public:
             for (size_t k = 0; k < m_gains.size(); ++k)
                 m_gains[k] = float(dbToGain(fftCurveDb(db, double(k) * rate / size)));
             std::copy(db, db + 8, m_designedDb);
+            m_designedRate = rate;
         }
         m_stft.process(samples, frames, [this](int, std::complex<float> *bins) {
             for (size_t k = 0; k < m_gains.size(); ++k)
@@ -1094,6 +1096,7 @@ private:
     Stft m_stft;
     std::vector<float> m_gains;
     double m_designedDb[8] = {NAN};
+    int m_designedRate = 0;
 };
 
 // Filter Curve EQ (Audacity's): a curve drawn over 20 Hz-20 kHz (log or
