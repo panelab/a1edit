@@ -749,13 +749,29 @@ const TimelineState::ColorGroup *TimelineState::colorGroup(int id) const
 
 QVector<Effect> TimelineState::groupEffectsFor(int id) const
 {
-    QVector<Effect> out;
-    for (const ColorGroup &group : colorGroups)
-        if (group.members.contains(id))
-            for (const Effect &e : group.op.effects)
-                if (e.enabled)
-                    out.append(e);
-    return out;
+    // Every member's group effects worked out once per version of the groups
+    // (per thread: render threads ask per clip per frame), instead of every
+    // group's member list searched and a new list made each time. The cache
+    // holds a copy of the groups, so a freed list's address can't fool it.
+    struct Index {
+        QVector<ColorGroup> groups;
+        QHash<int, QVector<Effect>> byMember;
+        bool made = false;
+    };
+    thread_local Index index;
+    if (!index.made || !index.groups.isSharedWith(colorGroups)) {
+        index.groups = colorGroups;
+        index.byMember.clear();
+        for (const ColorGroup &group : colorGroups)
+            for (const int member : group.members) {
+                QVector<Effect> &list = index.byMember[member];
+                for (const Effect &e : group.op.effects)
+                    if (e.enabled)
+                        list.append(e);
+            }
+        index.made = true;
+    }
+    return index.byMember.value(id);
 }
 
 bool TimelineState::hasStyle() const
@@ -1086,50 +1102,51 @@ bool TimelineState::isThroughEdit(const Clip &left, const Clip &right) const
 
 bool TimelineState::joinThroughEdits(const QList<int> &ids)
 {
-    bool changed = false;
-    QList<int> pending = withLinked(ids);
-    // Each join removes the right-hand clip; keep going until nothing joins.
-    for (int guard = 0; guard < 4096; ++guard) {
-        bool joined = false;
-        for (const int id : std::as_const(pending)) {
-            const Clip *clip = find(id);
-            if (!clip)
-                continue;
-            for (const bool head : {true, false}) {
-                const Clip *other = head ? adjacentBefore(*clip) : adjacentAfter(*clip);
-                if (!other)
-                    continue;
-                const Clip &left = head ? *other : *clip;
-                const Clip &right = head ? *clip : *other;
-                if (!isThroughEdit(left, right))
-                    continue;
-                const int leftId = left.id, rightId = right.id;
-                Clip &keep = *find(leftId);
-                const Clip gone = *find(rightId);
-                keep.duration += gone.duration;
-                keep.transOut = gone.transOut;
-                keep.transOutType = gone.transOutType;
+    // One sweep per track in time order: a chosen clip and every through
+    // edit run touching it fold into the run's first clip (the scan
+    // restarted after every join before, with linear neighbour searches).
+    const QList<int> chosen = withLinked(ids);
+    const QSet<int> want(chosen.cbegin(), chosen.cend());
+    QHash<int, QVector<int>> byTrack; // only tracks with a chosen clip
+    for (int i = 0; i < clips.size(); ++i)
+        if (want.contains(clips.at(i).id))
+            byTrack.insert(clips.at(i).track, {});
+    for (int i = 0; i < clips.size(); ++i)
+        if (const auto it = byTrack.find(clips.at(i).track); it != byTrack.end())
+            it->append(i);
+    QSet<int> gone;
+    for (auto it = byTrack.begin(); it != byTrack.end(); ++it) {
+        QVector<int> &rows = *it;
+        std::stable_sort(rows.begin(), rows.end(), [this](int a, int b) { return clips.at(a).start < clips.at(b).start; });
+        int current = rows.value(0, -1);
+        bool currentChosen = current >= 0 && want.contains(clips.at(current).id);
+        for (int k = 1; k < rows.size(); ++k) {
+            const int next = rows[k];
+            const Clip &right = clips.at(next);
+            if ((currentChosen || want.contains(right.id)) && isThroughEdit(clips.at(current), right)) {
+                Clip &keep = clips[current];
+                keep.duration += right.duration;
+                keep.transOut = right.transOut;
+                keep.transOutType = right.transOutType;
                 // The outgoing transition's own settings and the sound's
                 // sample-accurate tail come along with it.
-                keep.transOutSettings = gone.transOutSettings;
-                keep.tailSec = gone.tailSec;
-                for (const Marker &marker : gone.markers)
+                keep.transOutSettings = right.transOutSettings;
+                keep.tailSec = right.tailSec;
+                for (const Marker &marker : right.markers)
                     if (!keep.markers.contains(marker))
                         keep.markers.append(marker);
-                clips.removeAt(indexOf(rightId));
-                pending.removeAll(rightId);
-                if (!pending.contains(leftId))
-                    pending.append(leftId);
-                joined = changed = true;
-                break;
+                gone.insert(right.id);
+                currentChosen = true;
+            } else {
+                current = next;
+                currentChosen = want.contains(right.id);
             }
-            if (joined)
-                break;
         }
-        if (!joined)
-            break;
     }
-    return changed;
+    if (gone.isEmpty())
+        return false;
+    clips.removeIf([&gone](const Clip &clip) { return gone.contains(clip.id); });
+    return true;
 }
 
 bool TimelineState::kindAccepts(const QString &kind, int layout)
@@ -1298,6 +1315,8 @@ QList<int> TimelineState::place(const MediaInfo &info, qint64 inUs, qint64 outUs
         openGap(at, length, {video ? videoTrack : -1, audio ? audioTrack : -1});
     const int link = video && audio ? nextLink++ : 0;
     const bool sequence = info.path.startsWith("sequence://");
+    bool marksRead = false;
+    QVector<Marker> marks;
     auto add = [&](bool isVideo, int track) {
         clearRange(track, at, at + length);
         Clip clip;
@@ -1316,17 +1335,27 @@ QList<int> TimelineState::place(const MediaInfo &info, qint64 inUs, qint64 outUs
         clip.link = link;
         addDefaultEffects(clip);
         // The media's own markers come along as clip markers.
-        if (!sequence && mediaMarkers)
-            for (const QVariant &v : mediaMarkers(info.path)) {
-                const QVariantMap m = v.toMap();
-                Marker marker;
-                marker.frame = std::llround(usToFramesF(m.value("us").toDouble()));
-                marker.name = m.value("name").toString();
-                marker.comment = m.value("comment").toString();
-                marker.color = m.value("color").toInt();
-                if (std::none_of(clip.markers.begin(), clip.markers.end(), [&](const Marker &o) { return o.frame == marker.frame; }))
-                    clip.markers.append(marker);
+        // Read from the pool once per placement (picture and sound share
+        // them), one marker per frame by a set (a pairwise scan before).
+        if (!sequence && mediaMarkers) {
+            if (!marksRead) {
+                marksRead = true;
+                QSet<qint64> frames;
+                for (const QVariant &v : mediaMarkers(info.path)) {
+                    const QVariantMap m = v.toMap();
+                    Marker marker;
+                    marker.frame = std::llround(usToFramesF(m.value("us").toDouble()));
+                    marker.name = m.value("name").toString();
+                    marker.comment = m.value("comment").toString();
+                    marker.color = m.value("color").toInt();
+                    if (!frames.contains(marker.frame)) {
+                        frames.insert(marker.frame);
+                        marks.append(marker);
+                    }
+                }
             }
+            clip.markers += marks;
+        }
         clips.append(clip);
         ids.append(clip.id);
     };
@@ -1763,10 +1792,17 @@ bool TimelineState::remove(const QList<int> &ids, bool ripple)
         QSet<int> touched;
         for (const Clip &gone : std::as_const(removed))
             touched.insert(gone.track);
+        // Each track's clips once (rows don't move below, only starts): the
+        // spans × tracks × all clips loops scanned every clip per test.
+        QVector<QVector<int>> byTrack(tracks.size());
+        for (int i = 0; i < clips.size(); ++i)
+            if (const int t = clips.at(i).track; t >= 0 && t < byTrack.size())
+                byTrack[t].append(i);
         for (const Clip &gone : std::as_const(removed))
-            for (Clip &clip : clips)
-                if (clip.track == gone.track && clip.start >= gone.end())
-                    clip.start -= gone.duration;
+            if (gone.track >= 0 && gone.track < byTrack.size())
+                for (const int i : std::as_const(byTrack[gone.track]))
+                    if (Clip &clip = clips[i]; clip.start >= gone.end())
+                        clip.start -= gone.duration;
         // Sync-locked tracks with nothing removed close the same spans,
         // where those spans are empty on them; the spans merged first so
         // linked video and audio count once.
@@ -1787,12 +1823,12 @@ bool TimelineState::remove(const QList<int> &ids, bool ripple)
                 if (touched.contains(t) || !editable(t) || !tracks[t].syncLock)
                     continue;
                 bool free = true;
-                for (const Clip &clip : std::as_const(clips))
-                    free &= !(clip.track == t && clip.start < to && clip.end() > from);
+                for (const int i : std::as_const(byTrack[t]))
+                    free &= !(clips.at(i).start < to && clips.at(i).end() > from);
                 if (!free)
                     continue;
-                for (Clip &clip : clips)
-                    if (clip.track == t && clip.start >= to)
+                for (const int i : std::as_const(byTrack[t]))
+                    if (Clip &clip = clips[i]; clip.start >= to)
                         clip.start -= to - from;
             }
             rippleMarkers(to, from - to);
@@ -1805,7 +1841,10 @@ bool TimelineState::lift(qint64 from, qint64 to, bool extract)
 {
     if (to <= from || from < 0)
         return false;
-    const TimelineState before = *this;
+    // What a lift can change: the clips and the markers. Shared copies of
+    // just those (not the whole state, compared field by field after).
+    const QVector<Clip> clipsBefore = clips;
+    const QVector<Marker> markersBefore = markers;
     QHash<int, int> links;
     // Extract leaves tracks with Sync Lock off alone, so they keep their place.
     auto takesPart = [&](int track) { return editable(track) && (!extract || tracks[track].syncLock); };
@@ -1813,12 +1852,14 @@ bool TimelineState::lift(qint64 from, qint64 to, bool extract)
         if (takesPart(track))
             clearRange(track, from, to, {}, &links);
     if (extract) {
-        for (Clip &clip : clips)
-            if (takesPart(clip.track) && clip.start >= to)
-                clip.start -= to - from;
+        const bool moves = std::any_of(clips.cbegin(), clips.cend(), [&](const Clip &clip) { return takesPart(clip.track) && clip.start >= to; });
+        if (moves)
+            for (Clip &clip : clips)
+                if (takesPart(clip.track) && clip.start >= to)
+                    clip.start -= to - from;
         rippleMarkers(to, from - to);
     }
-    return !(*this == before);
+    return (!clips.isSharedWith(clipsBefore) && clips != clipsBefore) || (!markers.isSharedWith(markersBefore) && markers != markersBefore);
 }
 
 bool TimelineState::setSpeed(const QList<int> &ids, double speed, bool reverse, bool ripple)
@@ -1878,9 +1919,9 @@ bool TimelineState::setTransition(int id, bool head, qint64 frames, const QStrin
     // No type keeps the one there, or a new transition gets the default.
     if (kind.isEmpty() && (head ? clip->transIn : clip->transOut) > 0)
         kind = head ? clip->transInType : clip->transOutType;
-    if (!effects::transitionTypes(clip->video).contains(kind))
+    if (!effects::isTransitionType(kind, clip->video))
         kind = clip->video ? editOptions().videoTransition : editOptions().audioTransition;
-    if (!effects::transitionTypes(clip->video).contains(kind))
+    if (!effects::isTransitionType(kind, clip->video))
         kind = clip->video ? "dissolve" : "crossfade";
     // A different transition starts from its own defaults.
     QVariantMap &settings = head ? clip->transInSettings : clip->transOutSettings;
@@ -3133,9 +3174,9 @@ void TimelineState::sanitize()
         clip.speed = std::isfinite(clip.speed) ? qBound(0.01, clip.speed, 100.0) : 1;
         clip.transIn = qBound<qint64>(0, clip.transIn, clip.duration);
         clip.transOut = qBound<qint64>(0, clip.transOut, clip.duration);
-        if (!effects::transitionTypes(clip.video).contains(clip.transInType))
+        if (!effects::isTransitionType(clip.transInType, clip.video))
             clip.transInType = clip.video ? "dissolve" : "crossfade";
-        if (!effects::transitionTypes(clip.video).contains(clip.transOutType))
+        if (!effects::isTransitionType(clip.transOutType, clip.video))
             clip.transOutType = clip.video ? "dissolve" : "crossfade";
         // Mismatched effects are dropped; the intrinsic ones are always
         // present. Unknown ones (removed, a plug-in, a newer release) stay

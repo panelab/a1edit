@@ -202,6 +202,7 @@ bool accelerated(const QString &type);
 
 // Video and audio transitions, applied at a clip edge.
 QStringList transitionTypes(bool video);
+bool isTransitionType(const QString &type, bool video);
 QString transitionName(const QString &type);
 QString transitionCategory(const QString &type);
 
