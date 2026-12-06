@@ -20927,6 +20927,76 @@ private slots:
     // black), Whole Frame fills the frame, and the move carries motion blur.
     // Paragraph text: with a box width the lines wrap at it, flush within
     // the box; without, point text keeps one line per Return.
+    void captionStandardSafeAreas()
+    {
+        // Teletext on a wide frame: the centre 4:3, a small border inside it.
+        const QRectF tele = captionSafeArea("teletext", QSizeF(1920, 1080));
+        QVERIFY(std::abs(tele.left() - 0.1625) < 1e-6 && std::abs(tele.right() - 0.8375) < 1e-6);
+        QCOMPARE(captionSafeArea("op42", QSizeF(1920, 1080)), tele);
+        QCOMPARE(captionSafeArea("op47", QSizeF(1920, 1080)), tele);
+        QVERIFY(std::abs(captionSafeArea("teletext", QSizeF(720, 576)).width() - 0.9) < 1e-6); // a 4:3 frame: all of it
+        QCOMPARE(captionSafeArea("cea608", QSizeF(1920, 1080)), QRectF(0.1, 0.1, 0.8, 0.8));
+        QCOMPARE(captionSafeArea("opensubtitling", QSizeF(1920, 1080)), QRectF(0.1, 0.1, 0.8, 0.8));
+        QVERIFY(!captionSafeArea("subtitle", QSizeF(1920, 1080)).isValid());
+
+        // The painted columns and lowest row of a caption image.
+        const auto extent = [](const QImage &image) {
+            int left = image.width(), right = -1, bottom = -1;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    if (qAlpha(image.pixel(x, y)) > 40) {
+                        left = std::min(left, x);
+                        right = std::max(right, x);
+                        bottom = std::max(bottom, y);
+                    }
+            return QRect(left, 0, right - left + 1, bottom + 1);
+        };
+        const QSize size(480, 270);
+        const QString text = "A long caption line that would run right across the whole of a wide frame";
+        CaptionStyle style;
+        style.margin = 2;
+        const QRect plain = extent(Compositor::captionImage(text, size, style));
+        const QRect kept = extent(Compositor::captionImage(text, size, style, tele));
+        QVERIFY2(plain.left() < tele.left() * size.width() - 10, qPrintable(QString::number(plain.left())));
+        QVERIFY2(kept.left() >= tele.left() * size.width() - 2 && kept.right() <= tele.right() * size.width() + 2,
+                 qPrintable(QString("%1..%2").arg(kept.left()).arg(kept.right())));
+        QVERIFY2(kept.bottom() <= tele.bottom() * size.height() + 2, qPrintable(QString::number(kept.bottom())));
+
+        // Animated captions too.
+        Caption caption;
+        caption.start = 0;
+        caption.duration = 60;
+        caption.text = "Spoken words shown one at a time";
+        CaptionStyle pop = captionanim::preset(captionanim::presetNames().value(0));
+        pop.margin = 2;
+        const QRect moving = extent(captionanim::render(caption, pop, 30, 30, size, QRectF(0.1, 0.1, 0.8, 0.8)));
+        const QRect loose = extent(captionanim::render(caption, pop, 30, 30, size));
+        QVERIFY2(moving.bottom() <= 0.9 * size.height() + 2 && loose.bottom() > moving.bottom(),
+                 qPrintable(QString("%1 %2").arg(moving.bottom()).arg(loose.bottom())));
+
+        // The burn-in follows the caption's track: a Teletext track keeps it in the page.
+        MediaPool pool;
+        Timeline timeline(&pool);
+        timeline.newSequence("Wide", 1920, 1080, 25, 1);
+        timeline.addCaptionTrack("Tele", "teletext", "");
+        timeline.addCaption(0, 50, text);
+        TimelineState state = timeline.state();
+        state.showCaptions = true;
+        Compositor compositor(RenderOptions{false});
+        QElapsedTimer timer;
+        timer.start();
+        const FrameLayers frame = compositor.layers(state, 10, 0.25);
+        const double ms = timer.nsecsElapsed() / 1e6;
+        const Layer *burned = nullptr;
+        for (const Layer &l : frame.layers)
+            if (l.kind == Layer::Image && !l.image.isNull())
+                burned = &l;
+        QVERIFY(burned);
+        const QRect inPage = extent(burned->image);
+        QVERIFY2(inPage.left() >= tele.left() * burned->image.width() - 2, qPrintable(QString::number(inPage.left())));
+        qInfo() << "teletext caption burn-in first frame" << ms << "ms";
+    }
+
     void colorFontGlyphs()
     {
         // A two-layer COLR glyph at U+1F600: a red square under a blue frame

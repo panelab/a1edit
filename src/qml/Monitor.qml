@@ -1840,6 +1840,30 @@ Item {
                 visible: !monitor.isSource && !Ui.trimMode && m !== null
                 picture: view
             }
+            // With Safe Margins on, a broadcast caption track's own safe
+            // area (Teletext's 4:3 page, the 608/708 and Open Subtitling
+            // 80%), where its captions are kept.
+            Rectangle {
+                id: captionSafe
+                objectName: "captionSafeArea"
+                readonly property var track: !monitor.isSource && Ui.safeMargins ? timeline.captionTracks[timeline.activeCaptionTrack] || null : null
+                readonly property var safe: track && track.format !== "subtitle" ? (timeline.captionFormatInfo(track.format).safe || null) : null
+                visible: safe !== null && !Ui.trimMode
+                z: 41
+                x: safe ? view.frameRect.x + safe.x * view.frameRect.width : 0
+                y: safe ? view.frameRect.y + safe.y * view.frameRect.height : 0
+                width: safe ? safe.width * view.frameRect.width : 0
+                height: safe ? safe.height * view.frameRect.height : 0
+                color: "transparent"
+                border.color: Qt.rgba(1, 0.82, 0.3, 0.8)
+                border.width: 1
+                Text {
+                    x: 4; y: 2
+                    text: qsTr("Caption safe")
+                    color: Qt.rgba(1, 0.82, 0.3, 0.9)
+                    font.pixelSize: Style.small
+                }
+            }
             // Before/After split (View > Before/After Split, or one effect from
             // its Effect Controls menu): the line between the two pictures.
             Loader {
