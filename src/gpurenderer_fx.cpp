@@ -55,7 +55,7 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
     Texture *previous = nullptr; // what came into the pass before (Glow's second pass reads it)
     for (int i = 0; i < layer.fx.size(); ++i) {
         const layerfx::Pass &pass = layer.fx[i];
-        Texture *target = acquire(size, QRhiTexture::RGBA8, true);
+        Texture *target = acquire(size, targetFormat(), true);
         if (!target)
             break;
         // Another track's picture is drawn first, the layer's size, in its

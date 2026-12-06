@@ -67,7 +67,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build pkg-config ffmpeg libavformat-dev libavcodec-dev libavutil-dev \
             libswscale-dev libswresample-dev libgl1-mesa-dev libvulkan-dev libxkbcommon-dev libegl1 \
-            libpulse-dev libxcb-cursor0 libfuse2t64 file
+            libpulse-dev libxcb-cursor0 libxcb1-dev xvfb libfuse2t64 file
 
       - name: Dependencies (macOS)
         if: runner.os == 'macOS'

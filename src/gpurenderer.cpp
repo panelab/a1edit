@@ -401,7 +401,7 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
                      qBound(1, int(std::ceil(size.height() * grow.height())), 8192));
         padFraction = QSizeF((1 - 1 / grow.width()) / 2, (1 - 1 / grow.height()) / 2);
     }
-    Texture *target = acquire(size, QRhiTexture::RGBA8, true);
+    Texture *target = acquire(size, targetFormat(), true);
     if (!target) {
         updates->release();
         return nullptr;
@@ -424,7 +424,10 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     }
     put(u.tintWhite, c.tintWhite.redF(), c.tintWhite.greenF(), c.tintWhite.blueF(), lutTexture ? c.lut->size : 0);
     put(u.misc, mode, flip ? 1 : 0, 1, c.active ? 1 : 0);
-    put(u.wipe, 0, 0, 0, premultiplied ? 1 : 0);
+    // A picture made in SDR is lifted into an HDR sequence's working space;
+    // decoded frames are converted by their transfer, nests already are.
+    const bool sdrSource = layer.kind == Layer::Image || (layer.kind == Layer::Frame && mode == kModeRgba);
+    put(u.wipe, float(m_working), sdrSource ? 1 : 0, 0, premultiplied ? 1 : 0);
     const SourceParams &sp = layer.source;
     put(u.fx1, sp.mosaicX, sp.mosaicY, (sp.flipH ? 1 : 0) + (sp.flipV ? 2 : 0), sp.sharpen);
     put(u.fx2, sp.key ? 1 : 0, sp.keyTolerance, sp.keySoftness, sp.keySpill);
@@ -448,7 +451,10 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     put(u.fx10, float(padFraction.width()), float(padFraction.height()), tintNow ? 1 : 0, colorpipe::options().linearEffects ? 1 : 0);
     put(u.fx11, layer.silhouetteColor.redF(), layer.silhouetteColor.greenF(), layer.silhouetteColor.blueF(), sp.fields);
     put(u.fx12, layer.toneMap.method, layer.toneMap.gain, layer.toneMap.contrast, layer.toneMap.knee);
-    put(u.fx13, layer.toneMap.highlightSat, layer.toneMap.gamutCompress ? 1 : 0, c.vignetteRound, 0);
+    put(u.fx13, layer.toneMap.highlightSat, layer.toneMap.gamutCompress ? 1 : 0, c.vignetteRound,
+        c.hdrWhite > 0 ? c.hdrWhite : colorpipe::options().hdrWhite.load());
+    u.blur[2] = c.hdrPeak;
+    u.blur[3] = c.hdrSpecular;
     // Several masks, like a polygon or path, are drawn on the CPU (red) and
     // sampled; inverted and faded already, so the shader takes them as is.
     const bool severalMasks = layer.maskShape > 0 && !layer.maskMore.empty();
@@ -524,7 +530,7 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     if (layer.blur > 0.5) {
         // Separable Gaussian: across into a scratch texture, then down back.
         const float radius = float(layer.blur * size.width() / qMax(1.0, (turned ? layer.size.height() : layer.size.width()) + 2 * layer.pad));
-        Texture *scratch = acquire(size, QRhiTexture::RGBA8, true);
+        Texture *scratch = acquire(size, targetFormat(), true);
         if (scratch) {
             for (int direction = 0; direction < 2; ++direction) {
                 Texture *from = direction == 0 ? target : scratch;
@@ -575,7 +581,7 @@ std::array<GpuRenderer::Texture *, 3> GpuRenderer::prepareTransition(QRhiCommand
 
 GpuRenderer::Texture *GpuRenderer::renderNested(QRhiCommandBuffer *cb, const FrameLayers &frame, QSize size)
 {
-    Texture *target = acquire(size, QRhiTexture::RGBA8, true);
+    Texture *target = acquire(size, targetFormat(), true);
     if (!target)
         return nullptr;
     composite(cb, target->target, target->pass, frame, QRectF(QPointF(0, 0), QSizeF(size)),
@@ -611,6 +617,8 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
         mattes.append(layer.matte ? renderNested(cb, *layer.matte, viewport.size().toSize().expandedTo(QSize(1, 1))) : nullptr);
     }
     const QColor frameColor = frame.transparent ? QColor(Qt::transparent) : QColor(Qt::black);
+    // Composite in Linear Color: SDR through gamma 2.2; an HDR sequence as
+    // light relative to HDR Graphics White (A1 143).
     const bool linear = frame.linear;
 
     const QMatrix4x4 projection = projectionFor(m_rhi, targetSize);
@@ -631,7 +639,8 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
             put(u.model, model);
             const transitions::Packed packed = transitions::pack(layer.transition, QSizeF(frame.width, frame.height), viewport.size());
             std::copy(packed.begin(), packed.end(), u.values);
-            put(u.values + 28, float(viewport.x()), float(viewport.y()), flipRt ? 1 : 0, linear ? 1 : 0);
+            u.values[26] = float(colorpipe::options().hdrWhite);
+            put(u.values + 28, float(viewport.x()), float(viewport.y()), flipRt ? 1 : 0, linear ? 1 + m_working : 0);
             updates->updateDynamicBuffer(draw->uniforms, 0, sizeof(TransitionUniforms), &u);
             const std::array<Texture *, 3> &side = sides[index];
             bind(draw, side[0]->texture, side[1]->texture, side[2] ? side[2]->texture : nullptr);
@@ -643,6 +652,7 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
             Uniforms u = baseUniforms(projection, fullQuad(targetSize));
             put(u.misc, kModeComposite, flipRt ? 1 : 0, float(layer.opacity), 0);
             put(u.seq, float(viewport.x()), float(viewport.y()), float(viewport.width()), float(viewport.height()));
+            // (already linear light when compositing in linear: the samples were)
             put(u.fx8, layer.matte ? 1 : 0, layer.matteLuma ? 1 : 0, layer.matteInvert ? 1 : 0, 0);
             updates->updateDynamicBuffer(draw->uniforms, 0, sizeof(Uniforms), &u);
             Texture *matte = mattes[index];
@@ -662,8 +672,13 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
         if (layer.kind == Layer::Solid) {
             put(u.misc, kModeSolid, 0, float(layer.opacity), 0);
             put(u.solid, layer.solid.redF(), layer.solid.greenF(), layer.solid.blueF(), layer.solid.alphaF());
+            put(u.wipe, float(m_working), 0, 0, 0);
+            put(u.fx9, 0, 1, 0, colorpipe::options().hdrWhite);
         } else {
             put(u.misc, kModeComposite, flipRt ? 1 : 0, float(layer.opacity), 0);
+            // Linear light in an HDR sequence decodes its working space.
+            put(u.wipe, float(m_working), 0, 0, 0);
+            put(u.fx9, 0, 1, 0, colorpipe::options().hdrWhite);
         }
         put(u.seq, float(viewport.x()), float(viewport.y()), float(viewport.width()), float(viewport.height()));
         Texture *matte = mattes[index];
@@ -686,12 +701,25 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
         return draw;
     };
     auto fullDraw = [&](QRhiResourceUpdateBatch *updates, int mode, QRhiTexture *t0, QRhiTexture *t1, int blend,
-                        int toGamma = 0) -> Draw * {
+                        int toGamma = 0, bool toOutput = false) -> Draw * {
         Draw *draw = nextDraw();
         Uniforms u = baseUniforms(projection, fullQuad(targetSize));
         put(u.misc, mode, flipRt ? 1 : 0, 1, 0);
         put(u.fx4, 0, 0, 0, float(blend));
         put(u.fx8, 0, 0, 0, toGamma ? 2 : 0);
+        if (toGamma) {
+            // Back from linear light into the working space.
+            put(u.wipe, float(m_working), 0, 0, 0);
+            put(u.fx9, 0, 1, 0, colorpipe::options().hdrWhite);
+        }
+        if (toOutput && m_outputConversion) {
+            // The HDR composite to the output: the monitors' SDR (tone
+            // mapped as the sequence says) or an export's HDR transfer.
+            put(u.wipe, float(m_working), 0, float(m_outputConversion), 0);
+            put(u.fx9, 0, 1, 0, colorpipe::options().hdrWhite);
+            put(u.fx12, m_outputMap.method, m_outputMap.gain, m_outputMap.contrast, m_outputMap.knee);
+            put(u.fx13, m_outputMap.highlightSat, m_outputMap.gamutCompress ? 1 : 0, 0, 0);
+        }
         updates->updateDynamicBuffer(draw->uniforms, 0, sizeof(Uniforms), &u);
         bind(draw, t0, t1);
         return draw;
@@ -702,7 +730,9 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
     // Composite in Linear Color goes the accumulating way below, in half
     // floats where there are some: each layer goes in as linear light and
     // the sum comes back to gamma at the end.
-    bool advanced = linear;
+    // So does an HDR sequence, in half floats, with the conversion to the
+    // output at the end.
+    bool advanced = linear || m_working;
     for (int i = 0; i < frame.layers.size(); ++i)
         advanced |= drawable(i) && frame.layers[i].blend != effects::Normal;
 
@@ -726,7 +756,7 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
 
     // Blend modes need the backdrop: accumulate into a texture; each
     // blended layer renders alone, then a shader pass mixes it in.
-    const QRhiTexture::Format accumulation = linear && m_rhi->isTextureFormatSupported(QRhiTexture::RGBA16F)
+    const QRhiTexture::Format accumulation = (linear || m_working) && m_rhi->isTextureFormatSupported(QRhiTexture::RGBA16F)
                                                  ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8;
     Texture *accumulate = acquire(targetSize, accumulation, true);
     Texture *spare = acquire(targetSize, accumulation, true);
@@ -787,7 +817,20 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
 
     QRhiResourceUpdateBatch *updates = m_rhi->nextResourceUpdateBatch();
     QVector<Pending> draws;
-    draws.append({fullDraw(updates, kModeComposite, accumulate->texture, nullptr, 0, linear ? 1 : 0), kBlendReplace});
+    if (target == m_finalTarget && m_working && m_keepWorking) {
+        // The scopes' copy, in the working space (no conversion to the
+        // screen, no overlays).
+        if (Texture *copy = acquire(targetSize, QRhiTexture::RGBA8, true)) {
+            QRhiResourceUpdateBatch *u = m_rhi->nextResourceUpdateBatch();
+            Draw *plain = fullDraw(u, kModeComposite, accumulate->texture, nullptr, 0, linear ? 1 : 0, false);
+            cb->beginPass(copy->target, Qt::black, {1.0f, 0}, u);
+            drawQuad(cb, copy->pass, kBlendReplace, plain, targetSize);
+            cb->endPass();
+            m_workingCopy = copy->texture;
+        }
+    }
+    draws.append({fullDraw(updates, kModeComposite, accumulate->texture, nullptr, 0, linear ? 1 : 0, target == m_finalTarget),
+                  kBlendReplace});
     for (const Overlay &overlay : overlays)
         draws.append({solidDraw(updates, overlay.rect, overlay.color), 0});
     cb->beginPass(target, background, {1.0f, 0}, updates);
@@ -811,6 +854,14 @@ void GpuRenderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const 
     m_drawIndex = 0;
     for (Texture *texture : m_textures)
         texture->used = false;
+
+    // HDR timelines need half-float targets; without them the sequence
+    // composites in SDR as before.
+    m_working = frame.working > 0 && m_rhi->isTextureFormatSupported(QRhiTexture::RGBA16F) ? frame.working : 0;
+    m_outputConversion = m_working && frame.output != m_working ? frame.output + 1 : 0;
+    m_outputMap = frame.toneMap;
+    m_finalTarget = target;
+    m_workingCopy = nullptr;
 
     composite(cb, target, target->renderPassDescriptor(), frame, viewport, background, true, overlays,
               target->pixelSize());

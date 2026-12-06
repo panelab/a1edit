@@ -1,0 +1,11 @@
+[
+ { "wait": 800 },
+ { "check": "!hdrOutput.supported && hdrOutput.unsupportedReason !== ''", "note": "under X11 there is no HDR window to open, and it says why" },
+ { "eval": "prefs.set('transmitFullScreen', false); prefs.set('transmitHdr', true); prefs.set('playbackTransmit', true)" },
+ { "wait": 300 },
+ { "check": "!videoOutput.hdrTransmit && !hdrOutput.open && videoOutput.visible", "note": "HDR to an HDR display on X11: Transmit keeps the ordinary window" },
+ { "eval": "videoOutput.dismiss()" },
+ { "wait": 300 },
+ { "check": "!prefs.playbackTransmit && !hdrOutput.open && !videoOutput.visible", "note": "dismissing turns Transmit off" },
+ { "eval": "prefs.set('transmitHdr', false); prefs.set('transmitFullScreen', true)" }
+]

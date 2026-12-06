@@ -239,7 +239,7 @@ video, and an r/premiere thread on the features editors can't live without.
 - [x] 181. **LUTs**: apply input and look LUTs, export a `.cube`.
 - [x] 182. **Color Match** between shots.
 - [x] 183. **Scopes**: waveform, vectorscope, histogram, parade.
-- [~] 184. **Color management**: log auto-detect, HDR timelines, tone mapping. *Left: true HDR timelines (compositing stays Rec. 709).*
+- [x] 184. **Color management**: log auto-detect, HDR timelines, tone mapping. *Done: an HDR sequence (Rec. 2100 PQ or HLG) composites on the GPU in its working space, in half floats. HDR media pass through or convert between PQ and HLG; SDR media, titles and solids sit at HDR Graphics White in Rec. 2020. An HDR export gets the renderer's own signal, with no trip through SDR (a 1000 nit patch comes out at 1000 nits). SDR exports and the monitors are tone-mapped in the final pass with the sequence's tone mapping. Left: the software renderer still composites SDR and lifts the result, so highlights roll off without a GPU; HDR display output (PQ to an HDR monitor) isn't done.*
 
 ## M17. Titles and graphics
 

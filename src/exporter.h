@@ -55,6 +55,10 @@ public:
         QString colorSpace = "rec709"; // rec709, rec2020, rec2100pq, rec2100hlg
         int hdrWhite = 203;       // nits SDR white lands on in PQ and HLG
         bool hdr10 = false;       // mastering display and content light levels
+        // Not a choice (not saved): the frames reach ffmpeg already as
+        // colorSpace's HDR signal, because the sequence is HDR (A1 HDR
+        // timelines). Set by the export itself.
+        bool hdrFrames = false;
         QString masteringDisplay = "p3"; // p3 or rec2020 primaries
         int masteringPeak = 1000; // nits
         int maxCll = 1000;

@@ -36,6 +36,23 @@ struct ToneMap {
     bool operator==(const ToneMap &) const = default;
 };
 void toSdr(float rgb[3], int transfer, const ToneMap &map = {});
+// The same from linear Rec. 2020 light relative to HDR Graphics White, to
+// linear Rec. 709 0..1 (before the display gamma).
+void toSdrFromLight(float light[3], const ToneMap &map = {});
+// HDR timelines. A sequence's working color space as a transfer: 0 for
+// Rec. 709 (and anything else SDR), 1 PQ, 2 HLG.
+int workingTransfer(const QString &workingColorSpace);
+// Linear Rec. 2020 light in nits to PQ or HLG (HLG's inverse OOTF for a
+// 1000 nit display), and back. The same math as fx.frag's.
+void encodeHdr(float rgb[3], int transfer);
+void decodeHdr(float rgb[3], int transfer);
+// An SDR Rec. 709 color (0..1, BT.1886) as an HDR signal: white at
+// `white` nits (HDR Graphics White), Rec. 2020 primaries.
+void sdrToHdr(float rgb[3], int transfer, float white);
+// A 16-bit RGBA picture (QImage::Format_RGBA64, straight alpha) from SDR
+// to `transfer`, in place:
+// the software path's frames for an HDR export of an HDR sequence.
+void sdrImageToHdr(uchar *rgba64, qsizetype pixels, int transfer, float white);
 }
 
 // A decoded picture ready for the GPU: 8-bit YUV 4:2:0 planes, NV12 (from
@@ -64,6 +81,14 @@ struct VideoFrame {
     const uint8_t *data(int plane) const { return frame->data[plane]; }
     int stride(int plane) const { return frame->linesize[plane]; }
     QImage toImage(QSize maxSize = {}, const hdr::ToneMap &map = {}) const;
+    // The picture as its own code values, 16 bits a channel (Format_RGBA64,
+    // straight alpha), not tone-mapped: the software HDR path's input.
+    QImage toSignal(QSize maxSize = {}) const;
+
+private:
+    QImage convertImage(QSize maxSize, const hdr::ToneMap &map, bool signal) const;
+
+public:
 };
 using VideoFramePtr = std::shared_ptr<const VideoFrame>;
 

@@ -1,5 +1,5 @@
 [
- { "check": "Ui.commandEnabled('file.recordScreen')", "note": "Record Screen is offered where GStreamer and ffmpeg are" },
+ { "check": "Ui.commandEnabled('file.recordScreen')", "note": "Record Screen is offered where it can record (natively on X11, else GStreamer and ffmpeg)" },
  { "run": "file.recordScreen" },
  { "wait": 400 },
  { "check": "screenCommands.recorderDialog.visible && screenRecorder.state === 'idle'", "note": "the recorder dialog opens" },

@@ -44,6 +44,14 @@ public:
     // `background`. Must be called outside any pass.
     void render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const FrameLayers &frame, const QRectF &viewport,
                 const QColor &background, const QVector<Overlay> &overlays = {});
+    // HDR scopes (A1 144): with this on, the next render of an HDR
+    // sequence also copies its composite in the working space (PQ or HLG
+    // code values, before any conversion for the screen) into an 8-bit
+    // texture the size of the target; workingCopy() hands it out until the
+    // next render, null otherwise. One extra full-frame pass.
+    void setKeepWorking(bool on) { m_keepWorking = on; }
+    QRhiTexture *workingCopy() const { return m_workingCopy; }
+    int workingTransfer() const { return m_working; }
 
     // YUV to R'G'B' for `bits`-deep samples read as fractions of their code
     // range (0..1023 for 10-bit).
@@ -120,6 +128,18 @@ private:
     // A transition's outgoing and incoming pictures and its gradient (or null).
     std::array<Texture *, 3> prepareTransition(QRhiCommandBuffer *cb, const Layer &layer, QSize size);
     bool m_deepTextures = false; // R16 and RG16 sample on this backend
+    // HDR timelines: the frame's working space (0 when SDR or when this
+    // backend has no half-float targets), the final pass's conversion
+    // (fx.frag's wipe.z) and tone map, and the target that pass draws to.
+    int m_working = 0;
+    int m_outputConversion = 0;
+    hdr::ToneMap m_outputMap;
+    QRhiRenderTarget *m_finalTarget = nullptr;
+    bool m_keepWorking = false;
+    QRhiTexture *m_workingCopy = nullptr;
+    // What layers, nests and effects render into: half floats in an HDR
+    // sequence, so PQ's steps don't band.
+    QRhiTexture::Format targetFormat() const { return m_working ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8; }
     void composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRhiRenderPassDescriptor *pass,
                    const FrameLayers &frame, const QRectF &viewport, const QColor &background, bool clearAll,
                    const QVector<Overlay> &overlays, QSize targetSize);

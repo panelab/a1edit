@@ -61,7 +61,7 @@ GpuRenderer::Texture *GpuRenderer::stylize(QRhiCommandBuffer *cb, Texture *layer
         const bool tint = i == layer.styles.size();
         const StyleOp op = tint ? StyleOp() : layer.styles[i];
         Texture *map = op.map ? renderNested(cb, *op.map, shownPixels) : nullptr;
-        Texture *out = acquire(size, QRhiTexture::RGBA8, true);
+        Texture *out = acquire(size, targetFormat(), true);
         if (!out)
             break;
         // One pipeline per render pass format, like the main shader's.

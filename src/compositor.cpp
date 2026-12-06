@@ -1,3 +1,4 @@
+#include "hdrsoft.h"
 #include "compositor.h"
 #include "ofxhost.h"
 #include "imageedit.h"
@@ -49,6 +50,7 @@
 #include <cmath>
 #include <deque>
 #include <functional>
+#include <QMap>
 
 namespace {
 
@@ -706,8 +708,24 @@ QImage layerImage(const QString &path)
     return image;
 }
 
-// `lineBoxes` gets each text line's box, for per-line backgrounds.
-QPainterPath layerPath(const Effect &e, double time, QRectF *background, QVector<QRectF> *lineBoxes = nullptr)
+// `lineBoxes` gets each text line's box, for per-line backgrounds. `parts`
+// (when given) gets the layer cut by opacity and fill for drawing: one part,
+// the whole outline, unless a text animator splits it.
+QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVector<QRectF> *lineBoxes,
+                          QVector<textpath::Part> *parts, bool *split);
+
+QPainterPath layerPath(const Effect &e, double time, QRectF *background, QVector<QRectF> *lineBoxes = nullptr,
+                       QVector<textpath::Part> *parts = nullptr)
+{
+    bool split = false;
+    const QPainterPath path = layerOutline(e, time, background, lineBoxes, parts, &split);
+    if (parts && !split)
+        *parts = {textpath::Part{path, 1, QColor()}};
+    return path;
+}
+
+QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVector<QRectF> *lineBoxes,
+                          QVector<textpath::Part> *parts, bool *split)
 {
     QPainterPath path;
     if (e.type == "image") {
@@ -846,8 +864,11 @@ QPainterPath layerPath(const Effect &e, double time, QRectF *background, QVector
             options.shift = e.param("pathShift", time) - shift;
             options.lineHeight = lineHeight;
             options.fauxItalic = e.param("fauxItalic", time) >= 0.5;
-            QRectF box;
-            path = textpath::place(guide, lines, font, options, &box);
+            const textpath::Animator animator = textpath::Animator::read(e, time);
+            path = textpath::compose(textpath::onPath(guide, lines, font, options), animator, options.fauxItalic,
+                                     QColor(e.strings.value("color", "#ffffff").toString()), parts);
+            *split = parts != nullptr;
+            const QRectF box = path.boundingRect();
             const double pad = pixels * e.param("bgPadding", time) / 100.0;
             if (background)
                 *background = box.isEmpty() ? QRectF(-0.5, -0.5, 1, 1) : box.adjusted(-pad, -pad * 0.6, pad, pad * 0.6);
@@ -876,6 +897,28 @@ QPainterPath layerPath(const Effect &e, double time, QRectF *background, QVector
                 path.addText(cx - metrics.horizontalAdvance(glyph) / 2, top + i * charHeight + fullMetrics.ascent(), font, glyph);
             }
         }
+    } else if (const textpath::Animator animator = textpath::Animator::read(e, time); animator.on) {
+        // Animated: glyph by glyph, laid out as below (no underline), the
+        // block's faux italic applied after as below.
+        for (const QString &line : lines)
+            width = qMax(width, metrics.horizontalAdvance(line));
+        height = lineHeight * lines.size();
+        const QVector<textpath::Glyph> glyphs =
+            textpath::straight(lines, font, align, width, lineHeight, -height / 2 + fullMetrics.ascent() + shift);
+        path = textpath::compose(glyphs, animator, false, QColor(e.strings.value("color", "#ffffff").toString()), parts);
+        *split = parts != nullptr;
+        if (parts && e.param("fauxItalic", time) >= 0.5)
+            for (textpath::Part &part : *parts)
+                part.path = QTransform().shear(-0.21, 0).map(part.path);
+        if (lineBoxes)
+            for (int i = 0; i < lines.size(); ++i)
+                if (!lines[i].isEmpty()) {
+                    const double lineWidth = metrics.horizontalAdvance(lines[i]);
+                    const QString lastAlign = align == "Justify Center" ? "Center" : align == "Justify Right" ? "Right"
+                                            : align.startsWith("Justify") ? "Left" : align;
+                    const double x = -width / 2 + (lastAlign == "Left" ? 0 : lastAlign == "Right" ? width - lineWidth : (width - lineWidth) / 2);
+                    lineBoxes->append(QRectF(x - pad, -height / 2 + i * lineHeight - pad * 0.3, lineWidth + 2 * pad, lineHeight + pad * 0.6));
+                }
     } else {
         for (const QString &line : lines)
             width = qMax(width, metrics.horizontalAdvance(line));
@@ -1116,12 +1159,15 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
     for (const Effect &e : effectList) {
         if (!e.enabled || !effects::isLayer(e.type))
             continue;
-        const double opacity = e.param("opacity", time) / 100.0;
-        if (opacity <= 0.001)
+        const double layerOpacity = e.param("opacity", time) / 100.0;
+        if (layerOpacity <= 0.001)
             continue;
         QRectF background;
         QVector<QRectF> lineBoxes;
-        const QPainterPath path = layerPath(e, time, &background, &lineBoxes);
+        // The layer in parts that share an opacity and fill (a text
+        // animator's fading or recolored characters); usually one.
+        QVector<textpath::Part> parts;
+        const QPainterPath whole = layerPath(e, time, &background, &lineBoxes, &parts);
         QTransform transform;
         transform.scale(scale, scale);
         transform.translate(frame.width() / 2.0 + e.param("x", time), frame.height() / 2.0 + e.param("y", time));
@@ -1137,8 +1183,12 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
         const QColor strokeColor(e.strings.value("outlineColor", "#000000").toString());
 
         // The drop shadows: the layer's silhouette, offset and blurred; the
-        // second (when on) under the first.
+        // second (when on) under the first. Each part casts its own, as
+        // faint as it is.
+        for (const textpath::Part &part : std::as_const(parts))
         for (const QString &prefix : {QStringLiteral("shadow2"), QStringLiteral("shadow")}) {
+            const QPainterPath &path = part.path;
+            const double opacity = layerOpacity * part.opacity;
             if (e.param(prefix + "On", time) < 0.5)
                 continue;
             QColor shadow(e.strings.value(prefix + "Color", "#000000").toString());
@@ -1175,9 +1225,10 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
         }
 
         painter.save();
-        painter.setOpacity(opacity);
+        painter.setOpacity(layerOpacity);
         painter.setTransform(transform);
         if (e.type == "image") {
+            const QPainterPath &path = whole;
             const QString file = e.strings.value("path").toString();
             const QImage picture = isVideoLayerFile(file) ? layerVideoFrame(file, time / (fps > 0 ? fps : 30)) : layerImage(file);
             if (picture.isNull()) {
@@ -1222,13 +1273,25 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
             if (e.param("maskInvert", time) >= 0.5) {
                 QPainterPath outside;
                 outside.addRect(painter.worldTransform().inverted().mapRect(QRectF(QPointF(0, 0), QSizeF(painter.device()->width(), painter.device()->height()))));
-                painter.fillPath(outside.subtracted(path), Qt::black);
+                painter.fillPath(outside.subtracted(whole), Qt::black);
             } else {
-                painter.fillPath(path, Qt::black);
+                painter.fillPath(whole, Qt::black);
             }
             painter.restore();
             continue;
         }
+        struct BlurLevel {
+            QVector<std::function<void(QPainter &)>> faces;
+            QVector<double> opacities;
+            QRectF box;
+        };
+        QMap<double, BlurLevel> blurLevels;
+        for (const textpath::Part &part : std::as_const(parts)) {
+        const QPainterPath &path = part.path;
+        // A part's face: depth, strokes and fill, drawn by `painter` (the
+        // frame's, or a blurred part's own image).
+        // `path` and `part` by value: blurred faces are drawn after the loop.
+        const auto drawFace = [&, path, part](QPainter &painter) {
         // Depth: the layer's silhouette (strokes included) stacked back
         // along the angle, nearest copy last, solid under the face.
         if (e.param("depthOn", time) >= 0.5 && e.param("depthSize", time) > 0) {
@@ -1267,10 +1330,10 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
         if (stroke && strokePosition == 0)
             painter.strokePath(path, pen);
         // Fill: a color, or a linear or radial gradient across the layer.
-        QBrush fillBrush(fill);
+        QBrush fillBrush(part.fill.isValid() ? part.fill : fill);
         const QString fillType = e.strings.value("fillType", "Solid").toString();
-        if (fillType != "Solid") {
-            const QRectF box = path.boundingRect();
+        if (fillType != "Solid" && !part.fill.isValid()) {
+            const QRectF box = whole.boundingRect(); // one gradient across every part
             const QColor end(e.strings.value("color2", "#000000").toString());
             if (fillType == "Radial Gradient") {
                 QRadialGradient gradient(box.center(), qMax(1.0, qMax(box.width(), box.height()) / 2));
@@ -1302,6 +1365,48 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
             painter.save();
             painter.setClipPath(path);
             painter.strokePath(path, pen);
+            painter.restore();
+        }
+        };
+        if (part.blur <= 0) {
+            painter.setOpacity(layerOpacity * part.opacity);
+            drawFace(painter);
+            continue;
+        }
+        // Blurred (a text animator's Blur): every part at one blur level
+        // shares an image, each drawn in it at its own opacity, and the
+        // image is blurred once (blur is linear, so that is the same as
+        // blurring each) and laid on the frame.
+        BlurLevel &level = blurLevels[part.blur];
+        level.faces.append(drawFace);
+        level.opacities.append(part.opacity);
+        level.box = level.box.united(path.boundingRect());
+        }
+        for (auto it = blurLevels.cbegin(); it != blurLevels.cend(); ++it) {
+            const double blur = it.key();
+            const BlurLevel &level = it.value();
+            // Three box passes of radius r spread 3r: r is half the blur.
+            const double reach = (stroke ? strokeWidth * 2 : 0) + (stroke2 ? stroke2Width * 2 : 0)
+                                 + (e.param("depthOn", time) >= 0.5 ? e.param("depthSize", time) : 0) + blur * 1.5 + 2;
+            const QRect bounds = transform.mapRect(level.box.adjusted(-reach, -reach, reach, reach)).toAlignedRect().intersected(image.rect());
+            if (bounds.isEmpty())
+                continue;
+            QImage face(bounds.size(), QImage::Format_ARGB32_Premultiplied);
+            face.fill(Qt::transparent);
+            {
+                QPainter fp(&face);
+                fp.setRenderHint(QPainter::Antialiasing);
+                fp.setTransform(transform * QTransform::fromTranslate(-bounds.left(), -bounds.top()));
+                for (int k = 0; k < level.faces.size(); ++k) {
+                    fp.setOpacity(level.opacities[k]);
+                    level.faces[k](fp);
+                }
+            }
+            boxBlur(face, qMax(1, int(std::lround(blur * scale * layerScale / 2))));
+            painter.save();
+            painter.resetTransform();
+            painter.setOpacity(layerOpacity);
+            painter.drawImage(bounds.topLeft(), face);
             painter.restore();
         }
         painter.restore();
@@ -1472,6 +1577,13 @@ FrameLayers Compositor::layers(const SequenceSet &set, qint64 frame, double scal
     ++m_tick;
     FrameLayers result;
     result.frame = frame;
+    // An HDR sequence composites in its working space (Rec. 2100 PQ or
+    // HLG) on the GPU; the monitors see it tone-mapped by the root's
+    // settings.
+    if (const TimelineState *root = set.find(set.root)) {
+        result.working = hdr::workingTransfer(root->settings.workingColorSpace);
+        result.toneMap = toneMapFor(*root);
+    }
     // Captions go over everything, previews included.
     auto addCaption = [&](FrameLayers &into) {
         const TimelineState *state = set.find(set.root);
@@ -1881,6 +1993,10 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                     c.tint += effect.param("tint", time);
                     c.saturation = c.saturation * effect.param("saturation", time) / 100;
                     c.vibrance += effect.param("vibrance", time);
+                    c.hdrWhite = float(effect.param("hdrWhite", time));
+                    c.hdrSpecular += float(effect.param("hdrSpecular", time));
+                    if (const double range = effect.param("hdrPeak", time); range < 9999.5)
+                        c.hdrPeak = c.hdrPeak > 0 ? std::min(c.hdrPeak, float(range)) : float(range);
                     src.sharpen += effect.param("creativeSharpen", time) / 100;
                     if (const double amount = effect.param("vignetteAmount", time); amount != 0) {
                         c.vignette = float(amount / 3);
@@ -3735,15 +3851,10 @@ void Compositor::grade(QImage &image, const ColorParams &color)
     });
 }
 
-QImage Compositor::flatten(const FrameLayers &frame, QSize size)
+// QPainter has the separable modes; the rest draw Normal in the software
+// renderer and exactly on the GPU.
+static const QHash<int, QPainter::CompositionMode> &blendModes()
 {
-    QImage image(size, QImage::Format_ARGB32_Premultiplied);
-    image.fill(frame.transparent ? Qt::transparent : Qt::black);
-    QPainter painter(&image);
-    const double sx = double(size.width()) / qMax(1, frame.width);
-    const double sy = double(size.height()) / qMax(1, frame.height);
-    // QPainter has the separable modes; the rest draw Normal here and
-    // exactly on the GPU.
     static const QHash<int, QPainter::CompositionMode> modes{
         {effects::Darken, QPainter::CompositionMode_Darken}, {effects::Multiply, QPainter::CompositionMode_Multiply},
         {effects::ColorBurn, QPainter::CompositionMode_ColorBurn}, {effects::Lighten, QPainter::CompositionMode_Lighten},
@@ -3751,6 +3862,116 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
         {effects::LinearDodge, QPainter::CompositionMode_Plus}, {effects::Overlay, QPainter::CompositionMode_Overlay},
         {effects::SoftLight, QPainter::CompositionMode_SoftLight}, {effects::HardLight, QPainter::CompositionMode_HardLight},
         {effects::Difference, QPainter::CompositionMode_Difference}, {effects::Exclusion, QPainter::CompositionMode_Exclusion}};
+    return modes;
+}
+
+// A layer the 16-bit HDR path draws itself: a picture or solid moved,
+// cropped, masked, faded, blended and graded. Anything with the 8-bit
+// passes (source effects, stylize, blurs, layer effects, Lumetri masks,
+// motion blur, transitions, track mattes) is drawn alone in SDR, as the
+// monitors would show it, and lifted in at graphics white.
+static bool hdrNative(const Layer &layer)
+{
+    return (layer.kind == Layer::Frame || layer.kind == Layer::Image || layer.kind == Layer::Solid || layer.kind == Layer::Nested)
+        && !layer.source.active() && layer.styles.isEmpty() && !layer.silhouette && layer.pad <= 0 && layer.fx.isEmpty()
+        && layer.blur <= 0.5 && layer.colorMask.shape <= 0 && layer.motionSamples.isEmpty() && !layer.matte;
+}
+
+QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
+{
+    const int working = frame.working;
+    QImage image(size, QImage::Format_RGBA64_Premultiplied);
+    image.fill(frame.transparent ? Qt::transparent : Qt::black);
+    QPainter painter(&image);
+    const double sx = double(size.width()) / qMax(1, frame.width);
+    const double sy = double(size.height()) / qMax(1, frame.height);
+    for (const Layer &layer : frame.layers) {
+        const QPainter::CompositionMode mode = blendModes().value(layer.blend, QPainter::CompositionMode_SourceOver);
+        if (!hdrNative(layer)) {
+            FrameLayers alone = frame;
+            alone.layers = {layer};
+            alone.layers.front().blend = 0;
+            alone.working = 0;
+            alone.transparent = true;
+            alone.before.reset();
+            painter.save();
+            painter.setCompositionMode(layer.kind == Layer::Transition ? QPainter::CompositionMode_SourceOver : mode);
+            painter.drawImage(0, 0, hdrsoft::sdrToWorking(flatten(alone, size), working));
+            painter.restore();
+            continue;
+        }
+        painter.save();
+        painter.setCompositionMode(mode);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setOpacity(layer.opacity * (layer.maskShape > 0 ? layer.maskOpacity : 1.0));
+        painter.scale(sx, sy);
+        painter.translate(layer.center + layer.anchor);
+        painter.rotate(layer.rotation);
+        painter.translate(-layer.anchor);
+        const QRectF rect(-layer.size.width() / 2, -layer.size.height() / 2, layer.size.width(), layer.size.height());
+        if (layer.kind == Layer::Solid) {
+            painter.fillRect(rect, hdrsoft::colorToWorking(layer.solid, working));
+            painter.restore();
+            continue;
+        }
+        const QSize pixels = QSizeF(layer.size.width() * sx, layer.size.height() * sy).toSize().expandedTo(QSize(1, 1));
+        QImage source;
+        if (layer.kind == Layer::Frame && layer.frame)
+            source = hdrsoft::frameToWorking(*layer.frame, pixels, working, layer.toneMap);
+        else if (layer.kind == Layer::Image && !layer.image.isNull())
+            source = hdrsoft::sdrToWorking(layer.image, working);
+        else if (layer.kind == Layer::Nested && layer.nested) {
+            FrameLayers nested = *layer.nested;
+            nested.working = working;
+            source = flattenHdr(nested, pixels);
+        }
+        if (source.isNull()) {
+            painter.restore();
+            continue;
+        }
+        if (layer.color.active)
+            hdrsoft::grade(source, layer.color, working);
+        if (!layer.crop.isNull())
+            painter.setClipRect(rect.adjusted(rect.width() * layer.crop.left(), rect.height() * layer.crop.top(),
+                                              -rect.width() * layer.crop.right(), -rect.height() * layer.crop.bottom()),
+                                Qt::IntersectClip);
+        if (layer.maskShape > 0) {
+            const QRectF box(rect.x() + layer.maskRect.x() * rect.width(), rect.y() + layer.maskRect.y() * rect.height(),
+                             layer.maskRect.width() * rect.width(), layer.maskRect.height() * rect.height());
+            QPainterPath shape = maskshape::path(layer.maskShape, box, layer.maskRotation, layer.maskExpansion, layer.maskPoints, layer.maskHandles);
+            QPainterPath all;
+            all.addRect(rect.adjusted(-1, -1, 1, 1));
+            if (layer.maskInvert)
+                shape = all.subtracted(shape);
+            for (const layerfx::Pass::Mask &other : layer.maskMore) {
+                const QRectF otherBox(rect.x() + other.rect.x() * rect.width(), rect.y() + other.rect.y() * rect.height(),
+                                      other.rect.width() * rect.width(), other.rect.height() * rect.height());
+                const QPainterPath more = maskshape::path(other.shape, otherBox, other.rotation, other.expansion, other.points, other.handles);
+                shape = shape.united(other.invert ? all.subtracted(more) : more);
+            }
+            painter.setClipPath(shape, Qt::IntersectClip);
+        }
+        painter.drawImage(rect, source);
+        painter.restore();
+    }
+    return image;
+}
+
+QImage Compositor::flatten(const FrameLayers &frame, QSize size)
+{
+    // An HDR sequence composites in its working space and is tone-mapped
+    // once, as the GPU renderer does.
+    if (frame.working > 0) {
+        QImage sdr = hdrsoft::toOutput(flattenHdr(frame, size), frame.working, 0, frame.toneMap);
+        return sdr.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    }
+    QImage image(size, QImage::Format_ARGB32_Premultiplied);
+    image.fill(frame.transparent ? Qt::transparent : Qt::black);
+    QPainter painter(&image);
+    const double sx = double(size.width()) / qMax(1, frame.width);
+    const double sy = double(size.height()) / qMax(1, frame.height);
+    const QHash<int, QPainter::CompositionMode> &modes = blendModes();
 
     // Draws one layer with `p`, which is set to the layer's opacity; the
     // caller has picked the blend mode.
@@ -3975,6 +4196,11 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
 void gradeColor(float &r, float &g, float &b, const ColorParams &c)
 {
     gradePixel(r, g, b, c);
+}
+
+float colorVignette(float u, float v, const ColorParams &c, float aspect)
+{
+    return vignetteFactor(u, v, c, aspect);
 }
 
 int shutterSamples(double sourceFps, double sequenceFps, double speed, double angle)

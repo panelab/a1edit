@@ -26,6 +26,8 @@ Item {
     // (the instance dropdown); the first by default.
     readonly property var instances: Ui.stable("lumetri.instances", (target.effects || []).filter(e => e.type === "lumetri"))
     property int instance: 0
+    // HDR White and HDR Specular are for HDR sequences (A1 145).
+    readonly property bool hdrSequence: String((timeline.sequenceSettings || {}).workingColorSpace || "").startsWith("rec2100")
     readonly property var effect: instances.length ? instances[Math.min(instance, instances.length - 1)] : null
     function addInstance() {
         if (!targetId)
@@ -428,7 +430,8 @@ Item {
                     id: basic
                     key: "basic"
                     title: qsTr("Basic Correction")
-                    resetKeys: ["temperature", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "saturation", "vibrance"]
+                    resetKeys: ["temperature", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "saturation", "vibrance",
+                                "hdrWhite", "hdrSpecular", "hdrPeak"]
                     // Input LUT: a camera or technical LUT ahead of the grade
                     // (the source clip's own one is in Color Management).
                     Sub { text: qsTr("Input LUT") }
@@ -487,6 +490,21 @@ Item {
                     }
                     LumSlider { key: "saturation"; label: qsTr("Saturation"); from: 0; to: 200; fallback: 100; colors: ["#8a8a8a", "#e04f4f"] }
                     LumSlider { key: "vibrance"; label: qsTr("Vibrance"); from: -100; to: 100 }
+                    LumSlider {
+                        objectName: "lumetriHdrWhite"
+                        visible: panel.hdrSequence
+                        key: "hdrWhite"; label: qsTr("HDR White"); from: 100; to: 10000; decimals: 0; fallback: 203
+                    }
+                    LumSlider {
+                        objectName: "lumetriHdrSpecular"
+                        visible: panel.hdrSequence
+                        key: "hdrSpecular"; label: qsTr("HDR Specular"); from: -100; to: 100
+                    }
+                    LumSlider {
+                        objectName: "lumetriHdrPeak"
+                        visible: panel.hdrSequence
+                        key: "hdrPeak"; label: qsTr("HDR Peak"); from: 400; to: 10000; decimals: 0; fallback: 10000
+                    }
                 }
 
                 // ---- Creative ----
