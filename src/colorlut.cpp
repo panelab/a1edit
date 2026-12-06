@@ -2261,6 +2261,8 @@ int logGeneration()
 
 static QHash<QString, QString> inputLuts;
 
+static std::atomic<quint64> inputLutGeneration{1};
+
 void setInputLut(const QString &path, const QString &lut)
 {
     QMutexLocker lock(&overrideMutex);
@@ -2268,12 +2270,21 @@ void setInputLut(const QString &path, const QString &lut)
         inputLuts.remove(path);
     else
         inputLuts.insert(path, lut);
+    ++inputLutGeneration;
 }
 
 QString inputLut(const QString &path)
 {
-    QMutexLocker lock(&overrideMutex);
-    return inputLuts.value(path);
+    // A per-thread copy of the table, refreshed after a change: asked per
+    // clip per frame, each a lock of the global mutex before.
+    thread_local QHash<QString, QString> mine;
+    thread_local quint64 seen = 0;
+    if (const quint64 now = inputLutGeneration.load(std::memory_order_acquire); now != seen) {
+        QMutexLocker lock(&overrideMutex);
+        mine = inputLuts;
+        seen = inputLutGeneration.load();
+    }
+    return mine.isEmpty() ? QString() : mine.value(path);
 }
 
 QList<int> inputSpaces()
