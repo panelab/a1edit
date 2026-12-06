@@ -642,14 +642,14 @@ int ClipOps::applyProcessed(const QString &op, ProcessedBatch batch)
     return int(done.size());
 }
 
-int ClipOps::removeSilences(const QVariantList &ids, const QVariantMap &o)
+namespace {
+// Where every chosen clip is silent at once, as sequence frame spans.
+QVector<QPair<qint64, qint64>> silentSpans(const TimelineState &state, const QVariantList &ids, const QVariantMap &o)
 {
     namespace ap = audioprocess;
-    const TimelineState &state = m_timeline->state();
     const int rate = state.sampleRate();
     const double threshold = o.value("threshold", -40.0).toDouble(), minDuration = o.value("minDuration", 0.5).toDouble();
     const qint64 padding = std::max<qint64>(0, std::llround(o.value("padding", 0.1).toDouble() * state.fps()));
-    const bool ripple = o.value("ripple", true).toBool();
     // Per frame: how many chosen clips cover it, and how many are silent there.
     struct Cover { qint64 from, to; QVector<QPair<qint64, qint64>> silent; };
     QVector<Cover> covers;
@@ -677,7 +677,7 @@ int ClipOps::removeSilences(const QVariantList &ids, const QVariantMap &o)
         covers.append(c);
     }
     if (covers.isEmpty() || hi <= lo)
-        return 0;
+        return {};
     std::vector<int> cover(size_t(hi - lo), 0), silent(size_t(hi - lo), 0);
     for (const Cover &c : std::as_const(covers)) {
         for (qint64 f = c.from; f < c.to; ++f)
@@ -697,6 +697,12 @@ int ClipOps::removeSilences(const QVariantList &ids, const QVariantMap &o)
             ++f;
         }
     }
+    return spans;
+}
+}
+
+int ClipOps::liftSilences(const QVector<QPair<qint64, qint64>> &spans, bool ripple)
+{
     if (spans.isEmpty()) {
         emit message(tr("No silences found."));
         return 0;
@@ -709,6 +715,24 @@ int ClipOps::removeSilences(const QVariantList &ids, const QVariantMap &o)
                 ++removed;
     });
     return removed;
+}
+
+int ClipOps::removeSilences(const QVariantList &ids, const QVariantMap &o)
+{
+    return liftSilences(silentSpans(m_timeline->state(), ids, o), o.value("ripple", true).toBool());
+}
+
+bool ClipOps::removeSilencesLater(const QVariantList &ids, const QVariantMap &o)
+{
+    QPointer<ClipOps> self(this);
+    QThreadPool::globalInstance()->start([self, state = m_timeline->state(), ids, o] {
+        const QVector<QPair<qint64, qint64>> spans = silentSpans(state, ids, o);
+        QMetaObject::invokeMethod(qApp, [self, spans, ripple = o.value("ripple", true).toBool()] {
+            if (self)
+                emit self->silencesRemoved(self->liftSilences(spans, ripple));
+        }, Qt::QueuedConnection);
+    });
+    return true;
 }
 
 QVector<Marker> ClipOps::findAudioMarkers(const TimelineState &state, const QVariantList &ids, const QString &op, const QVariantMap &o)
@@ -881,10 +905,9 @@ QVariantList ClipOps::levelHistogram(const QVariantList &ids)
     return list;
 }
 
-QVariantMap ClipOps::audioStats(int id)
+namespace {
+QVariantMap statsFor(const TimelineState &state, const Clip *clip)
 {
-    const TimelineState &state = m_timeline->state();
-    const Clip *clip = state.find(id);
     if (!clip || clip->video || clip->kind != "media")
         return {};
     int64_t before = 0, body = 0;
@@ -895,6 +918,13 @@ QVariantMap ClipOps::audioStats(int id)
     return {{"peakDb", s.peakDb}, {"rmsDb", s.rmsDb}, {"dcLeft", s.dcLeft}, {"dcRight", s.dcRight}, {"lufs", s.lufs},
             {"truePeakDb", s.truePeakDb}, {"lra", s.lra}, {"clipped", qint64(s.clipped)}, {"seconds", double(all.size() / 2) / state.sampleRate()},
             {"centroidHz", audioprocess::spectralCentroid(all, state.sampleRate())}, {"bpm", audioprocess::estimateBpm(all, state.sampleRate())}};
+}
+}
+
+QVariantMap ClipOps::audioStats(int id)
+{
+    const TimelineState &state = m_timeline->state();
+    return statsFor(state, state.find(id));
 }
 
 QVariantMap ClipOps::clipLoudness(int id)
@@ -944,9 +974,9 @@ audioprocess::Buffer rangeOf(const TimelineState &state, const Clip &clip, int r
 }
 }
 
-int ClipOps::autoEqSpeech(const QVariantList &ids)
+namespace {
+QHash<int, Effect> speechEqFor(const TimelineState &state, const QVariantList &ids)
 {
-    const TimelineState &state = m_timeline->state();
     const int rate = state.sampleRate();
     QHash<int, Effect> made;
     for (const QVariant &v : ids) {
@@ -973,6 +1003,13 @@ int ClipOps::autoEqSpeech(const QVariantList &ids)
             eq.params["gain" + QString::number(m + 1)].value = 0;
         made.insert(clip->id, eq);
     }
+    return made;
+}
+}
+
+int ClipOps::autoEqSpeech(const QVariantList &ids)
+{
+    const QHash<int, Effect> made = speechEqFor(m_timeline->state(), ids);
     if (made.isEmpty()) {
         emit message(tr("No mud or boxiness to take out."));
         return 0;
@@ -985,10 +1022,36 @@ int ClipOps::autoEqSpeech(const QVariantList &ids)
     return int(made.size());
 }
 
-QVariantMap ClipOps::audioSpectrum(int id, int size, int window)
+bool ClipOps::autoEqSpeechLater(const QVariantList &ids)
 {
-    const TimelineState &state = m_timeline->state();
-    const Clip *clip = state.find(id);
+    QPointer<ClipOps> self(this);
+    QThreadPool::globalInstance()->start([self, state = m_timeline->state(), ids] {
+        const QHash<int, Effect> made = speechEqFor(state, ids);
+        QMetaObject::invokeMethod(qApp, [self, made] {
+            if (!self)
+                return;
+            if (made.isEmpty()) {
+                emit self->message(tr("No mud or boxiness to take out."));
+                emit self->autoEqDone(0);
+                return;
+            }
+            int changed = 0;
+            self->m_timeline->editWith(tr("Auto EQ for Speech"), [&](TimelineState &next) {
+                for (auto it = made.cbegin(); it != made.cend(); ++it)
+                    if (Clip *clip = next.find(it.key())) {
+                        clip->effects.append(it.value());
+                        ++changed;
+                    }
+            });
+            emit self->autoEqDone(changed);
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+namespace {
+QVariantMap spectrumFor(const TimelineState &state, const Clip *clip, int size, int window)
+{
     if (!clip || clip->video || clip->kind != "media")
         return {};
     const int rate = state.sampleRate();
@@ -1006,17 +1069,27 @@ QVariantMap ClipOps::audioSpectrum(int id, int size, int window)
     return {{"db", list}, {"binHz", double(rate) / double((db.size() - 1) * 2)}, {"rate", rate},
             {"peakHz", peakHz}, {"peakDb", peakDb}, {"note", note}, {"cents", cents}};
 }
+}
+
+QVariantMap ClipOps::audioSpectrum(int id, int size, int window)
+{
+    const TimelineState &state = m_timeline->state();
+    return spectrumFor(state, state.find(id), size, window);
+}
 
 bool ClipOps::exportSpectrum(const QString &path, int id, int size, int window)
 {
     const QVariantMap spectrum = audioSpectrum(id, size, window);
-    const QVariantList db = spectrum.value("db").toList();
+    return exportSpectrumData(path, spectrum.value("db").toList(), spectrum.value("binHz").toDouble());
+}
+
+bool ClipOps::exportSpectrumData(const QString &path, const QVariantList &db, double binHz)
+{
     if (db.isEmpty())
         return false;
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
         return false;
-    const double binHz = spectrum.value("binHz").toDouble();
     QByteArray text = "Frequency (Hz)\tLevel (dB)\n";
     for (qsizetype k = 1; k < db.size(); ++k)
         text += QByteArray::number(k * binHz, 'f', 6) + '\t' + QByteArray::number(db[k].toDouble(), 'f', 6) + '\n';
@@ -1033,13 +1106,12 @@ bool ClipOps::writeText(const QString &path, const QString &text)
     return file.commit();
 }
 
-QVariantMap ClipOps::audioContrast(int id)
+namespace {
+// Audacity's Contrast: the foreground (In/Out over the clip, or all of
+// it) against the background (the clip's quietest second), in RMS dB;
+// WCAG 2 (1.4.7) asks for speech 20 dB over what is behind it.
+QVariantMap contrastFor(const TimelineState &state, const Clip *clip)
 {
-    // Audacity's Contrast: the foreground (In/Out over the clip, or all of
-    // it) against the background (the clip's quietest second), in RMS dB;
-    // WCAG 2 (1.4.7) asks for speech 20 dB over what is behind it.
-    const TimelineState &state = m_timeline->state();
-    const Clip *clip = state.find(id);
     if (!clip || clip->video || clip->kind != "media")
         return {};
     const int rate = state.sampleRate();
@@ -1070,6 +1142,33 @@ QVariantMap ClipOps::audioContrast(int id)
     const double difference = audioprocess::contrastDb(fg, bg);
     return {{"foregroundDb", rmsDb(fg)}, {"backgroundDb", rmsDb(bg)}, {"differenceDb", difference}, {"passes", difference >= 20},
             {"backgroundStart", double(quiet) / rate}};
+}
+}
+
+QVariantMap ClipOps::audioContrast(int id)
+{
+    const TimelineState &state = m_timeline->state();
+    return contrastFor(state, state.find(id));
+}
+
+bool ClipOps::analyzeAudioLater(const QString &kind, int id, const QVariantMap &options)
+{
+    const TimelineState &state = m_timeline->state();
+    const Clip *clip = state.find(id);
+    if (!clip || (kind != "stats" && kind != "spectrum" && kind != "contrast"))
+        return false;
+    QPointer<ClipOps> self(this);
+    const int size = options.value("size", 4096).toInt(), window = options.value("window", 0).toInt();
+    QThreadPool::globalInstance()->start([self, kind, id, state, copy = *clip, size, window] {
+        const QVariantMap result = kind == "stats" ? statsFor(state, &copy)
+                                   : kind == "spectrum" ? spectrumFor(state, &copy, size, window)
+                                                        : contrastFor(state, &copy);
+        QMetaObject::invokeMethod(qApp, [self, kind, id, result] {
+            if (self)
+                emit self->audioAnalyzed(kind, id, result);
+        }, Qt::QueuedConnection);
+    });
+    return true;
 }
 
 std::vector<float> ClipOps::generate(const QString &kind, const QVariantMap &o, int rate)
@@ -1113,9 +1212,8 @@ std::vector<float> ClipOps::generate(const QString &kind, const QVariantMap &o, 
     return {};
 }
 
-QString ClipOps::generateAudio(const QString &kind, const QVariantMap &options, const QString &folder, int bin)
+std::vector<float> ClipOps::synthesize(const TimelineState &state, const QString &kind, const QVariantMap &options)
 {
-    const TimelineState &state = m_timeline->state();
     const int rate = state.sampleRate();
     std::vector<float> sound;
     const Clip *source = kind == "roomTone" ? state.find(options.value("source", -1).toInt()) : nullptr;
@@ -1130,19 +1228,62 @@ QString ClipOps::generateAudio(const QString &kind, const QVariantMap &options, 
     } else {
         sound = generate(kind, options, rate);
     }
-    if (sound.empty())
-        return {};
+    return sound;
+}
+
+QString ClipOps::generatedName(const QString &kind)
+{
     static const QHash<QString, const char *> names{{"tone", QT_TR_NOOP("Tone")}, {"chirp", QT_TR_NOOP("Chirp")}, {"noise", QT_TR_NOOP("Noise")},
                                                      {"dtmf", QT_TR_NOOP("DTMF Tones")}, {"rhythm", QT_TR_NOOP("Rhythm Track")}, {"pluck", QT_TR_NOOP("Pluck")},
                                                      {"risset", QT_TR_NOOP("Risset Drum")}, {"silence", QT_TR_NOOP("Silence")},
                                                      {"roomTone", QT_TR_NOOP("Room Tone")}, {"countdown", QT_TR_NOOP("Countdown")}};
+    return tr(names.value(kind));
+}
+
+QString ClipOps::generateAudio(const QString &kind, const QVariantMap &options, const QString &folder, int bin)
+{
+    const TimelineState &state = m_timeline->state();
+    const std::vector<float> sound = synthesize(state, kind, options);
+    if (sound.empty())
+        return {};
     QDir().mkpath(folder);
-    const QString path = freePath(folder, tr(names.value(kind)), "wav");
-    if (!audioprocess::writeWav(path, sound, rate) || !m_pool->addNow(path, bin)) {
+    const QString path = freePath(folder, generatedName(kind), "wav");
+    if (!audioprocess::writeWav(path, sound, state.sampleRate()) || !m_pool->addNow(path, bin)) {
         emit message(tr("Couldn't write %1.").arg(QFileInfo(path).fileName()));
         return {};
     }
     return path;
+}
+
+bool ClipOps::generateAudioLater(const QString &kind, const QVariantMap &options, const QString &folder, int bin)
+{
+    QDir().mkpath(folder);
+    // The name is taken now, on the GUI thread, so two quick generates
+    // don't pick the same one.
+    const QString path = freePath(folder, generatedName(kind), "wav");
+    QFile reserve(path);
+    if (!reserve.open(QIODevice::WriteOnly))
+        return false;
+    reserve.close();
+    QPointer<ClipOps> self(this);
+    QThreadPool::globalInstance()->start([self, state = m_timeline->state(), kind, options, path, bin] {
+        const std::vector<float> sound = synthesize(state, kind, options);
+        const bool written = !sound.empty() && audioprocess::writeWav(path, sound, state.sampleRate());
+        if (!written)
+            QFile::remove(path);
+        QMetaObject::invokeMethod(qApp, [self, path, bin, written] {
+            if (!self)
+                return;
+            if (!written) {
+                emit self->message(tr("Couldn't write %1.").arg(QFileInfo(path).fileName()));
+                emit self->audioGenerated(QString());
+                return;
+            }
+            self->m_pool->importFiles({path}, bin, 0); // probed on the pool's workers
+            emit self->audioGenerated(path);
+        }, Qt::QueuedConnection);
+    });
+    return true;
 }
 
 int ClipOps::alignClips(const QVariantList &ids, const QString &mode, qint64 cursor)
@@ -1480,6 +1621,78 @@ bool ClipOps::unfreezeTrack(int track)
     if (!state.validTrack(track) || state.tracks[track].frozen.isEmpty())
         return false;
     return m_timeline->editWith(tr("Unfreeze Track"), [&](TimelineState &next) { next.tracks[track].frozen.clear(); });
+}
+
+bool ClipOps::mixAndRenderLater(const QVariantList &ids, const QString &folder)
+{
+    const TimelineState &state = m_timeline->state();
+    QSet<int> tracks;
+    for (const QVariant &v : ids)
+        if (const Clip *clip = state.find(v.toInt()); clip && !clip->video)
+            tracks.insert(clip->track);
+    if (tracks.isEmpty()) {
+        emit message(tr("Select audio clips on the tracks to mix."));
+        return false;
+    }
+    SequenceSet scene = m_timeline->scene();
+    TimelineState &solo = scene.sequences[scene.root];
+    qint64 from = std::numeric_limits<qint64>::max(), to = 0;
+    QVector<Clip> kept;
+    for (const Clip &clip : std::as_const(solo.clips))
+        if (!clip.video && tracks.contains(clip.track)) {
+            kept.append(clip);
+            from = std::min(from, clip.start);
+            to = std::max(to, clip.end());
+        }
+    solo.clips = kept;
+    for (Track &t : solo.tracks)
+        t.solo = false;
+    solo.masterVolume = 0;
+    solo.masterAutomation = "off";
+    if (to <= from)
+        return false;
+    QDir().mkpath(folder);
+    const QString path = freePath(folder, tr("Mix"), "wav");
+    QFile reserve(path);
+    if (!reserve.open(QIODevice::WriteOnly))
+        return false;
+    reserve.close();
+    QPointer<ClipOps> self(this);
+    // The mix (the whole span through the compositor) and the WAV on a
+    // worker; probed and placed on the GUI thread.
+    QThreadPool::globalInstance()->start([self, scene, from, to, path, rate = state.sampleRate()] {
+        const TimelineState &solo = scene.sequences[scene.root];
+        const qint64 first = solo.framesToSamples(from), last = solo.framesToSamples(to);
+        audioprocess::Buffer sound(size_t(last - first) * 2, 0.0f);
+        Compositor compositor;
+        constexpr int block = 4800;
+        for (qint64 at = first; at < last; at += block)
+            compositor.mixAudio(scene, at, int(std::min<qint64>(block, last - at)), sound.data() + size_t(at - first) * 2);
+        const bool written = audioprocess::writeWav(path, sound, rate);
+        const MediaInfo info = written ? MediaInfo::probe(path) : MediaInfo();
+        if (!written)
+            QFile::remove(path);
+        QMetaObject::invokeMethod(qApp, [self, path, info, from, written] {
+            if (!self)
+                return;
+            if (!written || !info.valid || !self->m_pool->addProbed(info, 0)) {
+                emit self->message(tr("Couldn't write %1.").arg(QFileInfo(path).fileName()));
+                emit self->mixRendered(-1);
+                return;
+            }
+            int made = -1;
+            self->m_timeline->editWith(tr("Mix and Render"), [&](TimelineState &next) {
+                if (!next.addTrack(false))
+                    return;
+                Track &track = next.tracks.last();
+                track.name = tr("Mix");
+                for (const int id : next.place(info, -1, -1, from, -1, int(next.tracks.size()) - 1, false, false, true))
+                    made = id;
+            });
+            emit self->mixRendered(made);
+        }, Qt::QueuedConnection);
+    });
+    return true;
 }
 
 int ClipOps::mixAndRender(const QVariantList &ids, const QString &folder)

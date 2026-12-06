@@ -27935,6 +27935,42 @@ private slots:
             QCOMPARE(rolesOf(timeline), rolesOf(fresh));
         }
     }
+    // The worker variants of the clip audio analyses give what the
+    // synchronous ones do, and the generated and mixed files arrive.
+    void auditA_audioAnalysesOnWorkers()
+    {
+        if (m_tone.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        MediaPool pool;
+        pool.load({m_tone}, {});
+        Timeline timeline(&pool);
+        ClipOps ops(&timeline, &pool);
+        int clip = -1;
+        for (const QVariant &id : timeline.placeMedia(m_tone, 0))
+            if (!timeline.state().tracks[timeline.state().find(id.toInt())->track].video)
+                clip = id.toInt();
+        QVERIFY(clip >= 0);
+        QSignalSpy analyzed(&ops, &ClipOps::audioAnalyzed);
+        for (const QString kind : {QStringLiteral("stats"), QStringLiteral("spectrum"), QStringLiteral("contrast")}) {
+            analyzed.clear();
+            QVERIFY(ops.analyzeAudioLater(kind, clip, {{"size", 2048}, {"window", 1}}));
+            QVERIFY(analyzed.wait(20000));
+            const QVariantMap later = analyzed.first().at(2).toMap();
+            const QVariantMap now = kind == "stats" ? ops.audioStats(clip) : kind == "spectrum" ? ops.audioSpectrum(clip, 2048, 1) : ops.audioContrast(clip);
+            QCOMPARE(later, now);
+        }
+        QSignalSpy generated(&ops, &ClipOps::audioGenerated);
+        QVERIFY(ops.generateAudioLater("tone", {{"seconds", 1.0}}, m_media.filePath("generated-later"), 0));
+        QVERIFY(generated.wait(20000));
+        const QString path = generated.first().first().toString();
+        QVERIFY(QFileInfo(path).size() > 1000);
+        QTRY_VERIFY_WITH_TIMEOUT(pool.info(path) && pool.info(path)->valid, 20000);
+        QSignalSpy mixed(&ops, &ClipOps::mixRendered);
+        QVERIFY(ops.mixAndRenderLater({clip}, m_media.filePath("mixed-later")));
+        QVERIFY(mixed.wait(30000));
+        const int made = mixed.first().first().toInt();
+        QVERIFY(made > 0 && timeline.state().find(made));
+    }
     // Ctrl+S on a worker: the file lands and the project turns clean.
     void auditA_saveInBackground()
     {

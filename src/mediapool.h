@@ -90,6 +90,8 @@ public:
     Q_INVOKABLE void remove(const QString &path);
     // Probes and adds one file right away (recordings), into `bin`.
     Q_INVOKABLE bool addNow(const QString &path, int bin = 0);
+    // addNow() with a probe already made (on a worker).
+    bool addProbed(const MediaInfo &info, int bin = 0);
     Q_INVOKABLE QVariantMap get(const QString &path) const;
     // Everything a probe of the file says, imported or not (Properties).
     Q_INVOKABLE static QVariantMap probe(const QString &path);

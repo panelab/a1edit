@@ -302,7 +302,26 @@ public:
     // edit) and every one after it, going back to the state before.
     Q_INVOKABLE bool deleteHistory(int index);
 
+    // The analyses above on a worker, for dialogs that shouldn't freeze
+    // while a long clip decodes: `kind` is "stats", "spectrum" (options
+    // size, window) or "contrast"; audioAnalyzed(kind, id, result) when done.
+    Q_INVOKABLE bool analyzeAudioLater(const QString &kind, int id, const QVariantMap &options = {});
+    // Writes numbers the dialog already has (exportSpectrum decoded again).
+    Q_INVOKABLE bool exportSpectrumData(const QString &path, const QVariantList &db, double binHz);
+    // Auto EQ for Speech, Remove Silences, Generate and Mix and Render with
+    // their decoding, synthesis and mixing on a worker; the edit (or the
+    // import) lands on the GUI thread, then the signal below says so.
+    Q_INVOKABLE bool autoEqSpeechLater(const QVariantList &ids);
+    Q_INVOKABLE bool removeSilencesLater(const QVariantList &ids, const QVariantMap &options);
+    Q_INVOKABLE bool generateAudioLater(const QString &kind, const QVariantMap &options, const QString &folder, int bin);
+    Q_INVOKABLE bool mixAndRenderLater(const QVariantList &ids, const QString &folder);
+
 signals:
+    void audioAnalyzed(const QString &kind, int id, const QVariantMap &result);
+    void autoEqDone(int changed);
+    void silencesRemoved(int removed);
+    void audioGenerated(const QString &path);
+    void mixRendered(int clipId);
     void busyChanged();
     void message(const QString &text);
     void finished(const QString &task);
@@ -314,6 +333,9 @@ signals:
     void progressChanged();
 
 private:
+    int liftSilences(const QVector<QPair<qint64, qint64>> &spans, bool ripple);
+    static std::vector<float> synthesize(const TimelineState &state, const QString &kind, const QVariantMap &options);
+    static QString generatedName(const QString &kind);
     struct Job {
         QString program;
         QStringList arguments;
