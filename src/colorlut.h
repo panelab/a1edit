@@ -21,6 +21,10 @@ struct Options {
     std::atomic<float> hdrWhite{203.0f};    // HDR Graphics White: the nits that sequence white stands for
     std::atomic<bool> manageLog{false};     // Color Manage Auto Detected Log and Raw Media
     std::atomic<bool> linearEffects{false}; // Enable Color Space Aware Effects: exposure in linear light
+    // Project Settings > Color > Color Management Off: every file's values
+    // pass through as they are (Preserve RGB on everything), no HDR or log
+    // conversion, no tone mapping, no linear-light effects.
+    std::atomic<bool> passthrough{false};
 };
 Options &options();
 

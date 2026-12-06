@@ -342,6 +342,7 @@ QVariantMap Project::defaultSettings()
         {"lutInterpolation", "tetrahedral"}, // tetrahedral or trilinear
         {"viewerGamma", 2.4},               // 2.4 broadcast, 2.2 web, 1.96 QuickTime
         {"colorManageLogRaw", false},
+        {"colorManagementOff", false},
         {"colorSpaceAwareEffects", false},
         // Scratch Disks: "project", "documents", "cache" or a folder
         {"scratchCapturedVideo", "project"},

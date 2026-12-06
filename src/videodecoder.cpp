@@ -606,7 +606,7 @@ VideoFramePtr VideoDecoder::normalize()
     }
     // Color Management > Preserve RGB: no input color management at all,
     // HDR and log files taken as the plain values they hold.
-    if (m_logOverride == colorpipe::PreserveRgb) {
+    if (m_logOverride == colorpipe::PreserveRgb || colorpipe::options().passthrough) {
         result->transfer = VideoFrame::Sdr;
     } else if (m_logOverride >= 0) {
         // An override says what the file is, whatever its tags: HDR files

@@ -754,9 +754,12 @@ int main(int argc, char *argv[])
         const SequenceSettings seq = SequenceSettings::fromMap(timeline.sequenceSettings());
         const float white = float(qBound(50.0, seq.effectiveGraphicsWhite(ps.value("hdrGraphicsWhite").toDouble()), 1000.0));
         const bool manageLog = ps.value("colorManageLogRaw").toBool();
-        const bool linearEffects = seq.effectiveAwareEffects(ps.value("colorSpaceAwareEffects").toBool());
+        const bool passthrough = ps.value("colorManagementOff").toBool();
+        const bool linearEffects = !passthrough && seq.effectiveAwareEffects(ps.value("colorSpaceAwareEffects").toBool());
         const bool colorChanged = color.tetrahedral != tetrahedral || std::abs(color.hdrWhite - white) > 0.01f
-                                  || color.manageLog != manageLog || color.linearEffects != linearEffects;
+                                  || color.manageLog != manageLog || color.linearEffects != linearEffects
+                                  || color.passthrough != passthrough;
+        color.passthrough = passthrough;
         color.tetrahedral = tetrahedral;
         color.hdrWhite = white;
         color.manageLog = manageLog;

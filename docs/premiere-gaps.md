@@ -539,7 +539,7 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 - [x] 421. List of color-space-aware effects with their awareness level — *(A1Edit: Color Management > Color Space Aware Effects lists each video effect: Lumetri partially aware (Exposure in linear light), the rest not aware, with how many clips use each)*
 - [x] 422. Save and reuse custom color setup presets — *(A1Edit: Color setup presets (color space, tone mapping, graphics white, aware effects) saved in Preferences; apply from the Color Management panel or the New Sequence dialog)*
 - [x] 423. Color setup chosen in the New Sequence dialog's Color Management tab — *(A1Edit: New Sequence and Sequence Settings have a Color Management tab: color setup, graphics white, aware effects, preset)*
-- [~] 424. Turn color management off entirely (passthrough of original values) — *(A1Edit: Preserve RGB turns input color management off per clip; no project-wide off switch)*
+- [x] 424. Turn color management off entirely (passthrough of original values) — *(A1Edit: Project Settings > Color and Color Management > Project: Color Management Off passes every file's values through as they are (Preserve RGB on all of them: no HDR or log conversion, no tone mapping, aware effects off))*
 - [ ] 425. Look LUTs applied in a color-space-aware way
 - [ ] 426. Lumetri working in the sequence working space (Lumetri color space note)
 - [-] 427. Premiere and After Effects shared color management settings for round trips — *(A1Edit: dropped: there's no After Effects to share settings with)*
