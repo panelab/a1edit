@@ -634,7 +634,7 @@ bool Settings::clearCache(bool includeProxies)
 {
     // Only A1Edit's own cache folders, never anything else in there.
     bool ok = true;
-    for (const QString &sub : QStringList{"waveforms", "thumbnails", "conformed"} + (includeProxies ? QStringList{"proxies"} : QStringList{})) {
+    for (const QString &sub : QStringList{"waveforms", "thumbnails", "conformed", "pixelblur"} + (includeProxies ? QStringList{"proxies"} : QStringList{})) {
         QDir directory(cacheDirectory() + "/" + sub);
         if (directory.exists())
             ok &= directory.removeRecursively();
@@ -648,10 +648,15 @@ int Settings::pruneCache()
     if (mode == "never")
         return 0;
     QFileInfoList files;
-    for (const QString &sub : {QStringLiteral("waveforms"), QStringLiteral("thumbnails"), QStringLiteral("conformed")}) {
+    // Pixel Motion Blur renders are full-length near-lossless copies of
+    // their footage, made again on demand, so they go with the rest; a
+    // half-written one (".partial") is never touched.
+    for (const QString &sub : {QStringLiteral("waveforms"), QStringLiteral("thumbnails"), QStringLiteral("conformed"),
+                               QStringLiteral("pixelblur")}) {
         QDirIterator it(cacheDirectory() + "/" + sub, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext())
-            files.append(it.nextFileInfo());
+            if (const QFileInfo file = it.nextFileInfo(); !file.fileName().contains(QLatin1String(".partial")))
+                files.append(file);
     }
     std::sort(files.begin(), files.end(), [](const QFileInfo &a, const QFileInfo &b) { return a.lastModified() < b.lastModified(); });
     int removed = 0;

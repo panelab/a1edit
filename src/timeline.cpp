@@ -37,6 +37,7 @@
 #include "remix.h"
 #include "sequenceindex.h"
 #include "compositor.h"
+#include "mediajobs.h"
 #include "parallel.h"
 #include "audiorack.h"
 #include "mediapool.h"
@@ -580,6 +581,41 @@ SequenceSet Timeline::scene() const
     for (const SequenceEntry &entry : m_sequences)
         set.sequences.insert(entry.id, entry.id == m_active ? m_state : entry.state);
     return set;
+}
+
+QVariantMap Timeline::pixelBlurStatus(int id) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return {{"state", "off"}};
+    const Compositor::MediaSource source = Compositor::mediaSource(m_state, *clip);
+    if (source.blurred)
+        return {{"state", "ready"}, {"progress", 1.0}};
+    if (const Effect *blur = clip->effect("pixelMotionBlur"); !source.stabilizing.isEmpty() && blur && blur->enabled)
+        return {{"state", "stabilizing"}};
+    if (source.blurring.isEmpty())
+        return {{"state", "off"}};
+    double progress = 0;
+    const int step = MediaJobs::instance()->state(source.blurring, &progress);
+    if (step >= 1)
+        return {{"state", "rendering"}, {"progress", progress}};
+    if (step == 0)
+        return {{"state", "waiting"}};
+    return {{"state", MediaJobs::instance()->failed(source.blurring) ? "failed" : "idle"}};
+}
+
+bool Timeline::renderPixelBlur(int id)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return false;
+    QVector<MediaJob> missing;
+    Compositor::mediaSource(m_state, *clip, &missing);
+    if (missing.isEmpty())
+        return false;
+    // The first missing render is the one the rest wait for.
+    MediaJobs::instance()->request(missing.first(), true);
+    return true;
 }
 
 QString Timeline::activeName() const
