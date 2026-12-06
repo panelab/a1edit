@@ -763,7 +763,7 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [~] 598. Pen tool shapes for graphics: open paths and straight lines — *(A1Edit: Path shapes get an Open Path switch (a line from the first point to the last, used by line charts); the Pen tool still closes the shapes it draws)*
 - [x] 599. Stroke style options (dash, line cap, line join) on shapes — *(A1Edit: Stroke Dashes (dash length and gap), Line Join and Line Cap per layer, over Preferences > Graphics)*
 - [x] 600. Stroke and background styles saved in linked styles — *(A1Edit: linked text styles carry strokes (incl. dashes, joins, caps), background, shadows and gradient stops; a layer's name stays its own)*
-- [ ] 601. Markers in the Effect Controls panel timeline to time graphic animations
+- [x] 601. Markers in the Effect Controls panel timeline to time graphic animations — *(A1Edit: Effect Controls time ruler shows the clip's own markers (and the sequence markers over it); dragged keyframes snap to both)*
 
 ### P5.4 Motion Graphics templates
 
