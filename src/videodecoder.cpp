@@ -595,8 +595,14 @@ VideoFramePtr VideoDecoder::normalize()
     }
     const AVPixelFormat format = AVPixelFormat(src->format);
     result->fullRange = src->color_range == AVCOL_RANGE_JPEG || format == AV_PIX_FMT_YUVJ420P;
-    result->transfer = src->color_trc == AVCOL_TRC_SMPTE2084 ? VideoFrame::Pq
-                     : src->color_trc == AVCOL_TRC_ARIB_STD_B67 ? VideoFrame::Hlg : VideoFrame::Sdr;
+    // The frame's own tag, or the stream's where a decoder leaves the frame
+    // untagged (some builds' ProRes decoder does), so HDR isn't read as SDR.
+    AVColorTransferCharacteristic trc = src->color_trc;
+    if (trc == AVCOL_TRC_UNSPECIFIED && m_codec)
+        trc = m_codec->color_trc;
+    if (trc == AVCOL_TRC_UNSPECIFIED && m_format && m_stream >= 0 && m_stream < int(m_format->nb_streams))
+        trc = m_format->streams[m_stream]->codecpar->color_trc;
+    result->transfer = trc == AVCOL_TRC_SMPTE2084 ? VideoFrame::Pq : trc == AVCOL_TRC_ARIB_STD_B67 ? VideoFrame::Hlg : VideoFrame::Sdr;
     // HDR without a matrix tag is Rec. 2020 in practice.
     if (result->transfer != VideoFrame::Sdr && src->colorspace == AVCOL_SPC_UNSPECIFIED)
         result->colorspace = 2020;
