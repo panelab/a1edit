@@ -1,0 +1,84 @@
+[
+ {
+  "wait": 1500
+ },
+ {
+  "eval": "const v = timeline.clipAt(0, 30); const a1 = timeline.tracks.filter(t => !t.video)[0].index; const vo = timeline.clipAt(a1, 30); timeline.selectIds([v, vo]); timeline.setLinked(false); Ui.transitionClipboard = { v: v, vo: vo, vLen: timeline.clip(v).length }; true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard; C.voStart = timeline.clip(C.vo).start; C.voLen = timeline.clip(C.vo).length; timeline.selectIds([C.vo]); program.seek(C.voStart + 45); Ui.activePanel = 'timeline'; timelinePanel.forceActiveFocus(); true"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "(() => { const C = Ui.transitionClipboard; return C.vo > 0 && timeline.clip(C.vo).start < program.position && timeline.clip(C.v).start < program.position && timeline.clip(C.v).start + timeline.clip(C.v).length > program.position })()",
+  "note": "a voice-over (unlinked audio) selected on A1 with picture on targeted V1 under the playhead too"
+ },
+ {
+  "key": "Q"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "(() => { const C = Ui.transitionClipboard; const vo = timeline.clip(C.vo); return vo.length === C.voLen - 45 && vo.start === C.voStart + 45 })()",
+  "note": "Q on the selected voice-over cuts its head at the playhead (it trimmed the picture before); with picture running across the edit on sync-locked V1 it can't ripple, so it leaves a gap rather than doing nothing"
+ },
+ {
+  "check": "timeline.clip(Ui.transitionClipboard.v).length === Ui.transitionClipboard.vLen",
+  "note": "and leaves the video on the targeted track alone"
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard; program.seek(timeline.clip(C.vo).start + 10); timeline.selectIds([C.vo]); true"
+ },
+ {
+  "key": "W"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "(() => { const C = Ui.transitionClipboard; const vo = timeline.clip(C.vo); return vo.start + vo.length === program.position })()",
+  "note": "W cuts its tail at the playhead"
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard; timeline.undo(); timeline.undo(); for (const t of timeline.tracks) if (t.video) timeline.setTrackFlag(t.index, 'syncLock', false); C.voStart = timeline.clip(C.vo).start; C.voLen = timeline.clip(C.vo).length; timeline.selectIds([C.vo]); program.seek(C.voStart + 45); Ui.activePanel = 'timeline'; true"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "key": "Q"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "(() => { const C = Ui.transitionClipboard; const vo = timeline.clip(C.vo); return vo.start === C.voStart && vo.length === C.voLen - 45 && program.position === C.voStart })()",
+  "note": "with Sync Lock off on the video tracks Q ripples: the clip keeps its start and the playhead goes there"
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard; C.a1 = timeline.clip(C.vo).track; timeline.setTrackTargeted(C.a1, false); timeline.clearSelection(); C.voBefore = timeline.clipAt(C.a1, 100); program.seek(100); Ui.activePanel = 'timeline'; true"
+ },
+ {
+  "key": "Ctrl+K"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "(() => { const v = timeline.clipAt(0, 99), w = timeline.clipAt(0, 101); return v > 0 && w > 0 && v !== w })()",
+  "note": "Ctrl+K with nothing selected cuts the targeted video track at the playhead"
+ },
+ {
+  "check": "(() => { const C = Ui.transitionClipboard; return timeline.clipAt(C.a1, 99) === timeline.clipAt(C.a1, 101) })()",
+  "note": "and leaves an untargeted audio track whole (it used to cut every track)"
+ },
+ {
+  "quit": 0
+ }
+]

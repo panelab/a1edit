@@ -681,7 +681,7 @@ Item {
                 const frame = panel.razorFrame(pressAt.x)
                 if (shift) {
                     timeline.clearSelection()
-                    timeline.splitAt(frame)
+                    timeline.splitAt(frame, true)
                 } else if (event.modifiers & Qt.AltModifier) {
                     // Alt: only the clicked side of a linked pair, as in Premiere.
                     timeline.splitClipOnly(clipItem.clipId, frame)

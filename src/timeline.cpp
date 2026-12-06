@@ -2749,14 +2749,17 @@ bool Timeline::splitClipOnly(int id, qint64 frame)
     return edit(tr("Razor"), [&](TimelineState &state) { state.split({id}, frame); });
 }
 
-bool Timeline::splitAt(qint64 frame)
+bool Timeline::splitAt(qint64 frame, bool allTracks)
 {
     QList<int> ids;
-    if (!m_selection.isEmpty())
+    if (!m_selection.isEmpty() && !allTracks)
         ids = QList<int>(m_selection.begin(), m_selection.end());
     else
+        // Without a selection only the targeted tracks are cut: Add Edit
+        // used to cut every track, a voice-over's neighbours included.
         for (const Clip &clip : m_state.clips)
-            ids.append(clip.id);
+            if (allTracks || isTrackTargeted(clip.track))
+                ids.append(clip.id);
     return edit(tr("Add Edit"), [&](TimelineState &state) { state.split(ids, frame); });
 }
 
