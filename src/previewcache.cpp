@@ -609,7 +609,20 @@ void PreviewCache::render(qint64 from, qint64 to, int minCost)
                     return;
                 self->m_all.append({run.from, run.to, key, path});
                 self->saveIndex();
-                self->revalidate();
+                // Only the new preview is signed against the scene (each run
+                // re-signed every preview before); an edit pending re-signs
+                // everything anyway.
+                if (self->m_revalidateTimer->isActive() || PreviewCache::signature(self->m_scene, run.from, run.to) != key) {
+                    self->flushPending();
+                } else {
+                    {
+                        QMutexLocker lock(&self->m_mutex);
+                        self->m_valid.append({run.from, run.to, key, path});
+                    }
+                    self->m_barDirty = true;
+                    if (!self->m_barTimer->isActive())
+                        self->m_barTimer->start();
+                }
             }, Qt::QueuedConnection);
         }
         QMetaObject::invokeMethod(self, [self, rendered, error] {

@@ -1075,8 +1075,13 @@ QImage VideoFrame::convertImage(QSize maxSize, const hdr::ToneMap &map, bool sig
     // precision, then down to 8 bits after it.
     const bool toneMap = !signal && transfer != Sdr && format != RGBA;
     const bool deepOut = toneMap || signal;
-    SwsContext *sws = sws_getContext(width, height, source, scaled.width(), scaled.height(),
-                                     deepOut ? AV_PIX_FMT_RGBA64LE : AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+    // One scaler per thread, reused while the sizes and formats stay
+    // (making one builds its filter tables, about a millisecond, per frame).
+    struct SwsFree { void operator()(SwsContext *c) const { sws_freeContext(c); } };
+    thread_local std::unique_ptr<SwsContext, SwsFree> cached;
+    SwsContext *sws = sws_getCachedContext(cached.release(), width, height, source, scaled.width(), scaled.height(),
+                                           deepOut ? AV_PIX_FMT_RGBA64LE : AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+    cached.reset(sws);
     if (!sws)
         return {};
     if (format != RGBA) {
@@ -1087,21 +1092,27 @@ QImage VideoFrame::convertImage(QSize maxSize, const hdr::ToneMap &map, bool sig
     uint8_t *planes[4] = {image.bits(), nullptr, nullptr, nullptr};
     int strides[4] = {int(image.bytesPerLine()), 0, 0, 0};
     sws_scale(sws, frame->data, frame->linesize, 0, height, planes, strides);
-    sws_freeContext(sws);
     if (toneMap) {
+        // Rows side by side: several pow/exp per pixel made a 4K frame
+        // tens of milliseconds on one core.
         QImage sdr(image.size(), QImage::Format_RGBA8888);
-        for (int y = 0; y < image.height(); ++y) {
-            const quint16 *in = reinterpret_cast<const quint16 *>(image.constScanLine(y));
-            uchar *out = sdr.scanLine(y);
-            for (int x = 0; x < image.width(); ++x, in += 4, out += 4) {
-                float rgb[3] = {in[0] / 65535.0f, in[1] / 65535.0f, in[2] / 65535.0f};
-                hdr::toSdr(rgb, transfer, map);
-                out[0] = uchar(std::lround(rgb[0] * 255));
-                out[1] = uchar(std::lround(rgb[1] * 255));
-                out[2] = uchar(std::lround(rgb[2] * 255));
-                out[3] = 255;
+        const QImage &deep = image;
+        uchar *const outBase = sdr.bits(); // detached once, here, not per row on many threads
+        const qsizetype outStride = sdr.bytesPerLine();
+        parallelFor(image.height(), qint64(image.width()) * image.height(), [&](int from, int to) {
+            for (int y = from; y < to; ++y) {
+                const quint16 *in = reinterpret_cast<const quint16 *>(deep.constScanLine(y));
+                uchar *out = outBase + y * outStride;
+                for (int x = 0; x < deep.width(); ++x, in += 4, out += 4) {
+                    float rgb[3] = {in[0] / 65535.0f, in[1] / 65535.0f, in[2] / 65535.0f};
+                    hdr::toSdr(rgb, transfer, map);
+                    out[0] = uchar(std::lround(rgb[0] * 255));
+                    out[1] = uchar(std::lround(rgb[1] * 255));
+                    out[2] = uchar(std::lround(rgb[2] * 255));
+                    out[3] = 255;
+                }
             }
-        }
+        });
         image = sdr;
     }
     if (rotation)

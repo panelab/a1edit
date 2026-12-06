@@ -130,4 +130,7 @@ private:
         int media = 0;
     };
     QHash<QString, Summary> m_summaries;
+    mutable QJsonObject m_manifest; // manifest(), while the file holds
+    mutable QString m_manifestPath;
+    mutable qint64 m_manifestModified = -2;
 };
