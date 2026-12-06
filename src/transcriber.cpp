@@ -272,6 +272,38 @@ QStringList Transcriber::sequencePathsWithout() const
     return paths;
 }
 
+void Transcriber::setAutoScope(const QString &scope)
+{
+    const QString next = scope == "all" || scope == "sequence" ? scope : QString();
+    if (next == m_autoScope)
+        return;
+    m_autoScope = next;
+    if (!m_autoSync) {
+        m_autoSync = new QTimer(this);
+        m_autoSync->setSingleShot(true);
+        m_autoSync->setInterval(2000);
+        connect(m_autoSync, &QTimer::timeout, this, [this] {
+            if (m_autoScope == "sequence" && !engine().isEmpty())
+                transcribeSequence();
+        });
+        // Edits restart the wait, so a drag or a run of edits checks once.
+        connect(m_timeline, &Timeline::stateChanged, m_autoSync, [this] {
+            if (m_autoScope == "sequence")
+                m_autoSync->start();
+        });
+    }
+    if (m_autoScope == "sequence")
+        m_autoSync->start();
+    else
+        m_autoSync->stop();
+}
+
+void Transcriber::mediaImported(const QStringList &paths)
+{
+    if (m_autoScope == "all" && !engine().isEmpty())
+        transcribe(paths);
+}
+
 int Transcriber::transcribeSequence()
 {
     const QStringList paths = sequencePathsWithout();

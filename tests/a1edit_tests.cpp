@@ -22315,6 +22315,70 @@ private slots:
         QCOMPARE(tools.transcribeScope("selection"), 0);
     }
 
+    // Automatically transcribe: "sequence" queues what the sequence uses
+    // once the edits settle, "all" every import; off does nothing.
+    void autoTranscribeScopes()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("the stand-in whisper-cli is a shell script");
+#endif
+        QTemporaryDir dir;
+        const QString engine = dir.filePath("whisper-cli");
+        {
+            QFile script(engine);
+            QVERIFY(script.open(QIODevice::WriteOnly));
+            script.write(QString("#!/bin/sh\n"
+                                 "if [ \"$1\" = \"--help\" ]; then exit 0; fi\n"
+                                 "prev=; for a in \"$@\"; do [ \"$prev\" = -of ] && of=\"$a\"; prev=\"$a\"; done\n"
+                                 "cp '%1' \"$of.json\"\n")
+                             .arg(QFINDTESTDATA("data/whisper-cpp-ojf.json"))
+                             .toUtf8());
+            script.close();
+            script.setPermissions(script.permissions() | QFile::ExeOwner);
+        }
+        QFile model(dir.filePath("ggml-base.bin"));
+        QVERIFY(model.open(QIODevice::WriteOnly));
+        model.close();
+        MediaPool pool;
+        Timeline timeline(&pool);
+        speechTimeline(timeline, m_tone, 600);
+        Transcriber transcriber(&timeline);
+        Transcriber::Options options;
+        options.command = engine;
+        options.model = model.fileName();
+        options.cache = "none";
+        transcriber.setOptions(options);
+        QSignalSpy done(&transcriber, &Transcriber::transcribed);
+
+        // Off: an import queues nothing.
+        transcriber.mediaImported({m_tone});
+        QVERIFY(!transcriber.busy() && transcriber.queued() == 0);
+
+        // Only clips in sequences: an import outside it waits, the sequence's media goes.
+        transcriber.setAutoScope("sequence");
+        transcriber.mediaImported({m_colors});
+        QVERIFY(!transcriber.busy() || transcriber.current() != m_colors);
+        QVERIFY(done.wait(30000));
+        QCOMPARE(done.first().first().toString(), m_tone);
+        QVERIFY(transcriber.hasTranscript(m_tone));
+        QVERIFY(!transcriber.hasTranscript(m_colors));
+        // An edit after that has nothing new to transcribe.
+        timeline.addMarker(5);
+        QTest::qWait(2300);
+        QCOMPARE(done.size(), 1);
+
+        // Every imported clip.
+        transcriber.setAutoScope("all");
+        transcriber.clearTranscript(m_tone); // in memory only here (no cache)
+        QVERIFY(!transcriber.hasTranscript(m_tone));
+        transcriber.mediaImported({m_tone});
+        QVERIFY(transcriber.busy() || transcriber.queued() > 0);
+        QVERIFY(done.wait(30000));
+        QVERIFY(transcriber.hasTranscript(m_tone));
+        transcriber.setAutoScope("");
+        QCOMPARE(transcriber.autoScope(), QString());
+    }
+
     void screenRecorderCommandLines()
     {
         Recorder::Options options;

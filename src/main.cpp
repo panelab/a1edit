@@ -644,18 +644,15 @@ int main(int argc, char *argv[])
             applyTranscription();
     });
     // Automatically transcribe: every import, or what the sequence uses.
-    QObject::connect(&pool, &MediaPool::imported, &transcriber, [&](const QStringList &paths) {
-        if (prefs.get("transcribeAuto").toBool() && prefs.get("transcribeScope").toString() == "all" && !transcriber.engine().isEmpty())
-            transcriber.transcribe(paths);
+    const auto applyAutoTranscribe = [&] {
+        transcriber.setAutoScope(prefs.get("transcribeAuto").toBool() ? prefs.get("transcribeScope").toString() : QString());
+    };
+    applyAutoTranscribe();
+    QObject::connect(&prefs, &Settings::changed, &transcriber, [&](const QString &key) {
+        if (key == "transcribeAuto" || key == "transcribeScope")
+            applyAutoTranscribe();
     });
-    QTimer transcribeSync;
-    transcribeSync.setSingleShot(true);
-    transcribeSync.setInterval(2000);
-    QObject::connect(&transcribeSync, &QTimer::timeout, &transcriber, [&] {
-        if (prefs.get("transcribeAuto").toBool() && prefs.get("transcribeScope").toString() == "sequence" && !transcriber.engine().isEmpty())
-            transcriber.transcribeSequence();
-    });
-    QObject::connect(&timeline, &Timeline::stateChanged, &transcribeSync, [&] { transcribeSync.start(); });
+    QObject::connect(&pool, &MediaPool::imported, &transcriber, &Transcriber::mediaImported);
 
     QObject::connect(&pool, &MediaPool::imported, &app, [&](const QStringList &paths) {
         const QVariantMap ps = project.settings();

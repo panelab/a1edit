@@ -7,6 +7,7 @@
 #include <QSet>
 #include <QStringList>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QVariantList>
 #include <memory>
 
@@ -74,6 +75,12 @@ public:
     // Every file under the active sequence's audio that has no transcript.
     Q_INVOKABLE int transcribeSequence();
     Q_INVOKABLE void cancelAll();
+    // Preferences > Automatically transcribe: "all" queues every import,
+    // "sequence" only the media the active sequence uses (checked two
+    // seconds after the edits stop), "" is off. Needs an engine.
+    void setAutoScope(const QString &scope);
+    QString autoScope() const { return m_autoScope; }
+    void mediaImported(const QStringList &paths);
     Q_INVOKABLE bool hasTranscript(const QString &path) const;
     // [{start, end (seconds), text, speaker}] in the file's own time.
     Q_INVOKABLE QVariantList transcriptOf(const QString &path) const;
@@ -152,4 +159,6 @@ private:
     QSet<QString> m_failed;
     QVector<silence::Range> m_gate; // the kept stretches of a gated file
     mutable QString m_vadChecked, m_vadFound;
+    QString m_autoScope;
+    QTimer *m_autoSync = nullptr;
 };
