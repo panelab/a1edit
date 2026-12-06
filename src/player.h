@@ -393,6 +393,7 @@ private:
     bool m_playing = false;
     double m_rate = 1;
     qint64 m_playFrom = 0;
+    qint64 m_loopFrom = 0; // where a playRange loop starts again (a seek inside it doesn't move it)
     qint64 m_stopAt = -1;
     bool m_loop = false;
     bool m_runOn = false;

@@ -360,7 +360,10 @@ bool VideoDecoder::position(qint64 us)
             m_hasNext = true;
             m_nextUs = at;
         }
-        if (m_nextUs <= us) {
+        // Containers that store times in milliseconds (MKV, WebM, FLV) put
+        // 29.97 fps frames up to half a millisecond after the requested
+        // frame time: a small tolerance keeps them from showing a frame late.
+        if (m_nextUs <= us + qMin<qint64>(1000, qMax<qint64>(0, m_framePeriodUs / 4))) {
             if (m_refill && m_hasCur && m_codec->skip_frame == AVDISCARD_DEFAULT)
                 keepBehind(m_curUs, m_nextUs);
             av_frame_unref(m_cur);
@@ -658,7 +661,8 @@ VideoFramePtr VideoDecoder::normalize()
         result->colorspace = src->height >= 720 ? 709 : 601;
     }
     const AVPixelFormat format = AVPixelFormat(src->format);
-    result->fullRange = src->color_range == AVCOL_RANGE_JPEG || format == AV_PIX_FMT_YUVJ420P;
+    result->fullRange = src->color_range == AVCOL_RANGE_JPEG || format == AV_PIX_FMT_YUVJ420P || format == AV_PIX_FMT_YUVJ422P
+                        || format == AV_PIX_FMT_YUVJ444P || format == AV_PIX_FMT_YUVJ440P || format == AV_PIX_FMT_YUVJ411P;
     // The frame's own tag, or the stream's where a decoder leaves the frame
     // untagged (some builds' ProRes decoder does), so HDR isn't read as SDR.
     AVColorTransferCharacteristic trc = src->color_trc;
@@ -732,6 +736,15 @@ VideoFramePtr VideoDecoder::normalize()
                                           target, SWS_BILINEAR, nullptr, nullptr, nullptr);
     if (!m_normalizeSws)
         return nullptr;
+    // The file's matrix and range: YUV to YUV keeps the range it came in
+    // (a full-range yuvj422p stays full, as `fullRange` says), YUV to RGBA
+    // decodes with the right matrix and range.
+    if (!(descriptor && (descriptor->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL)))) {
+        const int *coefficients = sws_getCoefficients(result->colorspace == 601 ? SWS_CS_ITU601 : result->colorspace == 2020 ? SWS_CS_BT2020
+                                                                                                                            : SWS_CS_ITU709);
+        const int range = result->fullRange ? 1 : 0;
+        sws_setColorspaceDetails(m_normalizeSws, coefficients, range, coefficients, rgba ? 1 : range, 0, 1 << 16, 1 << 16);
+    }
     AVFrame *out = av_frame_alloc();
     if (!out)
         return nullptr;
@@ -765,7 +778,9 @@ VideoFramePtr VideoDecoder::normalize()
     result->format = rgba ? VideoFrame::RGBA : target == AV_PIX_FMT_YUV420P ? VideoFrame::YUV420P : VideoFrame::YUV420P16;
     result->bits = target == AV_PIX_FMT_YUV420P12LE ? 12 : target == AV_PIX_FMT_YUV420P10LE ? 10 : 8;
     result->fullRange = rgba ? true : result->fullRange;
-    if (rgba)
+    // RGB stills aren't guessed to be camera log (the auto detection reads
+    // video files), but their HDR tags and a Source Settings override stand.
+    if (rgba && m_logOverride < 0 && trc != AVCOL_TRC_SMPTE2084 && trc != AVCOL_TRC_ARIB_STD_B67)
         result->transfer = VideoFrame::Sdr;
     result->frame = shared(out);
     return result;
@@ -1091,7 +1106,8 @@ QImage VideoFrame::convertImage(QSize maxSize, const hdr::ToneMap &map, bool sig
     QImage image(scaled, deepOut ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
     uint8_t *planes[4] = {image.bits(), nullptr, nullptr, nullptr};
     int strides[4] = {int(image.bytesPerLine()), 0, 0, 0};
-    sws_scale(sws, frame->data, frame->linesize, 0, height, planes, strides);
+    if (image.isNull() || sws_scale(sws, frame->data, frame->linesize, 0, height, planes, strides) <= 0)
+        return {};
     if (toneMap) {
         // Rows side by side: several pow/exp per pixel made a 4K frame
         // tens of milliseconds on one core.
@@ -1154,6 +1170,31 @@ QImage VideoDecoder::convert(const AVFrame *frame, qint64 us, QSize maxSize)
                                  scaled.height(), outFormat, SWS_BILINEAR, nullptr, nullptr, nullptr);
     if (!m_sws)
         return m_image;
+    // The file's own matrix and range (swscale assumes BT.601, limited):
+    // HD Rec. 709 and full-range sources look as they do elsewhere.
+    if (const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(AVPixelFormat(frame->format));
+        d && !(d->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL))) {
+        const AVPixelFormat f = AVPixelFormat(frame->format);
+        const bool full = frame->color_range == AVCOL_RANGE_JPEG || f == AV_PIX_FMT_YUVJ420P || f == AV_PIX_FMT_YUVJ422P
+                          || f == AV_PIX_FMT_YUVJ444P || f == AV_PIX_FMT_YUVJ440P || f == AV_PIX_FMT_YUVJ411P;
+        int space = SWS_CS_ITU709;
+        switch (frame->colorspace) {
+        case AVCOL_SPC_BT470BG:
+        case AVCOL_SPC_SMPTE170M:
+            space = SWS_CS_ITU601;
+            break;
+        case AVCOL_SPC_BT2020_NCL:
+        case AVCOL_SPC_BT2020_CL:
+            space = SWS_CS_BT2020;
+            break;
+        case AVCOL_SPC_BT709:
+            break;
+        default:
+            space = frame->height >= 720 ? SWS_CS_ITU709 : SWS_CS_ITU601;
+        }
+        const int *coefficients = sws_getCoefficients(space);
+        sws_setColorspaceDetails(m_sws, coefficients, full ? 1 : 0, coefficients, 1, 0, 1 << 16, 1 << 16);
+    }
     QImage image(scaled, QImage::Format_ARGB32);
     if (image.isNull())
         return m_image;

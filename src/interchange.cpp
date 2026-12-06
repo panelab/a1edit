@@ -109,9 +109,14 @@ QString edl(const QString &title, const TimelineState &state, int videoTrack)
             // ends there.
             const Clip *before = i > 0 ? list[i - 1] : nullptr;
             const qint64 length = dissolves && before && before->end() == clip->start ? qMin(clip->transIn, clip->duration) : 0;
-            if (length > 0 && clip->transInType != "dipBlack" && clip->transInType != "dipWhite") {
-                const qint64 half = length / 2;
-                event.dissolve = length;
+            qint64 half = length / 2;
+            // The incoming clip has only so many head frames: a longer half
+            // would be clamped at the media's start and slip the whole event,
+            // so the dissolve shortens to what the head allows.
+            if (half > 0 && event.sourceIn - qint64(std::llround(half * clip->speed)) < 0)
+                half = qMax<qint64>(0, qint64(std::floor(double(event.sourceIn) / qMax(1e-9, clip->speed))));
+            if (half > 0 && clip->transInType != "dipBlack" && clip->transInType != "dipWhite") {
+                event.dissolve = half * 2;
                 event.previous = before;
                 event.recordIn -= half;
                 event.sourceIn -= qint64(std::llround(half * clip->speed));

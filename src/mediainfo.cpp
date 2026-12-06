@@ -167,12 +167,21 @@ QString MediaInfo::timecodeFromSamples(qint64 samples, int sampleRate, double fp
     if (samples < 0 || sampleRate <= 0)
         return {};
     const int nominal = qMax(1, int(std::lround(fps)));
-    // Whole seconds of wall clock, then the frames into the last one.
-    const qint64 whole = samples / sampleRate;
-    const qint64 frames = whole * nominal + (samples % sampleRate) * nominal / sampleRate;
+    // Frames at the real rate (a 29.97 clock counts 29.97 frames a second,
+    // not 30), so the stamp lines up with a camera's timecode at that rate;
+    // 29.97 and 59.94 count drop frame, which keeps step with the wall clock.
+    qint64 frames = qint64(std::llround(double(samples) * (fps > 0 ? fps : nominal) / sampleRate));
+    const bool drop = std::abs(fps - std::round(fps)) > 0.01 && (nominal == 30 || nominal == 60);
+    if (drop) {
+        const int d = nominal / 15;
+        const qint64 perMinute = qint64(nominal) * 60 - d, perTen = perMinute * 10 + d;
+        const qint64 tens = frames / perTen, rest = frames % perTen;
+        frames += qint64(9) * d * tens + (rest > d ? d * ((rest - d) / perMinute) : 0);
+    }
     const qint64 seconds = frames / nominal;
-    return QString("%1:%2:%3:%4").arg(seconds / 3600 % 24, 2, 10, QChar('0')).arg(seconds / 60 % 60, 2, 10, QChar('0'))
-        .arg(seconds % 60, 2, 10, QChar('0')).arg(frames % nominal, 2, 10, QChar('0'));
+    return QString("%1:%2:%3").arg(seconds / 3600 % 24, 2, 10, QChar('0')).arg(seconds / 60 % 60, 2, 10, QChar('0'))
+               .arg(seconds % 60, 2, 10, QChar('0'))
+           + QChar(drop ? ';' : ':') + QString("%1").arg(frames % nominal, 2, 10, QChar('0'));
 }
 
 void MediaInfo::forgetProbes()
@@ -260,7 +269,12 @@ MediaInfo MediaInfo::probeFile(const QString &path)
             first.pixelAspect = aspects.value(path, first.nativePixelAspect);
             first.fieldOrder = fieldOrders.value(path, first.nativeFieldOrder);
         }
-        first.width = qMax(2, int(first.codedWidth * first.pixelAspect + 0.5));
+        // A portrait still (EXIF rotation 90/270) already has its width and
+        // height swapped by the probe: the stored width is now the height.
+        if (const int rotation = ff::exifRotation(run->files.first()); rotation == 90 || rotation == 270)
+            first.height = qMax(2, int(first.codedWidth * first.pixelAspect + 0.5));
+        else
+            first.width = qMax(2, int(first.codedWidth * first.pixelAspect + 0.5));
         return finishProbe(first);
     }
 
@@ -419,7 +433,10 @@ MediaInfo MediaInfo::probeFile(const QString &path)
             std::swap(info.width, info.height);
 
         const AVRational rate = av_guess_frame_rate(format, const_cast<AVStream *>(stream), nullptr);
-        if (!info.isStill && rate.num > 0 && rate.den > 0 && av_q2d(rate) <= 240) {
+        // High-frame-rate clips (480/960 fps slow motion with no playback
+        // rate atom) keep their real rate; only nonsense rates (a broken
+        // time base) fall back to the default.
+        if (!info.isStill && rate.num > 0 && rate.den > 0 && av_q2d(rate) <= 1000) {
             info.fpsNum = rate.num;
             info.fpsDen = rate.den;
         } else {
