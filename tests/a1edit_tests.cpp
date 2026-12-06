@@ -22142,10 +22142,14 @@ private slots:
         QVERIFY(recorder.start({{"backend", backend}, {"testSource", true}, {"screenRect", QRect(0, 0, 640, 360)},
                                 {"area", QRectF(0, 0, 0.5, 0.5)}, {"countdown", 0}, {"microphone", true},
                                 {"systemAudio", true}, {"webcam", true}, {"sidecar", false}, {"folder", folder.path()}}));
+        // What went wrong, when the take ends on its own.
+        const auto why = [&] { return failed.isEmpty() ? QString("state %1").arg(recorder.state()) : failed.first().first().toString(); };
         QTRY_COMPARE_WITH_TIMEOUT(recorder.state(), QString("recording"), 20000);
         QTest::qWait(1500);
+        QVERIFY2(recorder.state() == "recording" && failed.isEmpty(), qPrintable(why()));
         recorder.pause();
-        QTRY_COMPARE_WITH_TIMEOUT(recorder.state(), QString("paused"), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(recorder.state() == "paused" || !failed.isEmpty(), 15000);
+        QVERIFY2(recorder.state() == "paused", qPrintable(why()));
         recorder.resume();
         QCOMPARE(recorder.state(), QString("recording"));
         QTest::qWait(1200);
@@ -22210,9 +22214,11 @@ private slots:
         QCOMPARE(asked.count(), 1);
         QCOMPARE(recorder.areaScreen(), QRectF(0, 0, 640, 480));
         // The middle half, around Xvfb's pointer (at the screen's centre).
-        recorder.setArea(QRectF(160, 120, 320, 240));
+        // The clock starts before setArea: the take may start inside it.
         QElapsedTimer wall;
         wall.start();
+        recorder.setArea(QRectF(160, 120, 320, 240));
+        qInfo("setArea took %lld ms", wall.elapsed());
         QTRY_COMPARE_WITH_TIMEOUT(recorder.state(), QString("recording"), 10000);
         QTest::qWait(1500);
         recorder.pause();
