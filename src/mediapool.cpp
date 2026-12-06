@@ -234,7 +234,7 @@ const QStringList &MediaPool::mediaFilePatterns()
     static const QStringList kinds{"*.mp4", "*.mov", "*.mkv", "*.webm", "*.avi", "*.mxf", "*.m4v", "*.mts", "*.m2ts",
                                    "*.mpg", "*.mpeg", "*.wmv", "*.flv", "*.3gp", "*.wav", "*.mp3", "*.aac", "*.m4a",
                                    "*.flac", "*.ogg", "*.opus", "*.aif", "*.aiff", "*.png", "*.jpg", "*.jpeg", "*.tif",
-                                   "*.tiff", "*.bmp", "*.gif", "*.webp", "*.exr", "*.dpx", "*.braw", "*.r3d", "*.heic",
+                                   "*.tiff", "*.bmp", "*.gif", "*.webp", "*.exr", "*.dpx", "*.braw", "*.r3d", "*.dng", "*.cine", "*.heic",
                                    "*.heif", "*.avif", "*.jxl", "*.tga", "*.ico", "*.psd", "*.dv", "*.m2t", "*.vob",
                                    "*.wma", "*.caf", "*.bwf"};
     return kinds;

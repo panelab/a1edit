@@ -2129,6 +2129,82 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QVERIFY(QColor(frame.layers[0].image.pixel(2, 2)).red() > 100);
     }
 
+    void cinemaDngAndPhantomCineImport()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // A CinemaDNG run: 16-bit RGGB Bayer frames, red on the left half,
+        // blue on the right, as numbered DNG files.
+        auto dng = [](const QString &path) {
+            const int w = 64, h = 64;
+            QByteArray pixels;
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const bool left = x < w / 2;
+                    const quint16 r = left ? 50000 : 6000, g = 12000, b = left ? 8000 : 50000;
+                    const quint16 v = (y % 2 == 0 && x % 2 == 0) ? r : (y % 2 == 1 && x % 2 == 1) ? b : g;
+                    pixels.append(char(v & 0xff)).append(char(v >> 8));
+                }
+            struct Tag { quint16 tag, type; quint32 count, value; };
+            const int count = 15;
+            const quint32 imageAt = 8 + 2 + count * 12 + 4;
+            const QList<Tag> tags{{254, 4, 1, 0}, {256, 3, 1, w}, {257, 3, 1, h}, {258, 3, 1, 16}, {259, 3, 1, 1},
+                                  {262, 3, 1, 32803}, {273, 4, 1, imageAt}, {277, 3, 1, 1}, {278, 3, 1, h},
+                                  {279, 4, 1, quint32(pixels.size())}, {284, 3, 1, 1}, {33421, 3, 2, 2 | (2u << 16)},
+                                  {33422, 1, 4, 0 | (1u << 8) | (1u << 16) | (2u << 24)}, {50706, 1, 4, 1 | (4u << 8)}, {50717, 3, 1, 65535}};
+            QByteArray file("II*\0", 4);
+            auto u16 = [&](quint16 v) { file.append(char(v & 0xff)).append(char(v >> 8)); };
+            auto u32 = [&](quint32 v) { u16(quint16(v & 0xffff)); u16(quint16(v >> 16)); };
+            u32(8);
+            u16(count);
+            for (const Tag &t : tags) {
+                u16(t.tag);
+                u16(t.type);
+                u32(t.count);
+                u32(t.value);
+            }
+            u32(0);
+            file.append(pixels);
+            QFile out(path);
+            return out.open(QIODevice::WriteOnly) && out.write(file) == file.size();
+        };
+        QTemporaryDir dir;
+        for (int i = 1; i <= 3; ++i)
+            QVERIFY(dng(dir.filePath(QString("A001_C001_%1.dng").arg(i, 6, 10, QChar('0')))));
+        QVERIFY(MediaPool::mediaFilePatterns().contains("*.dng") && MediaPool::mediaFilePatterns().contains("*.cine"));
+        QVERIFY(WatchFolders::isMedia("/m/shot.dng") && WatchFolders::isMedia("/m/shot.cine"));
+        const QString pattern = imageseq::patternFor(dir.filePath("A001_C001_000001.dng"));
+        QVERIFY2(!pattern.isEmpty(), "a numbered DNG run imports as one clip");
+        const MediaInfo info = MediaInfo::probe(pattern);
+        QVERIFY(info.valid && info.hasVideo && !info.isStill);
+        QCOMPARE(info.width, 64);
+        QVERIFY(info.durationUs > 0);
+        VideoDecoder decoder(pattern, false);
+        const QImage frame = decoder.frameAt(0).convertToFormat(QImage::Format_RGB32);
+        QVERIFY(!frame.isNull());
+        const QColor left = frame.pixelColor(10, 32), right = frame.pixelColor(54, 32);
+        QVERIFY2(left.red() > left.blue() + 60 && right.blue() > right.red() + 60,
+                 qPrintable(QString("%1 %2").arg(left.name(), right.name()))); // debayered, not grey
+
+        // Phantom Cine: needs a real camera file (FFmpeg's FATE sample
+        // cine/bayer_gbrg8.cine was used); set A1EDIT_CINE_SAMPLE to one.
+        const QString cine = qEnvironmentVariable("A1EDIT_CINE_SAMPLE");
+        if (cine.isEmpty())
+            QSKIP("no Phantom Cine sample (A1EDIT_CINE_SAMPLE)");
+        const MediaInfo cineInfo = MediaInfo::probe(cine);
+        QVERIFY(cineInfo.valid && cineInfo.hasVideo && !cineInfo.isStill);
+        VideoDecoder cineDecoder(cine, false);
+        const QImage cineFrame = cineDecoder.frameAt(0).convertToFormat(QImage::Format_RGB32);
+        QCOMPARE(cineFrame.size(), QSize(cineInfo.width, cineInfo.height));
+        int colorful = 0;
+        for (int y = 0; y < cineFrame.height(); y += 37)
+            for (int x = 0; x < cineFrame.width(); x += 37) {
+                const QColor c = cineFrame.pixelColor(x, y);
+                colorful += std::max({c.red(), c.green(), c.blue()}) - std::min({c.red(), c.green(), c.blue()}) > 40 ? 1 : 0;
+            }
+        QVERIFY2(colorful > 20, qPrintable(QString::number(colorful))); // debayered to color
+    }
+
     void exportContentCredentials()
     {
         // The manifest and the summary line need no tool.
