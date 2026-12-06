@@ -1,0 +1,65 @@
+[
+ {
+  "wait": 600
+ },
+ {
+  "eval": "const id = timeline.clipAt(timeline.videoTarget, 30); timeline.selectIds([id]); const c = timeline.clip(id); const op = c.effects.find(e => e.type === 'opacity'); timeline.setParams(id, op.index, { maskShape: 1, maskX: 40, maskY: 40, maskWidth: 20, maskHeight: 20 }, 30); prefs.set('maskTrackMethod', 0); Ui.transitionClipboard = { id: id, index: op.index, find: function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible !== false) return o; for (const c of Array.from(o.children || []).concat(o.contentItem ? [o.contentItem] : [])) { const r = f(c, n); if (r) return r } return null } }; program.seek(30); Ui.showPanel('effectControls'); true"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "check": "Ui.transitionClipboard.find(effectControlsPanel, 'maskTrackBoth') !== null",
+  "note": "Mask Path has a Track bi-directionally button"
+ },
+ {
+  "eval": "Ui.transitionClipboard.find(effectControlsPanel, 'maskTrackOptions').clicked()"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "const b = Ui.transitionClipboard.find(effectControlsPanel, 'maskTrackOptions'); const m = Array.from(b.data).find(x => x.objectName === 'maskTrackMenu'); Ui.transitionClipboard.menu = m; Ui.transitionClipboard.item = (n) => { const all = function f(o) { if (!o) return null; if (o.objectName === 'maskTrack_' + n) return o; for (const c of Array.from(o.children || []).concat(o.contentItem ? [o.contentItem] : [])) { const r = f(c); if (r) return r } return null }; return all(m.contentItem) }; true"
+ },
+ {
+  "check": "Ui.transitionClipboard.item('Position').checked && !Ui.transitionClipboard.item('Scale').checked && !Ui.transitionClipboard.item('Rotation').checked && !Ui.transitionClipboard.item('Position').enabled",
+  "note": "Position, Scale and Rotation are check boxes (Location: only Position, which can't be turned off alone)"
+ },
+ {
+  "eval": "Ui.transitionClipboard.item('Rotation').triggered()"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "timeline.maskTrackMethod(Ui.transitionClipboard.id, Ui.transitionClipboard.index, 1) === (8 | 5)",
+  "note": "Position and Rotation without Scale"
+ },
+ {
+  "eval": "Ui.transitionClipboard.item('Position').triggered()"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "timeline.maskTrackMethod(Ui.transitionClipboard.id, Ui.transitionClipboard.index, 1) === (8 | 4) && Ui.transitionClipboard.item('Rotation').checked && !Ui.transitionClipboard.item('Rotation').enabled",
+  "note": "Rotation alone"
+ },
+ {
+  "eval": "Ui.transitionClipboard.menu.close(); Ui.transitionClipboard.find(effectControlsPanel, 'maskTrackBoth').clicked()"
+ },
+ {
+  "wait": 6000
+ },
+ {
+  "check": "!timeline.maskTracking && timeline.undoText === 'Track Mask'",
+  "note": "tracking both ways finishes in one undo step"
+ },
+ {
+  "check": "(() => { const c = timeline.clip(Ui.transitionClipboard.id, 30); const fx = c.effects[Ui.transitionClipboard.index]; const p = k => fx.params.find(x => x.key === k); return p('maskRotation').animated && !p('maskX').animated && p('maskRotation').keys.length > 2 && p('maskRotation').keys[0].frame < 30 && p('maskRotation').keys[p('maskRotation').keys.length - 1].frame > 31 })()",
+  "note": "it keys rotation only, before and after the playhead"
+ },
+ {
+  "quit": 0
+ }
+]
