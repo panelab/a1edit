@@ -343,6 +343,21 @@ void WaveformStore::forget(const QString &path)
     m_stereo.remove(path);
 }
 
+void WaveformStore::setLive(const QString &path, const QVector<float> &peaks)
+{
+    if (path.isEmpty())
+        return;
+    QVector<float> stereo(peaks.size() * 2);
+    for (qsizetype i = 0; i < peaks.size(); ++i)
+        stereo[i * 2] = stereo[i * 2 + 1] = peaks[i];
+    {
+        QMutexLocker lock(&m_mutex);
+        m_peaks.insert(path, peaks);
+        m_stereo.insert(path, stereo);
+    }
+    emit ready(path);
+}
+
 QVector<float> WaveformStore::compute(const QString &path)
 {
     constexpr int kRate = 12000;

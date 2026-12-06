@@ -130,6 +130,7 @@ QVariantMap Settings::defaults()
         // one); live saving of team projects; my own media cache while a
         // production's is in use.
         {"collabAuthor", QString()},
+        {"projectLocking", false}, // Preferences > Collaboration: lock files beside projects on shared storage
         {"libraryFolder", QString()},
         {"teamAutoSaveSeconds", 20},
         {"productionSavedCache", QString()},

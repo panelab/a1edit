@@ -54,6 +54,9 @@ public:
     // The .pek file for `path` under the current options.
     QString cacheFileFor(const QString &path) const;
     Q_INVOKABLE void forget(const QString &path);
+    // A file still being written (a voice-over take): its peaks so far, as
+    // the recorder measured them; forget() it once the file is finished.
+    void setLive(const QString &path, const QVector<float> &peaks);
 
 signals:
     void ready(const QString &path);
@@ -145,6 +148,8 @@ private:
 public:
     // Columns (of `width` pixels) drawn as clipping last paint, for tests.
     int clippedColumns() const { return m_clippedColumns; }
+    // Peaks this item has (100 a second), for tests.
+    Q_INVOKABLE int peakCount() const { return int(m_peaks.size()); }
 private:
     int m_clippedColumns = 0;
 };

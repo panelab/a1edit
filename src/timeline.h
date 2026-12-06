@@ -143,6 +143,12 @@ public:
     // Every clip of the open sequence in brief, for the Search panel:
     // [{id, name, start, track, video, kind, effects: [names]}].
     Q_INVOKABLE QVariantList clipSummaries() const;
+    // Search panel: clips whose name holds `needle` and clips with an effect
+    // whose name does (any case), at most `limit` of each, video or audio
+    // only when `kind` says so: {clips: [{id, name, start, timecode, video,
+    // path, in, sourceDuration}], effects: [{id, name (the effect), clip,
+    // start, timecode}]}. Only matches are built, not a map per clip.
+    Q_INVOKABLE QVariantMap searchClips(const QString &needle, const QString &kind, int limit) const;
     // Sequence Index panel: {rows, total, flash, offline}, each row a clip
     // of the open sequence with its columns' text ({id, name, track,
     // trackName, type, label, start, end, duration, startText, endText,
@@ -1089,6 +1095,14 @@ signals:
     void message(const QString &text);
 
 private:
+    // markers() as last built: QML reads the property again on every element
+    // access (a loop over 100 markers built the list 200 times), so it is
+    // kept until the markers (shared data, detached by any change) or the
+    // timecode display change.
+    mutable QVector<Marker> m_markersKey;
+    mutable QString m_markersFormat;
+    mutable QVariantList m_markersCache;
+    mutable bool m_markersCached = false;
     // Auto Ducking: the ducked clips' dips drawn again on `next` (inside
     // edit()); loudness a sensitivity needs that isn't measured yet is
     // measured on a worker, then an "Update Ducking" edit draws it.

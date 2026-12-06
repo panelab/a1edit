@@ -175,6 +175,10 @@ ApplicationWindow {
             propertiesDialog.openFor(paths[0])
         else if (purpose === "open")
             win.openPath(paths[0])
+        else if (purpose === "openReadOnly") {
+            if (projectLock.openReadOnly(paths[0]))
+                showHome = false
+        }
         else if (purpose === "save") {
             mediaPool.setViewState("workspace", Ui.projectWorkspace())
             if (project.save(paths[0]) && win.quitting)
@@ -343,7 +347,7 @@ ApplicationWindow {
     }
     function saveProject(as) {
         // A read-only project (the Project panel's lock) saves only as a new file.
-        if (!as && project.path !== "" && ops.projectView().readOnly === true) {
+        if (!as && project.path !== "" && (ops.projectView().readOnly === true || projectLock.readOnly)) {
             toast.show(qsTr("The project is read-only. Use Save As to keep your changes in a new file."))
             return false
         }
@@ -630,6 +634,8 @@ ApplicationWindow {
             { id: "file.open", label: qsTr("Open Project…"), category: qsTr("File"), keys: ["Ctrl+O"],
               run: () => win.guardUnsaved(() => { if (prefs.generalOpenProject === "home" && !win.showHome) win.showHome = true
                                                   else win.openFiles("open", qsTr("Open Project"), false, qsTr("A1Edit project"), ["*.a1edit"]) }) },
+            { id: "file.openReadOnly", label: qsTr("Open Project Read-Only…"), category: qsTr("File"), keys: [],
+              run: () => win.guardUnsaved(() => win.openFiles("openReadOnly", qsTr("Open Project Read-Only"), false, qsTr("A1Edit project"), ["*.a1edit"])) },
             { id: "file.closeProject", label: qsTr("Close Project"), category: qsTr("File"), keys: ["Ctrl+Shift+W"], run: () => win.guardUnsaved(() => { project.newProject(); session.loadSource(""); win.showHome = true }) },
             { id: "file.save", label: qsTr("Save"), category: qsTr("File"), keys: ["Ctrl+S"], run: () => win.saveProject(false) },
             { id: "file.saveAs", label: qsTr("Save As…"), category: qsTr("File"), keys: ["Ctrl+Shift+S"], run: () => win.saveProject(true) },
@@ -930,7 +936,8 @@ ApplicationWindow {
               run: () => {
                   const id = timeline.selection.find(id => timeline.clipKind(id) === "media")
                   const path = Ui.activePanel === "project" && win.pickedMedia().length > 0 ? win.pickedMedia()[0] : id ? timeline.clipPath(id) : win.pickedMedia()[0]
-                  if (path) Qt.openUrlExternally("file://" + path)
+                  // Watched: saving in the other app updates the clip and the bin.
+                  if (path) clipOps.editOriginal(path, "")
               } },
             { id: "edit.keyboard", label: qsTr("Keyboard Shortcuts…"), category: qsTr("Edit"), keys: ["Ctrl+Alt+K"], run: () => keyboardDialog.open() },
             { id: "captions.transcribe", label: qsTr("Transcribe Sequence"), category: qsTr("Captions"), keys: [],
@@ -1017,6 +1024,18 @@ ApplicationWindow {
             { id: "new.bars", label: qsTr("Bars and Tone"), category: qsTr("File"), keys: [], run: () => win.addItem("bars") },
             { id: "new.leader", label: qsTr("Universal Counting Leader"), category: qsTr("File"), keys: [],
               run: () => win.addItem("leader") },
+            // File > New > Photoshop File: a blank transparent PSD the
+            // sequence's size, in the project, opened in the image editor;
+            // saving there updates it here.
+            { id: "new.photoshop", label: qsTr("Photoshop File…"), category: qsTr("File"), keys: [],
+              run: () => {
+                  const folder = project.path !== "" ? project.path.substring(0, project.path.lastIndexOf("/")) : prefs.cacheDirectory + "/New Files"
+                  const path = clipOps.newImageFile(folder, timeline.activeName, timeline.frameWidth, timeline.frameHeight)
+                  if (path === "")
+                      return
+                  mediaPool.addNow(path)
+                  clipOps.editOriginal(path, "")
+              } },
             { id: "new.adjustment", label: qsTr("Adjustment Layer"), category: qsTr("File"), keys: [], run: () => win.addItem("adjustment") },
             // With the Project panel active, on the picked master clips.
             { id: "clip.speed", label: qsTr("Speed/Duration…"), category: qsTr("Clip"), keys: ["Ctrl+R"],
@@ -2034,10 +2053,13 @@ ApplicationWindow {
                 Cmd { command: "new.blackVideo" }
                 Cmd { command: "new.colorMatte" }
                 Cmd { command: "new.transparent" }
+                Cmd { command: "new.photoshop" }
                 Cmd { command: "new.captions" }
             }
             Cmd { command: "file.open" }
+            Cmd { command: "file.openReadOnly" }
             Cmd { command: "file.openProduction" }
+            Cmd { command: "file.convertToProduction" }
             Cmd { command: "file.closeProduction" }
             AppMenu {
                 title: qsTr("Team Project")

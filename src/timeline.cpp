@@ -1719,6 +1719,34 @@ QVariantList Timeline::clipSummaries() const
     return out;
 }
 
+QVariantMap Timeline::searchClips(const QString &needle, const QString &kind, int limit) const
+{
+    QVariantList clips, found;
+    const QString q = needle.trimmed();
+    if (!q.isEmpty() && limit > 0)
+        for (const Clip &clip : m_state.clips) {
+            if ((kind == "video" && !clip.video) || (kind == "audio" && clip.video))
+                continue;
+            if (clips.size() >= limit && found.size() >= limit)
+                break;
+            const QString name = clip.name.isEmpty() ? QFileInfo(clip.path).fileName() : clip.name;
+            if (clips.size() < limit && name.contains(q, Qt::CaseInsensitive))
+                clips.append(QVariantMap{{"id", clip.id}, {"name", name}, {"start", clip.start}, {"timecode", m_state.displayTime(clip.start)},
+                                         {"video", clip.video}, {"path", clip.path}, {"in", clip.in},
+                                         {"sourceDuration", qint64(qRound64(clip.duration * qAbs(clip.speed)))}});
+            if (found.size() < limit)
+                for (const Effect &effect : clip.effects) {
+                    const EffectDef *def = effects::find(effect.type);
+                    if (def && !def->name.isEmpty() && def->name.contains(q, Qt::CaseInsensitive)) {
+                        found.append(QVariantMap{{"id", clip.id}, {"name", def->name}, {"clip", name}, {"start", clip.start},
+                                                 {"timecode", m_state.displayTime(clip.start)}});
+                        break;
+                    }
+                }
+        }
+    return {{"clips", clips}, {"effects", found}};
+}
+
 static seqindex::Query indexQuery(const QVariantMap &m)
 {
     return seqindex::parse(m);
@@ -1772,13 +1800,22 @@ bool Timeline::exportSequenceIndex(const QString &path, const QVariantMap &query
 
 QVariantList Timeline::markers() const
 {
+    // The display format's fingerprint: a frame's timecode text.
+    const QString format = m_state.displayTime(107892);
+    if (m_markersCached && m_markersKey.isSharedWith(m_state.markers) && format == m_markersFormat)
+        return m_markersCache;
     QVariantList list;
+    list.reserve(m_state.markers.size());
     for (const Marker &marker : m_state.markers)
         list.append(QVariantMap{{"id", marker.id}, {"frame", marker.frame}, {"duration", marker.duration}, {"name", marker.name},
                                 {"comment", marker.comment}, {"color", marker.color},
                                 {"type", marker.type.isEmpty() ? QStringLiteral("Comment") : marker.type},
                                 {"url", marker.url}, {"target", marker.target},
                                 {"timecode", m_state.displayTime(marker.frame)}});
+    m_markersKey = m_state.markers;
+    m_markersFormat = format;
+    m_markersCache = list;
+    m_markersCached = true;
     return list;
 }
 
