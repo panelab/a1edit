@@ -35,6 +35,18 @@ RowLayout {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: { tabs.current = index; tabs.picked(index) }
             }
+            // Page tabs from the keyboard too: Tab to one, Left/Right to the
+            // next, Space to show it.
+            function pick(i) { const n = Math.max(0, Math.min(tabs.labels.length - 1, i)); tabs.current = n; tabs.picked(n) }
+            activeFocusOnTab: true
+            Accessible.role: Accessible.PageTab
+            Accessible.name: modelData
+            Accessible.selected: index === tabs.current
+            Accessible.onPressAction: pick(index)
+            Keys.onSpacePressed: pick(index)
+            Keys.onLeftPressed: pick(tabs.current - 1)
+            Keys.onRightPressed: pick(tabs.current + 1)
+            Rectangle { anchors.fill: parent; anchors.margins: -3; color: "transparent"; border.color: Style.accent; radius: 3; visible: parent.activeFocus }
         }
     }
 }

@@ -12,8 +12,9 @@ PDialog {
     title: qsTr("Export Settings")
     // Room for its three columns (270 + 400 + 260 and the gaps) where the
     // window allows, up to 1060.
-    width: Math.min(1060, Math.max(1000, (transientParent ? transientParent.width : 1200) - 60),
-                    transientParent ? transientParent.width - 20 : 1200)
+    // Its own window: never narrower than the columns need (capped to the
+    // main window, they ran under each other in a small one).
+    width: Math.min(1060, Math.max(1000, (transientParent ? transientParent.width : 1200) - 60))
     bodyHeight: Math.min(640, (transientParent ? transientParent.height : 800) - 170)
     closePolicy: exporter.running ? Popup.NoAutoClose : Popup.CloseOnEscape
     property string outputPath
@@ -136,7 +137,9 @@ PDialog {
 
     function suggestedPath() {
         const folder = Ui.localPath(StandardPaths.writableLocation(StandardPaths.MoviesLocation))
-        return folder + "/" + timeline.activeName + "." + exporter.extensionFor(presetId)
+        // Characters a file name can't hold ("Promo 1/2", "A: B") become "-".
+        const name = timeline.activeName.replace(/[\/\\:*?"<>|]/g, "-").trim() || qsTr("Sequence")
+        return folder + "/" + name + "." + exporter.extensionFor(presetId)
     }
     function retarget() {
         outputPath = outputPath === "" ? suggestedPath() : outputPath.replace(/\.[^./]+$/, "") + "." + exporter.extensionFor(presetId)
@@ -301,7 +304,23 @@ PDialog {
             exporter.exportPreset(presetName, paths[0]) ? toast.show(qsTr("Saved %1").arg(paths[0].split("/").pop())) : toast.show(qsTr("Couldn't save the preset."))
     }
     function refreshPreview() { if (visible && hasVideo) previewTimer.restart() }
-    onOptsChanged: refreshPreview()
+    // Only settings that change the picture render a new preview frame
+    // (each is a one-frame export): not audio, upload or metadata ones.
+    property string previewKey: ""
+    function pictureKey() {
+        const o = opts || {}, out = {}
+        for (const k in o)
+            if (!/^(audio|ftp|meta|title|description|comment|copyright|creator|publish|upload|bitrate|maxKbps|keyframe|level|c2pa|captionsFile)/i.test(k))
+                out[k] = o[k]
+        return JSON.stringify(out)
+    }
+    onOptsChanged: {
+        const key = pictureKey()
+        if (key === previewKey)
+            return
+        previewKey = key
+        refreshPreview()
+    }
     onMatchSequenceChanged: refreshPreview()
     onOutWidthChanged: refreshPreview()
     onOutHeightChanged: refreshPreview()
@@ -335,7 +354,7 @@ PDialog {
     RowLayout {
         anchors.fill: parent
         spacing: 14
-        enabled: !exporter.running || true
+
 
         // ---- Left: preset, format, destination, queue ----
         // Held at 270 and clipped: its rows (Location and Browse, the queue
@@ -430,7 +449,15 @@ PDialog {
                 text: dialog.outputPath.split("/").pop()
                 onEditingFinished: {
                     const folder = dialog.outputPath.substring(0, dialog.outputPath.lastIndexOf("/") + 1)
-                    dialog.outputPath = folder + text
+                    // The format's extension, added or put right: "promo" made a
+                    // file with none, which nothing would open.
+                    const ext = "." + exporter.extensionFor(dialog.presetId)
+                    let name = text.trim().replace(/[\/\\:*?"<>|]/g, "-")
+                    if (name !== "" && !name.toLowerCase().endsWith(ext.toLowerCase()))
+                        name = name.replace(/\.(mp4|mov|mkv|mxf|webm|avi|m4v|gif|png|jpg|jpeg|tif|tiff|dpx|exr|wav|aif|aiff|mp3|aac|m4a|flac|ogg)$/i, "") + ext
+                    if (name !== "")
+                        dialog.outputPath = folder + name
+                    text = Qt.binding(() => dialog.outputPath.split("/").pop())
                 }
             }
             Label { text: dialog.preset.kind === "image" ? qsTr("Output Folder") : qsTr("Location"); dim: true }
@@ -919,7 +946,7 @@ PDialog {
 
                 Section {
                     title: qsTr("Effects")
-                    visible: dialog.preset.kind !== "image" || true
+
                     switchKey: "effects"
                     Row2 {
                         label: qsTr("Lumetri Look/LUT")
@@ -999,7 +1026,7 @@ PDialog {
                     Row2 {
                         label: qsTr("Timecode Overlay")
                         visible: dialog.hasVideo
-                        Toggle { key: "timecodeOverlay"; text: "" }
+                        Toggle { key: "timecodeOverlay"; text: ""; Accessible.name: qsTr("Timecode Overlay") }
                         Choice {
                             objectName: "exportTimecodeSource"
                             key: "timecodeSource"
@@ -1054,7 +1081,7 @@ PDialog {
                     Row2 {
                         label: qsTr("SDR Conform")
                         visible: dialog.hasVideo
-                        Toggle { key: "sdrConform"; text: "" }
+                        Toggle { key: "sdrConform"; text: ""; Accessible.name: qsTr("SDR Conform") }
                         Label { visible: !!dialog.opts.sdrConform; text: qsTr("Brightness"); dim: true }
                         NumberField { key: "sdrBrightness"; visible: !!dialog.opts.sdrConform; low: -100; high: 100 }
                         Label { visible: !!dialog.opts.sdrConform; text: qsTr("Contrast"); dim: true }
@@ -1073,7 +1100,7 @@ PDialog {
                     Row2 {
                         label: qsTr("Video Limiter")
                         visible: dialog.hasVideo
-                        Toggle { key: "videoLimiter"; text: "" }
+                        Toggle { key: "videoLimiter"; text: ""; Accessible.name: qsTr("Video Limiter") }
                         Choice { key: "limiterLevel"; visible: dialog.opts.videoLimiter; fieldWidth: 160
                                  options: [{ value: 100, label: qsTr("100% (broadcast)") }, { value: 103, label: "103%" }, { value: 105, label: "105%" }, { value: 109, label: qsTr("109% (super white)") }] }
                     }
@@ -1326,6 +1353,17 @@ PDialog {
                 renderType: Text.NativeRendering
             }
             MouseArea { anchors.fill: parent; onClicked: section.open = !section.open }
+            // A fold button to the keyboard and screen readers.
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: section.title
+            Accessible.checkable: true
+            Accessible.checked: section.open
+            Accessible.onPressAction: section.open = !section.open
+            Keys.onSpacePressed: section.open = !section.open
+            Keys.onReturnPressed: section.open = !section.open
+            border.width: activeFocus ? 1 : 0
+            border.color: Style.accent
             PCheckBox {
                 visible: section.switchKey !== ""
                 anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
@@ -1423,13 +1461,14 @@ PDialog {
             Layout.fillWidth: true
             height: 4
             radius: 2
-            color: "#3a3a3a"
+            color: Style.line
             Rectangle { width: parent.width * exporter.progress; height: parent.height; radius: 2; color: Style.accent }
         }
         Text {
             Layout.fillWidth: true
             text: exporter.running ? qsTr("Rendering %1%").arg(Math.round(exporter.progress * 100)) : exporter.status
-            color: exporter.running || exporter.status === qsTr("Done") ? Style.textDim : Style.danger
+            // The C++ side says "Done" in the Exporter context: compared in it.
+            color: exporter.running || exporter.status === qsTranslate("Exporter", "Done") ? Style.textDim : Style.danger
             font.pixelSize: Style.small
             elide: Text.ElideRight
             renderType: Text.NativeRendering

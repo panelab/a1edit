@@ -39,17 +39,26 @@ Item {
         }
         return { key: key, mods: modsText(mods) }
     }
-    function kindOf(command) { return keymap.scopeOf(command.id) !== "" ? "panel" : command.category === qsTr("Tools") ? "tool" : "app" }
+    function kindOf(command, scope) { return scope !== "" ? "panel" : command.category === qsTr("Tools") ? "tool" : "app" }
     // key -> modifiers -> [{id, label, kind, sequence}]
+    // Each command's scope worked out once (it was asked up to three times
+    // per command, about 1800 calls per rebuild).
     readonly property var index: {
         const map = {}
         keymap.revision // re-run when keys change
-        for (const c of keymap.commandList().filter(c => keymap.scopeOf(c.id) === "" || keymap.scopeOf(c.id) === panelScope))
+        for (const c of keymap.commandList()) {
+            if (c.keys.length === 0)
+                continue
+            const scope = keymap.scopeOf(c.id)
+            if (scope !== "" && scope !== panelScope)
+                continue
+            const kind = kindOf(c, scope)
             for (const sequence of c.keys) {
                 const p = parse(sequence)
                 map[p.key] = map[p.key] || {}
-                map[p.key][p.mods] = (map[p.key][p.mods] || []).concat([{ id: c.id, label: c.label, kind: kindOf(c), sequence: sequence }])
+                ;(map[p.key][p.mods] = map[p.key][p.mods] || []).push({ id: c.id, label: c.label, kind: kind, sequence: sequence })
             }
+        }
         return map
     }
     function commandsOn(key, mods) { return (index[key] || {})[mods] || [] }
@@ -107,7 +116,17 @@ Item {
         color: held ? Style.accent : hasPanel ? board.panelColor : hasApp && hasTool ? "transparent" : hasApp ? board.appColor : hasTool ? board.toolColor
              : name === null ? Style.panelAlt : Style.raised
         border.width: board.selectedKey !== "" && board.selectedKey === name ? 2 : 1
-        border.color: board.selectedKey !== "" && board.selectedKey === name ? "white" : keyDrop.containsDrag ? Style.accent : "#454545"
+        border.color: board.selectedKey !== "" && board.selectedKey === name ? Style.strong : keyDrop.containsDrag || activeFocus ? Style.accent : Style.fieldBorder
+        // On a coloured (assigned) key the text is white; on a plain one the
+        // theme's (white vanished on the light theme's raised keys).
+        readonly property color ink: held || hasPanel || hasApp || hasTool ? "white" : Style.text
+        // A button to screen readers and the keyboard: Tab to it, Space or
+        // Enter picks it.
+        activeFocusOnTab: name !== null
+        Accessible.role: Accessible.Button
+        Accessible.name: label + (here.length > 0 ? ": " + here.map(c => c.label).join(", ") : "")
+        Keys.onSpacePressed: keyMouse.clicked(null)
+        Keys.onReturnPressed: keyMouse.clicked(null)
         // Both kinds: half application, half tool.
         Row {
             visible: key.hasApp && key.hasTool && !key.hasPanel
@@ -121,7 +140,7 @@ Item {
             width: parent.width - 6
             elide: Text.ElideRight
             text: key.label
-            color: key.name === null ? Style.textFaint : "white"
+            color: key.name === null ? Style.textFaint : key.ink
             font.pixelSize: Math.max(8, board.unit * 0.3)
             font.weight: Font.DemiBold
         }
@@ -129,7 +148,7 @@ Item {
             visible: key.here.length > 0
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 3 }
             text: key.here.map(c => c.label).join(", ")
-            color: "white"
+            color: key.ink
             elide: Text.ElideRight
             font.pixelSize: Math.max(7, board.unit * 0.22)
         }
@@ -153,9 +172,10 @@ Item {
                 }
             }
         }
-        PTip {
-            visible: keyMouse.containsMouse && key.here.length > 0
-            text: key.here.map(c => c.label).join("\n")
+        // The tip made on hover only (each of ~90 keys kept its own popup).
+        Loader {
+            active: keyMouse.containsMouse && key.here.length > 0
+            sourceComponent: Component { PTip { visible: true; text: key.here.map(c => c.label).join("\n") } }
         }
         DropArea {
             id: keyDrop

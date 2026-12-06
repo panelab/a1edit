@@ -471,7 +471,9 @@ PDialog {
                         label: qsTr("Audio editor:")
                         PTextField {
                             Layout.preferredWidth: 240
-                            placeholderText: prefs.findProgram(["audacity", "tenacity", "ocenaudio"]) || qsTr("System default for WAV")
+                            // PATH is searched only once the Audio page shows (it ran
+                            // when the dialog was built, at launch).
+                            placeholderText: (dialog.visible && dialog.category === 2 ? prefs.findProgram(["audacity", "tenacity", "ocenaudio"]) : "") || qsTr("System default for WAV")
                             text: prefs.audioEditorCommand
                             onEditingFinished: prefs.set("audioEditorCommand", text.trim())
                         }
@@ -1037,7 +1039,7 @@ PDialog {
                             return parent.whisper === "" ? qsTr("No speech engine was found. Install whisper.cpp (whisper-cli, with a ggml model) or OpenAI Whisper and transcription runs on this computer.")
                                  : transcriber.model === "" ? qsTr("%1 is installed but needs a model file: download ggml-base.bin (or another) from the whisper.cpp models and choose it above.").arg(parent.whisper)
                                  : qsTr("Transcribing with %1 and %2, on this computer; nothing is uploaded.").arg(parent.whisper.split("/").pop()).arg(transcriber.model.split("/").pop()) }
-                        color: parent.whisper !== "" && transcriber.model !== "" ? Style.textDim : "#e0a040"
+                        color: parent.whisper !== "" && transcriber.model !== "" ? Style.textDim : Style.warning
                     }
                     Note { visible: prefs.transcribeSpeakers === "auto"; text: qsTr("Speaker labels need a tinydiarize model with whisper.cpp (ggml-small.en-tdrz.bin); other models give one speaker.") }
                     Row2 {
