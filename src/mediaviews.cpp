@@ -146,7 +146,9 @@ VideoDecoder *thumbnailDecoder(const QString &path)
     // thumbnail reads (2.5 GB on a 500-clip 4K timeline).
     decoder->setScrubCache(false);
     open.insert(open.begin(), {path, modified, std::move(decoder)});
-    if (open.size() > 3)
+    // Enough open files for a screenful of tiles (three meant reopening a
+    // container and codec for nearly every tile of a 200-clip bin).
+    if (open.size() > 6) // six per thread, threads expire after 30 s idle
         open.pop_back();
     return open.front().decoder.get();
 }
@@ -468,33 +470,38 @@ void WaveformStore::setOptions(bool multithreaded, bool nextToMedia, const QStri
     m_cacheFolder = cacheFolder;
 }
 
+static QString peakFileFor(const QString &path, bool nextToMedia, const QString &cacheFolder)
+{
+    if (nextToMedia && QFileInfo(QFileInfo(path).absolutePath()).isWritable())
+        return path + ".pek";
+    if (cacheFolder.isEmpty())
+        return {};
+    return cacheFolder + "/waveforms/" + QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha1).toHex().left(24) + ".pek";
+}
+
 QString WaveformStore::cacheFileFor(const QString &path) const
 {
-    if (m_nextToMedia && QFileInfo(QFileInfo(path).absolutePath()).isWritable())
-        return path + ".pek";
-    if (m_cacheFolder.isEmpty())
-        return {};
-    return m_cacheFolder + "/waveforms/" + QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha1).toHex().left(24) + ".pek";
+    return peakFileFor(path, m_nextToMedia, m_cacheFolder);
 }
 
 void WaveformStore::forget(const QString &path)
 {
     QMutexLocker lock(&m_mutex);
     m_peaks.remove(path);
-    m_stereo.remove(path);
+    m_left.remove(path);
+    m_right.remove(path);
 }
 
 void WaveformStore::setLive(const QString &path, const QVector<float> &peaks)
 {
     if (path.isEmpty())
         return;
-    QVector<float> stereo(peaks.size() * 2);
-    for (qsizetype i = 0; i < peaks.size(); ++i)
-        stereo[i * 2] = stereo[i * 2 + 1] = peaks[i];
     {
         QMutexLocker lock(&m_mutex);
+        // One take, both sides the same: the three lists share one array.
         m_peaks.insert(path, peaks);
-        m_stereo.insert(path, stereo);
+        m_left.insert(path, peaks);
+        m_right.insert(path, peaks);
     }
     emit ready(path);
 }
@@ -507,6 +514,9 @@ QVector<float> WaveformStore::compute(const QString &path)
     AudioDecoder decoder(path, kRate);
     if (!decoder.isOpen())
         return peaks;
+    // Room for the whole file at once, from its length when it's known.
+    if (const qint64 us = MediaInfo::probe(path).durationUs; us > 0)
+        peaks.reserve(qsizetype(std::min<qint64>(us / 10'000 + 64, 6LL * 3600 * kBucketsPerSecond)) * 2);
     std::vector<float> chunk(size_t(kBucket) * 64 * 2);
     qint64 position = 0;
     // Cap at six hours so a broken length can't loop forever.
@@ -536,12 +546,9 @@ QVector<float> WaveformStore::peaks(const QString &path, int channel)
     if (m_peaks.contains(path)) {
         if (channel < 0)
             return m_peaks.value(path);
-        // One channel out of the interleaved pair.
-        const QVector<float> &both = m_stereo[path];
-        QVector<float> one(both.size() / 2);
-        for (qsizetype i = 0; i < one.size(); ++i)
-            one[i] = both[i * 2 + qBound(0, channel, 1)];
-        return one;
+        // Each side kept apart once, when it was computed (de-interleaved
+        // into a new array on every call before).
+        return channel == 0 ? m_left.value(path) : m_right.value(path);
     }
     if (!m_running.contains(path)) {
         m_running.insert(path);
@@ -550,9 +557,11 @@ QVector<float> WaveformStore::peaks(const QString &path, int channel)
             m_pool->setMaxThreadCount(1);
             m_pool->setThreadPriority(QThread::LowPriority);
         }
-        const QString file = cacheFileFor(path);
-        m_pool->start([this, path, file] {
+        // The .pek file's place is worked out on the worker (it stats the
+        // media's folder), from the options as they are now.
+        m_pool->start([this, path, nextToMedia = m_nextToMedia, cacheFolder = m_cacheFolder] {
             becomeBackgroundThread();
+            const QString file = peakFileFor(path, nextToMedia, cacheFolder);
             // From the media cache when the file is unchanged since.
             const QFileInfo media(path);
             QVector<float> peaks = file.isEmpty() ? QVector<float>() : readPeaks(file, media);
@@ -561,13 +570,17 @@ QVector<float> WaveformStore::peaks(const QString &path, int channel)
                 if (!file.isEmpty() && !peaks.isEmpty())
                     writePeaks(file, media, peaks);
             }
-            QVector<float> mix(peaks.size() / 2);
-            for (qsizetype i = 0; i < mix.size(); ++i)
-                mix[i] = qMax(peaks[i * 2], peaks[i * 2 + 1]);
+            QVector<float> mix(peaks.size() / 2), left(peaks.size() / 2), right(peaks.size() / 2);
+            for (qsizetype i = 0; i < mix.size(); ++i) {
+                left[i] = peaks[i * 2];
+                right[i] = peaks[i * 2 + 1];
+                mix[i] = qMax(left[i], right[i]);
+            }
             {
                 QMutexLocker lock(&m_mutex);
                 m_peaks.insert(path, mix);
-                m_stereo.insert(path, peaks);
+                m_left.insert(path, left);
+                m_right.insert(path, right);
                 m_running.remove(path);
             }
             QMetaObject::invokeMethod(this, [this, path] { emit ready(path); }, Qt::QueuedConnection);

@@ -3,6 +3,7 @@
 #include "timeline.h"
 #include "textpath.h"
 
+#include <QSet>
 #include <QTransform>
 #include <QVarLengthArray>
 #include <algorithm>
@@ -496,17 +497,20 @@ bool Timeline::textStyleMatches(int id, int index) const
 QStringList Timeline::fontsInUse() const
 {
     QStringList fonts;
+    QSet<QString> seen; // a set beside the list (contains() was O(n^2))
+    const auto add = [&](const QString &font) {
+        if (!seen.contains(font)) {
+            seen.insert(font);
+            fonts.append(font);
+        }
+    };
     for (const SequenceEntry &entry : library()) {
         for (const Clip &clip : entry.state.clips)
             for (const Effect &e : clip.effects)
-                if (e.type == "text") {
-                    const QString font = e.strings.value("font", "Noto Sans").toString();
-                    if (!fonts.contains(font))
-                        fonts.append(font);
-                }
+                if (e.type == "text")
+                    add(e.strings.value("font", "Noto Sans").toString());
         for (const CaptionStyle &style : entry.state.captionStyles)
-            if (!fonts.contains(style.font))
-                fonts.append(style.font);
+            add(style.font);
     }
     std::sort(fonts.begin(), fonts.end(), [](const QString &a, const QString &b) { return a.compare(b, Qt::CaseInsensitive) < 0; });
     return fonts;
