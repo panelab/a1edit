@@ -20,6 +20,11 @@ class QThread;
 // The picture the scopes measure: a small copy of the Program monitor's
 // frame, read back from the GPU a few times a second while a scope is open.
 // Lumetri's eyedroppers and Auto read the same copy.
+namespace scopes {
+// The PQ code value (0..1) of a light level in nits, for the HDR graticule.
+double pqOf(double nits);
+}
+
 class ScopeSource : public QObject {
     Q_OBJECT
     // An eyedropper is armed: the Program monitor's next click samples.
@@ -34,7 +39,10 @@ public:
     bool hasFrame() const { return !m_frame.isNull(); }
     // Called from the render thread; hands the image to the main thread.
     // `covered` is the part of the frame it shows (0..1 across and down).
-    void deliver(const QImage &image, const QRectF &covered = QRectF(0, 0, 1, 1));
+    // transfer: what the picture's code values are (A1 144): 0 the SDR the
+    // monitor shows, 1 an HDR sequence's PQ, 2 its HLG.
+    void deliver(const QImage &image, const QRectF &covered = QRectF(0, 0, 1, 1), int transfer = 0);
+    int transfer() const { return m_transfer; }
     // Runs `job` (which ends in deliver()) on the scopes' worker thread, so
     // the render thread only queues it. The newest job wins: one arriving
     // while another runs replaces any still waiting, so slow work drops
@@ -89,6 +97,7 @@ signals:
 
 private:
     QImage m_frame;
+    int m_transfer = 0;
     // While an eyedropper is armed: the picture at the monitor's size and
     // the part of the frame it covers.
     QImage m_full;
@@ -164,6 +173,7 @@ public:
         bool minMax = false;
         double referenceWhite = -1;
         QString paradeType = "rgb";
+        int transfer = 0; // the frame's: 0 SDR, 1 PQ (graticule in nits), 2 HLG
         bool operator==(const Options &) const = default;
     };
     // What to build: the frame, the mode and options, and (when `device` is

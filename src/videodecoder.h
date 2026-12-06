@@ -36,6 +36,9 @@ struct ToneMap {
     bool operator==(const ToneMap &) const = default;
 };
 void toSdr(float rgb[3], int transfer, const ToneMap &map = {});
+// The same from linear Rec. 2020 light relative to HDR Graphics White, to
+// linear Rec. 709 0..1 (before the display gamma).
+void toSdrFromLight(float light[3], const ToneMap &map = {});
 // HDR timelines. A sequence's working color space as a transfer: 0 for
 // Rec. 709 (and anything else SDR), 1 PQ, 2 HLG.
 int workingTransfer(const QString &workingColorSpace);
@@ -78,6 +81,14 @@ struct VideoFrame {
     const uint8_t *data(int plane) const { return frame->data[plane]; }
     int stride(int plane) const { return frame->linesize[plane]; }
     QImage toImage(QSize maxSize = {}, const hdr::ToneMap &map = {}) const;
+    // The picture as its own code values, 16 bits a channel (Format_RGBA64,
+    // straight alpha), not tone-mapped: the software HDR path's input.
+    QImage toSignal(QSize maxSize = {}) const;
+
+private:
+    QImage convertImage(QSize maxSize, const hdr::ToneMap &map, bool signal) const;
+
+public:
 };
 using VideoFramePtr = std::shared_ptr<const VideoFrame>;
 

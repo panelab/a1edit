@@ -451,7 +451,10 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     put(u.fx10, float(padFraction.width()), float(padFraction.height()), tintNow ? 1 : 0, colorpipe::options().linearEffects ? 1 : 0);
     put(u.fx11, layer.silhouetteColor.redF(), layer.silhouetteColor.greenF(), layer.silhouetteColor.blueF(), sp.fields);
     put(u.fx12, layer.toneMap.method, layer.toneMap.gain, layer.toneMap.contrast, layer.toneMap.knee);
-    put(u.fx13, layer.toneMap.highlightSat, layer.toneMap.gamutCompress ? 1 : 0, c.vignetteRound, 0);
+    put(u.fx13, layer.toneMap.highlightSat, layer.toneMap.gamutCompress ? 1 : 0, c.vignetteRound,
+        c.hdrWhite > 0 ? c.hdrWhite : colorpipe::options().hdrWhite.load());
+    u.blur[2] = c.hdrPeak;
+    u.blur[3] = c.hdrSpecular;
     put(u.fx14, c.styleVigX, c.styleVigY, c.styleVigAngle, c.styleVigAspect);
     put(u.fx15, c.styleVig, c.styleVigSize, c.styleVigFeather, c.styleVigRound);
     put(u.fx16, c.styleVigColor, c.styleVigSoftness, c.styleVigOpacity, 0);
@@ -617,9 +620,9 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
         mattes.append(layer.matte ? renderNested(cb, *layer.matte, viewport.size().toSize().expandedTo(QSize(1, 1))) : nullptr);
     }
     const QColor frameColor = frame.transparent ? QColor(Qt::transparent) : QColor(Qt::black);
-    // Composite in Linear Color is for SDR sequences; an HDR one mixes its
-    // working space's code values, as Premiere does.
-    const bool linear = frame.linear && !m_working;
+    // Composite in Linear Color: SDR through gamma 2.2; an HDR sequence as
+    // light relative to HDR Graphics White (A1 143).
+    const bool linear = frame.linear;
 
     const QMatrix4x4 projection = projectionFor(m_rhi, targetSize);
     const bool flipRt = m_rhi->isYUpInFramebuffer();
@@ -639,7 +642,8 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
             put(u.model, model);
             const transitions::Packed packed = transitions::pack(layer.transition, QSizeF(frame.width, frame.height), viewport.size());
             std::copy(packed.begin(), packed.end(), u.values);
-            put(u.values + 28, float(viewport.x()), float(viewport.y()), flipRt ? 1 : 0, linear ? 1 : 0);
+            u.values[26] = float(colorpipe::options().hdrWhite);
+            put(u.values + 28, float(viewport.x()), float(viewport.y()), flipRt ? 1 : 0, linear ? 1 + m_working : 0);
             updates->updateDynamicBuffer(draw->uniforms, 0, sizeof(TransitionUniforms), &u);
             const std::array<Texture *, 3> &side = sides[index];
             bind(draw, side[0]->texture, side[1]->texture, side[2] ? side[2]->texture : nullptr);
@@ -651,6 +655,7 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
             Uniforms u = baseUniforms(projection, fullQuad(targetSize));
             put(u.misc, kModeComposite, flipRt ? 1 : 0, float(layer.opacity), 0);
             put(u.seq, float(viewport.x()), float(viewport.y()), float(viewport.width()), float(viewport.height()));
+            // (already linear light when compositing in linear: the samples were)
             put(u.fx8, layer.matte ? 1 : 0, layer.matteLuma ? 1 : 0, layer.matteInvert ? 1 : 0, 0);
             updates->updateDynamicBuffer(draw->uniforms, 0, sizeof(Uniforms), &u);
             Texture *matte = mattes[index];
@@ -674,6 +679,9 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
             put(u.fx9, 0, 1, 0, colorpipe::options().hdrWhite);
         } else {
             put(u.misc, kModeComposite, flipRt ? 1 : 0, float(layer.opacity), 0);
+            // Linear light in an HDR sequence decodes its working space.
+            put(u.wipe, float(m_working), 0, 0, 0);
+            put(u.fx9, 0, 1, 0, colorpipe::options().hdrWhite);
         }
         put(u.seq, float(viewport.x()), float(viewport.y()), float(viewport.width()), float(viewport.height()));
         Texture *matte = mattes[index];
@@ -702,6 +710,11 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
         put(u.misc, mode, flipRt ? 1 : 0, 1, 0);
         put(u.fx4, 0, 0, 0, float(blend));
         put(u.fx8, 0, 0, 0, toGamma ? 2 : 0);
+        if (toGamma) {
+            // Back from linear light into the working space.
+            put(u.wipe, float(m_working), 0, 0, 0);
+            put(u.fx9, 0, 1, 0, colorpipe::options().hdrWhite);
+        }
         if (toOutput && m_outputConversion) {
             // The HDR composite to the output: the monitors' SDR (tone
             // mapped as the sequence says) or an export's HDR transfer.
@@ -807,6 +820,18 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
 
     QRhiResourceUpdateBatch *updates = m_rhi->nextResourceUpdateBatch();
     QVector<Pending> draws;
+    if (target == m_finalTarget && m_working && m_keepWorking) {
+        // The scopes' copy, in the working space (no conversion to the
+        // screen, no overlays).
+        if (Texture *copy = acquire(targetSize, QRhiTexture::RGBA8, true)) {
+            QRhiResourceUpdateBatch *u = m_rhi->nextResourceUpdateBatch();
+            Draw *plain = fullDraw(u, kModeComposite, accumulate->texture, nullptr, 0, linear ? 1 : 0, false);
+            cb->beginPass(copy->target, Qt::black, {1.0f, 0}, u);
+            drawQuad(cb, copy->pass, kBlendReplace, plain, targetSize);
+            cb->endPass();
+            m_workingCopy = copy->texture;
+        }
+    }
     draws.append({fullDraw(updates, kModeComposite, accumulate->texture, nullptr, 0, linear ? 1 : 0, target == m_finalTarget),
                   kBlendReplace});
     for (const Overlay &overlay : overlays)
@@ -839,6 +864,7 @@ void GpuRenderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const 
     m_outputConversion = m_working && frame.output != m_working ? frame.output + 1 : 0;
     m_outputMap = frame.toneMap;
     m_finalTarget = target;
+    m_workingCopy = nullptr;
 
     composite(cb, target, target->renderPassDescriptor(), frame, viewport, background, true, overlays,
               target->pixelSize());

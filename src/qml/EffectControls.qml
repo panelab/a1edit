@@ -661,7 +661,8 @@ Item {
                         rows.push({ kind: "param", param: byKey[w[3]], label: w[0] + " " + qsTr("Level") })
                     }
             }
-            section(qsTr("Basic Correction"), ["temperature", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "saturation", "vibrance"])
+            section(qsTr("Basic Correction"), ["temperature", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "saturation", "vibrance",
+                                               "hdrWhite", "hdrSpecular", "hdrPeak"])
             section(qsTr("Creative"), ["lookIntensity", "fadedFilm", "creativeSharpen", "creativeVibrance", "creativeSaturation", "tintBalance"])
             rows.push({ kind: "pair", label: qsTr("Shadow Tint"), params: [byKey.shadowTintX, byKey.shadowTintY], offset: [0, 0] })
             rows.push({ kind: "pair", label: qsTr("Highlight Tint"), params: [byKey.highlightTintX, byKey.highlightTintY], offset: [0, 0] })

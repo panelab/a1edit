@@ -19,6 +19,7 @@ class Timeline;
 class QSocketNotifier;
 class QLocalSocket;
 class GlobalShortcut;
+class Loopback;
 namespace recinput {
 class KeyPoller;
 class KWinCursor;
@@ -55,7 +56,9 @@ class Recorder : public QObject {
     // The system-wide stop key ("Ctrl+Shift+F10") and how it is caught
     // while recording: "portal", "x11", "windows", "macos", "input" (only
     // the /dev/input watch) or "" (not caught outside the app).
-    Q_PROPERTY(QString stopShortcut READ stopShortcut CONSTANT)
+    Q_PROPERTY(QString stopShortcut READ stopShortcut NOTIFY stopKeyChanged)
+    // The stop key as a portable key sequence ("Ctrl+Shift+F10").
+    Q_PROPERTY(QString stopKey READ stopKey WRITE setStopKey NOTIFY stopKeyChanged)
     Q_PROPERTY(QString stopShortcutMethod READ stopShortcutMethod NOTIFY stateChanged)
     // "portal", "x11", "windows" or "macos": how this platform records.
     Q_PROPERTY(QString backend READ backend CONSTANT)
@@ -93,6 +96,13 @@ public:
         int screen = 0;
         QRect captureRect;
         QString display;            // X11, ":0"
+        // A1 139: one window instead of the screen (X11 and Windows): its
+        // id from windows(), the title gdigrab finds it by, where it is.
+        QString window, windowTitle;
+        // A1 138: Windows' Desktop Duplication (ddagrab) on this DXGI
+        // output, whose desktop rectangle is monitor; -1 for gdigrab.
+        int ddaOutput = -1;
+        QRect monitor;
         // Tones instead of the microphone and system audio (tests).
         bool testAudio = false;
         // Windows: the DirectShow devices for webcam and microphone.
@@ -116,6 +126,20 @@ public:
     bool webcamPresent() const;
     QString stopShortcut() const;
     QString stopShortcutMethod() const;
+    QString stopKey() const;
+    // False, keeping the old key, for one that can't be global.
+    Q_INVOKABLE bool setStopKey(const QString &sequence);
+    // For the dialog's key field: a pressed key as a portable sequence,
+    // whether one can be the stop key, and how it's shown here.
+    Q_INVOKABLE QString keySequence(int key, int modifiers) const;
+    Q_INVOKABLE bool stopKeyValid(const QString &sequence) const;
+    Q_INVOKABLE QString keyLabel(const QString &sequence) const;
+    // Whether the sidecar can read keystrokes without /dev/input (macOS:
+    // Input Monitoring granted).
+    Q_INVOKABLE bool keystrokeAccess() const;
+    // The windows a take can follow natively ({id, title, width, height});
+    // empty on Wayland and macOS, which pick through the desktop instead.
+    Q_INVOKABLE QVariantList windows() const;
     QString backend() const { return defaultBackend(); }
     bool systemAudioAvailable() const;
     QRectF areaScreen() const { return m_state == "area" ? QRectF(m_screenLogical) : QRectF(); }
@@ -149,6 +173,8 @@ public:
     static QStringList ffmpegArguments(const Options &options, const Files &files);
     // The one ffmpeg command line of a native segment.
     static QStringList nativeArguments(const Options &options, const Files &files);
+    // Whether `ffmpeg -h filter=ddagrab` describes the filter.
+    static bool hasDdagrab(const QString &help);
     // The backend for a Qt platform ("xcb", "wayland", "windows", "cocoa").
     static QString defaultBackend(const QString &platform = QString());
     // `fraction` of `screen` in its pixels, with an even size (H.264), at
@@ -170,6 +196,7 @@ public:
 
 signals:
     void stateChanged();
+    void stopKeyChanged();
     void tick();
     // The recording is on its sequence.
     void finished(int sequenceId, const QString &screenFile);
@@ -223,6 +250,7 @@ private:
     // the capture's pixels: the sidecar's space.
     QRect m_screenLogical, m_screenNative;
     QRectF m_captureRect;
+    int m_windowTicks = 0;
     int m_areaScreen = -1;
     int m_requests = 0;
 
@@ -248,4 +276,7 @@ private:
     recinput::KWinCursor *m_kwin = nullptr;
     unsigned m_buttons = 0;
     QString m_dshowVideo, m_dshowAudio;
+    bool m_ddaChecked = false, m_ddagrab = false, m_ddaFailed = false;
+    std::unique_ptr<Loopback> m_loopback; // Windows' system audio
+
 };

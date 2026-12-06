@@ -21,8 +21,8 @@ layout(std140, binding = 0) uniform Tr {
     vec4 direction;   // transpose, flip x, flip y, direction index
     vec4 center;      // x, y as fractions, gradient picture on
     vec4 fill;        // rgba
-    vec4 frame;       // width, height in pixels
-    vec4 view;        // viewport x, y in target pixels, pictures upside down, composite in linear light
+    vec4 frame;       // width, height in pixels, HDR Graphics White in nits
+    vec4 view;        // viewport x, y in target pixels, pictures upside down, composite in linear light (1 SDR, 2 PQ, 3 HLG)
     vec4 extra;       // the modern transitions: easing, angle in radians, unused, seed
 };
 
@@ -33,13 +33,34 @@ layout(binding = 3) uniform sampler2D t2; // Gradient Wipe's picture
 const float PI = 3.14159265359;
 const float BIG = 100000.0;
 
-// Composite in Linear Color: both sides come in gamma-encoded and mix in
-// linear light (premultiplied, so through straight color).
+// Composite in Linear Color: both sides come in encoded and mix in linear
+// light (premultiplied, so through straight color). SDR is gamma 2.2; an
+// HDR sequence's PQ or HLG becomes light relative to HDR Graphics White,
+// as fx.frag's toLinearLight does (keep the two in step).
+float pqToNitsT(float e)
+{
+    float p = pow(clamp(e, 0.0, 1.0), 1.0 / 78.84375);
+    return 10000.0 * pow(max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p), 1.0 / 0.1593017578125);
+}
+float hlgToSceneT(float e)
+{
+    return e <= 0.5 ? e * e / 3.0 : (exp((e - 0.55991073) / 0.17883277) + 0.28466892) / 12.0;
+}
 vec4 linearized(vec4 c)
 {
     if (view.w < 0.5 || c.a <= 0.0)
         return c;
-    return vec4(pow(max(c.rgb / c.a, vec3(0.0)), vec3(2.2)) * c.a, c.a);
+    vec3 e = max(c.rgb / c.a, vec3(0.0));
+    vec3 l;
+    if (view.w > 2.5) {
+        vec3 s = vec3(hlgToSceneT(e.r), hlgToSceneT(e.g), hlgToSceneT(e.b));
+        l = s * 1000.0 * pow(max(dot(s, vec3(0.2627, 0.6780, 0.0593)), 1e-6), 0.2);
+    } else if (view.w > 1.5) {
+        l = vec3(pqToNitsT(e.r), pqToNitsT(e.g), pqToNitsT(e.b));
+    } else {
+        return vec4(pow(e, vec3(2.2)) * c.a, c.a);
+    }
+    return vec4(l / (frame.z > 0.0 ? frame.z : 203.0) * c.a, c.a);
 }
 
 vec4 pictureA(vec2 p)

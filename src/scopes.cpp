@@ -30,14 +30,15 @@ ScopeSource *ScopeSource::instance()
     return &source;
 }
 
-void ScopeSource::deliver(const QImage &image, const QRectF &covered)
+void ScopeSource::deliver(const QImage &image, const QRectF &covered, int transfer)
 {
     // Measuring a few hundred pixels across is plenty for a scope and keeps
     // the per-frame work small.
     QImage small = image.width() > 384 ? image.scaledToWidth(384, Qt::SmoothTransformation) : image;
     small = small.convertToFormat(QImage::Format_RGBA8888);
-    QMetaObject::invokeMethod(this, [this, small, image, covered] {
+    QMetaObject::invokeMethod(this, [this, small, image, covered, transfer] {
         m_frame = small;
+        m_transfer = transfer;
         m_covered = covered.isValid() ? covered : QRectF(0, 0, 1, 1);
         // The full picture only while an eyedropper waits for a click.
         m_full = m_purpose.isEmpty() ? QImage() : image;
@@ -224,6 +225,14 @@ struct Rows {
     }
 };
 
+}
+
+namespace scopes {
+double pqOf(double nits)
+{
+    const double p = std::pow(std::clamp(nits / 10000.0, 0.0, 1.0), 0.1593017578125);
+    return std::pow((0.8359375 + 18.8515625 * p) / (1 + 18.6875 * p), 78.84375);
+}
 }
 
 void ScopeItem::weights(const QString &colorspace, float &kr, float &kb)
@@ -776,6 +785,11 @@ void ScopeItem::rebuild()
     request.mode = m_mode;
     request.options = m_options;
     request.options.brightness = m_brightness;
+    // An HDR sequence's signal: Rec. 2100's weights unless a colorspace
+    // was picked, and a graticule for its transfer.
+    request.options.transfer = ScopeSource::instance()->transfer();
+    if (request.options.transfer > 0 && (m_options.colorspace == "auto" || m_options.colorspace.isEmpty()))
+        request.options.colorspace = "rec2100";
     request.scale = m_scale;
     request.size = size();
     m_asked = request;
@@ -793,6 +807,35 @@ void ScopeItem::paintGraticule(QPainter *painter, const QRectF &area, const Plot
     const Rows rows(plot.options.clamp);
     const double span = rows.top - rows.bottom;
     auto yFor = [&](double level) { return area.top() + area.height() * (rows.top - level) / span; };
+    if (plot.options.transfer == 1) {
+        // PQ (A1 144): the code values on their curve, marked in nits, with
+        // HDR graphics white (203) brighter.
+        for (const int nits : {0, 10, 100, 203, 400, 1000, 2000, 4000, 10000}) {
+            const double y = yFor(scopes::pqOf(nits));
+            painter->setPen(QPen(QColor(255, 255, 255, nits == 203 || nits == 1000 ? 80 : 32), 1));
+            painter->drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+            painter->setPen(QColor(200, 200, 200, 170));
+            painter->drawText(QRectF(0, y - 7, area.left() - 5, 14), Qt::AlignRight | Qt::AlignVCenter, QString::number(nits));
+        }
+        painter->setPen(QColor(170, 170, 170, 150));
+        painter->drawText(QRectF(area.right() + 4, area.top() - 2, 40, 14), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("nits"));
+        return;
+    }
+    if (plot.options.transfer == 2) {
+        // HLG: the signal in percent; 75% is HDR graphics white.
+        for (int percent = 0; percent <= 100; percent += 10) {
+            const double y = yFor(percent / 100.0);
+            painter->setPen(QPen(QColor(255, 255, 255, percent == 75 || percent % 50 == 0 ? 70 : 32), 1));
+            painter->drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+            if (percent % 20 == 0 || percent == 75) {
+                painter->setPen(QColor(200, 200, 200, 170));
+                painter->drawText(QRectF(0, y - 7, area.left() - 5, 14), Qt::AlignRight | Qt::AlignVCenter, QString::number(percent));
+            }
+        }
+        painter->setPen(QColor(170, 170, 170, 150));
+        painter->drawText(QRectF(area.right() + 4, yFor(0.75) - 7, 40, 14), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("HLG"));
+        return;
+    }
     const int lowest = plot.options.clamp ? 0 : -20, highest = plot.options.clamp ? 100 : 120;
     painter->save();
     painter->setOpacity(plot.options.overlay);

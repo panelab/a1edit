@@ -199,3 +199,23 @@ drivable by any AI agent, not just export.
 - [x] 133. **`a1edit run <command> --json`** on the CLI for every registry command, same names as the MCP tools.
 - [x] 134. **Update the bundled skill** (`src/skill/SKILL.md`) to teach agents the MCP tools and common recipes.
 - [x] 135. **MCP tests**: a test suite that drives the server end to end and checks the resulting project JSON.
+
+## A16. Recorder and HDR follow-ups
+
+What 10, 43, 44, 46, 47 and the HDR timelines left unbuilt. Windows and
+macOS parts are checked by CI's build and unit tests (the recorder runs
+end to end there on test sources); a real screen, microphone or HDR
+display can only be tried on a real machine.
+
+- [x] 136. **System audio on Windows**: WASAPI loopback of the default output, written per segment and joined like the rest.
+- [x] 137. **System audio on macOS**: ScreenCaptureKit (macOS 13+) audio capture, behind the Screen Recording permission.
+- [x] 138. **Desktop Duplication capture on Windows** (ffmpeg's ddagrab), matched to the picked monitor, gdigrab as the fallback.
+- [x] 139. **Record one window natively**: X11 (x11grab window_id) and Windows (gdigrab title), with a window list in the dialog.
+- [x] 140. **Rebindable stop key**: Preferences sets the global stop shortcut; every backend (portal, X11, Windows, Carbon, /dev/input) follows it.
+- [x] 141. **Keystrokes on macOS** through Input Monitoring (asks for the permission, then polls the key state).
+- [x] 142. **The native recorder end to end on every OS in CI**: start, pause, resume, stop, join and place, with lavfi test sources standing in for the screen and devices.
+- [x] 143. **Composite in Linear Color in an HDR sequence**: layers mix as linear light relative to graphics white, encoded back at the end. (GPU; the software renderer mixes code values.)
+- [x] 144. **HDR scopes**: Waveform and Parade in nits (PQ scale) for an HDR sequence, read from the HDR composite rather than the SDR preview.
+- [x] 145. **Lumetri HDR White, HDR Specular and HDR Range** in an HDR sequence. (HDR Range is the Color Wheels one, already there; Basic also has HDR Peak, a roll-off ceiling.)
+- [x] 146. **HDR output to an HDR display**: Transmit's "HDR to an HDR display" opens a window of its own with an HDR10 swapchain (D3D11 on Windows, Metal on macOS, Vulkan under Wayland), SDR with the reason where the display has no HDR. X11 keeps the ordinary window. Not tried on a real HDR display.
+- [x] 147. **True HDR in the software renderer**: the CPU compositor in 16 bits in the working space, so an HDR sequence keeps its highlights without a GPU. Layers with 8-bit passes (source effects, stylize, blurs, layer effects, Lumetri masks, motion blur, transitions, mattes) are drawn in SDR and lifted.

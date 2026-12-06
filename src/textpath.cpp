@@ -4,6 +4,8 @@
 #include "shapelayer.h"
 
 #include <QCoreApplication>
+#include <QMutex>
+#include <QCache>
 #include <QFontMetricsF>
 #include <QGlyphRun>
 #include <QHash>
@@ -11,6 +13,7 @@
 #include <QTextLayout>
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <map>
 #include <tuple>
@@ -32,7 +35,7 @@ struct LineGlyph {
     int character = 0; // in the line
 };
 
-QVector<LineGlyph> shapeLine(const QString &line, const QFont &font, double *width)
+QVector<LineGlyph> shapeLineUncached(const QString &line, const QFont &font, double *width)
 {
     QVector<LineGlyph> out;
     *width = 0;
@@ -52,6 +55,27 @@ QVector<LineGlyph> shapeLine(const QString &line, const QFont &font, double *wid
     const auto runs = layout.glyphRuns(-1, -1, QTextLayout::GlyphRunRetrievalFlags(QTextLayout::RetrieveGlyphIndexes
                                                                                     | QTextLayout::RetrieveGlyphPositions
                                                                                     | QTextLayout::RetrieveStringIndexes));
+    // Each glyph's character. A line in one font has it from the run;
+    // across fonts (an emoji font as the fallback family takes the spaces)
+    // Qt 6.9 numbers the later glyphs 0, so it comes from where the glyph
+    // sits between the line's cursor positions instead.
+    // Character spans sorted by their left edge, searched per glyph.
+    QVector<std::pair<double, int>> spans;
+    if (runs.size() > 1) {
+        spans.reserve(line.size());
+        double from = tl.cursorToX(0);
+        for (int c = 0; c < line.size(); ++c) {
+            const double to = tl.cursorToX(c + 1);
+            if (from != to)
+                spans.append({std::min(from, to), c});
+            from = to;
+        }
+        std::sort(spans.begin(), spans.end());
+    }
+    const auto characterAt = [&](double x) {
+        auto it = std::upper_bound(spans.begin(), spans.end(), std::pair<double, int>(x + 0.01, INT_MAX));
+        return it == spans.begin() ? 0 : std::prev(it)->second;
+    };
     for (const QGlyphRun &run : runs) {
         const QRawFont raw = run.rawFont();
         const QVector<quint32> indexes = run.glyphIndexes();
@@ -67,11 +91,46 @@ QVector<LineGlyph> shapeLine(const QString &line, const QFont &font, double *wid
             g.outline = found->translated(0, positions[k].y() - ascent);
             g.x = positions[k].x();
             g.advance = k < advances.size() ? advances[k].x() : 0;
-            g.character = k < chars.size() ? int(chars[k]) : 0;
+            g.character = !spans.isEmpty() ? characterAt(g.x) : k < chars.size() ? int(chars[k]) : 0;
             out.append(g);
         }
     }
     std::sort(out.begin(), out.end(), [](const LineGlyph &a, const LineGlyph &b) { return a.x < b.x; });
+    return out;
+}
+
+// Shaped lines by font and text: animated text lays out the same lines
+// every frame, and shaping is most of its cost (4 ms for a 2,000
+// character line). Up to 50,000 glyphs (their outlines are shared with the
+// glyph cache, so a few MB); frames render on several threads.
+struct ShapedLine {
+    QVector<LineGlyph> glyphs;
+    double width = 0;
+};
+
+QVector<LineGlyph> shapeLine(const QString &line, const QFont &font, double *width)
+{
+    static QMutex mutex;
+    static QCache<QString, ShapedLine> cache(50000);
+    // The key: everything that shapes it (QFont::key leaves out kerning
+    // and the OpenType features).
+    QString key = font.key() + QChar(0x1f) + font.families().join(QChar(0x1e)) + QChar(font.kerning() ? 'k' : '-');
+    for (const QFont::Tag &tag : font.featureTags())
+        key += tag.toString() + QString::number(font.featureValue(tag));
+    key += QChar(0x1f) + line;
+    {
+        QMutexLocker lock(&mutex);
+        if (const ShapedLine *hit = cache.object(key)) {
+            *width = hit->width;
+            return hit->glyphs;
+        }
+    }
+    auto *shaped = new ShapedLine;
+    shaped->glyphs = shapeLineUncached(line, font, &shaped->width);
+    *width = shaped->width;
+    QVector<LineGlyph> out = shaped->glyphs;
+    QMutexLocker lock(&mutex);
+    cache.insert(key, shaped, qMax(1, int(out.size())));
     return out;
 }
 
