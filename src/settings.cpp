@@ -587,9 +587,30 @@ void Settings::save()
 {
     const QVariantMap base = defaults();
     QJsonObject object;
-    for (const QString &key : keys())
-        if (value(key) != base.value(key))
-            object.insert(key, QJsonValue::fromVariant(value(key)));
+    // What another window saved since this one loaded stays: the file as it
+    // is now, with only the keys changed here written over it.
+    bool merged = false;
+    if (QFile disk(m_file); disk.open(QIODevice::ReadOnly)) {
+        QJsonParseError parse;
+        const QJsonDocument document = QJsonDocument::fromJson(disk.readAll(), &parse);
+        if (parse.error == QJsonParseError::NoError && document.isObject()) {
+            object = document.object();
+            for (const QString &key : std::as_const(m_changedKeys)) {
+                if (value(key) != base.value(key))
+                    object.insert(key, QJsonValue::fromVariant(value(key)));
+                else
+                    object.remove(key);
+            }
+            merged = true;
+        }
+    }
+    if (!merged) {
+        object = {};
+        for (const QString &key : keys())
+            if (value(key) != base.value(key))
+                object.insert(key, QJsonValue::fromVariant(value(key)));
+    }
+    m_changedKeys.clear();
     QDir().mkpath(QFileInfo(m_file).absolutePath());
     QSaveFile file(m_file);
     // A full disk or read-only config folder is logged, not silently lost.
@@ -599,6 +620,7 @@ void Settings::save()
 
 QVariant Settings::updateValue(const QString &key, const QVariant &input)
 {
+    m_changedKeys.insert(key);
     m_saveTimer.start();
     QMetaObject::invokeMethod(this, [this, key] {
         emit changed(key);

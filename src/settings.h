@@ -152,6 +152,9 @@ private:
 
     QString m_file;
     QTimer m_saveTimer;
+    // Keys this window changed since its last save: only those are written
+    // over what's on disk, so two windows don't revert each other's changes.
+    QSet<QString> m_changedKeys;
     qint64 m_cacheBytes = -1;
     bool m_pruning = false, m_measuring = false;
     // pruneCache's work, any thread.

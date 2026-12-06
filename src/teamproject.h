@@ -106,6 +106,11 @@ private:
     mutable QString m_name, m_nameFolder; // name(), from team.json
     QHash<int, QVariantMap> m_versionMeta; // each version's notes, read once
     QString m_versionMetaFolder;
+    // Who I am to sequence locks: an id kept in my own copy of the project
+    // (never shared), so a renamed author keeps their locks and two people
+    // with one name or login don't share them.
+    QString m_member;
+    bool m_versionMetaMissing = false; // a version's notes weren't written yet: read again
     mutable QJsonObject m_versionJson;
     // Writes `json`, based on team version `base`, over the open project's
     // file and reopens it; checks it loads first and keeps the old file if not.
