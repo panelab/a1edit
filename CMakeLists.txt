@@ -22,7 +22,7 @@ endif()
 option(A1EDIT_TESTS "Build the unit tests" ON)
 
 set(QT_NO_PRIVATE_MODULE_WARNING ON) # rhi headers are Qt private; I pin Qt in CI
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Multimedia Concurrent ShaderTools)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Multimedia Concurrent ShaderTools Network)
 # Qt 6.10 and later want private modules asked for by name.
 find_package(Qt6 QUIET COMPONENTS GuiPrivate MultimediaPrivate)
 if(A1EDIT_TESTS)
@@ -71,7 +71,7 @@ if(VULKAN_HEADERS_DIR)
     target_include_directories(a1edit_core PUBLIC "${VULKAN_HEADERS_DIR}")
 endif()
 target_link_libraries(a1edit_core PUBLIC
-    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia Qt6::Concurrent a1edit_ffmpeg)
+    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia Qt6::Concurrent Qt6::Network a1edit_ffmpeg)
 if(TARGET Qt6::GuiPrivate)
     target_link_libraries(a1edit_core PUBLIC Qt6::GuiPrivate)
 endif()

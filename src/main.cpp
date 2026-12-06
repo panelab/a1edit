@@ -55,6 +55,7 @@
 #include "scopes.h"
 #include "collab.h"
 #include "keymap.h"
+#include "klipy.h"
 #include "presetlibrary.h"
 #include "clipops.h"
 #include "motiontools.h"
@@ -373,6 +374,7 @@ int main(int argc, char *argv[])
     SequencePresets sequencePresets;
     // Voice-over takes land on their track at the frame recording began.
     VoiceOver voiceOver;
+    Klipy klipy; // the GIF search window's KLIPY client
     QObject::connect(&voiceOver, &VoiceOver::recorded, &app, [&](const QString &path, int track, qint64 frame) {
         program.pause();
         if (pool.addNow(path))
@@ -834,6 +836,7 @@ int main(int argc, char *argv[])
     context->setContextProperty("previews", PreviewCache::instance());
     context->setContextProperty("audioTap", AudioTap::instance());
     context->setContextProperty("voiceOver", &voiceOver);
+    context->setContextProperty("klipy", &klipy);
     context->setContextProperty("keyWatch", keyWatch);
     context->setContextProperty("mediaPool", &pool);
     context->setContextProperty("timeline", &timeline);

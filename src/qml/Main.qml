@@ -660,6 +660,7 @@ ApplicationWindow {
             { id: "file.projectManager", label: qsTr("Project Manager…"), category: qsTr("File"), keys: [],
               run: () => win.openFolder("collect", qsTr("Project Manager: collect the project and its media into…")) },
             { id: "file.import", label: qsTr("Import…"), category: qsTr("File"), keys: ["Ctrl+I"], run: () => win.openFiles("import", qsTr("Import"), true, qsTr("Media"), win.mediaPatterns) },
+            { id: "file.searchGifs", label: qsTr("Search GIFs (KLIPY)…"), category: qsTr("File"), keys: [], run: () => gifSearch.open() },
             { id: "file.importSequence", label: qsTr("Import Image Sequence..."), category: qsTr("File"), keys: [],
               run: () => win.openFiles("importSequence", qsTr("Import Image Sequence"), false, qsTr("Numbered stills"), ["*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp", "*.webp", "*.exr", "*.dpx", "*.tga"]) },
             { id: "file.importFolder", label: qsTr("Import Folder…"), category: qsTr("File"), keys: ["Ctrl+Alt+I"], run: () => win.openFolder("importFolder", qsTr("Import a folder as a bin")) },
@@ -2072,6 +2073,7 @@ ApplicationWindow {
             Cmd { command: "file.revert" }
             PMenuSeparator {}
             Cmd { command: "file.import" }
+            Cmd { command: "file.searchGifs" }
             AppMenu {
                 title: qsTr("Import Recent File")
                 enabled: (prefs.recentImports || []).length > 0
@@ -3457,6 +3459,7 @@ ApplicationWindow {
     OfflineFileDialog { id: offlineFileDialog }
     VideoOutputWindow { id: videoOutput; monitor: programPanel }
     TrackFxEditor { id: trackFxEditor; transientParent: win }
+    GifSearchWindow { id: gifSearch; transientParent: win }
     Connections {
         target: session
         function onSourceChanged() {
