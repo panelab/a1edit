@@ -1,0 +1,57 @@
+[
+ {
+  "wait": 800
+ },
+ {
+  "eval": "Ui.transitionClipboard = { find: function find(item, test) { if (!item) return null; if (test(item)) return item; const kids = item.children || []; for (let i = 0; i < kids.length; ++i) { const f = find(kids[i], test); if (f) return f } return null } }"
+ },
+ {
+  "check": "srtStream.state === 'off' && !Ui.transitionClipboard.find(programPanel, i => i.objectName === 'srtBadge').visible",
+  "note": "off by default, no badge"
+ },
+ {
+  "eval": "prefs.set('srtPort', 47123); prefs.set('srtAddress', '127.0.0.1'); prefs.set('srtPassphrase', 'short'); preferencesDialog.open(12)"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "check": "['srtVideo', 'srtAudio', 'srtMode', 'srtAddress', 'srtPassphrase', 'srtStart'].every(n => Ui.transitionClipboard.find(preferencesDialog.contentItem, i => i.objectName === n) !== null)",
+  "note": "Playback has the SRT controls"
+ },
+ {
+  "check": "!Ui.transitionClipboard.find(preferencesDialog.contentItem, i => i.objectName === 'srtStreamId').parent.visible",
+  "note": "Stream ID only shows for a caller"
+ },
+ {
+  "eval": "Ui.transitionClipboard.find(preferencesDialog.contentItem, i => i.objectName === 'srtStart').clicked()"
+ },
+ {
+  "check": "srtStream.state === 'error' && Ui.transitionClipboard.find(preferencesDialog.contentItem, i => i.objectName === 'srtStatus').text.indexOf('passphrase') >= 0",
+  "note": "a short passphrase is refused, with the reason"
+ },
+ {
+  "eval": "prefs.set('srtPassphrase', ''); Ui.transitionClipboard.find(preferencesDialog.contentItem, i => i.objectName === 'srtStart').clicked()"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "srtStream.state === 'waiting' && srtStream.player === program && Ui.transitionClipboard.find(preferencesDialog.contentItem, i => i.objectName === 'srtStart').text === qsTr('Stop Streaming')",
+  "note": "Start listens for a receiver, sending the Program Monitor"
+ },
+ {
+  "check": "Ui.transitionClipboard.find(programPanel, i => i.objectName === 'srtBadge').visible && !Ui.transitionClipboard.find(sourcePanel, i => i.objectName === 'srtBadge').visible",
+  "note": "the Program Monitor shows the SRT badge"
+ },
+ {
+  "eval": "Ui.transitionClipboard.find(preferencesDialog.contentItem, i => i.objectName === 'srtStart').clicked()"
+ },
+ {
+  "check": "srtStream.state === 'off' && !Ui.transitionClipboard.find(programPanel, i => i.objectName === 'srtBadge').visible",
+  "note": "Stop ends it"
+ },
+ {
+  "eval": "preferencesDialog.close()"
+ }
+]

@@ -420,6 +420,17 @@ QVariantMap Settings::defaults()
         {"transmitOffsetMs", 0},
         {"transmitScreen", ""},
         {"transmitFullScreen", true},
+        // SRT: Premiere's Adobe SRT transmit device (srtstream.h).
+        {"srtVideo", true},
+        {"srtAudio", true},
+        {"srtMode", "listener"},
+        {"srtAddress", ""},
+        {"srtPort", 9000},
+        {"srtStreamId", ""},
+        {"srtPassphrase", ""},
+        {"srtLatencyMs", 120},
+        {"srtQuality", "medium"},
+        {"srtSource", "program"},
         // Timeline: the units the default durations are typed in, and how
         // each kind of audio file lands on tracks.
         {"timelineVideoTransitionUnit", "frames"},

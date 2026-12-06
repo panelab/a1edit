@@ -1,5 +1,6 @@
 #include "audiofeed.h"
 #include "audiotap.h"
+#include "srtstream.h"
 
 #include "ffmpeg.h"
 
@@ -260,6 +261,8 @@ qint64 AudioFeed::readData(char *data, qint64 maxSize)
     m_wake.notify_all();
     // The Audio Analysis panel sees what the device plays.
     AudioTap::instance()->pushMix(out.data(), int(frames), m_options.sampleRate > 0 ? m_options.sampleRate : 48000);
+    // An SRT stream sends the same mix (a no-op while it is off).
+    SrtStream::pushAudio(out.data(), int(frames), m_options.sampleRate > 0 ? m_options.sampleRate : 48000);
     // Loudness of the mix as heard (before Solo, like the meters).
     if (!m_loudnessReady || m_resetLoudness.exchange(false, std::memory_order_relaxed)) {
         m_loudness.setup(m_options.sampleRate > 0 ? m_options.sampleRate : 48000);

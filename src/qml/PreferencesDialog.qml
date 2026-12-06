@@ -1013,6 +1013,68 @@ PDialog {
                     }
                     Row2 { label: ""; enabled: prefs.playbackTransmit; Check { key: "transmitFullScreen"; text: qsTr("Full screen on the device") } }
                     Note { text: qsTr("The picture shows on that display while Transmit is on; the offset delays (or advances) it against the sound.") }
+                    // Premiere's Adobe SRT device: the picture and the mix over Secure
+                    // Reliable Transport (srtstream.h), sent while Start is on.
+                    Heading { text: qsTr("SRT Streaming") }
+                    Row2 { label: ""; Check { objectName: "srtVideo"; key: "srtVideo"; text: qsTr("Video Stream") } }
+                    Row2 { label: ""; Check { objectName: "srtAudio"; key: "srtAudio"; text: qsTr("Audio Stream") } }
+                    Row2 { label: qsTr("Source:"); Choice { key: "srtSource"; values: ["program", "source"]; labels: [qsTr("Program Monitor"), qsTr("Source Monitor")] } }
+                    Row2 { label: qsTr("Mode:"); Choice { objectName: "srtMode"; key: "srtMode"; values: ["listener", "caller", "rendezvous"]; labels: [qsTr("Listener"), qsTr("Caller"), qsTr("Rendezvous")] } }
+                    Row2 {
+                        label: prefs.srtMode === "listener" ? qsTr("Listen On:") : qsTr("Address:")
+                        PTextField {
+                            objectName: "srtAddress"
+                            Layout.preferredWidth: 240
+                            placeholderText: prefs.srtMode === "listener" ? qsTr("Every address") : qsTr("Host name or IP address")
+                            text: prefs.srtAddress
+                            onEditingFinished: prefs.set("srtAddress", text.trim())
+                        }
+                    }
+                    Row2 { label: qsTr("Port:"); NumberField { objectName: "srtPort"; key: "srtPort"; from: 1; to: 65535 } }
+                    Row2 {
+                        label: qsTr("Stream ID:")
+                        visible: prefs.srtMode === "caller"
+                        PTextField { objectName: "srtStreamId"; Layout.preferredWidth: 240; placeholderText: qsTr("Optional"); text: prefs.srtStreamId; onEditingFinished: prefs.set("srtStreamId", text) }
+                    }
+                    Row2 {
+                        label: qsTr("Passphrase:")
+                        PTextField {
+                            objectName: "srtPassphrase"
+                            Layout.preferredWidth: 240
+                            echoMode: TextInput.Password
+                            placeholderText: qsTr("None (10 to 79 characters to encrypt)")
+                            text: prefs.srtPassphrase
+                            onEditingFinished: prefs.set("srtPassphrase", text)
+                        }
+                    }
+                    Row2 { label: qsTr("Latency:"); NumberField { key: "srtLatencyMs"; from: 20; to: 8000; suffix: qsTr("ms") } }
+                    Row2 { label: qsTr("Quality:"); Choice { key: "srtQuality"; values: ["low", "medium", "high"]; labels: [qsTr("Low (720p, 2.5 Mb/s)"), qsTr("Medium (1080p, 6 Mb/s)"), qsTr("High (1080p, 12 Mb/s)")] } }
+                    Row2 {
+                        label: ""
+                        PButton {
+                            objectName: "srtStart"
+                            text: srtStream.running ? qsTr("Stop Streaming") : qsTr("Start Streaming")
+                            onClicked: {
+                                if (srtStream.running) { srtStream.stop(); return }
+                                srtStream.start(prefs.srtSource === "source" ? source : program, {
+                                    mode: prefs.srtMode, address: prefs.srtAddress, port: prefs.srtPort,
+                                    streamId: prefs.srtStreamId, passphrase: prefs.srtPassphrase,
+                                    latencyMs: prefs.srtLatencyMs, quality: prefs.srtQuality,
+                                    video: prefs.srtVideo, audio: prefs.srtAudio
+                                })
+                            }
+                        }
+                        Text {
+                            objectName: "srtStatus"
+                            Layout.fillWidth: true
+                            text: srtStream.message || ({ off: "", waiting: qsTr("Waiting for a receiver…"), streaming: qsTr("Streaming"), error: qsTr("Stopped") })[srtStream.state]
+                            color: srtStream.state === "error" ? Style.danger : Style.textDim
+                            font.pixelSize: Style.small
+                            elide: Text.ElideRight
+                            renderType: Text.NativeRendering
+                        }
+                    }
+                    Note { text: qsTr("Receivers open srt://this-computer:port (listener), or A1Edit calls theirs (caller). Needs ffmpeg built with libsrt.") }
                 }
                 ColumnLayout { // Timeline
                     spacing: 8
