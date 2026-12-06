@@ -230,6 +230,16 @@ Item {
     function activate() {
         Ui.activeMonitor = role
         Ui.activePanel = role
+        // A click on the picture or scrubber ends typing in the monitor's
+        // timecode (or zoom) field, so J/K/L, I/O and Space work again.
+        const focused = monitor.Window.activeFocusItem
+        if (focused && focused.cursorVisible !== undefined) {
+            for (let it = focused; it; it = it.parent)
+                if (it === monitor) {
+                    monitor.forceActiveFocus()
+                    break
+                }
+        }
     }
     readonly property var zoomLevels: [0, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 4]
     // View menu state per monitor: Display Mode ("composite", "alpha", or

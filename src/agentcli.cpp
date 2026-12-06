@@ -176,6 +176,15 @@ int run(QStringList args, bool json)
     };
 
     if (attach) {
+        // --read-only against the open window: the window doesn't know the
+        // flag, so an edit command is turned away here.
+        if (readOnly) {
+            const agent::Command *command = agent::Registry::instance().find(name);
+            if (!command)
+                command = agent::Registry::instance().find(QString(name).replace(QLatin1Char('_'), QLatin1Char('.')));
+            if (command && (command->flags & agent::Edits))
+                return fail(name + " changes the project; --read-only allows only commands that read", json);
+        }
         // One tools/call to the open window.
         QLocalSocket socket;
         socket.connectToServer(socketName);

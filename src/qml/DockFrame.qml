@@ -12,7 +12,9 @@ Item {
     // The maximized view shows another frame's panels without being in the
     // layout itself.
     property string showSlot: slot
-    readonly property var panels: (Ui.layout.frames || {})[showSlot] || []
+    // The same array while the frame's tabs are the same, so a layout change
+    // elsewhere (a tab switch, a window moved) doesn't rebuild every tab.
+    readonly property var panels: Ui.stable("frame:" + showSlot, (Ui.layout.frames || {})[showSlot] || [])
     readonly property string currentId: { Ui.layout; return Ui.currentOf(showSlot) }
     readonly property string panelId: currentId
     // A floating window's frame: its tabs don't drag (the drag proxy lives

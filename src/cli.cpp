@@ -87,8 +87,18 @@ qint64 parseFrame(const TimelineState &state, const QString &text, bool *ok)
         return 0;
     }
     const qint64 nominal = qMax<qint64>(1, qRound64(state.fps()));
-    return ((parts[0].toLongLong() * 60 + parts[1].toLongLong()) * 60 + parts[2].toLongLong()) * nominal
-           + parts[3].toLongLong();
+    const qint64 count = ((parts[0].toLongLong() * 60 + parts[1].toLongLong()) * 60 + parts[2].toLongLong()) * nominal
+                         + parts[3].toLongLong();
+    // Drop-frame (";" before the frames, at 29.97 or 59.94): two (or four)
+    // frame numbers are skipped each minute but every tenth, so the count
+    // comes down by those.
+    const bool dropFrame = text.contains(QLatin1Char(';')) && (nominal == 30 || nominal == 60)
+                           && std::abs(state.fps() - nominal) > 0.001;
+    if (!dropFrame)
+        return count;
+    const qint64 drop = nominal / 15; // 2 at 30, 4 at 60
+    const qint64 minutes = parts[0].toLongLong() * 60 + parts[1].toLongLong();
+    return count - drop * (minutes - minutes / 10);
 }
 
 int usage(const Output &out)

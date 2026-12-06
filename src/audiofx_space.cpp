@@ -505,7 +505,9 @@ private:
     {
         const double scale = std::clamp(p[1], 25.0, 200.0) / 100;
         const double dampLow = p[2] / 100, dampHigh = p[3] / 100;
-        const int offset = int(std::max(0.0, p[4]) * 0.001 * rate);
+        // Pre-delay kept to its 0-200 ms (an expression can give anything,
+        // and a long one made the room's length negative).
+        const int offset = int(std::clamp(p[4], 0.0, 200.0) * 0.001 * rate);
         std::vector<float> irs[2];
         for (auto &ir : irs)
             ir.assign(size_t(kMaxImpulseSeconds * rate) + kLarge, 0.0f);

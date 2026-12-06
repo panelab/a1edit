@@ -19,7 +19,11 @@ Window {
         const g = geometry
         width = g.width > 0 ? g.width : 480
         height = g.height > 0 ? g.height : 360
-        if (g.x >= 0 && g.y >= 0) {
+        // The saved place when it's still on a connected screen (any side
+        // of the primary, negative coordinates included), else centred.
+        const onScreen = g.x !== undefined && g.y !== undefined && Qt.application.screens.some(s =>
+            g.x + width > s.virtualX + 40 && g.x < s.virtualX + s.width - 40 && g.y >= s.virtualY - 10 && g.y < s.virtualY + s.height - 40)
+        if (onScreen) {
             x = g.x
             y = g.y
         } else if (transientParent) {

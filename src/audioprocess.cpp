@@ -1426,6 +1426,9 @@ Buffer paulstretch(const Buffer &b, int rate, double factor, double resolution)
     while (size < resolution * rate && size < (1 << 20))
         size *= 2;
     const int64_t in = frames(b);
+    // The result is held in memory: at most an hour (a minute stretched
+    // 10000 times asked for 3e10 floats and aborted the app).
+    factor = std::min(factor, std::max(1.0, 3600.0 * rate / double(std::max<int64_t>(1, in))));
     const int hopOut = size / 4;
     const double hopIn = hopOut / factor;
     const int bins = size / 2;
@@ -1490,8 +1493,12 @@ double waveAt(Wave wave, double phase, double hz, int rate)
     case TriangleNoAlias: return 0; // made by the PolyBLEP oscillator
     case SquareNoAlias: {
         // The odd harmonics up to Nyquist (Audacity's "Square, no alias").
+        // Silence at or below 0 Hz (a chirp from 0, say): the loop never
+        // ended there. At most 4096 harmonics.
+        if (!(hz > 0))
+            return 0;
         double v = 0;
-        for (int h = 1; h * hz < rate / 2.0; h += 2)
+        for (int h = 1; h * hz < rate / 2.0 && h < 8192; h += 2)
             v += std::sin(2 * M_PI * phase * h) / h;
         return v * 4 / M_PI;
     }
@@ -1863,6 +1870,10 @@ bool writeWav(const QString &path, const Buffer &b, int rate)
 {
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly))
+        return false;
+    // A RIFF data chunk holds under 4 GiB (about 3 hours of stereo float
+    // at 48 kHz): longer would wrap the size and truncate silently.
+    if (b.size() * sizeof(float) > size_t(UINT32_MAX) - 36)
         return false;
     const uint32_t dataBytes = uint32_t(b.size() * sizeof(float));
     auto u32 = [&](uint32_t v) { file.write(reinterpret_cast<const char *>(&v), 4); };

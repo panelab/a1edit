@@ -158,7 +158,19 @@ ApplicationWindow {
         }
         pendingPurpose = purpose
         nativeSave.title = heading
-        nativeSave.selectedFile = "file:///" + name
+        // In the folder the name already has, else the project's (it opened
+        // at the filesystem root, the bare name taken as /name).
+        const slash = name.lastIndexOf("/")
+        const folder = slash >= 0 ? name.substring(0, slash)
+                     : project.path !== "" ? project.path.substring(0, project.path.lastIndexOf("/")) : ""
+        const base = slash >= 0 ? name.substring(slash + 1) : name
+        const toUrl = (p) => (p.startsWith("/") ? "file://" : "file:///") + p
+        if (folder !== "") {
+            nativeSave.currentFolder = toUrl(folder)
+            nativeSave.selectedFile = toUrl(folder + "/" + base)
+        } else {
+            nativeSave.selectedFile = base
+        }
         nativeSave.nameFilters = [filterName + " (" + patterns.join(" ") + ")"]
         nativeSave.open()
     }

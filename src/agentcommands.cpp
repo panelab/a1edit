@@ -811,6 +811,10 @@ void registerEdits(Registry &r)
                if (!timeline)
                    return {};
                const qint64 frame = call.integer("frame");
+               // An existing marker there keeps its name and comment: it
+               // was overwritten with the call's (empty) defaults.
+               if (timeline->markerIndexAt(frame) >= 0)
+                   return failed(call, QStringLiteral("there's a marker at frame %1 already").arg(frame));
                timeline->addMarker(frame);
                timeline->editMarker(frame, frame, call.integer("duration"), call.string("name"), call.string("comment"), int(call.integer("color")));
                return QJsonObject{{"frame", double(frame)}};
