@@ -1,5 +1,6 @@
 #include "hdrsoft.h"
 #include "compositor.h"
+#include "fx_modern.h"
 #include "ofxhost.h"
 #include "imageedit.h"
 #include "shapelayer.h"
@@ -1911,7 +1912,8 @@ int Compositor::effectBadges(const QString &type)
     static const QSet<QString> cpuDrawn{"lightning", "particles"};
     const bool grade = effects::gradesColor(type) || autofx::handles(type);
     const bool float32 = grade || source.contains(type) || geometry.contains(type) || behaviors::handles(type);
-    const bool accelerated = float32 || passes.contains(type) || stylize::handles(type)
+    // The modern effects (Premiere 25.5 to 27) are one GPU pass each, in 8 bits.
+    const bool accelerated = float32 || passes.contains(type) || stylize::handles(type) || modernfx::handles(type)
                              || (layerfx::handles(type) && !generators::handles(type) && !cpuDrawn.contains(type));
     return (accelerated ? BadgeAccelerated : 0) | (float32 ? Badge32 : 0) | (grade ? BadgeYuv : 0);
 }
