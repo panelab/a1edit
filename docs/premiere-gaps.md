@@ -652,17 +652,17 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 
 - [x] 512. Properties panel works on several selected clips at once — *(A1Edit: already in A1Edit)*
 - [x] 513. Mixed values shown when selected clips differ (Matching, Different, Absolute values) — *(A1Edit: already in A1Edit: differing values show as a dash)*
-- [ ] 514. Effect cards for every applied video effect with all its parameters
-- [ ] 515. Opacity card with Blend Mode
-- [ ] 516. Motion card: Position, Scale, Rotation, Anchor Point, Uniform Scale, Anti-flicker Filter
-- [ ] 517. Motion card crop: Crop Left, Top, Right, Bottom
-- [ ] 518. Audio effect cards: Volume (Mute, Level)
-- [ ] 519. Audio effect cards: Channel Volume (Bypass, Left, Right)
-- [ ] 520. Audio effect cards: Panner (Balance)
+- [x] 514. Effect cards for every applied video effect with all its parameters — *(A1Edit: every applied effect gets a card in the Video/Audio tab with its parameters (folded at first, on/off switch, reset, stopwatches); Lumetri stays in the Color panel; two of one kind show the first)*
+- [x] 515. Opacity card with Blend Mode — *(A1Edit: Opacity card: Opacity and Blend Mode)*
+- [x] 516. Motion card: Position, Scale, Rotation, Anchor Point, Uniform Scale, Anti-flicker Filter — *(A1Edit: Transform card: Position, Scale, Scale Width, Uniform Scale, Rotation, Anchor Point, Anti-flicker Filter, plus Fill and Fit)*
+- [x] 517. Motion card crop: Crop Left, Top, Right, Bottom — *(A1Edit: Crop card always shown for video: Left, Top, Right, Bottom)*
+- [x] 518. Audio effect cards: Volume (Mute, Level) — *(A1Edit: Volume card: Level and Mute)*
+- [x] 519. Audio effect cards: Channel Volume (Bypass, Left, Right) — *(A1Edit: Channel Volume card: Bypass, Left, Right)*
+- [x] 520. Audio effect cards: Panner (Balance) — *(A1Edit: Panner card: Balance)*
 - [x] 521. Keyframe button next to each card parameter — *(A1Edit: stopwatch beside each Properties value, for every selected clip at once, one undo step)*
 - [ ] 522. Smart tool suggestions in the Properties panel for new users
-- [ ] 523. Properties Color section in Edit mode: Temperature with White Balance eyedropper
-- [ ] 524. Rename layers from the Properties panel
+- [x] 523. Properties Color section in Edit mode: Temperature with White Balance eyedropper — *(A1Edit: eyedropper beside Color Mode's Temperature: a gray picked in the Program Monitor sets Temperature and Tint so it reads neutral, one undo step)*
+- [x] 524. Rename layers from the Properties panel — *(A1Edit: Layer name field on a graphic in Properties, and Rename Layer (menu or double-click) in Essential Graphics; the name is what the layer list shows)*
 
 ### P4.7 Speed and time
 
@@ -732,7 +732,7 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [-] 572. Spell check in captions — *(A1Edit: needs a spelling dictionary, as 548)*
 - [x] 573. Export captions as plain TXT — *(A1Edit: Export Captions as Text)*
 - [x] 574. Export captions as CSV — *(A1Edit: Export Captions as CSV)*
-- [ ] 575. Import a caption file by dragging it onto the timeline
+- [x] 575. Import a caption file by dragging it onto the timeline — *(A1Edit: SRT, VTT, SCC, MCC, STL, DFXP and TTML files dropped on the timeline go onto the caption track, the first caption at the drop, the rest keeping their spacing)*
 - [ ] 576. Caption tracks for teletext and open captions with their own safe areas
 
 ### P5.3 Graphics, titles and text styles

@@ -2101,3 +2101,19 @@ Effect lumetri::withSections(const Effect &e)
         neutral({"vignetteAmount"});
     return out;
 }
+
+namespace lumetri {
+void colorModeWhiteBalance(double r, double g, double b, double &temperature, double &tint)
+{
+    // Undo the current pair (colorlut's Color Mode op: r and b times
+    // 1 +- 0.25 T + 0.1 t, g times 1 - 0.2 t), then solve for the pair that
+    // brings the three channels level: red and blue meet at their harmonic
+    // mean, which green's factor then has to match.
+    const double r0 = std::max(1e-4, r / std::max(1e-4, 1 + 0.25 * temperature + 0.1 * tint));
+    const double b0 = std::max(1e-4, b / std::max(1e-4, 1 - 0.25 * temperature + 0.1 * tint));
+    const double g0 = std::max(1e-4, g / std::max(1e-4, 1 - 0.2 * tint));
+    const double h = 2 * r0 * b0 / (r0 + b0);
+    tint = std::clamp((g0 - h) / (0.1 * h + 0.2 * g0), -1.0, 1.0);
+    temperature = std::clamp(4 * (1 + 0.1 * tint) * (b0 - r0) / (r0 + b0), -1.0, 1.0);
+}
+}

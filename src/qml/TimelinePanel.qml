@@ -500,10 +500,14 @@ Item {
         const projects = paths.filter(p => p.toLowerCase().endsWith(".a1edit"))
         if (projects.length > 0)
             project.openOrImport(projects)
-        const media = paths.filter(p => !p.toLowerCase().endsWith(".a1edit"))
+        // Caption files go onto the caption track, the first caption at the drop.
+        const captionFile = /\.(srt|vtt|scc|mcc|stl|dfxp|ttml)$/i
+        let frame = Math.max(0, frameAt(x))
+        for (const path of paths.filter(p => captionFile.test(p)))
+            timeline.importSrt(path, frame)
+        const media = paths.filter(p => !p.toLowerCase().endsWith(".a1edit") && !captionFile.test(p))
         if (media.length === 0)
             return
-        let frame = Math.max(0, frameAt(x))
         const track = timeline.trackAtRow(rowAt(y))
         timeline.beginGesture()
         for (const path of media) {

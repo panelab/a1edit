@@ -1,4 +1,5 @@
 #include "timeline.h"
+#include "colorlut.h"
 
 #include <QElapsedTimer>
 #include <QSet>
@@ -1623,7 +1624,7 @@ int Timeline::addClipCaptions(int id, const QString &srt, const QString &kind)
     return count;
 }
 
-int Timeline::importSrt(const QString &path)
+int Timeline::importSrt(const QString &path, qint64 at)
 {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
@@ -1643,8 +1644,23 @@ int Timeline::importSrt(const QString &path)
             text = QString::fromUtf8(captionexport::write("srt", cues, m_state.fps(), false));
     }
     int count = 0;
+    qint64 shift = 0;
+    if (at >= 0) {
+        // The earliest cue (files aren't always in order).
+        static const QRegularExpression timing("(\\d+):(\\d+):(\\d+)[,.](\\d+)\\s*-->");
+        qint64 first = -1;
+        for (auto it = timing.globalMatch(text); it.hasNext();) {
+            const QRegularExpressionMatch m = it.next();
+            const qint64 ms = m.captured(1).toLongLong() * 3'600'000 + m.captured(2).toLongLong() * 60'000 + m.captured(3).toLongLong() * 1000
+                              + m.captured(4).leftJustified(3, '0').left(3).toLongLong();
+            const qint64 f = m_state.usToFrames(ms * 1000);
+            first = first < 0 ? f : std::min(first, f);
+        }
+        if (first >= 0)
+            shift = at - first;
+    }
     if (!text.isEmpty())
-        edit(tr("Import Captions"), [&](TimelineState &state) { count = state.addSrt(text); });
+        edit(tr("Import Captions"), [&](TimelineState &state) { count = state.addSrt(text, shift); });
     emit message(count ? tr("Imported %n caption(s).", "", count) : tr("%1 has no captions this can read.").arg(QFileInfo(path).fileName()));
     return count;
 }
@@ -5807,12 +5823,13 @@ bool propertyShown(const QString &type, const QString &key)
     if (type == "opacity")
         return key == "opacity" || key == "blend";
     if (type == "volume")
-        return key == "level";
+        return key == "level" || key == "mute";
     // Color Mode's quick controls; the rest is the Color panel's.
     if (type == "colorMode")
         return QStringList{"lumOn", "contrast", "pivot", "exposure", "black", "chromaOn", "temperature", "tint",
                            "saturation", "detailOn", "texture", "sharpness"}.contains(key);
-    return true;
+    // An effect's masks are the Mask rows' (Effect Controls), not its card's.
+    return !key.startsWith(QLatin1String("mask"));
 }
 
 int firstEffect(const Clip &clip, const QString &type)
@@ -5848,12 +5865,13 @@ QVariantList Timeline::sharedProperties(const QVariantList &ids, qint64 frame) c
     // order of first appearance; each covers the clips that have it.
     QStringList types;
     for (const Clip *clip : clips)
-        for (const Effect &effect : clip->effects) {
-            const EffectDef *def = effects::find(effect.type);
-            // Color Mode shows in Properties too (Premiere 26).
-            if (def && !types.contains(effect.type) && (def->intrinsic || def->layer || effect.type == "colorMode"))
+        for (const Effect &effect : clip->effects)
+            // Every applied effect gets its card (Premiere 25.2); Lumetri's
+            // hundreds of controls stay in the Color panel. Two of one kind
+            // show the first, as the shared edit targets it. (Unknown types
+            // drop out below; the catalog search is linear, so it waits.)
+            if (!types.contains(effect.type) && effect.type != QLatin1String("lumetri"))
                 types.append(effect.type);
-        }
     // Crop always shows for video (Premiere 25's Properties): the first
     // change adds the Crop effect, so until then it reads as its defaults.
     if (std::any_of(clips.begin(), clips.end(), [](const Clip *c) { return c->video; }) && !types.contains("crop")) {
@@ -5865,10 +5883,19 @@ QVariantList Timeline::sharedProperties(const QVariantList &ids, qint64 frame) c
         const EffectDef *def = effects::find(type);
         if (!def)
             continue;
+        // Each clip's effect index and time, found once per card rather
+        // than once per parameter (500 selected titles: 11.7 ms to x).
         QVector<const Clip *> having;
-        for (const Clip *clip : clips)
-            if (firstEffect(*clip, type) >= 0 || (type == "crop" && clip->video))
+        QVector<int> indexOf;
+        QVector<double> timeOf;
+        for (const Clip *clip : clips) {
+            const int index = firstEffect(*clip, type);
+            if (index >= 0 || (type == "crop" && clip->video)) {
                 having.append(clip);
+                indexOf.append(index);
+                timeOf.append(keyTime(*clip, qBound(clip->start, frame, clip->end() - 1)));
+            }
+        }
         QVariantList params;
         for (const ParamDef &p : def->params) {
             if (!propertyShown(type, p.key))
@@ -5877,10 +5904,15 @@ QVariantList Timeline::sharedProperties(const QVariantList &ids, qint64 frame) c
             bool mixed = false, animated = false;
             for (int k = 0; k < having.size(); ++k) {
                 const Clip &clip = *having[k];
-                const int index = firstEffect(clip, type);
-                const Param param = index < 0 ? Param{p.defaultValue, {}} : clip.effects[index].params.value(p.key, Param{p.defaultValue, {}});
-                const double value = param.at(keyTime(clip, qBound(clip.start, frame, clip.end() - 1)));
-                animated = animated || !param.keys.isEmpty();
+                const int index = indexOf[k];
+                double value = p.defaultValue;
+                if (index >= 0) {
+                    const auto &map = clip.effects[index].params;
+                    if (const auto it = map.constFind(p.key); it != map.cend()) {
+                        value = it->at(timeOf[k]);
+                        animated = animated || !it->keys.isEmpty();
+                    }
+                }
                 if (k == 0)
                     first = value;
                 else if (std::abs(value - first) > 1e-6)
@@ -5892,6 +5924,7 @@ QVariantList Timeline::sharedProperties(const QVariantList &ids, qint64 frame) c
         }
         if (!params.isEmpty())
             out.append(QVariantMap{{"type", type}, {"name", def->name}, {"video", def->video}, {"clips", int(having.size())}, {"params", params},
+                                   {"applied", !def->intrinsic && !def->layer && type != "colorMode" && type != "crop"},
                                    {"enabled", std::any_of(having.begin(), having.end(), [&](const Clip *c) {
                                         const int i = firstEffect(*c, type);
                                         return i < 0 || c->effects[i].enabled;
@@ -5905,7 +5938,15 @@ QString Timeline::propertiesKey(const QVariantList &ids, qint64 frame) const
     if (ids.isEmpty())
         return {};
     QByteArray bytes = QJsonDocument(QJsonArray::fromVariantList(sharedProperties(ids, frame))).toJson(QJsonDocument::Compact);
-    for (const QVariant &id : ids) {
+    // The panel reads the first clip whole (clipData) and every clip's
+    // speed (speedInfo); the rest of the others' maps cost 0.5 ms each.
+    for (int k = 1; k < ids.size(); ++k)
+        if (const Clip *c = m_state.find(ids[k].toInt())) {
+            bytes += QByteArray::number(c->speed, 'g', 9);
+            bytes += c->reverse ? 'r' : 'f';
+        }
+    {
+        const QVariant &id = ids.first();
         QVariantMap map = clip(id.toInt(), frame);
         QVariantList effects;
         for (const QVariant &value : map.take("effects").toList()) {
@@ -5977,6 +6018,35 @@ bool Timeline::setSharedEffectEnabled(const QVariantList &ids, const QString &ty
             if (Clip *clip = state.find(id); clip && state.editable(clip->track))
                 if (const int i = firstEffect(*clip, type); i >= 0)
                     clip->effects[i].enabled = enabled;
+    });
+}
+
+bool Timeline::whiteBalanceColorMode(const QVariantList &ids, const QColor &picked, qint64 frame)
+{
+    QList<int> targets;
+    double temperature = 0, tint = 0;
+    for (const QVariant &id : ids)
+        if (const Clip *clip = m_state.find(id.toInt()); clip && firstEffect(*clip, "colorMode") >= 0) {
+            if (targets.isEmpty()) {
+                // The first clip's pair is what the picked color went through.
+                const Effect &e = clip->effects[firstEffect(*clip, "colorMode")];
+                const double time = keyTime(*clip, qBound(clip->start, frame, clip->end() - 1));
+                temperature = e.param("temperature", time);
+                tint = e.param("tint", time);
+            }
+            targets.append(clip->id);
+        }
+    if (targets.isEmpty())
+        return false;
+    lumetri::colorModeWhiteBalance(picked.redF(), picked.greenF(), picked.blueF(), temperature, tint);
+    return edit(tr("White Balance"), [&](TimelineState &state) {
+        for (const int id : targets) {
+            const Clip *clip = state.find(id);
+            const int index = firstEffect(*clip, "colorMode");
+            const double time = keyTime(*clip, qBound(clip->start, frame, clip->end() - 1));
+            state.setParam(id, index, "temperature", std::round(temperature * 100) / 100, time);
+            state.setParam(id, index, "tint", std::round(tint * 100) / 100, time);
+        }
     });
 }
 

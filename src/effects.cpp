@@ -2414,6 +2414,11 @@ static QVector<EffectDef> builtinCatalog()
                 def.strings.append({maskKey(slot, QLatin1String("Name")), tr("Mask Name"), "", "hidden"});
             }
         }
+        // A graphic layer's own name (Rename Layer in Properties and
+        // Essential Graphics); empty shows its text or shape kind.
+        for (EffectDef &def : d)
+            if (def.layer)
+                def.strings.append({"layerName", tr("Layer Name"), "", "hidden"});
         for (EffectDef &def : d)
             addAudioRouting(def);
         return d;

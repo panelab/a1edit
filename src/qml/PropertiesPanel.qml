@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import A1Edit
 
 // Premiere 25's Properties panel: the everyday properties of whatever is
 // selected in the timeline, editable in place. Clip shows the timeline
@@ -56,6 +57,10 @@ Item {
     Connections { target: timeline; function onChanged() { if (panel.visible || !panel.ids.length) panel.refresh(); else panel.stale = true } }
     Connections { target: program; function onPositionChanged() { if (panel.visible) panel.refresh() } }
     Connections { target: mediaPool; function onOrganizationChanged() { panel.poolRevision++ } function onRevisionChanged() { panel.poolRevision++ } }
+    Connections {
+        target: ScopeSource
+        function onPicked(purpose, color) { if (purpose === "wb:properties") timeline.whiteBalanceColorMode(panel.ids, color, program.position) }
+    }
     onVisibleChanged: if (visible) refresh()
     Component.onCompleted: refresh()
 
@@ -79,9 +84,9 @@ Item {
         if (percent > 0)
             timeline.setSpeed(ids, percent / 100, speedInfo.reverse, false)
     }
-    function toggle(type) {
+    function toggle(type, open) {
         const next = Object.assign({}, collapsed)
-        next[type] = !next[type]
+        next[type] = open
         collapsed = next
     }
     function videoIds() { return ids.filter(id => timeline.clipIsVideo(id)) }
@@ -257,6 +262,20 @@ Item {
                         font.pixelSize: Style.small
                         font.weight: Font.DemiBold
                     }
+                    // Rename Layer (Premiere 25.2): the name Essential Graphics lists.
+                    RowLayout {
+                        width: parent.width
+                        spacing: 6
+                        Text { text: qsTr("Layer"); color: Style.textDim; font.pixelSize: Style.small }
+                        PTextField {
+                            id: layerNameField
+                            objectName: "propertiesLayerName"
+                            Layout.fillWidth: true
+                            text: graphicProps.str("layerName", "")
+                            placeholderText: graphicProps.isText ? (graphicProps.str("text", "") || qsTr("Text")).split("\n")[0] : qsTr("Shape")
+                            onEditingFinished: if (text.trim() !== graphicProps.str("layerName", "")) graphicProps.setStr("layerName", text.trim())
+                        }
+                    }
                     Heading { text: qsTr("Text"); visible: graphicProps.isText }
                     RowLayout {
                         visible: graphicProps.isText
@@ -361,7 +380,9 @@ Item {
                         required property var modelData
                         width: column.width
                         spacing: 2
-                        readonly property bool open: !panel.collapsed[modelData.type]
+                        // Applied effects' cards start folded: a clip with several
+                        // would otherwise bury Transform under their controls.
+                        readonly property bool open: panel.collapsed[modelData.type] === undefined ? !modelData.applied : !panel.collapsed[modelData.type]
                         Rectangle {
                             width: parent.width
                             height: 24
@@ -375,11 +396,11 @@ Item {
                                 font.pixelSize: Style.small
                                 font.weight: Font.DemiBold
                             }
-                            MouseArea { anchors.fill: parent; onClicked: panel.toggle(group.modelData.type) }
-                            // An effect shown here (Color Mode) turns on and off as a whole.
+                            MouseArea { objectName: "propertiesCard_" + group.modelData.type; anchors.fill: parent; onClicked: panel.toggle(group.modelData.type, group.open) }
+                            // An effect shown here (Color Mode, an applied effect) turns on and off as a whole.
                             PCheckBox {
                                 objectName: "propertiesOn_" + group.modelData.type
-                                visible: group.modelData.type === "colorMode"
+                                visible: group.modelData.type === "colorMode" || !!group.modelData.applied
                                 anchors.right: groupReset.left
                                 anchors.verticalCenter: parent.verticalCenter
                                 checked: group.modelData.enabled !== false
@@ -482,6 +503,21 @@ Item {
                                         const value = prop.modelData.mixed ? index - 1 : index
                                         if (value >= 0)
                                             panel.set(group.modelData.type, prop.modelData.key, value)
+                                    }
+                                }
+                                // Premiere 25.2's White Balance Selector beside Temperature:
+                                // a gray picked in the Program Monitor comes out neutral.
+                                IconButton {
+                                    objectName: "propertiesWhiteBalance"
+                                    visible: group.modelData.type === "colorMode" && prop.modelData.key === "temperature"
+                                    icon: "eyedropper"; iconSize: 13
+                                    checked: ScopeSource.picking && ScopeSource.pickPurpose === "wb:properties"
+                                    tip: qsTr("White Balance Selector: click something gray in the Program Monitor")
+                                    onClicked: {
+                                        if (ScopeSource.picking && ScopeSource.pickPurpose === "wb:properties")
+                                            ScopeSource.cancelPick()
+                                        else
+                                            ScopeSource.startPick("wb:properties")
                                     }
                                 }
                                 PCheckBox {
