@@ -1040,6 +1040,60 @@ bool Timeline::remapMedia(const QHash<QString, QString> &moves, bool undoable)
     return true;
 }
 
+bool Timeline::lacksChannels(const Clip &clip, int channels)
+{
+    if (clip.video || clip.kind != "media")
+        return false;
+    if (channels <= 0)
+        return true;
+    if (clip.channels >= Clip::PairChannel)
+        return 2 * (clip.channels - Clip::PairChannel) + 2 > channels;
+    if (clip.channels >= Clip::PickChannel)
+        return clip.channels - Clip::PickChannel + 1 > channels;
+    if (clip.channels == Clip::Surround51)
+        return channels < 6;
+    // Right only and swapped need a second channel; stereo, left and the
+    // mono mix play from one.
+    return (clip.channels == 2 || clip.channels == 4) && channels < 2;
+}
+
+int Timeline::orphanedAudioClips(const QString &path, int channels) const
+{
+    int count = 0;
+    for (const SequenceEntry &entry : library())
+        for (const Clip &clip : entry.state.clips)
+            count += clip.path == path && lacksChannels(clip, channels) ? 1 : 0;
+    return count;
+}
+
+bool Timeline::remapMediaChannels(const QString &from, const QString &to, int channels, const QString &orphans)
+{
+    QVector<SequenceEntry> next = library();
+    bool changed = false;
+    for (SequenceEntry &entry : next) {
+        QSet<int> removed;
+        for (Clip &clip : entry.state.clips) {
+            if (clip.kind != "media" || clip.path != from)
+                continue;
+            if (lacksChannels(clip, channels)) {
+                if (orphans == "remove")
+                    removed.insert(clip.id);
+                else
+                    clip.enabled = false;
+            }
+            clip.path = to;
+            if (!clip.video)
+                clip.sourceChannels = channels;
+            changed = true;
+        }
+        if (!removed.isEmpty())
+            entry.state.remove(QList<int>(removed.cbegin(), removed.cend()), false);
+    }
+    if (!changed)
+        return false;
+    return editLibrary(tr("Link Media"), next, m_active);
+}
+
 void Timeline::updateSourceLength(const QString &path, qint64 durationUs)
 {
     QVector<SequenceEntry> next = library();

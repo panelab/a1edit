@@ -1,0 +1,8 @@
+[
+ { "wait": 600 },
+ { "eval": "project.fewerAudioChannels('/media/quad.wav', '/media/stereo.wav', 4, 2, 3)" },
+ { "wait": 300 },
+ { "check": "confirm.visible && confirm.title === qsTr('Fewer Audio Channels') && confirm.body.indexOf('stereo.wav has 2 audio channels') === 0 && confirm.body.indexOf('3 audio clip') > 0", "note": "relinking to fewer channels asks first, naming both files and the clips" },
+ { "check": "confirm.acceptText === qsTr('Remove Those Clips') && confirm.otherText === qsTr('Disable Them')", "note": "remove, disable or cancel" },
+ { "eval": "confirm.close()" }
+]

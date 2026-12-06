@@ -243,6 +243,15 @@ public:
     Q_INVOKABLE qint64 reverseMatchFrame(const QString &path, qint64 sourceFrame) const;
     // Points clips at media that moved: {old path: new path}, in every sequence.
     bool remapMedia(const QHash<QString, QString> &moves, bool undoable);
+    // Relinking `from` to a file with `channels` audio channels: the audio
+    // clips that use a channel it lacks (a picked channel, a pair, 5.1, the
+    // right side), in every sequence.
+    static bool lacksChannels(const Clip &clip, int channels);
+    Q_INVOKABLE int orphanedAudioClips(const QString &path, int channels) const;
+    // remapMedia for one file with fewer channels, as one undo step: each
+    // clip learns the new count, and the clips it orphans are removed
+    // ("remove") or disabled ("disable").
+    bool remapMediaChannels(const QString &from, const QString &to, int channels, const QString &orphans);
     // A growing file got longer: its clips may now trim out further.
     void updateSourceLength(const QString &path, qint64 durationUs);
     Q_INVOKABLE QVariantMap sequenceInfo(int id) const;
