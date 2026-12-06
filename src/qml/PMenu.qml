@@ -266,7 +266,7 @@ Menu {
     onAboutToHide: if (counted) { counted = false; Ui.openMenus = Math.max(0, Ui.openMenus - 1) }
     Component.onDestruction: if (counted) Ui.openMenus = Math.max(0, Ui.openMenus - 1)
     // Opens at once, as a native menu does; only the close fades.
-    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 60 } }
+    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Style.motion(60) } }
     background: Item {
         // A soft shadow, two layers wide, so a submenu reads as a layer
         // above its parent; plain rectangles, no blur pass per opening.

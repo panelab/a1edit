@@ -2,6 +2,8 @@
 
 #include "audiodecoder.h"
 #include "compositor.h"
+#include "mediainfo.h"
+#include "timeline.h"
 #include "parallel.h"
 #include "videodecoder.h"
 
@@ -215,6 +217,8 @@ public:
         const int sequenceId = id.section('/', 0, 0).toInt();
         const qint64 us = id.section('/', 1, 1).toLongLong();
         const QString mode = id.section('/', 2, 2);
+        if (size.width() <= 0)
+            size = QSize(id.section('/', 4, 4).toInt(), 0);
         QPointer<SequenceThumbResponse> self(this);
         backgroundPool()->start([self, sequenceId, us, mode, size] {
             becomeBackgroundThread();
@@ -232,6 +236,130 @@ public:
 private:
     QImage m_image;
 };
+}
+
+namespace {
+class SourceFxResponse : public QQuickImageResponse {
+public:
+    SourceFxResponse(const QString &id, QSize size)
+    {
+        const qint64 us = id.section('/', 0, 0).toLongLong();
+        const QString key = id.section('/', 1, 1);
+        const QString path = QUrl::fromPercentEncoding(id.section('/', 2).toUtf8());
+        QPointer<SourceFxResponse> self(this);
+        backgroundPool()->start([self, path, us, key, size] {
+            becomeBackgroundThread();
+            static QMutex cacheMutex;
+            static QCache<QString, QImage> cache(120);
+            const QString cacheKey = QString("%1|%2|%3|%4x%5").arg(path).arg(us).arg(key).arg(size.width()).arg(size.height());
+            QImage image;
+            {
+                QMutexLocker lock(&cacheMutex);
+                if (const QImage *hit = cache.object(cacheKey))
+                    image = *hit;
+            }
+            if (image.isNull()) {
+                image = SourceFxThumbProvider::render(path, us, size);
+                QMutexLocker lock(&cacheMutex);
+                cache.insert(cacheKey, new QImage(image));
+            }
+            QMetaObject::invokeMethod(qApp, [self, image] {
+                if (!self)
+                    return;
+                self->m_image = image;
+                emit self->finished();
+            }, Qt::QueuedConnection);
+        });
+    }
+    QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
+
+private:
+    QImage m_image;
+};
+}
+
+namespace {
+class FxPreviewResponse : public QQuickImageResponse {
+public:
+    FxPreviewResponse(const QString &id, QSize size)
+    {
+        const bool transition = id.section('/', 0, 0) == QLatin1String("t");
+        const QString type = id.section('/', 1, 1);
+        const double at = id.section('/', 2, 2).toDouble() / 1000;
+        if (!size.isValid() || size.isEmpty())
+            size = QSize(192, 108);
+        QPointer<FxPreviewResponse> self(this);
+        backgroundPool()->start([self, transition, type, at, size] {
+            becomeBackgroundThread();
+            static QMutex cacheMutex;
+            static QCache<QString, QImage> cache(12 * 1024); // KB
+            const QString key = QString("%1|%2|%3|%4x%5").arg(transition).arg(type).arg(at).arg(size.width()).arg(size.height());
+            QImage image;
+            {
+                QMutexLocker lock(&cacheMutex);
+                if (const QImage *hit = cache.object(key))
+                    image = *hit;
+            }
+            if (image.isNull()) {
+                image = Timeline::builtInPreview(type, transition, at, size);
+                if (image.isNull()) {
+                    image = QImage(size, QImage::Format_ARGB32_Premultiplied);
+                    image.fill(QColor("#2a2a2a"));
+                }
+                QMutexLocker lock(&cacheMutex);
+                cache.insert(key, new QImage(image), std::max<int>(1, int(image.sizeInBytes() / 1024)));
+            }
+            QMetaObject::invokeMethod(qApp, [self, image] {
+                if (!self)
+                    return;
+                self->m_image = image;
+                emit self->finished();
+            }, Qt::QueuedConnection);
+        });
+    }
+    QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
+
+private:
+    QImage m_image;
+};
+}
+
+QQuickImageResponse *FxPreviewProvider::requestImageResponse(const QString &id, const QSize &requestedSize)
+{
+    return new FxPreviewResponse(id, requestedSize);
+}
+
+QQuickImageResponse *SourceFxThumbProvider::requestImageResponse(const QString &id, const QSize &requestedSize)
+{
+    return new SourceFxResponse(id, requestedSize);
+}
+
+QImage SourceFxThumbProvider::render(const QString &path, qint64 us, QSize size)
+{
+    QHash<QString, QVector<Effect>> masters;
+    {
+        QMutexLocker lock(&sequenceSceneMutex);
+        if (const TimelineState *root = sequenceScene().find(sequenceScene().root))
+            masters = root->masterEffects;
+    }
+    const MediaInfo info = MediaInfo::probe(path);
+    if (size.width() <= 0)
+        size.setWidth(320);
+    size.setWidth(std::min(size.width(), 640));
+    const int w = std::max(1, info.width), h = std::max(1, info.height);
+    size.setHeight(std::max(1, size.width() * h / w));
+    if (!masters.contains(path) || !info.hasVideo)
+        return ThumbnailProvider::render(path, us, size);
+    TimelineState state = TimelineState::makeDefault();
+    state.width = w;
+    state.height = h;
+    state.masterEffects.insert(path, masters.value(path));
+    const QList<int> ids = state.place(info, -1, -1, 0, 0, -1, false, true, false);
+    if (ids.isEmpty())
+        return ThumbnailProvider::render(path, us, size);
+    const qint64 frame = std::clamp<qint64>(state.usToFrames(us), 0, std::max<qint64>(0, state.duration() - 1));
+    Compositor compositor(RenderOptions{false});
+    return Compositor::flatten(compositor.layers(state, frame, double(size.width()) / w), size);
 }
 
 QQuickImageResponse *SequenceThumbProvider::requestImageResponse(const QString &id, const QSize &requestedSize)
@@ -296,6 +424,19 @@ QImage SequenceThumbProvider::render(int sequenceId, qint64 us, const QString &m
         }
     } else if (state->multicam && mode == "camera1" && !angles.isEmpty()) {
         painter.drawImage(QPoint(0, 0), Compositor::flatten(compositor.layers(alone(angles.first()), frame, scale), size));
+    } else if (mode.startsWith("clip")) {
+        // The Clip Grid: one clip alone with its grade (its own operations,
+        // its Custom Groups' and the Sequence Style's), on black.
+        const int clipId = mode.mid(4).toInt();
+        SequenceSet copy = scene;
+        TimelineState &s = copy.sequences[sequenceId];
+        s.clips.removeIf([clipId](const Clip &c) { return c.id != clipId; });
+        if (!s.clips.isEmpty()) {
+            s.clips.first().enabled = true;
+            if (s.validTrack(s.clips.first().track))
+                s.tracks[s.clips.first().track].hidden = false;
+        }
+        painter.drawImage(QPoint(0, 0), Compositor::flatten(compositor.layers(copy, frame, scale), size));
     } else {
         painter.drawImage(QPoint(0, 0), Compositor::flatten(compositor.layers(scene, frame, scale), size));
     }
@@ -341,6 +482,21 @@ void WaveformStore::forget(const QString &path)
     QMutexLocker lock(&m_mutex);
     m_peaks.remove(path);
     m_stereo.remove(path);
+}
+
+void WaveformStore::setLive(const QString &path, const QVector<float> &peaks)
+{
+    if (path.isEmpty())
+        return;
+    QVector<float> stereo(peaks.size() * 2);
+    for (qsizetype i = 0; i < peaks.size(); ++i)
+        stereo[i * 2] = stereo[i * 2 + 1] = peaks[i];
+    {
+        QMutexLocker lock(&m_mutex);
+        m_peaks.insert(path, peaks);
+        m_stereo.insert(path, stereo);
+    }
+    emit ready(path);
 }
 
 QVector<float> WaveformStore::compute(const QString &path)

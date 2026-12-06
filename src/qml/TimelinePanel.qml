@@ -191,6 +191,8 @@ Item {
     property var dragIds: []
     property string dragMode: ""
     property real dragFrames: 0
+    // Live Ripple Edit: {clip id: true} for the clips a ripple trim drags along.
+    property var rippleFollowers: ({})
     // What the Program Monitor's Timecode Overlay During Edit shows: set
     // while a clip edit runs, only when the frame count changes.
     readonly property var editFeedback: {
@@ -215,21 +217,30 @@ Item {
     property bool dragInsert: false
     property bool dragRearrange: false
     // Where each dragged clip will land, as outlines in lane coordinates.
-    readonly property var dragGhosts: {
+    // The dragged clips looked up once per drag, not on every pointer step.
+    readonly property var dragGhostClips: {
         if (dragMode !== "move" || !(dragCopy || dragInsert))
             return []
         const out = []
         for (const id of dragIds) {
             const c = timeline.clip(id)
-            if (!c || c.track === undefined)
-                continue
+            if (c && c.track !== undefined)
+                out.push({ track: c.track, video: c.isVideo === true, start: c.start, length: c.length, speed: c.speed || 1,
+                           path: c.kind === "media" && !c.isVideo ? c.path : "", inUs: c.inPoint * 1e6 / timeline.fps })
+        }
+        return out
+    }
+    readonly property var dragGhosts: {
+        const out = []
+        for (const c of dragGhostClips) {
             const row = tracks.findIndex(t => t.index === c.track)
             if (row < 0)
                 continue
             const target = c.video === dragVideo
                 ? (c.video ? Math.max(0, Math.min(videoRows - 1, row + dragRows)) : Math.max(videoRows, Math.min(tracks.length - 1, row + dragRows)))
                 : row
-            out.push({ x: (c.start + dragFrames) * ppf, y: rowY(target) + 1, w: Math.max(2, c.length * ppf), h: heightOf(target) - 2 })
+            out.push({ x: (c.start + dragFrames) * ppf, y: rowY(target) + 1, w: Math.max(2, c.length * ppf), h: heightOf(target) - 2,
+                       path: c.path, inUs: c.inUs, endUs: c.inUs + c.length * c.speed * 1e6 / timeline.fps })
         }
         return out
     }
@@ -382,6 +393,8 @@ Item {
     }
     function resetDrag() {
         snapLineFrame = -1
+        if (Object.keys(rippleFollowers).length > 0)
+            rippleFollowers = ({})
         dragIds = []
         dragMode = ""
         dragFrames = 0
@@ -515,6 +528,24 @@ Item {
     // Timeline preferences that answer engine events.
     Connections {
         target: timeline
+        // The first clip's HDR set the sequence's color setup: often a
+        // phone's HLG on a sequence meant for SDR, so ask.
+        function onColorSetupFromClip(name, space) {
+            const label = space === "rec2100pq" ? qsTr("Rec. 2100 PQ (HDR)") : qsTr("Rec. 2100 HLG (HDR)")
+            const settle = (value) => {
+                const info = timeline.sequenceInfo(timeline.activeSequence)
+                const next = Object.assign({}, timeline.sequenceSettings)
+                if (value)
+                    next.workingColorSpace = value
+                else
+                    next.colorFromClip = ""
+                timeline.applySequenceSettings(info.width, info.height, info.fpsNum, info.fpsDen, next, false)
+            }
+            confirm.ask(qsTr("Sequence Color Setup"),
+                        qsTr("The sequence's color setup was set from its first clip, “%1”: %2. That may be wrong if you're delivering SDR (an iPhone's HLG video, for one). Color Management shows this until you decide.").arg(name).arg(label),
+                        qsTr("Keep HDR"), () => settle(""),
+                        qsTr("Use Rec. 709"), () => settle("rec709"))
+        }
         function onClipMismatch(name, width, height, fpsNum, fpsDen) {
             confirm.ask(qsTr("Clip Mismatch Warning"),
                         qsTr("“%1” (%2 × %3, %4 fps) doesn't match the sequence settings. Change the sequence to match the clip?")
@@ -572,10 +603,14 @@ Item {
         const projects = paths.filter(p => p.toLowerCase().endsWith(".a1edit"))
         if (projects.length > 0)
             project.openOrImport(projects)
-        const media = paths.filter(p => !p.toLowerCase().endsWith(".a1edit"))
+        // Caption files go onto the caption track, the first caption at the drop.
+        const captionFile = /\.(srt|vtt|scc|mcc|stl|dfxp|ttml)$/i
+        let frame = Math.max(0, frameAt(x))
+        for (const path of paths.filter(p => captionFile.test(p)))
+            timeline.importSrt(path, frame)
+        const media = paths.filter(p => !p.toLowerCase().endsWith(".a1edit") && !captionFile.test(p))
         if (media.length === 0)
             return
-        let frame = Math.max(0, frameAt(x))
         const track = timeline.trackAtRow(rowAt(y))
         timeline.beginGesture()
         for (const path of media) {
@@ -830,6 +865,21 @@ Item {
                                 checkable: true
                                 checked: modelData.index === timeline.activeCaptionTrack
                                 onTriggered: timeline.setActiveCaptionTrack(modelData.index)
+                            }
+                        }
+                        // Each track's eye: shown with the active one, so two
+                        // languages can be checked against each other.
+                        PMenuSeparator { visible: timeline.captionTracks.length > 1 }
+                        Repeater {
+                            model: timeline.captionTracks.length > 1 ? timeline.captionTracks : []
+                            PMenuItem {
+                                required property var modelData
+                                objectName: "captionTrackShown" + modelData.index
+                                text: qsTr("Show %1").arg(modelData.name)
+                                checkable: true
+                                checked: modelData.shown
+                                enabled: modelData.index !== timeline.activeCaptionTrack
+                                onTriggered: timeline.setCaptionTrackShown(modelData.index, checked)
                             }
                         }
                         PMenuSeparator {}
@@ -1653,18 +1703,40 @@ Item {
                     }
                     // Alt- and Ctrl-drags: where the copies or inserted clips land.
                     Repeater {
-                        model: tl.dragGhosts
+                        // Keyed on the count: a drag step moves the outlines
+                        // rather than making them (and their waveforms) again.
+                        model: tl.dragGhosts.length
                         Rectangle {
-                            required property var modelData
-                            x: modelData.x
-                            y: modelData.y
-                            width: modelData.w
-                            height: modelData.h
+                            required property int index
+                            readonly property var entry: tl.dragGhosts[index] || ({})
+                            x: entry.x || 0
+                            y: entry.y || 0
+                            width: entry.w || 0
+                            height: entry.h || 0
                             radius: 2
                             color: Qt.rgba(1, 1, 1, 0.12)
                             border.color: "white"
                             border.width: 1
                             z: 40
+                            clip: true
+                            // An Alt-drag copy of sound shows its waveform.
+                            // Only the part in view is drawn (a long clip zoomed in
+                            // would be tens of thousands of columns).
+                            Waveform {
+                                objectName: "ghostWaveform"
+                                readonly property real visL: Math.max(0, tl.viewLeft - parent.x)
+                                readonly property real visR: Math.max(visL, Math.min(parent.width, tl.viewRight - parent.x))
+                                readonly property real usPerPx: ((parent.entry.endUs || 1) - (parent.entry.inUs || 0)) / Math.max(1, parent.width)
+                                x: visL
+                                y: 1
+                                width: visR - visL
+                                height: parent.height - 2
+                                visible: path !== "" && (typeof prefs === "undefined" || prefs.timelineWaveforms)
+                                path: parent.entry.path || ""
+                                startUs: (parent.entry.inUs || 0) + visL * usPerPx
+                                endUs: (parent.entry.inUs || 0) + visR * usPerPx
+                                color: Qt.rgba(1, 1, 1, 0.55)
+                            }
                         }
                     }
                     // Insert point: a line through the tracks with Premiere's
@@ -2179,6 +2251,7 @@ Item {
         PMenuItem { command: "edit.cut" }
         PMenuItem { command: "edit.copy" }
         PMenuItem { command: "edit.pasteAttributes" }
+        VItem { command: "edit.pasteMask" }
         PMenuItem { command: "edit.removeAttributes" }
         PMenuItem { command: "edit.clear" }
         PMenuItem { command: "edit.rippleDelete" }

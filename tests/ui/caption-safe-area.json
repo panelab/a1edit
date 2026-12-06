@@ -1,0 +1,16 @@
+[
+ { "wait": 800 },
+ { "eval": "Ui.transitionClipboard = { find: function f(o, n) { if (!o) return null; if (o.objectName === n) return o; for (const c of Array.from(o.children || [])) { const r = f(c, n); if (r) return r } return null } }; Ui.safeMargins = true; timeline.addCaptionTrack('', 'subtitle', ''); true" },
+ { "wait": 200 },
+ { "check": "!Ui.transitionClipboard.find(programPanel, 'captionSafeArea').visible", "note": "a plain subtitle track has no safe box of its own" },
+ { "eval": "timeline.addCaptionTrack('Tele', 'teletext', ''); true" },
+ { "wait": 200 },
+ { "check": "(b => b.visible && b.width > 20 && b.safe.width < 0.8 && b.safe.x > 0.1)(Ui.transitionClipboard.find(programPanel, 'captionSafeArea'))", "note": "with Safe Margins on, a Teletext track shows its 4:3 caption safe area" },
+ { "eval": "timeline.addCaptionTrack('', 'cea608', ''); true" },
+ { "wait": 200 },
+ { "check": "(b => b.visible && Math.abs(b.safe.width - 0.8) < 1e-6)(Ui.transitionClipboard.find(programPanel, 'captionSafeArea'))", "note": "CEA-608 shows the 80% safe caption area" },
+ { "eval": "Ui.safeMargins = false; true" },
+ { "wait": 100 },
+ { "check": "!Ui.transitionClipboard.find(programPanel, 'captionSafeArea').visible", "note": "hidden with Safe Margins off" },
+ { "quit": 0 }
+]

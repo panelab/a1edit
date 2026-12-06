@@ -1,0 +1,14 @@
+[
+ {"eval": "program.seek(10)"},
+ {"eval": "timeline.selectIds([timeline.addTitle(10, 'Layout', 60)])"},
+ {"check": "['spacer', 'autoAlign'].every(t => timeline.effectCatalog().some(e => e.type === t && e.category === 'Video Effects/Transform'))", "note": "Spacer and Auto Align are in Video Effects > Transform"},
+ {"eval": "timeline.addEffect([timeline.selection[0]], 'autoAlign')"},
+ {"run": "window.effectControls"},
+ {"wait": 700},
+ {"check": "timeline.clip(timeline.selection[0]).effects.some(e => e.type === 'autoAlign' && e.params.find(p => p.key === 'position').choices.length === 9)", "note": "Auto Align offers nine positions"},
+ {"eval": "timeline.addEffect([timeline.selection[0]], 'spacer')"},
+ {"check": "timeline.clip(timeline.selection[0]).effects.some(e => e.type === 'spacer')", "note": "Spacer applies to a graphic"},
+ {"eval": "timeline.addEffect([timeline.selection[0]], 'typewriterFx')"},
+ {"check": "timeline.clip(timeline.selection[0]).effects.some(e => e.type === 'typewriterFx' && e.params.some(p => p.key === 'speed'))", "note": "Typewriter applies to a graphic, with its speed"},
+ {"wait": 300}
+]

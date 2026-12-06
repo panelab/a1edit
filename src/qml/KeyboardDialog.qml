@@ -11,6 +11,7 @@ import QtQuick.Layouts
 PDialog {
     id: dialog
     title: qsTr("Keyboard Shortcuts")
+    categoryList: list
     // Roomy, within the window it opens over: the keyboard draws to the
     // width it's given (up to 34 px a key), the list gets the height.
     width: Math.min(1240, transientParent ? transientParent.width - 40 : 1240)
@@ -280,6 +281,10 @@ PDialog {
                 ListView {
                     WheelScroller {}
                     id: list
+                    activeFocusOnTab: true
+                    keyNavigationEnabled: true
+                    Accessible.role: Accessible.List
+                    Accessible.name: qsTr("Commands")
                     anchors.fill: parent
                     anchors.margins: 1
                     clip: true

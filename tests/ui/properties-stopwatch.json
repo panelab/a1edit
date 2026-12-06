@@ -1,0 +1,14 @@
+[
+ {"wait": 600},
+ {"eval": "const a = timeline.topVideoClipAt(30); timeline.selectIds([a]); program.seek(30); Ui.showPanel('properties'); Ui.transitionClipboard = { a: a, find: function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible) return o; for (const c of Array.from(o.children || [])) { const r = f(c, n); if (r) return r } return null }, anim: (id, type, key) => { const e = timeline.clip(id).effects.find(e => e.type === type); const p = e && e.params.find(p => p.key === key); return !!(p && p.animated) } }; true"},
+ {"wait": 500},
+ {"check": "Ui.transitionClipboard.find(propertiesPanel, 'propertyKey_motion_scale') !== null", "note": "each value has its stopwatch"},
+ {"eval": "Ui.transitionClipboard.find(propertiesPanel, 'propertyKey_motion_scale').clicked(); true"},
+ {"wait": 300},
+ {"check": "Ui.transitionClipboard.anim(Ui.transitionClipboard.a, 'motion', 'scale')", "note": "the stopwatch turns animation on with a keyframe at the playhead"},
+ {"check": "Ui.transitionClipboard.find(propertiesPanel, 'propertyKey_motion_scale').icon === 'stopwatchOn'", "note": "and shows it's on"},
+ {"eval": "Ui.transitionClipboard.find(propertiesPanel, 'propertyKey_motion_scale').clicked(); true"},
+ {"wait": 300},
+ {"check": "!Ui.transitionClipboard.anim(Ui.transitionClipboard.a, 'motion', 'scale')", "note": "clicked again it turns animation off"},
+ {"quit": 0}
+]

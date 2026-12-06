@@ -1,6 +1,7 @@
 #include "ofxhost.h"
 
 #include "effects.h"
+#include "apppaths.h"
 
 #include "ofx/ofxCore.h"
 #include "ofx/ofxImageEffect.h"
@@ -17,6 +18,12 @@
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QScopeGuard>
+#include <QStandardPaths>
 #include <QLibrary>
 #include <QMutex>
 #include <QSet>
@@ -29,6 +36,12 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
+
+#if !defined(Q_OS_WIN)
+#include <cerrno>
+#include <csignal>
+#endif
 #include <vector>
 
 namespace ofx {
@@ -349,6 +362,7 @@ struct Entry {
     Instance contextual;      // from describe in context
     std::unique_ptr<Instance> instance;
     bool created = false;
+    bool rendered = false; // its first render done (the crash guard's)
     std::mutex lock;
 };
 
@@ -1066,6 +1080,100 @@ std::unique_ptr<Instance> instantiate(Entry &e)
     return in;
 }
 
+// ---- Plug-in state: switched off, crashed, and the crash guard ---------------------
+
+QString &stateFileOverride()
+{
+    static QString path;
+    return path;
+}
+
+QMutex g_stateLock;
+
+QJsonObject readState()
+{
+    QFile file(ofx::stateFile());
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+
+void writeState(const QJsonObject &state)
+{
+    const QString path = ofx::stateFile();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile file(path);
+    if (file.open(QIODevice::WriteOnly)) {
+        file.write(QJsonDocument(state).toJson(QJsonDocument::Indented));
+        file.commit();
+    }
+}
+
+bool processAlive(qint64 pid)
+{
+    if (pid <= 0)
+        return false;
+    if (pid == QCoreApplication::applicationPid())
+        return true;
+#if defined(Q_OS_WIN)
+    return false; // a mark from another process: treat it as stale
+#else
+    return ::kill(pid_t(pid), 0) == 0 || errno == EPERM;
+#endif
+}
+
+QString g_crashed;
+bool g_checkedGuard = false;
+
+// A guard mark left by a process that is gone: that plug-in crashed it.
+// Called once, before the first plug-in loads.
+void checkGuard()
+{
+    QMutexLocker locker(&g_stateLock);
+    if (g_checkedGuard)
+        return;
+    g_checkedGuard = true;
+    QJsonObject state = readState();
+    const QJsonObject guard = state.value("guard").toObject();
+    if (guard.isEmpty() || processAlive(qint64(guard.value("pid").toDouble())))
+        return;
+    const QString file = guard.value("file").toString();
+    state.remove("guard");
+    if (!file.isEmpty()) {
+        QJsonArray disabled = state.value("disabled").toArray();
+        if (!disabled.contains(file))
+            disabled.append(file);
+        QJsonArray crashed = state.value("crashed").toArray();
+        if (!crashed.contains(file))
+            crashed.append(file);
+        state.insert("disabled", disabled);
+        state.insert("crashed", crashed);
+        g_crashed = file;
+        qInfo().noquote() << "OpenFX:" << file << "crashed A1Edit last time; it is switched off";
+    }
+    writeState(state);
+}
+
+void mark(const QString &file)
+{
+    QMutexLocker locker(&g_stateLock);
+    QJsonObject state = readState();
+    if (file.isEmpty())
+        state.remove("guard");
+    else
+        state.insert("guard", QJsonObject{{"file", file}, {"pid", double(QCoreApplication::applicationPid())}});
+    writeState(state);
+}
+
+QSet<QString> disabledFiles()
+{
+    QMutexLocker locker(&g_stateLock);
+    QSet<QString> set;
+    for (const QJsonValue v : readState().value("disabled").toArray())
+        set.insert(v.toString());
+    return set;
+}
+
 QSet<QString> &scannedFiles()
 {
     static QSet<QString> files;
@@ -1189,25 +1297,127 @@ QStringList folders()
     return list;
 }
 
-QVector<EffectDef> scan(const QStringList &folders)
+// Every .ofx binary under `folders`, by bundle.
+static QStringList binaryFiles(const QStringList &folders)
 {
-    QVector<EffectDef> defs;
+    QStringList files;
     for (const QString &folder : folders) {
         if (!QFileInfo(folder).isDir())
             continue;
         QDirIterator it(folder, {"*.ofx.bundle"}, QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            const QString bundle = it.next();
-            for (const QString &file : binariesIn(bundle)) {
-                const QString canonical = QFileInfo(file).canonicalFilePath();
-                if (scannedFiles().contains(canonical))
-                    continue;
-                scannedFiles().insert(canonical);
-                loadBinary(file, &defs);
-            }
-        }
+        while (it.hasNext())
+            files << binariesIn(it.next());
     }
+    return files;
+}
+
+// Loads one binary under the crash guard, unless it's switched off.
+static void loadGuarded(const QString &file, QVector<EffectDef> *defs)
+{
+    const QString canonical = QFileInfo(file).canonicalFilePath();
+    if (scannedFiles().contains(canonical) || disabledFiles().contains(canonical))
+        return;
+    scannedFiles().insert(canonical);
+    mark(canonical);
+    loadBinary(file, defs);
+    mark({});
+}
+
+QVector<EffectDef> scan(const QStringList &folders)
+{
+    QVector<EffectDef> defs;
+    const QStringList files = binaryFiles(folders);
+    if (files.isEmpty())
+        return defs; // no plug-ins: the state file is never touched
+    checkGuard();
+    for (const QString &file : files)
+        loadGuarded(file, &defs);
     return defs;
+}
+
+QVector<Binary> binaries(const QStringList &folders)
+{
+    const QSet<QString> off = disabledFiles();
+    QSet<QString> crashed;
+    {
+        QMutexLocker locker(&g_stateLock);
+        for (const QJsonValue v : readState().value("crashed").toArray())
+            crashed.insert(v.toString());
+    }
+    QVector<Binary> list;
+    for (const QString &file : binaryFiles(folders)) {
+        Binary b;
+        b.file = QFileInfo(file).canonicalFilePath();
+        QString bundle = b.file;
+        while (!bundle.isEmpty() && !bundle.endsWith(QLatin1String(".ofx.bundle")))
+            bundle = QFileInfo(bundle).path() == bundle ? QString() : QFileInfo(bundle).path();
+        b.name = QFileInfo(bundle.isEmpty() ? b.file : bundle).fileName().remove(QLatin1String(".ofx.bundle"));
+        b.enabled = !off.contains(b.file);
+        b.crashed = crashed.contains(b.file);
+        QMutexLocker locker(&g_scanLock);
+        for (auto &e : entries())
+            if (QFileInfo(e->file).canonicalFilePath() == b.file) {
+                b.loaded = true;
+                b.labels << e->info.label;
+            }
+        list.append(b);
+    }
+    return list;
+}
+
+bool isEnabled(const QString &file)
+{
+    return !disabledFiles().contains(QFileInfo(file).canonicalFilePath());
+}
+
+QVector<EffectDef> setEnabled(const QString &file, bool enabled)
+{
+    const QString canonical = QFileInfo(file).canonicalFilePath();
+    if (canonical.isEmpty())
+        return {};
+    {
+        QMutexLocker locker(&g_stateLock);
+        QJsonObject state = readState();
+        QJsonArray disabled, crashed;
+        for (const QJsonValue v : state.value("disabled").toArray())
+            if (v.toString() != canonical)
+                disabled.append(v);
+        for (const QJsonValue v : state.value("crashed").toArray())
+            if (v.toString() != canonical || !enabled)
+                crashed.append(v);
+        if (!enabled)
+            disabled.append(canonical);
+        state.insert("disabled", disabled);
+        state.insert("crashed", crashed);
+        writeState(state);
+    }
+    QVector<EffectDef> defs;
+    if (enabled)
+        loadGuarded(canonical, &defs);
+    return defs;
+}
+
+QString takeCrashed()
+{
+    QMutexLocker locker(&g_stateLock);
+    return std::exchange(g_crashed, QString());
+}
+
+QString stateFile()
+{
+    if (const QString &path = stateFileOverride(); !path.isEmpty())
+        return path;
+    QString name = QCoreApplication::applicationName();
+    if (name.isEmpty())
+        name = QStringLiteral("a1edit");
+    return apppaths::writable(QStandardPaths::GenericStateLocation) + "/a1edit/ofx-" + name + ".json";
+}
+
+void setStateFile(const QString &path)
+{
+    QMutexLocker locker(&g_stateLock);
+    stateFileOverride() = path;
+    g_checkedGuard = false;
 }
 
 bool isPlugin(const QString &type) { return type.startsWith("ofx:"); }
@@ -1239,6 +1449,17 @@ bool render(const Effect &effect, QImage &image, double time, double fps)
     Instance *in = e->instance.get();
     if (!in)
         return false;
+    // The first render is under the crash guard too (one mark per plug-in
+    // per session; later frames don't touch the state file).
+    const bool firstRender = !e->rendered;
+    if (firstRender)
+        mark(QFileInfo(e->file).canonicalFilePath());
+    const auto unmark = qScopeGuard([&] {
+        if (firstRender) {
+            e->rendered = true;
+            mark({});
+        }
+    });
     QImage source = image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
     const int w = source.width(), h = source.height();
     in->width = w;

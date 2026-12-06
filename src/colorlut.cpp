@@ -720,13 +720,16 @@ namespace {
 struct ColorOp {
     enum Kind { Lumetri, Levels, Balance, ChangeColor, Posterize, ProcAmp, Extract, AscCdl, VideoLimiter, BroadcastColors,
                 ColorPass, ColorReplace, SdrConform, Cineon, ChangeColorHls, ChannelMixer, FastColor, LeaveColor,
-                LumaCorrector, LumaCurve, RgbCurves, RgbCorrector, ThreeWay, Threshold, Solarize, ColorMode } kind = Lumetri;
+                LumaCorrector, LumaCurve, RgbCurves, RgbCorrector, ThreeWay, Threshold, Solarize, ColorMode, Style, HueSaturation } kind = Lumetri;
     Look look;
     float v[24] = {};
     // Numbers past v[]: Color Mode's tonal ranges and Color Shift slots.
     std::vector<float> more;
     ToneCurve curves[4];
     void apply(float &r, float &g, float &b) const;
+    // A Style operation's modules: more[] holds blocks of [module code,
+    // number count, numbers...] in the style's order (see styleOp()).
+    void applyStyle(float &r, float &g, float &b) const;
 };
 
 inline float smoothstep(float edge0, float edge1, float x)
@@ -748,6 +751,44 @@ void rotateHue(float &r, float &g, float &b, float degrees)
     const float nu = u * c - v * s, nv = u * s + v * c;
     r = y + nv;
     b = y + nu;
+    g = (y - 0.2126f * r - 0.0722f * b) / 0.7152f;
+}
+
+// HSV with hue as a fraction of the circle, and back.
+void toHsv(float &r, float &g, float &b)
+{
+    const float mx = std::max({r, g, b}), mn = std::min({r, g, b}), d = mx - mn;
+    float h = 0;
+    if (d > 1e-6f) {
+        if (mx == r) h = std::fmod((g - b) / d + 6, 6.0f);
+        else if (mx == g) h = (b - r) / d + 2;
+        else h = (r - g) / d + 4;
+    }
+    const float sat = mx > 1e-6f ? d / mx : 0;
+    r = h / 6; g = sat; b = mx;
+}
+void fromHsv(float h, float sat, float val, float &r, float &g, float &b)
+{
+    h = std::fmod(std::fmod(h, 1.0f) + 1, 1.0f);
+    sat = std::clamp(sat, 0.0f, 1.0f);
+    auto k = [&](float n) {
+        const float x = std::fmod(n + h * 6, 6.0f);
+        return val - val * sat * std::clamp(std::min(x, 4 - x), 0.0f, 1.0f);
+    };
+    r = k(5); g = k(3); b = k(1);
+}
+void fromHsv(float &r, float &g, float &b) { fromHsv(r, g, b, r, g, b); }
+void toYuv(float &r, float &g, float &b)
+{
+    const float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+    const float u = (b - y) / 1.8556f, v = (r - y) / 1.5748f;
+    r = y; g = u; b = v;
+}
+void fromYuv(float &r, float &g, float &b)
+{
+    const float y = r, u = g, v = b;
+    r = y + 1.5748f * v;
+    b = y + 1.8556f * u;
     g = (y - 0.2126f * r - 0.0722f * b) / 0.7152f;
 }
 
@@ -796,6 +837,48 @@ void wheelPush(float angleDegrees, float magnitude, float out[3])
 {
     const float a = angleDegrees * float(M_PI) / 180;
     lumetri::wheelColor(std::cos(a) * magnitude, std::sin(a) * magnitude, out);
+}
+
+
+// Color Shift: each slot (hue center, hue, saturation and luminance shifts,
+// range width in degrees, from `more[base]` on) moves the colors near its
+// hue, fading out past the range and on the grays.
+void colorShift(float &r, float &g, float &b, const std::vector<float> &more, size_t base, int slotCount)
+{
+    if (slotCount <= 0)
+        return;
+    const auto at = [&](size_t i, float fallback) { return i < more.size() ? more[i] : fallback; };
+    float h, s, val;
+    rgbToHsv(std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f), h, s, val);
+    const float chroma = smoothstep(0.03f, 0.25f, s);
+    float hueTurn = 0, satGain = 0, lumGain = 0;
+    for (int i = 0; i < slotCount; ++i) {
+        const size_t slot = base + size_t(i) * 5;
+        float d = std::fmod(std::abs(h * 360 - at(slot, 0)), 360.0f);
+        if (d > 180)
+            d = 360 - d;
+        // The default range of 40 degrees: whole up to 10, gone at 50.
+        const float width = std::max(4.0f, at(slot + 4, 40));
+        const float w = (1 - smoothstep(width * 0.25f, width * 1.25f, d)) * chroma;
+        hueTurn += w * at(slot + 1, 0);
+        satGain += w * at(slot + 2, 0);
+        lumGain += w * at(slot + 3, 0);
+    }
+    rotateHue(r, g, b, hueTurn);
+    saturate(r, g, b, std::max(0.0f, 1 + satGain));
+    const float lum = std::max(0.0f, 1 + 0.5f * lumGain);
+    r *= lum;
+    g *= lum;
+    b *= lum;
+}
+
+// Adds `amount` of light to a color, keeping its hue: the channels move by
+// the same step, so grays stay gray.
+inline void addLight(float &r, float &g, float &b, float amount)
+{
+    r += amount;
+    g += amount;
+    b += amount;
 }
 
 void ColorOp::apply(float &r, float &g, float &b) const
@@ -1048,7 +1131,14 @@ void ColorOp::apply(float &r, float &g, float &b) const
         break;
     }
     case ChannelMixer: {
-        // v: three rows of red, green, blue, constant (fractions), monochrome.
+        // v: three rows of red, green, blue, constant (fractions),
+        // monochrome, then the space the rows mix in (Color Mixer): 0 RGB,
+        // 1 HSV (hue as a fraction of the circle), 2 YUV (BT.709).
+        const int space = int(v[13] + 0.5f);
+        if (space == 1)
+            toHsv(r, g, b);
+        else if (space == 2)
+            toYuv(r, g, b);
         const float in[3] = {r, g, b};
         float out[3];
         for (int c = 0; c < 3; ++c)
@@ -1056,6 +1146,31 @@ void ColorOp::apply(float &r, float &g, float &b) const
         if (v[12] > 0.5f)
             out[1] = out[2] = out[0];
         r = out[0]; g = out[1]; b = out[2];
+        if (space == 1)
+            fromHsv(r, g, b);
+        else if (space == 2)
+            fromYuv(r, g, b);
+        break;
+    }
+    case HueSaturation: {
+        // v: hue degrees, saturation and lightness (-1..1), colorize,
+        // colorize hue (degrees) and saturation (0..1).
+        if (v[3] > 0.5f) {
+            // Colorize: one hue at the picture's own lightness.
+            float h = std::fmod(v[4] / 360 + 1, 1.0f), sat = v[5], l = luma(r, g, b);
+            float cr = 1, cg = 1, cb = 1;
+            fromHsv(h, sat, l, cr, cg, cb);
+            setLuma(cr, cg, cb, l);
+            r = cr; g = cg; b = cb;
+        } else {
+            rotateHue(r, g, b, v[0]);
+            saturate(r, g, b, 1 + v[1]);
+        }
+        if (v[2] > 0) {
+            r += (1 - r) * v[2]; g += (1 - g) * v[2]; b += (1 - b) * v[2];
+        } else if (v[2] < 0) {
+            r *= 1 + v[2]; g *= 1 + v[2]; b *= 1 + v[2];
+        }
         break;
     }
     case FastColor: {
@@ -1166,7 +1281,9 @@ void ColorOp::apply(float &r, float &g, float &b) const
         const auto at = [&](size_t i, float fallback) { return i < more.size() ? more[i] : fallback; };
         // The tonal ranges are weighed on the color as it comes in.
         const float y0 = std::clamp(luma(r, g, b), 0.0f, 1.0f);
-        const float wS = 1 - smoothstep(0.0f, 0.5f, y0), wH = smoothstep(0.5f, 1.0f, y0);
+        // The zones' edges (v[9], v[10]): analyzed from the frame, or 0.5.
+        const float zS = v[9] > 0 ? std::clamp(v[9], 0.05f, 0.95f) : 0.5f, zH = v[10] > 0 ? std::clamp(v[10], 0.05f, 0.95f) : 0.5f;
+        const float wS = 1 - smoothstep(0.0f, zS, y0), wH = smoothstep(zH, 1.0f, y0);
         const float weights[3] = {wS, std::max(0.0f, 1 - wS - wH), wH};
         float stops = v[2], temperature = v[4], balanceX = v[7], balanceY = v[8], saturation = v[6];
         for (int k = 0; k < 3; ++k) {
@@ -1182,7 +1299,15 @@ void ColorOp::apply(float &r, float &g, float &b) const
             expose(r); expose(g); expose(b);
         }
         const float pivot = 0.5f + 0.4f * v[1];
-        const auto con = [&](float &c) { c = pivot + (c - pivot) * v[0]; };
+        // More contrast rolls the shadows off into black instead of
+        // clipping them: below the pivot a power curve with the same slope
+        // at the pivot, keeping black at black. Less contrast stays linear.
+        const auto con = [&](float &c) {
+            if (v[0] > 1 && c < pivot && pivot > 0)
+                c = pivot * std::pow(std::max(c, 0.0f) / pivot, v[0]);
+            else
+                c = pivot + (c - pivot) * v[0];
+        };
         con(r); con(g); con(b);
         // Each range's contrast turns about its own middle, as much as the
         // color belongs to the range.
@@ -1223,31 +1348,163 @@ void ColorOp::apply(float &r, float &g, float &b) const
         b = y + (b - y) * saturation;
         // Color Shift: each slot moves the colors near its hue (fading out
         // 50 degrees away, and on the grays).
-        const int slotCount = int(at(18, 0));
-        if (slotCount > 0) {
-            float h, s, val;
-            rgbToHsv(std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f), h, s, val);
-            const float chroma = smoothstep(0.03f, 0.25f, s);
-            float hueTurn = 0, satGain = 0, lumGain = 0;
-            for (int i = 0; i < slotCount; ++i) {
-                const size_t base = 19 + size_t(i) * 4;
-                float d = std::fmod(std::abs(h * 360 - at(base, 0)), 360.0f);
-                if (d > 180)
-                    d = 360 - d;
-                const float w = (1 - smoothstep(10.0f, 50.0f, d)) * chroma;
-                hueTurn += w * at(base + 1, 0);
-                satGain += w * at(base + 2, 0);
-                lumGain += w * at(base + 3, 0);
-            }
-            rotateHue(r, g, b, hueTurn);
-            saturate(r, g, b, std::max(0.0f, 1 + satGain));
-            const float lum = std::max(0.0f, 1 + 0.5f * lumGain);
-            r *= lum;
-            g *= lum;
-            b *= lum;
-        }
+        colorShift(r, g, b, more, 19, int(at(18, 0)));
         break;
     }
+    case Style:
+        applyStyle(r, g, b);
+        break;
+    }
+}
+
+void ColorOp::applyStyle(float &r, float &g, float &b) const
+{
+    size_t i = 0;
+    while (i + 1 < more.size()) {
+        const int code = int(more[i]);
+        const size_t count = size_t(more[i + 1]);
+        const float *p = more.data() + i + 2;
+        if (i + 2 + count > more.size())
+            break;
+        i += 2 + count;
+        switch (code) {
+        case 1: { // Color & Contrast: contrast, pivot, exposure, temperature, tint, balance x, y, saturation
+            if (p[2] != 0) {
+                const float gain = std::exp2(p[2]);
+                const auto expose = [&](float &c) { c = std::pow(std::pow(std::max(c, 0.0f), 2.2f) * gain, 1 / 2.2f); };
+                expose(r); expose(g); expose(b);
+            }
+            const float pivot = 0.5f + 0.4f * p[1];
+            r = pivot + (r - pivot) * p[0];
+            g = pivot + (g - pivot) * p[0];
+            b = pivot + (b - pivot) * p[0];
+            r *= 1 + 0.25f * p[3] + 0.1f * p[4];
+            b *= 1 - 0.25f * p[3] + 0.1f * p[4];
+            g *= 1 - 0.2f * p[4];
+            if (p[5] != 0 || p[6] != 0) {
+                const float amount = std::min(1.0f, std::hypot(p[5], p[6]));
+                float hue = std::atan2(p[6], p[5]) / (2 * float(M_PI));
+                if (hue < 0)
+                    hue += 1;
+                float hr, hg, hb;
+                hsvToRgb(hue, 1, 1, hr, hg, hb);
+                const float hy = luma(hr, hg, hb);
+                r *= 1 + 0.6f * amount * (hr - hy);
+                g *= 1 + 0.6f * amount * (hg - hy);
+                b *= 1 + 0.6f * amount * (hb - hy);
+            }
+            saturate(r, g, b, p[7]);
+            break;
+        }
+        case 2: // Color Shift: slots of five
+            colorShift(r, g, b, more, size_t(p - more.data()), int(count / 5));
+            break;
+        case 3: { // Contrast Kit: compression, range, highlights, shadows
+            const float y = std::clamp(luma(r, g, b), 0.0f, 1.0f);
+            // Compression: the extremes pulled toward the middle with a
+            // soft knee, so the darkest and brightest parts keep detail.
+            if (p[0] > 0) {
+                const float k = p[0];
+                const auto squeeze = [&](float &c) {
+                    const float d = c - 0.5f;
+                    c = 0.5f + d / (1 + k * 1.6f * std::abs(d));
+                };
+                squeeze(r); squeeze(g); squeeze(b);
+            }
+            // Range: the black and white points spread out (positive) or in.
+            if (p[1] != 0) {
+                const float lo = -0.08f * p[1], hi = 1 + 0.08f * p[1];
+                const auto spread = [&](float &c) { c = (c - lo) / (hi - lo); };
+                spread(r); spread(g); spread(b);
+            }
+            const float wH = smoothstep(0.45f, 1.0f, y), wS = 1 - smoothstep(0.0f, 0.55f, y);
+            addLight(r, g, b, 0.25f * p[2] * wH + 0.25f * p[3] * wS);
+            break;
+        }
+        case 5: { // Film Color: negative, print, strength
+            const float r0 = r, g0 = g, b0 = b;
+            if (p[0] > 0) {
+                // A negative's long shoulder and softer color.
+                const float k = 2.5f, norm = 1 - std::exp(-k);
+                const auto shoulder = [&](float c) { return (1 - std::exp(-k * std::max(c, 0.0f))) / norm; };
+                float nr = shoulder(r), ng = shoulder(g), nb = shoulder(b);
+                saturate(nr, ng, nb, 0.85f);
+                r += (nr - r) * p[0];
+                g += (ng - g) * p[0];
+                b += (nb - b) * p[0];
+            }
+            if (p[1] > 0) {
+                // A print stock's S-curve, cool shadows and warm highlights.
+                const auto sCurve = [](float c) {
+                    const float lo = 1 / (1 + std::exp(3.0f)), hi = 1 / (1 + std::exp(-3.0f));
+                    return (1 / (1 + std::exp(-6 * (c - 0.5f))) - lo) / (hi - lo);
+                };
+                float pr = sCurve(r), pg = sCurve(g), pb = sCurve(b);
+                const float y = std::clamp(luma(pr, pg, pb), 0.0f, 1.0f);
+                const float shadow = 1 - smoothstep(0.0f, 0.5f, y), high = smoothstep(0.5f, 1.0f, y);
+                pr += 0.04f * high - 0.03f * shadow;
+                pg += 0.01f * high + 0.01f * shadow;
+                pb += -0.04f * high + 0.04f * shadow;
+                r += (pr - r) * p[1];
+                g += (pg - g) * p[1];
+                b += (pb - b) * p[1];
+            }
+            r = r0 + (r - r0) * p[2];
+            g = g0 + (g - g0) * p[2];
+            b = b0 + (b - b0) * p[2];
+            break;
+        }
+        case 6: { // Flare: amount, midtone, highlight protection, highlight balance, shadow protection, shadow balance
+            if (p[0] <= 0)
+                break;
+            const float y = std::clamp(luma(r, g, b), 0.0f, 1.0f);
+            const float wS = 1 - smoothstep(0.0f, 0.35f, y), wH = smoothstep(0.65f, 1.0f, y);
+            const float wM = std::max(0.0f, 1 - std::abs(y - 0.5f) * 3);
+            const float keep = (1 - p[1] * wM) * (1 - p[2] * wH) * (1 - 0.7f * p[4] * wS);
+            const float veil = 0.18f * p[0] * keep;
+            // Warm (positive) or cool balance, by where the color sits.
+            const float tint = p[3] * (1 - wS) + p[5] * wS;
+            r += veil * (1 + 0.25f * tint);
+            g += veil;
+            b += veil * (1 - 0.25f * tint);
+            break;
+        }
+        case 7: { // Midtones: slope, compensation, range, pivot
+            const float y = std::clamp(luma(r, g, b), 0.0f, 1.0f);
+            const float d = (y - p[3]) / std::max(0.05f, p[2]);
+            const float w = std::exp(-2 * d * d);
+            const float amount = 1 + (p[0] - 1) * w;
+            r = p[3] + (r - p[3]) * amount;
+            g = p[3] + (g - p[3]) * amount;
+            b = p[3] + (b - p[3]) * amount;
+            if (p[1] != 0) {
+                const float gamma = std::exp2(-p[1] * 0.8f);
+                const auto bend = [&](float &c) { c = std::pow(std::max(c, 0.0f), gamma); };
+                bend(r); bend(g); bend(b);
+            }
+            break;
+        }
+        case 8: { // Variable Vibrance: 0.5 leaves it; above boosts the muted colors most, below mutes them
+            const float v = (p[0] - 0.5f) * 2;
+            if (v == 0)
+                break;
+            const float mx = std::max({r, g, b}), mn = std::min({r, g, b});
+            const float chroma = std::clamp(mx - mn, 0.0f, 1.0f);
+            saturate(r, g, b, std::max(0.0f, 1 + v * (1 - chroma) * (v > 0 ? 1.2f : 1.0f)));
+            break;
+        }
+        case 9: // Look: the LUT by its intensity
+            if (look.cube) {
+                float lr = r, lg = g, lb = b;
+                look.cube->apply(lr, lg, lb);
+                r += (lr - r) * p[0];
+                g += (lg - g) * p[0];
+                b += (lb - b) * p[0];
+            }
+            break;
+        default:
+            break;
+        }
     }
 }
 
@@ -1281,12 +1538,77 @@ bool lumetri::isColorEffect(const QString &type)
     static const QSet<QString> types{"lumetri", "levels", "colorBalance", "changeColor", "posterize", "procAmp", "extract",
                                      "ascCdl", "videoLimiter", "broadcastColors", "colorPass", "colorReplace", "sdrConform",
                                      "cineon", "changeColorHls", "channelMixer", "fastColor", "leaveColor", "lumaCorrector",
-                                     "lumaCurve", "rgbCurves", "rgbCorrector", "threeWay", "threshold", "solarize", "colorMode"};
+                                     "lumaCurve", "rgbCurves", "rgbCorrector", "threeWay", "threshold", "solarize", "colorMode",
+                                     "colorStyle", "hueSaturation"};
     return types.contains(type);
 }
 
 // The color effects past the first few: fills `op` from the effect and
 // says whether it changes anything.
+// A Style operation's point modules (Detail and Vignette work on the
+// picture, in the compositor) as blocks in op.more; false when none moves
+// anything.
+static bool styleOp(const Effect &e, double time, ColorOp &op)
+{
+    const QStringList modules = e.strings.value("modules").toString().split(',', Qt::SkipEmptyParts);
+    bool any = false;
+    const auto p = [&](const char *key) { return float(e.param(QLatin1String(key), time)); };
+    const auto block = [&](int code, std::initializer_list<float> values, std::initializer_list<float> neutral) {
+        bool moves = false;
+        auto n = neutral.begin();
+        for (const float v : values)
+            moves |= std::abs(v - *n++) > 1e-6f;
+        if (!moves)
+            return;
+        op.more.push_back(float(code));
+        op.more.push_back(float(values.size()));
+        op.more.insert(op.more.end(), values);
+        any = true;
+    };
+    for (const QString &m : modules) {
+        if (e.param(m + "Mute", time) >= 0.5)
+            continue;
+        if (m == "cc") {
+            block(1, {p("ccContrast"), p("ccPivot"), p("ccExposure"), p("ccTemperature"), p("ccTint"), p("ccBalanceX"), p("ccBalanceY"), p("ccSaturation")},
+                  {1, 0, 0, 0, 0, 0, 0, 1});
+        } else if (m == "shift") {
+            std::vector<float> shiftSlots;
+            for (int i = 1; i <= 5; ++i) {
+                const QString n = QString::number(i);
+                const float hue = float(e.param("shHueShift" + n, time)), sat = float(e.param("shSat" + n, time)),
+                            lum = float(e.param("shLum" + n, time));
+                if (hue == 0 && sat == 0 && lum == 0)
+                    continue;
+                shiftSlots.insert(shiftSlots.end(), {float(e.param("shHue" + n, time)), hue, sat, lum, float(e.param("shWidth" + n, time))});
+            }
+            if (!shiftSlots.empty()) {
+                op.more.push_back(2);
+                op.more.push_back(float(shiftSlots.size()));
+                op.more.insert(op.more.end(), shiftSlots.begin(), shiftSlots.end());
+                any = true;
+            }
+        } else if (m == "kit") {
+            block(3, {p("kitCompression"), p("kitRange"), p("kitHighlights"), p("kitShadows")}, {0, 0, 0, 0});
+        } else if (m == "film") {
+            if (p("filmStrength") > 0)
+                block(5, {p("filmNegative"), p("filmPrint"), p("filmStrength")}, {0, 0, p("filmStrength")});
+        } else if (m == "flare") {
+            if (p("flAmount") > 0)
+                block(6, {p("flAmount"), p("flMidProtect"), p("flHiProtect"), p("flHiBalance"), p("flShadowProtect"), p("flShadowBalance")},
+                      {-1, 0, 0, 0, 0, 0});
+        } else if (m == "mid") {
+            block(7, {p("midSlope"), p("midComp"), p("midRange"), p("midPivot")}, {1, 0, p("midRange"), p("midPivot")});
+        } else if (m == "vib") {
+            block(8, {p("vibAmount") / 100}, {0.5f});
+        } else if (m == "look") {
+            const QString path = e.strings.value("lookPath").toString();
+            if (!path.isEmpty() && (op.look.cube = lumetri::loadCube(path)))
+                block(9, {p("lookAmount") / 100}, {0});
+        }
+    }
+    return any;
+}
+
 static bool otherOp(const Effect &e, double time, ColorOp &op)
 {
     const auto p = [&](const char *key) { return float(e.param(key, time)); };
@@ -1396,7 +1718,18 @@ static bool otherOp(const Effect &e, double time, ColorOp &op)
             any |= std::abs(op.v[i] - identity[i]) > 1e-6f;
         }
         op.v[12] = p("mono");
+        op.v[13] = std::clamp(p("space"), 0.0f, 2.0f);
         return any || op.v[12] > 0.5f;
+    }
+    if (t == "hueSaturation") {
+        op.kind = ColorOp::HueSaturation;
+        op.v[0] = p("hue");
+        op.v[1] = p("saturation") / 100;
+        op.v[2] = p("lightness") / 100;
+        op.v[3] = p("colorize");
+        op.v[4] = p("colorizeHue");
+        op.v[5] = p("colorizeSaturation") / 100;
+        return op.v[0] != 0 || op.v[1] != 0 || op.v[2] != 0 || op.v[3] > 0.5f;
     }
     if (t == "fastColor" || t == "threeWay") {
         const bool fast = t == "fastColor";
@@ -1480,6 +1813,10 @@ static bool otherOp(const Effect &e, double time, ColorOp &op)
         op.v[0] = p("threshold") / 100;
         return true;
     }
+    if (t == "colorStyle") {
+        op.kind = ColorOp::Style;
+        return styleOp(e, time, op);
+    }
     if (t == "colorMode") {
         op.kind = ColorOp::ColorMode;
         const bool lum = p("lumOn") >= 0.5f, chroma = p("chromaOn") >= 0.5f;
@@ -1492,6 +1829,9 @@ static bool otherOp(const Effect &e, double time, ColorOp &op)
         op.v[6] = chroma ? p("saturation") : 1;
         op.v[7] = chroma ? p("balanceX") : 0;
         op.v[8] = chroma ? p("balanceY") : 0;
+        // The zones' edges change nothing alone (only the ranges' values use them).
+        op.v[9] = p("zoneShadow");
+        op.v[10] = p("zoneHighlight");
         const float identity[] = {1, 0, 0, 0, 0, 0, 1, 0, 0};
         bool any = false;
         for (int i = 0; i < 9; ++i)
@@ -1519,7 +1859,7 @@ static bool otherOp(const Effect &e, double time, ColorOp &op)
                             lumShift = float(e.param("lumShift" + n, time));
                 if (hue == 0 && sat == 0 && lumShift == 0)
                     continue;
-                op.more.insert(op.more.end(), {float(e.param("shiftHue" + n, time)), hue, sat, lumShift});
+                op.more.insert(op.more.end(), {float(e.param("shiftHue" + n, time)), hue, sat, lumShift, float(e.param("shiftWidth" + n, time))});
                 op.more[18] += 1;
                 any = true;
             }
@@ -1580,7 +1920,9 @@ static QVector<ColorOp> opsOf(const QVector<const Effect *> &effects, double tim
         } else if (!otherOp(*e, time, op)) {
             continue;
         }
-        if (part.isEmpty()) {
+        if (e->type == "colorStyle")
+            part += e->strings.value("lookPath").toString() + "|";
+        if (part.isEmpty() || e->type == "colorStyle") {
             for (float x : op.v)
                 part += QString::number(x, 'g', 6) + ",";
             for (float x : op.more)
@@ -1773,18 +2115,34 @@ int logTransferFor(const QString &path)
         }
         const QByteArray lower = bytes.toLower();
         struct Mark { const char *text; int transfer; };
+        // Longer names first, so "s-log3" isn't read as "s-log" or
+        // "logc4" as "logc".
         static const Mark marks[] = {
             {"s-log3", SLog3}, {"slog3", SLog3}, {"s_log3", SLog3},
+            {"s-log2", SLog2}, {"slog2", SLog2}, {"s_log2", SLog2},
             {"v-log", VLog}, {"vlog", VLog}, {"v_log", VLog},
+            {"logc4", LogC4}, {"log c4", LogC4}, {"arri log c4", LogC4},
             {"logc3", LogC3}, {"log-c", LogC3}, {"logc", LogC3}, {"arri log c", LogC3},
             {"f-log", FLog}, {"flog", FLog},
             {"apple log", AppleLog}, {"applelog", AppleLog}, {"com.apple.log", AppleLog},
+            {"canon log 3", CanonLog3}, {"canon log3", CanonLog3}, {"c-log3", CanonLog3}, {"clog3", CanonLog3},
+            {"canon log 2", CanonLog2}, {"canon log2", CanonLog2}, {"c-log2", CanonLog2}, {"clog2", CanonLog2},
+            {"canon log", CanonLog}, {"c-log", CanonLog},
+            {"d-log", DLog}, {"dlog", DLog},
+            {"log3g10", Log3G10},
+            {"l-log", LLog}, {"leica log", LLog},
+            {"acescct", AcesCct},
+            {"s-log", SLog1}, {"slog", SLog1},
         };
         for (const Mark &m : marks)
             if (lower.contains(m.text)) {
                 found = m.transfer;
                 break;
             }
+        // Sony writes S-Log3 with either S-Gamut3.Cine or S-Gamut3.
+        if (found == SLog3 && lower.contains("s-gamut3") && !lower.contains("s-gamut3.cine") && !lower.contains("s-gamut3cine")
+            && !lower.contains("s-log3-cine"))
+            found = SLog3Gamut3;
     }
     QMutexLocker lock(&mutex);
     cache.insert(path, found);
@@ -1833,6 +2191,13 @@ QString inputLut(const QString &path)
     return inputLuts.value(path);
 }
 
+QList<int> inputSpaces()
+{
+    return {0, Rec601Ntsc, Rec601Pal, Rec709Scene, Rec2020Scene, Rec2100HlgScene, Rec2100PqScene, SRgb, P3Hlg, P3Pq, Dcdm,
+            AcesCct, AppleLog, LogC3, LogC4, CanonLog, CanonLog2, CanonLog3, DLog, FLog, FLog2020, LLog, VLog, Log3G10,
+            SLog1, SLog2, SLog3, SLog3Gamut3};
+}
+
 QString logTransferName(int transfer)
 {
     switch (transfer) {
@@ -1841,19 +2206,106 @@ QString logTransferName(int transfer)
     case LogC3: return QStringLiteral("ARRI LogC3 / Wide Gamut 3");
     case FLog: return QStringLiteral("F-Log / F-Gamut");
     case AppleLog: return QStringLiteral("Apple Log");
+    case AcesCct: return QStringLiteral("ACEScct");
+    case LLog: return QStringLiteral("Leica L-Log / Rec. 2020");
+    case LogC4: return QStringLiteral("ARRI LogC4 / Wide Gamut 4");
+    case CanonLog: return QStringLiteral("Canon Log / Cinema Gamut");
+    case CanonLog2: return QStringLiteral("Canon Log2 / Cinema Gamut");
+    case CanonLog3: return QStringLiteral("Canon Log3 / Cinema Gamut");
+    case DLog: return QStringLiteral("DJI D-Log / D-Gamut");
+    case Log3G10: return QStringLiteral("RED Log3G10 / Wide Gamut");
+    case SLog1: return QStringLiteral("S-Log / S-Gamut");
+    case SLog2: return QStringLiteral("S-Log2 / S-Gamut");
+    case SLog3Gamut3: return QStringLiteral("S-Log3 / S-Gamut3");
+    case FLog2020: return QStringLiteral("F-Log / Rec. 2020");
+    case Dcdm: return QStringLiteral("DCDM X'Y'Z'");
+    case P3Hlg: return QStringLiteral("P3-D65 HLG");
+    case P3Pq: return QStringLiteral("P3-D65 PQ");
+    case Rec601Ntsc: return QStringLiteral("Rec. 601 NTSC");
+    case Rec601Pal: return QStringLiteral("Rec. 601 PAL");
+    case Rec709Scene: return QStringLiteral("Rec. 709 (Scene)");
+    case Rec2020Scene: return QStringLiteral("Rec. 2020 (Scene)");
+    case Rec2100HlgScene: return QStringLiteral("Rec. 2100 HLG (Scene)");
+    case Rec2100PqScene: return QStringLiteral("Rec. 2100 PQ (Scene)");
+    case SRgb: return QStringLiteral("sRGB");
     }
     return {};
 }
 
 namespace {
 
-float logToLinear(float decoded, int transfer)
+float pqNits(float e)
 {
-    // The curves are written on 10-bit code values over 1023; the decoder
-    // has already expanded the legal range (64-940), so put it back.
+    constexpr float m1 = 0.1593017578125f, m2 = 78.84375f, c1 = 0.8359375f, c2 = 18.8515625f, c3 = 18.6875f;
+    const float p = std::pow(std::clamp(e, 0.0f, 1.0f), 1.0f / m2);
+    return 10000.0f * std::pow(std::max(p - c1, 0.0f) / (c2 - c3 * p), 1.0f / m1);
+}
+float hlgScene(float e)
+{
+    constexpr float a = 0.17883277f, b = 0.28466892f, c = 0.55991073f;
+    e = std::clamp(e, 0.0f, 1.0f);
+    return e <= 0.5f ? e * e / 3.0f : (std::exp((e - c) / a) + b) / 12.0f;
+}
+float rec709Inverse(float v)
+{
+    return v < 0.081f ? v / 4.5f : std::pow((v + 0.099f) / 1.099f, 1.0f / 0.45f);
+}
+
+// Camera gamut (or other primaries) to Rec. 709, linear light, row major.
+// Keep in step with gamutToRec709() in fx.frag.
+const float *gamutMatrix(int t)
+{
+    static const float identity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    static const float sgamut3cine[9] = {1.6269474f, -0.5401385f, -0.0868089f, -0.1785155f, 1.4179409f, -0.2394254f, -0.0444361f, -0.1959199f, 1.2403560f};
+    static const float vgamut[9] = {1.806576f, -0.695697f, -0.110879f, -0.170090f, 1.305955f, -0.135865f, -0.025206f, -0.154468f, 1.179674f};
+    static const float awg3[9] = {1.617523f, -0.537287f, -0.080237f, -0.070573f, 1.334613f, -0.264040f, -0.021102f, -0.226954f, 1.248056f};
+    static const float rec2020[9] = {1.6605f, -0.5876f, -0.0728f, -0.1246f, 1.1329f, -0.0083f, -0.0182f, -0.1006f, 1.1187f};
+    static const float sgamut[9] = {1.877915f, -0.794169f, -0.083746f, -0.176807f, 1.351000f, -0.174193f, -0.026201f, -0.148422f, 1.174623f};
+    static const float cinema[9] = {1.923861f, -0.798761f, -0.125101f, -0.204311f, 1.495899f, -0.291588f, -0.023685f, -0.420127f, 1.443812f};
+    static const float dgamut[9] = {1.674723f, -0.579789f, -0.094934f, -0.098088f, 1.333984f, -0.235896f, -0.040967f, -0.242984f, 1.283951f};
+    static const float rwg[9] = {1.981976f, -0.900432f, -0.081544f, -0.178143f, 1.500468f, -0.322325f, -0.101796f, -0.535263f, 1.637059f};
+    static const float awg4[9] = {1.893123f, -0.780882f, -0.112242f, -0.205700f, 1.340257f, -0.134557f, -0.012706f, -0.152185f, 1.164891f};
+    static const float p3[9] = {1.224940f, -0.224940f, 0, -0.042057f, 1.042057f, 0, -0.019638f, -0.078636f, 1.098274f};
+    static const float smptec[9] = {0.939542f, 0.050181f, 0.010277f, 0.017772f, 0.965793f, 0.016435f, -0.001622f, -0.004370f, 1.005991f};
+    static const float ebu[9] = {1.044043f, -0.044043f, 0, 0, 1, 0, 0, 0.011793f, 0.988207f};
+    static const float ap1[9] = {1.705051f, -0.621792f, -0.083259f, -0.130256f, 1.140805f, -0.010548f, -0.024003f, -0.128969f, 1.152972f};
+    static const float xyz[9] = {3.240970f, -1.537383f, -0.498611f, -0.969244f, 1.875968f, 0.041555f, 0.055630f, -0.203977f, 1.056972f};
+    switch (t) {
+    case SLog3: return sgamut3cine;
+    case VLog: return vgamut;
+    case LogC3: return awg3;
+    case FLog: case FLog2020: case LLog: case AppleLog: case Rec2020Scene: case Rec2100HlgScene: case Rec2100PqScene: return rec2020;
+    case SLog1: case SLog2: case SLog3Gamut3: return sgamut;
+    case CanonLog: case CanonLog2: case CanonLog3: return cinema;
+    case DLog: return dgamut;
+    case Log3G10: return rwg;
+    case LogC4: return awg4;
+    case P3Hlg: case P3Pq: return p3;
+    case Rec601Ntsc: return smptec;
+    case Rec601Pal: return ebu;
+    case AcesCct: return ap1;
+    case Dcdm: return xyz;
+    }
+    return identity;
+}
+
+// Display-referred spaces are cut at white rather than rolled off.
+bool displayReferred(int t)
+{
+    return t == Dcdm || t == Rec601Ntsc || t == Rec601Pal || t == SRgb;
+}
+
+} // namespace
+
+float inputToLinear(float decoded, int transfer)
+{
+    // Most camera curves are written on 10-bit code values over 1023; the
+    // decoder has already expanded the legal range (64-940), so put it
+    // back. Canon's, Sony's first two and RED's use the expanded value.
     const float x = (decoded * 876.0f + 64.0f) / 1023.0f;
+    const float d = decoded;
     switch (transfer) {
-    case SLog3: {
+    case SLog3: case SLog3Gamut3: {
         const float cv = x * 1023.0f;
         return cv >= 171.2102946929f ? std::pow(10.0f, (cv - 420.0f) / 261.5f) * 0.19f - 0.01f
                                      : (cv - 95.0f) * 0.01125f / (171.2102946929f - 95.0f);
@@ -1863,7 +2315,7 @@ float logToLinear(float decoded, int transfer)
     case LogC3:
         return x > 5.367655f * 0.010591f + 0.092809f ? (std::pow(10.0f, (x - 0.385537f) / 0.247190f) - 0.052272f) / 5.555556f
                                                      : (x - 0.092809f) / 5.367655f;
-    case FLog:
+    case FLog: case FLog2020:
         return x >= 0.100537775f ? (std::pow(10.0f, (x - 0.790453f) / 0.344676f) - 0.009468f) / 0.555556f
                                  : (x - 0.092864f) / 8.735631f;
     case AppleLog: {
@@ -1871,35 +2323,87 @@ float logToLinear(float decoded, int transfer)
         const float pt = c * (rt - r0) * (rt - r0);
         return x >= pt ? std::pow(2.0f, (x - be) / g) - b : x >= 0 ? std::sqrt(x / c) + r0 : r0;
     }
+    case AcesCct:
+        return d <= 0.155251141552511f ? (d - 0.0729055341958355f) / 10.5402377416545f : std::pow(2.0f, d * 17.52f - 9.72f);
+    case LLog:
+        return x < 8.0f * 0.006f + 0.09f ? (x - 0.09f) / 8.0f : (std::pow(10.0f, (x - 0.6f) / 0.27f) - 0.0115f) / 1.3f;
+    case LogC4: {
+        const float a = (262144.0f - 16.0f) / 117.45f, b = (1023.0f - 95.0f) / 1023.0f, c = 95.0f / 1023.0f;
+        const float s = (7.0f * std::log(2.0f) * std::pow(2.0f, 7.0f - 14.0f * c / b)) / (a * b);
+        const float t = (std::pow(2.0f, 14.0f * (-c / b) + 6.0f) - 64.0f) / a;
+        return x >= 0 ? (std::pow(2.0f, 14.0f * (x - c) / b + 6.0f) - 64.0f) / a : x * s + t;
+    }
+    case CanonLog:
+        return 0.9f * (d >= 0.0730597f ? (std::pow(10.0f, (d - 0.0730597f) / 0.529136f) - 1.0f) / 10.1596f
+                                       : -(std::pow(10.0f, (0.0730597f - d) / 0.529136f) - 1.0f) / 10.1596f);
+    case CanonLog2:
+        return 0.9f * (d >= 0.092864125f ? (std::pow(10.0f, (d - 0.092864125f) / 0.24136077f) - 1.0f) / 87.09937546f
+                                         : -(std::pow(10.0f, (0.092864125f - d) / 0.24136077f) - 1.0f) / 87.09937546f);
+    case CanonLog3:
+        return 0.9f * (d < 0.04076162f ? -(std::pow(10.0f, (0.069886632f - d) / 0.42889912f) - 1.0f) / 14.98325f
+                       : d <= 0.105357102f ? (d - 0.073059361f) / 2.3069815f
+                                           : (std::pow(10.0f, (d - 0.069886632f) / 0.42889912f) - 1.0f) / 14.98325f);
+    case DLog:
+        return x <= 0.14f ? (x - 0.0929f) / 6.025f : (std::pow(10.0f, 3.89616f * x - 2.27752f) - 0.0108f) / 0.9892f;
+    case Log3G10:
+        return d < 0 ? d / 15.1927f - 0.01f : (std::pow(10.0f, d / 0.224282f) - 1.0f) / 155.975327f - 0.01f;
+    case SLog1:
+        return 0.9f * (std::pow(10.0f, (d - 0.646596f) / 0.432699f) - 0.037584f);
+    case SLog2:
+        return 0.9f * (d >= 0.030001222851889303f ? 219.0f * (std::pow(10.0f, (d - 0.646596f) / 0.432699f) - 0.037584f) / 155.0f
+                                                  : (d - 0.030001222851889303f) / 5.0f);
+    case Dcdm: // X'Y'Z' at 2.6 gamma, 52.37 nits code white over 48 nits
+        return 52.37f / 48.0f * std::pow(std::max(d, 0.0f), 2.6f);
+    case P3Pq: {
+        const float white = std::clamp(options().hdrWhite.load(), 50.0f, 1000.0f);
+        return pqNits(d) / white;
+    }
+    case Rec2100PqScene: {
+        // Display light back through the reference OOTF (system gamma 1.2).
+        const float white = std::clamp(options().hdrWhite.load(), 50.0f, 1000.0f);
+        return std::pow(pqNits(d) / white, 1.0f / 1.2f);
+    }
+    case P3Hlg: // the luminance-dependent OOTF is applied by the caller
+    case Rec2100HlgScene:
+        return hlgScene(d) / 0.26496256f; // HLG reference white (75 %) at 1
+    case Rec601Ntsc: case Rec601Pal:
+        return std::pow(std::max(d, 0.0f), 2.4f);
+    case Rec709Scene: case Rec2020Scene:
+        return rec709Inverse(std::clamp(d, 0.0f, 1.0f));
+    case SRgb:
+        return d <= 0.04045f ? d / 12.92f : std::pow((d + 0.055f) / 1.055f, 2.4f);
     }
     return x;
 }
-
-} // namespace
 
 void logToSdr(float rgb[3], int transfer)
 {
     float l[3];
     for (int i = 0; i < 3; ++i)
-        l[i] = logToLinear(std::clamp(rgb[i], 0.0f, 1.0f), transfer);
-    // Camera gamut to Rec. 709 primaries, in linear light.
-    static const float sgamut3cine[9] = {1.6269474f, -0.5401385f, -0.0868089f, -0.1785155f, 1.4179409f, -0.2394254f, -0.0444361f, -0.1959199f, 1.2403560f};
-    static const float vgamut[9] = {1.806576f, -0.695697f, -0.110879f, -0.170090f, 1.305955f, -0.135865f, -0.025206f, -0.154468f, 1.179674f};
-    static const float awg3[9] = {1.617523f, -0.537287f, -0.080237f, -0.070573f, 1.334613f, -0.264040f, -0.021102f, -0.226954f, 1.248056f};
-    static const float rec2020[9] = {1.6605f, -0.5876f, -0.0728f, -0.1246f, 1.1329f, -0.0083f, -0.0182f, -0.1006f, 1.1187f};
-    const float *m = transfer == SLog3 ? sgamut3cine : transfer == VLog ? vgamut : transfer == LogC3 ? awg3 : rec2020;
+        l[i] = inputToLinear(std::clamp(rgb[i], 0.0f, 1.0f), transfer);
+    if (transfer == P3Hlg) {
+        // The BT.2100 OOTF for a 1000 nit display, as the HLG path does.
+        const float white = std::clamp(options().hdrWhite.load(), 50.0f, 1000.0f);
+        const float y = 0.2627f * l[0] + 0.6780f * l[1] + 0.0593f * l[2];
+        const float gain = 1000.0f * std::pow(std::max(y * 0.26496256f, 1e-6f), 0.2f) * 0.26496256f / white;
+        for (float &v : l)
+            v *= gain;
+    }
+    const float *m = gamutMatrix(transfer);
     float c[3];
     for (int i = 0; i < 3; ++i)
         c[i] = m[i * 3] * l[0] + m[i * 3 + 1] * l[1] + m[i * 3 + 2] * l[2];
     // Scene light up to about eight times diffuse white rolls off into
     // display white, as the HDR path does.
-    constexpr float knee = 0.8f, white = 8.0f;
-    const float mx = std::max({c[0], c[1], c[2]});
-    if (mx > knee) {
-        const float u = (mx - knee) / (1.0f - knee);
-        const float mapped = knee + (1.0f - knee) * u * (1.0f + u / (white * white)) / (1.0f + u);
-        for (float &v : c)
-            v *= mapped / mx;
+    if (!displayReferred(transfer)) {
+        constexpr float knee = 0.8f, white = 8.0f;
+        const float mx = std::max({c[0], c[1], c[2]});
+        if (mx > knee) {
+            const float u = (mx - knee) / (1.0f - knee);
+            const float mapped = knee + (1.0f - knee) * u * (1.0f + u / (white * white)) / (1.0f + u);
+            for (float &v : c)
+                v *= mapped / mx;
+        }
     }
     for (int i = 0; i < 3; ++i)
         rgb[i] = std::pow(std::clamp(c[i], 0.0f, 1.0f), 1.0f / 2.4f);
@@ -1938,4 +2442,20 @@ Effect lumetri::withSections(const Effect &e)
     if (off("vignetteOn"))
         neutral({"vignetteAmount"});
     return out;
+}
+
+namespace lumetri {
+void colorModeWhiteBalance(double r, double g, double b, double &temperature, double &tint)
+{
+    // Undo the current pair (colorlut's Color Mode op: r and b times
+    // 1 +- 0.25 T + 0.1 t, g times 1 - 0.2 t), then solve for the pair that
+    // brings the three channels level: red and blue meet at their harmonic
+    // mean, which green's factor then has to match.
+    const double r0 = std::max(1e-4, r / std::max(1e-4, 1 + 0.25 * temperature + 0.1 * tint));
+    const double b0 = std::max(1e-4, b / std::max(1e-4, 1 - 0.25 * temperature + 0.1 * tint));
+    const double g0 = std::max(1e-4, g / std::max(1e-4, 1 - 0.2 * tint));
+    const double h = 2 * r0 * b0 / (r0 + b0);
+    tint = std::clamp((g0 - h) / (0.1 * h + 0.2 * g0), -1.0, 1.0);
+    temperature = std::clamp(4 * (1 + 0.1 * tint) * (b0 - r0) / (r0 + b0), -1.0, 1.0);
+}
 }

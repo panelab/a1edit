@@ -152,6 +152,9 @@ PDialog {
         const s = exporter.defaultSettings()
         if (seq.fieldOrder) s.fieldOrder = seq.fieldOrder
         if (seq.workingColorSpace && seq.workingColorSpace !== "rec709") s.colorSpace = seq.workingColorSpace
+        // HDR graphics white: the sequence's override, else the project's.
+        const white = seq.graphicsWhite > 0 ? seq.graphicsWhite : (project.settings.hdrGraphicsWhite || 0)
+        if (white > 0) s.hdrWhite = white
         if (seq.pixelAspect && Math.abs(seq.pixelAspect - 1) > 0.001) s.pixelAspect = seq.pixelAspect
         if (seq.audioRate) s.sampleRate = seq.audioRate
         if (seq.audioMix === "mono") s.channels = 1
@@ -210,6 +213,30 @@ PDialog {
     }
     readonly property var builtIns: [adaptive("high"), adaptive("medium"), adaptive("low")].concat(destinationPresets, templatePresets)
     readonly property var allPresets: builtIns.concat(exporter.userPresets)
+    // Preset Browser: favorites first, then the built-ins, then the user's
+    // presets by group; the search narrows them by name or group.
+    property string presetFilter: ""
+    readonly property var favoritePresets: prefs.exportFavoritePresets || []
+    function isFavorite(name) { return favoritePresets.indexOf(name) >= 0 }
+    function toggleFavorite(name) {
+        const next = favoritePresets.filter(n => n !== name)
+        if (next.length === favoritePresets.length) next.push(name)
+        prefs.set("exportFavoritePresets", next)
+    }
+    readonly property var shownPresets: {
+        const needle = presetFilter.trim().toLowerCase()
+        const match = p => needle === "" || p.name.toLowerCase().indexOf(needle) >= 0 || (p.group || "").toLowerCase().indexOf(needle) >= 0
+        const tag = (p, section) => Object.assign({}, p, { section: section })
+        const favorites = allPresets.filter(p => isFavorite(p.name) && match(p)).map(p => tag(p, "favorites"))
+        const builtIn = builtIns.filter(p => !isFavorite(p.name) && match(p)).map(p => tag(p, "builtIn"))
+        const own = exporter.userPresets.filter(p => !isFavorite(p.name) && match(p))
+            .sort((a, b) => (a.group || "").localeCompare(b.group || "") || a.name.localeCompare(b.name))
+            .map(p => tag(p, "group:" + (p.group || "")))
+        return favorites.concat(builtIn, own)
+    }
+    function presetLabel(p) {
+        return (p.section === "favorites" ? "★ " : "") + (p.group ? p.group + " › " : "") + p.name
+    }
     function applyPreset(p) {
         presetName = p ? p.name : ""
         // Destinations aren't part of a preset: they stay as they are.
@@ -284,7 +311,7 @@ PDialog {
     onOutWidthChanged: refreshPreview()
     onOutHeightChanged: refreshPreview()
     onPreviewFrameChanged: refreshPreview()
-    Timer { id: previewTimer; interval: 250; onTriggered: exporter.renderPreview(dialog.previewFrame, dialog.settings()) }
+    Timer { id: previewTimer; interval: 250; onTriggered: exporter.renderPreview(dialog.previewFrame, Object.assign(dialog.settings(), { outputPath: dialog.outputPath })) }
     Connections {
         target: exporter
         function onPreviewReady(url) { dialog.previewUrl = url }
@@ -334,6 +361,13 @@ PDialog {
             }
             Heading { text: qsTr("Settings") }
             Label { text: qsTr("Preset"); dim: true }
+            PTextField {
+                objectName: "exportPresetSearch"
+                Layout.fillWidth: true
+                placeholderText: qsTr("Search presets")
+                text: dialog.presetFilter
+                onTextEdited: dialog.presetFilter = text
+            }
             RowLayout {
                 spacing: 4
                 PComboBox {
@@ -342,10 +376,27 @@ PDialog {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 0
                     boxed: true
-                    readonly property var list: dialog.allPresets
-                    model: [qsTr("Match Source")].concat(list.map(p => p.name))
+                    readonly property var list: dialog.shownPresets
+                    model: [qsTr("Match Source")].concat(list.map(p => dialog.presetLabel(p)))
+                    // A divider where favorites, built-ins and each group start.
+                    sections: list.map((p, i) => i > 0 && p.section !== list[i - 1].section ? i + 1 : -1).filter(i => i > 0)
                     currentIndex: Math.max(0, list.findIndex(p => p.name === dialog.presetName) + 1)
                     onActivated: (index) => dialog.applyPreset(index > 0 ? list[index - 1] : null)
+                }
+                IconButton {
+                    objectName: "exportPresetFavorite"
+                    icon: "star"
+                    enabled: dialog.presetName !== ""
+                    checked: dialog.isFavorite(dialog.presetName)
+                    tip: dialog.isFavorite(dialog.presetName) ? qsTr("Remove from Favorites") : qsTr("Add to Favorites")
+                    onClicked: dialog.toggleFavorite(dialog.presetName)
+                }
+                IconButton {
+                    icon: "folder"
+                    enabled: dialog.presetName !== "" && !dialog.builtIns.some(p => p.name === dialog.presetName)
+                    tip: qsTr("Move to Group…")
+                    onClicked: prompt.ask(qsTr("Preset Group"), (exporter.userPresets.find(p => p.name === dialog.presetName) || {}).group || "",
+                                          (group) => exporter.setPresetGroup(dialog.presetName, group))
                 }
                 IconButton {
                     icon: "plus"
@@ -438,7 +489,7 @@ PDialog {
                         height: 34
                         color: ListView.isCurrentItem ? Style.hover : "transparent"
                         Column {
-                            anchors { left: parent.left; leftMargin: 6; right: removeButton.left; verticalCenter: parent.verticalCenter }
+                            anchors { left: parent.left; leftMargin: 6; right: addOutputButton.left; verticalCenter: parent.verticalCenter }
                             Text { width: parent.width; text: modelData.name; color: Style.text; font.pixelSize: Style.small; elide: Text.ElideMiddle; renderType: Text.NativeRendering }
                             Text {
                                 width: parent.width
@@ -450,6 +501,11 @@ PDialog {
                                 renderType: Text.NativeRendering
                             }
                         }
+                        // Media Encoder's Add Output: the same source again with the
+                        // dialog's current preset.
+                        IconButton { id: addOutputButton; objectName: "queueAddOutput"; anchors { right: removeButton.left; verticalCenter: parent.verticalCenter }
+                            icon: "plus"; iconSize: 8; tip: qsTr("Add Output (%1)").arg(dialog.presetName !== "" ? dialog.presetName : dialog.preset.label)
+                            onClicked: exporter.addOutput(index, dialog.presetId, dialog.settings(), dialog.presetName) }
                         IconButton { id: removeButton; anchors { right: parent.right; rightMargin: 2; verticalCenter: parent.verticalCenter }
                             icon: "close"; iconSize: 8; visible: modelData.status !== "running"; tip: qsTr("Remove"); onClicked: exporter.removeFromQueue(index) }
                     }
@@ -473,6 +529,31 @@ PDialog {
                 PButton { text: qsTr("Start Queue"); enabled: exporter.queue.some(j => j.status === "waiting"); onClicked: exporter.startQueue() }
                 PButton { text: qsTr("Clear Finished"); enabled: exporter.queue.some(j => j.status === "done" || j.status === "failed"); onClicked: exporter.clearFinished() }
                 PButton { text: qsTr("Watch Folders…"); onClicked: watchFoldersDialog.openNow() }
+            }
+            RowLayout {
+                spacing: 6
+                Label { text: qsTr("When done:"); dim: true }
+                PComboBox {
+                    objectName: "exportAfterQueue"
+                    Layout.fillWidth: true
+                    readonly property var values: ["none", "openFolder", "copy", "shutdown"]
+                    model: [qsTr("Do Nothing"), qsTr("Open the Output Folder"), qsTr("Copy to a Folder"), qsTr("Shut Down the Computer")]
+                    currentIndex: Math.max(0, values.indexOf(exporter.afterQueue))
+                    onActivated: (index) => {
+                        exporter.afterQueue = values[index]
+                        // Shut Down holds for this session only.
+                        if (values[index] !== "shutdown") prefs.set("exportAfterQueue", values[index])
+                    }
+                }
+                PButton { text: qsTr("Encode Log"); onClicked: Qt.openUrlExternally(exporter.encodeLogUrl()) }
+            }
+            PTextField {
+                objectName: "exportAfterQueueFolder"
+                visible: exporter.afterQueue === "copy"
+                Layout.fillWidth: true
+                placeholderText: qsTr("Folder to copy the exports to")
+                text: exporter.afterQueueFolder
+                onEditingFinished: { exporter.afterQueueFolder = text.trim(); prefs.set("exportAfterQueueFolder", text.trim()) }
             }
         }
 
@@ -717,6 +798,23 @@ PDialog {
                             return list
                         } }
                     }
+                    // Automatic downmix: the format can't hold the mix's channels.
+                    Row2 {
+                        readonly property string codec: dialog.opts.audioCodec !== "" && dialog.caps.audioCodecs.indexOf(dialog.opts.audioCodec) >= 0 ? dialog.opts.audioCodec : dialog.caps.audioCodecs[0] || ""
+                        readonly property int limit: codec !== "" ? exporter.audioChannelLimit(codec) : 32
+                        readonly property int wanted: dialog.opts.channels || 2
+                        label: ""
+                        visible: wanted > limit
+                        Text {
+                            objectName: "downmixWarning"
+                            Layout.fillWidth: true
+                            text: qsTr("⚠ %1 can carry at most %n channel(s); the %2-channel mix will be downmixed.", "", parent.limit)
+                                  .arg(dialog.audioCodecNames[parent.codec] || parent.codec).arg(parent.wanted)
+                            color: Style.warning
+                            font.pixelSize: Style.small
+                            wrapMode: Text.Wrap
+                        }
+                    }
                     Row2 {
                         readonly property string codec: dialog.opts.audioCodec !== "" && dialog.caps.audioCodecs.indexOf(dialog.opts.audioCodec) >= 0 ? dialog.opts.audioCodec : dialog.caps.audioCodecs[0] || ""
                         label: qsTr("Bitrate")
@@ -734,6 +832,14 @@ PDialog {
                         label: qsTr("Precedence")
                         visible: dialog.caps.audioCodecs.indexOf("aac") >= 0 || dialog.caps.audioCodecs.indexOf("libmp3lame") >= 0
                         Choice { key: "audioPrecedence"; options: [{ value: "bitrate", label: qsTr("Bitrate") }, { value: "sampleRate", label: qsTr("Sample Rate") }] }
+                    }
+                    // Audio description tracks (track header menu) as their own
+                    // stream: the main mix without them, the full mix flagged
+                    // descriptive.
+                    Row2 {
+                        label: ""
+                        visible: dialog.preset.kind !== "audio" && timeline.tracks.some(t => t.video === false && t.description === true)
+                        Toggle { objectName: "exportAudioDescription"; key: "audioDescription"; text: qsTr("Audio Description as a second stream") }
                     }
                 }
 
@@ -816,8 +922,14 @@ PDialog {
                         label: ""
                         visible: dialog.hasVideo && !!dialog.opts.imageOverlay
                         Choice { key: "imagePosition"; options: dialog.positions; fieldWidth: 130 }
-                        NumberField { key: "imageSize"; suffix: "%"; high: 100 }
+                        NumberField { key: "imageSize"; suffix: "%"; high: 100; visible: !dialog.opts.imageAbsolute }
+                        NumberField { key: "imagePixels"; suffix: qsTr("px"); high: 8192; fieldWidth: 64; visible: !!dialog.opts.imageAbsolute }
                         NumberField { key: "imageOpacity"; suffix: qsTr("% opacity"); high: 100 }
+                    }
+                    Row2 {
+                        label: ""
+                        visible: dialog.hasVideo && !!dialog.opts.imageOverlay
+                        Toggle { objectName: "exportImageAbsolute"; key: "imageAbsolute"; text: qsTr("Absolute Sizing") }
                     }
                     Row2 {
                         label: qsTr("Offset")
@@ -826,10 +938,33 @@ PDialog {
                         NumberField { key: "imageOffsetY"; suffix: "Y"; low: -8000; high: 8000 }
                     }
                     Row2 {
-                        label: qsTr("Name Overlay")
+                        label: qsTr("Text Overlay")
                         visible: dialog.hasVideo
-                        PCheckBox { checked: dialog.opts.nameOverlay !== ""; onToggled: dialog.set("nameOverlay", checked ? timeline.activeName : "") }
-                        PTextField { Layout.fillWidth: true; visible: dialog.opts.nameOverlay !== ""; text: dialog.opts.nameOverlay; onEditingFinished: dialog.set("nameOverlay", text) }
+                        PCheckBox { objectName: "exportTextOverlay"; checked: dialog.opts.nameOverlay !== ""; onToggled: dialog.set("nameOverlay", checked ? timeline.activeName : "") }
+                        Choice {
+                            objectName: "exportTextFormat"
+                            key: "nameFormat"
+                            visible: dialog.opts.nameOverlay !== ""
+                            fieldWidth: 230
+                            options: [{ value: "custom", label: qsTr("Custom Text") }, { value: "prefixSuffix", label: qsTr("Prefix and Suffix Only") },
+                                      { value: "source", label: qsTr("Source File Name") }, { value: "sourceNoExt", label: qsTr("Source File Name (Without Extension)") },
+                                      { value: "output", label: qsTr("Output File Name") }, { value: "outputNoExt", label: qsTr("Output File Name (Without Extension)") }]
+                        }
+                    }
+                    Row2 {
+                        label: qsTr("Text")
+                        visible: dialog.hasVideo && dialog.opts.nameOverlay !== "" && (dialog.opts.nameFormat || "custom") === "custom"
+                        PTextField { Layout.fillWidth: true; text: dialog.opts.nameOverlay; onEditingFinished: if (text !== "") dialog.set("nameOverlay", text) }
+                    }
+                    Row2 {
+                        label: qsTr("Prefix")
+                        visible: dialog.hasVideo && dialog.opts.nameOverlay !== ""
+                        Field { objectName: "exportTextPrefix"; key: "namePrefix" }
+                    }
+                    Row2 {
+                        label: qsTr("Suffix")
+                        visible: dialog.hasVideo && dialog.opts.nameOverlay !== ""
+                        Field { objectName: "exportTextSuffix"; key: "nameSuffix" }
                     }
                     Row2 {
                         label: ""
@@ -839,10 +974,33 @@ PDialog {
                         NumberField { key: "nameOpacity"; suffix: qsTr("% opacity"); high: 100 }
                     }
                     Row2 {
+                        label: qsTr("Offset")
+                        visible: dialog.hasVideo && dialog.opts.nameOverlay !== ""
+                        NumberField { key: "nameOffsetX"; suffix: "X"; low: -8000; high: 8000 }
+                        NumberField { key: "nameOffsetY"; suffix: "Y"; low: -8000; high: 8000 }
+                    }
+                    Row2 {
                         label: qsTr("Timecode Overlay")
                         visible: dialog.hasVideo
                         Toggle { key: "timecodeOverlay"; text: "" }
-                        Choice { key: "timecodeSource"; visible: dialog.opts.timecodeOverlay; options: [{ value: "sequence", label: qsTr("Sequence timecode") }, { value: "output", label: qsTr("Output, from start timecode") }]; fieldWidth: 200 }
+                        Choice {
+                            objectName: "exportTimecodeSource"
+                            key: "timecodeSource"
+                            visible: dialog.opts.timecodeOverlay
+                            options: [{ value: "sequence", label: qsTr("Sequence timecode") }, { value: "media", label: qsTr("Media File") },
+                                      { value: "output", label: qsTr("Output, from start timecode") }]
+                            fieldWidth: 200
+                        }
+                    }
+                    Row2 {
+                        label: qsTr("Display")
+                        visible: dialog.hasVideo && dialog.opts.timecodeOverlay
+                        Choice {
+                            objectName: "exportTimecodeFormat"
+                            key: "timecodeFormat"
+                            options: [{ value: "timecode", label: qsTr("Timecode") }, { value: "frames", label: qsTr("Frame Count") }]
+                            fieldWidth: 130
+                        }
                     }
                     Row2 {
                         label: ""
@@ -850,6 +1008,12 @@ PDialog {
                         Choice { key: "timecodePosition"; options: dialog.positions; fieldWidth: 130 }
                         NumberField { key: "timecodeSize"; suffix: "%"; high: 50 }
                         NumberField { key: "timecodeOpacity"; suffix: qsTr("% opacity"); high: 100 }
+                    }
+                    Row2 {
+                        label: qsTr("Offset")
+                        visible: dialog.hasVideo && dialog.opts.timecodeOverlay
+                        NumberField { key: "timecodeOffsetX"; suffix: "X"; low: -8000; high: 8000 }
+                        NumberField { key: "timecodeOffsetY"; suffix: "Y"; low: -8000; high: 8000 }
                     }
                     Row2 {
                         label: qsTr("Time Tuner")
@@ -886,7 +1050,8 @@ PDialog {
                         visible: dialog.hasVideo
                         Choice { key: "toneMapping"; fieldWidth: 220
                                  options: [{ value: "", label: qsTr("As the sequence (Auto Tone Map)") }, { value: "clip", label: qsTr("Clip") },
-                                           { value: "neutral", label: qsTr("Neutral (hues hold)") }, { value: "filmic", label: qsTr("Filmic") }] }
+                                           { value: "neutral", label: qsTr("Max RGB") }, { value: "filmic", label: qsTr("Filmic") },
+                                           { value: "hue", label: qsTr("Hue Preservation") }, { value: "channel", label: qsTr("By Channel") }] }
                     }
                     Row2 {
                         label: qsTr("Video Limiter")
@@ -975,6 +1140,27 @@ PDialog {
                     }
                 }
 
+                // Content Credentials (C2PA): signed with c2patool after the
+                // file is written; the Output summary says whether they apply.
+                Section {
+                    title: qsTr("Content Credentials")
+                    Row2 { label: ""; Toggle { objectName: "exportContentCredentials"; key: "contentCredentials"; text: qsTr("Attach Content Credentials") } }
+                    Row2 { label: qsTr("Producer"); visible: !!dialog.opts.contentCredentials; Field { objectName: "exportCredentialsAuthor"; key: "credentialsAuthor"; placeholderText: qsTr("Your name (optional)") } }
+                    Row2 { label: qsTr("Certificate"); visible: !!dialog.opts.contentCredentials; Field { key: "credentialsCert"; placeholderText: qsTr("PEM certificate chain (empty: test certificate)") } }
+                    Row2 { label: qsTr("Private Key"); visible: !!dialog.opts.contentCredentials; Field { key: "credentialsKey"; placeholderText: qsTr("PEM private key") } }
+                    Text {
+                        objectName: "exportCredentialsNote"
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        color: Style.textDim
+                        font.pixelSize: Style.small
+                        renderType: Text.NativeRendering
+                        visible: !!dialog.opts.contentCredentials
+                        text: exporter.c2paAvailable
+                              ? qsTr("Without a certificate of your own the credentials are signed with c2patool's test certificate, which viewers show as untrusted.")
+                              : qsTr("Needs c2patool, the open-source C2PA tool, on the PATH or beside A1Edit.")
+                    }
+                }
                 Section {
                     title: qsTr("FTP")
                     switchKey: "ftp"

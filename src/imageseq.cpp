@@ -17,7 +17,7 @@ namespace {
 const QStringList &stillSuffixes()
 {
     // GIF is left out: one file is already an animation.
-    static const QStringList list{"png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp", "exr", "dpx", "tga", "jp2", "psd"};
+    static const QStringList list{"png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp", "exr", "dpx", "tga", "jp2", "psd", "dng"};
     return list;
 }
 

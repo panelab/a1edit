@@ -1,0 +1,10 @@
+[
+ { "wait": 1000 },
+ { "eval": "const p = timeline.clip(timeline.clipAt(0, 30)).path; for (let i = 0; i < 500; ++i) timeline.placeMedia(p, 400 + i * 60, i % 3, false); for (let i = 0; i < 100; ++i) timeline.addMarker(400 + i * 37); timeline.clipSummaries().length" },
+ { "eval": "transcriber.replaceTranscript(timeline.clip(timeline.clipAt(0, 30)).path, Array.from({length: 2000}, (_, i) => ({ start: i, end: i + 0.9, text: 'line number ' + i + ' of the talk', speaker: 1 }))); commands.run('window.search'); true" },
+ { "wait": 300 },
+ { "eval": "const qs = ['b', 'mp4', 'line 19', 'zzzz', 'talk']; const t0 = Date.now(); for (let k = 0; k < 20; ++k) { searchPanel.query = qs[k % qs.length]; searchPanel.refresh() } Ui.transitionClipboard = { ms: (Date.now() - t0) / 20 }; 'search ' + Ui.transitionClipboard.ms + ' ms per refresh, ' + timeline.clipSummaries().length + ' clips'" },
+ { "check": "Ui.transitionClipboard.ms < 16", "note": "a search over 1,000 clips, 100 markers and a 2,000-line transcript fits in a frame" },
+ { "eval": "searchPanel.query = ''; Ui.hidePanel ? Ui.hidePanel('search') : 0; true" },
+ { "quit": 0 }
+]

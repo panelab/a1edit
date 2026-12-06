@@ -44,6 +44,19 @@ Item {
                     Ui.showPanel("production")
             })))
     }
+    // File > Convert Project to Production: the saved project, copied into
+    // a new production folder, opens from there.
+    function convertToProduction() {
+        if (project.path === "") {
+            toast.show(qsTr("Save the project first, then convert it."))
+            return
+        }
+        host.guardUnsaved(() => chooseFolder(qsTr("Where to make the production"), (folder) =>
+            ask(qsTr("Convert Project to Production"), project.title, (name) => {
+                if (production.convertProject(folder, name) !== "")
+                    Ui.showPanel("production")
+            })))
+    }
     function shareProject() {
         if (project.path === "") {
             toast.show(qsTr("Save the project first, then share it."))
@@ -106,6 +119,8 @@ Item {
               if (production.openProduction(folder))
                   Ui.showPanel("production")
           })) },
+        { id: "file.convertToProduction", label: qsTr("Convert Project to Production..."), category: qsTr("File"), keys: [],
+          enabled: () => !production.active && project.path !== "", run: () => collab.convertToProduction() },
         { id: "file.closeProduction", label: qsTr("Close Production"), category: qsTr("File"), keys: [], enabled: () => production.active,
           run: () => host.guardUnsaved(() => { project.newProject(); production.close() }) },
         { id: "team.share", label: qsTr("Share Project to Team Folder..."), category: qsTr("Team Project"), keys: [],
@@ -145,6 +160,7 @@ Item {
     ]
 
     Connections { target: production; function onMessage(text) { collab.toast.show(text) } }
+    Connections { target: projectLock; function onMessage(text) { collab.toast.show(text) } }
     Connections { target: teamProject; function onMessage(text) { collab.toast.show(text) } }
     Connections { target: reviewNotes; function onMessage(text) { collab.toast.show(text) } }
     Connections { target: assetLibrary; function onMessage(text) { collab.toast.show(text) } }

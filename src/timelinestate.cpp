@@ -1,3 +1,4 @@
+#include <QFileInfo>
 #include "timelinestate.h"
 
 #include <limits>
@@ -195,6 +196,20 @@ double Clip::sourceAt(double frame) const
 
 const Clip &TimelineState::withMasterEffects(const Clip &stored, Clip &scratch) const
 {
+    const Clip &mastered = withMasterOnly(stored, scratch);
+    if (colorGroups.isEmpty() || !stored.video)
+        return mastered;
+    const QVector<Effect> grouped = groupEffectsFor(stored.id);
+    if (grouped.isEmpty())
+        return mastered;
+    if (&mastered != &scratch)
+        scratch = stored;
+    scratch.effects += grouped;
+    return scratch;
+}
+
+const Clip &TimelineState::withMasterOnly(const Clip &stored, Clip &scratch) const
+{
     if (masterEffects.isEmpty() || stored.kind != "media" || stored.item.value("masterOff").toBool())
         return stored;
     const auto it = masterEffects.constFind(stored.path);
@@ -382,6 +397,30 @@ const Caption *TimelineState::captionAt(qint64 frame) const
     return nullptr;
 }
 
+QVector<const Caption *> TimelineState::captionsShownAt(qint64 frame) const
+{
+    QVector<const Caption *> out;
+    if (const Caption *active = captionAt(frame))
+        out.append(active);
+    QVector<const Caption *> others(captionTracks.size(), nullptr);
+    bool any = false;
+    for (int t = 0; t < captionTracks.size(); ++t)
+        any = any || (t != activeCaptionTrack && captionTracks[t].shown);
+    if (!any)
+        return out;
+    // Captions are in time order: stop at the first that starts later.
+    for (const Caption &c : captions) {
+        if (c.start > frame)
+            break;
+        if (c.track != activeCaptionTrack && c.track >= 0 && c.track < others.size() && captionTracks[c.track].shown && frame < c.end() && !others[c.track])
+            others[c.track] = &c;
+    }
+    for (const Caption *c : others)
+        if (c)
+            out.append(c);
+    return out;
+}
+
 QString TimelineState::toSrt() const
 {
     auto stamp = [this](qint64 frame) {
@@ -555,6 +594,10 @@ Clip *TimelineState::find(int id)
 {
     if (id == kStyleClip)
         return &style;
+    if (isGroupClip(id)) {
+        ColorGroup *group = colorGroup(id);
+        return group ? &group->op : nullptr;
+    }
     const int index = indexOf(id);
     return index < 0 ? nullptr : &clips[index];
 }
@@ -563,6 +606,10 @@ const Clip *TimelineState::find(int id) const
 {
     if (id == kStyleClip)
         return &style;
+    if (isGroupClip(id)) {
+        const ColorGroup *group = colorGroup(id);
+        return group ? &group->op : nullptr;
+    }
     const int index = indexOf(id);
     return index < 0 ? nullptr : &clips[index];
 }
@@ -581,6 +628,33 @@ Clip TimelineState::makeStyleClip()
     return clip;
 }
 
+TimelineState::ColorGroup *TimelineState::colorGroup(int id)
+{
+    for (ColorGroup &group : colorGroups)
+        if (group.op.id == id)
+            return &group;
+    return nullptr;
+}
+
+const TimelineState::ColorGroup *TimelineState::colorGroup(int id) const
+{
+    for (const ColorGroup &group : colorGroups)
+        if (group.op.id == id)
+            return &group;
+    return nullptr;
+}
+
+QVector<Effect> TimelineState::groupEffectsFor(int id) const
+{
+    QVector<Effect> out;
+    for (const ColorGroup &group : colorGroups)
+        if (group.members.contains(id))
+            for (const Effect &e : group.op.effects)
+                if (e.enabled)
+                    out.append(e);
+    return out;
+}
+
 bool TimelineState::hasStyle() const
 {
     for (const Effect &e : style.effects)
@@ -594,6 +668,20 @@ TimelineState TimelineState::styled() const
     TimelineState out = *this;
     if (!hasStyle())
         return out;
+    // Tracks left out of the Sequence operations: then the style grades
+    // each clip of the other video tracks itself rather than the picture
+    // as a whole, so the omitted tracks' clips go through untouched.
+    if (std::any_of(tracks.begin(), tracks.end(), [](const Track &t) { return t.video && t.styleOmit; })) {
+        QVector<Effect> look;
+        for (const Effect &e : style.effects)
+            if (e.enabled)
+                look.append(e);
+        for (Clip &clip : out.clips)
+            if (clip.video && clip.kind != "adjustment" && !out.tracks.value(clip.track).styleOmit)
+                clip.effects += look;
+        out.style.effects.clear();
+        return out;
+    }
     Track top;
     top.video = true;
     top.name = QStringLiteral("Sequence Style");
@@ -722,6 +810,12 @@ void TimelineState::adoptFormat(const MediaInfo &info)
     width = qBound(16, info.width & ~1, 16384);
     height = qBound(16, info.height & ~1, 16384);
     formatSet = true;
+    // An HDR first clip makes an HDR sequence, as Premiere does; flagged,
+    // since a phone's HLG is often meant for an SDR delivery.
+    if (!info.hdr.isEmpty() && settings.workingColorSpace == "rec709") {
+        settings.workingColorSpace = info.hdr == "PQ" ? "rec2100pq" : "rec2100hlg";
+        settings.colorFromClip = info.name.isEmpty() ? QFileInfo(info.path).fileName() : info.name;
+    }
 }
 
 void TimelineState::setFormat(int w, int h, int num, int den)
@@ -1882,8 +1976,11 @@ bool TimelineState::setTrackFlag(int track, const QString &flag, const QVariant 
                 t.routes.append(qBound(-1, r.toInt(), 31));
         return true;
     }
+    if (flag == "description" && t.video)
+        return false;
     bool *target = flag == "hidden" ? &t.hidden : flag == "muted" ? &t.muted : flag == "solo" ? &t.solo
-                 : flag == "locked" ? &t.locked : flag == "syncLock" ? &t.syncLock : nullptr;
+                 : flag == "locked" ? &t.locked : flag == "syncLock" ? &t.syncLock : flag == "styleOmit" ? &t.styleOmit
+                 : flag == "description" ? &t.description : nullptr;
     if (!target || *target == value.toBool())
         return false;
     *target = value.toBool();
@@ -2230,7 +2327,7 @@ bool TimelineState::setClipValue(int id, const QString &key, const QVariant &val
     else if (key == "stretchQuality")
         clip->stretchQuality = std::clamp(value.toInt(), 0, 2);
     else if (key == "stretchMode")
-        clip->stretchMode = std::clamp(value.toInt(), 0, 2);
+        clip->stretchMode = std::clamp(value.toInt(), 0, 3);
     else if (key == "ignoreTranscript")
         clip->ignoreTranscript = value.toBool();
     else if (key == "soundType")
@@ -2429,7 +2526,7 @@ QJsonObject TimelineState::toJson() const
 {
     auto trackJson = [](const Track &track) {
         return QJsonObject{{"video", track.video}, {"hidden", track.hidden}, {"muted", track.muted},
-                                      {"solo", track.solo}, {"locked", track.locked}, {"syncLock", track.syncLock},
+                                      {"solo", track.solo}, {"locked", track.locked}, {"syncLock", track.syncLock}, {"styleOmit", track.styleOmit},
                                       {"keyframes", track.keyframes}, {"volume", track.volume},
                                       {"pan", track.pan}, {"name", track.name}, {"height", track.height},
                                       {"automation", track.automation}, {"kind", track.kind}, {"output", track.output},
@@ -2443,6 +2540,7 @@ QJsonObject TimelineState::toJson() const
                                        }()},
                                       {"volumeAuto", paramToJson(track.volumeAuto)}, {"panAuto", paramToJson(track.panAuto)},
                                       {"safe", QJsonArray::fromStringList(track.safe)}, {"frozen", track.frozen},
+                                      {"description", track.description},
                                       {"effects", [&track] {
                                            QJsonArray list;
                                            for (const Effect &e : track.effects)
@@ -2521,6 +2619,18 @@ QJsonObject TimelineState::toJson() const
                                 list.append(effectToJson(e));
                             return list;
                         }()},
+                       {"colorGroups", [this] {
+                            QJsonArray list;
+                            for (const ColorGroup &g : colorGroups) {
+                                QJsonArray ops, members;
+                                for (const Effect &e : g.op.effects)
+                                    ops.append(effectToJson(e));
+                                for (const int m : g.members)
+                                    members.append(m);
+                                list.append(QJsonObject{{"id", g.op.id - kGroupClipBase}, {"name", g.op.name}, {"ops", ops}, {"members", members}});
+                            }
+                            return list;
+                        }()},
                        {"nextId", nextId},
                        {"nextLink", nextLink},
                        {"in", double(inPoint)},
@@ -2586,6 +2696,22 @@ TimelineState TimelineState::fromJson(const QJsonObject &json, QString *error)
         if (const EffectDef *def = effects::find(e.type); def && def->video && !def->intrinsic && !def->layer)
             state.style.effects.append(e);
     }
+    for (const QJsonValue value : json.value("colorGroups").toArray()) {
+        const QJsonObject o = value.toObject();
+        ColorGroup group;
+        group.op = makeStyleClip();
+        group.op.id = kGroupClipBase + std::clamp(o.value("id").toInt(), 0, 999999);
+        group.op.name = o.value("name").toString();
+        for (const QJsonValue op : o.value("ops").toArray()) {
+            const Effect e = effectFromJson(op.toObject());
+            if (const EffectDef *def = effects::find(e.type); def && def->video && !def->intrinsic && !def->layer)
+                group.op.effects.append(e);
+        }
+        for (const QJsonValue m : o.value("members").toArray())
+            group.members.append(m.toInt());
+        if (!state.colorGroup(group.op.id))
+            state.colorGroups.append(group);
+    }
     std::sort(state.captions.begin(), state.captions.end(), [](const Caption &a, const Caption &b) { return a.start < b.start; });
     state.nextId = json.value("nextId").toInt(1);
     state.nextLink = json.value("nextLink").toInt(1);
@@ -2615,8 +2741,10 @@ TimelineState TimelineState::fromJson(const QJsonObject &json, QString *error)
         track.hidden = object.value("hidden").toBool();
         track.muted = object.value("muted").toBool();
         track.solo = object.value("solo").toBool();
+        track.description = !track.video && object.value("description").toBool();
         track.locked = object.value("locked").toBool();
         track.syncLock = object.value("syncLock").toBool(true);
+        track.styleOmit = object.value("styleOmit").toBool();
         track.frozen = object.value("frozen").toString();
         const QString keyframes = object.value("keyframes").toString();
         track.keyframes = keyframes == "track" || keyframes == "none" || keyframes == "timeRemap" ? keyframes : QString();
@@ -2686,7 +2814,7 @@ TimelineState TimelineState::fromJson(const QJsonObject &json, QString *error)
         clip.tailSec = object.value("tailSec").toDouble(-1);
         clip.maintainPitch = object.value("maintainPitch").toBool();
         clip.stretchQuality = std::clamp(object.value("stretchQuality").toInt(), 0, 2);
-        clip.stretchMode = std::clamp(object.value("stretchMode").toInt(), 0, 2);
+        clip.stretchMode = std::clamp(object.value("stretchMode").toInt(), 0, 3);
         clip.soundType = object.value("soundType").toString();
         clip.ignoreTranscript = object.value("ignoreTranscript").toBool();
         clip.item = object.value("item").toObject().toVariantMap();
@@ -2823,11 +2951,12 @@ void TimelineState::sanitize()
             clip.transInType = clip.video ? "dissolve" : "crossfade";
         if (!effects::transitionTypes(clip.video).contains(clip.transOutType))
             clip.transOutType = clip.video ? "dissolve" : "crossfade";
-        // Unknown or mismatched effects are dropped; the intrinsic ones are
-        // always present.
+        // Mismatched effects are dropped; the intrinsic ones are always
+        // present. Unknown ones (removed, a plug-in, a newer release) stay
+        // with their settings and draw nothing (Timeline::missingEffects).
         clip.effects.removeIf([&](const Effect &e) {
             const EffectDef *def = effects::find(e.type);
-            return !def || def->video != clip.video;
+            return e.type.isEmpty() || (def && def->video != clip.video);
         });
         const QStringList required = clip.video ? QStringList{"motion", "opacity"} : QStringList{"volume", "panner"};
         for (const QString &type : required)

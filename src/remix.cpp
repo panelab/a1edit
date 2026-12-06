@@ -78,6 +78,109 @@ double alike(const Feature &a, const Feature &b)
     return dot * level;
 }
 
+// How alike the sound is around a jump from hop `a` to hop `a + shift`
+// (2 s either side), with a little favor for a jump on a beat; -1 when the
+// jump doesn't fit.
+double jumpScore(const std::vector<Feature> &f, int a, int shift)
+{
+    const int n = int(f.size());
+    const int window = 40, margin = 20;
+    const int b = a + shift;
+    if (a < margin || a >= n - margin || b < margin || b >= n - margin || std::abs(shift) < 2)
+        return -1;
+    double sum = 0;
+    int count = 0;
+    for (int k = -window; k <= window; k += 2) {
+        const int i = a + k, j = b + k;
+        if (i < 0 || j < 0 || i >= n || j >= n)
+            continue;
+        sum += alike(f[i], f[j]);
+        ++count;
+    }
+    if (!count)
+        return -1;
+    const double beat = std::min(1.0, double(f[a].onset + f[b].onset) / 12);
+    return sum / count * (0.9 + 0.1 * beat);
+}
+
+// The best jump of `shift` hops with its cut in [from, to), or -1.
+int bestJump(const std::vector<Feature> &f, int shift, int from, int to, double *score)
+{
+    int best = -1;
+    double bestScore = -1;
+    for (int a = std::max(0, from); a < std::min(int(f.size()), to); ++a)
+        if (const double s = jumpScore(f, a, shift); s > bestScore) {
+            bestScore = s;
+            best = a;
+        }
+    if (score)
+        *score = bestScore;
+    return best;
+}
+
+}
+
+QVector<Jump> plan(const QString &path, double in, double duration, double target, const Options &options, int *variations)
+{
+    if (variations)
+        *variations = 0;
+    QVector<Jump> out;
+    if (duration <= 0 || target <= 0 || std::abs(duration - target) < kHop)
+        return out;
+    const std::vector<Feature> f = features(path, in, duration);
+    const int n = int(f.size());
+    const int total = int(std::lround((duration - target) / kHop));
+    const int segments = std::clamp(options.segments, 1, 4);
+    // Pieces at least 2 s long between cuts.
+    const int minPiece = 40;
+    // The first jump's candidates, best first, at least a second apart.
+    const int firstShift = total / segments;
+    struct Candidate {
+        int a;
+        double score;
+    };
+    std::vector<Candidate> ranked;
+    for (int a = 0; a < (segments > 1 ? n / segments : n); ++a)
+        if (const double s = jumpScore(f, a, firstShift); s >= 0)
+            ranked.push_back({a, s});
+    std::sort(ranked.begin(), ranked.end(), [](const Candidate &x, const Candidate &y) { return x.score > y.score; });
+    std::vector<Candidate> distinct;
+    for (const Candidate &c : ranked) {
+        if (std::any_of(distinct.begin(), distinct.end(), [&](const Candidate &d) { return std::abs(d.a - c.a) < 20; }))
+            continue;
+        distinct.push_back(c);
+        if (distinct.size() >= 5)
+            break;
+    }
+    if (distinct.empty())
+        return out;
+    if (variations)
+        *variations = int(distinct.size());
+    const Candidate first = distinct[size_t(std::clamp(options.variation, 0, int(distinct.size()) - 1))];
+    // With several segments, each jump takes its share of the change; the
+    // first sits in the first part of the music, the rest after it, each
+    // cut a piece past where the one before picked up.
+    int a = first.a, done = 0;
+    double score = first.score;
+    for (int i = 0; i < segments; ++i) {
+        const int shift = i == segments - 1 ? total - done : firstShift;
+        if (i > 0) {
+            const int from = out.isEmpty() ? 0 : int(std::lround((out.last().to - in) / kHop)) + minPiece;
+            a = bestJump(f, shift, from, n, &score);
+            if (a < 0 || score < 0)
+                return {};
+        }
+        // The first jump of a multi-cut plan must leave room for the rest.
+        if (i == 0 && segments > 1 && a + shift + minPiece * (segments - 1) >= n)
+            return {};
+        Jump jump;
+        jump.from = in + a * kHop;
+        jump.to = in + (a + shift) * kHop;
+        jump.score = std::clamp(score, 0.0, 1.0);
+        out.append(jump);
+        done += shift;
+    }
+    return out;
 }
 
 Jump find(const QString &path, double in, double duration, double target)

@@ -12,8 +12,15 @@ Item {
     property string query: ""
     // 0 all, 1 built in, 2 my templates, 3 local template folders
     property int source: 0
-    readonly property var shown: Ui.filterTemplates(library.templates, query, source)
+    // 0 name, 1 date, 2 type
+    property int sortBy: 0
+    readonly property var shown: Ui.filterTemplates(library.templates, query, source, sortBy)
     property string selectedPath: ""
+    // The template the shared card menu acts on.
+    property var menuTemplate: null
+    function editKeywords(t) {
+        prompt.ask(qsTr("Keywords"), (t.keywords || []).join(", "), (text) => library.setTemplateKeywords(t.path, text.split(",")))
+    }
 
     function add(path) {
         const id = library.insertTemplate(path, program.position)
@@ -39,6 +46,13 @@ Item {
                 placeholderText: qsTr("Search templates")
                 text: panel.query
                 onTextChanged: panel.query = text
+            }
+            PComboBox {
+                objectName: "templateSort"
+                Layout.preferredWidth: 96
+                model: [qsTr("By Name"), qsTr("By Date"), qsTr("By Type")]
+                currentIndex: panel.sortBy
+                onActivated: (index) => panel.sortBy = index
             }
             PComboBox {
                 objectName: "templateSource"
@@ -75,6 +89,11 @@ Item {
                 required property var modelData
                 width: GridView.view.cellWidth
                 height: GridView.view.cellHeight
+                objectName: "templateCard_" + modelData.name
+                readonly property bool playing: mouse.containsMouse && panel.visible
+                property int step: 0
+                onPlayingChanged: step = 0
+                Timer { interval: 250; repeat: true; running: card.playing; onTriggered: card.step = (card.step + 1) % 6 }
                 Rectangle {
                     anchors.fill: parent
                     anchors.margins: 4
@@ -91,7 +110,9 @@ Item {
                             fillMode: Image.PreserveAspectFit
                             asynchronous: true
                             cache: false
-                            source: library.templateThumbnail(card.modelData.path)
+                            // Hovered, it plays: six stills through the template,
+                            // each drawn once and kept (the panel's thumbnail cache).
+                            source: library.templateThumbnail(card.modelData.path, card.playing ? (card.step + 0.5) / 6 : -1)
                             Text {
                                 anchors { right: parent.right; bottom: parent.bottom; margins: 3 }
                                 text: panel.durationText(card.modelData.seconds)
@@ -117,19 +138,42 @@ Item {
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         onClicked: (event) => {
                             panel.selectedPath = card.modelData.path
-                            if (event.button === Qt.RightButton)
-                                menu.popup()
+                            if (event.button === Qt.RightButton) {
+                                panel.menuTemplate = card.modelData
+                                cardMenu.popup()
+                            }
                         }
                         onDoubleClicked: panel.add(card.modelData.path)
                         PTip { visible: mouse.containsMouse && !mouse.pressed; text: qsTr("Double-click to add at the playhead") }
                     }
-                    PMenu {
-                        id: menu
-                        PMenuItem { text: qsTr("Add at Playhead"); onTriggered: panel.add(card.modelData.path) }
-                        PMenuItem { text: qsTr("Delete Template"); enabled: !card.modelData.builtIn && !card.modelData.folder; onTriggered: library.deleteTemplate(card.modelData.path) }
-                    }
                 }
             }
+        }
+        // One menu for every card (the one right-clicked is menuTemplate).
+        PMenu {
+            id: cardMenu
+            objectName: "templateMenu"
+            readonly property var t: panel.menuTemplate || ({})
+            PMenuItem { text: qsTr("Add at Playhead"); onTriggered: panel.add(cardMenu.t.path) }
+            PMenuItem { text: qsTr("Keywords…"); enabled: !cardMenu.t.builtIn; onTriggered: panel.editKeywords(cardMenu.t) }
+            PMenu {
+                title: qsTr("Copy To")
+                PMenuItem { text: qsTr("My Templates"); enabled: !!cardMenu.t.builtIn || !!cardMenu.t.folder; onTriggered: library.copyTemplate(cardMenu.t.path, "", false) }
+                Repeater {
+                    model: library.templateFolders
+                    PMenuItem { required property string modelData; text: modelData.split("/").pop(); enabled: cardMenu.t.folder !== modelData; onTriggered: library.copyTemplate(cardMenu.t.path, modelData, false) }
+                }
+            }
+            PMenu {
+                title: qsTr("Move To")
+                enabled: !cardMenu.t.builtIn
+                PMenuItem { text: qsTr("My Templates"); enabled: !!cardMenu.t.folder; onTriggered: library.copyTemplate(cardMenu.t.path, "", true) }
+                Repeater {
+                    model: library.templateFolders
+                    PMenuItem { required property string modelData; text: modelData.split("/").pop(); enabled: cardMenu.t.folder !== modelData; onTriggered: library.copyTemplate(cardMenu.t.path, modelData, true) }
+                }
+            }
+            PMenuItem { text: qsTr("Delete Template"); enabled: !cardMenu.t.builtIn && !cardMenu.t.folder; onTriggered: library.deleteTemplate(cardMenu.t.path) }
         }
         Text {
             Layout.fillWidth: true

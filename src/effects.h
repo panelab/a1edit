@@ -157,6 +157,11 @@ int addPlugins(const QVector<EffectDef> &defs);
 // The effects that go into the clip's one color grade (Lumetri, the color
 // correctors, Tint, Brightness...).
 bool gradesColor(const QString &type);
+// How a video effect handles the sequence's color space when Color Space
+// Aware Effects is on: "partial" (some controls work in linear light; the
+// note says which) or "none" (it works on the display-encoded values).
+// Empty for audio, intrinsic effects and graphic layers.
+QString colorAwareness(const QString &type, QString *note = nullptr);
 // The source-space effects that run as a stylize pass when masked (Sharpen,
 // Unsharp Mask, Mosaic, Noise, Vignette, Directional Blur, Mirror).
 bool masksAsStyle(const QString &type);
@@ -177,10 +182,23 @@ Effect make(const QString &type);
 // when `effect` is one; `modern` gets the replacement with its settings
 // and keyframes carried over.
 bool isObsoleteAudio(const QString &type);
+// An effect a project uses that this version doesn't have (removed in a
+// later Premiere, from a plug-in, or from a newer release): its stored type
+// as words ("lensBlurPro" -> "Lens Blur Pro (will not render)").
+QString missingName(const QString &type);
 bool modernize(const Effect &effect, Effect *modern);
+// Premiere 26's Effects panel by task: the folder a video effect goes in
+// (Correct Color, Blur and Sharpen, Move and Animate…); empty for the
+// rest.
+QString taskFolder(const EffectDef &def);
 QVariantList catalogForQml();
 QVariantMap defForQml(const QString &type);
 QStringList searchAliases(const QString &type);
+// Drawn by the GPU renderer's own shaders (the Effects panel's Accelerated
+// badge): every video effect but the ones whose picture is drawn on the CPU
+// and uploaded (Fractal Noise, Audiogram, Progress Bar, Lightning,
+// Particles, Remove Background's matte).
+bool accelerated(const QString &type);
 
 // Video and audio transitions, applied at a clip edge.
 QStringList transitionTypes(bool video);

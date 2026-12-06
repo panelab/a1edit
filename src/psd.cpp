@@ -1,5 +1,7 @@
 #include "psd.h"
 
+#include <QSaveFile>
+
 #include <QCoreApplication>
 #include <QFile>
 #include <QHash>
@@ -708,6 +710,128 @@ int layerCount(const QString &path)
 {
     const Document doc = read(path, false);
     return doc.valid ? int(doc.layers.size()) : -1;
+}
+
+
+namespace {
+// PackBits for one row of `width` copies of `value`: runs of up to 128.
+QByteArray constantRow(int width, quint8 value)
+{
+    QByteArray row;
+    for (int left = width; left > 0;) {
+        const int n = qMin(128, left);
+        if (n == 1) {
+            row.append(char(0));
+        } else {
+            row.append(char(qint8(1 - n)));
+        }
+        row.append(char(value));
+        left -= n;
+    }
+    return row;
+}
+void put16(QByteArray &out, quint16 v) { out.append(char(v >> 8)); out.append(char(v & 0xff)); }
+void put32(QByteArray &out, quint32 v) { put16(out, quint16(v >> 16)); put16(out, quint16(v & 0xffff)); }
+// One channel, RLE: compression 1, a byte count per row, then the rows.
+QByteArray constantChannel(QSize size, quint8 value, bool withCompression)
+{
+    const QByteArray row = constantRow(size.width(), value);
+    QByteArray out;
+    if (withCompression)
+        put16(out, 1);
+    for (int y = 0; y < size.height(); ++y)
+        put16(out, quint16(row.size()));
+    for (int y = 0; y < size.height(); ++y)
+        out.append(row);
+    return out;
+}
+}
+
+bool writeBlank(const QString &path, QSize size, const QString &layer, QString *error)
+{
+    auto fail = [error](const QString &why) {
+        if (error)
+            *error = why;
+        return false;
+    };
+    if (size.width() < 1 || size.height() < 1 || size.width() > 30000 || size.height() > 30000)
+        return fail(QStringLiteral("a PSD is 1 to 30,000 pixels a side"));
+    QByteArray out;
+    out.append("8BPS");
+    put16(out, 1);                 // version: PSD
+    out.append(QByteArray(6, 0));  // reserved
+    put16(out, 4);                 // channels: RGB and transparency
+    put32(out, quint32(size.height()));
+    put32(out, quint32(size.width()));
+    put16(out, 8);                 // bits per channel
+    put16(out, 3);                 // RGB
+    put32(out, 0);                 // color mode data
+    put32(out, 0);                 // image resources
+
+    // The layer: transparent white (R, G, B 255, alpha 0).
+    const QByteArray color = constantChannel(size, 255, true);
+    const QByteArray alpha = constantChannel(size, 0, true);
+    QByteArray name = layer.toLatin1().left(255);
+    QByteArray pascal;
+    pascal.append(char(name.size()));
+    pascal.append(name);
+    while (pascal.size() % 4)
+        pascal.append(char(0));
+    QByteArray record;
+    put32(record, 0);
+    put32(record, 0);
+    put32(record, quint32(size.height()));
+    put32(record, quint32(size.width()));
+    put16(record, 4);
+    const qint16 ids[4] = {-1, 0, 1, 2};
+    for (qint16 id : ids) {
+        put16(record, quint16(id));
+        put32(record, quint32((id < 0 ? alpha : color).size()));
+    }
+    record.append("8BIMnorm");
+    record.append(char(255));      // opacity
+    record.append(char(0));        // clipping
+    record.append(char(0));        // flags: visible
+    record.append(char(0));        // filler
+    QByteArray extra;
+    put32(extra, 0);               // no layer mask
+    put32(extra, 0);               // no blending ranges
+    extra.append(pascal);
+    put32(record, quint32(extra.size()));
+    record.append(extra);
+
+    QByteArray info;
+    put16(info, quint16(qint16(-1))); // one layer; the merged alpha is transparency
+    info.append(record);
+    info.append(alpha);
+    for (int c = 0; c < 3; ++c)
+        info.append(color);
+    if (info.size() % 2)
+        info.append(char(0));
+    QByteArray section;
+    put32(section, quint32(info.size()));
+    section.append(info);
+    put32(section, 0);             // global layer mask
+    put32(out, quint32(section.size()));
+    out.append(section);
+
+    // The flattened picture: RLE, all byte counts first, then R, G, B, A.
+    put16(out, 1);
+    const QByteArray row255 = constantRow(size.width(), 255), row0 = constantRow(size.width(), 0);
+    for (int c = 0; c < 4; ++c)
+        for (int y = 0; y < size.height(); ++y)
+            put16(out, quint16((c == 3 ? row0 : row255).size()));
+    for (int c = 0; c < 4; ++c)
+        for (int y = 0; y < size.height(); ++y)
+            out.append(c == 3 ? row0 : row255);
+
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return fail(file.errorString());
+    file.write(out);
+    if (!file.commit())
+        return fail(file.errorString());
+    return true;
 }
 
 }

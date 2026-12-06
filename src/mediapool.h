@@ -2,6 +2,8 @@
 
 #include "mediainfo.h"
 
+#include "cards.h"
+
 #include <QAbstractListModel>
 #include <QJsonObject>
 #include <QPointF>
@@ -28,6 +30,9 @@ class MediaPool : public QAbstractListModel {
     // The Import dialog's Image Sequence option: a numbered still (or each
     // numbered run in an imported folder) comes in as one clip (imageseq.h).
     Q_PROPERTY(bool importImageSequence MEMBER m_importSequence NOTIFY countChanged)
+    // Where clips from camera cards that need joining (P2) are written
+    // before they import (cards.h); the media cache's "Card Clips" folder.
+    Q_PROPERTY(QString cardFolder MEMBER m_cardFolder NOTIFY countChanged)
     // Bins as [{id, name, parent}], in creation order.
     Q_PROPERTY(QVariantList bins READ bins NOTIFY organizationChanged)
     // Subclips: a named stretch of a file, a project item of its own.
@@ -104,6 +109,10 @@ public:
     int offlineRevision() const { return m_offlineRevision; }
     // Replaces an item's file with another (Link Media), re-probing it.
     bool relink(const QString &from, const QString &to);
+    // The file name patterns a folder import looks at (lower case).
+    static const QStringList &mediaFilePatterns();
+    // relink() with the new file already probed (off the interface thread).
+    bool relinkProbed(const QString &from, const MediaInfo &info);
     Q_INVOKABLE static QString formatDuration(qint64 us, double fps);
     Q_INVOKABLE QVariantList items() const; // every item as get() returns it
     // Edit > Find Faces: looks through `paths` (all video and stills when
@@ -158,6 +167,8 @@ public:
     Q_INVOKABLE bool masterReverse(const QString &path) const { return m_masterSpeeds.value(path, {1.0, false}).second; }
     Q_INVOKABLE int detectedLog(const QString &path) const;
     Q_INVOKABLE QString logName(int transfer) const;
+    // Every Color Space Override choice in menu order (0 is Rec. 709).
+    Q_INVOKABLE QVariantList colorSpaceChoices() const;
     QVariantList subclips() const; // [{key, id, name, path, inUs, outUs}]
     Q_INVOKABLE QString makeSubclip(const QString &path, const QString &name, qint64 inUs, qint64 outUs, int bin = 0);
     Q_INVOKABLE bool removeSubclip(const QString &key);
@@ -280,6 +291,11 @@ private:
     void publishOffline();
     bool m_importFolders = true;
     bool m_importSequence = false;
+    QString m_cardFolder;
+    // A camera card: scanned on a worker; self-contained clips then
+    // import as they are, the rest are joined on a worker first.
+    void importCard(const QString &root, int bin);
+    void importCardClips(const QString &root, int bin, const QVector<cards::Clip> &clips);
     // Stills made from PSD layers, which their PSD can make again when the
     // cache is cleared or the PSD changes: still path -> {psd, layers: [{index, name}]}.
     QHash<QString, QJsonObject> m_layered;

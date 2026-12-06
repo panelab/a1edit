@@ -1,0 +1,50 @@
+[
+ {
+  "wait": 800
+ },
+ {
+  "eval": "program.seek(30); timeline.selectIds([]); Ui.showPanel('program'); Ui.tool = 'pen'; const r = programPanel.frameRectForTest(); const a = programPanel.mapToItem(null, r.x + r.width * 0.3, r.y + r.height * 0.5); const b = programPanel.mapToItem(null, r.x + r.width * 0.7, r.y + r.height * 0.53); Ui.transitionClipboard = { a: [a.x, a.y], b: [b.x, b.y, 'left', 'shift'] }; true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "click": "Ui.transitionClipboard.a"
+ },
+ {
+  "wait": 100
+ },
+ {
+  "click": "Ui.transitionClipboard.b"
+ },
+ {
+  "wait": 100
+ },
+ {
+  "check": "programPanel.penPoints.length === 2 && Math.abs(programPanel.penPoints[1].y - programPanel.penPoints[0].y) < 0.5",
+  "note": "Shift-click makes a straight segment (level here)"
+ },
+ {
+  "key": "Return"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "const id = timeline.selection.find(i => timeline.clipKind(i) === 'title'); Ui.transitionClipboard.id = id; const fx = id ? timeline.clip(id).effects.filter(e => e.type === 'shape') : []; Ui.transitionClipboard.shape = fx.length ? fx[fx.length - 1] : null; true"
+ },
+ {
+  "check": "Ui.transitionClipboard.shape !== null && Ui.transitionClipboard.shape.strings.find(s => s.key === 'shape').value === 'Path'",
+  "note": "Enter ends the Pen's path as a shape layer"
+ },
+ {
+  "check": "(p => p('pathOpen') === 1 && p('fillOn') === 0 && p('strokeOn') === 1)(k => Ui.transitionClipboard.shape.params.find(q => q.key === k).value)",
+  "note": "an open, stroked line rather than a closed filled shape"
+ },
+ {
+  "eval": "Ui.tool = 'select'; true"
+ },
+ {
+  "quit": 0
+ }
+]

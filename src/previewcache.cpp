@@ -188,7 +188,7 @@ int PreviewCache::cost(const SequenceSet &scene, qint64 frame)
                 heavy = true;
             else if (effect.type == "motion" || effect.type == "opacity")
                 live |= effect.param("blend", 0) != 0 || effects::hasMask(effect, 0);
-            else if (effect.type != "volume" && effect.type != "panner" && effect.type != "channelGain" && effect.type != "timeRemap" && !effects::isLayer(effect.type))
+            else if (effect.type != "volume" && effect.type != "panner" && effect.type != "channelGain" && effect.type != "timeRemap" && effect.type != "masks" && !effects::isLayer(effect.type))
                 live = true;
         }
     }
@@ -251,7 +251,7 @@ QVector<int> PreviewCache::costs(const SequenceSet &scene, const QVector<qint64>
                     cost.heavy = true;
                 else if (effect.type == "motion" || effect.type == "opacity")
                     cost.live |= effect.param("blend", 0) != 0 || effects::hasMask(effect, 0);
-                else if (effect.type != "volume" && effect.type != "panner" && effect.type != "channelGain" && effect.type != "timeRemap" && !effects::isLayer(effect.type))
+                else if (effect.type != "volume" && effect.type != "panner" && effect.type != "channelGain" && effect.type != "timeRemap" && effect.type != "masks" && !effects::isLayer(effect.type))
                     cost.live = true;
             }
         }
@@ -426,6 +426,28 @@ bool PreviewCache::lookup(int root, qint64 frame, QString *path, qint64 *us) con
             return true;
         }
     return false;
+}
+
+bool PreviewCache::previewFor(const SequenceSet &scene, qint64 from, qint64 to, QString *path, double *startSeconds) const
+{
+    const TimelineState *state = scene.find(scene.root);
+    if (!state || to <= from)
+        return false;
+    Segment found;
+    {
+        QMutexLocker lock(&m_mutex);
+        if (scene.root != m_validRoot)
+            return false;
+        const auto it = std::find_if(m_valid.cbegin(), m_valid.cend(), [&](const Segment &s) { return s.from <= from && to <= s.to; });
+        if (it == m_valid.cend())
+            return false;
+        found = *it;
+    }
+    if (!QFileInfo::exists(found.path) || signature(scene, found.from, found.to) != found.signature)
+        return false;
+    *path = found.path;
+    *startSeconds = double(state->framesToUs(from - found.from)) / 1e6;
+    return true;
 }
 
 // ---- Rendering -------------------------------------------------------------------------

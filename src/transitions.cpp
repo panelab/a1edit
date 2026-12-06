@@ -1,5 +1,7 @@
 #include "transitions.h"
 
+#include <QRandomGenerator>
+
 #include "compositor.h"
 #include "timelinestate.h"
 
@@ -27,7 +29,17 @@ enum Kind {
     WedgeWipe, ZigZagBlocks, PagePeel, PageTurn,
     Push = 30, Slide, BandSlide, Split, CenterSplit, Whip, CubeSpin, FlipOver,
     NonAdditive = 40, Additive, Film,
-    VrIris = 50, VrGradient, VrBlocks, VrChromaLeaks, VrLightLeaks, VrLightRays, VrMobius, VrBlur
+    VrIris = 50, VrGradient, VrBlocks, VrChromaLeaks, VrLightLeaks, VrLightRays, VrMobius, VrBlur,
+    // The modern ones (transition_modern.glsl).
+    BlurDissolve = 60, DipToColor, LumaFade, BurnAlpha, MosaicT,
+    DirectionalBlurT = 70, RadialBlurT, ZoomBlurT, CrossZoomT, Flash, GlowT, LensBlurT, LightSweep, Phosphor, SolarizeT,
+    Stripe, Ray, Flare, ChromaLeaks, LightLeak, BurnChroma,
+    Chaos = 90, Earthquake, FlickerT, Glass, Glitch, Grunge, Kaleidoscope, Liquid, TvPower, VhsDamage,
+    BlockMotion = 100, FlipMotion, FoldMotion, PopMotion, PullMotion, SpinMotion, SpringMotion, TravelMotion,
+    Roll3D = 110, FilmRoll, RollT, PushM, SlideM, SplitM, Stretch, WhipM, Spin3D, Spinback3D, FrameT, Louver, MirrorT,
+    SliceT = 124, WaveT,
+    LinearWipeM = 131, NeonWipe, PanelWipe, PlateauWipe, RadialWipeM, SoftWipe, StarWipe, StretchWipe, ShapeDissolve,
+    MotionCamera, MotionTween, ShapeFlow
 };
 
 bool moves(int kind) { return (kind >= Push && kind <= FlipOver) || kind == PagePeel || kind == PageTurn; }
@@ -59,31 +71,98 @@ const QVector<Info> &all()
         {"irisDiamond", QT_TRANSLATE_NOOP("Effects", "Iris Diamond"), "Video Transitions/Iris", IrisDiamond},
         {"irisRound", QT_TRANSLATE_NOOP("Effects", "Iris Round"), "Video Transitions/Iris", IrisRound},
         {"pagePeel", QT_TRANSLATE_NOOP("Effects", "Page Peel"), "Video Transitions/Page Peel", PagePeel},
-        {"pageTurn", QT_TRANSLATE_NOOP("Effects", "Page Turn"), "Video Transitions/Page Peel", PageTurn},
-        {"bandSlide", QT_TRANSLATE_NOOP("Effects", "Band Slide"), "Video Transitions/Slide", BandSlide},
+        {"pageTurn", QT_TRANSLATE_NOOP("Effects", "Page Turn"), "Video Transitions/Obsolete", PageTurn},
+        {"bandSlide", QT_TRANSLATE_NOOP("Effects", "Band Slide"), "Video Transitions/Obsolete", BandSlide},
         {"centerSplit", QT_TRANSLATE_NOOP("Effects", "Center Split"), "Video Transitions/Slide", CenterSplit},
-        {"push", QT_TRANSLATE_NOOP("Effects", "Push"), "Video Transitions/Slide", Push},
-        {"slide", QT_TRANSLATE_NOOP("Effects", "Slide"), "Video Transitions/Slide", Slide},
-        {"split", QT_TRANSLATE_NOOP("Effects", "Split"), "Video Transitions/Slide", Split},
-        {"whip", QT_TRANSLATE_NOOP("Effects", "Whip"), "Video Transitions/Slide", Whip},
-        {"bandWipe", QT_TRANSLATE_NOOP("Effects", "Band Wipe"), "Video Transitions/Wipe", BandWipe},
+        {"push", QT_TRANSLATE_NOOP("Effects", "Push (Legacy)"), "Video Transitions/Legacy", Push},
+        {"slide", QT_TRANSLATE_NOOP("Effects", "Slide (Legacy)"), "Video Transitions/Legacy", Slide},
+        {"split", QT_TRANSLATE_NOOP("Effects", "Split (Legacy)"), "Video Transitions/Legacy", Split},
+        {"whip", QT_TRANSLATE_NOOP("Effects", "Whip (Legacy)"), "Video Transitions/Legacy", Whip},
+        {"bandWipe", QT_TRANSLATE_NOOP("Effects", "Band Wipe"), "Video Transitions/Obsolete", BandWipe},
         {"barnDoors", QT_TRANSLATE_NOOP("Effects", "Barn Doors"), "Video Transitions/Wipe", BarnDoors},
-        {"checkerWipe", QT_TRANSLATE_NOOP("Effects", "Checker Wipe"), "Video Transitions/Wipe", CheckerWipe},
-        {"checkerBoard", QT_TRANSLATE_NOOP("Effects", "CheckerBoard"), "Video Transitions/Wipe", CheckerBoard},
+        {"checkerWipe", QT_TRANSLATE_NOOP("Effects", "Checker Wipe"), "Video Transitions/Obsolete", CheckerWipe},
+        {"checkerBoard", QT_TRANSLATE_NOOP("Effects", "CheckerBoard"), "Video Transitions/Obsolete", CheckerBoard},
         {"clockWipe", QT_TRANSLATE_NOOP("Effects", "Clock Wipe"), "Video Transitions/Wipe", ClockWipe},
         {"gradientWipe", QT_TRANSLATE_NOOP("Effects", "Gradient Wipe"), "Video Transitions/Wipe", GradientWipe},
         {"inset", QT_TRANSLATE_NOOP("Effects", "Inset"), "Video Transitions/Wipe", Inset},
-        {"paintSplatter", QT_TRANSLATE_NOOP("Effects", "Paint Splatter"), "Video Transitions/Wipe", PaintSplatter},
-        {"pinwheel", QT_TRANSLATE_NOOP("Effects", "Pinwheel"), "Video Transitions/Wipe", Pinwheel},
-        {"radialWipe", QT_TRANSLATE_NOOP("Effects", "Radial Wipe"), "Video Transitions/Wipe", RadialWipe},
-        {"randomBlocks", QT_TRANSLATE_NOOP("Effects", "Random Blocks"), "Video Transitions/Wipe", RandomBlocks},
-        {"randomWipe", QT_TRANSLATE_NOOP("Effects", "Random Wipe"), "Video Transitions/Wipe", RandomWipe},
-        {"spiralBoxes", QT_TRANSLATE_NOOP("Effects", "Spiral Boxes"), "Video Transitions/Wipe", SpiralBoxes},
-        {"venetianBlinds", QT_TRANSLATE_NOOP("Effects", "Venetian Blinds"), "Video Transitions/Wipe", VenetianBlinds},
-        {"wedgeWipe", QT_TRANSLATE_NOOP("Effects", "Wedge Wipe"), "Video Transitions/Wipe", WedgeWipe},
+        {"paintSplatter", QT_TRANSLATE_NOOP("Effects", "Paint Splatter"), "Video Transitions/Obsolete", PaintSplatter},
+        {"pinwheel", QT_TRANSLATE_NOOP("Effects", "Pinwheel"), "Video Transitions/Obsolete", Pinwheel},
+        {"radialWipe", QT_TRANSLATE_NOOP("Effects", "Radial Wipe (Legacy)"), "Video Transitions/Legacy", RadialWipe},
+        {"randomBlocks", QT_TRANSLATE_NOOP("Effects", "Random Blocks"), "Video Transitions/Obsolete", RandomBlocks},
+        {"randomWipe", QT_TRANSLATE_NOOP("Effects", "Random Wipe"), "Video Transitions/Obsolete", RandomWipe},
+        {"spiralBoxes", QT_TRANSLATE_NOOP("Effects", "Spiral Boxes"), "Video Transitions/Obsolete", SpiralBoxes},
+        {"venetianBlinds", QT_TRANSLATE_NOOP("Effects", "Venetian Blinds"), "Video Transitions/Obsolete", VenetianBlinds},
+        {"wedgeWipe", QT_TRANSLATE_NOOP("Effects", "Wedge Wipe"), "Video Transitions/Obsolete", WedgeWipe},
         {"wipe", QT_TRANSLATE_NOOP("Effects", "Wipe"), "Video Transitions/Wipe", Wipe},
-        {"zigZagBlocks", QT_TRANSLATE_NOOP("Effects", "Zig-Zag Blocks"), "Video Transitions/Wipe", ZigZagBlocks},
-        {"crossZoom", QT_TRANSLATE_NOOP("Effects", "Cross Zoom"), "Video Transitions/Zoom", 0},
+        {"zigZagBlocks", QT_TRANSLATE_NOOP("Effects", "Zig-Zag Blocks"), "Video Transitions/Obsolete", ZigZagBlocks},
+        {"crossZoom", QT_TRANSLATE_NOOP("Effects", "Cross Zoom (Legacy)"), "Video Transitions/Legacy", 0},
+        // The modern transitions (25.5 to 27.0), drawn by transition_modern.glsl.
+        {"blurDissolve", QT_TRANSLATE_NOOP("Effects", "Blur Dissolve"), "Video Transitions/Dissolve", BlurDissolve},
+        {"burnAlpha", QT_TRANSLATE_NOOP("Effects", "Burn Alpha"), "Video Transitions/Dissolve", BurnAlpha},
+        {"dipToColor", QT_TRANSLATE_NOOP("Effects", "Dip To Color"), "Video Transitions/Dissolve", DipToColor},
+        {"lumaFade", QT_TRANSLATE_NOOP("Effects", "Luma Fade"), "Video Transitions/Dissolve", LumaFade},
+        {"mosaicTransition", QT_TRANSLATE_NOOP("Effects", "Mosaic"), "Video Transitions/Dissolve", MosaicT},
+        {"chaos", QT_TRANSLATE_NOOP("Effects", "Chaos"), "Video Transitions/Grunge & Distort", Chaos},
+        {"earthquake", QT_TRANSLATE_NOOP("Effects", "Earthquake"), "Video Transitions/Grunge & Distort", Earthquake},
+        {"flickerTransition", QT_TRANSLATE_NOOP("Effects", "Flicker"), "Video Transitions/Grunge & Distort", FlickerT},
+        {"glass", QT_TRANSLATE_NOOP("Effects", "Glass"), "Video Transitions/Grunge & Distort", Glass},
+        {"glitch", QT_TRANSLATE_NOOP("Effects", "Glitch"), "Video Transitions/Grunge & Distort", Glitch},
+        {"grunge", QT_TRANSLATE_NOOP("Effects", "Grunge"), "Video Transitions/Grunge & Distort", Grunge},
+        {"kaleidoscope", QT_TRANSLATE_NOOP("Effects", "Kaleidoscope"), "Video Transitions/Grunge & Distort", Kaleidoscope},
+        {"liquidDistortion", QT_TRANSLATE_NOOP("Effects", "Liquid Distortion"), "Video Transitions/Grunge & Distort", Liquid},
+        {"tvPower", QT_TRANSLATE_NOOP("Effects", "TV Power"), "Video Transitions/Grunge & Distort", TvPower},
+        {"vhsDamage", QT_TRANSLATE_NOOP("Effects", "VHS Damage"), "Video Transitions/Grunge & Distort", VhsDamage},
+        {"burnChroma", QT_TRANSLATE_NOOP("Effects", "Burn Chroma"), "Video Transitions/Lights & Blurs", BurnChroma},
+        {"chromaLeaks", QT_TRANSLATE_NOOP("Effects", "Chroma Leaks"), "Video Transitions/Lights & Blurs", ChromaLeaks},
+        {"crossZoomModern", QT_TRANSLATE_NOOP("Effects", "Cross Zoom"), "Video Transitions/Lights & Blurs", CrossZoomT},
+        {"directionalBlurTransition", QT_TRANSLATE_NOOP("Effects", "Directional Blur"), "Video Transitions/Lights & Blurs", DirectionalBlurT},
+        {"flare", QT_TRANSLATE_NOOP("Effects", "Flare"), "Video Transitions/Lights & Blurs", Flare},
+        {"flash", QT_TRANSLATE_NOOP("Effects", "Flash"), "Video Transitions/Lights & Blurs", Flash},
+        {"glowTransition", QT_TRANSLATE_NOOP("Effects", "Glow"), "Video Transitions/Lights & Blurs", GlowT},
+        {"lensBlurTransition", QT_TRANSLATE_NOOP("Effects", "Lens Blur"), "Video Transitions/Lights & Blurs", LensBlurT},
+        {"lightLeak", QT_TRANSLATE_NOOP("Effects", "Light Leak"), "Video Transitions/Lights & Blurs", LightLeak},
+        {"lightSweep", QT_TRANSLATE_NOOP("Effects", "Light Sweep"), "Video Transitions/Lights & Blurs", LightSweep},
+        {"phosphor", QT_TRANSLATE_NOOP("Effects", "Phosphor"), "Video Transitions/Lights & Blurs", Phosphor},
+        {"radialBlurTransition", QT_TRANSLATE_NOOP("Effects", "Radial Blur"), "Video Transitions/Lights & Blurs", RadialBlurT},
+        {"ray", QT_TRANSLATE_NOOP("Effects", "Ray"), "Video Transitions/Lights & Blurs", Ray},
+        {"solarizeTransition", QT_TRANSLATE_NOOP("Effects", "Solarize"), "Video Transitions/Lights & Blurs", SolarizeT},
+        {"stripe", QT_TRANSLATE_NOOP("Effects", "Stripe"), "Video Transitions/Lights & Blurs", Stripe},
+        {"zoomBlurTransition", QT_TRANSLATE_NOOP("Effects", "Zoom Blur"), "Video Transitions/Lights & Blurs", ZoomBlurT},
+        {"blockMotion", QT_TRANSLATE_NOOP("Effects", "Block Motion"), "Video Transitions/Motion", BlockMotion},
+        {"flipMotion", QT_TRANSLATE_NOOP("Effects", "Flip Motion"), "Video Transitions/Motion", FlipMotion},
+        {"foldMotion", QT_TRANSLATE_NOOP("Effects", "Fold Motion"), "Video Transitions/Motion", FoldMotion},
+        {"popMotion", QT_TRANSLATE_NOOP("Effects", "Pop Motion"), "Video Transitions/Motion", PopMotion},
+        {"pullMotion", QT_TRANSLATE_NOOP("Effects", "Pull Motion"), "Video Transitions/Motion", PullMotion},
+        {"spinMotion", QT_TRANSLATE_NOOP("Effects", "Spin Motion"), "Video Transitions/Motion", SpinMotion},
+        {"springMotion", QT_TRANSLATE_NOOP("Effects", "Spring Motion"), "Video Transitions/Motion", SpringMotion},
+        {"travelMotion", QT_TRANSLATE_NOOP("Effects", "Travel Motion"), "Video Transitions/Motion", TravelMotion},
+        {"roll3D", QT_TRANSLATE_NOOP("Effects", "3D Roll"), "Video Transitions/Slide", Roll3D},
+        {"filmRoll", QT_TRANSLATE_NOOP("Effects", "Film Roll"), "Video Transitions/Slide", FilmRoll},
+        {"pushModern", QT_TRANSLATE_NOOP("Effects", "Push"), "Video Transitions/Slide", PushM},
+        {"rollTransition", QT_TRANSLATE_NOOP("Effects", "Roll"), "Video Transitions/Slide", RollT},
+        {"slideModern", QT_TRANSLATE_NOOP("Effects", "Slide"), "Video Transitions/Slide", SlideM},
+        {"splitModern", QT_TRANSLATE_NOOP("Effects", "Split"), "Video Transitions/Slide", SplitM},
+        {"stretchTransition", QT_TRANSLATE_NOOP("Effects", "Stretch"), "Video Transitions/Slide", Stretch},
+        {"whipModern", QT_TRANSLATE_NOOP("Effects", "Whip"), "Video Transitions/Slide", WhipM},
+        {"spin3D", QT_TRANSLATE_NOOP("Effects", "3D Spin"), "Video Transitions/Transformers", Spin3D},
+        {"spinback3D", QT_TRANSLATE_NOOP("Effects", "3D Spinback"), "Video Transitions/Transformers", Spinback3D},
+        {"frameTransition", QT_TRANSLATE_NOOP("Effects", "Frame"), "Video Transitions/Transformers", FrameT},
+        {"louver", QT_TRANSLATE_NOOP("Effects", "Louver"), "Video Transitions/Transformers", Louver},
+        {"mirrorTransition", QT_TRANSLATE_NOOP("Effects", "Mirror"), "Video Transitions/Transformers", MirrorT},
+        {"slice", QT_TRANSLATE_NOOP("Effects", "Slice"), "Video Transitions/Transformers", SliceT},
+        {"waveTransition", QT_TRANSLATE_NOOP("Effects", "Wave"), "Video Transitions/Transformers", WaveT},
+        {"linearWipeModern", QT_TRANSLATE_NOOP("Effects", "Linear Wipe"), "Video Transitions/Wipe", LinearWipeM},
+        {"neonWipe", QT_TRANSLATE_NOOP("Effects", "Neon Wipe"), "Video Transitions/Wipe", NeonWipe},
+        {"panelWipe", QT_TRANSLATE_NOOP("Effects", "Panel Wipe"), "Video Transitions/Wipe", PanelWipe},
+        {"plateauWipe", QT_TRANSLATE_NOOP("Effects", "Plateau Wipe"), "Video Transitions/Wipe", PlateauWipe},
+        {"radialWipeModern", QT_TRANSLATE_NOOP("Effects", "Radial Wipe"), "Video Transitions/Wipe", RadialWipeM},
+        {"softWipe", QT_TRANSLATE_NOOP("Effects", "Soft Wipe"), "Video Transitions/Wipe", SoftWipe},
+        {"starWipe", QT_TRANSLATE_NOOP("Effects", "Star Wipe"), "Video Transitions/Wipe", StarWipe},
+        {"stretchWipe", QT_TRANSLATE_NOOP("Effects", "Stretch Wipe"), "Video Transitions/Wipe", StretchWipe},
+        {"motionCamera", QT_TRANSLATE_NOOP("Effects", "Motion Camera"), "Video Transitions/Smart Tools", MotionCamera},
+        {"motionTween", QT_TRANSLATE_NOOP("Effects", "Motion Tween"), "Video Transitions/Smart Tools", MotionTween},
+        {"shapeDissolve", QT_TRANSLATE_NOOP("Effects", "Shape Dissolve"), "Video Transitions/Smart Tools", ShapeDissolve},
+        {"shapeFlow", QT_TRANSLATE_NOOP("Effects", "Shape Flow"), "Video Transitions/Smart Tools", ShapeFlow},
         // Before Wipe had a direction setting these were transitions of
         // their own; old projects still open with them.
         {"wipeLeft", QT_TRANSLATE_NOOP("Effects", "Wipe Left"), "Video Transitions/Wipe", Wipe, true, false},
@@ -162,11 +241,346 @@ QVariantList centerSettings()
 
 }
 
+// ---- The modern transitions' settings ---------------------------------------------------
+//
+// One table both builds the settings Effect Controls shows and reads them
+// into Params, so the two never drift. Each setting lands in a field of
+// Params, multiplied by its scale.
+
+namespace {
+
+enum Target { TA, TB, TC, TD, TE, TF, TAngle, TColor1, TColor2, TSeed, TDir, TCenterX, TCenterY, TEasing };
+
+struct Spec {
+    const char *key;
+    const char *label;
+    char kind;          // n number, c choice, k color
+    double value;       // default (a color's default is in `color`)
+    double min, max;
+    const char *suffix;
+    Target target;
+    double scale = 1;
+    QStringList choices = {};
+    const char *color = nullptr;
+};
+
+QStringList fourSides() { return {tr("From Left"), tr("From Right"), tr("From Top"), tr("From Bottom")}; }
+QStringList eightSides()
+{
+    return {tr("From Left"), tr("From Right"), tr("From Top"), tr("From Bottom"), tr("From Top Left"),
+            tr("From Top Right"), tr("From Bottom Left"), tr("From Bottom Right")};
+}
+QStringList twoAxes() { return {tr("Horizontal"), tr("Vertical")}; }
+QStringList easings() { return {tr("Linear"), tr("Ease In"), tr("Ease Out"), tr("Ease In and Out")}; }
+constexpr double kRad = M_PI / 180;
+
+Spec angleSpec(double value) { return {"angle", QT_TRANSLATE_NOOP("Effects", "Angle"), 'n', value, -360, 360, "°", TAngle}; }
+Spec centerXSpec(double value = 50) { return {"centerX", QT_TRANSLATE_NOOP("Effects", "Center X"), 'n', value, 0, 100, "%", TCenterX, 0.01}; }
+Spec centerYSpec(double value = 50) { return {"centerY", QT_TRANSLATE_NOOP("Effects", "Center Y"), 'n', value, 0, 100, "%", TCenterY, 0.01}; }
+Spec seedSpec() { return {"seed", QT_TRANSLATE_NOOP("Effects", "Random Seed"), 'n', 0, 0, 9999, "", TSeed}; }
+Spec colorSpec(const char *key, const char *label, const char *value, Target target = TColor1)
+{
+    Spec spec{key, label, 'k', 0, 0, 0, "", target};
+    spec.color = value;
+    return spec;
+}
+Spec choiceSpec(const char *key, const char *label, const QStringList &choices, Target target, double value = 0)
+{
+    return {key, label, 'c', value, 0, double(choices.size() - 1), "", target, 1, choices};
+}
+Spec amount(const char *key, const char *label, double value, Target target, double scale = 0.01, double max = 200)
+{
+    return {key, label, 'n', value, 0, max, "%", target, scale};
+}
+
+// Every modern kind's settings, in Effect Controls' order; Easing comes last.
+QVector<Spec> modernSpecs(int kind)
+{
+    using T = QVector<Spec>;
+    const auto L = [](const char *text) { return text; };
+    switch (kind) {
+    case BlurDissolve: return T{amount("blur", L(QT_TRANSLATE_NOOP("Effects", "Blur Amount")), 100, TA)};
+    case DipToColor:
+        return T{colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Color"), "#000000"),
+                 amount("blur", QT_TRANSLATE_NOOP("Effects", "Blur Amount"), 0, TA)};
+    case LumaFade:
+        return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), {tr("Light to Dark"), tr("Dark to Light")}, TB),
+                 amount("softness", QT_TRANSLATE_NOOP("Effects", "Softness"), 20, TA, 0.01, 100)};
+    case BurnAlpha:
+        return T{amount("scale", QT_TRANSLATE_NOOP("Effects", "Pattern Scale"), 30, TA, 1, 100),
+                 amount("edge", QT_TRANSLATE_NOOP("Effects", "Edge Width"), 10, TB, 0.01, 100),
+                 colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Edge Color"), "#ff7a1a"), seedSpec()};
+    case MosaicT: return T{amount("tile", QT_TRANSLATE_NOOP("Effects", "Tile Size"), 20, TA, 0.01, 100), seedSpec()};
+    case DirectionalBlurT: return T{angleSpec(0), amount("amount", QT_TRANSLATE_NOOP("Effects", "Blur Amount"), 100, TA)};
+    case RadialBlurT:
+        return T{{"amount", QT_TRANSLATE_NOOP("Effects", "Blur Angle"), 'n', 60, 0, 720, "°", TA, kRad}, centerXSpec(), centerYSpec()};
+    case ZoomBlurT: case CrossZoomT:
+        return T{amount("amount", QT_TRANSLATE_NOOP("Effects", "Blur Amount"), 100, TA), centerXSpec(), centerYSpec()};
+    case Flash:
+        return T{colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Color"), "#ffffff"),
+                 amount("brightness", QT_TRANSLATE_NOOP("Effects", "Brightness"), 100, TA)};
+    case GlowT:
+        return T{amount("intensity", QT_TRANSLATE_NOOP("Effects", "Intensity"), 100, TA),
+                 amount("threshold", QT_TRANSLATE_NOOP("Effects", "Threshold"), 50, TB, 0.01, 100),
+                 amount("radius", QT_TRANSLATE_NOOP("Effects", "Radius"), 50, TC)};
+    case LensBlurT:
+        return T{amount("amount", QT_TRANSLATE_NOOP("Effects", "Blur Amount"), 100, TA),
+                 choiceSpec("bokeh", QT_TRANSLATE_NOOP("Effects", "Bokeh Shape"),
+                            {tr("Circle"), tr("Triangle"), tr("Square"), tr("Pentagon"), tr("Hexagon"), tr("Octagon")}, TB),
+                 amount("highlights", QT_TRANSLATE_NOOP("Effects", "Highlight Boost"), 50, TC),
+                 {"angle", QT_TRANSLATE_NOOP("Effects", "Iris Rotation"), 'n', 0, -360, 360, "°", TAngle}};
+    case LightSweep:
+        return T{angleSpec(30), amount("width", QT_TRANSLATE_NOOP("Effects", "Width"), 20, TA, 0.01, 100),
+                 colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Color"), "#fff4dc"),
+                 amount("intensity", QT_TRANSLATE_NOOP("Effects", "Intensity"), 100, TB)};
+    case Phosphor:
+        return T{amount("glow", QT_TRANSLATE_NOOP("Effects", "Glow"), 100, TA),
+                 amount("trails", QT_TRANSLATE_NOOP("Effects", "Trails"), 50, TB, 0.01, 100)};
+    case SolarizeT:
+        return T{amount("amount", QT_TRANSLATE_NOOP("Effects", "Amount"), 100, TA, 0.01, 100),
+                 amount("threshold", QT_TRANSLATE_NOOP("Effects", "Threshold"), 50, TB, 0.01, 100)};
+    case Stripe:
+        return T{{"stripes", QT_TRANSLATE_NOOP("Effects", "Stripes"), 'n', 8, 1, 64, "", TA}, angleSpec(90),
+                 colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Color"), "#ffffff"),
+                 amount("intensity", QT_TRANSLATE_NOOP("Effects", "Intensity"), 100, TB), seedSpec()};
+    case Ray:
+        return T{amount("intensity", QT_TRANSLATE_NOOP("Effects", "Intensity"), 100, TA),
+                 {"rays", QT_TRANSLATE_NOOP("Effects", "Rays"), 'n', 24, 1, 128, "", TB},
+                 colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Color"), "#fff2d0"), centerXSpec(), centerYSpec()};
+    case Flare:
+        return T{amount("intensity", QT_TRANSLATE_NOOP("Effects", "Intensity"), 100, TA),
+                 colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Color"), "#ffd8a0"), centerXSpec(20), centerYSpec(30)};
+    case ChromaLeaks: return T{amount("amount", QT_TRANSLATE_NOOP("Effects", "Amount"), 100, TA), seedSpec()};
+    case LightLeak:
+        return T{amount("amount", QT_TRANSLATE_NOOP("Effects", "Amount"), 100, TA),
+                 colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Color"), "#ff8a30"), seedSpec()};
+    case BurnChroma:
+        return T{amount("scale", QT_TRANSLATE_NOOP("Effects", "Pattern Scale"), 30, TA, 1, 100),
+                 amount("edge", QT_TRANSLATE_NOOP("Effects", "Edge Width"), 10, TB, 0.01, 100),
+                 amount("chroma", QT_TRANSLATE_NOOP("Effects", "Chromatic Distortion"), 50, TC, 0.04), seedSpec()};
+    case Chaos:
+        return T{amount("amount", QT_TRANSLATE_NOOP("Effects", "Amount"), 100, TA),
+                 {"blocks", QT_TRANSLATE_NOOP("Effects", "Blocks"), 'n', 16, 2, 100, "", TB}, seedSpec()};
+    case Earthquake:
+        return T{amount("strength", QT_TRANSLATE_NOOP("Effects", "Shake Strength"), 100, TA),
+                 {"speed", QT_TRANSLATE_NOOP("Effects", "Shake Speed"), 'n', 20, 1, 100, "", TB}, seedSpec()};
+    case FlickerT:
+        return T{{"flashes", QT_TRANSLATE_NOOP("Effects", "Flashes"), 'n', 6, 1, 40, "", TA},
+                 amount("distortion", QT_TRANSLATE_NOOP("Effects", "Distortion"), 30, TB),
+                 amount("color", QT_TRANSLATE_NOOP("Effects", "Color"), 30, TC, 0.01, 100), seedSpec()};
+    case Glass:
+        return T{{"blocks", QT_TRANSLATE_NOOP("Effects", "Blocks"), 'n', 8, 1, 64, "", TA},
+                 amount("refraction", QT_TRANSLATE_NOOP("Effects", "Refraction"), 50, TB), seedSpec()};
+    case Glitch:
+        return T{amount("amount", QT_TRANSLATE_NOOP("Effects", "Amount"), 100, TA),
+                 amount("split", QT_TRANSLATE_NOOP("Effects", "RGB Split"), 50, TB),
+                 {"tears", QT_TRANSLATE_NOOP("Effects", "Signal Tears"), 'n', 20, 0, 100, "", TC}, seedSpec()};
+    case Grunge:
+        return T{amount("scratches", QT_TRANSLATE_NOOP("Effects", "Scratches"), 50, TA, 0.01, 100),
+                 amount("dust", QT_TRANSLATE_NOOP("Effects", "Dust"), 50, TB, 0.01, 100),
+                 amount("strobe", QT_TRANSLATE_NOOP("Effects", "Strobe"), 50, TC, 0.01, 100), seedSpec()};
+    case Kaleidoscope:
+        return T{{"segments", QT_TRANSLATE_NOOP("Effects", "Segments"), 'n', 6, 2, 32, "", TA},
+                 {"rotation", QT_TRANSLATE_NOOP("Effects", "Rotation"), 'n', 180, -1440, 1440, "°", TB, kRad}, centerXSpec(), centerYSpec()};
+    case Liquid:
+        return T{amount("amount", QT_TRANSLATE_NOOP("Effects", "Amount"), 50, TA),
+                 amount("scale", QT_TRANSLATE_NOOP("Effects", "Scale"), 30, TB, 1, 100), seedSpec()};
+    case TvPower:
+        return T{colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Line Color"), "#e8f4ff"),
+                 amount("glow", QT_TRANSLATE_NOOP("Effects", "Glow"), 100, TA)};
+    case VhsDamage:
+        return T{amount("noise", QT_TRANSLATE_NOOP("Effects", "Noise"), 50, TA, 0.01, 100),
+                 amount("colorLoss", QT_TRANSLATE_NOOP("Effects", "Color Loss"), 50, TB, 0.01, 100),
+                 amount("slip", QT_TRANSLATE_NOOP("Effects", "Frame Slip"), 50, TC, 0.01, 100), seedSpec()};
+    case BlockMotion:
+        return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), sides(), TDir),
+                 amount("depth", QT_TRANSLATE_NOOP("Effects", "Depth"), 50, TA)};
+    case FlipMotion:
+        return T{choiceSpec("axis", QT_TRANSLATE_NOOP("Effects", "Flip"), twoAxes(), TB),
+                 amount("depth", QT_TRANSLATE_NOOP("Effects", "Depth"), 50, TA)};
+    case FoldMotion: return T{choiceSpec("axis", QT_TRANSLATE_NOOP("Effects", "Fold"), twoAxes(), TB)};
+    case PopMotion: return T{amount("overshoot", QT_TRANSLATE_NOOP("Effects", "Overshoot"), 30, TA)};
+    case PullMotion:
+        return T{amount("zoom", QT_TRANSLATE_NOOP("Effects", "Zoom"), 100, TA),
+                 amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 50, TB)};
+    case SpinMotion:
+        return T{{"turns", QT_TRANSLATE_NOOP("Effects", "Turns"), 'n', 1, 0.25, 8, "", TA},
+                 amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 50, TB),
+                 amount("zoom", QT_TRANSLATE_NOOP("Effects", "Zoom"), 50, TC)};
+    case SpringMotion:
+        return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), fourSides(), TDir),
+                 amount("bounce", QT_TRANSLATE_NOOP("Effects", "Bounciness"), 50, TA, 0.01, 100),
+                 {"frequency", QT_TRANSLATE_NOOP("Effects", "Bounces"), 'n', 3, 0.5, 10, "", TB}};
+    case TravelMotion:
+        return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), eightSides(), TDir),
+                 amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 50, TA)};
+    case Roll3D: return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), fourSides(), TDir)};
+    case FilmRoll:
+        return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), {tr("Up"), tr("Down")}, TDir),
+                 amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 50, TA),
+                 amount("line", QT_TRANSLATE_NOOP("Effects", "Frame Line"), 20, TB, 0.01, 100)};
+    case RollT: return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), {tr("Clockwise"), tr("Counterclockwise")}, TDir)};
+    case PushM: return T{angleSpec(180), amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 50, TA)};
+    case SlideM:
+        return T{angleSpec(180),
+                 choiceSpec("style", QT_TRANSLATE_NOOP("Effects", "Motion Style"), {tr("Linear"), tr("Eased"), tr("Bounce"), tr("Elastic")}, TE, 1),
+                 {"speed", QT_TRANSLATE_NOOP("Effects", "Speed"), 'n', 100, 100, 400, "%", TA, 0.01},
+                 amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 30, TB),
+                 amount("bounce", QT_TRANSLATE_NOOP("Effects", "Bounce"), 30, TC, 0.01, 100)};
+    case SplitM:
+        return T{{"sections", QT_TRANSLATE_NOOP("Effects", "Sections"), 'n', 2, 1, 32, "", TA},
+                 choiceSpec("axis", QT_TRANSLATE_NOOP("Effects", "Orientation"), twoAxes(), TB)};
+    case Stretch: case StretchWipe:
+        return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), fourSides(), TDir),
+                 amount("amount", QT_TRANSLATE_NOOP("Effects", "Stretch"), 50, TA)};
+    case WhipM: return T{angleSpec(180), amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 100, TA)};
+    case Spin3D:
+        return T{choiceSpec("axis", QT_TRANSLATE_NOOP("Effects", "Axis"), {tr("Vertical"), tr("Horizontal")}, TB),
+                 {"turns", QT_TRANSLATE_NOOP("Effects", "Turns"), 'n', 1, 1, 8, "", TC},
+                 amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 50, TA)};
+    case Spinback3D:
+        return T{choiceSpec("axis", QT_TRANSLATE_NOOP("Effects", "Axis"), {tr("Vertical"), tr("Horizontal")}, TB),
+                 amount("windup", QT_TRANSLATE_NOOP("Effects", "Wind-up"), 30, TC, 0.01, 100),
+                 amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 50, TA)};
+    case FrameT:
+        return T{{"width", QT_TRANSLATE_NOOP("Effects", "Border Width"), 'n', 3, 0, 25, "%", TA, 0.01},
+                 choiceSpec("style", QT_TRANSLATE_NOOP("Effects", "Animation"), {tr("Scale"), tr("Slide")}, TB),
+                 colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Border Color"), "#ffffff")};
+    case Louver:
+        return T{{"blades", QT_TRANSLATE_NOOP("Effects", "Blades"), 'n', 8, 1, 64, "", TA},
+                 choiceSpec("axis", QT_TRANSLATE_NOOP("Effects", "Orientation"), twoAxes(), TB)};
+    case MirrorT: return T{choiceSpec("axis", QT_TRANSLATE_NOOP("Effects", "Mirror Axis"), {tr("Vertical"), tr("Horizontal")}, TB)};
+    case SliceT:
+        return T{{"slices", QT_TRANSLATE_NOOP("Effects", "Slices"), 'n', 8, 1, 64, "", TA},
+                 amount("stagger", QT_TRANSLATE_NOOP("Effects", "Stagger"), 50, TB, 0.01, 100),
+                 choiceSpec("axis", QT_TRANSLATE_NOOP("Effects", "Orientation"), twoAxes(), TC),
+                 choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), {tr("Forward"), tr("Backward")}, TDir), seedSpec()};
+    case WaveT:
+        return T{amount("amplitude", QT_TRANSLATE_NOOP("Effects", "Amplitude"), 50, TA),
+                 {"frequency", QT_TRANSLATE_NOOP("Effects", "Frequency"), 'n', 4, 0.5, 40, "", TB},
+                 choiceSpec("axis", QT_TRANSLATE_NOOP("Effects", "Orientation"), twoAxes(), TC)};
+    case LinearWipeM: return T{angleSpec(0), amount("feather", QT_TRANSLATE_NOOP("Effects", "Feather"), 5, TA, 0.01, 100)};
+    case NeonWipe:
+        return T{angleSpec(0), colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Edge Color"), "#19e6ff"),
+                 amount("glow", QT_TRANSLATE_NOOP("Effects", "Glow"), 50, TA),
+                 amount("width", QT_TRANSLATE_NOOP("Effects", "Edge Width"), 50, TB, 0.1)};
+    case PanelWipe:
+        return T{{"panels", QT_TRANSLATE_NOOP("Effects", "Panels"), 'n', 5, 1, 32, "", TA},
+                 choiceSpec("axis", QT_TRANSLATE_NOOP("Effects", "Orientation"), {tr("Vertical"), tr("Horizontal")}, TB),
+                 colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Glass Tint"), "#b0d8ff")};
+    case PlateauWipe: return T{{"tiles", QT_TRANSLATE_NOOP("Effects", "Tiles Across"), 'n', 6, 1, 40, "", TA}};
+    case RadialWipeM:
+        return T{{"sides", QT_TRANSLATE_NOOP("Effects", "Shape"), 'c', 0, 0, 5, "", TA, 1,
+                  {tr("Round"), tr("Triangle"), tr("Square"), tr("Pentagon"), tr("Hexagon"), tr("Octagon")}},
+                 amount("feather", QT_TRANSLATE_NOOP("Effects", "Feather"), 5, TB, 0.01, 100),
+                 {"angle", QT_TRANSLATE_NOOP("Effects", "Rotation"), 'n', 0, -360, 360, "°", TAngle}, centerXSpec(), centerYSpec()};
+    case SoftWipe: return T{angleSpec(0), amount("softness", QT_TRANSLATE_NOOP("Effects", "Softness"), 50, TA, 0.01, 100)};
+    case StarWipe:
+        return T{{"points", QT_TRANSLATE_NOOP("Effects", "Points"), 'n', 5, 3, 24, "", TA},
+                 amount("inner", QT_TRANSLATE_NOOP("Effects", "Inner Radius"), 45, TB, 0.01, 100),
+                 amount("feather", QT_TRANSLATE_NOOP("Effects", "Feather"), 2, TC, 0.01, 100),
+                 {"angle", QT_TRANSLATE_NOOP("Effects", "Rotation"), 'n', 0, -360, 360, "°", TAngle}, centerXSpec(), centerYSpec()};
+    case ShapeDissolve:
+        return T{choiceSpec("shape", QT_TRANSLATE_NOOP("Effects", "Shape"),
+                            {tr("Circle"), tr("Square"), tr("Diamond"), tr("Star"), tr("Hexagon"), tr("Triangle")}, TB),
+                 {"size", QT_TRANSLATE_NOOP("Effects", "Shapes Across"), 'n', 12, 1, 100, "", TA}, angleSpec(0),
+                 {"motion", QT_TRANSLATE_NOOP("Effects", "Rotation"), 'n', 90, -1440, 1440, "°", TC, kRad},
+                 amount("feather", QT_TRANSLATE_NOOP("Effects", "Feather"), 20, TD, 0.01, 100),
+                 amount("timing", QT_TRANSLATE_NOOP("Effects", "Timing Spread"), 60, TE, 0.01, 95)};
+    case ShapeFlow:
+        return T{choiceSpec("shape", QT_TRANSLATE_NOOP("Effects", "Shape"), {tr("Circle"), tr("Square"), tr("Diamond"), tr("Hexagon")}, TB),
+                 {"size", QT_TRANSLATE_NOOP("Effects", "Shapes Across"), 'n', 8, 1, 60, "", TA}, angleSpec(0),
+                 amount("flow", QT_TRANSLATE_NOOP("Effects", "Flow"), 60, TC, 0.01, 100),
+                 amount("lead", QT_TRANSLATE_NOOP("Effects", "Color Lead"), 25, TD, 0.01, 90),
+                 amount("timing", QT_TRANSLATE_NOOP("Effects", "Timing Spread"), 70, TE, 0.01, 95),
+                 colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Color"), "#ff5a36"), seedSpec()};
+    case MotionTween:
+        // The in-betweens come from the two clips' Motion (position, scale
+        // and rotation); these shape how A hands over to B.
+        return T{amount("crossfade", QT_TRANSLATE_NOOP("Effects", "Crossfade"), 40, TA, 0.01, 100)};
+    case MotionCamera:
+        return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), fourSides(), TDir),
+                 amount("zoom", QT_TRANSLATE_NOOP("Effects", "Zoom"), 60, TA),
+                 amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 50, TB)};
+    default: return {};
+    }
+}
+
+// Radial Wipe's and Lens Blur's shape menus as polygon sides (0 round).
+double sidesFor(int index)
+{
+    static const double sides[6] = {0, 3, 4, 5, 6, 8};
+    return sides[qBound(0, index, 5)];
+}
+
+QVariantMap specMap(const Spec &spec)
+{
+    const QString label = tr(spec.label);
+    if (spec.kind == 'k')
+        return color(spec.key, label, spec.color);
+    if (spec.kind == 'c')
+        return choice(spec.key, label, spec.choices, int(spec.value));
+    QVariantMap map = number(spec.key, label, spec.value, spec.min, spec.max, spec.suffix);
+    if (spec.max - spec.min <= 10) {
+        map["step"] = 0.05;
+        map["decimals"] = 2;
+    }
+    return map;
+}
+
+}
+
+bool isModern(const QString &type)
+{
+    const Info *info = find(type);
+    return info && info->video && info->kind >= BlurDissolve;
+}
+
+QVariantMap surprise(const QString &type, quint32 seed)
+{
+    // A new look per click: each setting picked at random near the range
+    // that looks good (around its default), centers kept in the middle
+    // area, colors bright, a new random seed and easing.
+    QVariantMap out;
+    const Info *info = find(type);
+    if (!info || !info->video || info->kind < BlurDissolve)
+        return out;
+    QRandomGenerator random(seed);
+    const auto between = [&](double a, double b) { return a + (b - a) * random.generateDouble(); };
+    for (const Spec &spec : modernSpecs(info->kind)) {
+        if (spec.kind == 'c') {
+            out.insert(spec.key, random.bounded(int(spec.choices.size())));
+        } else if (spec.kind == 'k') {
+            out.insert(spec.key, QColor::fromHsvF(float(random.generateDouble()), float(between(0.5, 1)), float(between(0.8, 1))).name());
+        } else if (spec.target == TSeed) {
+            out.insert(spec.key, random.bounded(int(spec.max) + 1));
+        } else if (spec.target == TCenterX || spec.target == TCenterY) {
+            out.insert(spec.key, std::round(between(25, 75)));
+        } else if (spec.target == TAngle) {
+            out.insert(spec.key, std::round(between(-180, 180)));
+        } else {
+            const double lo = spec.value > 0 ? std::max(spec.min, spec.value * 0.3) : spec.min;
+            const double hi = spec.value > 0 ? std::min(spec.max, spec.value * 2) : spec.min + (spec.max - spec.min) * 0.5;
+            const double v = between(lo, hi);
+            out.insert(spec.key, spec.max - spec.min > 20 ? std::round(v) : std::round(v * 100) / 100);
+        }
+    }
+    out.insert("easing", random.bounded(4));
+    return out;
+}
+
 QVariantList settingsFor(const QString &type)
 {
     const Info *info = find(type);
     if (!info || !info->video || info->kind == 0)
         return {};
+    if (info->kind >= BlurDissolve) {
+        QVariantList list;
+        for (const Spec &spec : modernSpecs(info->kind))
+            list.append(specMap(spec));
+        list.append(choice("easing", tr("Easing"), easings(), 3));
+        return list;
+    }
     const QVariantMap reverse = toggle("reverse", tr("Reverse"));
     switch (info->kind) {
     case Wipe:
@@ -322,6 +736,56 @@ Params paramsFor(const QString &type, const QVariantMap &settings, double progre
     case VrBlur: p.a = value("blur").toDouble(); break;
     default: break;
     }
+    if (p.kind >= BlurDissolve) {
+        p.reverse = false;
+        p.center = QPointF(0.5, 0.5);
+        p.direction = 0;
+        for (const Spec &spec : modernSpecs(p.kind)) {
+            const QVariant v = settings.value(spec.key);
+            if (spec.kind == 'k') {
+                QColor c(v.isValid() ? v.toString() : QString::fromLatin1(spec.color));
+                if (!c.isValid())
+                    c = QColor(spec.color);
+                (spec.target == TColor2 ? p.fill : p.borderColor) = c;
+                continue;
+            }
+            double x = v.isValid() ? v.toDouble() : spec.value;
+            if (spec.kind == 'n')
+                x = qBound(spec.min, x, spec.max);
+            if ((p.kind == RadialWipeM && spec.target == TA) || (p.kind == LensBlurT && spec.target == TB))
+                x = sidesFor(int(x));
+            x *= spec.scale;
+            switch (spec.target) {
+            case TA: p.a = x; break;
+            case TB: p.b = x; break;
+            case TC: p.c = x; break;
+            case TD: p.d = x; break;
+            case TE: p.e = x; break;
+            case TF: p.f = x; break;
+            case TAngle: p.angle = x; break;
+            case TSeed: p.seed = x; break;
+            case TDir: p.direction = int(x); break;
+            case TCenterX: p.center.setX(x); break;
+            case TCenterY: p.center.setY(x); break;
+            default: break;
+            }
+        }
+        if (p.kind == MotionTween) {
+            // Where A sits (its center, fractions of the frame), how far B's
+            // center is from it (frame heights), B's scale over A's (as a
+            // log) and its turn: put in by pairLayers() from the clips.
+            p.center = QPointF(settings.value("tweenCx", 0.5).toDouble(), settings.value("tweenCy", 0.5).toDouble());
+            p.d = settings.value("tweenDx").toDouble();
+            p.e = settings.value("tweenDy").toDouble();
+            p.f = settings.value("tweenScale").toDouble();
+            p.angle = settings.value("tweenRotation").toDouble();
+        }
+        const QVariant easing = settings.value("easing");
+        p.easing = easing.isValid() ? qBound(0, easing.toInt(), 3) : 3;
+        p.antiAlias = 1;
+        p.border = 0;
+        return p;
+    }
     if (p.kind == FlipOver) {
         p.fill = QColor(value("fill").toString());
         if (!p.fill.isValid())
@@ -351,7 +815,7 @@ Packed pack(const Params &p, QSizeF sequence, QSizeF output)
         flipX = d == 1 || d == 3;
         flipY = d == 2 || d == 3;
         break;
-    case Push: case Slide: case Whip: case CubeSpin:
+    case Push: case Slide: case Whip: case CubeSpin: case BlockMotion:
         flipX = d == 1;
         transpose = d >= 2;
         flipY = d == 3;
@@ -378,9 +842,12 @@ Packed pack(const Params &p, QSizeF sequence, QSizeF output)
     put(1, a, b, c, p.border * pixels);
     put(2, p.borderColor.redF(), p.borderColor.greenF(), p.borderColor.blueF(), p.borderColor.alphaF());
     put(3, transpose ? 1 : 0, flipX ? 1 : 0, flipY ? 1 : 0, d);
-    put(4, p.center.x(), p.center.y(), p.gradient.isNull() ? 0 : 1, 0);
+    put(4, p.center.x(), p.center.y(), p.gradient.isNull() ? 0 : 1, p.d);
     put(5, p.fill.redF(), p.fill.greenF(), p.fill.blueF(), p.fill.alphaF());
-    put(6, output.width(), output.height(), 0, 0);
+    put(6, output.width(), output.height(), p.e, p.f);
+    // Slot 7 is the renderer's; slot 8 the modern transitions' easing,
+    // angle (radians) and seed.
+    put(8, p.easing, p.angle * M_PI / 180, 0, p.seed);
     return u;
 }
 
@@ -466,6 +933,35 @@ inline float smoothstep(float e0, float e1, float x)
     return t * t * (3 - 2 * t);
 }
 
+// What transition_modern.glsl needs of GLSL on floats, with compound
+// assignment and negation on the vectors.
+inline float abs(float v) { return std::fabs(v); }
+inline float min(float a, float b) { return std::min(a, b); }
+inline float max(float a, float b) { return std::max(a, b); }
+inline float floor(float v) { return std::floor(v); }
+inline float sqrt(float v) { return std::sqrt(v); }
+inline float sin(float v) { return std::sin(v); }
+inline float cos(float v) { return std::cos(v); }
+inline float asin(float v) { return std::asin(v); }
+inline float exp(float v) { return std::exp(v); }
+inline float pow(float a, float b) { return std::pow(a, b); }
+inline float atan(float y, float x) { return std::atan2(y, x); }
+inline float step(float edge, float x) { return x < edge ? 0.0f : 1.0f; }
+inline float length(vec3 a) { return std::sqrt(dot(a, a)); }
+inline vec2 operator/(vec2 a, float s) { return {a.x / s, a.y / s}; }
+inline vec2 operator-(vec2 a) { return {-a.x, -a.y}; }
+inline vec3 operator-(vec3 a, float s) { return {a.x - s, a.y - s, a.z - s}; }
+inline vec3 operator-(float s, vec3 a) { return {s - a.x, s - a.y, s - a.z}; }
+inline vec4 operator-(vec4 a, vec4 b) { return {a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w}; }
+inline vec4 operator*(float s, vec4 a) { return a * s; }
+inline vec2 &operator+=(vec2 &a, vec2 b) { return a = a + b; }
+inline vec3 &operator+=(vec3 &a, vec3 b) { return a = a + b; }
+inline vec4 &operator+=(vec4 &a, vec4 b) { return a = a + b; }
+inline vec2 &operator*=(vec2 &a, float s) { return a = a * s; }
+inline vec2 mix(vec2 a, vec2 b, float t) { return a + (b - a) * t; }
+inline vec3 max(vec3 a, vec3 b) { return {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}; }
+inline vec3 clamp(vec3 v, vec3 lo, vec3 hi) { return {clamp(v.x, lo.x, hi.x), clamp(v.y, lo.y, hi.y), clamp(v.z, lo.z, hi.z)}; }
+
 constexpr float PI = 3.14159265359f;
 constexpr float BIG = 100000.0f;
 
@@ -498,7 +994,7 @@ struct Picture {
 struct Shader {
     const Packed &u;
     Picture t0, t1, t2;
-    vec4 timing, shape, borderColor, direction, center, fill, frame;
+    vec4 timing, shape, borderColor, direction, center, fill, frame, extra;
 
     Shader(const Packed &packed, const QImage &a, const QImage &b, const QImage &g)
         : u(packed), t0(a), t1(b), t2(g)
@@ -511,6 +1007,7 @@ struct Shader {
         center = slot(4);
         fill = slot(5);
         frame = slot(6);
+        extra = slot(8);
     }
 
     vec2 frameSize() const { return {frame.x, frame.y}; }
@@ -944,10 +1441,17 @@ struct Shader {
         return alpha > 0 ? vec4(pow(mixed / alpha, 1 / 2.2f) * alpha, alpha) : vec4(0.0f);
     }
 
+    // The modern transitions, the same lines the GPU runs.
+#define MT_CONST const
+#include "shaders/transition_modern.glsl"
+#undef MT_CONST
+
     vec4 main(vec2 p) const
     {
         const int kind = int(timing.x + 0.5f);
         const float t = clamp(timing.y, 0.0f, 1.0f);
+        if (kind >= 60)
+            return modern(kind, p, t);
         if (kind >= 50)
             return immersive(kind, p, t);
         if (kind >= 40)
@@ -1096,6 +1600,34 @@ Edge edgeAt(const TimelineState &state, const Clip &clip, double frame, bool hea
 
 }
 
+// Motion Tween's in-betweens: from the outgoing clip's Motion to the
+// incoming one's, each read at its own side of the cut.
+static QVariantMap withTween(const TimelineState &state, const Clip &a, const Clip &b, double frame, QVariantMap settings)
+{
+    struct Placement { double x = 0, y = 0, scale = 1, rotation = 0; };
+    auto placement = [&](const Clip &clip) {
+        Placement p;
+        const Effect *motion = clip.effect("motion");
+        if (!motion)
+            return p;
+        const double time = clip.sourceAt(qBound(double(clip.start), frame, double(clip.end() - 1)));
+        p.x = motion->param("x", time);
+        p.y = motion->param("y", time);
+        p.scale = std::max(0.001, motion->param("scale", time) / 100);
+        p.rotation = motion->param("rotation", time);
+        return p;
+    };
+    const Placement from = placement(a), to = placement(b);
+    const double w = std::max(1, state.width), h = std::max(1, state.height);
+    settings.insert("tweenCx", (w / 2 + from.x) / w);
+    settings.insert("tweenCy", (h / 2 + from.y) / h);
+    settings.insert("tweenDx", (to.x - from.x) / h);
+    settings.insert("tweenDy", (to.y - from.y) / h);
+    settings.insert("tweenScale", std::log(to.scale / from.scale));
+    settings.insert("tweenRotation", to.rotation - from.rotation);
+    return settings;
+}
+
 void pairLayers(const TimelineState &state, double frame, const QVector<QPair<int, int>> &starts, FrameLayers *out)
 {
     if (starts.isEmpty())
@@ -1144,6 +1676,8 @@ void pairLayers(const TimelineState &state, double frame, const QVector<QPair<in
         if (heads[k].active) {
             QVector<Layer> from;
             const Clip *before = heads[k].neighbor ? state.adjacentBefore(clip) : nullptr;
+            if (before && heads[k].type == QLatin1String("motionTween"))
+                heads[k].settings = withTween(state, *before, clip, frame, heads[k].settings);
             if (before && previous >= 0 && state.clips[previous].id == before->id) {
                 from = result.mid(previousStart);
                 result.resize(previousStart);

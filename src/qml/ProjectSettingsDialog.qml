@@ -271,6 +271,7 @@ PDialog {
                             }
                         }
                         DraftCheck { key: "colorManageLogRaw"; text: qsTr("Color Manage Auto Detected Log and Raw Media") }
+                        DraftCheck { key: "colorManagementOff"; text: qsTr("Color Management Off (pass every file's values through as they are)") }
                         DraftCheck { key: "colorSpaceAwareEffects"; text: qsTr("Enable Color Space Aware Effects") }
                     }
                     Hint {

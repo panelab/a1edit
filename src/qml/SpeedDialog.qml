@@ -30,7 +30,8 @@ PDialog {
         reverseBox.checked = clip.reverse === true
         pitchBox.checked = clip.maintainPitch === true
         qualityBox.currentIndex = [2, 1, 0][clip.stretchQuality || 0]
-        modeBox.currentIndex = clip.stretchMode || 0
+        modeBox.currentIndex = [1, 2, 3, 0][clip.stretchMode || 0]
+        pitchField.value = timeline.clipPitch(selection)
         open()
     }
     GridLayout {
@@ -64,7 +65,20 @@ PDialog {
             objectName: "stretchMode"
             Layout.fillWidth: true
             enabled: pitchBox.checked && qualityBox.currentIndex < 2
-            model: [qsTr("Polyphonic"), qsTr("Monophonic"), qsTr("Percussive")]
+            // Automatic (Premiere 27) goes by Audio Auto-Tagging: dialogue
+            // stretches Monophonic, music and the rest Polyphonic.
+            model: [qsTr("Automatic"), qsTr("Polyphonic"), qsTr("Monophonic"), qsTr("Percussive")]
+        }
+        // Premiere 27: shift the pitch while stretching (a Pitch Shifter
+        // on the clips' audio).
+        Text { text: qsTr("Pitch:"); color: Style.text; font.pixelSize: Style.body; renderType: Text.NativeRendering; enabled: dialog.paths.length === 0; opacity: enabled ? 1 : 0.5 }
+        HotNumber {
+            id: pitchField
+            objectName: "speedPitch"
+            Layout.fillWidth: true
+            enabled: dialog.paths.length === 0
+            from: -24; to: 24; step: 1; decimals: 0; suffix: qsTr(" semitones")
+            onEdited: (v) => value = v
         }
         Item { width: 1 }
         PCheckBox { id: rippleBox; text: qsTr("Ripple Edit, Shifting Trailing Clips"); enabled: dialog.paths.length === 0 }
@@ -83,7 +97,8 @@ PDialog {
                 timeline.setSpeed(dialog.ids, Number(speedField.text) / 100, reverseBox.checked, rippleBox.checked)
                 timeline.setClipValue(dialog.ids, "maintainPitch", pitchBox.checked)
                 timeline.setClipValue(dialog.ids, "stretchQuality", [2, 1, 0][qualityBox.currentIndex])
-                timeline.setClipValue(dialog.ids, "stretchMode", modeBox.currentIndex)
+                timeline.setClipValue(dialog.ids, "stretchMode", [3, 0, 1, 2][modeBox.currentIndex])
+                timeline.setClipPitch(dialog.ids, pitchField.value)
                 dialog.close()
             }
         }

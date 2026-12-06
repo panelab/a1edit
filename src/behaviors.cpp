@@ -26,6 +26,38 @@ QVector<ParamDef> timing(double length, int edge)
 
 double clamp01(double t) { return std::clamp(t, 0.0, 1.0); }
 
+// 0 Linear, 1 Ease In, 2 Ease Out, 3 Ease In-Out.
+double easeBy(int easing, double t)
+{
+    t = clamp01(t);
+    switch (easing) {
+    case 1: return t * t * t;
+    case 2: return 1 - std::pow(1 - t, 3);
+    case 3: return t < 0.5 ? 4 * t * t * t : 1 - std::pow(-2 * t + 2, 3) / 2;
+    default: return t;
+    }
+}
+
+// Smooth value noise in -1..1 along x, one curve per `seed`: the same
+// inputs always give the same value, so scrubbing and export agree.
+double hashUnit(quint32 x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352dU;
+    x ^= x >> 15;
+    x *= 0x846ca68bU;
+    x ^= x >> 16;
+    return double(x) / 4294967295.0 * 2 - 1;
+}
+double smoothNoise(double x, quint32 seed)
+{
+    const double i = std::floor(x), f = x - i;
+    const quint32 n = quint32(qint64(i)) * 374761393U + seed * 668265263U;
+    const double a = hashUnit(n), b = hashUnit(n + 374761393U);
+    const double u = f * f * (3 - 2 * f);
+    return a + (b - a) * u;
+}
+
 }
 
 double easeOutCubic(double t)
@@ -85,11 +117,12 @@ bool handles(const QString &type) { return type.startsWith(QLatin1String("behavi
 QVector<EffectDef> definitions()
 {
     QVector<EffectDef> d;
-    auto add = [&](const QString &type, const QString &name, QVector<ParamDef> params, double length = 0.6, int edge = 0) {
+    auto add = [&](const QString &type, const QString &name, QVector<ParamDef> params, double length = 0.6, int edge = 0,
+                   const QString &category = kCategory) {
         EffectDef def;
         def.type = type;
         def.name = name;
-        def.category = kCategory;
+        def.category = category;
         def.params = timing(length, edge) + params;
         d.append(def);
     };
@@ -103,7 +136,7 @@ QVector<EffectDef> definitions()
         {{"height", tr("Drop Height"), 500, 0, 20000, 1, 0, " px", {}, false},
          {"bounces", tr("Bounces"), 3, 0, 8, 1, 0, "", {}, false}}, 1.2);
     add("behaviorSpin", tr("Spin"),
-        {{"speed", tr("Speed"), 180, -36000, 36000, 1, 0, "°/s", {}, false}}, 2.0);
+        {{"speed", tr("Speed"), 180, -36000, 36000, 1, 0, "°/s", {}, false}}, 2.0, 0, QStringLiteral("Video Effects/Transform"));
     add("behaviorOscillate", tr("Oscillate"),
         {{"property", tr("Property"), 0, 0, 3, 1, 0, "", {tr("Position X"), tr("Position Y"), tr("Rotation"), tr("Scale")}, false},
          {"amplitude", tr("Amplitude"), 30, 0, 20000, 0.5, 1, "", {}, false},
@@ -113,6 +146,31 @@ QVector<EffectDef> definitions()
          {"speed", tr("Speed"), 900, 0, 100000, 1, 0, " px/s", {}, false},
          {"gravity", tr("Gravity"), 1500, -100000, 100000, 1, 0, " px/s²", {}, false},
          {"spin", tr("Spin"), 0, -36000, 36000, 1, 0, "°/s", {}, false}}, 1.5);
+    // Premiere 27's animation effects in Transform: the same timed blocks.
+    const QString transform = QStringLiteral("Video Effects/Transform");
+    const QStringList eases{tr("Linear"), tr("Ease In"), tr("Ease Out"), tr("Ease In-Out")};
+    add("behaviorShrink", tr("Shrink"),
+        {{"amount", tr("End Scale"), 0, 0, 1000, 1, 0, " %", {}, false},
+         {"easing", tr("Easing"), 3, 0, 3, 1, 0, "", eases, false}}, 0.6, 1, transform);
+    add("behaviorGrow", tr("Grow"),
+        {{"amount", tr("Start Scale"), 0, 0, 1000, 1, 0, " %", {}, false},
+         {"easing", tr("Easing"), 2, 0, 3, 1, 0, "", eases, false}}, 0.6, 0, transform);
+    add("behaviorMove", tr("Move"),
+        {{"fromX", tr("From X Offset"), -400, -20000, 20000, 1, 0, " px", {}, false},
+         {"fromY", tr("From Y Offset"), 0, -20000, 20000, 1, 0, " px", {}, false},
+         {"easing", tr("Easing"), 3, 0, 3, 1, 0, "", eases, false}}, 1.0, 0, transform);
+    add("behaviorWiggle", tr("Wiggle"),
+        {{"frequency", tr("Wiggles per Second"), 3, 0.1, 30, 0.1, 1, " /s", {}, false},
+         {"position", tr("Position Amount"), 20, 0, 2000, 1, 0, " px", {}, false},
+         {"rotation", tr("Rotation Amount"), 3, 0, 180, 0.5, 1, "°", {}, false},
+         {"scale", tr("Scale Amount"), 0, 0, 100, 0.5, 1, " %", {}, false},
+         {"seed", tr("Random Seed"), 0, 0, 1000, 1, 0, "", {}, false}}, 3.0, 0, transform);
+    add("behaviorCameraShake", tr("Camera Shake"),
+        {{"intensity", tr("Intensity"), 12, 0, 500, 0.5, 1, " px", {}, false},
+         {"frequency", tr("Frequency"), 6, 0.1, 60, 0.1, 1, " /s", {}, false},
+         {"rotation", tr("Rotation"), 1, 0, 45, 0.1, 1, "°", {}, false},
+         {"zoom", tr("Zoom to Hide Edges"), 1, 0, 1, 1, 0, "", {}, false},
+         {"seed", tr("Random Seed"), 0, 0, 1000, 1, 0, "", {}, false}}, 3.0, 0, transform);
     return d;
 }
 
@@ -173,6 +231,39 @@ Change evaluate(const Effect &effect, double seconds, double clipSeconds)
             case 1: c.offset.setY(wave); break;
             case 2: c.rotation = wave; break;
             default: c.scale = std::max(0.0, 1 + wave / 100); break;
+            }
+        }
+    } else if (type == "behaviorShrink" || type == "behaviorGrow") {
+        // Shrink runs from the layer's size to End Scale, Grow from Start
+        // Scale up to it, along the block.
+        const double k = easeBy(int(effect.param("easing", 0)), p);
+        const double amount = std::max(0.0, effect.param("amount", 0)) / 100;
+        c.scale = type == "behaviorShrink" ? 1 + (amount - 1) * k : amount + (1 - amount) * k;
+    } else if (type == "behaviorMove") {
+        const double k = easeBy(int(effect.param("easing", 0)), p);
+        c.offset = QPointF(effect.param("fromX", 0), effect.param("fromY", 0)) * (1 - k);
+    } else if (type == "behaviorWiggle" || type == "behaviorCameraShake") {
+        if (into > 0 && into < b.length) {
+            // Smooth noise per property, faded in and out over the block's
+            // ends so the layer never jumps.
+            const double envelope = std::min({1.0, into * 4, (b.length - into) * 4});
+            const double f = effect.param("frequency", 0) * into;
+            const quint32 seed = quint32(std::max(0.0, effect.param("seed", 0)));
+            if (type == "behaviorWiggle") {
+                const double amount = effect.param("position", 0) * envelope;
+                c.offset = QPointF(smoothNoise(f, seed * 4 + 1), smoothNoise(f, seed * 4 + 2)) * amount;
+                c.rotation = smoothNoise(f, seed * 4 + 3) * effect.param("rotation", 0) * envelope;
+                c.scale = std::max(0.0, 1 + smoothNoise(f, seed * 4 + 4) * effect.param("scale", 0) / 100 * envelope);
+            } else {
+                // Two octaves: a handheld drift and a faster jitter.
+                const double amount = effect.param("intensity", 0) * envelope;
+                auto shake = [&](quint32 n) { return smoothNoise(f, n) * 0.75 + smoothNoise(f * 3.1, n + 97) * 0.25; };
+                c.offset = QPointF(shake(seed * 4 + 1), shake(seed * 4 + 2)) * amount;
+                c.rotation = shake(seed * 4 + 3) * effect.param("rotation", 0) * envelope;
+                // Zoom in just enough that the edges stay out of frame
+                // (for a 1080-high frame).
+                if (effect.param("zoom", 0) >= 0.5)
+                    c.scale = 1 + (effect.param("intensity", 0) * 2.2 / 1080) + qDegreesToRadians(effect.param("rotation", 0)) * 0.9;
             }
         }
     } else if (type == "behaviorThrow") {

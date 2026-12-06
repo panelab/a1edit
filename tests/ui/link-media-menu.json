@@ -1,0 +1,17 @@
+[
+ { "wait": 600 },
+ { "eval": "Ui.transitionClipboard = { path: mediaPool.paths()[0], find: function find(item, name) { if (!item) return null; if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null } }" },
+ { "eval": "mediaPool.makeOffline([Ui.transitionClipboard.path]); linkDialog.open()" },
+ { "wait": 300 },
+ { "check": "linkDialog.visible && linkDialog.offline.length === 1 && linkDialog.missing === 0", "note": "Link Media lists the file made offline, not as missing" },
+ { "check": "(f => { const l = f(linkDialog.contentItem, 'linkMediaList'); return l && l.count === 1 })(Ui.transitionClipboard.find)", "note": "one row for it" },
+ { "eval": "(m => { m.picked = Ui.transitionClipboard.path; m.popup() })(linkDialog.rowMenu)" },
+ { "wait": 300 },
+ { "check": "(m => m && m.visible && m.count === 3 && m.picked === Ui.transitionClipboard.path)(linkDialog.rowMenu)", "note": "right-click opens Locate, Make Offline, Reset for that file" },
+ { "check": "(m => !m.itemAt(1).enabled && m.itemAt(2).enabled)(linkDialog.rowMenu)", "note": "an offline item can be Reset, not made offline again" },
+ { "eval": "(m => m.itemAt(2).triggered())(linkDialog.rowMenu)" },
+ { "wait": 300 },
+ { "check": "!mediaPool.isOffline(Ui.transitionClipboard.path) && linkDialog.offline.length === 0", "note": "Reset brings it back online" },
+ { "check": "prefs.mediaAutoRelink === true", "note": "automatic relink is on by default" },
+ { "key": "Escape" }
+]

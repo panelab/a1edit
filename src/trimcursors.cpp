@@ -8,6 +8,9 @@
 #include <QPixmap>
 #include <QQuickItem>
 #include <QScreen>
+#include <algorithm>
+#include <atomic>
+#include <cmath>
 
 namespace {
 
@@ -68,14 +71,21 @@ void bar(QPainter &p, qreal x, const QColor &color)
     p.drawLine(QPointF(x, 4), QPointF(x, 20));
 }
 
+std::atomic<int> sizePixels{24};
+int cacheGeneration = 0;
+
 QCursor make(const QString &kind, bool head)
 {
     const qreal dpr = qGuiApp->primaryScreen() ? qGuiApp->primaryScreen()->devicePixelRatio() : 1;
-    QPixmap pixmap(QSize(24, 24) * dpr);
+    // Drawn on a 24-unit grid, scaled to the desktop's cursor size.
+    const int size = sizePixels;
+    const qreal scale = size / 24.0;
+    QPixmap pixmap(QSize(size, size) * dpr);
     pixmap.setDevicePixelRatio(dpr);
     pixmap.fill(Qt::transparent);
     QPainter p(&pixmap);
     p.setRenderHint(QPainter::Antialiasing);
+    p.scale(scale, scale);
     const QColor red(0xe8, 0x3b, 0x3b), yellow(0xf2, 0xc9, 0x2c);
     // The tools' own pointers, as Premiere draws them: white with a dark
     // outline so they read on any clip colour.
@@ -189,10 +199,24 @@ QCursor make(const QString &kind, bool head)
         }
     }
     p.end();
-    return QCursor(pixmap, hot.x(), hot.y());
+    return QCursor(pixmap, int(std::lround(hot.x() * scale)), int(std::lround(hot.y() * scale)));
 }
 
 } // namespace
+
+void TrimCursors::setCursorSize(int pixels)
+{
+    pixels = std::clamp(pixels, 16, 128);
+    if (pixels == sizePixels)
+        return;
+    sizePixels = pixels;
+    ++cacheGeneration;
+}
+
+int TrimCursors::cursorSize()
+{
+    return sizePixels;
+}
 
 bool TrimCursors::save(const QString &kind, bool head, const QString &path) const
 {
@@ -204,6 +228,11 @@ void TrimCursors::apply(QQuickItem *item, const QString &kind, bool head) const
     if (!item)
         return;
     static QHash<QString, QCursor> cache;
+    static int generation = 0;
+    if (generation != cacheGeneration) {
+        cache.clear();
+        generation = cacheGeneration;
+    }
     const QString key = kind + (head ? "/head" : "/tail");
     auto it = cache.find(key);
     if (it == cache.end())

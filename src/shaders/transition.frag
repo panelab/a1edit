@@ -1,4 +1,5 @@
 #version 440
+#extension GL_GOOGLE_include_directive : enable
 
 // Two-sided transitions: the outgoing clip (t0) and the incoming one (t1),
 // each drawn alone into a picture the size of the frame, mixed here pixel by
@@ -22,6 +23,7 @@ layout(std140, binding = 0) uniform Tr {
     vec4 fill;        // rgba
     vec4 frame;       // width, height in pixels, HDR Graphics White in nits
     vec4 view;        // viewport x, y in target pixels, pictures upside down, composite in linear light (1 SDR, 2 PQ, 3 HLG)
+    vec4 extra;       // the modern transitions: easing, angle in radians, unused, seed
 };
 
 layout(binding = 1) uniform sampler2D t0; // outgoing
@@ -544,11 +546,17 @@ vec4 dissolve(int kind, vec2 p, float t)
     return alpha > 0.0 ? vec4(pow(mixed / alpha, vec3(1.0 / 2.2)) * alpha, alpha) : vec4(0.0);
 }
 
+#include "transition_modern.glsl"
+
 void main()
 {
     vec2 p = (vPos - view.xy) / max(frame.xy, vec2(1.0));
     int kind = int(timing.x + 0.5);
     float t = clamp(timing.y, 0.0, 1.0);
+    if (kind >= 60) {
+        fragColor = modern(kind, p, t);
+        return;
+    }
     if (kind >= 50) {
         fragColor = immersive(kind, p, t);
         return;

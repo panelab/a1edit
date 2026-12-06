@@ -1,4 +1,11 @@
 #include "timeline.h"
+#include "transitions.h"
+#include "fx_modern.h"
+#include "ofxhost.h"
+
+#include <QRandomGenerator>
+#include <QCache>
+#include "colorlut.h"
 
 #include <QElapsedTimer>
 #include <QSet>
@@ -12,6 +19,7 @@
 #include "maskshape.h"
 #include "masktracker.h"
 #include <QPointer>
+#include <QMutex>
 #include <QThread>
 #include "videodecoder.h"
 
@@ -27,6 +35,7 @@
 #include "mediainfo.h"
 #include "audiodecoder.h"
 #include "remix.h"
+#include "sequenceindex.h"
 #include "compositor.h"
 #include "parallel.h"
 #include "audiorack.h"
@@ -245,7 +254,8 @@ QHash<int, QByteArray> Timeline::roleNames() const
             {ClipMarkersRole, "clipMarkers"}, {SourceNameRole, "sourceName"},
             {LayoutRole, "layout"}, {ChannelModeRole, "channelMode"}, {SoundTypeRole, "soundType"},
             {FxStateRole, "fxState"}, {HoldRole, "holdAt"}, {InViewRole, "inView"},
-            {TransInLeadRole, "transInLead"}, {TransOutLeadRole, "transOutLead"}};
+            {TransInLeadRole, "transInLead"}, {TransOutLeadRole, "transOutLead"},
+            {ShortfallInRole, "shortfallIn"}, {ShortfallOutRole, "shortfallOut"}};
 }
 
 void Timeline::setViewRange(double from, double to, double minFrames, double wideFrames)
@@ -326,8 +336,22 @@ QHash<int, Timeline::Derived> Timeline::computeDerived() const
         const Clip &clip = clips[self];
         Derived d;
         const Clip *before = first(byEnd, clip.track, clip.start, clip.id);
+        const Clip *after = first(byStart, clip.track, clip.end(), clip.id);
         d.prev = before != nullptr;
-        d.next = first(byStart, clip.track, clip.end(), clip.id) != nullptr;
+        d.next = after != nullptr;
+        // Transitions short of media (as transitionShortfall()): the
+        // repeated frames the timeline stripes, worked out with the
+        // neighbours here rather than by every box after every edit.
+        const auto shortfall = [&](bool head, const Clip *outgoing, const Clip *incoming, qint64 &start, qint64 &end) {
+            const qint64 frames = qMin(head ? clip.transIn : clip.transOut, clip.duration);
+            if (!outgoing || !incoming || frames <= 0)
+                return;
+            const qint64 lead = ::transitionLead(clip, head);
+            start = qMax<qint64>(0, lead - m_state.roomBefore(*incoming));
+            end = qMax<qint64>(0, frames - lead - m_state.roomAfter(*outgoing));
+        };
+        shortfall(true, before, &clip, d.inStart, d.inEnd);
+        shortfall(false, &clip, after, d.outStart, d.outEnd);
         // A through edit at this clip's head: the cut Premiere marks with a dotted line.
         d.through = before && m_state.isThroughEdit(*before, clip);
         // Frames this clip has slipped against its linked partner from the
@@ -478,6 +502,14 @@ QVariant Timeline::data(const QModelIndex &index, int role) const
     case ThroughRole: return derived(clip.id).through;
     case SyncOffsetRole: return derived(clip.id).syncOffset;
     case DuplicatesRole: return derived(clip.id).duplicates;
+    case ShortfallInRole: {
+        const Derived &d = derived(clip.id);
+        return QVariantMap{{"start", d.inStart}, {"end", d.inEnd}};
+    }
+    case ShortfallOutRole: {
+        const Derived &d = derived(clip.id);
+        return QVariantMap{{"start", d.outStart}, {"end", d.outEnd}};
+    }
     case ClipMarkersRole: {
         QVariantList list;
         for (const Marker &marker : clip.markers) {
@@ -661,7 +693,8 @@ bool Timeline::samePlacement(const Clip &a, const Clip &b)
 {
     if (a.track != b.track || a.start != b.start || a.duration != b.duration || a.in != b.in || a.sourceUs != b.sourceUs
         || a.speed != b.speed || a.reverse != b.reverse || a.holdAt != b.holdAt || a.video != b.video || a.link != b.link
-        || a.transIn != b.transIn || a.transOut != b.transOut || a.sequenceId != b.sequenceId || a.kind != b.kind || a.path != b.path)
+        || a.transIn != b.transIn || a.transOut != b.transOut || a.sequenceId != b.sequenceId || a.kind != b.kind || a.path != b.path
+        || a.transInSettings != b.transInSettings || a.transOutSettings != b.transOutSettings)
         return false;
     // Time Remapping moves sourceAt and frameAt.
     const Param *ra = a.remap(), *rb = b.remap();
@@ -703,7 +736,10 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
         return;
     }
     const bool format = next.fpsNum != m_state.fpsNum || next.fpsDen != m_state.fpsDen || next.width != m_state.width
-                        || next.height != m_state.height;
+                        || next.height != m_state.height
+                        // a first HDR clip's color setup (and its undo)
+                        || next.settings.workingColorSpace != m_state.settings.workingColorSpace
+                        || next.settings.colorFromClip != m_state.settings.colorFromClip;
     const bool tracksDiffer = next.tracks != m_state.tracks || next.submixes != m_state.submixes;
 
     // Most edits (a value, a trim, a drag step) keep every clip in its row:
@@ -724,7 +760,8 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
     // An edit that leaves every clip where it was (a value, an effect, a
     // label) can't change neighbours, through edits or duplicates: the
     // derived pass was a third of each such edit on a 2,040-clip sequence.
-    bool placementChanged = tracksDiffer;
+    // A new frame rate changes every clip's room in its media too.
+    bool placementChanged = tracksDiffer || format;
 
     for (int row = m_state.clips.size() - 1; row >= 0; --row)
         if (!sameRows && !nextRows.contains(m_state.clips.at(row).id)) {
@@ -783,7 +820,8 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
         m_derived = std::move(fresh);
         m_applying = false;
         for (int row : moved)
-            emit dataChanged(index(row), index(row), {PrevRole, NextRole, ThroughRole, SyncOffsetRole, DuplicatesRole});
+            emit dataChanged(index(row), index(row), {PrevRole, NextRole, ThroughRole, SyncOffsetRole, DuplicatesRole,
+                                                           ShortfallInRole, ShortfallOutRole});
     }
 
     QSet<int> selection = m_selection;
@@ -829,6 +867,11 @@ bool Timeline::edit(const QString &label, Edit &&apply, const QString &mergeKey)
     apply(next);
     next.assignMarkerIds();
     next.applyRove(m_state);
+    if (next == m_state && !m_forceDuck)
+        return false;
+    if (!m_skipAutoDuck)
+        updateAutoDuck(next);
+    m_forceDuck = false;
     if (next == m_state)
         return false;
     m_undo.push(new StateCommand(this, m_active, m_state, next, label, mergeKey, m_gesture));
@@ -1114,6 +1157,60 @@ bool Timeline::remapMedia(const QHash<QString, QString> &moves, bool undoable)
     return true;
 }
 
+bool Timeline::lacksChannels(const Clip &clip, int channels)
+{
+    if (clip.video || clip.kind != "media")
+        return false;
+    if (channels <= 0)
+        return true;
+    if (clip.channels >= Clip::PairChannel)
+        return 2 * (clip.channels - Clip::PairChannel) + 2 > channels;
+    if (clip.channels >= Clip::PickChannel)
+        return clip.channels - Clip::PickChannel + 1 > channels;
+    if (clip.channels == Clip::Surround51)
+        return channels < 6;
+    // Right only and swapped need a second channel; stereo, left and the
+    // mono mix play from one.
+    return (clip.channels == 2 || clip.channels == 4) && channels < 2;
+}
+
+int Timeline::orphanedAudioClips(const QString &path, int channels) const
+{
+    int count = 0;
+    for (const SequenceEntry &entry : library())
+        for (const Clip &clip : entry.state.clips)
+            count += clip.path == path && lacksChannels(clip, channels) ? 1 : 0;
+    return count;
+}
+
+bool Timeline::remapMediaChannels(const QString &from, const QString &to, int channels, const QString &orphans)
+{
+    QVector<SequenceEntry> next = library();
+    bool changed = false;
+    for (SequenceEntry &entry : next) {
+        QSet<int> removed;
+        for (Clip &clip : entry.state.clips) {
+            if (clip.kind != "media" || clip.path != from)
+                continue;
+            if (lacksChannels(clip, channels)) {
+                if (orphans == "remove")
+                    removed.insert(clip.id);
+                else
+                    clip.enabled = false;
+            }
+            clip.path = to;
+            if (!clip.video)
+                clip.sourceChannels = channels;
+            changed = true;
+        }
+        if (!removed.isEmpty())
+            entry.state.remove(QList<int>(removed.cbegin(), removed.cend()), false);
+    }
+    if (!changed)
+        return false;
+    return editLibrary(tr("Link Media"), next, m_active);
+}
+
 void Timeline::updateSourceLength(const QString &path, qint64 durationUs)
 {
     QVector<SequenceEntry> next = library();
@@ -1387,6 +1484,145 @@ int Timeline::makeSubsequence()
     return sub.id;
 }
 
+namespace {
+// The clips under each range ([[start, end]...] or [{start, end}...]
+// frames, in the order given), cut at its edges by the sequence's own split
+// on a copy with every track open, laid end to end from 0. New ids and
+// links come from *nextId / *nextLink; *length is the total.
+QVector<Clip> rangePieces(const TimelineState &state, const QVariantList &ranges, qint64 *length, int *nextId, int *nextLink)
+{
+    QVector<Clip> out;
+    // The cutting copy holds only the clips under the range: the sequence
+    // without its clips, captions and markers, copied once.
+    TimelineState base = state;
+    base.clips.clear();
+    base.captions.clear();
+    base.markers.clear();
+    for (Track &track : base.tracks) {
+        track.locked = false;
+        track.frozen.clear();
+    }
+    qint64 cursor = 0;
+    for (const QVariant &v : ranges) {
+        const QVariantList r = v.toList();
+        const QVariantMap m = v.toMap();
+        const qint64 a = r.size() >= 2 ? r[0].toLongLong() : m.value("start").toLongLong();
+        const qint64 b = r.size() >= 2 ? r[1].toLongLong() : m.value("end").toLongLong();
+        if (b <= a)
+            continue;
+        TimelineState cut = base;
+        for (const Clip &clip : state.clips)
+            if (clip.start < b && clip.end() > a)
+                cut.clips.append(clip);
+        auto under = [&] {
+            QList<int> ids;
+            for (const Clip &clip : cut.clips)
+                if (clip.start < b && clip.end() > a)
+                    ids.append(clip.id);
+            return ids;
+        };
+        cut.split(under(), a);
+        cut.split(under(), b);
+        QHash<int, int> links;
+        for (const Clip &clip : std::as_const(cut.clips)) {
+            if (clip.start < a || clip.end() > b || clip.duration <= 0)
+                continue;
+            Clip copy = clip;
+            copy.id = (*nextId)++;
+            copy.start = cursor + clip.start - a;
+            copy.group = 0;
+            if (clip.link) {
+                auto it = links.find(clip.link);
+                if (it == links.end())
+                    it = links.insert(clip.link, (*nextLink)++);
+                copy.link = *it;
+            }
+            // No transition across a cut made here.
+            if (clip.start == a)
+                copy.transIn = 0;
+            if (clip.end() == b)
+                copy.transOut = 0;
+            out.append(copy);
+        }
+        cursor += b - a;
+    }
+    std::sort(out.begin(), out.end(), [](const Clip &x, const Clip &y) { return x.start != y.start ? x.start < y.start : x.track < y.track; });
+    *length = cursor;
+    return out;
+}
+}
+
+int Timeline::sequenceFromRanges(const QVariantList &ranges, const QString &name)
+{
+    SequenceEntry sub;
+    sub.id = m_nextSequence++;
+    sub.name = name.trimmed().isEmpty() ? activeName() + tr(" Paper Edit") : name.trimmed();
+    sub.state = TimelineState::makeDefault(0, 0);
+    for (const Track &track : m_state.tracks) {
+        Track fresh = track;
+        fresh.height = 0;
+        fresh.volumeAuto = Param();
+        fresh.panAuto = Param();
+        fresh.locked = false;
+        fresh.frozen.clear();
+        sub.state.tracks.append(fresh);
+    }
+    sub.state.setFormat(m_state.width, m_state.height, m_state.fpsNum, m_state.fpsDen);
+    sub.state.dropFrame = m_state.dropFrame;
+    sub.state.nextId = m_state.nextId;
+    sub.state.nextLink = m_state.nextLink;
+    qint64 length = 0;
+    sub.state.clips = rangePieces(m_state, ranges, &length, &sub.state.nextId, &sub.state.nextLink);
+    if (sub.state.clips.isEmpty()) {
+        --m_nextSequence;
+        emit message(tr("Nothing on the sequence under that selection."));
+        return 0;
+    }
+    QVector<SequenceEntry> next = library();
+    next.append(sub);
+    editLibrary(tr("Create Sequence from Paper Edit"), next, m_active);
+    emit message(tr("Made %1").arg(sub.name));
+    return sub.id;
+}
+
+int Timeline::copySequenceRanges(const QVariantList &ranges)
+{
+    int nextId = 1, nextLink = 1;
+    qint64 length = 0;
+    m_rangeClipboard = rangePieces(m_state, ranges, &length, &nextId, &nextLink);
+    m_rangeClipboardLength = m_rangeClipboard.isEmpty() ? 0 : length;
+    emit rangeClipboardChanged();
+    return int(m_rangeClipboard.size());
+}
+
+bool Timeline::pasteSequenceRanges(qint64 frame)
+{
+    if (m_rangeClipboard.isEmpty() || m_rangeClipboardLength <= 0)
+        return false;
+    frame = std::max<qint64>(0, frame);
+    return edit(tr("Paste Transcript Text"), [&](TimelineState &state) {
+        // Every track opens at the frame (locked ones stay as they are).
+        QSet<int> receivers;
+        for (int t = 0; t < state.tracks.size(); ++t)
+            receivers.insert(t);
+        state.openGap(frame, m_rangeClipboardLength, receivers);
+        QHash<int, int> links;
+        for (Clip copy : std::as_const(m_rangeClipboard)) {
+            if (!state.editable(copy.track))
+                continue;
+            copy.id = state.nextId++;
+            copy.start += frame;
+            if (copy.link) {
+                auto it = links.find(copy.link);
+                if (it == links.end())
+                    it = links.insert(copy.link, state.nextLink++);
+                copy.link = *it;
+            }
+            state.clips.append(copy);
+        }
+    });
+}
+
 qint64 Timeline::reverseMatchFrame(const QString &path, qint64 sourceFrame) const
 {
     // The sequence frame showing that source frame: the targeted video
@@ -1442,14 +1678,14 @@ QVariantList Timeline::tracks() const
                                 {"locked", t.locked}, {"volume", t.volume}, {"pan", t.pan}, {"height", t.height},
                                 {"surroundY", t.surroundY}, {"center", t.center}, {"lfe", t.lfe},
                                 {"routes", [&t] { QVariantList r; for (int v : t.routes) r.append(v); return r; }()},
-                                {"syncLock", t.syncLock}, {"keyframes", t.keyframes}, {"empty", [&] {
+                                {"syncLock", t.syncLock}, {"styleOmit", t.styleOmit}, {"keyframes", t.keyframes}, {"empty", [&] {
                                      for (const Clip &clip : m_state.clips)
                                          if (clip.track == track)
                                              return false;
                                      return true;
                                  }()},
                                 {"automation", t.automation}, {"output", t.output}, {"effectCount", int(t.effects.size())},
-                                {"safe", t.safe}, {"frozen", !t.frozen.isEmpty()},
+                                {"safe", t.safe}, {"frozen", !t.frozen.isEmpty()}, {"description", t.description},
                                 {"effectNames", [&t] {
                                      QStringList names;
                                      for (const Effect &e : t.effects)
@@ -1558,7 +1794,7 @@ int Timeline::addClipCaptions(int id, const QString &srt, const QString &kind)
     return count;
 }
 
-int Timeline::importSrt(const QString &path)
+int Timeline::importSrt(const QString &path, qint64 at)
 {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
@@ -1578,8 +1814,23 @@ int Timeline::importSrt(const QString &path)
             text = QString::fromUtf8(captionexport::write("srt", cues, m_state.fps(), false));
     }
     int count = 0;
+    qint64 shift = 0;
+    if (at >= 0) {
+        // The earliest cue (files aren't always in order).
+        static const QRegularExpression timing("(\\d+):(\\d+):(\\d+)[,.](\\d+)\\s*-->");
+        qint64 first = -1;
+        for (auto it = timing.globalMatch(text); it.hasNext();) {
+            const QRegularExpressionMatch m = it.next();
+            const qint64 ms = m.captured(1).toLongLong() * 3'600'000 + m.captured(2).toLongLong() * 60'000 + m.captured(3).toLongLong() * 1000
+                              + m.captured(4).leftJustified(3, '0').left(3).toLongLong();
+            const qint64 f = m_state.usToFrames(ms * 1000);
+            first = first < 0 ? f : std::min(first, f);
+        }
+        if (first >= 0)
+            shift = at - first;
+    }
     if (!text.isEmpty())
-        edit(tr("Import Captions"), [&](TimelineState &state) { count = state.addSrt(text); });
+        edit(tr("Import Captions"), [&](TimelineState &state) { count = state.addSrt(text, shift); });
     emit message(count ? tr("Imported %n caption(s).", "", count) : tr("%1 has no captions this can read.").arg(QFileInfo(path).fileName()));
     return count;
 }
@@ -1786,15 +2037,103 @@ QVariantList Timeline::clipSummaries() const
     return out;
 }
 
+QVariantMap Timeline::searchClips(const QString &needle, const QString &kind, int limit) const
+{
+    QVariantList clips, found;
+    const QString q = needle.trimmed();
+    if (!q.isEmpty() && limit > 0)
+        for (const Clip &clip : m_state.clips) {
+            if ((kind == "video" && !clip.video) || (kind == "audio" && clip.video))
+                continue;
+            if (clips.size() >= limit && found.size() >= limit)
+                break;
+            const QString name = clip.name.isEmpty() ? QFileInfo(clip.path).fileName() : clip.name;
+            if (clips.size() < limit && name.contains(q, Qt::CaseInsensitive))
+                clips.append(QVariantMap{{"id", clip.id}, {"name", name}, {"start", clip.start}, {"timecode", m_state.displayTime(clip.start)},
+                                         {"video", clip.video}, {"path", clip.path}, {"in", clip.in},
+                                         {"sourceDuration", qint64(qRound64(clip.duration * qAbs(clip.speed)))}});
+            if (found.size() < limit)
+                for (const Effect &effect : clip.effects) {
+                    const EffectDef *def = effects::find(effect.type);
+                    if (def && !def->name.isEmpty() && def->name.contains(q, Qt::CaseInsensitive)) {
+                        found.append(QVariantMap{{"id", clip.id}, {"name", def->name}, {"clip", name}, {"start", clip.start},
+                                                 {"timecode", m_state.displayTime(clip.start)}});
+                        break;
+                    }
+                }
+        }
+    return {{"clips", clips}, {"effects", found}};
+}
+
+static seqindex::Query indexQuery(const QVariantMap &m)
+{
+    return seqindex::parse(m);
+}
+
+QVector<seqindex::Row> Timeline::indexRows(int flashFrames) const
+{
+    auto offline = [this](const QString &path) { return m_pool && m_pool->isOffline(path); };
+    return seqindex::rows(m_state, offline, flashFrames);
+}
+
+QVariantMap Timeline::sequenceIndex(const QVariantMap &queryMap) const
+{
+    const seqindex::Query q = indexQuery(queryMap);
+    auto offline = [this](const QString &path) { return m_pool && m_pool->isOffline(path); };
+    const QVector<seqindex::Row> all = seqindex::rows(m_state, offline, q.flashFrames);
+    const QVector<seqindex::Row> shown = seqindex::query(all, q, m_state);
+    int flash = 0, offlineCount = 0;
+    for (const seqindex::Row &row : all) {
+        flash += row.flash;
+        offlineCount += row.offline;
+    }
+    QVariantList list;
+    list.reserve(shown.size());
+    for (seqindex::Row row : shown) {
+        seqindex::withText(row, m_state);
+        const int label = seqindex::shownLabel(row, q);
+        list.append(QVariantMap{{"id", row.id}, {"name", row.name}, {"track", row.track}, {"trackName", row.trackName},
+                                {"type", row.type}, {"label", label}, {"start", row.start}, {"end", row.end}, {"duration", row.duration},
+                                {"startText", row.startText}, {"endText", row.endText},
+                                {"durationText", row.durationText}, {"sourceInText", row.sourceInText},
+                                {"labelName", seqindex::cell(row, "label", q, m_state)}, {"effects", row.effects},
+                                {"effectsText", row.effectNames.join(", ")}, {"transition", row.transition},
+                                {"speedText", seqindex::cell(row, "speed", q, m_state)}, {"status", row.status()},
+                                {"flash", row.flash}});
+    }
+    return {{"rows", list}, {"total", int(all.size())}, {"flash", flash}, {"offline", offlineCount}};
+}
+
+bool Timeline::exportSequenceIndex(const QString &path, const QVariantMap &queryMap, const QStringList &columns, const QStringList &headers) const
+{
+    const seqindex::Query q = indexQuery(queryMap);
+    auto offline = [this](const QString &p) { return m_pool && m_pool->isOffline(p); };
+    const QVector<seqindex::Row> shown = seqindex::query(seqindex::rows(m_state, offline, q.flashFrames), q, m_state);
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+        return false;
+    file.write(seqindex::csv(shown, columns.isEmpty() ? seqindex::columnKeys() : columns, headers, q, m_state).toUtf8());
+    return file.commit();
+}
+
 QVariantList Timeline::markers() const
 {
+    // The display format's fingerprint: a frame's timecode text.
+    const QString format = m_state.displayTime(107892);
+    if (m_markersCached && m_markersKey.isSharedWith(m_state.markers) && format == m_markersFormat)
+        return m_markersCache;
     QVariantList list;
+    list.reserve(m_state.markers.size());
     for (const Marker &marker : m_state.markers)
         list.append(QVariantMap{{"id", marker.id}, {"frame", marker.frame}, {"duration", marker.duration}, {"name", marker.name},
                                 {"comment", marker.comment}, {"color", marker.color},
                                 {"type", marker.type.isEmpty() ? QStringLiteral("Comment") : marker.type},
                                 {"url", marker.url}, {"target", marker.target},
                                 {"timecode", m_state.displayTime(marker.frame)}});
+    m_markersKey = m_state.markers;
+    m_markersFormat = format;
+    m_markersCache = list;
+    m_markersCached = true;
     return list;
 }
 
@@ -2166,6 +2505,7 @@ QVariantList Timeline::placeMedia(const QString &path, qint64 frame, int track, 
         }
     }
     const bool wasEmpty = m_state.clips.isEmpty();
+    const QString spaceBefore = m_state.settings.workingColorSpace;
     QList<int> ids;
     // Set to Frame Size: the scale that fits the media in the frame, put on
     // the clip's Motion > Scale with the renderer's own fitting off.
@@ -2241,6 +2581,8 @@ QVariantList Timeline::placeMedia(const QString &path, qint64 frame, int track, 
         emit message(tr("Nothing was placed: the target tracks are locked."));
         return {};
     }
+    if (wasEmpty && m_state.settings.workingColorSpace != spaceBefore && !m_state.settings.colorFromClip.isEmpty())
+        emit colorSetupFromClip(m_state.settings.colorFromClip, m_state.settings.workingColorSpace);
     if (wasEmpty && m_prefs.mismatchWarning && m_state.formatSet && info.hasVideo && !info.isStill && info.width > 0
         && (info.width != m_state.width || info.height != m_state.height
             || (info.fpsNum > 0 && qint64(info.fpsNum) * m_state.fpsDen != qint64(m_state.fpsNum) * info.fpsDen)))
@@ -2635,6 +2977,32 @@ bool Timeline::trimClip(int id, bool head, qint64 delta, bool ripple)
     });
 }
 
+QVariantMap Timeline::rippleFollowers(int id, bool head) const
+{
+    QVariantMap followers;
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return followers;
+    QHash<int, qint64> before;
+    before.reserve(m_state.clips.size());
+    for (const Clip &c : m_state.clips)
+        before.insert(c.id, c.start);
+    // A frame each way: the edge may have no room to grow, or no room to shrink.
+    for (const qint64 delta : {qint64(head ? 1 : -1), qint64(head ? -1 : 1)}) {
+        TimelineState trial = m_state;
+        if (!m_linkedSelection)
+            if (Clip *c = trial.find(id))
+                c->link = 0;
+        if (!trial.trim(id, head, delta, true))
+            continue;
+        for (const Clip &c : std::as_const(trial.clips))
+            if (c.id != id && before.contains(c.id) && before.value(c.id) != c.start)
+                followers.insert(QString::number(c.id), true);
+        break;
+    }
+    return followers;
+}
+
 bool Timeline::trimAudioToSample(int id, bool head, double sourceSec)
 {
     const Clip *clip = m_state.find(id);
@@ -2673,6 +3041,20 @@ bool Timeline::trimAudioToSample(int id, bool head, double sourceSec)
 bool Timeline::rollEdit(int id, bool head, qint64 delta)
 {
     return edit(tr("Rolling Edit"), [&](TimelineState &state) { state.roll(id, head, delta); });
+}
+
+bool Timeline::rollTransitionCut(int id, bool head, qint64 delta)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || delta == 0)
+        return false;
+    // Keyed on the cut's other clip too, so the drag's steps merge though
+    // the clip's own start moves.
+    const Clip *other = head ? m_state.adjacentBefore(*clip) : m_state.adjacentAfter(*clip);
+    if (!other)
+        return false;
+    return edit(tr("Move Cut"), [&](TimelineState &state) { state.roll(id, head, delta); },
+                QString("rollCut:%1:%2").arg(qMin(id, other->id)).arg(qMax(id, other->id)));
 }
 
 bool Timeline::slipClips(const QVariantList &ids, qint64 delta)
@@ -3015,10 +3397,44 @@ bool Timeline::applyTransitionToClip(int id, qint64 frame, const QString &type, 
     const Clip *clip = m_state.find(id);
     if (!clip)
         return false;
-    const qint64 length = frames > 0 ? frames : qMax<qint64>(2, std::llround(m_state.fps()));
     const bool head = std::abs(clip->start - frame) <= std::abs(clip->end() - frame);
-    return edit(tr("Apply %1").arg(effects::transitionName(type)),
-                [&](TimelineState &state) { state.setTransition(id, head, length, type); });
+    // Dropped on a transition already there, it replaces it, keeping its
+    // duration (and its alignment, which belongs to the cut).
+    const qint64 existing = head ? clip->transIn : clip->transOut;
+    const qint64 length = existing > 0 ? existing : frames > 0 ? frames : qMax<qint64>(2, std::llround(m_state.fps()));
+    if (!edit(tr("Apply %1").arg(effects::transitionName(type)),
+              [&](TimelineState &state) { state.setTransition(id, head, length, type); }))
+        return false;
+    // Premiere's Insufficient Media warning: the clips run out of media
+    // under the transition, so its ends hold frames.
+    const QVariantMap handles = transitionHandles(id, head);
+    const qint64 repeated = handles.value("outgoing").toMap().value("repeated").toLongLong()
+                            + handles.value("incoming").toMap().value("repeated").toLongLong();
+    if (repeated > 0)
+        emit message(tr("Insufficient media: this transition repeats %n frame(s). Effect Controls shows where.", "", int(repeated)));
+    return true;
+}
+
+QVariantMap Timeline::transitionHandles(int id, bool head) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return {};
+    const qint64 frames = head ? clip->transIn : clip->transOut;
+    const Clip *other = head ? m_state.adjacentBefore(*clip) : m_state.adjacentAfter(*clip);
+    if (frames <= 0 || !other)
+        return {};
+    const Clip *outgoing = head ? other : clip, *incoming = head ? clip : other;
+    // Frames before the cut play the incoming clip early; after it, the
+    // outgoing clip late.
+    const qint64 lead = ::transitionLead(*clip, head);
+    auto side = [&](const Clip &c, qint64 needed, qint64 room) {
+        const qint64 available = qMin(needed, room);
+        return QVariantMap{{"name", c.name}, {"needed", needed}, {"available", available}, {"repeated", needed - available}};
+    };
+    return {{"frames", frames}, {"lead", lead},
+            {"outgoing", side(*outgoing, frames - lead, m_state.roomAfter(*outgoing))},
+            {"incoming", side(*incoming, lead, m_state.roomBefore(*incoming))}};
 }
 
 bool Timeline::setClipTransition(int id, bool head, qint64 frames, const QString &type)
@@ -3028,12 +3444,38 @@ bool Timeline::setClipTransition(int id, bool head, qint64 frames, const QString
                 frames > 0 ? QString("trans:%1:%2").arg(id).arg(head) : QString());
 }
 
+bool Timeline::setClipFades(const QVariantList &ids, bool head, qint64 frames, const QString &type)
+{
+    QList<int> list;
+    for (const QVariant &v : ids)
+        if (const Clip *clip = m_state.find(v.toInt()))
+            list.append(clip->id);
+    if (list.isEmpty())
+        return false;
+    std::sort(list.begin(), list.end());
+    QStringList key;
+    for (const int id : list)
+        key << QString::number(id);
+    return edit(frames > 0 ? tr("Fade Selected Clips") : tr("Clear Fades"), [&](TimelineState &state) {
+        for (const int id : list)
+            state.setTransition(id, head, frames, frames > 0 ? type : QString());
+    }, QString("fades:%1:%2").arg(head).arg(key.join(',')));
+}
+
 bool Timeline::setClipTransitionSetting(int id, bool head, const QString &key, const QVariant &value)
 {
     const QVariant plain = value.canConvert<QJSValue>() ? value.value<QJSValue>().toVariant() : value;
     return edit(tr("Transition Settings"),
                 [&](TimelineState &state) { state.setTransitionSetting(id, head, key, plain); },
                 QString("transSetting:%1:%2:%3").arg(id).arg(head).arg(key));
+}
+
+bool Timeline::setClipTransitionCenter(int id, bool head, double x, double y)
+{
+    return edit(tr("Transition Center"), [&](TimelineState &state) {
+        state.setTransitionSetting(id, head, "centerX", qBound(0.0, x, 100.0));
+        state.setTransitionSetting(id, head, "centerY", qBound(0.0, y, 100.0));
+    });
 }
 
 QVariantList Timeline::transitionSettings(const QString &type) const
@@ -3085,10 +3527,99 @@ QString Timeline::transitionPreview(int id, bool head, double at, bool actual) c
     return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64());
 }
 
+QImage Timeline::builtInPreview(const QString &type, bool transition, double at, QSize size)
+{
+    at = qBound(0.0, at, 1.0);
+    size = size.isValid() ? size.boundedTo(QSize(640, 360)) : QSize(192, 108);
+    if (transition) {
+        if (!transitions::find(type))
+            return {};
+        return transitions::preview(type, {}, at, transitions::letterPicture("A", QColor(52, 96, 160), size),
+                                    transitions::letterPicture("B", QColor(170, 70, 60), size));
+    }
+    const EffectDef *def = effects::find(type);
+    if (!def || !def->video)
+        return {};
+    // Color bars, two seconds long, for the animated ones, at four times
+    // the size so lengths in pixels read as they would on a frame.
+    TimelineState state = TimelineState::makeDefault();
+    state.width = size.width() * 4;
+    state.height = size.height() * 4;
+    const QList<int> ids = state.placeSynthetic("hdBars", 0, 0, -1, 60);
+    if (ids.isEmpty() || !state.addEffect(ids.first(), type))
+        return {};
+    Compositor compositor(RenderOptions{false});
+    return Compositor::flatten(compositor.layers(state, qRound(at * 59), 0.25), size);
+}
+
+QString Timeline::effectPreview(const QString &type, bool transition, int clipId, qint64 frame, double at) const
+{
+    const QSize size(192, 108);
+    at = qBound(0.0, at, 1.0);
+    // Built-in previews: a few frames per effect, so the hover animation
+    // loops from memory; bounded to about 6 MB of data URLs.
+    static QCache<QString, QString> cache(6 * 1024 * 1024);
+    const Clip *source = clipId > 0 ? m_state.find(clipId) : nullptr;
+    const QString key = QString("%1:%2:%3").arg(transition).arg(type).arg(qRound(at * 100));
+    if (!source)
+        if (const QString *hit = cache.object(key))
+            return *hit;
+    auto encode = [](const QImage &image) {
+        QByteArray png;
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        image.save(&buffer, "PNG");
+        return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64());
+    };
+    QImage image;
+    if (!source || !source->video) {
+        image = builtInPreview(type, transition, at, size);
+        if (image.isNull())
+            return {};
+    } else if (transition) {
+        if (!transitions::find(type))
+            return {};
+        Compositor compositor(RenderOptions{false});
+        const QImage from = Compositor::flatten(compositor.layers(scene(), qBound(source->start, frame, source->end() - 1),
+                                                                  double(size.width()) / qMax(1, m_state.width)), size);
+        image = transitions::preview(type, {}, at, from, transitions::letterPicture("B", QColor(170, 70, 60), size));
+    } else {
+        const EffectDef *def = effects::find(type);
+        if (!def || !def->video)
+            return {};
+        Compositor compositor(RenderOptions{false});
+        SequenceSet set = scene();
+        TimelineState &state = set.sequences[set.root];
+        if (!state.addEffect(clipId, type))
+            return {};
+        image = Compositor::flatten(compositor.layers(set, qBound(source->start, frame, source->end() - 1),
+                                                      double(size.width()) / qMax(1, state.width)), size);
+    }
+    const QString url = encode(image);
+    if (!source)
+        cache.insert(key, new QString(url), int(url.size() * 2));
+    return url;
+}
+
 qint64 Timeline::transitionLead(int id, bool head) const
 {
     const Clip *clip = m_state.find(id);
     return clip ? ::transitionLead(*clip, head) : 0;
+}
+
+QVariantMap Timeline::transitionShortfall(int id, bool head) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return {{"start", 0}, {"end", 0}};
+    const Clip *outgoing = head ? m_state.adjacentBefore(*clip) : clip;
+    const Clip *incoming = head ? clip : m_state.adjacentAfter(*clip);
+    if (!outgoing || !incoming)
+        return {{"start", 0}, {"end", 0}}; // a fade within the clip needs no handles
+    const qint64 frames = qMin(head ? clip->transIn : clip->transOut, clip->duration);
+    const qint64 lead = ::transitionLead(*clip, head);
+    return {{"start", qMax<qint64>(0, lead - m_state.roomBefore(*incoming))},
+            {"end", qMax<qint64>(0, frames - lead - m_state.roomAfter(*outgoing))}};
 }
 
 bool Timeline::removeTransitions()
@@ -3109,6 +3640,59 @@ bool Timeline::setSpeed(const QVariantList &ids, double speed, bool reverse, boo
     if (!done && !list.isEmpty())
         emit message(tr("The speed didn't change: titles have no speed, and a clip can't run past its media."));
     return done;
+}
+
+namespace {
+int pitchIndex(const Clip &clip)
+{
+    for (int i = 0; i < clip.effects.size(); ++i)
+        if (clip.effects[i].type == QLatin1String("pitch"))
+            return i;
+    return -1;
+}
+}
+
+bool Timeline::setClipPitch(const QVariantList &ids, double semitones)
+{
+    semitones = std::clamp(semitones, -24.0, 24.0);
+    QList<int> audio;
+    for (const int id : expand(idList(ids)))
+        if (const Clip *clip = m_state.find(id); clip && !clip->video && clip->kind != QLatin1String("transition"))
+            audio.append(id);
+    if (audio.isEmpty())
+        return false;
+    // Nothing to change: no shift asked and none there, or the same one.
+    if (std::all_of(audio.begin(), audio.end(), [&](int id) {
+            const Clip *c = m_state.find(id);
+            const int i = pitchIndex(*c);
+            return i < 0 ? std::abs(semitones) < 1e-9 : std::abs(c->effects[i].param(QStringLiteral("semitones"), 0) - semitones) < 1e-9;
+        }))
+        return false;
+    return edit(tr("Pitch"), [&](TimelineState &state) {
+        for (const int id : audio) {
+            int index = pitchIndex(*state.find(id));
+            if (std::abs(semitones) < 1e-9) {
+                if (index >= 0)
+                    state.removeEffect(id, index);
+                continue;
+            }
+            if (index < 0) {
+                state.addEffect(id, QStringLiteral("pitch"));
+                index = pitchIndex(*state.find(id));
+            }
+            if (index >= 0)
+                state.find(id)->effects[index].params[QStringLiteral("semitones")] = Param{semitones, {}};
+        }
+    });
+}
+
+double Timeline::clipPitch(const QVariantList &ids) const
+{
+    for (const int id : expand(idList(ids)))
+        if (const Clip *clip = m_state.find(id); clip && !clip->video)
+            if (const int i = pitchIndex(*clip); i >= 0)
+                return clip->effects[i].param(QStringLiteral("semitones"), 0);
+    return 0;
 }
 
 bool Timeline::setClipValue(const QVariantList &ids, const QString &key, const QVariant &value)
@@ -3248,6 +3832,27 @@ bool Timeline::setTrackEffect(int track, int slot, const QString &type)
         } else {
             fx.append(effects::make(type));
         }
+    });
+}
+
+bool Timeline::moveTrackEffect(int fromTrack, int fromSlot, int toTrack, int toSlot, bool copy)
+{
+    const Track *from = m_state.bus(fromTrack), *to = m_state.bus(toTrack);
+    if (!from || !to || from->video || to->video || !to->frozen.isEmpty() || (!copy && !from->frozen.isEmpty()))
+        return false;
+    if (fromSlot < 0 || fromSlot >= from->effects.size() || toSlot < 0 || toSlot >= 5)
+        return false;
+    const bool same = fromTrack == toTrack;
+    if ((copy || !same) && to->effects.size() >= 5)
+        return false;
+    if (same && !copy && qMin(toSlot, int(to->effects.size()) - 1) == fromSlot)
+        return false;
+    return edit(copy ? tr("Copy Track Effect") : tr("Move Track Effect"), [&](TimelineState &state) {
+        const Effect effect = state.bus(fromTrack)->effects[fromSlot];
+        if (!copy)
+            state.bus(fromTrack)->effects.removeAt(fromSlot);
+        QVector<Effect> &target = state.bus(toTrack)->effects;
+        target.insert(qMin(toSlot, int(target.size())), effect);
     });
 }
 
@@ -3936,51 +4541,146 @@ int Timeline::matchLoudness(const QVariantList &ids, double target)
     return int(levels.size());
 }
 
-bool Timeline::remix(int id, qint64 frames)
+struct RemixCut {
+    double from = 0, to = 0, score = 0; // seconds into the media
+};
+
+QString Timeline::remixProblem(const Clip *clip, qint64 frames) const
 {
-    const Clip *clip = m_state.find(id);
-    if (!clip || clip->video || clip->path.isEmpty() || frames <= 0)
-        return false;
-    if (std::abs(clip->speed - 1) > 1e-6 || clip->reverse) {
-        emit message(tr("Remix works on clips at 100% speed."));
-        return false;
-    }
-    if (frames == clip->duration)
-        return false;
+    if (!clip || clip->video || clip->path.isEmpty() || frames <= 0 || frames == clip->duration)
+        return QStringLiteral("-");
+    if (std::abs(clip->speed - 1) > 1e-6 || clip->reverse)
+        return tr("Remix works on clips at 100% speed.");
     const double fps = m_state.fps();
     // Room to grow: nothing on the track in the way.
     if (frames > clip->duration)
         for (const Clip &other : m_state.clips)
-            if (other.track == clip->track && other.id != clip->id && other.start < clip->start + frames && other.end() > clip->end()) {
-                emit message(tr("There's no room on the track to make the music that long."));
-                return false;
-            }
-    if (frames > clip->duration * 1.8 || clip->duration < 5 * fps || frames < 3 * fps) {
-        emit message(tr("Remix needs at least five seconds of music and a target between 3 seconds and nearly twice its length."));
+            if (other.track == clip->track && other.id != clip->id && other.start < clip->start + frames && other.end() > clip->end())
+                return tr("There's no room on the track to make the music that long.");
+    if (frames > clip->duration * 1.8 || clip->duration < 5 * fps || frames < 3 * fps)
+        return tr("Remix needs at least five seconds of music and a target between 3 seconds and nearly twice its length.");
+    return {};
+}
+
+bool Timeline::applyRemix(int id, qint64 frames, const QVector<RemixCut> &cuts)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || cuts.isEmpty())
+        return false;
+    const double fps = m_state.fps();
+    const int track = clip->track;
+    const qint64 fade = std::max<qint64>(2, std::llround(fps / 4));
+    const qint64 sourceEnd = clip->in + clip->duration;
+    // Each cut in frames: where the piece before ends in the source, and
+    // where the next piece picks up.
+    QVector<QPair<qint64, qint64>> joins;
+    qint64 covered = 0, pos = clip->in;
+    for (const RemixCut &cut : cuts) {
+        const qint64 from = std::llround(cut.from * fps), to = std::llround(cut.to * fps);
+        if (from <= pos || to < clip->in || to >= sourceEnd)
+            return false;
+        covered += from - pos;
+        joins.append({from, to});
+        pos = to;
+    }
+    // The last cut takes up any rounding so the result is exactly `frames`.
+    covered += sourceEnd - pos;
+    joins.last().second += covered - frames;
+    if (joins.last().second < clip->in || joins.last().second >= sourceEnd)
+        return false;
+    return edit(tr("Remix"), [&](TimelineState &state) {
+        int current = id;
+        qint64 at = state.find(id)->start;
+        qint64 in = state.find(id)->in;
+        for (int i = 0; i < joins.size(); ++i) {
+            const qint64 cut = at + (joins[i].first - in);
+            const QList<int> created = state.split({current}, cut);
+            Clip *right = nullptr;
+            for (Clip &c : state.clips)
+                if (c.track == track && c.start == cut && c.id != current && (created.contains(c.id) || created.isEmpty()))
+                    right = &c;
+            if (!right)
+                return;
+            right->in = joins[i].second;
+            // To the end of the source; the next cut, if any, trims it.
+            right->duration = sourceEnd - joins[i].second;
+            // The seam, for checking by ear: a clip marker where it joins.
+            Marker seam;
+            seam.frame = qint64(std::llround(right->in));
+            seam.name = tr("Remix");
+            seam.comment = tr("Crossfade from %1; the sides match %2%").arg(m_state.displayTime(joins[i].first)).arg(std::lround(cuts[i].score * 100));
+            seam.color = 3;
+            right->markers.append(seam);
+            state.setTransition(right->id, true, fade, "constantPower");
+            current = right->id;
+            at = right->start;
+            in = right->in;
+        }
+    });
+}
+
+bool Timeline::remix(int id, qint64 frames, int segments, int variation)
+{
+    const Clip *clip = m_state.find(id);
+    const QString problem = remixProblem(clip, frames);
+    if (!problem.isEmpty()) {
+        if (problem != QLatin1String("-"))
+            emit message(problem);
         return false;
     }
-    const remix::Jump jump = remix::find(clip->path, clip->in / fps, clip->duration / fps, frames / fps);
-    if (!jump.valid()) {
+    const double fps = m_state.fps();
+    const QVector<remix::Jump> jumps = remix::plan(clip->path, clip->in / fps, clip->duration / fps, frames / fps, {segments, variation});
+    if (jumps.isEmpty()) {
         emit message(tr("Couldn't find a place to remix this music."));
         return false;
     }
-    const qint64 from = std::llround(jump.from * fps), to = from + (clip->duration - frames);
-    const qint64 cut = clip->start + (from - clip->in);
-    const qint64 sourceEnd = clip->in + clip->duration;
-    const int track = clip->track;
-    const qint64 fade = std::max<qint64>(2, std::llround(fps / 4));
-    return edit(tr("Remix"), [&](TimelineState &state) {
-        const QList<int> created = state.split({id}, cut);
-        Clip *right = nullptr;
-        for (Clip &c : state.clips)
-            if (c.track == track && c.start == cut && c.id != id && (created.contains(c.id) || created.isEmpty()))
-                right = &c;
-        if (!right)
-            return;
-        right->in = to;
-        right->duration = sourceEnd - to;
-        state.setTransition(right->id, true, fade, "constantPower");
+    QVector<RemixCut> cuts;
+    for (const remix::Jump &j : jumps)
+        cuts.append({j.from, j.to, j.score});
+    return applyRemix(id, frames, cuts);
+}
+
+void Timeline::remixAsync(int id, qint64 frames, int segments, int variation)
+{
+    const Clip *clip = m_state.find(id);
+    const QString problem = remixProblem(clip, frames);
+    if (!problem.isEmpty()) {
+        if (problem != QLatin1String("-"))
+            emit message(problem);
+        emit remixFinished(false, 0);
+        return;
+    }
+    const quint64 generation = ++m_remixGeneration;
+    m_remixBusy = true;
+    const double fps = m_state.fps();
+    const QString path = clip->path;
+    const double in = clip->in / fps, duration = clip->duration / fps, target = frames / fps;
+    const qint64 clipIn = clip->in, clipLength = clip->duration;
+    QPointer<Timeline> self(this);
+    QThread *worker = QThread::create([self, generation, id, frames, path, in, duration, target, segments, variation, clipIn, clipLength] {
+        int variations = 0;
+        const QVector<remix::Jump> jumps = remix::plan(path, in, duration, target, {segments, variation}, &variations);
+        QVector<RemixCut> cuts;
+        for (const remix::Jump &j : jumps)
+            cuts.append({j.from, j.to, j.score});
+        QMetaObject::invokeMethod(qApp, [self, generation, id, frames, cuts, variations, clipIn, clipLength] {
+            if (!self || generation != self->m_remixGeneration)
+                return; // a newer remix replaced this one
+            self->m_remixBusy = false;
+            const Clip *now = self->m_state.find(id);
+            if (!now || now->in != clipIn || now->duration != clipLength) {
+                emit self->remixFinished(false, variations);
+                return;
+            }
+            if (cuts.isEmpty())
+                emit self->message(tr("Couldn't find a place to remix this music."));
+            const bool ok = !cuts.isEmpty() && self->applyRemix(id, frames, cuts);
+            emit self->remixFinished(ok, variations);
+        });
     });
+    QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->setPriority(QThread::LowPriority);
+    worker->start();
 }
 
 // The stretches of `clip` louder than `thresholdDb`, in timeline frames.
@@ -4233,35 +4933,164 @@ int Timeline::followEnvelope(const QVariantList &ids, double amountDb, bool inve
     return changed;
 }
 
-int Timeline::duck(const QVariantList &ids, double reduceDb, int fadeFrames, const QStringList &against, double sensitivity)
+namespace {
+
+// Where a clip is loud, as frame offsets from its start: measured once per
+// (file, in, length, speed, threshold) and kept, so ducking drawn again on
+// an edit reads it instead of decoding. At most a few thousand entries.
+struct LoudCache {
+    QMutex mutex;
+    QHash<QString, QVector<QPair<qint64, qint64>>> spans;
+};
+LoudCache &loudCache()
 {
-    const QList<int> targets = idList(ids);
-    // Where the clips to duck against play (or, with a sensitivity, are
-    // loud: -20 dBFS at 0 down to -60 at 10), merged.
+    static LoudCache cache;
+    return cache;
+}
+QString loudKey(const Clip &clip, double thresholdDb)
+{
+    return QStringLiteral("%1|%2|%3|%4|%5").arg(clip.path).arg(clip.in).arg(clip.duration).arg(clip.speed).arg(thresholdDb, 0, 'f', 1);
+}
+
+struct DuckSettings {
+    double reduce = 18;
+    int fade = 0;
+    QStringList against{"dialogue"};
+    double sensitivity = -1;
+    QString json() const
+    {
+        return QString::fromUtf8(QJsonDocument(QJsonObject{{"reduce", reduce}, {"fade", fade}, {"against", QJsonArray::fromStringList(against)},
+                                                           {"sensitivity", sensitivity}}).toJson(QJsonDocument::Compact));
+    }
+    static DuckSettings parse(const QString &text)
+    {
+        const QJsonObject o = QJsonDocument::fromJson(text.toUtf8()).object();
+        DuckSettings d;
+        d.reduce = o.value("reduce").toDouble(18);
+        d.fade = o.value("fade").toInt();
+        d.against.clear();
+        for (const QJsonValue &v : o.value("against").toArray())
+            d.against.append(v.toString());
+        d.sensitivity = o.value("sensitivity").toDouble(-1);
+        return d;
+    }
+    double threshold() const { return -20 - std::clamp(sensitivity, 0.0, 10.0) * 4; }
+};
+
+// Where the clips to duck against play (or, with a sensitivity, are loud),
+// merged across gaps shorter than two fades. With `measure` loudness not in
+// the cache is decoded now; without, those clips go to `missing` and count
+// as playing throughout until measured.
+QVector<QPair<qint64, qint64>> duckSpans(const TimelineState &state, const QList<int> &targets, const DuckSettings &d, bool measure,
+                                         QVector<Clip> *missing)
+{
     QVector<QPair<qint64, qint64>> talk;
-    for (const Clip &clip : m_state.clips) {
-        if (clip.video || targets.contains(clip.id) || !against.contains(clip.soundType) || !clip.enabled
-            || (clip.track >= 0 && clip.track < m_state.tracks.size() && m_state.tracks[clip.track].muted))
+    for (const Clip &clip : state.clips) {
+        if (clip.video || targets.contains(clip.id) || !d.against.contains(clip.soundType) || !clip.enabled
+            || (clip.track >= 0 && clip.track < state.tracks.size() && state.tracks[clip.track].muted))
             continue;
-        if (sensitivity >= 0)
-            talk += loudSpans(clip, m_state.fps(), -20 - std::clamp(sensitivity, 0.0, 10.0) * 4);
-        else
+        if (d.sensitivity < 0) {
             talk.append({clip.start, clip.end()});
+            continue;
+        }
+        const QString key = loudKey(clip, d.threshold());
+        QVector<QPair<qint64, qint64>> spans;
+        bool found = false;
+        {
+            QMutexLocker lock(&loudCache().mutex);
+            if (auto it = loudCache().spans.constFind(key); it != loudCache().spans.constEnd()) {
+                spans = *it;
+                found = true;
+            }
+        }
+        if (!found && measure) {
+            for (const auto &span : loudSpans(clip, state.fps(), d.threshold()))
+                spans.append({span.first - clip.start, span.second - clip.start});
+            QMutexLocker lock(&loudCache().mutex);
+            if (loudCache().spans.size() > 4096)
+                loudCache().spans.clear();
+            loudCache().spans.insert(key, spans);
+            found = true;
+        }
+        if (!found) {
+            if (missing)
+                missing->append(clip);
+            talk.append({clip.start, clip.end()});
+            continue;
+        }
+        for (const auto &span : spans)
+            talk.append({clip.start + span.first, clip.start + span.second});
     }
     std::sort(talk.begin(), talk.end());
     QVector<QPair<qint64, qint64>> merged;
     for (const auto &span : talk) {
-        if (!merged.isEmpty() && span.first <= merged.last().second + fadeFrames * 2)
+        if (!merged.isEmpty() && span.first <= merged.last().second + d.fade * 2)
             merged.last().second = std::max(merged.last().second, span.second);
         else
             merged.append(span);
     }
+    return merged;
+}
+
+// The dips on one clip's Volume level: its keys replaced by a dip of
+// `reduce` dB over every span, faded over `fade` frames. False when no span
+// touches it (its keys cleared).
+bool duckClip(Clip *clip, const QVector<QPair<qint64, qint64>> &merged, double reduce, int fade)
+{
+    Effect *volume = clip->effect("volume");
+    if (!volume)
+        return false;
+    Param &level = volume->params["level"];
+    // The level under the keys: ducking keeps it there, so ducking
+    // again replaces the dips rather than adding to them.
+    const double base = level.value;
+    level.keys.clear();
+    level.value = base;
+    bool any = false;
+    auto key = [&](double frame, double value) {
+        if (frame < clip->start || frame > clip->end() - 1)
+            return;
+        level.setKey(clip->sourceAt(frame), value, 0);
+        any = true;
+    };
+    // Spans are in order: skip to the first that can touch the clip.
+    auto it = std::lower_bound(merged.begin(), merged.end(), clip->start, [](const QPair<qint64, qint64> &span, qint64 at) { return span.second <= at; });
+    for (; it != merged.end() && it->first < clip->end(); ++it) {
+        const auto &span = *it;
+        // A dip already under way where the clip starts, or still
+        // down where it ends, has no fade on that side.
+        if (span.first > clip->start)
+            key(std::max<double>(clip->start, span.first - fade), base);
+        key(std::max<double>(clip->start, span.first), base - reduce);
+        key(std::min<double>(clip->end() - 1, span.second), base - reduce);
+        if (span.second < clip->end() - 1)
+            key(std::min<double>(clip->end() - 1, span.second + fade), base);
+    }
+    if (!any)
+        level.keys.clear();
+    return any;
+}
+
+const QString kAutoDuck = QStringLiteral("autoDuck");
+
+}
+
+int Timeline::duck(const QVariantList &ids, double reduceDb, int fadeFrames, const QStringList &against, double sensitivity, bool autoUpdate)
+{
+    const QList<int> targets = idList(ids);
+    DuckSettings d;
+    d.reduce = reduceDb;
+    d.fade = fadeFrames;
+    d.against = against;
+    d.sensitivity = sensitivity;
+    const QVector<QPair<qint64, qint64>> merged = duckSpans(m_state, targets, d, true, nullptr);
     if (merged.isEmpty()) {
         emit message(against == QStringList{"dialogue"} ? tr("Tag some clips as Dialogue first; ducking dips under them.")
                                                          : tr("Nothing to duck against: no clips of those types play."));
         return 0;
     }
     int ducked = 0;
+    m_skipAutoDuck = true; // these keys are the new dips, not a hand edit
     edit(tr("Duck"), [&](TimelineState &state) {
         for (const int id : targets) {
             Clip *clip = state.find(id);
@@ -4270,38 +5099,102 @@ int Timeline::duck(const QVariantList &ids, double reduceDb, int fadeFrames, con
             Effect *volume = clip->effect("volume");
             if (!volume)
                 continue;
-            Param &level = volume->params["level"];
-            // The level under the keys: ducking keeps it there, so ducking
-            // again replaces the dips rather than adding to them.
-            const double base = level.value;
-            level.keys.clear();
-            level.value = base;
-            bool any = false;
-            auto key = [&](double frame, double value) {
-                if (frame < clip->start || frame > clip->end() - 1)
-                    return;
-                level.setKey(clip->sourceAt(frame), value, 0);
-                any = true;
-            };
-            for (const auto &span : merged) {
-                if (span.second <= clip->start || span.first >= clip->end())
-                    continue;
-                // A dip already under way where the clip starts, or still
-                // down where it ends, has no fade on that side.
-                if (span.first > clip->start)
-                    key(std::max<double>(clip->start, span.first - fadeFrames), base);
-                key(std::max<double>(clip->start, span.first), base - reduceDb);
-                key(std::min<double>(clip->end() - 1, span.second), base - reduceDb);
-                if (span.second < clip->end() - 1)
-                    key(std::min<double>(clip->end() - 1, span.second + fadeFrames), base);
-            }
-            if (any)
-                ++ducked;
+            if (autoUpdate)
+                volume->strings.insert(kAutoDuck, d.json());
             else
-                level.keys.clear();
+                volume->strings.remove(kAutoDuck);
+            if (duckClip(clip, merged, reduceDb, fadeFrames))
+                ++ducked;
         }
     });
+    m_skipAutoDuck = false;
     return ducked;
+}
+
+int Timeline::clearAutoDuck(const QVariantList &ids)
+{
+    const QList<int> targets = idList(ids);
+    int cleared = 0;
+    edit(tr("Clear Auto Ducking"), [&](TimelineState &state) {
+        for (const int id : targets)
+            if (Clip *clip = state.find(id))
+                if (Effect *volume = clip->effect("volume"); volume && volume->strings.remove(kAutoDuck))
+                    ++cleared;
+    });
+    return cleared;
+}
+
+bool Timeline::autoDucked(int id) const
+{
+    const Clip *clip = m_state.find(id);
+    const Effect *volume = clip ? const_cast<Clip *>(clip)->effect("volume") : nullptr;
+    return volume && volume->strings.contains(kAutoDuck);
+}
+
+void Timeline::updateAutoDuck(TimelineState &next)
+{
+    // The ducked clips, grouped by their settings.
+    QHash<QString, QList<int>> groups;
+    for (Clip &clip : next.clips) {
+        if (clip.video)
+            continue;
+        if (Effect *volume = clip.effect("volume"))
+            if (const auto it = volume->strings.constFind(kAutoDuck); it != volume->strings.constEnd())
+                groups[it->toString()].append(clip.id);
+    }
+    if (groups.isEmpty())
+        return;
+    for (auto group = groups.cbegin(); group != groups.cend(); ++group) {
+        const DuckSettings d = DuckSettings::parse(group.key());
+        QVector<Clip> missing;
+        const QVector<QPair<qint64, qint64>> merged = duckSpans(next, group.value(), d, false, &missing);
+        for (const int id : group.value()) {
+            Clip *clip = next.find(id);
+            if (!clip || !next.editable(clip->track))
+                continue;
+            // Its keys edited by hand in this edit: the hand wins and the
+            // clip stops auto-updating.
+            const Clip *before = m_state.find(id);
+            Effect *volume = clip->effect("volume");
+            const Effect *was = before ? const_cast<Clip *>(before)->effect("volume") : nullptr;
+            if (was && was->strings.contains(kAutoDuck) && !(volume->params.value("level").keys == was->params.value("level").keys)) {
+                volume->strings.remove(kAutoDuck);
+                continue;
+            }
+            duckClip(clip, merged, d.reduce, d.fade);
+        }
+        if (!missing.isEmpty())
+            measureForDuck(missing, d.threshold());
+    }
+}
+
+void Timeline::measureForDuck(const QVector<Clip> &clips, double thresholdDb)
+{
+    if (m_measuringDuck)
+        return; // the next edit after this pass picks up what's left
+    m_measuringDuck = true;
+    const double fps = m_state.fps();
+    QPointer<Timeline> self(this);
+    QThread *worker = QThread::create([self, clips, thresholdDb, fps] {
+        for (const Clip &clip : clips) {
+            QVector<QPair<qint64, qint64>> spans;
+            for (const auto &span : loudSpans(clip, fps, thresholdDb))
+                spans.append({span.first - clip.start, span.second - clip.start});
+            QMutexLocker lock(&loudCache().mutex);
+            loudCache().spans.insert(loudKey(clip, thresholdDb), spans);
+        }
+        QMetaObject::invokeMethod(qApp, [self] {
+            if (!self)
+                return;
+            self->m_measuringDuck = false;
+            // Draw the dips again now the loudness is known.
+            self->m_forceDuck = true;
+            self->edit(tr("Update Ducking"), [](TimelineState &) {}, QStringLiteral("autoDuck"));
+        });
+    });
+    QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->setPriority(QThread::LowPriority);
+    worker->start();
 }
 
 namespace {
@@ -5484,6 +6377,18 @@ bool Timeline::addEffect(const QVariantList &ids, const QString &type)
     return done;
 }
 
+QString Timeline::masterEffectsKey(const QString &path) const
+{
+    const auto it = m_state.masterEffects.constFind(path);
+    if (it == m_state.masterEffects.constEnd() || it->isEmpty() || !masterEffectsEnabled(path))
+        return {};
+    QJsonArray list;
+    for (const Effect &e : *it)
+        list.append(effectToJson(e));
+    const QByteArray bytes = QJsonDocument(list).toJson(QJsonDocument::Compact);
+    return QString::number(quint64(qHash(bytes, 0)), 16);
+}
+
 QVariantList Timeline::masterEffects(const QString &path) const
 {
     QVariantList list;
@@ -5689,6 +6594,39 @@ bool Timeline::setParams(int id, int index, const QVariantMap &values, qint64 fr
     });
 }
 
+bool Timeline::offsetParams(int id, int index, const QVariantMap &values, qint64 frame, const QString &undoText)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || index < 0 || index >= clip->effects.size() || values.isEmpty())
+        return false;
+    const double time = keyTime(*clip, frame);
+    const EffectDef *def = effects::find(clip->effects[index].type);
+    return edit(!undoText.isEmpty() ? undoText : def ? def->name : tr("Effect"), [&](TimelineState &state) {
+        Effect &fx = state.find(id)->effects[index];
+        for (auto it = values.begin(); it != values.end(); ++it) {
+            if (!it.value().canConvert<double>())
+                continue;
+            const double target = it.value().toDouble();
+            auto p = fx.params.find(it.key());
+            if (p == fx.params.end() || !p->animated()) {
+                state.setParam(id, index, it.key(), target, time);
+                continue;
+            }
+            double low = -1e18, high = 1e18;
+            if (def)
+                for (const ParamDef &d : def->params)
+                    if (d.key == it.key()) {
+                        low = d.min;
+                        high = d.max;
+                    }
+            const double delta = target - p->at(time);
+            for (Keyframe &k : p->keys)
+                k.value = std::clamp(k.value + delta, low, high);
+            p->value = std::clamp(p->value + delta, low, high);
+        }
+    });
+}
+
 namespace {
 // The properties the Properties panel shows of each kind of effect (all of a
 // graphic layer's; of Opacity only the opacity and blend, not the mask).
@@ -5697,12 +6635,13 @@ bool propertyShown(const QString &type, const QString &key)
     if (type == "opacity")
         return key == "opacity" || key == "blend";
     if (type == "volume")
-        return key == "level";
+        return key == "level" || key == "mute";
     // Color Mode's quick controls; the rest is the Color panel's.
     if (type == "colorMode")
         return QStringList{"lumOn", "contrast", "pivot", "exposure", "black", "chromaOn", "temperature", "tint",
                            "saturation", "detailOn", "texture", "sharpness"}.contains(key);
-    return true;
+    // An effect's masks are the Mask rows' (Effect Controls), not its card's.
+    return !key.startsWith(QLatin1String("mask"));
 }
 
 int firstEffect(const Clip &clip, const QString &type)
@@ -5738,12 +6677,14 @@ QVariantList Timeline::sharedProperties(const QVariantList &ids, qint64 frame) c
     // order of first appearance; each covers the clips that have it.
     QStringList types;
     for (const Clip *clip : clips)
-        for (const Effect &effect : clip->effects) {
-            const EffectDef *def = effects::find(effect.type);
-            // Color Mode shows in Properties too (Premiere 26).
-            if (def && !types.contains(effect.type) && (def->intrinsic || def->layer || effect.type == "colorMode"))
+        for (const Effect &effect : clip->effects)
+            // Every applied effect gets its card (Premiere 25.2); Lumetri's
+            // hundreds of controls stay in the Color panel. Two of one kind
+            // show the first, as the shared edit targets it. (Unknown types
+            // drop out below; the catalog search is linear, so it waits.)
+            // Unassigned masks get mask cards of their own instead.
+            if (!types.contains(effect.type) && effect.type != QLatin1String("lumetri") && effect.type != QLatin1String("masks"))
                 types.append(effect.type);
-        }
     // Crop always shows for video (Premiere 25's Properties): the first
     // change adds the Crop effect, so until then it reads as its defaults.
     if (std::any_of(clips.begin(), clips.end(), [](const Clip *c) { return c->video; }) && !types.contains("crop")) {
@@ -5755,10 +6696,19 @@ QVariantList Timeline::sharedProperties(const QVariantList &ids, qint64 frame) c
         const EffectDef *def = effects::find(type);
         if (!def)
             continue;
+        // Each clip's effect index and time, found once per card rather
+        // than once per parameter (500 selected titles: 11.7 ms to x).
         QVector<const Clip *> having;
-        for (const Clip *clip : clips)
-            if (firstEffect(*clip, type) >= 0 || (type == "crop" && clip->video))
+        QVector<int> indexOf;
+        QVector<double> timeOf;
+        for (const Clip *clip : clips) {
+            const int index = firstEffect(*clip, type);
+            if (index >= 0 || (type == "crop" && clip->video)) {
                 having.append(clip);
+                indexOf.append(index);
+                timeOf.append(keyTime(*clip, qBound(clip->start, frame, clip->end() - 1)));
+            }
+        }
         QVariantList params;
         for (const ParamDef &p : def->params) {
             if (!propertyShown(type, p.key))
@@ -5767,10 +6717,15 @@ QVariantList Timeline::sharedProperties(const QVariantList &ids, qint64 frame) c
             bool mixed = false, animated = false;
             for (int k = 0; k < having.size(); ++k) {
                 const Clip &clip = *having[k];
-                const int index = firstEffect(clip, type);
-                const Param param = index < 0 ? Param{p.defaultValue, {}} : clip.effects[index].params.value(p.key, Param{p.defaultValue, {}});
-                const double value = param.at(keyTime(clip, qBound(clip.start, frame, clip.end() - 1)));
-                animated = animated || !param.keys.isEmpty();
+                const int index = indexOf[k];
+                double value = p.defaultValue;
+                if (index >= 0) {
+                    const auto &map = clip.effects[index].params;
+                    if (const auto it = map.constFind(p.key); it != map.cend()) {
+                        value = it->at(timeOf[k]);
+                        animated = animated || !it->keys.isEmpty();
+                    }
+                }
                 if (k == 0)
                     first = value;
                 else if (std::abs(value - first) > 1e-6)
@@ -5782,10 +6737,48 @@ QVariantList Timeline::sharedProperties(const QVariantList &ids, qint64 frame) c
         }
         if (!params.isEmpty())
             out.append(QVariantMap{{"type", type}, {"name", def->name}, {"video", def->video}, {"clips", int(having.size())}, {"params", params},
+                                   {"applied", !def->intrinsic && !def->layer && type != "colorMode" && type != "crop"},
                                    {"enabled", std::any_of(having.begin(), having.end(), [&](const Clip *c) {
                                         const int i = firstEffect(*c, type);
                                         return i < 0 || c->effects[i].enabled;
                                     })}});
+    }
+    return out;
+}
+
+namespace {
+bool takesMasks(const Effect &effect);
+}
+
+QVariantList Timeline::maskCards(int id, qint64 frame) const
+{
+    QVariantList out;
+    const Clip *clip = m_state.find(id);
+    if (!clip || !clip->video)
+        return out;
+    const double time = keyTime(*clip, qBound(clip->start, frame, clip->end() - 1));
+    for (int i = 0; i < clip->effects.size(); ++i) {
+        const Effect &fx = clip->effects[i];
+        if (fx.type == QLatin1String("colorMask") || !takesMasks(fx))
+            continue;
+        const EffectDef *def = effects::find(fx.type);
+        for (int slot = 1; slot <= effects::kMaxMasks; ++slot) {
+            const auto K = [slot](const char *suffix) { return effects::maskKey(slot, QLatin1StringView(suffix)); };
+            if (fx.param(K("Shape"), time) < 1)
+                continue;
+            const QString own = fx.strings.value(K("Name")).toString();
+            out.append(QVariantMap{{"effect", i}, {"slot", slot},
+                                   {"name", own.isEmpty() ? tr("Mask (%1)").arg(slot) : own},
+                                   {"effectName", fx.type == QLatin1String("masks") ? tr("Unassigned") : def ? def->name : fx.type},
+                                   {"unassigned", fx.type == QLatin1String("masks")},
+                                   {"shape", int(fx.param(K("Shape"), time))},
+                                   {"feather", fx.param(K("Feather"), time)},
+                                   {"opacity", fx.param(K("Opacity"), time)},
+                                   {"expansion", fx.param(K("Expansion"), time)},
+                                   {"blend", int(fx.param(K("Blend"), time))},
+                                   {"invert", fx.param(K("Invert"), time) >= 0.5},
+                                   {"tracked", fx.params.value(K("X")).animated()}});
+        }
     }
     return out;
 }
@@ -5795,16 +6788,47 @@ QString Timeline::propertiesKey(const QVariantList &ids, qint64 frame) const
     if (ids.isEmpty())
         return {};
     QByteArray bytes = QJsonDocument(QJsonArray::fromVariantList(sharedProperties(ids, frame))).toJson(QJsonDocument::Compact);
-    for (const QVariant &id : ids) {
+    // The panel reads the first clip whole (clipData) and every clip's
+    // speed (speedInfo); the rest of the others' maps cost 0.5 ms each.
+    for (int k = 1; k < ids.size(); ++k)
+        if (const Clip *c = m_state.find(ids[k].toInt())) {
+            bytes += QByteArray::number(c->speed, 'g', 9);
+            bytes += c->reverse ? 'r' : 'f';
+        }
+    {
+        const QVariant &id = ids.first();
         QVariantMap map = clip(id.toInt(), frame);
         QVariantList effects;
         for (const QVariant &value : map.take("effects").toList()) {
             const QVariantMap e = value.toMap();
-            effects.append(QVariantMap{{"type", e.value("type")}, {"name", e.value("name")}, {"index", e.value("index")},
-                                       {"enabled", e.value("enabled")}, {"intrinsic", e.value("intrinsic")}});
+            QVariantMap entry{{"type", e.value("type")}, {"name", e.value("name")}, {"index", e.value("index")},
+                              {"enabled", e.value("enabled")}, {"intrinsic", e.value("intrinsic")}};
+            // The Effects tab's cards show applied effects' values: those
+            // (numbers only, at `frame`) count too.
+            // Intrinsic ones (Opacity) count only for their masks, which
+            // the Masks cards show.
+            const bool intrinsic = e.value("intrinsic").toBool();
+            QVariantList values;
+            for (const QVariant &param : e.value("params").toList()) {
+                const QVariantMap p = param.toMap();
+                if (!intrinsic || p.value("key").toString().startsWith(QLatin1String("mask")))
+                    values << p.value("value") << p.value("animated");
+            }
+            if (!values.isEmpty())
+                entry.insert("values", values);
+            effects.append(entry);
         }
         map.insert("effects", effects);
         bytes += QJsonDocument(QJsonObject::fromVariantMap(map)).toJson(QJsonDocument::Compact);
+    }
+    // One video clip (its linked audio aside): its mask cards.
+    {
+        int video = 0, count = 0;
+        for (const QVariant &v : ids)
+            if (const Clip *c = m_state.find(v.toInt()); c && c->video && ++count == 1)
+                video = c->id;
+        if (count == 1)
+            bytes += QJsonDocument(QJsonArray::fromVariantList(maskCards(video, frame))).toJson(QJsonDocument::Compact);
     }
     return QString::number(quint64(qHash(bytes, 0)), 16) + u'-' + QString::number(bytes.size());
 }
@@ -5836,6 +6860,26 @@ bool Timeline::setSharedProperty(const QVariantList &ids, const QString &type, c
                 });
 }
 
+bool Timeline::setSharedAnimated(const QVariantList &ids, const QString &type, const QString &key, bool animated, qint64 frame)
+{
+    QList<int> targets;
+    for (const QVariant &id : ids)
+        if (const Clip *clip = m_state.find(id.toInt()); clip && (firstEffect(*clip, type) >= 0 || (animated && type == "crop" && clip->video)))
+            targets.append(clip->id);
+    if (targets.isEmpty())
+        return false;
+    return edit(animated ? tr("Toggle Animation On") : tr("Toggle Animation Off"), [&](TimelineState &state) {
+        for (const int id : targets) {
+            if (firstEffect(*state.find(id), type) < 0)
+                state.addEffect(id, type);
+            const Clip *clip = state.find(id);
+            const int index = firstEffect(*clip, type);
+            if (index >= 0)
+                state.setAnimated(id, index, key, animated, keyTime(*clip, qBound(clip->start, frame, clip->end() - 1)));
+        }
+    });
+}
+
 bool Timeline::setSharedEffectEnabled(const QVariantList &ids, const QString &type, bool enabled)
 {
     const QList<int> list = idList(ids);
@@ -5847,6 +6891,35 @@ bool Timeline::setSharedEffectEnabled(const QVariantList &ids, const QString &ty
             if (Clip *clip = state.find(id); clip && state.editable(clip->track))
                 if (const int i = firstEffect(*clip, type); i >= 0)
                     clip->effects[i].enabled = enabled;
+    });
+}
+
+bool Timeline::whiteBalanceColorMode(const QVariantList &ids, const QColor &picked, qint64 frame)
+{
+    QList<int> targets;
+    double temperature = 0, tint = 0;
+    for (const QVariant &id : ids)
+        if (const Clip *clip = m_state.find(id.toInt()); clip && firstEffect(*clip, "colorMode") >= 0) {
+            if (targets.isEmpty()) {
+                // The first clip's pair is what the picked color went through.
+                const Effect &e = clip->effects[firstEffect(*clip, "colorMode")];
+                const double time = keyTime(*clip, qBound(clip->start, frame, clip->end() - 1));
+                temperature = e.param("temperature", time);
+                tint = e.param("tint", time);
+            }
+            targets.append(clip->id);
+        }
+    if (targets.isEmpty())
+        return false;
+    lumetri::colorModeWhiteBalance(picked.redF(), picked.greenF(), picked.blueF(), temperature, tint);
+    return edit(tr("White Balance"), [&](TimelineState &state) {
+        for (const int id : targets) {
+            const Clip *clip = state.find(id);
+            const int index = firstEffect(*clip, "colorMode");
+            const double time = keyTime(*clip, qBound(clip->start, frame, clip->end() - 1));
+            state.setParam(id, index, "temperature", std::round(temperature * 100) / 100, time);
+            state.setParam(id, index, "tint", std::round(tint * 100) / 100, time);
+        }
     });
 }
 
@@ -5882,6 +6955,7 @@ struct MaskFrame {
     int shape = 0;
     QVector<QPointF> points;
     QVector<QPointF> handles; // pen handles, two per point, or none
+    double roundness = 0;
 };
 MaskFrame maskFrameOf(const Effect &op, double time, QSizeF layer, int slot = 1)
 {
@@ -5891,6 +6965,7 @@ MaskFrame maskFrameOf(const Effect &op, double time, QSizeF layer, int slot = 1)
     const double w = op.param(K("Width"), time) / 100 * layer.width(), h = op.param(K("Height"), time) / 100 * layer.height();
     m.box = QRectF(op.param(K("X"), time) / 100 * layer.width() - w / 2, op.param(K("Y"), time) / 100 * layer.height() - h / 2, w, h);
     m.rotation = op.param(K("Rotation"), time);
+    m.roundness = std::max(0.0, op.param(K("Roundness"), time));
     const QString text = op.strings.value(K("Points")).toString();
     m.points = maskshape::parsePoints(text);
     if (m.points.size() < 3)
@@ -5995,7 +7070,7 @@ QVariantMap Timeline::maskOutline(int id, qint64 frame, double w, double h, int 
     if (m.shape <= 0)
         return QVariantMap{{"shape", 0}};
     QVariantList outline, points;
-    const QPainterPath path = maskshape::path(m.shape, m.box, m.rotation, 0, m.points, m.handles);
+    const QPainterPath path = maskshape::path(m.shape, m.box, m.rotation, 0, m.points, m.handles, m.roundness);
     for (const QPolygonF &polygon : path.toFillPolygons())
         for (const QPointF &p : polygon)
             outline.append(QVariantMap{{"x", p.x() / layer.width()}, {"y", p.y() / layer.height()}});
@@ -6300,7 +7375,7 @@ namespace {
 // A mask's keys, without "mask" and its number.
 const QStringList &maskSuffixes()
 {
-    static const QStringList list{"Shape", "X", "Y", "Width", "Height", "Rotation", "Feather", "Opacity", "Expansion", "Invert"};
+    static const QStringList list{"Shape", "X", "Y", "Width", "Height", "Rotation", "Feather", "Opacity", "Expansion", "Invert", "Roundness", "Blend"};
     return list;
 }
 bool maskUsed(const Effect &effect, int slot)
@@ -6350,6 +7425,61 @@ int Timeline::addMask(int id, qint64 frame, int shape, int effect)
     return done ? slot : 0;
 }
 
+namespace {
+bool takesMasks(const Effect &effect);
+}
+
+int Timeline::unassignedMasks(int id) const
+{
+    const Clip *clip = m_state.find(id);
+    return clip ? firstEffect(*clip, "masks") : -1;
+}
+
+bool Timeline::effectTakesMasks(int id, int effect) const
+{
+    const Clip *clip = m_state.find(id);
+    return clip && effect >= 0 && effect < clip->effects.size() && takesMasks(clip->effects[effect]);
+}
+
+QVariantMap Timeline::drawMask(int id, int effect, qint64 frame, int shape, const QVariantMap &box)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || !clip->video || shape < 0 || shape > maskshape::Bezier)
+        return {};
+    int index = effect == -2 ? firstEffect(*clip, "masks") : effect;
+    const bool holder = effect == -2 && index < 0;
+    if (!holder && (index < 0 || index >= clip->effects.size() || !takesMasks(clip->effects[index])))
+        return {};
+    const int slot = holder ? 1 : freeMask(clip->effects[index]);
+    if (slot == 0) {
+        emit message(tr("This effect has %1 masks already.").arg(effects::kMaxMasks));
+        return {};
+    }
+    if (holder)
+        index = int(clip->effects.size());
+    if (shape == 0 && !holder)
+        return {{"effect", index}, {"slot", slot}};
+    const double time = keyTime(*clip, qBound(clip->start, frame, clip->end() - 1));
+    const bool done = edit(shape == 0 ? tr("Add Masks") : tr("Draw Mask"), [&](TimelineState &state) {
+        Clip *c = state.find(id);
+        if (holder)
+            c->effects.append(effects::make("masks"));
+        if (shape == 0)
+            return;
+        clearMask(c->effects[index], slot);
+        auto set = [&](const char *suffix, double v) {
+            state.setParam(id, index, effects::maskKey(slot, QLatin1StringView(suffix)), v, time);
+        };
+        set("Shape", shape);
+        for (const char *k : {"X", "Y", "Width", "Height"}) {
+            const QString name = QString::fromLatin1(k).toLower();
+            if (box.contains(name))
+                set(k, box.value(name).toDouble());
+        }
+    });
+    return done ? QVariantMap{{"effect", index}, {"slot", slot}} : QVariantMap{};
+}
+
 QVariantList Timeline::masksOf(int id, int effect) const
 {
     QVariantList list;
@@ -6372,7 +7502,7 @@ int Timeline::maskTrackMethod(int id, int effect, int mask) const
         return -1;
     bool ok = false;
     const int method = clip->effects[index].strings.value(effects::maskKey(mask, QLatin1String("Track"))).toString().toInt(&ok);
-    return ok ? std::clamp(method, 0, 2) : -1;
+    return ok && masktrack::validMethod(method) ? method : -1;
 }
 
 bool Timeline::setMaskTrackMethod(int id, int effect, int mask, int method)
@@ -6380,7 +7510,7 @@ bool Timeline::setMaskTrackMethod(int id, int effect, int mask, int method)
     mask = std::clamp(mask, 1, effects::kMaxMasks);
     const Clip *clip = m_state.find(id);
     const int index = clip ? maskEffect(*clip, effect) : -1;
-    if (index < 0 || method < 0 || method > 2)
+    if (index < 0 || !masktrack::validMethod(method))
         return false;
     const QString key = effects::maskKey(mask, QLatin1String("Track"));
     return edit(tr("Track Method"), [&](TimelineState &state) { state.find(id)->effects[index].strings[key] = QString::number(method); });
@@ -6428,6 +7558,7 @@ bool Timeline::copyMask(int id, int effect, int mask)
     const Effect &fx = clip->effects[index];
     m_maskClipParams.clear();
     m_maskClipStrings.clear();
+    m_maskClipType = fx.type;
     for (const QString &suffix : maskSuffixes()) {
         const QString key = effects::maskKey(mask, QLatin1StringView(suffix.toLatin1()));
         m_maskClipParams[suffix] = fx.params.contains(key) ? fx.params.value(key) : Param{fx.param(key, 0), {}};
@@ -6462,6 +7593,47 @@ int Timeline::pasteMask(int id, int effect)
     return done ? slot : 0;
 }
 
+int Timeline::pasteMaskOnClips(const QVariantList &ids)
+{
+    if (m_maskClipParams.isEmpty())
+        return 0;
+    const auto params = m_maskClipParams;
+    const auto strings = m_maskClipStrings;
+    const QString type = m_maskClipType;
+    int pasted = 0, full = 0;
+    edit(tr("Paste Mask"), [&](TimelineState &state) {
+        QSet<int> seen;
+        for (const QVariant &v : ids) {
+            Clip *c = state.find(v.toInt());
+            if (!c || !c->video || seen.contains(c->id))
+                continue;
+            seen.insert(c->id);
+            int index = type.isEmpty() || type == QLatin1String("masks") ? -1 : firstEffect(*c, type);
+            if (index < 0)
+                index = firstEffect(*c, "masks");
+            if (index < 0) {
+                c->effects.append(effects::make("masks"));
+                index = int(c->effects.size()) - 1;
+            }
+            Effect &fx = c->effects[index];
+            const int slot = freeMask(fx);
+            if (slot == 0) {
+                ++full;
+                continue;
+            }
+            clearMask(fx, slot);
+            for (auto it = params.begin(); it != params.end(); ++it)
+                fx.params[effects::maskKey(slot, QLatin1StringView(it.key().toLatin1()))] = it.value();
+            for (auto it = strings.begin(); it != strings.end(); ++it)
+                fx.strings[effects::maskKey(slot, QLatin1StringView(it.key().toLatin1()))] = it.value();
+            ++pasted;
+        }
+    });
+    if (full > 0)
+        emit message(tr("%n clip(s) had no room for another mask.", nullptr, full));
+    return pasted;
+}
+
 int Timeline::duplicateMask(int id, int effect, int mask)
 {
     // Through the mask clipboard, leaving what was copied there as it was.
@@ -6475,6 +7647,78 @@ int Timeline::duplicateMask(int id, int effect, int mask)
     m_maskClipParams = params;
     m_maskClipStrings = strings;
     return slot;
+}
+
+namespace {
+bool takesMasks(const Effect &effect)
+{
+    const EffectDef *def = effects::find(effect.type);
+    return def && std::any_of(def->params.begin(), def->params.end(), [](const ParamDef &p) { return p.key == QLatin1String("maskShape"); });
+}
+// Mask `from` of `source` into the free slot `to` of `target`.
+void carryMask(const Effect &source, int from, Effect &target, int to)
+{
+    clearMask(target, to);
+    for (const QString &suffix : maskSuffixes()) {
+        const QString key = effects::maskKey(from, QLatin1StringView(suffix.toLatin1()));
+        target.params[effects::maskKey(to, QLatin1StringView(suffix.toLatin1()))] =
+            source.params.contains(key) ? source.params.value(key) : Param{source.param(key, 0), {}};
+    }
+    for (const char *suffix : {"Points", "Name", "Track"})
+        if (const QString key = effects::maskKey(from, QLatin1StringView(suffix)); source.strings.contains(key))
+            target.strings[effects::maskKey(to, QLatin1StringView(suffix))] = source.strings.value(key);
+}
+}
+
+QVariantMap Timeline::moveMask(int id, int effect, int mask, int toEffect)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || effect < 0 || effect >= clip->effects.size() || toEffect < 0 || toEffect >= clip->effects.size() || effect == toEffect
+        || mask < 1 || mask > effects::kMaxMasks || !maskUsed(clip->effects[effect], mask) || !takesMasks(clip->effects[toEffect]))
+        return {};
+    const int slot = freeMask(clip->effects[toEffect]);
+    if (slot == 0) {
+        emit message(tr("This effect has %1 masks already.").arg(effects::kMaxMasks));
+        return {};
+    }
+    const bool done = edit(tr("Move Mask"), [&](TimelineState &state) {
+        Clip *c = state.find(id);
+        const Effect source = c->effects[effect];
+        carryMask(source, mask, c->effects[toEffect], slot);
+        clearMask(c->effects[effect], mask);
+    });
+    return done ? QVariantMap{{"effect", toEffect}, {"slot", slot}} : QVariantMap{};
+}
+
+QVariantMap Timeline::assignMask(int id, int effect, int mask, const QVariant &target)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || effect < 0 || effect >= clip->effects.size() || mask < 1 || mask > effects::kMaxMasks || !maskUsed(clip->effects[effect], mask))
+        return {};
+    const QString name = target.toString();
+    if (name == QLatin1String("opacity") || name == QLatin1String("blur")) {
+        int to = firstEffect(*clip, name);
+        if (to >= 0)
+            return moveMask(id, effect, mask, to);
+        if (name == QLatin1String("opacity"))
+            return {};
+        // No blur yet: one is added with the mask on it, as one step.
+        int added = -1;
+        const bool done = edit(tr("Assign Mask to Blur"), [&](TimelineState &state) {
+            state.addEffect(id, name);
+            Clip *c = state.find(id);
+            added = firstEffect(*c, name);
+            if (added < 0)
+                return;
+            const Effect source = c->effects[effect];
+            carryMask(source, mask, c->effects[added], 1);
+            clearMask(c->effects[effect], mask);
+        });
+        return done && added >= 0 ? QVariantMap{{"effect", added}, {"slot", 1}} : QVariantMap{};
+    }
+    bool ok = false;
+    const int to = target.toInt(&ok);
+    return ok ? moveMask(id, effect, mask, to) : QVariantMap{};
 }
 
 int Timeline::objectMaskTarget(qint64 frame) const
@@ -6647,6 +7891,8 @@ int Timeline::addColorMask(int id, int adjustment, int kind, qint64 frame, doubl
     const Clip *clip = m_state.find(id);
     if (!clip || adjustment < 0 || adjustment >= clip->effects.size() || clip->effects[adjustment].type != "colorMode")
         return -1;
+    if (refuseLevelOperation(id, adjustment, tr("masked")))
+        return -1;
     const QVector<int> existing = effects::adjustmentMasks(clip->effects, adjustment);
     if (existing.size() >= layerfx::kMaxAdjustMasks) {
         emit message(tr("An Adjustment takes up to %1 masks.").arg(layerfx::kMaxAdjustMasks));
@@ -6776,16 +8022,24 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
     start.width = op.param(K("Width"), startTime) / 100;
     start.height = op.param(K("Height"), startTime) / 100;
     start.rotation = op.param(K("Rotation"), startTime);
-    // The frames to follow it through, up to the clip's edge.
-    const int step = direction < 0 ? -1 : 1;
-    QVector<qint64> frames;
-    for (qint64 f = frame + step; f >= clip->start && f < clip->end() && frames.size() < (all ? 900 : 1); f += step)
-        frames.append(f);
-    if (frames.isEmpty())
+    // The frames to follow it through, up to the clip's edge: back, forward,
+    // or (direction 0, Track bi-directionally) back to the start and then
+    // forward to the end, each from where the mask sits now.
+    QVector<qint64> back, forward;
+    const int limit = all ? 900 : 1;
+    if (direction <= 0)
+        for (qint64 f = frame - 1; f >= clip->start && back.size() < limit; --f)
+            back.append(f);
+    if (direction >= 0)
+        for (qint64 f = frame + 1; f < clip->end() && forward.size() < limit; ++f)
+            forward.append(f);
+    if (back.isEmpty() && forward.isEmpty())
         return false;
-    QVector<double> times;
-    for (const qint64 f : frames)
-        times.append(keyTime(*clip, f));
+    QVector<double> backTimes, forwardTimes;
+    for (const qint64 f : back)
+        backTimes.append(keyTime(*clip, f));
+    for (const qint64 f : forward)
+        forwardTimes.append(keyTime(*clip, f));
     const QString path = clip->path;
     const double usPerFrame = 1e6 * m_state.fpsDen / m_state.fpsNum * MediaInfo::interpretation(path);
     m_maskTracking = true;
@@ -6795,54 +8049,65 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
     emit maskTrackingChanged();
     QPointer<Timeline> self(this);
     const auto cancel = m_maskCancel;
-    QThread *worker = QThread::create([self, cancel, id, index, path, usPerFrame, startTime, times, frames, start, method, K] {
+    QThread *worker = QThread::create([self, cancel, id, index, path, usPerFrame, startTime, back, forward, backTimes, forwardTimes, start,
+                                       method, K] {
         VideoDecoder decoder(path, false);
         const QSize size(480, 480);
         const QImage first = decoder.isOpen() ? decoder.frameAt(qint64(startTime * usPerFrame), size) : QImage();
-        QVector<masktrack::Mask> found;
-        if (!first.isNull())
-            found = masktrack::track(first, start, [&](int i) { return decoder.frameAt(qint64(times[i] * usPerFrame), size); },
-                                     int(times.size()), method, [self, cancel, frames](double value) {
-                                         const qint64 reached = frames[qBound(0, int(std::lround(value * frames.size())) - 1, int(frames.size()) - 1)];
-                                         QMetaObject::invokeMethod(self, [self, value, reached] {
-                                             if (self) {
-                                                 self->m_maskProgress = value;
-                                                 self->m_maskFrame = reached;
-                                                 emit self->maskTrackingChanged();
-                                             }
-                                         }, Qt::QueuedConnection);
-                                         return !cancel->load();
-                                     });
-        QMetaObject::invokeMethod(self, [self, id, index, startTime, times, start, found, method, K] {
+        // (time, mask) for every frame followed.
+        QVector<QPair<double, masktrack::Mask>> found;
+        const double total = back.size() + forward.size();
+        auto run = [&](const QVector<qint64> &frames, const QVector<double> &times, double done) {
+            const QVector<masktrack::Mask> got = masktrack::track(
+                first, start, [&](int i) { return decoder.frameAt(qint64(times[i] * usPerFrame), size); }, int(times.size()), method,
+                [self, cancel, frames, done, total](double value) {
+                    const qint64 reached = frames[qBound(0, int(std::lround(value * frames.size())) - 1, int(frames.size()) - 1)];
+                    const double overall = (done + value * frames.size()) / total;
+                    QMetaObject::invokeMethod(self, [self, overall, reached] {
+                        if (self) {
+                            self->m_maskProgress = overall;
+                            self->m_maskFrame = reached;
+                            emit self->maskTrackingChanged();
+                        }
+                    }, Qt::QueuedConnection);
+                    return !cancel->load();
+                });
+            for (int i = 0; i < got.size(); ++i)
+                found.append({times[i], got[i]});
+        };
+        if (!first.isNull()) {
+            if (!back.isEmpty())
+                run(back, backTimes, 0);
+            if (!forward.isEmpty() && !cancel->load())
+                run(forward, forwardTimes, back.size());
+        }
+        QMetaObject::invokeMethod(self, [self, id, index, startTime, start, found, method, K] {
             if (!self)
                 return;
             self->m_maskTracking = false;
             emit self->maskTrackingChanged();
             if (found.isEmpty() || !self->m_state.find(id))
                 return;
-            QStringList keys{K("X"), K("Y")};
-            if (method >= masktrack::LocationScale)
+            const int flags = masktrack::flagsOf(method);
+            QStringList keys;
+            if (flags & masktrack::TrackPosition)
+                keys << K("X") << K("Y");
+            if (flags & masktrack::TrackScale)
                 keys << K("Width") << K("Height");
-            if (method >= masktrack::LocationScaleRotation)
+            if (flags & masktrack::TrackRotation)
                 keys << K("Rotation");
+            auto valueOf = [&](const masktrack::Mask &m, const QString &key) {
+                return key == K("X") ? m.x * 100 : key == K("Y") ? m.y * 100 : key == K("Width") ? m.width * 100
+                       : key == K("Height") ? m.height * 100 : m.rotation;
+            };
             self->edit(tr("Track Mask"), [&](TimelineState &state) {
                 for (const QString &key : keys) {
                     state.setAnimated(id, index, key, true, startTime);
-                    const double value = key == K("X") ? start.x * 100 : key == K("Y") ? start.y * 100 : key == K("Width") ? start.width * 100
-                                       : key == K("Height") ? start.height * 100 : start.rotation;
-                    state.setParam(id, index, key, value, startTime);
+                    state.setParam(id, index, key, valueOf(start, key), startTime);
                 }
-                for (int i = 0; i < found.size(); ++i) {
-                    const masktrack::Mask &m = found[i];
-                    state.setParam(id, index, K("X"), m.x * 100, times[i]);
-                    state.setParam(id, index, K("Y"), m.y * 100, times[i]);
-                    if (method >= masktrack::LocationScale) {
-                        state.setParam(id, index, K("Width"), m.width * 100, times[i]);
-                        state.setParam(id, index, K("Height"), m.height * 100, times[i]);
-                    }
-                    if (method >= masktrack::LocationScaleRotation)
-                        state.setParam(id, index, K("Rotation"), m.rotation, times[i]);
-                }
+                for (const auto &[time, m] : found)
+                    for (const QString &key : keys)
+                        state.setParam(id, index, key, valueOf(m, key), time);
             });
             emit self->maskTracked(id, int(found.size()));
         }, Qt::QueuedConnection);
@@ -6852,10 +8117,28 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
     return true;
 }
 
+// Color Mode's rule: only Clip operations are keyframed, masked and
+// tracked; a Custom Group's or the Sequence's apply as they stand. Says so
+// and is true for a color operation at those levels. (Older projects'
+// keyframes and masks there still play.)
+bool Timeline::refuseLevelOperation(int id, int index, const QString &what)
+{
+    if (id != TimelineState::kStyleClip && !TimelineState::isGroupClip(id))
+        return false;
+    const Clip *clip = m_state.find(id);
+    if (!clip || index < 0 || index >= clip->effects.size()
+        || (clip->effects[index].type != "colorMode" && clip->effects[index].type != "colorStyle"))
+        return false;
+    emit message(tr("Only Clip operations can be %1. Move the operation to the Clip level first.").arg(what));
+    return true;
+}
+
 bool Timeline::setAnimated(int id, int index, const QString &key, bool animated, qint64 frame)
 {
     const Clip *clip = m_state.find(id);
     if (!clip)
+        return false;
+    if (animated && refuseLevelOperation(id, index, tr("keyframed")))
         return false;
     const double time = keyTime(*clip, frame);
     return edit(animated ? tr("Toggle Animation On") : tr("Toggle Animation Off"),
@@ -6866,6 +8149,8 @@ bool Timeline::toggleKey(int id, int index, const QString &key, qint64 frame)
 {
     const Clip *clip = m_state.find(id);
     if (!clip)
+        return false;
+    if (refuseLevelOperation(id, index, tr("keyframed")))
         return false;
     const double time = keyTime(*clip, frame);
     return edit(tr("Keyframe"), [&](TimelineState &state) { state.toggleKey(id, index, key, time); });
@@ -6992,7 +8277,7 @@ bool Timeline::applyEffects(const QVariantList &ids, const QJsonArray &list, con
     });
 }
 
-int Timeline::addGraphic(const QJsonArray &layers, qint64 frame, qint64 frames, const QString &name)
+int Timeline::addGraphic(const QJsonArray &layers, qint64 frame, qint64 frames, const QString &name, const QVariantMap &item)
 {
     int id = 0;
     const qint64 length = frames > 0 ? frames : std::llround(5 * m_state.fps());
@@ -7032,6 +8317,8 @@ int Timeline::addGraphic(const QJsonArray &layers, qint64 frame, qint64 frames, 
         }
         if (!name.isEmpty())
             clip->name = name.left(60);
+        for (auto it = item.begin(); it != item.end(); ++it)
+            clip->item.insert(it.key(), it.value());
     });
     if (id)
         setSelection({id});
@@ -7042,6 +8329,31 @@ bool Timeline::addLayer(int id, const QString &type)
 {
     return edit(type == "text" ? tr("New Text Layer") : tr("New Shape Layer"),
                 [&](TimelineState &state) { state.addEffect(id, type); });
+}
+
+bool Timeline::canSurprise(const QString &type) const { return modernfx::handles(type) || transitions::isModern(type); }
+
+bool Timeline::surpriseEffect(int id, int index, qint64 frame)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || index < 0 || index >= clip->effects.size())
+        return false;
+    const QVariantMap look = modernfx::surprise(clip->effects[index].type, QRandomGenerator::global()->generate());
+    return !look.isEmpty() && setParams(id, index, look, frame, tr("Surprise Me"));
+}
+
+bool Timeline::surpriseTransition(int id, bool head)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return false;
+    const QVariantMap look = transitions::surprise(head ? clip->transInType : clip->transOutType, QRandomGenerator::global()->generate());
+    if (look.isEmpty())
+        return false;
+    return edit(tr("Surprise Me"), [&](TimelineState &state) {
+        for (auto it = look.begin(); it != look.end(); ++it)
+            state.setTransitionSetting(id, head, it.key(), it.value());
+    });
 }
 
 bool Timeline::resetEffect(int id, int index)
@@ -7686,6 +8998,49 @@ QVariantList Timeline::effectCatalog() const
     return list;
 }
 
+QVariantList Timeline::transitionCatalog() const
+{
+    QVariantList list;
+    for (const transitions::Info &info : transitions::all())
+        list.append(QVariantMap{{"type", info.type}, {"name", effects::transitionName(info.type)}, {"video", info.video},
+                                {"category", info.category}, {"listed", info.listed}});
+    return list;
+}
+
+QVariantList Timeline::colorAwareEffects() const
+{
+    // One pass over the clips, then one over the catalog.
+    QHash<QString, int> used;
+    for (const Clip &c : m_state.clips) {
+        if (c.track < 0 || c.track >= m_state.tracks.size() || !m_state.tracks[c.track].video)
+            continue;
+        QSet<QString> seen;
+        for (const Effect &e : c.effects)
+            if (!seen.contains(e.type)) {
+                seen.insert(e.type);
+                ++used[e.type];
+            }
+    }
+    struct Row { QString type, name, level, note; int used; };
+    QVector<Row> rows;
+    for (const EffectDef &d : effects::catalog()) {
+        QString note;
+        const QString level = effects::colorAwareness(d.type, &note);
+        if (!level.isEmpty())
+            rows.append({d.type, d.name, level, note, used.value(d.type)});
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
+        if ((a.level == "none") != (b.level == "none"))
+            return a.level != "none";
+        return QString::localeAwareCompare(a.name, b.name) < 0;
+    });
+    QVariantList out;
+    out.reserve(rows.size());
+    for (const Row &r : rows)
+        out.append(QVariantMap{{"type", r.type}, {"name", r.name}, {"level", r.level}, {"note", r.note}, {"used", r.used}});
+    return out;
+}
+
 int Timeline::scanAudioPlugins(const QStringList &extra)
 {
     const int added = effects::addPlugins(ladspa::scan(ladspa::folders(extra)));
@@ -7701,6 +9056,34 @@ QVariantList Timeline::audioPlugins() const
         list.append(QVariantMap{{"type", QStringLiteral("ladspa:%1").arg(p.id)}, {"name", p.name}, {"maker", p.maker},
                                 {"file", p.file}, {"channels", p.audioIn >= 2 ? tr("Stereo") : tr("Mono (run per channel)")}});
     return list;
+}
+
+QVariantList Timeline::videoPlugins() const
+{
+    QVariantList list;
+    for (const ofx::Binary &b : ofx::binaries(ofx::folders()))
+        list.append(QVariantMap{{"file", b.file}, {"name", b.name}, {"effects", b.labels}, {"enabled", b.enabled},
+                                {"crashed", b.crashed}, {"loaded", b.loaded}});
+    return list;
+}
+
+bool Timeline::setVideoPluginEnabled(const QString &file, bool enabled)
+{
+    const int added = effects::addPlugins(ofx::setEnabled(file, enabled));
+    ++m_pluginRevision;
+    emit pluginsChanged();
+    return added > 0;
+}
+
+QString Timeline::videoPluginCrash()
+{
+    const QString file = ofx::takeCrashed();
+    if (file.isEmpty())
+        return {};
+    for (const ofx::Binary &b : ofx::binaries(ofx::folders()))
+        if (b.file == file)
+            return b.name;
+    return QFileInfo(file).fileName();
 }
 
 QStringList Timeline::audioPluginFolders(const QStringList &extra) const
@@ -8044,8 +9427,16 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
     for (int i = 0; i < clip->effects.size(); ++i) {
         const Effect &effect = clip->effects[i];
         const EffectDef *def = effects::find(effect.type);
-        if (!def)
+        if (!def) {
+            // An effect this version doesn't have (removed, a plug-in, a
+            // newer release): kept with its settings, listed so it can be
+            // seen and deleted, and drawn as nothing.
+            effectList.append(QVariantMap{{"index", i}, {"type", effect.type}, {"name", effects::missingName(effect.type)},
+                                          {"missing", true}, {"enabled", effect.enabled}, {"intrinsic", false},
+                                          {"video", clip->video}, {"params", QVariantList()}, {"strings", QVariantList()},
+                                          {"pin", QVariantMap()}, {"textPathTarget", -1}, {"styleId", 0}, {"group", QString()}});
             continue;
+        }
         QVariantList params;
         for (const ParamDef &p : def->params) {
             const Param param = effect.params.value(p.key, Param{p.defaultValue, {}});
@@ -8107,6 +9498,10 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
             adjustmentAt = i;
             if (!shown.isEmpty())
                 shown = tr("Adjustment (%1)").arg(shown);
+        } else if (effect.type == "colorStyle") {
+            adjustmentAt = i;
+            if (!shown.isEmpty())
+                shown = tr("Style (%1)").arg(shown);
         }
         effectList.append(QVariantMap{{"index", i}, {"type", effect.type}, {"name", shown.isEmpty() ? def->name : shown},
                                       {"adjustment", effect.type == "colorMask" ? adjustmentAt : -1},
