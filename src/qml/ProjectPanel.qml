@@ -2230,6 +2230,33 @@ Item {
         PMenuItem { text: qsTr("Open in Source Monitor"); onTriggered: bin.openItem(Object.assign({}, bin.menuItem, { isSequence: false })) }
         PMenuItem { text: qsTr("Insert at Playhead"); onTriggered: timeline.placeMedia(bin.menuItem.path, program.position, -1, true, bin.menuItem.inUs, bin.menuItem.outUs) }
         PMenuItem { text: qsTr("Overwrite at Playhead"); onTriggered: timeline.placeMedia(bin.menuItem.path, program.position, -1, false, bin.menuItem.inUs, bin.menuItem.outUs) }
+        // Source transcripts: transcribe the clip, or read it in the Text
+        // panel with the clip in the Source monitor.
+        PMenuItem {
+            objectName: "projectTranscribe"
+            text: qsTr("Transcribe")
+            enabled: bin.menuItem && bin.menuItem.hasAudio === true && !transcriber.busy
+            onTriggered: {
+                const paths = bin.selected.filter(p => typeof p === "string" && p.indexOf("/") >= 0 && !transcriber.hasTranscript(p))
+                if (paths.length === 0 && bin.menuItem && !transcriber.hasTranscript(bin.menuItem.path))
+                    paths.push(bin.menuItem.path)
+                if (paths.length > 0)
+                    transcriber.transcribe(paths)
+                else
+                    Ui.toast(qsTr("Already transcribed"))
+            }
+        }
+        PMenuItem {
+            objectName: "projectOpenTranscript"
+            text: qsTr("Open Transcript")
+            enabled: { transcriber.revision; return bin.menuItem && transcriber.hasTranscript(bin.menuItem.path) }
+            onTriggered: {
+                bin.openItem(Object.assign({}, bin.menuItem, { isSequence: false }))
+                Ui.showPanel("text")
+                textPanel.tab = 0
+                textPanel.sourceMode = true
+            }
+        }
         PMenuSeparator {}
         PMenuItem { enabled: bin.menuItem && !bin.menuItem.isSubclip; text: qsTr("New Sequence From Clip"); onTriggered: Ui.run("internal.sequenceFromClip") }
         PMenuItem { text: qsTr("New Bin from Selection"); onTriggered: { const keys = bin.selected; const id = mediaPool.newBin("", bin.currentBin); mediaPool.moveToBin(keys, id); bin.setSelection(["bin:" + id]); bin.renamingKey = "bin:" + id } }

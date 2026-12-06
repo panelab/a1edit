@@ -686,9 +686,9 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [x] 531. Paper Edit Clear button — *(A1Edit: Clear)*
 - [x] 532. Paper Edit Preview of the selection before building — *(A1Edit: Preview plays the picks in order on the Program monitor; any stop ends it)*
 - [x] 533. Paper Edit "Create new sequence" from the selection — *(A1Edit: Create Sequence: every track cut at the picks' edges, laid end to end in a new sequence (Timeline::sequenceFromRanges), one undo step; 100 picks over 500 clips well under a frame)*
-- [ ] 534. **Source transcripts**: transcribe a clip from the Project panel and read it in the Text panel
-- [ ] 535. Select text in a source transcript and Insert or Overwrite that range into the sequence
-- [ ] 536. Set In and Out on the Source Monitor by selecting transcript text
+- [x] 534. **Source transcripts**: transcribe a clip from the Project panel and read it in the Text panel — *(A1Edit: Project panel > Transcribe / Open Transcript; the Text panel's Transcript tab switches between Sequence and Source (the Source monitor clip))*
+- [x] 535. Select text in a source transcript and Insert or Overwrite that range into the sequence — *(A1Edit: pick words in the source transcript, then Insert or Overwrite)*
+- [x] 536. Set In and Out on the Source Monitor by selecting transcript text — *(A1Edit: Set In/Out marks the picked words on the Source monitor)*
 - [ ] 537. **Edit the sequence through its transcript**: select text and cut, copy or paste to move clips
 - [x] 538. Delete transcript text to ripple-delete that stretch of the sequence — *(A1Edit: already in A1Edit)*
 - [x] 539. Sequence transcript used as a navigation tool (click a word to move the playhead) — *(A1Edit: already in A1Edit)*
