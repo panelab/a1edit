@@ -141,7 +141,9 @@ public:
     void reset(const QVector<SequenceEntry> &sequences, int active, const QList<int> &open = {});
     void reset(const TimelineState &state);
     QUndoStack *undoStack() { return &m_undo; }
-    void applyState(int sequenceId, const TimelineState &state);
+    // keepView: the tracks keep the heights and keyframe lines I've set
+    // since (undo/redo of the open sequence); off when showing another one.
+    void applyState(int sequenceId, const TimelineState &state, bool keepView = true);
     void applyLibrary(const QVector<SequenceEntry> &sequences, int active);
     // One undoable edit of the open sequence made outside this class (the
     // Clip and Sequence menu commands in ClipOps, code in other files);
@@ -1549,6 +1551,8 @@ private:
     int m_gestureDepth = 0;
     int m_gestureSerial = 0;
     QSet<int> m_selection;
+    // Each sequence's selection while another tab is shown.
+    QHash<int, QSet<int>> m_selections;
     mutable QVariantList m_selectionList; // selection(), in clip order
     // Bumped by any signal that may change what the panels show.
     quint64 m_revision = 0;

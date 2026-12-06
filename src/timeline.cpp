@@ -738,10 +738,20 @@ void Timeline::switchTo(int id)
     const int current = entryIndex(m_active);
     if (current >= 0)
         m_sequences[current].state = m_state;
+    m_selections.insert(m_active, m_selection);
     m_active = id;
     if (!m_open.contains(id))
         m_open.append(id);
-    loadActive(m_sequences[entryIndex(id)].state);
+    // The rows are diffed by id (applyState) rather than every delegate
+    // torn down and made again, and the sequence's own selection returns.
+    TimelineState next = m_sequences[entryIndex(id)].state;
+    next.assignMarkerIds();
+    m_selection = m_selections.take(id);
+    m_selectionListValid = false;
+    m_selectionUndo.clear();
+    m_selectionRedo.clear();
+    applyState(id, next, false);
+    emit selectionChanged();
 }
 
 void Timeline::reset(const QVector<SequenceEntry> &sequences, int active, const QList<int> &open)
@@ -763,6 +773,7 @@ void Timeline::reset(const QVector<SequenceEntry> &sequences, int active, const 
         m_open.append(m_active);
     m_undo.clear();
     m_undo.setClean();
+    m_selections.clear();
     // Another project: copied nests would name its sequences of the same
     // id (wrong content, or a sequence inside itself), and the copied
     // effects' source clip id an unrelated clip. Media clips still paste.
@@ -787,9 +798,28 @@ void Timeline::applyLibrary(const QVector<SequenceEntry> &sequences, int active)
         maxId = qMax(maxId, entry.id);
     m_nextSequence = qMax(m_nextSequence, maxId + 1);
     m_open.removeIf([this](int id) { return entryIndex(id) < 0; });
+    const int previous = m_active;
     m_active = entryIndex(active) >= 0 ? active : m_sequences.first().id;
     if (!m_open.contains(m_active))
         m_open.append(m_active);
+    // A library change (new, rename, delete sequence, nest) that leaves the
+    // open sequence showing: its rows are diffed, or left alone when it's
+    // unchanged, instead of a reset that rebuilt every clip delegate.
+    if (m_active == previous) {
+        TimelineState next = m_sequences[entryIndex(m_active)].state;
+        next.assignMarkerIds();
+        if (next == m_state) {
+            if (const QVariantList list = Timeline::sequences(); list != m_announcedSequences) {
+                m_announcedSequences = list;
+                emit sequencesChanged();
+            }
+        } else {
+            applyState(m_active, next);
+            m_announcedSequences = Timeline::sequences();
+            emit sequencesChanged();
+        }
+        return;
+    }
     loadActive(m_sequences[entryIndex(m_active)].state);
 }
 
@@ -825,11 +855,11 @@ QList<int> Timeline::movedRoles(const Clip &was, const Clip &now)
     return {StartRole, TrackRole, RowRole, BandRole, InViewRole};
 }
 
-void Timeline::applyState(int sequenceId, const TimelineState &incoming)
+void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool keepView)
 {
     // Undo restores edits, not how tall I've made the tracks since.
     TimelineState next = incoming;
-    if (sequenceId == m_active && next.tracks.size() == m_state.tracks.size())
+    if (keepView && sequenceId == m_active && next.tracks.size() == m_state.tracks.size())
         for (int i = 0; i < next.tracks.size(); ++i)
         {
             next.tracks[i].height = m_state.tracks[i].height;
