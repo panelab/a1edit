@@ -19,6 +19,7 @@
 #include "screenfx.h"
 #include "behaviors.h"
 #include "motionblur.h"
+#include "typewriterfx.h"
 #include "parenting.h"
 #include "expressions.h"
 #include "previewcache.h"
@@ -2167,6 +2168,12 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                     layer.size *= change.scale;
                     layer.rotation += change.rotation;
                     layer.opacity *= change.opacity;
+                } else if (typewriterfx::handles(effect.type)) {
+                    // Typewriter: the picture's characters, found by alpha,
+                    // shown one at a time.
+                    if (layer.kind == Layer::Image && !layer.image.isNull())
+                        layer.image = typewriterfx::reveal(layer.image, effect, time, (shownFrame - clip.start) / state->fps(),
+                                                           clip.duration / state->fps());
                 } else if (effect.type == "autoAlign") {
                     // Auto Align: the content's box (a graphic's layers, or
                     // the cropped picture), as it stands after the effects

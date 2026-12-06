@@ -5,6 +5,7 @@
 #include "fx_modern.h"
 #include "shapelayer.h"
 #include "behaviors.h"
+#include "typewriterfx.h"
 #include "expressions.h"
 #include "fx_stylize.h"
 #include "screenfx.h"
@@ -2366,6 +2367,7 @@ static QVector<EffectDef> builtinCatalog()
                    {"highCut", tr("Feedback High Cut"), 20000, 500, 20000, 10, 0, " Hz"}}, {}});
         // Behaviors (behaviors.cpp): keyframe-free animation blocks.
         d += behaviors::definitions();
+        d += typewriterfx::effectDefs();
         // Layout (compositor.cpp): Spacer lays a graphic's text and shape
         // layers out in a row or column with even gaps; Auto Align puts
         // the clip's content (a graphic's layers, or the picture) at a

@@ -72,6 +72,7 @@
 #include "trimcursors.h"
 #include <QQuickItem>
 #include "motionblur.h"
+#include "typewriterfx.h"
 #include "expressions.h"
 #include "curves.h"
 #include "motiontools.h"
@@ -17299,6 +17300,86 @@ private slots:
 
     // Motion Tile's Copies: the layer again behind itself, each copy where
     // the clip's Motion had it Copy Delay frames earlier, offset and fading.
+    // Typewriter: characters found by alpha alone, shown one at a time.
+    void typewriterByAlpha()
+    {
+        // Two lines of blocks: "AB C" and "DE", each block a character.
+        QImage picture(200, 100, QImage::Format_ARGB32_Premultiplied);
+        picture.fill(Qt::transparent);
+        QPainter painter(&picture);
+        for (const QRect &r : {QRect(10, 10, 20, 30), QRect(35, 10, 20, 30), QRect(80, 10, 20, 30), QRect(10, 60, 20, 30), QRect(34, 60, 20, 30)})
+            painter.fillRect(r, Qt::white);
+        painter.fillRect(QRect(16, 5, 6, 3), Qt::white); // an accent over the first
+        painter.end();
+        QVector<QRect> found = typewriterfx::characters(picture);
+        QCOMPARE(found.size(), 5);
+        QCOMPARE(found[0], QRect(10, 5, 20, 35)); // the accent rides along
+        QCOMPARE(found[3].left(), 10);
+        // A wider join merges the close pair on the second line (4 px apart).
+        QCOMPARE(typewriterfx::characters(picture, 5).size(), 4);
+
+        Effect type = effects::make("typewriterFx");
+        type.params["speed"].value = 2; // two characters a second
+        auto shown = [&](double seconds) {
+            const QImage out = typewriterfx::reveal(picture, type, 0, seconds, 10);
+            int count = 0;
+            for (const QRect &r : found)
+                count += out.pixelColor(r.center()).alpha() > 0;
+            return count;
+        };
+        QCOMPARE(shown(0.0), 0);
+        QCOMPARE(shown(0.6), 1);
+        QCOMPARE(shown(1.2), 2);
+        QCOMPARE(shown(2.4), 4);
+        QCOMPARE(shown(5.0), 5);
+        QVERIFY(typewriterfx::reveal(picture, type, 0, 5.0, 10).cacheKey() == picture.cacheKey()); // all shown: the picture itself
+        // Start delays it; typing out ends empty on the last frame.
+        type.params["start"].value = 1;
+        QCOMPARE(shown(1.6), 1);
+        type.params["reverse"].value = 1;
+        QCOMPARE(shown(9.6), 0);
+        QCOMPARE(shown(8.6), 2);
+        // Progress mode follows its (keyframed) percentage.
+        type.params["mode"].value = 1;
+        type.params["progress"].value = 60;
+        QCOMPARE(shown(0.0), 3);
+
+        // On a title in the timeline.
+        Timeline timeline;
+        const int title = timeline.addTitle(0, "Typed", 90);
+        QVERIFY(timeline.addEffect({title}, "typewriterFx"));
+        Compositor compositor(RenderOptions{false});
+        const QImage early = Compositor::flatten(compositor.layers(timeline.state(), 0, 0.5), QSize(960, 540));
+        const QImage late = Compositor::flatten(compositor.layers(timeline.state(), 60, 0.5), QSize(960, 540));
+        auto bright = [](const QImage &image) {
+            int n = 0;
+            for (int y = 0; y < image.height(); y += 2)
+                for (int x = 0; x < image.width(); x += 2)
+                    n += qGray(image.pixel(x, y)) > 200;
+            return n;
+        };
+        QCOMPARE(bright(early), 0);
+        QVERIFY(bright(late) > 50);
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            const QImage big = picture.scaled(1920, 1080);
+            QElapsedTimer timer;
+            timer.start();
+            const int n = int(typewriterfx::characters(big).size());
+            qInfo("finding %d characters in a 1080p picture: %.2f ms", n, timer.nsecsElapsed() / 1e6);
+            type.params["mode"].value = 0;
+            type.params["reverse"].value = 0;
+            type.params["start"].value = 0;
+            typewriterfx::reveal(big, type, 0, 0.6, 10);
+            timer.restart();
+            for (int i = 0; i < 100; ++i)
+                typewriterfx::reveal(big, type, 0, 0.6, 10);
+            qInfo("a frame with the same count (cached): %.4f ms", timer.nsecsElapsed() / 1e8);
+            timer.restart();
+            typewriterfx::reveal(big, type, 0, 1.1, 10);
+            qInfo("a frame with one more character (masked): %.2f ms", timer.nsecsElapsed() / 1e6);
+        }
+    }
+
     void motionTileCopies()
     {
         TimelineState state = TimelineState::makeDefault();
