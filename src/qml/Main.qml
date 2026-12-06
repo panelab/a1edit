@@ -121,7 +121,7 @@ ApplicationWindow {
     }
     FolderDialog {
         id: folderDialog
-        onAccepted: win.picked(win.pendingPurpose, [decodeURIComponent(selectedFolder.toString().replace(/^file:\/\//, ""))])
+        onAccepted: win.picked(win.pendingPurpose, [Ui.localPath(selectedFolder)])
     }
     function openFiles(purpose, heading, multiple, filterName, patterns) {
         if (picker) {
@@ -143,7 +143,7 @@ ApplicationWindow {
         // system panel last was (often a huge folder that's slow to list).
         const remembered = win.isImportPurpose(purpose) ? (prefs.lastImportFolder || "") : ""
         if (remembered.length > 0)
-            nativeOpen.currentFolder = "file://" + remembered
+            nativeOpen.currentFolder = (remembered.startsWith("/") ? "file://" : "file:///") + remembered
         nativeOpen.open()
     }
     property string nativeOpenFilters: ""
@@ -293,7 +293,7 @@ ApplicationWindow {
     FileDialog {
         id: nativeOpen
         onAccepted: {
-            const paths = selectedFiles.map(u => decodeURIComponent(u.toString().replace(/^file:\/\//, "")))
+            const paths = selectedFiles.map(u => Ui.localPath(u))
             if (win.isImportPurpose(win.pendingPurpose) && paths.length > 0)
                 prefs.set("lastImportFolder", paths[0].substring(0, paths[0].lastIndexOf("/")))
             win.picked(win.pendingPurpose, paths)
@@ -302,7 +302,7 @@ ApplicationWindow {
     FileDialog {
         id: nativeSave
         fileMode: FileDialog.SaveFile
-        onAccepted: win.picked(win.pendingPurpose, [decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, ""))])
+        onAccepted: win.picked(win.pendingPurpose, [Ui.localPath(selectedFile)])
         // Cancelling the Save dialog from Close > Save must not leave the app
         // believing it's quitting: that would skip the next unsaved prompt.
         onRejected: win.quitting = false
@@ -2911,7 +2911,7 @@ ApplicationWindow {
             AppMenu {
                 title: qsTr("Projects")
                 objectName: "windowProjects"
-                PMenuItem { text: qsTr("Project: %1").arg(project.title); shortcut: "Shift+1"; onTriggered: commands.run("window.project") }
+                PMenuItem { text: qsTr("Project: %1").arg(project.title); shortcut: Ui.keyText("window.project"); onTriggered: commands.run("window.project") }
                 Repeater {
                     model: Object.keys(Ui.panelItems).filter(id => id.startsWith("bin:"))
                     PMenuItem {

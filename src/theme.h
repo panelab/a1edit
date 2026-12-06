@@ -20,6 +20,9 @@ public:
     int radius() const { return m_radius; }
 
     static QString readAccent(const QString &path);
+    // Shows a file in the system file manager, selected where the system
+    // can (Finder, Explorer); elsewhere opens its folder.
+    Q_INVOKABLE static void revealInFileManager(const QString &path);
 
 signals:
     void changed();

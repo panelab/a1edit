@@ -1301,12 +1301,12 @@ Item {
                     // Show Audio Time Units: the mixer's times in seconds and samples (or ms).
                     PMenuItem { objectName: "mixerAudioUnits"; text: qsTr("Show Audio Time Units"); checkable: true; checked: mixer.audioUnits
                                 onTriggered: prefs.set(mixer.clipMixer ? "clipMixerAudioUnits" : "mixerAudioUnits", checked) }
-                    PMenuItem { visible: !mixer.clipMixer; text: qsTr("Loop"); shortcut: "Ctrl+L"; checkable: true; checked: program.loop
+                    PMenuItem { visible: !mixer.clipMixer; text: qsTr("Loop"); shortcut: Ui.keyText("mixer.loop"); checkable: true; checked: program.loop
                                  onTriggered: { Ui.run("mixer.loop"); checked = Qt.binding(() => program.loop) } }
                     PMenuItem {
                         visible: !mixer.clipMixer
                         text: qsTr("Meter Input(s) Only")
-                        shortcut: "Ctrl+Shift+I"
+                        shortcut: Ui.keyText("mixer.meterInputs")
                         checkable: true
                         checked: mixer.meterInputs
                         onTriggered: { Ui.run("mixer.meterInputs"); checked = Qt.binding(() => mixer.meterInputs) }

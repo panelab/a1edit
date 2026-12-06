@@ -34,7 +34,7 @@ Window {
     // Where downloads go: next to a saved project, else in Movies.
     readonly property string folder: project.path !== ""
         ? project.path.substring(0, project.path.lastIndexOf("/")) + "/KLIPY Media"
-        : decodeURIComponent(String(StandardPaths.writableLocation(StandardPaths.MoviesLocation)).replace(/^file:\/\//, "")) + "/A1Edit KLIPY"
+        : Ui.localPath(StandardPaths.writableLocation(StandardPaths.MoviesLocation)) + "/A1Edit KLIPY"
     // slug -> local path, once downloaded; and what to do when it lands.
     property var ready: ({})
     property var pending: ({}) // slug -> "import" | "insert" | "drag"

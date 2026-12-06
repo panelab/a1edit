@@ -25,7 +25,7 @@ Rectangle {
     property var pending: ({})
     readonly property string folder: project.path !== ""
         ? project.path.substring(0, project.path.lastIndexOf("/")) + "/Stock Media"
-        : decodeURIComponent(String(StandardPaths.writableLocation(StandardPaths.MoviesLocation)).replace(/^file:\/\//, "")) + "/A1Edit Stock Media"
+        : Ui.localPath(StandardPaths.writableLocation(StandardPaths.MoviesLocation)) + "/A1Edit Stock Media"
 
     function reload() { page = 0; hasNext = false; items = []; message = ""; more() }
     function more() { if (!openverse.imagesBusy) openverse.search("images", query, page + 1, licenseMode, category) }

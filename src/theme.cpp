@@ -1,5 +1,7 @@
 // Theme watching follows Omacut (MIT, David Heinemeier Hansson).
 #include "theme.h"
+#include <QUrl>
+#include <QDesktopServices>
 
 #include <QColor>
 #include <QDir>
@@ -105,4 +107,19 @@ void Theme::reload() {
         m_accent = accent;
         emit changed();
     }
+}
+
+void Theme::revealInFileManager(const QString &path)
+{
+    if (path.isEmpty())
+        return;
+    const QFileInfo info(path);
+#if defined(Q_OS_MACOS)
+    if (info.exists() && QProcess::startDetached("open", {"-R", info.absoluteFilePath()}))
+        return;
+#elif defined(Q_OS_WIN)
+    if (info.exists() && QProcess::startDetached("explorer", {"/select," + QDir::toNativeSeparators(info.absoluteFilePath())}))
+        return;
+#endif
+    QDesktopServices::openUrl(QUrl::fromLocalFile(info.isDir() ? info.absoluteFilePath() : info.absolutePath()));
 }

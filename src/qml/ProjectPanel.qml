@@ -1433,8 +1433,8 @@ Item {
                     onClicked: bin.command("readOnly")
                 }
                 Item { width: 4; height: 1 }
-                IconButton { segment: true; implicitWidth: 24; implicitHeight: 22; icon: "listView"; iconSize: 15; tip: qsTr("List View"); shortcut: "Ctrl+Page Up"; checked: bin.listMode; onClicked: bin.viewMode = "list" }
-                IconButton { segment: true; implicitWidth: 24; implicitHeight: 22; icon: "iconView"; iconSize: 15; tip: qsTr("Icon View"); shortcut: "Ctrl+Page Down"; checked: bin.viewMode === "icon"; onClicked: bin.viewMode = "icon" }
+                IconButton { segment: true; implicitWidth: 24; implicitHeight: 22; icon: "listView"; iconSize: 15; tip: qsTr("List View"); checked: bin.listMode; onClicked: bin.viewMode = "list" }
+                IconButton { segment: true; implicitWidth: 24; implicitHeight: 22; icon: "iconView"; iconSize: 15; tip: qsTr("Icon View"); checked: bin.viewMode === "icon"; onClicked: bin.viewMode = "icon" }
                 IconButton { segment: true; implicitWidth: 24; implicitHeight: 22; objectName: "freeformButton"; icon: "freeform"; iconSize: 15; tip: qsTr("Freeform View"); checked: bin.freeformMode; onClicked: bin.viewMode = "freeform" }
                 Item { width: 4; height: 1 }
                 PSlider {
@@ -1463,14 +1463,14 @@ Item {
                 }
                 Item { Layout.fillWidth: true }
                 IconButton { icon: "automate"; iconSize: 15; tip: qsTr("Automate to Sequence"); enabled: Ui.commandEnabled("project.automate"); onClicked: Ui.run("project.automate") }
-                IconButton { icon: "newBin"; iconSize: 15; tip: qsTr("New Bin"); shortcut: "Ctrl+/"; onClicked: bin.newBin() }
-                IconButton { icon: "import"; iconSize: 15; tip: qsTr("Import"); shortcut: "Ctrl+I"; onClicked: Ui.run("file.import") }
+                IconButton { icon: "newBin"; iconSize: 15; tip: qsTr("New Bin"); shortcut: Ui.keyText("project.newBin"); onClicked: bin.newBin() }
+                IconButton { icon: "import"; iconSize: 15; tip: qsTr("Import"); shortcut: Ui.keyText("file.import"); onClicked: Ui.run("file.import") }
                 IconButton { icon: "newItem"; iconSize: 15; tip: qsTr("New Item"); onClicked: newItemMenu.popup(this, 0, -newItemMenu.implicitHeight) }
                 // Clear; items and bins dragged onto it are cleared too, as
                 // on Premiere's trash can (it lights while one is over it).
                 IconButton {
                     objectName: "projectTrash"
-                    icon: "trashOutline"; iconSize: 15; tip: qsTr("Clear"); shortcut: "Delete"
+                    icon: "trashOutline"; iconSize: 15; tip: qsTr("Clear"); shortcut: Ui.keyText("edit.clear")
                     enabled: bin.selected.length > 0 || Ui.dragMedia !== null
                     checked: trashDrop.containsDrag
                     onClicked: Ui.run("project.removeItem")
@@ -2573,8 +2573,7 @@ Item {
             enabled: bin.menuItem && !bin.menuItem.offline
             text: Qt.platform.os === "osx" ? qsTr("Reveal in Finder") : Qt.platform.os === "windows" ? qsTr("Reveal in Explorer") : qsTr("Reveal in File Manager")
             onTriggered: {
-                const path = bin.menuItem.mediaPath || bin.menuItem.path
-                Qt.openUrlExternally(Qt.url("file://" + encodeURI(path.substring(0, path.lastIndexOf("/")))))
+                theme.revealInFileManager(bin.menuItem.mediaPath || bin.menuItem.path)
             }
         }
         PMenuSeparator {}
