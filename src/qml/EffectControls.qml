@@ -1973,6 +1973,21 @@ Item {
         readonly property bool individualOpen: !audioFx || controls.onlyKeyframed || controls.expanded[individualKey] === true
         readonly property bool open: !controls.collapsed[clipId + ":" + fx.index]
         readonly property var clipData: clipId === controls.videoId ? controls.videoClip : controls.audioClip
+        // Scalars the rows read: these notify only when the value moves, the
+        // objects above are new on every edit.
+        readonly property int fxIndex: fx.index
+        readonly property string fxType: fx.type
+        readonly property bool clipLocked: clipData.locked === true
+        // Hands each row its entry when that entry is a different object.
+        function syncRows() {
+            for (let i = 0; i < rowRepeater.count; ++i) {
+                const item = rowRepeater.itemAt(i)
+                const next = rows[i] || ({})
+                if (item && item.rowData !== next)
+                    item.rowData = next
+            }
+        }
+        onRowsChanged: syncRows()
         // The Color panel's Adjustments sit under a Color Mode Effect >
         // Clip heading, each mask under its Adjustment.
         readonly property bool adjustment: fx.type === "colorMode" && !!fx.instance
@@ -2211,10 +2226,21 @@ Item {
                     // Color; other effects' curves (Luma Curve, RGB Curves) show here.
                     readonly property var shown: block.fx.strings ? block.fx.strings.filter(s => s.kind !== "look" && s.kind !== "hidden" && (s.kind !== "curve" || block.fx.type !== "lumetri")) : []
                     model: shown.length
+                    // As the property rows: a row gets its entry only when that
+                    // entry is a different object (shareClip keeps unchanged ones).
+                    onShownChanged: {
+                        for (let i = 0; i < count; ++i) {
+                            const item = itemAt(i)
+                            const next = shown[i] || ({})
+                            if (item && item.entry !== next)
+                                item.entry = next
+                        }
+                    }
                     Item {
                         id: stringRow
                         required property int index
-                        readonly property var entry: stringRows.shown[index] || ({})
+                        property var entry: ({})
+                        Component.onCompleted: entry = stringRows.shown[index] || ({})
                         width: controls.leftWidth + controls.laneWidth
                         height: entry.kind === "text" ? 66 : entry.kind === "curve" ? 150 : 28
                         // A keyframed color's keys in the lane, as a number's:
@@ -2260,28 +2286,34 @@ Item {
                                            : entry.kind === "file" ? fileEditor
                                            : entry.kind === "noiseProfile" ? noiseProfileEditor
                                            : entry.kind === "curve" ? curveEditor : choiceEditor
-                            onLoaded: { item.entry = Qt.binding(() => stringRow.entry); item.clipId = block.clipId; item.effectIndex = Qt.binding(() => block.fx.index) }
+                            onLoaded: { item.entry = Qt.binding(() => stringRow.entry); item.clipId = block.clipId; item.effectIndex = Qt.binding(() => block.fxIndex) }
                         }
                     }
                     }
                 }
 
                 Repeater {
+                    id: rowRepeater
                     model: block.rows.length
                     Column {
                         id: rowColumn
                         required property int index
                         // A row may belong to another effect (colorModeRows).
-                        readonly property var rowData: block.rows[index] || ({})
-                        readonly property int fxIndex: rowData.fxIndex !== undefined ? rowData.fxIndex : block.fx.index
+                        // Set by the block, and only when this row's object
+                        // changed (block.syncRows): bound to block.rows, every
+                        // row re-ran its bindings on each edit of any one value
+                        // (46 rows of a text layer, most of a graphic edit).
+                        property var rowData: ({})
+                        Component.onCompleted: rowData = block.rows[index] || ({})
+                        readonly property int fxIndex: rowData.fxIndex !== undefined ? rowData.fxIndex : block.fxIndex
                         width: parent ? parent.width : 0
                         PropertyRow {
                             id: propertyRow
                             row: rowColumn.rowData
                             clipId: block.clipId
                             effectIndex: rowColumn.fxIndex
-                            effectType: rowColumn.rowData.fxType || block.fx.type
-                            locked: block.clipData.locked === true
+                            effectType: rowColumn.rowData.fxType || block.fxType
+                            locked: block.clipLocked
                         }
                         // Twirled open: the Value and Velocity graphs.
                         Loader {

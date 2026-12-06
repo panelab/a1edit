@@ -1,0 +1,21 @@
+[
+ { "wait": 400 },
+ { "eval": "program.seek(30)" },
+ { "key": "Ctrl+T" },
+ { "wait": 300 },
+ { "eval": "Ui.showPanel('effectControls'); true" },
+ { "wait": 500 },
+ { "eval": "const g = timeline.selection[0]; const li = timeline.clip(g).effects.findIndex(e => e.type === 'text'); const rows = []; (function f(o) { if (!o) return; if (o.rowData !== undefined && o.fxIndex === li) rows.push(o); for (const c of Array.from(o.children || [])) f(c) })(effectControlsPanel); const by = (k) => rows.find(r => r.rowData.param && r.rowData.param.key === k); Ui.transitionClipboard = { g: g, li: li, rows: rows, by: by, size: by('size'), tracking: by('tracking'), trackingData: by('tracking').rowData }; rows.length" },
+ { "check": "Ui.transitionClipboard.rows.length > 20 && Ui.transitionClipboard.size !== undefined", "note": "the text layer's rows are shown" },
+ { "eval": "const C = Ui.transitionClipboard; timeline.setParam(C.g, C.li, 'size', 140, 30); true" },
+ { "wait": 200 },
+ { "check": "Ui.transitionClipboard.size.rowData.param.value === 140", "note": "the edited row shows the new value" },
+ { "check": "Ui.transitionClipboard.tracking.rowData === Ui.transitionClipboard.trackingData", "note": "an untouched row keeps its data (no rebinding)" },
+ { "eval": "const C = Ui.transitionClipboard; timeline.setString(C.g, C.li, 'text', 'Changed'); true" },
+ { "wait": 200 },
+ { "check": "(() => { let hit = null; (function f(o) { if (!o || hit) return; if (o.entry !== undefined && o.entry && o.entry.key === 'text' && o.width !== undefined) { hit = o; return } for (const c of Array.from(o.children || [])) f(c) })(effectControlsPanel); return hit && hit.entry.value === 'Changed' })()", "note": "a string row follows its edit too" },
+ { "eval": "const C = Ui.transitionClipboard; timeline.undo(); timeline.undo(); true" },
+ { "wait": 200 },
+ { "check": "Ui.transitionClipboard.size.rowData.param.value !== 140", "note": "and undo puts the value back in place" },
+ { "quit": 0 }
+]
