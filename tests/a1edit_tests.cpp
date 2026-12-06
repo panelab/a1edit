@@ -187,6 +187,7 @@ bool ffmpeg(const QStringList &arguments)
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <thread>
@@ -14557,6 +14558,210 @@ private slots:
             qInfo("puppet %d triangles (%d vertices, %d drawn): mesh and factoring %.2f ms, each frame %.3f ms", triangles,
                   stats.vertices, stats.triangles, setup, perFrame);
             QVERIFY2(perFrame < 4, qPrintable(QString::number(perFrame)));
+        }
+    }
+
+    // The CPU's layer passes the fast way (apply(): the layer's own bytes
+    // read in the first pass, the last pass written straight to 8 bits,
+    // Puppet's mesh drawn only where it covers) against the plain way
+    // (applyPlain(): floats in, a float picture per pass, converted at the
+    // end), byte for byte. Cases cover both byte orders of the layer,
+    // partial alpha, a lone pass, chains (two passes and Glow's two), a
+    // masked pass, modern passes and Puppet with its sheet folded over, at
+    // a size that stays on one thread and one that runs across the cores.
+    // Against a build from before a change: A1EDIT_FX_DUMP=dir writes each
+    // case's picture there, and a later run with A1EDIT_FX_COMPARE=dir
+    // checks every byte against them too.
+    void layerFxCpuFastSameAsPlain()
+    {
+        const QString dump = qEnvironmentVariable("A1EDIT_FX_DUMP"), compare = qEnvironmentVariable("A1EDIT_FX_COMPARE");
+        // The largest difference between two pictures' bytes, and how many differ.
+        auto difference = [](const QImage &one, const QImage &other, int &differing) {
+            int largest = 0;
+            differing = 0;
+            for (int y = 0; y < one.height(); ++y) {
+                const uchar *a = one.constScanLine(y), *b = other.constScanLine(y);
+                for (int i = 0; i < one.width() * 4; ++i) {
+                    const int d = std::abs(int(a[i]) - int(b[i]));
+                    largest = std::max(largest, d);
+                    differing += d > 0;
+                }
+            }
+            return largest;
+        };
+        int compared = 0, againstBefore = 0;
+        for (const QSize size : {QSize(317, 181), QSize(701, 359)}) {
+        QImage straight(size, QImage::Format_RGBA8888);
+        for (int y = 0; y < size.height(); ++y)
+            for (int x = 0; x < size.width(); ++x)
+                straight.setPixelColor(x, y, QColor::fromHsv((x * 3 + y) % 360, 40 + (x + 2 * y) % 200, 60 + (x * y) % 190,
+                                                              x < 40 ? 0 : (y < 30 ? 255 : 120 + (x + y) % 136)));
+        const QImage argb = straight.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        using Params = QVariantMap;
+        const QList<QPair<QString, QList<QPair<QString, Params>>>> cases{
+            {"cornerPin", {{"cornerPin", {{"ulX", 60}, {"ulY", 25}, {"lrX", 250}}}}},
+            {"basic3D", {{"basic3D", {{"swivel", 30}, {"tilt", 10}, {"specular", 1}, {"preview", 1}}}}},
+            {"magnify", {{"magnify", {{"centerX", 150}, {"centerY", 90}, {"size", 60}, {"magnification", 300}}}}},
+            {"offset", {{"offset", {{"shiftX", 70}, {"shiftY", 30}}}}},
+            {"spherize", {{"spherize", {{"radius", 80}, {"centerX", 160}, {"centerY", 90}}}}},
+            {"twirl", {{"twirl", {{"angle", 180}, {"radius", 50}, {"centerX", 150}, {"centerY", 80}}}}},
+            {"waveWarp", {{"waveWarp", {{"height", 4}, {"width", 20}, {"waveType", 1}, {"antialiasing", 2}}}}},
+            {"turbulentDisplace", {{"turbulentDisplace", {{"amount", 10}, {"size", 20}, {"displacement", 2}, {"antialiasing", 1}}}}},
+            {"ramp", {{"ramp", {{"shape", 1}}}}},
+            {"lensFlare", {{"lensFlare", {{"centerX", 30}, {"centerY", 15}}}}},
+            {"lightning", {{"lightning", {}}}},
+            {"colorKey", {{"colorKey", {{"tolerance", 40}, {"edgeFeather", 2}, {"keyColor", QString("#ffffff")}}}}},
+            {"lumaKey", {{"lumaKey", {{"threshold", 60}, {"cutoff", 10}}}}},
+            {"lightingEffects", {{"lightingEffects", {}}}},
+            {"cameraBlur", {{"cameraBlur", {{"percent", 100}}}}},
+            {"vrBlur", {{"vrBlur", {{"blurriness", 4}}}}},
+            {"vrGlow", {{"vrGlow", {{"threshold", 50}, {"radius", 10}}}}},
+            {"vrProjection", {{"vrProjection", {{"pan", 45}, {"hfov", 180}}}}},
+            {"glow", {{"glow", {{"intensity", 2}, {"threshold", 30}}}}},
+            {"stroke", {{"stroke", {}}}},
+            {"rgbSplit", {{"rgbSplit", {}}}},
+            {"maskedRamp", {{"ramp", {{"shape", 1}, {"maskShape", 2}, {"maskX", 80}, {"maskWidth", 160}, {"maskHeight", 181}, {"maskFeather", 10}}}}},
+            {"maskedTwirl", {{"twirl", {{"angle", 90}, {"radius", 80}, {"centerX", 150}, {"centerY", 80}, {"maskShape", 1}, {"maskX", 150}, {"maskY", 90}, {"maskWidth", 120}, {"maskHeight", 90}}}}},
+            {"chain", {{"twirl", {{"angle", 90}, {"radius", 80}, {"centerX", 150}, {"centerY", 80}}}, {"cornerPin", {{"ulX", 40}, {"lrY", 150}}}}},
+            {"chainModern", {{"stroke", {}}, {"spherize", {{"radius", 80}, {"centerX", 160}, {"centerY", 90}}}}},
+            {"puppet", {{"puppet", {{"pin1On", 1}, {"pin1RestX", 60}, {"pin1RestY", 90}, {"pin1X", 60}, {"pin1Y", 90},
+                                    {"pin2On", 1}, {"pin2RestX", 250}, {"pin2RestY", 90}, {"pin2X", 230}, {"pin2Y", 40}}}}},
+            // The right end pulled past the left one: the sheet folds over.
+            {"puppetFold", {{"puppet", {{"pin1On", 1}, {"pin1RestX", 100}, {"pin1RestY", 90}, {"pin1X", 100}, {"pin1Y", 90},
+                                        {"pin2On", 1}, {"pin2RestX", 280}, {"pin2RestY", 90}, {"pin2X", 20}, {"pin2Y", 60}}}}},
+            {"puppetThenTwirl", {{"puppet", {{"pin1On", 1}, {"pin1RestX", 60}, {"pin1RestY", 90}, {"pin1X", 60}, {"pin1Y", 90},
+                                             {"pin2On", 1}, {"pin2RestX", 250}, {"pin2RestY", 90}, {"pin2X", 230}, {"pin2Y", 40}}},
+                                 {"twirl", {{"angle", 90}, {"radius", 80}, {"centerX", 150}, {"centerY", 80}}}}}};
+        for (const auto &c : cases) {
+            for (const bool byteOrder : {false, true}) {
+                const QImage input = byteOrder ? straight : argb;
+                Layer layer;
+                layer.kind = Layer::Image;
+                layer.image = input;
+                layer.size = QSizeF(size);
+                layer.center = QPointF(size.width() / 2.0, size.height() / 2.0);
+                layerfx::Context context;
+                context.frame = QSizeF(size);
+                context.layer = &layer;
+                QVector<layerfx::Pass> passes;
+                for (const auto &step : c.second) {
+                    Effect effect = effects::make(step.first);
+                    QVERIFY2(!effect.type.isEmpty(), qPrintable(step.first));
+                    for (auto it = step.second.begin(); it != step.second.end(); ++it)
+                        if (it.value().typeId() == QMetaType::QString)
+                            effect.strings[it.key()] = it.value();
+                        else
+                            effect.params[it.key()] = Param{it.value().toDouble(), {}};
+                    layerfx::add(passes, effect, context);
+                }
+                QVERIFY2(!passes.isEmpty(), qPrintable(c.first));
+                QImage image = input, plain = input;
+                layerfx::apply(image, passes);
+                layerfx::applyPlain(plain, passes);
+                // The layer's byte order comes back (the compositor draws
+                // it as it is); compared as bytes in one order.
+                QCOMPARE(image.format(), byteOrder ? QImage::Format_RGBA8888_Premultiplied : QImage::Format_ARGB32_Premultiplied);
+                image = image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+                QCOMPARE(plain.format(), QImage::Format_RGBA8888_Premultiplied);
+                QCOMPARE(image.size(), plain.size());
+                const QString name = QString("%1-%2-%3.png").arg(c.first, byteOrder ? "rgba" : "argb").arg(size.width());
+                int differing = 0;
+                int largest = difference(image, plain, differing);
+                QVERIFY2(largest == 0, qPrintable(QString("%1 against the plain way: %2 values differ, by up to %3").arg(name).arg(differing).arg(largest)));
+                ++compared;
+                if (!dump.isEmpty()) {
+                    QDir().mkpath(dump);
+                    QVERIFY(image.save(QDir(dump).filePath(name)));
+                }
+                if (compare.isEmpty())
+                    continue;
+                const QImage expected = QImage(QDir(compare).filePath(name)).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+                QVERIFY2(!expected.isNull(), qPrintable(name));
+                QCOMPARE(image.size(), expected.size());
+                largest = difference(image, expected, differing);
+                QVERIFY2(largest == 0, qPrintable(QString("%1 against before: %2 values differ, by up to %3").arg(name).arg(differing).arg(largest)));
+                ++againstBefore;
+            }
+        }
+        }
+        qInfo("%d pictures the same both ways, byte for byte; %d the same as before", compared, againstBefore);
+    }
+
+    // The software compositor's frame with one effect on a full-frame still,
+    // at 1080p and 4K: what the CPU renderer spends on a layer pass (the
+    // conversions in and out included), against the frame without it.
+    void cpuPassBench()
+    {
+        if (!qEnvironmentVariableIsSet("A1EDIT_BENCH"))
+            QSKIP("set A1EDIT_BENCH=1 to measure");
+        const QStringList only = qEnvironmentVariable("A1EDIT_BENCH_FX").split(',', Qt::SkipEmptyParts);
+        const int loops = qMax(1, qEnvironmentVariableIntValue("A1EDIT_BENCH_LOOPS"));
+        for (const QSize size : {QSize(1920, 1080), QSize(3840, 2160)}) {
+            const QString still = m_media.filePath(QString("bench-%1.png").arg(size.width()));
+            if (!QFileInfo::exists(still)) {
+                QImage picture(size, QImage::Format_RGB32);
+                QPainter p(&picture);
+                for (int i = 0; i < 16; ++i)
+                    p.fillRect(QRect(i * size.width() / 16, 0, size.width() / 16 + 1, size.height()), QColor::fromHsv(i * 22, 200, 230));
+                p.setPen(QPen(Qt::black, 6));
+                for (int y = 0; y < size.height(); y += 120)
+                    p.drawLine(0, y, size.width(), y);
+                p.end();
+                QVERIFY(picture.save(still));
+            }
+            const double w = size.width(), h = size.height();
+            const QList<QPair<QString, QVariantMap>> cases{
+                {"none", {}},
+                {"puppet", {{"pin1On", 1}, {"pin1RestX", w * 0.2}, {"pin1RestY", h / 2}, {"pin1X", w * 0.2}, {"pin1Y", h / 2},
+                            {"pin2On", 1}, {"pin2RestX", w / 2}, {"pin2RestY", h / 2}, {"pin2X", w / 2}, {"pin2Y", h * 0.4},
+                            {"pin3On", 1}, {"pin3RestX", w * 0.8}, {"pin3RestY", h / 2}, {"pin3X", w * 0.8}, {"pin3Y", h * 0.3}}},
+                {"cornerPin", {{"ulX", w * 0.1}, {"ulY", h * 0.05}, {"lrX", w * 0.9}}},
+                {"transform", {{"scale", 80}, {"rotation", 10}}},
+                {"blur", {{"blurriness", 20}}},
+                {"lumetri", {{"exposure", 0.5}, {"saturation", 130}, {"contrast", 20}}},
+                {"dropShadow", {{"distance", 20}, {"softness", 10}}},
+                {"stroke", {}}};
+            for (const auto &c : cases) {
+                if (!only.isEmpty() && !only.contains(c.first))
+                    continue;
+                TimelineState state = TimelineState::makeDefault();
+                state.setFormat(size.width(), size.height(), 30, 1);
+                const int id = state.place(MediaInfo::probe(still), -1, -1, 0, 0, 3, false, true, false).first();
+                if (c.first != "none") {
+                    QVERIFY2(state.addEffect(id, c.first), qPrintable(c.first));
+                    Effect *effect = &state.find(id)->effects.last();
+                    for (auto it = c.second.begin(); it != c.second.end(); ++it)
+                        effect->params[it.key()] = Param{it.value().toDouble(), {}};
+                }
+                Compositor compositor(RenderOptions{false});
+                Compositor::flatten(compositor.layers(state, 1, 1.0), size); // decode, caches
+                const int n = 8 * loops;
+                // The best of the runs: other work on the machine only
+                // ever adds to a run.
+                qint64 best = std::numeric_limits<qint64>::max(), layersNs = 0;
+                // And the processor time it took on all cores, which other
+                // work on the machine doesn't change much.
+                auto cpuUs = [] {
+#ifdef Q_OS_UNIX
+                    rusage usage{};
+                    getrusage(RUSAGE_SELF, &usage);
+                    return qint64(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) * 1000000 + usage.ru_utime.tv_usec + usage.ru_stime.tv_usec;
+#else
+                    return qint64(0);
+#endif
+                };
+                const qint64 cpuStart = cpuUs();
+                for (int i = 0; i < n; ++i) {
+                    QElapsedTimer t;
+                    t.start();
+                    const FrameLayers frame = compositor.layers(state, 1, 1.0);
+                    layersNs += t.nsecsElapsed();
+                    Compositor::flatten(frame, size);
+                    best = std::min(best, t.nsecsElapsed());
+                }
+                qInfo("BENCH CPU %dp %-10s frame %.2f ms at best, %.1f ms of processor time (layers %.2f ms)", size.height(),
+                      qPrintable(c.first), best / 1e6, (cpuUs() - cpuStart) / 1e3 / n, layersNs / 1e6 / n);
+            }
         }
     }
 
