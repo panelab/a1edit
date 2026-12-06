@@ -2517,13 +2517,28 @@ Effect lumetri::withSections(const Effect &e)
         const auto it = e.params.constFind(key);
         return it != e.params.constEnd() && !it->animated() && it->value < 0.5;
     };
-    auto neutral = [&](const QStringList &keys) {
+    // Lumetri's defaults by key, made once (each section searched the whole
+    // parameter list against a fresh key list per call, per frame).
+    static const QHash<QString, double> paramDefaults = [def] {
+        QHash<QString, double> map;
         for (const ParamDef &p : def->params)
-            if (keys.contains(p.key))
-                out.params[p.key] = Param{p.defaultValue, {}};
+            map.insert(p.key, p.defaultValue);
+        return map;
+    }();
+    static const QHash<QString, QVariant> stringDefaults = [def] {
+        QHash<QString, QVariant> map;
         for (const auto &s : def->strings)
-            if (keys.contains(s.key))
-                out.strings[s.key] = s.defaultValue;
+            map.insert(s.key, s.defaultValue);
+        return map;
+    }();
+    auto neutral = [&](std::initializer_list<const char *> keys) {
+        for (const char *name : keys) {
+            const QString key = QString::fromLatin1(name);
+            if (const auto p = paramDefaults.constFind(key); p != paramDefaults.constEnd())
+                out.params[key] = Param{*p, {}};
+            if (const auto str = stringDefaults.constFind(key); str != stringDefaults.constEnd())
+                out.strings[key] = *str;
+        }
     };
     if (off("basicOn"))
         neutral({"exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temperature", "tint", "saturation", "vibrance", "hdrWhite", "hdrSpecular", "hdrPeak"});
