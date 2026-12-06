@@ -15556,6 +15556,72 @@ private slots:
         }
     }
 
+    void smartRenderReusesMatchingPreviews()
+    {
+        // The graded half has a ProRes HQ render preview: exporting ProRes
+        // HQ with Use Previews copies the preview's frames too.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString source = m_media.filePath("smart-preview.mov");
+        if (!ffmpeg({"-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=10:d=3", "-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", source}))
+            QSKIP("this ffmpeg can't write ProRes");
+        const MediaInfo info = MediaInfo::probe(source);
+        TimelineState state = TimelineState::makeDefault();
+        state.width = 320;
+        state.height = 240;
+        state.fpsNum = 10;
+        state.fpsDen = 1;
+        state.settings.previewFormat = "prores";
+        state.place(info, -1, -1, 0, 0, -1, false, true, false);
+        for (int id : state.place(info, -1, -1, 30, 0, -1, false, true, false))
+            state.find(id)->effects.append(effects::make("bw"));
+        const SequenceSet scene = single(state);
+        PreviewCache *cache = PreviewCache::instance();
+        cache->deleteAll();
+        cache->setScene(scene);
+        cache->render(0, 60);
+        QTRY_VERIFY_WITH_TIMEOUT(!cache->busy(), 60'000);
+        QString preview;
+        double start = -1;
+        QVERIFY(cache->previewFor(scene, 35, 50, &preview, &start));
+        QVERIFY(start >= 0.5 - 1e-6);
+        // Another state (an edit made since) gets no preview.
+        SequenceSet edited = scene;
+        edited.sequences[edited.root].clips.last().effects.append(effects::make("invert"));
+        QVERIFY(!cache->previewFor(edited, 35, 50, &preview, &start));
+
+        const QString out = m_media.filePath("smart-preview-out.mov");
+        QString renderer, error;
+        Exporter::Settings settings;
+        settings.usePreviews = true;
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY2(Exporter::run(scene, 0, 60, out, "prores", [](double) { return true; }, &error, false, {}, &renderer, settings), qPrintable(error));
+        const qint64 reusedMs = timer.elapsed();
+        QVERIFY2(renderer.startsWith("smart render: 2 of 2"), qPrintable(renderer));
+        auto packets = [&](const QString &file) {
+            QProcess p;
+            p.start("ffmpeg", {"-v", "error", "-i", file, "-map", "0:v:0", "-c", "copy", "-f", "framemd5", "-"});
+            p.waitForFinished(60000);
+            QStringList hashes;
+            for (const QString &line : QString::fromUtf8(p.readAllStandardOutput()).split('\n'))
+                if (!line.startsWith('#') && line.count(',') >= 5)
+                    hashes << line.section(',', 5).trimmed();
+            return hashes;
+        };
+        const QStringList made = packets(out), fromPreview = packets(preview);
+        QCOMPARE(made.size(), 60);
+        QVERIFY(!fromPreview.isEmpty());
+        QVERIFY(fromPreview.contains(made[45])); // a graded frame, copied from the preview
+        // Without Use Previews the graded half is encoded again.
+        settings.usePreviews = false;
+        timer.restart();
+        QVERIFY(Exporter::run(scene, 0, 60, out, "prores", [](double) { return true; }, &error, false, {}, &renderer, settings));
+        QVERIFY2(renderer.startsWith("smart render: 1 of 2"), qPrintable(renderer));
+        qInfo() << "60 frames, preview reused:" << reusedMs << "ms; graded half encoded:" << timer.elapsed() << "ms";
+        cache->deleteAll();
+    }
+
     void mxfMatchSourceRewrap()
     {
         if (m_colors.isEmpty())
