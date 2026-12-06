@@ -407,7 +407,7 @@ bool ClipOps::synchronize(const QVariantList &ids, const QString &mode, const QV
 
 // ---- Merge Clips ------------------------------------------------------------------
 
-int ClipOps::mergeClips(const QStringList &paths, const QString &name, const QString &mode, bool removeCameraAudio)
+int ClipOps::mergeClips(const QStringList &paths, const QString &name, const QString &mode, bool removeCameraAudio, bool useAudioTimecode)
 {
     const MediaInfo *camera = nullptr;
     QVector<const MediaInfo *> sounds;
@@ -430,9 +430,43 @@ int ClipOps::mergeClips(const QStringList &paths, const QString &name, const QSt
         const qint64 in = item.value("inUs").toLongLong(), outUs = item.value("outUs").toLongLong();
         return out ? (outUs > 0 ? outUs : info->durationUs) : qMax<qint64>(0, in);
     };
+    // A file's timecode at its first frame, in seconds: Clip > Modify >
+    // Timecode's stamp, else the one recorded in the file (read at the
+    // camera's rate; a sound file's has no rate of its own), else none.
+    const double cameraFps = camera->fpsNum > 0 && camera->fpsDen > 0 ? double(camera->fpsNum) / camera->fpsDen : 30.0;
+    const QVariantMap stamps = m_pool->viewState("timecode").toMap();
+    auto timecodeSeconds = [&](const MediaInfo *info, bool *ok) -> double {
+        *ok = true;
+        if (stamps.contains(info->path))
+            return stamps.value(info->path).toDouble();
+        const QStringList parts = info->startTimecode.split(QRegularExpression("[:;.]"));
+        if (parts.size() == 4) {
+            const double fps = info->fpsNum > 0 && info->fpsDen > 0 && info->hasVideo ? double(info->fpsNum) / info->fpsDen : cameraFps;
+            return parts[0].toDouble() * 3600 + parts[1].toDouble() * 60 + parts[2].toDouble() + parts[3].toDouble() / std::round(fps);
+        }
+        *ok = false;
+        return 0;
+    };
+    bool cameraCode = false;
+    const double cameraSeconds = timecodeSeconds(camera, &cameraCode);
+    if (mode == "timecode" && !cameraCode) {
+        emit message(tr("%1 has no timecode to merge by; set one with Clip > Modify > Timecode.").arg(QFileInfo(camera->path).fileName()));
+        return 0;
+    }
     QVector<qint64> starts;
+    QVector<double> soundSeconds;
     for (const MediaInfo *sound : sounds) {
-        if (mode == "audio" && camera->hasAudio)
+        bool ok = false;
+        soundSeconds.append(timecodeSeconds(sound, &ok));
+        if (!ok)
+            soundSeconds.last() = qQNaN();
+        if (mode == "timecode") {
+            if (!ok) {
+                emit message(tr("%1 has no timecode to merge by; set one with Clip > Modify > Timecode.").arg(QFileInfo(sound->path).fileName()));
+                return 0;
+            }
+            starts.append(qRound64((soundSeconds.last() - cameraSeconds) * 1e6));
+        } else if (mode == "audio" && camera->hasAudio)
             starts.append(-qint64(audioLag(camera->path, 0, sound->path, 0)) * 10'000);
         else if (mode == "out")
             starts.append(mark(camera, true) - mark(sound, true));
@@ -464,6 +498,13 @@ int ClipOps::mergeClips(const QStringList &paths, const QString &name, const QSt
         for (const Clip &clip : state.clips)
             all.append(clip.id);
         state.link(all, true);
+        // Use Audio Timecode: the merged clip counts in the first sound
+        // file's timecode (the sound recordist's clock), else the camera's.
+        const bool audioCode = useAudioTimecode && !std::isnan(soundSeconds.first());
+        if (audioCode || cameraCode) {
+            const double seconds = audioCode ? soundSeconds.first() - (starts.first() - earliest) / 1e6 : cameraSeconds - (-earliest) / 1e6;
+            state.startTimecode = qMax<qint64>(0, qRound64(seconds * state.fps()));
+        }
     });
     if (previous != id)
         m_timeline->openSequence(previous);

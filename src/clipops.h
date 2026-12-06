@@ -67,9 +67,13 @@ public:
 
     // Clip > Merge Clips: a video file and the sound recorded apart from it
     // in a new sequence (the merged clip), lined up by In points ("in"),
-    // Out points ("out") or sound ("audio"); the camera's own sound stays
-    // on A1 unless `removeCameraAudio`. Returns the sequence's id.
-    Q_INVOKABLE int mergeClips(const QStringList &paths, const QString &name, const QString &mode, bool removeCameraAudio);
+    // Out points ("out"), timecode ("timecode": Modify > Timecode's stamps,
+    // else the files' own) or sound ("audio"); the camera's own sound stays
+    // on A1 unless `removeCameraAudio`. The merged clip's timecode is the
+    // camera's, or with `useAudioTimecode` the first sound file's.
+    // Returns the sequence's id.
+    Q_INVOKABLE int mergeClips(const QStringList &paths, const QString &name, const QString &mode, bool removeCameraAudio,
+                               bool useAudioTimecode = false);
 
     // (Clip > Multi-Camera > Enable and Flatten are Timeline's.)
     Q_INVOKABLE bool isMulticam(int id) const; // a nested multi-camera source sequence

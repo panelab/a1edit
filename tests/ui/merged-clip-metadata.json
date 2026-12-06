@@ -1,0 +1,13 @@
+[
+ { "wait": 600 },
+ { "eval": "Ui.showPanel('metadata'); Ui.transitionClipboard = { key: 'sequence://' + timeline.activeSequence, find: function f(o, n) { if (!o) return null; if (o.objectName === n) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], Array.from(o.children || [])); for (const c of kids) { const r = f(c, n); if (r) return r } return null } }; Ui.selectedMedia = Ui.transitionClipboard.key; true" },
+ { "wait": 300 },
+ { "check": "metadataPanel.shown && metadataPanel.sequence !== null && metadataPanel.rows.length === 1", "note": "a merged clip (a sequence item) shows in the Metadata panel" },
+ { "eval": "const f = Ui.transitionClipboard.find(metadataPanel, 'metadataField_scene'); f.text = '12A'; f.editingFinished(); const g = Ui.transitionClipboard.find(metadataPanel, 'metadataField_logNote'); g.text = 'good take'; g.editingFinished(); true" },
+ { "wait": 100 },
+ { "check": "projectPanel.metadata[Ui.transitionClipboard.key].scene === '12A' && projectPanel.metadata[Ui.transitionClipboard.key].logNote === 'good take'", "note": "its fields are edited there and saved with the project (the List view's columns)" },
+ { "eval": "Ui.selectedMedia = mediaPool.paths()[0]; true" },
+ { "wait": 200 },
+ { "check": "metadataPanel.media !== null && Ui.transitionClipboard.find(metadataPanel, 'metadataField_scene').text === ''", "note": "a media item shows its own fields" },
+ { "quit": 0 }
+]
