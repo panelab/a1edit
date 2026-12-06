@@ -34,6 +34,14 @@ Item {
             onTriggered: win.exportPresets(panel.picked && panel.picked.preset ? [panel.picked.path] : [])
         }
         PMenuItem { text: qsTr("Import Presets…"); onTriggered: Ui.run("effects.importPremiere") }
+        // My own presets (not the built-in chains): name, type, description.
+        PMenuItem {
+            objectName: "presetPropertiesItem"
+            visible: !!panel.picked && panel.picked.preset === true && !panel.picked.path.startsWith("builtin:")
+            height: visible ? implicitHeight : 0
+            text: qsTr("Preset Properties…")
+            onTriggered: win.presetProperties(panel.picked.path)
+        }
         PMenuItem {
             visible: !!panel.picked && panel.picked.preset === true
             height: visible ? implicitHeight : 0
