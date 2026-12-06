@@ -4,7 +4,7 @@ This is my second TODO. `TODO.md` and `docs/todo.md` track what A1Edit already d
 
 I built it on 2026-12-04 from 768 pages of Adobe's Premiere help (helpx.adobe.com, the Premiere user guide table of contents), the 26.x and 27.0 "What's new" and release notes, and the Film Impact effect and transition lists. I then checked every item against `docs/todo.md` and the `src` tree and dropped the ones A1Edit already has. Where A1Edit has part of a feature, the item says what is missing.
 
-**Legend.** `[ ]` not built, `[~]` partly built, `[x]` done. Items are numbered once across the whole file so I can refer to them by number.
+**Legend.** `[ ]` not built, `[~]` partly built, `[x]` done, `[-]` dropped or skipped (search "skipped for now" for the cloud / AI / stock items). Items are numbered once across the whole file so I can refer to them by number.
 
 | Section | Items |
 |---|---|
@@ -791,26 +791,26 @@ Global Mute, Enhance Audio v2, channel routing, metering details and generative 
 
 *Source: Adobe "Global mute" (26.2), "Apply Enhance Audio to clips" (27.0), "Automatically duck audio" (27.0), "Live waveform editing", "What's new"*
 
-- [ ] 615. **Global Mute** (26.2): Mute All Audio without touching clip or track settings
-- [ ] 616. Global Mute: Mute Source Monitor only
-- [ ] 617. Global Mute: Mute Program Monitor only
+- [x] 615. **Global Mute** (26.2): Mute All Audio without touching clip or track settings — done: Sequence > Global Mute > Mute All Audio, and the header's playback volume popup; track and clip mutes, the mix, meters and exports are untouched
+- [x] 616. Global Mute: Mute Source Monitor only — done: Global Mute > Mute Source Monitor (or the volume popup's Mute: Source Monitor)
+- [x] 617. Global Mute: Mute Program Monitor only — done: Global Mute > Mute Program Monitor
 - [ ] 618. **Enhance Audio** (27.0) dialogue controls: Dialogue Volume
 - [ ] 619. Enhance Audio: Enhancement amount
 - [ ] 620. Enhance Audio: Reverb reduction amount
-- [ ] 621. Enhance Audio: separate volume for music, ambience and sound effects found under the dialogue
-- [ ] 622. Enhance Speech model choice: V1 on-device with source separation, V2 cloud
+- [-] 621. Enhance Audio: separate volume for music, ambience and sound effects found under the dialogue — skipped for now (cloud / AI / stock): needs AI source separation
+- [-] 622. Enhance Speech model choice: V1 on-device with source separation, V2 cloud — skipped for now (cloud / AI / stock)
 - [ ] 623. Edit an enhanced clip later (settings stay live)
-- [ ] 624. **Split enhanced audio into separate clips** (dialogue, music, ambience, effects stems)
-- [ ] 625. **Separate Crosstalk** (27.0 Firefly version): split two overlapping speakers on one mixed track into separate stems
-- [ ] 626. Auto Ducking **Auto-update keyframes**: ducking redraws as I add, trim or mute clips
+- [-] 624. **Split enhanced audio into separate clips** (dialogue, music, ambience, effects stems) — skipped for now (cloud / AI / stock): needs AI source separation
+- [-] 625. **Separate Crosstalk** (27.0 Firefly version): split two overlapping speakers on one mixed track into separate stems — skipped for now (cloud / AI / stock): Firefly separation (the existing Clip > Separate Crosstalk stays)
+- [x] 626. Auto Ducking **Auto-update keyframes**: ducking redraws as I add, trim or mute clips — done: Essential Sound > Ducking > Auto-update keyframes; the dips are drawn again inside every edit that adds, moves, trims, mutes or retags what they duck under (one undo step), loudness for a sensitivity measured on a worker; editing a ducked clip's keys by hand stops it for that clip
 - [ ] 627. Waveforms drawn live on the timeline while recording a voice-over or mixer pass (27.0)
-- [ ] 628. Show waveform while copying a clip (Alt-drag)
-- [ ] 629. Waveform follows trim, roll, ripple, rate stretch, slip and slide live
-- [ ] 630. Multithreaded audio conform and peak file building
-- [ ] 631. Track mute and solo shortcuts that act on the targeted tracks (25.5)
-- [ ] 632. Match Source export takes the source's audio channels and sample rate
-- [ ] 633. Automatic downmix with a warning when the export format can't hold the source channel layout
-- [ ] 634. Audio waveforms beside the video in the Source Monitor (26.2)
+- [x] 628. Show waveform while copying a clip (Alt-drag) — done: Alt-drag (and Ctrl-drag) outlines draw the clip's waveform, only the part in view
+- [~] 629. Waveform follows trim, roll, ripple, rate stretch, slip and slide live — partly: the waveform follows trim, ripple, rate stretch and slip live; the neighbour of a roll and the neighbours of a slide still update on release
+- [x] 630. Multithreaded audio conform and peak file building — done: Preferences > Audio > Enable multithreaded audio conform and peak file generation (on by default): peaks and .cfa conforms build several files at once on low-priority pools
+- [x] 631. Track mute and solo shortcuts that act on the targeted tracks (25.5) — done: Toggle Mute / Solo for All Targeted Audio Tracks and Toggle Track Output for All Targeted Video Tracks are commands, assignable in Keyboard Shortcuts
+- [x] 632. Match Source export takes the source's audio channels and sample rate — already: export settings start from the sequence's sample rate and channel layout (mono, stereo, 5.1, multichannel)
+- [x] 633. Automatic downmix with a warning when the export format can't hold the source channel layout — done: the Export dialog warns when the audio codec can't carry the mix's channels (MP3 2, AC-3 6, AAC 8) and the export downmixes
+- [x] 634. Audio waveforms beside the video in the Source Monitor (26.2) — done: Source Monitor wrench > Show Audio Waveform with Video: a strip under the picture with In/Out and the playhead, click or drag to scrub
 
 ### P6.2 Audio routing, metering and mixing details
 
@@ -824,37 +824,37 @@ Global Mute, Enhance Audio v2, channel routing, metering details and generative 
 - [ ] 640. Direct Output Assignment button on each mixer strip with the current mapping as labels
 - [ ] 641. Map source audio channels automatically on import (preset per channel layout)
 - [ ] 642. Map sequence channels to audio hardware output channels
-- [ ] 643. Loudness Meter presets based on broadcast standards (EBU R128, ATSC A/85, streaming)
-- [ ] 644. Loudness Meter Maximum True Peak setting colors the meter's red region
-- [ ] 645. Loudness Meter channel map view showing in and out channels
-- [ ] 646. Audio Clip Mixer automation modes: Touch and Latch writing clip keyframes
-- [ ] 647. Copy and move track effects between mixer slots by dragging
+- [x] 643. Loudness Meter presets based on broadcast standards (EBU R128, ATSC A/85, streaming) — done: Loudness Meter and Radar Preset menu: EBU R128, ATSC A/85, ARIB TR-B32, OP-59, Netflix dialogue, Streaming, Apple podcast (target and True Peak Maximum together); other values read Custom
+- [x] 644. Loudness Meter Maximum True Peak setting colors the meter's red region — done: a TP bar beside the loudness bars whose red region starts at True Peak Maximum
+- [x] 645. Loudness Meter channel map view showing in and out channels — done: the meter's channel map: channels in with their BS.1770 weights (LFE off, surrounds x1.41) and channels out
+- [x] 646. Audio Clip Mixer automation modes: Touch and Latch writing clip keyframes — done: Clip Mixer panel menu > Touch / Latch under Write Keyframes: Latch keeps keying the held level until playback stops; Touch returns to the curve as it was over Automatch Time
+- [x] 647. Copy and move track effects between mixer slots by dragging — done: drag a filled insert to another slot or strip to move it (Alt copies), settings and automation with it, one undo step
 - [ ] 648. Merged clips built with the audio clip's timecode (Use Audio Timecode)
 - [ ] 649. Edit metadata of merged clips in the Metadata panel
 - [ ] 650. Trim merged clips with gaps (component clip rules)
 - [ ] 651. **Multi-clip link** edited in the Source Monitor
-- [ ] 652. Remix: number of variations offered
-- [ ] 653. Remix: segment length control
-- [ ] 654. Remix: preserve a section by splitting the clip first
-- [ ] 655. Remix: verification view of where the cuts and crossfades landed
+- [x] 652. Remix: number of variations offered — done: Essential Sound > Duration > Variation, with Try Next to swap the remix for the next ranked one
+- [x] 653. Remix: segment length control — done: Duration > Segments (Longer to Shorter): the change spread over 1 to 4 cuts
+- [x] 654. Remix: preserve a section by splitting the clip first — already: Remix works on the one clip picked, so a section split off first stays as it is
+- [x] 655. Remix: verification view of where the cuts and crossfades landed — done: each seam gets an orange 'Remix' clip marker saying where it crossfades from and how well the two sides match; remixing listens on a worker thread
 
 ### P6.3 Generative audio (27.0, Adobe Firefly)
 
 *Source: Adobe "Generate music overview", "Add generated sound effects", "Add generated soundscape"*
 
-- [ ] 656. **Generate Music**: select a timeline range and describe the music
-- [ ] 657. Generate Music: Video to prompt (suggest a prompt from the clip above)
-- [ ] 658. Generate Music: Enhance prompt
-- [ ] 659. Generate Music: tempo setting
-- [ ] 660. Generate Music: Loop option
-- [ ] 661. Generate Music: compare variations against the picture
-- [ ] 662. Generate Music: refine and regenerate
-- [ ] 663. Generate Music: generation history
-- [ ] 664. Generated music lands as a normal audio clip
-- [ ] 665. **Generate Sound Effects** from a text prompt into a selected range
-- [ ] 666. **Generate Soundscape**: analyze the video and build ambience and effect layers
-- [ ] 667. Soundscape layers placed on separate audio tracks
-- [ ] 668. Royalty-free, commercially safe output labeling
+- [-] 656. **Generate Music**: select a timeline range and describe the music — skipped for now (cloud / AI / stock)
+- [-] 657. Generate Music: Video to prompt (suggest a prompt from the clip above) — skipped for now (cloud / AI / stock)
+- [-] 658. Generate Music: Enhance prompt — skipped for now (cloud / AI / stock)
+- [-] 659. Generate Music: tempo setting — skipped for now (cloud / AI / stock)
+- [-] 660. Generate Music: Loop option — skipped for now (cloud / AI / stock)
+- [-] 661. Generate Music: compare variations against the picture — skipped for now (cloud / AI / stock)
+- [-] 662. Generate Music: refine and regenerate — skipped for now (cloud / AI / stock)
+- [-] 663. Generate Music: generation history — skipped for now (cloud / AI / stock)
+- [-] 664. Generated music lands as a normal audio clip — skipped for now (cloud / AI / stock)
+- [-] 665. **Generate Sound Effects** from a text prompt into a selected range — skipped for now (cloud / AI / stock)
+- [-] 666. **Generate Soundscape**: analyze the video and build ambience and effect layers — skipped for now (cloud / AI / stock)
+- [-] 667. Soundscape layers placed on separate audio tracks — skipped for now (cloud / AI / stock)
+- [-] 668. Royalty-free, commercially safe output labeling — skipped for now (cloud / AI / stock)
 
 ## P7. AI Assistant, generative media and search (110)
 
@@ -864,97 +864,97 @@ The AI Assistant panel, the Generative Media Tool, Generative Extend, Media Inte
 
 *Source: Adobe "Premiere AI Assistant overview", "Add references to AI Assistant prompts", "Customize AI Assistant with skills", "Premiere AI Assistant FAQs" (Nov 2026)*
 
-- [ ] 669. **AI Assistant panel** (Window > AI Assistant): a chat agent that runs multi-step edits in the open project
-- [ ] 670. Prompt bar at the bottom of the panel with the conversation above
-- [ ] 671. Sample prompts shown in an empty chat
-- [ ] 672. New chat button
-- [ ] 673. Chat tabs along the top of the panel to switch conversations
-- [ ] 674. Chat history menu in the panel header
-- [ ] 675. Chats stored with the project and listed only when that project is open
-- [ ] 676. Assistant work runs in the background while I keep editing
-- [ ] 677. Expandable **Reasoning** on each response: plan, steps, tools and models used
-- [ ] 678. Assistant edits land in the normal Undo and History stacks
-- [ ] 679. Undo button that resets everything the last conversational turn changed
-- [ ] 680. **Permission mode**: Always ask permission
-- [ ] 681. Permission mode: Only ask before disk and generative actions
-- [ ] 682. Permission mode: Never ask permission
-- [ ] 683. Assistant scratchpad folder on disk for working files (captions, intermediate renders)
-- [ ] 684. Never changes the workspace layout or opens panels by itself
-- [ ] 685. **References**: attach a TXT, PDF, PNG or JPG file to a prompt
-- [ ] 686. Paste selected Project panel items as references in a prompt
-- [ ] 687. Paste selected timeline clips as references in a prompt
-- [ ] 688. **Custom skills**: SKILL.md files with name and description frontmatter in a per-skill folder
-- [ ] 689. Skills menu and Open Skills folder button
-- [ ] 690. Run a skill with /skill-name in the prompt or pick it from the prompt bar
-- [ ] 691. Assistant picks relevant skills on its own during a chat
-- [ ] 692. Thumbs up and thumbs down plus a feedback form on each response
-- [ ] 693. Task: create and organize bins from a prompt
-- [ ] 694. Task: move and rename clips (for example by scene and take)
-- [ ] 695. Task: apply color labels by rule
-- [ ] 696. Task: generate transcripts for selected media
-- [ ] 697. Task: **detect slates** and read scene and take
-- [ ] 698. Task: add markers from a description
-- [ ] 699. Task: build a stringout from selected clips
-- [ ] 700. Task: build a rough assembly on a new timeline
-- [ ] 701. Task: create caption files
-- [ ] 702. Task: add effects and reframe footage
-- [ ] 703. Task: create masks from a description
-- [ ] 704. Task: apply a color grade from a description
-- [ ] 705. Admin switch to turn the assistant off for an organization
+- [-] 669. **AI Assistant panel** (Window > AI Assistant): a chat agent that runs multi-step edits in the open project — skipped for now (cloud / AI / stock)
+- [-] 670. Prompt bar at the bottom of the panel with the conversation above — skipped for now (cloud / AI / stock)
+- [-] 671. Sample prompts shown in an empty chat — skipped for now (cloud / AI / stock)
+- [-] 672. New chat button — skipped for now (cloud / AI / stock)
+- [-] 673. Chat tabs along the top of the panel to switch conversations — skipped for now (cloud / AI / stock)
+- [-] 674. Chat history menu in the panel header — skipped for now (cloud / AI / stock)
+- [-] 675. Chats stored with the project and listed only when that project is open — skipped for now (cloud / AI / stock)
+- [-] 676. Assistant work runs in the background while I keep editing — skipped for now (cloud / AI / stock)
+- [-] 677. Expandable **Reasoning** on each response: plan, steps, tools and models used — skipped for now (cloud / AI / stock)
+- [-] 678. Assistant edits land in the normal Undo and History stacks — skipped for now (cloud / AI / stock)
+- [-] 679. Undo button that resets everything the last conversational turn changed — skipped for now (cloud / AI / stock)
+- [-] 680. **Permission mode**: Always ask permission — skipped for now (cloud / AI / stock)
+- [-] 681. Permission mode: Only ask before disk and generative actions — skipped for now (cloud / AI / stock)
+- [-] 682. Permission mode: Never ask permission — skipped for now (cloud / AI / stock)
+- [-] 683. Assistant scratchpad folder on disk for working files (captions, intermediate renders) — skipped for now (cloud / AI / stock)
+- [-] 684. Never changes the workspace layout or opens panels by itself — skipped for now (cloud / AI / stock)
+- [-] 685. **References**: attach a TXT, PDF, PNG or JPG file to a prompt — skipped for now (cloud / AI / stock)
+- [-] 686. Paste selected Project panel items as references in a prompt — skipped for now (cloud / AI / stock)
+- [-] 687. Paste selected timeline clips as references in a prompt — skipped for now (cloud / AI / stock)
+- [-] 688. **Custom skills**: SKILL.md files with name and description frontmatter in a per-skill folder — skipped for now (cloud / AI / stock)
+- [-] 689. Skills menu and Open Skills folder button — skipped for now (cloud / AI / stock)
+- [-] 690. Run a skill with /skill-name in the prompt or pick it from the prompt bar — skipped for now (cloud / AI / stock)
+- [-] 691. Assistant picks relevant skills on its own during a chat — skipped for now (cloud / AI / stock)
+- [-] 692. Thumbs up and thumbs down plus a feedback form on each response — skipped for now (cloud / AI / stock)
+- [-] 693. Task: create and organize bins from a prompt — skipped for now (cloud / AI / stock)
+- [-] 694. Task: move and rename clips (for example by scene and take) — skipped for now (cloud / AI / stock)
+- [-] 695. Task: apply color labels by rule — skipped for now (cloud / AI / stock)
+- [-] 696. Task: generate transcripts for selected media — skipped for now (cloud / AI / stock)
+- [-] 697. Task: **detect slates** and read scene and take — skipped for now (cloud / AI / stock)
+- [-] 698. Task: add markers from a description — skipped for now (cloud / AI / stock)
+- [-] 699. Task: build a stringout from selected clips — skipped for now (cloud / AI / stock)
+- [-] 700. Task: build a rough assembly on a new timeline — skipped for now (cloud / AI / stock)
+- [-] 701. Task: create caption files — skipped for now (cloud / AI / stock)
+- [-] 702. Task: add effects and reframe footage — skipped for now (cloud / AI / stock)
+- [-] 703. Task: create masks from a description — skipped for now (cloud / AI / stock)
+- [-] 704. Task: apply a color grade from a description — skipped for now (cloud / AI / stock)
+- [-] 705. Admin switch to turn the assistant off for an organization — skipped for now (cloud / AI / stock)
 
 ### P7.2 Generative Media Tool (26.5 to 27.0)
 
 *Source: Adobe "Generate media with Generative Media Tool", "Generative Media Tool overview" and FAQ*
 
-- [ ] 706. **Generative Media Tool** in the Tools panel: drag a range on a track to generate into it
-- [ ] 707. Generative task bar that opens over the selected range
-- [ ] 708. Task bar More options: Pin bar position, Reset bar position, Reset to defaults
-- [ ] 709. Generate video from a text prompt into the range
-- [ ] 710. Video model choice from a Model dropdown (Firefly and partner models)
-- [ ] 711. Per-model settings: resolution, aspect ratio, seed, duration
-- [ ] 712. Advanced settings panel per model
-- [ ] 713. First frame reference taken from the sequence
-- [ ] 714. First frame plus Last frame to generate a transition between two shots
-- [ ] 715. Extra reference frames from the project for style and continuity
-- [ ] 716. Generate audio with the video (Audio toggle) where the model supports it
-- [ ] 717. Estimated generative credit cost shown before Generate
-- [ ] 718. Generate, review in place, edit the prompt and generate again
-- [ ] 719. Generate images into a video track range
-- [ ] 720. Image model choice with resolution and aspect ratio
-- [ ] 721. Reference images for image models
-- [ ] 722. Gemini image models: Google Search grounding toggle
-- [ ] 723. Generate sound effects into an audio track range
-- [ ] 724. Audio type picker: Sound effects, Music, Soundscape
-- [ ] 725. Generated media added as normal clips and project items
-- [ ] 726. Generated files saved in the Captured and Generated scratch disk
-- [ ] 727. Generated items marked so Content Credentials can follow them
-- [ ] 728. **Sync to Video** button in Generate Sound Effects to time the effect to the picture
-- [ ] 729. Record a vocal audio guide that shapes a generated sound effect
-- [ ] 730. Live sampling preview while a generation runs
-- [ ] 731. Placeholder clip on the timeline while a generation runs, removed on cancel
-- [ ] 732. Image References bin that collects reference images used in generations
-- [ ] 733. **Generative History** listing past generations with their prompts and reference frames
-- [ ] 734. Generative credit balance shown from the header bar account icon
-- [ ] 735. Range selection blocked on track types a model can't fill (5.1 tracks)
-- [ ] 736. Range selection that plays well with Extract edits
-- [ ] 737. Project Manager collects generated and extended media from the Captured and Generated folder
-- [ ] 738. **Import from Firefly Boards** as a ready sequence in selection order
-- [ ] 739. Import media generated in Adobe Firefly
+- [-] 706. **Generative Media Tool** in the Tools panel: drag a range on a track to generate into it — skipped for now (cloud / AI / stock)
+- [-] 707. Generative task bar that opens over the selected range — skipped for now (cloud / AI / stock)
+- [-] 708. Task bar More options: Pin bar position, Reset bar position, Reset to defaults — skipped for now (cloud / AI / stock)
+- [-] 709. Generate video from a text prompt into the range — skipped for now (cloud / AI / stock)
+- [-] 710. Video model choice from a Model dropdown (Firefly and partner models) — skipped for now (cloud / AI / stock)
+- [-] 711. Per-model settings: resolution, aspect ratio, seed, duration — skipped for now (cloud / AI / stock)
+- [-] 712. Advanced settings panel per model — skipped for now (cloud / AI / stock)
+- [-] 713. First frame reference taken from the sequence — skipped for now (cloud / AI / stock)
+- [-] 714. First frame plus Last frame to generate a transition between two shots — skipped for now (cloud / AI / stock)
+- [-] 715. Extra reference frames from the project for style and continuity — skipped for now (cloud / AI / stock)
+- [-] 716. Generate audio with the video (Audio toggle) where the model supports it — skipped for now (cloud / AI / stock)
+- [-] 717. Estimated generative credit cost shown before Generate — skipped for now (cloud / AI / stock)
+- [-] 718. Generate, review in place, edit the prompt and generate again — skipped for now (cloud / AI / stock)
+- [-] 719. Generate images into a video track range — skipped for now (cloud / AI / stock)
+- [-] 720. Image model choice with resolution and aspect ratio — skipped for now (cloud / AI / stock)
+- [-] 721. Reference images for image models — skipped for now (cloud / AI / stock)
+- [-] 722. Gemini image models: Google Search grounding toggle — skipped for now (cloud / AI / stock)
+- [-] 723. Generate sound effects into an audio track range — skipped for now (cloud / AI / stock)
+- [-] 724. Audio type picker: Sound effects, Music, Soundscape — skipped for now (cloud / AI / stock)
+- [-] 725. Generated media added as normal clips and project items — skipped for now (cloud / AI / stock)
+- [-] 726. Generated files saved in the Captured and Generated scratch disk — skipped for now (cloud / AI / stock)
+- [-] 727. Generated items marked so Content Credentials can follow them — skipped for now (cloud / AI / stock)
+- [-] 728. **Sync to Video** button in Generate Sound Effects to time the effect to the picture — skipped for now (cloud / AI / stock)
+- [-] 729. Record a vocal audio guide that shapes a generated sound effect — skipped for now (cloud / AI / stock)
+- [-] 730. Live sampling preview while a generation runs — skipped for now (cloud / AI / stock)
+- [-] 731. Placeholder clip on the timeline while a generation runs, removed on cancel — skipped for now (cloud / AI / stock)
+- [-] 732. Image References bin that collects reference images used in generations — skipped for now (cloud / AI / stock)
+- [-] 733. **Generative History** listing past generations with their prompts and reference frames — skipped for now (cloud / AI / stock)
+- [-] 734. Generative credit balance shown from the header bar account icon — skipped for now (cloud / AI / stock)
+- [-] 735. Range selection blocked on track types a model can't fill (5.1 tracks) — skipped for now (cloud / AI / stock)
+- [-] 736. Range selection that plays well with Extract edits — skipped for now (cloud / AI / stock)
+- [-] 737. Project Manager collects generated and extended media from the Captured and Generated folder — skipped for now (cloud / AI / stock)
+- [-] 738. **Import from Firefly Boards** as a ready sequence in selection order — skipped for now (cloud / AI / stock)
+- [-] 739. Import media generated in Adobe Firefly — skipped for now (cloud / AI / stock)
 
 ### P7.3 Generative Extend (Adobe Firefly)
 
 *Source: Adobe "Generative Extend overview" and FAQ*
 
-- [ ] 740. **Generative Extend tool**: drag a clip's start or end to add generated frames
-- [ ] 741. Extend audio clips (ambience and room tone, not dialogue or music)
-- [ ] 742. Generate missing transition frames when the clip has no handle (27.0)
-- [ ] 743. Source support from 360p to 4K UHD at any aspect ratio
-- [ ] 744. Interlaced and non-square pixel sources extended as progressive square-pixel frames
-- [ ] 745. Extensions over 30 fps generated at 30 fps; 8-bit SDR output
-- [ ] 746. Dialogue muted in the extension; music clips not eligible
-- [ ] 747. Generated part combined with the original as a new project item (H.264 MP4 or WAV)
-- [ ] 748. Visible marker on the generated part of a clip
-- [ ] 749. AI Models preferences page with the generative AI user guidelines link
+- [-] 740. **Generative Extend tool**: drag a clip's start or end to add generated frames — skipped for now (cloud / AI / stock)
+- [-] 741. Extend audio clips (ambience and room tone, not dialogue or music) — skipped for now (cloud / AI / stock)
+- [-] 742. Generate missing transition frames when the clip has no handle (27.0) — skipped for now (cloud / AI / stock)
+- [-] 743. Source support from 360p to 4K UHD at any aspect ratio — skipped for now (cloud / AI / stock)
+- [-] 744. Interlaced and non-square pixel sources extended as progressive square-pixel frames — skipped for now (cloud / AI / stock)
+- [-] 745. Extensions over 30 fps generated at 30 fps; 8-bit SDR output — skipped for now (cloud / AI / stock)
+- [-] 746. Dialogue muted in the extension; music clips not eligible — skipped for now (cloud / AI / stock)
+- [-] 747. Generated part combined with the original as a new project item (H.264 MP4 or WAV) — skipped for now (cloud / AI / stock)
+- [-] 748. Visible marker on the generated part of a clip — skipped for now (cloud / AI / stock)
+- [-] 749. AI Models preferences page with the generative AI user guidelines link — skipped for now (cloud / AI / stock)
 
 ### P7.4 Media Intelligence and the Search panel
 
@@ -962,38 +962,38 @@ The AI Assistant panel, the Generative Media Tool, Generative Extend, Media Inte
 
 - [ ] 750. **Search panel** opened from the magnifying glass at the top right of the main window
 - [ ] 751. Search scope menu: Everything, Visuals, Audio, Metadata, Text
-- [ ] 752. **Visual search** in natural language over all project video (semantic, not tags)
-- [ ] 753. Visual results point at the matching section of a clip; several results per clip
+- [-] 752. **Visual search** in natural language over all project video (semantic, not tags) — skipped for now (cloud / AI / stock)
+- [-] 753. Visual results point at the matching section of a clip; several results per clip — skipped for now (cloud / AI / stock)
 - [ ] 754. Double-click a result to load that section in the Source Monitor
 - [ ] 755. Drag a search result to the timeline
-- [ ] 756. **Search Similar Frames** from the Program Monitor context menu
-- [ ] 757. **Audio search**: find a described sound across clips
+- [-] 756. **Search Similar Frames** from the Program Monitor context menu — skipped for now (cloud / AI / stock)
+- [-] 757. **Audio search**: find a described sound across clips — skipped for now (cloud / AI / stock)
 - [ ] 758. Transcript results grouped apart from visual results
 - [ ] 759. Marker search by name, comment or color with jump to position (26.0)
-- [ ] 760. Media Intelligence analysis job shown in the Progress panel
-- [ ] 761. Media Intelligence index file per project
-- [ ] 762. Analysis on the NPU or GPU when available
-- [ ] 763. Turn media analysis on or off per project
-- [ ] 764. Re-analyze selected clips
+- [-] 760. Media Intelligence analysis job shown in the Progress panel — skipped for now (cloud / AI / stock)
+- [-] 761. Media Intelligence index file per project — skipped for now (cloud / AI / stock)
+- [-] 762. Analysis on the NPU or GPU when available — skipped for now (cloud / AI / stock)
+- [-] 763. Turn media analysis on or off per project — skipped for now (cloud / AI / stock)
+- [-] 764. Re-analyze selected clips — skipped for now (cloud / AI / stock)
 
 ### P7.5 Sequence Index panel (26.0)
 
 *Source: Adobe "Navigate timelines with Sequence Index"*
 
-- [ ] 765. **Sequence Index panel** (Window > Sequence Index): every clip of the sequence as a table row
-- [ ] 766. Search field across all columns
-- [ ] 767. Filter: offline media
-- [ ] 768. Filter: flash frames
-- [ ] 769. Filter: transitions
-- [ ] 770. Filter: clips with effects
-- [ ] 771. Filter by label color
-- [ ] 772. Filter by media type and clip status
-- [ ] 773. **Flash frames** shown in red text
-- [ ] 774. Flash frame detection rule (clips shorter than a set frame count)
-- [ ] 775. Click a row to move the playhead to that clip
-- [ ] 776. Sort by any column
-- [ ] 777. Drag column headers to reorder; order kept across sessions
-- [ ] 778. Export the filtered table to CSV with a column picker
+- [x] 765. **Sequence Index panel** (Window > Sequence Index): every clip of the sequence as a table row — done: Window > Sequence Index, a row per clip (C++ model: only rows in view are formatted; 2.1 ms refresh at 2,000 clips)
+- [x] 766. Search field across all columns — done: one search field across every column (timecodes searched only when the text has digits)
+- [x] 767. Filter: offline media — done: Filters > Offline Media
+- [x] 768. Filter: flash frames — done: Filters > Flash Frames
+- [x] 769. Filter: transitions — done: Filters > Transitions
+- [x] 770. Filter: clips with effects — done: Filters > Clips with Effects
+- [x] 771. Filter by label color — done: Filters > Label (as shown, kind defaults included)
+- [x] 772. Filter by media type and clip status — done: Filters > Media Type and Clip Status (enabled, disabled, offline)
+- [x] 773. **Flash frames** shown in red text — done: flash frames (and offline clips) read in red; the footer counts them
+- [x] 774. Flash frame detection rule (clips shorter than a set frame count) — done: panel menu > Flash Frame Threshold, shorter than 1 to 10 frames (3 by default)
+- [x] 775. Click a row to move the playhead to that clip — done: click a row: the playhead goes to the clip, which is selected
+- [x] 776. Sort by any column — done: click a header to sort, again to reverse
+- [x] 777. Drag column headers to reorder; order kept across sessions — done: drag a header to move the column; the order is kept in Preferences
+- [x] 778. Export the filtered table to CSV with a column picker — done: Export CSV with a column picker (remembered), the rows as filtered and sorted
 
 ## P8. Collaboration and round trips (77)
 
@@ -1040,50 +1040,50 @@ Productions and project locking (these work on local and shared storage), then t
 
 *Source: Adobe "About Team Projects", "Sequence locking", "Visual cues during collaboration", "View versions of a Team Project", "Offline editing and cloud sync status". Needs an Adobe account and Adobe's service.*
 
-- [ ] 806. New Team Project with invited collaborators
-- [ ] 807. Invite individuals or groups; remove collaborators
-- [ ] 808. Online collaborator list with presence status
-- [ ] 809. **Sequence locking**: editing a sequence locks it to me; others get view-only
-- [ ] 810. Publish changes with a note to unlock the sequence
-- [ ] 811. Update available badge when a collaborator publishes
-- [ ] 812. Asset status icons: white pen for editing, down arrow for update
-- [ ] 813. Cloud sync icon in the header bar with last-synced tooltip
-- [ ] 814. Offline editing with sync on reconnect
-- [ ] 815. Auto Save History and Browse Versions in the Media Browser
-- [ ] 816. Team Project Versions dialog and a Versions slider
-- [ ] 817. Create a new Team Project from an older version
-- [ ] 818. Archive, restore and delete archived Team Projects
-- [ ] 819. Convert a project to a Team Project
-- [ ] 820. Linked Team Projects for Productions-style splitting
-- [ ] 821. Unlimited relink path history in Team Projects
+- [-] 806. New Team Project with invited collaborators — skipped for now (cloud / AI / stock)
+- [-] 807. Invite individuals or groups; remove collaborators — skipped for now (cloud / AI / stock)
+- [-] 808. Online collaborator list with presence status — skipped for now (cloud / AI / stock)
+- [-] 809. **Sequence locking**: editing a sequence locks it to me; others get view-only — skipped for now (cloud / AI / stock)
+- [-] 810. Publish changes with a note to unlock the sequence — skipped for now (cloud / AI / stock)
+- [-] 811. Update available badge when a collaborator publishes — skipped for now (cloud / AI / stock)
+- [-] 812. Asset status icons: white pen for editing, down arrow for update — skipped for now (cloud / AI / stock)
+- [-] 813. Cloud sync icon in the header bar with last-synced tooltip — skipped for now (cloud / AI / stock)
+- [-] 814. Offline editing with sync on reconnect — skipped for now (cloud / AI / stock)
+- [-] 815. Auto Save History and Browse Versions in the Media Browser — skipped for now (cloud / AI / stock)
+- [-] 816. Team Project Versions dialog and a Versions slider — skipped for now (cloud / AI / stock)
+- [-] 817. Create a new Team Project from an older version — skipped for now (cloud / AI / stock)
+- [-] 818. Archive, restore and delete archived Team Projects — skipped for now (cloud / AI / stock)
+- [-] 819. Convert a project to a Team Project — skipped for now (cloud / AI / stock)
+- [-] 820. Linked Team Projects for Productions-style splitting — skipped for now (cloud / AI / stock)
+- [-] 821. Unlimited relink path history in Team Projects — skipped for now (cloud / AI / stock)
 
 ### P8.4 Frame.io review
 
 *Source: Adobe "Share for review with Frame.io", "Import comments as markers", "Add comments on shared projects", Frame.io V4 panel (25.6). Needs a Frame.io account.*
 
-- [ ] 822. **Frame.io V4 panel** (Window > Frame.io > Frame.io V4)
-- [ ] 823. Share for review from the header Share button: pick a Frame.io location and preset, upload the sequence
-- [ ] 824. Shared review link for reviewers
-- [ ] 825. Frame-accurate reviewer comments and annotations shown in the panel
-- [ ] 826. Click a comment to jump to its frame
-- [ ] 827. Link Playheads between the Frame.io player and the timeline
-- [ ] 828. Purple badge on media linked to my sequence
-- [ ] 829. Import comments as timeline markers with author and time
-- [ ] 830. Reply, resolve and delete comments from the panel
-- [ ] 831. Upload media to Frame.io from the Project panel
-- [ ] 832. Camera to Cloud media arriving in the project
-- [ ] 833. Workfront integration for review status
+- [-] 822. **Frame.io V4 panel** (Window > Frame.io > Frame.io V4) — skipped for now (cloud / AI / stock)
+- [-] 823. Share for review from the header Share button: pick a Frame.io location and preset, upload the sequence — skipped for now (cloud / AI / stock)
+- [-] 824. Shared review link for reviewers — skipped for now (cloud / AI / stock)
+- [-] 825. Frame-accurate reviewer comments and annotations shown in the panel — skipped for now (cloud / AI / stock)
+- [-] 826. Click a comment to jump to its frame — skipped for now (cloud / AI / stock)
+- [-] 827. Link Playheads between the Frame.io player and the timeline — skipped for now (cloud / AI / stock)
+- [-] 828. Purple badge on media linked to my sequence — skipped for now (cloud / AI / stock)
+- [-] 829. Import comments as timeline markers with author and time — skipped for now (cloud / AI / stock)
+- [-] 830. Reply, resolve and delete comments from the panel — skipped for now (cloud / AI / stock)
+- [-] 831. Upload media to Frame.io from the Project panel — skipped for now (cloud / AI / stock)
+- [-] 832. Camera to Cloud media arriving in the project — skipped for now (cloud / AI / stock)
+- [-] 833. Workfront integration for review status — skipped for now (cloud / AI / stock)
 
 ### P8.5 Creative Cloud Libraries and Adobe Stock
 
 *Source: Adobe "About Creative Cloud Libraries", "Add looks to a library", "Add assets from Adobe Stock"*
 
-- [ ] 834. **Libraries panel** with shared libraries
-- [ ] 835. Save a Lumetri look to a library and apply it elsewhere
-- [ ] 836. Graphics, colors, character styles and templates from libraries
-- [ ] 837. Share a library and join a shared library
-- [ ] 838. Adobe Stock search and licensing from the Libraries panel
-- [ ] 839. Watermarked Stock previews replaced by licensed files in place
+- [-] 834. **Libraries panel** with shared libraries — skipped for now (cloud / AI / stock)
+- [-] 835. Save a Lumetri look to a library and apply it elsewhere — skipped for now (cloud / AI / stock)
+- [-] 836. Graphics, colors, character styles and templates from libraries — skipped for now (cloud / AI / stock)
+- [-] 837. Share a library and join a shared library — skipped for now (cloud / AI / stock)
+- [-] 838. Adobe Stock search and licensing from the Libraries panel — skipped for now (cloud / AI / stock)
+- [-] 839. Watermarked Stock previews replaced by licensed files in place — skipped for now (cloud / AI / stock)
 
 ### P8.6 Round trips with other Adobe apps
 

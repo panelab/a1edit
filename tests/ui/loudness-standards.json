@@ -1,0 +1,16 @@
+[
+ { "eval": "const id = timeline.clipAt(timeline.audioTarget, 30); Ui.transitionClipboard = { id: id, find: function f(o, n) { if (!o) return null; if (o.objectName === n) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], Array.from(o.children || [])); for (const c of kids) { const r = f(c, n); if (r) return r } return null } }; timeline.addEffect([id], 'loudnessMeter'); const fx = timeline.clip(id).effects.find(e => e.type === 'loudnessMeter'); trackFxEditor.showClip(id, fx.index)" },
+ { "wait": 400 },
+ { "eval": "Ui.transitionClipboard.panel = Ui.transitionClipboard.find(trackFxEditor.contentItem, 'loudnessTrend').parent" },
+ { "check": "Ui.transitionClipboard.panel.standardIndex === 0 && Ui.transitionClipboard.find(trackFxEditor.contentItem, 'loudnessStandard').currentText.startsWith('EBU R128')", "note": "the default -23 LUFS / -1 dBTP reads as the EBU R128 preset" },
+ { "eval": "Ui.transitionClipboard.panel.applyStandard(1)" },
+ { "wait": 200 },
+ { "check": "trackFxEditor.value('target') === -24 && trackFxEditor.value('peakMax') === -2 && Ui.transitionClipboard.panel.standardIndex === 1", "note": "ATSC A/85 sets -24 LKFS and a -2 dBTP maximum" },
+ { "check": "(function () { const z = Ui.transitionClipboard.find(trackFxEditor.contentItem, 'truePeakRedZone'); const bar = z.parent; return Math.abs(z.height - bar.height * (3 - -2) / 63) < 1.5 })()", "note": "the true peak bar's red region starts at the True Peak Maximum" },
+ { "eval": "trackFxEditor.set('target', -20)" },
+ { "wait": 200 },
+ { "check": "Ui.transitionClipboard.panel.standardIndex === -1 && Ui.transitionClipboard.find(trackFxEditor.contentItem, 'loudnessStandard').currentText === 'Custom'", "note": "other values read as Custom" },
+ { "check": "(function () { const m = Ui.transitionClipboard.find(trackFxEditor.contentItem, 'loudnessChannelMap'); return m.visible && m.count === timeline.effectChannels(Ui.transitionClipboard.id, -1, timeline.clip(Ui.transitionClipboard.id).effects.find(e => e.type === 'loudnessMeter').index).in && m.names.length === m.count && (m.count !== 1 || m.names[0] === 'M') })()", "note": "the channel map shows the channels going in (M for this mono clip)" },
+ { "shot": "loudness-standards.png" },
+ { "eval": "trackFxEditor.close()" }
+]

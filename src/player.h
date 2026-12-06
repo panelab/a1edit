@@ -58,6 +58,9 @@ class Player : public QObject {
     // Motion and Opacity, for a quick before and after; the sequence keeps
     // them.
     Q_PROPERTY(bool fxMute READ fxMute WRITE setFxMute NOTIFY fxMuteChanged)
+    // Global Mute: this monitor plays silence; clip, track and mix
+    // settings, meters and exports don't change.
+    Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
     // Before/After split: the frame with effects off left of `compareSplit`
     // (a fraction of the width), as edited right of it. `compareEffect`
     // {clip, index} compares one effect; empty compares every clip's whole
@@ -222,6 +225,8 @@ public:
     void setLoop(bool loop);
     bool runOn() const { return m_runOn; }
     bool fxMute() const { return m_fxMute; }
+    bool muted() const { return m_muted; }
+    void setMuted(bool on);
     void setFxMute(bool on);
     bool compare() const { return m_compare; }
     void setCompare(bool on);
@@ -295,6 +300,7 @@ signals:
     void loopChanged();
     void runOnChanged();
     void fxMuteChanged();
+    void mutedChanged();
     void compareChanged();
     void frameReady();
     // Playing has its first frame and the clock runs (after play() or a
@@ -360,6 +366,7 @@ private:
     qint64 m_stopAt = -1;
     bool m_loop = false;
     bool m_runOn = false;
+    bool m_muted = false;
     bool m_fxMute = false;
     bool m_compare = false;
     double m_compareSplit = 0.5;

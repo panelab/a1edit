@@ -104,6 +104,10 @@ public:
     // never what is exported or metered.
     static std::atomic<float> monitorGain;
     static void applySolo(float *stereo, qint64 frames, int which);
+    // Global Mute for this monitor's feed: silence to the device, meters
+    // and loudness still read the mix.
+    void setMuted(bool on) { m_muted.store(on, std::memory_order_relaxed); }
+    bool muted() const { return m_muted.load(std::memory_order_relaxed); }
 
 protected:
     qint64 readData(char *data, qint64 maxSize) override;
@@ -117,6 +121,7 @@ private:
 
     const bool m_float;
     const AudioOutputOptions m_options;
+    std::atomic<bool> m_muted{false};
     std::mutex m_mutex;
     std::condition_variable m_wake;
     std::condition_variable m_ready;

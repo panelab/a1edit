@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QVector>
 
 // Essential Sound's Remix: a piece of music made shorter or longer by
 // jumping, once, from one moment to another that sounds like it, so the
@@ -20,5 +21,19 @@ struct Jump {
 // makes it `target` seconds long: `to - from` is `duration - target`, so a
 // shorter target skips ahead and a longer one jumps back.
 Jump find(const QString &path, double in, double duration, double target);
+
+// Essential Sound > Duration > Customize: `segments` (1-4) is how many
+// jumps share the change, so more segments means shorter pieces between
+// cuts; `variation` (0 the best) picks a different first jump among the
+// ranked ones, as Premiere offers alternative remixes.
+struct Options {
+    int segments = 1;
+    int variation = 0;
+};
+// The jumps, in playing order, that make the music `target` seconds long:
+// play from `in` to jumps[0].from, then from jumps[0].to to jumps[1].from,
+// and so on to the end. Empty when no plan fits. `variations` gets how many
+// distinct first jumps there were to choose from (at most 5).
+QVector<Jump> plan(const QString &path, double in, double duration, double target, const Options &options, int *variations = nullptr);
 
 }

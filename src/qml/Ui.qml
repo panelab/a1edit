@@ -107,6 +107,21 @@ QtObject {
     // the same objects: a Repeater given a new array rebuilds every
     // delegate even when nothing in it changed.
     property var stableLists: ({})
+    // A keyframed value at `frame` from [{frame, value}] (in frame order),
+    // straight lines between keys and held past the ends; `fallback` with
+    // no keys.
+    function keyValueAt(keys, frame, fallback) {
+        if (!keys || keys.length === 0)
+            return fallback
+        if (frame <= keys[0].frame)
+            return keys[0].value
+        for (let i = 1; i < keys.length; ++i)
+            if (frame <= keys[i].frame) {
+                const a = keys[i - 1], b = keys[i]
+                return b.frame === a.frame ? b.value : a.value + (b.value - a.value) * (frame - a.frame) / (b.frame - a.frame)
+            }
+        return keys[keys.length - 1].value
+    }
     function stable(key, list) {
         const was = stableLists[key]
         if (was && was.length === list.length && was.every((x, i) => x === list[i]))
@@ -225,7 +240,7 @@ QtObject {
     // workspace until it is reset, as in Premiere.
     readonly property var allPanels: ["source", "effectControls", "mixer", "clipMixer", "lumetri", "scopes", "program",
                                       "project", "effects", "graphics", "markers", "history", "text", "sound",
-                                      "info", "metadata", "events", "progress", "browser", "reference", "timecode", "properties", "templates", "colorManagement", "audioAnalysis", "search"]
+                                      "info", "metadata", "events", "progress", "browser", "reference", "timecode", "properties", "templates", "colorManagement", "audioAnalysis", "search", "sequenceIndex"]
     readonly property var builtInWorkspaces: [
         { id: "editing", name: qsTr("Editing"),
           frames: { A: ["source", "effectControls", "mixer", "lumetri", "scopes"], B: ["program"], C: [],
@@ -542,6 +557,7 @@ QtObject {
         case "sound": return qsTr("Essential Sound")
         case "info": return qsTr("Info")
         case "search": return qsTr("Search")
+        case "sequenceIndex": return qsTr("Sequence Index: %1").arg(timeline.activeName)
         case "metadata": return qsTr("Metadata")
         case "events": return qsTr("Events")
         case "progress": return qsTr("Progress")

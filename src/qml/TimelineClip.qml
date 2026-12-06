@@ -68,6 +68,13 @@ Item {
     readonly property real shownStart: start + (moving || (inGroup && panel.dragMode === "slide") ? delta : 0)
                                        + (trimming && panel.trimHead && panel.dragMode !== "ripple" ? delta : 0)
     readonly property real shownLength: length + (trimming ? (panel.trimHead ? -delta : delta) : 0)
+    // What the drawn sound starts from and how fast it plays while an edit
+    // is dragged, so the waveform follows a trim, ripple, roll, rate
+    // stretch or slip live instead of sliding with the edge. Clips not
+    // being edited short-circuit and don't read the drag at all.
+    readonly property real shownInUs: inUs + (trimming && panel.trimHead && panel.dragMode !== "stretch" ? delta * usPerFrame * speed : 0)
+                                      + (panel.dragMode === "slip" && inGroup ? delta * usPerFrame : 0)
+    readonly property real shownSpeed: trimming && panel.dragMode === "stretch" ? speed * length / Math.max(1, shownLength) : speed
     readonly property int shownRow: {
         if (!moving || isVideo !== panel.dragVideo)
             return row
@@ -283,8 +290,8 @@ Item {
                     width: clipItem.visRight - clipItem.visLeft
                     height: (clipItem.height - clipItem.headerHeight - 2) / (view === "multi" ? 2 : 1)
                     path: visible ? clipItem.path : ""
-                    startUs: clipItem.inUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.speed
-                    endUs: clipItem.inUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.speed
+                    startUs: clipItem.shownInUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed
+                    endUs: clipItem.shownInUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed
                     scale: typeof prefs === "undefined" ? "log" : prefs.spectrogramScale
                     scheme: typeof prefs === "undefined" ? "color" : prefs.spectrogramScheme
                     gainDb: typeof prefs === "undefined" ? 20 : prefs.spectrogramGain
@@ -310,8 +317,8 @@ Item {
                         // Swapped channels show the source's right on the left lane.
                         channel: !clipItem.splitChannels ? -1 : clipItem.channelMode === 4 ? 1 - index : index
                         path: clipItem.isVideo || clipItem.kind !== "media" ? "" : clipItem.path
-                        startUs: clipItem.inUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.speed
-                        endUs: clipItem.inUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.speed
+                        startUs: clipItem.shownInUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed
+                        endUs: clipItem.shownInUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed
                         // Dynamic Waveforms follow the clip's volume.
                         gain: typeof prefs === "undefined" || prefs.timelineDynamicWaveforms ? Math.pow(10, clipItem.volume / 20) : 1
                         rectified: typeof prefs === "undefined" || prefs.timelineRectified

@@ -301,7 +301,7 @@ PDialog {
                     Row2 { label: ""; Check { key: "audioShuttlePitch"; text: qsTr("Maintain pitch while shuttling") } }
                     Row2 { label: ""; Check { key: "audioMuteInputRecording"; text: qsTr("Mute input during timeline recording") } }
                     Row2 { label: ""; Check { key: "audioWaveformsOnImport"; text: qsTr("Automatic audio waveform generation") } }
-                    Row2 { label: ""; Check { key: "audioMultithreadWaveforms"; text: qsTr("Use multithreaded waveform generation") } }
+                    Row2 { label: ""; Check { key: "audioMultithreadWaveforms"; text: qsTr("Enable multithreaded audio conform and peak file generation") } }
                     Row2 { label: ""; Check { key: "audioRenderWithVideo"; text: qsTr("Render audio when rendering video") } }
                     Row2 { label: ""; Check { key: "audioExtendBuffer"; text: qsTr("Extend buffer for audio playback (fixes dropouts)") } }
                     Row2 { label: ""; Check { key: "audioAutoTag"; text: qsTr("Auto-tag audio types in the timeline") } }

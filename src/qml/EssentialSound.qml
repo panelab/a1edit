@@ -165,13 +165,29 @@ Item {
         for (const type of ["denoise", "dereverb", "highpass", "compressor", "eq"])
             remove(type)
     }
+    // Remix > Customize: how many cuts share the change (more, shorter
+    // pieces) and which of the ranked variations to use.
+    property int remixSegments: 1
+    property int remixVariation: 0
+    property int remixVariations: 0
+    property bool remixing: false
+    Connections {
+        target: timeline
+        function onRemixFinished(ok, variations) {
+            panel.remixing = false
+            panel.remixVariations = variations
+        }
+    }
     // Duration: Remix (0) or Stretch (1) the one selected music clip to `frames`.
     function applyDuration(method, frames) {
         const clip = first
         if (!clip.clipId || frames <= 0 || frames === clip.length)
             return false
-        if (method === 0)
-            return timeline.remix(clip.clipId, frames)
+        if (method === 0) {
+            remixing = true
+            timeline.remixAsync(clip.clipId, frames, remixSegments, remixVariation)
+            return true
+        }
         timeline.setClipValue([clip.clipId], "maintainPitch", true)
         return timeline.setSpeed([clip.clipId], clip.length * (clip.speed || 1) / frames, !!clip.reverse, false)
     }
@@ -508,10 +524,58 @@ Item {
                     }
                     PButton {
                         objectName: "durationApply"
-                        text: qsTr("Apply")
+                        text: panel.remixing ? qsTr("Remixing…") : qsTr("Apply")
                         compact: true
-                        enabled: panel.ids.length === 1
+                        enabled: panel.ids.length === 1 && !panel.remixing
                         onClicked: panel.applyDuration(durationMethod.currentIndex, timeline.parseTimecode(targetDuration.text, -1))
+                    }
+                }
+                // Customize (Remix): Segments, from one long piece either side
+                // of a single cut to four cuts with shorter pieces, and which
+                // variation of the remix to use. Each seam gets a "Remix"
+                // clip marker saying how well the two sides match.
+                RowLayout {
+                    x: 12
+                    width: parent.width - 24
+                    height: 26
+                    visible: durationMethod.currentIndex === 0
+                    Text { Layout.preferredWidth: 90; text: qsTr("Segments"); color: Style.text; font.pixelSize: Style.body }
+                    Text { text: qsTr("Longer"); color: Style.textFaint; font.pixelSize: Style.small }
+                    PSlider {
+                        objectName: "remixSegments"
+                        Layout.fillWidth: true
+                        from: 1; to: 4; stepSize: 1
+                        value: panel.remixSegments
+                        onMoved: panel.remixSegments = Math.round(value)
+                    }
+                    Text { text: qsTr("Shorter"); color: Style.textFaint; font.pixelSize: Style.small }
+                }
+                RowLayout {
+                    x: 12
+                    width: parent.width - 24
+                    height: 26
+                    visible: durationMethod.currentIndex === 0
+                    Text { Layout.preferredWidth: 90; text: qsTr("Variation"); color: Style.text; font.pixelSize: Style.body }
+                    PComboBox {
+                        objectName: "remixVariation"
+                        Layout.fillWidth: true
+                        boxed: true
+                        model: Array.from({ length: Math.max(1, panel.remixVariations, panel.remixVariation + 1) }, (_, i) => qsTr("Variation %1").arg(i + 1))
+                        currentIndex: panel.remixVariation
+                        onActivated: (index) => panel.remixVariation = index
+                    }
+                    PButton {
+                        objectName: "remixNext"
+                        text: qsTr("Try Next")
+                        compact: true
+                        enabled: panel.ids.length === 1 && !panel.remixing && panel.remixVariations > 1
+                        // Undo the last remix and apply the next variation.
+                        onClicked: {
+                            if (timeline.undoText === "Remix" || timeline.undoText === qsTr("Remix"))
+                                timeline.undo()
+                            panel.remixVariation = (panel.remixVariation + 1) % panel.remixVariations
+                            panel.applyDuration(0, timeline.parseTimecode(targetDuration.text, -1))
+                        }
                     }
                 }
             }
@@ -569,12 +633,25 @@ Item {
                     PSlider { id: fades; Layout.fillWidth: true; from: 0; to: 2000; value: 500 }
                     Text { text: Math.round(fades.value) + " ms"; color: Style.accent; font.pixelSize: Style.small }
                 }
+                // Auto-update keyframes (Premiere 27): the dips are drawn
+                // again whenever what they duck under is added, trimmed,
+                // moved or muted. Editing a ducked clip's keys by hand
+                // stops it for that clip.
+                PCheckBox {
+                    id: duckAuto
+                    objectName: "duckAutoUpdate"
+                    x: 12
+                    text: qsTr("Auto-update keyframes")
+                    checked: panel.first.clipId ? (timeline.historyIndex, timeline.autoDucked(panel.first.clipId)) : true
+                    onToggled: if (!checked && panel.ids.some(id => timeline.autoDucked(id))) timeline.clearAutoDuck(panel.ids)
+                }
                 PButton {
                     x: 12
+                    objectName: "duckGenerate"
                     text: qsTr("Generate Keyframes")
                     onClicked: {
                         const n = timeline.duck(panel.ids, Math.round(reduceBy.value), Math.round(fades.value / 1000 * timeline.fps),
-                                                panel.duckAgainst, Math.round(sensitivity.value * 10) / 10)
+                                                panel.duckAgainst, Math.round(sensitivity.value * 10) / 10, duckAuto.checked)
                         if (n > 0)
                             Ui.toast(qsTr("Ducked %n clip(s).", "", n))
                     }
