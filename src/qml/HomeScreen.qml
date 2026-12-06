@@ -45,7 +45,7 @@ Rectangle {
             return qsTr("%n day(s) ago", "", days)
         return Qt.formatDate(then, "d MMM yyyy")
     }
-    function shortcut(command) { if (typeof keymap === "undefined") return ""; keymap.bindings; return keymap.shortcutText(command) }
+    function shortcut(command) { if (typeof keymap === "undefined") return ""; keymap.revision; return keymap.shortcutText(command) }
 
     Item {
         anchors.fill: parent

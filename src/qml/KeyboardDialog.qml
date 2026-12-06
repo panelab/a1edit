@@ -27,7 +27,7 @@ PDialog {
     // "tools", or a panel's own (its scope name, as Keymap.scopeOf gives).
     property string scope: ""
     readonly property var scopes: {
-        keymap.bindings
+        keymap.revision
         const out = [{ id: "", name: qsTr("All") }, { id: "app", name: qsTr("Application") }, { id: "tools", name: qsTr("Tools") }]
         for (const c of keymap.commandList()) {
             const s = keymap.scopeOf(c.id)
@@ -42,7 +42,7 @@ PDialog {
                                 : scope === "tools" ? c.category === qsTr("Tools") : s === scope)
     }
     readonly property var rows: {
-        keymap.bindings // re-run when keys change
+        keymap.revision // re-run when keys change
         const list = keymap.commandList().filter(c => inScope(c) && (filter === "" || c.label.toLowerCase().indexOf(filter) >= 0
                                              || c.display.join(" ").toLowerCase().indexOf(filter) >= 0))
         list.sort((a, b) => a.category === b.category ? 0 : a.category < b.category ? -1 : 1)

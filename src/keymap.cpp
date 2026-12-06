@@ -28,8 +28,31 @@ Keymap::Keymap(const QString &file, QObject *parent)
       m_profile(file.isEmpty())
 {
     load();
+    // Runs before any QML connection, so caches are stale-marked before
+    // anyone re-reads them.
+    connect(this, &Keymap::changed, this, &Keymap::invalidate);
+    m_saveTimer.setSingleShot(true);
+    m_saveTimer.setInterval(400);
+    connect(&m_saveTimer, &QTimer::timeout, this, &Keymap::save);
     if (qApp)
         qApp->installEventFilter(this);
+}
+
+Keymap::~Keymap()
+{
+    if (m_saveTimer.isActive())
+        save();
+}
+
+void Keymap::invalidate()
+{
+    m_cacheValid = false;
+    ++m_revision;
+}
+
+void Keymap::scheduleSave()
+{
+    m_saveTimer.start();
 }
 
 // "Mouse<n>" after the modifiers, n the button's number (3 middle, 4 back,
@@ -124,6 +147,7 @@ void Keymap::load()
 
 void Keymap::save()
 {
+    m_saveTimer.stop();
     QJsonObject object;
     for (const Command &command : m_commands)
         if (command.keys != command.defaults)
@@ -140,10 +164,7 @@ void Keymap::save()
 
 int Keymap::indexOf(const QString &id) const
 {
-    for (int i = 0; i < m_commands.size(); ++i)
-        if (m_commands[i].id == id)
-            return i;
-    return -1;
+    return m_index.value(id, -1);
 }
 
 void Keymap::defineAll(const QVariantList &list)
@@ -165,10 +186,14 @@ void Keymap::define(const QString &id, const QString &label, const QString &cate
         normalized.append(normalize(key));
     Command command{id, label, category, normalized, m_overrides.value(id, normalized)};
     const int index = indexOf(id);
-    if (index >= 0)
+    if (index >= 0) {
         m_commands[index] = command;
-    else
+    } else {
         m_commands.append(command);
+        m_index.insert(id, int(m_commands.size()) - 1);
+    }
+    // defineAll blocks `changed`, so drop the derived lists here as well.
+    m_cacheValid = false;
     emit changed();
 }
 
@@ -190,40 +215,65 @@ static QString macDeleteTwin(const QString &key)
 #endif
 }
 
-QVariantList Keymap::bindings() const
+void Keymap::ensureCache() const
 {
-    QVariantList list;
+    if (m_cacheValid)
+        return;
+    m_cacheValid = true;
+    m_bindingsCache.clear();
+    m_commandsCache.clear();
+    m_bySequence.clear();
     QSet<QString> bound;
-    for (const Command &command : m_commands)
-        for (const QString &key : command.keys)
+    for (int i = 0; i < m_commands.size(); ++i) {
+        for (const QString &key : m_commands[i].keys)
             if (!key.isEmpty())
                 bound.insert(key);
-    for (const Command &command : m_commands)
+    }
+    for (const Command &command : m_commands) {
+        QStringList shown;
         for (const QString &key : command.keys) {
+            shown.append(nativeText(key));
             if (key.isEmpty())
                 continue;
-            list.append(QVariantMap{{"id", command.id}, {"sequence", key}});
+            m_bindingsCache.append(QVariantMap{{"id", command.id}, {"sequence", key}});
+            if (!m_bySequence.contains(key))
+                m_bySequence.insert(key, command.id);
             const QString twin = macDeleteTwin(key);
             if (!twin.isEmpty() && !bound.contains(twin)) {
-                list.append(QVariantMap{{"id", command.id}, {"sequence", twin}});
+                m_bindingsCache.append(QVariantMap{{"id", command.id}, {"sequence", twin}});
+                m_bySequence.insert(twin, command.id);
                 bound.insert(twin);
             }
         }
-    return list;
+        m_commandsCache.append(QVariantMap{{"id", command.id}, {"label", command.label}, {"category", command.category},
+                                           {"keys", command.keys}, {"display", shown}, {"defaults", command.defaults},
+                                           {"modified", command.keys != command.defaults}});
+    }
+}
+
+QVariantList Keymap::bindings() const
+{
+    ensureCache();
+    return m_bindingsCache;
 }
 
 QVariantList Keymap::commands() const
 {
-    QVariantList list;
-    for (const Command &command : m_commands) {
-        QStringList shown;
-        for (const QString &key : command.keys)
-            shown.append(nativeText(key));
-        list.append(QVariantMap{{"id", command.id}, {"label", command.label}, {"category", command.category},
-                                {"keys", command.keys}, {"display", shown}, {"defaults", command.defaults},
-                                {"modified", command.keys != command.defaults}});
+    ensureCache();
+    return m_commandsCache;
+}
+
+QVariantMap Keymap::prefixMap(const QString &prefix) const
+{
+    ensureCache();
+    QVariantMap map;
+    for (const QVariant &binding : std::as_const(m_bindingsCache)) {
+        const QVariantMap b = binding.toMap();
+        const QString id = b.value("id").toString();
+        if (id.startsWith(prefix))
+            map.insert(b.value("sequence").toString(), id);
     }
-    return list;
+    return map;
 }
 
 QStringList Keymap::keys(const QString &id) const
@@ -246,13 +296,8 @@ QString Keymap::labelFor(const QString &id) const
 
 QString Keymap::commandFor(const QString &sequence) const
 {
-    const QString key = normalize(sequence);
-    for (const QVariant &binding : bindings()) {
-        const QVariantMap b = binding.toMap();
-        if (b.value("sequence").toString() == key)
-            return b.value("id").toString();
-    }
-    return {};
+    ensureCache();
+    return m_bySequence.value(normalize(sequence));
 }
 
 void Keymap::setKeys(const QString &id, const QStringList &keys)
@@ -266,7 +311,7 @@ void Keymap::setKeys(const QString &id, const QStringList &keys)
             normalized.append(normalize(key));
     m_commands[index].keys = normalized;
     m_preset.clear();
-    save();
+    scheduleSave();
     emit changed();
 }
 
@@ -318,7 +363,7 @@ void Keymap::addKey(const QString &id, const QString &sequence)
             command.keys.removeAll(key);
     m_commands[indexOf(id)].keys.append(key);
     m_preset.clear();
-    save();
+    scheduleSave();
     emit changed();
 }
 
@@ -329,7 +374,7 @@ void Keymap::removeKey(const QString &id, const QString &sequence)
         return;
     m_commands[index].keys.removeAll(normalize(sequence));
     m_preset.clear();
-    save();
+    scheduleSave();
     emit changed();
 }
 
@@ -340,7 +385,7 @@ void Keymap::resetCommand(const QString &id)
         return;
     m_commands[index].keys = m_commands[index].defaults;
     m_preset.clear();
-    save();
+    scheduleSave();
     emit changed();
 }
 

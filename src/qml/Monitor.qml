@@ -2073,7 +2073,12 @@ Item {
                 z: 60
                 readonly property int clipId: Ui.maskDrawClip > 0 ? Ui.maskDrawClip
                                             : Ui.maskClip === timeline.styleClipId && Ui.maskEffect >= 0 ? Ui.maskClip
-                                            : timeline.selection.length > 0 ? timeline.objectMaskTarget(program.position) : 0
+                                            : timeline.selection.length > 0 ? timeline.objectMaskTarget(restAt) : 0
+                // The playhead while it rests: the overlay is hidden during
+                // playback, so it doesn't look a clip up on every frame or
+                // compose the frame at each cut it crosses.
+                property int restAt: 0
+                Component.onCompleted: restAt = program.position
                 readonly property bool drawing: Ui.maskDrawClip > 0
                 readonly property int effect: Ui.maskClip === clipId ? Ui.maskEffect : -1
                 // Which of its masks: the one picked, else its first.
@@ -2268,6 +2273,8 @@ Item {
                 }
                 visible: !monitor.isSource && !program.playing && !Ui.trimMode && clipId > 0 && (drawing || (info.shape > 0 && (timeline.selection.indexOf(clipId) >= 0 || clipId === timeline.styleClipId)))
                 function refresh() {
+                    if (program.playing && !drawing)
+                        return // hidden while playing; refreshed when it stops
                     if (monitor.isSource || clipId <= 0) {
                         geo = ({})
                         info = ({ shape: 0 })
@@ -2316,7 +2323,11 @@ Item {
                 onClipIdChanged: { boxToggled = false; refresh() }
                 onDrawingChanged: { drawn = []; refresh() }
                 Connections { target: timeline; function onChanged() { maskOverlay.refresh() } function onSelectionChanged() { maskOverlay.refresh() } }
-                Connections { target: program; function onPositionChanged() { if (!program.playing) maskOverlay.refresh() } }
+                Connections {
+                    target: program
+                    function onPositionChanged() { if (!program.playing) { maskOverlay.restAt = program.position; maskOverlay.refresh() } }
+                    function onPlayingChanged() { if (!program.playing) { maskOverlay.restAt = program.position; maskOverlay.refresh() } }
+                }
                 readonly property real s: view.frameRect.height / Math.max(1, timeline.frameHeight)
                 readonly property real sx: view.frameRect.width / Math.max(1, timeline.frameWidth) // wider with non-square pixels
                 // Layer fractions to this item's pixels, and back.
@@ -2345,6 +2356,14 @@ Item {
                                                drawn.map(p => ({ x: p.x, y: p.y, hx: p.hx || 0, hy: p.hy || 0, ix: p.ix || 0, iy: p.iy || 0 })),
                                                4, effect, slot)
                     Ui.maskDrawClip = 0
+                }
+                // While drawing, these keys are the Pen's: claim them before the
+                // app-wide shortcuts (Return renders In to Out, Backspace and
+                // Delete clear the selection) take them.
+                Keys.onShortcutOverride: (event) => {
+                    if (drawing && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Escape
+                                    || event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete))
+                        event.accepted = true
                 }
                 Keys.onReturnPressed: finishDrawing()
                 Keys.onEnterPressed: finishDrawing()

@@ -15,7 +15,7 @@ MenuItem {
     // Looked up once the menu first opens, not for every row of every
     // menu while the window is built.
     property string shortcut: command && (!menu || menu.measured !== false) ? keymapText : ""
-    readonly property string keymapText: { if (!keymap) return ""; keymap.bindings; return command ? keymap.shortcutText(command) : "" }
+    readonly property string keymapText: { if (!keymap) return ""; keymap.revision; return command ? keymap.shortcutText(command) : "" }
     // A submenu row follows its menu's title, which may arrive after the row exists.
     text: command ? Ui.commandLabel(command) : subMenu ? subMenu.title : ""
     // Evaluated only while the menu shows: each closed menu's rows otherwise
