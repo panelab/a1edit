@@ -563,12 +563,14 @@ QStringList videoArguments(const Exporter::Preset &preset, const Exporter::Setti
             a += QStringList{"-crf", QString::number(crf[q])};
         } else {
             a += QStringList{"-b:v", kbps};
-            // CBR is SVT-AV1's own rate control 2 (it lands within a percent);
-            // without it the bitrate is VBR. VBR's one pass settles over
-            // keyframe intervals: a 2 s one (rather than 161 frames) keeps it
-            // nearer the target on short exports.
+            // CBR is SVT-AV1's own rate control 2 (it lands within a percent),
+            // which newer SVT-AV1 allows only in its low-delay prediction
+            // structure (random access refuses to open); without it the
+            // bitrate is VBR. VBR's one pass settles over keyframe intervals:
+            // a 2 s one (rather than 161 frames) keeps it nearer the target
+            // on short exports.
             if (mode == "cbr")
-                svt << "rc=2";
+                svt << "rc=2" << "pred-struct=1";
             else if (s.keyframeDistance <= 0)
                 svt << "keyint=2s";
         }
