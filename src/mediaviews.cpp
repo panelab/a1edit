@@ -506,6 +506,59 @@ void WaveformStore::forget(const QString &path)
     m_peaks.remove(path);
     m_left.remove(path);
     m_right.remove(path);
+    m_used.remove(path);
+}
+
+void WaveformStore::subscribe(const QString &path, WaveformItem *item)
+{
+    if (!path.isEmpty())
+        m_subscribers[path].append(item);
+}
+
+void WaveformStore::unsubscribe(const QString &path, WaveformItem *item)
+{
+    const auto it = m_subscribers.find(path);
+    if (it == m_subscribers.end())
+        return;
+    it->removeOne(item);
+    if (it->isEmpty())
+        m_subscribers.erase(it);
+}
+
+void WaveformStore::announce(const QString &path)
+{
+    emit ready(path);
+    // A copy: an item may change its path while being told.
+    const QList<WaveformItem *> items = m_subscribers.value(path);
+    for (WaveformItem *item : items)
+        item->peaksReady(path);
+}
+
+// Under m_mutex.
+void WaveformStore::touch(const QString &path)
+{
+    m_used.insert(path, ++m_clock);
+}
+
+// Under m_mutex.
+void WaveformStore::trim()
+{
+    constexpr qint64 kBudgetFloats = 48ll << 20; // 192 MB across the three lists
+    qint64 total = 0;
+    for (auto it = m_peaks.cbegin(); it != m_peaks.cend(); ++it)
+        total += it->size() * 3;
+    while (total > kBudgetFloats && m_used.size() > 1) {
+        auto oldest = m_used.begin();
+        for (auto it = m_used.begin(); it != m_used.end(); ++it)
+            if (it.value() < oldest.value())
+                oldest = it;
+        const QString path = oldest.key();
+        m_used.erase(oldest);
+        total -= m_peaks.value(path).size() * 3;
+        m_peaks.remove(path);
+        m_left.remove(path);
+        m_right.remove(path);
+    }
 }
 
 void WaveformStore::setLive(const QString &path, const QVector<float> &peaks)
@@ -518,8 +571,9 @@ void WaveformStore::setLive(const QString &path, const QVector<float> &peaks)
         m_peaks.insert(path, peaks);
         m_left.insert(path, peaks);
         m_right.insert(path, peaks);
+        touch(path);
     }
-    emit ready(path);
+    announce(path);
 }
 
 QVector<float> WaveformStore::compute(const QString &path)
@@ -560,6 +614,7 @@ QVector<float> WaveformStore::peaks(const QString &path, int channel)
 {
     QMutexLocker lock(&m_mutex);
     if (m_peaks.contains(path)) {
+        touch(path);
         if (channel < 0)
             return m_peaks.value(path);
         // Each side kept apart once, when it was computed (de-interleaved
@@ -598,8 +653,10 @@ QVector<float> WaveformStore::peaks(const QString &path, int channel)
                 m_left.insert(path, left);
                 m_right.insert(path, right);
                 m_running.remove(path);
+                touch(path);
+                trim();
             }
-            QMetaObject::invokeMethod(this, [this, path] { emit ready(path); }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(this, [this, path] { announce(path); }, Qt::QueuedConnection);
         });
     }
     return {};
@@ -609,13 +666,22 @@ WaveformItem::WaveformItem(QQuickItem *parent)
     : QQuickItem(parent)
 {
     setFlag(ItemHasContents);
+    // Told the visible part as the timeline scrolls (clipRect()).
+    setFlag(ItemObservesViewport);
     connect(this, &WaveformItem::changed, this, [this] { redraw(); });
-    connect(WaveformStore::instance(), &WaveformStore::ready, this, [this](const QString &path) {
-        if (path == m_path) {
-            m_peaks = WaveformStore::instance()->peaks(path, m_channel);
-            redraw();
-        }
-    });
+}
+
+WaveformItem::~WaveformItem()
+{
+    WaveformStore::instance()->unsubscribe(m_path, this);
+}
+
+void WaveformItem::peaksReady(const QString &path)
+{
+    if (path != m_path)
+        return;
+    m_peaks = WaveformStore::instance()->peaks(path, m_channel);
+    redraw();
 }
 
 void WaveformItem::redraw()
@@ -634,7 +700,9 @@ void WaveformItem::setPath(const QString &path)
 {
     if (path == m_path)
         return;
+    WaveformStore::instance()->unsubscribe(m_path, this);
     m_path = path;
+    WaveformStore::instance()->subscribe(m_path, this);
     m_peaks = path.isEmpty() ? QVector<float>() : WaveformStore::instance()->peaks(path, m_channel);
     emit changed();
 }
@@ -681,20 +749,20 @@ void WaveformItem::setGain(double gain)
     emit changed();
 }
 
-QVector<WaveformItem::Column> WaveformItem::columns()
+QVector<WaveformItem::Column> WaveformItem::columns(int fromX, int toX)
 {
     QVector<Column> out;
     m_clippedColumns = 0;
     const int w = int(width()), h = int(height());
-    if (m_peaks.isEmpty() || w <= 0 || h <= 2 || m_endUs <= m_startUs)
+    if (m_peaks.isEmpty() || w <= 0 || h <= 2 || m_endUs <= m_startUs || toX <= fromX)
         return out;
     const double bucketsPerPixel = (m_endUs - m_startUs) / 1e6 * WaveformStore::kBucketsPerSecond / w;
     const double first = m_startUs / 1e6 * WaveformStore::kBucketsPerSecond;
     const double middle = h / 2.0;
-    out.reserve(w);
+    out.reserve(toX - fromX);
     const int count = int(m_peaks.size());
     const float *peaks = m_peaks.constData();
-    for (int x = 0; x < w; ++x) {
+    for (int x = fromX; x < toX; ++x) {
         const int from = int(first + x * bucketsPerPixel);
         const int to = qMax(from + 1, int(first + (x + 1) * bucketsPerPixel));
         float peak = 0;
@@ -732,40 +800,52 @@ bool WaveformItem::software() const
 
 void WaveformItem::updatePolish()
 {
-    m_columns = columns();
-    if (software()) {
-        const int w = int(width()), h = int(height());
-        if (m_columns.isEmpty() || w <= 0 || h <= 0) {
-            m_picture = QImage();
-        } else {
-            if (m_picture.size() != QSize(w, h))
-                m_picture = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
-            m_picture.fill(Qt::transparent);
-            QPainter painter(&m_picture);
-            for (int x = 0; x < m_columns.size(); ++x) {
-                const Column &c = m_columns[x];
-                if (c.bottom > c.top)
-                    painter.fillRect(QRectF(x, c.top, 1, c.bottom - c.top), c.red ? m_clipColor : m_color);
-            }
-        }
-    }
-    // The sync after this polish draws these columns.
+    m_dirty = true;
+    // The sync after this polish draws the columns.
     update();
 }
 
 QSGNode *WaveformItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
 {
+    // The visible part plus half a view either side, so scrolling a little
+    // reuses what's there (the GUI thread waits while this runs).
+    const int w = int(width()), h = int(height());
+    const QRectF visible = clipRect();
+    const int from = qBound(0, int(std::floor(visible.left() - visible.width() / 2)), qMax(0, w));
+    const int to = qBound(0, int(std::ceil(visible.right() + visible.width() / 2)), qMax(0, w));
+    const bool fresh = m_dirty || from < m_columnsFrom || to > m_columnsTo;
+    if (fresh) {
+        m_columns = columns(from, to);
+        m_columnsFrom = from;
+        m_columnsTo = to;
+        m_dirty = false;
+    } else if (old) {
+        return old;
+    }
     if (software()) {
-        if (m_picture.isNull()) {
+        const int span = to - from;
+        if (m_columns.isEmpty() || span <= 0 || h <= 0) {
+            m_picture = QImage();
             delete old;
             return nullptr;
+        }
+        if (m_picture.size() != QSize(span, h))
+            m_picture = QImage(span, h, QImage::Format_ARGB32_Premultiplied);
+        m_picture.fill(Qt::transparent);
+        {
+            QPainter painter(&m_picture);
+            for (int i = 0; i < m_columns.size(); ++i) {
+                const Column &c = m_columns[i];
+                if (c.bottom > c.top)
+                    painter.fillRect(QRectF(i, c.top, 1, c.bottom - c.top), c.red ? m_clipColor : m_color);
+            }
         }
         auto *image = static_cast<QSGImageNode *>(old);
         if (!image)
             image = window()->createImageNode();
         image->setTexture(window()->createTextureFromImage(m_picture));
         image->setOwnsTexture(true);
-        image->setRect(QRectF(0, 0, m_picture.width(), m_picture.height()));
+        image->setRect(QRectF(from, 0, m_picture.width(), m_picture.height()));
         return image;
     }
     // A one-pixel-wide quad (two triangles) per column with something in it,
@@ -806,7 +886,7 @@ QSGNode *WaveformItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         if (c.bottom <= c.top)
             continue;
         const uchar *k = c.red ? red : normal;
-        const float l = float(x), r = float(x + 1);
+        const float l = float(from + x), r = float(from + x + 1);
         v[i++].set(l, c.top, k[0], k[1], k[2], k[3]);
         v[i++].set(r, c.top, k[0], k[1], k[2], k[3]);
         v[i++].set(l, c.bottom, k[0], k[1], k[2], k[3]);
@@ -820,7 +900,7 @@ QSGNode *WaveformItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
 
 void WaveformItem::paint(QPainter *painter)
 {
-    const QVector<Column> list = columns();
+    const QVector<Column> list = columns(0, int(width()));
     for (int x = 0; x < list.size(); ++x) {
         const Column &c = list[x];
         if (c.bottom > c.top)
