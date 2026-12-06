@@ -39,7 +39,7 @@ enum Kind {
     Roll3D = 110, FilmRoll, RollT, PushM, SlideM, SplitM, Stretch, WhipM, Spin3D, Spinback3D, FrameT, Louver, MirrorT,
     SliceT = 124, WaveT,
     LinearWipeM = 131, NeonWipe, PanelWipe, PlateauWipe, RadialWipeM, SoftWipe, StarWipe, StretchWipe, ShapeDissolve,
-    MotionCamera, MotionTween
+    MotionCamera, MotionTween, ShapeFlow
 };
 
 bool moves(int kind) { return (kind >= Push && kind <= FlipOver) || kind == PagePeel || kind == PageTurn; }
@@ -162,6 +162,7 @@ const QVector<Info> &all()
         {"motionCamera", QT_TRANSLATE_NOOP("Effects", "Motion Camera"), "Video Transitions/Smart Tools", MotionCamera},
         {"motionTween", QT_TRANSLATE_NOOP("Effects", "Motion Tween"), "Video Transitions/Smart Tools", MotionTween},
         {"shapeDissolve", QT_TRANSLATE_NOOP("Effects", "Shape Dissolve"), "Video Transitions/Smart Tools", ShapeDissolve},
+        {"shapeFlow", QT_TRANSLATE_NOOP("Effects", "Shape Flow"), "Video Transitions/Smart Tools", ShapeFlow},
         // Before Wipe had a direction setting these were transitions of
         // their own; old projects still open with them.
         {"wipeLeft", QT_TRANSLATE_NOOP("Effects", "Wipe Left"), "Video Transitions/Wipe", Wipe, true, false},
@@ -486,6 +487,13 @@ QVector<Spec> modernSpecs(int kind)
                  {"motion", QT_TRANSLATE_NOOP("Effects", "Rotation"), 'n', 90, -1440, 1440, "°", TC, kRad},
                  amount("feather", QT_TRANSLATE_NOOP("Effects", "Feather"), 20, TD, 0.01, 100),
                  amount("timing", QT_TRANSLATE_NOOP("Effects", "Timing Spread"), 60, TE, 0.01, 95)};
+    case ShapeFlow:
+        return T{choiceSpec("shape", QT_TRANSLATE_NOOP("Effects", "Shape"), {tr("Circle"), tr("Square"), tr("Diamond"), tr("Hexagon")}, TB),
+                 {"size", QT_TRANSLATE_NOOP("Effects", "Shapes Across"), 'n', 8, 1, 60, "", TA}, angleSpec(0),
+                 amount("flow", QT_TRANSLATE_NOOP("Effects", "Flow"), 60, TC, 0.01, 100),
+                 amount("lead", QT_TRANSLATE_NOOP("Effects", "Color Lead"), 25, TD, 0.01, 90),
+                 amount("timing", QT_TRANSLATE_NOOP("Effects", "Timing Spread"), 70, TE, 0.01, 95),
+                 colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Color"), "#ff5a36"), seedSpec()};
     case MotionTween:
         // The in-betweens come from the two clips' Motion (position, scale
         // and rotation); these shape how A hands over to B.

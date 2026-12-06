@@ -880,12 +880,86 @@ vec4 mtTween(vec2 p, float t) MT_CONST
     return mix(a, b, mtSwap(t, max(shape.x * 0.5, 0.001)));
 }
 
+// Shape Flow: a stream of shapes flows in from upstream along the angle,
+// each growing as it settles into its cell, lanes a little apart in time;
+// a band of colored shapes (Color Lead) runs ahead of the ones that show
+// B. Size: cells across (a); shape (b); flow, cells travelled (c, 0..1 for
+// 0..3); lead (d); timing spread (e); seed (extra.w).
+float mtFlowShape(vec2 l, float which, float g) MT_CONST
+{
+    // Full grown, each covers its own cell even with the jitter.
+    if (which < 0.5) return length(l) - 1.02 * g;
+    if (which < 1.5) return max(abs(l.x), abs(l.y)) - 0.72 * g;
+    if (which < 2.5) return abs(l.x) + abs(l.y) - 1.44 * g;
+    return length(l) - mtPolygon(atan(l.y, l.x), 6.0) * 1.18 * g;
+}
+vec4 mtShapeFlow(vec2 p, float t) MT_CONST
+{
+    float e = mtEase(t);
+    float size = max(shape.x, 1.0);
+    vec2 dir = vec2(cos(extra.y), sin(extra.y));
+    vec2 u = mtToUnits(p, vec2(0.5));
+    vec2 v = vec2(dot(u, dir), dot(u, vec2(-dir.y, dir.x))) * size;
+    float spanD = max(0.5 * (abs(dir.x) * mtAspect() + abs(dir.y)), 0.001);
+    float spread = clamp(mtE(), 0.0, 0.95);
+    float lead = clamp(mtD(), 0.0, 0.9);
+    float flow = max(shape.z, 0.0) * 3.0;
+    float aa = size / max(frame.y, 1.0);
+    vec2 cell = floor(v);
+    float lift = e * (1.0 + lead);
+    // Its own cell settled on B: nothing else can change the pixel. No
+    // cell in reach started yet: still A.
+    float ownLane = hash(vec2(cell.y, 11.0 + extra.w));
+    float ownAlong = clamp(((cell.x + 0.5) / size + spanD) / (2.0 * spanD), 0.0, 1.0);
+    float ownStart = clamp(ownAlong * spread + (ownLane - 0.5) * 0.25 * spread, 0.0, spread);
+    if (lift - lead - ownStart >= 1.0 - spread)
+        return mtB(p);
+    float firstAlong = clamp(((cell.x - 0.5) / size + spanD) / (2.0 * spanD), 0.0, 1.0);
+    if (lift <= clamp(firstAlong * spread - 0.125 * spread, 0.0, spread))
+        return mtA(p);
+    float coverB = 0.0;
+    float coverC = 0.0;
+    for (int j = -1; j <= 1; j++) {
+        float lane = hash(vec2(cell.y + float(j), 11.0 + extra.w));
+        for (int i = -1; i <= 3; i++) {
+            vec2 c = cell + vec2(float(i), float(j));
+            float along = clamp(((c.x + 0.5) / size + spanD) / (2.0 * spanD), 0.0, 1.0);
+            float start = clamp(along * spread + (lane - 0.5) * 0.25 * spread, 0.0, spread);
+            float run = lift - start;
+            if (run <= 0.0)
+                continue;
+            float gC = clamp(run / (1.0 - spread), 0.0, 1.0);
+            float gB = clamp((run - lead) / (1.0 - spread), 0.0, 1.0);
+            // Out of the shapes' reach (their size plus the jitter): skip
+            // the hashes and the outlines.
+            vec2 rel = v - c - vec2(0.5);
+            float reachB = 1.44 * gB + 0.3 + aa, reachC = 1.44 * gC + 0.3 + aa;
+            bool nearB = gB > 0.0 && coverB < 1.0 && abs(rel.y) < reachB && abs(rel.x + flow * (1.0 - gB)) < reachB;
+            bool nearC = gC > 0.0 && lead > 0.0 && coverC < 1.0 && abs(rel.y) < reachC && abs(rel.x + flow * (1.0 - gC)) < reachC;
+            if (!nearB && !nearC)
+                continue;
+            vec2 jitter = (vec2(hash(c + 17.0 + extra.w), hash(c + 43.0 + extra.w)) - 0.5) * 0.4;
+            vec2 q = rel - jitter;
+            if (nearB) {
+                float dB = mtFlowShape(q + vec2(flow * (1.0 - gB), 0.0), shape.y, gB);
+                coverB = max(coverB, clamp(0.5 - dB / aa, 0.0, 1.0));
+            }
+            if (nearC) {
+                float dC = mtFlowShape(q + vec2(flow * (1.0 - gC), 0.0), shape.y, gC);
+                coverC = max(coverC, clamp(0.5 - dC / aa, 0.0, 1.0));
+            }
+        }
+    }
+    return mix(mtAB(p, coverB), mtColor1(), max(coverC - coverB, 0.0));
+}
+
 vec4 modern(int kind, vec2 p, float t) MT_CONST
 {
     if (kind < 70) return mtDissolve(kind, p, t);
     if (kind < 90) return mtLights(kind, p, t);
     if (kind < 100) return mtGrunge(kind, p, t);
     if (kind == 141) return mtTween(p, t);
+    if (kind == 142) return mtShapeFlow(p, t);
     if (kind < 110 || kind == 113 || kind == 114 || kind == 117 || kind == 140) return mtMotion(kind, p, t);
     if (kind < 130 || kind == 134 || kind == 138) return mtTransform(kind, p, t);
     return mtWipe(kind, p, t);
