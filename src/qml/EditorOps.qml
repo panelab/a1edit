@@ -115,7 +115,10 @@ QtObject {
         markerClipboard = []
         if (markerOptions().copyPaste !== true || timeline.selection.length === 0)
             return
-        const clips = timeline.selection.map(id => timeline.clip(id))
+        // A selected id that's gone gives {}: left out (it made the range NaN).
+        const clips = timeline.selection.map(id => timeline.clip(id)).filter(c => c && c.start !== undefined)
+        if (clips.length === 0)
+            return
         const from = Math.min(...clips.map(c => c.start)), to = Math.max(...clips.map(c => c.start + c.length))
         markerClipboard = timeline.markers.filter(m => m.frame >= from && m.frame < to)
                                           .map(m => Object.assign({}, m, { offset: m.frame - from }))
@@ -171,11 +174,16 @@ QtObject {
         const stamps = mediaPool.viewState("timecode") || {}
         const fps = mediaPool.get(path).fps || 30
         prompt.ask(qsTr("Timecode for %1").arg(mediaPool.get(path).name), mediaTimecode(stamps[path] || 0, fps), (text) => {
-            const parts = text.trim().split(/[:;.]/).map(p => parseInt(p, 10))
-            if (parts.some(p => isNaN(p) || p < 0))
-                return
+            const raw = text.trim().split(/[:;.]/)
+            const parts = raw.map(p => /^\d+$/.test(p) ? parseInt(p, 10) : NaN)
             while (parts.length < 4)
                 parts.unshift(0)
+            // Said, not ignored: a non-number, or minutes/seconds over 59 or
+            // frames over the rate, was dropped (or rolled over) silently.
+            if (raw.length > 4 || parts.some(p => isNaN(p) || p < 0) || parts[1] > 59 || parts[2] > 59 || parts[3] >= Math.round(fps)) {
+                Ui.toast(qsTr("“%1” isn't a timecode (HH:MM:SS:FF, frames under %2).").arg(text.trim()).arg(Math.round(fps)))
+                return
+            }
             const next = Object.assign({}, mediaPool.viewState("timecode") || {})
             next[path] = parts[0] * 3600 + parts[1] * 60 + parts[2] + parts[3] / Math.round(fps)
             mediaPool.setViewState("timecode", next)

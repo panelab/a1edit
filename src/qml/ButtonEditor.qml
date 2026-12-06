@@ -101,6 +101,21 @@ PDialog {
             id: rowBox
             Layout.fillWidth: true
             Layout.preferredHeight: 44
+            // The row from the keyboard: Left/Right pick a button, Alt (or
+            // Ctrl) with them moves it, Delete or Backspace removes it.
+            activeFocusOnTab: true
+            Accessible.role: Accessible.List
+            Accessible.name: qsTr("Buttons in the row")
+            Keys.onLeftPressed: (e) => {
+                if ((e.modifiers & (Qt.AltModifier | Qt.ControlModifier)) && dialog.picked > 0) dialog.move(dialog.picked, dialog.picked - 1)
+                else dialog.picked = Math.max(0, dialog.picked - 1)
+            }
+            Keys.onRightPressed: (e) => {
+                if ((e.modifiers & (Qt.AltModifier | Qt.ControlModifier)) && dialog.picked >= 0 && dialog.picked < dialog.draft.length - 1) dialog.move(dialog.picked, dialog.picked + 2)
+                else dialog.picked = Math.min(dialog.draft.length - 1, dialog.picked + 1)
+            }
+            Keys.onDeletePressed: if (dialog.picked >= 0) dialog.remove(dialog.picked)
+            Keys.onPressed: (e) => { if (e.key === Qt.Key_Backspace && dialog.picked >= 0) { dialog.remove(dialog.picked); e.accepted = true } }
             color: rowDrop.containsDrag ? Qt.alpha(Style.accent, 0.12) : Style.panel
             border.color: rowDrop.containsDrag ? Style.accent : Style.fieldBorder
             radius: Style.radius
@@ -179,7 +194,7 @@ PDialog {
         Drag.keys: ["a1edit/transport"]
         Drag.hotSpot.x: 15
         Drag.hotSpot.y: 15
-        Icon { anchors.centerIn: parent; name: dialog.iconFor(ghost.buttonId); size: 16; color: "white" }
+        Icon { anchors.centerIn: parent; name: dialog.iconFor(ghost.buttonId); size: 16; color: Style.accentText }
     }
 
     component Chip: Rectangle {
@@ -196,8 +211,12 @@ PDialog {
             anchors.centerIn: parent
             name: dialog.iconFor(chip.buttonId)
             size: chip.buttonId === "spacer" ? 10 : 15
-            color: chipMouse.containsMouse ? "white" : Style.textDim
+            color: chipMouse.containsMouse ? Style.strong : Style.textDim
         }
+        // In the palette, a button already in the row is marked (and a click
+        // asks before adding a second one); the spacer can repeat.
+        readonly property bool inRow: !compact && buttonId !== "spacer" && dialog.draft.indexOf(buttonId) >= 0
+        Rectangle { visible: chip.inRow; anchors { right: parent.right; top: parent.top; margins: 3 } width: 6; height: 6; radius: 3; color: Style.accent }
         PTip { visible: chipMouse.containsMouse && !chipMouse.pressed; text: dialog.labelFor(chip.buttonId) }
         MouseArea {
             id: chipMouse
@@ -226,7 +245,9 @@ PDialog {
                     dialog.remove(chip.fromIndex)
             }
             onClicked: {
-                if (!chip.compact)
+                if (!chip.compact && chip.inRow)
+                    Ui.toast(qsTr("%1 is in the row already; drag it in to add another.").arg(dialog.labelFor(chip.buttonId)))
+                else if (!chip.compact)
                     dialog.insert(chip.buttonId, -1)
             }
         }

@@ -163,10 +163,15 @@ Column {
         }
         IconButton {
             visible: setup.method === 0 && setup.hasSubject
-            icon: "trashOutline"
+            icon: "trash"
             iconSize: 12
             tip: qsTr("Clear the subject on every frame")
-            onClicked: matteTool.clearStrokes(setup.clipId, program.position, true)
+            // Every stroke on every frame: asked first.
+            onClicked: {
+                const id = setup.clipId
+                confirm.ask(qsTr("Clear the subject on every frame?"), qsTr("Every brush stroke on every frame goes (Undo brings them back)."), qsTr("Clear"),
+                            () => matteTool.clearStrokes(id, program.position, true))
+            }
         }
     }
 }
