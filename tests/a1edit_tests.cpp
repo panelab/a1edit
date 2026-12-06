@@ -11580,7 +11580,7 @@ private slots:
             {"qt_png", "png"}, {"mxf_xdcam", "mpeg2video"}, {"mxf_dnxhr", "dnxhd"}, {"mxf_prores", "prores"}, {"mxf_jpeg2000", "jpeg2000"}, {"mxf_rewrap", ""},
             {"h264_bluray", "h264"}, {"mpeg2_bluray", "mpeg2video"}, {"mpeg2_dvd", "mpeg2video"}, {"mpeg2", "mpeg2video"},
             {"mpeg4", "mpeg4"}, {"wmv", "wmv2"}, {"png", "png"}, {"jpeg", "mjpeg"}, {"tiff", "tiff"}, {"targa", "targa"},
-            {"bmp", "bmp"}, {"dpx", "dpx"}, {"exr", "exr"}, {"p2", "h264"}, {"wav", "pcm_"}, {"aiff", "pcm_"}, {"mp3", "mp3"}, {"aac", "aac"}};
+            {"bmp", "bmp"}, {"dpx", "dpx"}, {"exr", "exr"}, {"p2", "h264"}, {"mxf_avcintra", "h264"}, {"wav", "pcm_"}, {"aiff", "pcm_"}, {"mp3", "mp3"}, {"aac", "aac"}};
         const MediaInfo info = MediaInfo::probe(m_colors);
         TimelineState state = TimelineState::makeDefault();
         state.place(info, -1, -1, 0, 0, 3, false);
@@ -15825,6 +15825,66 @@ private slots:
                 qInfo() << "1080p 20 s ProRes HQ export, smart" << smart << ":" << t.elapsed() << "ms" << renderer;
             }
         }
+    }
+
+    void smartRenderCopiesUntouchedAvcIntra()
+    {
+        // AVC-Intra 100 in MXF OP1a: every frame a key frame, so untouched
+        // stretches copy byte for byte like ProRes.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString source = m_media.filePath("smart-avci.mxf");
+        if (!ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=25:d=2", "-f", "lavfi", "-i", "sine=d=2:sample_rate=48000",
+                     "-pix_fmt", "yuv422p10le", "-c:v", "libx264", "-avcintra-class", "100", "-c:a", "pcm_s24le", "-f", "mxf", source}))
+            QSKIP("this ffmpeg can't write AVC-Intra");
+        const MediaInfo info = MediaInfo::probe(source);
+        TimelineState state = TimelineState::makeDefault();
+        state.width = 1920;
+        state.height = 1080;
+        state.fpsNum = 25;
+        state.fpsDen = 1;
+        state.place(info, -1, -1, 0, 0, 3, false);
+        for (int id : state.place(info, -1, -1, 50, 0, 3, false))
+            if (state.find(id)->video)
+                state.find(id)->effects.append(effects::make("bw"));
+        const QString out = m_media.filePath("smart-avci-out.mxf");
+        QString renderer, error;
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY2(Exporter::run(single(state), 0, 100, out, "mxf_avcintra", [](double) { return true; }, &error, false, {}, &renderer,
+                               Exporter::Settings()), qPrintable(error));
+        const qint64 smartMs = timer.elapsed();
+        QVERIFY2(renderer.startsWith("smart render: 1 of 2"), qPrintable(renderer));
+        auto packets = [&](const QString &file) {
+            QProcess p;
+            p.start("ffmpeg", {"-v", "error", "-i", file, "-map", "0:v:0", "-c", "copy", "-f", "framemd5", "-"});
+            p.waitForFinished(60000);
+            QStringList hashes;
+            for (const QString &line : QString::fromUtf8(p.readAllStandardOutput()).split('\n'))
+                if (!line.startsWith('#') && line.count(',') >= 5)
+                    hashes << line.section(',', 5).trimmed();
+            return hashes;
+        };
+        const QStringList made = packets(out), original = packets(source);
+        QCOMPARE(made.size(), 100);
+        QCOMPARE(made.mid(0, 50), original.mid(0, 50));
+        QVERIFY(made.mid(50) != original.mid(0, 50));
+        QProcess probe;
+        probe.start("ffprobe", {"-v", "error", "-select_streams", "v:0", "-show_entries", "stream=profile,pix_fmt", "-of", "csv=p=0", out});
+        probe.waitForFinished(30000);
+        QCOMPARE(QString::fromUtf8(probe.readAllStandardOutput()).trimmed(), QString("High 4:2:2 Intra,yuv422p10le"));
+        QVERIFY(MediaInfo::probe(out).hasAudio);
+        QProcess decode;
+        decode.start("ffmpeg", {"-v", "error", "-i", out, "-f", "null", "-"});
+        decode.waitForFinished(60000);
+        QVERIFY2(decode.readAllStandardError().trimmed().isEmpty(), "the joined file decodes cleanly");
+        Exporter::Settings full;
+        full.smartRender = false;
+        timer.restart();
+        QVERIFY2(Exporter::run(single(state), 0, 100, out, "mxf_avcintra", [](double) { return true; }, &error, false, {}, &renderer, full),
+                 qPrintable(error));
+        qInfo() << "AVC-Intra 1080p25, 4 s, half graded: smart" << smartMs << "ms; encoding all:" << timer.elapsed() << "ms";
+        QVERIFY(!renderer.startsWith("smart"));
     }
 
     void smartRenderReusesMatchingPreviews()

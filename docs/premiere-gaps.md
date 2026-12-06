@@ -1153,8 +1153,8 @@ Export overlay details, Content Credentials, smart rendering, SRT streaming, vid
 - [x] 877. **Smart rendering**: export untouched segments by copying the encoded frames when the sequence and export codecs match — already built (5c1c47a): untouched stretches copied when codec, profile, size and rate match
 - [x] 878. Smart rendering for ProRes — already built: ProRes 422/LT/4444, MOV and MXF
 - [x] 879. Smart rendering for DNxHD/DNxHR MXF and MOV — already built: DNxHR in MOV and MXF (DNxHD 1080 profiles aren't export presets; DNxHR covers them)
-- [ ] 880. Smart rendering for XAVC Intra Class 100 and Class 300
-- [ ] 881. Smart rendering for AVC-Intra and XDCAM HD
+- [-] 880. Smart rendering for XAVC Intra Class 100 and Class 300 — there's no XAVC-I export to smart render into: FFmpeg has no XAVC-I class encoder or Sony's MXF descriptors (XAVC-I media still imports and plays)
+- [~] 881. Smart rendering for AVC-Intra and XDCAM HD — a new MXF OP1a · AVC-Intra 100 preset smart renders: untouched AVC-Intra 100 stretches are copied byte for byte (every frame is a key frame). Not done: XDCAM HD (long-GOP MPEG-2 can only be cut at GOP edges) and P2 card output
 - [x] 882. Smart-rendered preview files reused for export of matching codecs — with Use Previews, smart rendering copies ProRes/DNxHR render previews of the exported state when the codec and profile match
 - [ ] 883. Render bar state for segments that will smart render
 
