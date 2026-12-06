@@ -220,8 +220,8 @@ Item {
                                 transition: false, type: "", source: p.source })
         }
         // Animation Presets (Premiere 25.5): grow, pop, wiggle and light
-        // sweep for titles and logos.
-        const animations = library.builtInPresets.filter(p => p.video && (filter === "" || p.name.toLowerCase().indexOf(filter) >= 0))
+        // sweep for titles and logos; presets, so not under a badge filter.
+        const animations = badgeFilter ? [] : library.builtInPresets.filter(p => p.video && (filter === "" || p.name.toLowerCase().indexOf(filter) >= 0))
         if (animations.length > 0) {
             list.push({ folder: true, name: qsTr("Animation Presets"), depth: 0, key: "Animation Presets" })
             if (openFolders["Animation Presets"] !== false || filter !== "")
