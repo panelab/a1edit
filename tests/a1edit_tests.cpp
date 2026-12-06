@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <new>
 
+#include "cards.h"
 #include "ofxhost.h"
 #include "audioautotag.h"
 #include "keyedlistmodel.h"
@@ -11873,6 +11874,131 @@ private slots:
         QFile mxf(root + "/VIDEO/" + name + ".MXF");
         QVERIFY(mxf.open(QIODevice::ReadOnly) && mxf.seek(range.offset));
         QVERIFY(mxf.read(12) == QByteArray::fromHex("060e2b34010201010d010301"));
+    }
+
+    void importCameraCards()
+    {
+        if (m_colors.isEmpty() || QStandardPaths::findExecutable("ffprobe").isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // A P2 card whose shot the camera split in two (spanned): two P2
+        // exports, the second's files moved onto the first card under its
+        // own clip name, the XMLs tied by Connection.
+        TimelineState state = TimelineState::makeDefault();
+        state.place(MediaInfo::probe(m_colors), -1, -1, 0, 0, 3, false);
+        state.fpsNum = 25;
+        state.fpsDen = 1;
+        QTemporaryDir work;
+        QString error;
+        for (const QString &card : {QString("A"), QString("B")})
+            QVERIFY2(Exporter::run(single(state), card == "A" ? 0 : 10, card == "A" ? 10 : 22, work.filePath(card + ".mxf"), "p2",
+                                   [](double) { return true; }, &error, false, {}, nullptr, Exporter::Settings::fromMap({})),
+                     qPrintable(error));
+        const QString a = work.filePath("A/CONTENTS"), b = work.filePath("B/CONTENTS");
+        const QString first = QFileInfo(QDir(a + "/CLIP").entryList({"*.XML"}).value(0)).completeBaseName();
+        const QString second = QFileInfo(QDir(b + "/CLIP").entryList({"*.XML"}).value(0)).completeBaseName();
+        QVERIFY(!first.isEmpty() && !second.isEmpty());
+        const QString moved = "0002ZZ";
+        QVERIFY(QFile::rename(b + "/VIDEO/" + second + ".MXF", a + "/VIDEO/" + moved + ".MXF"));
+        for (int c = 0; c < 2; ++c)
+            QVERIFY(QFile::rename(b + QString("/AUDIO/%1%2.MXF").arg(second).arg(c, 2, 10, QChar('0')),
+                                  a + QString("/AUDIO/%1%2.MXF").arg(moved).arg(c, 2, 10, QChar('0'))));
+        auto readXml = [](const QString &path) {
+            QFile f(path);
+            f.open(QIODevice::ReadOnly);
+            return QString::fromUtf8(f.readAll());
+        };
+        QString xmlA = readXml(a + "/CLIP/" + first + ".XML"), xmlB = readXml(b + "/CLIP/" + second + ".XML");
+        const QRegularExpression idRe("<GlobalClipID>([0-9A-F]+)</GlobalClipID>");
+        const QString idA = idRe.match(xmlA).captured(1), idB = idRe.match(xmlB).captured(1);
+        QVERIFY(!idA.isEmpty() && !idB.isEmpty() && idA != idB);
+        auto relation = [](const QString &top, const QString &previous, const QString &next) {
+            QString r = "<Relation><Connection><Top><GlobalClipID>" + top + "</GlobalClipID></Top>";
+            if (!previous.isEmpty())
+                r += "<Previous><GlobalClipID>" + previous + "</GlobalClipID></Previous>";
+            if (!next.isEmpty())
+                r += "<Next><GlobalClipID>" + next + "</GlobalClipID></Next>";
+            return r + "</Connection></Relation>";
+        };
+        xmlA.replace("<EssenceList>", relation(idA, {}, idB) + "<EssenceList>");
+        xmlB.replace("<EssenceList>", relation(idA, idA, {}) + "<EssenceList>");
+        xmlB.replace("<ClipName>" + second + "</ClipName>", "<ClipName>" + moved + "</ClipName>");
+        auto write = [](const QString &path, const QString &text) {
+            QFile f(path);
+            return f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(text.toUtf8()) > 0;
+        };
+        QVERIFY(write(a + "/CLIP/" + first + ".XML", xmlA) && write(a + "/CLIP/" + moved + ".XML", xmlB));
+
+        // The card, picked by its root or its CONTENTS folder, is one clip.
+        const QString root = work.filePath("A");
+        QCOMPARE(cards::cardRoot(root), QFileInfo(root).absoluteFilePath());
+        QCOMPARE(cards::cardRoot(a), QFileInfo(root).absoluteFilePath());
+        QVERIFY(cards::cardRoot(work.path()).isEmpty());
+        const QVector<cards::Clip> clips = cards::scan(root);
+        QCOMPARE(clips.size(), 1);
+        QCOMPARE(clips[0].name, first);
+        QCOMPARE(clips[0].video.size(), 2);
+        QCOMPARE(clips[0].audio.size(), 2);
+        QVERIFY(!clips[0].selfContained());
+
+        // Sony layouts: XAVC S / HS, XDCAM EX and XDCAM HD / XAVC-I.
+        QDir(work.path()).mkpath("S/PRIVATE/M4ROOT/CLIP");
+        QDir(work.path()).mkpath("EX/BPAV/CLPR/431_0001_01");
+        QDir(work.path()).mkpath("HD/XDROOT/Clip");
+        QVERIFY(QFile::copy(m_colors, work.filePath("S/PRIVATE/M4ROOT/CLIP/C0001.MP4")));
+        QVERIFY(QFile::copy(m_colors, work.filePath("EX/BPAV/CLPR/431_0001_01/431_0001_01.MP4")));
+        QVERIFY(QFile::copy(m_colors, work.filePath("HD/XDROOT/Clip/C0002.MXF")));
+        QCOMPARE(cards::scan(work.filePath("S")).value(0).kind, QString("xavc"));
+        QCOMPARE(cards::scan(work.filePath("EX")).value(0).kind, QString("xdcamEx"));
+        QCOMPARE(cards::scan(work.filePath("HD/XDROOT")).size(), 0); // scan takes the root
+        QCOMPARE(cards::scan(cards::cardRoot(work.filePath("HD/XDROOT"))).value(0).kind, QString("xdcam"));
+
+        // Importing: the P2 spans are joined (stream copy) into one file
+        // with its video and both channels; nothing on the card is touched.
+        MediaPool pool;
+        pool.setProperty("cardFolder", work.filePath("cache"));
+        pool.setProperty("importFolders", false); // cards come in regardless
+        QElapsedTimer timer;
+        timer.start();
+        pool.importFiles({root, work.filePath("S"), work.filePath("HD")});
+        const qint64 syncMs = timer.elapsed();
+        QTRY_COMPARE_WITH_TIMEOUT(pool.count(), 3, 30'000);
+        const qint64 doneMs = timer.elapsed();
+        qInfo("card import: %lld ms on the GUI thread, %lld ms until all three clips were in", syncMs, doneMs);
+        QString joined;
+        for (const QString &path : pool.paths())
+            if (path.endsWith(first + ".mov"))
+                joined = path;
+        QVERIFY2(!joined.isEmpty(), qPrintable(pool.paths().join(", ")));
+        QVERIFY(joined.startsWith(work.filePath("cache")));
+        QCOMPARE(pool.binName(pool.binOf(joined)), QString("A"));
+        const MediaInfo info = MediaInfo::probe(joined);
+        QVERIFY(info.hasVideo && info.hasAudio);
+        QVERIFY2(qAbs(info.durationUs - 880'000) < 50'000, qPrintable(QString::number(info.durationUs))); // 10 + 12 frames
+        QProcess probe;
+        probe.start("ffprobe", {"-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name", "-of", "csv=p=0", joined});
+        probe.waitForFinished(30'000);
+        QCOMPARE(QString::fromUtf8(probe.readAllStandardOutput()).trimmed().split('\n').size(), 2);
+        QVERIFY(pool.paths().contains(QFileInfo(work.filePath("S/PRIVATE/M4ROOT/CLIP/C0001.MP4")).absoluteFilePath()));
+        QVERIFY(QFile::exists(a + "/VIDEO/" + moved + ".MXF"));
+
+        // A full card: 500 clips with four channels each scans off the GUI
+        // thread's way (import runs it once per pick) in a few ms.
+        const QString big = work.filePath("Big/CONTENTS");
+        for (const QString &sub : {"CLIP", "VIDEO", "AUDIO"})
+            QDir().mkpath(big + "/" + sub);
+        for (int i = 0; i < 500; ++i) {
+            const QString name = QString("%1AA").arg(i + 1, 4, 10, QChar('0'));
+            write(big + "/CLIP/" + name + ".XML", "<P2Main><ClipContent><ClipName>" + name + "</ClipName><GlobalClipID>" + name
+                                                   + "</GlobalClipID></ClipContent></P2Main>");
+            write(big + "/VIDEO/" + name + ".MXF", "x");
+            for (int c = 0; c < 4; ++c)
+                write(big + QString("/AUDIO/%1%2.MXF").arg(name).arg(c, 2, 10, QChar('0')), "x");
+        }
+        timer.restart();
+        const QVector<cards::Clip> many = cards::scan(cards::cardRoot(work.filePath("Big")));
+        qInfo("scan of a 500-clip P2 card: %lld ms", timer.elapsed());
+        QCOMPARE(many.size(), 500);
+        QCOMPARE(many[499].audio.size(), 4);
     }
 
     void exportToFtp()

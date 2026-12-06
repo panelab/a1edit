@@ -2,6 +2,8 @@
 
 #include "mediainfo.h"
 
+#include "cards.h"
+
 #include <QAbstractListModel>
 #include <QJsonObject>
 #include <QPointF>
@@ -28,6 +30,9 @@ class MediaPool : public QAbstractListModel {
     // The Import dialog's Image Sequence option: a numbered still (or each
     // numbered run in an imported folder) comes in as one clip (imageseq.h).
     Q_PROPERTY(bool importImageSequence MEMBER m_importSequence NOTIFY countChanged)
+    // Where clips from camera cards that need joining (P2) are written
+    // before they import (cards.h); the media cache's "Card Clips" folder.
+    Q_PROPERTY(QString cardFolder MEMBER m_cardFolder NOTIFY countChanged)
     // Bins as [{id, name, parent}], in creation order.
     Q_PROPERTY(QVariantList bins READ bins NOTIFY organizationChanged)
     // Subclips: a named stretch of a file, a project item of its own.
@@ -284,6 +289,11 @@ private:
     void publishOffline();
     bool m_importFolders = true;
     bool m_importSequence = false;
+    QString m_cardFolder;
+    // A camera card: scanned on a worker; self-contained clips then
+    // import as they are, the rest are joined on a worker first.
+    void importCard(const QString &root, int bin);
+    void importCardClips(const QString &root, int bin, const QVector<cards::Clip> &clips);
     // Stills made from PSD layers, which their PSD can make again when the
     // cache is cleared or the PSD changes: still path -> {psd, layers: [{index, name}]}.
     QHash<QString, QJsonObject> m_layered;

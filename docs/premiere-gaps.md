@@ -1248,8 +1248,8 @@ Camera raw formats, still and legacy formats, and platform or GPU work.
 - [x] 940. Targa (.tga) and ICO import — Targa and ICO: single-file image2 stills decode now (the probe's queued packet is read before any seek), ICO counts as a still
 - [x] 941. DV and HDV (.dv, .m2t) streams — .dv and .m2t listed and imported (libav DV and MPEG-TS)
 - [x] 942. DVD VOB import — .vob listed and imported (MPEG-2 PS)
-- [ ] 943. XDCAM and P2 card structures read as clips with spanned files joined
-- [ ] 944. Sony XAVC S, XAVC HS and XAVC-I card structures
+- [~] 943. XDCAM and P2 card structures read as clips with spanned files joined — importing a card folder (or its CONTENTS / XDROOT / BPAV / PRIVATE folder) brings in its clips, not the files, whether folder import is on or not (cards.h). P2 joins a clip's OP-Atom video and per-channel audio, and spans the camera tied together with the XML Connection on the same card, into one MOV by stream copy on a worker (the media cache's Card Clips folder, reused while it's newer than the card). XDCAM HD and EX clips import as they are. Not done: spans that continue on another card, and XDCAM EX spanned clip folders
+- [x] 944. Sony XAVC S, XAVC HS and XAVC-I card structures — PRIVATE/M4ROOT/CLIP (XAVC S / HS) and XDROOT/Clip (XAVC-I) cards import as their clips, AVCHD's PRIVATE/AVCHD/BDMV/STREAM too
 - [x] 945. WMA audio — WMA listed and imported
 - [x] 946. Broadcast WAV (BWF) timecode read from the bext chunk — the bext time reference becomes the clip's start timecode (at the indeterminate media rate)
 - [x] 947. Core Audio Format (.caf) import — CAF listed and imported
