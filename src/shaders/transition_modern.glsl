@@ -860,11 +860,32 @@ vec4 mtWipe(int kind, vec2 p, float t) MT_CONST
     return mtAB(p, mtCover(d / size, max(mtD(), 0.0) * 0.5 / size));
 }
 
+// Motion Tween: A moves, scales and turns to where B sits while B comes
+// from where A was, crossfading on the way. Pivot: A's center (center.xy);
+// B's offset from it (d, e, frame heights), log of B's scale over A's (f),
+// B's turn (extra.y).
+float mtInside(vec2 q) MT_CONST { return q.x >= 0.0 && q.x <= 1.0 && q.y >= 0.0 && q.y <= 1.0 ? 1.0 : 0.0; }
+vec4 mtTween(vec2 p, float t) MT_CONST
+{
+    float e = mtEase(t);
+    vec2 pivot = vec2(center.x, center.y);
+    vec2 delta = vec2(mtD(), mtE());
+    vec2 q = mtToUnits(p, pivot) - delta * e;
+    vec2 qa = mtRot(q, -extra.y * e) / exp(mtF() * e);
+    vec2 qb = mtRot(q, extra.y * (1.0 - e)) * exp(mtF() * (1.0 - e)) + delta;
+    vec2 pa = mtFromUnits(qa, pivot);
+    vec2 pb = mtFromUnits(qb, pivot);
+    vec4 a = mtA(pa) * mtInside(pa);
+    vec4 b = mtB(pb) * mtInside(pb);
+    return mix(a, b, mtSwap(t, max(shape.x * 0.5, 0.001)));
+}
+
 vec4 modern(int kind, vec2 p, float t) MT_CONST
 {
     if (kind < 70) return mtDissolve(kind, p, t);
     if (kind < 90) return mtLights(kind, p, t);
     if (kind < 100) return mtGrunge(kind, p, t);
+    if (kind == 141) return mtTween(p, t);
     if (kind < 110 || kind == 113 || kind == 114 || kind == 117 || kind == 140) return mtMotion(kind, p, t);
     if (kind < 130 || kind == 134 || kind == 138) return mtTransform(kind, p, t);
     return mtWipe(kind, p, t);

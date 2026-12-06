@@ -39,7 +39,7 @@ enum Kind {
     Roll3D = 110, FilmRoll, RollT, PushM, SlideM, SplitM, Stretch, WhipM, Spin3D, Spinback3D, FrameT, Louver, MirrorT,
     SliceT = 124, WaveT,
     LinearWipeM = 131, NeonWipe, PanelWipe, PlateauWipe, RadialWipeM, SoftWipe, StarWipe, StretchWipe, ShapeDissolve,
-    MotionCamera
+    MotionCamera, MotionTween
 };
 
 bool moves(int kind) { return (kind >= Push && kind <= FlipOver) || kind == PagePeel || kind == PageTurn; }
@@ -160,6 +160,7 @@ const QVector<Info> &all()
         {"starWipe", QT_TRANSLATE_NOOP("Effects", "Star Wipe"), "Video Transitions/Wipe", StarWipe},
         {"stretchWipe", QT_TRANSLATE_NOOP("Effects", "Stretch Wipe"), "Video Transitions/Wipe", StretchWipe},
         {"motionCamera", QT_TRANSLATE_NOOP("Effects", "Motion Camera"), "Video Transitions/Smart Tools", MotionCamera},
+        {"motionTween", QT_TRANSLATE_NOOP("Effects", "Motion Tween"), "Video Transitions/Smart Tools", MotionTween},
         {"shapeDissolve", QT_TRANSLATE_NOOP("Effects", "Shape Dissolve"), "Video Transitions/Smart Tools", ShapeDissolve},
         // Before Wipe had a direction setting these were transitions of
         // their own; old projects still open with them.
@@ -485,6 +486,10 @@ QVector<Spec> modernSpecs(int kind)
                  {"motion", QT_TRANSLATE_NOOP("Effects", "Rotation"), 'n', 90, -1440, 1440, "°", TC, kRad},
                  amount("feather", QT_TRANSLATE_NOOP("Effects", "Feather"), 20, TD, 0.01, 100),
                  amount("timing", QT_TRANSLATE_NOOP("Effects", "Timing Spread"), 60, TE, 0.01, 95)};
+    case MotionTween:
+        // The in-betweens come from the two clips' Motion (position, scale
+        // and rotation); these shape how A hands over to B.
+        return T{amount("crossfade", QT_TRANSLATE_NOOP("Effects", "Crossfade"), 40, TA, 0.01, 100)};
     case MotionCamera:
         return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), fourSides(), TDir),
                  amount("zoom", QT_TRANSLATE_NOOP("Effects", "Zoom"), 60, TA),
@@ -756,6 +761,16 @@ Params paramsFor(const QString &type, const QVariantMap &settings, double progre
             case TCenterY: p.center.setY(x); break;
             default: break;
             }
+        }
+        if (p.kind == MotionTween) {
+            // Where A sits (its center, fractions of the frame), how far B's
+            // center is from it (frame heights), B's scale over A's (as a
+            // log) and its turn: put in by pairLayers() from the clips.
+            p.center = QPointF(settings.value("tweenCx", 0.5).toDouble(), settings.value("tweenCy", 0.5).toDouble());
+            p.d = settings.value("tweenDx").toDouble();
+            p.e = settings.value("tweenDy").toDouble();
+            p.f = settings.value("tweenScale").toDouble();
+            p.angle = settings.value("tweenRotation").toDouble();
         }
         const QVariant easing = settings.value("easing");
         p.easing = easing.isValid() ? qBound(0, easing.toInt(), 3) : 3;
@@ -1577,6 +1592,34 @@ Edge edgeAt(const TimelineState &state, const Clip &clip, double frame, bool hea
 
 }
 
+// Motion Tween's in-betweens: from the outgoing clip's Motion to the
+// incoming one's, each read at its own side of the cut.
+static QVariantMap withTween(const TimelineState &state, const Clip &a, const Clip &b, double frame, QVariantMap settings)
+{
+    struct Placement { double x = 0, y = 0, scale = 1, rotation = 0; };
+    auto placement = [&](const Clip &clip) {
+        Placement p;
+        const Effect *motion = clip.effect("motion");
+        if (!motion)
+            return p;
+        const double time = clip.sourceAt(qBound(double(clip.start), frame, double(clip.end() - 1)));
+        p.x = motion->param("x", time);
+        p.y = motion->param("y", time);
+        p.scale = std::max(0.001, motion->param("scale", time) / 100);
+        p.rotation = motion->param("rotation", time);
+        return p;
+    };
+    const Placement from = placement(a), to = placement(b);
+    const double w = std::max(1, state.width), h = std::max(1, state.height);
+    settings.insert("tweenCx", (w / 2 + from.x) / w);
+    settings.insert("tweenCy", (h / 2 + from.y) / h);
+    settings.insert("tweenDx", (to.x - from.x) / h);
+    settings.insert("tweenDy", (to.y - from.y) / h);
+    settings.insert("tweenScale", std::log(to.scale / from.scale));
+    settings.insert("tweenRotation", to.rotation - from.rotation);
+    return settings;
+}
+
 void pairLayers(const TimelineState &state, double frame, const QVector<QPair<int, int>> &starts, FrameLayers *out)
 {
     if (starts.isEmpty())
@@ -1625,6 +1668,8 @@ void pairLayers(const TimelineState &state, double frame, const QVector<QPair<in
         if (heads[k].active) {
             QVector<Layer> from;
             const Clip *before = heads[k].neighbor ? state.adjacentBefore(clip) : nullptr;
+            if (before && heads[k].type == QLatin1String("motionTween"))
+                heads[k].settings = withTween(state, *before, clip, frame, heads[k].settings);
             if (before && previous >= 0 && state.clips[previous].id == before->id) {
                 from = result.mid(previousStart);
                 result.resize(previousStart);

@@ -262,7 +262,7 @@ The modern transition sets and the on-clip transition workflow.
 - [x] 189. Star Wipe point count — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
 - [x] 190. **Stretch Wipe**: elastic stretch wipe — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
 - [x] 191. **Motion Camera**: camera-move transition pulling one scene into the next — done: Video Transitions/Smart Tools
-- [ ] 192. **Motion Tween**: automatic in-between animation for position, scale and rotation
+- [x] 192. **Motion Tween**: automatic in-between animation for position, scale and rotation. Done: Video Transitions > Smart Tools > Motion Tween carries the picture from the outgoing clip's Motion (position, scale, rotation, read at each side of the cut) to the incoming one's, with a Crossfade amount; same shader on GPU and CPU
 - [x] 193. **Shape Dissolve** (26.3): patterned dissolve — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
 - [x] 194. Shape Dissolve shape choice — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
 - [x] 195. Shape Dissolve direction — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
