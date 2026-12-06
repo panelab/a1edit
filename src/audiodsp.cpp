@@ -95,16 +95,24 @@ void Fft::run(std::complex<float> *data, bool inverse) const
     for (int i = 0; i < n; ++i)
         if (i < m_reverse[i])
             std::swap(data[i], data[m_reverse[i]]);
+    // The butterfly written out on (re, im) pairs: std::complex's multiply
+    // goes through the __mulsc3 NaN-checking libcall without fast-math, and
+    // the conjugate for the inverse was taken in the inner loop.
+    auto *z = reinterpret_cast<float *>(data);
+    const auto *tw = reinterpret_cast<const float *>(m_twiddle.data());
+    const float sign = inverse ? -1.0f : 1.0f;
     for (int length = 2; length <= n; length <<= 1) {
         const int half = length / 2, stride = n / length;
         for (int start = 0; start < n; start += length)
             for (int k = 0; k < half; ++k) {
-                std::complex<float> w = m_twiddle[k * stride];
-                if (inverse)
-                    w = std::conj(w);
-                const std::complex<float> even = data[start + k], odd = data[start + k + half] * w;
-                data[start + k] = even + odd;
-                data[start + k + half] = even - odd;
+                const float wr = tw[2 * (k * stride)], wi = sign * tw[2 * (k * stride) + 1];
+                float *e = z + 2 * (start + k), *o = z + 2 * (start + k + half);
+                const float orr = o[0] * wr - o[1] * wi, oi = o[0] * wi + o[1] * wr;
+                const float er = e[0], ei = e[1];
+                e[0] = er + orr;
+                e[1] = ei + oi;
+                o[0] = er - orr;
+                o[1] = ei - oi;
             }
     }
 }

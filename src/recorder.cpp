@@ -102,6 +102,9 @@ QStringList Recorder::Files::all() const
 Recorder::Recorder(Timeline *timeline, MediaPool *pool, QObject *parent)
     : QObject(parent), m_timeline(timeline), m_pool(pool)
 {
+    // ffmpeg's version is asked once, on a worker now, so start() doesn't
+    // wait on it later on the GUI thread.
+    (void)QtConcurrent::run([] { inputQueueOption(); });
     m_countdownTimer.setInterval(1000);
     connect(&m_countdownTimer, &QTimer::timeout, this, [this] {
         if (--m_countdown > 0) {
@@ -129,17 +132,24 @@ Recorder::~Recorder()
     }
 }
 
+// Worked out once (a PATH search each time it was read).
 bool Recorder::available() const
 {
-    if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
-        return false;
-    if (defaultBackend() != "portal")
-        return true;
+    if (m_availableKnown)
+        return m_available;
+    m_availableKnown = true;
+    m_available = [] {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
+            return false;
+        if (defaultBackend() != "portal")
+            return true;
 #ifdef A1EDIT_PORTAL
-    return !QStandardPaths::findExecutable("gst-launch-1.0").isEmpty();
+        return !QStandardPaths::findExecutable("gst-launch-1.0").isEmpty();
 #else
-    return false;
+        return false;
 #endif
+    }();
+    return m_available;
 }
 
 bool Recorder::systemAudioAvailable() const
@@ -1135,12 +1145,17 @@ void Recorder::cancel()
     m_tickTimer.stop();
     m_cursorTimer.stop();
     stopInput();
+    // Killed without waiting on the GUI thread (up to two seconds each);
+    // each process goes once it has ended.
     for (QProcess *p : {m_gst.data(), m_ffmpeg.data()})
         if (p) {
             p->disconnect(this);
+            if (p->state() == QProcess::NotRunning) {
+                p->deleteLater();
+                continue;
+            }
+            connect(p, &QProcess::finished, p, &QObject::deleteLater);
             p->kill();
-            p->waitForFinished(2000);
-            p->deleteLater();
         }
     m_gst = nullptr;
     m_ffmpeg = nullptr;

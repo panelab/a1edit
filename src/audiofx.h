@@ -49,6 +49,9 @@ private:
         dsp::DelayLine dry;
         int latency = -1;
         bool fed = false; // the dry line holds the last slice's sound
+        Effect latencyOf; // what latencyValue was worked out for
+        int latencyRate = 0, latencyValue = 0;
+        bool latencyKnown = false;
     };
     std::vector<Routing> m_routing;
     std::vector<float> m_scratch, m_input, m_pair;

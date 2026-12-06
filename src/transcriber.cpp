@@ -1,4 +1,7 @@
 #include "transcriber.h"
+#include <QtConcurrent/QtConcurrentRun>
+#include <QCoreApplication>
+#include <QPointer>
 
 #include "mediainfo.h"
 #include "timeline.h"
@@ -141,23 +144,37 @@ void Transcriber::setOptions(const Options &options)
 {
     m_options = options;
     m_failed.clear();
+    // New cache place, engine or model: what was known absent, and the
+    // engine and model found, are asked again.
+    m_absent.clear();
+    m_engineKnown = false;
+    m_modelKnown = false;
     bump();
 }
 
+// Each changed path is taken off the negative cache where it changes:
+// clearing all of it here re-read every store file on the next check
+// (auto-sync checks the whole sequence two seconds after every edit).
 void Transcriber::bump()
 {
-    m_absent.clear();
     ++m_revision;
     emit changed();
 }
 
+// Found once per set of options: it was a PATH search for up to five names
+// on every read, and QML re-reads it on every progress line.
 QString Transcriber::engine() const
 {
+    if (m_engineKnown)
+        return m_engine;
     if (!m_options.command.isEmpty()) {
         const QString found = QStandardPaths::findExecutable(m_options.command);
-        return !found.isEmpty() ? found : (QFileInfo(m_options.command).isExecutable() ? m_options.command : QString());
+        m_engine = !found.isEmpty() ? found : (QFileInfo(m_options.command).isExecutable() ? m_options.command : QString());
+    } else {
+        m_engine = findOnPath({"whisper-cli", "whisper-cpp", "whisper.cpp", "whisper", "whisper-ctranslate2"});
     }
-    return findOnPath({"whisper-cli", "whisper-cpp", "whisper.cpp", "whisper", "whisper-ctranslate2"});
+    m_engineKnown = true;
+    return m_engine;
 }
 
 bool Transcriber::isCpp() const
@@ -172,7 +189,12 @@ QString Transcriber::model() const
         return m_options.model.isEmpty() ? QStringLiteral("base") : m_options.model;
     if (!m_options.model.isEmpty() && QFileInfo::exists(m_options.model))
         return m_options.model;
-    return findGgmlModel();
+    // The folder scan (twelve places) once per set of options.
+    if (!m_modelKnown) {
+        m_model = findGgmlModel();
+        m_modelKnown = true;
+    }
+    return m_model;
 }
 
 QString Transcriber::storePath(const QString &path) const
@@ -187,9 +209,30 @@ QString Transcriber::storePath(const QString &path) const
 
 bool Transcriber::hasTranscript(const QString &path) const
 {
-    // Loaded, so a stored transcript of an older version of the file (one
-    // re-encoded or replaced at the same path) doesn't count as one.
-    return loadStore(path);
+    // A stored transcript of an older version of the file (one re-encoded
+    // or replaced at the same path) doesn't count as one. The store is
+    // written compact with sorted keys, so "modified" comes before the
+    // segments: the head of the file answers without parsing all of it
+    // (the context menu and auto-sync ask this for whole sequences).
+    if (m_memory.contains(path))
+        return true;
+    if (m_absent.contains(path))
+        return false;
+    const QString store = storePath(path);
+    QFile file(store);
+    if (store.isEmpty() || !file.open(QIODevice::ReadOnly)) {
+        m_absent.insert(path);
+        return false;
+    }
+    static const QRegularExpression stamp(QStringLiteral("\"modified\":\"([^\"]*)\""));
+    const QRegularExpressionMatch m = stamp.match(QString::fromUtf8(file.read(4096)));
+    if (!m.hasMatch())
+        return loadStore(path); // an older layout: read it all
+    if (m.captured(1) != QFileInfo(path).lastModified().toString(Qt::ISODate)) {
+        m_absent.insert(path);
+        return false;
+    }
+    return true;
 }
 
 bool Transcriber::loadStore(const QString &path) const
@@ -255,14 +298,18 @@ bool Transcriber::replaceTranscript(const QString &path, const QVariantList &seg
 
 void Transcriber::writeStore(const QString &path, const QVariantList &segments) const
 {
-    const QString store = storePath(path);
+    writeStoreFile(storePath(path), path, QFileInfo(engine()).fileName(), segments);
+}
+
+void Transcriber::writeStoreFile(const QString &store, const QString &path, const QString &engineName, const QVariantList &segments)
+{
     if (store.isEmpty())
         return;
     QDir().mkpath(QFileInfo(store).absolutePath());
     QSaveFile file(store);
     if (file.open(QIODevice::WriteOnly)) {
         const QJsonObject root{{"media", path}, {"modified", QFileInfo(path).lastModified().toString(Qt::ISODate)},
-                               {"engine", QFileInfo(engine()).fileName()}, {"segments", QJsonArray::fromVariantList(segments)}};
+                               {"engine", engineName}, {"segments", QJsonArray::fromVariantList(segments)}};
         file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
         file.commit();
     }
@@ -273,6 +320,7 @@ bool Transcriber::clearTranscript(const QString &path)
     m_memory.remove(path);
     const QString store = storePath(path);
     const bool removed = !store.isEmpty() && QFile::remove(store);
+    m_absent.insert(path);
     bump();
     return removed;
 }
@@ -352,6 +400,7 @@ int Transcriber::transcribeSequence()
 
 void Transcriber::cancelAll()
 {
+    ++m_jobSerial; // whatever a worker is still doing for the job is dropped
     m_queue.clear();
     if (m_process.state() != QProcess::NotRunning) {
         m_process.kill();
@@ -385,7 +434,22 @@ void Transcriber::next()
         return;
     }
     m_work = std::make_unique<QTemporaryDir>();
-    m_durationUs = MediaInfo::probe(m_current).durationUs;
+    ++m_jobSerial;
+    // The length (only for the progress of engines that print times) is
+    // probed on a worker: it opens the file and reads into it.
+    m_durationUs = 0;
+    {
+        const QString path = m_current;
+        const quint64 job = m_jobSerial;
+        QPointer<Transcriber> self(this);
+        (void)QtConcurrent::run([self, path, job] {
+            const qint64 us = MediaInfo::probe(path).durationUs;
+            QMetaObject::invokeMethod(qApp, [self, job, us] {
+                if (self && self->m_jobSerial == job)
+                    self->m_durationUs = us;
+            }, Qt::QueuedConnection);
+        });
+    }
     emit changed();
     // Step 1: the sound as 16 kHz mono, what whisper models take.
     m_step = 1;
@@ -417,42 +481,44 @@ QString Transcriber::vadModel() const
         return {};
     if (m_vadChecked != engine()) {
         m_vadChecked = engine();
-        QProcess help;
-        help.start(engine(), {"--help"});
-        help.waitForFinished(5000);
-        const QByteArray text = help.readAllStandardOutput() + help.readAllStandardError();
-        m_vadFound.clear();
-        if (text.contains("--vad")) {
-            const QString home = QDir::homePath();
-            for (const QString &folder : {QFileInfo(model()).absolutePath(), home + "/.cache/whisper.cpp", home + "/.local/share/whisper.cpp/models",
-                                          QString("/usr/share/whisper.cpp/models"), QString("/usr/local/share/whisper.cpp/models")}) {
-                const QFileInfoList files = QDir(folder).entryInfoList({"ggml-silero*.bin", "*vad*.bin"}, QDir::Files);
-                if (!files.isEmpty()) {
-                    m_vadFound = files.first().absoluteFilePath();
-                    break;
-                }
-            }
-        }
+        m_vadFound = findVadModel(engine(), model());
     }
     return m_vadFound;
+}
+
+// Whether this whisper.cpp build has --vad (it asks the engine's --help,
+// up to five seconds) and a VAD model installed. Any thread.
+QString Transcriber::findVadModel(const QString &engine, const QString &model)
+{
+    QProcess help;
+    help.start(engine, {"--help"});
+    help.waitForFinished(5000);
+    const QByteArray text = help.readAllStandardOutput() + help.readAllStandardError();
+    if (!text.contains("--vad"))
+        return {};
+    const QString home = QDir::homePath();
+    for (const QString &folder : {QFileInfo(model).absolutePath(), home + "/.cache/whisper.cpp", home + "/.local/share/whisper.cpp/models",
+                                  QString("/usr/share/whisper.cpp/models"), QString("/usr/local/share/whisper.cpp/models")}) {
+        const QFileInfoList files = QDir(folder).entryInfoList({"ggml-silero*.bin", "*vad*.bin"}, QDir::Files);
+        if (!files.isEmpty())
+            return files.first().absoluteFilePath();
+    }
+    return {};
 }
 
 // Without whisper's VAD, an energy gate: the quiet stretches come out of
 // the audio before decoding (less to decode, fewer hallucinated words in
 // the silence), and the times are mapped back afterwards.
-void Transcriber::gateSilence(const QString &wav)
+QVector<silence::Range> Transcriber::gateFile(const QString &wav)
 {
-    m_gate.clear();
-    if (!m_options.skipSilence || !vadModel().isEmpty())
-        return;
     QFile file(wav);
     if (!file.open(QIODevice::ReadOnly))
-        return;
+        return {};
     const QByteArray bytes = file.readAll();
     file.close();
     const qsizetype dataAt = bytes.indexOf("data");
     if (dataAt < 0 || bytes.size() < dataAt + 8)
-        return;
+        return {};
     const qsizetype start = dataAt + 8;
     const qsizetype count = (bytes.size() - start) / 2;
     QVector<float> samples(count);
@@ -465,7 +531,7 @@ void Transcriber::gateSilence(const QString &wav)
         kept += r.end - r.start;
     // Not worth it for less than a tenth cut, or when it would cut it all.
     if (regions.isEmpty() || kept > count * 9 / 10)
-        return;
+        return {};
     QByteArray out = bytes.left(start);
     for (const silence::Range &r : regions)
         out.append(bytes.constData() + start + r.start * 2, (r.end - r.start) * 2);
@@ -474,7 +540,8 @@ void Transcriber::gateSilence(const QString &wav)
     memcpy(out.data() + 4, &riff, 4);
     QSaveFile gated(wav);
     if (gated.open(QIODevice::WriteOnly) && gated.write(out) == out.size() && gated.commit())
-        m_gate = regions;
+        return regions;
+    return {};
 }
 
 void Transcriber::startEngine()
@@ -483,7 +550,35 @@ void Transcriber::startEngine()
     m_progress = 0.1;
     emit changed();
     const QString wav = m_work->filePath("audio.wav");
-    gateSilence(wav);
+    // Asking the engine for --vad (a process it waits on) and the energy
+    // gate (the whole recording read, measured and rewritten) take seconds
+    // on a long file: a worker does them, and the engine starts after.
+    m_gate.clear();
+    const bool wantVad = isCpp() && m_options.skipSilence && m_vadChecked != engine();
+    const bool skip = m_options.skipSilence;
+    const QString engineNow = engine(), modelNow = model();
+    QString vadKnown = isCpp() && skip && !wantVad ? m_vadFound : QString();
+    const quint64 job = m_jobSerial;
+    QPointer<Transcriber> self(this);
+    (void)QtConcurrent::run([=] {
+        const QString vad = wantVad ? findVadModel(engineNow, modelNow) : vadKnown;
+        const QVector<silence::Range> gate = skip && vad.isEmpty() ? gateFile(wav) : QVector<silence::Range>();
+        QMetaObject::invokeMethod(qApp, [self, job, wantVad, engineNow, vad, gate] {
+            if (!self || self->m_jobSerial != job || self->m_step != 2)
+                return; // cancelled meanwhile
+            if (wantVad) {
+                self->m_vadChecked = engineNow;
+                self->m_vadFound = vad;
+            }
+            self->m_gate = gate;
+            self->launchEngine();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Transcriber::launchEngine()
+{
+    const QString wav = m_work->filePath("audio.wav");
     QStringList args;
     // This job's language and speaker choice, else Preferences'.
     const QString jobLanguage = m_job.value("language").toString();
@@ -518,23 +613,47 @@ void Transcriber::startEngine()
 void Transcriber::finish(bool ok, const QString &error)
 {
     const QString path = m_current;
-    QVariantList segments;
     if (ok && m_work) {
-        QFile out(m_work->filePath(isCpp() ? "out.json" : "audio.json"));
-        if (out.open(QIODevice::ReadOnly))
-            segments = isCpp() ? parseWhisperCpp(out.readAll()) : parseWhisper(out.readAll());
-        else
-            ok = false;
+        // Whisper's JSON (every token, often megabytes) is parsed and the
+        // store written on a worker; the result lands back here.
+        const QString file = m_work->filePath(isCpp() ? "out.json" : "audio.json");
+        const bool cpp = isCpp();
+        const QVector<silence::Range> gate = m_gate;
+        const bool single = m_job.contains("speakers") && !m_job.value("speakers").toBool();
+        const QString store = storePath(path);
+        const QString engineName = QFileInfo(engine()).fileName();
+        const quint64 job = m_jobSerial;
+        m_step = 3; // reading the result
+        QPointer<Transcriber> self(this);
+        (void)QtConcurrent::run([=] {
+            QFile out(file);
+            bool read = out.open(QIODevice::ReadOnly);
+            QVariantList segments;
+            if (read) {
+                segments = cpp ? parseWhisperCpp(out.readAll()) : parseWhisper(out.readAll());
+                if (!gate.isEmpty())
+                    segments = transcript::ungate(segments, gate, 16000);
+                // Speaker labeling off for this job: one speaker throughout.
+                if (single)
+                    segments = transcript::singleSpeaker(segments);
+                writeStoreFile(store, path, engineName, segments);
+            }
+            QMetaObject::invokeMethod(qApp, [self, job, path, read, segments] {
+                if (!self || self->m_jobSerial != job)
+                    return;
+                self->finished(path, read, segments, read ? QString() : tr("the speech engine stopped"));
+            }, Qt::QueuedConnection);
+        });
+        return;
     }
-    if (ok && !m_gate.isEmpty())
-        segments = transcript::ungate(segments, m_gate, 16000);
-    // Speaker labeling off for this job: one speaker throughout.
-    if (ok && m_job.contains("speakers") && !m_job.value("speakers").toBool())
-        segments = transcript::singleSpeaker(segments);
+    finished(path, false, {}, error);
+}
+
+void Transcriber::finished(const QString &path, bool ok, const QVariantList &segments, const QString &error)
+{
     if (ok) {
         m_absent.remove(path);
         m_memory.insert(path, segments);
-        writeStore(path, segments);
         emit message(tr("Transcribed %1").arg(QFileInfo(path).fileName()));
         emit transcribed(path);
     } else if (!path.isEmpty()) {

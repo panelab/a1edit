@@ -121,6 +121,7 @@ public:
     double elapsed() const;
     int countdown() const { return m_countdown; }
     bool available() const;
+    mutable bool m_availableKnown = false, m_available = false;
     QString lastError() const { return m_error; }
     bool inputEvents() const;
     bool webcamPresent() const;
