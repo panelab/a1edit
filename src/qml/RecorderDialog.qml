@@ -17,7 +17,10 @@ PDialog {
 
     // GStreamer's first plugin scan takes seconds; doing it while I pick
     // the options keeps the first take from starting late.
-    onAboutToShow: screenRecorder.prepare()
+    // Read when the dialog opens (macOS: Input Monitoring may have been
+    // granted since).
+    property bool keysAllowed: true
+    onAboutToShow: { screenRecorder.prepare(); keysAllowed = screenRecorder.keystrokeAccess() }
 
     function clock(seconds) {
         const s = Math.floor(seconds)
@@ -30,7 +33,8 @@ PDialog {
             sidecar: sidecar.checked, hideCursor: hideCursor.checked,
             countdown: [0, 3, 5][countdownBox.currentIndex],
             pickArea: what.currentIndex === 1,
-            screen: screenBox.visible ? screenBox.currentIndex : -1
+            screen: screenBox.visible ? screenBox.currentIndex : -1,
+            stopKey: prefs.recorderStopKey || "Ctrl+Shift+F10"
         })
         if (!ok && screenRecorder.lastError !== "")
             Ui.toast(screenRecorder.lastError)
@@ -91,10 +95,10 @@ PDialog {
         Text {
             Layout.fillWidth: true
             Layout.leftMargin: 22
-            visible: sidecar.checked && (screenRecorder.backend === "macos" || (screenRecorder.backend === "portal" && !screenRecorder.inputEvents))
+            visible: sidecar.checked && ((screenRecorder.backend === "macos" && !dialog.keysAllowed) || (screenRecorder.backend === "portal" && !screenRecorder.inputEvents))
             wrapMode: Text.WordWrap
             text: screenRecorder.backend === "macos"
-                  ? qsTr("The cursor and clicks are saved; keys need Input Monitoring, so they aren't.")
+                  ? qsTr("The cursor and clicks are saved. For keys, allow A1Edit under Privacy & Security > Input Monitoring (asked when you record) and reopen it.")
                   : qsTr("Only the cursor's path is saved: clicks and keys need read access to /dev/input (the input group).")
             color: Style.textFaint
             font.family: Style.font
@@ -110,6 +114,54 @@ PDialog {
                 model: [qsTr("None"), qsTr("3 seconds"), qsTr("5 seconds")]
                 currentIndex: 1
                 enabled: !dialog.busy
+            }
+        }
+        // The key that stops the take from any app (A1 140): click, press.
+        RowLayout {
+            spacing: 8
+            Text { text: qsTr("Stop key"); color: Style.text; font.family: Style.font; font.pixelSize: Style.body }
+            PButton {
+                id: stopKeyField
+                objectName: "stopKeyField"
+                property bool listening: false
+                property string refused: ""
+                Layout.preferredWidth: 150
+                enabled: !dialog.busy
+                text: listening ? qsTr("Press a key…") : screenRecorder.keyLabel(prefs.recorderStopKey || "Ctrl+Shift+F10")
+                onClicked: { refused = ""; listening = true; dialog.requestActivate(); forceActiveFocus() }
+                // Not on focus loss: window activation can flap it. Escape,
+                // a key, or closing the dialog end the listening.
+                Connections { target: dialog; function onVisibleChanged() { stopKeyField.listening = false } }
+                Keys.onPressed: (event) => {
+                    if (!listening)
+                        return
+                    event.accepted = true
+                    take(event.key, event.modifiers)
+                }
+                // A pressed key while listening: Escape gives up, a modifier
+                // alone waits, a key that can't be global is refused.
+                function take(key, modifiers) {
+                    if (key === Qt.Key_Escape) { listening = false; return }
+                    const sequence = screenRecorder.keySequence(key, modifiers)
+                    if (sequence === "")
+                        return
+                    listening = false
+                    if (!screenRecorder.stopKeyValid(sequence)) {
+                        refused = sequence
+                        return
+                    }
+                    prefs.set("recorderStopKey", sequence)
+                    screenRecorder.setStopKey(sequence)
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: stopKeyField.refused !== ""
+                text: qsTr("%1 can't stop it from other apps; use an F key, or a letter with Ctrl or Alt").arg(stopKeyField.refused)
+                color: Style.textDim
+                font.family: Style.font
+                font.pixelSize: Style.small
+                wrapMode: Text.WordWrap
             }
         }
 

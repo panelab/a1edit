@@ -19,6 +19,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QKeySequence>
 #include <QJsonObject>
 #include <QLocalSocket>
 #include <QRandomGenerator>
@@ -193,7 +194,36 @@ void Recorder::setState(const QString &state)
     emit stateChanged();
 }
 
-QString Recorder::stopShortcut() const { return GlobalShortcut::text(); }
+QString Recorder::stopShortcut() const { return m_shortcut->text(); }
+
+QString Recorder::stopKey() const { return m_shortcut->key().sequence; }
+
+bool Recorder::setStopKey(const QString &sequence)
+{
+    const QString before = stopKey();
+    if (!m_shortcut->setKey(sequence))
+        return false;
+    if (stopKey() != before)
+        emit stopKeyChanged();
+    return true;
+}
+
+QString Recorder::keySequence(int key, int modifiers) const
+{
+    // Modifier keys alone aren't a sequence yet.
+    if (key == Qt::Key_Control || key == Qt::Key_Shift || key == Qt::Key_Alt || key == Qt::Key_Meta || key == 0)
+        return {};
+    return QKeySequence(QKeyCombination(Qt::KeyboardModifiers(modifiers & (Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier
+                                                                           | Qt::MetaModifier)),
+                                        Qt::Key(key)))
+        .toString(QKeySequence::PortableText);
+}
+
+bool Recorder::stopKeyValid(const QString &sequence) const { return GlobalShortcut::parse(sequence).valid; }
+
+QString Recorder::keyLabel(const QString &sequence) const { return GlobalShortcut::text(sequence); }
+
+bool Recorder::keystrokeAccess() const { return recinput::canPollKeys(); }
 
 QString Recorder::stopShortcutMethod() const
 {
@@ -303,6 +333,10 @@ QStringList Recorder::nativeArguments(const Options &o, const Files &files)
     int inputs = 0;
     // Live inputs get room to queue while the encoder catches up.
     auto input = [&](const QStringList &in) {
+        // Test sources (lavfi) run at their own rate, as devices do, not as
+        // fast as they can be made.
+        if (in.size() > 1 && in.at(1) == "lavfi")
+            args << "-re";
         args << "-thread_queue_size" << "1024" << in;
         return inputs++;
     };
@@ -478,6 +512,12 @@ bool Recorder::start(const QVariantMap &map)
     o.display = map.value("display", qEnvironmentVariable("DISPLAY")).toString();
     if (o.backend == "windows" || o.backend == "macos")
         o.systemAudio = false; // needs a loopback device
+    if (map.contains("stopKey"))
+        setStopKey(map.value("stopKey").toString());
+    // macOS reads keystrokes only with Input Monitoring: ask (the system's
+    // prompt, shown once; the take still records without them).
+    if (o.sidecar && o.backend == "macos" && !o.testSource)
+        recinput::requestKeyAccess();
     o.folder = map.value("folder").toString();
     if (o.folder.isEmpty()) {
         const QString movies = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
@@ -757,6 +797,8 @@ void Recorder::beginSegment()
         if (native() && m_inputs.isEmpty()) {
             // No /dev/input: the platform's own key and button state.
             m_keys = std::make_unique<recinput::KeyPoller>();
+            const GlobalShortcut::Key &key = m_shortcut->key();
+            m_keys->setStop(key.x11Keysym, key.windowsKey, key.macKey, key.inputMods);
             m_buttons = recinput::buttons();
         }
         if (!native() && !m_captureRect.isEmpty() && qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE")
@@ -1332,7 +1374,7 @@ void Recorder::readInput(int fd)
                 continue;
             // The stop key, seen here where no global shortcut could be
             // registered (and kept out of the keystrokes either way).
-            if (GlobalShortcut::inputMatches(e.code, m_modifiers)) {
+            if (m_shortcut->inputMatches(e.code, m_modifiers)) {
                 if (!m_shortcut->enabled())
                     QMetaObject::invokeMethod(this, &Recorder::stopFromShortcut, Qt::QueuedConnection);
                 continue;

@@ -55,7 +55,9 @@ class Recorder : public QObject {
     // The system-wide stop key ("Ctrl+Shift+F10") and how it is caught
     // while recording: "portal", "x11", "windows", "macos", "input" (only
     // the /dev/input watch) or "" (not caught outside the app).
-    Q_PROPERTY(QString stopShortcut READ stopShortcut CONSTANT)
+    Q_PROPERTY(QString stopShortcut READ stopShortcut NOTIFY stopKeyChanged)
+    // The stop key as a portable key sequence ("Ctrl+Shift+F10").
+    Q_PROPERTY(QString stopKey READ stopKey WRITE setStopKey NOTIFY stopKeyChanged)
     Q_PROPERTY(QString stopShortcutMethod READ stopShortcutMethod NOTIFY stateChanged)
     // "portal", "x11", "windows" or "macos": how this platform records.
     Q_PROPERTY(QString backend READ backend CONSTANT)
@@ -116,6 +118,17 @@ public:
     bool webcamPresent() const;
     QString stopShortcut() const;
     QString stopShortcutMethod() const;
+    QString stopKey() const;
+    // False, keeping the old key, for one that can't be global.
+    Q_INVOKABLE bool setStopKey(const QString &sequence);
+    // For the dialog's key field: a pressed key as a portable sequence,
+    // whether one can be the stop key, and how it's shown here.
+    Q_INVOKABLE QString keySequence(int key, int modifiers) const;
+    Q_INVOKABLE bool stopKeyValid(const QString &sequence) const;
+    Q_INVOKABLE QString keyLabel(const QString &sequence) const;
+    // Whether the sidecar can read keystrokes without /dev/input (macOS:
+    // Input Monitoring granted).
+    Q_INVOKABLE bool keystrokeAccess() const;
     QString backend() const { return defaultBackend(); }
     bool systemAudioAvailable() const;
     QRectF areaScreen() const { return m_state == "area" ? QRectF(m_screenLogical) : QRectF(); }
@@ -170,6 +183,7 @@ public:
 
 signals:
     void stateChanged();
+    void stopKeyChanged();
     void tick();
     // The recording is on its sequence.
     void finished(int sequenceId, const QString &screenFile);

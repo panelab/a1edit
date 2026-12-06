@@ -117,10 +117,24 @@ bool canPollKeys()
 {
 #ifdef Q_OS_WIN
     return true;
+#elif defined(Q_OS_MACOS)
+    // Input Monitoring (Privacy & Security), granted per app.
+    return CGPreflightListenEventAccess();
 #elif defined(A1EDIT_XCB)
     return connection() != nullptr;
 #else
     return false;
+#endif
+}
+
+bool requestKeyAccess()
+{
+#ifdef Q_OS_MACOS
+    // Asks once (macOS shows its own prompt and lists the app under Input
+    // Monitoring); the answer takes effect on the next launch.
+    return CGPreflightListenEventAccess() || CGRequestListenEventAccess();
+#else
+    return canPollKeys();
 #endif
 }
 
@@ -156,9 +170,17 @@ unsigned buttons()
 #endif
 }
 
-QString modifierPrefix(unsigned bits)
+QString modifierPrefix(unsigned bits, bool mac)
 {
     QString s;
+    if (mac) {
+        // As a Mac names them, in its order.
+        if (bits & kSuper) s += "Control+";
+        if (bits & kAlt) s += "Option+";
+        if (bits & kShift) s += "Shift+";
+        if (bits & kCtrl) s += "Cmd+";
+        return s;
+    }
     if (bits & kCtrl) s += "Ctrl+";
     if (bits & kAlt) s += "Alt+";
     if (bits & kShift) s += "Shift+";
@@ -214,6 +236,34 @@ QString virtualKeyName(int vk, unsigned *modifierBit)
     return named.value(vk);
 }
 
+QString macKeyName(int code, unsigned *modifierBit)
+{
+    if (modifierBit)
+        *modifierBit = 0;
+    // Command is the shortcut modifier (Qt's Ctrl), Control is Qt's Meta.
+    switch (code) {
+    case 0x37: case 0x36: if (modifierBit) *modifierBit = kCtrl; return {};
+    case 0x38: case 0x3c: if (modifierBit) *modifierBit = kShift; return {};
+    case 0x3a: case 0x3d: if (modifierBit) *modifierBit = kAlt; return {};
+    case 0x3b: case 0x3e: if (modifierBit) *modifierBit = kSuper; return {};
+    default: break;
+    }
+    // kVK_ codes name key positions on an ANSI keyboard.
+    static const QHash<int, QString> named{
+        {0x00, "A"}, {0x01, "S"}, {0x02, "D"}, {0x03, "F"}, {0x04, "H"}, {0x05, "G"}, {0x06, "Z"}, {0x07, "X"},
+        {0x08, "C"}, {0x09, "V"}, {0x0b, "B"}, {0x0c, "Q"}, {0x0d, "W"}, {0x0e, "E"}, {0x0f, "R"}, {0x10, "Y"},
+        {0x11, "T"}, {0x12, "1"}, {0x13, "2"}, {0x14, "3"}, {0x15, "4"}, {0x16, "6"}, {0x17, "5"}, {0x18, "="},
+        {0x19, "9"}, {0x1a, "7"}, {0x1b, "-"}, {0x1c, "8"}, {0x1d, "0"}, {0x1e, "]"}, {0x1f, "O"}, {0x20, "U"},
+        {0x21, "["}, {0x22, "I"}, {0x23, "P"}, {0x24, "Enter"}, {0x25, "L"}, {0x26, "J"}, {0x27, "'"}, {0x28, "K"},
+        {0x29, ";"}, {0x2a, "\\"}, {0x2b, ","}, {0x2c, "/"}, {0x2d, "N"}, {0x2e, "M"}, {0x2f, "."}, {0x30, "Tab"},
+        {0x31, "Space"}, {0x32, "`"}, {0x33, "Backspace"}, {0x35, "Esc"}, {0x4c, "Enter"}, {0x72, "Insert"},
+        {0x73, "Home"}, {0x74, "Page Up"}, {0x75, "Delete"}, {0x77, "End"}, {0x79, "Page Down"}, {0x7b, "Left"},
+        {0x7c, "Right"}, {0x7d, "Down"}, {0x7e, "Up"}, {0x7a, "F1"}, {0x78, "F2"}, {0x63, "F3"}, {0x76, "F4"},
+        {0x60, "F5"}, {0x61, "F6"}, {0x62, "F7"}, {0x64, "F8"}, {0x65, "F9"}, {0x6d, "F10"}, {0x67, "F11"},
+        {0x6f, "F12"}};
+    return named.value(code);
+}
+
 KeyPoller::KeyPoller()
 {
 #ifdef A1EDIT_XCB
@@ -237,6 +287,14 @@ KeyPoller::KeyPoller()
 
 KeyPoller::~KeyPoller() = default;
 
+void KeyPoller::setStop(unsigned x11Keysym, unsigned windowsKey, unsigned macKey, unsigned modifiers)
+{
+    m_stopKeysym = x11Keysym;
+    m_stopWindows = windowsKey;
+    m_stopMac = macKey;
+    m_stopMods = modifiers & 0xf;
+}
+
 QStringList KeyPoller::poll()
 {
     QStringList pressed;
@@ -250,7 +308,16 @@ QStringList KeyPoller::poll()
     for (int vk = 8; vk < 256; ++vk)
         now[vk] = (GetAsyncKeyState(vk) & 0x8000) ? 1 : 0;
     name = [](int code, unsigned *bit) { return virtualKeyName(code, bit); };
-    stopCode = 0x79; // VK_F10
+    stopCode = int(m_stopWindows);
+#elif defined(Q_OS_MACOS)
+    // Without Input Monitoring every key reads as up.
+    if (!CGPreflightListenEventAccess())
+        return pressed;
+    now.resize(128);
+    for (int k = 0; k < 128; ++k)
+        now[k] = CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, CGKeyCode(k)) ? 1 : 0;
+    name = [](int code, unsigned *bit) { return macKeyName(code, bit); };
+    stopCode = int(m_stopMac);
 #elif defined(A1EDIT_XCB)
     xcb_connection_t *c = connection();
     if (!c || m_syms.isEmpty())
@@ -267,7 +334,7 @@ QStringList KeyPoller::poll()
         return i >= 0 && i < m_syms.size() ? keysymName(m_syms[i], bit) : (*bit = 0, QString());
     };
     for (int i = 0; i < m_syms.size(); ++i)
-        if (m_syms[i] == 0xffc7)
+        if (m_syms[i] == m_stopKeysym)
             stopCode = i + m_minCode;
 #else
     return pressed;
@@ -286,7 +353,7 @@ QStringList KeyPoller::poll()
         for (int k = 0; k < now.size(); ++k) {
             if (!now[k] || m_last[k])
                 continue;
-            if (k == stopCode && (mods & 0xf) == (kCtrl | kShift)) {
+            if (k == stopCode && (mods & 0xf) == m_stopMods) {
                 m_stop = true;
                 continue;
             }

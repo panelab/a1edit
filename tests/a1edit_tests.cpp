@@ -21595,28 +21595,65 @@ private slots:
 
     void globalStopShortcut()
     {
+        GlobalShortcut shortcut("test", "Test");
         // X11 state: Control|Shift, with or without Num Lock and Caps Lock;
         // not with Alt or Super, not Control alone.
-        QVERIFY(GlobalShortcut::x11Matches(4 | 1));
-        QVERIFY(GlobalShortcut::x11Matches(4 | 1 | 16));     // Num Lock
-        QVERIFY(GlobalShortcut::x11Matches(4 | 1 | 2));      // Caps Lock
-        QVERIFY(!GlobalShortcut::x11Matches(4));
-        QVERIFY(!GlobalShortcut::x11Matches(4 | 1 | 8));     // Alt
-        QVERIFY(!GlobalShortcut::x11Matches(4 | 1 | 64));    // Super
+        QVERIFY(shortcut.x11Matches(4 | 1));
+        QVERIFY(shortcut.x11Matches(4 | 1 | 16));     // Num Lock
+        QVERIFY(shortcut.x11Matches(4 | 1 | 2));      // Caps Lock
+        QVERIFY(!shortcut.x11Matches(4));
+        QVERIFY(!shortcut.x11Matches(4 | 1 | 8));     // Alt
+        QVERIFY(!shortcut.x11Matches(4 | 1 | 64));    // Super
         // /dev/input: KEY_F10 with Ctrl and Shift held, nothing else.
-        QVERIFY(GlobalShortcut::inputMatches(68, 1 | 2));
-        QVERIFY(!GlobalShortcut::inputMatches(68, 1));
-        QVERIFY(!GlobalShortcut::inputMatches(68, 1 | 2 | 4));
-        QVERIFY(!GlobalShortcut::inputMatches(67, 1 | 2));   // F9
-        QVERIFY(!GlobalShortcut::text().isEmpty());
+        QVERIFY(shortcut.inputMatches(68, 1 | 2));
+        QVERIFY(!shortcut.inputMatches(68, 1));
+        QVERIFY(!shortcut.inputMatches(68, 1 | 2 | 4));
+        QVERIFY(!shortcut.inputMatches(67, 1 | 2));   // F9
+        QVERIFY(!shortcut.text().isEmpty());
+
+        // A1 140: rebinding. Each backend's terms for one key.
+        const auto k = GlobalShortcut::parse("Ctrl+Alt+P");
+        QVERIFY(k.valid);
+        QCOMPARE(k.portal, QString("CTRL+ALT+p"));
+        QCOMPARE(k.x11Keysym, 0x70u);              // XK_p
+        QCOMPARE(k.x11Mods, 4u | 8u);
+        QCOMPARE(k.windowsKey, unsigned('P'));
+        QCOMPARE(k.windowsMods, 0x2u | 0x1u);
+        QCOMPARE(k.macKey, 0x23u);                 // kVK_ANSI_P
+        QCOMPARE(k.macMods, 0x100u | 0x800u);
+        QCOMPARE(k.inputCode, 25);                 // KEY_P
+        QCOMPARE(k.inputMods, 1u | 4u);
+        const auto fKey = GlobalShortcut::parse("F9");
+        QVERIFY(fKey.valid);                         // F keys alone are fine
+        QCOMPARE(fKey.inputCode, 67);
+        QCOMPARE(fKey.x11Mods, 0u);
+        QVERIFY(!GlobalShortcut::parse("A").valid);       // would steal typing
+        QVERIFY(!GlobalShortcut::parse("Shift+5").valid);  // so would this
+        QVERIFY(!GlobalShortcut::parse("Ctrl+Shift").valid);
+        QVERIFY(!GlobalShortcut::parse("Ctrl+F10, F11").valid);
+        QVERIFY(!GlobalShortcut::parse("").valid);
+        QVERIFY(shortcut.setKey("Alt+F9"));
+        QVERIFY(shortcut.inputMatches(67, 4));
+        QVERIFY(!shortcut.inputMatches(68, 1 | 2));
+        QVERIFY(!shortcut.setKey("Q"));            // refused: the old key stays
+        QVERIFY(shortcut.inputMatches(67, 4));
 
         // The recorder holds the key only during a take, and the key stops
         // or cancels it.
         MediaPool pool;
         Timeline timeline(&pool);
         Recorder recorder(&timeline, &pool);
-        QCOMPARE(recorder.stopShortcut(), GlobalShortcut::text());
+        QCOMPARE(recorder.stopShortcut(), GlobalShortcut::text(GlobalShortcut::kDefault));
         QVERIFY(recorder.stopShortcutMethod().isEmpty());   // idle
+        QCOMPARE(recorder.keySequence(Qt::Key_F7, Qt::ControlModifier), QString("Ctrl+F7"));
+        QVERIFY(recorder.keySequence(Qt::Key_Shift, Qt::ShiftModifier).isEmpty());
+        QSignalSpy keyChanged(&recorder, &Recorder::stopKeyChanged);
+        QVERIFY(recorder.setStopKey("Ctrl+F7"));
+        QCOMPARE(keyChanged.count(), 1);
+        QCOMPARE(recorder.stopKey(), QString("Ctrl+F7"));
+        QVERIFY(!recorder.setStopKey("B"));
+        QCOMPARE(recorder.stopKey(), QString("Ctrl+F7"));
+        QVERIFY(recorder.setStopKey(GlobalShortcut::kDefault));
         recorder.stopFromShortcut();                         // idle: nothing
         QCOMPARE(recorder.state(), QString("idle"));
         if (m_colors.isEmpty())
@@ -21750,10 +21787,71 @@ private slots:
         QCOMPARE(recinput::virtualKeyName(0x79), QString("F10"));
         QCOMPARE(recinput::virtualKeyName(0x2e), QString("Delete"));
         QVERIFY(recinput::virtualKeyName(0xa1, &bit).isEmpty() && bit == 2);
-        QCOMPARE(recinput::modifierPrefix(1 | 2 | 4 | 8), QString("Ctrl+Alt+Shift+Super+"));
+        QCOMPARE(recinput::modifierPrefix(1 | 2 | 4 | 8, false), QString("Ctrl+Alt+Shift+Super+"));
+        // A1 141: macOS key codes and names.
+        QCOMPARE(recinput::modifierPrefix(1 | 2 | 4 | 8, true), QString("Control+Option+Shift+Cmd+"));
+        QCOMPARE(recinput::macKeyName(0x01), QString("S"));
+        QCOMPARE(recinput::macKeyName(0x6d), QString("F10"));
+        QCOMPARE(recinput::macKeyName(0x24), QString("Enter"));
+        QCOMPARE(recinput::macKeyName(0x2a), QString("\\"));
+        QVERIFY(recinput::macKeyName(0x37, &bit).isEmpty() && bit == 1);   // Command: Qt's Ctrl
+        QVERIFY(recinput::macKeyName(0x3b, &bit).isEmpty() && bit == 8);   // Control: Qt's Meta
+        QVERIFY(recinput::macKeyName(0x3a, &bit).isEmpty() && bit == 4);   // Option
+        // Every kVK_ the stop key can be has a name (the poller skips it,
+        // but the sidecar shows it when the modifiers differ).
+        for (const QString &seq : {"F1", "F12", "Ctrl+A", "Ctrl+Z", "Ctrl+0", "Ctrl+9", "Ctrl+Space", "Insert", "Delete",
+                                   "Home", "End", "PgUp", "PgDown"}) {
+            const GlobalShortcut::Key k = GlobalShortcut::parse(seq);
+            QVERIFY2(k.valid, qPrintable(seq));
+            QVERIFY2(!recinput::macKeyName(int(k.macKey)).isEmpty(), qPrintable(seq));
+        }
         const QString script = recinput::KWinCursor::script("org.a1edit.Cursor.p42");
         QVERIFY(script.contains("workspace.cursorPosChanged.connect"));
         QVERIFY(script.contains("callDBus(\"org.a1edit.Cursor.p42\", \"/cursor\", \"org.a1edit.Cursor\", \"move\""));
+    }
+
+    void screenRecorderNativeEveryOs()
+    {
+        // A1 142: the native recorder from start to sequence on whichever OS
+        // runs the tests (Windows and macOS in CI), lavfi test sources
+        // standing in for the screen, webcam, microphone and system audio.
+        if (m_colors.isEmpty())
+            QSKIP("needs ffmpeg");
+        QString backend = Recorder::defaultBackend();
+        if (backend == "portal")
+            backend = "x11"; // test sources: no X server is read
+        QTemporaryDir folder;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Recorder recorder(&timeline, &pool);
+        QSignalSpy finished(&recorder, &Recorder::finished);
+        QSignalSpy failed(&recorder, &Recorder::failed);
+        QVERIFY(recorder.start({{"backend", backend}, {"testSource", true}, {"screenRect", QRect(0, 0, 640, 360)},
+                                {"area", QRectF(0, 0, 0.5, 0.5)}, {"countdown", 0}, {"microphone", true},
+                                {"systemAudio", true}, {"webcam", true}, {"sidecar", false}, {"folder", folder.path()}}));
+        QTRY_COMPARE_WITH_TIMEOUT(recorder.state(), QString("recording"), 20000);
+        QTest::qWait(1500);
+        recorder.pause();
+        QTRY_COMPARE_WITH_TIMEOUT(recorder.state(), QString("paused"), 15000);
+        recorder.resume();
+        QCOMPARE(recorder.state(), QString("recording"));
+        QTest::qWait(1200);
+        recorder.stop();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1 || failed.count() > 0, 60000);
+        QVERIFY2(failed.isEmpty(), failed.isEmpty() ? "" : qPrintable(failed.first().first().toString()));
+        const QString screen = finished.first().at(1).toString();
+        const MediaInfo info = MediaInfo::probe(screen);
+        QCOMPARE(info.width, 320); // the area: a quarter of the screen
+        QCOMPARE(info.height, 180);
+        const double seconds = info.durationUs / 1e6;
+        QVERIFY2(seconds > 1.8 && seconds < 4.5, qPrintable(QString::number(seconds)));
+        const QStringList written = QDir(folder.path()).entryList(QDir::Files);
+        QVERIFY2(written.filter("-webcam.mp4").size() == 1 && written.filter("-mic.m4a").size() == 1, qPrintable(written.join(", ")));
+        // System audio where the platform records it.
+        QCOMPARE(written.filter("-system.m4a").size(), recorder.systemAudioAvailable() ? 1 : 0);
+        const TimelineState &state = timeline.state();
+        QCOMPARE(state.width, 320);
+        QVERIFY(std::any_of(state.clips.begin(), state.clips.end(), [](const Clip &c) { return c.effect("webcamBubble"); }));
     }
 
     void screenRecorderNativeX11()
