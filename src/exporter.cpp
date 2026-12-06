@@ -749,14 +749,16 @@ QStringList audioArguments(const Exporter::Preset &preset, const Exporter::Setti
     }
     // What each codec can carry: MP3 and MPEG-1 audio two channels, AC-3
     // 5.1, AAC 7.1; PCM any.
-    const int channels = codec == "libmp3lame" || codec == "mp2" ? qMin(s.channels, 2)
-                       : codec == "ac3" || codec == "eac3"       ? qMin(s.channels, 6)
-                       : codec == "aac"                          ? qMin(s.channels, 8)
-                                                                 : s.channels;
+    const int channels = qMin(s.channels, Exporter::audioChannelLimit(codec));
     a += QStringList{"-ar", QString::number(rate), "-ac", QString::number(channels)};
     return a;
 }
 
+}
+
+int Exporter::audioChannelLimit(const QString &codec)
+{
+    return codec == "libmp3lame" || codec == "mp2" ? 2 : codec == "ac3" || codec == "eac3" ? 6 : codec == "aac" ? 8 : 32;
 }
 
 QStringList Exporter::encodeArguments(const Preset &preset, const Settings &s, int pass, const QString &passLog)

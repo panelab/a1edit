@@ -388,6 +388,83 @@ QVariantList Production::mediaOf(const QString &projectPath) const
     return list;
 }
 
+QVariantList Production::search(const QString &needle, int limit) const
+{
+    QVariantList out;
+    const QString q = needle.trimmed();
+    if (!active() || q.isEmpty() || limit <= 0)
+        return out;
+    for (const QVariant &v : m_projects) {
+        const QVariantMap p = v.toMap();
+        if (p.value("current").toBool())
+            continue;
+        const QString projectPath = p.value("path").toString(), project = p.value("name").toString();
+        for (const QVariant &sv : p.value("sequences").toList()) {
+            const QVariantMap seq = sv.toMap();
+            if (!seq.value("name").toString().contains(q, Qt::CaseInsensitive))
+                continue;
+            out.append(QVariantMap{{"kind", "sequence"}, {"name", seq.value("name")}, {"project", project},
+                                   {"projectPath", projectPath}, {"id", seq.value("id")}});
+            if (out.size() >= limit)
+                return out;
+        }
+        const QDateTime modified = QFileInfo(projectPath).lastModified();
+        MediaList &list = m_mediaLists[projectPath];
+        if (list.modified != modified) {
+            list.modified = modified;
+            list.paths.clear();
+            for (const QJsonValue mv : readJson(projectPath).value("media").toArray())
+                list.paths.append(mv.toObject().value("path").toString());
+        }
+        for (const QString &path : std::as_const(list.paths)) {
+            const QString name = QFileInfo(path).fileName();
+            if (!name.contains(q, Qt::CaseInsensitive))
+                continue;
+            out.append(QVariantMap{{"kind", "media"}, {"name", name}, {"project", project}, {"projectPath", projectPath}, {"path", path}});
+            if (out.size() >= limit)
+                return out;
+        }
+    }
+    return out;
+}
+
+QString Production::convertProject(const QString &parentFolder, const QString &name)
+{
+    const QString source = m_project->path();
+    if (source.isEmpty()) {
+        emit message(tr("Save the project first, then convert it."));
+        return {};
+    }
+    Project::Document doc;
+    QString error;
+    if (!Project::readFile(source, &doc, &error)) {
+        emit message(tr("Couldn't read %1: %2").arg(QFileInfo(source).fileName(), error));
+        return {};
+    }
+    const QString clean = name.trimmed().isEmpty() ? QFileInfo(source).completeBaseName() : name.trimmed();
+    QString folder = QDir(parentFolder).filePath(clean);
+    for (int i = 2; QFileInfo::exists(folder); ++i)
+        folder = QDir(parentFolder).filePath(QString("%1 %2").arg(clean).arg(i));
+    if (!QDir().mkpath(folder)) {
+        emit message(tr("Couldn't make %1").arg(folder));
+        return {};
+    }
+    QDir(folder).mkpath("Media Cache");
+    writeJson(manifestPath(folder), {{"app", "a1edit-production"}, {"version", 1}, {"name", clean},
+                                     {"mediaCache", "Media Cache"}, {"createdBy", author()}});
+    // Written again rather than copied, so its media paths relative to the
+    // project are right in the new place; the original stays where it was.
+    const QString target = uniquePath(folder, QFileInfo(source).completeBaseName());
+    if (!Project::writeFile(target, doc, &error)) {
+        emit message(tr("Couldn't copy the project into the production: %1").arg(error));
+        return {};
+    }
+    activate(folder);
+    m_project->open(target);
+    emit message(tr("Converted %1 to the production %2").arg(QFileInfo(source).completeBaseName(), clean));
+    return m_folder;
+}
+
 bool Production::importMedia(const QString &projectPath, const QString &mediaPath)
 {
     Q_UNUSED(projectPath)

@@ -1,5 +1,7 @@
 #include "voiceover.h"
 
+#include "mediaviews.h"
+
 #include <QAudioDevice>
 #include <QAudioSink>
 #include <QAudioSource>
@@ -172,6 +174,36 @@ void VoiceOver::writeTake(const QByteArray &data)
         return;
     m_file->write(data.constData() + skip, data.size() - skip);
     m_dataBytes += data.size() - skip;
+    livePeaks(data.constData() + skip, data.size() - skip);
+}
+
+void VoiceOver::livePeaks(const char *data, qint64 bytes)
+{
+    const int bytesPerSample = qMax(1, m_outFormat.bytesPerSample());
+    const int channels = qMax(1, m_outFormat.channelCount());
+    const qint64 bucket = qMax(1, m_outFormat.sampleRate() / WaveformStore::kBucketsPerSecond) * channels;
+    const QAudioFormat::SampleFormat kind = m_outFormat.sampleFormat();
+    const qint64 count = bytes / bytesPerSample;
+    for (qint64 i = 0; i < count; ++i) {
+        const char *p = data + i * bytesPerSample;
+        float v;
+        switch (kind) {
+        case QAudioFormat::Float: v = *reinterpret_cast<const float *>(p); break;
+        case QAudioFormat::Int32: v = float(*reinterpret_cast<const qint32 *>(p) / 2147483648.0); break;
+        default: v = *reinterpret_cast<const qint16 *>(p) / 32768.0f; break;
+        }
+        m_bucketPeak = std::max(m_bucketPeak, std::abs(v));
+        if (++m_bucketFill >= bucket) {
+            m_live.append(qMin(1.0f, m_bucketPeak));
+            m_bucketPeak = 0;
+            m_bucketFill = 0;
+        }
+    }
+    // Handed over ten times a second, not on every buffer.
+    if (!m_livePushed.isValid() || m_livePushed.elapsed() >= 100) {
+        m_livePushed.restart();
+        WaveformStore::instance()->setLive(m_path, m_live);
+    }
 }
 
 void VoiceOver::playThrough(const QByteArray &data)
@@ -485,6 +517,13 @@ bool VoiceOver::begin(int track, qint64 frame, const QString &folder)
         file->write(wavHeader(m_outFormat, 0));
         m_file = std::move(file);
         m_dataBytes = 0;
+        m_live.clear();
+        m_bucketPeak = 0;
+        m_bucketFill = 0;
+        m_livePushed.invalidate();
+        // Peaks exist from the start, so nothing tries to read the
+        // half-written file for them.
+        WaveformStore::instance()->setLive(m_path, {});
         // Whole samples of the latency, dropped as they come in.
         m_skipBytes = m_outFormat.bytesForDuration(qint64(m_latencyMs) * 1000) / qMax(1, m_outFormat.bytesPerFrame())
                       * m_outFormat.bytesPerFrame();
@@ -534,6 +573,9 @@ void VoiceOver::finishFile()
         m_file->write(wavHeader(format, m_dataBytes));
     m_file->close();
     m_file.reset();
+    // The landed clip reads its peaks from the finished file.
+    WaveformStore::instance()->forget(m_path);
+    m_live.clear();
 }
 
 void VoiceOver::stop()

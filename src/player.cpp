@@ -587,6 +587,16 @@ void Player::setFxMute(bool on)
     emit fxMuteChanged();
 }
 
+void Player::setMuted(bool on)
+{
+    if (on == m_muted)
+        return;
+    m_muted = on;
+    if (m_feed)
+        m_feed->setMuted(on);
+    emit mutedChanged();
+}
+
 void Player::setMonitorVolume(double level)
 {
     level = qBound(0.0, level, 1.0);
@@ -1048,6 +1058,7 @@ bool Player::ensureNativeAudio()
     options.sampleRate = m_native->sampleRate();
     options.usePreviews = m_options.usePreviews;
     m_feed = new AudioFeed(true, options);
+    m_feed->setMuted(m_muted);
     m_feed->open(QIODevice::ReadOnly);
     setAudioError({});
     return true;
@@ -1096,6 +1107,7 @@ bool Player::ensureAudio()
         options.sampleRate = format.sampleRate();
         options.usePreviews = m_options.usePreviews;
         m_feed = new AudioFeed(format.sampleFormat() == QAudioFormat::Float, options);
+        m_feed->setMuted(m_muted);
         m_feed->open(QIODevice::ReadOnly);
         m_sink = new QAudioSink(device, format);
         // Extend buffer doubles the device's buffer as well as the mix ahead.

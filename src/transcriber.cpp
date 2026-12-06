@@ -137,6 +137,7 @@ void Transcriber::setOptions(const Options &options)
 
 void Transcriber::bump()
 {
+    m_absent.clear();
     ++m_revision;
     emit changed();
 }
@@ -186,13 +187,19 @@ bool Transcriber::loadStore(const QString &path) const
 {
     if (m_memory.contains(path))
         return true;
+    if (m_absent.contains(path))
+        return false;
     const QString store = storePath(path);
     QFile file(store);
-    if (store.isEmpty() || !file.open(QIODevice::ReadOnly))
+    if (store.isEmpty() || !file.open(QIODevice::ReadOnly)) {
+        m_absent.insert(path);
         return false;
+    }
     const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
-    if (root.value("modified").toString() != QFileInfo(path).lastModified().toString(Qt::ISODate))
+    if (root.value("modified").toString() != QFileInfo(path).lastModified().toString(Qt::ISODate)) {
+        m_absent.insert(path);
         return false;
+    }
     const_cast<Transcriber *>(this)->m_memory.insert(path, root.value("segments").toArray().toVariantList());
     return true;
 }
@@ -204,10 +211,33 @@ QVariantList Transcriber::transcriptOf(const QString &path) const
     return m_memory.value(path);
 }
 
+QVariantList Transcriber::searchTranscripts(const QStringList &paths, const QString &needle, int limit) const
+{
+    QVariantList out;
+    const QString q = needle.trimmed();
+    if (q.isEmpty() || limit <= 0)
+        return out;
+    for (const QString &path : paths) {
+        if (path.isEmpty() || !loadStore(path))
+            continue;
+        for (const QVariant &v : m_memory.value(path)) {
+            const QVariantMap seg = v.toMap();
+            const QString text = seg.value("text").toString().trimmed();
+            if (!text.contains(q, Qt::CaseInsensitive))
+                continue;
+            out.append(QVariantMap{{"path", path}, {"start", seg.value("start")}, {"end", seg.value("end")}, {"text", text}});
+            if (out.size() >= limit)
+                return out;
+        }
+    }
+    return out;
+}
+
 bool Transcriber::replaceTranscript(const QString &path, const QVariantList &segments)
 {
     if (path.isEmpty())
         return false;
+    m_absent.remove(path);
     m_memory.insert(path, segments);
     writeStore(path, segments);
     bump();
@@ -436,6 +466,7 @@ void Transcriber::finish(bool ok, const QString &error)
     if (ok && !m_gate.isEmpty())
         segments = transcript::ungate(segments, m_gate, 16000);
     if (ok) {
+        m_absent.remove(path);
         m_memory.insert(path, segments);
         writeStore(path, segments);
         emit message(tr("Transcribed %1").arg(QFileInfo(path).fileName()));

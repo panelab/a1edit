@@ -198,6 +198,9 @@ public:
     // sequence's format (png, jpeg, tiff, targa, bmp, dpx, exr) at `path`.
     Q_INVOKABLE bool exportFrame(qint64 frame, const QString &path, const QString &presetId);
     Q_INVOKABLE QString extensionFor(const QString &presetId) const;
+    // The most channels `codec` can carry (MP3 and MPEG-1 audio 2, AC-3 5.1,
+    // AAC 7.1, PCM and the rest 32): more in the mix are downmixed to that.
+    Q_INVOKABLE static int audioChannelLimit(const QString &codec);
     Q_INVOKABLE QString defaultPreset() const;
     // The frames to export: the whole sequence, In to Out, or the custom
     // range in the settings ("rangeIn"/"rangeOut").

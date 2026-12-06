@@ -99,6 +99,9 @@
 #include "transcriptedit.h"
 #include "session.h"
 #include "remix.h"
+#include "sequenceindex.h"
+#include "projectlock.h"
+#include <QSysInfo>
 #include "screenfx.h"
 #include "screentools.h"
 #include "recorder.h"
@@ -2613,6 +2616,100 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(notes.current().size(), 2);
     }
 
+    // Convert Project to Production copies the saved project into a new
+    // production folder and opens it there; Search finds the other
+    // projects' sequences and media (the open one's are left to the rest
+    // of the Search panel), re-reading a project only when it changes.
+    // File > New > Photoshop File: a blank transparent PSD the sequence's
+    // size that our layered reader and FFmpeg both open, small on disk.
+    void newPhotoshopFileIsAReadablePsd()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("Sequence 01.psd");
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(psd::writeBlank(path, QSize(3840, 2160), "Layer 1"));
+        const double ms = timer.nsecsElapsed() / 1e6;
+        qInfo("blank 4K PSD: %.1f ms, %lld KB", ms, QFileInfo(path).size() / 1024);
+        QVERIFY(QFileInfo(path).size() < 2 * 1024 * 1024); // raw would be 66 MB
+        const psd::Document doc = psd::read(path);
+        QVERIFY2(doc.valid, qPrintable(doc.error));
+        QCOMPARE(doc.size, QSize(3840, 2160));
+        QCOMPARE(doc.layers.size(), 1);
+        QCOMPARE(doc.layers[0].name, QStringLiteral("Layer 1"));
+        QCOMPARE(qAlpha(doc.layers[0].image.pixel(100, 100)), 0);
+        const QVariantMap probed = MediaPool::probe(path);
+        QVERIFY(probed.value("valid").toBool());
+        QCOMPARE(probed.value("mediaWidth").toInt(), 3840);
+        QString error;
+        QVERIFY(!psd::writeBlank(dir.filePath("x.psd"), QSize(0, 10), "L", &error));
+        QVERIFY(!error.isEmpty());
+    }
+
+    void productionConvertAndSearch()
+    {
+        QTemporaryDir dir;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.filePath("state"));
+        Production production(&project, &timeline, &pool);
+        QVERIFY(production.convertProject(dir.path(), "Nope").isEmpty()); // not saved yet
+        const QString original = dir.filePath("Pilot.a1edit");
+        QVERIFY(project.save(original));
+        const QString folder = production.convertProject(dir.path(), "Pilot Show");
+        QVERIFY(Production::isProduction(folder));
+        QVERIFY(production.active());
+        QVERIFY(project.path().startsWith(folder));
+        QCOMPARE(QFileInfo(project.path()).completeBaseName(), QStringLiteral("Pilot"));
+        QVERIFY(QFileInfo::exists(original)); // the original stays
+
+        TimelineState state = TimelineState::makeDefault();
+        state.place(fakeMedia("/m/interview-cam-a.mp4", 3), -1, -1, 0, 0, 3, false);
+        Project::Document episode;
+        episode.media = {"/m/interview-cam-a.mp4", "/m/broll.mp4"};
+        episode.sequences = {{1, "Interview Cut", state}};
+        episode.active = 1;
+        episode.open = {1};
+        QString error;
+        const QString other = QDir(folder).filePath("Episode 2.a1edit");
+        QVERIFY(Project::writeFile(other, episode, &error));
+        production.refresh();
+        QVariantList hits = production.search("interview", 10);
+        QCOMPARE(hits.size(), 2);
+        QCOMPARE(hits[0].toMap().value("kind").toString(), QStringLiteral("sequence"));
+        QCOMPARE(hits[0].toMap().value("project").toString(), QStringLiteral("Episode 2"));
+        QCOMPARE(hits[1].toMap().value("path").toString(), QStringLiteral("/m/interview-cam-a.mp4"));
+        QCOMPARE(production.search("interview", 1).size(), 1);
+        QVERIFY(production.search("pilot", 10).isEmpty()); // the open project isn't searched here
+
+        // A change to the other project is seen.
+        QTest::qWait(1100);
+        episode.media.append("/m/interview-cam-b.mp4");
+        QVERIFY(Project::writeFile(other, episode, &error));
+        production.refresh();
+        QCOMPARE(production.search("cam-b", 10).size(), 1);
+
+        // Cost: 20 projects of 200 media each, searched as typed.
+        for (int p = 0; p < 20; ++p) {
+            Project::Document doc;
+            for (int m = 0; m < 200; ++m)
+                doc.media.append(QString("/m/p%1/clip-%2.mov").arg(p).arg(m));
+            doc.sequences = {{1, QString("Reel %1").arg(p), TimelineState::makeDefault()}};
+            doc.active = 1;
+            doc.open = {1};
+            QVERIFY(Project::writeFile(QDir(folder).filePath(QString("Reel %1.a1edit").arg(p)), doc, &error));
+        }
+        production.refresh();
+        production.search("x", 60); // first read of each file
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < 20; ++i)
+            production.search(i % 2 ? "clip-19" : "zzz", 60);
+        const double ms = timer.nsecsElapsed() / 1e6 / 20;
+        qInfo("production search: %.2f ms per search over 20 projects of 200 media", ms);
+        QVERIFY(ms < 16);
+    }
+
     void productionMovesBinsAndReferencesSequences()
     {
         QTemporaryDir dir;
@@ -3461,6 +3558,470 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(timeline.duck({music}, 18, 3, {"sfx"}, 5), 1);
         QVERIFY2(levelAt(0.5) > -19 && levelAt(0.5) < -10 && levelAt(1.6) > -1,
                  qPrintable(QString("%1 %2").arg(levelAt(0.5)).arg(levelAt(1.6))));
+    }
+
+    void autoDuckRedrawsOnEdits()
+    {
+        if (m_tone.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // Ten seconds of music, and a second of dialogue over its start.
+        const QString music = m_media.filePath("autoduck-music.wav");
+        const QString talk = m_media.filePath("autoduck-talk.wav");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "sine=f=220:d=10:sample_rate=48000", music}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "sine=f=500:d=1:sample_rate=48000", talk}));
+        MediaPool pool;
+        pool.load({music, talk}, {});
+        Timeline timeline(&pool);
+        auto audioOf = [&](const QVariantList &ids) {
+            for (const QVariant &id : ids)
+                if (const Clip *c = timeline.state().find(id.toInt()); c && !c->video)
+                    return id.toInt();
+            return 0;
+        };
+        const int bed = audioOf(timeline.placeMedia(music, 0));
+        const int voice = audioOf(timeline.placeMedia(talk, 0, timeline.state().find(bed)->track + 1));
+        QVERIFY(bed && voice);
+        QVERIFY(timeline.setClipValue({voice}, "soundType", "dialogue"));
+        const double fps = timeline.state().fps();
+        auto levelAt = [&](double seconds) {
+            const Clip *m = timeline.state().find(bed);
+            return m->effect("volume")->params["level"].at(m->sourceAt(seconds * fps));
+        };
+        QCOMPARE(timeline.duck({bed}, 18, 3, {"dialogue"}, -1, true), 1);
+        QVERIFY(timeline.autoDucked(bed));
+        QVERIFY(levelAt(0.5) < -17);
+        QVERIFY(levelAt(5.5) > -1);
+        // Move the dialogue to 5 s: the dip follows in the same undo step.
+        QVERIFY(timeline.moveClips({voice}, qint64(5 * fps), 0));
+        QVERIFY2(levelAt(0.5) > -1 && levelAt(5.5) < -17, qPrintable(QString("%1 %2").arg(levelAt(0.5)).arg(levelAt(5.5))));
+        timeline.undo();
+        QVERIFY(levelAt(0.5) < -17 && levelAt(5.5) > -1);
+        // Mute the dialogue's track: nothing to duck under, no dip.
+        const int track = timeline.state().find(voice)->track;
+        QVERIFY(timeline.setTrackFlag(track, "muted", true));
+        QVERIFY(levelAt(0.5) > -1);
+        QVERIFY(timeline.setTrackFlag(track, "muted", false));
+        QVERIFY(levelAt(0.5) < -17);
+        // Editing the ducked clip's keys by hand stops the auto-update there.
+        const int volume = [&] {
+            const Clip *c = timeline.state().find(bed);
+            for (int i = 0; i < c->effects.size(); ++i)
+                if (c->effects[i].type == "volume")
+                    return i;
+            return -1;
+        }();
+        QVERIFY(timeline.setParam(bed, volume, "level", -6, qint64(8 * fps)));
+        QVERIFY(!timeline.autoDucked(bed));
+        QVERIFY(timeline.moveClips({voice}, qint64(5 * fps), 0));
+        QVERIFY(levelAt(0.5) < -17); // the hand-made curve stays
+        // Ducking without auto-update leaves later edits alone.
+        timeline.undo();
+        QCOMPARE(timeline.duck({bed}, 18, 3, {"dialogue"}, -1, false), 1);
+        QVERIFY(!timeline.autoDucked(bed));
+        QVERIFY(timeline.moveClips({voice}, qint64(5 * fps), 0));
+        QVERIFY(levelAt(0.5) < -17);
+        // Settings survive a save.
+        timeline.undo();
+        QCOMPARE(timeline.duck({bed}, 18, 3, {"dialogue"}, -1, true), 1);
+        const TimelineState loaded = TimelineState::fromJson(timeline.state().toJson());
+        QVERIFY(const_cast<Clip *>(loaded.find(bed))->effect("volume")->strings.contains("autoDuck"));
+        QCOMPARE(timeline.clearAutoDuck({bed}), 1);
+        QVERIFY(!timeline.autoDucked(bed));
+    }
+
+    void autoDuckEditCost()
+    {
+        // A 500-clip sequence with ten auto-ducked music beds: an edit that
+        // moves one dialogue clip draws every dip again inside the edit.
+        TimelineState state;
+        state.tracks = {Track{}, Track{}, Track{}};
+        for (Track &t : state.tracks)
+            t.video = false;
+        for (int i = 0; i < 500; ++i) {
+            Clip c;
+            c.id = i + 1;
+            c.path = "/nowhere/talk.wav";
+            c.track = 1 + (i % 2);
+            c.start = qint64(i) * 40;
+            c.duration = 30;
+            c.video = false;
+            c.soundType = "dialogue";
+            c.effects = {effects::make("volume")};
+            state.clips.append(c);
+        }
+        for (int i = 0; i < 10; ++i) {
+            Clip c;
+            c.id = 1000 + i;
+            c.path = "/nowhere/bed.wav";
+            c.track = 0;
+            c.start = qint64(i) * 2000;
+            c.duration = 2000;
+            c.video = false;
+            c.soundType = "music";
+            c.effects = {effects::make("volume")};
+            state.clips.append(c);
+        }
+        Timeline timeline;
+        timeline.reset(state);
+        QVariantList beds;
+        for (int i = 0; i < 10; ++i)
+            beds.append(1000 + i);
+        auto timeEdits = [&](int from) {
+            QElapsedTimer clock;
+            clock.start();
+            for (int i = 0; i < 20; ++i)
+                if (!timeline.moveClips({from + i}, 1, 0))
+                    return -1.0;
+            return clock.nsecsElapsed() / 1e6 / 20;
+        };
+        const double plain = timeEdits(100); // nothing auto-ducked: the check alone
+        QCOMPARE(timeline.duck(beds, 18, 5, {"dialogue"}, -1, true), 10);
+        const double perEdit = timeEdits(1);
+        qInfo("auto duck: %.2f ms per edit with nothing auto-ducked, %.2f ms with 10 ducked beds (500 dialogue clips)", plain, perEdit);
+        QVERIFY(plain >= 0);
+        QVERIFY2(perEdit < 16, qPrintable(QString::number(perEdit)));
+    }
+
+    void trackEffectsDragBetweenSlots()
+    {
+        Timeline timeline;
+        TimelineState state;
+        state.tracks = {Track{}, Track{}};
+        for (Track &t : state.tracks)
+            t.video = false;
+        timeline.reset(state);
+        QVERIFY(timeline.setTrackEffect(0, 0, "delay"));
+        QVERIFY(timeline.setTrackEffect(0, 1, "compressor"));
+        QVERIFY(timeline.setTrackEffect(0, 2, "reverb"));
+        QVERIFY(timeline.setTrackEffectParam(0, 0, "time", 400));
+        auto types = [&](int track) {
+            QStringList out;
+            for (const Effect &e : timeline.state().tracks[track].effects)
+                out.append(e.type);
+            return out;
+        };
+        // Down the same strip: delay goes to the third slot.
+        QVERIFY(timeline.moveTrackEffect(0, 0, 0, 2, false));
+        QCOMPARE(types(0), (QStringList{"compressor", "reverb", "delay"}));
+        QCOMPARE(timeline.undoText(), QString("Move Track Effect"));
+        // Onto itself: nothing to do.
+        QVERIFY(!timeline.moveTrackEffect(0, 1, 0, 1, false));
+        // To another track, keeping its settings; past the end it lands last.
+        QVERIFY(timeline.moveTrackEffect(0, 2, 1, 4, false));
+        QCOMPARE(types(0), (QStringList{"compressor", "reverb"}));
+        QCOMPARE(types(1), QStringList{"delay"});
+        QCOMPARE(timeline.state().tracks[1].effects[0].params.value("time").value, 400.0);
+        // Alt-drag copies.
+        QVERIFY(timeline.moveTrackEffect(1, 0, 0, 0, true));
+        QCOMPARE(types(0), (QStringList{"delay", "compressor", "reverb"}));
+        QCOMPARE(types(1), QStringList{"delay"});
+        // A full strip takes no more.
+        QVERIFY(timeline.moveTrackEffect(1, 0, 0, 3, true));
+        QVERIFY(timeline.moveTrackEffect(1, 0, 0, 3, true));
+        QCOMPARE(types(0).size(), 5);
+        QVERIFY(!timeline.moveTrackEffect(1, 0, 0, 0, true));
+        QVERIFY(!timeline.moveTrackEffect(1, 0, 0, 0, false));
+        timeline.undo();
+        timeline.undo();
+        timeline.undo();
+        timeline.undo();
+        QCOMPARE(types(0), (QStringList{"compressor", "reverb", "delay"}));
+    }
+
+    void remixSegmentsVariationsAndSeams()
+    {
+        if (m_tone.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString song = m_media.filePath("song-seg.wav");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i",
+                        "aevalsrc=0.4*sin(2*PI*t*(220+110*floor(mod(t\\,4))))*(0.3+0.7*exp(-4*mod(t\\,1))):d=30:s=44100", song}));
+        int variations = 0;
+        const QVector<remix::Jump> one = remix::plan(song, 0, 30, 18, {1, 0}, &variations);
+        QCOMPARE(one.size(), 1);
+        QVERIFY(variations > 1);
+        const QVector<remix::Jump> other = remix::plan(song, 0, 30, 18, {1, 1});
+        QCOMPARE(other.size(), 1);
+        QVERIFY(std::abs(other[0].from - one[0].from) >= 0.99);
+        const QVector<remix::Jump> two = remix::plan(song, 0, 30, 18, {2, 0});
+        QCOMPARE(two.size(), 2);
+        QVERIFY(two[1].from > two[0].to);
+        double kept = two[0].from + (two[1].from - two[0].to) + (30 - two[1].to);
+        QVERIFY2(std::abs(kept - 18) < 0.11, qPrintable(QString::number(kept)));
+
+        MediaPool pool;
+        pool.load({song}, {});
+        Timeline timeline(&pool);
+        int id = 0;
+        for (const QVariant &v : timeline.placeMedia(song, 0))
+            if (const Clip *c = timeline.state().find(v.toInt()); c && !c->video)
+                id = v.toInt();
+        QVERIFY(id);
+        const double fps = timeline.state().fps();
+        QVERIFY(timeline.remix(id, qint64(18 * fps), 2, 0));
+        qint64 total = 0;
+        int parts = 0, seams = 0;
+        for (const Clip &c : timeline.state().clips)
+            if (!c.video && c.path == song) {
+                total += c.duration;
+                ++parts;
+                for (const Marker &m : c.markers)
+                    if (m.name == "Remix" && m.frame == c.in)
+                        ++seams;
+            }
+        QCOMPARE(parts, 3);
+        QCOMPARE(seams, 2);
+        QCOMPARE(total, qint64(18 * fps));
+        // Off the GUI thread: the same result arrives by signal.
+        timeline.undo();
+        QSignalSpy done(&timeline, &Timeline::remixFinished);
+        timeline.remixAsync(id, qint64(18 * fps), 1, 0);
+        QVERIFY(done.wait(20000));
+        QCOMPARE(done.first().at(0).toBool(), true);
+        QVERIFY(done.first().at(1).toInt() > 1);
+        total = 0;
+        for (const Clip &c : timeline.state().clips)
+            if (!c.video && c.path == song)
+                total += c.duration;
+        QCOMPARE(total, qint64(18 * fps));
+    }
+
+    void sequenceIndexRowsFiltersAndCsv()
+    {
+        TimelineState state;
+        state.tracks = {Track{}, Track{}};
+        state.tracks[1].video = false;
+        auto add = [&](int id, int track, qint64 start, qint64 length, const QString &name) -> Clip & {
+            Clip c;
+            c.id = id;
+            c.path = "/media/" + name + ".mov";
+            c.name = name;
+            c.track = track;
+            c.start = start;
+            c.duration = length;
+            c.video = !state.tracks[track].video ? false : true;
+            c.sourceUs = 60000000;
+            state.clips.append(c);
+            return state.clips.last();
+        };
+        add(1, 0, 0, 100, "Interview");
+        add(2, 0, 100, 2, "Blip").label = 6;               // a flash frame, labeled Rose
+        add(3, 0, 102, 50, "B-roll, wide").transOut = 10;  // a transition, and a comma for CSV
+        add(4, 1, 0, 150, "Room tone").enabled = false;
+        state.clips[0].effects = {effects::make("blur")};
+        Timeline timeline;
+        timeline.reset(state);
+        auto names = [](const QVariantMap &result) {
+            QStringList out;
+            for (const QVariant &v : result.value("rows").toList())
+                out.append(v.toMap().value("name").toString());
+            return out;
+        };
+        QVariantMap q;
+        QVariantMap all = timeline.sequenceIndex(q);
+        QCOMPARE(all.value("total").toInt(), 4);
+        QCOMPARE(all.value("flash").toInt(), 1);
+        QCOMPARE(names(all), (QStringList{"Interview", "Room tone", "Blip", "B-roll, wide"}));
+        q["flash"] = true;
+        QCOMPARE(names(timeline.sequenceIndex(q)), QStringList{"Blip"});
+        QVERIFY(timeline.sequenceIndex(q).value("rows").toList().first().toMap().value("flash").toBool());
+        q.clear();
+        q["transitions"] = true;
+        QCOMPARE(names(timeline.sequenceIndex(q)), QStringList{"B-roll, wide"});
+        q.clear();
+        q["effects"] = true;
+        QCOMPARE(names(timeline.sequenceIndex(q)), QStringList{"Interview"});
+        q.clear();
+        q["status"] = "disabled";
+        QCOMPARE(names(timeline.sequenceIndex(q)), QStringList{"Room tone"});
+        q.clear();
+        q["type"] = "audio";
+        QCOMPARE(names(timeline.sequenceIndex(q)), QStringList{"Room tone"});
+        q.clear();
+        q["label"] = 6;
+        QCOMPARE(names(timeline.sequenceIndex(q)), QStringList{"Blip"});
+        // Defaults count: video clips take label 1 here.
+        q["label"] = 1;
+        q["labelDefaults"] = QVariantMap{{"video", 1}, {"audio", 2}};
+        QCOMPARE(names(timeline.sequenceIndex(q)), (QStringList{"Interview", "B-roll, wide"}));
+        // Search reaches every column: an effect's name.
+        q.clear();
+        q["search"] = "gaussian blur";
+        QCOMPARE(names(timeline.sequenceIndex(q)), QStringList{"Interview"});
+        // Sorting: by duration, then reversed by name.
+        q.clear();
+        q["sortKey"] = "duration";
+        QCOMPARE(names(timeline.sequenceIndex(q)), (QStringList{"Blip", "B-roll, wide", "Interview", "Room tone"}));
+        q["sortKey"] = "name";
+        q["descending"] = true;
+        QCOMPARE(names(timeline.sequenceIndex(q)), (QStringList{"Room tone", "Interview", "Blip", "B-roll, wide"}));
+        // A larger flash threshold catches more.
+        q.clear();
+        q["flash"] = true;
+        q["flashFrames"] = 60;
+        QCOMPARE(names(timeline.sequenceIndex(q)), (QStringList{"Blip", "B-roll, wide"}));
+        // CSV of what's shown, the picked columns, commas quoted.
+        QTemporaryDir dir;
+        const QString csvPath = dir.filePath("index.csv");
+        QVERIFY(timeline.exportSequenceIndex(csvPath, q, {"name", "duration"}, {"Name", "Duration"}));
+        QFile file(csvPath);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QStringList lines = QString::fromUtf8(file.readAll()).trimmed().split('\n');
+        QCOMPARE(lines.size(), 3);
+        QCOMPARE(lines[0], QString("Name,Duration"));
+        QVERIFY(lines[1].startsWith("Blip,"));
+        QVERIFY2(lines[2].startsWith("\"B-roll, wide\","), qPrintable(lines[2]));
+    }
+
+    // Project locking: the first to open a project holds its lock file;
+    // a lock left by someone on another machine opens it read-only with
+    // their name; their saving and letting go are heard; Open Read-Only
+    // takes no lock; closing lets it go.
+    void projectLockingOnSharedStorage()
+    {
+        QTemporaryDir dir;
+        Settings prefs(dir.path() + "/preferences.json");
+        prefs.set("projectLocking", true);
+        prefs.set("collabAuthor", "Sam");
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.filePath("state"));
+        ProjectLock lock(&project, &prefs);
+        const QString path = dir.filePath("show.a1edit");
+        QVERIFY(project.save(path));
+        QCOMPARE(lock.state(), QStringLiteral("readWrite"));
+        const QString lockFile = ProjectLock::lockFileFor(project.path());
+        QVERIFY(QFileInfo::exists(lockFile));
+        QCOMPARE(ProjectLock::holder(project.path()).value("user").toString(), QStringLiteral("Sam"));
+        // Saving again keeps it.
+        QVERIFY(project.save());
+        QVERIFY(!lock.readOnly());
+
+        // Made read-only: the lock goes, so another editor may take it.
+        QVERIFY(lock.setWritable(false));
+        QVERIFY(lock.readOnly());
+        QVERIFY(!QFileInfo::exists(lockFile));
+        QVERIFY(lock.setWritable(true));
+        QVERIFY(QFileInfo::exists(lockFile));
+
+        // Closed: no lock left behind.
+        project.newProject();
+        QCOMPARE(lock.state(), QStringLiteral("closed"));
+        QVERIFY(!QFileInfo::exists(lockFile));
+
+        // Someone on another machine holds it: it opens read-only, saying who.
+        auto lockAs = [&](const QString &user) {
+            QFile f(lockFile);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QJsonDocument(QJsonObject{{"user", user}, {"host", "edit-bay-2"}, {"pid", 4242}}).toJson());
+        };
+        lockAs("Alex");
+        QSignalSpy messages(&lock, &ProjectLock::message);
+        QVERIFY(project.open(path));
+        QVERIFY(lock.readOnly());
+        QCOMPARE(lock.lockedBy(), QStringLiteral("Alex"));
+        QVERIFY(messages.count() >= 1);
+        QVERIFY(!lock.setWritable(true)); // refused while they hold it
+        QVERIFY(lock.readOnly());
+        // They save, then close: both are heard.
+        QTest::qWait(1100); // a different modification time
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::ReadWrite | QIODevice::Append));
+            f.write(" ");
+        }
+        QFile::remove(lockFile);
+        lock.recheck();
+        QVERIFY(lock.savedElsewhere());
+        QVERIFY(lock.lockedBy().isEmpty());
+        QVERIFY(lock.setWritable(true));
+        QCOMPARE(ProjectLock::holder(project.path()).value("user").toString(), QStringLiteral("Sam"));
+
+        // A lock left by a window on this machine that's gone holds nothing.
+        project.newProject();
+        {
+            QFile f(lockFile);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QJsonDocument(QJsonObject{{"user", "Ghost"}, {"host", QSysInfo::machineHostName()}, {"pid", 999999999}}).toJson());
+        }
+        QVERIFY(project.open(path));
+        QVERIFY(!lock.readOnly());
+        QCOMPARE(ProjectLock::holder(project.path()).value("user").toString(), QStringLiteral("Sam"));
+
+        // Open Read-Only: no lock taken, works with locking off too.
+        project.newProject();
+        prefs.set("projectLocking", false);
+        QVERIFY(lock.openReadOnly(path));
+        QVERIFY(lock.readOnly());
+        QVERIFY(!QFileInfo::exists(lockFile));
+        QVERIFY(lock.setWritable(true));
+        QVERIFY(!lock.readOnly());
+        QVERIFY(!QFileInfo::exists(lockFile)); // locking off: none written
+    }
+
+    void sequenceIndexCost()
+    {
+        // 2,000 clips: one refresh (rows, search, sort) stays well inside a frame.
+        TimelineState state;
+        state.tracks = {Track{}, Track{}, Track{}, Track{}};
+        for (int i = 0; i < 2000; ++i) {
+            Clip c;
+            c.id = i + 1;
+            c.path = QString("/media/clip%1.mov").arg(i);
+            c.track = i % 4;
+            c.start = qint64(i / 4) * 50;
+            c.duration = 1 + (i * 37) % 120;
+            c.effects = {effects::make("blur")};
+            state.clips.append(c);
+        }
+        Timeline timeline;
+        timeline.reset(state);
+        // What the panel pays: the model's refresh, then the ~30 rows in view.
+        SequenceIndexModel model;
+        model.setTimeline(&timeline);
+        auto measure = [&](const QVariantMap &q) {
+            QElapsedTimer clock;
+            clock.start();
+            for (int i = 0; i < 10; ++i) {
+                model.refresh(q);
+                for (int r = 0; r < std::min(30, model.count()); ++r)
+                    for (int role = SequenceIndexModel::IdRole; role <= SequenceIndexModel::FlashRole; ++role)
+                        model.data(model.index(r), role);
+            }
+            return clock.nsecsElapsed() / 1e6 / 10;
+        };
+        const double plain = measure({});
+        const double searched = measure({{"search", "clip1"}, {"sortKey", "name"}});
+        const int shown = model.count();
+        const double timecode = measure({{"search", "00:00:1"}});
+        qInfo("sequence index (2000 clips): %.2f ms per refresh, %.2f ms searching a name (%d shown, sorted by name), %.2f ms searching a timecode",
+              plain, searched, shown, timecode);
+        QVERIFY(shown > 100);
+        QCOMPARE(model.total(), 2000);
+        QVERIFY2(plain < 8 && searched < 16 && timecode < 16, qPrintable(QString("%1 %2 %3").arg(plain).arg(searched).arg(timecode)));
+    }
+
+    void exportChannelLimits()
+    {
+        QCOMPARE(Exporter::audioChannelLimit("libmp3lame"), 2);
+        QCOMPARE(Exporter::audioChannelLimit("mp2"), 2);
+        QCOMPARE(Exporter::audioChannelLimit("ac3"), 6);
+        QCOMPARE(Exporter::audioChannelLimit("aac"), 8);
+        QCOMPARE(Exporter::audioChannelLimit("pcm_s24le"), 32);
+    }
+
+    void globalMutePerFeed()
+    {
+        AudioOutputOptions options;
+        AudioFeed feed(true, options);
+        QVERIFY(!feed.muted());
+        feed.setMuted(true);
+        QVERIFY(feed.muted());
+        Player player;
+        QSignalSpy changed(&player, &Player::mutedChanged);
+        player.setMuted(true);
+        player.setMuted(true);
+        QCOMPARE(changed.size(), 1);
+        QVERIFY(player.muted());
     }
 
     void envelopeFollowerWritesVolumeKeys()
@@ -5951,6 +6512,53 @@ private slots:
         QVERIFY2(loudSilence.isEmpty(), qPrintable("not silent: " + loudSilence.join(", ")));
         QVERIFY2(chunkDiffer.isEmpty(), qPrintable("block size changes: " + chunkDiffer.join(", ")));
     }
+    // Merge Clips by Timecode, and Use Audio Timecode: the camera's file
+    // timecode and the sound file's (a Modify > Timecode stamp) line the
+    // two up, and the merged clip counts in the camera's clock or, asked,
+    // the sound recorder's.
+    void mergeClipsByTimecode()
+    {
+        QTemporaryDir dir;
+        const QString cam = dir.filePath("cam.mov"), sound = dir.filePath("sound.wav");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc=d=4:r=25:s=160x90", "-f", "lavfi", "-i", "sine=f=300:d=4",
+                        "-timecode", "01:00:00:00", "-c:v", "mpeg4", "-shortest", cam}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "sine=f=500:d=3:sample_rate=48000", sound}));
+        MediaPool pool;
+        pool.load({cam, sound}, {});
+        Timeline timeline(&pool);
+        ClipOps ops(&timeline, &pool);
+        QVERIFY(pool.info(cam) && pool.info(cam)->valid);
+        QCOMPARE(pool.info(cam)->startTimecode.left(8), QStringLiteral("01:00:00"));
+        // No timecode on the sound yet: Timecode can't merge.
+        QCOMPARE(ops.mergeClips({cam, sound}, "No", "timecode", false), 0);
+        pool.setViewState("timecode", QVariantMap{{sound, 3602.0}}); // rolled 2 s after the camera
+        const int id = ops.mergeClips({cam, sound}, "By TC", "timecode", false);
+        QVERIFY(id > 0);
+        const SequenceEntry *merged = nullptr;
+        for (const SequenceEntry &entry : timeline.library())
+            if (entry.id == id)
+                merged = &entry;
+        QVERIFY(merged);
+        const TimelineState &st = merged->state;
+        qint64 soundStart = -1, camStart = -1;
+        for (const Clip &clip : st.clips) {
+            if (clip.path == sound)
+                soundStart = clip.start;
+            if (clip.path == cam && clip.video)
+                camStart = clip.start;
+        }
+        QCOMPARE(camStart, 0);
+        QCOMPARE(soundStart, qint64(50)); // 2 s at 25 fps
+        QCOMPARE(st.startTimecode, qint64(3600 * 25)); // the camera's clock
+
+        // Lined up by In points instead, then counted in the sound's clock.
+        const int byAudio = ops.mergeClips({cam, sound}, "Audio TC", "in", false, true);
+        QVERIFY(byAudio > 0);
+        for (const SequenceEntry &entry : timeline.library())
+            if (entry.id == byAudio)
+                QCOMPARE(entry.state.startTimecode, qint64(3602 * 25));
+    }
+
     void alignTracksMovesEachTrackAsABlock()
     {
         QTemporaryDir dir;

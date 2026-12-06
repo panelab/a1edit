@@ -2983,6 +2983,47 @@ Item {
             }
         }
 
+        // Audio waveform beside the video (Premiere 26.2): a clip with
+        // picture and sound shows its sound in a strip under the picture,
+        // with In/Out and the playhead; click or drag to scrub.
+        Item {
+            id: waveStrip
+            objectName: "sourceWaveStrip"
+            readonly property var media: monitor.isSource && session.sourcePath !== "" && !session.sourcePath.startsWith("sequence://") ? mediaPool.get(session.sourcePath) : null
+            visible: monitor.isSource && prefs.monitorWaveStrip === true && media !== null && media.hasAudio === true && media.hasVideo === true
+                     && monitor.displayMode !== "audioWaveform"
+            Layout.fillWidth: true
+            Layout.preferredHeight: visible ? Math.max(36, Math.min(90, monitor.height * 0.16)) : 0
+            Rectangle { anchors.fill: parent; color: "#101410"; radius: 2 }
+            Waveform {
+                anchors.fill: parent
+                anchors.margins: 2
+                path: waveStrip.visible ? session.sourcePath : ""
+                startUs: 0
+                endUs: waveStrip.media ? waveStrip.media.durationUs : 1
+                color: "#3fbf73"
+            }
+            Rectangle {
+                visible: session.sourceIn >= 0 || session.sourceOut >= 0
+                x: Math.max(0, session.sourceIn) / Math.max(1, source.duration) * parent.width
+                width: ((session.sourceOut >= 0 ? session.sourceOut : source.duration) - Math.max(0, session.sourceIn)) / Math.max(1, source.duration) * parent.width
+                height: parent.height
+                color: Qt.alpha(Style.accent, 0.15)
+            }
+            Rectangle {
+                visible: waveStrip.visible
+                x: source.position / Math.max(1, source.duration) * parent.width
+                width: 1
+                height: parent.height
+                color: Style.accent
+            }
+            MouseArea {
+                anchors.fill: parent
+                onPressed: (e) => { monitor.activate(); source.scrub(Math.round(Math.max(0, Math.min(1, e.x / width)) * source.duration)) }
+                onPositionChanged: (e) => { if (pressed) source.scrub(Math.round(Math.max(0, Math.min(1, e.x / width)) * source.duration)) }
+            }
+        }
+
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
@@ -3203,6 +3244,7 @@ Item {
         PMenuItem { objectName: "showScrollBars"; text: qsTr("Show Scroll Bars"); checkable: true; checked: prefs.monitorScrollBars !== false; onTriggered: prefs.set("monitorScrollBars", checked) }
         PMenuItem { objectName: "editOverlay"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Timecode Overlay During Edit"); checkable: true; checked: prefs.monitorEditOverlay !== false; onTriggered: prefs.set("monitorEditOverlay", checked) }
         PMenuItem { objectName: "showMarkers"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Markers"); checkable: true; checked: prefs["monitorShowMarkers_" + monitor.role] !== false; onTriggered: prefs.set("monitorShowMarkers_" + monitor.role, checked) }
+        PMenuItem { objectName: "waveStripToggle"; visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Audio Waveform with Video"); checkable: true; checked: prefs.monitorWaveStrip === true; onTriggered: prefs.set("monitorWaveStrip", checked) }
         PMenuItem { objectName: "monitorAudioUnits"; text: qsTr("Show Audio Time Units"); checkable: true; checked: monitor.audioUnits; onTriggered: prefs.set("monitorAudioUnits_" + monitor.role, checked) }
         // Closed Captions Display: the sequence's captions over the Program picture.
         PMenu {
