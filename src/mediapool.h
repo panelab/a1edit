@@ -280,6 +280,7 @@ private:
     int m_offlineRevision = 0;
     void updateOffline();
     void updateOfflineRows(int first, int last);
+    void movePathState(const QString &from, const QString &to);
     QSet<QString> m_hidden;
     QHash<QString, int> m_colorOverrides;
     QHash<QString, QString> m_inputLuts;

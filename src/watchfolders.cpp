@@ -358,6 +358,12 @@ void WatchFolders::check()
         if (info.size() == it->size && info.lastModified() == it->modified && info.size() > 0) {
             if (++it->steady >= 2)
                 ready.append(it.key());
+        } else if (info.size() == 0 && it->size == 0 && ++it->steady >= 30) {
+            // Still empty after half a minute: not coming (it kept the settle
+            // timer running for the life of the app). A later write is seen
+            // as a change of the folder again.
+            it = m_waiting.erase(it);
+            continue;
         } else {
             it->size = info.size();
             it->modified = info.lastModified();
@@ -382,6 +388,13 @@ bool WatchFolders::queue(const Folder &folder, const QString &file)
     const MediaInfo info = MediaInfo::probe(file);
     const Exporter::Preset preset = Exporter::presetById(folder.presetId);
     auto fail = [&](const QString &message) {
+        // Not handled after all: a file still locked by the app copying it
+        // (or a probe that failed for now) is tried again on Rescan.
+        const QFileInfo info(file);
+        m_ledger[QDir::cleanPath(info.absolutePath())].remove(keyOf(info));
+        m_dirtyLedgers.insert(QDir::cleanPath(info.absolutePath()));
+        if (!m_ledgerTimer.isActive())
+            m_ledgerTimer.start();
         m_recent.prepend(QVariantMap{{"file", file}, {"output", QString()}, {"status", "failed"}, {"message", message}});
         while (m_recent.size() > 20)
             m_recent.removeLast();
@@ -405,7 +418,11 @@ bool WatchFolders::queue(const Folder &folder, const QString &file)
     scene.root = 0;
     scene.sequences.insert(0, state);
     QDir().mkpath(folder.output);
-    const QString out = outputPath(file, folder.output, preset.extension);
+    // A name already promised to an encode still running counts as taken
+    // (clip.mov and clip.mxf arriving together both got Output/clip.mp4).
+    QString out = outputPath(file, folder.output, preset.extension);
+    for (int n = 1; m_queued.contains(out); ++n)
+        out = QDir(folder.output).filePath(QStringLiteral("%1_q%2.%3").arg(QFileInfo(file).completeBaseName()).arg(n).arg(preset.extension));
     m_exporter->enqueueScene(scene, 0, state.duration(), out, folder.presetId, folder.settings,
                              tr("%1 (Watch Folder)").arg(QFileInfo(file).fileName()));
     m_queued.insert(out, file);
@@ -420,6 +437,15 @@ void WatchFolders::finished(bool ok, const QString &path, const QString &message
         return;
     const QString file = it.value();
     m_queued.erase(it);
+    if (!ok) {
+        // A failed encode is tried again on Rescan, not marked done.
+        const QFileInfo info(file);
+        const QString folder = QDir::cleanPath(info.absolutePath());
+        m_ledger[folder].remove(keyOf(info));
+        m_dirtyLedgers.insert(folder);
+        if (!m_ledgerTimer.isActive())
+            m_ledgerTimer.start();
+    }
     m_recent.prepend(QVariantMap{{"file", file}, {"output", path}, {"status", ok ? "done" : "failed"}, {"message", message}});
     while (m_recent.size() > 20)
         m_recent.removeLast();

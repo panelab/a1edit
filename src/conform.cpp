@@ -166,7 +166,8 @@ bool make(const QString &path, int rate, const QString &out)
             break;
         quint64 mask = codec->ch_layout.order == AV_CHANNEL_ORDER_NATIVE ? codec->ch_layout.u.mask : 0;
         const QByteArray mark = stamp(QFileInfo(path));
-        file.write(header(channels, rate, mask, mark, 0));
+        if (file.write(header(channels, rate, mask, mark, 0)) <= 0)
+            break;
 
         qint64 written = 0;    // frames written
         qint64 skip = 0;       // frames to drop (audio before the media's start)
@@ -214,7 +215,9 @@ bool make(const QString &path, int rate, const QString &out)
                     const qint64 offset = av_rescale(us, rate, 1'000'000);
                     if (offset > 0) {
                         const std::vector<float> silence(size_t(offset) * size_t(channels), 0.f);
-                        file.write(reinterpret_cast<const char *>(silence.data()), qint64(silence.size()) * 4);
+                        const qint64 bytes = qint64(silence.size()) * 4;
+                        if (file.write(reinterpret_cast<const char *>(silence.data()), bytes) != bytes)
+                            failed = true;
                         written += offset;
                     } else {
                         skip = -offset;
@@ -237,9 +240,9 @@ bool make(const QString &path, int rate, const QString &out)
             if (result == AVERROR_EOF)
                 break;
             if (result != AVERROR(EAGAIN) || inputDone) {
-                if (inputDone)
-                    break;
-                continue;
+                // A real decoder error (not "send more") ends it: retrying
+                // without feeding another packet spun forever.
+                break;
             }
             if (av_read_frame(format, packet) < 0) {
                 avcodec_send_packet(codec, nullptr);
@@ -256,9 +259,14 @@ bool make(const QString &path, int rate, const QString &out)
         const qint64 dataBytes = written * channels * 4;
         if (failed || dataBytes <= 0 || dataBytes > 0xFFFFFF00LL)
             break;
-        file.seek(0);
-        file.write(header(channels, rate, mask, mark, quint32(dataBytes)));
+        // The header with the real size, everything flushed, before it's
+        // taken as ready (a full disk lost the tail and kept the header).
+        const QByteArray finalHeader = header(channels, rate, mask, mark, quint32(dataBytes));
+        if (!file.seek(0) || file.write(finalHeader) != finalHeader.size() || !file.flush())
+            break;
         file.close();
+        if (file.error() != QFileDevice::NoError || file.size() < dataBytes)
+            break;
         QFile::remove(out);
         ok = file.rename(out);
     } while (false);
