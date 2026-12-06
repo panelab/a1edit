@@ -161,6 +161,10 @@ bool runInThread(Call &call, const std::function<bool(std::atomic<double> &, std
     tick.start(250);
     thread->start();
     loop.exec();
+    // The loop can also end because the app is quitting (stdin closed, the
+    // window shut): the work is told to stop rather than waited out.
+    if (thread->isRunning())
+        cancel = true;
     thread->wait();
     delete thread;
     return ok;

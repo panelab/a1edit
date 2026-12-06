@@ -28,6 +28,7 @@ public:
             for (auto &f : m_track)
                 f.design(LowPass, 300, 0, M_SQRT1_2, rate);
             m_dc.design(HighPass1, 20, 0, M_SQRT1_2, rate);
+            m_tone = -1; // the tone low pass is designed for the rate too
         }
         const double tone = std::clamp(e.param(u"tone"_s, time), 100.0, 5000.0);
         if (tone != m_tone) {

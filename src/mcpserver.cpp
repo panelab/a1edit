@@ -560,27 +560,80 @@ int relayStdio(const QString &name)
 
 HttpTransport::Deliver relayTo(QLocalSocket *socket)
 {
-    // Requests in flight, by id, and who wants their answer.
-    auto waiting = std::make_shared<QHash<QString, McpServer::Send>>();
-    QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, waiting] {
+    // Requests in flight under ids of the relay's own: two HTTP clients
+    // both using id 1 overwrote each other's answer slot (one hung), and
+    // progress went to everyone. Ids and progress tokens are swapped for
+    // unique ones on the way in and back on the way out.
+    struct Pending {
+        QJsonValue id;
+        QJsonValue token;
+        McpServer::Send send;
+    };
+    struct Relay {
+        quint64 next = 0;
+        QHash<QString, Pending> waiting;  // by the relay id ("r12")
+        QHash<QString, QString> byToken;  // relay token -> relay id
+    };
+    auto relay = std::make_shared<Relay>();
+    QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, relay] {
         while (socket->canReadLine()) {
-            const QJsonObject message = QJsonDocument::fromJson(socket->readLine()).object();
+            QJsonObject message = QJsonDocument::fromJson(socket->readLine()).object();
             if (message.contains("id") && !message.contains("method")) {
-                const QString key = idKey(message.value("id"));
-                if (const auto send = waiting->take(key))
-                    send(message);
-            } else {
-                for (const auto &send : std::as_const(*waiting))
-                    send(message);
+                const QString key = message.value("id").toString();
+                if (relay->waiting.contains(key)) {
+                    const Pending p = relay->waiting.take(key);
+                    if (!p.token.isUndefined())
+                        relay->byToken.remove("t" + key.mid(1));
+                    message.insert("id", p.id);
+                    p.send(message);
+                }
+                continue;
             }
+            QJsonObject params = message.value("params").toObject();
+            const QString token = params.value("progressToken").toString();
+            if (!token.isEmpty() && relay->byToken.contains(token)) {
+                const QString key = relay->byToken.value(token);
+                const Pending p = relay->waiting.value(key);
+                params.insert("progressToken", p.token);
+                message.insert("params", params);
+                p.send(message);
+                continue;
+            }
+            for (const Pending &p : std::as_const(relay->waiting))
+                p.send(message);
         }
     });
-    return [socket, waiting](const QByteArray &body, const McpServer::Send &send) {
+    return [socket, relay](const QByteArray &body, const McpServer::Send &send) {
         const QJsonDocument doc = QJsonDocument::fromJson(body);
         for (const QJsonValue v : doc.isArray() ? doc.array() : QJsonArray{doc.object()}) {
-            const QJsonObject m = v.toObject();
-            if (m.contains("id") && m.contains("method"))
-                waiting->insert(idKey(m.value("id")), send);
+            QJsonObject m = v.toObject();
+            if (m.contains("id") && m.contains("method")) {
+                const quint64 n = ++relay->next;
+                const QString key = QStringLiteral("r%1").arg(n);
+                Pending pending{m.value("id"), QJsonValue(QJsonValue::Undefined), send};
+                QJsonObject params = m.value("params").toObject();
+                QJsonObject meta = params.value("_meta").toObject();
+                if (meta.contains("progressToken")) {
+                    pending.token = meta.value("progressToken");
+                    const QString token = QStringLiteral("t%1").arg(n);
+                    relay->byToken.insert(token, key);
+                    meta.insert("progressToken", token);
+                    params.insert("_meta", meta);
+                    m.insert("params", params);
+                }
+                relay->waiting.insert(key, pending);
+                m.insert("id", key);
+            } else if (m.value("method").toString() == "notifications/cancelled") {
+                // The client's own id, back to the relay's.
+                QJsonObject params = m.value("params").toObject();
+                const QJsonValue original = params.value("requestId");
+                for (auto it = relay->waiting.cbegin(); it != relay->waiting.cend(); ++it)
+                    if (it->id == original) {
+                        params.insert("requestId", it.key());
+                        m.insert("params", params);
+                        break;
+                    }
+            }
             socket->write(compact(m) + "\n");
         }
         socket->flush();
