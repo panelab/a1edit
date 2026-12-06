@@ -1556,6 +1556,7 @@ private:
     mutable quint64 m_durationRevision = ~quint64(0);
     bool anyAnimated(const QVariantList &ids) const;
     bool refuseReadOnly(); // true (and says so) when the project is read-only
+    bool sequenceContains(int outer, int target) const;
     int rowOfTrack(int track) const; // m_state.displayRow, cached
     mutable QVector<Track> m_rowOfTrackKey;
     mutable QVector<int> m_rowOfTrack;
