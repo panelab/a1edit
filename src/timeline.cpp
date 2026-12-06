@@ -279,6 +279,17 @@ void Timeline::setViewRange(double from, double to, double minFrames, double wid
     }
 }
 
+void Timeline::setDuplicateMarkers(bool on)
+{
+    if (m_duplicateMarkers == on)
+        return;
+    m_duplicateMarkers = on;
+    m_derivedValid = false;
+    if (!m_state.clips.isEmpty())
+        emit dataChanged(index(0), index(int(m_state.clips.size()) - 1), {DuplicatesRole});
+    emit duplicateMarkersChanged();
+}
+
 const Timeline::Derived &Timeline::derived(int clipId) const
 {
     // While a change is being applied rows are read half-way through; they
@@ -309,7 +320,7 @@ QHash<int, Timeline::Derived> Timeline::computeDerived() const
         byStart[{c.track, c.start}].append(i);
         if (c.link)
             byLink[c.link].append(i);
-        if (c.video && c.holdAt < 0)
+        if (m_duplicateMarkers && c.video && c.holdAt < 0)
             videoByPath[c.path].append(i);
     }
     auto first = [&](const QHash<QPair<int, qint64>, QVector<int>> &index, int track, qint64 at, int self) -> const Clip * {
@@ -368,7 +379,7 @@ QHash<int, Timeline::Derived> Timeline::computeDerived() const
         // Stretches of this clip's source that another clip in the sequence
         // also shows: [{from, to (0..1 along the clip), color}]. A clip shows
         // at most 32; past that they'd be slivers on top of each other.
-        if (clip.video && clip.kind == "media" && clip.holdAt < 0) {
+        if (m_duplicateMarkers && clip.video && clip.kind == "media" && clip.holdAt < 0) {
             const auto mine = ranges[self];
             for (int i : videoByPath.value(clip.path)) {
                 const Clip &other = clips[i];
@@ -382,8 +393,7 @@ QHash<int, Timeline::Derived> Timeline::computeDerived() const
                 double x1 = (clip.frameAt(to) - clip.start) / qMax<qint64>(1, clip.duration);
                 if (x0 > x1)
                     std::swap(x0, x1);
-                d.duplicates.append(QVariantMap{{"from", qBound(0.0, x0, 1.0)}, {"to", qBound(0.0, x1, 1.0)},
-                                                {"color", qMin(clip.id, other.id) % 10}});
+                d.duplicates.append({qBound(0.0, x0, 1.0), qBound(0.0, x1, 1.0), qMin(clip.id, other.id) % 10});
                 if (d.duplicates.size() >= 32)
                     break;
             }
@@ -501,7 +511,12 @@ QVariant Timeline::data(const QModelIndex &index, int role) const
     }
     case ThroughRole: return derived(clip.id).through;
     case SyncOffsetRole: return derived(clip.id).syncOffset;
-    case DuplicatesRole: return derived(clip.id).duplicates;
+    case DuplicatesRole: {
+        QVariantList list;
+        for (const Derived::Duplicate &d : derived(clip.id).duplicates)
+            list.append(QVariantMap{{"from", d.from}, {"to", d.to}, {"color", d.color}});
+        return list;
+    }
     case ShortfallInRole: {
         const Derived &d = derived(clip.id);
         return QVariantMap{{"start", d.inStart}, {"end", d.inEnd}};
@@ -814,7 +829,8 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
         for (int row = 0; row < m_state.clips.size(); ++row) {
             const int id = m_state.clips[row].id;
             const auto was = m_derived.constFind(id);
-            if (was == m_derived.constEnd() || !(*was == fresh.value(id)))
+            const auto now = fresh.constFind(id);
+            if (was == m_derived.constEnd() || now == fresh.constEnd() || !(*was == *now))
                 moved.append(row);
         }
         m_derived = std::move(fresh);
