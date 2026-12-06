@@ -425,6 +425,28 @@ void Transcriber::cancelAll()
     emit changed();
 }
 
+void Transcriber::cancelPaths(const QStringList &paths)
+{
+    const QSet<QString> drop(paths.begin(), paths.end());
+    m_queue.removeIf([&](const QString &p) { return drop.contains(p); });
+    for (const QString &p : paths)
+        m_jobOptions.remove(p);
+    if (m_current.isEmpty() || !drop.contains(m_current)) {
+        emit changed();
+        return;
+    }
+    ++m_jobSerial; // a worker's late result for it is dropped
+    if (m_process.state() != QProcess::NotRunning) {
+        m_cancelling = true;
+        m_process.kill();
+        m_process.waitForFinished(2000);
+        m_cancelling = false;
+    }
+    m_current.clear();
+    m_job.clear();
+    next();
+}
+
 void Transcriber::next()
 {
     m_work.reset();

@@ -15,6 +15,7 @@
 #include <QUrl>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace agent {
 
@@ -240,6 +241,12 @@ bool Registry::validate(const Command &command, QJsonObject *args, QString *erro
                             || (a.type == "object" && v.isObject());
         if (!typeOk) {
             *error = QStringLiteral("\"%1\" must be %2").arg(a.name, a.type == "integer" ? QStringLiteral("an integer") : "a " + a.type);
+            return false;
+        }
+        // Ids, indexes and frames are read as int: 4294967297 wrapped to 1
+        // and edited clip 1 instead of failing.
+        if (a.type == "integer" && std::abs(v.toDouble()) > double(std::numeric_limits<int>::max())) {
+            *error = QStringLiteral("\"%1\" is out of range").arg(a.name);
             return false;
         }
         if (!a.choices.isEmpty() && !a.choices.contains(v.toString())) {

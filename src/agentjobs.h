@@ -26,6 +26,9 @@ struct Job {
     // Polled on the main thread while running: may finish the job.
     std::function<void(Job &)> poll;
     std::function<void()> onCancel;
+    // False for work that can't be stopped once started (motion auto zoom):
+    // cancel() then refuses instead of reporting a cancel that won't happen.
+    bool cancellable = true;
 };
 
 // Starts a job of `kind`; fills it or returns false with an error. Runs

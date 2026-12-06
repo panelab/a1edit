@@ -30,6 +30,29 @@ int fail(const QString &message, bool json)
     return 1;
 }
 
+// 1..65535, or 0 for any free port: "70000" wrapped to 4464 and "x"
+// listened on a random port.
+bool validPort(const QString &port)
+{
+    bool ok = false;
+    const uint n = port.toUInt(&ok);
+    return ok && n <= 65535;
+}
+
+// Whether `command` declares `key` as a string argument.
+bool declaredString(const QString &command, const QString &key)
+{
+    const agent::Command *c = agent::Registry::instance().find(command);
+    if (!c)
+        c = agent::Registry::instance().find(QString(command).replace(QLatin1Char('_'), QLatin1Char('.')));
+    if (!c)
+        return false;
+    for (const agent::Arg &a : c->args)
+        if (a.name == key)
+            return a.type == QLatin1String("string");
+    return false;
+}
+
 bool takeFlag(QStringList &args, const QString &flag)
 {
     return args.removeAll(flag) > 0;
@@ -90,7 +113,7 @@ int mcp(QStringList args)
         if (token.isEmpty())
             token = randomToken();
         auto *transport = new mcp::HttpTransport(mcp::relayTo(socket), token, qApp);
-        if (!transport->listen(quint16(port.toUInt())))
+        if (!validPort(port) || !transport->listen(quint16(port.toUInt())))
             return fail("couldn't listen on port " + port, false);
         std::fprintf(stderr, "a1edit: MCP for the open window on http://127.0.0.1:%u/mcp (Authorization: Bearer %s)\n",
                      transport->port(), qPrintable(token));
@@ -100,6 +123,8 @@ int mcp(QStringList args)
 
     if (args.size() != 1)
         return fail("mcp takes a project (or --attach to drive the open window)", false);
+    if (readOnly && !QFileInfo::exists(args.first()))
+        return fail("no such project: " + args.first(), false);
     auto *session = new AgentSession({}, qApp);
     QString error;
     if (!session->open(args.first(), &error))
@@ -117,7 +142,7 @@ int mcp(QStringList args)
         auto *transport = new mcp::HttpTransport([server](const QByteArray &body, const McpServer::Send &send) {
             server->handleText(body, send);
         }, token, qApp);
-        if (!transport->listen(quint16(port.toUInt())))
+        if (!validPort(port) || !transport->listen(quint16(port.toUInt())))
             return fail("couldn't listen on port " + port, false);
         std::fprintf(stderr, "a1edit: MCP on http://127.0.0.1:%u/mcp (Authorization: Bearer %s)\n", transport->port(),
                      qPrintable(token));
@@ -152,7 +177,13 @@ int run(QStringList args, bool json)
             const QString key = a.mid(2);
             if (i + 1 < args.size() && !args[i + 1].startsWith("--")) {
                 const QString value = args[++i];
-                // JSON values (arrays, numbers, true) pass as they are.
+                // JSON values (arrays, numbers, true) pass as they are,
+                // except for an argument the command declares a string:
+                // "--text 2024" stays the text "2024".
+                if (declaredString(name, key)) {
+                    callArgs.insert(key, value);
+                    continue;
+                }
                 const QJsonDocument parsed = QJsonDocument::fromJson(("[" + value + "]").toUtf8());
                 callArgs.insert(key, parsed.isArray() && parsed.array().size() == 1 ? parsed.array().first() : QJsonValue(value));
             } else {
@@ -196,8 +227,13 @@ int run(QStringList args, bool json)
         socket.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + "\n");
         socket.flush();
         for (;;) {
-            if (!socket.canReadLine() && !socket.waitForReadyRead(600000))
-                return fail("the app didn't answer", json);
+            // No fixed cap (a long export keeps the window busy for as long
+            // as it takes); only a closed connection ends the wait.
+            while (!socket.canReadLine()) {
+                if (socket.state() != QLocalSocket::ConnectedState)
+                    return fail("the app closed the connection", json);
+                socket.waitForReadyRead(1000);
+            }
             while (socket.canReadLine()) {
                 const QJsonObject reply = QJsonDocument::fromJson(socket.readLine()).object();
                 if (reply.value("id").toInt() != 1)
@@ -243,7 +279,9 @@ int run(QStringList args, bool json)
         return fail(name + " needs a project file (or --attach for the open window)", json);
     AgentSession session;
     QString error;
-    if (!QFileInfo::exists(project) && !(command && (command->flags & agent::Edits)))
+    // A missing project is made only for a real edit: a dry run or
+    // read-only mode (or a typo'd path with either) left a new empty file.
+    if (!QFileInfo::exists(project) && (!(command && (command->flags & agent::Edits)) || dryRun || readOnly))
         return fail("no such project: " + project, json);
     if (!session.open(project, &error))
         return fail(error, json);

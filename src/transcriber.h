@@ -75,6 +75,11 @@ public:
     // Every file under the active sequence's audio that has no transcript.
     Q_INVOKABLE int transcribeSequence();
     Q_INVOKABLE void cancelAll();
+    // Drops just these files: queued ones leave the queue, the one being
+    // transcribed stops and the next starts (others' work goes on).
+    void cancelPaths(const QStringList &paths);
+    // The file being transcribed and those waiting, in order.
+    QStringList pending() const { return m_current.isEmpty() ? m_queue : QStringList{m_current} + m_queue; }
     // Preferences > Automatically transcribe: "all" queues every import,
     // "sequence" only the media the active sequence uses (checked two
     // seconds after the edits stop), "" is off. Needs an engine.
