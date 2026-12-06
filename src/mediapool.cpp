@@ -2,6 +2,7 @@
 
 #include <QJSValue>
 
+#include "cards.h"
 #include "colorlut.h"
 #include "imageedit.h"
 #include "compositor.h"
@@ -12,12 +13,15 @@
 #include "videodecoder.h"
 
 #include <QCryptographicHash>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QMetaMethod>
 #include <QRegularExpression>
 #include <QPointer>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QThread>
 #include <QThreadPool>
 #include <QtConcurrent/QtConcurrentMap>
@@ -266,6 +270,95 @@ void MediaPool::collectFolder(const QString &folder, int bin, QStringList *files
     }
 }
 
+void MediaPool::importCard(const QString &root, int bin)
+{
+    // Reading a full card's folders and XML takes tens of ms: a worker
+    // does it, and the clips come in when it's done.
+    ++m_pending;
+    emit pendingChanged();
+    QPointer<MediaPool> self(this);
+    QThreadPool::globalInstance()->start([self, root, bin] {
+        const QVector<cards::Clip> clips = cards::scan(root);
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, root, bin, clips] {
+            if (!self)
+                return;
+            --self->m_pending;
+            emit self->pendingChanged();
+            self->importCardClips(root, bin, clips);
+        });
+    });
+}
+
+void MediaPool::importCardClips(const QString &root, int bin, const QVector<cards::Clip> &clips)
+{
+    if (clips.isEmpty())
+        emit message(tr("%1 has no clips.").arg(QFileInfo(root).fileName()));
+    QString folder = m_cardFolder;
+    if (folder.isEmpty())
+        folder = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/Card Clips";
+    // One folder per card, so two cards' 0001AB don't meet.
+    const QString cardName = QFileInfo(root).fileName().isEmpty() ? QString("Card") : QFileInfo(root).fileName();
+    const QString out = folder + "/" + cardName + "_" + QString::number(qHash(root), 16);
+    QVariantList direct;
+    for (const cards::Clip &clip : clips) {
+        if (clip.selfContained()) {
+            direct.append(clip.video.first());
+            continue;
+        }
+        const QString output = out + "/" + clip.name + ".mov";
+        if (rowOf(output) >= 0 || m_inFlight.contains(output))
+            continue;
+        m_inFlight.insert(output);
+        ++m_pending;
+        emit pendingChanged();
+        QPointer<MediaPool> self(this);
+        QThreadPool::globalInstance()->start([self, clip, output, out, bin] {
+            // Joined before and nothing newer since: used as it is.
+            bool fresh = QFileInfo(output).exists();
+            QStringList sources = clip.video;
+            for (const QStringList &channel : clip.audio)
+                sources += channel;
+            for (const QString &source : sources)
+                fresh = fresh && QFileInfo(source).lastModified() <= QFileInfo(output).lastModified();
+            QString error;
+            if (!fresh) {
+                QDir().mkpath(out);
+                const QStringList args = cards::joinArguments(clip, output + ".part", out);
+                QProcess ffmpeg;
+                if (!args.isEmpty()) {
+                    ffmpeg.start("ffmpeg", args);
+                    ffmpeg.waitForFinished(-1);
+                }
+                if (args.isEmpty() || ffmpeg.exitStatus() != QProcess::NormalExit || ffmpeg.exitCode() != 0) {
+                    error = QString::fromLocal8Bit(ffmpeg.readAllStandardError()).trimmed();
+                    QFile::remove(output + ".part");
+                } else {
+                    QFile::remove(output);
+                    QFile::rename(output + ".part", output);
+                }
+                for (const QString &list : QDir(out).entryList({clip.name + "_*.txt"}, QDir::Files))
+                    QFile::remove(out + "/" + list);
+            }
+            if (!self)
+                return;
+            QMetaObject::invokeMethod(self, [self, clip, output, bin, error] {
+                if (!self)
+                    return;
+                self->m_inFlight.remove(output);
+                --self->m_pending;
+                emit self->pendingChanged();
+                if (!error.isEmpty() || !QFileInfo::exists(output)) {
+                    emit self->message(tr("Couldn't join card clip %1: %2").arg(clip.name, error));
+                    return;
+                }
+                self->importFiles({output}, bin, 0);
+            });
+        });
+    }
+    if (!direct.isEmpty())
+        importFiles(direct, bin, 0);
+}
+
 void MediaPool::importFiles(const QVariantList &pathsOrUrls, int bin, int sequence)
 {
     const bool asSequence = sequence < 0 ? m_importSequence : sequence > 0;
@@ -278,6 +371,11 @@ void MediaPool::importFiles(const QVariantList &pathsOrUrls, int bin, int sequen
         if (path.isEmpty() || rowOf(path) >= 0 || m_inFlight.contains(path))
             continue;
         if (QFileInfo(path).isDir()) {
+            // A camera card comes in as its clips, folder import or not.
+            if (const QString root = cards::cardRoot(path); !root.isEmpty()) {
+                importCard(root, newBin(QFileInfo(root).fileName(), bin));
+                continue;
+            }
             if (!m_importFolders) {
                 emit message(tr("%1 is a folder; import the files inside it, or turn on folder import in Preferences.")
                                  .arg(QFileInfo(path).fileName()));

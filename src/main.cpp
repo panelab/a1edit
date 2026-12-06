@@ -484,6 +484,7 @@ int main(int argc, char *argv[])
                             prefs.get("autosaveMaxVersions").toInt());
         pool.setProperty("importFolders", prefs.get("mediaImportFolders").toBool());
         pool.setProperty("importImageSequence", prefs.get("mediaImportImageSequence").toBool());
+        pool.setProperty("cardFolder", prefs.cacheDirectory() + "/Card Clips");
         proxies.setHeight(prefs.get("mediaProxyHeight").toInt());
         proxies.setCodec(prefs.get("mediaProxyCodec").toString());
         proxies.setWatermark(prefs.get("mediaProxyWatermark").toBool());
