@@ -331,7 +331,7 @@ Premiere 27.0's Color Mode, which replaced the Lumetri panel workflow: the Clip 
 - [x] 243. Metadata hides on its own when thumbnails get too small
 - [x] 244. Filter: All Clips, Selected, Graded, Ungraded
 - [x] 245. Filter by Label
-- [~] 246. Sort by Source, Date Created, Frame Rate, Resolution, Scene, Sequence Timecode, Clip Timecode, Name, Codec — partial: Source, Date Created, Frame Rate, Resolution, Sequence and Clip Timecode, Name, Codec; Scene is missing because clips carry no scene metadata
+- [x] 246. Sort by Source, Date Created, Frame Rate, Resolution, Scene, Sequence Timecode, Clip Timecode, Name, Codec
 - [x] 247. Right-click a thumbnail: Copy, Paste grade
 - [x] 248. Right-click: Add to Selected Groups, Remove From Group, Select Group Operations
 - [x] 249. Multi-select thumbnails to build a group or compare

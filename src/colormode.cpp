@@ -123,6 +123,18 @@ QVariantList Timeline::clipGrid(const QVariantMap &options) const
     };
     QVector<Sorted> list;
     list.reserve(rows.size());
+    // The Scene typed in the Project panel (its logging metadata), read once.
+    const QVariantMap logged = m_pool ? m_pool->viewState("metadata").toMap() : QVariantMap();
+    // Scenes sort as numbers first ("2" before "10", "12A" after "12"),
+    // clips with none last.
+    const auto sceneKey = [](const QString &scene) {
+        if (scene.isEmpty())
+            return QString(QChar(0xffff));
+        int digits = 0;
+        while (digits < scene.size() && scene[digits].isDigit())
+            ++digits;
+        return digits > 0 ? scene.left(digits).rightJustified(10, '0') + scene.mid(digits).toLower() : scene.toLower();
+    };
     for (const Row &row : rows) {
         const Clip &clip = *row.clip;
         ++shot;
@@ -169,6 +181,7 @@ QVariantList Timeline::clipGrid(const QVariantMap &options) const
                         {"shot", shot},
                         {"stamp", QString::number(seed, 36)},
                         {"codec", info ? info->videoCodec : QString()},
+                        {"scene", logged.value(clip.path).toMap().value("scene").toString()},
                         {"fps", info ? info->fps() : 0.0},
                         {"width", info ? info->width : 0},
                         {"height", info ? info->height : 0},
@@ -190,6 +203,8 @@ QVariantList Timeline::clipGrid(const QVariantMap &options) const
             entry.number = double(map.value("width").toInt()) * map.value("height").toInt();
         else if (sort == "clipTimecode")
             entry.number = double(clip.in);
+        else if (sort == "scene")
+            entry.key = sceneKey(map.value("scene").toString());
         list.append(entry);
     }
     if (sort != "sequence" && sort != "sequenceTimecode")
