@@ -4,7 +4,7 @@
  {"wait": 300},
  {"run": "captions.fromTranscript"},
  {"wait": 300},
- {"check": "createCaptionsDialog.visible && Ui.transitionClipboard.n('captionsPreset').count === 5 && Ui.transitionClipboard.n('captionsFormat').count === 7", "note": "Create Captions offers caption presets and every format"},
+ {"check": "createCaptionsDialog.visible && Ui.transitionClipboard.n('captionsPreset').count === 5 && Ui.transitionClipboard.n('captionsFormat').count === 8", "note": "Create Captions offers caption presets and every format"},
  {"check": "!Ui.transitionClipboard.n('captionsStream').visible && !Ui.transitionClipboard.n('captionsPickedOnly').enabled", "note": "no stream for subtitles, no range without picked words"},
  {"eval": "createCaptionsDialog.applyPreset(3); true"},
  {"wait": 200},

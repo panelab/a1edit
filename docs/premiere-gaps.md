@@ -715,7 +715,7 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 *Source: Adobe "Create captions", "Create single-word captions" (26.3), "Translate captions", "Export captions"*
 
 - [x] 557. Create Captions dialog: Caption preset menu (Subtitle default and others) — *(A1Edit: Caption preset menu: Subtitle Default, Single Line, Social (One Word), Broadcast CEA-608, Teletext)*
-- [~] 558. Create Captions dialog: Format choice (Subtitle, CEA-608, CEA-708, Teletext, EBU Subtitle, OP-42, OP-47) — *(A1Edit: Subtitle, CEA-608, CEA-708, Teletext, EBU Subtitle (Open Subtitling) and OP-47; no OP-42 standard yet)*
+- [x] 558. Create Captions dialog: Format choice (Subtitle, CEA-608, CEA-708, Teletext, EBU Subtitle, OP-42, OP-47)
 - [x] 559. Create Captions dialog: Stream choice for formats that need it — *(A1Edit: Stream choice for formats that have them; the new track keeps to the format's line limits)*
 - [x] 560. Create Captions dialog: Style choice from saved caption styles — *(A1Edit: Style choice from the sequence's caption styles, set as the track style)*
 - [x] 561. Create captions from a selected range of the transcript only — *(A1Edit: Only the words picked in the transcript)*

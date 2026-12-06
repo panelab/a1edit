@@ -16844,6 +16844,9 @@ private slots:
         const TimelineState back = TimelineState::fromJson(timeline.state().toJson());
         QCOMPARE(back.captionTracks, timeline.state().captionTracks);
         QCOMPARE(captionFormat("teletext").maxChars, 37);
+        QCOMPARE(captionFormat("op42").maxChars, 37);
+        QCOMPARE(captionFormat("op42").streams.value(0), QString("801"));
+        QVERIFY(isCaptionStandard("op42") && !isCaptionStandard("op43"));
     }
 
     // Caption track eyes: a shown track draws with the active one, stacked
