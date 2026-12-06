@@ -803,6 +803,13 @@ Item {
                     onEdited: (v) => timeline.setParam(panel.graphicId, parent.host.rollIndex, "soften", v, program.position)
                 }
             }
+            DataFields {
+                objectName: "dataFields"
+                visible: panel.tab === 1
+                Layout.fillWidth: true
+                graphicId: panel.graphicId
+                graphic: panel.graphic
+            }
             Item { Layout.fillHeight: true }
         }
     }

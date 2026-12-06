@@ -896,6 +896,23 @@ public:
     // the time between preroll and postroll), 0 without a roll; setting it
     // changes the graphic's length.
     Q_INVOKABLE double rollSpeed(int id) const;
+    // Data-driven graphics (datatemplate.h). A spreadsheet's header, column
+    // types and rows: {columns, types, rows, error}.
+    Q_INVOKABLE QVariantMap readDataTable(const QString &path) const;
+    // The graphic's fields [{name, kind, value, column}]: `column` is the
+    // spreadsheet column linked to it, empty when it's free to edit.
+    Q_INVOKABLE QVariantList templateFields(int id) const;
+    Q_INVOKABLE bool setTemplateField(int id, const QString &field, const QString &value);
+    // Links a spreadsheet: row `row` fills the fields its columns map to
+    // (`mapping` field -> column, else columns named like the fields); an
+    // empty path unlinks. One undo step.
+    Q_INVOKABLE bool linkDataTable(int id, const QString &path, int row, const QVariantMap &mapping = {});
+    // One copy of the graphic per row after it on its track, each filled
+    // from its row; returns how many. One undo step.
+    Q_INVOKABLE int graphicsFromDataTable(int id, const QString &path, const QVariantMap &mapping = {});
+    // A bar or line chart from a label column and a number column, as a new
+    // graphic at `frame`; returns its id.
+    Q_INVOKABLE int addDataChart(const QString &path, int labelColumn, int valueColumn, bool line, qint64 frame);
     Q_INVOKABLE bool setRollSpeed(int id, double pixelsPerSecond);
     Q_INVOKABLE QStringList fontsInUse() const;
     // Replace Fonts in Projects: every text layer and caption style using

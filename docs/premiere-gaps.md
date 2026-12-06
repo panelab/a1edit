@@ -760,7 +760,7 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [x] 595. Credit roll speed shown and set as a speed value — *(A1Edit: Essential Graphics shows the roll's Speed in pixels a second; typing one sets the graphic's length (preroll and postroll kept))*
 - [x] 596. Gradient fill on text and shapes: solid, linear or radial with stops — *(A1Edit: Fill Type Solid, Linear or Radial Gradient on text and shapes, with a gradient editor in Effect Controls: any number of stops, click the bar to add, drag to move, delete)*
 - [x] 597. Gradient angle and stop opacity on graphics — *(A1Edit: Gradient Angle, and each stop's own opacity and location)*
-- [ ] 598. Pen tool shapes for graphics: open paths and straight lines
+- [~] 598. Pen tool shapes for graphics: open paths and straight lines — *(A1Edit: Path shapes get an Open Path switch (a line from the first point to the last, used by line charts); the Pen tool still closes the shapes it draws)*
 - [x] 599. Stroke style options (dash, line cap, line join) on shapes — *(A1Edit: Stroke Dashes (dash length and gap), Line Join and Line Cap per layer, over Preferences > Graphics)*
 - [x] 600. Stroke and background styles saved in linked styles — *(A1Edit: linked text styles carry strokes (incl. dashes, joins, caps), background, shadows and gradient stops; a layer's name stays its own)*
 - [ ] 601. Markers in the Effect Controls panel timeline to time graphic animations
@@ -771,12 +771,12 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 
 - [ ] 602. Open Adobe **.mogrt** files (After Effects and Premiere authored)
 - [ ] 603. Export a graphic as .mogrt with all layers, effects and keyframes
-- [ ] 604. **Data-driven templates**: map a CSV or TSV spreadsheet to template fields
-- [ ] 605. Data types per column: Text, Color, Number
-- [ ] 606. Unmapped Number fields as hot-text sliders, Color fields as hex with a swatch
-- [ ] 607. Mapped fields shown as labels and locked
-- [ ] 608. Charts (bar and line) driven by the spreadsheet
-- [ ] 609. **Media Replacement** fields: swap a placeholder image or video inside a template
+- [x] 604. **Data-driven templates**: map a CSV or TSV spreadsheet to template fields — *(A1Edit: Essential Graphics > Edit > Data: Link Spreadsheet (CSV or TSV) fills a graphic's fields from a row, columns matched by name or picked per field; One Graphic per Row makes a filled copy per row, back to back, one undo step)*
+- [x] 605. Data types per column: Text, Color, Number — *(A1Edit: each column typed Text, Number or Color from its cells (#RRGGBB colors), and fields are text, color, number or media)*
+- [x] 606. Unmapped Number fields as hot-text sliders, Color fields as hex with a swatch — *(A1Edit: free number fields are hot text, color fields a hex value with a swatch, text fields a text box)*
+- [x] 607. Mapped fields shown as labels and locked — *(A1Edit: fields a column fills show its value with a lock and can't be edited until unmapped)*
+- [x] 608. Charts (bar and line) driven by the spreadsheet — *(A1Edit: New Chart from Spreadsheet: a bar or line chart from a label column and a number column, as an editable graphic (bars are shape layers, the line an open path, labels text layers))*
+- [x] 609. **Media Replacement** fields: swap a placeholder image or video inside a template — *(A1Edit: image layers are Media fields: Replace picks another picture or video, or a column of file paths fills them)*
 - [x] 610. Template libraries: add, move and copy templates between locations — *(A1Edit: template locations are My Templates plus local template folders (added or removed in the folders menu); a card's Copy To and Move To put a template in any of them (built-in ones copy))*
 - [x] 611. Keywords on templates for search — *(A1Edit: Keywords… on a card writes keywords into the template; search matches them with name and description)*
 - [x] 612. Sort templates by name, date or type in the Graphics Templates panel — *(A1Edit: sort box in the Graphics Templates panel: By Name, By Date (newest first), By Type (built in, mine, local folders))*

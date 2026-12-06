@@ -623,6 +623,8 @@ static QVector<EffectDef> builtinCatalog()
                                                       {"height", tr("Height"), 120, 1, 20000, 1, 0, ""},
                                                       {"corner", tr("Roundness"), 0, 0, 100, 0.5, 1, " %"},
                                                       {"sides", tr("Sides"), 6, 3, 64, 1, 0, ""},
+                                                      // A Path shape left open: a line from its first point to its last.
+                                                      {"pathOpen", tr("Open Path"), 0, 0, 1, 1, 0, "", {}, false},
                                                       // Mask with Shape, as Mask with Text: the shape cuts its outline
                                                       // out of the layers under it (inverted: keeps only that).
                                                       {"maskWithShape", tr("Mask with Shape"), 0, 0, 1, 1, 0, "", {}, false},

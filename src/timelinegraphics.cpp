@@ -1,4 +1,5 @@
 #include "compositor.h"
+#include "datatemplate.h"
 #include "timeline.h"
 #include "textpath.h"
 
@@ -647,4 +648,163 @@ bool Timeline::setRollSpeed(int id, double pixelsPerSecond)
     const qint64 travel = std::max<qint64>(1, std::llround(distance / pixelsPerSecond * m_state.fps()));
     const qint64 wanted = travel + qint64(roll->param("preroll", 0)) + qint64(roll->param("postroll", 0));
     return wanted != clip->duration && trimClip(id, false, wanted - clip->duration, false);
+}
+
+// ---- Data-driven graphics ----------------------------------------------------------
+
+QVariantMap Timeline::readDataTable(const QString &path) const
+{
+    const datatemplate::Table t = datatemplate::read(path);
+    QVariantList rows;
+    for (const QStringList &r : t.rows)
+        rows.append(r);
+    return {{"columns", t.columns}, {"types", t.types}, {"rows", rows}, {"error", t.error}};
+}
+
+QVariantList Timeline::templateFields(int id) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || clip->kind != QLatin1String("title"))
+        return {};
+    const QVariantMap map = clip->item.value("dataMap").toMap();
+    QVariantList out;
+    for (const datatemplate::Field &f : datatemplate::fields(*clip))
+        out.append(QVariantMap{{"name", f.name}, {"kind", f.kind}, {"value", datatemplate::value(*clip, f)},
+                               {"column", map.value(f.name).toString()}});
+    return out;
+}
+
+bool Timeline::setTemplateField(int id, const QString &field, const QString &value)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return false;
+    for (const datatemplate::Field &f : datatemplate::fields(*clip))
+        if (f.name == field) {
+            Clip probe = *clip;
+            if (!datatemplate::apply(probe, f, value))
+                return false;
+            return editWith(tr("Change %1").arg(field), [&](TimelineState &state) {
+                if (Clip *c = state.find(id); c && state.editable(c->track))
+                    datatemplate::apply(*c, f, value);
+            });
+        }
+    return false;
+}
+
+bool Timeline::linkDataTable(int id, const QString &path, int row, const QVariantMap &mapping)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || clip->kind != QLatin1String("title"))
+        return false;
+    if (path.isEmpty())
+        return editWith(tr("Unlink Spreadsheet"), [&](TimelineState &state) {
+            if (Clip *c = state.find(id)) {
+                c->item.remove("dataPath");
+                c->item.remove("dataRow");
+                c->item.remove("dataMap");
+            }
+        });
+    const datatemplate::Table table = datatemplate::read(path);
+    if (!table.error.isEmpty() || row < 0 || row >= table.rows.size()) {
+        if (!table.error.isEmpty())
+            emit message(table.error);
+        return false;
+    }
+    const QVector<datatemplate::Field> list = datatemplate::fields(*clip);
+    const QHash<QString, int> columns = datatemplate::resolve(list, table, mapping);
+    QVariantMap map;
+    for (auto it = columns.begin(); it != columns.end(); ++it)
+        map.insert(it.key(), table.columns[it.value()]);
+    return editWith(tr("Link Spreadsheet"), [&](TimelineState &state) {
+        Clip *c = state.find(id);
+        if (!c || !state.editable(c->track))
+            return;
+        for (const datatemplate::Field &f : list)
+            if (columns.contains(f.name))
+                datatemplate::apply(*c, f, table.rows[row].value(columns.value(f.name)));
+        c->item.insert("dataPath", path);
+        c->item.insert("dataRow", row);
+        c->item.insert("dataMap", map);
+    });
+}
+
+int Timeline::graphicsFromDataTable(int id, const QString &path, const QVariantMap &mapping)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || clip->kind != QLatin1String("title"))
+        return 0;
+    const datatemplate::Table table = datatemplate::read(path);
+    if (!table.error.isEmpty() || table.rows.isEmpty()) {
+        emit message(table.error.isEmpty() ? tr("The spreadsheet has no rows.") : table.error);
+        return 0;
+    }
+    const QVector<datatemplate::Field> list = datatemplate::fields(*clip);
+    const QHash<QString, int> columns = datatemplate::resolve(list, table, mapping);
+    if (columns.isEmpty()) {
+        emit message(tr("No column matches a field of this graphic: name the columns after its fields."));
+        return 0;
+    }
+    QVariantMap map;
+    for (auto it = columns.begin(); it != columns.end(); ++it)
+        map.insert(it.key(), table.columns[it.value()]);
+    int made = 0;
+    editWith(tr("Graphics from Spreadsheet"), [&](TimelineState &state) {
+        const Clip source = *state.find(id);
+        if (!state.editable(source.track))
+            return;
+        // The first row fills the graphic itself; the rest follow it.
+        qint64 at = source.start;
+        for (int r = 0; r < table.rows.size(); ++r) {
+            Clip copy = source;
+            if (r > 0) {
+                copy.id = state.nextId++;
+                copy.start = at;
+                copy.link = 0;
+                copy.group = 0;
+                state.clearRange(copy.track, copy.start, copy.end());
+            }
+            for (const datatemplate::Field &f : list)
+                if (columns.contains(f.name))
+                    datatemplate::apply(copy, f, table.rows[r].value(columns.value(f.name)));
+            copy.item.insert("dataPath", path);
+            copy.item.insert("dataRow", r);
+            copy.item.insert("dataMap", map);
+            if (r == 0)
+                *state.find(id) = copy;
+            else
+                state.clips.append(copy);
+            at = copy.end();
+            ++made;
+        }
+    });
+    return made;
+}
+
+int Timeline::addDataChart(const QString &path, int labelColumn, int valueColumn, bool line, qint64 frame)
+{
+    const datatemplate::Table table = datatemplate::read(path);
+    if (!table.error.isEmpty() || valueColumn < 0 || valueColumn >= table.columns.size()) {
+        if (!table.error.isEmpty())
+            emit message(table.error);
+        return 0;
+    }
+    QStringList labels;
+    QVector<double> values;
+    for (const QStringList &r : table.rows) {
+        bool ok = false;
+        const double v = r.value(valueColumn).trimmed().toDouble(&ok);
+        if (!ok)
+            continue;
+        labels.append(labelColumn >= 0 ? r.value(labelColumn) : QString());
+        values.append(v);
+        if (values.size() >= 60) // a chart with more bars than that can't be read
+            break;
+    }
+    if (values.isEmpty()) {
+        emit message(tr("%1 has no numbers to chart.").arg(table.columns[valueColumn]));
+        return 0;
+    }
+    return addGraphic(datatemplate::chartLayers(labels, values, line, m_state.width, m_state.height), frame, -1,
+                      line ? tr("Line Chart") : tr("Bar Chart"));
 }

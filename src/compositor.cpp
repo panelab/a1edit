@@ -755,15 +755,17 @@ QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVec
                 points.append({at, out});
             }
             if (points.size() >= 2) {
+                const bool open = e.param("pathOpen", time) >= 0.5;
                 path.moveTo(points[0].at);
-                for (int i = 1; i <= points.size(); ++i) {
+                for (int i = 1; i <= points.size() - (open ? 1 : 0); ++i) {
                     const Point &a = points[i - 1], &b = points[i % points.size()];
                     if (a.out.isNull() && b.out.isNull())
                         path.lineTo(b.at);
                     else
                         path.cubicTo(a.at + a.out, b.at - b.out, b.at);
                 }
-                path.closeSubpath();
+                if (!open)
+                    path.closeSubpath();
             } else {
                 path.addRect(box);
             }

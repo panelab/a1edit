@@ -38,6 +38,7 @@
 #include <array>
 #include <limits>
 #include "colorlut.h"
+#include "datatemplate.h"
 #include "previewcache.h"
 #include "iconprovider.h"
 #include "clipops.h"
@@ -16888,6 +16889,116 @@ private slots:
         t.restart();
         library.templateThumbnail(path, 0.4);
         qInfo() << "hover still, first draw:" << t.nsecsElapsed() / 1e6 << "ms";
+    }
+
+    // Data-driven graphics: a spreadsheet's columns fill a graphic's fields
+    // (text, color, number, media), one graphic per row, and charts.
+    void dataDrivenGraphics()
+    {
+        // CSV with quotes, an embedded comma and quote, CRLF, a blank line.
+        const datatemplate::Table t = datatemplate::parse(
+            "Name,Score,Team Color\r\n\"Lee, Ana\",12,#ff0000\r\n\r\n\"Bo \"\"B\"\"\",7.5,00ff00\r\nCy,,#0000ff\n", false);
+        QCOMPARE(t.columns, (QStringList{"Name", "Score", "Team Color"}));
+        QCOMPARE(t.rows.size(), 3);
+        QCOMPARE(t.rows[0][0], QString("Lee, Ana"));
+        QCOMPARE(t.rows[1][0], QString("Bo \"B\""));
+        QCOMPARE(t.types, (QStringList{"text", "number", "color"}));
+        QCOMPARE(datatemplate::parse("a\tb\n1\t2\n", true).rows[0], (QStringList{"1", "2"}));
+
+        QTemporaryDir dir;
+        const QString csv = dir.filePath("players.csv");
+        write(csv, "Player,Player Color,Bar Height\nAna,#ff0000,100\nBo,#00ff00,200\nCy,#0000ff,300\n");
+        Timeline timeline;
+        timeline.setSequenceFormat(1920, 1080, 30, 1);
+        const int id = timeline.addTitle(0, "Name", 60);
+        QVERIFY(timeline.addLayer(id, "shape"));
+        int textIndex = -1, shapeIndex = -1;
+        for (int i = 0; i < timeline.state().find(id)->effects.size(); ++i) {
+            const QString type = timeline.state().find(id)->effects[i].type;
+            if (type == "text") textIndex = i;
+            if (type == "shape") shapeIndex = i;
+        }
+        timeline.setString(id, textIndex, "layerName", "Player");
+        timeline.setString(id, shapeIndex, "layerName", "Bar");
+        QStringList names;
+        for (const QVariant &f : timeline.templateFields(id))
+            names << f.toMap().value("name").toString();
+        QCOMPARE(names, (QStringList{"Player", "Player Color", "Player Size", "Bar Color", "Bar Width", "Bar Height"}));
+        // Free fields edit in place; a color must be one.
+        QVERIFY(timeline.setTemplateField(id, "Bar Width", "320"));
+        QCOMPARE(timeline.state().find(id)->effects[shapeIndex].param("width", 0), 320.0);
+        QVERIFY(!timeline.setTemplateField(id, "Bar Color", "blue-ish"));
+        // Row 2 by matching names; mapped fields read their column.
+        QVERIFY(timeline.linkDataTable(id, csv, 1));
+        const Clip *c = timeline.state().find(id);
+        QCOMPARE(c->effects[textIndex].strings.value("text").toString(), QString("Bo"));
+        QCOMPARE(c->effects[textIndex].strings.value("color").toString(), QString("#00ff00"));
+        QCOMPARE(c->effects[shapeIndex].param("height", 0), 200.0);
+        QString mapped;
+        for (const QVariant &f : timeline.templateFields(id))
+            if (f.toMap().value("name") == "Bar Height")
+                mapped = f.toMap().value("column").toString();
+        QCOMPARE(mapped, QString("Bar Height"));
+        // An explicit mapping: the bar's height from another column.
+        QVERIFY(timeline.linkDataTable(id, csv, 0, {{"Bar Width", "Bar Height"}}));
+        QCOMPARE(timeline.state().find(id)->effects[shapeIndex].param("width", 0), 100.0);
+        QVERIFY(timeline.linkDataTable(id, QString(), 0));
+        QVERIFY(!timeline.state().find(id)->item.contains("dataPath"));
+        // One graphic per row, back to back, one undo step.
+        const int before = timeline.state().clips.size();
+        const int undoBefore = timeline.undoStack()->count();
+        QCOMPARE(timeline.graphicsFromDataTable(id, csv), 3);
+        QCOMPARE(timeline.state().clips.size(), before + 2);
+        QCOMPARE(timeline.undoStack()->count(), undoBefore + 1);
+        QStringList texts;
+        QList<qint64> starts;
+        for (const Clip &clip : timeline.state().clips)
+            if (clip.kind == "title") {
+                texts << clip.name;
+                starts << clip.start;
+            }
+        std::sort(starts.begin(), starts.end());
+        QCOMPARE(starts, (QList<qint64>{0, 60, 120}));
+        QVERIFY(texts.contains("Ana") && texts.contains("Bo") && texts.contains("Cy"));
+        timeline.undo();
+        QCOMPARE(timeline.state().clips.size(), before);
+
+        // Charts: a bar per number, labels under them; a line as an open path.
+        const QString sales = dir.filePath("sales.tsv");
+        write(sales, "Month\tSales\nJan\t10\nFeb\t30\nMar\t20\nnote\tn/a\n");
+        const int bars = timeline.addDataChart(sales, 0, 1, false, 200);
+        QVERIFY(bars > 0);
+        QList<double> heights;
+        int labels = 0;
+        for (const Effect &e : timeline.state().find(bars)->effects) {
+            if (e.type == "shape")
+                heights << e.param("height", 0);
+            if (e.type == "text")
+                ++labels;
+        }
+        QCOMPARE(heights.size(), 3);
+        QCOMPARE(labels, 3);
+        QVERIFY(heights[1] > heights[2] && heights[2] > heights[0]); // 30 > 20 > 10
+        const int line = timeline.addDataChart(sales, 0, 1, true, 400);
+        const Effect *path = nullptr;
+        for (const Effect &e : timeline.state().find(line)->effects)
+            if (e.type == "shape")
+                path = &e;
+        QVERIFY(path && path->param("pathOpen", 0) == 1.0);
+        QCOMPARE(path->strings.value("path").toString().split(';').size(), 3);
+        const QImage drawn = Compositor::renderGraphic(timeline.state().find(line)->effects, 0, 0.25, QSize(1920, 1080));
+        QVERIFY(!drawn.isNull());
+
+        // 10000 rows: read and typed.
+        QString big = "Name,Value,Color\n";
+        for (int i = 0; i < 10000; ++i)
+            big += QString("Row %1,%2,#%3\n").arg(i).arg(i * 1.5).arg(i % 0xffffff, 6, 16, QChar('0'));
+        QElapsedTimer timer;
+        timer.start();
+        const datatemplate::Table large = datatemplate::parse(big, false);
+        qInfo() << "spreadsheet of 10000 rows parsed:" << timer.nsecsElapsed() / 1e6 << "ms";
+        QCOMPARE(large.rows.size(), 10000);
+        QCOMPARE(large.types, (QStringList{"text", "number", "color"}));
     }
 
     void videoClipLayerInGraphic()
