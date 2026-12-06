@@ -1,4 +1,7 @@
 #include "watchfolders.h"
+#include "parallel.h"
+#include <QCoreApplication>
+#include <QPointer>
 
 #include "apppaths.h"
 #include "exporter.h"
@@ -374,7 +377,7 @@ void WatchFolders::check()
     for (const QString &file : ready) {
         const Seen seen = m_waiting.take(file);
         if (const Folder *f = find(seen.folder); f && f->enabled)
-            queue(*f, file);
+            probeAndQueue(f->folder, file);
     }
     if (m_waiting.isEmpty())
         m_settle.stop();
@@ -382,10 +385,32 @@ void WatchFolders::check()
         emit activityChanged();
 }
 
+void WatchFolders::probeAndQueue(const QString &folderPath, const QString &file)
+{
+    markHandled(file);
+    // Probing reads the file (a network share, a big MXF): on a worker; the
+    // folder is looked up again when it's done (it may have been removed).
+    QPointer<WatchFolders> self(this);
+    ioPool()->start([self, folderPath, file] {
+        const MediaInfo info = MediaInfo::probe(file);
+        QMetaObject::invokeMethod(qApp, [self, folderPath, file, info] {
+            if (!self)
+                return;
+            if (const Folder *f = self->find(folderPath); f && f->enabled)
+                self->queueProbed(*f, file, info);
+        }, Qt::QueuedConnection);
+    });
+}
+
 bool WatchFolders::queue(const Folder &folder, const QString &file)
 {
     markHandled(file);
-    const MediaInfo info = MediaInfo::probe(file);
+    return queueProbed(folder, file, MediaInfo::probe(file));
+}
+
+bool WatchFolders::queueProbed(const Folder &folder, const QString &file, const MediaInfo &info)
+{
+    markHandled(file);
     const Exporter::Preset preset = Exporter::presetById(folder.presetId);
     auto fail = [&](const QString &message) {
         // Not handled after all: a file still locked by the app copying it

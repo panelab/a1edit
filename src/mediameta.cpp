@@ -1,4 +1,5 @@
 #include "mediameta.h"
+#include "ffmpeg.h"
 #include "parallel.h"
 #include <QElapsedTimer>
 #include <atomic>
@@ -6,6 +7,7 @@
 #include <QCryptographicHash>
 #include "colorlut.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -479,25 +481,54 @@ static QString findCaptions(const QString &path, bool *closed)
         const QString text = QString::fromUtf8(file.readAll());
         return suffix.compare("vtt", Qt::CaseInsensitive) == 0 ? vttToSrt(text) : text;
     }
-    // Ask ffprobe first what the file carries: the CEA-608 pass below
-    // decodes every frame of the video, minutes of CPU for a long 4K clip,
-    // so it runs only when the video stream says it has captions.
+    // What the file carries, read in-process (an ffprobe run per import
+    // before): the CEA-608 pass below decodes every frame of the video,
+    // minutes of CPU for a long 4K clip, so it runs only when the first
+    // frames carry caption data.
     bool hasSubtitles = false, hasClosedCaptions = false;
     {
-        QProcess probe;
-        probe.start("ffprobe", {"-v", "error", "-show_entries", "stream=codec_type,closed_captions", "-of", "csv=p=0", path});
-        if (!finished(probe, 15000)) {
-            probe.kill();
-            probe.waitForFinished(1000);
+        AVFormatContext *format = nullptr;
+        if (avformat_open_input(&format, path.toUtf8().constData(), nullptr, nullptr) < 0)
+            return {};
+        if (avformat_find_stream_info(format, nullptr) < 0) {
+            avformat_close_input(&format);
             return {};
         }
-        for (const QString &line : QString::fromUtf8(probe.readAllStandardOutput()).split('\n', Qt::SkipEmptyParts)) {
-            const QStringList fields = line.trimmed().split(',');
-            if (fields.value(0) == "subtitle")
+        int video = -1;
+        for (unsigned i = 0; i < format->nb_streams; ++i) {
+            const AVMediaType type = format->streams[i]->codecpar->codec_type;
+            if (type == AVMEDIA_TYPE_SUBTITLE)
                 hasSubtitles = true;
-            else if (fields.value(0) == "video" && fields.value(1) == "1")
-                hasClosedCaptions = true;
+            else if (type == AVMEDIA_TYPE_VIDEO && video < 0 && !(format->streams[i]->disposition & AV_DISPOSITION_ATTACHED_PIC))
+                video = int(i);
         }
+        // Closed captions ride in the video's frames (A53 side data): the
+        // first few dozen frames say whether there are any.
+        if (video >= 0) {
+            const AVCodecParameters *par = format->streams[video]->codecpar;
+            if (const AVCodec *codec = avcodec_find_decoder(par->codec_id)) {
+                AVCodecContext *context = avcodec_alloc_context3(codec);
+                if (context && avcodec_parameters_to_context(context, par) >= 0 && avcodec_open2(context, codec, nullptr) >= 0) {
+                    AVPacket *packet = av_packet_alloc();
+                    AVFrame *frame = av_frame_alloc();
+                    int frames = 0;
+                    while (!hasClosedCaptions && frames < 60 && av_read_frame(format, packet) >= 0) {
+                        if (packet->stream_index == video && avcodec_send_packet(context, packet) >= 0)
+                            while (avcodec_receive_frame(context, frame) >= 0) {
+                                ++frames;
+                                if (av_frame_get_side_data(frame, AV_FRAME_DATA_A53_CC))
+                                    hasClosedCaptions = true;
+                                av_frame_unref(frame);
+                            }
+                        av_packet_unref(packet);
+                    }
+                    av_frame_free(&frame);
+                    av_packet_free(&packet);
+                }
+                avcodec_free_context(&context);
+            }
+        }
+        avformat_close_input(&format);
     }
     QString text;
     // A text subtitle stream (mov_text, SubRip, WebVTT, ASS) in the file.
@@ -545,9 +576,25 @@ void MediaMetaService::bump()
 
 void MediaMetaService::imported(const QStringList &paths, bool writeId, bool includeCaptions)
 {
+    QPointer<MediaMetaService> self(this);
+    // WAV channel names (iXML) read now on a worker, not on the GUI thread
+    // the first time the Audio Channels dialog or the mixer asks.
+    for (const QString &path : paths) {
+        const QString suffix = QFileInfo(path).suffix().toLower();
+        if (suffix != "wav" && suffix != "bwf")
+            continue;
+        ioPool()->start([self, path] {
+            const QStringList names = mediameta::ixmlTrackNames(path);
+            QMetaObject::invokeMethod(qApp, [self, path, names] {
+                if (!self)
+                    return;
+                QMutexLocker lock(&self->m_mutex);
+                self->m_channelNames.insert(path, names);
+            }, Qt::QueuedConnection);
+        });
+    }
     if (!writeId && !includeCaptions)
         return;
-    QPointer<MediaMetaService> self(this);
     for (const QString &path : paths) {
         // ffprobe and ffmpeg runs: two at a time, on the pool for programs.
         processPool()->start([self, path, writeId, includeCaptions] {
@@ -559,7 +606,7 @@ void MediaMetaService::imported(const QStringList &paths, bool writeId, bool inc
             const QString srt = mediameta::captionsFor(path, &closed);
             if (srt.isEmpty())
                 return;
-            QMetaObject::invokeMethod(self, [self, path, srt, closed] {
+            QMetaObject::invokeMethod(qApp, [self, path, srt, closed] {
                 if (!self)
                     return;
                 {
