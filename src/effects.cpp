@@ -3148,7 +3148,8 @@ bool accelerated(const QString &type)
 {
     static const QSet<QString> cpuDrawn{"fractalNoise", "audiogram", "progressBar", "lightning", "particles"};
     const EffectDef *def = find(type);
-    return def && def->video && !def->intrinsic && !cpuDrawn.contains(type) && !bgremove::handles(type);
+    // OpenFX plug-ins render on the CPU (applyOpenFx), as the badges say.
+    return def && def->video && !def->intrinsic && !cpuDrawn.contains(type) && !bgremove::handles(type) && !type.startsWith(u"ofx:");
 }
 
 QVariantMap defForQml(const QString &type)

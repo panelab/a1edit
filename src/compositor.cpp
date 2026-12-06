@@ -800,6 +800,12 @@ static VideoDecoder *layerDecoder(const QString &path)
     // fifth emptied all four, so a graphic with five video layers reopened
     // every one of them every frame).
     thread_local std::vector<std::pair<QString, std::shared_ptr<VideoDecoder>>> decoders;
+    thread_local QHash<QString, qint64> failedAt; // files that didn't open: retried after a second
+    if (const auto failed = failedAt.constFind(path); failed != failedAt.constEnd()) {
+        if (QDateTime::currentMSecsSinceEpoch() - *failed < 1000)
+            return nullptr;
+        failedAt.erase(failed);
+    }
     auto it = std::find_if(decoders.begin(), decoders.end(), [&](const auto &d) { return d.first == path; });
     if (it == decoders.end()) {
         if (decoders.size() >= 8)
@@ -809,7 +815,15 @@ static VideoDecoder *layerDecoder(const QString &path)
         std::rotate(decoders.begin(), it, it + 1);
     }
     VideoDecoder *decoder = decoders.front().second.get();
-    return decoder->isOpen() ? decoder : nullptr;
+    if (decoder->isOpen())
+        return decoder;
+    // A file that didn't open (missing, still copying, relinked later) is
+    // tried again, at most once a second, instead of staying offline.
+    decoders.erase(decoders.begin());
+    failedAt.insert(path, QDateTime::currentMSecsSinceEpoch());
+    if (failedAt.size() > 64)
+        failedAt.clear();
+    return nullptr;
 }
 
 QImage layerVideoFrame(const QString &path, double seconds)
@@ -1986,7 +2000,7 @@ FrameLayers Compositor::layers(const SequenceSet &set, qint64 frame, double scal
                 // Animated captions change every frame; the key carries the
                 // frame only for them, so plain ones are still drawn once.
                 const bool moving = captionanim::animated(*caption, style);
-                const QString key = caption->text + QString::number(pixels.width()) + standard
+                const QString key = caption->text + QString::number(pixels.width()) + QLatin1Char('x') + QString::number(pixels.height()) + standard
                                     + QJsonDocument(captionStyleToJson(style)).toJson(QJsonDocument::Compact)
                                     + (moving ? QJsonDocument(captionToJson(*caption)).toJson(QJsonDocument::Compact)
                                                     + QString::number(frame - caption->start) : QString());
@@ -2234,6 +2248,9 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 // An adjustment layer re-renders everything below it with
                 // its own effects on top, at its opacity.
                 auto below = std::make_shared<FrameLayers>();
+                // Clear, not black: the copy of what's below is drawn over the
+                // frame, and an alpha export keeps its transparency.
+                below->transparent = true;
                 below->layers = out->layers;
                 below->width = state->width;
                 below->height = state->height;
@@ -2282,6 +2299,9 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 // Graphics count too.
                 QString timeKey = timed ? QString::number(time) : QString();
                 timeKey += QLatin1Char('|') + QString::number(effects::graphicsGeneration());
+                // Laid out for the sequence's frame (pinned layers): another
+                // frame size is another picture.
+                timeKey += QStringLiteral("|%1x%2").arg(state->width).arg(state->height);
                 for (const Effect &e : clip.effects)
                     if (e.type == "image" && (effects::isLayer(e.type)))
                         if (const QString file = e.strings.value("path").toString(); !file.isEmpty())
@@ -2320,6 +2340,10 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                     ok = false;
                 } else {
                     auto nested = std::make_shared<FrameLayers>();
+                    // Empty parts of a nest show what's under it (a nested
+                    // lower third over the shot), as the frame's own
+                    // background is added once, at the top.
+                    nested->transparent = true;
                     const qint64 innerFrame = inner->usToFrames(state->framesToUs(qint64(std::floor(pictureTime))));
                     // A multicam source shows only the clip's angle: its Nth video track.
                     int onlyTrack = -1;
@@ -4168,7 +4192,9 @@ static void processSource(QImage &image, const SourceParams &p, double pixelScal
         });
     }
     if (p.noise > 0) {
-        quint32 state = quint32(p.noiseSeed * 2654435761u) | 1u;
+        // The seed as an integer first: a float times 2654435761 overflows
+        // quint32 (undefined; arm64 saturated every seed to one pattern).
+        quint32 state = (quint32(std::max(0.0f, p.noiseSeed)) * 2654435761u) | 1u;
         auto next = [&state] {
             state ^= state << 13;
             state ^= state >> 17;
