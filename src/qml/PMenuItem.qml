@@ -43,17 +43,18 @@ MenuItem {
     // there only when a row of the menu can show a check or an icon, and
     // the arrow's column on every row once one row has a submenu, so a
     // long label never runs under it (as macOS lays out its menus).
-    readonly property real edge: 10
+    readonly property real edge: Style.menuLabelInset
+    readonly property real trail: Style.menuTrailInset
     readonly property bool checkColumn: menu && menu.hasChecks !== undefined ? menu.hasChecks : checkable && checked
     readonly property bool arrowColumn: menu && menu.hasSubmenus !== undefined ? menu.hasSubmenus : subMenu !== null
-    readonly property real labelX: checkColumn ? 26 : edge
-    implicitWidth: contentItem.implicitWidth + (arrowColumn && !shortcut ? 18 : 0) + edge
+    readonly property real labelX: checkColumn ? 28 : edge
+    implicitWidth: contentItem.implicitWidth + (arrowColumn && !shortcut ? 18 : 0) + trail
     // The font comes from the PMenu (Style.font at Style.body); setting it
     // again on every row relaid each row's texts at creation.
     arrow: Icon {
-        // Its glyph sits 4 px inside the icon, so its tip is `edge` from
-        // the highlight's right, as the label is from its left.
-        x: item.width - width - item.edge + 4
+        // Its glyph sits 4 px inside the icon, so its tip is `trail` from
+        // the highlight's right.
+        x: item.width - width - item.trail + 4
         anchors.verticalCenter: parent.verticalCenter
         visible: item.subMenu
         name: "chevronRight"
@@ -61,7 +62,7 @@ MenuItem {
         color: !item.enabled ? Style.menuDisabled : item.highlighted ? "white" : Style.menuSecondary
     }
     indicator: Icon {
-        x: 6
+        x: 9
         anchors.verticalCenter: parent.verticalCenter
         visible: item.checkable && item.checked
         name: item.bullet ? "dot" : "check"
@@ -91,7 +92,7 @@ MenuItem {
         // its labels whole.
         Text {
             visible: text !== ""
-            rightPadding: item.edge + (item.arrowColumn ? 18 : 0)
+            rightPadding: item.trail + (item.arrowColumn ? 18 : 0)
             text: item.shortcut
             font: item.font
             color: !item.enabled ? Style.menuDisabled : item.highlighted ? Qt.rgba(1, 1, 1, 0.85) : Style.menuSecondary
