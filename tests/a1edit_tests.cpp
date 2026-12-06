@@ -17482,6 +17482,34 @@ private slots:
 
     // ---- Keyboard presets -----------------------------------------------------------
 
+    void macDeleteKeyAnswersBackspace()
+    {
+        // A Mac's delete key sends Backspace: Shift+Delete (Ripple Delete)
+        // answers to Shift+delete there, unless that is bound elsewhere.
+        QTemporaryDir dir;
+        Keymap keymap(dir.path() + "/keyboard.json");
+        keymap.define("edit.rippleDelete", "Ripple Delete", "Edit", {"Shift+Del", "Alt+Backspace"});
+        keymap.define("edit.clear", "Clear", "Edit", {"Del", "Backspace"});
+        keymap.define("other.thing", "Other", "Edit", {"Ctrl+Backspace"});
+        keymap.define("other.forward", "Forward", "Edit", {"Ctrl+Del"});
+        auto ids = [&](const QString &sequence) {
+            QStringList out;
+            for (const QVariant &b : keymap.bindings())
+                if (b.toMap().value("sequence").toString() == sequence)
+                    out << b.toMap().value("id").toString();
+            return out;
+        };
+#ifdef Q_OS_MACOS
+        QCOMPARE(ids("Shift+Backspace"), QStringList{"edit.rippleDelete"});
+        QCOMPARE(keymap.commandFor("Shift+Backspace"), QString("edit.rippleDelete"));
+#else
+        QVERIFY(ids("Shift+Backspace").isEmpty());
+#endif
+        QCOMPARE(ids("Backspace"), QStringList{"edit.clear"}); // bound already: no twin
+        QCOMPARE(ids("Ctrl+Backspace"), QStringList{"other.thing"}); // taken: the forward key keeps its own
+        QCOMPARE(ids("Shift+Del"), QStringList{"edit.rippleDelete"});
+    }
+
     void keyboardPresetsSaveLoadExportImport()
     {
         QTemporaryDir dir;
