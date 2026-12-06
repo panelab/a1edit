@@ -14,13 +14,17 @@ Item {
     // The Pen tool's points so far, in the picture area's coordinates:
     // { x, y, hx, hy }, hx and hy the out handle a drag pulls.
     property var penPoints: []
+    onPenPointsChanged: if (!isSource) Ui.penDrawing = penPoints.length > 0
     property bool penDragging: false
     function cancelPen() { penPoints = []; penDragging = false }
-    // Closes the Pen's outline into a shape layer of the graphic (Path).
-    function finishPen() {
+    // The Pen's outline as a shape layer of the graphic (Path): closed when
+    // the first point was clicked again (`closed`), else an open path,
+    // stroked and unfilled (Enter or a double-click end it; two points
+    // make a straight line), as Premiere's Pen tool draws.
+    function finishPen(closed) {
         const pts = penPoints
         cancelPen()
-        if (pts.length < 2)
+        if (pts.length < 2 || (closed && pts.length < 3))
             return null
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
         for (const q of pts) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y) }
@@ -28,10 +32,11 @@ Item {
         const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
         const n = (v) => Math.round(v * 10000) / 10000
         const path = pts.map(q => [n((q.x - cx) / w), n((q.y - cy) / h), n(q.hx / w), n(q.hy / h)].join(",")).join(";")
-        return placeLayer("shape", { shape: "Path", path: path }, cx - w / 2, cy - h / 2, w, h)
+        return placeLayer("shape", { shape: "Path", path: path }, cx - w / 2, cy - h / 2, w, h,
+                          closed ? {} : { pathOpen: 1, fillOn: 0, strokeOn: 1 })
     }
     Connections { target: Ui; function onToolChanged() { if (Ui.tool !== "pen") monitor.cancelPen() } }
-    Shortcut { sequences: ["Return", "Enter"]; enabled: monitor.penPoints.length > 1; onActivated: monitor.finishPen() }
+    Shortcut { sequences: ["Return", "Enter"]; enabled: monitor.penPoints.length > 1; onActivated: monitor.finishPen(false) }
     Shortcut { sequence: "Escape"; enabled: monitor.penPoints.length > 0; onActivated: monitor.cancelPen() }
     function frameRectForTest() { return view.frameRect }
     // Source clip menu: Close shows the clip opened before; Close All empties it.
@@ -57,11 +62,11 @@ Item {
     }
     // Shape and Vertical Type tools: a layer at a point of the picture (and
     // a size, when dragged), in sequence pixels.
-    function placeLayer(type, strings, x, y, w, h) {
+    function placeLayer(type, strings, x, y, w, h, params) {
         const r = view.frameRect
         const sx = r.width / timeline.frameWidth, s = r.height / timeline.frameHeight
         const left = (x - r.x) / sx, top = (y - r.y) / s
-        const extra = {}
+        const extra = Object.assign({}, params || {})
         if (w > 0 && h > 0) {
             extra.width = Math.round(w / sx)
             extra.height = Math.round(h / s)
@@ -612,10 +617,18 @@ Item {
                         // Click the first point again to close the outline.
                         const pts = monitor.penPoints
                         if (pts.length > 2 && Math.hypot(event.x - pts[0].x, event.y - pts[0].y) <= 8) {
-                            monitor.finishPen()
+                            monitor.finishPen(true)
                             return
                         }
-                        monitor.penPoints = pts.concat([{ x: event.x, y: event.y, hx: 0, hy: 0 }])
+                        // Shift: a straight segment at 45 degree steps from the last point.
+                        let px = event.x, py = event.y
+                        if ((event.modifiers & Qt.ShiftModifier) && pts.length > 0) {
+                            const last = pts[pts.length - 1], dx = px - last.x, dy = py - last.y
+                            const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), len = Math.hypot(dx, dy)
+                            px = last.x + Math.cos(ang) * len
+                            py = last.y + Math.sin(ang) * len
+                        }
+                        monitor.penPoints = pts.concat([{ x: px, y: py, hx: 0, hy: 0 }])
                         monitor.penDragging = true
                         return
                     }
@@ -748,9 +761,10 @@ Item {
                 onDoubleClicked: (event) => {
                     // Double-click ends the Pen's outline.
                     if (Ui.tool === "pen" && !monitor.isSource) {
+                        // (The double-click's first click added a point: drop it.)
                         if (monitor.penPoints.length > 2) {
                             monitor.penPoints = monitor.penPoints.slice(0, -1)
-                            monitor.finishPen()
+                            monitor.finishPen(false)
                         }
                         return
                     }

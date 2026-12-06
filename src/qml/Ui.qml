@@ -147,6 +147,8 @@ QtObject {
     // Mask adjustments after tracking: false Frame (this frame's key), true
     // Clip (every key moves by the same amount).
     property bool maskClipLevel: false
+    // The Program Monitor's Pen has points down (it owns Enter and Escape).
+    property bool penDrawing: false
     function maskKey(slot, suffix) { return slot > 1 ? "mask" + slot + suffix : "mask" + suffix }
     readonly property int maxMasks: 4 // effects::kMaxMasks
     // The first mask number not in `used` (Timeline.masksOf), 0 when full.
