@@ -110,6 +110,12 @@ Rectangle {
                     selectByMouse: true
                     onAccepted: { visible = false; const m = label.modelData; timeline.editMarker(m.frame, m.frame, m.duration, text, m.comment, m.color) }
                     onActiveFocusChanged: if (!activeFocus) visible = false
+                    // Enter commits and Escape cancels the rename, ahead of the
+                    // app-wide Return (Render) and Escape (Deselect) shortcuts.
+                    Keys.onShortcutOverride: (event) => {
+                        if (event.key === Qt.Key_Escape || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                            event.accepted = true
+                    }
                     Keys.onEscapePressed: visible = false
                 }
                 MouseArea {

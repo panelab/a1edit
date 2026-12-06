@@ -25,6 +25,12 @@ TextInput {
         done()
     }
     onActiveFocusChanged: if (!activeFocus) text = Qt.binding(() => field.shown)
+    // Typing a timecode, Enter seeks and Escape leaves: claim them ahead of
+    // the app-wide Return (Render In to Out) and Escape (Deselect).
+    Keys.onShortcutOverride: (event) => {
+        if (event.key === Qt.Key_Escape || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+            event.accepted = true
+    }
     Keys.onEscapePressed: done()
 
     MouseArea {

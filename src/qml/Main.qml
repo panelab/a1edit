@@ -20,7 +20,7 @@ ApplicationWindow {
     font.pixelSize: Style.body
 
     property bool quitting: false
-    readonly property bool modalOpen: exportDialog.visible || (preferencesDialog && preferencesDialog.visible) || projectSettingsDialog.visible || (keyboardDialog && keyboardDialog.visible)
+    readonly property bool modalOpen: (exportDialog && exportDialog.visible) || (preferencesDialog && preferencesDialog.visible) || projectSettingsDialog.visible || (keyboardDialog && keyboardDialog.visible)
                                       || resetDialog.visible || (sequenceDialog && sequenceDialog.visible) || speedDialog.visible || audioGainDialog.visible
                                       || linkDialog.visible
                                       || prompt.visible || confirm.visible || markerDialog.visible || interpretDialog.visible
@@ -56,16 +56,16 @@ ApplicationWindow {
             }
         }
         if (mode === "import") {
-            if (exportDialog.opened)
+            if (exportDialog && exportDialog.opened)
                 exportDialog.close()
             win.showHome = false
             importMode = true
         } else if (mode === "export") {
             importMode = false
-            exportDialog.open()
+            win.exportDlg().open()
         } else {
             importMode = false
-            if (exportDialog.opened && !exporter.running)
+            if (exportDialog && exportDialog.opened && !exporter.running)
                 exportDialog.close()
         }
     }
@@ -131,8 +131,25 @@ ApplicationWindow {
         pendingPurpose = purpose
         nativeOpen.title = heading
         nativeOpen.fileMode = multiple ? FileDialog.OpenFiles : FileDialog.OpenFile
-        nativeOpen.nameFilters = [filterName + " (" + patterns.join(" ") + ")", qsTr("All files (*)")]
+        // Reassigning nameFilters makes the macOS panel recompute its allowed
+        // content types (a LaunchServices lookup per pattern), so only set them
+        // when the filter set actually changes between opens.
+        const filters = filterName + " (" + patterns.join(" ") + ")"
+        if (filters !== win.nativeOpenFilters) {
+            win.nativeOpenFilters = filters
+            nativeOpen.nameFilters = [filters, qsTr("All files (*)")]
+        }
+        // Imports reopen in the last folder imported from, not wherever the
+        // system panel last was (often a huge folder that's slow to list).
+        const remembered = win.isImportPurpose(purpose) ? (prefs.lastImportFolder || "") : ""
+        if (remembered.length > 0)
+            nativeOpen.currentFolder = "file://" + remembered
         nativeOpen.open()
+    }
+    property string nativeOpenFilters: ""
+    function isImportPurpose(purpose) {
+        return purpose === "import" || purpose === "importSequence" || purpose === "properties"
+            || purpose === "locate" || purpose === "attachProxy" || purpose.startsWith("ops:replaceFootage:")
     }
     function saveFile(purpose, heading, name, filterName, patterns) {
         if (picker) {
@@ -205,9 +222,9 @@ ApplicationWindow {
         else if (purpose === "srtExport")
             timeline.exportSrt(paths[0]) ? toast.show(qsTr("Saved %1").arg(paths[0].split("/").pop())) : toast.show(qsTr("Couldn't save the captions."))
         else if (purpose === "export")
-            exportDialog.outputPath = paths[0]
+            win.exportDlg().outputPath = paths[0]
         else if (purpose.startsWith("export:"))
-            exportDialog.picked(purpose.slice(7), paths)
+            win.exportDlg().picked(purpose.slice(7), paths)
         else if (purpose.startsWith("frame:"))
             exportFrameDialog.picked(paths)
         else if (purpose.startsWith("quick:"))
@@ -275,12 +292,20 @@ ApplicationWindow {
     }
     FileDialog {
         id: nativeOpen
-        onAccepted: win.picked(win.pendingPurpose, selectedFiles.map(u => decodeURIComponent(u.toString().replace(/^file:\/\//, ""))))
+        onAccepted: {
+            const paths = selectedFiles.map(u => decodeURIComponent(u.toString().replace(/^file:\/\//, "")))
+            if (win.isImportPurpose(win.pendingPurpose) && paths.length > 0)
+                prefs.set("lastImportFolder", paths[0].substring(0, paths[0].lastIndexOf("/")))
+            win.picked(win.pendingPurpose, paths)
+        }
     }
     FileDialog {
         id: nativeSave
         fileMode: FileDialog.SaveFile
         onAccepted: win.picked(win.pendingPurpose, [decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, ""))])
+        // Cancelling the Save dialog from Close > Save must not leave the app
+        // believing it's quitting: that would skip the next unsaved prompt.
+        onRejected: win.quitting = false
     }
     Connections {
         target: picker
@@ -301,7 +326,10 @@ ApplicationWindow {
                          "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "aif", "aiff", "wma", "caf", "bwf",
                          "dv", "m2t", "vob", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "heic", "heif",
                          "avif", "jxl", "tga", "ico", "a1edit", "braw", "r3d", "dng", "cine"])
-            list.push("*." + p, "*." + p.toUpperCase())
+            // macOS and Windows match patterns case-insensitively, so the
+            // UPPERCASE twins only double the per-file filter cost there; the
+            // GTK/portal dialogs on Linux are case-sensitive and need them.
+            Qt.platform.os === "linux" ? list.push("*." + p, "*." + p.toUpperCase()) : list.push("*." + p)
         return list
     }
     // File > Import Recent File keeps the last ten files imported.
@@ -687,7 +715,7 @@ ApplicationWindow {
             { id: "file.importSequence", label: qsTr("Import Image Sequence..."), category: qsTr("File"), keys: [],
               run: () => win.openFiles("importSequence", qsTr("Import Image Sequence"), false, qsTr("Numbered stills"), ["*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp", "*.webp", "*.exr", "*.dpx", "*.tga"]) },
             { id: "file.importFolder", label: qsTr("Import Folder…"), category: qsTr("File"), keys: ["Ctrl+Alt+I"], run: () => win.openFolder("importFolder", qsTr("Import a folder as a bin")) },
-            { id: "file.export", label: qsTr("Export Media…"), category: qsTr("File"), keys: ["Ctrl+M"], run: () => exportDialog.open() },
+            { id: "file.export", label: qsTr("Export Media…"), category: qsTr("File"), keys: ["Ctrl+M"], run: () => win.exportDlg().open() },
             { id: "file.exportFrame", label: qsTr("Export Frame…"), category: qsTr("File"), keys: ["Ctrl+Shift+E"], enabled: () => timeline.duration > 0,
               run: () => exportFrameDialog.openAt(program.position) },
             { id: "file.close", label: qsTr("Close"), category: qsTr("File"), keys: ["Ctrl+W"], run: () => win.closeActive() },
@@ -1714,7 +1742,7 @@ ApplicationWindow {
                                                                  : qsTr("Shift every caption by (frames, negative for earlier)"), "0",
                                     (text) => { const n = parseInt(text); if (!isNaN(n) && n !== 0) { const moved = timeline.shiftCaptions(Ui.pickedCaptions.length > 1 ? Ui.pickedCaptions : [], n); toast.show(qsTr("Shifted %n caption(s)", "", moved)) } }) },
             { id: "file.sendToEncoder", label: qsTr("Send to Media Encoder"), category: qsTr("File"), keys: ["Alt+Shift+M"], enabled: () => timeline.duration > 0,
-              run: () => { if (!exportDialog.visible) exportDialog.open(); exportDialog.sendToQueue(); toast.show(qsTr("Queued %1").arg(exportDialog.outputPath.split("/").pop())) } },
+              run: () => { const exportDialog = win.exportDlg(); if (!exportDialog.visible) exportDialog.open(); exportDialog.sendToQueue(); toast.show(qsTr("Queued %1").arg(exportDialog.outputPath.split("/").pop())) } },
             { id: "file.exportAle", label: qsTr("Avid Log Exchange…"), category: qsTr("File"), keys: [], enabled: () => timeline.duration > 0,
               run: () => win.saveFile("ale", qsTr("Export Avid Log Exchange"), timeline.activeName + ".ale", qsTr("Avid Log Exchange"), ["*.ale"]) },
             { id: "file.exportAaf", label: qsTr("AAF…"), category: qsTr("File"), keys: [], enabled: () => timeline.duration > 0,
@@ -1890,22 +1918,31 @@ ApplicationWindow {
         }
     }
 
-    // Live shortcuts, rebuilt whenever the keymap changes.
-    Instantiator {
+    // Live shortcuts. Keyed by command and key, so a keymap change only
+    // creates or removes the Shortcuts that changed instead of all ~700.
+    // Dialogs own the keyboard while they're open, and an open menu takes
+    // its arrows, Enter and Escape, as a native one does: one shared gate,
+    // so each Shortcut depends on a single property rather than four.
+    readonly property bool shortcutsLive: !win.modalOpen && Ui.openMenus === 0 && !Ui.colorLatched
+    KeyedListModel {
+        id: shortcutModel
+        keyProperty: "key"
         // panel.* keys belong to their panel, which matches them while it has focus.
         // Mouse buttons aren't key sequences: Keymap's filter runs those.
-        model: keymap.bindings.filter(b => !b.id.startsWith("panel.") && !/Mouse\d+$/.test(b.sequence))
+        values: { keymap.revision; return keymap.bindings.filter(b => !b.id.startsWith("panel.") && !/Mouse\d+$/.test(b.sequence))
+                                                         .map(b => ({ key: b.id + "\n" + b.sequence, id: b.id, sequence: b.sequence })) }
+    }
+    Instantiator {
+        model: shortcutModel
         delegate: Shortcut {
             required property var modelData
-            sequence: modelData.sequence
-            context: Qt.ApplicationShortcut
-            // Dialogs own the keyboard while they're open, and an open menu
-            // takes its arrows, Enter and Escape, as a native one does.
             // The Pen drawing in the Program Monitor owns Enter (end the
             // path) and Escape (drop it): two live shortcuts on one key fire
-            // neither.
-            enabled: !win.modalOpen && Ui.openMenus === 0 && !Ui.colorLatched
-                     && !(Ui.penDrawing && (modelData.sequence === "Return" || modelData.sequence === "Enter" || modelData.sequence === "Escape"))
+            // neither. Only those three keys read penDrawing.
+            readonly property bool penKey: modelData.sequence === "Return" || modelData.sequence === "Enter" || modelData.sequence === "Escape"
+            sequence: modelData.sequence
+            context: Qt.ApplicationShortcut
+            enabled: win.shortcutsLive && (!penKey || !Ui.penDrawing)
             onActivated: win.runShortcut(modelData.id, modelData.sequence)
         }
     }
@@ -2486,7 +2523,7 @@ ApplicationWindow {
                     model: { timeline.selection; const ids = ops.selectedMulticams(); return Math.max(4, ids.length > 0 ? clipOps.cameraCount(ids[0]) : 4) }
                     Cmd {
                         required property int index
-                        shortcut: { keymap.bindings; return index < 9 ? keymap.shortcutText("multicam.angle" + (index + 1)) : "" }
+                        shortcut: { keymap.revision; return index < 9 ? keymap.shortcutText("multicam.angle" + (index + 1)) : "" }
                         text: qsTr("Camera %1").arg(index + 1)
                         checkable: ops.selectedMulticams().length > 0
                         checked: { timeline.selection; if (!clipMenu.opened) return false; const ids = ops.selectedMulticams(); return ids.length > 0 && timeline.clip(ids[0]).angle === index }
@@ -2949,7 +2986,7 @@ ApplicationWindow {
             spacing: 2
             // No project on Home: nothing to switch, undo or export.
             visible: x > appMenuBar.width + 12 && !win.showHome
-            readonly property string mode: win.importMode ? "import" : exportDialog.opened ? "export" : Ui.workspaceMode === "color" ? "color" : "edit"
+            readonly property string mode: win.importMode ? "import" : exportDialog && exportDialog.opened ? "export" : Ui.workspaceMode === "color" ? "color" : "edit"
             Repeater {
                 model: [{ id: "import", label: qsTr("Import") }, { id: "edit", label: qsTr("Edit") }, { id: "color", label: qsTr("Color") },
                         { id: "export", label: qsTr("Export") }]
@@ -3069,7 +3106,7 @@ ApplicationWindow {
             IconButton { icon: "settings"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Preferences"); onClicked: win.dlg(preferencesLoader).open(0) }
             IconButton { icon: "help"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Keyboard Shortcuts"); onClicked: win.dlg(keyboardLoader).open() }
             IconButton { icon: "exportArrow"; implicitHeight: 20; implicitWidth: 22; iconSize: 11; tip: qsTr("Quick Export"); enabled: timeline.duration > 0; onClicked: quickExportDialog.openNow() }
-            IconButton { icon: "exportArrow"; implicitHeight: 20; iconSize: 11; text: qsTr("Export"); flat: false; tip: qsTr("Export Media (Ctrl+M)"); onClicked: exportDialog.open() }
+            IconButton { icon: "exportArrow"; implicitHeight: 20; iconSize: 11; text: qsTr("Export"); flat: false; tip: qsTr("Export Media (Ctrl+M)"); onClicked: win.exportDlg().open() }
         }
     }
 
@@ -3618,7 +3655,17 @@ ApplicationWindow {
         enabled: prefs.generalEventMessages
     }
 
-    ExportDialog { id: exportDialog }
+    // Export Media is made when first wanted: building it reads the
+    // exporter's presets and capabilities, which probe the encoders.
+    Loader { id: exportLoader; active: scripted; sourceComponent: Component { ExportDialog {} } }
+    readonly property var exportDialog: exportLoader.item
+    function exportDlg() { return dlg(exportLoader) }
+    // General > Import into project brings the finished file in, whether
+    // or not the Export dialog was ever opened.
+    Connections {
+        target: exporter
+        function onImportRequested(path) { mediaPool.importFiles([path], Ui.projectBin) }
+    }
     ExportFrameDialog { id: exportFrameDialog }
     QuickExportDialog { id: quickExportDialog }
     WatchFoldersDialog { id: watchFoldersDialog; objectName: "watchFoldersDialog" }

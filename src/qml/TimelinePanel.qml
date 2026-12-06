@@ -1823,13 +1823,21 @@ Item {
                         // The waveform in 256 px tiles: only the newest repaints as
                         // the take grows, so a long take costs no more a frame
                         // than a short one.
+                        // Only the tiles in view exist: a long take at a close
+                        // zoom is thousands of tiles, and every one repainted
+                        // on each zoom step. The window moves in whole tiles.
+                        readonly property int tileCount: Math.ceil(width / 256)
+                        readonly property int firstTile: Math.max(0, Math.floor((tl.viewLeft - x) / 256))
+                        readonly property int lastTile: Math.min(tileCount - 1, Math.floor((tl.viewRight - x) / 256))
                         Repeater {
-                            model: Math.ceil(liveTake.width / 256)
+                            model: liveTake.live ? Math.max(0, liveTake.lastTile - liveTake.firstTile + 1) : 0
                             Canvas {
                                 id: tile
                                 required property int index
-                                readonly property bool newest: index === Math.ceil(liveTake.width / 256) - 1
-                                x: index * 256
+                                readonly property int tileIndex: liveTake.firstTile + index
+                                readonly property bool newest: tileIndex === liveTake.tileCount - 1
+                                onTileIndexChanged: requestPaint()
+                                x: tileIndex * 256
                                 y: liveTake.header
                                 width: 256
                                 height: liveTake.height - liveTake.header
@@ -2573,7 +2581,12 @@ Item {
             text: qsTr("Ripple Delete")
             onTriggered: timeline.rippleDeleteGap(tl.menuTrack, tl.menuFrame)
         }
-        PMenuItem { text: qsTr("Paste"); enabled: timeline.hasClipboard(); onTriggered: timeline.paste(tl.menuFrame, false, prefs.timelinePasteToTargets !== false) }
+        PMenuItem {
+            text: qsTr("Paste")
+            // hasClipboard() has no change signal: re-read it each time the menu opens.
+            enabled: { laneMenu.opened; return timeline.hasClipboard() }
+            onTriggered: timeline.paste(tl.menuFrame, false, prefs.timelinePasteToTargets !== false)
+        }
         PMenuItem { text: qsTr("Add Marker"); onTriggered: timeline.addMarker(tl.menuFrame) }
         PMenuSeparator {}
         PMenuItem { command: "sequence.addVideoTrack" }

@@ -146,6 +146,7 @@ Column {
             text: qsTr("Export Alpha")
             // ProRes 4444 with its alpha channel, the background left clear.
             onClicked: {
+                const exportDialog = win.exportDlg()
                 exportDialog.open()
                 exportDialog.presetId = "prores_4444"
                 exportDialog.set("alpha", true)

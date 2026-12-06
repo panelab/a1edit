@@ -22055,6 +22055,39 @@ private slots:
         QVERIFY(!fresh.deletePreset(Keymap::defaultPresetName()));
     }
 
+    // Audit B: Keymap caches bindings/commands and looks sequences up in a
+    // hash; edits must still show at once, and the batched save must land.
+    void keymapCachedLookupsAndBatchedSave()
+    {
+        QTemporaryDir dir;
+        {
+            Keymap keymap(dir.path() + "/keyboard.json");
+            keymap.defineAll(QVariantList{QVariantMap{{"id", "edit.undo"}, {"label", "Undo"}, {"category", "Edit"}, {"keys", QStringList{"Ctrl+Z"}}},
+                                          QVariantMap{{"id", "tool.razor"}, {"label", "Razor"}, {"category", "Tools"}, {"keys", QStringList{"C"}}},
+                                          QVariantMap{{"id", "panel.project.find"}, {"label", "Find"}, {"category", "Project"}, {"keys", QStringList{"Ctrl+F"}}}});
+            QCOMPARE(keymap.commandFor("Ctrl+Z"), QString("edit.undo"));
+            const int before = keymap.revision();
+            QCOMPARE(keymap.bindings().size(), 3);
+            keymap.addKey("tool.razor", "Ctrl+Z");
+            QVERIFY(keymap.revision() > before);
+            QCOMPARE(keymap.commandFor("Ctrl+Z"), QString("tool.razor"));
+            QCOMPARE(keymap.prefixMap("panel.project.").value("Ctrl+F").toString(), QString("panel.project.find"));
+            QVERIFY(!keymap.prefixMap("panel.project.").contains("C"));
+            bool modified = false;
+            for (const QVariant &c : keymap.commands())
+                if (c.toMap().value("id") == "tool.razor")
+                    modified = c.toMap().value("modified").toBool();
+            QVERIFY(modified);
+            keymap.removeKey("tool.razor", "Ctrl+Z");
+            QVERIFY(keymap.commandFor("Ctrl+Z").isEmpty());
+            keymap.setKeys("tool.razor", {"B"});
+        } // the pending save is written when the keymap goes
+        Keymap again(dir.path() + "/keyboard.json");
+        again.define("tool.razor", "Razor", "Tools", {"C"});
+        QCOMPARE(again.keys("tool.razor"), QStringList{"B"});
+        QCOMPARE(again.commandFor("B"), QString("tool.razor"));
+    }
+
     void keyboardKysFiles()
     {
         QTemporaryDir dir;

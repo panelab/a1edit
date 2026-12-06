@@ -252,13 +252,7 @@ Item {
 
     // ---- Keyboard ----
     // The panel's own keys (panel.project.*), matched while it has focus.
-    readonly property var panelKeys: {
-        const map = {}
-        for (const b of keymap.bindings)
-            if (b.id.startsWith("panel.project."))
-                map[b.sequence] = b.id
-        return map
-    }
+    readonly property var panelKeys: { keymap.revision; return keymap.prefixMap("panel.project.") }
     function sequenceOf(event) {
         return keymap.sequenceFor(event.key === Qt.Key_Backtab ? Qt.Key_Tab : event.key,
                                   event.key === Qt.Key_Backtab ? (event.modifiers | Qt.ShiftModifier) : event.modifiers)

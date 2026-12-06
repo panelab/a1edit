@@ -43,7 +43,7 @@ Item {
     // key -> modifiers -> [{id, label, kind, sequence}]
     readonly property var index: {
         const map = {}
-        keymap.bindings // re-run when keys change
+        keymap.revision // re-run when keys change
         for (const c of keymap.commandList().filter(c => keymap.scopeOf(c.id) === "" || keymap.scopeOf(c.id) === panelScope))
             for (const sequence of c.keys) {
                 const p = parse(sequence)
