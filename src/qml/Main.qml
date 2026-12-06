@@ -20,8 +20,8 @@ ApplicationWindow {
     font.pixelSize: Style.body
 
     property bool quitting: false
-    readonly property bool modalOpen: exportDialog.visible || preferencesDialog.visible || projectSettingsDialog.visible || keyboardDialog.visible
-                                      || resetDialog.visible || sequenceDialog.visible || speedDialog.visible || audioGainDialog.visible
+    readonly property bool modalOpen: exportDialog.visible || (preferencesDialog && preferencesDialog.visible) || projectSettingsDialog.visible || (keyboardDialog && keyboardDialog.visible)
+                                      || resetDialog.visible || (sequenceDialog && sequenceDialog.visible) || speedDialog.visible || audioGainDialog.visible
                                       || linkDialog.visible
                                       || prompt.visible || confirm.visible || markerDialog.visible || interpretDialog.visible
                                       || buttonEditor.visible || addGuideDialog.visible
@@ -213,7 +213,7 @@ ApplicationWindow {
         else if (purpose.startsWith("quick:"))
             quickExportDialog.picked(paths)
         else if (purpose.startsWith("sequence:"))
-            sequenceDialog.picked(purpose.slice(9), paths)
+            win.dlg(sequenceLoader).picked(purpose.slice(9), paths)
         else if (purpose === "relink")
             project.relinkFromFolder(paths[0])
         else if (purpose === "locate")
@@ -668,7 +668,7 @@ ApplicationWindow {
         readonly property var list: [
             // File
             { id: "file.newProject", label: qsTr("New Project"), category: qsTr("File"), keys: ["Ctrl+Alt+N"], run: () => win.guardUnsaved(() => { project.newProject(); session.loadSource(""); win.showHome = false }) },
-            { id: "file.newSequence", label: qsTr("New Sequence…"), category: qsTr("File"), keys: ["Ctrl+N"], run: () => sequenceDialog.openNew() },
+            { id: "file.newSequence", label: qsTr("New Sequence…"), category: qsTr("File"), keys: ["Ctrl+N"], run: () => win.dlg(sequenceLoader).openNew() },
             // General > When Opening a Project: the Open dialog, or Home first.
             { id: "file.open", label: qsTr("Open Project…"), category: qsTr("File"), keys: ["Ctrl+O"],
               run: () => win.guardUnsaved(() => { if (prefs.generalOpenProject === "home" && !win.showHome) win.showHome = true
@@ -986,7 +986,7 @@ ApplicationWindow {
                   // Watched: saving in the other app updates the clip and the bin.
                   if (path) clipOps.editOriginal(path, "")
               } },
-            { id: "edit.keyboard", label: qsTr("Keyboard Shortcuts…"), category: qsTr("Edit"), keys: ["Ctrl+Alt+K"], run: () => keyboardDialog.open() },
+            { id: "edit.keyboard", label: qsTr("Keyboard Shortcuts…"), category: qsTr("Edit"), keys: ["Ctrl+Alt+K"], run: () => win.dlg(keyboardLoader).open() },
             { id: "captions.transcribe", label: qsTr("Transcribe Sequence"), category: qsTr("Captions"), keys: [],
               run: () => { const n = transcriber.transcribeSequence(); toast.show(transcriber.engine === "" ? qsTr("Install whisper.cpp or OpenAI Whisper to transcribe (Preferences > Media Analysis & Transcription).")
                                                                          : n > 0 ? qsTr("Transcribing %n file(s)…", "", n) : qsTr("Everything in the sequence is transcribed.")) } },
@@ -994,7 +994,7 @@ ApplicationWindow {
               run: () => createCaptionsDialog.openNew() },
             { id: "captions.alignScript", label: qsTr("Align Script…"), category: qsTr("Captions"), keys: [], run: () => alignScriptDialog.openNow() },
             { id: "file.projectSettings", label: qsTr("Project Settings…"), category: qsTr("File"), keys: [], run: () => projectSettingsDialog.open(0) },
-            { id: "edit.preferences", label: qsTr("Preferences…"), category: qsTr("Edit"), keys: ["Ctrl+,"], run: () => preferencesDialog.open(0) },
+            { id: "edit.preferences", label: qsTr("Preferences…"), category: qsTr("Edit"), keys: ["Ctrl+,"], run: () => win.dlg(preferencesLoader).open(0) },
             { id: "edit.reset", label: qsTr("Reset Options…"), category: qsTr("Edit"), keys: [], run: () => resetDialog.open() },
             // Clip
             { id: "clip.rename", label: qsTr("Rename…"), category: qsTr("Clip"), keys: [], enabled: () => timeline.selection.length > 0,
@@ -1188,7 +1188,7 @@ ApplicationWindow {
               run: () => { Ui.selectedMedia = timeline.clip(timeline.selection[0]).path; Ui.activePanel = "project" } },
             { id: "clip.proxy", label: qsTr("Create Proxies"), category: qsTr("Clip"), keys: [], run: () => proxies.create(timeline.selection.map(id => timeline.clipPath(id))) },
             // Sequence
-            { id: "sequence.settings", label: qsTr("Sequence Settings…"), category: qsTr("Sequence"), keys: [], run: () => sequenceDialog.openSettings() },
+            { id: "sequence.settings", label: qsTr("Sequence Settings…"), category: qsTr("Sequence"), keys: [], run: () => win.dlg(sequenceLoader).openSettings() },
             { id: "sequence.rename", label: qsTr("Rename Sequence…"), category: qsTr("Sequence"), keys: [],
               run: () => prompt.ask(qsTr("Rename Sequence"), timeline.activeName, (text) => timeline.renameSequence(timeline.activeSequence, text)) },
             { id: "sequence.duplicate", label: qsTr("Duplicate Sequence"), category: qsTr("Sequence"), keys: [], run: () => timeline.duplicateSequence(timeline.activeSequence) },
@@ -1760,7 +1760,7 @@ ApplicationWindow {
             ...screenCommands.list,
             ...collabCommands.list,
             // Help
-            { id: "help.shortcuts", label: qsTr("Keyboard"), category: qsTr("Help"), keys: ["?"], run: () => keyboardDialog.open() },
+            { id: "help.shortcuts", label: qsTr("Keyboard"), category: qsTr("Help"), keys: ["?"], run: () => win.dlg(keyboardLoader).open() },
             { id: "help.help", label: qsTr("A1Edit Help"), category: qsTr("Help"), keys: ["F1"], run: () => Qt.openUrlExternally("https://github.com/panelab/a1edit#readme") },
             { id: "help.about", label: qsTr("About A1Edit"), category: qsTr("Help"), keys: [], run: () => aboutDialog.open() },
             { id: "help.compatibility", label: qsTr("System Compatibility Report"), category: qsTr("Help"), keys: [], run: () => prefs.checkCompatibility(true) },
@@ -2328,7 +2328,7 @@ ApplicationWindow {
                     model: [qsTr("General…"), qsTr("Appearance…"), qsTr("Audio…"), qsTr("Audio Hardware…"), qsTr("Auto Save…"),
                             qsTr("Color…"), qsTr("Graphics…"), qsTr("Labels…"), qsTr("Media…"), qsTr("Media Analysis & Transcription…"),
                             qsTr("Media Cache…"), qsTr("Memory…"), qsTr("Playback…"), qsTr("Timeline…"), qsTr("Trim…")]
-                    PMenuItem { required property string modelData; required property int index; text: modelData; onTriggered: preferencesDialog.open(index) }
+                    PMenuItem { required property string modelData; required property int index; text: modelData; onTriggered: win.dlg(preferencesLoader).open(index) }
                 }
             }
             Cmd { command: "edit.reset" }
@@ -3029,8 +3029,8 @@ ApplicationWindow {
                 }
             }
             IconButton { icon: "maximize"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Maximize Video Output"); checked: videoOutput.shown; onClicked: commands.run("window.videoOutput") }
-            IconButton { icon: "settings"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Preferences"); onClicked: preferencesDialog.open(0) }
-            IconButton { icon: "help"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Keyboard Shortcuts"); onClicked: keyboardDialog.open() }
+            IconButton { icon: "settings"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Preferences"); onClicked: win.dlg(preferencesLoader).open(0) }
+            IconButton { icon: "help"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Keyboard Shortcuts"); onClicked: win.dlg(keyboardLoader).open() }
             IconButton { icon: "exportArrow"; implicitHeight: 20; implicitWidth: 22; iconSize: 11; tip: qsTr("Quick Export"); enabled: timeline.duration > 0; onClicked: quickExportDialog.openNow() }
             IconButton { icon: "exportArrow"; implicitHeight: 20; iconSize: 11; text: qsTr("Export"); flat: false; tip: qsTr("Export Media (Ctrl+M)"); onClicked: exportDialog.open() }
         }
@@ -3585,21 +3585,38 @@ ApplicationWindow {
     ExportFrameDialog { id: exportFrameDialog }
     QuickExportDialog { id: quickExportDialog }
     WatchFoldersDialog { id: watchFoldersDialog; objectName: "watchFoldersDialog" }
-    PreferencesDialog { id: preferencesDialog }
+    // The biggest dialogs (a seventh of the window's start between them)
+    // are made just after the first frame, in slices between frames, or at
+    // once when first wanted: win.dlg(loader) returns the dialog, finishing
+    // it if it's still being made. Scripted runs make them up front.
+    function dlg(loader) {
+        loader.asynchronous = false
+        loader.active = true
+        return loader.item
+    }
+    Loader { id: preferencesLoader; asynchronous: !scripted; active: scripted; sourceComponent: Component { PreferencesDialog {} } }
+    Loader { id: keyboardLoader; asynchronous: !scripted; active: scripted; sourceComponent: Component { KeyboardDialog {} } }
+    Loader { id: sequenceLoader; asynchronous: !scripted; active: scripted; sourceComponent: Component { SequenceDialog {} } }
+    readonly property var preferencesDialog: preferencesLoader.item
+    readonly property var keyboardDialog: keyboardLoader.item
+    readonly property var sequenceDialog: sequenceLoader.item
+    Timer {
+        interval: 300
+        running: true
+        onTriggered: { for (const l of [preferencesLoader, keyboardLoader, sequenceLoader]) l.active = true }
+    }
     ProjectSettingsDialog { id: projectSettingsDialog }
     MixerTracksDialog { id: mixerTracksDialog; objectName: "mixerTracksDialog" }
-    KeyboardDialog { id: keyboardDialog }
     Connections {
         target: Ui
         function onBindCommandRequested(command) {
-            keyboardDialog.open()
+            win.dlg(keyboardLoader).open()
             keyboardDialog.selectCommand(command)
         }
     }
     ResetDialog { id: resetDialog }
     property int resetAtLaunch: 0 // set by main.cpp: 1 Alt held, 2 Alt+Shift
     onResetAtLaunchChanged: if (resetAtLaunch > 0) Qt.callLater(() => resetDialog.openAtLaunch(resetAtLaunch === 2))
-    SequenceDialog { id: sequenceDialog }
     SpeedDialog { id: speedDialog }
     FrameHoldDialog { id: frameHoldDialog }
     FieldOptionsDialog { id: fieldOptionsDialog }

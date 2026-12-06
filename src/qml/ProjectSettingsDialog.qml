@@ -277,7 +277,7 @@ PDialog {
                     Hint {
                         text: qsTr("HDR Graphics White sets where sequence white sits when HDR media is converted to the Rec. 709 sequence. Viewer Gamma applies to the monitors while Preferences > Color > Display Color Management is on. Log media (detected from the file's transfer or camera tags) is converted from log to Rec. 709 when its option is on; Color Space Aware Effects apply exposure in linear light.")
                     }
-                    PButton { text: qsTr("Open Preferences > Color…"); onClicked: { dialog.close(); preferencesDialog.openNamed("Color") } }
+                    PButton { text: qsTr("Open Preferences > Color…"); onClicked: { dialog.close(); win.dlg(preferencesLoader).openNamed("Color") } }
                 }
 
                 ColumnLayout { // Scratch Disks
