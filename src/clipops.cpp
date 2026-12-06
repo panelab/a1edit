@@ -1,5 +1,7 @@
 #include "clipops.h"
 #include "audiosync.h"
+#include "parallel.h"
+#include <QSet>
 #include "psd.h"
 #include "mediaviews.h"
 #include <QUrl>
@@ -35,9 +37,12 @@ namespace {
 QList<int> toIds(const QVariantList &ids)
 {
     QList<int> out;
+    QSet<int> seen;
     for (const QVariant &v : ids)
-        if (const int id = v.toInt(); id > 0 && !out.contains(id))
+        if (const int id = v.toInt(); id > 0 && !seen.contains(id)) {
+            seen.insert(id);
             out.append(id);
+        }
     return out;
 }
 
@@ -714,7 +719,9 @@ bool ClipOps::bakeEffects(const Clip &stored, const QString &folder)
             effectJson.append(effectToJson(e));
     emit message(tr("Rendering %1 with its effects…").arg(QFileInfo(original).fileName()));
     QPointer<ClipOps> self(this);
-    QThread *thread = QThread::create([self, scene, last, first, output, original, clipId, offsetUs, effectJson] {
+    // Two renders at a time on the pool for long jobs (a thread each, all
+    // at once, competed with playback when many clips were picked).
+    processPool()->start([self, scene, last, first, output, original, clipId, offsetUs, effectJson] {
         QString error;
         const bool ok = Exporter::run(scene, 0, last - first, output, "prores", [](double) { return true; }, &error, false);
         QMetaObject::invokeMethod(qApp, [self, ok, error, output, original, clipId, offsetUs, effectJson] {
@@ -744,8 +751,6 @@ bool ClipOps::bakeEffects(const Clip &stored, const QString &folder)
             emit self->message(tr("Rendered and replaced %1").arg(QFileInfo(original).fileName()));
         }, Qt::QueuedConnection);
     });
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-    thread->start();
     return true;
 }
 

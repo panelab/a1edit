@@ -50,7 +50,10 @@ Pose poseOf(const TimelineState &state, const Clip &clip, double frame, int dept
 Delta delta(const TimelineState &state, const Clip &clip, double frame, int depth)
 {
     Delta d;
-    const int parentId = clip.item.value(parentKey()).toInt();
+    const auto parentIt = clip.item.constFind(parentKey());
+    if (parentIt == clip.item.constEnd())
+        return d; // most clips: one lookup, nothing converted
+    const int parentId = parentIt->toInt();
     if (parentId <= 0 || parentId == clip.id || depth > kMaxDepth)
         return d;
     const Clip *parent = state.find(parentId);

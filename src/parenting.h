@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QString>
+
 #include <QPointF>
 #include <QTransform>
 
@@ -15,8 +17,18 @@ struct TimelineState;
 // Transparent Video clip used only as a parent.
 namespace parenting {
 
-inline const char *parentKey() { return "parent"; }
-inline const char *restKey() { return "parentRest"; }
+// Made once: the render looks these up for every clip of every frame, and a
+// const char * key built a QString per lookup.
+inline const QString &parentKey()
+{
+    static const QString key = QStringLiteral("parent");
+    return key;
+}
+inline const QString &restKey()
+{
+    static const QString key = QStringLiteral("parentRest");
+    return key;
+}
 
 // Where a clip's own transform puts its pivot at sequence frame `frame`,
 // with its turn and scale, its parents included.

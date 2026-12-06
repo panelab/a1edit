@@ -86,7 +86,7 @@ class Timeline : public QAbstractListModel {
     // Every lit target cell: the primary target of each kind plus any
     // extra tracks lit with Ctrl-click or Ctrl-drag.
     Q_PROPERTY(QVariantList targetedTracks READ targetedTracksVariant NOTIFY targetsChanged)
-    Q_PROPERTY(bool linkedSelection READ linkedSelection WRITE setLinkedSelection NOTIFY selectionChanged)
+    Q_PROPERTY(bool linkedSelection READ linkedSelection WRITE setLinkedSelection NOTIFY linkedSelectionChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
     Q_PROPERTY(QString undoText READ undoText NOTIFY historyChanged)
@@ -1406,6 +1406,7 @@ signals:
     void maskTracked(int id, int frames);
     void loudnessMeasured(int id, double lufs);
     void loudnessMatched(int count);
+    void linkedSelectionChanged();
     // The first clip in an empty sequence differs from its settings (and
     // Preferences asks to be told): QML offers to change the sequence.
     void clipMismatch(const QString &name, int width, int height, int fpsNum, int fpsDen);

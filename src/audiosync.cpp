@@ -9,6 +9,25 @@
 
 namespace audiosync {
 
+void BlockReader::read(qint64 sample, int frames, float *out)
+{
+    if (frames <= 0)
+        return;
+    if (frames > m_window) {
+        m_decoder.read(sample, frames, out);
+        return;
+    }
+    if (m_start < 0 || sample < m_start || sample + frames > m_start + m_frames) {
+        // Walking backwards: the window ends at this read; else it starts here.
+        const bool back = m_start >= 0 && sample < m_start;
+        m_start = back ? std::max<qint64>(0, sample + frames - m_window) : sample;
+        m_frames = m_window;
+        m_buffer.assign(size_t(m_frames) * m_channels, 0.0f);
+        m_decoder.read(m_start, int(m_frames), m_buffer.data());
+    }
+    std::copy_n(m_buffer.data() + size_t(sample - m_start) * m_channels, size_t(frames) * m_channels, out);
+}
+
 QVector<float> envelope(const QString &path, qint64 startUs, int hops)
 {
     AudioDecoder decoder(path, 48000);

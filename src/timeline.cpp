@@ -526,7 +526,9 @@ QVariant Timeline::data(const QModelIndex &index, int role) const
         const Effect *effect = target.index >= 0 ? &clip.effects[target.index] : clip.effect(target.type);
         if (!effect)
             return {};
-        const Param param = effect->params.value(target.key);
+        static const Param none;
+        const auto found = effect->params.constFind(target.key);
+        const Param &param = found != effect->params.constEnd() ? *found : none;
         QVariantList keys;
         const bool speed = target.kind == QLatin1String("speed");
         const auto &k = param.keys;
@@ -581,7 +583,7 @@ QVariant Timeline::data(const QModelIndex &index, int role) const
             const int i = entryIndex(clip.sequenceId);
             return i >= 0 ? m_sequences[i].name : clip.name;
         }
-        return clip.path.isEmpty() ? clip.name : QFileInfo(clip.path).fileName();
+        return clip.path.isEmpty() ? clip.name : clip.path.mid(clip.path.lastIndexOf(u'/') + 1);
     // Audio: 1 mono, 2 stereo, 6 5.1; which source channels it plays; and
     // its Essential Sound type, for the waveform lanes and the clip's badge.
     case LayoutRole:
@@ -763,14 +765,17 @@ bool Timeline::samePlacement(const Clip &a, const Clip &b)
 // are placed against the clip's start, so they go along.
 QList<int> Timeline::movedRoles(const Clip &was, const Clip &now)
 {
+    // One compare with the placement masked out (the copy only bumps
+    // reference counts). Clip markers sit relative to the clip, so a move
+    // leaves them as they were; the band carries absolute key frames.
     Clip probe = was;
     probe.start = now.start;
-    if (probe == now)
-        return {StartRole, BandRole, ClipMarkersRole, InViewRole};
     probe.track = now.track;
-    if (probe == now)
-        return {StartRole, TrackRole, RowRole, BandRole, ClipMarkersRole, InViewRole};
-    return {};
+    if (!(probe == now))
+        return {};
+    if (was.track == now.track)
+        return {StartRole, BandRole, InViewRole};
+    return {StartRole, TrackRole, RowRole, BandRole, InViewRole};
 }
 
 void Timeline::applyState(int sequenceId, const TimelineState &incoming)
@@ -836,7 +841,12 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
         const Clip &updated = next.clips.at(sameRows ? row : nextRows.value(m_state.clips.at(row).id));
         if (!sameRows)
             present.insert(updated.id);
-        if (tracksDiffer) {
+        if (tracksDiffer && updated == m_state.clips.at(row)) {
+            // A track changed (mute, a height, a band choice) but not the
+            // clip: only what the track decides, its row and band, is read
+            // again, not every role of every clip delegate.
+            emit dataChanged(index(row), index(row), {RowRole, BandRole});
+        } else if (tracksDiffer) {
             m_state.clips[row] = updated;
             emit dataChanged(index(row), index(row));
         } else if (!(updated == m_state.clips.at(row))) {
@@ -861,9 +871,17 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
         endInsertRows();
     }
 
-    QVector<Clip> rows = m_state.clips;
-    m_state = next;
-    m_state.clips = rows;
+    if (sameRows) {
+        // Every row now equals next's, in its order: take next's clip list
+        // itself, which the undo command holds too (and the next edit's
+        // "before" will), instead of keeping a second copy of every clip
+        // per undo step.
+        m_state = next;
+    } else {
+        QVector<Clip> rows = m_state.clips;
+        m_state = next;
+        m_state.clips = rows;
+    }
     // Only the rows whose neighbour-dependent values changed.
     if (!placementChanged) {
         m_applying = false;
@@ -2281,7 +2299,7 @@ void Timeline::setLinkedSelection(bool on)
     if (m_linkedSelection == on)
         return;
     m_linkedSelection = on;
-    emit selectionChanged();
+    emit linkedSelectionChanged(); // the selection itself didn't change
 }
 
 QStringList Timeline::history() const
@@ -3417,9 +3435,20 @@ bool Timeline::splitAt(qint64 frame, bool allTracks)
     else
         // Without a selection only the targeted tracks are cut: Add Edit
         // used to cut every track, a voice-over's neighbours included.
-        for (const Clip &clip : m_state.clips)
-            if (allTracks || isTrackTargeted(clip.track))
-                ids.append(clip.id);
+        // Only clips under the frame (every clip of the targeted tracks
+        // went in before); each track's targeting asked once.
+        {
+            QHash<int, bool> targeted;
+            for (const Clip &clip : m_state.clips) {
+                if (clip.start >= frame || frame >= clip.end())
+                    continue;
+                auto it = targeted.constFind(clip.track);
+                if (it == targeted.constEnd())
+                    it = targeted.insert(clip.track, allTracks || isTrackTargeted(clip.track));
+                if (*it)
+                    ids.append(clip.id);
+            }
+        }
     return edit(tr("Add Edit"), [&](TimelineState &state) { state.split(ids, frame); });
 }
 
@@ -4787,10 +4816,12 @@ int Timeline::applyLoudnessMatch(const QHash<int, double> &measured, double targ
         emit message(tr("Nothing to match: the clips are silent."));
         return 0;
     }
+    int matched = 0;
     edit(tr("Match Loudness"), [&](TimelineState &state) {
         for (auto it = levels.begin(); it != levels.end(); ++it)
             if (Clip *clip = state.find(it.key()); clip && state.editable(clip->track))
                 if (Effect *volume = clip->effect("volume")) {
+                    ++matched;
                     Param &level = volume->params["level"];
                     // Keyframed volume keeps its shape, moved to the new level.
                     const double shift = it.value() - (level.animated() ? level.keys.first().value : level.value);
@@ -4799,8 +4830,11 @@ int Timeline::applyLoudnessMatch(const QHash<int, double> &measured, double targ
                     level.value = it.value();
                 }
     });
-    emit message(tr("Matched %n clip(s) to %1 LUFS.", "", int(levels.size())).arg(target, 0, 'f', 0));
-    return int(levels.size());
+    // Only what really changed (locked tracks and a read-only project don't).
+    if (m_readOnly)
+        matched = 0;
+    emit message(tr("Matched %n clip(s) to %1 LUFS.", "", matched).arg(target, 0, 'f', 0));
+    return matched;
 }
 
 struct RemixCut {
@@ -4956,10 +4990,11 @@ static QVector<QPair<qint64, qint64>> loudSpans(const Clip &clip, double fps, do
     const double threshold = std::pow(10.0, thresholdDb / 20);
     QVector<QPair<qint64, qint64>> spans;
     qint64 runStart = -1;
+    audiosync::BlockReader reader(decoder, 2);
     for (qint64 f = clip.start; f <= clip.end(); ++f) {
         bool loud = false;
         if (f < clip.end()) {
-            decoder.read(std::llround(clip.sourceAt(double(f)) / fps * 48000), perFrame, buffer.data());
+            reader.read(std::llround(clip.sourceAt(double(f)) / fps * 48000), perFrame, buffer.data());
             double sum = 0;
             for (float v : buffer)
                 sum += double(v) * v;
@@ -4992,11 +5027,12 @@ static QVector<float> clipLevels(const Clip &clip, double fps, qint64 from, qint
     const int out = decoder.outputChannels();
     const int perFrame = std::max(1, int(48000 / fps));
     std::vector<float> buffer(size_t(perFrame) * out);
+    audiosync::BlockReader reader(decoder, out);
     for (qint64 i = 0; i < count; ++i) {
         const qint64 f = from + i;
         if (f < clip.start || f >= clip.end())
             continue;
-        decoder.read(std::llround(clip.sourceAt(double(f)) / fps * 48000), perFrame, buffer.data());
+        reader.read(std::llround(clip.sourceAt(double(f)) / fps * 48000), perFrame, buffer.data());
         double sum = 0;
         for (int n = 0; n < perFrame; ++n) {
             const float *x = buffer.data() + size_t(n) * out;
@@ -5439,7 +5475,10 @@ void Timeline::measureForDuck(const QVector<Clip> &clips, double thresholdDb)
     m_measuringDuck = true;
     const double fps = m_state.fps();
     QPointer<Timeline> self(this);
-    QThread *worker = QThread::create([self, clips, thresholdDb, fps] {
+    // On the background pool (a thread of its own per pass before, which
+    // also outlived the app at quit).
+    backgroundPool()->start([self, clips, thresholdDb, fps] {
+        becomeBackgroundThread();
         for (const Clip &clip : clips) {
             QVector<QPair<qint64, qint64>> spans;
             for (const auto &span : loudSpans(clip, fps, thresholdDb))
@@ -5454,11 +5493,8 @@ void Timeline::measureForDuck(const QVector<Clip> &clips, double thresholdDb)
             // Draw the dips again now the loudness is known.
             self->m_forceDuck = true;
             self->edit(tr("Update Ducking"), [](TimelineState &) {}, QStringLiteral("autoDuck"));
-        });
+        }, Qt::QueuedConnection);
     });
-    QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
-    worker->setPriority(QThread::LowPriority);
-    worker->start();
 }
 
 namespace {
@@ -5819,9 +5855,21 @@ QVariantList Timeline::audioEffectCatalog() const
 
 void Timeline::setTrackHeights(int kind, int height)
 {
+    // Every height set, then one announcement (one per track rebuilt the
+    // track list and saved the view that many times).
+    height = height <= 0 ? 0 : std::clamp(height, 22, 400);
+    bool changed = false;
     for (int track = 0; track < m_state.tracks.size(); ++track)
-        if (kind == 2 || m_state.tracks[track].video == (kind == 0))
-            setTrackHeight(track, height);
+        if ((kind == 2 || m_state.tracks.at(track).video == (kind == 0)) && m_state.tracks.at(track).height != height) {
+            m_state.tracks[track].height = height;
+            changed = true;
+        }
+    if (!changed)
+        return;
+    if (const int index = entryIndex(m_active); index >= 0)
+        m_sequences[index].state.tracks = m_state.tracks;
+    emit tracksChanged();
+    emit viewEdited();
 }
 
 bool Timeline::setMasterVolume(double db)
@@ -6901,14 +6949,16 @@ int maskEffect(const Clip &clip, int effect)
 QVariantList Timeline::sharedProperties(const QVariantList &ids, qint64 frame) const
 {
     QVector<const Clip *> clips;
+    const auto lookup = m_state.finder(ids.size());
     for (const QVariant &id : ids)
-        if (const Clip *clip = m_state.find(id.toInt()))
+        if (const Clip *clip = lookup(id.toInt()))
             clips.append(clip);
     if (clips.isEmpty())
         return {};
     // Every kind any of them has (linked video and audio show both), in
     // order of first appearance; each covers the clips that have it.
     QStringList types;
+    QSet<QString> seenTypes;
     for (const Clip *clip : clips)
         for (const Effect &effect : clip->effects)
             // Every applied effect gets its card (Premiere 25.2); Lumetri's
@@ -6916,8 +6966,10 @@ QVariantList Timeline::sharedProperties(const QVariantList &ids, qint64 frame) c
             // show the first, as the shared edit targets it. (Unknown types
             // drop out below; the catalog search is linear, so it waits.)
             // Unassigned masks get mask cards of their own instead.
-            if (!types.contains(effect.type) && effect.type != QLatin1String("lumetri") && effect.type != QLatin1String("masks"))
+            if (effect.type != QLatin1String("lumetri") && effect.type != QLatin1String("masks") && !seenTypes.contains(effect.type)) {
+                seenTypes.insert(effect.type);
                 types.append(effect.type);
+            }
     // Crop always shows for video (Premiere 25's Properties): the first
     // change adds the Crop effect, so until then it reads as its defaults.
     if (std::any_of(clips.begin(), clips.end(), [](const Clip *c) { return c->video; }) && !types.contains("crop")) {
@@ -6971,10 +7023,12 @@ QVariantList Timeline::sharedProperties(const QVariantList &ids, qint64 frame) c
         if (!params.isEmpty())
             out.append(QVariantMap{{"type", type}, {"name", def->name}, {"video", def->video}, {"clips", int(having.size())}, {"params", params},
                                    {"applied", !def->intrinsic && !def->layer && type != "colorMode" && type != "crop"},
-                                   {"enabled", std::any_of(having.begin(), having.end(), [&](const Clip *c) {
-                                        const int i = firstEffect(*c, type);
-                                        return i < 0 || c->effects[i].enabled;
-                                    })}});
+                                   {"enabled", [&] {
+                                        for (int k = 0; k < having.size(); ++k)
+                                            if (indexOf[k] < 0 || having[k]->effects[indexOf[k]].enabled)
+                                                return true;
+                                        return false;
+                                    }()}});
     }
     return out;
 }
@@ -6997,7 +7051,12 @@ QVariantList Timeline::maskCards(int id, qint64 frame) const
         const EffectDef *def = effects::find(fx.type);
         for (int slot = 1; slot <= effects::kMaxMasks; ++slot) {
             const auto K = [slot](const char *suffix) { return effects::maskKey(slot, QLatin1StringView(suffix)); };
-            if (fx.param(K("Shape"), time) < 1)
+            // Masks past the first are stored only once made: most slots
+            // stop at one lookup.
+            const QString shapeKey = K("Shape");
+            if (slot > 1 && !fx.params.contains(shapeKey))
+                continue;
+            if (fx.param(shapeKey, time) < 1)
                 continue;
             const QString own = fx.strings.value(K("Name")).toString();
             out.append(QVariantMap{{"effect", i}, {"slot", slot},
@@ -8826,7 +8885,10 @@ Timeline::BandTarget Timeline::bandTarget(const Clip &clip) const
     // A parameter the clip picked (Show Clip Keyframes on its fx badge),
     // else the one its track picked for all its clips (the last effect of
     // that type that has it).
-    const QVariantMap picked = clip.item.value("bandParam").toMap();
+    // Most clips pick none: no map copy then (this runs per band read).
+    static const QString bandParamKey = QStringLiteral("bandParam");
+    const auto pickedIt = clip.item.constFind(bandParamKey);
+    const QVariantMap picked = pickedIt != clip.item.constEnd() ? pickedIt->toMap() : QVariantMap();
     int index = picked.value("index", -1).toInt();
     QString key = picked.value("key").toString();
     const QString &trackMode = m_state.validTrack(clip.track) ? m_state.tracks.at(clip.track).keyframes : QString();
@@ -8854,7 +8916,7 @@ Timeline::BandTarget Timeline::bandTarget(const Clip &clip) const
         // A wide range (Position, Rotation) would leave the line flat: the
         // band then spans the values in use, with room either side.
         if (hi - lo > 1000) {
-            const Param &param = effect.params.value(key);
+            const Param &param = *effect.params.constFind(key); // present: checked above
             double a = param.value, b = param.value;
             for (const Keyframe &k : param.keys) {
                 a = std::min(a, k.value);
@@ -9685,6 +9747,19 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
     };
     QVariantList effectList;
     int adjustmentAt = -1; // the Color Mode a colorMask belongs to
+    // Layers by uid, made on the first pin or text path that asks (a scan
+    // of every layer for each one that did).
+    QHash<QString, QList<int>> uids;
+    bool uidsMade = false;
+    const auto layersWithUid = [&](const QString &uid) -> QList<int> {
+        if (!uidsMade) {
+            for (int j = 0; j < clip->effects.size(); ++j)
+                if (const QString own = clip->effects[j].strings.value("uid").toString(); !own.isEmpty())
+                    uids[own].append(j);
+            uidsMade = true;
+        }
+        return uids.value(uid);
+    };
     for (int i = 0; i < clip->effects.size(); ++i) {
         const Effect &effect = clip->effects[i];
         const EffectDef *def = effects::find(effect.type);
@@ -9750,8 +9825,8 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
         const QString pinTo = effect.strings.value("pinTo").toString();
         if (def->layer && !pinTo.isEmpty()) {
             int target = pinTo == "frame" ? -1 : -2;
-            for (int j = 0; j < clip->effects.size() && target == -2; ++j)
-                if (j != i && clip->effects[j].strings.value("uid").toString() == pinTo)
+            for (const int j : layersWithUid(pinTo))
+                if (j != i && target == -2)
                     target = j;
             if (target != -2)
                 pin = {{"target", target}, {"edges", effect.strings.value("pinEdges").toString()}};
@@ -9759,8 +9834,8 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
         // Text on a Shape layer's path: that layer's index, -1 without one.
         int pathTarget = -1;
         if (const QString uid = effect.strings.value("textPathLayer").toString(); effect.type == "text" && !uid.isEmpty())
-            for (int j = 0; j < clip->effects.size() && pathTarget < 0; ++j)
-                if (clip->effects[j].type == "shape" && clip->effects[j].strings.value("uid").toString() == uid)
+            for (const int j : layersWithUid(uid))
+                if (clip->effects[j].type == "shape" && pathTarget < 0)
                     pathTarget = j;
         // A renamed instance (Lumetri's dropdown) shows its own name; a
         // Color panel Adjustment reads "Adjustment (Adjust 1)".
