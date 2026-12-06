@@ -656,6 +656,23 @@ double Timeline::rollSpeed(int id) const
     return travel > 0 ? distance / (travel / m_state.fps()) : 0;
 }
 
+QVariantMap Timeline::rollRange(int id, bool measure) const
+{
+    const Clip *clip = m_state.find(id);
+    const Effect *roll = clip ? clip->effect("roll") : nullptr;
+    if (!roll || !roll->enabled)
+        return {};
+    const qint64 start = clip->start + qint64(roll->param("preroll", 0));
+    const qint64 end = std::max(start + 1, clip->end() - 1 - qint64(roll->param("postroll", 0)));
+    QVariantMap out{{"start", start}, {"end", end}};
+    if (measure) {
+        const double distance = Compositor::rollDistance(*clip, 0, QSizeF(m_state.width, m_state.height));
+        const double frameSize = roll->param("crawl", 0) >= 0.5 ? m_state.width : m_state.height;
+        out.insert("view", distance > 0 ? std::clamp(frameSize / (distance + frameSize), 0.05, 1.0) : 1.0);
+    }
+    return out;
+}
+
 bool Timeline::setRollSpeed(int id, double pixelsPerSecond)
 {
     const Clip *clip = m_state.find(id);

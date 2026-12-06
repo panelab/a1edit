@@ -1783,6 +1783,67 @@ Item {
                 sourceComponent: Component { ZoomOverlay { picture: view } }
             }
 
+            // Credit roll Document View (Premiere 25): with a rolling title
+            // selected under the playhead, a scroll bar on the picture's
+            // right edge scrolls through the roll (dragging it moves the
+            // playhead along the roll's travel). The range is read when the
+            // selection or the timeline changes, not on every frame.
+            Item {
+                id: rollBar
+                objectName: "rollDocumentBar"
+                property int clipId: 0
+                property var range: ({})
+                // The thumb's share of the bar: measured (a text layout) when
+                // the pointer reaches the bar, -1 until then.
+                property real view: -1
+                function update() {
+                    const ids = monitor.isSource ? [] : timeline.selection.filter(id => timeline.clipKind(id) === "title")
+                    clipId = ids.length === 1 ? ids[0] : 0
+                    range = clipId ? timeline.rollRange(clipId) : ({})
+                    view = -1
+                }
+                function measure() {
+                    if (view < 0 && clipId)
+                        view = timeline.rollRange(clipId, true).view || 1
+                }
+                Connections { target: monitor.isSource ? null : timeline; function onSelectionChanged() { rollBar.update() } function onChanged() { rollBar.update() } }
+                Component.onCompleted: update()
+                readonly property bool inside: range.start !== undefined && program.position >= range.start - 1 && program.position <= range.end + 1
+                visible: !monitor.isSource && range.start !== undefined && inside
+                x: view.frameRect.x + view.frameRect.width - width - 4
+                y: view.frameRect.y + 4
+                width: 10
+                height: Math.max(40, view.frameRect.height - 8)
+                z: 44
+                readonly property real fraction: range.start !== undefined ? Math.max(0, Math.min(1, (program.position - range.start) / Math.max(1, range.end - range.start))) : 0
+                readonly property real thumbHeight: view > 0 ? Math.max(16, height * view) : 24
+                function seekTo(y) {
+                    const thumb = thumbHeight
+                    const f = Math.max(0, Math.min(1, (y - thumb / 2) / Math.max(1, height - thumb)))
+                    program.seek(Math.round(range.start + f * (range.end - range.start)))
+                }
+                Rectangle { anchors.fill: parent; radius: 5; color: Qt.rgba(0, 0, 0, 0.35) }
+                Rectangle {
+                    objectName: "rollDocumentThumb"
+                    x: 1
+                    width: parent.width - 2
+                    height: rollBar.thumbHeight
+                    y: (parent.height - height) * rollBar.fraction
+                    radius: 4
+                    color: rollArea.pressed ? Style.accent : Qt.rgba(1, 1, 1, 0.7)
+                }
+                MouseArea {
+                    id: rollArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    preventStealing: true
+                    onContainsMouseChanged: if (containsMouse) rollBar.measure()
+                    onPressed: (event) => { rollBar.measure(); rollBar.seekTo(event.y) }
+                    onPositionChanged: (event) => { if (pressed) rollBar.seekTo(event.y) }
+                }
+                PTip { visible: rollArea.containsMouse; text: qsTr("Scroll through the roll") }
+            }
+
             // The selected clip's Opacity mask: its outline, its points to
             // drag, its center to move it by; and Free Draw Bezier, where
             // clicks lay down a new path (click the first point, double-click

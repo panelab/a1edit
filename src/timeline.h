@@ -928,6 +928,13 @@ public:
     // the time between preroll and postroll), 0 without a roll; setting it
     // changes the graphic's length.
     Q_INVOKABLE double rollSpeed(int id) const;
+    // A credit roll's travel for the Program Monitor's Document View
+    // scroll bar: {start, end} (sequence frames between preroll and
+    // postroll) and, with `measure`, `view`: the share of the whole roll
+    // one frame shows (0..1). Measuring lays the text out (about 11 ms for
+    // 200 lines), so the bar asks for it only when the pointer reaches it.
+    // Empty without a roll.
+    Q_INVOKABLE QVariantMap rollRange(int id, bool measure = false) const;
     // Data-driven graphics (datatemplate.h). A spreadsheet's header, column
     // types and rows: {columns, types, rows, error}.
     Q_INVOKABLE QVariantMap readDataTable(const QString &path) const;

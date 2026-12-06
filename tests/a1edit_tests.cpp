@@ -8991,6 +8991,31 @@ private slots:
             t.propertiesKey({id}, 10);
         qInfo("propertiesKey with 3 masks: %.3f ms", timer.nsecsElapsed() / 1e6 / 100);
     }
+    void rollDocumentRange()
+    {
+        Timeline t;
+        t.setSequenceFormat(1920, 1080, 30, 1);
+        QString credits;
+        for (int i = 0; i < 200; ++i)
+            credits += QString("Name %1\n").arg(i);
+        const int id = t.addTitle(0, credits, 300);
+        QVERIFY(t.rollRange(id).isEmpty()); // no roll yet
+        QVERIFY(t.addEffect({id}, "roll"));
+        QElapsedTimer timer;
+        timer.start();
+        const QVariantMap r = t.rollRange(id, true);
+        const double measured = timer.nsecsElapsed() / 1e6;
+        timer.restart();
+        const QVariantMap quick = t.rollRange(id);
+        const double ms = timer.nsecsElapsed() / 1e6;
+        qInfo("rollRange, 200-line credits: %.3f ms (run on edits), %.2f ms measured (on hover only)", ms, measured);
+        QVERIFY(!quick.contains("view") && quick.value("end") == r.value("end"));
+        QVERIFY(r.value("start").toLongLong() >= 0 && r.value("end").toLongLong() <= 299);
+        QVERIFY(r.value("end").toLongLong() > r.value("start").toLongLong());
+        // 200 lines are many frames tall: one frame shows a small share.
+        QVERIFY(r.value("view").toDouble() > 0 && r.value("view").toDouble() < 0.3);
+        QVERIFY(ms < 1);
+    }
     void dspPiecesMeasureRight()
     {
         constexpr int rate = 48000, n = 4800; // 10 Hz bins; 3100 Hz makes 310 whole periods
