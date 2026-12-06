@@ -13306,8 +13306,11 @@ private slots:
             TimelineState state = TimelineState::makeDefault();
             state.width = W;
             state.height = H;
-            state.settings.workingColorSpace = working;
             state.place(MediaInfo::probe(media), -1, -1, 0, 0, 3, false, true, false);
+            // Set after placing: an HDR first clip switches a new Rec. 709
+            // sequence to Rec. 2100 (adoptFormat), and this wants the space
+            // as given, as a user who switched back would have it.
+            state.settings.workingColorSpace = working;
             const QString out = m_media.filePath(name);
             QString error;
             const bool ok = Exporter::run(single(state), 0, 6, out, "prores", [](double) { return true; }, &error, true, {}, renderer,
