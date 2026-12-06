@@ -23,6 +23,7 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <dxgi.h>
 #endif
 
 #ifdef Q_OS_MACOS
@@ -202,6 +203,40 @@ QVector<WindowInfo> windows()
     out.erase(std::remove_if(out.begin(), out.end(), [](const WindowInfo &w) { return w.rect.width() < 64 || w.rect.height() < 48; }),
               out.end());
     return out;
+}
+
+int dxgiOutput(const QRect &desktop, QRect *monitor)
+{
+#ifdef Q_OS_WIN
+    IDXGIFactory1 *factory = nullptr;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory))))
+        return -1;
+    IDXGIAdapter1 *adapter = nullptr;
+    int found = -1;
+    if (factory->EnumAdapters1(0, &adapter) == S_OK) {
+        IDXGIOutput *output = nullptr;
+        for (UINT i = 0; found < 0 && adapter->EnumOutputs(i, &output) != DXGI_ERROR_NOT_FOUND; ++i) {
+            DXGI_OUTPUT_DESC desc;
+            if (SUCCEEDED(output->GetDesc(&desc))) {
+                const RECT &r = desc.DesktopCoordinates;
+                const QRect rect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+                if (desc.AttachedToDesktop && rect.contains(desktop.center())) {
+                    found = int(i);
+                    if (monitor)
+                        *monitor = rect;
+                }
+            }
+            output->Release();
+        }
+        adapter->Release();
+    }
+    factory->Release();
+    return found;
+#else
+    Q_UNUSED(desktop);
+    Q_UNUSED(monitor);
+    return -1;
+#endif
 }
 
 WindowInfo window(const QString &id)

@@ -41,6 +41,10 @@ struct WindowInfo {
 // minimized or tiny ones. Empty where it can't list them (Wayland, macOS).
 QVector<WindowInfo> windows();
 WindowInfo window(const QString &id);
+// Windows (A1 138): the DXGI output of the default adapter (the one
+// ffmpeg's ddagrab opens) that shows the middle of this desktop
+// rectangle, with that output's rectangle; -1 where there's none.
+int dxgiOutput(const QRect &desktop, QRect *monitor = nullptr);
 // Bits: 1 left, 2 right, 4 middle. 0 where they can't be read.
 unsigned buttons();
 // Whether buttons() and KeyPoller work on this platform and session.

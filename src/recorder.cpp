@@ -346,7 +346,7 @@ QStringList Recorder::nativeArguments(const Options &o, const Files &files)
     auto input = [&](const QStringList &in) {
         // Test sources (lavfi) run at their own rate, as devices do, not as
         // fast as they can be made.
-        if (in.size() > 1 && in.at(1) == "lavfi")
+        if (in.size() > 3 && in.at(1) == "lavfi" && !in.at(3).startsWith("ddagrab"))
             args << "-re";
         args << "-thread_queue_size" << "1024" << in;
         return inputs++;
@@ -365,6 +365,15 @@ QStringList Recorder::nativeArguments(const Options &o, const Files &files)
     } else if (o.backend == "x11") {
         screen = input({"-f", "x11grab", "-framerate", fps, "-draw_mouse", cursor, "-video_size", size, "-i",
                         QString("%1+%2,%3").arg(o.display.isEmpty() ? QString(":0") : o.display).arg(r.x()).arg(r.y())});
+    } else if (o.backend == "windows" && o.ddaOutput >= 0 && o.monitor.contains(r)) {
+        // Desktop Duplication: the GPU hands over changed frames, a few
+        // percent of a core where gdigrab copies the whole desktop through
+        // GDI each frame. Offsets are within its monitor.
+        screen = input({"-f", "lavfi", "-i",
+                        QString("ddagrab=output_idx=%1:framerate=%2:draw_mouse=%3:video_size=%4:offset_x=%5:offset_y=%6")
+                            .arg(o.ddaOutput).arg(fps, cursor == "1" ? "1" : "0", size)
+                            .arg(r.x() - o.monitor.x()).arg(r.y() - o.monitor.y())});
+        crop = "hwdownload,format=bgra,";
     } else if (o.backend == "windows") {
         screen = input({"-f", "gdigrab", "-framerate", fps, "-draw_mouse", cursor, "-offset_x", QString::number(r.x()),
                         "-offset_y", QString::number(r.y()), "-video_size", size, "-i", "desktop"});
@@ -411,6 +420,11 @@ QStringList Recorder::nativeArguments(const Options &o, const Files &files)
     if (sys >= 0)
         args << "-map" << QString("%1:a").arg(sys) << audio << files.system;
     return args;
+}
+
+bool Recorder::hasDdagrab(const QString &help)
+{
+    return help.contains("output_idx") && !help.contains("Unknown filter");
 }
 
 QString Recorder::defaultBackend(const QString &platform)
@@ -750,8 +764,18 @@ void Recorder::prepare()
             return;
         m_warm = new QProcess(this);
         m_warm->setProcessChannelMode(QProcess::MergedChannels);
+        // Then whether this ffmpeg has Desktop Duplication (ddagrab, 6.0
+        // and later, with D3D11). The same process object runs both, so a
+        // countdown waiting on it waits for both.
         connect(m_warm, &QProcess::finished, this, [this] {
-            parseDshowDevices(QString::fromLocal8Bit(m_warm->readAll()), &m_dshowVideo, &m_dshowAudio);
+            const QString out = QString::fromLocal8Bit(m_warm->readAll());
+            if (!m_ddaChecked) {
+                m_ddaChecked = true;
+                parseDshowDevices(out, &m_dshowVideo, &m_dshowAudio);
+                m_warm->start("ffmpeg", {"-hide_banner", "-h", "filter=ddagrab"});
+            } else {
+                m_ddagrab = hasDdagrab(out);
+            }
         });
         m_warm->start("ffmpeg", {"-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"});
         return;
@@ -861,6 +885,10 @@ void Recorder::beginSegment()
 void Recorder::startNativeSegment()
 {
     if (m_segments.isEmpty() && m_options.backend == "windows" && !m_options.testSource) {
+        // The screen through Desktop Duplication where it can be.
+        m_options.ddaOutput = m_ddagrab && !m_ddaFailed && m_options.window.isEmpty() && qEnvironmentVariableIsEmpty("A1EDIT_GDIGRAB")
+                                  ? recinput::dxgiOutput(m_screenNative, &m_options.monitor)
+                                  : -1;
         // Devices that aren't there are left out of the take.
         m_options.videoDevice = m_dshowVideo;
         m_options.audioDevice = m_dshowAudio;
@@ -891,6 +919,27 @@ void Recorder::startNativeSegment()
         // Ending on its own (a device went away, the grab failed): keep
         // what was recorded and say why.
         if (m_state == "recording" && ffmpeg == m_ffmpeg) {
+            // Desktop Duplication refused at the start (a remote session,
+            // a GPU without it): the take starts over with GDI, for good.
+            if (code != 0 && m_options.ddaOutput >= 0 && m_segments.size() == 1 && m_segmentClock.isValid()
+                && m_segmentClock.elapsed() < 5000) {
+                qWarning("ddagrab failed, recording with gdigrab: %s", ffmpeg->readAllStandardError().constData());
+                m_ddaFailed = true;
+                m_options.ddaOutput = -1;
+                const Files dropped = m_segments.takeLast();
+                for (const QString &f : {dropped.screen, dropped.webcam, dropped.microphone, dropped.system})
+                    if (!f.isEmpty())
+                        QFile::remove(f);
+                m_cursorTimer.stop();
+                stopInput();
+                m_keys.reset();
+                m_segmentClock.invalidate();
+                m_sidecar = {};
+                m_ffmpeg = nullptr;
+                ffmpeg->deleteLater();
+                startNativeSegment();
+                return;
+            }
             if (code != 0)
                 m_error = QString::fromLocal8Bit(ffmpeg->readAllStandardError()).trimmed();
             stop();
