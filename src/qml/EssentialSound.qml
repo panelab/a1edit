@@ -149,17 +149,53 @@ Item {
         return v
     }
     // Enhance Speech: noise, room and rumble out, voice evened and brought
-    // forward, all from one Mix Amount (0-10).
+    // forward, from Enhancement (0-10, Premiere's Mix Amount), with its own
+    // Reverb Reduction (0-10) and Dialogue Volume (dB), as Premiere 27's
+    // Enhance Audio has. They live in the clip's effects, so an enhanced
+    // clip picked later shows its settings and stays editable.
     property real enhanceMix: 7
+    property real enhanceReverb: 5.4
+    property real enhanceVolume: 0
     readonly property bool enhanced: has("denoise") && has("dereverb") && has("highpass") && has("compressor") && has("eq")
-    function enhance(mix) {
+    // What the controls show: the enhanced clip's own settings, read back.
+    readonly property real shownMix: enhanced ? Math.max(0, Math.min(10, Math.round((value("denoise", "amount", 62) - 20) / 6 * 10) / 10)) : enhanceMix
+    readonly property real shownReverb: enhanced ? Math.round(value("dereverb", "amount", 54) / 10 * 10) / 10 : enhanceReverb
+    readonly property real shownVolume: enhanced ? Math.round((value("compressor", "makeup", 0) - Math.round(2 + 4 * shownMix / 10)) * 10) / 10 : enhanceVolume
+    function enhance(mix, reverb, volume) {
         const m = Math.max(0, Math.min(10, mix)) / 10
+        const r = reverb === undefined ? 1.5 + 5.5 * m : Math.max(0, Math.min(10, reverb))
+        const v = volume === undefined ? 0 : Math.max(-12, Math.min(12, volume))
+        enhanceMix = mix
+        enhanceReverb = r
+        enhanceVolume = v
         set("denoise", { amount: Math.round(20 + 60 * m) })
-        set("dereverb", { amount: Math.round(15 + 55 * m) })
+        set("dereverb", { amount: Math.round(r * 10) })
         set("highpass", { cutoff: Math.round(60 + 40 * m) })
-        set("compressor", { threshold: Math.round(-14 - 12 * m), ratio: Math.round((2 + 2 * m) * 10) / 10, makeup: Math.round(2 + 4 * m) })
+        set("compressor", { threshold: Math.round(-14 - 12 * m), ratio: Math.round((2 + 2 * m) * 10) / 10, makeup: Math.round(2 + 4 * m) + v })
         set("eq", { low: -Math.round(2 * m * 10) / 10, lowFrequency: 150, mid: Math.round(3 * m * 10) / 10, midFrequency: 3000, midQ: 1,
                     high: Math.round(1.5 * m * 10) / 10, highFrequency: 8000 })
+    }
+    // One Enhance Speech slider: label, slider, value.
+    component EnhanceRow: RowLayout {
+        id: enhanceRow
+        property string label
+        property real from: 0
+        property real to: 10
+        property real shown: 0
+        property string text
+        signal movedTo(real value)
+        x: 12
+        width: parent ? parent.width - 24 : 0
+        height: 26
+        spacing: 8
+        Text { Layout.preferredWidth: 96; text: enhanceRow.label; color: Style.text; font.pixelSize: Style.body; elide: Text.ElideRight }
+        PSlider {
+            Layout.fillWidth: true
+            from: enhanceRow.from; to: enhanceRow.to
+            value: enhanceRow.shown
+            onMoved: enhanceRow.movedTo(Math.round(value * 10) / 10)
+        }
+        Text { Layout.preferredWidth: 48; text: enhanceRow.text; color: Style.accent; font.pixelSize: Style.small; horizontalAlignment: Text.AlignRight }
     }
     function unenhance() {
         for (const type of ["denoise", "dereverb", "highpass", "compressor", "eq"])
@@ -389,17 +425,33 @@ Item {
                         text: panel.enhanced ? qsTr("Enhanced") : qsTr("Enhance")
                         primary: panel.enhanced
                         compact: true
-                        onClicked: panel.enhanced ? panel.unenhance() : panel.enhance(panel.enhanceMix)
+                        onClicked: panel.enhanced ? panel.unenhance() : panel.enhance(panel.enhanceMix, panel.enhanceReverb, panel.enhanceVolume)
                     }
-                    Text { text: qsTr("Mix Amount"); color: Style.text; font.pixelSize: Style.body }
-                    PSlider {
-                        objectName: "enhanceMix"
-                        Layout.fillWidth: true
-                        from: 0; to: 10
-                        value: panel.enhanceMix
-                        onMoved: { panel.enhanceMix = Math.round(value * 10) / 10; if (panel.enhanced) panel.enhance(panel.enhanceMix) }
-                    }
-                    Text { Layout.preferredWidth: 28; text: panel.enhanceMix.toFixed(1); color: Style.accent; font.pixelSize: Style.small; horizontalAlignment: Text.AlignRight }
+                    Item { Layout.fillWidth: true }
+                }
+                EnhanceRow {
+                    objectName: "enhanceMix"
+                    label: qsTr("Enhancement")
+                    from: 0; to: 10
+                    shown: panel.shownMix
+                    text: shown.toFixed(1)
+                    onMovedTo: (v) => { panel.enhanceMix = v; if (panel.enhanced) panel.enhance(v, panel.shownReverb, panel.shownVolume) }
+                }
+                EnhanceRow {
+                    objectName: "enhanceReverb"
+                    label: qsTr("Reduce Reverb")
+                    from: 0; to: 10
+                    shown: panel.shownReverb
+                    text: shown.toFixed(1)
+                    onMovedTo: (v) => { panel.enhanceReverb = v; if (panel.enhanced) panel.enhance(panel.shownMix, v, panel.shownVolume) }
+                }
+                EnhanceRow {
+                    objectName: "enhanceVolume"
+                    label: qsTr("Dialogue Volume")
+                    from: -12; to: 12
+                    shown: panel.shownVolume
+                    text: (shown > 0 ? "+" : "") + shown.toFixed(1) + " dB"
+                    onMovedTo: (v) => { panel.enhanceVolume = v; if (panel.enhanced) panel.enhance(panel.shownMix, panel.shownReverb, v) }
                 }
             }
 

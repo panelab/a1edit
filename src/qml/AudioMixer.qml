@@ -1121,7 +1121,17 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: 26
                     compact: true
-                    text: qsTr("Routing…")
+                    // Direct Output Assignment: the mapping itself as the
+                    // label (each source channel's output), the matrix on click.
+                    readonly property var shortNames: mixer.mixChannels === 6 ? ["L", "R", "C", "LFE", "Ls", "Rs"]
+                                                      : Array.from({ length: mixer.mixChannels }, (_, i) => String(i + 1))
+                    readonly property var routes: {
+                        const list = (strip.trackInfo.routes || []).slice()
+                        for (let i = list.length; i < mixer.mixChannels; ++i)
+                            list.push(i)
+                        return list
+                    }
+                    text: routes.map(r => r < 0 ? "–" : (shortNames[r] || "?")).join(" ")
                     onClicked: routingPopup.openFor(strip.trackIndex, strip.trackInfo)
                 }
             }

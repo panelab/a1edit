@@ -131,6 +131,15 @@ void Session::loadSource(const QString &path)
     emit sourceMarksChanged();
 }
 
+void Session::loadSourceSection(const QString &path, qint64 inUs, qint64 outUs)
+{
+    if (path.isEmpty() || path.startsWith("sequence://"))
+        return loadSource(path);
+    // Marks first: loading puts the playhead at In.
+    m_pool->setMarks(path, inUs, outUs > inUs ? outUs : -1);
+    loadSource(path);
+}
+
 void Session::sourceGrew(const QString &path, bool resume)
 {
     if (path != m_sourcePath)

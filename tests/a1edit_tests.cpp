@@ -100,6 +100,8 @@
 #include "session.h"
 #include "remix.h"
 #include "sequenceindex.h"
+#include "projectlock.h"
+#include <QSysInfo>
 #include "screenfx.h"
 #include "screentools.h"
 #include "recorder.h"
@@ -2612,6 +2614,100 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(notes.current().size(), 2);
     }
 
+    // Convert Project to Production copies the saved project into a new
+    // production folder and opens it there; Search finds the other
+    // projects' sequences and media (the open one's are left to the rest
+    // of the Search panel), re-reading a project only when it changes.
+    // File > New > Photoshop File: a blank transparent PSD the sequence's
+    // size that our layered reader and FFmpeg both open, small on disk.
+    void newPhotoshopFileIsAReadablePsd()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("Sequence 01.psd");
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(psd::writeBlank(path, QSize(3840, 2160), "Layer 1"));
+        const double ms = timer.nsecsElapsed() / 1e6;
+        qInfo("blank 4K PSD: %.1f ms, %lld KB", ms, QFileInfo(path).size() / 1024);
+        QVERIFY(QFileInfo(path).size() < 2 * 1024 * 1024); // raw would be 66 MB
+        const psd::Document doc = psd::read(path);
+        QVERIFY2(doc.valid, qPrintable(doc.error));
+        QCOMPARE(doc.size, QSize(3840, 2160));
+        QCOMPARE(doc.layers.size(), 1);
+        QCOMPARE(doc.layers[0].name, QStringLiteral("Layer 1"));
+        QCOMPARE(qAlpha(doc.layers[0].image.pixel(100, 100)), 0);
+        const QVariantMap probed = MediaPool::probe(path);
+        QVERIFY(probed.value("valid").toBool());
+        QCOMPARE(probed.value("mediaWidth").toInt(), 3840);
+        QString error;
+        QVERIFY(!psd::writeBlank(dir.filePath("x.psd"), QSize(0, 10), "L", &error));
+        QVERIFY(!error.isEmpty());
+    }
+
+    void productionConvertAndSearch()
+    {
+        QTemporaryDir dir;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.filePath("state"));
+        Production production(&project, &timeline, &pool);
+        QVERIFY(production.convertProject(dir.path(), "Nope").isEmpty()); // not saved yet
+        const QString original = dir.filePath("Pilot.a1edit");
+        QVERIFY(project.save(original));
+        const QString folder = production.convertProject(dir.path(), "Pilot Show");
+        QVERIFY(Production::isProduction(folder));
+        QVERIFY(production.active());
+        QVERIFY(project.path().startsWith(folder));
+        QCOMPARE(QFileInfo(project.path()).completeBaseName(), QStringLiteral("Pilot"));
+        QVERIFY(QFileInfo::exists(original)); // the original stays
+
+        TimelineState state = TimelineState::makeDefault();
+        state.place(fakeMedia("/m/interview-cam-a.mp4", 3), -1, -1, 0, 0, 3, false);
+        Project::Document episode;
+        episode.media = {"/m/interview-cam-a.mp4", "/m/broll.mp4"};
+        episode.sequences = {{1, "Interview Cut", state}};
+        episode.active = 1;
+        episode.open = {1};
+        QString error;
+        const QString other = QDir(folder).filePath("Episode 2.a1edit");
+        QVERIFY(Project::writeFile(other, episode, &error));
+        production.refresh();
+        QVariantList hits = production.search("interview", 10);
+        QCOMPARE(hits.size(), 2);
+        QCOMPARE(hits[0].toMap().value("kind").toString(), QStringLiteral("sequence"));
+        QCOMPARE(hits[0].toMap().value("project").toString(), QStringLiteral("Episode 2"));
+        QCOMPARE(hits[1].toMap().value("path").toString(), QStringLiteral("/m/interview-cam-a.mp4"));
+        QCOMPARE(production.search("interview", 1).size(), 1);
+        QVERIFY(production.search("pilot", 10).isEmpty()); // the open project isn't searched here
+
+        // A change to the other project is seen.
+        QTest::qWait(1100);
+        episode.media.append("/m/interview-cam-b.mp4");
+        QVERIFY(Project::writeFile(other, episode, &error));
+        production.refresh();
+        QCOMPARE(production.search("cam-b", 10).size(), 1);
+
+        // Cost: 20 projects of 200 media each, searched as typed.
+        for (int p = 0; p < 20; ++p) {
+            Project::Document doc;
+            for (int m = 0; m < 200; ++m)
+                doc.media.append(QString("/m/p%1/clip-%2.mov").arg(p).arg(m));
+            doc.sequences = {{1, QString("Reel %1").arg(p), TimelineState::makeDefault()}};
+            doc.active = 1;
+            doc.open = {1};
+            QVERIFY(Project::writeFile(QDir(folder).filePath(QString("Reel %1.a1edit").arg(p)), doc, &error));
+        }
+        production.refresh();
+        production.search("x", 60); // first read of each file
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < 20; ++i)
+            production.search(i % 2 ? "clip-19" : "zzz", 60);
+        const double ms = timer.nsecsElapsed() / 1e6 / 20;
+        qInfo("production search: %.2f ms per search over 20 projects of 200 media", ms);
+        QVERIFY(ms < 16);
+    }
+
     void productionMovesBinsAndReferencesSequences()
     {
         QTemporaryDir dir;
@@ -3772,6 +3868,92 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(lines[0], QString("Name,Duration"));
         QVERIFY(lines[1].startsWith("Blip,"));
         QVERIFY2(lines[2].startsWith("\"B-roll, wide\","), qPrintable(lines[2]));
+    }
+
+    // Project locking: the first to open a project holds its lock file;
+    // a lock left by someone on another machine opens it read-only with
+    // their name; their saving and letting go are heard; Open Read-Only
+    // takes no lock; closing lets it go.
+    void projectLockingOnSharedStorage()
+    {
+        QTemporaryDir dir;
+        Settings prefs(dir.path() + "/preferences.json");
+        prefs.set("projectLocking", true);
+        prefs.set("collabAuthor", "Sam");
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.filePath("state"));
+        ProjectLock lock(&project, &prefs);
+        const QString path = dir.filePath("show.a1edit");
+        QVERIFY(project.save(path));
+        QCOMPARE(lock.state(), QStringLiteral("readWrite"));
+        const QString lockFile = ProjectLock::lockFileFor(project.path());
+        QVERIFY(QFileInfo::exists(lockFile));
+        QCOMPARE(ProjectLock::holder(project.path()).value("user").toString(), QStringLiteral("Sam"));
+        // Saving again keeps it.
+        QVERIFY(project.save());
+        QVERIFY(!lock.readOnly());
+
+        // Made read-only: the lock goes, so another editor may take it.
+        QVERIFY(lock.setWritable(false));
+        QVERIFY(lock.readOnly());
+        QVERIFY(!QFileInfo::exists(lockFile));
+        QVERIFY(lock.setWritable(true));
+        QVERIFY(QFileInfo::exists(lockFile));
+
+        // Closed: no lock left behind.
+        project.newProject();
+        QCOMPARE(lock.state(), QStringLiteral("closed"));
+        QVERIFY(!QFileInfo::exists(lockFile));
+
+        // Someone on another machine holds it: it opens read-only, saying who.
+        auto lockAs = [&](const QString &user) {
+            QFile f(lockFile);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QJsonDocument(QJsonObject{{"user", user}, {"host", "edit-bay-2"}, {"pid", 4242}}).toJson());
+        };
+        lockAs("Alex");
+        QSignalSpy messages(&lock, &ProjectLock::message);
+        QVERIFY(project.open(path));
+        QVERIFY(lock.readOnly());
+        QCOMPARE(lock.lockedBy(), QStringLiteral("Alex"));
+        QVERIFY(messages.count() >= 1);
+        QVERIFY(!lock.setWritable(true)); // refused while they hold it
+        QVERIFY(lock.readOnly());
+        // They save, then close: both are heard.
+        QTest::qWait(1100); // a different modification time
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::ReadWrite | QIODevice::Append));
+            f.write(" ");
+        }
+        QFile::remove(lockFile);
+        lock.recheck();
+        QVERIFY(lock.savedElsewhere());
+        QVERIFY(lock.lockedBy().isEmpty());
+        QVERIFY(lock.setWritable(true));
+        QCOMPARE(ProjectLock::holder(project.path()).value("user").toString(), QStringLiteral("Sam"));
+
+        // A lock left by a window on this machine that's gone holds nothing.
+        project.newProject();
+        {
+            QFile f(lockFile);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QJsonDocument(QJsonObject{{"user", "Ghost"}, {"host", QSysInfo::machineHostName()}, {"pid", 999999999}}).toJson());
+        }
+        QVERIFY(project.open(path));
+        QVERIFY(!lock.readOnly());
+        QCOMPARE(ProjectLock::holder(project.path()).value("user").toString(), QStringLiteral("Sam"));
+
+        // Open Read-Only: no lock taken, works with locking off too.
+        project.newProject();
+        prefs.set("projectLocking", false);
+        QVERIFY(lock.openReadOnly(path));
+        QVERIFY(lock.readOnly());
+        QVERIFY(!QFileInfo::exists(lockFile));
+        QVERIFY(lock.setWritable(true));
+        QVERIFY(!lock.readOnly());
+        QVERIFY(!QFileInfo::exists(lockFile)); // locking off: none written
     }
 
     void sequenceIndexCost()

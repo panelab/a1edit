@@ -15,5 +15,8 @@
  { "eval": "Ui.transitionClipboard.n = timeline.duck([Ui.transitionClipboard.id], 18, 5, ['dialogue'], -1, true)" },
  { "check": "Ui.transitionClipboard.n >= 0 && timeline.autoDucked(Ui.transitionClipboard.id)", "note": "Generate Keyframes with Auto-update keyframes keeps the clip auto-ducked" },
  { "eval": "timeline.clearAutoDuck([Ui.transitionClipboard.id])" },
- { "check": "!timeline.autoDucked(Ui.transitionClipboard.id)", "note": "turning Auto-update off stops it" }
+ { "check": "!timeline.autoDucked(Ui.transitionClipboard.id)", "note": "turning Auto-update off stops it" },
+ { "eval": "timeline.addTracks(0, 0, 1, 99, 0, 'adaptive'); const a = timeline.tracks.find(t => t.kind === 'adaptive'); timeline.setTrackFlag(a.index, 'routes', [1, 0]); Ui.showPanel('mixer'); true" },
+ { "wait": 400 },
+ { "check": "(function f(o) { if (!o) return false; if (o.objectName === 'adaptiveRouting' && o.text === '2 1') return true; for (const c of Array.from(o.children || [])) if (f(c)) return true; return false })(win.contentItem)", "note": "an adaptive strip's Direct Output Assignment button reads its mapping (source 1 to 2, source 2 to 1)" }
 ]

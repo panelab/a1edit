@@ -12,11 +12,11 @@ PDialog {
     bodyHeight: 560
     property int category: 0
     readonly property var categories: [qsTr("General"), qsTr("Appearance"), qsTr("Audio"), qsTr("Audio Hardware"),
-        qsTr("Auto Save"), qsTr("Color"), qsTr("Graphics"), qsTr("Labels"), qsTr("Media"),
+        qsTr("Auto Save"), qsTr("Collaboration"), qsTr("Color"), qsTr("Graphics"), qsTr("Labels"), qsTr("Media"),
         qsTr("Media Analysis & Transcription"), qsTr("Media Cache"), qsTr("Memory"), qsTr("Playback"),
         qsTr("Timeline"), qsTr("Trim")]
     // Untranslated names, for openNamed() from code.
-    readonly property var keys: ["General", "Appearance", "Audio", "Audio Hardware", "Auto Save", "Color", "Graphics",
+    readonly property var keys: ["General", "Appearance", "Audio", "Audio Hardware", "Auto Save", "Collaboration", "Color", "Graphics",
         "Labels", "Media", "Media Analysis & Transcription", "Media Cache", "Memory", "Playback", "Timeline", "Trim"]
     function open(index) {
         category = index === undefined ? 0 : Math.max(0, Math.min(categories.length - 1, index))
@@ -490,6 +490,22 @@ PDialog {
                     Note { text: qsTr("Each version is also written there, under a folder named after the project, keeping the same number of versions.") }
                     Row2 { label: ""; Check { key: "autosaveSaveProject"; text: qsTr("Auto Save also saves the current project(s)") } }
                     Row2 { label: qsTr("Crash recovery snapshot every:"); NumberField { key: "autosaveRecoverySeconds"; from: 10; to: 600; suffix: qsTr("seconds") } }
+                }
+                ColumnLayout { // Collaboration
+                    spacing: 10
+                    Heading { text: qsTr("Project Locking") }
+                    Row2 { label: ""; Check { objectName: "projectLockingCheck"; key: "projectLocking"; text: qsTr("Enable project locking") } }
+                    Row2 {
+                        label: qsTr("User name:")
+                        PTextField {
+                            objectName: "collabNameField"
+                            Layout.preferredWidth: 220
+                            placeholderText: projectLock.userName
+                            text: prefs.collabAuthor
+                            onEditingFinished: prefs.set("collabAuthor", text.trim())
+                        }
+                    }
+                    Note { text: qsTr("Opening a project leaves a lock file beside it with this name, so editors sharing the storage see who has it. Whoever opens it next gets it read-only, with your name on the Project panel's red lock, until you close it or make your copy read-only.") }
                 }
                 ColumnLayout { // Color
                     spacing: 10

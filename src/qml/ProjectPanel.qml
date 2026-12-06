@@ -50,7 +50,9 @@ Item {
     readonly property bool thumbnails: view.thumbnails !== false
     readonly property bool hoverScrub: view.hoverScrub !== false
     readonly property bool previewArea: view.previewArea === true
-    readonly property bool readOnly: view.readOnly === true
+    // The project's own lock (saved with it), or this session's: opened
+    // read-only, or locked by another editor (Preferences > Collaboration).
+    readonly property bool readOnly: view.readOnly === true || projectLock.readOnly
     // Icon view order: "list" (the List view's sort) or "user" (as I dragged them).
     readonly property string iconSort: view.iconSort || "list"
     readonly property real fontScale: ({ small: 0.9, medium: 1, large: 1.2, extraLarge: 1.45 })[view.fontSize || "medium"] || 1
@@ -290,6 +292,16 @@ Item {
         }
         case "newSearchBin": newSearchBin(); break
         case "readOnly":
+            // Read-only for this session (opened so, locked by someone, or
+            // with project locking on): the lock file decides, not the project.
+            if (projectLock.readOnly && view.readOnly !== true) {
+                projectLock.setWritable(true)
+                break
+            }
+            if (projectLock.enabled && view.readOnly !== true && project.path !== "") {
+                projectLock.setWritable(false)
+                break
+            }
             setView("readOnly", !readOnly)
             // The lock is part of the project, so it's saved as it's set.
             if (readOnly && project.path !== "")
@@ -1334,10 +1346,16 @@ Item {
                 spacing: 1
                 IconButton {
                     objectName: "projectLock"
+                    // Green pen: writable. Lock: read-only (red when another
+                    // editor holds the project, with their name).
+                    readonly property bool lockedByOther: projectLock.lockedBy !== ""
                     icon: bin.readOnly ? "lock" : "pencil"
                     iconSize: 15
-                    tint: bin.readOnly ? Style.danger : "#5ec27a"
-                    tip: bin.readOnly ? qsTr("The project is read-only; click to make it writable") : qsTr("The project is writable; click to make it read-only")
+                    tint: !bin.readOnly ? "#5ec27a" : lockedByOther || view.readOnly === true ? Style.danger : Style.textDim
+                    tip: lockedByOther ? qsTr("Locked by %1: read-only until they close it").arg(projectLock.lockedBy)
+                         : bin.readOnly ? qsTr("The project is read-only; click to make it writable")
+                         : projectLock.enabled ? qsTr("Open Read/Write as %1; click to make it read-only and let others edit it").arg(projectLock.userName)
+                         : qsTr("The project is writable; click to make it read-only")
                     onClicked: bin.command("readOnly")
                 }
                 Item { width: 4; height: 1 }

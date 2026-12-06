@@ -548,7 +548,13 @@ QtObject {
         case "lumetri": return qsTr("Lumetri Color")
         case "scopes": return qsTr("Lumetri Scopes")
         case "program": return qsTr("Program: %1").arg(timeline.activeName)
-        case "project": return prefs.generalProjectTabLabels ? qsTr("Project: %1").arg(project.title) : project.title
+        case "project": {
+            // Read-only shows on the tab, as Premiere's lock state does.
+            mediaPool.bins
+            const ro = projectLock.readOnly || (mediaPool.viewState("projectPanel") || ({})).readOnly === true
+            const title = prefs.generalProjectTabLabels ? qsTr("Project: %1").arg(project.title) : project.title
+            return ro ? qsTr("%1 (Read Only)").arg(title) : title
+        }
         case "effects": return qsTr("Effects")
         case "graphics": return qsTr("Essential Graphics")
         case "markers": return qsTr("Markers")

@@ -1678,6 +1678,24 @@ Item {
                         border.width: 2
                         clip: true
                         z: 46
+                        // The take's waveform as it records (Premiere 27): peaks
+                        // the recorder hands WaveformStore ten times a second.
+                        Waveform {
+                            id: liveWave
+                            objectName: "liveTakeWaveform"
+                            readonly property real usPerFrame: 1e6 / Math.max(1, timeline.fps)
+                            readonly property real offsetUs: (voiceOver.startFrame - voiceOver.fileFrame) * usPerFrame
+                            x: 2
+                            y: 18
+                            width: parent.width - 4
+                            height: parent.height - 20
+                            visible: liveTake.visible && height > 6
+                            path: liveTake.visible ? voiceOver.livePath : ""
+                            startUs: offsetUs
+                            endUs: offsetUs + liveTake.frames * usPerFrame
+                            color: "#ffb3ab"
+                            showClipping: true
+                        }
                         // The input level, rising from the bottom.
                         Rectangle {
                             anchors.bottom: parent.bottom

@@ -5,23 +5,45 @@ import A1Edit
 
 // Search: one field over the open project, as Premiere's Search panel.
 // Media and sequences in the project, the open sequence's clips and the
-// effects on them, and its markers; pick a scope to narrow it. A result
-// opens where it lives: media in the Source Monitor, a sequence in the
-// timeline, a clip or effect selected at the playhead, a marker jumped to.
-// It searches only while shown, a moment after typing stops, and catches
-// up with edits made while it was hidden.
+// effects on them, media metadata, its markers (by name, comment or color)
+// and transcripts; the scope menu narrows it to Visuals, Audio, Metadata or
+// Text. A result opens where it lives: media in the Source Monitor, a
+// sequence in the timeline, a clip or effect selected at the playhead, a
+// marker jumped to, a transcript line as that part of its file in the
+// Source Monitor. Double-click a media, clip or transcript result to load
+// that section in the Source Monitor; drag one to the timeline to edit it
+// in. It searches only while shown, a moment after typing stops, and
+// catches up with edits made while it was hidden.
 Rectangle {
     id: panel
     color: Style.panel
 
     property string query: ""
-    property int scope: 0 // 0 everything, 1 media, 2 sequences, 3 clips, 4 effects, 5 markers
-    readonly property var scopes: [qsTr("Everything"), qsTr("Media"), qsTr("Sequences"), qsTr("Clips"), qsTr("Effects"), qsTr("Markers")]
+    // Premiere's scope menu. Visuals: video and stills, sequences, video
+    // clips and their effects; Audio: audio media and clips; Metadata: the
+    // media's fields and stream info; Text: markers and transcripts.
+    property int scope: 0
+    readonly property var scopes: [qsTr("Everything"), qsTr("Visuals"), qsTr("Audio"), qsTr("Metadata"), qsTr("Text")]
+    // Marker colors to find (indices into Style.markerColors); with any on
+    // and nothing typed, every marker of those colors is listed.
+    property var markerColorsOn: []
     property var results: []
     property bool stale: false
     // A result list stays short enough to read; the field narrows it.
     readonly property int perKind: 60
+    readonly property var kindTitles: ({ media: qsTr("Media"), sequence: qsTr("Sequences"), clip: qsTr("Clips"), effect: qsTr("Effects"),
+                                         metadata: qsTr("Metadata"), marker: qsTr("Markers"), transcript: qsTr("Transcripts"),
+                                         production: qsTr("Other Projects in the Production") })
 
+    function toggleMarkerColor(index) {
+        const on = markerColorsOn.slice()
+        const at = on.indexOf(index)
+        if (at >= 0)
+            on.splice(at, 1)
+        else
+            on.push(index)
+        markerColorsOn = on
+    }
     function refresh() {
         if (!visible) {
             stale = true
@@ -29,69 +51,185 @@ Rectangle {
         }
         stale = false
         const q = query.trim().toLowerCase()
-        if (q === "") {
+        const colors = markerColorsOn
+        if (q === "" && colors.length === 0) {
             results = []
             return
         }
         const out = []
         const has = (text) => String(text || "").toLowerCase().includes(q)
-        const want = (kind) => scope === 0 || scope === kind
-        if (want(1)) {
+        const everything = scope === 0, visuals = scope === 1, audio = scope === 2, metadata = scope === 3, text = scope === 4
+        const items = q === "" ? [] : projectPanel.allItems
+        if (q !== "" && (everything || visuals || audio)) {
             let n = 0
-            for (const item of projectPanel.allItems) {
-                if (item.isBin || item.isSequence || item.isSearchBin || !has(item.name))
+            for (const item of items) {
+                if (item.isBin || item.isSequence || item.isSearchBin || item.isTextStyle || !has(item.name))
                     continue
-                out.push({ kind: "media", icon: "film", name: item.name, detail: item.durationText || "", item: item })
+                if (visuals && !item.hasVideo && !item.isStill)
+                    continue
+                if (audio && !item.hasAudio)
+                    continue
+                out.push({ kind: "media", icon: item.hasVideo || item.isStill ? "film" : "speaker", name: item.name,
+                           detail: item.durationText || "", item: item })
                 if (++n >= perKind)
                     break
             }
         }
-        if (want(2)) {
+        if (q !== "" && (everything || visuals)) {
             let n = 0
             for (const seq of timeline.sequences) {
                 if (!has(seq.name))
                     continue
-                out.push({ kind: "sequence", icon: "sequence", name: seq.name, detail: qsTr("Sequence"), id: seq.id })
+                out.push({ kind: "sequence", icon: "sequence", name: seq.name, detail: qsTr("Sequence"), id: seq.id,
+                           item: items.find(i => i.isSequence && i.sequenceId === seq.id) })
                 if (++n >= perKind)
                     break
             }
         }
-        if (want(3) || want(4)) {
-            let clips = 0, effects = 0
-            for (const clip of timeline.clipSummaries()) {
-                if (want(3) && clips < perKind && has(clip.name)) {
-                    out.push({ kind: "clip", icon: clip.video ? "film" : "speaker", name: clip.name,
-                               detail: timeline.timecode(clip.start), id: clip.id, frame: clip.start })
-                    ++clips
-                }
-                if (want(4) && effects < perKind)
-                    for (const name of clip.effects)
-                        if (has(name)) {
-                            out.push({ kind: "effect", icon: "fx", name: name, detail: qsTr("on %1").arg(clip.name), id: clip.id, frame: clip.start })
-                            ++effects
+        if (q !== "" && (everything || visuals || audio)) {
+            const found = timeline.searchClips(query.trim(), visuals ? "video" : audio ? "audio" : "", perKind)
+            for (const clip of found.clips)
+                out.push({ kind: "clip", icon: clip.video ? "film" : "speaker", name: clip.name, detail: clip.timecode, id: clip.id,
+                           frame: clip.start, path: clip.path, in: clip.in, sourceDuration: clip.sourceDuration })
+            for (const fx of found.effects)
+                out.push({ kind: "effect", icon: "fx", name: fx.name, detail: qsTr("on %1").arg(fx.clip), id: fx.id, frame: fx.start })
+        }
+        if (q !== "" && (everything || metadata)) {
+            // A media item's freeform fields first, then its stream info.
+            let n = 0
+            const fields = projectPanel.metadata
+            for (const item of items) {
+                if (n >= perKind)
+                    break
+                if (item.isBin || item.isSequence || item.isSearchBin || item.isTextStyle)
+                    continue
+                const own = fields[item.path] || ({})
+                let hit = null
+                for (const key in own)
+                    if (has(own[key])) {
+                        hit = key + ": " + own[key]
+                        break
+                    }
+                if (hit === null)
+                    for (const info of [item.videoInfo, item.audioInfo, item.summary])
+                        if (has(info)) {
+                            hit = String(info)
                             break
                         }
+                if (hit === null)
+                    continue
+                out.push({ kind: "metadata", icon: "info", name: item.name, detail: hit, item: item })
+                ++n
             }
         }
-        if (want(5)) {
+        if (everything || text) {
             let n = 0
             for (const marker of timeline.markers) {
-                if (!has(marker.name) && !has(marker.comment))
+                if (colors.length > 0 && colors.indexOf(marker.color || 0) < 0)
                     continue
-                out.push({ kind: "marker", icon: "marker", name: marker.name || qsTr("Marker"), detail: marker.timecode, frame: marker.frame })
+                if (q !== "" && !has(marker.name) && !has(marker.comment))
+                    continue
+                out.push({ kind: "marker", icon: "marker", name: marker.name || marker.comment || qsTr("Marker"), detail: marker.timecode,
+                           frame: marker.frame, color: marker.color || 0 })
                 if (++n >= perKind)
                     break
+            }
+        }
+        if (q !== "" && (everything || text)) {
+            // Transcripts of every audio file in the project, in C++ (a
+            // file with none is looked for once, not on each keystroke).
+            const names = ({})
+            const paths = []
+            for (const item of items) {
+                if (item.isBin || item.isSequence || item.isSubclip || item.isSearchBin || item.isTextStyle || !item.hasAudio)
+                    continue
+                if (names[item.path] === undefined) {
+                    names[item.path] = item.name
+                    paths.push(item.path)
+                }
+            }
+            for (const line of transcriber.searchTranscripts(paths, query.trim(), perKind))
+                out.push({ kind: "transcript", icon: "soundDialogue", name: line.text, detail: names[line.path] + "  " + panel.clock(line.start),
+                           path: line.path, start: line.start, end: line.end })
+        }
+        if (q !== "" && production.active && (everything || visuals || audio)) {
+            // Productions: the other projects' sequences and media.
+            for (const hit of production.search(query.trim(), perKind)) {
+                if (hit.kind === "sequence" && audio)
+                    continue
+                out.push({ kind: "production", icon: hit.kind === "sequence" ? "sequence" : "film", name: hit.name,
+                           detail: hit.project, projectPath: hit.projectPath, what: hit.kind, id: hit.id, path: hit.path })
             }
         }
         results = out
     }
+    // Seconds as m:ss (h:mm:ss past an hour), for a transcript line.
+    function clock(seconds) {
+        const t = Math.max(0, Math.floor(seconds || 0))
+        const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = t % 60
+        const pad = (v) => (v < 10 ? "0" : "") + v
+        return (h > 0 ? h + ":" + pad(m) : m) + ":" + pad(sec)
+    }
+    // The part of a file a result stands for, for the Source Monitor and
+    // for dragging: {path, name, inUs, outUs}, or null.
+    function section(result) {
+        if (!result)
+            return null
+        if (result.kind === "transcript")
+            return { path: result.path, name: result.detail, inUs: Math.round(result.start * 1e6), outUs: Math.round(result.end * 1e6), streams: 0 }
+        if (result.kind === "clip" && result.path && !result.path.startsWith("sequence://")) {
+            const fps = Math.max(1, timeline.fps)
+            return { path: result.path, name: result.name, inUs: Math.round(result.in * 1e6 / fps),
+                     outUs: Math.round((result.in + result.sourceDuration) * 1e6 / fps), streams: 0 }
+        }
+        if (result.kind === "production" && result.what === "media")
+            return { path: result.path, name: result.name, inUs: -1, outUs: -1, streams: 0 }
+        if ((result.kind === "media" || result.kind === "metadata") && result.item)
+            return { path: result.item.mediaPath || result.item.path, name: result.item.name,
+                     inUs: result.item.inUs !== undefined ? result.item.inUs : -1, outUs: result.item.outUs !== undefined ? result.item.outUs : -1, streams: 0 }
+        return null
+    }
+    // Double-click: that section of the file in the Source Monitor.
+    function openInSource(result) {
+        const part = section(result)
+        if (!part)
+            return open(result)
+        if (result.kind === "media" || result.kind === "metadata" || result.kind === "production")
+            session.loadSource(part.path)
+        else
+            session.loadSourceSection(part.path, part.inUs, part.outUs)
+        Ui.activeMonitor = "source"
+        Ui.showSourceTab()
+    }
+    // What dragging a result carries to the timeline: the project item for
+    // media and sequences, else the section of its file.
+    function dragItem(result) {
+        if (!result)
+            return null
+        if ((result.kind === "media" || result.kind === "sequence" || result.kind === "metadata") && result.item)
+            return result.item
+        if (result.kind === "transcript" || result.kind === "clip" || result.kind === "production")
+            return section(result)
+        return null
+    }
     function open(result) {
         if (!result)
             return
-        if (result.kind === "media") {
+        if (result.kind === "media" || result.kind === "metadata") {
             session.loadSource(result.item.mediaPath || result.item.path)
             Ui.activeMonitor = "source"
             Ui.showSourceTab()
+        } else if (result.kind === "transcript") {
+            openInSource(result)
+        } else if (result.kind === "production") {
+            // Media plays from its own file; a sequence is shown in the
+            // Production panel, to open its project or reference it here.
+            if (result.what === "media") {
+                openInSource(result)
+            } else {
+                Ui.showPanel("production")
+                productionPanel.reveal(result.projectPath)
+            }
         } else if (result.kind === "sequence") {
             timeline.openSequence(result.id)
             Ui.activePanel = "timeline"
@@ -112,11 +250,16 @@ Rectangle {
     Timer { id: typing; interval: 140; onTriggered: panel.refresh() }
     onQueryChanged: typing.restart()
     onScopeChanged: refresh()
+    onMarkerColorsOnChanged: refresh()
     onVisibleChanged: if (visible && stale) refresh()
     Connections {
         target: timeline
         function onStateChanged() { if (panel.query !== "") typing.restart() }
-        function onMarkersChanged() { if (panel.query !== "") typing.restart() }
+        function onMarkersChanged() { if (panel.query !== "" || panel.markerColorsOn.length > 0) typing.restart() }
+    }
+    Connections {
+        target: transcriber
+        function onChanged() { if (panel.query !== "") typing.restart() }
     }
 
     ColumnLayout {
@@ -131,6 +274,7 @@ Rectangle {
                 objectName: "searchScope"
                 Layout.preferredWidth: 118
                 model: panel.scopes
+                currentIndex: panel.scope
                 onActivated: (index) => panel.scope = index
             }
             PTextField {
@@ -145,6 +289,37 @@ Rectangle {
                 Keys.onUpPressed: list.decrementCurrentIndex()
                 Keys.onEscapePressed: text = ""
                 Icon { x: 8; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 13; color: Style.textDim }
+            }
+        }
+
+        // Marker colors (Premiere 26's marker search): pick any to find
+        // markers of those colors, typed text narrowing them further.
+        Row {
+            objectName: "searchMarkerColors"
+            Layout.fillWidth: true
+            spacing: 4
+            visible: panel.scope === 0 || panel.scope === 4
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                rightPadding: 4
+                text: qsTr("Marker colors")
+                color: Style.textDim
+                font.pixelSize: Style.small
+            }
+            Repeater {
+                model: Style.markerColors.length
+                Rectangle {
+                    id: swatch
+                    required property int index
+                    readonly property bool on: panel.markerColorsOn.indexOf(index) >= 0
+                    objectName: "searchMarkerColor" + index
+                    width: 14; height: 14; radius: 3
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: on ? Style.markerColor(index) : "transparent"
+                    border.color: Style.markerColor(index)
+                    border.width: 1.5
+                    MouseArea { anchors.fill: parent; anchors.margins: -2; onClicked: panel.toggleMarkerColor(swatch.index) }
+                }
             }
         }
 
@@ -167,7 +342,7 @@ Rectangle {
                 verticalAlignment: Text.AlignBottom
                 bottomPadding: 3
                 leftPadding: 4
-                text: ({ media: qsTr("Media"), sequence: qsTr("Sequences"), clip: qsTr("Clips"), effect: qsTr("Effects"), marker: qsTr("Markers") })[section] || section
+                text: panel.kindTitles[section] || section
                 color: Style.textFaint
                 font.pixelSize: Style.small
                 font.weight: Font.DemiBold
@@ -180,7 +355,8 @@ Rectangle {
                 height: 30
                 radius: 5
                 color: rowMouse.pressed ? Style.pressed : (rowMouse.containsMouse || ListView.isCurrentItem) ? Style.hover : "transparent"
-                Icon { id: rowIcon; x: 8; anchors.verticalCenter: parent.verticalCenter; name: row.modelData.icon; size: 14; color: Style.textDim }
+                Icon { id: rowIcon; x: 8; anchors.verticalCenter: parent.verticalCenter; name: row.modelData.icon; size: 14
+                       color: row.modelData.kind === "marker" ? Style.markerColor(row.modelData.color) : Style.textDim }
                 Text {
                     anchors.left: rowIcon.right
                     anchors.leftMargin: 8
@@ -208,7 +384,30 @@ Rectangle {
                     id: rowMouse
                     anchors.fill: parent
                     hoverEnabled: true
-                    onClicked: { list.currentIndex = row.index; panel.open(row.modelData) }
+                    property point pressAt
+                    property bool dragging: false
+                    onPressed: (mouse) => { pressAt = Qt.point(mouse.x, mouse.y); dragging = false }
+                    // Drag a result out to the timeline (or a bin) to edit it in.
+                    onPositionChanged: (mouse) => {
+                        if (!pressed)
+                            return
+                        if (!dragging) {
+                            if (Math.hypot(mouse.x - pressAt.x, mouse.y - pressAt.y) < 8)
+                                return
+                            const item = panel.dragItem(row.modelData)
+                            if (!item)
+                                return
+                            dragging = true
+                            Ui.beginMediaDrag(item, ["a1edit/media"])
+                        }
+                        const q = mapToItem(Ui.dragProxy.parent, mouse.x, mouse.y)
+                        Ui.dragProxy.x = q.x - Ui.dragProxy.width / 2
+                        Ui.dragProxy.y = q.y - Ui.dragProxy.height / 2
+                    }
+                    onReleased: if (dragging) { dragging = false; Ui.endMediaDrag() }
+                    onCanceled: if (dragging) { dragging = false; Ui.endMediaDrag() }
+                    onClicked: if (!dragging) { list.currentIndex = row.index; panel.open(row.modelData) }
+                    onDoubleClicked: { list.currentIndex = row.index; panel.openInSource(row.modelData) }
                 }
             }
 
@@ -227,7 +426,8 @@ Rectangle {
                 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: panel.query.trim() === "" ? qsTr("Search media, sequences, clips, effects and markers") : qsTr("Nothing matches “%1”.").arg(panel.query.trim())
+                    text: panel.query.trim() === "" && panel.markerColorsOn.length === 0 ? qsTr("Search media, clips, effects, metadata, markers and transcripts")
+                          : panel.query.trim() === "" ? qsTr("No markers of those colors.") : qsTr("Nothing matches “%1”.").arg(panel.query.trim())
                     color: Style.textDim
                     font.pixelSize: Style.body
                 }

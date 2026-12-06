@@ -794,16 +794,16 @@ Global Mute, Enhance Audio v2, channel routing, metering details and generative 
 - [x] 615. **Global Mute** (26.2): Mute All Audio without touching clip or track settings — done: Sequence > Global Mute > Mute All Audio, and the header's playback volume popup; track and clip mutes, the mix, meters and exports are untouched
 - [x] 616. Global Mute: Mute Source Monitor only — done: Global Mute > Mute Source Monitor (or the volume popup's Mute: Source Monitor)
 - [x] 617. Global Mute: Mute Program Monitor only — done: Global Mute > Mute Program Monitor
-- [ ] 618. **Enhance Audio** (27.0) dialogue controls: Dialogue Volume
-- [ ] 619. Enhance Audio: Enhancement amount
-- [ ] 620. Enhance Audio: Reverb reduction amount
+- [x] 618. **Enhance Audio** (27.0) dialogue controls: Dialogue Volume — done: Essential Sound > Enhance Speech > Dialogue Volume (±12 dB, through the chain's makeup gain); the enhancement is the local DSP repair chain, not Adobe's model
+- [x] 619. Enhance Audio: Enhancement amount — done: Enhance Speech > Enhancement (0–10, Premiere's Mix Amount): noise, rumble, compression and presence together
+- [x] 620. Enhance Audio: Reverb reduction amount — done: Enhance Speech > Reduce Reverb (0–10), set apart from Enhancement
 - [-] 621. Enhance Audio: separate volume for music, ambience and sound effects found under the dialogue — skipped for now (cloud / AI / stock): needs AI source separation
 - [-] 622. Enhance Speech model choice: V1 on-device with source separation, V2 cloud — skipped for now (cloud / AI / stock)
-- [ ] 623. Edit an enhanced clip later (settings stay live)
+- [x] 623. Edit an enhanced clip later (settings stay live) — done: the settings live in the clip's effects; picking an enhanced clip later shows them and every control still edits it
 - [-] 624. **Split enhanced audio into separate clips** (dialogue, music, ambience, effects stems) — skipped for now (cloud / AI / stock): needs AI source separation
 - [-] 625. **Separate Crosstalk** (27.0 Firefly version): split two overlapping speakers on one mixed track into separate stems — skipped for now (cloud / AI / stock): Firefly separation (the existing Clip > Separate Crosstalk stays)
 - [x] 626. Auto Ducking **Auto-update keyframes**: ducking redraws as I add, trim or mute clips — done: Essential Sound > Ducking > Auto-update keyframes; the dips are drawn again inside every edit that adds, moves, trims, mutes or retags what they duck under (one undo step), loudness for a sensitivity measured on a worker; editing a ducked clip's keys by hand stops it for that clip
-- [ ] 627. Waveforms drawn live on the timeline while recording a voice-over or mixer pass (27.0)
+- [x] 627. Waveforms drawn live on the timeline while recording a voice-over or mixer pass (27.0) — done: the recording clip draws the take's waveform as it comes in (peaks handed to the waveform store ten times a second, no file reads while recording)
 - [x] 628. Show waveform while copying a clip (Alt-drag) — done: Alt-drag (and Ctrl-drag) outlines draw the clip's waveform, only the part in view
 - [~] 629. Waveform follows trim, roll, ripple, rate stretch, slip and slide live — partly: the waveform follows trim, ripple, rate stretch and slip live; the neighbour of a roll and the neighbours of a slide still update on release
 - [x] 630. Multithreaded audio conform and peak file building — done: Preferences > Audio > Enable multithreaded audio conform and peak file generation (on by default): peaks and .cfa conforms build several files at once on low-priority pools
@@ -816,14 +816,14 @@ Global Mute, Enhance Audio v2, channel routing, metering details and generative 
 
 *Source: Adobe "Channelize effects", "Pan or balance an adaptive track", "Assign multiple audio channels", "Edit Loudness Meter settings"*
 
-- [ ] 635. **Channelize effects**: Re-map button next to an effect's Channel Map
+- [x] 635. **Channelize effects**: Re-map button next to an effect's Channel Map — already: Re-map… next to an audio effect in Effect Controls opens its Channel Map
 - [ ] 636. Request Layout dialog: pick the input type
 - [ ] 637. Custom channel layout: assign and edit channel labels, add or remove channels
 - [ ] 638. Save a custom channel layout as a preset
-- [ ] 639. **Track Output Assignment** matrix for adaptive and multichannel tracks
-- [ ] 640. Direct Output Assignment button on each mixer strip with the current mapping as labels
+- [~] 639. **Track Output Assignment** matrix for adaptive and multichannel tracks — partly: an adaptive track's Routing matrix (each source channel to an output channel); multichannel tracks route by position
+- [x] 640. Direct Output Assignment button on each mixer strip with the current mapping as labels — done: the adaptive strip's assignment button is labeled with its mapping (“2 1”, “L R C”) and opens the matrix
 - [ ] 641. Map source audio channels automatically on import (preset per channel layout)
-- [ ] 642. Map sequence channels to audio hardware output channels
+- [~] 642. Map sequence channels to audio hardware output channels — partly: Preferences > Audio Hardware maps the sequence's left and right to any device channel; 5.1 and multichannel mixes go out in order
 - [x] 643. Loudness Meter presets based on broadcast standards (EBU R128, ATSC A/85, streaming) — done: Loudness Meter and Radar Preset menu: EBU R128, ATSC A/85, ARIB TR-B32, OP-59, Netflix dialogue, Streaming, Apple podcast (target and True Peak Maximum together); other values read Custom
 - [x] 644. Loudness Meter Maximum True Peak setting colors the meter's red region — done: a TP bar beside the loudness bars whose red region starts at True Peak Maximum
 - [x] 645. Loudness Meter channel map view showing in and out channels — done: the meter's channel map: channels in with their BS.1770 weights (LFE off, surrounds x1.41) and channels out
@@ -960,16 +960,16 @@ The AI Assistant panel, the Generative Media Tool, Generative Extend, Media Inte
 
 *Source: Adobe "Media intelligence and the Search panel", "Search for similar visuals", "Search for audio using media intelligence", "Manage Media Intelligence metadata"*
 
-- [ ] 750. **Search panel** opened from the magnifying glass at the top right of the main window
-- [ ] 751. Search scope menu: Everything, Visuals, Audio, Metadata, Text
+- [x] 750. **Search panel** opened from the magnifying glass at the top right of the main window — already: the magnifier at the top right opens Window > Search
+- [x] 751. Search scope menu: Everything, Visuals, Audio, Metadata, Text — done: Everything, Visuals (video, stills, sequences, video clips), Audio (audio media and clips), Metadata (fields and stream info), Text (markers and transcripts); name-based, no AI
 - [-] 752. **Visual search** in natural language over all project video (semantic, not tags) — skipped for now (cloud / AI / stock)
 - [-] 753. Visual results point at the matching section of a clip; several results per clip — skipped for now (cloud / AI / stock)
-- [ ] 754. Double-click a result to load that section in the Source Monitor
-- [ ] 755. Drag a search result to the timeline
+- [x] 754. Double-click a result to load that section in the Source Monitor — done: double-click a media, clip or transcript result: that section in the Source Monitor with In and Out around it
+- [x] 755. Drag a search result to the timeline — done: drag a media, clip, transcript or other-project result to the timeline (or a bin)
 - [-] 756. **Search Similar Frames** from the Program Monitor context menu — skipped for now (cloud / AI / stock)
 - [-] 757. **Audio search**: find a described sound across clips — skipped for now (cloud / AI / stock)
-- [ ] 758. Transcript results grouped apart from visual results
-- [ ] 759. Marker search by name, comment or color with jump to position (26.0)
+- [x] 758. Transcript results grouped apart from visual results — done: transcript lines get their own Transcripts group (visual results are AI, skipped)
+- [x] 759. Marker search by name, comment or color with jump to position (26.0) — done: marker color swatches in the Search panel (alone they list every marker of those colors), name and comment search, a result jumps the playhead
 - [-] 760. Media Intelligence analysis job shown in the Progress panel — skipped for now (cloud / AI / stock)
 - [-] 761. Media Intelligence index file per project — skipped for now (cloud / AI / stock)
 - [-] 762. Analysis on the NPU or GPU when available — skipped for now (cloud / AI / stock)
@@ -1003,38 +1003,38 @@ Productions and project locking (these work on local and shared storage), then t
 
 *Source: Adobe "About Productions", "Configure Productions settings", "Change project lock status in a Production", "How clips, markers and labels work in a Production", "Move clips and sequences between projects"*
 
-- [ ] 779. **Productions**: a folder of linked projects that act as one job
-- [ ] 780. New Production command that creates the Production folder
-- [ ] 781. **Production panel** (Window > Production) listing every project of the Production
+- [x] 779. **Productions**: a folder of linked projects that act as one job — already: production.json and its projects in one folder (src/production.cpp)
+- [x] 780. New Production command that creates the Production folder — already: File > New Production
+- [x] 781. **Production panel** (Window > Production) listing every project of the Production — already: Window > Production lists every project with its sequences and media
 - [ ] 782. Folders inside the Production panel mirrored as folders on disk
-- [ ] 783. Add existing projects to a Production by dropping them in its folder
-- [ ] 784. Production settings shared by every project (renderer, scratch disks, color)
+- [x] 783. Add existing projects to a Production by dropping them in its folder — already: any .a1edit put in the folder (another machine's too) joins; the folder is watched
+- [~] 784. Production settings shared by every project (renderer, scratch disks, color) — partly: the media cache is shared by every project; renderer, scratch disks and color settings are still per project
 - [ ] 785. Production scratch disk paths relative to the Production folder
-- [ ] 786. Media referencing across projects: a sequence clip points to its source clip in another project
-- [ ] 787. No duplicate master clips when a sequence moves between projects
+- [~] 786. Media referencing across projects: a sequence clip points to its source clip in another project — partly: a sequence of another project is referenced (plays, nests, follows its project) and media imports as the same file; a single clip doesn't point at a master clip in another project
+- [x] 787. No duplicate master clips when a sequence moves between projects — already: moving a bin or importing media uses the same file, so a project never gets the master clip twice
 - [ ] 788. Markers on a source clip follow the read/write state of its owning project
-- [ ] 789. Move clips and sequences between projects by dragging onto a project name
-- [ ] 790. Copy clips across projects with references kept
+- [~] 789. Move clips and sequences between projects by dragging onto a project name — partly: drag a bin onto a project name (or use its menu) to move it with its clips and sequences; single clips don't drag
+- [~] 790. Copy clips across projects with references kept — partly: Import from another project brings the same file in (no copy); clip markers and labels don't come along
 - [ ] 791. Find the source clip of a sequence clip in another project (Reveal in Project across projects)
-- [ ] 792. Refresh one project or all projects to pull another editor's saved changes
-- [ ] 793. Notification when someone saves a project I have open read-only
+- [x] 792. Refresh one project or all projects to pull another editor's saved changes — already: projects are watched and re-read when another editor saves; references follow
+- [x] 793. Notification when someone saves a project I have open read-only — done: a project open read-only says who saved it when its file changes on disk (any project, production or not)
 - [ ] 794. Several projects open at once, each closed with no memory cost
-- [ ] 795. Production-wide Search across all projects
-- [ ] 796. Convert an existing project into a Production
+- [x] 795. Production-wide Search across all projects — done: the Search panel adds the production's other projects' sequences and media (each project's media list read once per change; 0.42 ms over 20 projects of 200 media)
+- [x] 796. Convert an existing project into a Production — done: File > Convert Project to Production copies the saved project into a new production folder and opens it there
 
 ### P8.2 Project locking
 
 *Source: Adobe "Change project lock status in Production", Collaboration preferences*
 
-- [ ] 797. **Enable project locking** preference
-- [ ] 798. User name shown to others when I hold a project lock
-- [ ] 799. Lock states: Open Read/Write (green pen), Open Read Only, Closed
-- [ ] 800. Red lock icon when another editor holds the lock, with their name
-- [ ] 801. Toggle Read/Write and Read Only from the Project panel lock icon
-- [ ] 802. Read-only projects still allow Source Monitor edits into another project, playback and export
-- [ ] 803. Open a project read-only from the File menu
-- [ ] 804. Read-only state shown on the Project panel tab
-- [ ] 805. Import Workspaces from Projects toggle in Window > Workspaces
+- [x] 797. **Enable project locking** preference — done: Preferences > Collaboration > Enable project locking: a <project>.lock beside the project
+- [x] 798. User name shown to others when I hold a project lock — done: Collaboration > User name (shared with Team Projects and review notes), written into the lock
+- [x] 799. Lock states: Open Read/Write (green pen), Open Read Only, Closed — done: green pen (Read/Write), lock (Read Only), closed (no lock); projectLock.state
+- [x] 800. Red lock icon when another editor holds the lock, with their name — done: a red lock whose tip says who holds it; the project opens read-only for me and becomes writable once they let go
+- [x] 801. Toggle Read/Write and Read Only from the Project panel lock icon — done: the Project panel's lock icon toggles: read-only lets the lock go, writable takes it (refused while someone holds it)
+- [~] 802. Read-only projects still allow Source Monitor edits into another project, playback and export — partly: read-only keeps playback, Source Monitor and export working; one project opens at a time, so there's no editing into another open project
+- [x] 803. Open a project read-only from the File menu — done: File > Open Project Read-Only (no lock taken)
+- [x] 804. Read-only state shown on the Project panel tab — done: the Project tab reads “(Read Only)”
+- [x] 805. Import Workspaces from Projects toggle in Window > Workspaces — already: Window > Workspaces > Import Workspace from Projects
 
 ### P8.3 Team Projects (Adobe cloud)
 
@@ -1089,14 +1089,14 @@ Productions and project locking (these work on local and shared storage), then t
 
 *Source: Adobe "Work with Photoshop and Premiere", "Edit Premiere audio clips in Audition", "Create a dynamically linked composition"*
 
-- [ ] 840. **Dynamic Link**: replace clips with an After Effects composition
+- [x] 840. **Dynamic Link**: replace clips with an After Effects composition — already, as a local equivalent: Clip > Edit in Compositor, a live link through files to any compositor (render.mov plays in place when it settles)
 - [ ] 841. Import an After Effects composition as a live clip
-- [ ] 842. Make a linked composition offline and relink it
+- [~] 842. Make a linked composition offline and relink it — partly: Restore Unrendered goes back to the original clip; there's no offline/relink state for a link
 - [ ] 843. Copy clips from Premiere and paste into After Effects as layers
-- [ ] 844. **Edit in Adobe Audition**: clip
-- [ ] 845. Edit in Adobe Audition: whole sequence as a multitrack session with video
-- [ ] 846. Edit in Adobe Photoshop for stills, with automatic update
-- [ ] 847. New Photoshop file sized to the sequence (File > New > Photoshop File)
+- [x] 844. **Edit in Adobe Audition**: clip — already, as a local equivalent: Clip > Edit in Audio Editor (any editor; saving updates the clip)
+- [~] 845. Edit in Adobe Audition: whole sequence as a multitrack session with video — partly: File > Export > AAF takes the sequence's tracks to a DAW; no video reference goes with it and nothing comes back automatically
+- [x] 846. Edit in Adobe Photoshop for stills, with automatic update — done: Edit Original (Ctrl+E) opens the file in its app and watches it; once a save settles every clip and the bin show the new version
+- [x] 847. New Photoshop file sized to the sequence (File > New > Photoshop File) — done: File > New > Photoshop File: a blank transparent PSD the sequence's size (RLE, about 1 MB at 4K) in the project folder, imported and opened in the image editor, updating on save
 - [x] 848. Import a layered PSD as a sequence
 - [x] 849. Import a layered PSD as merged, single layer or individual layers dialog
 - [ ] 850. PSD layer comps chosen at import
@@ -1107,9 +1107,9 @@ Productions and project locking (these work on local and shared storage), then t
 
 - [ ] 851. **VST3** audio plug-ins
 - [ ] 852. Audio plug-in manager entry for VST3 folders
-- [ ] 853. Third-party video effect plug-in API (OpenFX as the open counterpart)
+- [x] 853. Third-party video effect plug-in API (OpenFX as the open counterpart) — already: the OpenFX host (src/ofxhost.cpp)
 - [ ] 854. UXP extensions panel framework for scripted panels
-- [ ] 855. Scripting API for automation (Premiere's UXP API)
+- [~] 855. Scripting API for automation (Premiere's UXP API) — partly: every command is scriptable over the MCP server (stdio, local socket, localhost HTTP); no UXP-compatible API
 
 ## P9. Export, streaming and output (60)
 

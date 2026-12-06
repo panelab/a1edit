@@ -91,6 +91,13 @@ public:
     // it and opens it in `command` (or the first editor found, else the
     // desktop's choice for WAV). Saving in the editor updates the clip.
     Q_INVOKABLE bool editInAudioEditor(int id, const QString &folder, const QString &command);
+    // Edit Original: opens the file in `command` (empty: the desktop's
+    // app for it) and watches it; once a save settles, every clip and
+    // the bin show the new version (a still edited in an image editor).
+    Q_INVOKABLE bool editOriginal(const QString &path, const QString &command = {});
+    // File > New > Photoshop File: an empty transparent PSD of the given
+    // size in `folder` ("name.psd", numbered if taken). Returns its path.
+    Q_INVOKABLE QString newImageFile(const QString &folder, const QString &name, int width, int height);
     // Live link to a compositor (Dynamic Link style): the clip's media,
     // handles included, goes out as source.mov in a link folder under
     // `folder` with a link.json naming render.mov beside it, and `command`
@@ -327,6 +334,7 @@ private:
     QHash<QString, CompositorLink> m_links; // by render file
     QFileSystemWatcher *m_linkWatcher = nullptr;
     QTimer *m_linkTimer = nullptr;
+    void watchEdits(const QString &file);
     QFileSystemWatcher *m_watcher = nullptr; // files out for editing
     QTimer *m_editedTimer = nullptr;
     QSet<QString> m_edited;
