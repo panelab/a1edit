@@ -381,7 +381,7 @@ Premiere 27.0's Color Mode, which replaced the Lumetri panel workflow: the Clip 
 - [-] 284. Auto Color submenu: Auto Exposure only, Auto White Balance only — skipped for now (cloud / AI / stock)
 - [-] 285. Auto Color works in SDR and HDR output color spaces — skipped for now (cloud / AI / stock)
 - [x] 286. **Global** button targeting the whole tonal range
-- [~] 287. **Zones**: automatically analyzed Shadow zone — partial: fixed Shadow/Midtone/Highlight ranges; zones aren't analyzed from the frame
+- [x] 287. **Zones**: automatically analyzed Shadow zone
 - [x] 288. Zones: Highlight zone
 - [x] 289. Zones: Midtone zone
 - [x] 290. Zone-specific Exposure, Temperature, Balance and Saturation
