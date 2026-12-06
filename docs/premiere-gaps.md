@@ -549,8 +549,8 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 *Source: Adobe "Redesigned Rectangle, Ellipse, and Pen tools", "Modifiers and conditions for masking", "Refining and combining masks"*
 
 - [x] 428. **Mask tools in the toolbar**: Rectangle Mask, Ellipse Mask, Pen Mask, Object Mask, HSL Mask, Luminance Mask (long-press group) — *(A1Edit: already in A1Edit: Tools panel mask group (Object, Ellipse, Rectangle, Pen, HSL, Luminance))*
-- [ ] 429. Draw an **unassigned** mask on a selected clip with no effect selected
-- [ ] 430. Draw an effect mask when an effect is selected in Effect Controls
+- [x] 429. Draw an **unassigned** mask on a selected clip with no effect selected — *(A1Edit: with no effect picked in Effect Controls, the mask tools draw an unassigned mask: it waits under a Masks card, changing nothing, until assigned)*
+- [x] 430. Draw an effect mask when an effect is selected in Effect Controls — *(A1Edit: with an effect that takes masks picked in Effect Controls (Opacity, Gaussian Blur, Lumetri...), the toolbar mask tools draw on it)*
 - [x] 431. Ellipse Mask Tool: Shift for a perfect circle — *(A1Edit: already in A1Edit)*
 - [x] 432. Ellipse masks start in bounding-box mode — *(A1Edit: an ellipse mask opens in bounding-box mode; double-click inside for its vertices)*
 - [x] 433. Rectangle Mask Tool: Shift for a square — *(A1Edit: already in A1Edit)*
@@ -585,18 +585,18 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 - [x] 459. Feather drag handle on vector masks in the Program Monitor — *(A1Edit: already in A1Edit)*
 - [x] 460. **Assign to Opacity** button on a mask — *(A1Edit: mask menu > Assign to Opacity)*
 - [x] 461. **Assign to Blur** button on a mask — *(A1Edit: mask menu > Assign to Blur (adds Gaussian Blur when the clip has none), one undo step)*
-- [~] 462. **Assign to Effect** by menu or by dragging the mask card onto an effect — *(A1Edit: Assign to Effect submenu lists the clip's effects that take masks; no drag of the mask card yet)*
-- [ ] 463. Assigned masks nest under their effect card
-- [ ] 464. Apply an existing unassigned mask to an effect later
+- [x] 462. **Assign to Effect** by menu or by dragging the mask card onto an effect — *(A1Edit: Assign to Effect submenu, or drag the mask heading onto an effect's heading)*
+- [x] 463. Assigned masks nest under their effect card — *(A1Edit: each mask card sits inside its effect's card in Effect Controls; unassigned ones under Masks)*
+- [x] 464. Apply an existing unassigned mask to an effect later — *(A1Edit: an unassigned mask is assigned later from its menu (Assign to Opacity / Blur / Effect) or by dragging it onto an effect; Assign to Effect > Unassigned sends it back)*
 - [x] 465. Cut, copy, clear and paste masks — *(A1Edit: already in A1Edit)*
-- [ ] 466. Paste masks onto other clips
+- [x] 466. Paste masks onto other clips — *(A1Edit: Edit > Paste Mask (and the clip menu): the copied mask onto every selected clip, on the same effect when it has one, else unassigned; one undo step)*
 - [x] 467. Move masks between effects — *(A1Edit: Assign to Effect moves the mask with all its keys)*
-- [ ] 468. Drag and drop masks between effects
+- [x] 468. Drag and drop masks between effects — *(A1Edit: drag a mask heading onto another effect's heading on the same clip; the mask moves with its keys)*
 - [ ] 469. Mask cards in the Properties panel (Tracker, Sharpness, Feather, Opacity, Expansion, Blend Mode, Inverted)
 - [ ] 470. **Clip-level** mask adjustments after tracking (offset the whole track)
 - [ ] 471. **Frame-level** mask adjustments that add a keyframe on that frame only
 - [ ] 472. Path keyframes on vector masks shown and edited
-- [ ] 473. Mask Transform controls (position, scale, rotation of the whole mask)
+- [x] 473. Mask Transform controls (position, scale, rotation of the whole mask) — *(A1Edit: Mask Center, Width/Height and Rotation move, scale and turn the whole mask (its points are relative to that box), keyframable)*
 - [ ] 474. Isolated color adjustments with masks in Color Mode (Color Controls panel mask list)
 
 ### P4.4 Masks: Object Mask (AI)

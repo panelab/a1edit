@@ -1994,6 +1994,7 @@ Item {
         PMenuItem { command: "edit.cut" }
         PMenuItem { command: "edit.copy" }
         PMenuItem { command: "edit.pasteAttributes" }
+        VItem { command: "edit.pasteMask" }
         PMenuItem { command: "edit.removeAttributes" }
         PMenuItem { command: "edit.clear" }
         PMenuItem { command: "edit.rippleDelete" }

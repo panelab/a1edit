@@ -732,6 +732,17 @@ public:
     // A new mask of `shape` in the effect's first free mask (Premiere's mask
     // buttons add one); returns its number, or 0 when all are taken.
     Q_INVOKABLE int addMask(int id, qint64 frame, int shape, int effect = -1);
+    // Unassigned masks (Premiere 26): the clip's Masks holder, where masks
+    // drawn with no effect picked wait until assigned; -1 when it has none.
+    Q_INVOKABLE int unassignedMasks(int id) const;
+    // True when effect `effect` of clip `id` takes masks.
+    Q_INVOKABLE bool effectTakesMasks(int id, int effect) const;
+    // The toolbar mask tools: a new mask on effect `effect` (an index, or
+    // -2 for an unassigned mask, the Masks holder added in the same undo
+    // step), of `shape` (1 ellipse, 2 rectangle; 0 only finds the slot,
+    // for the Pen to draw into) in `box` {x, y, width, height} (mask
+    // percentages: center and size). {effect, slot}, or {} when full.
+    Q_INVOKABLE QVariantMap drawMask(int id, int effect, qint64 frame, int shape, const QVariantMap &box = {});
     // The masks with a shape, by number ([1, 3] when (2) was deleted).
     Q_INVOKABLE QVariantList masksOf(int id, int effect = -1) const;
     // The mask's name: its own, or "Mask (n)".
@@ -760,6 +771,10 @@ public:
     // effect index. As moveMask.
     Q_INVOKABLE QVariantMap assignMask(int id, int effect, int mask, const QVariant &target);
     Q_INVOKABLE bool hasCopiedMask() const { return !m_maskClipParams.isEmpty(); }
+    // Edit > Paste Mask: the copied mask onto each video clip in `ids`, on
+    // the same kind of effect when the clip has it, else unassigned (the
+    // Masks holder, added when needed). One undo step; how many took it.
+    Q_INVOKABLE int pasteMaskOnClips(const QVariantList &ids);
     // The clip the tool works on at `frame`: a selected video clip there,
     // else the topmost one. 0 if none.
     Q_INVOKABLE int objectMaskTarget(qint64 frame) const;
@@ -1240,5 +1255,6 @@ private:
     std::shared_ptr<std::atomic<bool>> m_maskCancel = std::make_shared<std::atomic<bool>>(false);
     // Copy on a mask's heading: its values and strings by suffix ("Shape", "X"...).
     QMap<QString, Param> m_maskClipParams;
+    QString m_maskClipType; // the effect the copied mask came from
     QVariantMap m_maskClipStrings;
 };

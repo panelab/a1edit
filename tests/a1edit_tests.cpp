@@ -8832,6 +8832,90 @@ private slots:
         QCOMPARE(many[0].toMap().value("used").toInt(), 500);
         QVERIFY(ms < 16);
     }
+    void unassignedMasks()
+    {
+        // Premiere 26: a mask drawn with no effect picked waits, unassigned,
+        // in the clip's Masks holder, until assigned to an effect.
+        Timeline t;
+        t.setSequenceFormat(1920, 1080, 30, 1);
+        int id = 0;
+        t.editWith("matte", [&](TimelineState &state) { id = state.placeSynthetic("matte", 0, 0, -1, 60).first(); });
+        QVERIFY(id > 0);
+        QCOMPARE(t.unassignedMasks(id), -1);
+        const int effects = t.state().find(id)->effects.size();
+        QVariantMap at = t.drawMask(id, -2, 10, 1, {{"x", 40}, {"y", 60}, {"width", 30}, {"height", 20}});
+        QCOMPARE(at.value("slot").toInt(), 1);
+        const int holder = t.unassignedMasks(id);
+        QCOMPARE(holder, effects);
+        QCOMPARE(at.value("effect").toInt(), holder);
+        const Effect &fx = t.state().find(id)->effects[holder];
+        QCOMPARE(fx.param("maskShape", 0), 1.0);
+        QCOMPARE(fx.param("maskX", 0), 40.0);
+        QCOMPARE(fx.param("maskHeight", 0), 20.0);
+        QCOMPARE(t.masksOf(id, holder).size(), 1);
+        QCOMPARE(t.masksOf(id, -1).size(), 0); // Opacity untouched
+        // One undo step takes the mask and the holder.
+        t.undo();
+        QCOMPARE(t.unassignedMasks(id), -1);
+        t.redo();
+        // A second one goes into the same holder.
+        QCOMPARE(t.drawMask(id, -2, 10, 2).value("slot").toInt(), 2);
+        QCOMPARE(t.unassignedMasks(id), holder);
+        // The holder isn't an effect anyone picks, and renders nothing.
+        for (const QVariant &e : effects::catalogForQml())
+            QVERIFY(e.toMap().value("type").toString() != "masks");
+        QVERIFY(effects::colorAwareness("masks").isEmpty());
+        // Assigned later: moved onto an effect that takes masks, keys and all.
+        QVERIFY(t.addEffect({id}, "blur"));
+        const int blur = int(t.state().find(id)->effects.size()) - 1;
+        QVERIFY(t.effectTakesMasks(id, blur));
+        QVERIFY(t.effectTakesMasks(id, holder));
+        QVERIFY(!t.effectTakesMasks(id, 0) || t.state().find(id)->effects[0].type == "opacity");
+        const QVariantMap moved = t.moveMask(id, holder, 1, blur);
+        QCOMPARE(moved.value("effect").toInt(), blur);
+        QCOMPARE(t.state().find(id)->effects[blur].param("maskShape", 0), 1.0);
+        QCOMPARE(t.masksOf(id, holder).size(), 1);
+        // Drawn on a picked effect: its next free mask.
+        QCOMPARE(t.drawMask(id, blur, 10, 2).value("slot").toInt(), 2);
+        QVERIFY(t.drawMask(id, 0, 10, 2).isEmpty() || t.state().find(id)->effects[0].type == "opacity");
+        // Paste Mask on other clips: the same effect when they have it, else unassigned.
+        int a = 0, b = 0;
+        t.editWith("mattes", [&](TimelineState &state) {
+            a = state.placeSynthetic("matte", 100, 0, -1, 60).first();
+            b = state.placeSynthetic("matte", 200, 0, -1, 60).first();
+        });
+        QVERIFY(t.addEffect({b}, "blur"));
+        QVERIFY(t.copyMask(id, blur, 1));
+        QCOMPARE(t.pasteMaskOnClips({a, b}), 2);
+        QCOMPARE(t.masksOf(a, t.unassignedMasks(a)).size(), 1);
+        QCOMPARE(t.unassignedMasks(b), -1);
+        const int blurB = int(t.state().find(b)->effects.size()) - 1;
+        QCOMPARE(t.state().find(b)->effects[blurB].param("maskShape", 0), 1.0);
+        QCOMPARE(t.state().find(b)->effects[blurB].param("maskX", 0), 40.0);
+        t.undo();
+        QCOMPARE(t.unassignedMasks(a), -1);
+        // 500 clips in one step.
+        Timeline big;
+        big.setSequenceFormat(1920, 1080, 30, 1);
+        QVariantList ids;
+        big.editWith("mattes", [&](TimelineState &state) {
+            for (int i = 0; i < 500; ++i)
+                ids.append(state.placeSynthetic("matte", i * 30, 0, -1, 30).first());
+        });
+        big.drawMask(ids[0].toInt(), -2, 0, 1);
+        QVERIFY(big.copyMask(ids[0].toInt(), big.unassignedMasks(ids[0].toInt()), 1));
+        QElapsedTimer timer;
+        timer.start();
+        QCOMPARE(big.pasteMaskOnClips(ids), 500);
+        const double ms = timer.nsecsElapsed() / 1e6;
+        qInfo("pasteMaskOnClips on 500 clips: %.2f ms", ms);
+        QVERIFY(ms < 200);
+        timer.restart();
+        big.drawMask(ids[250].toInt(), -2, 250 * 30, 2);
+        const double drawMs = timer.nsecsElapsed() / 1e6;
+        qInfo("drawMask with 500 clips: %.2f ms", drawMs);
+        QVERIFY(drawMs < 16);
+    }
     void dspPiecesMeasureRight()
     {
         constexpr int rate = 48000, n = 4800; // 10 Hz bins; 3100 Hz makes 310 whole periods

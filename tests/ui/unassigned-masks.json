@@ -1,0 +1,108 @@
+[
+ {
+  "wait": 800
+ },
+ {
+  "eval": "win.switchWorkspace('editing'); program.seek(45); const id = timeline.topVideoClipAt(45); timeline.selectIds([id]); timeline.addEffect([id], 'blur'); Ui.showPanel('effectControls'); effectControlsPanel.selectedEffect = null; Ui.transitionClipboard = { id: id, blur: timeline.clip(id).effects.findIndex(e => e.type === 'blur'), all: function f(o, n, out) { if (!o) return out; if (o.objectName === n && o.visible) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out } }; true"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "eval": "Ui.tool = 'opacityEllipse'; const r = programPanel.frameRectForTest(); const p = programPanel.mapToItem(null, r.x + r.width * 0.3, r.y + r.height * 0.3); const q = programPanel.mapToItem(null, r.x + r.width * 0.6, r.y + r.height * 0.6); Ui.transitionClipboard.drag = [p.x, p.y, q.x, q.y]; true"
+ },
+ {
+  "drag": "Ui.transitionClipboard.drag"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "timeline.unassignedMasks(Ui.transitionClipboard.id) >= 0 && timeline.masksOf(Ui.transitionClipboard.id, timeline.unassignedMasks(Ui.transitionClipboard.id)).length === 1 && timeline.masksOf(Ui.transitionClipboard.id, -1).length === 0",
+  "note": "with no effect picked, the Ellipse Mask tool draws an unassigned mask (Opacity untouched)"
+ },
+ {
+  "check": "Ui.transitionClipboard.all(effectControlsPanel, 'ecEffectDrag', []).some(h => h.parent.effectData && h.parent.effectData.type === 'masks')",
+  "note": "Effect Controls shows it under Masks"
+ },
+ {
+  "eval": "timeline.undo(); true"
+ },
+ {
+  "check": "timeline.unassignedMasks(Ui.transitionClipboard.id) === -1",
+  "note": "one undo takes the mask and its holder off"
+ },
+ {
+  "eval": "timeline.redo(); true"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard; const shut = {}; for (const e of timeline.clip(C.id).effects) if (e.type !== 'masks') shut[C.id + ':' + e.index] = true; effectControlsPanel.collapsed = shut; true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard; const m = C.all(effectControlsPanel, 'maskHeadingDrag', [])[0]; const b = C.all(effectControlsPanel, 'ecEffectDrag', []).find(h => h.parent.effectData && h.parent.effectData.type === 'blur'); const a = m.mapToItem(null, 60, m.height / 2); const t = b.mapToItem(null, 140, b.height / 2); C.from = [a.x, a.y]; C.to = [t.x, t.y]; true"
+ },
+ {
+  "press": "Ui.transitionClipboard.from"
+ },
+ {
+  "move": "[Ui.transitionClipboard.from[0], Ui.transitionClipboard.from[1] - 10]"
+ },
+ {
+  "move": "[Ui.transitionClipboard.to[0], Ui.transitionClipboard.to[1] + 4]"
+ },
+ {
+  "move": "Ui.transitionClipboard.to"
+ },
+ {
+  "wait": 60
+ },
+ {
+  "release": "Ui.transitionClipboard.to"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "timeline.masksOf(Ui.transitionClipboard.id, Ui.transitionClipboard.blur).length === 1 && timeline.masksOf(Ui.transitionClipboard.id, timeline.unassignedMasks(Ui.transitionClipboard.id)).length === 0",
+  "note": "dragging the mask heading onto Gaussian Blur assigns it there"
+ },
+ {
+  "check": "!Ui.transitionClipboard.all(effectControlsPanel, 'ecEffectDrag', []).some(h => h.parent.effectData && h.parent.effectData.type === 'masks')",
+  "note": "the empty Masks card goes away"
+ },
+ {
+  "eval": "Ui.pickMask(0, -1); effectControlsPanel.selectedEffect = { clipId: Ui.transitionClipboard.id, index: Ui.transitionClipboard.blur }; Ui.tool = 'opacityRect'; true"
+ },
+ {
+  "drag": "Ui.transitionClipboard.drag"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "timeline.masksOf(Ui.transitionClipboard.id, Ui.transitionClipboard.blur).length === 2 && timeline.clip(Ui.transitionClipboard.id).effects[Ui.transitionClipboard.blur].params.find(p => p.key === 'mask2Shape').value === 2",
+  "note": "with Gaussian Blur picked, the Rectangle Mask tool draws on it"
+ },
+ {
+  "eval": "Ui.tool = 'select'; timeline.copyMask(Ui.transitionClipboard.id, Ui.transitionClipboard.blur, 1); const other = timeline.tracks.filter(t => t.video).map(t => timeline.clipAt(t.index, 200)).find(c => c > 0 && c !== Ui.transitionClipboard.id); Ui.transitionClipboard.other = other; timeline.selectIds([other]); true"
+ },
+ {
+  "run": "edit.pasteMask"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "timeline.unassignedMasks(Ui.transitionClipboard.other) >= 0 && timeline.masksOf(Ui.transitionClipboard.other, timeline.unassignedMasks(Ui.transitionClipboard.other)).length === 1",
+  "note": "Edit > Paste Mask puts it on another clip, unassigned when that clip has no Gaussian Blur"
+ },
+ {
+  "quit": 0
+ }
+]

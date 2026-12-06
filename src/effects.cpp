@@ -499,6 +499,20 @@ static QVector<EffectDef> builtinCatalog()
                    {"maskInvert", tr("Inverted"), 0, 0, 1, 1, 0, "", {}, false}},
                   // A polygon's or path's points, relative to the mask's box.
                   {{"maskPoints", tr("Mask Points"), "", "hidden"}}});
+        // Unassigned masks (Premiere 26): masks drawn with no effect picked
+        // wait here, changing nothing, until assigned to an effect.
+        d.append({"masks", tr("Masks"), "", true, false,
+                  {{"maskShape", tr("Mask"), 0, 0, 4, 1, 0, "", {tr("None"), tr("Ellipse"), tr("Rectangle"), tr("4-Point Polygon"), tr("Free Draw Bezier")}, false},
+                   {"maskX", tr("Mask Center X"), 50, -100, 200, 0.2, 1, " %"},
+                   {"maskY", tr("Mask Center Y"), 50, -100, 200, 0.2, 1, " %"},
+                   {"maskWidth", tr("Mask Width"), 50, 0, 300, 0.2, 1, " %"},
+                   {"maskHeight", tr("Mask Height"), 50, 0, 300, 0.2, 1, " %"},
+                   {"maskRotation", tr("Mask Rotation"), 0, -36000, 36000, 0.5, 1, "°"},
+                   {"maskFeather", tr("Mask Feather"), 10, 0, 1000, 0.5, 1, ""},
+                   {"maskOpacity", tr("Mask Opacity"), 100, 0, 100, 0.5, 1, " %"},
+                   {"maskExpansion", tr("Mask Expansion"), 0, -1000, 1000, 0.5, 1, ""},
+                   {"maskInvert", tr("Inverted"), 0, 0, 1, 1, 0, "", {}, false}},
+                  {{"maskPoints", tr("Mask Points"), "", "hidden"}}});
         // Time Remapping: the picture's speed, keyframed for ramps, freezes
         // aside (Frame Hold does those). Video only; linked audio plays on.
         d.append({"timeRemap", tr("Time Remapping"), "", true, true,
@@ -2540,7 +2554,7 @@ bool gradesColor(const QString &type)
 QString colorAwareness(const QString &type, QString *note)
 {
     const EffectDef *def = find(type);
-    if (!def || !def->video || def->intrinsic || def->layer)
+    if (!def || !def->video || def->intrinsic || def->layer || type == QLatin1String("masks"))
         return {};
     // Matches compositor gradePixel() and shaders/fx.frag: only Lumetri's
     // Exposure scales linear light; everything else is display-referred.
@@ -2690,7 +2704,7 @@ QVariantList catalogForQml()
 {
     QVariantList list;
     for (const EffectDef &def : catalog())
-        if (!def.intrinsic && !def.layer && def.type != QLatin1String("colorMask"))
+        if (!def.intrinsic && !def.layer && def.type != QLatin1String("colorMask") && def.type != QLatin1String("masks"))
             list.append(defForQml(def.type));
     for (const transitions::Info &info : transitions::all())
         if (info.listed)
