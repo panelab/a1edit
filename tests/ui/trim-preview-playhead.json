@@ -1,0 +1,16 @@
+[
+ {"wait": 1500},
+ {"eval": "prefs.set('timelineTrimComposite', true); program.seek(5); const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const items = all(timelinePanel, o => o.clipId !== undefined && o.holdAt !== undefined && o.isVideo && o.width > 60 && o.visible && o.start > 20, []); const clip = items[0]; const edge = all(clip, o => o.head === true && o.cursorKind !== undefined, [])[0]; const p = edge.mapToItem(null, edge.width / 2, edge.height / 2); Ui.transitionClipboard = { from: [Math.round(p.x), Math.round(p.y)], start: clip.start, id: clip.clipId }; 'clip ' + clip.clipId + ' start ' + clip.start + ' at ' + Ui.transitionClipboard.from"},
+ {"wait": 400},
+ {"press": "Ui.transitionClipboard.from"},
+ {"move": "[Ui.transitionClipboard.from[0] + 6, Ui.transitionClipboard.from[1]]"},
+ {"move": "[Ui.transitionClipboard.from[0] + 20, Ui.transitionClipboard.from[1]]"},
+ {"wait": 600},
+ {"check": "program.position === 5", "note": "a trim leaves the playhead where it was (it used to jump to the edit point and scrub)"},
+ {"check": "program.shownFrame() > Ui.transitionClipboard.start", "note": "the monitor shows the new edit point while the trim is held, even past the draft idle"},
+ {"release": "[Ui.transitionClipboard.from[0] + 20, Ui.transitionClipboard.from[1]]"},
+ {"wait": 600},
+ {"check": "timeline.clip(Ui.transitionClipboard.id).start > Ui.transitionClipboard.start", "note": "the trim applied"},
+ {"check": "program.position === 5 && program.shownFrame() === 5", "note": "and the monitor is back on the playhead's frame"},
+ {"quit": 0}
+]
