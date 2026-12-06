@@ -55,6 +55,15 @@ public:
     // reports how many.
     Q_INVOKABLE bool autoZoomFromMotion(int clipId);
 
+    // Clip > Add Click Sounds: a linked Click Sounds audio clip under the
+    // recording with a click at every recorded press (Cursor and Clicks'
+    // Click Sound turned on when the clip has it, so its Sound and Volume
+    // steer it). Doing it again updates the clip already there. One undo
+    // step; how many presses sound.
+    Q_INVOKABLE int addClickSounds(int clipId);
+    Q_INVOKABLE bool removeClickSounds(int clipId);
+    Q_INVOKABLE bool hasClickSounds(int clipId) const;
+
     // One toggle for every effect on the clips (A/B against the original):
     // turning it on switches off the effects that were on and remembers
     // them; turning it off brings back just those.
