@@ -132,7 +132,8 @@ public:
         // The active sequence, for callers that only care about one.
         TimelineState state() const;
     };
-    static bool writeFile(const QString &path, const Document &document, QString *error);
+    // `compact`: no indentation (auto-save and versions, which nobody reads).
+    static bool writeFile(const QString &path, const Document &document, QString *error, bool compact = false);
     // The file's JSON, with media also stored relative to `path`'s folder.
     static QJsonObject toJson(const QString &path, const Document &document);
     // A part of the file another object owns: `save` gives its value for
@@ -196,6 +197,7 @@ private:
     std::unique_ptr<QLockFile> m_lock;
     QTimer m_versionTimer;
     quint64 m_mediaEdits = 0; // counts changes outside the undo stack
+    bool m_autosavePending = false; // an auto-save waits for the write in flight
     // Versions wait while I'm working (typing, dragging, playing) and are
     // written once things go quiet, or anyway when a whole further interval
     // has passed waiting.

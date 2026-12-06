@@ -2621,9 +2621,15 @@ QVariantList Timeline::placeMedia(const QString &path, qint64 frame, int track, 
         if (index < 0)
             return {};
         // A sequence can't contain itself, directly or through another.
+        // Each sequence looked into once (diamond-shaped nesting was
+        // exponential), and a cycle in a broken file can't recurse forever.
+        QSet<int> visited;
         std::function<bool(int, int)> contains = [&](int outer, int target) {
             if (outer == target)
                 return true;
+            if (visited.contains(outer))
+                return false;
+            visited.insert(outer);
             const int i = entryIndex(outer);
             if (i < 0)
                 return false;
