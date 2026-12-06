@@ -1198,10 +1198,8 @@ Item {
                     if (segment.length === 0)
                         return
                     const dy = -(event.y - startY) / height
-                    const moves = segment.map(k => ({ frame: k.frame, y: Math.max(0, Math.min(1, k.y + dy)) }))
-                    for (const m of moves)
-                        timeline.moveBandKey(clipItem.clipId, m.frame, m.frame, m.y)
-                    panel.showHint(rubber.label(moves[0].y), rubber, event.x, event.y)
+                    timeline.shiftBandKeys(clipItem.clipId, segment.map(k => k.time), segment.map(k => k.y), dy)
+                    panel.showHint(rubber.label(Math.max(0, Math.min(1, segment[0].y + dy))), rubber, event.x, event.y)
                     return
                 }
                 const value = Math.max(0, Math.min(1, startLevel - (event.y - startY) / height))
@@ -1227,9 +1225,16 @@ Item {
                     const fx = event.x / width
                     const keys = rubber.keys.slice().sort((a, b) => a.x - b.x)
                     const after = keys.findIndex(k => k.x > fx)
-                    segment = (after < 0 ? [keys[keys.length - 1]] : after === 0 ? [keys[0]] : [keys[after - 1], keys[after]])
-                              .map(k => ({ frame: Math.round(k.frame), y: k.y }))
-                    timeline.beginGesture()
+                    let seg = after < 0 ? [keys[keys.length - 1]] : after === 0 ? [keys[0]] : [keys[after - 1], keys[after]]
+                    // A Speed line: a ramp between halves stays put; a flat
+                    // stretch is its left key's speed, and the next key's too
+                    // when that is a left half (holding it).
+                    if (after > 0 && keys[after - 1].half)
+                        seg = keys[after - 1].half === "left" ? []
+                            : keys[after].half === "left" ? seg : [keys[after - 1]]
+                    segment = seg.map(k => ({ time: k.time, y: k.y }))
+                    if (segment.length > 0)
+                        timeline.beginGesture()
                 }
             }
             onReleased: {
@@ -1247,6 +1252,7 @@ Item {
                 id: dot
                 objectName: "bandKey"
                 required property var modelData
+                required property int index
                 readonly property bool shifted: rubber.grouping && picked
                 x: (modelData.x + (shifted ? rubber.groupShift / Math.max(1, clipItem.length) : 0)) * rubber.width - 3.5
                 y: (1 - Math.max(0, Math.min(1, modelData.y + (shifted ? rubber.groupDy : 0)))) * rubber.height - 3.5
@@ -1256,7 +1262,10 @@ Item {
                 // Effect Controls' glyphs, smaller: a diamond for Linear, an
                 // hourglass for Bezier and the eases, a circle for Auto Bezier,
                 // a half diamond and block for Hold. Blue when picked.
-                readonly property string shape: ["kfLinear", "kfHold", "kfBezier", "kfBezier", "kfBezier", "kfAuto", "kfBezier"][modelData.interpolation] || "kfLinear"
+                readonly property string shape: modelData.half === "left" ? "kfSpeedLeft"
+                                              : modelData.half === "right" ? "kfSpeedRight"
+                                              : modelData.half === "whole" ? "kfLinear"
+                                              : ["kfLinear", "kfHold", "kfBezier", "kfBezier", "kfBezier", "kfAuto", "kfBezier"][modelData.interpolation] || "kfLinear"
                 color: "transparent"
                 Icon {
                     anchors.centerIn: parent
@@ -1283,6 +1292,10 @@ Item {
                     property real startY
                     // Picked keys moving together: where each started, where each is.
                     property var group: []
+                    // A Speed key's half dragged (A13): previewed as a move,
+                    // applied once on release.
+                    property bool speedDrag: false
+                    property bool speedWhole: false
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     onPressed: (event) => {
                         Ui.activePanel = "timeline"
@@ -1304,6 +1317,18 @@ Item {
                             group = []
                             return
                         }
+                        // Speed keys: a drag pulls the halves apart or moves
+                        // one, Alt-drag moves the keyframe, both halves.
+                        if (dot.modelData.half && !(event.modifiers & Qt.ControlModifier)) {
+                            speedWhole = (event.modifiers & Qt.AltModifier) !== 0
+                            const partner = dot.modelData.half === "left" ? rubber.keys[dot.index + 1]
+                                          : dot.modelData.half === "right" ? rubber.keys[dot.index - 1] : null
+                            Ui.selectedKeys = [rubber.entry(dot.modelData)].concat(speedWhole && partner ? [rubber.entry(partner)] : [])
+                            speedDrag = true
+                            group = []
+                            press = mapToItem(rubber, event.x, event.y)
+                            return
+                        }
                         if (!dot.picked)
                             Ui.selectedKeys = [rubber.entry(dot.modelData)]
                         group = rubber.keys.filter(k => rubber.picked(k)).map(k => ({ from: Math.round(k.frame), now: Math.round(k.frame), y: k.y }))
@@ -1322,6 +1347,14 @@ Item {
                         if (!pressed || (event.modifiers & Qt.ControlModifier))
                             return
                         const p = mapToItem(rubber, event.x, event.y)
+                        if (speedDrag) {
+                            const df = Math.round((p.x - press.x) / Math.max(1, rubber.width) * clipItem.length)
+                            rubber.groupShift = Math.max(clipItem.start - dot.modelData.frame, Math.min(clipItem.start + clipItem.length - 1 - dot.modelData.frame, df))
+                            rubber.groupDy = 0
+                            rubber.grouping = true
+                            panel.showHint(panel.signedTimecode(rubber.groupShift), rubber, p.x, p.y)
+                            return
+                        }
                         if (group.length > 0) {
                             // Shift keeps the drag to one way, as Premiere's: in
                             // time or in level, whichever it has gone further.
@@ -1341,8 +1374,27 @@ Item {
                                            + rubber.label(level), rubber, p.x, p.y)
                         }
                     }
+                    onCanceled: {
+                        panel.hint = ""
+                        speedDrag = false
+                        rubber.grouping = false
+                        rubber.groupShift = 0
+                        rubber.groupDy = 0
+                    }
                     onReleased: {
                         panel.hint = ""
+                        if (speedDrag) {
+                            const shift = rubber.grouping ? rubber.groupShift : 0
+                            speedDrag = false
+                            rubber.grouping = false
+                            rubber.groupShift = 0
+                            if (shift !== 0) {
+                                // The band rebuilds this dot: nothing of it after.
+                                timeline.dragSpeedKey(clipItem.clipId, dot.modelData.time, dot.modelData.frame + shift, speedWhole)
+                                Ui.selectedKeys = []
+                            }
+                            return
+                        }
                         if (rubber.grouping) {
                             // The ones furthest along the way go first.
                             const shift = rubber.groupShift, dy = rubber.groupDy

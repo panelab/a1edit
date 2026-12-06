@@ -46,7 +46,7 @@ Timeline clips and bands
 - [x] A10 Clip markers: double-click to edit, drag to move
 - [x] A11 M with a clip selected adds a clip marker (a linked pair gets one each, one undo step)
 - [x] A12 Razor Alt-click cuts one side of a linked pair
-- [ ] A13 Speed-ramp keyframe halves
+- [x] A13 Speed-ramp keyframe halves (drag splits a speed key into a ramp, Alt-drag moves both halves, halves meeting join)
 - [x] A14 Open in Source loads the timeline instance (In/Out, matching frame)
 - [x] A15 Typed relative timecode (+15) moves / trims the selection (keypad + or -, digits read as timecode)
 - [x] A16 Nudge Clip Selection Up / Down (Alt+Up / Down)
@@ -123,9 +123,9 @@ Trim Mode
 - [x] A78 Out Shift / In Shift counters
 - [x] A79 Apply Default Transitions button
 Audio mixers
-- [ ] A80 Clip Mixer: Write Keyframes
-- [ ] A81 Clip Mixer: Show Channel Volume
-- [ ] A82 Clip Mixer: keyframable mute
+- [x] A80 Clip Mixer: Write Keyframes
+- [x] A81 Clip Mixer: Show Channel Volume
+- [x] A82 Clip Mixer: keyframable mute
 - [x] A83 Track Mixer: record-enable button (R on each audio strip, the header's arm)
 - [x] A84 Track Mixer: Show Audio Time Units (panel menu)
 - [x] A85 Track Mixer: rename a track from the strip

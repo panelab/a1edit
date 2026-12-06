@@ -215,3 +215,113 @@ bool Timeline::removeAllEffects(const QVariantList &ids)
         }
     });
 }
+
+bool Timeline::shiftBandKeys(int id, const QVariantList &times, const QVariantList &startLevels, double deltaBand)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || times.isEmpty() || times.size() != startLevels.size())
+        return false;
+    const BandTarget target = bandTarget(*clip);
+    int index = target.index;
+    if (index < 0)
+        for (int i = 0; i < clip->effects.size(); ++i)
+            if (clip->effects[i].type == target.type)
+                index = i;
+    if (!findParam(clip, index, target.key))
+        return false;
+    return editWith(target.kind == QLatin1String("speed") ? tr("Time Remapping") : tr("Keyframe"), [&](TimelineState &state) {
+        Clip *c = state.find(id);
+        if (!c || !state.editable(c->track))
+            return;
+        Param &param = c->effects[index].params[target.key];
+        for (int i = 0; i < times.size(); ++i) {
+            const double time = times[i].toDouble();
+            const double v = target.fromBand(std::clamp(startLevels[i].toDouble() + deltaBand, 0.0, 1.0));
+            for (Keyframe &k : param.keys)
+                if (std::abs(k.time - time) < 0.5)
+                    k.value = v;
+        }
+    }, QString("bandshift:%1").arg(id));
+}
+
+// Premiere's speed keyframes come in two halves. Together (a Hold key here)
+// the speed steps at the key; pulled apart they ramp between them: the left
+// half is a Linear key holding the speed before, the right half the Hold
+// key with the speed after. A drag moves one half (an unsplit key splits
+// toward the drag), meeting halves join, `whole` moves both.
+double Timeline::dragSpeedKey(int id, double time, double toFrame, bool whole)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || !clip->video)
+        return -1;
+    int index = -1;
+    for (int i = 0; i < clip->effects.size(); ++i)
+        if (clip->effects[i].type == QLatin1String("timeRemap"))
+            index = i;
+    static const QString speedKey = QStringLiteral("speed");
+    if (!findParam(clip, index, speedKey))
+        return -1;
+    const double target = clip->sourceAt(std::clamp(toFrame, double(clip->start), double(clip->end() - 1)));
+    const double first = clip->sourceAt(double(clip->start)), last = clip->sourceAt(double(clip->end() - 1));
+    double result = -1;
+    editWith(tr("Time Remapping"), [&](TimelineState &state) {
+        Clip *c = state.find(id);
+        if (!c || !state.editable(c->track))
+            return;
+        QVector<Keyframe> &k = c->effects[index].params[speedKey].keys;
+        const int n = int(k.size());
+        int i = -1;
+        for (int j = 0; j < n; ++j)
+            if (std::abs(k[j].time - time) < 0.5 && (i < 0 || std::abs(k[j].time - time) < std::abs(k[i].time - time)))
+                i = j;
+        if (i < 0)
+            return;
+        const bool left = k[i].interpolation != 1 && i + 1 < n && k[i + 1].interpolation == 1;
+        const bool right = k[i].interpolation == 1 && i > 0 && k[i - 1].interpolation != 1;
+        const int a = right ? i - 1 : i, b = left ? i + 1 : i; // the pair
+        // Room up to the keys either side of the pair, a frame apart.
+        const double lo = a > 0 ? k[a - 1].time + 1 : first;
+        const double hi = b + 1 < n ? k[b + 1].time - 1 : last;
+        if (whole) {
+            const double d = std::clamp(target - k[i].time, lo - k[a].time, hi - k[b].time);
+            k[a].time += d;
+            if (b != a)
+                k[b].time += d;
+            result = k[i].time;
+        } else if (left) {
+            const double t = std::clamp(target, lo, k[b].time);
+            if (t > k[b].time - 0.5) {
+                k.removeAt(a); // joined: the step is back at the right half
+                result = k[a].time;
+            } else {
+                result = k[i].time = t;
+            }
+        } else if (right) {
+            const double t = std::clamp(target, k[a].time, hi);
+            if (t < k[a].time + 0.5) {
+                k[b].time = k[a].time; // joined where the left half was
+                k.removeAt(a);
+                result = k[a].time;
+            } else {
+                result = k[i].time = t;
+            }
+        } else if (k[i].interpolation != 1) {
+            // A key from before halves (a plain Linear ramp): it just moves.
+            result = k[i].time = std::clamp(target, lo, hi);
+        } else if (std::abs(target - k[i].time) < 0.5) {
+            result = k[i].time;
+        } else {
+            // Split: the left half keeps the speed held before the key.
+            Keyframe half{k[i].time, i > 0 ? k[i - 1].value : k[i].value, 0};
+            if (target > k[i].time) {
+                k[i].time = std::min(target, hi);
+                result = k[i].time;
+            } else {
+                half.time = std::max(target, lo);
+                result = half.time;
+            }
+            k.insert(i, half);
+        }
+    }, QString("speedkey:%1").arg(id));
+    return result;
+}
