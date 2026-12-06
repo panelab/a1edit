@@ -105,6 +105,25 @@ bool Timeline::setKeySpatial(int id, int index, const QString &key, double frame
     });
 }
 
+bool Timeline::setKeyRove(int id, int index, const QStringList &keys, double frame, bool rove)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || keys.isEmpty())
+        return false;
+    for (const QString &key : keys)
+        if (!findParam(clip, index, key))
+            return false;
+    const double time = clip->sourceAt(frame);
+    // The edit re-times the run (TimelineState::applyRove).
+    return editWith(rove ? tr("Rove Across Time") : tr("Stop Roving"), [&](TimelineState &state) {
+        Clip *target = state.find(id);
+        if (!target || !state.editable(target->track))
+            return;
+        for (const QString &key : keys)
+            target->effects[index].params[key].setRove(time, rove);
+    });
+}
+
 bool Timeline::moveMotionHandle(int id, double frame, bool outHandle, double x, double y, bool broken)
 {
     const Clip *clip = m_state.find(id);

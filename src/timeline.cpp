@@ -756,6 +756,7 @@ bool Timeline::edit(const QString &label, Edit &&apply, const QString &mergeKey)
     TimelineState next = m_state;
     apply(next);
     next.assignMarkerIds();
+    next.applyRove(m_state);
     if (next == m_state)
         return false;
     m_undo.push(new StateCommand(this, m_active, m_state, next, label, mergeKey, m_gesture));
@@ -7903,7 +7904,8 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
             const Param param = effect.params.value(p.key, Param{p.defaultValue, {}});
             QVariantList keys;
             for (const Keyframe &key : param.keys)
-                keys.append(QVariantMap{{"frame", keyFrame(key.time)}, {"value", key.value}, {"interpolation", key.interpolation}, {"spatial", key.spatial}});
+                keys.append(QVariantMap{{"frame", keyFrame(key.time)}, {"value", key.value}, {"interpolation", key.interpolation}, {"spatial", key.spatial},
+                                        {"rove", key.rove}});
             params.append(QVariantMap{{"key", p.key}, {"label", p.label}, {"value", param.at(time)},
                                       {"defaultValue", p.defaultValue}, {"min", p.min}, {"max", p.max},
                                       {"step", p.step}, {"decimals", p.decimals}, {"suffix", p.suffix},
