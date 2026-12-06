@@ -1,5 +1,6 @@
 #include "hdrsoft.h"
 #include "compositor.h"
+#include "clicksound.h"
 #include "fx_modern.h"
 #include "ofxhost.h"
 #include "imageedit.h"
@@ -2985,6 +2986,11 @@ void Compositor::readClipAudio(const SequenceSet &set, int sequenceId, const Tim
                     break;
                 }
         }
+        return;
+    }
+    if (clip.kind == "clicks") {
+        // Click Sounds: synthesized at the recording's presses (clicksound.h).
+        clicksound::renderClip(clip, m_rate, sourceSample, frames, out);
         return;
     }
     if (clip.kind == "bars" || clip.kind == "hdBars") {

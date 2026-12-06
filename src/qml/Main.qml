@@ -2545,6 +2545,10 @@ ApplicationWindow {
                 Cmd { command: "screen.editZoom" }
                 Cmd { command: "screen.autoZoomClicks" }
                 Cmd { command: "screen.autoZoomMotion" }
+                PMenuSeparator {}
+                Cmd { command: "screen.addClickSounds" }
+                Cmd { command: "screen.removeClickSounds" }
+                Cmd { command: "screen.lookClickSounds"; checkable: true; checked: prefs.screenLookClickSounds === true }
             }
             Cmd { command: "screen.bypassEffects"; checkable: true; checked: clipMenu.opened && timeline.selection.length > 0 && screenTools.stackBypassed(timeline.selection[0]) }
         }
