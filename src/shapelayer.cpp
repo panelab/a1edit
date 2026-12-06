@@ -56,61 +56,68 @@ double wave(double along, double time, int channel)
            / 1.9;
 }
 
-// An outline flattened once and walked by distance: pointAtPercent() and
-// angleAtPercent() measure the whole path again on every call, so sampling
-// an outline at n points with them costs n times its length (29 ms for a
-// Wiggle on one rounded star). Lengths along the outline as Qt counts them:
-// the pieces end to end, the jumps between them free.
-struct Walker {
-    QVector<QPointF> points;
-    QVector<double> along; // distance at each point
-    QVector<bool> starts;  // a point that begins a piece (no segment to it)
-    double length = 0;
+}
 
-    explicit Walker(const QPainterPath &path)
-    {
-        for (const QPolygonF &piece : path.toSubpathPolygons()) {
-            for (int i = 0; i < piece.size(); ++i) {
-                if (i > 0)
-                    length += std::hypot(piece[i].x() - piece[i - 1].x(), piece[i].y() - piece[i - 1].y());
-                points.append(piece[i]);
-                along.append(length);
-                starts.append(i == 0);
-            }
+Walker::Walker(const QPainterPath &path)
+{
+    for (const QPolygonF &piece : path.toSubpathPolygons()) {
+        for (int i = 0; i < piece.size(); ++i) {
+            if (i > 0)
+                length += std::hypot(piece[i].x() - piece[i - 1].x(), piece[i].y() - piece[i - 1].y());
+            points.append(piece[i]);
+            along.append(length);
+            starts.append(i == 0);
         }
     }
-    // The segment holding distance d: its end point's index (> 0), and how
-    // far along it d is.
-    std::pair<int, double> locate(double d) const
-    {
-        int i = int(std::upper_bound(along.begin(), along.end(), d) - along.begin());
-        i = std::clamp(i, 1, int(points.size()) - 1);
-        while (i > 1 && starts[i])
-            --i; // the free jump into a piece: use the last real segment
-        while (i < points.size() - 1 && starts[i])
-            ++i;
-        const double span = along[i] - along[i - 1];
-        return {i, span > 1e-12 ? std::clamp((d - along[i - 1]) / span, 0.0, 1.0) : 0.0};
-    }
-    QPointF pointAt(double t) const
-    {
-        if (points.size() < 2)
-            return points.isEmpty() ? QPointF() : points.first();
-        const auto [i, f] = locate(std::clamp(t, 0.0, 1.0) * length);
-        return points[i - 1] + (points[i] - points[i - 1]) * f;
-    }
-    // Degrees counterclockwise from the x axis, y up (angleAtPercent's).
-    double angleAt(double t) const
-    {
-        if (points.size() < 2)
-            return 0;
-        const int i = locate(std::clamp(t, 0.0, 1.0) * length).first;
-        const QPointF d = points[i] - points[i - 1];
-        double a = std::atan2(-d.y(), d.x()) * 180 / M_PI;
-        return a < 0 ? a + 360 : a;
-    }
-};
+    closed = !points.isEmpty() && path.elementCount() > 1
+             && QLineF(path.elementAt(0), path.elementAt(path.elementCount() - 1)).length() < 1e-6;
+}
 
+std::pair<int, double> Walker::locate(double d) const
+{
+    int i = int(std::upper_bound(along.begin(), along.end(), d) - along.begin());
+    i = std::clamp(i, 1, int(points.size()) - 1);
+    while (i > 1 && starts[i])
+        --i; // the free jump into a piece: use the last real segment
+    while (i < points.size() - 1 && starts[i])
+        ++i;
+    const double span = along[i] - along[i - 1];
+    return {i, span > 1e-12 ? std::clamp((d - along[i - 1]) / span, 0.0, 1.0) : 0.0};
+}
+
+QPointF Walker::pointAtDistance(double d) const
+{
+    if (points.size() < 2)
+        return points.isEmpty() ? QPointF() : points.first();
+    // Past either end of an open outline: on along the end's direction.
+    if (d < 0 || d > length) {
+        const double edge = d < 0 ? 0 : length;
+        return pointAtDistance(edge) + tangentAtDistance(edge) * (d - edge);
+    }
+    const auto [i, f] = locate(d);
+    return points[i - 1] + (points[i] - points[i - 1]) * f;
+}
+
+QPointF Walker::tangentAtDistance(double d) const
+{
+    if (points.size() < 2)
+        return QPointF(1, 0);
+    const int i = locate(std::clamp(d, 0.0, length)).first;
+    const QPointF v = points[i] - points[i - 1];
+    const double l = std::hypot(v.x(), v.y());
+    return l > 1e-12 ? v / l : QPointF(1, 0);
+}
+
+QPointF Walker::pointAt(double t) const
+{
+    return pointAtDistance(std::clamp(t, 0.0, 1.0) * length);
+}
+
+double Walker::angleAt(double t) const
+{
+    const QPointF d = tangentAtDistance(std::clamp(t, 0.0, 1.0) * length);
+    const double a = std::atan2(-d.y(), d.x()) * 180 / M_PI;
+    return a < 0 ? a + 360 : a;
 }
 
 QVector<ParamDef> params()

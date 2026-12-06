@@ -7606,6 +7606,12 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
             if (target != -2)
                 pin = {{"target", target}, {"edges", effect.strings.value("pinEdges").toString()}};
         }
+        // Text on a Shape layer's path: that layer's index, -1 without one.
+        int pathTarget = -1;
+        if (const QString uid = effect.strings.value("textPathLayer").toString(); effect.type == "text" && !uid.isEmpty())
+            for (int j = 0; j < clip->effects.size() && pathTarget < 0; ++j)
+                if (clip->effects[j].type == "shape" && clip->effects[j].strings.value("uid").toString() == uid)
+                    pathTarget = j;
         // A renamed instance (Lumetri's dropdown) shows its own name; a
         // Color panel Adjustment reads "Adjustment (Adjust 1)".
         QString shown = effect.strings.value("instanceName").toString();
@@ -7619,6 +7625,7 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
                                       {"instance", effect.strings.value("instanceName").toString()},
                                       {"enabled", effect.enabled}, {"intrinsic", def->intrinsic},
                                       {"params", params}, {"strings", strings}, {"pin", pin},
+                                      {"textPathTarget", pathTarget},
                                       {"styleId", effect.strings.value("styleId").toInt()},
                                       {"group", effect.strings.value("group").toString()}});
     }

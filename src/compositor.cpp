@@ -2,6 +2,7 @@
 #include "ofxhost.h"
 #include "imageedit.h"
 #include "shapelayer.h"
+#include "textpath.h"
 #include "captionanim.h"
 #include "audiorack.h"
 #include "apppaths.h"
@@ -809,6 +810,28 @@ QPainterPath layerPath(const Effect &e, double time, QRectF *background, QVector
     const double lineHeight = fullMetrics.lineSpacing() + e.param("leading", time);
     const QString align = e.strings.value("align", "Center").toString();
     const bool vertical = e.strings.value("orientation").toString() == "Vertical";
+    // Text on a path: the built-in guide, or the Shape layer's outline that
+    // pinLayers() put in "_guide" (already in this layer's space).
+    if (const QString along = e.strings.value("textPath", "None").toString(); along != "None") {
+        const QPainterPath guide = along == "Shape Layer" ? e.strings.value("_guide").value<QPainterPath>()
+                                                           : textpath::guide(along, e.param("pathWidth", time), e.param("pathHeight", time));
+        if (!guide.isEmpty()) {
+            textpath::Options options;
+            options.align = align;
+            options.offset = e.param("pathOffset", time) / 100;
+            options.flip = e.param("pathFlip", time) >= 0.5;
+            options.perpendicular = e.param("pathPerpendicular", time) >= 0.5;
+            options.shift = e.param("pathShift", time) - shift;
+            options.lineHeight = lineHeight;
+            options.fauxItalic = e.param("fauxItalic", time) >= 0.5;
+            QRectF box;
+            path = textpath::place(guide, lines, font, options, &box);
+            const double pad = pixels * e.param("bgPadding", time) / 100.0;
+            if (background)
+                *background = box.isEmpty() ? QRectF(-0.5, -0.5, 1, 1) : box.adjusted(-pad, -pad * 0.6, pad, pad * 0.6);
+            return path;
+        }
+    }
     const bool rtl = effects::graphicsOptions().rightToLeft;
     const double pad = pixels * e.param("bgPadding", time) / 100.0;
     double width = 1, height = 1;
@@ -1016,6 +1039,33 @@ QVector<Effect> Compositor::pinLayers(const QVector<Effect> &layers, double time
     };
     for (int i = 0; i < out.size(); ++i)
         resolve(i);
+    // Text on a Shape layer's path: that layer's outline, where it shows,
+    // carried into the text layer's own space (so moving, turning or
+    // scaling either keeps the text on the line).
+    const auto placed = [time](const Effect &e) {
+        QTransform t;
+        t.translate(e.param("x", time), e.param("y", time));
+        t.rotate(e.param("rotation", time));
+        const double s = e.param("scale", time) / 100.0;
+        t.scale(s, s);
+        return t;
+    };
+    for (Effect &e : out) {
+        if (e.type != "text" || e.strings.value("textPath").toString() != "Shape Layer")
+            continue;
+        const QString uid = e.strings.value("textPathLayer").toString();
+        const auto host = std::find_if(out.cbegin(), out.cend(), [&](const Effect &o) {
+            return o.type == "shape" && !uid.isEmpty() && o.strings.value("uid").toString() == uid;
+        });
+        QPainterPath guide;
+        if (host != out.cend()) {
+            bool invertible = false;
+            const QTransform back = placed(e).inverted(&invertible);
+            if (invertible)
+                guide = (placed(*host) * back).map(layerPath(*host, time, nullptr));
+        }
+        e.strings.insert("_guide", QVariant::fromValue(guide));
+    }
     return out;
 }
 
