@@ -94,7 +94,7 @@ public:
         VideoRole, LinkRole, SelectedRole, SourceUsRole, InUsRole, PrevRole, NextRole, TransInRole, TransOutRole,
         TransInTypeRole, TransOutTypeRole, SpeedRole, ReverseRole, LabelRole, EnabledRole, EffectCountRole,
         VolumeRole, KeyframedRole, SequenceIdRole, BandRole, ThroughRole, SyncOffsetRole, DuplicatesRole,
-        ClipMarkersRole, SourceNameRole, LayoutRole, ChannelModeRole, SoundTypeRole, FxStateRole, HoldRole
+        ClipMarkersRole, SourceNameRole, LayoutRole, ChannelModeRole, SoundTypeRole, FxStateRole, HoldRole, InViewRole
     };
 
     explicit Timeline(MediaPool *pool = nullptr, QObject *parent = nullptr);
@@ -102,6 +102,21 @@ public:
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
+    // The timeline view's span (frames), for the inView role: a clip ending
+    // at or after `from` (at least `minFrames` long, its drawn width) and
+    // starting at or before `to`, and at least `wideFrames` long (narrower
+    // ones are drawn together by a ClipStrip). A zoom or scroll step
+    // announces only the clips that came in or went out, so off-screen
+    // clips do no work. Until it is set every clip is in view.
+    Q_INVOKABLE void setViewRange(double from, double to, double minFrames, double wideFrames = 0);
+    struct ViewRange {
+        double from = -1e18, to = 1e18, minFrames = 0, wideFrames = 0;
+        bool contains(const Clip &clip) const
+        {
+            return clip.duration >= wideFrames && clip.start + std::max<double>(clip.duration, minFrames) >= from
+                   && clip.start <= to;
+        }
+    };
 
     const TimelineState &state() const { return m_state; }
     SequenceSet scene() const;
@@ -1102,6 +1117,7 @@ private:
     int m_active = 1;
     int m_nextSequence = 2;
     TimelineState m_state;
+    ViewRange m_view;
     // Roles that depend on other clips (neighbours, through edits, sync,
     // duplicate frames): worked out for every clip at once after a change,
     // in one pass, instead of each row scanning the whole sequence; only rows
