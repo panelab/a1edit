@@ -4537,7 +4537,10 @@ static bool hdrNative(const Layer &layer)
 {
     return (layer.kind == Layer::Frame || layer.kind == Layer::Image || layer.kind == Layer::Solid || layer.kind == Layer::Nested)
         && !layer.source.active() && layer.styles.isEmpty() && !layer.silhouette && layer.pad <= 0 && layer.fx.isEmpty()
-        && layer.blur <= 0.5 && layer.colorMask.shape <= 0 && layer.motionSamples.isEmpty() && !layer.matte;
+        && layer.blur <= 0.5 && layer.colorMask.shape <= 0 && layer.motionSamples.isEmpty() && !layer.matte
+        // The HDR pass clips masks hard: feathered or partly opaque ones go
+        // through the pass that softens them.
+        && (layer.maskShape <= 0 || (layer.maskFeather <= 0 && layer.maskOpacity >= 0.999));
 }
 
 // A layer's opacity mask as a path in the rect it's drawn into: the first
@@ -4657,10 +4660,12 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
     auto drawLayer = [&](QPainter &p, const Layer &layer) {
         p.setRenderHint(QPainter::SmoothPixmapTransform);
         p.setRenderHint(QPainter::Antialiasing);
-        // Mask Opacity: the masked area at that much (software masks are
-        // hard-edged, so it's the whole layer's).
-        p.setOpacity(layer.opacity * (layer.maskShape > 0 ? layer.maskOpacity : 1.0));
-        if (layer.kind == Layer::Solid) {
+        // Mask Feather and Mask Opacity: a soft mask is multiplied into the
+        // picture (the masked area at the mask's opacity, the edge feathered);
+        // a plain hard mask clips.
+        const bool softMask = layer.maskShape > 0 && (layer.maskFeather > 0 || layer.maskOpacity < 0.999);
+        p.setOpacity(layer.opacity);
+        if (layer.kind == Layer::Solid && !softMask) {
             p.scale(sx, sy);
             p.translate(layer.center + layer.anchor);
             p.rotate(layer.rotation);
@@ -4669,7 +4674,13 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
             return;
         }
         const QSize pixels = QSizeF(layer.size.width() * sx, layer.size.height() * sy).toSize().expandedTo(QSize(1, 1));
-        QImage source = sourceImage(layer, pixels);
+        QImage source;
+        if (layer.kind == Layer::Solid) {
+            source = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
+            source.fill(layer.solid);
+        } else {
+            source = sourceImage(layer, pixels);
+        }
         if (source.isNull())
             return;
         if (layer.source.active()) {
@@ -4714,30 +4725,57 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
         QPainterPath maskShape;
         if (layer.maskShape > 0)
             maskShape = layerMaskPath(layer, rect);
+        // Crop (hard) and the mask (feathered, at its opacity) multiplied
+        // into `picture`, which covers `rect`.
+        auto maskInto = [&](QImage &picture, bool withCrop) {
+            const double kx = picture.width() / std::max(1e-9, rect.width()), ky = picture.height() / std::max(1e-9, rect.height());
+            QImage keep(picture.size(), QImage::Format_ARGB32_Premultiplied);
+            keep.fill(Qt::transparent);
+            {
+                QPainter kp(&keep);
+                kp.setRenderHint(QPainter::Antialiasing);
+                kp.scale(kx, ky);
+                kp.translate(-rect.topLeft());
+                QPainterPath area;
+                area.addRect(withCrop ? rect.adjusted(rect.width() * layer.crop.left(), rect.height() * layer.crop.top(),
+                                                      -rect.width() * layer.crop.right(), -rect.height() * layer.crop.bottom())
+                                      : rect.adjusted(-1, -1, 1, 1));
+                if (layer.maskShape > 0 && layer.maskFeather <= 0)
+                    area = area.intersected(maskShape);
+                kp.fillPath(area, Qt::white);
+            }
+            if (layer.maskShape > 0 && (layer.maskFeather > 0 || layer.maskOpacity < 0.999)) {
+                QImage soft(picture.size(), QImage::Format_ARGB32_Premultiplied);
+                soft.fill(Qt::transparent);
+                {
+                    QPainter mp(&soft);
+                    mp.setRenderHint(QPainter::Antialiasing);
+                    mp.scale(kx, ky);
+                    mp.translate(-rect.topLeft());
+                    // The opacity in the mask's own alpha (a painter opacity
+                    // with DestinationIn blends back toward the original).
+                    QColor white(Qt::white);
+                    white.setAlphaF(std::clamp(layer.maskOpacity, 0.0, 1.0));
+                    mp.fillPath(maskShape, white);
+                }
+                if (layer.maskFeather > 0)
+                    gaussianBlur(soft, layer.maskFeather * std::max(kx, ky) / 2);
+                QPainter kp(&keep);
+                kp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+                kp.drawImage(0, 0, soft);
+            }
+            QPainter sp(&picture);
+            sp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+            sp.drawImage(0, 0, keep);
+        };
         QRectF drawRect = rect;
         if (layer.silhouette || layer.pad > 0 || !layer.fx.isEmpty()) {
             // Crop and mask go into the picture itself here, before the
             // blur spreads it into the padding or a layer effect moves it,
             // as the GPU's source pass does.
             source = source.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-            if (!layer.crop.isNull() || layer.maskShape > 0) {
-                QImage keep(source.size(), QImage::Format_ARGB32_Premultiplied);
-                keep.fill(Qt::transparent);
-                QPainter kp(&keep);
-                kp.setRenderHint(QPainter::Antialiasing);
-                kp.scale(source.width() / rect.width(), source.height() / rect.height());
-                kp.translate(-rect.topLeft());
-                QPainterPath area;
-                area.addRect(rect.adjusted(rect.width() * layer.crop.left(), rect.height() * layer.crop.top(),
-                                           -rect.width() * layer.crop.right(), -rect.height() * layer.crop.bottom()));
-                if (layer.maskShape > 0)
-                    area = area.intersected(maskShape);
-                kp.fillPath(area, Qt::white);
-                kp.end();
-                QPainter sp(&source);
-                sp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
-                sp.drawImage(0, 0, keep);
-            }
+            if (!layer.crop.isNull() || layer.maskShape > 0)
+                maskInto(source, true);
             if (layer.silhouette) {
                 QPainter sp(&source);
                 sp.setCompositionMode(QPainter::CompositionMode_SourceIn);
@@ -4798,8 +4836,12 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
                 p.setClipRect(rect.adjusted(rect.width() * layer.crop.left(), rect.height() * layer.crop.top(),
                                             -rect.width() * layer.crop.right(), -rect.height() * layer.crop.bottom()),
                               Qt::IntersectClip);
-            if (layer.maskShape > 0)
+            if (layer.maskShape > 0 && !softMask)
                 p.setClipPath(maskShape, Qt::IntersectClip);
+        }
+        if (softMask && !(layer.silhouette || layer.pad > 0 || !layer.fx.isEmpty())) {
+            source = source.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            maskInto(source, false);
         }
         p.drawImage(drawRect, source);
         p.restore();
