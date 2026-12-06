@@ -314,8 +314,14 @@ int TrimCursors::cursorShapeAt(QQuickItem *anyItem, double sceneX, double sceneY
     if (!window)
         return -1;
     const QPointF scene(sceneX, sceneY);
+    // Qt 6.11 added the item-local position; 6.9 and 6.10 take only the
+    // scene position (CI builds with 6.9).
+#if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
     const auto found = QQuickWindowPrivate::get(window)->findCursorItemAndHandler(
         window->contentItem(), window->contentItem()->mapFromScene(scene), scene);
+#else
+    const auto found = QQuickWindowPrivate::get(window)->findCursorItemAndHandler(window->contentItem(), scene);
+#endif
     return found.first ? int(found.first->cursor().shape()) : -1;
 #else
     Q_UNUSED(anyItem);
