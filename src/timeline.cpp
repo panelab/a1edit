@@ -2185,16 +2185,23 @@ int Timeline::importInterchange(const QString &path)
     }
     int fpsNum = m_state.fpsNum, fpsDen = m_state.fpsDen;
     if (imported.fps > 0) {
+        // Whole, NTSC (x1000/1001 of a whole rate), or any other in
+        // thousandths (12.5 became 13000/1001 and drifted).
         const bool whole = std::abs(imported.fps - std::round(imported.fps)) < 1e-3;
-        fpsNum = whole ? int(std::lround(imported.fps)) : int(std::lround(std::ceil(imported.fps) * 1000));
-        fpsDen = whole ? 1 : 1001;
+        const double ntscBase = imported.fps * 1001.0 / 1000.0;
+        const bool ntsc = !whole && std::abs(ntscBase - std::round(ntscBase)) < 1e-3;
+        fpsNum = whole ? int(std::lround(imported.fps)) : ntsc ? int(std::lround(ntscBase) * 1000) : int(std::lround(imported.fps * 1000));
+        fpsDen = whole ? 1 : ntsc ? 1001 : 1000;
     } else if (!m_state.formatSet && picture.valid) {
         TimelineState probe = TimelineState::makeDefault();
         probe.adoptFormat(picture);
         if (probe.fpsNum * qint64(fpsDen) != qint64(fpsNum) * probe.fpsDen) {
             fpsNum = probe.fpsNum;
             fpsDen = probe.fpsDen;
-            imported = interchange::parseEdl(QString::fromUtf8(bytes), double(fpsNum) / fpsDen);
+            // Only an EDL is read again at the new rate: an XML or AAF read
+            // as EDL text lost every clip.
+            if (!xml && !aaf)
+                imported = interchange::parseEdl(QString::fromUtf8(bytes), double(fpsNum) / fpsDen);
         }
     }
     int videoTracks = 1, audioTracks = 1;
@@ -2226,7 +2233,9 @@ int Timeline::importInterchange(const QString &path)
         qint64 sourceIn = p.sourceIn;
         // EDL source times count from the file's own start timecode (an
         // AAF's from the file's start).
-        if (!aaf && !info.startTimecode.isEmpty()) {
+        // EDL source times are timecode (the media's start is taken off);
+        // XML <in> is already a frame offset into the file.
+        if (!aaf && !xml && !info.startTimecode.isEmpty()) {
             const qint64 origin = interchange::timecodeFrames(info.startTimecode, state.fps());
             if (origin > 0 && sourceIn >= origin)
                 sourceIn -= origin;
@@ -2250,8 +2259,12 @@ int Timeline::importInterchange(const QString &path)
                                            p.video, !p.video);
         if (ids.isEmpty())
             continue;
-        if (std::abs(p.speed - 1) > 1e-6)
-            state.setSpeed(ids, p.speed, false, false);
+        if (std::abs(p.speed - 1) > 1e-6 || p.reverse)
+            state.setSpeed(ids, p.speed, p.reverse, false);
+        if (!p.enabled)
+            for (const int id : ids)
+                if (Clip *placed = state.find(id))
+                    placed->enabled = false;
         for (const int id : ids)
             if (Clip *clip = state.find(id)) {
                 clip->link = 0;

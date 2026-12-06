@@ -32,6 +32,8 @@ struct Placement {
     qint64 recordIn = 0, recordOut = 0;
     qint64 transIn = 0;    // a dissolve into this clip, centered on its head
     double speed = 1;
+    bool reverse = false;  // played backwards (an EDL M2 with a negative rate)
+    bool enabled = true;   // <enabled>FALSE</enabled> in XML
 };
 struct Imported {
     QString title;
@@ -48,7 +50,8 @@ Imported parseEdl(const QString &text, double fps);
 // sequence's clip items on each video and audio track, with their files.
 Imported parseFcpXml(const QByteArray &xml);
 // HH:MM:SS:FF (or ;FF for drop frame) to frames.
-qint64 timecodeFrames(const QString &timecode, double fps);
+// `dropFrame`: counted as drop-frame even with ':' separators (FCM: DROP FRAME).
+qint64 timecodeFrames(const QString &timecode, double fps, bool dropFrame = false);
 
 // Marker Name, Description, In, Out, Duration, Marker Type.
 QString markersCsv(const TimelineState &state);

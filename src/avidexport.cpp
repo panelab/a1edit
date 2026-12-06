@@ -429,7 +429,8 @@ QByteArray aaf(const QString &title, const TimelineState &state)
     // channel of each audio track.
     QVector<Object> mobSlots;
     Object timecode = component(kTimecode, kTimecodeKind, duration);
-    timecode.set(0x1501, i64(0)).set(0x1502, u16(qRound(state.fps()))).set(0x1503, u8(state.usesDropFrame() ? 1 : 0));
+    // The sequence's Start Time (a 01:00:00:00 sequence opened at zero).
+    timecode.set(0x1501, i64(state.startTimecode)).set(0x1502, u16(qRound(state.fps()))).set(0x1503, u8(state.usesDropFrame() ? 1 : 0));
     mobSlots.append(slot(1, "TC1", 1, state, timecode));
     // channel: 0 picture, 1 or 2 the left or right of a stereo track.
     auto track = [&](int index, int channel) {
@@ -799,7 +800,11 @@ public:
                     const QString url = r.object(locator).text(0x4001);
                     if (url.isEmpty())
                         continue;
-                    const QUrl parsed(url);
+                    QUrl parsed(url);
+                    // file://localhost/Volumes/... from Avid and Premiere:
+                    // without the host, not as an SMB share.
+                    if (parsed.host().compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0)
+                        parsed.setHost(QString());
                     cut.path = parsed.isLocalFile() ? parsed.toLocalFile() : url;
                     return;
                 }
