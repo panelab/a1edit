@@ -29,7 +29,9 @@ struct Place {
 
 const QSet<QString> &keyedById()
 {
-    static const QSet<QString> set{"clips", "captions", "textStyles", "captionTracks", "captionStyles"};
+    // Caption tracks have no id (captions name them by position): they're
+    // indexed like tracks, never keyed (all would share the key "").
+    static const QSet<QString> set{"clips", "captions", "textStyles", "captionStyles"};
     return set;
 }
 
@@ -61,7 +63,7 @@ Place placeOf(const QStringList &p)
                 return {Rule::Keyed, "id"};
             if (k == "markers")
                 return {Rule::Keyed, "frame"};
-            if (k == "tracks" || k == "submixes")
+            if (k == "tracks" || k == "submixes" || k == "captionTracks")
                 return {Rule::Indexed};
             if (k == "nextId" || k == "nextLink")
                 return {Rule::Max};
@@ -244,10 +246,13 @@ struct Merger {
     {
         auto index = [&field](const QJsonArray &array, QStringList *order) {
             QHash<QString, QJsonValue> map;
+            QHash<QString, int> repeats;
             for (const QJsonValue v : array) {
-                const QString key = keyText(v.toObject().value(field));
+                QString key = keyText(v.toObject().value(field));
+                // A repeated key (two markers on one frame) is kept as the
+                // key's second, third... occurrence, not dropped.
                 if (map.contains(key))
-                    continue;
+                    key += QStringLiteral("~%1").arg(++repeats[key] + 1);
                 map.insert(key, v);
                 if (order)
                     order->append(key);
@@ -350,8 +355,41 @@ QJsonObject prepareSequence(QJsonObject theirs, const QJsonObject &base, const Q
     const QJsonArray baseClips = base.value("clips").toArray(), mineClips = mine.value("clips").toArray();
     renumberField(clips, baseClips, mineClips, "link");
     renumberField(clips, baseClips, mineClips, "group");
-    renumber(clips, baseClips, mineClips);
+    const QHash<int, int> clipMap = renumber(clips, baseClips, mineClips);
     theirs.insert("clips", clips);
+    // Color Mode groups list their clips by id.
+    if (!clipMap.isEmpty()) {
+        QJsonArray groups = theirs.value("colorGroups").toArray();
+        for (int g = 0; g < groups.size(); ++g) {
+            QJsonObject group = groups[g].toObject();
+            QJsonArray members = group.value("members").toArray();
+            for (int i = 0; i < members.size(); ++i)
+                if (clipMap.contains(members[i].toInt()))
+                    members[i] = clipMap.value(members[i].toInt());
+            group.insert("members", members);
+            groups[g] = group;
+        }
+        theirs.insert("colorGroups", groups);
+    }
+    // Caption styles both sides added under one id: theirs move, with the
+    // captions and caption tracks that use them.
+    {
+        QJsonArray styles = theirs.value("captionStyles").toArray();
+        const QHash<int, int> styleMap = renumber(styles, base.value("captionStyles").toArray(), mine.value("captionStyles").toArray());
+        theirs.insert("captionStyles", styles);
+        if (!styleMap.isEmpty())
+            for (const QString &key : {QStringLiteral("captions"), QStringLiteral("captionTracks")}) {
+                QJsonArray list = theirs.value(key).toArray();
+                for (int i = 0; i < list.size(); ++i) {
+                    QJsonObject o = list[i].toObject();
+                    if (styleMap.contains(o.value("style").toInt())) {
+                        o.insert("style", styleMap.value(o.value("style").toInt()));
+                        list[i] = o;
+                    }
+                }
+                theirs.insert(key, list);
+            }
+    }
     for (const QString &key : {QStringLiteral("captions"), QStringLiteral("textStyles")}) {
         QJsonArray list = theirs.value(key).toArray();
         const QHash<int, int> map = renumber(list, base.value(key).toArray(), mine.value(key).toArray());
@@ -444,6 +482,23 @@ QJsonObject prepareTheirs(QJsonObject theirs, const QJsonObject &base, const QJs
             if (binMap.contains(it.value().toInt()))
                 it.value() = binMap.value(it.value().toInt());
         org.insert("placement", placement);
+    }
+    // Their renumbered sequences keep their bin and label ("sequence://id").
+    if (!seqMap.isEmpty()) {
+        for (const QString &section : {QStringLiteral("placement"), QStringLiteral("labels")}) {
+            const QJsonObject before = org.value(section).toObject();
+            QJsonObject after;
+            for (auto it = before.begin(); it != before.end(); ++it) {
+                QString key = it.key();
+                if (key.startsWith("sequence://")) {
+                    const int id = key.mid(11).toInt();
+                    if (seqMap.contains(id))
+                        key = QString("sequence://%1").arg(seqMap.value(id));
+                }
+                after.insert(key, it.value());
+            }
+            org.insert(section, after);
+        }
     }
     if (!subMap.isEmpty()) {
         for (const QString &section : {QStringLiteral("placement"), QStringLiteral("labels")}) {
