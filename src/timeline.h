@@ -797,6 +797,15 @@ public:
     Q_INVOKABLE bool setParam(int id, int index, const QString &key, double value, qint64 frame);
     // Several of one effect's values in one undo step.
     Q_INVOKABLE bool setParams(int id, int index, const QVariantMap &values, qint64 frame, const QString &undoText = QString());
+    // Puppet's pins (fx_puppet.h), each one undo step: a pin put at x, y
+    // (the clip's frame pixels) in the first free slot, keyed at the
+    // playhead so moving it later keys it there (the slot, or 0 when all
+    // are taken); a pin taken off; and the mesh's edges as Show Mesh draws
+    // them, x1, y1, x2, y2 each, in frame pixels (an opaque frame of that
+    // size until the clip has been drawn).
+    Q_INVOKABLE int addPuppetPin(int id, int index, double x, double y, qint64 frame);
+    Q_INVOKABLE bool removePuppetPin(int id, int index, int slot);
+    Q_INVOKABLE QList<qreal> puppetMesh(int id, int index, qint64 frame, double frameWidth = 0, double frameHeight = 0) const;
     // Properties panel: the properties of the clips in `ids` (Motion,
     // Opacity, Volume, Panner, and graphic layers' own), each over the clips
     // that have it, with its value or `mixed` where they differ, as

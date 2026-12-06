@@ -750,6 +750,14 @@ Item {
                 || (p.key === "sides" && shapeKind !== "" && shapeKind !== "Polygon" && shapeKind !== "Star")
                 || (p.key === "starInner" && shapeKind !== "" && shapeKind !== "Star"))
                 continue
+            // Puppet shows only the pins in use, each as its Position;
+            // where a pin was put stays out of sight.
+            if (fx.type === "puppet") {
+                const pin = /^pin(\d+)(X|Y|RestX|RestY|On)$/.exec(p.key)
+                const on = pin ? byKey["pin" + pin[1] + "On"] : null
+                if (pin && (pin[2] !== "X" || !on || on.value < 0.5))
+                    continue
+            }
             // A point on the picture ("Center X", "Center Y") shows as one
             // row with two numbers, as Premiere does.
             const next = list[i + 1]

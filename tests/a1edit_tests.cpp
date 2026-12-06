@@ -62,6 +62,7 @@
 #include "spectrogram.h"
 #include "exporter.h"
 #include "fx_reframe.h"
+#include "fx_puppet.h"
 #include "captionexport.h"
 #include "avidexport.h"
 #include "p2export.h"
@@ -14414,6 +14415,334 @@ private slots:
         QVERIFY(qGray(inverted.pixel(86, 27)) < 8);
     }
 
+    // ---- Puppet ------------------------------------------------------------
+
+    // A Puppet with pins, each {rest x, rest y, x, y} in frame pixels.
+    static Effect puppetWith(const QList<std::array<double, 4>> &pins, int triangles = 350)
+    {
+        Effect e = effects::make("puppet");
+        e.params["triangles"] = Param{double(triangles), {}};
+        for (int k = 0; k < pins.size(); ++k) {
+            e.params[puppet::pinKey(k + 1, "On")] = Param{1, {}};
+            e.params[puppet::pinKey(k + 1, "RestX")] = Param{pins[k][0], {}};
+            e.params[puppet::pinKey(k + 1, "RestY")] = Param{pins[k][1], {}};
+            e.params[puppet::pinKey(k + 1, "X")] = Param{pins[k][2], {}};
+            e.params[puppet::pinKey(k + 1, "Y")] = Param{pins[k][3], {}};
+        }
+        return e;
+    }
+
+    void puppetDeformation()
+    {
+        puppet::clearCache();
+        const QSizeF frame(1920, 1080);
+        const double W = frame.width(), H = frame.height();
+        // How far each vertex moved, in frame pixels.
+        auto moved = [&](const puppet::Warp &w, int i) {
+            const float *v = &w.vertices[size_t(i) * 4];
+            return QPointF((v[0] - v[2]) * W, (v[1] - v[3]) * H);
+        };
+
+        // Pins where they were put: nothing moves.
+        puppet::Stats stats;
+        auto warp = puppet::deform(puppetWith({{400, 300, 400, 300}, {1500, 300, 1500, 300}, {960, 900, 960, 900}}), 0, frame,
+                                   nullptr, 0, 0, 0, &stats);
+        QVERIFY(warp);
+        QVERIFY(stats.factored);
+        QVERIFY2(stats.vertices > 150 && stats.vertices < 400, qPrintable(QString::number(stats.vertices)));
+        QVERIFY2(std::abs(stats.triangles - 350) < 60, qPrintable(QString::number(stats.triangles)));
+        for (int i = 0; i < stats.vertices; ++i)
+            QVERIFY(QLineF(QPointF(), moved(*warp, i)).length() < 0.01);
+
+        // Every pin moved alike: the sheet slides with them, unbent, and
+        // the same pins need no new factoring.
+        warp = puppet::deform(puppetWith({{400, 300, 500, 350}, {1500, 300, 1600, 350}, {960, 900, 1060, 950}}), 0, frame,
+                              nullptr, 0, 0, 0, &stats);
+        QVERIFY(!stats.factored);
+        for (int i = 0; i < stats.vertices; ++i) {
+            const QPointF d = moved(*warp, i);
+            QVERIFY2(std::abs(d.x() - 100) < 0.05 && std::abs(d.y() - 50) < 0.05, qPrintable(QString("%1 %2").arg(d.x()).arg(d.y())));
+        }
+
+        // Turned 30 degrees about the middle: as rigid as it gets, every
+        // edge keeps its length.
+        auto turned = [&](double x, double y) {
+            const double a = qDegreesToRadians(30.0), dx = x - 960, dy = y - 540;
+            return std::array<double, 4>{x, y, 960 + dx * std::cos(a) - dy * std::sin(a), 540 + dx * std::sin(a) + dy * std::cos(a)};
+        };
+        warp = puppet::deform(puppetWith({turned(400, 300), turned(1500, 300), turned(960, 900)}), 0, frame, nullptr, 0, 0, 0, &stats);
+        QVERIFY(!stats.factored);
+        double worst = 0;
+        for (size_t t = 0; t < warp->indices.size(); t += 3)
+            for (int k = 0; k < 3; ++k) {
+                const float *a = &warp->vertices[size_t(warp->indices[t + k]) * 4];
+                const float *b = &warp->vertices[size_t(warp->indices[t + (k + 1) % 3]) * 4];
+                const double now = std::hypot((a[0] - b[0]) * W, (a[1] - b[1]) * H);
+                const double was = std::hypot((a[2] - b[2]) * W, (a[3] - b[3]) * H);
+                worst = std::max(worst, std::abs(now - was) / was);
+            }
+        QVERIFY2(worst < 0.02, qPrintable(QString::number(worst)));
+
+        // One end held, the other lifted: the held side stays, the lifted
+        // side follows its pin, and the pin lands where it was put.
+        warp = puppet::deform(puppetWith({{200, 540, 200, 540}, {1700, 540, 1700, 240}}), 0, frame, nullptr, 0, 0, 0, &stats);
+        QVERIFY(stats.factored); // a new pin set
+        double nearHeld = 1e9, nearLifted = 1e9;
+        QPointF heldMove, liftedMove;
+        for (int i = 0; i < stats.vertices; ++i) {
+            const float *v = &warp->vertices[size_t(i) * 4];
+            const double toHeld = std::hypot(v[2] * W - 200, v[3] * H - 540), toLifted = std::hypot(v[2] * W - 1700, v[3] * H - 540);
+            if (toHeld < nearHeld)
+                nearHeld = toHeld, heldMove = moved(*warp, i);
+            if (toLifted < nearLifted)
+                nearLifted = toLifted, liftedMove = moved(*warp, i);
+        }
+        QVERIFY2(QLineF(QPointF(), heldMove).length() < 3, qPrintable(QString("%1 %2").arg(heldMove.x()).arg(heldMove.y())));
+        QVERIFY2(std::abs(liftedMove.y() + 300) < 15, qPrintable(QString("%1 %2").arg(liftedMove.x()).arg(liftedMove.y())));
+
+        // A picture with alpha only in a disc: the mesh covers the disc
+        // and about as many triangles as asked for land on it.
+        std::vector<uchar> alpha(1920 * 1080, 0);
+        for (int y = 0; y < 1080; ++y)
+            for (int x = 0; x < 1920; ++x)
+                if (std::hypot(x - 960, y - 540) < 300)
+                    alpha[size_t(y) * 1920 + x] = 255;
+        warp = puppet::deform(puppetWith({{960, 540, 960, 500}}), 0, frame, alpha.data(), 1920, 1080, 77, &stats);
+        QVERIFY(warp && stats.factored);
+        QVERIFY2(std::abs(stats.triangles - 350) < 120, qPrintable(QString::number(stats.triangles)));
+        const double cell = std::sqrt(M_PI * 300 * 300 * 2 / 350);
+        for (int i = 0; i < stats.vertices; ++i) {
+            const float *v = &warp->vertices[size_t(i) * 4];
+            QVERIFY(std::hypot(v[2] * W - 960, v[3] * H - 540) < 300 + 2 * cell);
+        }
+        // Every pixel of the disc is under the mesh.
+        for (int a = 0; a < 360; a += 5) {
+            const double x = 960 + 299 * std::cos(qDegreesToRadians(double(a))), y = 540 + 299 * std::sin(qDegreesToRadians(double(a)));
+            bool inside = false;
+            for (size_t t = 0; t < warp->indices.size() && !inside; t += 3) {
+                const float *p0 = &warp->vertices[size_t(warp->indices[t]) * 4], *p1 = &warp->vertices[size_t(warp->indices[t + 1]) * 4],
+                            *p2 = &warp->vertices[size_t(warp->indices[t + 2]) * 4];
+                QPolygonF tri({QPointF(p0[2] * W, p0[3] * H), QPointF(p1[2] * W, p1[3] * H), QPointF(p2[2] * W, p2[3] * H)});
+                inside = tri.containsPoint(QPointF(x, y), Qt::OddEvenFill);
+            }
+            QVERIFY2(inside, qPrintable(QString::number(a)));
+        }
+    }
+
+    // The deformation's cost: the factoring only when the mesh or pin set
+    // changes, and each frame (new pin positions) far under 4 ms.
+    void puppetSpeed()
+    {
+        puppet::clearCache();
+        const QSizeF frame(3840, 2160);
+        for (const int triangles : {350, 1500}) {
+            QList<std::array<double, 4>> pins;
+            for (int k = 0; k < 8; ++k)
+                pins.append({400.0 + k * 400, 1080 + 600 * std::sin(k), 400.0 + k * 400, 1080 + 600 * std::sin(k)});
+            QElapsedTimer clock;
+            clock.start();
+            puppet::Stats stats;
+            puppet::deform(puppetWith(pins, triangles), 0, frame, nullptr, 0, 0, 0, &stats);
+            const double setup = clock.nsecsElapsed() / 1e6;
+            QVERIFY(stats.factored);
+            const int frames = 200;
+            clock.restart();
+            for (int f = 0; f < frames; ++f) {
+                pins[3][3] = pins[3][1] + f * 2; // a new position every frame, so nothing is reused
+                pins[6][2] = pins[6][0] - f;
+                puppet::deform(puppetWith(pins, triangles), 0, frame, nullptr, 0, 0, 0, &stats);
+                QVERIFY(!stats.factored);
+            }
+            const double perFrame = clock.nsecsElapsed() / 1e6 / frames;
+            qInfo("puppet %d triangles (%d vertices, %d drawn): mesh and factoring %.2f ms, each frame %.3f ms", triangles,
+                  stats.vertices, stats.triangles, setup, perFrame);
+            QVERIFY2(perFrame < 4, qPrintable(QString::number(perFrame)));
+        }
+    }
+
+    // Puppet at 4K on the render thread: the pass built (the deformation)
+    // and drawn, on the GPU (Metal here, Vulkan under a window system on
+    // Linux) and on the CPU, against the same layer without it and with
+    // Corner Pin. A measurement, not a check: runs with A1EDIT_BENCH set.
+    void puppetRenderBench()
+    {
+        if (!qEnvironmentVariableIsSet("A1EDIT_BENCH"))
+            QSKIP("set A1EDIT_BENCH=1 to measure");
+        puppet::clearCache();
+        const QSize size(3840, 2160);
+        QImage picture(size, QImage::Format_ARGB32_Premultiplied);
+        {
+            QPainter p(&picture);
+            for (int i = 0; i < 16; ++i)
+                p.fillRect(QRect(i * size.width() / 16, 0, size.width() / 16 + 1, size.height()), QColor::fromHsv(i * 22, 200, 230));
+            p.setPen(QPen(Qt::black, 6));
+            for (int y = 0; y < size.height(); y += 120)
+                p.drawLine(0, y, size.width(), y);
+        }
+        Layer layer;
+        layer.kind = Layer::Image;
+        layer.image = picture;
+        layer.size = QSizeF(size);
+        layer.center = QPointF(size.width() / 2.0, size.height() / 2.0);
+        Effect fx = puppetWith({{800, 1080, 800, 1080}, {1920, 1080, 1920, 1080}, {3040, 1080, 3040, 1080}, {1920, 300, 1920, 300}});
+        Effect pin = effects::make("cornerPin");
+        layerfx::fitDefaults(pin, QSizeF(size));
+        pin.params["ulX"] = Param{400, {}};
+        auto passes = [&](const Effect &e, int frame) {
+            Effect moving = e;
+            if (puppet::handles(e.type)) {
+                moving.params["pin3Y"] = Param{1080.0 - 6 * frame, {}};
+                moving.params["pin4X"] = Param{1920.0 + 5 * frame, {}};
+            }
+            layerfx::Context context;
+            context.frame = QSizeF(size);
+            context.layer = &layer;
+            QVector<layerfx::Pass> out;
+            layerfx::add(out, moving, context);
+            return out;
+        };
+        // The deformation alone, a new pose each frame.
+        QElapsedTimer clock;
+        passes(fx, 0);
+        clock.start();
+        for (int f = 1; f <= 120; ++f)
+            QCOMPARE(passes(fx, f).size(), 1);
+        qInfo("BENCH puppet pass built (deformation, 350 triangles) at 4K: %.3f ms a frame", clock.nsecsElapsed() / 1e6 / 120);
+
+        auto frameWith = [&](const QVector<layerfx::Pass> &fxPasses) {
+            FrameLayers frame;
+            frame.width = size.width();
+            frame.height = size.height();
+            Layer l = layer;
+            l.fx = fxPasses;
+            frame.layers.append(l);
+            return frame;
+        };
+        // The CPU's software path (the layer converted to floats, the pass,
+        // and back, as Compositor runs it).
+        auto cpuMs = [&](const Effect *e) {
+            QElapsedTimer t;
+            t.start();
+            const int n = 5;
+            for (int f = 1; f <= n; ++f) {
+                QImage image = picture;
+                if (e)
+                    layerfx::apply(image, passes(*e, f));
+            }
+            return t.nsecsElapsed() / 1e6 / n;
+        };
+        qInfo("BENCH CPU 4K layer passes: none %.1f ms, Corner Pin %.1f ms, Puppet %.1f ms a frame", cpuMs(nullptr), cpuMs(&pin), cpuMs(&fx));
+
+        std::unique_ptr<QRhi> rhi;
+#if defined(Q_OS_MACOS)
+        QRhiMetalInitParams params;
+        rhi.reset(QRhi::create(QRhi::Metal, &params));
+#endif
+        if (!rhi) {
+            qInfo("BENCH GPU: no Metal device here, GPU numbers skipped");
+            return;
+        }
+        GpuRenderer gpu(rhi.get());
+        QVERIFY(gpu.isValid());
+        std::unique_ptr<QRhiTexture> texture(rhi->newTexture(QRhiTexture::RGBA8, size, 1, QRhiTexture::RenderTarget));
+        texture->create();
+        std::unique_ptr<QRhiTextureRenderTarget> target(rhi->newTextureRenderTarget({QRhiColorAttachment(texture.get())}));
+        std::unique_ptr<QRhiRenderPassDescriptor> pass(target->newCompatibleRenderPassDescriptor());
+        target->setRenderPassDescriptor(pass.get());
+        target->create();
+        // Each frame waits for the GPU (endOffscreenFrame), so the time is
+        // the whole draw, the pass's build included.
+        auto gpuMs = [&](const Effect *e) {
+            const int warm = 5, n = 40;
+            QElapsedTimer t;
+            for (int f = 0; f < warm + n; ++f) {
+                if (f == warm)
+                    t.start();
+                const FrameLayers frame = frameWith(e ? passes(*e, f) : QVector<layerfx::Pass>());
+                QRhiCommandBuffer *cb = nullptr;
+                if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+                    return -1.0;
+                gpu.render(cb, target.get(), frame, QRectF(QPointF(0, 0), QSizeF(size)), Qt::black);
+                rhi->endOffscreenFrame();
+            }
+            return t.nsecsElapsed() / 1e6 / n;
+        };
+        // The best of three rounds, taken in turn, so other work on the
+        // machine doesn't land on one case only.
+        double plain = 1e9, cornered = 1e9, bent = 1e9;
+        for (int round = 0; round < 3; ++round) {
+            plain = std::min(plain, gpuMs(nullptr));
+            cornered = std::min(cornered, gpuMs(&pin));
+            bent = std::min(bent, gpuMs(&fx));
+        }
+        qInfo("BENCH GPU 4K frame (layer upload, draw, wait): plain %.2f ms, Corner Pin %.2f ms, Puppet %.2f ms; Puppet adds %.2f ms",
+              plain, cornered, bent, bent - plain);
+    }
+
+    // The CPU draw of the mesh: pins at rest change nothing (no pass at
+    // all), a lifted pin moves the picture.
+    void puppetPicture()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        TimelineState plainState = TimelineState::makeDefault();
+        plainState.place(MediaInfo::probe(layerFxCard()), -1, -1, 0, 0, 3, false, true, false);
+        Compositor compositor(RenderOptions{false});
+        const QImage plain = Compositor::flatten(compositor.layers(plainState, 5, 1.0), QSize(96, 54));
+        const QVariantMap rest{{"pin1On", 1}, {"pin1RestX", 10}, {"pin1RestY", 27}, {"pin1X", 10}, {"pin1Y", 27},
+                               {"pin2On", 1}, {"pin2RestX", 86}, {"pin2RestY", 27}, {"pin2X", 86}, {"pin2Y", 27}};
+        QCOMPARE(layerFxCpu("puppet", rest), plain);
+        QVariantMap lifted = rest;
+        lifted["pin2Y"] = 10;
+        const QImage bent = layerFxCpu("puppet", lifted);
+        QVERIFY(meanDifference(bent, plain) > 4);
+        // The left end, held, keeps its picture.
+        QVERIFY2(std::abs(qRed(bent.pixel(3, 40)) - qRed(plain.pixel(3, 40))) < 24, qPrintable(QColor(bent.pixel(3, 40)).name()));
+        // The red block (lower right) is lifted with the pin: red shows
+        // above where it was.
+        QVERIFY2(qRed(bent.pixel(85, 22)) > 180 && qGreen(bent.pixel(85, 22)) < 90, qPrintable(QColor(bent.pixel(85, 22)).name()));
+    }
+
+    // Pins put, moved and taken off from the Program Monitor: one undo step
+    // each, positions keyed so a move at another time keys there.
+    void puppetPinsEdit()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        MediaPool pool;
+        pool.load({m_colors}, {});
+        Timeline timeline(&pool);
+        const int id = timeline.placeMedia(m_colors, 0).first().toInt();
+        QVERIFY(timeline.addEffect({id}, "puppet"));
+        const int index = timeline.clip(id).value("effects").toList().last().toMap().value("index").toInt();
+        const int slot = timeline.addPuppetPin(id, index, 100, 200, 0);
+        QCOMPARE(slot, 1);
+        QCOMPARE(timeline.addPuppetPin(id, index, 300, 200, 0), 2);
+        auto fx = [&] { return timeline.state().find(id)->effects[index]; };
+        QCOMPARE(fx().param("pin1RestX", 0), 100.0);
+        QVERIFY(fx().params.value("pin1X").animated());
+        // A drag at a later frame keys the pin there and leaves frame 0.
+        timeline.beginGesture();
+        timeline.setParams(id, index, {{"pin1X", 150}, {"pin1Y", 220}}, 20);
+        timeline.setParams(id, index, {{"pin1X", 180}, {"pin1Y", 240}}, 20);
+        timeline.endGesture();
+        QCOMPARE(fx().params.value("pin1X").keys.size(), 2);
+        QCOMPARE(fx().param("pin1X", 0), 100.0);
+        timeline.undo(); // the whole drag
+        QCOMPARE(fx().params.value("pin1X").keys.size(), 1);
+        QVERIFY(timeline.removePuppetPin(id, index, 1));
+        QCOMPARE(fx().param("pin1On", 0), 0.0);
+        QCOMPARE(fx().param("pin2On", 0), 1.0);
+        timeline.undo();
+        QCOMPARE(fx().param("pin1On", 0), 1.0);
+        // A freed slot is reused; past the most pins, nothing is added.
+        QVERIFY(timeline.removePuppetPin(id, index, 1));
+        QCOMPARE(timeline.addPuppetPin(id, index, 10, 10, 0), 1);
+        for (int k = 3; k <= puppet::kMaxPins; ++k)
+            QCOMPARE(timeline.addPuppetPin(id, index, k, k, 0), k);
+        QCOMPARE(timeline.addPuppetPin(id, index, 5, 5, 0), 0);
+    }
+
     void layerFxOnBothRenderers()
     {
         if (m_colors.isEmpty())
@@ -14461,6 +14790,9 @@ private slots:
             {"vrRotateSphere", {{"pan", 90}, {"tilt", 20}}},
             {"vrSharpen", {{"amount", 50}}},
             {"rollingShutter", {}},
+            // Puppet: one end held, the other lifted, drawn through its mesh.
+            {"puppet", {{"pin1On", 1}, {"pin1RestX", 10}, {"pin1RestY", 27}, {"pin1X", 10}, {"pin1Y", 27},
+                        {"pin2On", 1}, {"pin2RestX", 86}, {"pin2RestY", 27}, {"pin2X", 80}, {"pin2Y", 10}}},
             // A masked effect: the ramp only over the left half.
             {"ramp", {{"shape", 1}, {"maskShape", 2}, {"maskX", 25}, {"maskWidth", 50}, {"maskHeight", 100}, {"maskFeather", 0}}}};
         for (const auto &c : cases) {
