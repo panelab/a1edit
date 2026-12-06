@@ -85,7 +85,7 @@ signals:
 private:
     QMutex m_mutex;
     QHash<QString, QVector<float>> m_peaks;  // both channels: the louder of the two
-    QHash<QString, QVector<float>> m_stereo; // interleaved left and right
+    QHash<QString, QVector<float>> m_left, m_right; // each side alone
     QSet<QString> m_running;
     QThreadPool *m_pool = nullptr;
     bool m_nextToMedia = false;

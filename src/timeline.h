@@ -59,7 +59,7 @@ class Timeline : public QAbstractListModel {
     // key and mask calls take it like a clip's.
     Q_PROPERTY(int styleClipId READ styleClipId CONSTANT)
     Q_PROPERTY(QString formatText READ formatText NOTIFY formatChanged)
-    Q_PROPERTY(qint64 duration READ duration NOTIFY durationChanged)
+    Q_PROPERTY(qint64 duration READ shownDuration NOTIFY durationChanged)
     // Whether clips carry their duplicate-frame stretches (DuplicatesRole):
     // the app follows Show Duplicate Frame Markers (off by default), so an
     // edit skips comparing every clip with the others from its file.
@@ -162,6 +162,16 @@ public:
     int frameHeight() const { return m_state.height; }
     QString formatText() const;
     qint64 duration() const { return m_state.duration(); }
+    // The duration property: QML reads it in dozens of bindings, so it's
+    // worked out once per change of the sequence (m_revision), not per read.
+    qint64 shownDuration() const
+    {
+        if (m_durationRevision != m_revision) {
+            m_shownDuration = m_state.duration();
+            m_durationRevision = m_revision;
+        }
+        return m_shownDuration;
+    }
     QVariantList tracks() const;
     QVariantList markers() const;
     // Every clip of the open sequence in brief, for the Search panel:
@@ -1541,6 +1551,8 @@ private:
     mutable QVariantList m_selectionList; // selection(), in clip order
     // Bumped by any signal that may change what the panels show.
     quint64 m_revision = 0;
+    mutable qint64 m_shownDuration = 0;
+    mutable quint64 m_durationRevision = ~quint64(0);
     bool anyAnimated(const QVariantList &ids) const;
     int rowOfTrack(int track) const; // m_state.displayRow, cached
     mutable QVector<Track> m_rowOfTrackKey;

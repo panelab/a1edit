@@ -705,9 +705,25 @@ bool ClipOps::bakeEffects(const Clip &stored, const QString &folder)
     SequenceSet scene;
     scene.root = 1;
     scene.sequences.insert(1, solo);
-    for (const SequenceEntry &entry : m_timeline->library())
-        if (!scene.sequences.contains(entry.id) && entry.id != 1)
-            scene.sequences.insert(entry.id, entry.state);
+    // Only the sequences the clip nests (and those they nest), not every one.
+    {
+        const QVector<SequenceEntry> library = m_timeline->library();
+        QList<int> wanted;
+        if (only.kind == QLatin1String("sequence"))
+            wanted.append(only.sequenceId);
+        while (!wanted.isEmpty()) {
+            const int id = wanted.takeFirst();
+            if (id == 1 || scene.sequences.contains(id))
+                continue;
+            for (const SequenceEntry &entry : library)
+                if (entry.id == id) {
+                    scene.sequences.insert(id, entry.state);
+                    for (const Clip &inner : entry.state.clips)
+                        if (inner.kind == QLatin1String("sequence"))
+                            wanted.append(inner.sequenceId);
+                }
+        }
+    }
 
     const QString output = uniquePath(folder, QFileInfo(clip.path).completeBaseName() + tr(" Rendered"), "mov");
     const QString original = clip.path;
@@ -1314,10 +1330,11 @@ int ClipOps::autoReframe(int width, int height, const QString &name, int motionP
 QVariantMap ClipOps::usageCounts() const
 {
     QHash<QString, QPair<int, int>> counts;
-    for (const QVariant &v : m_timeline->sequences()) {
-        const TimelineState *state = m_timeline->sequenceState(v.toMap().value("id").toInt());
-        if (!state)
-            continue;
+    // The sequences themselves (sequences() made a map with timecode text
+    // per sequence, after every edit, only for its ids).
+    const QVector<SequenceEntry> library = m_timeline->library();
+    for (const SequenceEntry &entry : library) {
+        const TimelineState *state = &entry.state;
         for (const Clip &clip : state->clips) {
             const QString key = clip.kind == "sequence" ? QString("sequence://%1").arg(clip.sequenceId)
                               : clip.kind == "media" ? clip.path : QString();
@@ -1338,11 +1355,10 @@ QVariantList ClipOps::usesOf(const QString &key) const
     QVariantList out;
     const bool nested = key.startsWith("sequence://");
     const int nestedId = nested ? key.mid(11).toInt() : 0;
-    for (const QVariant &v : m_timeline->sequences()) {
-        const QVariantMap info = v.toMap();
-        const TimelineState *state = m_timeline->sequenceState(info.value("id").toInt());
-        if (!state)
-            continue;
+    const QVector<SequenceEntry> library = m_timeline->library();
+    for (const SequenceEntry &entry : library) {
+        const QVariantMap info{{"id", entry.id}, {"name", entry.name}};
+        const TimelineState *state = &entry.state;
         QList<const Clip *> found;
         for (const Clip &clip : state->clips)
             if (nested ? (clip.kind == "sequence" && clip.sequenceId == nestedId) : (clip.kind == "media" && clip.path == key))
