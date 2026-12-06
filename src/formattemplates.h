@@ -45,7 +45,7 @@ struct Template {
     QVariantMap toMap() const;
 };
 
-QVector<Template> all();
+const QVector<Template> &all();
 const Template *find(const QString &id);
 
 // The template applied to `state` in place. `nativeSize` gives a media
