@@ -350,8 +350,8 @@ PDialog {
                             Layout.preferredWidth: 150
                             boxed: true
                             enabled: dialog.form.settings.autoToneMap !== false
-                            readonly property var values: ["clip", "neutral", "filmic"]
-                            model: [qsTr("Clip"), qsTr("Neutral"), qsTr("Filmic")]
+                            readonly property var values: ["clip", "neutral", "filmic", "hue", "channel"]
+                            model: [qsTr("Clip"), qsTr("Max RGB"), qsTr("Filmic"), qsTr("Hue Preservation"), qsTr("By Channel")]
                             currentIndex: Math.max(0, values.indexOf(dialog.form.settings.toneMapMethod || "neutral"))
                             onActivated: (index) => dialog.setS("toneMapMethod", values[index])
                         }

@@ -835,6 +835,14 @@ QString MediaPool::logName(int transfer) const
     return transfer == 0 ? tr("Rec. 709") : colorpipe::logTransferName(transfer);
 }
 
+QVariantList MediaPool::colorSpaceChoices() const
+{
+    QVariantList list;
+    for (int t : colorpipe::inputSpaces())
+        list.append(t);
+    return list;
+}
+
 QVariantList MediaPool::subclips() const
 {
     QVariantList list;

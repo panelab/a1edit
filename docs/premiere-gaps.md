@@ -507,31 +507,31 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 
 *Source: Adobe "Color Management options", "Customize color setup presets", "Tone mapping in Premiere"*
 
-- [ ] 392. Input color space: **ACEScct**
-- [ ] 393. Input color space: Leica L-Log / Rec. 2020
-- [ ] 394. Input color space: ARRI LogC4 / Wide Gamut 4
-- [ ] 395. Input color space: Canon Log / Cinema Gamut
-- [ ] 396. Input color space: Canon Log2 / Cinema Gamut
-- [ ] 397. Input color space: Canon Log3 / Cinema Gamut
-- [ ] 398. Input color space: DJI D-Log / D-Gamut
-- [ ] 399. Input color space: Red Log3G10 / Wide Gamut
-- [ ] 400. Input color space: Sony S-Log / S-Gamut
-- [ ] 401. Input color space: Sony S-Log2 / S-Gamut
-- [ ] 402. Input color space: Sony S-Log3 / S-Gamut3 (the non-Cine gamut)
-- [ ] 403. Input color space: Fuji F-Log on a Rec. 2020 gamut (Premiere's naming) as well as F-Gamut
-- [ ] 404. Input color space: DCDM X'Y'Z'
-- [ ] 405. Input color space: P3-D65 HLG
-- [ ] 406. Input color space: P3-D65 PQ
-- [ ] 407. Standard color spaces: Rec. 601 NTSC and Rec. 601 PAL as separate choices
-- [ ] 408. Scene-referred variants: Rec. 709 (Scene), Rec. 2020 (Scene), Rec. 2100 HLG (Scene), Rec. 2100 PQ (Scene)
-- [ ] 409. sRGB as an override color space
+- [x] 392. Input color space: **ACEScct** — *(A1Edit: Source Settings / Color Management override; ACES CCT curve and AP1 gamut on CPU and GPU)*
+- [x] 393. Input color space: Leica L-Log / Rec. 2020 — *(A1Edit: L-Log curve on a Rec. 2020 gamut)*
+- [x] 394. Input color space: ARRI LogC4 / Wide Gamut 4 — *(A1Edit: LogC4 curve and AWG4 gamut)*
+- [x] 395. Input color space: Canon Log / Cinema Gamut — *(A1Edit: Canon Log, Cinema Gamut)*
+- [x] 396. Input color space: Canon Log2 / Cinema Gamut — *(A1Edit: Canon Log2, Cinema Gamut)*
+- [x] 397. Input color space: Canon Log3 / Cinema Gamut — *(A1Edit: Canon Log3, Cinema Gamut)*
+- [x] 398. Input color space: DJI D-Log / D-Gamut — *(A1Edit: D-Log, D-Gamut)*
+- [x] 399. Input color space: Red Log3G10 / Wide Gamut — *(A1Edit: Log3G10, REDWideGamutRGB)*
+- [x] 400. Input color space: Sony S-Log / S-Gamut — *(A1Edit: S-Log, S-Gamut)*
+- [x] 401. Input color space: Sony S-Log2 / S-Gamut — *(A1Edit: S-Log2, S-Gamut)*
+- [x] 402. Input color space: Sony S-Log3 / S-Gamut3 (the non-Cine gamut) — *(A1Edit: S-Log3 with S-Gamut3 (not .Cine), told apart in detection too)*
+- [x] 403. Input color space: Fuji F-Log on a Rec. 2020 gamut (Premiere's naming) as well as F-Gamut — *(A1Edit: F-Log on Rec. 2020 beside the F-Gamut choice)*
+- [x] 404. Input color space: DCDM X'Y'Z' — *(A1Edit: DCDM X'Y'Z' (gamma 2.6, 52.37/48 white), clipped as display-referred)*
+- [x] 405. Input color space: P3-D65 HLG — *(A1Edit: P3-D65 HLG with the BT.2100 OOTF)*
+- [x] 406. Input color space: P3-D65 PQ — *(A1Edit: P3-D65 PQ)*
+- [x] 407. Standard color spaces: Rec. 601 NTSC and Rec. 601 PAL as separate choices — *(A1Edit: Rec. 601 NTSC and PAL as separate choices (601 matrix and primaries))*
+- [x] 408. Scene-referred variants: Rec. 709 (Scene), Rec. 2020 (Scene), Rec. 2100 HLG (Scene), Rec. 2100 PQ (Scene) — *(A1Edit: Rec. 709 / 2020 / 2100 HLG / 2100 PQ (Scene): camera curve undone, highlights rolled off)*
+- [x] 409. sRGB as an override color space — *(A1Edit: sRGB override, display-referred)*
 - [ ] 410. Camera raw color management for ProRes RAW, ARRI, Canon, RED and Sony raw
 - [ ] 411. **Wide Gamut (Tone Mapped)** color setup
 - [ ] 412. Working Color Space choice: Rec. 709, Rec. 2100 PQ, Rec. 2100 HLG, ACEScct
-- [ ] 413. **Output Tone Mapping** with algorithm choice
-- [ ] 414. Tone mapping algorithm: Hue Preservation
-- [ ] 415. Tone mapping algorithm: By Channel
-- [ ] 416. Tone mapping algorithm: Max RGB
+- [~] 413. **Output Tone Mapping** with algorithm choice — *(A1Edit: the algorithm choice is on media tone mapping (Sequence Settings) and on export; no separate sequence Output Tone Mapping stage yet)*
+- [x] 414. Tone mapping algorithm: Hue Preservation — *(A1Edit: Hue Preservation: luminance roll-off, then the least desaturation that fits (CPU and shader))*
+- [x] 415. Tone mapping algorithm: By Channel — *(A1Edit: By Channel: per-channel roll-off)*
+- [x] 416. Tone mapping algorithm: Max RGB — *(A1Edit: Max RGB (the existing neutral curve, renamed as Premiere names it))*
 - [ ] 417. **Apply Inverse Tone Mapping and Gamut Compression** so SDR graphics are not darkened in wide-gamut sequences
 - [ ] 418. **Output Gamut Compression**
 - [ ] 419. **Graphics White Override** per sequence
@@ -539,7 +539,7 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 - [ ] 421. List of color-space-aware effects with their awareness level
 - [ ] 422. Save and reuse custom color setup presets
 - [ ] 423. Color setup chosen in the New Sequence dialog's Color Management tab
-- [ ] 424. Turn color management off entirely (passthrough of original values)
+- [~] 424. Turn color management off entirely (passthrough of original values) — *(A1Edit: Preserve RGB turns input color management off per clip; no project-wide off switch)*
 - [ ] 425. Look LUTs applied in a color-space-aware way
 - [ ] 426. Lumetri working in the sequence working space (Lumetri color space note)
 - [ ] 427. Premiere and After Effects shared color management settings for round trips

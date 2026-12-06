@@ -1773,18 +1773,34 @@ int logTransferFor(const QString &path)
         }
         const QByteArray lower = bytes.toLower();
         struct Mark { const char *text; int transfer; };
+        // Longer names first, so "s-log3" isn't read as "s-log" or
+        // "logc4" as "logc".
         static const Mark marks[] = {
             {"s-log3", SLog3}, {"slog3", SLog3}, {"s_log3", SLog3},
+            {"s-log2", SLog2}, {"slog2", SLog2}, {"s_log2", SLog2},
             {"v-log", VLog}, {"vlog", VLog}, {"v_log", VLog},
+            {"logc4", LogC4}, {"log c4", LogC4}, {"arri log c4", LogC4},
             {"logc3", LogC3}, {"log-c", LogC3}, {"logc", LogC3}, {"arri log c", LogC3},
             {"f-log", FLog}, {"flog", FLog},
             {"apple log", AppleLog}, {"applelog", AppleLog}, {"com.apple.log", AppleLog},
+            {"canon log 3", CanonLog3}, {"canon log3", CanonLog3}, {"c-log3", CanonLog3}, {"clog3", CanonLog3},
+            {"canon log 2", CanonLog2}, {"canon log2", CanonLog2}, {"c-log2", CanonLog2}, {"clog2", CanonLog2},
+            {"canon log", CanonLog}, {"c-log", CanonLog},
+            {"d-log", DLog}, {"dlog", DLog},
+            {"log3g10", Log3G10},
+            {"l-log", LLog}, {"leica log", LLog},
+            {"acescct", AcesCct},
+            {"s-log", SLog1}, {"slog", SLog1},
         };
         for (const Mark &m : marks)
             if (lower.contains(m.text)) {
                 found = m.transfer;
                 break;
             }
+        // Sony writes S-Log3 with either S-Gamut3.Cine or S-Gamut3.
+        if (found == SLog3 && lower.contains("s-gamut3") && !lower.contains("s-gamut3.cine") && !lower.contains("s-gamut3cine")
+            && !lower.contains("s-log3-cine"))
+            found = SLog3Gamut3;
     }
     QMutexLocker lock(&mutex);
     cache.insert(path, found);
@@ -1833,6 +1849,13 @@ QString inputLut(const QString &path)
     return inputLuts.value(path);
 }
 
+QList<int> inputSpaces()
+{
+    return {0, Rec601Ntsc, Rec601Pal, Rec709Scene, Rec2020Scene, Rec2100HlgScene, Rec2100PqScene, SRgb, P3Hlg, P3Pq, Dcdm,
+            AcesCct, AppleLog, LogC3, LogC4, CanonLog, CanonLog2, CanonLog3, DLog, FLog, FLog2020, LLog, VLog, Log3G10,
+            SLog1, SLog2, SLog3, SLog3Gamut3};
+}
+
 QString logTransferName(int transfer)
 {
     switch (transfer) {
@@ -1841,19 +1864,106 @@ QString logTransferName(int transfer)
     case LogC3: return QStringLiteral("ARRI LogC3 / Wide Gamut 3");
     case FLog: return QStringLiteral("F-Log / F-Gamut");
     case AppleLog: return QStringLiteral("Apple Log");
+    case AcesCct: return QStringLiteral("ACEScct");
+    case LLog: return QStringLiteral("Leica L-Log / Rec. 2020");
+    case LogC4: return QStringLiteral("ARRI LogC4 / Wide Gamut 4");
+    case CanonLog: return QStringLiteral("Canon Log / Cinema Gamut");
+    case CanonLog2: return QStringLiteral("Canon Log2 / Cinema Gamut");
+    case CanonLog3: return QStringLiteral("Canon Log3 / Cinema Gamut");
+    case DLog: return QStringLiteral("DJI D-Log / D-Gamut");
+    case Log3G10: return QStringLiteral("RED Log3G10 / Wide Gamut");
+    case SLog1: return QStringLiteral("S-Log / S-Gamut");
+    case SLog2: return QStringLiteral("S-Log2 / S-Gamut");
+    case SLog3Gamut3: return QStringLiteral("S-Log3 / S-Gamut3");
+    case FLog2020: return QStringLiteral("F-Log / Rec. 2020");
+    case Dcdm: return QStringLiteral("DCDM X'Y'Z'");
+    case P3Hlg: return QStringLiteral("P3-D65 HLG");
+    case P3Pq: return QStringLiteral("P3-D65 PQ");
+    case Rec601Ntsc: return QStringLiteral("Rec. 601 NTSC");
+    case Rec601Pal: return QStringLiteral("Rec. 601 PAL");
+    case Rec709Scene: return QStringLiteral("Rec. 709 (Scene)");
+    case Rec2020Scene: return QStringLiteral("Rec. 2020 (Scene)");
+    case Rec2100HlgScene: return QStringLiteral("Rec. 2100 HLG (Scene)");
+    case Rec2100PqScene: return QStringLiteral("Rec. 2100 PQ (Scene)");
+    case SRgb: return QStringLiteral("sRGB");
     }
     return {};
 }
 
 namespace {
 
-float logToLinear(float decoded, int transfer)
+float pqNits(float e)
 {
-    // The curves are written on 10-bit code values over 1023; the decoder
-    // has already expanded the legal range (64-940), so put it back.
+    constexpr float m1 = 0.1593017578125f, m2 = 78.84375f, c1 = 0.8359375f, c2 = 18.8515625f, c3 = 18.6875f;
+    const float p = std::pow(std::clamp(e, 0.0f, 1.0f), 1.0f / m2);
+    return 10000.0f * std::pow(std::max(p - c1, 0.0f) / (c2 - c3 * p), 1.0f / m1);
+}
+float hlgScene(float e)
+{
+    constexpr float a = 0.17883277f, b = 0.28466892f, c = 0.55991073f;
+    e = std::clamp(e, 0.0f, 1.0f);
+    return e <= 0.5f ? e * e / 3.0f : (std::exp((e - c) / a) + b) / 12.0f;
+}
+float rec709Inverse(float v)
+{
+    return v < 0.081f ? v / 4.5f : std::pow((v + 0.099f) / 1.099f, 1.0f / 0.45f);
+}
+
+// Camera gamut (or other primaries) to Rec. 709, linear light, row major.
+// Keep in step with gamutToRec709() in fx.frag.
+const float *gamutMatrix(int t)
+{
+    static const float identity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    static const float sgamut3cine[9] = {1.6269474f, -0.5401385f, -0.0868089f, -0.1785155f, 1.4179409f, -0.2394254f, -0.0444361f, -0.1959199f, 1.2403560f};
+    static const float vgamut[9] = {1.806576f, -0.695697f, -0.110879f, -0.170090f, 1.305955f, -0.135865f, -0.025206f, -0.154468f, 1.179674f};
+    static const float awg3[9] = {1.617523f, -0.537287f, -0.080237f, -0.070573f, 1.334613f, -0.264040f, -0.021102f, -0.226954f, 1.248056f};
+    static const float rec2020[9] = {1.6605f, -0.5876f, -0.0728f, -0.1246f, 1.1329f, -0.0083f, -0.0182f, -0.1006f, 1.1187f};
+    static const float sgamut[9] = {1.877915f, -0.794169f, -0.083746f, -0.176807f, 1.351000f, -0.174193f, -0.026201f, -0.148422f, 1.174623f};
+    static const float cinema[9] = {1.923861f, -0.798761f, -0.125101f, -0.204311f, 1.495899f, -0.291588f, -0.023685f, -0.420127f, 1.443812f};
+    static const float dgamut[9] = {1.674723f, -0.579789f, -0.094934f, -0.098088f, 1.333984f, -0.235896f, -0.040967f, -0.242984f, 1.283951f};
+    static const float rwg[9] = {1.981976f, -0.900432f, -0.081544f, -0.178143f, 1.500468f, -0.322325f, -0.101796f, -0.535263f, 1.637059f};
+    static const float awg4[9] = {1.893123f, -0.780882f, -0.112242f, -0.205700f, 1.340257f, -0.134557f, -0.012706f, -0.152185f, 1.164891f};
+    static const float p3[9] = {1.224940f, -0.224940f, 0, -0.042057f, 1.042057f, 0, -0.019638f, -0.078636f, 1.098274f};
+    static const float smptec[9] = {0.939542f, 0.050181f, 0.010277f, 0.017772f, 0.965793f, 0.016435f, -0.001622f, -0.004370f, 1.005991f};
+    static const float ebu[9] = {1.044043f, -0.044043f, 0, 0, 1, 0, 0, 0.011793f, 0.988207f};
+    static const float ap1[9] = {1.705051f, -0.621792f, -0.083259f, -0.130256f, 1.140805f, -0.010548f, -0.024003f, -0.128969f, 1.152972f};
+    static const float xyz[9] = {3.240970f, -1.537383f, -0.498611f, -0.969244f, 1.875968f, 0.041555f, 0.055630f, -0.203977f, 1.056972f};
+    switch (t) {
+    case SLog3: return sgamut3cine;
+    case VLog: return vgamut;
+    case LogC3: return awg3;
+    case FLog: case FLog2020: case LLog: case AppleLog: case Rec2020Scene: case Rec2100HlgScene: case Rec2100PqScene: return rec2020;
+    case SLog1: case SLog2: case SLog3Gamut3: return sgamut;
+    case CanonLog: case CanonLog2: case CanonLog3: return cinema;
+    case DLog: return dgamut;
+    case Log3G10: return rwg;
+    case LogC4: return awg4;
+    case P3Hlg: case P3Pq: return p3;
+    case Rec601Ntsc: return smptec;
+    case Rec601Pal: return ebu;
+    case AcesCct: return ap1;
+    case Dcdm: return xyz;
+    }
+    return identity;
+}
+
+// Display-referred spaces are cut at white rather than rolled off.
+bool displayReferred(int t)
+{
+    return t == Dcdm || t == Rec601Ntsc || t == Rec601Pal || t == SRgb;
+}
+
+} // namespace
+
+float inputToLinear(float decoded, int transfer)
+{
+    // Most camera curves are written on 10-bit code values over 1023; the
+    // decoder has already expanded the legal range (64-940), so put it
+    // back. Canon's, Sony's first two and RED's use the expanded value.
     const float x = (decoded * 876.0f + 64.0f) / 1023.0f;
+    const float d = decoded;
     switch (transfer) {
-    case SLog3: {
+    case SLog3: case SLog3Gamut3: {
         const float cv = x * 1023.0f;
         return cv >= 171.2102946929f ? std::pow(10.0f, (cv - 420.0f) / 261.5f) * 0.19f - 0.01f
                                      : (cv - 95.0f) * 0.01125f / (171.2102946929f - 95.0f);
@@ -1863,7 +1973,7 @@ float logToLinear(float decoded, int transfer)
     case LogC3:
         return x > 5.367655f * 0.010591f + 0.092809f ? (std::pow(10.0f, (x - 0.385537f) / 0.247190f) - 0.052272f) / 5.555556f
                                                      : (x - 0.092809f) / 5.367655f;
-    case FLog:
+    case FLog: case FLog2020:
         return x >= 0.100537775f ? (std::pow(10.0f, (x - 0.790453f) / 0.344676f) - 0.009468f) / 0.555556f
                                  : (x - 0.092864f) / 8.735631f;
     case AppleLog: {
@@ -1871,35 +1981,87 @@ float logToLinear(float decoded, int transfer)
         const float pt = c * (rt - r0) * (rt - r0);
         return x >= pt ? std::pow(2.0f, (x - be) / g) - b : x >= 0 ? std::sqrt(x / c) + r0 : r0;
     }
+    case AcesCct:
+        return d <= 0.155251141552511f ? (d - 0.0729055341958355f) / 10.5402377416545f : std::pow(2.0f, d * 17.52f - 9.72f);
+    case LLog:
+        return x < 8.0f * 0.006f + 0.09f ? (x - 0.09f) / 8.0f : (std::pow(10.0f, (x - 0.6f) / 0.27f) - 0.0115f) / 1.3f;
+    case LogC4: {
+        const float a = (262144.0f - 16.0f) / 117.45f, b = (1023.0f - 95.0f) / 1023.0f, c = 95.0f / 1023.0f;
+        const float s = (7.0f * std::log(2.0f) * std::pow(2.0f, 7.0f - 14.0f * c / b)) / (a * b);
+        const float t = (std::pow(2.0f, 14.0f * (-c / b) + 6.0f) - 64.0f) / a;
+        return x >= 0 ? (std::pow(2.0f, 14.0f * (x - c) / b + 6.0f) - 64.0f) / a : x * s + t;
+    }
+    case CanonLog:
+        return 0.9f * (d >= 0.0730597f ? (std::pow(10.0f, (d - 0.0730597f) / 0.529136f) - 1.0f) / 10.1596f
+                                       : -(std::pow(10.0f, (0.0730597f - d) / 0.529136f) - 1.0f) / 10.1596f);
+    case CanonLog2:
+        return 0.9f * (d >= 0.092864125f ? (std::pow(10.0f, (d - 0.092864125f) / 0.24136077f) - 1.0f) / 87.09937546f
+                                         : -(std::pow(10.0f, (0.092864125f - d) / 0.24136077f) - 1.0f) / 87.09937546f);
+    case CanonLog3:
+        return 0.9f * (d < 0.04076162f ? -(std::pow(10.0f, (0.069886632f - d) / 0.42889912f) - 1.0f) / 14.98325f
+                       : d <= 0.105357102f ? (d - 0.073059361f) / 2.3069815f
+                                           : (std::pow(10.0f, (d - 0.069886632f) / 0.42889912f) - 1.0f) / 14.98325f);
+    case DLog:
+        return x <= 0.14f ? (x - 0.0929f) / 6.025f : (std::pow(10.0f, 3.89616f * x - 2.27752f) - 0.0108f) / 0.9892f;
+    case Log3G10:
+        return d < 0 ? d / 15.1927f - 0.01f : (std::pow(10.0f, d / 0.224282f) - 1.0f) / 155.975327f - 0.01f;
+    case SLog1:
+        return 0.9f * (std::pow(10.0f, (d - 0.646596f) / 0.432699f) - 0.037584f);
+    case SLog2:
+        return 0.9f * (d >= 0.030001222851889303f ? 219.0f * (std::pow(10.0f, (d - 0.646596f) / 0.432699f) - 0.037584f) / 155.0f
+                                                  : (d - 0.030001222851889303f) / 5.0f);
+    case Dcdm: // X'Y'Z' at 2.6 gamma, 52.37 nits code white over 48 nits
+        return 52.37f / 48.0f * std::pow(std::max(d, 0.0f), 2.6f);
+    case P3Pq: {
+        const float white = std::clamp(options().hdrWhite.load(), 50.0f, 1000.0f);
+        return pqNits(d) / white;
+    }
+    case Rec2100PqScene: {
+        // Display light back through the reference OOTF (system gamma 1.2).
+        const float white = std::clamp(options().hdrWhite.load(), 50.0f, 1000.0f);
+        return std::pow(pqNits(d) / white, 1.0f / 1.2f);
+    }
+    case P3Hlg: // the luminance-dependent OOTF is applied by the caller
+    case Rec2100HlgScene:
+        return hlgScene(d) / 0.26496256f; // HLG reference white (75 %) at 1
+    case Rec601Ntsc: case Rec601Pal:
+        return std::pow(std::max(d, 0.0f), 2.4f);
+    case Rec709Scene: case Rec2020Scene:
+        return rec709Inverse(std::clamp(d, 0.0f, 1.0f));
+    case SRgb:
+        return d <= 0.04045f ? d / 12.92f : std::pow((d + 0.055f) / 1.055f, 2.4f);
     }
     return x;
 }
-
-} // namespace
 
 void logToSdr(float rgb[3], int transfer)
 {
     float l[3];
     for (int i = 0; i < 3; ++i)
-        l[i] = logToLinear(std::clamp(rgb[i], 0.0f, 1.0f), transfer);
-    // Camera gamut to Rec. 709 primaries, in linear light.
-    static const float sgamut3cine[9] = {1.6269474f, -0.5401385f, -0.0868089f, -0.1785155f, 1.4179409f, -0.2394254f, -0.0444361f, -0.1959199f, 1.2403560f};
-    static const float vgamut[9] = {1.806576f, -0.695697f, -0.110879f, -0.170090f, 1.305955f, -0.135865f, -0.025206f, -0.154468f, 1.179674f};
-    static const float awg3[9] = {1.617523f, -0.537287f, -0.080237f, -0.070573f, 1.334613f, -0.264040f, -0.021102f, -0.226954f, 1.248056f};
-    static const float rec2020[9] = {1.6605f, -0.5876f, -0.0728f, -0.1246f, 1.1329f, -0.0083f, -0.0182f, -0.1006f, 1.1187f};
-    const float *m = transfer == SLog3 ? sgamut3cine : transfer == VLog ? vgamut : transfer == LogC3 ? awg3 : rec2020;
+        l[i] = inputToLinear(std::clamp(rgb[i], 0.0f, 1.0f), transfer);
+    if (transfer == P3Hlg) {
+        // The BT.2100 OOTF for a 1000 nit display, as the HLG path does.
+        const float white = std::clamp(options().hdrWhite.load(), 50.0f, 1000.0f);
+        const float y = 0.2627f * l[0] + 0.6780f * l[1] + 0.0593f * l[2];
+        const float gain = 1000.0f * std::pow(std::max(y * 0.26496256f, 1e-6f), 0.2f) * 0.26496256f / white;
+        for (float &v : l)
+            v *= gain;
+    }
+    const float *m = gamutMatrix(transfer);
     float c[3];
     for (int i = 0; i < 3; ++i)
         c[i] = m[i * 3] * l[0] + m[i * 3 + 1] * l[1] + m[i * 3 + 2] * l[2];
     // Scene light up to about eight times diffuse white rolls off into
     // display white, as the HDR path does.
-    constexpr float knee = 0.8f, white = 8.0f;
-    const float mx = std::max({c[0], c[1], c[2]});
-    if (mx > knee) {
-        const float u = (mx - knee) / (1.0f - knee);
-        const float mapped = knee + (1.0f - knee) * u * (1.0f + u / (white * white)) / (1.0f + u);
-        for (float &v : c)
-            v *= mapped / mx;
+    if (!displayReferred(transfer)) {
+        constexpr float knee = 0.8f, white = 8.0f;
+        const float mx = std::max({c[0], c[1], c[2]});
+        if (mx > knee) {
+            const float u = (mx - knee) / (1.0f - knee);
+            const float mapped = knee + (1.0f - knee) * u * (1.0f + u / (white * white)) / (1.0f + u);
+            for (float &v : c)
+                v *= mapped / mx;
+        }
     }
     for (int i = 0; i < 3; ++i)
         rgb[i] = std::pow(std::clamp(c[i], 0.0f, 1.0f), 1.0f / 2.4f);

@@ -1557,9 +1557,7 @@ hdr::ToneMap Compositor::toneMapFor(const TimelineState &state) const
         return *m_options.toneMap;
     hdr::ToneMap map;
     const QString &method = state.settings.toneMapMethod;
-    map.method = !state.settings.autoToneMap || method == "clip" ? hdr::ToneMap::Clip
-               : method == "filmic"                              ? hdr::ToneMap::Filmic
-                                                                 : hdr::ToneMap::Neutral;
+    map.method = !state.settings.autoToneMap ? int(hdr::ToneMap::Clip) : hdr::toneMapMethod(method);
     return map;
 }
 
