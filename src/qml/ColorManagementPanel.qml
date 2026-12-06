@@ -263,6 +263,16 @@ Item {
                     enabled: false
                     PComboBox { width: parent.width; model: [qsTr("Working and Output Color Spaces Match")] }
                 }
+                Text {
+                    objectName: "cmHdrNote"
+                    Layout.fillWidth: true
+                    visible: panel.working !== "rec709"
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Layers composite in HDR on the GPU and HDR exports keep the highlights; the monitors show it tone-mapped for an SDR display.")
+                    color: Style.textFaint
+                    font.family: Style.font
+                    font.pixelSize: Style.small
+                }
                 Heading { name: "advanced"; title: qsTr("Advanced"); Layout.leftMargin: 14 }
                 ColumnLayout {
                     visible: panel.collapsed.advanced === false

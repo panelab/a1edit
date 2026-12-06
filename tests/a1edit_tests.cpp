@@ -11752,6 +11752,147 @@ private slots:
         clip->effect("motion")->params["scale"] = Param{percent, {}};
     }
 
+    void hdrSignalMath()
+    {
+        // A1 HDR timelines: SDR white lands on HDR Graphics White (203 nits:
+        // PQ 0.5807, HLG 0.75 as BT.2408 has it); PQ and HLG go both ways.
+        float white[3] = {1, 1, 1};
+        hdr::sdrToHdr(white, VideoFrame::Pq, 203);
+        QVERIFY2(std::abs(white[0] - 0.5807f) < 0.002f && std::abs(white[2] - 0.5807f) < 0.002f, qPrintable(QString::number(white[0])));
+        float hlg[3] = {1, 1, 1};
+        hdr::sdrToHdr(hlg, VideoFrame::Hlg, 203);
+        QVERIFY2(std::abs(hlg[0] - 0.75f) < 0.01f, qPrintable(QString::number(hlg[0])));
+        for (int transfer : {int(VideoFrame::Pq), int(VideoFrame::Hlg)})
+            for (float nits : {5.0f, 203.0f, 1000.0f}) {
+                // Colors below the peak; at it, grey (a 1000 nit red is past
+                // what HLG's 1000 nit display shows, and clips).
+                const float k = nits >= 1000 ? 1.0f : 0.25f;
+                float v[3] = {nits, nits * (k + 1) / 2, nits * k};
+                hdr::encodeHdr(v, transfer);
+                hdr::decodeHdr(v, transfer);
+                QVERIFY2(std::abs(v[0] - nits) < nits * 0.01f && std::abs(v[2] - nits * k) < nits * 0.01f,
+                         qPrintable(QString("%1: %2 → %3").arg(transfer).arg(nits).arg(v[0])));
+            }
+        QCOMPARE(hdr::workingTransfer("rec2100pq"), int(VideoFrame::Pq));
+        QCOMPARE(hdr::workingTransfer("rec2100hlg"), int(VideoFrame::Hlg));
+        QCOMPARE(hdr::workingTransfer("rec709"), 0);
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            // The software path's lift of one UHD frame.
+            QImage uhd(3840, 2160, QImage::Format_RGBA64);
+            uhd.fill(QColor(180, 120, 60));
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < 5; ++i)
+                hdr::sdrImageToHdr(uhd.bits(), qsizetype(uhd.width()) * uhd.height(), VideoFrame::Pq, 203);
+            qInfo("sdrImageToHdr 3840x2160: %.1f ms a frame", timer.nsecsElapsed() / 1e6 / 5);
+        }
+        // The software path's tables give the same signal.
+        QImage image(4, 1, QImage::Format_RGBA64);
+        const QColor colors[] = {Qt::white, QColor(255, 0, 0), QColor(40, 120, 200), QColor(128, 128, 128)};
+        for (int x = 0; x < 4; ++x)
+            image.setPixelColor(x, 0, colors[x]);
+        hdr::sdrImageToHdr(image.bits(), 4, VideoFrame::Pq, 203);
+        for (int x = 0; x < 4; ++x) {
+            float v[3] = {float(colors[x].redF()), float(colors[x].greenF()), float(colors[x].blueF())};
+            hdr::sdrToHdr(v, VideoFrame::Pq, 203);
+            const QRgba64 got = reinterpret_cast<const QRgba64 *>(image.constBits())[x];
+            QVERIFY2(std::abs(got.red() / 65535.0f - v[0]) < 0.003f && std::abs(got.green() / 65535.0f - v[1]) < 0.003f
+                         && std::abs(got.blue() / 65535.0f - v[2]) < 0.003f,
+                     qPrintable(QString("%1: %2 vs %3").arg(x).arg(got.red() / 65535.0f).arg(v[0])));
+        }
+    }
+
+    void hdrTimelineExport()
+    {
+        // An HDR sequence exported to HDR keeps its highlights: a 1000 nit
+        // patch comes out at 1000 nits (on the GPU), not rolled off into
+        // SDR white and lifted back. SDR media sit at HDR Graphics White.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QProcess filters;
+        filters.start("ffmpeg", {"-hide_banner", "-filters"});
+        filters.waitForFinished(5000);
+        if (!filters.readAllStandardOutput().contains(" zscale "))
+            QSKIP("this ffmpeg has no zscale");
+        // A PQ clip: 1000 nits grey on the left, 203 on the right.
+        constexpr int W = 64, H = 32;
+        const quint16 bright = quint16(std::lround(0.7518 * 65535)), white = quint16(std::lround(0.5807 * 65535));
+        QByteArray raw(W * H * 6 * 10, Qt::Uninitialized);
+        quint16 *px = reinterpret_cast<quint16 *>(raw.data());
+        for (int f = 0; f < 10; ++f)
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x, px += 3)
+                    px[0] = px[1] = px[2] = x < W / 2 ? bright : white;
+        const QString pq = m_media.filePath("pq-source.mov");
+        {
+            QProcess make;
+            make.start("ffmpeg", {"-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb48le", "-s",
+                                  QString("%1x%2").arg(W).arg(H), "-r", "10", "-i", "pipe:0", "-vf",
+                                  "scale=out_color_matrix=bt2020:out_range=tv,format=yuv422p10le", "-c:v", "prores_ks", "-profile:v", "3",
+                                  "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", pq});
+            QVERIFY(make.waitForStarted());
+            make.write(raw);
+            make.closeWriteChannel();
+            QVERIFY(make.waitForFinished(60000) && make.exitCode() == 0);
+        }
+        const QString sdr = m_media.filePath("sdr-white.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", QString("color=white:s=%1x%2:r=10:d=1").arg(W).arg(H), "-c:v", "libx264", "-qp", "0",
+                        "-pix_fmt", "yuv444p", sdr}));
+        // The PQ code values of the export's left and right halves.
+        auto signal = [&](const QString &file) {
+            QProcess read;
+            read.start("ffmpeg", {"-hide_banner", "-loglevel", "error", "-i", file, "-frames:v", "1", "-vf",
+                                  "scale=in_color_matrix=bt2020:in_range=tv,format=rgb48le", "-f", "rawvideo", "pipe:1"});
+            read.waitForFinished(60000);
+            const QByteArray out = read.readAllStandardOutput();
+            if (out.size() < W * H * 6)
+                return QPointF(-1, -1);
+            const quint16 *p = reinterpret_cast<const quint16 *>(out.constData());
+            const int row = H / 2 * W * 3;
+            return QPointF(p[row + (W / 4) * 3 + 1] / 65535.0, p[row + (3 * W / 4) * 3 + 1] / 65535.0);
+        };
+        auto exportOf = [&](const QString &media, const QString &working, const QString &space, const QString &name, QString *renderer) {
+            TimelineState state = TimelineState::makeDefault();
+            state.width = W;
+            state.height = H;
+            state.settings.workingColorSpace = working;
+            state.place(MediaInfo::probe(media), -1, -1, 0, 0, 3, false, true, false);
+            const QString out = m_media.filePath(name);
+            QString error;
+            const bool ok = Exporter::run(single(state), 0, 6, out, "prores", [](double) { return true; }, &error, true, {}, renderer,
+                                          Exporter::Settings::fromMap({{"colorSpace", space}}));
+            if (!ok)
+                qWarning("%s", qPrintable(error));
+            return ok ? signal(out) : QPointF(-1, -1);
+        };
+        QString renderer;
+        const QPointF hdr = exportOf(pq, "rec2100pq", "rec2100pq", "hdr-timeline.mov", &renderer);
+        QVERIFY(hdr.x() >= 0);
+        const QPointF lifted = exportOf(sdr, "rec2100pq", "rec2100pq", "hdr-sdr-media.mov", nullptr);
+        // SDR white at 203 nits, by either renderer.
+        QVERIFY2(std::abs(lifted.x() - 0.5807) < 0.012, qPrintable(QString::number(lifted.x())));
+        QVERIFY2(hdr.x() > hdr.y(), qPrintable(QString("%1 %2").arg(hdr.x()).arg(hdr.y())));
+        if (renderer != "GPU") {
+            qWarning("HDR timeline highlights not checked: the export rendered on the %s", qPrintable(renderer));
+            return;
+        }
+        // The highlight and graphics white come through as they were.
+        QVERIFY2(std::abs(hdr.x() - 0.7518) < 0.012, qPrintable(QString::number(hdr.x())));
+        QVERIFY2(std::abs(hdr.y() - 0.5807) < 0.012, qPrintable(QString::number(hdr.y())));
+        // An SDR sequence can't: its highlight was tone-mapped to SDR first.
+        const QPointF legacy = exportOf(pq, "rec709", "rec2100pq", "sdr-timeline.mov", nullptr);
+        QVERIFY2(legacy.x() < 0.62, qPrintable(QString::number(legacy.x())));
+        // And an SDR export of the HDR sequence is tone-mapped as an SDR
+        // sequence's is (in Rec. 709 code values, read as such).
+        const QPointF toned = exportOf(pq, "rec2100pq", "rec709", "hdr-to-sdr.mov", nullptr);
+        const QPointF reference = exportOf(pq, "rec709", "rec709", "sdr-to-sdr.mov", nullptr);
+        qInfo("HDR timeline (PQ codes, left 1000 nit / right 203 nit): HDR sequence %.4f / %.4f, SDR sequence %.4f / %.4f; "
+              "SDR export of it %.4f / %.4f vs SDR sequence %.4f / %.4f",
+              hdr.x(), hdr.y(), legacy.x(), legacy.y(), toned.x(), toned.y(), reference.x(), reference.y());
+        QVERIFY2(std::abs(toned.x() - reference.x()) < 0.02 && std::abs(toned.y() - reference.y()) < 0.02,
+                 qPrintable(QString("%1 %2 vs %3 %4").arg(toned.x()).arg(toned.y()).arg(reference.x()).arg(reference.y())));
+    }
+
     void unsharpMaskOnBothRenderers()
     {
         if (m_colors.isEmpty())

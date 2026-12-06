@@ -1,4 +1,5 @@
 #include "exporter.h"
+#include "colorlut.h"
 #include "apppaths.h"
 #include "mediainfo.h"
 #include "captionexport.h"
@@ -437,7 +438,13 @@ QString Exporter::videoFilters(const Preset &preset, const Settings &s, QSize ou
               << QString("setfield=%1").arg(s.fieldOrder == "upper" ? "tff" : "bff");
     const QString pix = pixelFormat(preset, s);
     if (yuvFormat(pix) && preset.id != "jpeg") {
-        if (wideSpace(s) && takesHdr(preset.id)) {
+        if (s.hdrFrames && hdrSpace(s) && takesHdr(preset.id)) {
+            // Already the HDR signal in Rec. 2020: only RGB to YUV.
+            const QString transfer = s.colorSpace == "rec2100pq" ? "smpte2084" : "arib-std-b67";
+            chain << "format=gbrpf32le"
+                  << QString("zscale=rangein=full:primariesin=2020:transferin=%1:matrixin=gbr:primaries=2020:transfer=%1"
+                             ":matrix=2020_ncl:range=limited").arg(transfer);
+        } else if (wideSpace(s) && takesHdr(preset.id)) {
             const QString transfer = s.colorSpace == "rec2100pq" ? "smpte2084" : s.colorSpace == "rec2100hlg" ? "arib-std-b67" : "2020_10";
             chain << "format=gbrpf32le"
                   << QString("zscale=rangein=full:primariesin=709:transferin=709:matrixin=gbr:primaries=2020:transfer=%1"
@@ -1169,7 +1176,12 @@ public:
         auto out = std::make_shared<QByteArray>(std::move(*rgba));
         auto ok = std::make_shared<bool>(false);
         std::shared_ptr<GpuDevice> device = m_device;
-        const int budget = m_firstFrame ? kFirstFrameMs : kFrameMs;
+        // A1EDIT_GPU_FIRST_FRAME_SECONDS gives a slow driver (a software
+        // rasterizer forced on, compiling every pipeline) longer to start.
+        static const int firstFrameMs = qEnvironmentVariableIntValue("A1EDIT_GPU_FIRST_FRAME_SECONDS") > 0
+                                            ? qEnvironmentVariableIntValue("A1EDIT_GPU_FIRST_FRAME_SECONDS") * 1000
+                                            : kFirstFrameMs;
+        const int budget = m_firstFrame ? firstFrameMs : kFrameMs;
         if (!m_worker->call([device, frame, size, viewport, out, ok, deep, clear] {
                 *ok = device->render(frame, size, viewport, out.get(), deep, clear);
             }, budget, keepWaiting)) {
@@ -1743,7 +1755,8 @@ int Exporter::smartEncode(const SequenceSet &scene, qint64 from, qint64 to, cons
     // a copied frame would miss.
     const bool plain = (s.width <= 0 || s.width == state->width) && (s.height <= 0 || s.height == state->height)
                        && (s.fpsNum <= 0 || qint64(s.fpsNum) * state->fpsDen == qint64(state->fpsNum) * s.fpsDen) && s.pixelAspect <= 0
-                       && s.colorSpace == "rec709" && !s.alpha && !s.alphaOnly && !s.vr && s.fieldOrder == "progressive"
+                       && s.colorSpace == "rec709" && hdr::workingTransfer(state->settings.workingColorSpace) == 0
+                       && !s.alpha && !s.alphaOnly && !s.vr && s.fieldOrder == "progressive"
                        && s.cropLeft == 0 && s.cropTop == 0 && s.cropRight == 0 && s.cropBottom == 0 && s.tuneSeconds <= 0
                        && s.channels <= 2 && (s.muxer.isEmpty() || s.muxer == preset.extension) && s.startTimecode.isEmpty()
                        && s.captions != "burn" && !(s.captions == "keep" && state->showCaptions && !state->captions.isEmpty())
@@ -1782,7 +1795,10 @@ int Exporter::smartEncode(const SequenceSet &scene, qint64 from, qint64 to, cons
         if (!source.isEmpty()) {
             if (!matches.contains(source)) {
                 const QStringList stream = videoStreamOf(source);
-                matches.insert(source, stream.size() == 3 && stream[0] == wantCodec && stream[1] == wantProfile && stream[2] == wantFormat);
+                // An HDR source is converted for the Rec. 709 file, never
+                // copied into it.
+                matches.insert(source, stream.size() == 3 && stream[0] == wantCodec && stream[1] == wantProfile && stream[2] == wantFormat
+                                           && MediaInfo::probe(source).hdr.isEmpty());
             }
             if (!matches.value(source))
                 source.clear();
@@ -1957,6 +1973,10 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         return fail(tr("This ffmpeg can't encode %1.").arg(presetId));
     Settings settings = input;
     conform(*preset, *root, settings);
+    // An HDR sequence exported to HDR: the renderer hands over its own
+    // signal (no trip through SDR), in 16 bits a channel.
+    settings.hdrFrames = hdr::workingTransfer(root->settings.workingColorSpace) > 0 && hdrSpace(settings)
+                         && takesHdr(preset->id) && preset->kind == "video";
 
     // Captions burn in only when asked; "keep" leaves the sequence's switch.
     SequenceSet scene = inputScene;
@@ -2072,7 +2092,10 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     const double tempo = sourceSeconds / outputSeconds;
     const qint64 renderFrames = qMax<qint64>(interlaced ? 2 : 1, std::llround(outputSeconds * renderRate) / (interlaced ? 2 : 1) * (interlaced ? 2 : 1));
     const bool alpha = settings.alpha || settings.alphaOnly;
-    const bool deep = settings.maxDepth;
+    const bool deep = settings.maxDepth || settings.hdrFrames;
+    // An HDR sequence renders to the export's transfer when it's HDR, and
+    // tone-mapped SDR otherwise.
+    const int outputTransfer = settings.hdrFrames ? hdr::workingTransfer(settings.colorSpace) : 0;
 
     // Numbered frames go into a folder named after the output, built under a
     // hidden name and renamed into place when done, like single files.
@@ -2383,6 +2406,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                 // The sequence frame on screen at this output frame's time.
                 const qint64 frame = qMin(to - 1, from + qint64(std::floor(index / renderRate * tempo * sequenceRate + 1e-6)));
                 FrameLayers layers = compositor.layers(scene, frame, std::max(rx, ry));
+                layers.output = outputTransfer;
                 if (alpha)
                     layers.transparent = true;
                 const QColor clear = alpha ? QColor(Qt::transparent) : QColor(Qt::black);
@@ -2400,6 +2424,11 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                     for (int y = 0; y < rendered.height(); ++y)
                         std::memcpy(rgba.data() + qsizetype(y) * rendered.width() * bytesPerPixel, canvas.constScanLine(y),
                                     size_t(rendered.width()) * bytesPerPixel);
+                    // The software renderer composites in SDR: its frames
+                    // are lifted into the HDR signal the GPU's would be.
+                    if (outputTransfer)
+                        hdr::sdrImageToHdr(reinterpret_cast<uchar *>(rgba.data()), qsizetype(rendered.width()) * rendered.height(),
+                                           outputTransfer, std::clamp(colorpipe::options().hdrWhite.load(), 50.0f, 1000.0f));
                 } else if (alpha) {
                     if (deep)
                         unpremultiply<quint16>(rgba, 65535);

@@ -1576,6 +1576,13 @@ FrameLayers Compositor::layers(const SequenceSet &set, qint64 frame, double scal
     ++m_tick;
     FrameLayers result;
     result.frame = frame;
+    // An HDR sequence composites in its working space (Rec. 2100 PQ or
+    // HLG) on the GPU; the monitors see it tone-mapped by the root's
+    // settings.
+    if (const TimelineState *root = set.find(set.root)) {
+        result.working = hdr::workingTransfer(root->settings.workingColorSpace);
+        result.toneMap = toneMapFor(*root);
+    }
     // Captions go over everything, previews included.
     auto addCaption = [&](FrameLayers &into) {
         const TimelineState *state = set.find(set.root);

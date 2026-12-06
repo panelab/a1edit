@@ -1270,7 +1270,7 @@ Camera raw formats, still and legacy formats, and platform or GPU work.
 - [ ] 957. **HDR UI and monitors on Linux** (Wayland color management, PQ output to an HDR display)
 - [ ] 958. DirectX HDR on Windows: HDR in the Source and Program Monitors
 - [ ] 959. Extended Dynamic Range monitoring on macOS (EDR)
-- [ ] 960. HDR sequence working spaces (Rec. 2100 PQ, Rec. 2100 HLG) for sequences, not only for media
+- [x] 960. HDR sequence working spaces (Rec. 2100 PQ, Rec. 2100 HLG) for sequences, not only for media *(the GPU composites in them; see TODO 184)*
 - [ ] 961. Lumetri HDR White, HDR Specular and HDR Range in an HDR sequence
 
 ## P11. Projects, timeline, touch and accessibility (42)

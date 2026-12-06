@@ -120,6 +120,16 @@ private:
     // A transition's outgoing and incoming pictures and its gradient (or null).
     std::array<Texture *, 3> prepareTransition(QRhiCommandBuffer *cb, const Layer &layer, QSize size);
     bool m_deepTextures = false; // R16 and RG16 sample on this backend
+    // HDR timelines: the frame's working space (0 when SDR or when this
+    // backend has no half-float targets), the final pass's conversion
+    // (fx.frag's wipe.z) and tone map, and the target that pass draws to.
+    int m_working = 0;
+    int m_outputConversion = 0;
+    hdr::ToneMap m_outputMap;
+    QRhiRenderTarget *m_finalTarget = nullptr;
+    // What layers, nests and effects render into: half floats in an HDR
+    // sequence, so PQ's steps don't band.
+    QRhiTexture::Format targetFormat() const { return m_working ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8; }
     void composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRhiRenderPassDescriptor *pass,
                    const FrameLayers &frame, const QRectF &viewport, const QColor &background, bool clearAll,
                    const QVector<Overlay> &overlays, QSize targetSize);

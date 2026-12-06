@@ -20,7 +20,7 @@ layout(std140, binding = 0) uniform Fx {
     vec4 tintBlack; // rgb, amount
     vec4 tintWhite; // rgb, size of the Lumetri look table in t3 (0 for none)
     vec4 misc;      // mode, flip y, opacity, grade on
-    vec4 wipe;      // unused, unused, unused, premultiplied source
+    vec4 wipe;      // HDR timelines: working space (0 SDR, 1 PQ, 2 HLG), an SDR source to lift into it, output conversion (final pass: 0 none, 1 to SDR, 2 to PQ, 3 to HLG); premultiplied source
     vec4 solid;     // rgba
     vec4 blur;      // step x, step y, radius in texels
     vec4 seq;       // viewport x, y, width, height in target pixels
@@ -228,8 +228,54 @@ vec3 toSdr(vec3 e, int transfer)
     return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.4));
 }
 
+// HDR timelines (A1): the working space is PQ or HLG code values with
+// Rec. 2020 primaries. Keep in step with hdr::encodeHdr(), decodeHdr() and
+// sdrToHdr() in videodecoder.cpp.
+float nitsToPq(float n)
+{
+    float p = pow(clamp(n / 10000.0, 0.0, 1.0), 0.1593017578125);
+    return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), 78.84375);
+}
+float sceneToHlg(float l)
+{
+    l = max(l, 0.0);
+    return l <= 1.0 / 12.0 ? sqrt(3.0 * l) : 0.17883277 * log(12.0 * l - 0.28466892) + 0.55991073;
+}
+vec3 encodeHdr(vec3 nits, int t)
+{
+    if (t == 1)
+        return vec3(nitsToPq(nits.r), nitsToPq(nits.g), nitsToPq(nits.b));
+    vec3 d = max(nits, vec3(0.0)) / 1000.0;
+    float yd = dot(d, vec3(0.2627, 0.6780, 0.0593));
+    vec3 sc = yd > 0.0 ? d * pow(yd, 1.0 / 1.2 - 1.0) : vec3(0.0);
+    return vec3(sceneToHlg(sc.r), sceneToHlg(sc.g), sceneToHlg(sc.b));
+}
+vec3 decodeHdr(vec3 e, int t)
+{
+    if (t == 1)
+        return vec3(pqToNits(e.r), pqToNits(e.g), pqToNits(e.b));
+    vec3 l = vec3(hlgToScene(e.r), hlgToScene(e.g), hlgToScene(e.b));
+    return l * 1000.0 * pow(max(dot(l, vec3(0.2627, 0.6780, 0.0593)), 1e-6), 0.2);
+}
+vec3 sdrToWorking(vec3 c, int w)
+{
+    vec3 l = pow(clamp(c, 0.0, 1.0), vec3(2.4));
+    vec3 wide = vec3(dot(l, vec3(0.6274, 0.3293, 0.0433)), dot(l, vec3(0.0691, 0.9195, 0.0114)),
+                     dot(l, vec3(0.0164, 0.0880, 0.8956)));
+    return encodeHdr(wide * (fx9.w > 0.0 ? fx9.w : 203.0), w);
+}
+vec3 toWorking(vec3 rgb, int transfer, int w)
+{
+    if (transfer == w)
+        return rgb;
+    if (transfer == 1 || transfer == 2)
+        return encodeHdr(decodeHdr(rgb, transfer), w);
+    return sdrToWorking(transfer >= 3 ? logToSdr(rgb, transfer) : rgb, w);
+}
+
 vec4 sampleRaw(int mode, vec2 uv)
 {
+    int working = int(wipe.x + 0.5);
     if (mode == 1 || mode == 2) {
         vec3 s = mode == 1 ? vec3(texture(t0, uv).r, texture(t1, uv).r, texture(t2, uv).r)
                            : vec3(texture(t0, uv).r, texture(t1, uv).rg);
@@ -237,13 +283,19 @@ vec4 sampleRaw(int mode, vec2 uv)
             s *= fx9.y;
         vec3 rgb = (yuv * vec4(s, 1.0)).rgb;
         int transfer = int(fx9.x + 0.5);
-        if (transfer > 0)
+        if (working > 0)
+            rgb = toWorking(clamp(rgb, 0.0, 1.0), transfer, working);
+        else if (transfer > 0)
             rgb = toSdr(clamp(rgb, 0.0, 1.0), transfer);
         return vec4(rgb, 1.0);
     }
     vec4 c = texture(t0, uv);
     if (wipe.w > 0.5 && c.a > 0.0)
         c.rgb /= c.a;
+    // A picture made in SDR (a title, a still, a graphic) in an HDR
+    // sequence: white at HDR Graphics White.
+    if (working > 0 && wipe.y > 0.5)
+        c.rgb = sdrToWorking(c.rgb, working);
     return c;
 }
 
@@ -333,6 +385,8 @@ void main()
 
     if (mode == 3) {
         vec3 rgb = fx8.w > 0.5 ? pow(solid.rgb, vec3(2.2)) : solid.rgb;
+        if (wipe.x > 0.5)
+            rgb = sdrToWorking(solid.rgb, int(wipe.x + 0.5));
         fragColor = vec4(rgb * solid.a, solid.a) * misc.z;
         return;
     }
@@ -380,6 +434,15 @@ void main()
         }
         if (fx8.w > 0.5 && c.a > 0.0)
             c.rgb = pow(max(c.rgb / c.a, vec3(0.0)), vec3(fx8.w > 1.5 ? 1.0 / 2.2 : 2.2)) * c.a;
+        if (wipe.z > 0.5 && c.a > 0.0) {
+            // An HDR sequence's composite to what the output takes: SDR
+            // tone-mapped for the monitors and SDR exports, or the other
+            // HDR transfer.
+            int w = int(wipe.x + 0.5), to = int(wipe.z + 0.5) - 1;
+            vec3 e = clamp(c.rgb / c.a, 0.0, 1.0);
+            e = to == 0 ? toSdr(e, w) : encodeHdr(decodeHdr(e, w), to);
+            c.rgb = e * c.a;
+        }
         fragColor = c * misc.z;
         return;
     }
