@@ -278,6 +278,9 @@ public:
     // pinned edges where they were from its parent, the video frame or
     // another layer. Values come back as still ones for that time.
     static QVector<Effect> pinLayers(const QVector<Effect> &layers, double time, QSizeF frame);
+    // The box a graphic's layers cover (after Spacer and pins), in frame
+    // pixels around the frame's center; null when nothing shows.
+    static QRectF graphicBounds(const QVector<Effect> &layers, double time, QSizeF frame);
     // Where Roll/Crawl puts a graphic at `frame` (sequence frames into the
     // clip): an offset in sequence pixels.
     static QPointF rollOffset(const Clip &clip, double framesIn, double time, QSizeF frame);
@@ -374,7 +377,9 @@ private:
     // Percussive stretching: each grain's onsets (source samples), found
     // once; cleared past 20,000 grains (about 2 MB).
     QHash<quint64, QVector<double>> m_stretchOnsets;
-    struct TitleCache { QString key; QImage image; QSizeF size; };
+    // `box`: the layers' bounds (graphicBounds), worked out only when an
+    // Auto Align asks (`boxed`).
+    struct TitleCache { QString key; QImage image; QSizeF size; QRectF box; bool boxed = false; };
     std::unordered_map<qint64, TitleCache> m_titles;
     QString m_captionKey;
     QImage m_captionImage;

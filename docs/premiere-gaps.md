@@ -29,125 +29,125 @@ The modern GPU effects Premiere added from 25.5 to 27.0 (most built with Film Im
 
 *Source: Adobe "Modern effects in Premiere" (Nov 2026), "List of effects and transitions"*
 
-- [ ] 1. **Bokeh Blur** effect under that name in Blur & Sharpen (Camera Blur already gives round bokeh)
-- [ ] 2. Bokeh Blur iris shapes: circle, hexagon and other polygon shapes
-- [ ] 3. Bokeh Blur custom shape taken from a layer or image
-- [ ] 4. **Channel Blur** (modern): blur each channel on its own, alpha included
-- [ ] 5. Channel Blur color modes: RGB, HSV and YUV
-- [ ] 6. Channel Blur uses a Gaussian kernel and replaces the legacy Channel Blur in place
-- [ ] 7. **Compound Blur** (modern) that takes any timeline layer (depth map, matte or clip) as the blur source
-- [ ] 8. **Directional Blur** (modern, GPU) with the legacy one moved to the Legacy folder
-- [ ] 9. **Focus Blur** effect: blur the frame edges to fake depth
-- [ ] 10. Focus Blur width and height of the sharp area
-- [ ] 11. Focus Blur point type (round focus area)
-- [ ] 12. Focus Blur Tilt Shift mode (a sharp band across the frame)
-- [ ] 13. **Gaussian Blur** (modern) with horizontal, vertical or custom-angle direction
-- [ ] 14. **Radial Blur** effect: rotational blur around a center point
-- [ ] 15. Radial Blur anchor point
-- [ ] 16. Radial Blur feathering
-- [ ] 17. Radial Blur Slices option for a segmented look
-- [ ] 18. **Zoom Blur** effect: blur toward a point
-- [ ] 19. Zoom Blur anchor and feathering
-- [ ] 20. **Sharpen** (modern) edge contrast control in the new category
+- [x] 1. **Bokeh Blur** effect under that name in Blur & Sharpen (Camera Blur already gives round bokeh) — done: Blur & Sharpen > Bokeh Blur, polygon irises (3 to 8 sides) or round, highlight boost, or the iris taken from another video track (fx_modern.cpp, GPU modernfx.frag + matching CPU)
+- [x] 2. Bokeh Blur iris shapes: circle, hexagon and other polygon shapes — done: Blur & Sharpen > Bokeh Blur, polygon irises (3 to 8 sides) or round, highlight boost, or the iris taken from another video track (fx_modern.cpp, GPU modernfx.frag + matching CPU)
+- [x] 3. Bokeh Blur custom shape taken from a layer or image — done: Blur & Sharpen > Bokeh Blur, polygon irises (3 to 8 sides) or round, highlight boost, or the iris taken from another video track (fx_modern.cpp, GPU modernfx.frag + matching CPU)
+- [x] 4. **Channel Blur** (modern): blur each channel on its own, alpha included — done: modern Channel Blur, a Gaussian per channel incl. alpha, in RGB, HSV or YUV; the old one is Legacy > Channel Blur (Legacy), old projects keep it
+- [x] 5. Channel Blur color modes: RGB, HSV and YUV — done: modern Channel Blur, a Gaussian per channel incl. alpha, in RGB, HSV or YUV; the old one is Legacy > Channel Blur (Legacy), old projects keep it
+- [x] 6. Channel Blur uses a Gaussian kernel and replaces the legacy Channel Blur in place — done: modern Channel Blur, a Gaussian per channel incl. alpha, in RGB, HSV or YUV; the old one is Legacy > Channel Blur (Legacy), old projects keep it
+- [x] 7. **Compound Blur** (modern) that takes any timeline layer (depth map, matte or clip) as the blur source — done: modern Compound Blur reads any video track's brightness (or the clip's own), with Invert
+- [x] 8. **Directional Blur** (modern, GPU) with the legacy one moved to the Legacy folder — done: Directional Blur already runs on the GPU (the renderer's directional blur pass), so it stays in Blur & Sharpen
+- [x] 9. **Focus Blur** effect: blur the frame edges to fake depth — done: Focus Blur with center, width, height, angle, feather; Rectangle, Round or Tilt Shift
+- [x] 10. Focus Blur width and height of the sharp area — done: Focus Blur with center, width, height, angle, feather; Rectangle, Round or Tilt Shift
+- [x] 11. Focus Blur point type (round focus area) — done: Focus Blur with center, width, height, angle, feather; Rectangle, Round or Tilt Shift
+- [x] 12. Focus Blur Tilt Shift mode (a sharp band across the frame) — done: Focus Blur with center, width, height, angle, feather; Rectangle, Round or Tilt Shift
+- [x] 13. **Gaussian Blur** (modern) with horizontal, vertical or custom-angle direction — done: Gaussian Blur > Blur Dimensions: both, horizontal, vertical or a custom Blur Angle
+- [x] 14. **Radial Blur** effect: rotational blur around a center point — done: Radial Blur (spin) with center handle, sharp radius, feather and Slices that alternate direction
+- [x] 15. Radial Blur anchor point — done: Radial Blur (spin) with center handle, sharp radius, feather and Slices that alternate direction
+- [x] 16. Radial Blur feathering — done: Radial Blur (spin) with center handle, sharp radius, feather and Slices that alternate direction
+- [x] 17. Radial Blur Slices option for a segmented look — done: Radial Blur (spin) with center handle, sharp radius, feather and Slices that alternate direction
+- [x] 18. **Zoom Blur** effect: blur toward a point — done: Zoom Blur with center handle, sharp radius, feather, In/Out/Both
+- [x] 19. Zoom Blur anchor and feathering — done: Zoom Blur with center handle, sharp radius, feather, In/Out/Both
+- [x] 20. **Sharpen** (modern) edge contrast control in the new category — done: modern Sharpen (amount, radius, edge threshold); old one is Sharpen (Legacy)
 
 ### P1.2 Modern video effects: Color Correction
 
-- [ ] 21. **Color Mixer** effect (27.0 rename of Channel Mix): remix channels
-- [ ] 22. Color Mixer works in RGB, HSV or YUV space
-- [ ] 23. **Gradient Tint** effect: tint the clip through a gradient
-- [ ] 24. Gradient Tint colors, angle and feathering
-- [ ] 25. Gradient Tint type: Linear, Radial or Luma
-- [ ] 26. **Hue/Saturation** effect: hue, saturation and lightness
-- [ ] 27. Hue/Saturation Colorize option for a single-color tint
-- [ ] 28. Color Correction category order and names as in Premiere 26+ (ASC CDL, Alpha Adjust, Black & White, Brightness & Contrast, Color Mixer, Color Pass, Color Replace, Gamma Correction, Gradient Tint, Hue/Saturation, Invert, Levels, Lumetri Color, ProcAmp, Tint, Video Limiter, Vignette)
+- [x] 21. **Color Mixer** effect (27.0 rename of Channel Mix): remix channels — done: Channel Mixer is now Color Mixer in Color Correction (same type, so old projects open with it), with Color Space RGB, HSV or YUV; folded into the clip's color table
+- [x] 22. Color Mixer works in RGB, HSV or YUV space — done: Channel Mixer is now Color Mixer in Color Correction (same type, so old projects open with it), with Color Space RGB, HSV or YUV; folded into the clip's color table
+- [x] 23. **Gradient Tint** effect: tint the clip through a gradient — done: Gradient Tint: Linear, Radial or Luma, two colors, angle, length, feather, 8 blend modes, amount
+- [x] 24. Gradient Tint colors, angle and feathering — done: Gradient Tint: Linear, Radial or Luma, two colors, angle, length, feather, 8 blend modes, amount
+- [x] 25. Gradient Tint type: Linear, Radial or Luma — done: Gradient Tint: Linear, Radial or Luma, two colors, angle, length, feather, 8 blend modes, amount
+- [x] 26. **Hue/Saturation** effect: hue, saturation and lightness — done: Hue/Saturation (hue, saturation, lightness) with Colorize (hue, saturation at the picture's own lightness), in the color table
+- [x] 27. Hue/Saturation Colorize option for a single-color tint — done: Hue/Saturation (hue, saturation, lightness) with Colorize (hue, saturation at the picture's own lightness), in the color table
+- [x] 28. Color Correction category order and names as in Premiere 26+ (ASC CDL, Alpha Adjust, Black & White, Brightness & Contrast, Color Mixer, Color Pass, Color Replace, Gamma Correction, Gradient Tint, Hue/Saturation, Invert, Levels, Lumetri Color, ProcAmp, Tint, Video Limiter, Vignette) — done: ASC CDL, Alpha Adjust, Black & White, Brightness & Contrast, Color Mixer, Color Pass, Color Replace, Gamma Correction, Gradient Tint, Hue/Saturation, Invert, Levels, Lumetri Color, ProcAmp, Tint, Video Limiter and Vignette in Color Correction (the panel sorts by name); this app's Color Mode, Color Balance and Broadcast Colors stay too
 
 ### P1.3 Modern video effects: Distort and Generate
 
-- [ ] 29. **Magnify** (26.3 modern version): lens size control
-- [ ] 30. Magnify magnification amount
-- [ ] 31. Magnify edge softness
-- [ ] 32. Magnify border (width and color)
-- [ ] 33. Magnify drop shadow
-- [ ] 34. Magnify position handle in the Program Monitor
-- [ ] 35. **Fill** effect: solid color that keeps alpha
-- [ ] 36. Fill color, opacity and invert
-- [ ] 37. **Gradient** effect (26.2): linear or radial
-- [ ] 38. Gradient tone color and ambient color
-- [ ] 39. Gradient repeats
-- [ ] 40. Gradient feathering
-- [ ] 41. Gradient grain and texture to stop banding
-- [ ] 42. Gradient color depth option
-- [ ] 43. Generate category shows only 4-Color Gradient, Fill and Gradient (others move to Legacy)
+- [x] 29. **Magnify** (26.3 modern version): lens size control — done: modern Magnify (Distort): size, magnification, edge softness, border width and color, drop shadow, Center handle in the Program Monitor; old one is Magnify (Legacy)
+- [x] 30. Magnify magnification amount — done: modern Magnify (Distort): size, magnification, edge softness, border width and color, drop shadow, Center handle in the Program Monitor; old one is Magnify (Legacy)
+- [x] 31. Magnify edge softness — done: modern Magnify (Distort): size, magnification, edge softness, border width and color, drop shadow, Center handle in the Program Monitor; old one is Magnify (Legacy)
+- [x] 32. Magnify border (width and color) — done: modern Magnify (Distort): size, magnification, edge softness, border width and color, drop shadow, Center handle in the Program Monitor; old one is Magnify (Legacy)
+- [x] 33. Magnify drop shadow — done: modern Magnify (Distort): size, magnification, edge softness, border width and color, drop shadow, Center handle in the Program Monitor; old one is Magnify (Legacy)
+- [x] 34. Magnify position handle in the Program Monitor — done: modern Magnify (Distort): size, magnification, edge softness, border width and color, drop shadow, Center handle in the Program Monitor; old one is Magnify (Legacy)
+- [x] 35. **Fill** effect: solid color that keeps alpha — done: Fill: color, opacity, Invert fills the transparent part
+- [x] 36. Fill color, opacity and invert — done: Fill: color, opacity, Invert fills the transparent part
+- [x] 37. **Gradient** effect (26.2): linear or radial — done: Gradient: Linear or Radial, tone and ambient colors, repeats (mirrored or not), feather, grain, 8-bit or dithered, blend with original
+- [x] 38. Gradient tone color and ambient color — done: Gradient: Linear or Radial, tone and ambient colors, repeats (mirrored or not), feather, grain, 8-bit or dithered, blend with original
+- [x] 39. Gradient repeats — done: Gradient: Linear or Radial, tone and ambient colors, repeats (mirrored or not), feather, grain, 8-bit or dithered, blend with original
+- [x] 40. Gradient feathering — done: Gradient: Linear or Radial, tone and ambient colors, repeats (mirrored or not), feather, grain, 8-bit or dithered, blend with original
+- [x] 41. Gradient grain and texture to stop banding — done: Gradient: Linear or Radial, tone and ambient colors, repeats (mirrored or not), feather, grain, 8-bit or dithered, blend with original
+- [x] 42. Gradient color depth option — done: Gradient: Linear or Radial, tone and ambient colors, repeats (mirrored or not), feather, grain, 8-bit or dithered, blend with original
+- [x] 43. Generate category shows only 4-Color Gradient, Fill and Gradient (others move to Legacy) — done: Ramp, Lens Flare (old) and Lightning moved to Legacy; Generate keeps 4-Color Gradient, Fill, Gradient plus this app's extras (Fractal Noise, Particles, Audiogram, Progress Bar, Roll/Crawl)
 
 ### P1.4 Modern video effects: Lights & Glows
 
-- [ ] 44. **Echo Glow** effect: glow with echoing light trails
-- [ ] 45. **Edge Glow** effect: glow on outlines and contours
-- [ ] 46. **Glint** effect: short sparkles on highlights
-- [ ] 47. **Lens Flare** (26.5): flare shape choice
-- [ ] 48. Lens Flare streak intensity
-- [ ] 49. Lens Flare color
-- [ ] 50. **Light Leaks** effect (Lights & Glows, modern) with occasional flare
-- [ ] 51. **RGB Split** effect: channel offset for chromatic distortion
-- [ ] 52. **Volumetric Rays** effect: light rays from bright areas
-- [ ] 53. **Wonder Glow** effect: bright radiant glow
+- [x] 44. **Echo Glow** effect: glow with echoing light trails — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 45. **Edge Glow** effect: glow on outlines and contours — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 46. **Glint** effect: short sparkles on highlights — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 47. **Lens Flare** (26.5): flare shape choice — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 48. Lens Flare streak intensity — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 49. Lens Flare color — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 50. **Light Leaks** effect (Lights & Glows, modern) with occasional flare — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 51. **RGB Split** effect: channel offset for chromatic distortion — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 52. **Volumetric Rays** effect: light rays from bright areas — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
+- [x] 53. **Wonder Glow** effect: bright radiant glow — done: Lights & Glows folder: Echo Glow, Edge Glow, Glint, Lens Flare (Classic, Anamorphic, Starburst, Ring; streak intensity and angle; color), Light Leaks (drifting, with an occasional flare), RGB Split (directional or radial), Volumetric Rays, Wonder Glow
 
 ### P1.5 Modern video effects: Noise, Perspective, Stylize, Time
 
-- [ ] 54. **Bevel Alpha** back as a current GPU effect (27.0), out of Obsolete
-- [ ] 55. **Long Shadow** effect: long flat shadow behind graphics
-- [ ] 56. **Mosaic** (modern): polygonal and grid segmentation
-- [ ] 57. Mosaic Softness control (26.5)
-- [ ] 58. **Posterize** (27.0 modern): step intervals
-- [ ] 59. Posterize amount and phase shift for color splits
-- [ ] 60. Posterize built-in saturation and exposure
-- [ ] 61. Posterize blend with original
-- [ ] 62. **Posterize Alpha** option for stepped transparency
-- [ ] 63. **Strobe Light** (modern): duration, gap and easing per flash
-- [ ] 64. Strobe Light intensity and base color
-- [ ] 65. Strobe Light variation and hue variation for random colors
-- [ ] 66. **Emboss** (27.0 modern): amount, edge lighting and angle
-- [ ] 67. Emboss refraction and distortion for surface warp
-- [ ] 68. Emboss softness, custom color and built-in blend modes
-- [ ] 69. **Bevel & Emboss** effect (27.0)
+- [x] 54. **Bevel Alpha** back as a current GPU effect (27.0), out of Obsolete — done: Bevel Alpha back in Stylize as a GPU effect; the old one is Bevel Alpha (Legacy)
+- [x] 55. **Long Shadow** effect: long flat shadow behind graphics — done: Long Shadow: angle, length, opacity, fade, color
+- [x] 56. **Mosaic** (modern): polygonal and grid segmentation — done: modern Mosaic: Grid, Hexagon or Polygon cells, Softness, seed
+- [x] 57. Mosaic Softness control (26.5) — done: modern Mosaic: Grid, Hexagon or Polygon cells, Softness, seed
+- [x] 58. **Posterize** (27.0 modern): step intervals — done: modern Posterize: steps, phase shift per channel, saturation, exposure, amount (blend), Posterize Alpha Steps
+- [x] 59. Posterize amount and phase shift for color splits — done: modern Posterize: steps, phase shift per channel, saturation, exposure, amount (blend), Posterize Alpha Steps
+- [x] 60. Posterize built-in saturation and exposure — done: modern Posterize: steps, phase shift per channel, saturation, exposure, amount (blend), Posterize Alpha Steps
+- [x] 61. Posterize blend with original — done: modern Posterize: steps, phase shift per channel, saturation, exposure, amount (blend), Posterize Alpha Steps
+- [x] 62. **Posterize Alpha** option for stepped transparency — done: modern Posterize: steps, phase shift per channel, saturation, exposure, amount (blend), Posterize Alpha Steps
+- [x] 63. **Strobe Light** (modern): duration, gap and easing per flash — done: modern Strobe Light: flash duration, gap, easing, intensity, base color, variation and hue variation per flash (seeded), Color or Transparent
+- [x] 64. Strobe Light intensity and base color — done: modern Strobe Light: flash duration, gap, easing, intensity, base color, variation and hue variation per flash (seeded), Color or Transparent
+- [x] 65. Strobe Light variation and hue variation for random colors — done: modern Strobe Light: flash duration, gap, easing, intensity, base color, variation and hue variation per flash (seeded), Color or Transparent
+- [x] 66. **Emboss** (27.0 modern): amount, edge lighting and angle — done: modern Emboss: amount, light angle, softness, refraction, custom color with colorize, 8 blend modes
+- [x] 67. Emboss refraction and distortion for surface warp — done: modern Emboss: amount, light angle, softness, refraction, custom color with colorize, 8 blend modes
+- [x] 68. Emboss softness, custom color and built-in blend modes — done: modern Emboss: amount, light angle, softness, refraction, custom color with colorize, 8 blend modes
+- [x] 69. **Bevel & Emboss** effect (27.0) — done: Bevel & Emboss: Inner, Outer, Emboss, Pillow; size, depth, angle, soften, highlight and shadow colors and opacities
 
 ### P1.6 Modern video effects: Transform and animation
 
-- [ ] 70. **3D Rotate** effect: full 3D rotation of the clip
-- [ ] 71. **Spin** effect: continuous rotation
-- [ ] 72. **Spacer** effect: deliberate spacing between elements
-- [ ] 73. **Shrink** effect: animate the element smaller over time
-- [ ] 74. **Move** effect: smooth motion across the frame
-- [ ] 75. **Grow** effect: animate the element larger
-- [ ] 76. **Wiggle** effect: random lively motion
-- [ ] 77. **Camera Shake** effect: handheld shake on a locked shot
-- [ ] 78. **Auto Align** effect: place titles or logos in the layout automatically
-- [ ] 79. **Motion Tile** effect (27.0 rename of Clone To Transform): duplicate and animate copies with offset timing
-- [ ] 80. **Rounded Crop** effect: crop with rounded corners
-- [ ] 81. **Stroke** effect: outline text, shapes or footage
-- [ ] 82. Animation presets bin from 25.5 (grow, pop, wiggle and light sweep on titles)
+- [x] 70. **3D Rotate** effect: full 3D rotation of the clip — done: 3D Rotate: X, Y, Z rotation, perspective, Show Back (a true projective warp)
+- [x] 71. **Spin** effect: continuous rotation — done: Spin (the Spin behavior, now in Transform)
+- [x] 72. **Spacer** effect: deliberate spacing between elements — done: Video Effects > Transform > Spacer lays a graphic's text and shape layers out in a column or a row with an even Spacing between their boxes, aligned at start, center or end; the group keeps its center, keyframed moves are carried along, pinned layers keep their pins (it acts on a graphic's layers; on a plain clip there is nothing to space)
+- [x] 73. **Shrink** effect: animate the element smaller over time — done: Shrink, Move, Grow, Wiggle, Camera Shake in Transform: timed blocks like the behaviors, eased, seeded smooth noise, Camera Shake zooms to hide edges
+- [x] 74. **Move** effect: smooth motion across the frame — done: Shrink, Move, Grow, Wiggle, Camera Shake in Transform: timed blocks like the behaviors, eased, seeded smooth noise, Camera Shake zooms to hide edges
+- [x] 75. **Grow** effect: animate the element larger — done: Shrink, Move, Grow, Wiggle, Camera Shake in Transform: timed blocks like the behaviors, eased, seeded smooth noise, Camera Shake zooms to hide edges
+- [x] 76. **Wiggle** effect: random lively motion — done: Shrink, Move, Grow, Wiggle, Camera Shake in Transform: timed blocks like the behaviors, eased, seeded smooth noise, Camera Shake zooms to hide edges
+- [x] 77. **Camera Shake** effect: handheld shake on a locked shot — done: Shrink, Move, Grow, Wiggle, Camera Shake in Transform: timed blocks like the behaviors, eased, seeded smooth noise, Camera Shake zooms to hide edges
+- [x] 78. **Auto Align** effect: place titles or logos in the layout automatically — done: Video Effects > Transform > Auto Align moves the clip's content (a graphic's layer bounds, or the cropped, scaled picture) to one of nine positions with horizontal and vertical margins, both axes or one; follows Motion and the effects above it, so a title or logo stays put when its text or size changes
+- [x] 79. **Motion Tile** effect (27.0 rename of Clone To Transform): duplicate and animate copies with offset timing — done: Motion Tile tiles the picture with tile size, mirror edges and phase shift, and its Copies (up to 16) draw the layer again behind itself, each where Motion, Transform and the Behaviors had it Copy Delay frames earlier, moved by Copy Offset X/Y and fading by Copy Fade
+- [x] 80. **Rounded Crop** effect: crop with rounded corners — done: Rounded Crop: four edges, corner radius, feather
+- [x] 81. **Stroke** effect: outline text, shapes or footage — done: Stroke: width, Outside/Center/Inside, color, opacity, on the layer's alpha
+- [x] 82. Animation presets bin from 25.5 (grow, pop, wiggle and light sweep on titles) — done: Effects panel > Animation Presets: Grow In, Pop In, Shrink Out, Slide In, Wiggle, Light Sweep, Pop and Sweep, Fade In and Out, built from the timed Transform effects and the new Light Sweep (Lights & Glows; Manual, Once or Repeat; GPU and CPU), so they fit any clip length
 
 ### P1.7 Effect workflow added in 25.5 to 27.0
 
-- [ ] 83. **Surprise Me** button on every modern effect and transition: random new look per click
-- [ ] 84. Surprise Me in the Effect Controls header of the applied effect
-- [ ] 85. **Film Impact Dashboard** style panel: live previews of all modern effects (Window > Extensions)
-- [ ] 86. Effects panel **thumbnail images** for every video effect and transition (27.0)
-- [ ] 87. Effects panel **preview videos** on hover (27.0)
-- [ ] 88. **Preview from source**: see an effect on my own footage before applying it (27.0)
-- [ ] 89. Improved Effects panel search with synonyms and fuzzy matching (27.0)
-- [ ] 90. **Legacy** folder in the Effects panel holding replaced effects, each named "(Legacy)"
-- [ ] 91. Removed effects (26.0 list) shown as "will not render" with a warning on old projects
-- [ ] 92. Effects panel categories reorganized by task (26.0 layout)
-- [ ] 93. Effect and transition renames carried in projects (Channel Mix to Color Mixer, Clone To Transform to Motion Tile)
-- [ ] 94. Accelerated, 32-bit and YUV badges on each effect, with a filter for each
-- [ ] 95. List of accelerated, 32-bit and YUV effects kept in the app
-- [ ] 96. Effect cards in the Properties panel: video effects, audio effects and masks as cards (27.0)
-- [ ] 97. Drag effect cards to reorder processing order in Properties
-- [ ] 98. Enable, disable and reset from the effect card header
-- [ ] 99. Show or hide source-clip effects in Project panel thumbnails
-- [ ] 100. Effect Controls: keyframe on the last frame stays on the clip (no jump to the next clip)
-- [ ] 101. Manage incompatible plug-ins: list, disable and re-enable plug-ins that crash
+- [x] 83. **Surprise Me** button on every modern effect and transition: random new look per click — done: Surprise Me on all 31 modern effects and 66 modern transitions: each setting picked near its good-looking range, one undo step per click
+- [x] 84. Surprise Me in the Effect Controls header of the applied effect — done: a dice button in the effect's Effect Controls header, and a Surprise Me button by the transition's name in its Effect Controls
+- [x] 85. **Film Impact Dashboard** style panel: live previews of all modern effects (Window > Extensions) — done: Window > Extensions > Dashboard: every modern effect (31) and transition (66) as a live tile by category, with search; resting on one plays it, a double-click or Apply puts it on the selected clips or at the playhead's edit
+- [x] 86. Effects panel **thumbnail images** for every video effect and transition (27.0) — done: the grid button turns on a thumbnail in every effect and transition row, rendered off the GUI thread (image://fxpreview) only for rows in view; the hover card plays it larger
+- [x] 87. Effects panel **preview videos** on hover (27.0) — done: hovering a row for 450 ms opens a preview card; transitions and animated effects loop in 110 ms steps only while the card is visible; previews cached in a 6 MB QCache
+- [x] 88. **Preview from source**: see an effect on my own footage before applying it (27.0) — done: the film button in the Effects panel renders the preview on the selected clip's frame at the playhead instead of bars
+- [x] 89. Improved Effects panel search with synonyms and fuzzy matching (27.0) — done: synonyms on effects and transitions (Bloom finds the glows, Pixelate finds Mosaic, Fade to Black finds Dip to Black) and, when nothing matches as typed, one-letter typos forgiven per word
+- [x] 90. **Legacy** folder in the Effects panel holding replaced effects, each named "(Legacy)" — done: Video Effects/Legacy holds the replaced effects, each named (Legacy) (and Video Transitions/Legacy the transitions)
+- [x] 91. Removed effects (26.0 list) shown as "will not render" with a warning on old projects — done: effects a project uses that this version lacks (removed, a plug-in, a newer release) are kept with their settings, draw nothing, show in Effect Controls and Properties as "… (will not render)" with a warning, and opening the project says which
+- [x] 92. Effects panel categories reorganized by task (26.0 layout) — done: the list button in the Effects panel groups video effects by task: Correct Color, Blur and Sharpen, Stylize and Looks, Lights and Glows, Move and Animate, Distort and Warp, Key and Composite, Fix and Stabilize, Text and Overlays, Time and Utility, Immersive Video, Legacy (Obsolete folded in); transitions and audio keep their folders; remembered in the preferences
+- [x] 93. Effect and transition renames carried in projects (Channel Mix to Color Mixer, Clone To Transform to Motion Tile) — done: renames keep the stored type: Channel Mixer saved in old projects opens as Color Mixer; Motion Tile is a new effect (there was no Clone To Transform here)
+- [~] 94. Accelerated, 32-bit and YUV badges on each effect, with a filter for each — partly: an Accelerated (GPU) badge on each effect and transition and a GPU filter by the search; no 32-bit or YUV badges, since the GPU renderer passes 8-bit RGBA textures between effects and never works in YUV, so no effect would honestly earn them
+- [~] 95. List of accelerated, 32-bit and YUV effects kept in the app — partly: effects::accelerated() keeps the list (every video effect but the ones drawn on the CPU: Fractal Noise, Audiogram, Progress Bar, Lightning, Particles, Remove Background); no 32-bit or YUV lists (see 94)
+- [x] 96. Effect cards in the Properties panel: video effects, audio effects and masks as cards (27.0) — done: the Properties Effects tab shows Video Effects, Audio Effects (the linked sound) and Masks (Opacity's) as cards; each card folds open to its values, and an effect's own masks sit inside it as mask cards
+- [x] 97. Drag effect cards to reorder processing order in Properties — done: drag a card's header up or down; an accent line shows where it lands and it moves in the processing order (one undo step)
+- [x] 98. Enable, disable and reset from the effect card header — done: each card's header has on/off, Reset and Remove; mask cards have Delete
+- [x] 99. Show or hide source-clip effects in Project panel thumbnails — done: Project panel tiles show the media with its master clip (source) effects, rendered off the GUI thread; the panel menu's Show Source Clip Effects in Thumbnails turns it off
+- [x] 100. Effect Controls: keyframe on the last frame stays on the clip (no jump to the next clip) — done: keyframes set on or past the cut clamp to the clip's last frame; Next Keyframe stops there (keyframeOnLastFrameStaysOnClip)
+- [x] 101. Manage incompatible plug-ins: list, disable and re-enable plug-ins that crash — done: Preferences > Graphics > Video Plug-in Manager lists every OpenFX plug-in with a switch; one that crashes A1Edit while loading or on its first frame is found on the next launch (a guard mark in a state file), switched off, marked and reported; switching it on loads it at once
 
 ## P2. Transitions (114)
 
@@ -157,138 +157,138 @@ The modern transition sets and the on-clip transition workflow.
 
 *Source: Adobe "Modern transitions in Premiere on desktop" (Nov 2026)*
 
-- [ ] 102. **Block Motion**: the frame breaks into a rotating 3D block between shots
-- [ ] 103. **Flip Motion**: flip A into B vertically or horizontally
-- [ ] 104. Flip Motion direction choice (vertical or horizontal axis)
-- [ ] 105. **Fold Motion**: fold and unfold the clips like paper layers
-- [ ] 106. **Pop Motion**: snap pop in or out between clips
-- [ ] 107. **Pull Motion**: zoom pull of one scene into the next
-- [ ] 108. **Spin Motion**: spin across the cut with momentum
-- [ ] 109. **Spring Motion**: bouncy spring movement across the cut
-- [ ] 110. **Travel Motion**: slide out and push in from any direction
-- [ ] 111. Travel Motion direction choice
+- [x] 102. **Block Motion**: the frame breaks into a rotating 3D block between shots — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 103. **Flip Motion**: flip A into B vertically or horizontally — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 104. Flip Motion direction choice (vertical or horizontal axis) — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 105. **Fold Motion**: fold and unfold the clips like paper layers — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 106. **Pop Motion**: snap pop in or out between clips — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 107. **Pull Motion**: zoom pull of one scene into the next — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 108. **Spin Motion**: spin across the cut with momentum — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 109. **Spring Motion**: bouncy spring movement across the cut — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 110. **Travel Motion**: slide out and push in from any direction — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
+- [x] 111. Travel Motion direction choice — done: Video Transitions/Motion, one GLSL source for GPU and CPU (transition_modern.glsl)
 
 ### P2.2 Modern transitions: Dissolve
 
-- [ ] 112. **Blur Dissolve**: blur while dissolving
-- [ ] 113. Blur Dissolve blur amount
-- [ ] 114. **Burn Alpha**: parts of A burn away to reveal B
-- [ ] 115. **Dip To Color**: fade A to a chosen color, then to B
-- [ ] 116. Dip To Color color picker
-- [ ] 117. Dip To Color optional blur (blur-to-color look)
-- [ ] 118. **Luma Fade**: fade by brightness, light to dark or dark to light
-- [ ] 119. Luma Fade direction (light first or dark first)
-- [ ] 120. **Mosaic** transition: geometric tiles bridging the cut
-- [ ] 121. Modern Cross Dissolve, Dip To Black, Dip To White, Film Dissolve, Additive Dissolve as GPU versions with the old ones under Legacy
+- [x] 112. **Blur Dissolve**: blur while dissolving — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 113. Blur Dissolve blur amount — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 114. **Burn Alpha**: parts of A burn away to reveal B — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 115. **Dip To Color**: fade A to a chosen color, then to B — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 116. Dip To Color color picker — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 117. Dip To Color optional blur (blur-to-color look) — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 118. **Luma Fade**: fade by brightness, light to dark or dark to light — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 119. Luma Fade direction (light first or dark first) — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 120. **Mosaic** transition: geometric tiles bridging the cut — done: Video Transitions/Dissolve, modern GPU kinds
+- [x] 121. Modern Cross Dissolve, Dip To Black, Dip To White, Film Dissolve, Additive Dissolve as GPU versions with the old ones under Legacy — done: Cross Dissolve, Dip to Black/White, Film and Additive Dissolve already draw on the GPU (per-clip opacity and transition.frag kinds 41/42); no separate Legacy copies needed
 
 ### P2.3 Modern transitions: Grunge & Distort
 
-- [ ] 122. **Chaos**: random distortion that collapses or explodes into B
-- [ ] 123. **Earthquake**: heavy camera shudder across the cut
-- [ ] 124. Earthquake shake strength
-- [ ] 125. **Flicker** transition: light flashes and exposure pulses
-- [ ] 126. Flicker transformation, distortion and color controls
-- [ ] 127. **Glass**: grid of refracting glass blocks
-- [ ] 128. Glass block count and refraction amount
-- [ ] 129. **Glitch** transition: digital artifacts, RGB split and signal tears
-- [ ] 130. **Grunge**: film scratches, distressed textures and strobing
-- [ ] 131. **Kaleidoscope**: rotating radial symmetry and mirrored facets
-- [ ] 132. Kaleidoscope segment count
-- [ ] 133. **Liquid Distortion**: fluid displacement that smears A into B
-- [ ] 134. Liquid Distortion amount and scale
-- [ ] 135. **TV Power**: CRT bright-line flash and tube distortion
-- [ ] 136. **VHS Damage**: rolling frame slip, magnetic snow and tape color loss
-- [ ] 137. VHS Damage noise and color-loss amounts
+- [x] 122. **Chaos**: random distortion that collapses or explodes into B — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 123. **Earthquake**: heavy camera shudder across the cut — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 124. Earthquake shake strength — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 125. **Flicker** transition: light flashes and exposure pulses — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 126. Flicker transformation, distortion and color controls — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 127. **Glass**: grid of refracting glass blocks — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 128. Glass block count and refraction amount — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 129. **Glitch** transition: digital artifacts, RGB split and signal tears — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 130. **Grunge**: film scratches, distressed textures and strobing — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 131. **Kaleidoscope**: rotating radial symmetry and mirrored facets — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 132. Kaleidoscope segment count — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 133. **Liquid Distortion**: fluid displacement that smears A into B — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 134. Liquid Distortion amount and scale — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 135. **TV Power**: CRT bright-line flash and tube distortion — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 136. **VHS Damage**: rolling frame slip, magnetic snow and tape color loss — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
+- [x] 137. VHS Damage noise and color-loss amounts — done: Video Transitions/Grunge & Distort, modern GPU kinds with Random Seed
 
 ### P2.4 Modern transitions: Lights & Blurs
 
-- [ ] 138. **Burn Chroma**: colorful burned edges with chromatic distortion
-- [ ] 139. **Chroma Leaks** transition (non-VR): colored light leaks between shots
-- [ ] 140. **Directional Blur** transition: blur along horizontal, vertical or custom angle
-- [ ] 141. Directional Blur transition angle
-- [ ] 142. **Flare** transition: lens flare hides the cut
-- [ ] 143. **Flash** transition: bright burst over the cut
-- [ ] 144. Flash color and brightness
-- [ ] 145. **Glow** transition: brightening glow into B
-- [ ] 146. **Lens Blur** transition: optical depth-of-field blur with bokeh shapes
-- [ ] 147. Lens Blur bokeh pattern choice
-- [ ] 148. **Light Leak** transition (non-VR): film burn and leak
-- [ ] 149. **Light Sweep**: a beam sweeps across and reveals B
-- [ ] 150. Light Sweep angle and width
-- [ ] 151. **Phosphor**: phosphor glow fade with light trails
-- [ ] 152. **Radial Blur** transition: spin blur toward or away from center
-- [ ] 153. **Ray** transition: light rays burst across the cut
-- [ ] 154. **Solarize** transition: solarized high-contrast pass
-- [ ] 155. **Stripe**: bands of light across the cut
-- [ ] 156. **Zoom Blur** transition: warp-speed zoom blur
-- [ ] 157. Modern Cross Zoom (GPU) alongside the Legacy one
+- [x] 138. **Burn Chroma**: colorful burned edges with chromatic distortion — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 139. **Chroma Leaks** transition (non-VR): colored light leaks between shots — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 140. **Directional Blur** transition: blur along horizontal, vertical or custom angle — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 141. Directional Blur transition angle — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 142. **Flare** transition: lens flare hides the cut — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 143. **Flash** transition: bright burst over the cut — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 144. Flash color and brightness — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 145. **Glow** transition: brightening glow into B — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 146. **Lens Blur** transition: optical depth-of-field blur with bokeh shapes — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 147. Lens Blur bokeh pattern choice — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 148. **Light Leak** transition (non-VR): film burn and leak — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 149. **Light Sweep**: a beam sweeps across and reveals B — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 150. Light Sweep angle and width — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 151. **Phosphor**: phosphor glow fade with light trails — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 152. **Radial Blur** transition: spin blur toward or away from center — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 153. **Ray** transition: light rays burst across the cut — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 154. **Solarize** transition: solarized high-contrast pass — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 155. **Stripe**: bands of light across the cut — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 156. **Zoom Blur** transition: warp-speed zoom blur — done: Video Transitions/Lights & Blurs, modern GPU kinds
+- [x] 157. Modern Cross Zoom (GPU) alongside the Legacy one — done: modern Cross Zoom (zoom blur, GPU); the old one is Cross Zoom (Legacy)
 
 ### P2.5 Modern transitions: Slide and Transformers
 
-- [ ] 158. **3D Roll**: roll the frame in 3D perspective
-- [ ] 159. **Film Roll**: film rolling through a projector
-- [ ] 160. **Roll** transition: rolling spin from A to B
-- [ ] 161. Modern **Push** with any direction and easing
-- [ ] 162. Modern **Slide**: motion style choice
-- [ ] 163. Modern Slide speed control
-- [ ] 164. Modern Slide bounce control
-- [ ] 165. Modern Slide direction
-- [ ] 166. Modern **Split** with sliding sections
-- [ ] 167. **Stretch** transition: pull and warp into B
-- [ ] 168. Modern **Whip** with high-quality motion blur
-- [ ] 169. **3D Spin**: spin the clip in 3D into B
-- [ ] 170. **3D Spinback** (26.2): stylized 3D spin with motion blur
-- [ ] 171. 3D Spinback adjustable easing
-- [ ] 172. **Frame** transition: an animated border slides or scales between clips
-- [ ] 173. **Louver**: horizontal or vertical blinds
-- [ ] 174. Louver orientation and blade count
-- [ ] 175. **Mirror** transition: mirrored reflections during the cut
-- [ ] 176. Modern **Page Peel** (GPU)
-- [ ] 177. **Slice**: slices slide, stagger or shift away
-- [ ] 178. Slice count and stagger
-- [ ] 179. **Wave** transition: rippling wave distortion
+- [x] 158. **3D Roll**: roll the frame in 3D perspective — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 159. **Film Roll**: film rolling through a projector — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 160. **Roll** transition: rolling spin from A to B — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 161. Modern **Push** with any direction and easing — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 162. Modern **Slide**: motion style choice — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 163. Modern Slide speed control — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 164. Modern Slide bounce control — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 165. Modern Slide direction — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 166. Modern **Split** with sliding sections — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 167. **Stretch** transition: pull and warp into B — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 168. Modern **Whip** with high-quality motion blur — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 169. **3D Spin**: spin the clip in 3D into B — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 170. **3D Spinback** (26.2): stylized 3D spin with motion blur — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 171. 3D Spinback adjustable easing — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 172. **Frame** transition: an animated border slides or scales between clips — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 173. **Louver**: horizontal or vertical blinds — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 174. Louver orientation and blade count — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 175. **Mirror** transition: mirrored reflections during the cut — done: Video Transitions/Slide and Transformers; the replaced Push, Slide, Split and Whip moved to Video Transitions/Legacy
+- [x] 176. Modern **Page Peel** (GPU) — done: Page Peel already draws on the GPU (transition.frag)
+- [x] 177. **Slice**: slices slide, stagger or shift away — done: Transformers
+- [x] 178. Slice count and stagger — done: Transformers
+- [x] 179. **Wave** transition: rippling wave distortion — done: Transformers
 
 ### P2.6 Modern transitions: Wipe and Smart Tools
 
-- [ ] 180. Modern **Clock Wipe** (GPU)
-- [ ] 181. Modern **Linear Wipe** with horizontal, vertical or diagonal angle
-- [ ] 182. **Neon Wipe**: wipe with a glowing neon edge
-- [ ] 183. Neon Wipe edge color and glow
-- [ ] 184. **Panel Wipe**: sliding glass panels
-- [ ] 185. **Plateau Wipe**: frames become tilting 3D planes
-- [ ] 186. Modern **Radial Wipe** with polygon or round reveal
-- [ ] 187. **Soft Wipe**: lens-style soft out-of-focus wipe
-- [ ] 188. **Star Wipe**: star-shaped reveal
-- [ ] 189. Star Wipe point count
-- [ ] 190. **Stretch Wipe**: elastic stretch wipe
-- [ ] 191. **Motion Camera**: camera-move transition pulling one scene into the next
-- [ ] 192. **Motion Tween**: automatic in-between animation for position, scale and rotation
-- [ ] 193. **Shape Dissolve** (26.3): patterned dissolve
-- [ ] 194. Shape Dissolve shape choice
-- [ ] 195. Shape Dissolve direction
-- [ ] 196. Shape Dissolve motion
-- [ ] 197. Shape Dissolve feathering
-- [ ] 198. Shape Dissolve timing
-- [ ] 199. **Shape Flow**: flowing shape animation for transitions, backgrounds or accents
-- [ ] 200. **Text Animator**: preset text animations with alpha-based character isolation
-- [ ] 201. **Typewriter**: reveal text or visuals one character at a time
-- [ ] 202. Typewriter speed
-- [ ] 203. Obsolete transitions folder for Checker Wipe, Checkerboard, Paint Splatter, Pinwheel, Random Blocks, Random Wipe, Spiral Boxes, Venetian Blinds, Wedge Wipe, Zig-Zag Blocks, Page Turn, Band Wipe, Band Slide, Page Peel
+- [x] 180. Modern **Clock Wipe** (GPU) — done: Clock Wipe already draws on the GPU (transition.frag)
+- [x] 181. Modern **Linear Wipe** with horizontal, vertical or diagonal angle — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 182. **Neon Wipe**: wipe with a glowing neon edge — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 183. Neon Wipe edge color and glow — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 184. **Panel Wipe**: sliding glass panels — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 185. **Plateau Wipe**: frames become tilting 3D planes — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 186. Modern **Radial Wipe** with polygon or round reveal — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 187. **Soft Wipe**: lens-style soft out-of-focus wipe — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 188. **Star Wipe**: star-shaped reveal — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 189. Star Wipe point count — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 190. **Stretch Wipe**: elastic stretch wipe — done: Video Transitions/Wipe, modern GPU kinds; the old Radial Wipe is Radial Wipe (Legacy)
+- [x] 191. **Motion Camera**: camera-move transition pulling one scene into the next — done: Video Transitions/Smart Tools
+- [x] 192. **Motion Tween**: automatic in-between animation for position, scale and rotation. Done: Video Transitions > Smart Tools > Motion Tween carries the picture from the outgoing clip's Motion (position, scale, rotation, read at each side of the cut) to the incoming one's, with a Crossfade amount; same shader on GPU and CPU
+- [x] 193. **Shape Dissolve** (26.3): patterned dissolve — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
+- [x] 194. Shape Dissolve shape choice — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
+- [x] 195. Shape Dissolve direction — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
+- [x] 196. Shape Dissolve motion — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
+- [x] 197. Shape Dissolve feathering — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
+- [x] 198. Shape Dissolve timing — done: Smart Tools > Shape Dissolve: six shapes, direction, rotation, feather, timing spread
+- [x] 199. **Shape Flow**: flowing shape animation for transitions, backgrounds or accents — done: Video Transitions > Smart Tools > Shape Flow: circles, squares, diamonds or hexagons stream in along the angle and grow into place, lanes staggered, with a band of colored shapes (Color Lead, Color) running ahead of the reveal; Flow, Timing Spread, Random Seed, Surprise Me; the same shader on GPU and CPU. As a background or accent it works over a color matte or transparent video (the transition between them)
+- [x] 200. **Text Animator**: preset text animations with alpha-based character isolation — done: besides the Text Animator and its Typewriter preset on text layers, Video Effects > Transform > Typewriter finds a graphic's characters from its alpha alone (lines by clear rows, characters by clear columns, accents and i-dots kept with their letter, Join Gaps Under for kerned pairs) and shows them one at a time: Characters per Second or a keyframable Progress, Start, Type Out at the End, a blinking Cursor; works on anything in a graphic (text, shapes, a logo or a video placed as an image layer), not on bare media clips, which reach the renderer as decoded frames
+- [x] 201. **Typewriter**: reveal text or visuals one character at a time — done: besides the Text Animator and its Typewriter preset on text layers, Video Effects > Transform > Typewriter finds a graphic's characters from its alpha alone (lines by clear rows, characters by clear columns, accents and i-dots kept with their letter, Join Gaps Under for kerned pairs) and shows them one at a time: Characters per Second or a keyframable Progress, Start, Type Out at the End, a blinking Cursor; works on anything in a graphic (text, shapes, a logo or a video placed as an image layer), not on bare media clips, which reach the renderer as decoded frames
+- [x] 202. Typewriter speed — done: besides the Text Animator and its Typewriter preset on text layers, Video Effects > Transform > Typewriter finds a graphic's characters from its alpha alone (lines by clear rows, characters by clear columns, accents and i-dots kept with their letter, Join Gaps Under for kerned pairs) and shows them one at a time: Characters per Second or a keyframable Progress, Start, Type Out at the End, a blinking Cursor; works on anything in a graphic (text, shapes, a logo or a video placed as an image layer), not on bare media clips, which reach the renderer as decoded frames
+- [x] 203. Obsolete transitions folder for Checker Wipe, Checkerboard, Paint Splatter, Pinwheel, Random Blocks, Random Wipe, Spiral Boxes, Venetian Blinds, Wedge Wipe, Zig-Zag Blocks, Page Turn, Band Wipe, Band Slide, Page Peel — done: Video Transitions/Obsolete holds the 13 (Page Peel stays current: ours is the GPU one)
 
 ### P2.7 Transition workflow
 
-- [ ] 204. **Transition handles on clips** (26.0): create a transition by dragging a handle on the clip edge
-- [ ] 205. Adjust transition length by dragging its on-clip handle
-- [ ] 206. Timeline Display Settings toggle to show or hide video transition handles
-- [ ] 207. Timeline Display Settings toggle to show or hide audio transition handles
-- [ ] 208. Keyboard shortcuts to show or hide transition handles
-- [ ] 209. Add or adjust fades on many selected clips at once by dragging one fade handle (25.5)
-- [ ] 210. Cross-fade several selected edit points at once from the fade handles
-- [ ] 211. Generative frames for a transition that needs more handle than the clip has (27.0)
-- [ ] 212. Clip handle diagram in the "insufficient media" warning (shows how many frames are repeated)
-- [ ] 213. Move a cut and its transition together with one drag
-- [ ] 214. Replace a transition by dropping another on it, keeping alignment and duration
-- [ ] 215. Reposition the center of a transition (Center X/Y handle in the A/B preview)
+- [x] 204. **Transition handles on clips** (26.0): create a transition by dragging a handle on the clip edge — done: the fade handles at a clip's top corners make a transition when dragged in (Premiere 24.5/26), and the transition's far edge drags its length
+- [x] 205. Adjust transition length by dragging its on-clip handle — done: the fade handles at a clip's top corners make a transition when dragged in (Premiere 24.5/26), and the transition's far edge drags its length
+- [x] 206. Timeline Display Settings toggle to show or hide video transition handles — done: Timeline Display Settings > Show Video / Audio Fade Handles
+- [x] 207. Timeline Display Settings toggle to show or hide audio transition handles — done: Timeline Display Settings > Show Video / Audio Fade Handles
+- [x] 208. Keyboard shortcuts to show or hide transition handles — done: Show Video / Audio Transition Handles commands, assignable in Keyboard Shortcuts (no default key, as in Premiere)
+- [x] 209. Add or adjust fades on many selected clips at once by dragging one fade handle (25.5) — done: dragging one fade handle on a clip in a multi-selection fades every selected clip by the same length; where two selected clips meet, the cut cross-fades; one undo step per drag
+- [x] 210. Cross-fade several selected edit points at once from the fade handles — done: dragging one fade handle on a clip in a multi-selection fades every selected clip by the same length; where two selected clips meet, the cut cross-fades; one undo step per drag
+- [-] 211. Generative frames for a transition that needs more handle than the clip has (27.0) — skipped for now (cloud / AI / stock)
+- [x] 212. Clip handle diagram in the "insufficient media" warning (shows how many frames are repeated) — done: Effect Controls draws A/B handle bars with repeated frames in the warning color, and replacing a transition on short media shows the Insufficient Media toast
+- [x] 213. Move a cut and its transition together with one drag — done: dragging a transition's box between two clips moves the cut and the transition with it (a rolling edit, one undo step)
+- [x] 214. Replace a transition by dropping another on it, keeping alignment and duration — done: a transition dropped on one already at the cut replaces it, keeping its duration and alignment
+- [x] 215. Reposition the center of a transition (Center X/Y handle in the A/B preview) — done: a Center handle on the A and B previews in Effect Controls sets Center X and Y of transitions that have a center (one undo step)
 
 ## P3. Color Mode (176)
 

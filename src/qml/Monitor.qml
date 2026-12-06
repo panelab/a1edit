@@ -3267,14 +3267,12 @@ Item {
         PMenuItem { objectName: "waveStripToggle"; visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Audio Waveform with Video"); checkable: true; checked: prefs.monitorWaveStrip === true; onTriggered: prefs.set("monitorWaveStrip", checked) }
         PMenuItem { objectName: "monitorAudioUnits"; text: qsTr("Show Audio Time Units"); checkable: true; checked: monitor.audioUnits; onTriggered: prefs.set("monitorAudioUnits_" + monitor.role, checked) }
         // Closed Captions Display: the sequence's captions over the Program picture.
+        // A submenu's `visible` opens it (Qt 6.9 crashes doing that while
+        // the window isn't set), so the Source monitor takes it out instead.
         PMenu {
             id: captionsDisplayMenu
-            // Program only. Not `visible:` (on a Menu that means open: bound
-            // true it opens the submenu while the window loads, and Qt 6.9
-            // crashes there); isSource never changes, so the Source Monitor
-            // takes it out once.
-            Component.onCompleted: if (monitor.isSource) Qt.callLater(() => monitorMenu.removeMenu(captionsDisplayMenu))
             title: qsTr("Closed Captions Display")
+            Component.onCompleted: if (monitor.isSource) Qt.callLater(() => monitorMenu.removeMenu(captionsDisplayMenu))
             PMenuItem { objectName: "captionsDisplayEnable"; text: qsTr("Enable"); checkable: true; checked: timeline.showCaptions; onTriggered: timeline.showCaptions = checked }
         }
         PMenuItem { objectName: "rulerNumbers"; text: qsTr("Time Ruler Numbers"); checkable: true; checked: prefs["monitorRulerNumbers_" + monitor.role] === true; onTriggered: prefs.set("monitorRulerNumbers_" + monitor.role, checked) }

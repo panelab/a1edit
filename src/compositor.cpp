@@ -19,6 +19,7 @@
 #include "screenfx.h"
 #include "behaviors.h"
 #include "motionblur.h"
+#include "typewriterfx.h"
 #include "parenting.h"
 #include "expressions.h"
 #include "previewcache.h"
@@ -1035,9 +1036,77 @@ QRectF Compositor::layerFrameRect(const Effect &layer, double time)
     return t.mapRect(layerBox(layer, time));
 }
 
+// Spacer: the graphic's unpinned layers, in their order, one after the
+// other down (or across) with Spacing between their boxes; the group
+// keeps its center, and each layer sits at the group's start, center or
+// end across. The last enabled Spacer counts.
+static void spaceLayers(QVector<Effect> &out, double time)
+{
+    const Effect *spacer = nullptr;
+    for (const Effect &e : out)
+        if (e.enabled && e.type == "spacer")
+            spacer = &e;
+    if (!spacer)
+        return;
+    const bool across = spacer->param("direction", time) >= 0.5;
+    const double gap = spacer->param("gap", time);
+    const int align = std::clamp(int(spacer->param("align", time)), 0, 2);
+    QVector<int> index;
+    QVector<QRectF> rects;
+    QRectF group;
+    for (int i = 0; i < out.size(); ++i) {
+        const Effect &e = out[i];
+        if (!e.enabled || !effects::isLayer(e.type) || !e.strings.value("pinTo").toString().isEmpty())
+            continue;
+        const QRectF r = Compositor::layerFrameRect(e, time);
+        index.append(i);
+        rects.append(r);
+        group = group.isNull() ? r : group.united(r);
+    }
+    if (index.size() < 2)
+        return;
+    double total = gap * (index.size() - 1);
+    for (const QRectF &r : rects)
+        total += across ? r.width() : r.height();
+    double at = (across ? group.center().x() : group.center().y()) - total / 2;
+    for (int k = 0; k < index.size(); ++k) {
+        const QRectF &r = rects[k];
+        const double along = at - (across ? r.left() : r.top());
+        const double lo = across ? group.top() - r.top() : group.left() - r.left();
+        const double hi = across ? group.bottom() - r.bottom() : group.right() - r.right();
+        const double cross = align == 0 ? lo : align == 2 ? hi : (lo + hi) / 2;
+        Effect &e = out[index[k]];
+        const QPointF shift = across ? QPointF(along, cross) : QPointF(cross, along);
+        // Moves keyframes and all, so an animated layer keeps its moves.
+        for (const char *key : {"x", "y"}) {
+            const double by = key[0] == 'x' ? shift.x() : shift.y();
+            if (std::abs(by) < 1e-9)
+                continue;
+            Param p = e.params.value(key);
+            p.value += by;
+            for (auto &k : p.keys)
+                k.value += by;
+            e.params.insert(key, p);
+        }
+        at += (across ? r.width() : r.height()) + gap;
+    }
+}
+
+QRectF Compositor::graphicBounds(const QVector<Effect> &layers, double time, QSizeF frame)
+{
+    QRectF box;
+    for (const Effect &e : pinLayers(layers, time, frame))
+        if (e.enabled && effects::isLayer(e.type) && e.param("opacity", time) > 0.001) {
+            const QRectF r = layerFrameRect(e, time);
+            box = box.isNull() ? r : box.united(r);
+        }
+    return box;
+}
+
 QVector<Effect> Compositor::pinLayers(const QVector<Effect> &layers, double time, QSizeF frame)
 {
     QVector<Effect> out = layers;
+    spaceLayers(out, time);
     // 0 not looked at, 1 being resolved (a loop: stays put), 2 done.
     QVector<int> state(layers.size(), 0);
     const auto still = [time](Effect &e, const QString &key, double value) {
@@ -1764,6 +1833,8 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
             layer.anchor = QPointF(clip.param("motion", "anchorX", time, 0), clip.param("motion", "anchorY", time, 0));
 
             bool ok = true;
+            // A graphic's own cache entry, for Auto Align's box.
+            TitleCache *graphic = nullptr;
             QString stabilizing, mediaPath = clip.path;
             double flowFactor = 0;
             // Shutter Emulation: the decoder and time of the picture shown, for
@@ -1806,7 +1877,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 const qint64 key = decoderKey(sequenceId, clip.id);
                 QString cacheKey = QString::number(scale);
                 for (const Effect &e : clip.effects)
-                    if (effects::isLayer(e.type)) {
+                    if (effects::isLayer(e.type) || e.type == "spacer") {
                         cacheKey += QString::fromUtf8(QJsonDocument(effectToJson(e)).toJson(QJsonDocument::Compact));
                         // Keyframed layers and video clip layers depend on time; still ones don't.
                         if (e.type == "image" && isVideoLayerFile(e.strings.value("path").toString())) {
@@ -1826,6 +1897,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                     layer.image = renderGraphic(clip.effects, time, scale, QSize(state->width, state->height), state->fps());
                     m_titles[key] = {cacheKey, layer.image, QSizeF(W, H)};
                 }
+                graphic = &m_titles[key];
                 layer.kind = Layer::Image;
                 layer.size = QSizeF(W, H) * motionScale;
                 layer.center += rollOffset(clip, frame - clip.start, time, QSizeF(W, H)) * motionScale;
@@ -2153,6 +2225,38 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                     layer.size *= change.scale;
                     layer.rotation += change.rotation;
                     layer.opacity *= change.opacity;
+                } else if (typewriterfx::handles(effect.type)) {
+                    // Typewriter: the picture's characters, found by alpha,
+                    // shown one at a time.
+                    if (layer.kind == Layer::Image && !layer.image.isNull())
+                        layer.image = typewriterfx::reveal(layer.image, effect, time, (shownFrame - clip.start) / state->fps(),
+                                                           clip.duration / state->fps());
+                } else if (effect.type == "autoAlign") {
+                    // Auto Align: the content's box (a graphic's layers, or
+                    // the cropped picture), as it stands after the effects
+                    // above, moved to a corner, an edge or the middle of
+                    // the frame, the margins in. Turns are left out.
+                    QRectF box;
+                    if (graphic) {
+                        if (!graphic->boxed) {
+                            graphic->box = graphicBounds(clip.effects, time, QSizeF(W, H));
+                            graphic->boxed = true;
+                        }
+                        const double k = layer.size.height() / qMax(1.0, H);
+                        if (!graphic->box.isNull())
+                            box = QRectF(layer.center + graphic->box.topLeft() * k, graphic->box.size() * k);
+                    } else if (!layer.size.isEmpty()) {
+                        box = QRectF(layer.center - QPointF(layer.size.width(), layer.size.height()) / 2, layer.size);
+                        box.adjust(layer.crop.left() * layer.size.width(), layer.crop.top() * layer.size.height(),
+                                   -layer.crop.right() * layer.size.width(), -layer.crop.bottom() * layer.size.height());
+                    }
+                    if (!box.isEmpty()) {
+                        const int at = std::clamp(int(effect.param("position", time)), 0, 8), axis = int(effect.param("axis", time));
+                        const double mx = W * effect.param("marginX", time) / 100, my = H * effect.param("marginY", time) / 100;
+                        const double x = at % 3 == 0 ? mx : at % 3 == 2 ? W - mx - box.width() : (W - box.width()) / 2;
+                        const double y = at / 3 == 0 ? my : at / 3 == 2 ? H - my - box.height() : (H - box.height()) / 2;
+                        layer.center += QPointF(axis == 2 ? 0 : x - box.left(), axis == 1 ? 0 : y - box.top());
+                    }
                 } else if (effect.type == "crop") {
                     layer.crop = QMarginsF(effect.param("left", time) / 100, effect.param("top", time) / 100,
                                            effect.param("right", time) / 100, effect.param("bottom", time) / 100);
@@ -2166,6 +2270,11 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                     addLayerPass(lens, effect);
                 } else if (effect.type == "blur") {
                     layer.blur += effect.param("blurriness", time);
+                    // One way only: across, down or along an angle.
+                    if (const int dimensions = int(effect.param("dimensions", time)); dimensions > 0)
+                        layer.blurAngle = dimensions == 1 ? 0
+                                          : dimensions == 2 ? 90
+                                                            : std::fmod(std::fmod(effect.param("angle", time), 180.0) + 180.0, 180.0);
                 } else if (effect.type == "directionalBlur") {
                     layer.blur += effect.param("length", time);
                     layer.blurAngle = std::fmod(effect.param("direction", time) + 360.0, 180.0);
@@ -2386,6 +2495,28 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
             // shape the layer here; the cursor, zoom and keystrokes follow below.
             const int screenFirst = int(out->layers.size());
             screenfx::beforeLayer(*state, clip, time, frame, QSizeF(W, H), scale, m_options.backgroundJobs, layer, &out->layers);
+            // Motion Tile's Copies (Clone To Transform): the layer again,
+            // each copy where Motion, Transform and the Behaviors had it
+            // Copy Delay frames earlier than the one in front of it, moved
+            // by the offset and fading, behind the layer.
+            if (const Effect *tile = clip.effect("motionTile"); tile && tile->enabled && layer.opacity > 0.001) {
+                const int copies = std::clamp(int(tile->param("copies", time)), 0, 16);
+                const double delay = tile->param("copyDelay", time);
+                const QPointF step(tile->param("copyX", time), tile->param("copyY", time));
+                const double keep = 1 - std::clamp(tile->param("copyFade", time) / 100, 0.0, 1.0);
+                for (int i = copies; i >= 1; --i) {
+                    Layer copy = layer;
+                    const Layer::Sample change = motionblur::poseChange(*state, clip, shownFrame, time, -i * delay);
+                    copy.center += change.offset + step * i * motionScale;
+                    copy.size = QSizeF(layer.size.width() * change.scaleX, layer.size.height() * change.scaleY);
+                    copy.rotation += change.rotation;
+                    copy.anchor += change.anchorOffset;
+                    copy.opacity *= std::pow(keep, i);
+                    copy.motionSamples.clear();
+                    if (copy.opacity > 0.001 && !copy.size.isEmpty())
+                        out->layers.append(copy);
+                }
+            }
             bool shadowOnly = false;
             if (const Effect *shadow = clip.effect("dropShadow"); shadow && shadow->enabled && layer.opacity > 0.001
                 && layer.kind != Layer::Solid) {

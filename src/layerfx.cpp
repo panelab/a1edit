@@ -5,6 +5,7 @@
 #include "colorlut.h"
 #include "compositor.h"
 #include "effects.h"
+#include "fx_modern.h"
 #include "maskshape.h"
 #include "parallel.h"
 #include "timelinestate.h"
@@ -1218,12 +1219,17 @@ QImage drawLightning(const Effect &e, const Context &c, QSize pixels)
 
 }
 
-bool handles(const QString &type) { return types().contains(type) || bgremove::handles(type) || generators::handles(type); }
+bool handles(const QString &type)
+{
+    return types().contains(type) || bgremove::handles(type) || generators::handles(type) || modernfx::handles(type);
+}
 
 int inputTrack(const Effect &effect, double time)
 {
     if (bgremove::handles(effect.type))
         return bgremove::inputTrack(effect, time);
+    if (modernfx::handles(effect.type))
+        return modernfx::inputTrack(effect, time);
     return effect.type == "lightingEffects" ? int(effect.param("bumpLayer", time)) : 0;
 }
 
@@ -1243,6 +1249,8 @@ QStringList pointKeys(const QString &type)
         {"lightingEffects", {"l1X,l1Y", "l2X,l2Y", "l3X,l3Y", "l4X,l4Y", "l5X,l5Y"}},
         {"vrChroma", {"centerX,centerY"}},
         {"vrGradients", {"p1X,p1Y", "p2X,p2Y", "p3X,p3Y", "p4X,p4Y", "p5X,p5Y"}}};
+    if (modernfx::handles(type))
+        return modernfx::pointKeys(type);
     return points.value(type);
 }
 
@@ -1268,6 +1276,10 @@ void add(QVector<Pass> &passes, const Effect &e, const Context &c)
     }
     if (generators::handles(e.type)) {
         generators::add(passes, e, c);
+        return;
+    }
+    if (modernfx::handles(e.type)) {
+        modernfx::add(passes, e, c);
         return;
     }
     const double t = c.time;
@@ -1773,15 +1785,21 @@ void apply(QImage &image, const QVector<Pass> &passes)
         next.w = current.w;
         next.h = current.h;
         next.px.resize(current.px.size());
-        const QImage cover = pass.channels.isEmpty() ? QImage() : channelCoverage(pass, QSize(current.w, current.h));
+        static_assert(sizeof(V4) == 4 * sizeof(float), "an Img is RGBA floats");
+        if (modernfx::isModernKind(pass.kind))
+            modernfx::run(pass, &current.px[0].x, current.w, current.h, picture.isNull() ? nullptr : &overlay.px[0].x, &next.px[0].x);
+        const QImage cover = pass.channels.isEmpty() || modernfx::isModernKind(pass.kind)
+                                 ? QImage()
+                                 : channelCoverage(pass, QSize(current.w, current.h));
         const Runner runner{pass, current, picture.isNull() ? nullptr : &overlay, pass.p,
                             float(current.w) / std::max(1, current.h), {1.0f / current.w, 1.0f / current.h},
                             pass.original && !before.px.empty() ? &before : nullptr, &cover};
-        parallelFor(current.h, qint64(current.w) * current.h, [&](int first, int last) {
-            for (int y = first; y < last; ++y)
-                for (int x = 0; x < current.w; ++x)
-                    next.px[size_t(y) * current.w + x] = runner.run({(x + 0.5f) / current.w, (y + 0.5f) / current.h});
-        });
+        if (!modernfx::isModernKind(pass.kind))
+            parallelFor(current.h, qint64(current.w) * current.h, [&](int first, int last) {
+                for (int y = first; y < last; ++y)
+                    for (int x = 0; x < current.w; ++x)
+                        next.px[size_t(y) * current.w + x] = runner.run({(x + 0.5f) / current.w, (y + 0.5f) / current.h});
+            });
         if (pass.intermediate) {
             // The GPU keeps what passes between the two passes in 8 bits.
             for (V4 &c : next.px)

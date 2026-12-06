@@ -541,6 +541,11 @@ PDialog {
                                                  : qsTr("In use: GPU (%1).").arg(platformName === "wayland" || platformName === "xcb" ? "Vulkan/OpenGL" : platformName))
                               + " " + qsTr("Software only draws the interface and monitors on the CPU, smoother on computers without a graphics card. A change takes effect when A1Edit restarts.")
                     }
+                    Row2 {
+                        label: qsTr("Video plug-ins:")
+                        PButton { objectName: "videoPluginManagerButton"; text: qsTr("Video Plug-in Manager…"); onClicked: videoPluginManager.open() }
+                    }
+                    VideoPluginManager { id: videoPluginManager; objectName: "videoPluginManager" }
                     Row2 { label: ""; Check { key: "graphicsHardwareDecode"; text: qsTr("Hardware-accelerated decoding (NVDEC, VAAPI, VideoToolbox, D3D11)") } }
                     Row2 { label: ""; Check { key: "graphicsExportGpu"; text: qsTr("Render exports on the GPU") } }
                     Row2 {

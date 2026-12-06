@@ -1,6 +1,7 @@
 #include "gpurenderer.h"
 
 #include "colorlut.h"
+#include "fx_modern.h"
 #include "layerfx.h"
 
 #include <QFile>
@@ -108,9 +109,19 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
                 maskTexture = uploaded->texture;
             }
         }
-        // The pipeline for this render pass format.
+        // The modern effects have a shader of their own, loaded when one
+        // first shows.
+        const bool modern = modernfx::isModernKind(pass.kind);
+        if (modern && !m_fxModernFragment.isValid())
+            m_fxModernFragment = loadFxShader("modernfx.frag");
+        if (modern && !m_fxModernFragment.isValid()) {
+            updates->release();
+            continue;
+        }
+        // The pipeline for this render pass format and shader.
         const QVector<quint32> format = target->pass->serializedFormat();
-        const QByteArray key(reinterpret_cast<const char *>(format.constData()), format.size() * sizeof(quint32));
+        QByteArray key(reinterpret_cast<const char *>(format.constData()), format.size() * sizeof(quint32));
+        key.append(modern ? 'm' : 'l');
         QRhiGraphicsPipeline *pipeline = m_fxPipelines.value(key);
         if (!pipeline) {
             pipeline = m_rhi->newGraphicsPipeline();
@@ -118,7 +129,7 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
             blend.enable = false;
             pipeline->setTargetBlends({blend});
             pipeline->setTopology(QRhiGraphicsPipeline::TriangleStrip);
-            pipeline->setShaderStages({{QRhiShaderStage::Vertex, m_fxVertex}, {QRhiShaderStage::Fragment, m_fxFragment}});
+            pipeline->setShaderStages({{QRhiShaderStage::Vertex, m_fxVertex}, {QRhiShaderStage::Fragment, modern ? m_fxModernFragment : m_fxFragment}});
             QRhiVertexInputLayout input;
             input.setBindings({{2 * sizeof(float)}});
             input.setAttributes({{0, 0, QRhiVertexInputAttribute::Float2, 0}});

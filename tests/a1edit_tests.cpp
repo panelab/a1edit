@@ -72,6 +72,7 @@
 #include "trimcursors.h"
 #include <QQuickItem>
 #include "motionblur.h"
+#include "typewriterfx.h"
 #include "expressions.h"
 #include "curves.h"
 #include "motiontools.h"
@@ -110,6 +111,7 @@
 #include "mediameta.h"
 #include "timelinestate.h"
 #include "transitions.h"
+#include "fx_modern.h"
 #include "translator.h"
 #include "keymap.h"
 #include "settings.h"
@@ -343,6 +345,7 @@ private slots:
         QVERIFY(m_media.isValid());
         // The GPU crash guard keeps its notes with the tests' files.
         gpuguard::setStateFile(m_media.filePath("gpu-state.json"));
+        ofx::setStateFile(m_media.filePath("ofx-state.json"));
         if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
             return;
         m_colors = m_media.filePath("colors.mp4");
@@ -10764,7 +10767,8 @@ private slots:
         QVERIFY2(withAliases >= 40, qPrintable(QString::number(withAliases)));
         QVERIFY(effects::searchAliases("denoise").contains("Noise Reduction"));
         QVERIFY(effects::searchAliases("pitch").contains("Change Pitch"));
-        QVERIFY(effects::searchAliases("blur").isEmpty());
+        // Video effects carry Premiere-style synonyms too (Soften finds Gaussian Blur).
+        QVERIFY(effects::searchAliases("blur").contains("Soften"));
     }
 
     // The offline effect harness: every audio effect at its defaults on a
@@ -12279,6 +12283,26 @@ private slots:
         QVERIFY(c[2] > 0.95f && c[0] < 0.05f);
         c = run("channelMixer", {{"rr", 0}, {"rb", 100}}, {}, 0, 0, 1);
         QVERIFY(c[0] > 0.95f);
+        // Color Mixer (27.0's name) mixes in HSV or YUV too: in HSV, Red row
+        // is hue, so hue + 1/3 of value turns pure red's hue toward green.
+        QCOMPARE(effects::find("channelMixer")->name, QString("Color Mixer"));
+        QCOMPARE(effects::find("channelMixer")->category, QString("Video Effects/Color Correction"));
+        c = run("channelMixer", {{"space", 1}, {"rc", 33.3333}}, {}, 1, 0, 0);
+        QVERIFY2(c[1] > 0.95f && c[0] < 0.05f, qPrintable(QString("%1 %2 %3").arg(c[0]).arg(c[1]).arg(c[2])));
+        c = run("channelMixer", {{"space", 2}, {"gg", 0}, {"bb", 0}}, {}, 1, 0, 0); // YUV without chroma: gray at red's luma
+        QVERIFY(std::abs(c[0] - 0.2126f) < 0.02f && std::abs(c[1] - 0.2126f) < 0.02f && std::abs(c[2] - 0.2126f) < 0.02f);
+        // Hue/Saturation, and Colorize: one hue at the picture's lightness.
+        QVERIFY(!lumetri::bakeStack({new Effect(effects::make("hueSaturation"))}, 0));
+        c = run("hueSaturation", {{"saturation", -100}}, {}, 1, 0, 0);
+        QVERIFY(std::abs(c[0] - c[1]) < 0.02f && std::abs(c[1] - c[2]) < 0.02f);
+        c = run("hueSaturation", {{"lightness", 50}}, {}, 0, 0, 0);
+        QVERIFY(std::abs(c[0] - 0.5f) < 0.03f);
+        c = run("hueSaturation", {{"colorize", 1}, {"colorizeHue", 240}, {"colorizeSaturation", 60}}, {}, 0.5f, 0.5f, 0.5f);
+        QVERIFY2(c[2] > c[0] + 0.1f && c[2] > c[1] + 0.1f, "gray turns blue");
+        QVERIFY(std::abs(0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2] - 0.5f) < 0.03f); // at the same lightness
+        QCOMPARE(effects::find("hueSaturation")->category, QString("Video Effects/Color Correction"));
+        for (const char *type : {"bw", "gamma", "invert", "levels", "procAmp", "tint", "vignette", "alphaAdjust", "colorPass"})
+            QVERIFY2(effects::find(type) && effects::find(type)->category == "Video Effects/Color Correction", type);
         c = run("lumaCorrector", {{"gain", 50}}, {}, 0.8f, 0.8f, 0.8f);
         QVERIFY(std::abs(c[0] - 0.4f) < 0.03f);
         c = run("lumaCurve", {}, {{"curveLuma", "0,0;1,0.5"}}, 1, 1, 1);
@@ -13120,6 +13144,453 @@ private slots:
         }
         if (!direct)
             qInfo("no Vulkan under this platform; compared through the export (%s)", qPrintable(renderer));
+    }
+
+    void surpriseMe()
+    {
+        // Surprise Me: every modern effect and transition gets a new look,
+        // the same per seed, different across seeds, inside each range.
+        int effectsChecked = 0;
+        for (const EffectDef &def : effects::catalog()) {
+            if (!modernfx::handles(def.type))
+                continue;
+            const QVariantMap a = modernfx::surprise(def.type, 1), b = modernfx::surprise(def.type, 2);
+            QVERIFY2(!a.isEmpty(), qPrintable(def.type));
+            QCOMPARE(modernfx::surprise(def.type, 1), a);
+            QVERIFY2(a != b, qPrintable(def.type));
+            for (const ParamDef &p : def.params)
+                if (a.contains(p.key))
+                    QVERIFY2(a[p.key].toDouble() >= p.min - 1e-9 && a[p.key].toDouble() <= p.max + 1e-9,
+                             qPrintable(def.type + "." + p.key + " " + a[p.key].toString()));
+            QVERIFY(!a.contains("maskShape"));
+            ++effectsChecked;
+        }
+        QCOMPARE(effectsChecked, 31);
+        int transitionsChecked = 0;
+        for (const transitions::Info &info : transitions::all()) {
+            const QString &type = info.type;
+            if (!transitions::isModern(type))
+                continue;
+            const QVariantMap a = transitions::surprise(type, 7);
+            QCOMPARE(transitions::surprise(type, 7), a);
+            QVERIFY2(a.contains("easing"), qPrintable(type));
+            for (const QVariant &setting : transitions::settingsFor(type)) {
+                const QVariantMap s = setting.toMap();
+                const QString key = s.value("key").toString();
+                QVERIFY2(a.contains(key), qPrintable(type + "." + key));
+                if (s.contains("min") && s.contains("max") && a[key].typeId() != QMetaType::QString)
+                    QVERIFY2(a[key].toDouble() >= s["min"].toDouble() - 1e-9 && a[key].toDouble() <= s["max"].toDouble() + 1e-9,
+                             qPrintable(type + "." + key));
+            }
+            ++transitionsChecked;
+        }
+        QCOMPARE(transitionsChecked, 66);
+        QVERIFY(transitions::surprise("crossDissolve", 1).isEmpty()); // the classic ones have no Surprise Me
+
+        // On the timeline: one undo step per click.
+        MediaPool pool;
+        Timeline timeline(&pool);
+        const QVariantList ids = timeline.addSynthetic("matte", 0, 30);
+        QVERIFY(!ids.isEmpty());
+        const int id = ids.first().toInt();
+        QVERIFY(timeline.addEffect({id}, "glint"));
+        const int index = timeline.state().find(id)->effects.size() - 1;
+        QCOMPARE(timeline.state().find(id)->effects[index].type, QString("glint"));
+        QVERIFY(timeline.canSurprise("glint") && timeline.canSurprise("neonWipe") && !timeline.canSurprise("blur"));
+        const Effect before = timeline.state().find(id)->effects[index];
+        QVERIFY(timeline.surpriseEffect(id, index, 0));
+        QVERIFY(timeline.state().find(id)->effects[index] != before);
+        timeline.undo();
+        QVERIFY(timeline.state().find(id)->effects[index] == before);
+    }
+
+    void transitionReplaceKeepsTiming()
+    {
+        // A transition dropped on one already at the cut replaces it with
+        // its duration and alignment; the A/B preview's center handle sets
+        // Center X and Y in one step.
+        MediaPool pool;
+        Timeline timeline(&pool);
+        const int a = timeline.addSynthetic("matte", 0, 60).first().toInt();
+        const int b = timeline.addSynthetic("matte", 60, 60).first().toInt();
+        QVERIFY(timeline.state().adjacentBefore(*timeline.state().find(b)));
+        QVERIFY(timeline.setClipTransition(b, true, 20, "dissolve"));
+        QVERIFY(timeline.setClipTransitionSetting(b, true, "alignment", 1));
+        QVERIFY(timeline.applyTransitionToClip(b, 60, "irisRound", 30));
+        const Clip *after = timeline.state().find(b);
+        QCOMPARE(after->transInType, QString("irisRound"));
+        QCOMPARE(after->transIn, qint64(20));
+        QCOMPARE(after->transInSettings.value("alignment").toInt(), 1);
+        QCOMPARE(timeline.state().find(a)->transOutType, QString("irisRound"));
+        // A new transition still takes the length it is given.
+        QVERIFY(timeline.applyTransitionToClip(a, 0, "dissolve", 12));
+        QCOMPARE(timeline.state().find(a)->transIn, qint64(12));
+        const int steps = timeline.undoStack()->count();
+        QVERIFY(timeline.setClipTransitionCenter(b, true, 30, 140));
+        QCOMPARE(timeline.state().find(b)->transInSettings.value("centerX").toDouble(), 30.0);
+        QCOMPARE(timeline.state().find(b)->transInSettings.value("centerY").toDouble(), 100.0);
+        QCOMPARE(timeline.state().find(a)->transOutSettings.value("centerX").toDouble(), 30.0);
+        QCOMPARE(timeline.undoStack()->count(), steps + 1);
+
+        // One fade handle dragged on several selected clips: each fades,
+        // and where two selected clips meet the cut cross-fades; the drag's
+        // steps merge into one undo step.
+        const int c = timeline.addSynthetic("matte", 200, 60).first().toInt();
+        const int before = timeline.undoStack()->count();
+        for (int frames = 2; frames <= 10; frames += 2)
+            QVERIFY(timeline.setClipFades({a, b, c}, false, frames, "dissolve"));
+        QCOMPARE(timeline.undoStack()->count(), before + 1);
+        QCOMPARE(timeline.state().find(c)->transOut, qint64(10));
+        QCOMPARE(timeline.state().find(a)->transOut, qint64(10));
+        QCOMPARE(timeline.state().find(b)->transIn, qint64(10)); // a's fade out is the cut's cross-fade
+        QCOMPARE(timeline.state().find(a)->transOutType, QString("dissolve"));
+        QVERIFY(timeline.setClipFades({a, b, c}, false, 0, "dissolve"));
+        QCOMPARE(timeline.state().find(c)->transOut, qint64(0));
+
+        // Dragging the transition's box moves the cut with it (a roll):
+        // the drag's steps are one undo step.
+        QVERIFY(timeline.setClipTransition(b, true, 20, "dissolve"));
+        const int rollSteps = timeline.undoStack()->count();
+        QVERIFY(timeline.rollTransitionCut(b, true, -4));
+        QVERIFY(timeline.rollTransitionCut(b, true, -4));
+        QCOMPARE(timeline.state().find(b)->start, qint64(52));
+        QCOMPARE(timeline.state().find(a)->end(), qint64(52));
+        QCOMPARE(timeline.state().find(b)->transIn, qint64(20));
+        QCOMPARE(timeline.state().find(a)->transOut, qint64(20));
+        QCOMPARE(timeline.undoStack()->count(), rollSteps + 1);
+        QVERIFY(!timeline.rollTransitionCut(c, true, 3)); // no clip across the cut
+
+        // The handle diagram: mattes never run out of frames.
+        const QVariantMap handles = timeline.transitionHandles(b, true);
+        QCOMPARE(handles.value("frames").toLongLong(), qint64(20));
+        QCOMPARE(handles.value("incoming").toMap().value("repeated").toLongLong(), qint64(0));
+        QVERIFY(timeline.transitionHandles(c, true).isEmpty());
+        // Two whole files back to back: the incoming one has nothing before
+        // its first frame, the outgoing nothing after its last, so a
+        // centered transition repeats half its length on each side.
+        if (!m_colors.isEmpty()) {
+            MediaPool media;
+            media.load({m_colors}, {});
+            Timeline cut(&media);
+            const int first = cut.placeMedia(m_colors, 0).first().toInt();
+            const qint64 end = cut.state().find(first)->end();
+            const int second = cut.placeMedia(m_colors, end).first().toInt();
+            QVERIFY(cut.setClipTransition(second, true, 10, "dissolve"));
+            const QVariantMap h = cut.transitionHandles(second, true);
+            QCOMPARE(h.value("incoming").toMap().value("repeated").toLongLong(), qint64(5));
+            QCOMPARE(h.value("outgoing").toMap().value("repeated").toLongLong(), qint64(5));
+        }
+    }
+
+    void missingEffectsWillNotRender()
+    {
+        // An effect this version doesn't have (removed, a plug-in, a newer
+        // release) survives a save, draws nothing, is listed with a warning
+        // and can be deleted; opening the project reports it.
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(160, 90, 30, 1);
+        const int id = state.placeSynthetic("bars", 0, 0, -1, 30).first();
+        Compositor compositor(RenderOptions{false});
+        const QImage before = Compositor::flatten(compositor.layers(state, 5, 1.0), QSize(160, 90));
+        Effect gone = effects::make("lensBlurPro");
+        gone.params.insert("radius", Param{12, {}});
+        state.find(id)->effects.append(gone);
+        const TimelineState loaded = TimelineState::fromJson(QJsonDocument::fromJson(QJsonDocument(state.toJson()).toJson()).object());
+        const Effect *kept = loaded.find(id)->effect("lensBlurPro");
+        QVERIFY(kept);
+        QCOMPARE(kept->params.value("radius").value, 12.0);
+        QCOMPARE(Compositor::flatten(compositor.layers(loaded, 5, 1.0), QSize(160, 90)), before);
+
+        QCOMPARE(effects::missingName("lensBlurPro"), QString("Lens Blur Pro (will not render)"));
+        Timeline timeline;
+        timeline.reset(loaded);
+        const QVariantMap missing = timeline.missingEffects();
+        QCOMPARE(missing.value("count").toInt(), 1);
+        QCOMPARE(missing.value("names").toStringList(), QStringList{"Lens Blur Pro (will not render)"});
+        QVariantMap last;
+        for (const QVariant &v : timeline.clip(id, 5).value("effects").toList())
+            if (v.toMap().value("type").toString() == "lensBlurPro")
+                last = v.toMap();
+        QVERIFY(last.value("missing").toBool());
+        QCOMPARE(last.value("name").toString(), QString("Lens Blur Pro (will not render)"));
+        QVERIFY(timeline.removeEffect(id, last.value("index").toInt()));
+        QCOMPARE(timeline.missingEffects().value("count").toInt(), 0);
+    }
+
+    void videoPluginCrashGuard()
+    {
+#if !defined(Q_OS_LINUX)
+        QSKIP("the fake bundle is laid out for Linux");
+#else
+        // A plug-in whose load or first render was under way when a
+        // process died is switched off and reported once; switching it
+        // back on loads it again; switched-off ones are skipped.
+        QTemporaryDir dir;
+#if defined(Q_PROCESSOR_ARM_64)
+        const QString arch = "Linux-aarch64";
+#else
+        const QString arch = "Linux-x86-64";
+#endif
+        const QString binDir = dir.filePath("Fake.ofx.bundle/Contents/" + arch);
+        QVERIFY(QDir().mkpath(binDir));
+        QFile binary(binDir + "/fake.ofx");
+        QVERIFY(binary.open(QIODevice::WriteOnly));
+        binary.write("not a library");
+        binary.close();
+        const QString file = QFileInfo(binary.fileName()).canonicalFilePath();
+        const QString stateFile = dir.filePath("ofx-state.json");
+        ofx::setStateFile(stateFile);
+        const auto restore = qScopeGuard([this] { ofx::setStateFile(m_media.filePath("ofx-state.json")); });
+        // A guard mark from a process that's gone.
+        QFile state(stateFile);
+        QVERIFY(state.open(QIODevice::WriteOnly));
+        state.write(QJsonDocument(QJsonObject{{"guard", QJsonObject{{"file", file}, {"pid", double(0x7ffffff0)}}}}).toJson());
+        state.close();
+
+        QVERIFY(ofx::scan({dir.path()}).isEmpty());
+        QCOMPARE(ofx::takeCrashed(), file);
+        QVERIFY(ofx::takeCrashed().isEmpty()); // reported once
+        QVector<ofx::Binary> found = ofx::binaries({dir.path()});
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(found.first().name, QString("Fake"));
+        QVERIFY(!found.first().enabled);
+        QVERIFY(found.first().crashed);
+        QVERIFY(!found.first().loaded);
+        QVERIFY(!ofx::isEnabled(file));
+
+        // Back on: tried now (this one isn't a real library, so it adds
+        // nothing), no longer marked, and no guard left behind.
+        QVERIFY(ofx::setEnabled(file, true).isEmpty());
+        found = ofx::binaries({dir.path()});
+        QVERIFY(found.first().enabled);
+        QVERIFY(!found.first().crashed);
+        QVERIFY(state.open(QIODevice::ReadOnly));
+        QVERIFY(!QJsonDocument::fromJson(state.readAll()).object().contains("guard"));
+        state.close();
+        // Off again: kept off.
+        ofx::setEnabled(file, false);
+        QVERIFY(!ofx::isEnabled(file));
+        QVERIFY(!ofx::binaries({dir.path()}).first().crashed);
+        QCOMPARE(effects::missingName("ofx:com.maker.GlowPro"), QString("Glow Pro (plug-in off, will not render)"));
+#endif
+    }
+
+    void sourceEffectThumbnails()
+    {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // Project panel tiles with Show Source Clip Effects: the media's
+        // frame with its master clip effects; a key that changes with them.
+        const QString card = nightCard();
+        Timeline timeline;
+        TimelineState state = TimelineState::makeDefault();
+        timeline.reset(state);
+        QVERIFY(timeline.masterEffectsKey(card).isEmpty());
+        state.masterEffects.insert(card, {effects::make("invert")});
+        timeline.reset(state);
+        const QString key = timeline.masterEffectsKey(card);
+        QVERIFY(!key.isEmpty());
+        SequenceThumbProvider::setScene(timeline.scene());
+        auto meanLuma = [](const QImage &image) {
+            const QImage rgb = image.convertToFormat(QImage::Format_RGB32);
+            double sum = 0;
+            for (int y = 0; y < rgb.height(); ++y)
+                for (int x = 0; x < rgb.width(); ++x)
+                    sum += qGray(rgb.pixel(x, y));
+            return sum / std::max(1, rgb.width() * rgb.height());
+        };
+        const QImage plain = ThumbnailProvider::render(card, 0, QSize(160, 90));
+        const QImage inverted = SourceFxThumbProvider::render(card, 0, QSize(160, 0));
+        QCOMPARE(inverted.size(), QSize(160, 90));
+        // The night card is dark; inverted it's bright.
+        QVERIFY2(meanLuma(plain) < 60 && meanLuma(inverted) > 190, qPrintable(QString("%1 %2").arg(meanLuma(plain)).arg(meanLuma(inverted))));
+        // Another setting, another key; media without any keep the plain tile.
+        state.masterEffects[card].first().params["amount"] = Param{50, {}};
+        timeline.reset(state);
+        QVERIFY(timeline.masterEffectsKey(card) != key);
+        QVERIFY(meanLuma(SourceFxThumbProvider::render(m_media.filePath("nothing-here.mp4"), 0, QSize(160, 0))) < 60);
+        SequenceThumbProvider::setScene(SequenceSet());
+    }
+
+    void keyframeOnLastFrameStaysOnClip()
+    {
+        // A keyframe set with the playhead on the cut after a clip (its
+        // last frame and one past) lands on the clip's last frame, never on
+        // the next clip; Next Keyframe goes there and no further.
+        MediaPool pool;
+        Timeline timeline(&pool);
+        const int a = timeline.addSynthetic("matte", 0, 60).first().toInt();
+        const int b = timeline.addSynthetic("matte", 60, 60).first().toInt();
+        int fx = -1;
+        const QVector<Effect> &effects = timeline.state().find(a)->effects;
+        for (int i = 0; i < effects.size(); ++i)
+            if (effects[i].type == "opacity")
+                fx = i;
+        QVERIFY(fx >= 0);
+        QVERIFY(timeline.setAnimated(a, fx, "opacity", true, 0));
+        QVERIFY(timeline.setParam(a, fx, "opacity", 40, 30));
+        QVERIFY(timeline.setParam(a, fx, "opacity", 20, 60)); // on the cut
+        const Clip *clip = timeline.state().find(a);
+        const Param &opacity = clip->effect("opacity")->params["opacity"];
+        QVERIFY(!opacity.keys.isEmpty());
+        QCOMPARE(opacity.keys.last().time, clip->sourceAt(59.0));
+        QCOMPARE(timeline.nextKey(a, 30, true), qint64(59));
+        QVERIFY(timeline.state().find(b)->effect("opacity")->params["opacity"].keys.isEmpty());
+    }
+
+    void gaussianBlurDirection()
+    {
+        // Gaussian Blur's Blur Dimensions: every way, across, down or along
+        // a custom angle (the renderers' directional blur).
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(64, 48, 10, 1);
+        const int id = state.placeSynthetic("matte", 0, 0, -1, 30).first();
+        QVERIFY(state.addEffect(id, "blur"));
+        Compositor compositor(RenderOptions{false});
+        auto angle = [&](int dimensions, double degrees) {
+            Effect *blur = &state.find(id)->effects.last();
+            blur->params["dimensions"] = Param{double(dimensions), {}};
+            blur->params["angle"] = Param{degrees, {}};
+            return compositor.layers(state, 3, 1.0).layers.first().blurAngle;
+        };
+        QCOMPARE(angle(0, 0), -1.0);
+        QCOMPARE(angle(1, 0), 0.0);
+        QCOMPARE(angle(2, 0), 90.0);
+        QCOMPARE(angle(3, 30), 30.0);
+        QCOMPARE(angle(3, -30), 150.0);
+    }
+
+    void modernEffectsOnBothRenderers()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // The modern effects (fx_modern.cpp) on the night scene: each one
+        // changes the picture, and the GPU (modernfx.frag) draws what the
+        // CPU does from the same shader source. Effects that work on the
+        // layer's edges run after a Rounded Crop, so it has some.
+        struct Case { QString type; QVariantMap params; bool small = false; };
+        const QList<Case> cases{
+            {"bokehBlur", {{"radius", 6}}},
+            {"bokehBlur", {{"radius", 6}, {"iris", 1}, {"rotation", 20}}},
+            {"channelBlurModern", {{"c1", 6}, {"c3", 2}}},
+            {"channelBlurModern", {{"mode", 1}, {"c2", 6}, {"c3", 4}}},
+            {"channelBlurModern", {{"mode", 2}, {"c1", 15}, {"c2", 10}, {"alpha", 8}}, true},
+            {"compoundBlurModern", {{"maxBlur", 8}}},
+            {"focusBlur", {{"blurriness", 6}, {"width", 100}, {"height", 60}, {"feather", 20}}},
+            {"focusBlur", {{"blurriness", 6}, {"type", 2}, {"height", 40}, {"feather", 20}, {"angle", 15}}},
+            {"radialBlur", {{"amount", 20}, {"slices", 6}}},
+            {"zoomBlur", {{"amount", 30}, {"direction", 2}}},
+            {"sharpenModern", {{"amount", 400}, {"radius", 3}}},
+            {"gradientTint", {}},
+            {"gradientTint", {{"type", 2}, {"blendMode", 4}}},
+            {"fill", {{"opacity", 60}}},
+            {"fill", {{"invert", 1}}, true},
+            {"gradient", {{"repeats", 3}, {"mirror", 1}, {"grain", 0}, {"depth", 0}}},
+            {"gradient", {{"type", 1}, {"blend", 40}, {"grain", 0}, {"depth", 0}}},
+            {"magnifyModern", {{"size", 300}, {"border", 20}, {"shadowOpacity", 60}}},
+            {"echoGlow", {{"threshold", 30}, {"radius", 6}, {"distance", 10}}},
+            {"edgeGlow", {{"radius", 4}}},
+            {"glint", {{"threshold", 40}, {"length", 30}}},
+            {"lensFlareModern", {}},
+            {"lensFlareModern", {{"shape", 2}}},
+            {"lightLeaks", {}},
+            {"rgbSplit", {{"amount", 30}}},
+            {"rgbSplit", {{"mode", 1}, {"amount", 40}}},
+            {"volumetricRays", {{"threshold", 30}}},
+            {"wonderGlow", {{"threshold", 30}, {"radius", 20}}},
+            {"lightSweepFx", {{"mode", 0}, {"position", 50}, {"width", 300}, {"shapeOnly", 0}}},
+            {"lightSweepFx", {{"mode", 2}, {"delay", 0}, {"duration", 2}, {"gap", 0}, {"width", 300}}, true},
+            {"bevelAlphaModern", {{"thickness", 30}}, true},
+            {"longShadow", {{"length", 300}, {"color", QString("#ffffff")}}, true},
+            {"mosaicModern", {{"cell", 200}}},
+            {"mosaicModern", {{"type", 1}, {"cell", 200}, {"softness", 30}}},
+            {"mosaicModern", {{"type", 2}, {"cell", 200}}},
+            {"posterizeModern", {{"steps", 3}, {"phase", 0.5}, {"exposure", 1}}},
+            {"posterizeModern", {{"alphaSteps", 3}, {"amount", 0}}, true},
+            {"strobeLightModern", {{"gap", 0}}},
+            {"embossModern", {{"amount", 5}}},
+            {"bevelEmboss", {{"size", 40}}, true},
+            {"bevelEmboss", {{"size", 40}, {"style", 1}}, true},
+            {"bevelEmboss", {{"size", 40}, {"style", 3}}, true},
+            {"roundedCrop", {{"radius", 300}, {"left", 5}}},
+            {"stroke", {{"width", 40}}, true},
+            {"stroke", {{"width", 40}, {"position", 1}}, true},
+            {"motionTile", {{"tileWidth", 40}, {"tileHeight", 40}, {"mirror", 1}, {"phase", 90}}},
+            {"rotate3D", {{"rotateY", 35}, {"rotateX", 10}}},
+            {"rotate3D", {{"rotateY", 160}}},
+            {"radialBlur", {{"amount", 90}, {"maskShape", 2}, {"maskX", 25}, {"maskWidth", 50}, {"maskHeight", 100}, {"maskFeather", 0}}}};
+        const QString dump = qEnvironmentVariable("A1EDIT_DUMP");
+        const QSize size(320, 180);
+        Compositor compositor(RenderOptions{false});
+        auto scene = [&](const Case &c) {
+            if (!c.small)
+                return nightWith(c.type, c.params);
+            TimelineState state = nightWith("roundedCrop", {{"left", 20}, {"right", 20}, {"top", 20}, {"bottom", 20}, {"radius", 20}, {"feather", 12}});
+            const int id = state.clips.first().id;
+            state.addEffect(id, c.type);
+            Effect *effect = &state.find(id)->effects.last();
+            for (auto it = c.params.begin(); it != c.params.end(); ++it)
+                if (it.value().typeId() == QMetaType::QString)
+                    effect->strings[it.key()] = it.value();
+                else
+                    effect->params[it.key()] = Param{it.value().toDouble(), {}};
+            return state;
+        };
+        int direct = 0, checked = 0;
+        for (const Case &c : cases) {
+            Case none = c;
+            none.type = "vrSharpen";
+            none.params = {{"amount", 0}};
+            const QImage plain = Compositor::flatten(compositor.layers(scene(none), 10, 1.0), size);
+            const TimelineState state = scene(c);
+            QCOMPARE(state.clips.first().effects.last().type, c.type);
+            const FrameLayers frame = compositor.layers(state, 10, 1.0);
+            const QImage cpu = Compositor::flatten(frame, size);
+            const QString name = c.type + "-" + QString::number(checked);
+            if (!dump.isEmpty())
+                cpu.save(dump + "/" + name + "-cpu.png");
+            const double change = meanDifference(plain, cpu);
+            QVERIFY2(change > 0.5, qPrintable(QString("%1 changes nothing (%2)").arg(name).arg(change)));
+            const QImage gpu = gpuPicture(frame, size);
+            if (!gpu.isNull()) {
+                ++direct;
+                if (!dump.isEmpty())
+                    gpu.save(dump + "/" + name + "-gpu.png");
+                const double plainDifference = meanDifference(plain, gpuPicture(compositor.layers(scene(none), 10, 1.0), size));
+                const double difference = meanDifference(cpu, gpu);
+                QVERIFY2(difference < plainDifference + 1.5,
+                         qPrintable(QString("%1: %2 against %3").arg(name).arg(difference).arg(plainDifference)));
+            }
+            ++checked;
+        }
+        QCOMPARE(checked, int(cases.size()));
+        if (!direct)
+            qInfo("no Vulkan under this platform; checked the CPU only");
+        // Each effect's CPU fallback at 1080p (A1EDIT_BENCH=1).
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            QImage big(1920, 1080, QImage::Format_RGBA8888_Premultiplied);
+            for (int y = 0; y < big.height(); ++y)
+                for (int x = 0; x < big.width(); ++x)
+                    big.setPixel(x, y, qRgba(x * 255 / 1919, y * 255 / 1079, (x ^ y) & 255, 255));
+            QSet<QString> seen;
+            for (const Case &c : cases) {
+                if (seen.contains(c.type) || c.params.contains("maskShape"))
+                    continue;
+                seen.insert(c.type);
+                Effect effect = effects::make(c.type);
+                for (auto it = c.params.begin(); it != c.params.end(); ++it)
+                    effect.params[it.key()] = Param{it.value().toDouble(), {}};
+                layerfx::Context context;
+                context.frame = QSizeF(1920, 1080);
+                QVector<layerfx::Pass> passes;
+                layerfx::add(passes, effect, context);
+                QImage image = big;
+                QElapsedTimer timer;
+                timer.start();
+                layerfx::apply(image, passes);
+                qInfo("%s: %lld ms at 1080p on the CPU", qPrintable(c.type), timer.elapsed());
+            }
+        }
     }
 
     void dropShadowOnBothRenderers()
@@ -14267,7 +14738,41 @@ private slots:
                 QVERIFY2(share < 0.03, qPrintable(QString("%1 at %2: %3 of the pixels differ").arg(info.type).arg(t).arg(share)));
             }
         }
-        QCOMPARE(checked, 42);
+        QCOMPARE(checked, 108);
+        // Motion Tween carries the pictures along the two clips' Motion:
+        // a move and a zoom between them change the in-between frame, the
+        // same on both renderers.
+        {
+            const QVariantMap moved{{"tweenDx", 0.4}, {"tweenDy", -0.1}, {"tweenScale", std::log(1.5)}, {"tweenRotation", 20}};
+            const QImage plain = Compositor::flatten(frameFor("motionTween", 0.5), size);
+            const QImage tween = Compositor::flatten(frameFor("motionTween", 0.5, moved), size);
+            QVERIFY2(differing(plain, tween, 24) > 0.2, qPrintable(QString::number(differing(plain, tween, 24))));
+            QVERIFY(differing(Compositor::flatten(frameFor("motionTween", 1.0, moved), size), blue, 24) < 0.02);
+            if (target) {
+                const FrameLayers frame = frameFor("motionTween", 0.4, moved);
+                const double share = differing(Compositor::flatten(frame, size), onGpu(frame), 40);
+                QVERIFY2(share < 0.03, qPrintable(QString::number(share)));
+            }
+        }
+        // A1EDIT_BENCH: every modern transition's software frame at 1080p,
+        // the slowest first (the GPU runs the same lines as one draw).
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            const QImage bigA = red.scaled(1920, 1080), bigB = blue.scaled(1920, 1080);
+            QList<QPair<double, QString>> costs;
+            for (const transitions::Info &info : transitions::all()) {
+                if (!transitions::isModern(info.type))
+                    continue;
+                const transitions::Params params = transitions::paramsFor(info.type, {}, 0.5);
+                QElapsedTimer timer;
+                timer.start();
+                for (int i = 0; i < 3; ++i)
+                    transitions::render(bigA, bigB, params, QSizeF(1920, 1080));
+                costs.append({timer.nsecsElapsed() / 3e6, info.type});
+            }
+            std::sort(costs.begin(), costs.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+            for (const auto &[ms, type] : costs)
+                qInfo("transition %s: %.1f ms per 1080p frame on the CPU", qPrintable(type), ms);
+        }
         target.reset();
         pass.reset();
         texture.reset();
@@ -15131,6 +15636,25 @@ private slots:
         QVERIFY(dip.setTransition(over, true, 6, "dipBlack"));
         const QColor dark(Compositor::flatten(compositor.layers(dip, 11, 1.0), QSize(64, 48)).pixel(32, 24));
         QVERIFY2(dark.value() < 120, qPrintable(dark.name()));
+
+        // Motion Tween: a small red picture on the left and a small blue
+        // one on the right; half way through, the picture sits between
+        // them (where a dissolve would show two faint ones at the sides).
+        TimelineState tween = TimelineState::makeDefault();
+        const int left = tween.placeSynthetic("matte", 0, 0, -1, 10).first();
+        const int right = tween.placeSynthetic("matte", 10, 0, -1, 10).first();
+        tween.find(left)->effect("matte")->strings["color"] = "#ff0000";
+        tween.find(right)->effect("matte")->strings["color"] = "#0000ff";
+        for (const auto &[id, x] : {std::pair{left, -tween.width / 4.0}, std::pair{right, tween.width / 4.0}}) {
+            tween.find(id)->effect("motion")->params["scale"] = Param{30, {}};
+            tween.find(id)->effect("motion")->params["x"] = Param{x, {}};
+        }
+        QVERIFY(tween.setTransition(right, true, 8, "motionTween"));
+        QVERIFY(tween.setTransitionSetting(right, true, "crossfade", 100));
+        const QImage half = Compositor::flatten(compositor.layers(tween, 10, 1.0), QSize(64, 36));
+        const QColor middle(half.pixel(32, 18)), side(half.pixel(16, 18)), otherSide(half.pixel(48, 18));
+        QVERIFY2(middle.red() + middle.blue() > 200, qPrintable(middle.name()));
+        QVERIFY2(side.red() + side.blue() < 60 && otherSide.red() + otherSide.blue() < 60, qPrintable(side.name() + otherSide.name()));
     }
 
     void morphCutRendersInBetweens()
@@ -16727,8 +17251,13 @@ private slots:
             QVERIFY(library.deletePreset(library.presets().first().toMap().value("path").toString()));
         }
 
-        // The built-in audio chains sit apart from mine, and apply whole.
-        QCOMPARE(library.builtInPresets().size(), 5);
+        // The built-in audio chains and animation presets sit apart from
+        // mine, and apply whole.
+        int videoPresets = 0;
+        for (const QVariant &p : library.builtInPresets())
+            videoPresets += p.toMap().value("video").toBool();
+        QCOMPARE(library.builtInPresets().size() - videoPresets, 5);
+        QCOMPARE(videoPresets, 8);
         QCOMPARE(library.presets().size(), 1);
         int audio = 0;
         for (const QVariant &id : other)
@@ -16747,6 +17276,18 @@ private slots:
             QCOMPARE(c->effect("highpass")->param("cutoff", 0), 80.0);
         }
         QVERIFY(!library.applyPreset(QStringLiteral("builtin:nothing"), {other[0]}));
+        // Pop and Sweep: Pop, then a Light Sweep timed to run after it.
+        int picture = 0;
+        for (const QVariant &id : other)
+            if (timeline.state().find(id.toInt())->video)
+                picture = id.toInt();
+        QVERIFY(picture);
+        QVERIFY(library.applyPreset(QStringLiteral("builtin:animPopSweep"), {picture}));
+        const Clip *animated = timeline.state().find(picture);
+        QVERIFY(animated->effect("behaviorPop"));
+        QVERIFY(animated->effect("lightSweepFx"));
+        QCOMPARE(animated->effect("lightSweepFx")->param("mode", 0), 1.0);
+        QCOMPARE(animated->effect("lightSweepFx")->param("delay", 0), 0.55);
     }
 
     void importsPremierePresets()
@@ -18052,6 +18593,242 @@ private slots:
         QCOMPARE(timeline.state().find(id)->effects[l[3]].strings.value("group").toString(), QString("Name Strap"));
         // Only a title's layers group.
         QVERIFY(!timeline.groupLayers(id, {999}, "X"));
+    }
+
+    // Spacer lays a graphic's layers out with even gaps; Auto Align puts
+    // a clip's content at a corner, edge or center, a margin in.
+    // Premiere 26's Effects panel by task: every video effect has a task
+    // folder; the retired ones all land in Legacy.
+    void effectsByTask()
+    {
+        QSet<QString> folders;
+        for (const EffectDef &def : effects::catalog()) {
+            const QString task = effects::taskFolder(def);
+            if (!def.video || !def.category.startsWith("Video Effects/")) {
+                QVERIFY2(task.isEmpty(), qPrintable(def.type));
+                continue;
+            }
+            QVERIFY2(!task.isEmpty(), qPrintable(def.type));
+            folders.insert(task);
+            if (def.category.endsWith("/Obsolete") || def.category.endsWith("/Legacy"))
+                QCOMPARE(task, QString("Legacy"));
+        }
+        QCOMPARE(effects::taskFolder(*effects::find("warpStabilizer")), QString("Fix and Stabilize"));
+        QCOMPARE(effects::taskFolder(*effects::find("lumetri")), QString("Correct Color"));
+        QCOMPARE(effects::taskFolder(*effects::find("autoAlign")), QString("Move and Animate"));
+        QVERIFY2(folders.size() <= 14, qPrintable(QStringList(folders.values()).join(", ")));
+    }
+
+    // Motion Tile's Copies: the layer again behind itself, each copy where
+    // the clip's Motion had it Copy Delay frames earlier, offset and fading.
+    // Typewriter: characters found by alpha alone, shown one at a time.
+    void typewriterByAlpha()
+    {
+        // Two lines of blocks: "AB C" and "DE", each block a character.
+        QImage picture(200, 100, QImage::Format_ARGB32_Premultiplied);
+        picture.fill(Qt::transparent);
+        QPainter painter(&picture);
+        for (const QRect &r : {QRect(10, 10, 20, 30), QRect(35, 10, 20, 30), QRect(80, 10, 20, 30), QRect(10, 60, 20, 30), QRect(34, 60, 20, 30)})
+            painter.fillRect(r, Qt::white);
+        painter.fillRect(QRect(16, 5, 6, 3), Qt::white); // an accent over the first
+        painter.end();
+        QVector<QRect> found = typewriterfx::characters(picture);
+        QCOMPARE(found.size(), 5);
+        QCOMPARE(found[0], QRect(10, 5, 20, 35)); // the accent rides along
+        QCOMPARE(found[3].left(), 10);
+        // A wider join merges the close pair on the second line (4 px apart).
+        QCOMPARE(typewriterfx::characters(picture, 5).size(), 4);
+
+        Effect type = effects::make("typewriterFx");
+        type.params["speed"].value = 2; // two characters a second
+        auto shown = [&](double seconds) {
+            const QImage out = typewriterfx::reveal(picture, type, 0, seconds, 10);
+            int count = 0;
+            for (const QRect &r : found)
+                count += out.pixelColor(r.center()).alpha() > 0;
+            return count;
+        };
+        QCOMPARE(shown(0.0), 0);
+        QCOMPARE(shown(0.6), 1);
+        QCOMPARE(shown(1.2), 2);
+        QCOMPARE(shown(2.4), 4);
+        QCOMPARE(shown(5.0), 5);
+        QVERIFY(typewriterfx::reveal(picture, type, 0, 5.0, 10).cacheKey() == picture.cacheKey()); // all shown: the picture itself
+        // Start delays it; typing out ends empty on the last frame.
+        type.params["start"].value = 1;
+        QCOMPARE(shown(1.6), 1);
+        type.params["reverse"].value = 1;
+        QCOMPARE(shown(9.6), 0);
+        QCOMPARE(shown(8.6), 2);
+        // Progress mode follows its (keyframed) percentage.
+        type.params["mode"].value = 1;
+        type.params["progress"].value = 60;
+        QCOMPARE(shown(0.0), 3);
+
+        // On a title in the timeline.
+        Timeline timeline;
+        const int title = timeline.addTitle(0, "Typed", 90);
+        QVERIFY(timeline.addEffect({title}, "typewriterFx"));
+        Compositor compositor(RenderOptions{false});
+        const QImage early = Compositor::flatten(compositor.layers(timeline.state(), 0, 0.5), QSize(960, 540));
+        const QImage late = Compositor::flatten(compositor.layers(timeline.state(), 60, 0.5), QSize(960, 540));
+        auto bright = [](const QImage &image) {
+            int n = 0;
+            for (int y = 0; y < image.height(); y += 2)
+                for (int x = 0; x < image.width(); x += 2)
+                    n += qGray(image.pixel(x, y)) > 200;
+            return n;
+        };
+        QCOMPARE(bright(early), 0);
+        QVERIFY(bright(late) > 50);
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            const QImage big = picture.scaled(1920, 1080);
+            QElapsedTimer timer;
+            timer.start();
+            const int n = int(typewriterfx::characters(big).size());
+            qInfo("finding %d characters in a 1080p picture: %.2f ms", n, timer.nsecsElapsed() / 1e6);
+            type.params["mode"].value = 0;
+            type.params["reverse"].value = 0;
+            type.params["start"].value = 0;
+            typewriterfx::reveal(big, type, 0, 0.6, 10);
+            timer.restart();
+            for (int i = 0; i < 100; ++i)
+                typewriterfx::reveal(big, type, 0, 0.6, 10);
+            qInfo("a frame with the same count (cached): %.4f ms", timer.nsecsElapsed() / 1e8);
+            timer.restart();
+            typewriterfx::reveal(big, type, 0, 1.1, 10);
+            qInfo("a frame with one more character (masked): %.2f ms", timer.nsecsElapsed() / 1e6);
+        }
+    }
+
+    void motionTileCopies()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        const int id = state.placeSynthetic("matte", 0, 0, -1, 60).first();
+        Clip *clip = state.find(id);
+        clip->effect("motion")->params["scale"] = Param{20, {}};
+        Param &x = clip->effect("motion")->params["x"];
+        x.setKey(clip->in, -600, 0);
+        x.setKey(clip->in + 40, 600, 0);
+        Effect tile = effects::make("motionTile");
+        tile.params["copies"].value = 3;
+        tile.params["copyDelay"].value = 5;
+        tile.params["copyY"].value = 10;
+        clip->effects.append(tile);
+        Compositor compositor(RenderOptions{false});
+        const FrameLayers frame = compositor.layers(state, 20, 1.0);
+        QCOMPARE(frame.layers.size(), 4);
+        const double cx = state.width / 2.0;
+        // Back to front: 15, 10 and 5 frames late, then the clip itself.
+        for (int i = 0; i < 4; ++i) {
+            const int late = (3 - i) * 5;
+            const double expected = cx + clip->effect("motion")->param("x", clip->in + 20 - late);
+            QVERIFY2(std::abs(frame.layers[i].center.x() - expected) < 0.5,
+                     qPrintable(QString("%1: %2 vs %3").arg(i).arg(frame.layers[i].center.x()).arg(expected)));
+            QVERIFY(std::abs(frame.layers[i].center.y() - (state.height / 2.0 + (3 - i) * 10 * 0.2)) < 0.01);
+        }
+        QVERIFY(frame.layers[0].opacity < frame.layers[1].opacity && frame.layers[2].opacity < frame.layers[3].opacity);
+        QCOMPARE(frame.layers[3].opacity, 1.0);
+        // Off by default: no copies, so old projects render as before.
+        clip->effects.last().params["copies"].value = 0;
+        QCOMPARE(compositor.layers(state, 20, 1.0).layers.size(), 1);
+        QVERIFY(!modernfx::surprise("motionTile", 3).contains("copies"));
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            for (const int n : {0, 16}) {
+                clip->effects.last().params["copies"].value = n;
+                QElapsedTimer timer;
+                timer.start();
+                for (int i = 0; i < 200; ++i)
+                    compositor.layers(state, 20, 1.0);
+                const double layersMs = timer.nsecsElapsed() / 2e8;
+                const FrameLayers built = compositor.layers(state, 20, 1.0);
+                timer.restart();
+                for (int i = 0; i < 5; ++i)
+                    Compositor::flatten(built, QSize(1920, 1080));
+                qInfo("%d copies: %.3f ms to build the frame, %.1f ms to draw it at 1080p on the CPU", n, layersMs, timer.nsecsElapsed() / 5e6);
+            }
+        }
+    }
+
+    void spacerAndAutoAlign()
+    {
+        Effect a = effects::make("shape"), b = effects::make("shape"), spacer = effects::make("spacer");
+        a.params["width"].value = 200;
+        a.params["height"].value = 100;
+        b.params["width"].value = 300;
+        b.params["height"].value = 100;
+        b.params["x"].value = 500;
+        b.params["y"].value = 300;
+        b.params["x"].setKey(0, 500);
+        b.params["x"].setKey(10, 600);
+        auto shown = [](const QVector<Effect> &list, int i) { return Compositor::layerFrameRect(Compositor::pinLayers(list, 0, QSizeF(1920, 1080))[i], 0); };
+        // Down the group's middle, 24 px apart, the group's center kept.
+        QRectF ra = shown({a, b, spacer}, 0), rb = shown({a, b, spacer}, 1);
+        QVERIFY2(std::abs(rb.top() - ra.bottom() - 24) < 0.01, qPrintable(QString::number(rb.top() - ra.bottom())));
+        QVERIFY(std::abs(ra.center().x() - 275) < 0.01 && std::abs(rb.center().x() - 275) < 0.01);
+        QVERIFY(std::abs((ra.top() + rb.bottom()) / 2 - 150) < 0.01);
+        // Across, 10 px apart, tops lined up; keyframes move along.
+        spacer.params["direction"].value = 1;
+        spacer.params["gap"].value = 10;
+        spacer.params["align"].value = 0;
+        ra = shown({a, b, spacer}, 0);
+        rb = shown({a, b, spacer}, 1);
+        QVERIFY(std::abs(rb.left() - ra.right() - 10) < 0.01 && std::abs(ra.top() - rb.top()) < 0.01);
+        const Effect moved = Compositor::pinLayers({a, b, spacer}, 0, QSizeF(1920, 1080))[1];
+        QVERIFY(std::abs(moved.param("x", 10) - moved.param("x", 0) - 100) < 0.01);
+        // Off, the layers stay where they are.
+        spacer.enabled = false;
+        QCOMPARE(shown({a, b, spacer}, 1), Compositor::layerFrameRect(b, 0));
+
+        // Auto Align on a graphic: its text's box sits at the bottom
+        // center, 8% up from the frame's foot.
+        Timeline timeline;
+        const int title = timeline.addTitle(0, "Lower third", 60);
+        QVERIFY(timeline.addEffect({title}, "autoAlign"));
+        const TimelineState &state = timeline.state();
+        Compositor compositor(RenderOptions{false});
+        const QRectF box = Compositor::graphicBounds(state.find(title)->effects, 0, QSizeF(state.width, state.height));
+        QVERIFY(!box.isEmpty());
+        Layer layer = compositor.layers(state, 0, 1.0).layers.last();
+        QVERIFY2(std::abs(layer.center.y() + box.bottom() - state.height * 0.92) < 0.5, qPrintable(QString::number(layer.center.y())));
+        QVERIFY(std::abs(layer.center.x() + box.center().x() - state.width / 2.0) < 0.5);
+        // Top Left, after Motion's 50%: the scaled box at the margins.
+        TimelineState scaled = state;
+        scaled.find(title)->effect("motion")->params["scale"] = Param{50, {}};
+        scaled.find(title)->effect("autoAlign")->params["position"] = Param{0, {}};
+        layer = compositor.layers(scaled, 0, 1.0).layers.last();
+        QVERIFY2(std::abs(layer.center.x() + box.left() * 0.5 - state.width * 0.05) < 0.5, qPrintable(QString::number(layer.center.x())));
+        QVERIFY(std::abs(layer.center.y() + box.top() * 0.5 - state.height * 0.08) < 0.5);
+
+        // On a picture: a 30% matte in the bottom right corner.
+        TimelineState plain = TimelineState::makeDefault();
+        const int matte = plain.placeSynthetic("matte", 0, 0, -1, 10).first();
+        Clip *clip = plain.find(matte);
+        clip->effect("motion")->params["scale"] = Param{30, {}};
+        Effect align = effects::make("autoAlign");
+        align.params["position"].value = 8;
+        clip->effects.append(align);
+        layer = compositor.layers(plain, 0, 1.0).layers.last();
+        QVERIFY(std::abs(layer.center.x() - (plain.width * 0.95 - plain.width * 0.15)) < 0.5);
+        QVERIFY(std::abs(layer.center.y() - (plain.height * 0.92 - plain.height * 0.15)) < 0.5);
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < 100; ++i)
+                Compositor::graphicBounds(state.find(title)->effects, 0, QSizeF(state.width, state.height));
+            qInfo("graphic bounds: %.3f ms", timer.nsecsElapsed() / 1e8);
+            compositor.layers(scaled, 0, 1.0);
+            timer.restart();
+            for (int i = 0; i < 100; ++i)
+                compositor.layers(scaled, 0, 1.0);
+            qInfo("title frame with Auto Align, cached: %.3f ms", timer.nsecsElapsed() / 1e8);
+            scaled.find(title)->effects.removeLast();
+            compositor.layers(scaled, 0, 1.0);
+            timer.restart();
+            for (int i = 0; i < 100; ++i)
+                compositor.layers(scaled, 0, 1.0);
+            qInfo("title frame without, cached: %.3f ms", timer.nsecsElapsed() / 1e8);
+        }
     }
 
     void responsiveDesignPosition()
@@ -20818,6 +21595,41 @@ private slots:
         Effect toss = effects::make("behaviorThrow");
         QVERIFY(behaviors::evaluate(toss, 0.5, 5).offset.x() > 0);
         QCOMPARE(behaviors::evaluate(toss, 9, 5).offset, behaviors::evaluate(toss, 1.5, 5).offset);
+
+        // Premiere 27's Transform animations: Shrink, Grow, Move, Wiggle
+        // and Camera Shake, as timed blocks too.
+        QCOMPARE(effects::find("behaviorShrink")->category, QString("Video Effects/Transform"));
+        QCOMPARE(effects::find("behaviorSpin")->category, QString("Video Effects/Transform"));
+        Effect shrink = effects::make("behaviorShrink"); // anchored at the Out, to nothing
+        QCOMPARE(behaviors::evaluate(shrink, 1, 5).scale, 1.0);
+        QVERIFY(behaviors::evaluate(shrink, 4.7, 5).scale < 1 && behaviors::evaluate(shrink, 4.7, 5).scale > 0);
+        QCOMPARE(behaviors::evaluate(shrink, 5, 5).scale, 0.0);
+        Effect grow = effects::make("behaviorGrow");
+        QCOMPARE(behaviors::evaluate(grow, 0, 5).scale, 0.0);
+        QCOMPARE(behaviors::evaluate(grow, 2, 5).scale, 1.0);
+        Effect move = effects::make("behaviorMove");
+        QCOMPARE(behaviors::evaluate(move, 0, 5).offset, QPointF(-400, 0));
+        QCOMPARE(behaviors::evaluate(move, 0.5, 5).offset, QPointF(-200, 0)); // eased in and out: halfway at the middle
+        QCOMPARE(behaviors::evaluate(move, 2, 5).offset, QPointF(0, 0));
+        Effect wiggle = effects::make("behaviorWiggle");
+        QCOMPARE(behaviors::evaluate(wiggle, 0, 5).offset, QPointF(0, 0));
+        double moved = 0, step = 0;
+        QPointF last = behaviors::evaluate(wiggle, 0.5, 5).offset;
+        for (double t = 0.5; t < 2.5; t += 1 / 30.0) {
+            const QPointF at = behaviors::evaluate(wiggle, t, 5).offset;
+            moved = std::max(moved, std::hypot(at.x(), at.y()));
+            step = std::max(step, std::hypot(at.x() - last.x(), at.y() - last.y()));
+            QVERIFY(std::abs(at.x()) <= 20 && std::abs(at.y()) <= 20);
+            last = at;
+        }
+        QVERIFY(moved > 5); // it moves
+        QVERIFY(step < 6);  // smoothly, frame to frame at 30 fps
+        QCOMPARE(behaviors::evaluate(wiggle, 1.3, 5).offset, behaviors::evaluate(wiggle, 1.3, 5).offset);
+        Effect shake = effects::make("behaviorCameraShake");
+        QVERIFY(behaviors::evaluate(shake, 1.37, 5).scale > 1); // zoomed in to hide the edges
+        QVERIFY(behaviors::evaluate(shake, 1.37, 5).offset != QPointF());
+        shake.params["seed"] = Param{7, {}};
+        QVERIFY(behaviors::evaluate(shake, 1.37, 5).offset != behaviors::evaluate(effects::make("behaviorCameraShake"), 1.37, 5).offset);
 
         // On a clip: the compositor fades the layer in over the block, and
         // the behavior saves with the project.
