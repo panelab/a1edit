@@ -7854,11 +7854,20 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
             // A keyframed color: its color here and where its keys are.
             if (s.kind == QLatin1String("color") && effect.colorAnimated(s.key)) {
                 entry.insert("value", effect.colorAt(s.key, time, s.defaultValue).name());
-                QVariantList keys;
-                for (const double t : effect.colorKeyTimes(s.key))
+                QVariantList keys, interpolations;
+                const Param red = effect.params.value(s.key + QStringLiteral("@r"));
+                for (const double t : effect.colorKeyTimes(s.key)) {
                     keys.append(keyFrame(t));
+                    int interpolation = 0;
+                    for (const Keyframe &key : red.keys)
+                        if (std::abs(key.time - t) < 1e-9)
+                            interpolation = key.interpolation;
+                    interpolations.append(interpolation);
+                }
                 entry.insert("animated", true);
                 entry.insert("keys", keys);
+                // Each key's interpolation (the channels share it), for its shape in the lane.
+                entry.insert("keyInterpolations", interpolations);
             }
             strings.append(entry);
         }

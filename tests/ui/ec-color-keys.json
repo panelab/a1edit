@@ -1,0 +1,76 @@
+[
+ {
+  "eval": "program.seek(10)"
+ },
+ {
+  "key": "Ctrl+T"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "Ui.showPanel('graphics'); graphicsPanel.tab = 1"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "key": "Ctrl+Alt+R"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "const id = graphicsPanel.graphicId; const c = timeline.clip(id); const fx = c.effects.find(e => e.type === 'shape'); const col = fx.strings.find(s => s.kind === 'color'); Ui.transitionClipboard = { id: id, fx: fx.index, key: col.key, all: function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out } }; timeline.selectIds([id]); Ui.showPanel('effectControls'); Ui.maximizedPanel = 'effectControls'; timeline.setColorAnimated(id, fx.index, col.key, true, 10); timeline.setColor(id, fx.index, col.key, '#ff0000', 40); program.seek(10); true"
+ },
+ {
+  "wait": 600
+ },
+ {
+  "check": "(() => { const C = Ui.transitionClipboard; C.keys = C.all(effectControlsPanel, o => o.objectName === 'ecColorKey' && o.visible && o.width > 0, []); return C.keys.length === 2 })()",
+  "note": "a keyframed color shows its two keys in the Effect Controls lane"
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard; let k = C.keys.find(k => Math.round(k.frame) === 40); let f = k.parent; while (f && f.contentY === undefined) f = f.parent; if (f) { const y = k.mapToItem(f.contentItem, 0, 0).y; f.contentY = Math.max(0, y - 100) } true"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard; const k = C.all(effectControlsPanel, o => o.objectName === 'ecColorKey' && o.visible && Math.round(o.frame) === 40, [])[0]; const p = k.mapToItem(null, k.width / 2, k.height / 2); C.p = [p.x, p.y]; C.q = [p.x + 40, p.y]; true"
+ },
+ {
+  "press": "Ui.transitionClipboard.p"
+ },
+ {
+  "move": "[Ui.transitionClipboard.p[0] + 20, Ui.transitionClipboard.p[1]]",
+  "wait": 40
+ },
+ {
+  "move": "Ui.transitionClipboard.q",
+  "wait": 40
+ },
+ {
+  "release": "Ui.transitionClipboard.q"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "(() => { const C = Ui.transitionClipboard; const s = timeline.clip(C.id).effects.find(e => e.index === C.fx).strings.find(s => s.key === C.key); return s.keys.length === 2 && s.keys.some(f => Math.round(f) > 41) && !s.keys.some(f => Math.round(f) === 40) })()",
+  "note": "dragging a key moves it (all three channels together)"
+ },
+ {
+  "eval": "Ui.activePanel = 'effectControls'; Ui.run('edit.clear'); true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "(() => { const C = Ui.transitionClipboard; const s = timeline.clip(C.id).effects.find(e => e.index === C.fx).strings.find(s => s.key === C.key); return s.keys.length === 1 })()",
+  "note": "and Clear deletes the picked key"
+ },
+ {
+  "quit": 0
+ }
+]
