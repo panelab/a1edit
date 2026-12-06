@@ -1795,7 +1795,11 @@ ApplicationWindow {
             context: Qt.ApplicationShortcut
             // Dialogs own the keyboard while they're open, and an open menu
             // takes its arrows, Enter and Escape, as a native one does.
+            // The Pen drawing in the Program Monitor owns Enter (end the
+            // path) and Escape (drop it): two live shortcuts on one key fire
+            // neither.
             enabled: !win.modalOpen && Ui.openMenus === 0
+                     && !(Ui.penDrawing && (modelData.sequence === "Return" || modelData.sequence === "Enter" || modelData.sequence === "Escape"))
             onActivated: win.runShortcut(modelData.id, modelData.sequence)
         }
     }
