@@ -114,8 +114,14 @@ void withText(Row &row, const TimelineState &state)
         return;
     row.startText = state.displayTime(row.start);
     row.endText = state.displayTime(row.end);
-    row.durationText = state.displayTime(row.duration);
-    row.sourceInText = state.displayTime(row.sourceIn);
+    // A length isn't a point in the sequence: no Start Time (or Start at 1)
+    // added (a 5 s clip read "01:00:05:00" with Start Time 01:00:00:00).
+    const TimelineState::DisplayOptions &options = TimelineState::displayOptions();
+    row.durationText = options.video == QLatin1String("frames") ? QString::number(row.duration)
+                       : options.video.startsWith(QLatin1String("feet")) ? state.displayTime(row.duration)
+                                                                         : state.timecode(row.duration);
+    // A source time counts from the media, not from the sequence's Start Time.
+    row.sourceInText = state.displayTime(row.sourceIn, -state.startTimecode);
 }
 
 int shownLabel(const Row &row, const Query &query)

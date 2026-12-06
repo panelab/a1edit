@@ -60,7 +60,10 @@ Project::Project(MediaPool *pool, Timeline *timeline, const QString &stateDirect
     const qint64 pid = QCoreApplication::applicationPid();
     m_lock = std::make_unique<QLockFile>(directory.filePath(QString("session-%1.lock").arg(pid)));
     m_lock->setStaleLockTime(0);
-    m_lock->tryLock(0);
+    // Without a lock (an unwritable state folder) another window would take
+    // this session's auto-save for a crash and recover (and delete) it: the
+    // auto-save then goes under a name crash recovery doesn't look at.
+    const bool locked = m_lock->tryLock(0);
     QDateTime newest;
     for (const QFileInfo &file : directory.entryInfoList({"autosave-*.a1edit"}, QDir::Files)) {
         const QString other = file.completeBaseName().section('-', 1);
@@ -80,7 +83,7 @@ Project::Project(MediaPool *pool, Timeline *timeline, const QString &stateDirect
             m_recoveryFile = file.absoluteFilePath();
         }
     }
-    m_autosaveFile = directory.filePath(QString("autosave-%1.a1edit").arg(pid));
+    m_autosaveFile = directory.filePath(QString(locked ? "autosave-%1.a1edit" : "unlocked-session-%1.a1edit").arg(pid));
 
     m_retryTimer.setInterval(2000);
     m_retryTimer.setSingleShot(true);
@@ -145,6 +148,7 @@ Project::Document Project::document() const
         if (const auto it = m_history.constFind(path); it != m_history.cend())
             document.history.insert(path, it.value());
     document.settings = QJsonObject::fromVariantMap(m_settings);
+    document.extra = m_unknownExtra;
     for (const Section &section : m_sections)
         if (const QJsonValue value = section.save(); !value.isUndefined() && !value.isNull())
             document.extra.insert(section.key, value);
@@ -160,6 +164,11 @@ void Project::loadSections(const QJsonObject &extra)
 {
     for (const Section &section : m_sections)
         section.load(extra.value(section.key));
+    // Keys nothing here reads (a newer build's, a feature not in this one)
+    // are kept and written back, not dropped by the next save.
+    m_unknownExtra = extra;
+    for (const Section &section : m_sections)
+        m_unknownExtra.remove(section.key);
 }
 
 void Project::markChanged()
@@ -912,8 +921,13 @@ void Project::saveVersion()
         QDir folder(folderPath);
         folder.mkpath(".");
         QString error;
-        if (!writeFile(folder.filePath(name), doc, &error, true))
+        if (!writeFile(folder.filePath(name), doc, &error, true)) {
+            QMetaObject::invokeMethod(qApp, [self, error] {
+                if (self)
+                    emit self->message(tr("Couldn't save an auto-save version: %1").arg(error));
+            }, Qt::QueuedConnection);
             return;
+        }
         // This project's versions only: base, a dash, then the date and time
         // saveVersion writes ("Promo-*" also matched another project's
         // "Promo-Cut-..." versions in a shared folder, and pruned them).
@@ -926,9 +940,20 @@ void Project::saveVersion()
         const QFileInfoList versions = onlyOurs(folder.entryInfoList({base + "-*.a1edit"}, QDir::Files, QDir::Time));
         for (int i = keep; i < versions.size(); ++i)
             QFile::remove(versions[i].absoluteFilePath());
-        if (!backupFolder.isEmpty() && QDir().mkpath(backupFolder)) {
+        // A backup that can't be written is said (a full or unplugged drive
+        // left people believing their versions were backed up).
+        const auto tell = [self](const QString &text) {
+            QMetaObject::invokeMethod(qApp, [self, text] {
+                if (self)
+                    emit self->message(text);
+            }, Qt::QueuedConnection);
+        };
+        if (!backupFolder.isEmpty() && !QDir().mkpath(backupFolder)) {
+            tell(tr("Couldn't back up the version: %1 isn't reachable.").arg(backupFolder));
+        } else if (!backupFolder.isEmpty()) {
             QDir backups(backupFolder);
-            writeFile(backups.filePath(name), doc, &error, true);
+            if (!writeFile(backups.filePath(name), doc, &error, true))
+                tell(tr("Couldn't back up the version to %1: %2").arg(backupFolder, error));
             const QFileInfoList old = onlyOurs(backups.entryInfoList({base + "-*.a1edit"}, QDir::Files, QDir::Time));
             for (int i = keep; i < old.size(); ++i)
                 QFile::remove(old[i].absoluteFilePath());

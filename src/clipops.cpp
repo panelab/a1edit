@@ -239,13 +239,20 @@ int ClipOps::correctDrift(const QVariantList &ids)
     m_task = tr("Correct Drift");
     emit busyChanged();
     struct Result { QHash<int, double> speeds; QStringList tooShort; };
+    // The sequence it measured: ids are per sequence, so a tab switch
+    // meanwhile must not change a same-id clip elsewhere.
+    const int sequence = m_timeline->activeSequence();
     auto *watcher = new QFutureWatcher<Result>(this);
-    connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher, ids] {
+    connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher, ids, sequence] {
         const Result result = watcher->result();
         watcher->deleteLater();
         m_measuring = false;
         m_task.clear();
         emit busyChanged();
+        if (m_timeline->activeSequence() != sequence) {
+            emit message(tr("The sequence changed while measuring drift; open it and correct again."));
+            return;
+        }
         for (const QString &name : result.tooShort)
             emit message(tr("%1 is too short to measure drift (it takes over two and a half minutes).").arg(name));
         if (result.speeds.isEmpty())
@@ -254,7 +261,9 @@ int ClipOps::correctDrift(const QVariantList &ids)
         m_timeline->editWith(tr("Correct Drift"), [&](TimelineState &state) {
             for (auto it = result.speeds.cbegin(); it != result.speeds.cend(); ++it)
                 if (state.find(it.key()))
-                    state.setSpeed({it.key()}, it.value(), false, false);
+                    // Its own direction kept (false cleared a reversed clip's).
+                    if (const Clip *clip = state.find(it.key()))
+                        state.setSpeed({it.key()}, it.value(), clip->reverse, false);
         });
         synchronize(ids, "audio");
         emit message(tr("Corrected the drift of %n clip(s).", "", int(result.speeds.size())));
@@ -1459,20 +1468,39 @@ bool ClipOps::deleteHistory(int index)
 
 int ClipOps::removeUses(const QStringList &keys)
 {
-    int removed = 0;
+    int removed = 0, skipped = 0;
     m_timeline->editAllWith(tr("Remove Clips"), [&](QVector<SequenceEntry> &entries) {
         for (SequenceEntry &entry : entries) {
-            QSet<int> gone;
+            // Not from locked or frozen tracks (every other edit respects
+            // them); partners left behind lose their link to the removed.
+            QSet<int> gone, goneLinks;
             for (const Clip &clip : entry.state.clips)
-                if ((clip.kind == "media" && keys.contains(clip.path))
-                    || (clip.kind == "sequence" && keys.contains(QString("sequence://%1").arg(clip.sequenceId))))
+                if (((clip.kind == "media" && keys.contains(clip.path))
+                     || (clip.kind == "sequence" && keys.contains(QString("sequence://%1").arg(clip.sequenceId))))
+                    && entry.state.editable(clip.track)) {
                     gone.insert(clip.id);
+                    if (clip.link)
+                        goneLinks.insert(clip.link);
+                }
+            if (gone.isEmpty() && skipped == 0)
+                for (const Clip &clip : entry.state.clips)
+                    skipped += ((clip.kind == "media" && keys.contains(clip.path)) && !entry.state.editable(clip.track)) ? 1 : 0;
             removed += gone.size();
             entry.state.clips.erase(std::remove_if(entry.state.clips.begin(), entry.state.clips.end(),
                                                    [&](const Clip &clip) { return gone.contains(clip.id); }),
                                     entry.state.clips.end());
+            for (Clip &clip : entry.state.clips)
+                if (clip.link && goneLinks.contains(clip.link)) {
+                    bool partnerLeft = false;
+                    for (const Clip &other : std::as_const(entry.state.clips))
+                        partnerLeft = partnerLeft || (other.id != clip.id && other.link == clip.link);
+                    if (!partnerLeft)
+                        clip.link = 0;
+                }
         }
     });
+    if (skipped)
+        emit message(tr("Uses on locked tracks were left in place."));
     return removed;
 }
 

@@ -26,12 +26,14 @@ Session::Session(MediaPool *pool, Timeline *timeline, Player *program, Player *s
         if (row >= from.row() && row <= to.row())
             emit sourceMarksChanged();
     });
+    // A nested sequence open in the Source monitor isn't a pool row: it
+    // stays when bin items go.
     connect(m_pool, &MediaPool::modelReset, this, [this] {
-        if (!m_pool->info(m_sourcePath))
+        if (!m_sourcePath.startsWith("sequence://") && !m_pool->info(m_sourcePath))
             loadSource({});
     });
     connect(m_pool, &MediaPool::rowsRemoved, this, [this] {
-        if (!m_pool->info(m_sourcePath))
+        if (!m_sourcePath.startsWith("sequence://") && !m_pool->info(m_sourcePath))
             loadSource({});
     });
 }
@@ -128,7 +130,12 @@ void Session::loadSource(const QString &path)
     m_sourcePath = info && info->valid ? path : QString();
     qint64 timecodeStart = 0;
     if (info && info->valid && m_useMediaTimecode && !info->startTimecode.isEmpty()) {
-        const QStringList parts = info->startTimecode.split(QRegularExpression("[:;.]"));
+        static const QRegularExpression separators("[:;.]");
+        const QStringList parts = info->startTimecode.split(separators);
+        // Drop-frame only when the timecode says so (a ';' or '.' before the
+        // frames): 29.97 non-drop media was read as drop-frame, 108 frames
+        // early per hour.
+        state.dropFrame = info->startTimecode.contains(u';') || info->startTimecode.contains(u'.');
         if (parts.size() == 4)
             timecodeStart = state.framesFromTimecode(parts[0].toLongLong(), parts[1].toLongLong(), parts[2].toLongLong(),
                                                      parts[3].toLongLong());
