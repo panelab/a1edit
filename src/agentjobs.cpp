@@ -483,6 +483,24 @@ void runThreaded(Job &job, const std::function<QJsonValue(std::atomic<double> &,
         *finished = true;
     });
     QObject::connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    // Quitting while a job runs: it's told to stop and waited for (a few
+    // seconds at most) before the app's statics and caches go from under it.
+    struct Live { QPointer<QThread> thread; std::shared_ptr<std::atomic<bool>> cancelled; };
+    static QList<Live> live;
+    static bool hooked = false;
+    if (!hooked && qApp) {
+        hooked = true;
+        QObject::connect(qApp, &QCoreApplication::aboutToQuit, [] {
+            for (const Live &l : std::as_const(live))
+                if (l.thread) {
+                    *l.cancelled = true;
+                    l.thread->wait(5000);
+                }
+            live.clear();
+        });
+    }
+    live.removeIf([](const Live &l) { return !l.thread; });
+    live.append({thread, cancelled});
     thread->start();
     job.poll = [=](Job &j) {
         if (!finished->load())

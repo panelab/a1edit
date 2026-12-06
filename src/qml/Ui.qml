@@ -765,14 +765,31 @@ QtObject {
     function undockGroup(slot, geometry) { return floatPanels((layout.frames[slot] || []).slice(), geometry) }
     // Docks a floating panel back in the frame it normally lives in.
     function dockPanel(id) { movePanel(id, defaultSlot(id), -1) }
+    // A window's place changes nothing about the docked frames: the layout
+    // is copied shallowly (no deep clone) and saved a moment later, not on
+    // every pause in a drag.
     function setFloatingGeometry(slot, geometry) {
         const old = (layout.floating || {})[slot]
         if (!layout.frames[slot] || (old && old.x === geometry.x && old.y === geometry.y && old.width === geometry.width && old.height === geometry.height))
             return
-        const next = copyLayout()
-        next.floating = next.floating || {}
+        const next = Object.assign({}, layout)
+        next.floating = Object.assign({}, layout.floating || {})
         next.floating[slot] = geometry
-        commit(next)
+        layout = next
+        persistLater()
+    }
+    property Timer persistTimer: Timer {
+        interval: 800
+        onTriggered: Ui.persistLayout()
+    }
+    function persistLater() { persistTimer.restart() }
+    function persistLayout() {
+        if (typeof prefs === "undefined")
+            return
+        let saved = {}
+        try { saved = JSON.parse(prefs.workspaceLayouts || "{}") } catch (e) {}
+        saved[workspace] = layout
+        prefs.set("workspaceLayouts", JSON.stringify(saved))
     }
     // Closing a floating window closes its panels, as in Premiere.
     function closeFloating(slot) {
@@ -909,13 +926,17 @@ QtObject {
         const wanted = (layout.current || {})[slot]
         return list.includes(wanted) ? wanted : (list[0] || "")
     }
+    // A tab click: a shallow copy with the new current tab, saved a moment
+    // later (it deep-copied the whole layout and wrote the settings on
+    // every click and every Shift+number).
     function setCurrent(slot, id) {
         if (currentOf(slot) === id)
             return
-        const next = copyLayout()
-        next.current = next.current || {}
+        const next = Object.assign({}, layout)
+        next.current = Object.assign({}, layout.current || {})
         next.current[slot] = id
-        commit(next)
+        layout = next
+        persistLater()
     }
     // A panel opened from its shortcut (Window > Effects, Shift+7...): its
     // search field takes the keyboard, text selected, so typing searches

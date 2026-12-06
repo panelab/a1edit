@@ -993,7 +993,10 @@ public:
     {
         static const QString keys[] = {u"type"_s, u"mode"_s, u"order"_s, u"ripple"_s, u"attenuation"_s, u"cutoff"_s, u"highCutoff"_s, u"gain"_s};
         double now[8];
-        bool changed = m_count < 0;
+        // The sample rate is part of the design: the same chain run at
+        // another rate kept the old coefficients (every cutoff off).
+        bool changed = m_count < 0 || rate != m_designedRate;
+        m_designedRate = rate;
         for (int i = 0; i < 8; ++i) {
             now[i] = e.param(keys[i], time);
             changed |= now[i] != m_designed[i];
@@ -1032,6 +1035,7 @@ private:
     Biquad m_sections[kMax];
     int m_count = -1;
     double m_designed[8] = {};
+    int m_designedRate = 0;
 };
 
 // ---- FFT Filter ------------------------------------------------------------------------
