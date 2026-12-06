@@ -255,6 +255,73 @@ QVariantList fillers(const QVariantList &words, const QStringList &extra)
     return hits;
 }
 
+QVector<QPair<int, QString>> spellingFixes(const QStringList &current, const QStringList &corrected)
+{
+    QVector<QPair<int, QString>> fixes;
+    const qsizetype n = current.size(), m = corrected.size();
+    QStringList a, b;
+    a.reserve(n);
+    b.reserve(m);
+    for (const QString &w : current)
+        a.append(bare(w));
+    for (const QString &w : corrected)
+        b.append(bare(w));
+    qsizetype i = 0, j = 0;
+    constexpr int kAhead = 4;
+    while (i < n && j < m) {
+        // Punctuation alone, or nothing, isn't a word to line up.
+        if (a[i].isEmpty()) {
+            ++i;
+            continue;
+        }
+        if (b[j].isEmpty()) {
+            ++j;
+            continue;
+        }
+        if (a[i] == b[j]) {
+            // The same word: a change of punctuation or case still counts.
+            if (current[i].trimmed() != corrected[j].trimmed())
+                fixes.append({int(i), corrected[j].trimmed()});
+            ++i;
+            ++j;
+            continue;
+        }
+        // Resync: an extra word on either side within a few words, first
+        // where the word after agrees too, then on the one word alone.
+        int skipA = -1, skipB = -1;
+        for (const bool confirm : {true, false})
+            for (int k = 1; k <= kAhead && skipA < 0 && skipB < 0; ++k) {
+                if (i + k < n && a[i + k] == b[j] && (!confirm || j + 1 >= m || i + k + 1 >= n || a[i + k + 1] == b[j + 1]))
+                    skipA = k;
+                else if (j + k < m && a[i] == b[j + k] && (!confirm || i + 1 >= n || j + k + 1 >= m || a[i + 1] == b[j + k + 1]))
+                    skipB = k;
+            }
+        if (skipA > 0) {
+            i += skipA;
+        } else if (skipB > 0) {
+            j += skipB;
+        } else {
+            // A word spelled differently.
+            fixes.append({int(i), corrected[j].trimmed()});
+            ++i;
+            ++j;
+        }
+    }
+    return fixes;
+}
+
+QStringList wordsOfExportedText(const QString &text)
+{
+    static const QRegularExpression heading(QStringLiteral("^\\S.*\\s{2}\\d{1,2}:\\d{2}:\\d{2}[.,:;]\\d{2,3}\\s*$"));
+    QStringList out;
+    for (const QString &line : text.split('\n')) {
+        if (heading.match(line.trimmed()).hasMatch())
+            continue;
+        out += line.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+    }
+    return out;
+}
+
 QVariantList singleSpeaker(const QVariantList &segments)
 {
     QVariantList out;
@@ -584,6 +651,51 @@ QVariantMap TranscriptTools::censorTargets(const QVariantList &hits) const
     for (const auto &r : ranges)
         out.append(QVariant(QVariantList{r.first, r.second}));
     return {{"ids", ids}, {"ranges", out}};
+}
+
+int TranscriptTools::importCorrections(const QString &textPath, const QString &mediaPath)
+{
+    QFile file(textPath);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return -1;
+    const QStringList corrected = transcript::wordsOfExportedText(QString::fromUtf8(file.readAll()));
+    // Where each current word lives: its file, segment and word index.
+    struct Where { QString path; int segment; int word; };
+    QVector<Where> where;
+    QStringList current;
+    if (mediaPath.isEmpty()) {
+        for (const QVariant &v : words()) {
+            const QVariantMap w = v.toMap();
+            where.append({w.value("path").toString(), w.value("segment").toInt(), w.value("word").toInt()});
+            current.append(w.value("text").toString());
+        }
+    } else {
+        const QVariantList segments = m_transcriber->transcriptOf(mediaPath);
+        for (int s = 0; s < segments.size(); ++s) {
+            const QVariantList list = Transcriber::wordsOf(segments[s].toMap());
+            for (int k = 0; k < list.size(); ++k) {
+                where.append({mediaPath, s, k});
+                current.append(list[k].toMap().value("text").toString());
+            }
+        }
+    }
+    const auto fixes = transcript::spellingFixes(current, corrected);
+    if (fixes.isEmpty())
+        return 0;
+    // Each file's transcript changed once.
+    QHash<QString, QVariantList> changed;
+    int count = 0;
+    for (const auto &fix : fixes) {
+        const Where &w = where[fix.first];
+        auto it = changed.find(w.path);
+        if (it == changed.end())
+            it = changed.insert(w.path, m_transcriber->transcriptOf(w.path));
+        if (transcript::fixWordInSegments(*it, w.segment, w.word, fix.second))
+            ++count;
+    }
+    for (auto it = changed.cbegin(); it != changed.cend(); ++it)
+        m_transcriber->replaceTranscript(it.key(), it.value());
+    return count;
 }
 
 bool TranscriptTools::exportWordList(const QString &path, const QStringList &list) const

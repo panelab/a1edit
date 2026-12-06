@@ -21968,6 +21968,61 @@ private slots:
         QCOMPARE(tools.importWordList(more.fileName()), (QStringList{"heck", "Damn*", "darn"}));
     }
 
+    // Import a corrected transcript that only fixes spelling: differing
+    // words fixed in place, added or dropped words stepped over.
+    void importTranscriptCorrections()
+    {
+        using transcript::spellingFixes;
+        auto fixes = [](const QString &a, const QString &b) {
+            QStringList out;
+            for (const auto &f : spellingFixes(a.split(' '), b.split(' ')))
+                out << QString("%1=%2").arg(f.first).arg(f.second);
+            return out.join(' ');
+        };
+        QCOMPARE(fixes("hello there ana how are you", "hello there Anna how are you"), QString("2=Anna"));
+        QCOMPARE(fixes("we met in pittsburg last year", "We met in Pittsburgh last year."), QString("0=We 3=Pittsburgh 5=year."));
+        // A dropped word ("um") and an added one ("really") don't shift the rest.
+        QCOMPARE(fixes("so um the colour was nice", "so the color was nice"), QString("3=color"));
+        QCOMPARE(fixes("it was nice", "it was really nice"), QString());
+        QCOMPARE(fixes("", "anything"), QString());
+        // The exported text's speaker headings aren't words.
+        QCOMPARE(transcript::wordsOfExportedText("Speaker 1  00:00:02.000\nHello there, Ana.\n\nAna  00:00:04.500\nHi!"),
+                 (QStringList{"Hello", "there,", "Ana.", "Hi!"}));
+        // Linear: 20000 words line up in well under a frame.
+        QStringList big, fixed;
+        for (int i = 0; i < 20000; ++i) {
+            big << QString("word%1").arg(i % 97);
+            fixed << (i % 500 == 0 ? QString("fixed%1").arg(i) : big.last());
+        }
+        QElapsedTimer clock;
+        clock.start();
+        QCOMPARE(spellingFixes(big, fixed).size(), 40);
+        qDebug() << "spelling fixes over 20000 words" << clock.nsecsElapsed() / 1000 << "us";
+        // On a file's transcript, through TranscriptTools.
+        MediaPool pool;
+        Timeline timeline(&pool);
+        const QString media = "/nowhere/talk.wav";
+        speechTimeline(timeline, media, 300);
+        Transcriber transcriber(&timeline);
+        Transcriber::Options options;
+        options.cache = "none";
+        transcriber.setOptions(options);
+        QVERIFY(transcriber.replaceTranscript(media, {QVariantMap{{"start", 0.0}, {"end", 2.0}, {"text", "Hello there ana."}, {"speaker", "1"}},
+                                                      QVariantMap{{"start", 2.0}, {"end", 4.0}, {"text", "We met in pittsburg."}, {"speaker", "1"}}}));
+        TranscriptTools tools(&transcriber, &timeline);
+        QTemporaryDir dir;
+        QFile txt(dir.filePath("fixed.txt"));
+        QVERIFY(txt.open(QIODevice::WriteOnly));
+        txt.write("Speaker 1  00:00:00.000\nHello there Anna.\nWe met in Pittsburgh.\n");
+        txt.close();
+        QCOMPARE(tools.importCorrections(txt.fileName(), media), 2);
+        const QVariantList segs = transcriber.transcriptOf(media);
+        QCOMPARE(segs[0].toMap().value("text").toString(), QString("Hello there Anna."));
+        QCOMPARE(segs[1].toMap().value("text").toString(), QString("We met in Pittsburgh."));
+        QCOMPARE(segs[1].toMap().value("start").toDouble(), 2.0);
+        QCOMPARE(tools.importCorrections(dir.filePath("missing.txt"), media), -1);
+    }
+
     // Transcribe without speaker labels: every segment is speaker 1.
     void transcribeSingleSpeaker()
     {
