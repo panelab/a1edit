@@ -1,5 +1,8 @@
 #pragma once
 
+#include <QRectF>
+#include <QSizeF>
+
 #include <functional>
 
 #include <limits>
@@ -161,10 +164,12 @@ struct CaptionTrack {
     QString name;
     int style = 0; // its Track Style, 0 for the default look
     // File > New > Captions: the standard (subtitle, cea608, cea708,
-    // teletext, opensubtitling, op47) and its stream (CC1..CC4, Service
+    // teletext, opensubtitling, op42, op47) and its stream (CC1..CC4, Service
     // 1..6, a Teletext page).
     QString format = "subtitle";
     QString stream;
+    // Shown with the active track (its eye on): several languages at once.
+    bool shown = false;
     bool operator==(const CaptionTrack &) const = default;
 };
 
@@ -177,6 +182,14 @@ struct CaptionFormat {
     QStringList streams;
 };
 CaptionFormat captionFormat(const QString &format);
+// The closed-caption standards a track can take; anything else is a plain
+// subtitle track.
+bool isCaptionStandard(const QString &format);
+// Where a standard's captions may sit, in fractions of the frame: Teletext
+// (and OP-42, OP-47) inside the centre 4:3 picture, as a 4:3 set shows it;
+// CEA-608, CEA-708 and Open Subtitling inside the 80% safe caption area.
+// Null for plain subtitles, which follow the style's margin.
+QRectF captionSafeArea(const QString &format, QSizeF frame);
 
 struct Clip {
     int id = 0;
@@ -202,7 +215,10 @@ struct Clip {
     // Rendered Medium, 2 Rendered High (grains lined up with the sound);
     // algorithm 0 Polyphonic (music), 1 Monophonic (a single voice).
     int stretchQuality = 0;
-    int stretchMode = 0; // 0 Polyphonic, 1 Monophonic, 2 Percussive (keeps transients)
+    int stretchMode = 0; // 0 Polyphonic, 1 Monophonic, 2 Percussive (keeps transients), 3 Automatic (by soundType)
+    // The algorithm stretchMode stands for: Automatic picks Monophonic for
+    // dialogue and Polyphonic for the rest (Audio Auto-Tagging's types).
+    int stretchAlgorithm() const { return stretchMode == 3 ? (soundType == QLatin1String("dialogue") ? 1 : 0) : stretchMode; }
     QString soundType;          // Essential Sound: dialogue, music, sfx, ambience, or empty
     bool ignoreTranscript = false; // left out of the sequence's transcript (Text panel, captions)
     int channels = 0;           // 0 stereo, 1 left only, 2 right only, 3 mono mix, 4 swapped, PickChannel + n source channel n alone
@@ -390,6 +406,9 @@ struct TimelineState {
     bool setCaption(int id, qint64 start, qint64 duration, const QString &text);
     bool removeCaption(int id);
     const Caption *captionAt(qint64 frame) const;
+    // What the Program Monitor draws at `frame`: the active track's caption
+    // first, then one from each other shown track, in track order.
+    QVector<const Caption *> captionsShownAt(qint64 frame) const;
     // SubRip: "1\n00:00:01,000 --> 00:00:03,500\nText\n\n".
     QString toSrt() const;
     // Returns how many captions it read. With a window, only captions inside

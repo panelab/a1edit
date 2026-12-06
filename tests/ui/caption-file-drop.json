@@ -1,0 +1,11 @@
+[
+ {"wait": 800},
+ {"eval": "const C = Ui.transitionClipboard = {}; const a = timeline.addCaption(0, 30, 'One'); const b = timeline.addCaption(60, 30, 'Two'); const dir = mediaPool.paths()[0].replace(/\\/[^\\/]*$/, ''); C.path = dir + '/drop.srt'; C.ok = timeline.exportSrt(C.path); timeline.removeCaption(a); timeline.removeCaption(b); true"},
+ {"check": "Ui.transitionClipboard.ok && timeline.captions.length === 0", "note": "a caption file to drop"},
+ {"eval": "timelinePanel.dropFiles(['file://' + Ui.transitionClipboard.path], timelinePanel.ppf * 300, 30, false); true"},
+ {"wait": 300},
+ {"check": "timeline.captions.length === 2", "note": "a caption file dropped on the timeline imports its captions"},
+ {"check": "timeline.captions[0].start === 300 && timeline.captions[1].start === 360", "note": "the first at the drop, the rest keeping their spacing"},
+ {"check": "!mediaPool.paths().some(p => p.endsWith('drop.srt'))", "note": "and isn't imported as media"},
+ {"quit": 0}
+]

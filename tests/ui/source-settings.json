@@ -13,6 +13,10 @@
  { "check": "mediaPool.detectedLog('$SCRIPT_DIR/fixtures/slog3-grey.mp4') === 3 && mediaPool.colorOverride('$SCRIPT_DIR/fixtures/slog3-grey.mp4') === 0", "note": "the dialog sees what was detected and what was chosen" },
  { "eval": "timeline.selectAll(); Ui.activePanel = 'timeline'; commands.run('clip.sourceSettings'); sourceSettingsDialog.visible" },
  { "check": "sourceSettingsDialog.visible && sourceSettingsDialog.paths.length === 1", "note": "Clip > Source Settings opens for the selected clip's file" },
+ { "check": "sourceSettingsDialog.choices.length === 29 && ['ACEScct', 'ARRI LogC4 / Wide Gamut 4', 'Canon Log3 / Cinema Gamut', 'DJI D-Log / D-Gamut', 'RED Log3G10 / Wide Gamut', 'S-Log2 / S-Gamut', 'Rec. 601 PAL', 'Rec. 2100 PQ (Scene)', 'sRGB', 'P3-D65 PQ', \"DCDM X'Y'Z'\"].every(n => sourceSettingsDialog.choices.some(c => mediaPool.logName(c) === n))", "note": "the override menu lists Premiere's input color spaces" },
+ { "eval": "mediaPool.setColorOverride(['$SCRIPT_DIR/fixtures/slog3-grey.mp4'], 8); program.seek(8)" },
+ { "wait": 800 },
+ { "check": "Math.abs(ScopeSource.colorAt(0.5, 0.5).r - Ui.transitionClipboard.raw) > 0.03 && ScopeSource.colorAt(0.5, 0.5).r > 0.05", "note": "an ACEScct override converts the picture" },
  { "eval": "sourceSettingsDialog.close(); mediaPool.setColorOverride(['$SCRIPT_DIR/fixtures/slog3-grey.mp4'], -1); project.setSettings({ colorManageLogRaw: false }); ScopeSource.watch(false)" },
  { "quit": 0 }
 ]

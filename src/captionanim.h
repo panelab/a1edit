@@ -19,7 +19,9 @@ namespace captionanim {
 bool animated(const Caption &caption, const CaptionStyle &style);
 
 // The caption as it looks `frame` frames after it starts.
-QImage render(const Caption &caption, const CaptionStyle &style, qint64 frame, double fps, QSize size);
+// `safe` (fractions of the frame) is the track standard's caption area,
+// when it has one (captionSafeArea).
+QImage render(const Caption &caption, const CaptionStyle &style, qint64 frame, double fps, QSize size, QRectF safe = {});
 
 // Where captions may go: the whole frame inset by the style's margin, or
 // for a vertical (9x16) frame the area the TikTok, Reels and Shorts
@@ -57,6 +59,11 @@ CaptionStyle preset(const QString &name);
 // caption style named `name` (the track takes it) and shows captions;
 // returns how many.
 int install(TimelineState &state, const QVector<Caption> &made, CaptionStyle style, const QString &name);
+
+// The caption's text as its style shows it (upper case, keyword emoji
+// after their words, its lines), with `emphasis` getting the indexes of the
+// emphasized words (split at spaces and line breaks), for sidecar export.
+QString styledText(const Caption &caption, const CaptionStyle &style, QVector<int> *emphasis);
 
 // Whether a word is emphasized by the style, and its emoji if any.
 bool emphasized(const CaptionStyle &style, const QString &word, bool longestInCaption, QString *emoji = nullptr);

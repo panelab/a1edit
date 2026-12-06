@@ -391,6 +391,30 @@ const Caption *TimelineState::captionAt(qint64 frame) const
     return nullptr;
 }
 
+QVector<const Caption *> TimelineState::captionsShownAt(qint64 frame) const
+{
+    QVector<const Caption *> out;
+    if (const Caption *active = captionAt(frame))
+        out.append(active);
+    QVector<const Caption *> others(captionTracks.size(), nullptr);
+    bool any = false;
+    for (int t = 0; t < captionTracks.size(); ++t)
+        any = any || (t != activeCaptionTrack && captionTracks[t].shown);
+    if (!any)
+        return out;
+    // Captions are in time order: stop at the first that starts later.
+    for (const Caption &c : captions) {
+        if (c.start > frame)
+            break;
+        if (c.track != activeCaptionTrack && c.track >= 0 && c.track < others.size() && captionTracks[c.track].shown && frame < c.end() && !others[c.track])
+            others[c.track] = &c;
+    }
+    for (const Caption *c : others)
+        if (c)
+            out.append(c);
+    return out;
+}
+
 QString TimelineState::toSrt() const
 {
     auto stamp = [this](qint64 frame) {
@@ -2266,7 +2290,7 @@ bool TimelineState::setClipValue(int id, const QString &key, const QVariant &val
     else if (key == "stretchQuality")
         clip->stretchQuality = std::clamp(value.toInt(), 0, 2);
     else if (key == "stretchMode")
-        clip->stretchMode = std::clamp(value.toInt(), 0, 2);
+        clip->stretchMode = std::clamp(value.toInt(), 0, 3);
     else if (key == "ignoreTranscript")
         clip->ignoreTranscript = value.toBool();
     else if (key == "soundType")
@@ -2753,7 +2777,7 @@ TimelineState TimelineState::fromJson(const QJsonObject &json, QString *error)
         clip.tailSec = object.value("tailSec").toDouble(-1);
         clip.maintainPitch = object.value("maintainPitch").toBool();
         clip.stretchQuality = std::clamp(object.value("stretchQuality").toInt(), 0, 2);
-        clip.stretchMode = std::clamp(object.value("stretchMode").toInt(), 0, 2);
+        clip.stretchMode = std::clamp(object.value("stretchMode").toInt(), 0, 3);
         clip.soundType = object.value("soundType").toString();
         clip.ignoreTranscript = object.value("ignoreTranscript").toBool();
         clip.item = object.value("item").toObject().toVariantMap();

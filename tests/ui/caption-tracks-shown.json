@@ -1,0 +1,17 @@
+[
+ {"wait": 800},
+ {"eval": "const C = Ui.transitionClipboard = { find: function f(o, n) { if (!o) return null; if (o.objectName === n) return o; for (const c of Array.from(o.data || o.children || [])) { const r = f(c, n); if (r) return r } return null } }; timeline.addCaption(0, 60, 'Hello'); timeline.addCaptionTrack('French'); timeline.addCaption(0, 60, 'Bonjour'); C.button = C.find(timelinePanel, 'captionOptionsButton'); C.menu = Array.from(C.button.data).find(o => o.itemAt !== undefined); C.item = (n) => { for (let i = 0; i < C.menu.count; ++i) { const it = C.menu.itemAt(i); if (it && it.objectName === n) return it } return null }; true"},
+ {"eval": "Ui.transitionClipboard.button.clicked(); true"},
+ {"wait": 300},
+ {"check": "!!Ui.transitionClipboard.item('captionTrackShown0') && !Ui.transitionClipboard.item('captionTrackShown1').enabled", "note": "each caption track has an eye in Caption Track Options; the active one is always shown"},
+ {"eval": "const it = Ui.transitionClipboard.item('captionTrackShown0'); it.toggle(); it.triggered(); true"},
+ {"wait": 300},
+ {"check": "timeline.captionTracks[0].shown && timeline.captionTracks[1].shown", "note": "turning one on shows it with the active track"},
+ {"eval": "Ui.transitionClipboard.menu.close(); const id = timeline.newCaptionStyle('Big', { size: 9 }); timeline.setCaptionTrackStyle(1, id); Ui.transitionClipboard.style = id; true"},
+ {"eval": "Ui.showPanel('text'); textPanel.tab = 1; true"},
+ {"wait": 500},
+ {"eval": "const b = Ui.transitionClipboard.find(textPanel, 'styleAllTracks'); b.parent.parent.expanded = true; b.clicked(); true"},
+ {"wait": 300},
+ {"check": "timeline.captionTracks.every(t => t.style === Ui.transitionClipboard.style)", "note": "the Track Style goes on every caption track"},
+ {"quit": 0}
+]

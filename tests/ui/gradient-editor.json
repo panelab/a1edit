@@ -1,0 +1,17 @@
+[
+ {"wait": 800},
+ {"eval": "win.switchWorkspace('editing'); Ui.showPanel('effectControls'); const id = timeline.addTitle(10, 'Hello', 60); program.seek(20); timeline.selectIds([id]); const fx = timeline.clip(id).effects.find(e => e.type === 'text').index; timeline.setString(id, fx, 'fillType', 'Linear Gradient'); Ui.transitionClipboard = { id: id, fx: fx, find: function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible !== false) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], Array.from(o.children || [])); for (const c of kids) { const r = f(c, n); if (r) return r } return null }, stops: () => (timeline.clip(id).effects.find(e => e.index === fx).strings.find(s => s.key === 'gradientStops') || {}).value || '' }; true"},
+ {"wait": 600},
+ {"check": "!!Ui.transitionClipboard.find(effectControlsPanel, 'ecGradient')", "note": "a text layer's Effect Controls has the gradient editor"},
+ {"check": "!!Ui.transitionClipboard.find(effectControlsPanel, 'ecGradientStop0') && !!Ui.transitionClipboard.find(effectControlsPanel, 'ecGradientStop1')", "note": "starting from the Fill and Gradient End colors"},
+ {"eval": "const g = Ui.transitionClipboard.find(effectControlsPanel, 'ecGradient'); g.addAt(0.5); true"},
+ {"wait": 300},
+ {"check": "Ui.transitionClipboard.stops().split(';').length === 3", "note": "clicking the bar adds a stop"},
+ {"eval": "const g = Ui.transitionClipboard.find(effectControlsPanel, 'ecGradient'); g.picked = 1; Ui.transitionClipboard.find(effectControlsPanel, 'ecGradientOpacity').edited(25); true"},
+ {"wait": 300},
+ {"check": "/^0\\.5:#40/.test(Ui.transitionClipboard.stops().split(';')[1])", "note": "the picked stop takes its own opacity"},
+ {"eval": "Ui.transitionClipboard.find(effectControlsPanel, 'ecGradientRemove').clicked(); true"},
+ {"wait": 300},
+ {"check": "Ui.transitionClipboard.stops().split(';').length === 2", "note": "and a stop can be deleted"},
+ {"quit": 0}
+]

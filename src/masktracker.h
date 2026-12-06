@@ -16,6 +16,15 @@
 namespace masktrack {
 
 enum Method { Location = 0, LocationScale = 1, LocationScaleRotation = 2 };
+// Premiere 26's independent check boxes: any mix of Position, Scale and
+// Rotation. A method is one of the three above, or kFlagged | flags.
+enum Track { TrackPosition = 1, TrackScale = 2, TrackRotation = 4 };
+constexpr int kFlagged = 8;
+// What a method tracks, as Track bits (never 0).
+int flagsOf(int method);
+// The method for a set of Track bits: the plain method when there is one.
+int methodOf(int flags);
+bool validMethod(int method);
 
 struct Mask {
     double x = 0.5, y = 0.5;          // center, fractions of the layer

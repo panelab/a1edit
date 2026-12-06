@@ -4,6 +4,7 @@
 #include "sequenceindex.h"
 
 #include <QAbstractListModel>
+#include <QColor>
 #include <QJsonArray>
 #include <QElapsedTimer>
 #include <QUndoStack>
@@ -168,7 +169,9 @@ public:
     Q_INVOKABLE int addCaption(qint64 start, qint64 duration, const QString &text);
     Q_INVOKABLE bool setCaption(int id, qint64 start, qint64 duration, const QString &text);
     Q_INVOKABLE bool removeCaption(int id);
-    Q_INVOKABLE int importSrt(const QString &path);
+    // `at` >= 0 (a caption file dropped on the timeline): the first caption
+    // starts there and the rest keep their spacing.
+    Q_INVOKABLE int importSrt(const QString &path, qint64 at = -1);
     // Media > Include captions on import: where a placed file's own captions
     // come from (SubRip text, or empty). Set by main.
     static std::function<QString(const QString &)> &captionSource();
@@ -180,6 +183,36 @@ public:
     // reaches; returns how many.
     Q_INVOKABLE int addClipCaptions(int id, const QString &srt, const QString &kind = QString());
     Q_INVOKABLE bool exportSrt(const QString &path) const;
+    // Text panel caption edits (Premiere's Captions tab menu), one undo
+    // step each, on the active caption track:
+    // Split Caption at `frame`: two captions, the words shared out by time.
+    // Returns the new (second) caption's id, 0 when nothing is under it.
+    Q_INVOKABLE int splitCaption(int id, qint64 frame);
+    // Merge Captions: the picked ones become one, from the first's start to
+    // the last's end, their text joined. Returns the kept id.
+    Q_INVOKABLE int mergeCaptions(const QVariantList &ids);
+    // Shifts these captions (all of the active track when empty) by
+    // `frames`, never before 0. Returns how many moved.
+    Q_INVOKABLE int shiftCaptions(const QVariantList &ids, qint64 frames);
+    // Find and replace in caption text: every match of `find` on the
+    // active track (caseSensitive, wholeWord), or only `ids` when given.
+    // Returns how many were replaced; an empty `replace` deletes.
+    Q_INVOKABLE int replaceInCaptions(const QString &find, const QString &replace, bool caseSensitive = false, bool wholeWord = false,
+                                      const QVariantList &ids = {});
+    // How many matches replaceInCaptions would change.
+    Q_INVOKABLE int countInCaptions(const QString &find, bool caseSensitive = false, bool wholeWord = false) const;
+    // Export Captions as plain text ("txt": each caption on its own lines,
+    // `timecodes` adds its times) or "csv" (Start, End, Duration, Text).
+    // The Text panel's Graphics tab: every text layer on the sequence in
+    // time order ({key "id:index", id, index, start, timecode, track,
+    // clipName, text}), and find and replace across them all
+    // (one undo step).
+    Q_INVOKABLE QVariantList graphicTexts() const;
+    Q_INVOKABLE int countInGraphics(const QString &find, bool caseSensitive = false, bool wholeWord = false) const;
+    Q_INVOKABLE int replaceInGraphics(const QString &find, const QString &replace, bool caseSensitive = false, bool wholeWord = false);
+    Q_INVOKABLE bool exportCaptionsText(const QString &path, const QString &format, bool timecodes = false) const;
+    // The same text, for the tests and the agent.
+    QString captionsText(const QString &format, bool timecodes = false) const;
     // File > Export > EDL ("edl"), Final Cut Pro XML ("xml") or Markers
     // ("markers", CSV or HTML by the file's extension) for the open sequence.
     Q_INVOKABLE bool exportInterchange(const QString &kind, const QString &path) const;
@@ -249,6 +282,18 @@ public:
     // Make Subsequence (Shift+U): the selected clips copied into a new
     // sequence; the open one doesn't change.
     Q_INVOKABLE int makeSubsequence();
+    // Paper Edit's Create Sequence: the stretches of this sequence in
+    // `ranges` ([[start, end]...] or [{start, end}...] frames, in the order
+    // given) laid end to end in a new sequence, every track's clips cut at
+    // the edges; this one doesn't change. The new sequence's id, or 0.
+    Q_INVOKABLE int sequenceFromRanges(const QVariantList &ranges, const QString &name = QString());
+    // Text-based editing's Copy and Paste: the clips under `ranges` (every
+    // track, cut at the edges) kept, then pasted at `frame` as a ripple
+    // insert on every track, one undo step. Copy returns how many pieces.
+    Q_INVOKABLE int copySequenceRanges(const QVariantList &ranges);
+    Q_INVOKABLE bool pasteSequenceRanges(qint64 frame);
+    Q_PROPERTY(bool hasRangeClipboard READ hasRangeClipboard NOTIFY rangeClipboardChanged)
+    bool hasRangeClipboard() const { return !m_rangeClipboard.isEmpty(); }
     // Clip > Video Options. Add Frame Hold turns the video from the playhead
     // on into a hold of that frame; Insert Frame Hold Segment opens a gap
     // (two seconds unless told) holding it; Set to Frame Size scales the
@@ -433,6 +478,12 @@ public:
     // for transitions) at `size`: thread-safe, for image://fxpreview.
     static QImage builtInPreview(const QString &type, bool transition, double at, QSize size);
     Q_INVOKABLE bool setSpeed(const QVariantList &ids, double speed, bool reverse, bool ripple);
+    // Speed/Duration's Pitch (Premiere 27): the audio of these clips (and
+    // the audio linked to them) shifted by `semitones` through a Pitch
+    // Shifter, added when missing and taken off at 0; one undo step.
+    Q_INVOKABLE bool setClipPitch(const QVariantList &ids, double semitones);
+    // The pitch shift the first of these clips' audio has, in semitones.
+    Q_INVOKABLE double clipPitch(const QVariantList &ids) const;
     Q_INVOKABLE bool setClipValue(const QVariantList &ids, const QString &key, const QVariant &value);
     Q_INVOKABLE bool setLinked(bool linked);
     Q_INVOKABLE bool setTrackFlag(int track, const QString &flag, const QVariant &value);
@@ -769,6 +820,22 @@ public:
     // A new mask of `shape` in the effect's first free mask (Premiere's mask
     // buttons add one); returns its number, or 0 when all are taken.
     Q_INVOKABLE int addMask(int id, qint64 frame, int shape, int effect = -1);
+    // Clip-level adjustment (Premiere 26, after tracking): each value in
+    // `values` as setParams would set it at `frame`, but an animated one
+    // moves all its keys by the same amount, so a tracked mask shifts,
+    // grows or turns as a whole. Not animated: set as usual.
+    Q_INVOKABLE bool offsetParams(int id, int index, const QVariantMap &values, qint64 frame, const QString &undoText = {});
+    // Unassigned masks (Premiere 26): the clip's Masks holder, where masks
+    // drawn with no effect picked wait until assigned; -1 when it has none.
+    Q_INVOKABLE int unassignedMasks(int id) const;
+    // True when effect `effect` of clip `id` takes masks.
+    Q_INVOKABLE bool effectTakesMasks(int id, int effect) const;
+    // The toolbar mask tools: a new mask on effect `effect` (an index, or
+    // -2 for an unassigned mask, the Masks holder added in the same undo
+    // step), of `shape` (1 ellipse, 2 rectangle; 0 only finds the slot,
+    // for the Pen to draw into) in `box` {x, y, width, height} (mask
+    // percentages: center and size). {effect, slot}, or {} when full.
+    Q_INVOKABLE QVariantMap drawMask(int id, int effect, qint64 frame, int shape, const QVariantMap &box = {});
     // The masks with a shape, by number ([1, 3] when (2) was deleted).
     Q_INVOKABLE QVariantList masksOf(int id, int effect = -1) const;
     // The mask's name: its own, or "Mask (n)".
@@ -787,7 +854,20 @@ public:
     // as a new mask on any masked effect.
     Q_INVOKABLE bool copyMask(int id, int effect, int mask);
     Q_INVOKABLE int pasteMask(int id, int effect);
+    // Moves mask `mask` of effect `effect` to effect `toEffect` of the same
+    // clip (Premiere 26's Assign to Effect, or a mask card dragged onto an
+    // effect), one undo step: {effect, slot} where it landed, or {} when
+    // the target takes no masks or has no room.
+    Q_INVOKABLE QVariantMap moveMask(int id, int effect, int mask, int toEffect);
+    // The mask card's Assign to Opacity and Assign to Blur: "opacity" or
+    // "blur" (a Gaussian Blur added for it when the clip has none), or an
+    // effect index. As moveMask.
+    Q_INVOKABLE QVariantMap assignMask(int id, int effect, int mask, const QVariant &target);
     Q_INVOKABLE bool hasCopiedMask() const { return !m_maskClipParams.isEmpty(); }
+    // Edit > Paste Mask: the copied mask onto each video clip in `ids`, on
+    // the same kind of effect when the clip has it, else unassigned (the
+    // Masks holder, added when needed). One undo step; how many took it.
+    Q_INVOKABLE int pasteMaskOnClips(const QVariantList &ids);
     // The clip the tool works on at `frame`: a selected video clip there,
     // else the topmost one. 0 if none.
     Q_INVOKABLE int objectMaskTarget(qint64 frame) const;
@@ -860,19 +940,32 @@ public:
     // when the key changed, so a drag on a value it doesn't show (Lumetri)
     // costs it a few bytes instead of the whole clip, twice, as JSON.
     Q_INVOKABLE QString propertiesKey(const QVariantList &ids, qint64 frame) const;
+    // Properties' mask cards (Premiere 26): every mask on clip `id`, on any
+    // effect or unassigned, with its values at `frame`: {effect, slot,
+    // name, effectName, unassigned, shape, feather, opacity, expansion,
+    // blend, invert, tracked}.
+    Q_INVOKABLE QVariantList maskCards(int id, qint64 frame) const;
     // Sets one of them on every clip in `ids`, as one undo step.
     Q_INVOKABLE bool setSharedProperty(const QVariantList &ids, const QString &type, const QString &key, double value, qint64 frame);
     Q_INVOKABLE bool resetSharedProperties(const QVariantList &ids, const QString &type);
+    // The Properties panel's keyframe button: animation of `key` on or off
+    // for every clip in `ids` (on keys the value at `frame`), one undo step.
+    Q_INVOKABLE bool setSharedAnimated(const QVariantList &ids, const QString &type, const QString &key, bool animated, qint64 frame);
     Q_INVOKABLE bool setSharedEffectEnabled(const QVariantList &ids, const QString &type, bool enabled);
+    // Properties' White Balance Selector: sets the selected clips' Color
+    // Mode Temperature and Tint so the picked color reads neutral, one undo step.
+    Q_INVOKABLE bool whiteBalanceColorMode(const QVariantList &ids, const QColor &picked, qint64 frame);
     // Lumetri's Apply Match: the color wheels that bring clip `id` at
     // `frame` to the look of the reference frame saved at `referencePath`
     // (colormatch.h); with `faces`, skin tones lead.
     Q_INVOKABLE QVariantMap matchColor(int id, qint64 frame, const QString &referencePath, bool faces);
     // Mask Path tracking on clip `id`'s opacity mask from `frame`: one frame
-    // or on to the clip's edge (`all`), forward (direction 1) or backward
-    // (-1), by method 0 Location, 1 Location and Scale, 2 Location, Scale
-    // and Rotation. Runs in the background and keys the mask's center (and
-    // size and rotation) on every frame in one undo step.
+    // or on to the clip's edge (`all`), forward (direction 1), backward
+    // (-1) or both (0: back to the start, then on to the end), by method 0
+    // Location, 1 Location and Scale, 2 Location, Scale and Rotation, or
+    // masktrack::kFlagged | any mix of Position, Scale and Rotation bits.
+    // Runs in the background and keys what it tracks on every frame in one
+    // undo step.
     Q_INVOKABLE bool trackMask(int id, qint64 frame, int direction, bool all, int method, int effect = -1, int mask = 1);
     Q_INVOKABLE void cancelMaskTracking() { *m_maskCancel = true; }
     bool maskTracking() const { return m_maskTracking; }
@@ -902,7 +995,8 @@ public:
     // from the clip's end, and anything else from its start.
     Q_INVOKABLE bool applyEffects(const QVariantList &ids, const QJsonArray &effects, const QString &label,
                                   const QString &anchor = {}, double span = 0);
-    Q_INVOKABLE int addGraphic(const QJsonArray &layers, qint64 frame, qint64 frames, const QString &name);
+    // `item`: values for the clip's item map (a template's name, "template").
+    Q_INVOKABLE int addGraphic(const QJsonArray &layers, qint64 frame, qint64 frames, const QString &name, const QVariantMap &item = {});
     Q_INVOKABLE bool addLayer(int id, const QString &type);
     Q_INVOKABLE qint64 nextKey(int id, qint64 frame, bool forward) const;
     // `fromFrame`/`toFrame` are sequence frames (keys sit on source time).
@@ -935,6 +1029,10 @@ public:
     Q_INVOKABLE bool syncTextStyle(int id, int index);
     Q_INVOKABLE bool renameTextStyle(int styleId, const QString &name);
     Q_INVOKABLE bool deleteTextStyle(int styleId);
+    // A style from another project (Local Styles): this project's style of
+    // that name when it has the same look, else a new one (a name already
+    // taken gets a number). Returns its id, 0 on failure. One undo step.
+    int importTextStyle(const QString &name, const Effect &look);
     // Whether a linked layer still looks like its style.
     Q_INVOKABLE bool textStyleMatches(int id, int index) const;
     // Responsive Design - Position: pin a graphic's layer to the video frame
@@ -967,6 +1065,35 @@ public:
     // layer to the video frame, several to their combined box) and
     // "distributeH", "distributeV" (three or more, even gaps).
     Q_INVOKABLE bool alignLayers(int id, const QVariantList &indexes, const QString &how, qint64 frame);
+    // A credit roll's speed in sequence pixels a second (its distance over
+    // the time between preroll and postroll), 0 without a roll; setting it
+    // changes the graphic's length.
+    Q_INVOKABLE double rollSpeed(int id) const;
+    // A credit roll's travel for the Program Monitor's Document View
+    // scroll bar: {start, end} (sequence frames between preroll and
+    // postroll) and, with `measure`, `view`: the share of the whole roll
+    // one frame shows (0..1). Measuring lays the text out (about 11 ms for
+    // 200 lines), so the bar asks for it only when the pointer reaches it.
+    // Empty without a roll.
+    Q_INVOKABLE QVariantMap rollRange(int id, bool measure = false) const;
+    // Data-driven graphics (datatemplate.h). A spreadsheet's header, column
+    // types and rows: {columns, types, rows, error}.
+    Q_INVOKABLE QVariantMap readDataTable(const QString &path) const;
+    // The graphic's fields [{name, kind, value, column}]: `column` is the
+    // spreadsheet column linked to it, empty when it's free to edit.
+    Q_INVOKABLE QVariantList templateFields(int id) const;
+    Q_INVOKABLE bool setTemplateField(int id, const QString &field, const QString &value);
+    // Links a spreadsheet: row `row` fills the fields its columns map to
+    // (`mapping` field -> column, else columns named like the fields); an
+    // empty path unlinks. One undo step.
+    Q_INVOKABLE bool linkDataTable(int id, const QString &path, int row, const QVariantMap &mapping = {});
+    // One copy of the graphic per row after it on its track, each filled
+    // from its row; returns how many. One undo step.
+    Q_INVOKABLE int graphicsFromDataTable(int id, const QString &path, const QVariantMap &mapping = {});
+    // A bar or line chart from a label column and a number column, as a new
+    // graphic at `frame`; returns its id.
+    Q_INVOKABLE int addDataChart(const QString &path, int labelColumn, int valueColumn, bool line, qint64 frame);
+    Q_INVOKABLE bool setRollSpeed(int id, double pixelsPerSecond);
     Q_INVOKABLE QStringList fontsInUse() const;
     // Replace Fonts in Projects: every text layer and caption style using
     // `from`, in every sequence, as one undo step. Returns how many.
@@ -998,6 +1125,10 @@ public:
     Q_INVOKABLE bool updateCaptionStyle(int id, const QVariantMap &values);
     Q_INVOKABLE bool deleteCaptionStyle(int id);
     Q_INVOKABLE bool setCaptionTrackStyle(int index, int styleId);
+    // A caption track's eye: drawn with the active one (several languages at once).
+    Q_INVOKABLE bool setCaptionTrackShown(int index, bool shown);
+    // Track Style > Apply to Every Track: one style for all caption tracks.
+    Q_INVOKABLE bool setStyleOnAllCaptionTracks(int styleId);
     Q_INVOKABLE bool setCaptionsStyle(const QVariantList &ids, int styleId); // 0: back to the track's
     Q_INVOKABLE QVariantMap captionStyleOf(int captionId) const;
     // Upgrade Caption to Graphic: each caption becomes a title clip styled
@@ -1133,6 +1264,10 @@ public:
     // Every transition, in the Effects panel's order: {type, name, video,
     // category, listed}. Lighter than effectCatalog() for name lookups.
     Q_INVOKABLE QVariantList transitionCatalog() const;
+    // Color Management's list of video effects and how each handles the
+    // color space: {type, name, level ("partial" or "none"), note, used}
+    // (`used`: how many clips in this sequence have it); aware ones first.
+    Q_INVOKABLE QVariantList colorAwareEffects() const;
     // Audio Plug-in Manager: scans the plug-in folders (`extra` first) for
     // LADSPA plug-ins and adds new ones to the catalog; returns how many
     // were new. audioPlugins lists every one found: {type, name, maker, file, channels}.
@@ -1171,6 +1306,7 @@ public:
 
 signals:
     void remixFinished(bool ok, int variations);
+    void rangeClipboardChanged();
     // Each fires only when its value moved (checkProperties(), after
     // changed()), so bindings on them skip the edits that leave them be.
     void audioUnitsChanged();
@@ -1253,6 +1389,8 @@ private:
     QVector<SequenceEntry> m_sequences; // the active one's state lives in m_state
     QList<int> m_open;
     int m_active = 1;
+    QVector<Clip> m_rangeClipboard; // copied transcript text's clips, from 0
+    qint64 m_rangeClipboardLength = 0;
     int m_nextSequence = 2;
     TimelineState m_state;
     // Roles that depend on other clips (neighbours, through edits, sync,
@@ -1324,5 +1462,6 @@ private:
     std::shared_ptr<std::atomic<bool>> m_maskCancel = std::make_shared<std::atomic<bool>>(false);
     // Copy on a mask's heading: its values and strings by suffix ("Shape", "X"...).
     QMap<QString, Param> m_maskClipParams;
+    QString m_maskClipType; // the effect the copied mask came from
     QVariantMap m_maskClipStrings;
 };

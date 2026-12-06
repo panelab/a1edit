@@ -507,170 +507,170 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 
 *Source: Adobe "Color Management options", "Customize color setup presets", "Tone mapping in Premiere"*
 
-- [ ] 392. Input color space: **ACEScct**
-- [ ] 393. Input color space: Leica L-Log / Rec. 2020
-- [ ] 394. Input color space: ARRI LogC4 / Wide Gamut 4
-- [ ] 395. Input color space: Canon Log / Cinema Gamut
-- [ ] 396. Input color space: Canon Log2 / Cinema Gamut
-- [ ] 397. Input color space: Canon Log3 / Cinema Gamut
-- [ ] 398. Input color space: DJI D-Log / D-Gamut
-- [ ] 399. Input color space: Red Log3G10 / Wide Gamut
-- [ ] 400. Input color space: Sony S-Log / S-Gamut
-- [ ] 401. Input color space: Sony S-Log2 / S-Gamut
-- [ ] 402. Input color space: Sony S-Log3 / S-Gamut3 (the non-Cine gamut)
-- [ ] 403. Input color space: Fuji F-Log on a Rec. 2020 gamut (Premiere's naming) as well as F-Gamut
-- [ ] 404. Input color space: DCDM X'Y'Z'
-- [ ] 405. Input color space: P3-D65 HLG
-- [ ] 406. Input color space: P3-D65 PQ
-- [ ] 407. Standard color spaces: Rec. 601 NTSC and Rec. 601 PAL as separate choices
-- [ ] 408. Scene-referred variants: Rec. 709 (Scene), Rec. 2020 (Scene), Rec. 2100 HLG (Scene), Rec. 2100 PQ (Scene)
-- [ ] 409. sRGB as an override color space
-- [ ] 410. Camera raw color management for ProRes RAW, ARRI, Canon, RED and Sony raw
+- [x] 392. Input color space: **ACEScct** — *(A1Edit: Source Settings / Color Management override; ACES CCT curve and AP1 gamut on CPU and GPU)*
+- [x] 393. Input color space: Leica L-Log / Rec. 2020 — *(A1Edit: L-Log curve on a Rec. 2020 gamut)*
+- [x] 394. Input color space: ARRI LogC4 / Wide Gamut 4 — *(A1Edit: LogC4 curve and AWG4 gamut)*
+- [x] 395. Input color space: Canon Log / Cinema Gamut — *(A1Edit: Canon Log, Cinema Gamut)*
+- [x] 396. Input color space: Canon Log2 / Cinema Gamut — *(A1Edit: Canon Log2, Cinema Gamut)*
+- [x] 397. Input color space: Canon Log3 / Cinema Gamut — *(A1Edit: Canon Log3, Cinema Gamut)*
+- [x] 398. Input color space: DJI D-Log / D-Gamut — *(A1Edit: D-Log, D-Gamut)*
+- [x] 399. Input color space: Red Log3G10 / Wide Gamut — *(A1Edit: Log3G10, REDWideGamutRGB)*
+- [x] 400. Input color space: Sony S-Log / S-Gamut — *(A1Edit: S-Log, S-Gamut)*
+- [x] 401. Input color space: Sony S-Log2 / S-Gamut — *(A1Edit: S-Log2, S-Gamut)*
+- [x] 402. Input color space: Sony S-Log3 / S-Gamut3 (the non-Cine gamut) — *(A1Edit: S-Log3 with S-Gamut3 (not .Cine), told apart in detection too)*
+- [x] 403. Input color space: Fuji F-Log on a Rec. 2020 gamut (Premiere's naming) as well as F-Gamut — *(A1Edit: F-Log on Rec. 2020 beside the F-Gamut choice)*
+- [x] 404. Input color space: DCDM X'Y'Z' — *(A1Edit: DCDM X'Y'Z' (gamma 2.6, 52.37/48 white), clipped as display-referred)*
+- [x] 405. Input color space: P3-D65 HLG — *(A1Edit: P3-D65 HLG with the BT.2100 OOTF)*
+- [x] 406. Input color space: P3-D65 PQ — *(A1Edit: P3-D65 PQ)*
+- [x] 407. Standard color spaces: Rec. 601 NTSC and Rec. 601 PAL as separate choices — *(A1Edit: Rec. 601 NTSC and PAL as separate choices (601 matrix and primaries))*
+- [x] 408. Scene-referred variants: Rec. 709 (Scene), Rec. 2020 (Scene), Rec. 2100 HLG (Scene), Rec. 2100 PQ (Scene) — *(A1Edit: Rec. 709 / 2020 / 2100 HLG / 2100 PQ (Scene): camera curve undone, highlights rolled off)*
+- [x] 409. sRGB as an override color space — *(A1Edit: sRGB override, display-referred)*
+- [-] 410. Camera raw color management for ProRes RAW, ARRI, Canon, RED and Sony raw — *(A1Edit: dropped: camera raw needs the vendors' SDKs (ProRes RAW, ARRIRAW, R3D, Canon and Sony raw); ffmpeg can't decode them, so there's nothing to color manage)*
 - [ ] 411. **Wide Gamut (Tone Mapped)** color setup
 - [ ] 412. Working Color Space choice: Rec. 709, Rec. 2100 PQ, Rec. 2100 HLG, ACEScct
-- [ ] 413. **Output Tone Mapping** with algorithm choice
-- [ ] 414. Tone mapping algorithm: Hue Preservation
-- [ ] 415. Tone mapping algorithm: By Channel
-- [ ] 416. Tone mapping algorithm: Max RGB
+- [~] 413. **Output Tone Mapping** with algorithm choice — *(A1Edit: the algorithm choice is on media tone mapping (Sequence Settings) and on export; no separate sequence Output Tone Mapping stage yet)*
+- [x] 414. Tone mapping algorithm: Hue Preservation — *(A1Edit: Hue Preservation: luminance roll-off, then the least desaturation that fits (CPU and shader))*
+- [x] 415. Tone mapping algorithm: By Channel — *(A1Edit: By Channel: per-channel roll-off)*
+- [x] 416. Tone mapping algorithm: Max RGB — *(A1Edit: Max RGB (the existing neutral curve, renamed as Premiere names it))*
 - [ ] 417. **Apply Inverse Tone Mapping and Gamut Compression** so SDR graphics are not darkened in wide-gamut sequences
 - [ ] 418. **Output Gamut Compression**
-- [ ] 419. **Graphics White Override** per sequence
-- [ ] 420. Color Space Aware Effects setting per sequence ("Same as Project")
-- [ ] 421. List of color-space-aware effects with their awareness level
-- [ ] 422. Save and reuse custom color setup presets
-- [ ] 423. Color setup chosen in the New Sequence dialog's Color Management tab
-- [ ] 424. Turn color management off entirely (passthrough of original values)
+- [x] 419. **Graphics White Override** per sequence — *(A1Edit: Graphics White in Color Management (Sequence) and the New Sequence dialog: Same as Project, 100, 203 or 300 nits; titles and export use it)*
+- [x] 420. Color Space Aware Effects setting per sequence ("Same as Project") — *(A1Edit: Color Space Aware Effects per sequence: Same as Project, On or Off)*
+- [x] 421. List of color-space-aware effects with their awareness level — *(A1Edit: Color Management > Color Space Aware Effects lists each video effect: Lumetri partially aware (Exposure in linear light), the rest not aware, with how many clips use each)*
+- [x] 422. Save and reuse custom color setup presets — *(A1Edit: Color setup presets (color space, tone mapping, graphics white, aware effects) saved in Preferences; apply from the Color Management panel or the New Sequence dialog)*
+- [x] 423. Color setup chosen in the New Sequence dialog's Color Management tab — *(A1Edit: New Sequence and Sequence Settings have a Color Management tab: color setup, graphics white, aware effects, preset)*
+- [x] 424. Turn color management off entirely (passthrough of original values) — *(A1Edit: Project Settings > Color and Color Management > Project: Color Management Off passes every file's values through as they are (Preserve RGB on all of them: no HDR or log conversion, no tone mapping, aware effects off))*
 - [ ] 425. Look LUTs applied in a color-space-aware way
 - [ ] 426. Lumetri working in the sequence working space (Lumetri color space note)
-- [ ] 427. Premiere and After Effects shared color management settings for round trips
+- [-] 427. Premiere and After Effects shared color management settings for round trips — *(A1Edit: dropped: there's no After Effects to share settings with)*
 
 ### P4.2 Masks: tools and drawing (26.0 redesign)
 
 *Source: Adobe "Redesigned Rectangle, Ellipse, and Pen tools", "Modifiers and conditions for masking", "Refining and combining masks"*
 
-- [ ] 428. **Mask tools in the toolbar**: Rectangle Mask, Ellipse Mask, Pen Mask, Object Mask, HSL Mask, Luminance Mask (long-press group)
-- [ ] 429. Draw an **unassigned** mask on a selected clip with no effect selected
-- [ ] 430. Draw an effect mask when an effect is selected in Effect Controls
-- [ ] 431. Ellipse Mask Tool: Shift for a perfect circle
-- [ ] 432. Ellipse masks start in bounding-box mode
-- [ ] 433. Rectangle Mask Tool: Shift for a square
-- [ ] 434. Rectangle masks start with editable corner points
-- [ ] 435. **Rounded corner** control on rectangle and pen masks
-- [ ] 436. Pen Mask Tool: click for corners, click-drag for Bezier, click the first point to close
-- [ ] 437. Pen masks need at least three points
+- [x] 428. **Mask tools in the toolbar**: Rectangle Mask, Ellipse Mask, Pen Mask, Object Mask, HSL Mask, Luminance Mask (long-press group) — *(A1Edit: already in A1Edit: Tools panel mask group (Object, Ellipse, Rectangle, Pen, HSL, Luminance))*
+- [x] 429. Draw an **unassigned** mask on a selected clip with no effect selected — *(A1Edit: with no effect picked in Effect Controls, the mask tools draw an unassigned mask: it waits under a Masks card, changing nothing, until assigned)*
+- [x] 430. Draw an effect mask when an effect is selected in Effect Controls — *(A1Edit: with an effect that takes masks picked in Effect Controls (Opacity, Gaussian Blur, Lumetri...), the toolbar mask tools draw on it)*
+- [x] 431. Ellipse Mask Tool: Shift for a perfect circle — *(A1Edit: already in A1Edit)*
+- [x] 432. Ellipse masks start in bounding-box mode — *(A1Edit: an ellipse mask opens in bounding-box mode; double-click inside for its vertices)*
+- [x] 433. Rectangle Mask Tool: Shift for a square — *(A1Edit: already in A1Edit)*
+- [x] 434. Rectangle masks start with editable corner points — *(A1Edit: rectangles show their four corner points, editable)*
+- [x] 435. **Rounded corner** control on rectangle and pen masks — *(A1Edit: Rounded Corners row on every mask (rectangle and pen/polygon shapes), drawn on both renderers)*
+- [x] 436. Pen Mask Tool: click for corners, click-drag for Bezier, click the first point to close — *(A1Edit: already in A1Edit)*
+- [x] 437. Pen masks need at least three points — *(A1Edit: already in A1Edit)*
 - [ ] 438. Graphics Pen tool can edit mask points too
-- [ ] 439. **Bounding box** on any vector mask: double-click inside to toggle
-- [ ] 440. Bounding box: drag a side to scale on one axis
-- [ ] 441. Bounding box: drag a corner to squash or stretch
-- [ ] 442. Bounding box: scale proportionally from center
-- [ ] 443. Bounding box: rotate by hovering just outside a handle
-- [ ] 444. Shift-drag a mask or points to constrain to horizontal or vertical
-- [ ] 445. Constrained straight lines while drawing
-- [ ] 446. Add an angle point by clicking a segment
-- [ ] 447. Add a Bezier point by click-dragging a segment
-- [ ] 448. Alt/Option-drag to adjust one side of a Bezier handle
-- [ ] 449. Shift to constrain a Bezier handle to 45 degree steps
-- [ ] 450. Click a point to convert between corner and Bezier
-- [ ] 451. Ctrl/Cmd-click to delete a point
-- [ ] 452. Multi-select control points by clicking each
-- [ ] 453. Move the whole shape by dragging inside it
-- [ ] 454. Mask shape values editable both numerically and visually
+- [x] 439. **Bounding box** on any vector mask: double-click inside to toggle — *(A1Edit: double-click inside toggles bounding-box mode on any vector mask)*
+- [x] 440. Bounding box: drag a side to scale on one axis — *(A1Edit: side handles scale one axis)*
+- [x] 441. Bounding box: drag a corner to squash or stretch — *(A1Edit: corner handles squash or stretch)*
+- [x] 442. Bounding box: scale proportionally from center — *(A1Edit: Shift keeps proportions, Alt scales from the center)*
+- [x] 443. Bounding box: rotate by hovering just outside a handle — *(A1Edit: just outside a corner handle rotates)*
+- [x] 444. Shift-drag a mask or points to constrain to horizontal or vertical — *(A1Edit: Shift-drag of a mask, a vertex or several picked vertices locks to horizontal or vertical)*
+- [x] 445. Constrained straight lines while drawing — *(A1Edit: Shift-click while drawing a pen mask: straight segment in 45 degree steps)*
+- [x] 446. Add an angle point by clicking a segment — *(A1Edit: already in A1Edit (Ctrl-click a segment))*
+- [x] 447. Add a Bezier point by click-dragging a segment — *(A1Edit: Ctrl-click-drag on a segment adds a point and pulls its Bezier handles)*
+- [x] 448. Alt/Option-drag to adjust one side of a Bezier handle — *(A1Edit: already in A1Edit)*
+- [x] 449. Shift to constrain a Bezier handle to 45 degree steps — *(A1Edit: already in A1Edit)*
+- [x] 450. Click a point to convert between corner and Bezier — *(A1Edit: already in A1Edit (Alt-click))*
+- [x] 451. Ctrl/Cmd-click to delete a point — *(A1Edit: already in A1Edit)*
+- [x] 452. Multi-select control points by clicking each — *(A1Edit: already in A1Edit)*
+- [x] 453. Move the whole shape by dragging inside it — *(A1Edit: already in A1Edit)*
+- [x] 454. Mask shape values editable both numerically and visually — *(A1Edit: already in A1Edit: Effect Controls rows and Program Monitor handles)*
 
 ### P4.3 Masks: refining, combining and managing
 
-- [ ] 455. **Mask Blend Mode** that combines a mask with the masks above it in the stack
-- [ ] 456. Any number of object and vector masks combined into one
-- [ ] 457. Mask overlay: semi-transparent fill showing the mask inside
-- [ ] 458. Mask overlay display choices
-- [ ] 459. Feather drag handle on vector masks in the Program Monitor
-- [ ] 460. **Assign to Opacity** button on a mask
-- [ ] 461. **Assign to Blur** button on a mask
-- [ ] 462. **Assign to Effect** by menu or by dragging the mask card onto an effect
-- [ ] 463. Assigned masks nest under their effect card
-- [ ] 464. Apply an existing unassigned mask to an effect later
-- [ ] 465. Cut, copy, clear and paste masks
-- [ ] 466. Paste masks onto other clips
-- [ ] 467. Move masks between effects
-- [ ] 468. Drag and drop masks between effects
-- [ ] 469. Mask cards in the Properties panel (Tracker, Sharpness, Feather, Opacity, Expansion, Blend Mode, Inverted)
-- [ ] 470. **Clip-level** mask adjustments after tracking (offset the whole track)
-- [ ] 471. **Frame-level** mask adjustments that add a keyframe on that frame only
+- [x] 455. **Mask Blend Mode** that combines a mask with the masks above it in the stack — *(A1Edit: Mask Blend Mode (Add, Subtract, Intersect, Difference) on each mask, combining with the masks above; GPU and software paths)*
+- [~] 456. Any number of object and vector masks combined into one — *(A1Edit: up to four vector masks per effect combine with blend modes; object masks still apply on their own effect)*
+- [x] 457. Mask overlay: semi-transparent fill showing the mask inside — *(A1Edit: Mask Overlay: Tint Inside)*
+- [x] 458. Mask overlay display choices — *(A1Edit: Program Monitor menu > Mask Overlay: Outline Only, Tint Inside, Darken Outside)*
+- [x] 459. Feather drag handle on vector masks in the Program Monitor — *(A1Edit: already in A1Edit)*
+- [x] 460. **Assign to Opacity** button on a mask — *(A1Edit: mask menu > Assign to Opacity)*
+- [x] 461. **Assign to Blur** button on a mask — *(A1Edit: mask menu > Assign to Blur (adds Gaussian Blur when the clip has none), one undo step)*
+- [x] 462. **Assign to Effect** by menu or by dragging the mask card onto an effect — *(A1Edit: Assign to Effect submenu, or drag the mask heading onto an effect's heading)*
+- [x] 463. Assigned masks nest under their effect card — *(A1Edit: each mask card sits inside its effect's card in Effect Controls; unassigned ones under Masks)*
+- [x] 464. Apply an existing unassigned mask to an effect later — *(A1Edit: an unassigned mask is assigned later from its menu (Assign to Opacity / Blur / Effect) or by dragging it onto an effect; Assign to Effect > Unassigned sends it back)*
+- [x] 465. Cut, copy, clear and paste masks — *(A1Edit: already in A1Edit)*
+- [x] 466. Paste masks onto other clips — *(A1Edit: Edit > Paste Mask (and the clip menu): the copied mask onto every selected clip, on the same effect when it has one, else unassigned; one undo step)*
+- [x] 467. Move masks between effects — *(A1Edit: Assign to Effect moves the mask with all its keys)*
+- [x] 468. Drag and drop masks between effects — *(A1Edit: drag a mask heading onto another effect's heading on the same clip; the mask moves with its keys)*
+- [~] 469. Mask cards in the Properties panel (Tracker, Sharpness, Feather, Opacity, Expansion, Blend Mode, Inverted) — *(A1Edit: Properties' Video tab: a card per mask (on any effect or unassigned) with Tracker (back, both ways, forward), Feather, Opacity, Expansion, Blend Mode and Inverted, foldable, delete; no Sharpness control (A1Edit masks have no separate sharpness))*
+- [x] 470. **Clip-level** mask adjustments after tracking (offset the whole track) — *(A1Edit: Mask Path's Clip toggle: moving, scaling or turning a tracked mask in the Program Monitor shifts every key by the same amount (clamped to range), one undo step)*
+- [x] 471. **Frame-level** mask adjustments that add a keyframe on that frame only — *(A1Edit: Frame (the default): moving a tracked mask keys that frame only, the rest of the track kept)*
 - [ ] 472. Path keyframes on vector masks shown and edited
-- [ ] 473. Mask Transform controls (position, scale, rotation of the whole mask)
-- [ ] 474. Isolated color adjustments with masks in Color Mode (Color Controls panel mask list)
+- [x] 473. Mask Transform controls (position, scale, rotation of the whole mask) — *(A1Edit: Mask Center, Width/Height and Rotation move, scale and turn the whole mask (its points are relative to that box), keyframable)*
+- [x] 474. Isolated color adjustments with masks in Color Mode (Color Controls panel mask list) — *(A1Edit: already in A1Edit: each Color panel Adjustment (Color Mode) takes masks (shape, pen, object, HSL, luminance), listed in the Adjustment chip's Masks menu; the grade applies only inside them)*
 
 ### P4.4 Masks: Object Mask (AI)
 
 *Source: Adobe "Object masking in Premiere"*
 
-- [ ] 475. **Object Mask Tool** hover highlight: detectable objects and people light up before the click (the current tool needs a click and a GrabCut pass)
-- [ ] 476. Hover preview on or off
-- [ ] 477. Select by click, by Rectangle or by Lasso around the object
-- [ ] 478. Rectangle/Lasso dropdown at the bottom of the Program Monitor
-- [ ] 479. Add (+) and subtract (-) buttons; hold Alt/Option to flip between them
-- [ ] 480. Add or remove a section by drawing around it
-- [ ] 481. **Sharp** mode (binary edge)
-- [ ] 482. **Smooth** mode (soft edge for hair, fur and fabric)
-- [ ] 483. Sharpness control for the Smooth mode fringe
-- [ ] 484. Sharpness method S-Curve: Contrast and Midpoint
-- [ ] 485. Sharpness method Levels: Input Black, Input White and Gamma
-- [ ] 486. **Mask Expansion** centered at 0 to grow or shrink the boundary
-- [ ] 487. Object tracking through the clip with an AI tracker
-- [ ] 488. Tracking quality: Faster or Better Quality, set per mask
-- [ ] 489. The chosen tracking quality shown while tracking
-- [ ] 490. Model download on first use with a progress indicator in the Program Monitor
-- [ ] 491. Fallback detection model on older hardware
-- [ ] 492. Object mask data stored in a folder next to the project
-- [ ] 493. Offline object mask prompt on open: Locate, Restore all masks, Not now
-- [ ] 494. "Missing mask data" state in Effect Controls with Locate and Restore
-- [ ] 495. Restore regenerates a mask by replaying its selection, corrections and tracking
-- [ ] 496. Restore shows an estimated time and a progress bar with mask count
-- [ ] 497. Automatic cleanup of unused mask files when the project closes
-- [ ] 498. Notification when mask files go missing while the project is open
-- [ ] 499. Mask quality feedback button
+- [-] 475. **Object Mask Tool** hover highlight: detectable objects and people light up before the click (the current tool needs a click and a GrabCut pass) — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 476. Hover preview on or off — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 477. Select by click, by Rectangle or by Lasso around the object — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 478. Rectangle/Lasso dropdown at the bottom of the Program Monitor — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 479. Add (+) and subtract (-) buttons; hold Alt/Option to flip between them — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 480. Add or remove a section by drawing around it — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 481. **Sharp** mode (binary edge) — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 482. **Smooth** mode (soft edge for hair, fur and fabric) — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 483. Sharpness control for the Smooth mode fringe — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 484. Sharpness method S-Curve: Contrast and Midpoint — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 485. Sharpness method Levels: Input Black, Input White and Gamma — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 486. **Mask Expansion** centered at 0 to grow or shrink the boundary — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 487. Object tracking through the clip with an AI tracker — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 488. Tracking quality: Faster or Better Quality, set per mask — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 489. The chosen tracking quality shown while tracking — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 490. Model download on first use with a progress indicator in the Program Monitor — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 491. Fallback detection model on older hardware — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 492. Object mask data stored in a folder next to the project — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 493. Offline object mask prompt on open: Locate, Restore all masks, Not now — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 494. "Missing mask data" state in Effect Controls with Locate and Restore — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 495. Restore regenerates a mask by replaying its selection, corrections and tracking — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 496. Restore shows an estimated time and a progress bar with mask count — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 497. Automatic cleanup of unused mask files when the project closes — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 498. Notification when mask files go missing while the project is open — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 499. Mask quality feedback button — *(A1Edit: skipped for now (cloud / AI / stock))*
 
 ### P4.5 Masks: tracking and color masks
 
 *Source: Adobe "Mask tracking tools", "Create masks using HSL and Luminance"*
 
 - [ ] 500. **Perspective** tracking for vector masks (signs and screens seen at an angle)
-- [ ] 501. Track any combination of Position, Scale and Rotation (independent check boxes)
-- [ ] 502. Rebuilt vector tracker on classic computer vision
-- [ ] 503. Track bi-directionally button
-- [ ] 504. **HSL Mask Tool**: click a color in the Program Monitor to build a mask
-- [ ] 505. HSL mask refined with Hue, Saturation and Luminance range controls
-- [ ] 506. **Luminance Mask Tool**: click a bright or dark area to build a mask
-- [ ] 507. Luminance mask range control
-- [ ] 508. Invert and combine HSL and luminance masks with other masks
-- [ ] 509. HSL and luminance masks usable in Edit and Color modes
-- [ ] 510. **Generative Remove** (beta): remove a masked object and fill the area
-- [ ] 511. Generative Remove: regenerate or revert a removal
+- [x] 501. Track any combination of Position, Scale and Rotation (independent check boxes) — *(A1Edit: Mask Path wrench menu: Position, Scale and Rotation check boxes in any mix (one stays on), kept per mask; the tracker searches and keys only those)*
+- [x] 502. Rebuilt vector tracker on classic computer vision — *(A1Edit: already in A1Edit: the mask tracker is classic computer vision (mean-removed patch matching, coarse to fine over position, scale and rotation), no AI model)*
+- [x] 503. Track bi-directionally button — *(A1Edit: Track selected mask bi-directionally: back to the clip's start, then on to its end from the playhead, one undo step)*
+- [x] 504. **HSL Mask Tool**: click a color in the Program Monitor to build a mask — *(A1Edit: already in A1Edit (Color mode))*
+- [x] 505. HSL mask refined with Hue, Saturation and Luminance range controls — *(A1Edit: already in A1Edit (Color mode))*
+- [x] 506. **Luminance Mask Tool**: click a bright or dark area to build a mask — *(A1Edit: already in A1Edit (Color mode))*
+- [x] 507. Luminance mask range control — *(A1Edit: already in A1Edit (Color mode))*
+- [x] 508. Invert and combine HSL and luminance masks with other masks — *(A1Edit: already in A1Edit (Color mode))*
+- [~] 509. HSL and luminance masks usable in Edit and Color modes — *(A1Edit: Color mode only; Edit mode effects take vector and object masks)*
+- [-] 510. **Generative Remove** (beta): remove a masked object and fill the area — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 511. Generative Remove: regenerate or revert a removal — *(A1Edit: skipped for now (cloud / AI / stock))*
 
 ### P4.6 Properties panel (25.0 to 27.0)
 
 *Source: Adobe "Edit video using the Properties panel", "About the Properties panel"*
 
-- [ ] 512. Properties panel works on several selected clips at once
-- [ ] 513. Mixed values shown when selected clips differ (Matching, Different, Absolute values)
-- [ ] 514. Effect cards for every applied video effect with all its parameters
-- [ ] 515. Opacity card with Blend Mode
-- [ ] 516. Motion card: Position, Scale, Rotation, Anchor Point, Uniform Scale, Anti-flicker Filter
-- [ ] 517. Motion card crop: Crop Left, Top, Right, Bottom
-- [ ] 518. Audio effect cards: Volume (Mute, Level)
-- [ ] 519. Audio effect cards: Channel Volume (Bypass, Left, Right)
-- [ ] 520. Audio effect cards: Panner (Balance)
-- [ ] 521. Keyframe button next to each card parameter
-- [ ] 522. Smart tool suggestions in the Properties panel for new users
-- [ ] 523. Properties Color section in Edit mode: Temperature with White Balance eyedropper
-- [ ] 524. Rename layers from the Properties panel
+- [x] 512. Properties panel works on several selected clips at once — *(A1Edit: already in A1Edit)*
+- [x] 513. Mixed values shown when selected clips differ (Matching, Different, Absolute values) — *(A1Edit: already in A1Edit: differing values show as a dash)*
+- [x] 514. Effect cards for every applied video effect with all its parameters — *(A1Edit: every applied effect gets a card in the Video/Audio tab with its parameters (folded at first, on/off switch, reset, stopwatches); Lumetri stays in the Color panel; two of one kind show the first)*
+- [x] 515. Opacity card with Blend Mode — *(A1Edit: Opacity card: Opacity and Blend Mode)*
+- [x] 516. Motion card: Position, Scale, Rotation, Anchor Point, Uniform Scale, Anti-flicker Filter — *(A1Edit: Transform card: Position, Scale, Scale Width, Uniform Scale, Rotation, Anchor Point, Anti-flicker Filter, plus Fill and Fit)*
+- [x] 517. Motion card crop: Crop Left, Top, Right, Bottom — *(A1Edit: Crop card always shown for video: Left, Top, Right, Bottom)*
+- [x] 518. Audio effect cards: Volume (Mute, Level) — *(A1Edit: Volume card: Level and Mute)*
+- [x] 519. Audio effect cards: Channel Volume (Bypass, Left, Right) — *(A1Edit: Channel Volume card: Bypass, Left, Right)*
+- [x] 520. Audio effect cards: Panner (Balance) — *(A1Edit: Panner card: Balance)*
+- [x] 521. Keyframe button next to each card parameter — *(A1Edit: stopwatch beside each Properties value, for every selected clip at once, one undo step)*
+- [x] 522. Smart tool suggestions in the Properties panel for new users
+- [x] 523. Properties Color section in Edit mode: Temperature with White Balance eyedropper — *(A1Edit: eyedropper beside Color Mode's Temperature: a gray picked in the Program Monitor sets Temperature and Tint so it reads neutral, one undo step)*
+- [x] 524. Rename layers from the Properties panel — *(A1Edit: Layer name field on a graphic in Properties, and Rename Layer (menu or double-click) in Essential Graphics; the name is what the layer list shows)*
 
 ### P4.7 Speed and time
 
 *Source: Adobe "Change clip speed and duration using the Speed/Duration command" (27.0)*
 
-- [ ] 525. Pitch control in the Speed/Duration dialog (shift pitch while stretching)
-- [ ] 526. Automatic stretching algorithm choice from Audio Auto-Tagging (dialogue to Monophonic, music to Polyphonic)
-- [ ] 527. Rate Stretch with live waveform update
+- [x] 525. Pitch control in the Speed/Duration dialog (shift pitch while stretching) — *(A1Edit: Pitch (semitones) in Speed/Duration: a Pitch Shifter on the clips' audio, 0 takes it off)*
+- [x] 526. Automatic stretching algorithm choice from Audio Auto-Tagging (dialogue to Monophonic, music to Polyphonic) — *(A1Edit: Automatic: dialogue tagged clips stretch Monophonic, others Polyphonic)*
+- [x] 527. Rate Stretch with live waveform update
 
 ## P5. Text-based editing, captions, graphics and templates (87)
 
@@ -680,108 +680,108 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 
 *Source: Adobe "Overview of text-based editing", "Create a sequence with Paper Edit" (26.5), "Edit transcripts", "Remove all instances of one speaker"*
 
-- [ ] 528. **Paper Edit** (26.5): pick sentences or parts of sentences in a transcript and build a rough cut
-- [ ] 529. Paper Edit multiple selections from different parts of the transcript
-- [ ] 530. Paper Edit panel shows the selected text and the total selected duration
-- [ ] 531. Paper Edit Clear button
-- [ ] 532. Paper Edit Preview of the selection before building
-- [ ] 533. Paper Edit "Create new sequence" from the selection
-- [ ] 534. **Source transcripts**: transcribe a clip from the Project panel and read it in the Text panel
-- [ ] 535. Select text in a source transcript and Insert or Overwrite that range into the sequence
-- [ ] 536. Set In and Out on the Source Monitor by selecting transcript text
-- [ ] 537. **Edit the sequence through its transcript**: select text and cut, copy or paste to move clips
-- [ ] 538. Delete transcript text to ripple-delete that stretch of the sequence
-- [ ] 539. Sequence transcript used as a navigation tool (click a word to move the playhead)
-- [ ] 540. Speaker filter: show only one speaker's dialogue
-- [ ] 541. Delete all dialogue of one speaker from the sequence
-- [ ] 542. **Edit speakers**: rename the speakers of a transcript
-- [ ] 543. Speaker labeling choice per transcription (separate speakers or not) in the Transcribe dialog
-- [ ] 544. Language choice per transcription
-- [ ] 545. Multichannel transcription: transcribe one chosen channel or a mix of all channels
-- [ ] 546. Export a transcript to a text file
-- [ ] 547. Import a corrected transcript (.txt) that only fixes spelling
-- [ ] 548. Spell check of transcripts
-- [ ] 549. Find and replace in the transcript
-- [ ] 550. Search transcripts across all source clips and the project (not just the sequence)
-- [ ] 551. Transcript export formats: TXT, CSV and SRT
-- [ ] 552. Transcribe only clips in sequences, or every imported clip, as a background job with a queue
-- [ ] 553. Language packs downloaded from inside the app with a progress bar
-- [ ] 554. Censored word list: add words, import and export the list
-- [ ] 555. Filter the transcript to censored words
-- [ ] 556. Apply a bleep tone or silence to one or all censored words
+- [x] 528. **Paper Edit** (26.5): pick sentences or parts of sentences in a transcript and build a rough cut — *(A1Edit: Transcript tab > Paper Edit: pick words or sentences and Add Selection, then Create Sequence)*
+- [x] 529. Paper Edit multiple selections from different parts of the transcript — *(A1Edit: picks from anywhere in the transcript, kept in the order picked, each removable)*
+- [x] 530. Paper Edit panel shows the selected text and the total selected duration — *(A1Edit: the panel lists each pick's text and length and the total duration)*
+- [x] 531. Paper Edit Clear button — *(A1Edit: Clear)*
+- [x] 532. Paper Edit Preview of the selection before building — *(A1Edit: Preview plays the picks in order on the Program monitor; any stop ends it)*
+- [x] 533. Paper Edit "Create new sequence" from the selection — *(A1Edit: Create Sequence: every track cut at the picks' edges, laid end to end in a new sequence (Timeline::sequenceFromRanges), one undo step; 100 picks over 500 clips well under a frame)*
+- [x] 534. **Source transcripts**: transcribe a clip from the Project panel and read it in the Text panel — *(A1Edit: Project panel > Transcribe / Open Transcript; the Text panel's Transcript tab switches between Sequence and Source (the Source monitor clip))*
+- [x] 535. Select text in a source transcript and Insert or Overwrite that range into the sequence — *(A1Edit: pick words in the source transcript, then Insert or Overwrite)*
+- [x] 536. Set In and Out on the Source Monitor by selecting transcript text — *(A1Edit: Set In/Out marks the picked words on the Source monitor)*
+- [x] 537. **Edit the sequence through its transcript**: select text and cut, copy or paste to move clips — *(A1Edit: pick transcript words, then Edit > Cut, Copy and Paste: the clips under them on every track, pasted before the picked word as a ripple insert, one undo step)*
+- [x] 538. Delete transcript text to ripple-delete that stretch of the sequence — *(A1Edit: already in A1Edit)*
+- [x] 539. Sequence transcript used as a navigation tool (click a word to move the playhead) — *(A1Edit: already in A1Edit)*
+- [x] 540. Speaker filter: show only one speaker's dialogue — *(A1Edit: speaker filter in the Transcript tab)*
+- [x] 541. Delete all dialogue of one speaker from the sequence — *(A1Edit: transcript ⋯ menu > Delete All Dialogue of, one ripple step)*
+- [x] 542. **Edit speakers**: rename the speakers of a transcript — *(A1Edit: already in A1Edit)*
+- [x] 543. Speaker labeling choice per transcription (separate speakers or not) in the Transcribe dialog — *(A1Edit: Transcribe dialog: Separate speakers on or off for this run (off gives one speaker))*
+- [x] 544. Language choice per transcription — *(A1Edit: Transcribe dialog: language, or detect automatically, for this run)*
+- [x] 545. Multichannel transcription: transcribe one chosen channel or a mix of all channels — *(A1Edit: Transcribe dialog: a mix of all channels or one channel (1 to 8))*
+- [x] 546. Export a transcript to a text file — *(A1Edit: transcript ⋯ menu > Export as Text)*
+- [x] 547. Import a corrected transcript (.txt) that only fixes spelling — *(A1Edit: transcript ⋯ menu > Import Corrected Transcript (and Import Corrections in the source view): differing words fixed in place, timings kept, added or dropped words stepped over)*
+- [-] 548. Spell check of transcripts — *(A1Edit: needs a spelling dictionary (Hunspell or similar), which this build doesn't have; left for when one is bundled)*
+- [x] 549. Find and replace in the transcript — *(A1Edit: transcript ⋯ menu > Replace Word, keeps punctuation)*
+- [x] 550. Search transcripts across all source clips and the project (not just the sequence) — *(A1Edit: already in A1Edit: search every clip's transcript)*
+- [x] 551. Transcript export formats: TXT, CSV and SRT — *(A1Edit: TXT, CSV and SRT)*
+- [x] 552. Transcribe only clips in sequences, or every imported clip, as a background job with a queue — *(A1Edit: Preferences > Automatically transcribe on import: only clips used in sequences (checked 2 s after edits settle) or all imported clips, one file at a time in the background queue)*
+- [-] 553. Language packs downloaded from inside the app with a progress bar — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [x] 554. Censored word list: add words, import and export the list — *(A1Edit: transcript ⋯ menu > Censored Words: edit list (with * prefixes and phrases), add selected words, import and export a text list)*
+- [x] 555. Filter the transcript to censored words — *(A1Edit: Censored filter button marks and shows only lines with censored words)*
+- [x] 556. Apply a bleep tone or silence to one or all censored words — *(A1Edit: Bleep or Silence All Censored Words, or the selected words: rendered on the audio clips under them (Process Audio, undoable))*
 
 ### P5.2 Captions
 
 *Source: Adobe "Create captions", "Create single-word captions" (26.3), "Translate captions", "Export captions"*
 
-- [ ] 557. Create Captions dialog: Caption preset menu (Subtitle default and others)
-- [ ] 558. Create Captions dialog: Format choice (Subtitle, CEA-608, CEA-708, Teletext, EBU Subtitle, OP-42, OP-47)
-- [ ] 559. Create Captions dialog: Stream choice for formats that need it
-- [ ] 560. Create Captions dialog: Style choice from saved caption styles
-- [ ] 561. Create captions from a selected range of the transcript only
-- [ ] 562. **Translate captions** into another language as a new caption track (Premiere uses cloud services)
-- [ ] 563. Translate from the Captions tab icon, the More menu, or the track context menu
-- [ ] 564. Translation progress in the Progress panel and on the track
-- [ ] 565. Show several language tracks at once with the eye icons
-- [ ] 566. Apply a style to every caption track after styling one
-- [ ] 567. Single-word captions exported exactly as styled
-- [ ] 568. Split caption at the playhead
-- [ ] 569. Merge selected captions
-- [ ] 570. Shift all captions in time
-- [ ] 571. Caption find and replace
-- [ ] 572. Spell check in captions
-- [ ] 573. Export captions as plain TXT
-- [ ] 574. Export captions as CSV
-- [ ] 575. Import a caption file by dragging it onto the timeline
-- [ ] 576. Caption tracks for teletext and open captions with their own safe areas
+- [x] 557. Create Captions dialog: Caption preset menu (Subtitle default and others) — *(A1Edit: Caption preset menu: Subtitle Default, Single Line, Social (One Word), Broadcast CEA-608, Teletext)*
+- [x] 558. Create Captions dialog: Format choice (Subtitle, CEA-608, CEA-708, Teletext, EBU Subtitle, OP-42, OP-47)
+- [x] 559. Create Captions dialog: Stream choice for formats that need it — *(A1Edit: Stream choice for formats that have them; the new track keeps to the format's line limits)*
+- [x] 560. Create Captions dialog: Style choice from saved caption styles — *(A1Edit: Style choice from the sequence's caption styles, set as the track style)*
+- [x] 561. Create captions from a selected range of the transcript only — *(A1Edit: Only the words picked in the transcript)*
+- [-] 562. **Translate captions** into another language as a new caption track (Premiere uses cloud services) — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 563. Translate from the Captions tab icon, the More menu, or the track context menu — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [-] 564. Translation progress in the Progress panel and on the track — *(A1Edit: skipped for now (cloud / AI / stock))*
+- [x] 565. Show several language tracks at once with the eye icons — *(A1Edit: Caption Track Options (CC) > Show <track>: each track's eye; shown tracks draw with the active one in the Program Monitor and burned-in exports, stacked above it, saved with the project)*
+- [x] 566. Apply a style to every caption track after styling one — *(A1Edit: Caption style section: Use this Track Style on every caption track, one undo step)*
+- [x] 567. Single-word captions exported exactly as styled
+- [x] 568. Split caption at the playhead — *(A1Edit: Captions ⋯ menu / command: Split Caption at the playhead, text split by time)*
+- [x] 569. Merge selected captions — *(A1Edit: Ctrl/Shift-click captions, then Merge Captions)*
+- [x] 570. Shift all captions in time — *(A1Edit: Shift Captions… (all, or the picked ones))*
+- [x] 571. Caption find and replace — *(A1Edit: find bar in the Captions tab: match case, whole word, Replace All in one undo step)*
+- [-] 572. Spell check in captions — *(A1Edit: needs a spelling dictionary, as 548)*
+- [x] 573. Export captions as plain TXT — *(A1Edit: Export Captions as Text)*
+- [x] 574. Export captions as CSV — *(A1Edit: Export Captions as CSV)*
+- [x] 575. Import a caption file by dragging it onto the timeline — *(A1Edit: SRT, VTT, SCC, MCC, STL, DFXP and TTML files dropped on the timeline go onto the caption track, the first caption at the drop, the rest keeping their spacing)*
+- [x] 576. Caption tracks for teletext and open captions with their own safe areas
 
 ### P5.3 Graphics, titles and text styles
 
 *Source: Adobe "Create linked and track styles", "Check spelling", "Use color fonts", "Create source graphics", "Create credit rolls"*
 
-- [ ] 577. **Style usage indicators**: how many graphics or caption tracks use a style
-- [ ] 578. Usage indicator jumps to the first graphic or caption track using the style
-- [ ] 579. Style dropdown entries list sequence, track, timecode and layer count
-- [ ] 580. Save a style to **Local Styles** for use in other projects
-- [ ] 581. Save a style to the project as a Project panel item
-- [ ] 582. Style thumbnails in the Linked/Track style dropdown
-- [ ] 583. Redefine a linked or track style from the current text
-- [ ] 584. **Spell check** for graphics: Edit > Spelling > Check Spelling
-- [ ] 585. Spell Check Settings: language
-- [ ] 586. Learn and Forget words in the OS dictionary
-- [ ] 587. Red underline on misspelled words with right-click suggestions
-- [ ] 588. **Graphics tab** in the Text panel: every text layer of the sequence in one editable list
-- [ ] 589. Find and replace text across all graphics
-- [ ] 590. **Color fonts** (OpenType SVG/COLR) rendered in color
-- [ ] 591. Emoji picker for titles
-- [ ] 592. **Source Graphics**: upgrade Legacy Titler titles to editable graphics
-- [ ] 593. Credit roll **Soften** option
-- [ ] 594. Credit roll Document View: a scroll bar in the Program Monitor to scroll through the roll
-- [ ] 595. Credit roll speed shown and set as a speed value
-- [ ] 596. Gradient fill on text and shapes: solid, linear or radial with stops
-- [ ] 597. Gradient angle and stop opacity on graphics
-- [ ] 598. Pen tool shapes for graphics: open paths and straight lines
-- [ ] 599. Stroke style options (dash, line cap, line join) on shapes
-- [ ] 600. Stroke and background styles saved in linked styles
-- [ ] 601. Markers in the Effect Controls panel timeline to time graphic animations
+- [x] 577. **Style usage indicators**: how many graphics or caption tracks use a style — *(A1Edit: Essential Graphics shows how many layers use the linked style (◆ N, tooltip with graphics count); caption style entries show tracks and captions using each)*
+- [x] 578. Usage indicator jumps to the first graphic or caption track using the style — *(A1Edit: graphics: the indicator selects the first graphic using the style and moves the playhead there; captions: the Track Style row's indicator goes to the first caption showing the style, making its track active and picking it)*
+- [x] 579. Style dropdown entries list sequence, track, timecode and layer count — *(A1Edit: Text style dropdown entries read sequence, track, timecode of the first graphic and layer count; the box itself shows just the name)*
+- [x] 580. Save a style to **Local Styles** for use in other projects — *(A1Edit: Essential Graphics style dropdown > Save Style to Local Styles: kept with the user's presets, listed in every project's dropdown; picking one brings it in (the same project style when its look matches, else numbered) and links the layer)*
+- [x] 581. Save a style to the project as a Project panel item — *(A1Edit: already: Project panel text style items (text-style-items.json))*
+- [x] 582. Style thumbnails in the Linked/Track style dropdown — *(A1Edit: the open text style list shows an "Aa" thumbnail of each style (font, fill, stroke, shadow), drawn once per look and cached; nothing is drawn while closed)*
+- [x] 583. Redefine a linked or track style from the current text — *(A1Edit: Push to Style (Essential Graphics, beside the style box) redefines the linked style from the current text; caption Track Styles redefine as their look is edited)*
+- [-] 584. **Spell check** for graphics: Edit > Spelling > Check Spelling — *(A1Edit: needs a spelling dictionary, as 548)*
+- [-] 585. Spell Check Settings: language — *(A1Edit: needs a spelling dictionary, as 548)*
+- [-] 586. Learn and Forget words in the OS dictionary — *(A1Edit: needs a spelling dictionary, as 548)*
+- [-] 587. Red underline on misspelled words with right-click suggestions — *(A1Edit: needs a spelling dictionary, as 548)*
+- [x] 588. **Graphics tab** in the Text panel: every text layer of the sequence in one editable list — *(A1Edit: Graphics tab in the Text panel: every text layer in time order, edited in place)*
+- [x] 589. Find and replace text across all graphics — *(A1Edit: find and replace across every graphic, one undo step)*
+- [x] 590. **Color fonts** (OpenType SVG/COLR) rendered in color
+- [x] 591. Emoji picker for titles
+- [-] 592. **Source Graphics**: upgrade Legacy Titler titles to editable graphics — *(A1Edit: dropped: A1Edit doesn't import Premiere projects or Legacy Titler (.prtl) titles, so there's nothing to upgrade)*
+- [x] 593. Credit roll **Soften** option — *(A1Edit: Roll/Crawl Soften (Essential Graphics > Edit, and Effect Controls): the roll fades over that share of the frame at the edges it crosses)*
+- [x] 594. Credit roll Document View: a scroll bar in the Program Monitor to scroll through the roll — *(A1Edit: with a credit roll selected under the playhead, a scroll bar on the Program Monitor picture's right edge scrolls through the roll (it moves the playhead along the roll's travel); the thumb shows how much of the roll one frame holds)*
+- [x] 595. Credit roll speed shown and set as a speed value — *(A1Edit: Essential Graphics shows the roll's Speed in pixels a second; typing one sets the graphic's length (preroll and postroll kept))*
+- [x] 596. Gradient fill on text and shapes: solid, linear or radial with stops — *(A1Edit: Fill Type Solid, Linear or Radial Gradient on text and shapes, with a gradient editor in Effect Controls: any number of stops, click the bar to add, drag to move, delete)*
+- [x] 597. Gradient angle and stop opacity on graphics — *(A1Edit: Gradient Angle, and each stop's own opacity and location)*
+- [x] 598. Pen tool shapes for graphics: open paths and straight lines — *(A1Edit: the Pen tool closes a shape when its first point is clicked again; Enter or a double-click ends an open, stroked path instead (two points: a straight line, Shift-click for 45 degree steps); Path shapes have an Open Path switch)*
+- [x] 599. Stroke style options (dash, line cap, line join) on shapes — *(A1Edit: Stroke Dashes (dash length and gap), Line Join and Line Cap per layer, over Preferences > Graphics)*
+- [x] 600. Stroke and background styles saved in linked styles — *(A1Edit: linked text styles carry strokes (incl. dashes, joins, caps), background, shadows and gradient stops; a layer's name stays its own)*
+- [x] 601. Markers in the Effect Controls panel timeline to time graphic animations — *(A1Edit: Effect Controls time ruler shows the clip's own markers (and the sequence markers over it); dragged keyframes snap to both)*
 
 ### P5.4 Motion Graphics templates
 
 *Source: Adobe "Data-driven Motion Graphics templates", "Media Replacement", "Organize Motion Graphics templates"*
 
-- [ ] 602. Open Adobe **.mogrt** files (After Effects and Premiere authored)
-- [ ] 603. Export a graphic as .mogrt with all layers, effects and keyframes
-- [ ] 604. **Data-driven templates**: map a CSV or TSV spreadsheet to template fields
-- [ ] 605. Data types per column: Text, Color, Number
-- [ ] 606. Unmapped Number fields as hot-text sliders, Color fields as hex with a swatch
-- [ ] 607. Mapped fields shown as labels and locked
-- [ ] 608. Charts (bar and line) driven by the spreadsheet
-- [ ] 609. **Media Replacement** fields: swap a placeholder image or video inside a template
-- [ ] 610. Template libraries: add, move and copy templates between locations
-- [ ] 611. Keywords on templates for search
-- [ ] 612. Sort templates by name, date or type in the Graphics Templates panel
-- [ ] 613. Template thumbnails animate on hover
-- [ ] 614. Templates with Essential Properties groups shown collapsed
+- [-] 602. Open Adobe **.mogrt** files (After Effects and Premiere authored) — *(A1Edit: dropped: .mogrt is Adobe's closed format, and After Effects-authored ones need After Effects to render; A1Edit's own graphics templates (Save as Template, Graphics Templates panel) cover it)*
+- [-] 603. Export a graphic as .mogrt with all layers, effects and keyframes — *(A1Edit: dropped: same as 602; Save as Template keeps a graphic with all its layers, effects and keys as an A1Edit template instead)*
+- [x] 604. **Data-driven templates**: map a CSV or TSV spreadsheet to template fields — *(A1Edit: Essential Graphics > Edit > Data: Link Spreadsheet (CSV or TSV) fills a graphic's fields from a row, columns matched by name or picked per field; One Graphic per Row makes a filled copy per row, back to back, one undo step)*
+- [x] 605. Data types per column: Text, Color, Number — *(A1Edit: each column typed Text, Number or Color from its cells (#RRGGBB colors), and fields are text, color, number or media)*
+- [x] 606. Unmapped Number fields as hot-text sliders, Color fields as hex with a swatch — *(A1Edit: free number fields are hot text, color fields a hex value with a swatch, text fields a text box)*
+- [x] 607. Mapped fields shown as labels and locked — *(A1Edit: fields a column fills show its value with a lock and can't be edited until unmapped)*
+- [x] 608. Charts (bar and line) driven by the spreadsheet — *(A1Edit: New Chart from Spreadsheet: a bar or line chart from a label column and a number column, as an editable graphic (bars are shape layers, the line an open path, labels text layers))*
+- [x] 609. **Media Replacement** fields: swap a placeholder image or video inside a template — *(A1Edit: image layers are Media fields: Replace picks another picture or video, or a column of file paths fills them)*
+- [x] 610. Template libraries: add, move and copy templates between locations — *(A1Edit: template locations are My Templates plus local template folders (added or removed in the folders menu); a card's Copy To and Move To put a template in any of them (built-in ones copy))*
+- [x] 611. Keywords on templates for search — *(A1Edit: Keywords… on a card writes keywords into the template; search matches them with name and description)*
+- [x] 612. Sort templates by name, date or type in the Graphics Templates panel — *(A1Edit: sort box in the Graphics Templates panel: By Name, By Date (newest first), By Type (built in, mine, local folders))*
+- [x] 613. Template thumbnails animate on hover — *(A1Edit: a hovered card plays six stills through the template, each drawn once (about 3 ms) and cached)*
+- [x] 614. Templates with Essential Properties groups shown collapsed — *(A1Edit: a graphic inserted from a template remembers it and opens in Essential Graphics with its layer groups collapsed; a click opens one)*
 
 ## P6. Audio (54)
 

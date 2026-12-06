@@ -501,6 +501,20 @@ static QVector<EffectDef> builtinCatalog()
                    {"maskInvert", tr("Inverted"), 0, 0, 1, 1, 0, "", {}, false}},
                   // A polygon's or path's points, relative to the mask's box.
                   {{"maskPoints", tr("Mask Points"), "", "hidden"}}});
+        // Unassigned masks (Premiere 26): masks drawn with no effect picked
+        // wait here, changing nothing, until assigned to an effect.
+        d.append({"masks", tr("Masks"), "", true, false,
+                  {{"maskShape", tr("Mask"), 0, 0, 4, 1, 0, "", {tr("None"), tr("Ellipse"), tr("Rectangle"), tr("4-Point Polygon"), tr("Free Draw Bezier")}, false},
+                   {"maskX", tr("Mask Center X"), 50, -100, 200, 0.2, 1, " %"},
+                   {"maskY", tr("Mask Center Y"), 50, -100, 200, 0.2, 1, " %"},
+                   {"maskWidth", tr("Mask Width"), 50, 0, 300, 0.2, 1, " %"},
+                   {"maskHeight", tr("Mask Height"), 50, 0, 300, 0.2, 1, " %"},
+                   {"maskRotation", tr("Mask Rotation"), 0, -36000, 36000, 0.5, 1, "°"},
+                   {"maskFeather", tr("Mask Feather"), 10, 0, 1000, 0.5, 1, ""},
+                   {"maskOpacity", tr("Mask Opacity"), 100, 0, 100, 0.5, 1, " %"},
+                   {"maskExpansion", tr("Mask Expansion"), 0, -1000, 1000, 0.5, 1, ""},
+                   {"maskInvert", tr("Inverted"), 0, 0, 1, 1, 0, "", {}, false}},
+                  {{"maskPoints", tr("Mask Points"), "", "hidden"}}});
         // Time Remapping: the picture's speed, keyframed for ramps, freezes
         // aside (Frame Hold does those). Video only; linked audio plays on.
         d.append({"timeRemap", tr("Time Remapping"), "", true, true,
@@ -518,6 +532,13 @@ static QVector<EffectDef> builtinCatalog()
             {"strokeOn", tr("Stroke"), 0, 0, 1, 1, 0, "", {}, false},
             {"outline", tr("Stroke Width"), 4, 0, 200, 0.5, 1, ""},
             {"strokePosition", tr("Stroke Position"), 0, 0, 2, 1, 0, "", {tr("Outer"), tr("Center"), tr("Inner")}, false},
+            // Stroke style: dashes, and its joins and ends (Preferences >
+            // Graphics unless set here).
+            {"strokeDash", tr("Stroke Dashes"), 0, 0, 1, 1, 0, "", {}, false},
+            {"dashLength", tr("Dash Length"), 20, 0.5, 2000, 0.5, 1, ""},
+            {"dashGap", tr("Dash Gap"), 12, 0.5, 2000, 0.5, 1, ""},
+            {"strokeJoin", tr("Line Join"), 0, 0, 3, 1, 0, "", {tr("As Preferences"), tr("Miter"), tr("Round"), tr("Bevel")}, false},
+            {"strokeCap", tr("Line Cap"), 0, 0, 3, 1, 0, "", {tr("As Preferences"), tr("Butt"), tr("Round"), tr("Projecting")}, false},
             // A second stroke, outside the first.
             {"stroke2On", tr("Second Stroke"), 0, 0, 1, 1, 0, "", {}, false},
             {"outline2", tr("Second Stroke Width"), 4, 0, 200, 0.5, 1, ""},
@@ -603,6 +624,8 @@ static QVector<EffectDef> builtinCatalog()
                         {"fillType", tr("Fill Type"), "Solid", "choice", {"Solid", "Linear Gradient", "Radial Gradient"}},
                         {"color", tr("Fill Color"), "#ffffff", "color"},
                         {"color2", tr("Gradient End Color"), "#3a6ea5", "color"},
+                        // The gradient's stops, each with its opacity (compositor.h gradientStops).
+                        {"gradientStops", tr("Gradient"), "", "gradient"},
                         {"outlineColor", tr("Stroke Color"), "#000000", "color"},
                         {"outlineColor2", tr("Second Stroke Color"), "#ffffff", "color"},
                         {"depthColor", tr("Depth Color"), "#404040", "color"},
@@ -616,6 +639,8 @@ static QVector<EffectDef> builtinCatalog()
                                                       {"height", tr("Height"), 120, 1, 20000, 1, 0, ""},
                                                       {"corner", tr("Roundness"), 0, 0, 100, 0.5, 1, " %"},
                                                       {"sides", tr("Sides"), 6, 3, 64, 1, 0, ""},
+                                                      // A Path shape left open: a line from its first point to its last.
+                                                      {"pathOpen", tr("Open Path"), 0, 0, 1, 1, 0, "", {}, false},
                                                       // Mask with Shape, as Mask with Text: the shape cuts its outline
                                                       // out of the layers under it (inverted: keeps only that).
                                                       {"maskWithShape", tr("Mask with Shape"), 0, 0, 1, 1, 0, "", {}, false},
@@ -626,6 +651,7 @@ static QVector<EffectDef> builtinCatalog()
                          {"fillType", tr("Fill Type"), "Solid", "choice", {"Solid", "Linear Gradient", "Radial Gradient"}},
                          {"color", tr("Fill Color"), "#2d8ceb", "color"},
                          {"color2", tr("Gradient End Color"), "#0b2a4a", "color"},
+                         {"gradientStops", tr("Gradient"), "", "gradient"},
                          {"outlineColor", tr("Stroke Color"), "#ffffff", "color"},
                          {"outlineColor2", tr("Second Stroke Color"), "#000000", "color"},
                          {"depthColor", tr("Depth Color"), "#404040", "color"},
@@ -1267,7 +1293,10 @@ static QVector<EffectDef> builtinCatalog()
                    {"preroll", tr("Preroll"), 0, 0, 600, 1, 0, tr(" frames"), {}, false},
                    {"postroll", tr("Postroll"), 0, 0, 600, 1, 0, tr(" frames"), {}, false},
                    {"easeIn", tr("Ease In"), 0, 0, 600, 1, 0, tr(" frames"), {}, false},
-                   {"easeOut", tr("Ease Out"), 0, 0, 600, 1, 0, tr(" frames"), {}, false}}, {}});
+                   {"easeOut", tr("Ease Out"), 0, 0, 600, 1, 0, tr(" frames"), {}, false},
+                   // Soften: the roll fades in and out over this much of the
+                   // frame at the edges it enters and leaves by.
+                   {"soften", tr("Soften"), 0, 0, 50, 0.5, 1, " %", {}, false}}, {}});
         d.append({"levels", tr("Levels"), "Video Effects/Adjust", true, false,
                   {{"inBlack", tr("Input Black Level"), 0, 0, 255, 1, 0, ""},
                    {"inWhite", tr("Input White Level"), 255, 0, 255, 1, 0, ""},
@@ -2530,7 +2559,15 @@ static QVector<EffectDef> builtinCatalog()
             if (def.type == "colorMask")
                 continue;
             static const QStringList keys{"maskShape", "maskX", "maskY", "maskWidth", "maskHeight", "maskRotation",
-                                          "maskFeather", "maskOpacity", "maskExpansion", "maskInvert"};
+                                          "maskFeather", "maskOpacity", "maskExpansion", "maskInvert", "maskRoundness", "maskBlend"};
+            // Premiere 26's mask rows every mask has: Rounded Corners (on
+            // rectangle and pen masks) and Mask Blend Mode, how a mask
+            // joins the masks above it.
+            if (std::any_of(def.params.begin(), def.params.end(), [](const ParamDef &p) { return p.key == QLatin1String("maskShape"); })
+                && std::none_of(def.params.begin(), def.params.end(), [](const ParamDef &p) { return p.key == QLatin1String("maskBlend"); }))
+                def.params += QVector<ParamDef>{
+                    {"maskRoundness", tr("Rounded Corners"), 0, 0, 1000, 0.5, 1, ""},
+                    {"maskBlend", tr("Mask Blend Mode"), 0, 0, 3, 1, 0, "", {tr("Add"), tr("Subtract"), tr("Intersect"), tr("Difference")}, false}};
             QVector<ParamDef> more;
             for (const ParamDef &p : def.params)
                 if (keys.contains(p.key))
@@ -2550,6 +2587,11 @@ static QVector<EffectDef> builtinCatalog()
                 def.strings.append({maskKey(slot, QLatin1String("Name")), tr("Mask Name"), "", "hidden"});
             }
         }
+        // A graphic layer's own name (Rename Layer in Properties and
+        // Essential Graphics); empty shows its text or shape kind.
+        for (EffectDef &def : d)
+            if (def.layer)
+                def.strings.append({"layerName", tr("Layer Name"), "", "hidden"});
         for (EffectDef &def : d)
             addAudioRouting(def);
         return d;
@@ -2676,6 +2718,23 @@ bool gradesColor(const QString &type)
 {
     static const QStringList simple{"brightness", "bw", "gamma", "invert", "tint"};
     return lumetri::isColorEffect(type) || simple.contains(type);
+}
+
+QString colorAwareness(const QString &type, QString *note)
+{
+    const EffectDef *def = find(type);
+    if (!def || !def->video || def->intrinsic || def->layer || type == QLatin1String("masks"))
+        return {};
+    // Matches compositor gradePixel() and shaders/fx.frag: only Lumetri's
+    // Exposure scales linear light; everything else is display-referred.
+    if (type == QLatin1String("lumetri")) {
+        if (note)
+            *note = QObject::tr("Exposure works in linear light; the other controls on display values");
+        return QStringLiteral("partial");
+    }
+    if (note)
+        *note = QString();
+    return QStringLiteral("none");
 }
 
 QVector<int> adjustmentMasks(const QVector<Effect> &list, int index)
@@ -2933,7 +2992,7 @@ QVariantList catalogForQml()
 {
     QVariantList list;
     for (const EffectDef &def : catalog())
-        if (!def.intrinsic && !def.layer && def.type != QLatin1String("colorMask"))
+        if (!def.intrinsic && !def.layer && def.type != QLatin1String("colorMask") && def.type != QLatin1String("masks"))
             list.append(defForQml(def.type));
     for (const transitions::Info &info : transitions::all())
         if (info.listed)

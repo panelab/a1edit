@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import A1Edit
 
 // Premiere 25's Properties panel: the everyday properties of whatever is
 // selected in the timeline, editable in place. Clip shows the timeline
@@ -14,6 +15,9 @@ Item {
     property var groups: []
     property var clipData: ({})
     property var audioData: ({})
+    // One clip's masks, a card each (timeline.maskCards).
+    property var masks: []
+    property int maskClip: 0
     property string groupsKey: ""
     // Collapsed sections, by effect type.
     property var collapsed: ({})
@@ -52,6 +56,9 @@ Item {
         // (a linked clip's sound), unless that's the clip above.
         const audioId = ids.find(id => id !== ids[0] && !timeline.clipIsVideo(id))
         audioData = clipData.isVideo === false ? clipData : audioId !== undefined ? timeline.clip(audioId, program.position) : ({})
+        const video = videoIds()
+        maskClip = video.length === 1 ? video[0] : 0
+        masks = maskClip ? timeline.maskCards(maskClip, program.position) : []
         speedInfo = speedOf(ids)
     }
     // Hidden, a new selection waits for the panel to show: its rows are
@@ -61,12 +68,51 @@ Item {
     Connections { target: timeline; function onChanged() { if (panel.visible || !panel.ids.length) panel.refresh(); else panel.stale = true } }
     Connections { target: program; function onPositionChanged() { if (panel.visible) panel.refresh() } }
     Connections { target: mediaPool; function onOrganizationChanged() { panel.poolRevision++ } function onRevisionChanged() { panel.poolRevision++ } }
+    Connections {
+        target: ScopeSource
+        function onPicked(purpose, color) { if (purpose === "wb:properties") timeline.whiteBalanceColorMode(panel.ids, color, program.position) }
+    }
     onVisibleChanged: if (visible) refresh()
     Component.onCompleted: refresh()
 
     // The speed every selected clip shares (`same` false when they differ),
     // and whether they're all reversed; set by refresh().
     property var speedInfo: ({ speed: 1, reverse: false, same: true, any: false })
+    // Suggested: up to three commands that suit the selected clip, for
+    // people new to the app (Premiere's smart tool suggestions). Read from
+    // the clip once per refresh, not per frame; the ⋯ menu or × turns
+    // them off.
+    readonly property var suggestions: {
+        if (typeof prefs === "undefined" || prefs.propertiesSuggestions === false || ids.length !== 1 || mode !== "clip")
+            return []
+        const c = clipData
+        if (c.clipId === undefined)
+            return []
+        const out = []
+        const fx = (c.effects || []).map(e => e.type)
+        if (c.kind === "title") {
+            out.push("graphics.newRectangle", "graphics.alignHCenter", "graphics.exportTemplate")
+        } else if (c.isVideo && c.kind === "media") {
+            const media = mediaPool.get(c.path) || {}
+            const fps = timeline.fps || 30
+            // A picture that isn't the sequence's size: fit it first.
+            if (media.mediaWidth > 0 && (media.mediaWidth !== timeline.frameWidth || media.mediaHeight !== timeline.frameHeight) && !c.fit)
+                out.push("clip.scaleToFrame")
+            // A long take: find its cuts.
+            if (c.length > fps * 60)
+                out.push("clip.sceneDetect")
+            if (Math.abs((c.speed || 1) - 1) < 1e-6)
+                out.push("clip.speed")
+            out.push("clip.addFrameHold", "clip.makeSubclip")
+        } else if (!c.isVideo && c.kind === "media") {
+            if (!fx.some(t => t === "loudness" || t === "loudnessNormalize"))
+                out.push("clip.loudnessNormalize")
+            if (c.soundType === "dialogue" || c.soundType === undefined || c.soundType === "")
+                out.push("clip.autoEqSpeech")
+            out.push("clip.truncateSilence", "clip.audioGain")
+        }
+        return out.filter(id => Ui.commandLabel(id) !== "").slice(0, 3)
+    }
     function speedOf(list) {
         let speed = -2, reverse = false, same = true
         for (const id of list) {
@@ -84,9 +130,9 @@ Item {
         if (percent > 0)
             timeline.setSpeed(ids, percent / 100, speedInfo.reverse, false)
     }
-    function toggle(type) {
+    function toggle(type, open) {
         const next = Object.assign({}, collapsed)
-        next[type] = !next[type]
+        next[type] = open
         collapsed = next
     }
     function videoIds() { return ids.filter(id => timeline.clipIsVideo(id)) }
@@ -163,6 +209,14 @@ Item {
             PMenuItem { text: qsTr("Lumetri Color"); enabled: panel.hasVideo; onTriggered: Ui.showPanel("lumetri") }
             PMenuItem { text: qsTr("Essential Sound"); enabled: panel.hasAudio; onTriggered: Ui.showPanel("sound") }
             PMenuItem { command: "clip.revealInProject" }
+            PMenuSeparator {}
+            PMenuItem {
+                objectName: "propertiesShowSuggestions"
+                text: qsTr("Show Suggestions")
+                checkable: true
+                checked: typeof prefs !== "undefined" && prefs.propertiesSuggestions !== false
+                onTriggered: prefs.set("propertiesSuggestions", checked)
+            }
         }
 
         // The tabs (Clip mode).
@@ -216,6 +270,38 @@ Item {
         }
         Rectangle { Layout.fillWidth: true; height: 1; color: Style.border; visible: panel.mode === "clip" }
 
+        // Suggested next steps for this clip.
+        Flow {
+            objectName: "propertiesSuggestions"
+            Layout.fillWidth: true
+            visible: panel.suggestions.length > 0
+            spacing: 4
+            Text {
+                text: qsTr("Suggested")
+                color: Style.textDim
+                font.pixelSize: Style.small
+                height: 22
+                verticalAlignment: Text.AlignVCenter
+                rightPadding: 2
+            }
+            Repeater {
+                model: panel.suggestions
+                PButton {
+                    required property string modelData
+                    objectName: "suggestion_" + modelData
+                    text: Ui.commandLabel(modelData).replace(/…$/, "").replace(/\.\.\.$/, "")
+                    enabled: Ui.commandEnabled(modelData)
+                    onClicked: Ui.run(modelData)
+                }
+            }
+            IconButton {
+                objectName: "propertiesHideSuggestions"
+                icon: "close"
+                tip: qsTr("Hide suggestions (⋯ > Show Suggestions brings them back)")
+                onClicked: prefs.set("propertiesSuggestions", false)
+            }
+        }
+
         Flickable {
             WheelScroller {}
             Layout.fillWidth: true
@@ -261,6 +347,20 @@ Item {
                         color: Style.text
                         font.pixelSize: Style.small
                         font.weight: Font.DemiBold
+                    }
+                    // Rename Layer (Premiere 25.2): the name Essential Graphics lists.
+                    RowLayout {
+                        width: parent.width
+                        spacing: 6
+                        Text { text: qsTr("Layer"); color: Style.textDim; font.pixelSize: Style.small }
+                        PTextField {
+                            id: layerNameField
+                            objectName: "propertiesLayerName"
+                            Layout.fillWidth: true
+                            text: graphicProps.str("layerName", "")
+                            placeholderText: graphicProps.isText ? (graphicProps.str("text", "") || qsTr("Text")).split("\n")[0] : qsTr("Shape")
+                            onEditingFinished: if (text.trim() !== graphicProps.str("layerName", "")) graphicProps.setStr("layerName", text.trim())
+                        }
                     }
                     Heading { text: qsTr("Text"); visible: graphicProps.isText }
                     RowLayout {
@@ -366,7 +466,9 @@ Item {
                         required property var modelData
                         width: column.width
                         spacing: 2
-                        readonly property bool open: !panel.collapsed[modelData.type]
+                        // Applied effects' cards start folded: a clip with several
+                        // would otherwise bury Transform under their controls.
+                        readonly property bool open: panel.collapsed[modelData.type] === undefined ? !modelData.applied : !panel.collapsed[modelData.type]
                         Rectangle {
                             width: parent.width
                             height: 24
@@ -380,11 +482,11 @@ Item {
                                 font.pixelSize: Style.small
                                 font.weight: Font.DemiBold
                             }
-                            MouseArea { anchors.fill: parent; onClicked: panel.toggle(group.modelData.type) }
-                            // An effect shown here (Color Mode) turns on and off as a whole.
+                            MouseArea { objectName: "propertiesCard_" + group.modelData.type; anchors.fill: parent; onClicked: panel.toggle(group.modelData.type, group.open) }
+                            // An effect shown here (Color Mode, an applied effect) turns on and off as a whole.
                             PCheckBox {
                                 objectName: "propertiesOn_" + group.modelData.type
-                                visible: group.modelData.type === "colorMode"
+                                visible: group.modelData.type === "colorMode" || !!group.modelData.applied
                                 anchors.right: groupReset.left
                                 anchors.verticalCenter: parent.verticalCenter
                                 checked: group.modelData.enabled !== false
@@ -439,6 +541,16 @@ Item {
                                     for (const [key, value] of todo)
                                         owner.set(type, key, value)
                                 }
+                                // Premiere 25.2's keyframe button beside each value:
+                                // the stopwatch, on for every selected clip at once.
+                                IconButton {
+                                    objectName: "propertyKey_" + group.modelData.type + "_" + prop.modelData.key
+                                    visible: !prop.isChoice && !prop.isSwitch && !prop.isSection
+                                    Layout.preferredWidth: 18
+                                    icon: prop.modelData.animated ? "stopwatchOn" : "stopwatch"; iconSize: 12
+                                    tip: prop.modelData.animated ? qsTr("Turn off animation") : qsTr("Toggle animation")
+                                    onClicked: timeline.setSharedAnimated(panel.ids, group.modelData.type, prop.modelData.key, !prop.modelData.animated, program.position)
+                                }
                                 Text {
                                     Layout.preferredWidth: Math.min(130, group.width * 0.45)
                                     Layout.fillWidth: prop.isSection
@@ -479,6 +591,21 @@ Item {
                                             panel.set(group.modelData.type, prop.modelData.key, value)
                                     }
                                 }
+                                // Premiere 25.2's White Balance Selector beside Temperature:
+                                // a gray picked in the Program Monitor comes out neutral.
+                                IconButton {
+                                    objectName: "propertiesWhiteBalance"
+                                    visible: group.modelData.type === "colorMode" && prop.modelData.key === "temperature"
+                                    icon: "eyedropper"; iconSize: 13
+                                    checked: ScopeSource.picking && ScopeSource.pickPurpose === "wb:properties"
+                                    tip: qsTr("White Balance Selector: click something gray in the Program Monitor")
+                                    onClicked: {
+                                        if (ScopeSource.picking && ScopeSource.pickPurpose === "wb:properties")
+                                            ScopeSource.cancelPick()
+                                        else
+                                            ScopeSource.startPick("wb:properties")
+                                    }
+                                }
                                 PCheckBox {
                                     objectName: "property_" + group.modelData.type + "_" + prop.modelData.key
                                     visible: prop.isSwitch
@@ -494,6 +621,120 @@ Item {
                             text: qsTr("Color Controls")
                             iconName: "colorControls"
                             onClicked: Ui.showPanel("lumetri")
+                        }
+                    }
+                }
+
+                // ---- Masks: a card per mask (Premiere 26), on any effect or
+                // unassigned. Keyed by count: a drag on Feather updates the
+                // card in place rather than rebuilding it under the pointer.
+                Repeater {
+                    model: panel.mode === "clip" && panel.shownTab === "video" ? panel.masks.length : 0
+                    delegate: Column {
+                        id: maskCard
+                        required property int index
+                        readonly property var m: panel.masks[index] || ({ effect: -1, slot: 1, name: "", effectName: "" })
+                        readonly property string key: "mask:" + m.effect + ":" + m.slot
+                        readonly property bool open: panel.collapsed[key] !== true
+                        readonly property int clipId: panel.maskClip
+                        function set(suffix, v) { timeline.setParam(clipId, m.effect, Ui.maskKey(m.slot, suffix), v, program.position) }
+                        width: column.width
+                        spacing: 2
+                        Rectangle {
+                            width: parent.width
+                            height: 24
+                            color: Style.panelAlt
+                            radius: 3
+                            Text {
+                                x: 6
+                                width: parent.width - 60
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: (maskCard.open ? "▾ " : "▸ ") + maskCard.m.name + "  ·  " + maskCard.m.effectName
+                                color: Style.text
+                                font.pixelSize: Style.small
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+                            MouseArea {
+                                objectName: "propertiesMask_" + maskCard.index
+                                anchors.fill: parent
+                                onClicked: { const next = Object.assign({}, panel.collapsed); next[maskCard.key] = maskCard.open; panel.collapsed = next }
+                                onDoubleClicked: Ui.pickMask(maskCard.clipId, maskCard.m.effect, maskCard.m.slot)
+                            }
+                            IconButton {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                icon: "trash"; iconSize: 13
+                                tip: qsTr("Delete the mask")
+                                onClicked: timeline.deleteMask(maskCard.clipId, maskCard.m.effect, maskCard.m.slot)
+                            }
+                        }
+                        // Tracker: back, both ways, forward, by the mask's own method.
+                        RowLayout {
+                            visible: maskCard.open
+                            width: parent.width
+                            spacing: 4
+                            Text { Layout.preferredWidth: Math.min(130, maskCard.width * 0.45); text: qsTr("Tracker"); color: Style.textDim; font.pixelSize: Style.small }
+                            Repeater {
+                                model: [{ icon: "playBack", dir: -1, tip: qsTr("Track backward") }, { icon: "playAround", dir: 0, tip: qsTr("Track bi-directionally") },
+                                        { icon: "play", dir: 1, tip: qsTr("Track forward") }]
+                                IconButton {
+                                    required property var modelData
+                                    objectName: "propertiesMaskTrack_" + modelData.dir
+                                    icon: modelData.icon; iconSize: 12; tip: modelData.tip
+                                    enabled: !timeline.maskTracking
+                                    onClicked: {
+                                        const own = timeline.maskTrackMethod(maskCard.clipId, maskCard.m.effect, maskCard.m.slot)
+                                        timeline.trackMask(maskCard.clipId, program.position, modelData.dir, true, own >= 0 ? own : (prefs.maskTrackMethod || 0),
+                                                           maskCard.m.effect, maskCard.m.slot)
+                                    }
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: timeline.maskTracking ? qsTr("%1%").arg(Math.round(timeline.maskTrackProgress * 100)) : maskCard.m.tracked ? qsTr("Tracked") : ""
+                                color: Style.textFaint; font.pixelSize: Style.small
+                            }
+                        }
+                        Repeater {
+                            model: maskCard.open ? [{ k: "Feather", label: qsTr("Feather"), from: 0, to: 1000, suffix: "" },
+                                                    { k: "Opacity", label: qsTr("Opacity"), from: 0, to: 100, suffix: " %" },
+                                                    { k: "Expansion", label: qsTr("Expansion"), from: -1000, to: 1000, suffix: "" }] : []
+                            RowLayout {
+                                required property var modelData
+                                width: maskCard.width
+                                height: 24
+                                spacing: 8
+                                Text { Layout.preferredWidth: Math.min(130, maskCard.width * 0.45); text: modelData.label; color: Style.textDim; font.pixelSize: Style.small }
+                                HotNumber {
+                                    objectName: "propertiesMask" + modelData.k
+                                    Layout.fillWidth: true
+                                    value: maskCard.m[modelData.k.toLowerCase()] || 0
+                                    from: modelData.from; to: modelData.to; decimals: 1; suffix: modelData.suffix
+                                    onEdited: (v) => maskCard.set(modelData.k, v)
+                                }
+                            }
+                        }
+                        RowLayout {
+                            visible: maskCard.open
+                            width: parent.width
+                            height: 24
+                            spacing: 8
+                            Text { Layout.preferredWidth: Math.min(130, maskCard.width * 0.45); text: qsTr("Blend Mode"); color: Style.textDim; font.pixelSize: Style.small }
+                            PComboBox {
+                                objectName: "propertiesMaskBlend"
+                                Layout.fillWidth: true
+                                model: [qsTr("Add"), qsTr("Subtract"), qsTr("Intersect"), qsTr("Difference")]
+                                currentIndex: maskCard.m.blend || 0
+                                onActivated: (i) => maskCard.set("Blend", i)
+                            }
+                        }
+                        PCheckBox {
+                            objectName: "propertiesMaskInvert"
+                            visible: maskCard.open
+                            text: qsTr("Inverted")
+                            checked: !!maskCard.m.invert
+                            onToggled: maskCard.set("Invert", checked ? 1 : 0)
                         }
                     }
                 }
@@ -536,7 +777,7 @@ Item {
                     width: parent.width
                     spacing: 4
                     visible: panel.mode === "clip" && panel.shownTab === "effects"
-                    readonly property var videoFx: panel.clipData.isVideo ? (panel.clipData.effects || []).filter(e => !e.intrinsic) : []
+                    readonly property var videoFx: panel.clipData.isVideo ? (panel.clipData.effects || []).filter(e => !e.intrinsic && e.type !== "masks") : []
                     readonly property var audioFx: (panel.audioData.effects || []).filter(e => !e.intrinsic)
                     readonly property var opacityFx: panel.clipData.isVideo ? (panel.clipData.effects || []).find(e => e.type === "opacity") : undefined
                     readonly property var opacityMasks: visible && opacityFx ? timeline.masksOf(panel.clipData.clipId, -1) : []

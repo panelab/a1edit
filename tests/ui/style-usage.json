@@ -1,0 +1,13 @@
+[
+ {"wait": 800},
+ {"eval": "Ui.showPanel('graphics'); const a = timeline.addTitle(200, 'First', 60); const b = timeline.addTitle(400, 'Second', 60); const ti = (id) => timeline.clip(id).effects.find(e => e.type === 'text').index; const s = timeline.createTextStyle(a, ti(a), 'Lower Third', 200); timeline.setLayerTextStyle(b, [ti(b)], s); program.seek(420); timeline.selectIds([b]); Ui.transitionClipboard = { a: a, b: b, find: function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible !== false) return o; for (const c of Array.from(o.children || [])) { const r = f(c, n); if (r) return r } return null } }; true"},
+ {"wait": 300},
+ {"eval": "graphicsPanel.tab = 1; graphicsPanel.pickLayer(timeline.clip(Ui.transitionClipboard.b).effects.find(e => e.type === 'text').index, false); true"},
+ {"wait": 400},
+ {"check": "Ui.transitionClipboard.find(graphicsPanel, 'textStyleUsage') !== null && Ui.transitionClipboard.find(graphicsPanel, 'textStyleUsage').text.indexOf('2') >= 0", "note": "the style shows how many layers use it"},
+ {"check": "Ui.transitionClipboard.find(graphicsPanel, 'textStyle').model[1].indexOf('00:00:06') >= 0 && Ui.transitionClipboard.find(graphicsPanel, 'textStyle').displayText === 'Lower Third'", "note": "its dropdown entry lists where it's used; the box shows just the name"},
+ {"eval": "Ui.transitionClipboard.find(graphicsPanel, 'textStyleUsage').jump(); true"},
+ {"wait": 300},
+ {"check": "timeline.selection.length === 1 && timeline.selection[0] === Ui.transitionClipboard.a && program.position === 200", "note": "clicking it goes to the first graphic using the style"},
+ {"quit": 0}
+]

@@ -196,6 +196,8 @@ ApplicationWindow {
             timeline.exportInterchange(purpose, paths[0]) ? toast.show(qsTr("Saved %1").arg(paths[0].split("/").pop())) : toast.show(qsTr("Couldn't save %1.").arg(paths[0].split("/").pop()))
         else if (purpose === "sequenceIndex")
             sequenceIndexPanel.exportTo(paths[0])
+        else if (purpose === "captionsTxt" || purpose === "captionsCsv")
+            timeline.exportCaptionsText(paths[0], purpose === "captionsCsv" ? "csv" : "txt", false) ? toast.show(qsTr("Saved %1").arg(paths[0].split("/").pop())) : toast.show(qsTr("Couldn't save the captions."))
         else if (purpose === "srtExport")
             timeline.exportSrt(paths[0]) ? toast.show(qsTr("Saved %1").arg(paths[0].split("/").pop())) : toast.show(qsTr("Couldn't save the captions."))
         else if (purpose === "export")
@@ -453,6 +455,9 @@ ApplicationWindow {
     // Copy and Paste work on keyframes while Effect Controls is in front
     // with keyframes picked, on clips otherwise.
     function copy() {
+        // Words picked in the Text panel's transcript: the clips under them.
+        if (Ui.activePanel === "text" && textPanel.copyTranscriptSelection())
+            return
         // Band keys picked on the Timeline: copied as keyframes, for Paste
         // at the playhead on the picked clip, as Premiere does.
         if (Ui.activePanel === "timeline" && Ui.selectedKeys.some(k => k.band)) {
@@ -498,6 +503,8 @@ ApplicationWindow {
                 timeline.setKeyInterpolation(k.clipId, k.index, k.key, k.frame, kind)
     }
     function paste() {
+        if (Ui.activePanel === "text" && textPanel.pasteTranscript())
+            return
         // Band keys copied on the Timeline go back on the picked clip under
         // the playhead (else the first picked).
         if (Ui.activePanel === "timeline" && Ui.keyClipboardBand && Ui.keyClipboard.length > 0 && timeline.selection.length > 0) {
@@ -681,10 +688,13 @@ ApplicationWindow {
             { id: "edit.undoSelection", label: qsTr("Undo Selection"), category: qsTr("Edit"), keys: ["Ctrl+Alt+Z"], enabled: () => timeline.canUndoSelection(), run: () => timeline.undoSelection() },
             { id: "edit.redoSelection", label: qsTr("Redo Selection"), category: qsTr("Edit"), keys: ["Ctrl+Alt+Shift+Z"], enabled: () => timeline.canRedoSelection(), run: () => timeline.redoSelection() },
             { id: "edit.redo", label: qsTr("Redo"), category: qsTr("Edit"), keys: ["Ctrl+Shift+Z", "Ctrl+Y"], enabled: () => timeline.canRedo, run: () => timeline.redo() },
-            { id: "edit.cut", label: qsTr("Cut"), category: qsTr("Edit"), keys: ["Ctrl+X"], enabled: () => timeline.selection.length > 0, run: () => { ops.copyMarkers(); timeline.cutSelection(false) } },
-            { id: "edit.copy", label: qsTr("Copy"), category: qsTr("Edit"), keys: ["Ctrl+C"], enabled: () => timeline.selection.length > 0 || Ui.selectedKeys.length > 0, run: () => win.copy() },
+            { id: "edit.cut", label: qsTr("Cut"), category: qsTr("Edit"), keys: ["Ctrl+X"], enabled: () => timeline.selection.length > 0 || (Ui.activePanel === "text" && textPanel.transcriptPicked),
+              run: () => { if (Ui.activePanel === "text" && textPanel.cutTranscriptToClipboard()) return; ops.copyMarkers(); timeline.cutSelection(false) } },
+            { id: "edit.copy", label: qsTr("Copy"), category: qsTr("Edit"), keys: ["Ctrl+C"], enabled: () => timeline.selection.length > 0 || Ui.selectedKeys.length > 0 || (Ui.activePanel === "text" && textPanel.transcriptPicked), run: () => win.copy() },
             { id: "edit.paste", label: qsTr("Paste"), category: qsTr("Edit"), keys: ["Ctrl+V"], run: () => win.paste() },
             { id: "edit.pasteInsert", label: qsTr("Paste Insert"), category: qsTr("Edit"), keys: ["Ctrl+Shift+V"], run: () => { const at = program.position; if (timeline.paste(at, true, prefs.timelinePasteToTargets !== false)) ops.pasteMarkers(at) } },
+            { id: "edit.pasteMask", label: qsTr("Paste Mask"), category: qsTr("Edit"), keys: [], enabled: () => timeline.hasCopiedMask() && timeline.selection.some(id => timeline.clipIsVideo(id)),
+              run: () => { const n = timeline.pasteMaskOnClips(timeline.selection); if (n > 0) Ui.toast(qsTr("Pasted the mask on %n clip(s).", "", n)) } },
             { id: "edit.pasteAttributes", label: qsTr("Paste Attributes…"), category: qsTr("Edit"), keys: ["Ctrl+Alt+V"], enabled: () => timeline.selection.length > 0 && timeline.hasClipboard(), run: () => pasteAttributesDialog.openNow() },
             { id: "edit.clear", label: qsTr("Clear"), category: qsTr("Edit"), keys: ["Delete", "Backspace"], run: () => win.deleteSelection(false) },
             { id: "edit.rippleDelete", label: qsTr("Ripple Delete"), category: qsTr("Edit"), keys: ["Shift+Delete", "Alt+Backspace"], run: () => win.deleteSelection(true) },
@@ -1659,6 +1669,19 @@ ApplicationWindow {
               run: () => win.openFiles("srt", qsTr("Import Captions"), false, qsTr("Caption files"), ["*.srt", "*.vtt", "*.scc", "*.mcc", "*.stl", "*.xml", "*.dfxp", "*.ttml", "*.SRT", "*.VTT", "*.SCC", "*.MCC", "*.STL", "*.XML", "*.DFXP", "*.TTML"]) },
             { id: "captions.export", label: qsTr("Export Captions (SRT)…"), category: qsTr("Captions"), keys: [], enabled: () => timeline.captions.length > 0,
               run: () => win.saveFile("srtExport", qsTr("Export Captions"), timeline.activeName + ".srt", qsTr("SubRip captions"), ["*.srt"]) },
+            { id: "captions.exportTxt", label: qsTr("Export Captions as Text (TXT)…"), category: qsTr("Captions"), keys: [], enabled: () => timeline.captions.length > 0,
+              run: () => win.saveFile("captionsTxt", qsTr("Export Captions"), timeline.activeName + ".txt", qsTr("Plain text"), ["*.txt"]) },
+            { id: "captions.exportCsv", label: qsTr("Export Captions as CSV…"), category: qsTr("Captions"), keys: [], enabled: () => timeline.captions.length > 0,
+              run: () => win.saveFile("captionsCsv", qsTr("Export Captions"), timeline.activeName + ".csv", qsTr("Comma-separated values"), ["*.csv"]) },
+            { id: "captions.split", label: qsTr("Split Caption"), category: qsTr("Captions"), keys: [],
+              enabled: () => timeline.captions.some(c => program.position > c.start && program.position < c.start + c.duration),
+              run: () => { const c = timeline.captions.find(c => program.position > c.start && program.position < c.start + c.duration); if (c) Ui.selectedCaption = timeline.splitCaption(c.id, program.position) || Ui.selectedCaption } },
+            { id: "captions.merge", label: qsTr("Merge Captions"), category: qsTr("Captions"), keys: [], enabled: () => Ui.pickedCaptions.length > 1,
+              run: () => { const id = timeline.mergeCaptions(Ui.pickedCaptions); if (id > 0) { Ui.selectedCaption = id; Ui.pickedCaptions = [id] } } },
+            { id: "captions.shift", label: qsTr("Shift Captions…"), category: qsTr("Captions"), keys: [], enabled: () => timeline.captions.length > 0,
+              run: () => prompt.ask(Ui.pickedCaptions.length > 1 ? qsTr("Shift %n selected caption(s) by (frames, negative for earlier)", "", Ui.pickedCaptions.length)
+                                                                 : qsTr("Shift every caption by (frames, negative for earlier)"), "0",
+                                    (text) => { const n = parseInt(text); if (!isNaN(n) && n !== 0) { const moved = timeline.shiftCaptions(Ui.pickedCaptions.length > 1 ? Ui.pickedCaptions : [], n); toast.show(qsTr("Shifted %n caption(s)", "", moved)) } }) },
             { id: "file.sendToEncoder", label: qsTr("Send to Media Encoder"), category: qsTr("File"), keys: ["Alt+Shift+M"], enabled: () => timeline.duration > 0,
               run: () => { if (!exportDialog.visible) exportDialog.open(); exportDialog.sendToQueue(); toast.show(qsTr("Queued %1").arg(exportDialog.outputPath.split("/").pop())) } },
             { id: "file.exportAle", label: qsTr("Avid Log Exchange…"), category: qsTr("File"), keys: [], enabled: () => timeline.duration > 0,
@@ -1846,7 +1869,11 @@ ApplicationWindow {
             context: Qt.ApplicationShortcut
             // Dialogs own the keyboard while they're open, and an open menu
             // takes its arrows, Enter and Escape, as a native one does.
+            // The Pen drawing in the Program Monitor owns Enter (end the
+            // path) and Escape (drop it): two live shortcuts on one key fire
+            // neither.
             enabled: !win.modalOpen && Ui.openMenus === 0 && !Ui.colorLatched
+                     && !(Ui.penDrawing && (modelData.sequence === "Return" || modelData.sequence === "Enter" || modelData.sequence === "Escape"))
             onActivated: win.runShortcut(modelData.id, modelData.sequence)
         }
     }
@@ -2217,6 +2244,7 @@ ApplicationWindow {
             Cmd { command: "edit.paste" }
             Cmd { command: "edit.pasteInsert" }
             Cmd { command: "edit.pasteAttributes" }
+            Cmd { command: "edit.pasteMask" }
             Cmd { command: "edit.removeAttributes" }
             Cmd { command: "edit.clear" }
             Cmd { command: "edit.rippleDelete" }

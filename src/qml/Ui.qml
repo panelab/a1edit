@@ -159,6 +159,11 @@ QtObject {
     // Which of that effect's masks (Mask (1), (2)...), and its keys:
     // mask 1 "maskX", mask 2 "mask2X" (effects::maskKey).
     property int maskSlot: 1
+    // Mask adjustments after tracking: false Frame (this frame's key), true
+    // Clip (every key moves by the same amount).
+    property bool maskClipLevel: false
+    // The Program Monitor's Pen has points down (it owns Enter and Escape).
+    property bool penDrawing: false
     function maskKey(slot, suffix) { return slot > 1 ? "mask" + slot + suffix : "mask" + suffix }
     readonly property int maxMasks: 4 // effects::kMaxMasks
     // The first mask number not in `used` (Timeline.masksOf), 0 when full.
@@ -172,11 +177,15 @@ QtObject {
     property var colorPanel: null
     // The templates a Browse list shows: by source (0 all, 1 built in, 2 my
     // templates, 3 local folders) and a search of names and descriptions.
-    function filterTemplates(all, query, source) {
+    // Graphics Templates: by source and search (name, description and
+    // keywords), sorted by name, date (newest first) or type, then name.
+    function filterTemplates(all, query, source, sort) {
         const q = (query || "").trim().toLowerCase()
+        const byName = (a, b) => a.name.localeCompare(b.name)
         return all.filter(t => (source === 0 || (source === 1 && t.builtIn) || (source === 2 && !t.builtIn && !t.folder) || (source === 3 && !!t.folder))
-                               && (q === "" || (t.name + " " + (t.description || "")).toLowerCase().indexOf(q) >= 0))
-                  .sort((a, b) => a.name.localeCompare(b.name))
+                               && (q === "" || (t.name + " " + (t.description || "") + " " + (t.keywords || []).join(" ")).toLowerCase().indexOf(q) >= 0))
+                  .sort(sort === 1 ? (a, b) => (b.modified || 0) - (a.modified || 0) || byName(a, b)
+                        : sort === 2 ? (a, b) => (a.type || 0) - (b.type || 0) || byName(a, b) : byName)
     }
     function pickMask(clipId, effect, slot) { maskClip = clipId; maskEffect = effect; maskSlot = slot || 1 }
     property int projectBin: 0 // the bin open in the Project panel; imports land there  // Project panel keys: media paths, sequence://id, bin:id
@@ -396,6 +405,10 @@ QtObject {
     // Whether the key clipboard came from the Timeline's bands (Paste there).
     property bool keyClipboardBand: false
     property int selectedCaption: 0      // a caption picked in the timeline
+    // Captions picked in the Text panel (Shift/Ctrl-click), for Merge and
+    // Shift; the last picked is selectedCaption.
+    property var pickedCaptions: []
+    onSelectedCaptionChanged: if (pickedCaptions.indexOf(selectedCaption) < 0) pickedCaptions = selectedCaption > 0 ? [selectedCaption] : []
     // Trim mode in the Program Monitor (Shift+T), and what a nudge trims:
     // "roll", "out" (ripple the outgoing clip) or "in" (ripple the incoming).
     property bool trimMode: false

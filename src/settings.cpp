@@ -54,6 +54,8 @@ QVariantMap Settings::defaults()
 {
     const QString cache = apppaths::writable(QStandardPaths::GenericCacheLocation) + "/a1edit";
     return {
+        // Color setup presets (Color Management > Sequence): [{name, values}].
+        {"colorSetupPresets", QVariantList()},
         // General
         {"generalStartup", "home"},
         {"generalTooltips", true},
@@ -297,6 +299,8 @@ QVariantMap Settings::defaults()
         // Source Monitor: the clip's waveform in a strip under its picture.
         {"monitorWaveStrip", false},
         {"monitorEditOverlay", true},
+        // Properties: the Suggested row of next steps for the selection.
+        {"propertiesSuggestions", true},
         {"monitorShowMarkers_source", true},
         {"monitorShowMarkers_program", true},
         {"monitorRulerNumbers_source", false},

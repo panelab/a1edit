@@ -167,6 +167,8 @@ public:
     Q_INVOKABLE bool masterReverse(const QString &path) const { return m_masterSpeeds.value(path, {1.0, false}).second; }
     Q_INVOKABLE int detectedLog(const QString &path) const;
     Q_INVOKABLE QString logName(int transfer) const;
+    // Every Color Space Override choice in menu order (0 is Rec. 709).
+    Q_INVOKABLE QVariantList colorSpaceChoices() const;
     QVariantList subclips() const; // [{key, id, name, path, inUs, outUs}]
     Q_INVOKABLE QString makeSubclip(const QString &path, const QString &name, qint64 inUs, qint64 outUs, int bin = 0);
     Q_INVOKABLE bool removeSubclip(const QString &key);

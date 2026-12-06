@@ -41,6 +41,9 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QFontMetricsF>
+#include <QGlyphRun>
+#include <QRawFont>
+#include <QTextLayout>
 #include <QMutex>
 #include <QPainter>
 #include <QPainterPath>
@@ -316,7 +319,7 @@ QImage Compositor::captionImage(const QString &text, QSize size)
     return captionImage(text, size, CaptionStyle());
 }
 
-QImage Compositor::captionImage(const QString &text, QSize size, const CaptionStyle &style)
+QImage Compositor::captionImage(const QString &text, QSize size, const CaptionStyle &style, QRectF safe)
 {
     QImage image(size.expandedTo(QSize(16, 9)), QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
@@ -337,7 +340,15 @@ QImage Compositor::captionImage(const QString &text, QSize size, const CaptionSt
     const bool top = style.position == "Top";
     const int halign = style.align == "Left" ? Qt::AlignLeft : style.align == "Right" ? Qt::AlignRight : Qt::AlignHCenter;
     const int flags = halign | (top ? Qt::AlignTop : Qt::AlignBottom) | Qt::TextWordWrap;
-    const QRectF textArea(image.width() * 0.1, top ? margin : 0, image.width() * 0.8, image.height() - margin);
+    QRectF textArea(image.width() * 0.1, top ? margin : 0, image.width() * 0.8, image.height() - margin);
+    if (safe.isValid()) {
+        // A broadcast standard's captions stay inside its safe area.
+        const double left = std::max(textArea.left(), safe.left() * image.width());
+        const double right = std::min(textArea.right(), safe.right() * image.width());
+        const double upper = top ? std::max(margin, safe.top() * image.height()) : safe.top() * image.height();
+        const double lower = top ? safe.bottom() * image.height() : std::min(image.height() - margin, safe.bottom() * image.height());
+        textArea = QRectF(left, upper, std::max(1.0, right - left), std::max(1.0, lower - upper));
+    }
     QRectF box = metrics.boundingRect(textArea, flags, text);
     const double pad = font.pixelSize() * 0.3;
     if (style.backgroundOpacity > 0) {
@@ -709,6 +720,82 @@ QImage layerImage(const QString &path)
     return image;
 }
 
+// Color fonts (OpenType COLR, SVG, Apple sbix, Google CBDT: emoji and
+// color type): a filled path can't carry their colors, so while the frame
+// renderer builds a text layer's path, the glyphs from such fonts are kept
+// out of the path and listed here, then drawn in their own colors over it.
+// Off (null) for the other path users (bounds, hit tests, masks).
+struct ColorGlyphs {
+    QPointF origin; // the run's line origin in layer coordinates
+    QGlyphRun run;
+};
+thread_local QVector<ColorGlyphs> *t_colorGlyphs = nullptr;
+
+bool isColorFont(const QRawFont &font)
+{
+    static QMutex mutex;
+    static QHash<QString, bool> known; // family + style: a handful of fonts
+    const QString key = font.familyName() + '\n' + font.styleName();
+    QMutexLocker lock(&mutex);
+    const auto it = known.constFind(key);
+    if (it != known.cend())
+        return *it;
+    const bool color = !font.fontTable("COLR").isEmpty() || !font.fontTable("CBDT").isEmpty()
+                       || !font.fontTable("sbix").isEmpty() || !font.fontTable("SVG ").isEmpty();
+    if (known.size() > 256)
+        known.clear();
+    known.insert(key, color);
+    return color;
+}
+
+// Text that may draw from a color font: anything outside the Basic
+// Multilingual Plane (most emoji), the BMP's symbol and dingbat blocks,
+// and the emoji presentation selector. Plain text skips the glyph runs.
+bool mayHaveColorGlyphs(const QString &text)
+{
+    for (const QChar c : text) {
+        const ushort u = c.unicode();
+        if (c.isSurrogate() || (u >= 0x2190 && u <= 0x2BFF) || u == 0xFE0F || u == 0x00A9 || u == 0x00AE || u == 0x203C
+            || u == 0x2049 || u == 0x2122 || u == 0x2139 || (u >= 0x3030 && u <= 0x303D) || u == 0x3297 || u == 0x3299)
+            return true;
+    }
+    return false;
+}
+
+// path.addText, but with color glyphs set aside when the renderer asks.
+void addLayerText(QPainterPath &path, double x, double baseline, const QFont &font, const QString &text)
+{
+    if (!t_colorGlyphs || !mayHaveColorGlyphs(text)) {
+        path.addText(x, baseline, font, text);
+        return;
+    }
+    QTextLayout layout(text, font);
+    QTextOption option(Qt::AlignLeft | Qt::AlignAbsolute);
+    option.setWrapMode(QTextOption::NoWrap);
+    layout.setTextOption(option);
+    layout.beginLayout();
+    QTextLine line = layout.createLine();
+    if (!line.isValid()) {
+        layout.endLayout();
+        return;
+    }
+    line.setLineWidth(1e6);
+    line.setPosition(QPointF(0, 0));
+    layout.endLayout();
+    const QPointF origin(x, baseline - line.ascent());
+    for (const QGlyphRun &run : line.glyphRuns()) {
+        const QRawFont raw = run.rawFont();
+        if (isColorFont(raw)) {
+            t_colorGlyphs->append({origin, run});
+            continue;
+        }
+        const QVector<quint32> glyphs = run.glyphIndexes();
+        const QVector<QPointF> positions = run.positions();
+        for (int i = 0; i < glyphs.size() && i < positions.size(); ++i)
+            path.addPath(raw.pathForGlyph(glyphs[i]).translated(origin + positions[i]));
+    }
+}
+
 // `lineBoxes` gets each text line's box, for per-line backgrounds. `parts`
 // (when given) gets the layer cut by opacity and fill for drawing: one part,
 // the whole outline, unless a text animator splits it.
@@ -757,15 +844,17 @@ QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVec
                 points.append({at, out});
             }
             if (points.size() >= 2) {
+                const bool open = e.param("pathOpen", time) >= 0.5;
                 path.moveTo(points[0].at);
-                for (int i = 1; i <= points.size(); ++i) {
+                for (int i = 1; i <= points.size() - (open ? 1 : 0); ++i) {
                     const Point &a = points[i - 1], &b = points[i % points.size()];
                     if (a.out.isNull() && b.out.isNull())
                         path.lineTo(b.at);
                     else
                         path.cubicTo(a.at + a.out, b.at - b.out, b.at);
                 }
-                path.closeSubpath();
+                if (!open)
+                    path.closeSubpath();
             } else {
                 path.addRect(box);
             }
@@ -895,7 +984,7 @@ QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVec
                                                                                      : (height - charHeight * lines[c].size()) / 2);
             for (int i = 0; i < lines[c].size(); ++i) {
                 const QString glyph = lines[c].mid(i, 1);
-                path.addText(cx - metrics.horizontalAdvance(glyph) / 2, top + i * charHeight + fullMetrics.ascent(), font, glyph);
+                addLayerText(path, cx - metrics.horizontalAdvance(glyph) / 2, top + i * charHeight + fullMetrics.ascent(), font, glyph);
             }
         }
     } else if (const textpath::Animator animator = textpath::Animator::read(e, time); animator.on) {
@@ -943,7 +1032,7 @@ QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVec
                 const double gap = (width - wordsWidth) / (words.size() - 1);
                 double x = -width / 2;
                 for (const QString &word : words) {
-                    path.addText(x, baseline, font, word);
+                    addLayerText(path, x, baseline, font, word);
                     x += metrics.horizontalAdvance(word) + gap;
                 }
             } else {
@@ -951,7 +1040,7 @@ QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVec
                                         : align == "Justify Left" || align == "Justify All" ? "Left" : align;
                 const double x = -width / 2 + (lastAlign == "Left" ? 0 : lastAlign == "Right" ? width - lineWidth : (width - lineWidth) / 2);
                 // A right-to-left mark sets the paragraph direction for the bidi run.
-                path.addText(x, baseline, font, rtl ? QChar(0x200F) + line : line);
+                addLayerText(path, x, baseline, font, rtl ? QChar(0x200F) + line : line);
                 if (e.param("underline", time) >= 0.5 && lineWidth > 0)
                     path.addRect(x, baseline + metrics.underlinePos(), lineWidth, qMax(1.0, metrics.lineWidth()));
             }
@@ -978,24 +1067,27 @@ QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVec
 
 }
 
-QPointF Compositor::rollOffset(const Clip &clip, double framesIn, double time, QSizeF frame)
+// The roll's start and end offsets along its direction; false without one.
+static bool rollSpan(const Clip &clip, double time, QSizeF frame, double *fromOut, double *toOut);
+
+static bool rollSpan(const Clip &clip, double time, QSizeF frame, double *fromOut, double *toOut)
 {
     const Effect *roll = clip.effect("roll");
     if (!roll || !roll->enabled)
-        return {};
+        return false;
     // The graphic's extent in the frame: every layer's box, transformed.
     QRectF content;
-    for (const Effect &e : pinLayers(clip.effects, time, frame)) {
+    for (const Effect &e : Compositor::pinLayers(clip.effects, time, frame)) {
         if (!e.enabled || !effects::isLayer(e.type))
             continue;
         QTransform t;
         t.translate(frame.width() / 2 + e.param("x", time), frame.height() / 2 + e.param("y", time));
         t.rotate(e.param("rotation", time));
         t.scale(e.param("scale", time) / 100.0, e.param("scale", time) / 100.0);
-        content = content.united(t.mapRect(layerBox(e, time)));
+        content = content.united(t.mapRect(Compositor::layerBox(e, time)));
     }
     if (content.isEmpty())
-        return {};
+        return false;
     const int mode = int(roll->param("mode", 0));
     const bool startOff = roll->param("startOff", 0) >= 0.5, endOff = roll->param("endOff", 0) >= 0.5;
     double from = 0, to = 0;
@@ -1009,6 +1101,24 @@ QPointF Compositor::rollOffset(const Clip &clip, double framesIn, double time, Q
         from = startOff ? -content.right() : 0;
         to = endOff ? frame.width() - content.left() : std::max(0.0, -content.left());
     }
+    *fromOut = from;
+    *toOut = to;
+    return true;
+}
+
+double Compositor::rollDistance(const Clip &clip, double time, QSizeF frame)
+{
+    double from = 0, to = 0;
+    return rollSpan(clip, time, frame, &from, &to) ? std::abs(to - from) : 0;
+}
+
+QPointF Compositor::rollOffset(const Clip &clip, double framesIn, double time, QSizeF frame)
+{
+    const Effect *roll = clip.effect("roll");
+    double from = 0, to = 0;
+    if (!roll || !roll->enabled || !rollSpan(clip, time, frame, &from, &to))
+        return {};
+    const int mode = int(roll->param("mode", 0));
     const double preroll = roll->param("preroll", 0), postroll = roll->param("postroll", 0);
     const double travel = std::max(1.0, clip.duration - preroll - postroll);
     double u = std::clamp((framesIn - preroll) / travel, 0.0, 1.0);
@@ -1236,7 +1346,24 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
         // The layer in parts that share an opacity and fill (a text
         // animator's fading or recolored characters); usually one.
         QVector<textpath::Part> parts;
+        // Color glyphs (emoji, color fonts), drawn over the face in their
+        // own colors; only plain (unanimated) text sets them aside.
+        QVector<ColorGlyphs> colorGlyphs;
+        if (e.type == "text")
+            t_colorGlyphs = &colorGlyphs;
         const QPainterPath whole = layerPath(e, time, &background, &lineBoxes, &parts);
+        t_colorGlyphs = nullptr;
+        const QTransform italic = e.type == "text" && e.param("fauxItalic", time) >= 0.5 ? QTransform().shear(-0.21, 0) : QTransform();
+        QRectF colorBox;
+        for (const ColorGlyphs &g : std::as_const(colorGlyphs))
+            colorBox = colorBox.united(italic.mapRect(g.run.boundingRect().translated(g.origin)));
+        const auto drawColorGlyphs = [&](QPainter &p) {
+            const QTransform base = p.transform();
+            p.setTransform(italic * base);
+            for (const ColorGlyphs &g : std::as_const(colorGlyphs))
+                p.drawGlyphRun(g.origin, g.run);
+            p.setTransform(base);
+        };
         QTransform transform;
         transform.scale(scale, scale);
         transform.translate(frame.width() / 2.0 + e.param("x", time), frame.height() / 2.0 + e.param("y", time));
@@ -1276,14 +1403,25 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
             }
             const QPainterPath device = transform.map(silhouette);
             const int blur = qMax(0, int(e.param(prefix + "Size", time) * scale * layerScale / 2));
-            const QRectF bounds = device.boundingRect().adjusted(-blur * 3 - 2, -blur * 3 - 2, blur * 3 + 2, blur * 3 + 2);
+            const QRectF shape = colorGlyphs.isEmpty() ? device.boundingRect() : device.boundingRect().united(transform.mapRect(colorBox));
+            const QRectF bounds = shape.adjusted(-blur * 3 - 2, -blur * 3 - 2, blur * 3 + 2, blur * 3 + 2);
             QImage shadowImage(bounds.size().toSize().expandedTo(QSize(1, 1)), QImage::Format_ARGB32_Premultiplied);
             shadowImage.fill(Qt::transparent);
             {
                 QPainter sp(&shadowImage);
                 sp.setRenderHint(QPainter::Antialiasing);
                 sp.translate(-bounds.topLeft());
-                sp.fillPath(device, shadow);
+                // Solid first when color glyphs join it, so the tint below
+                // applies the shadow's opacity once.
+                sp.fillPath(device, colorGlyphs.isEmpty() ? shadow : QColor(shadow.red(), shadow.green(), shadow.blue()));
+                if (!colorGlyphs.isEmpty()) {
+                    // Color glyphs cast the shadow's color too.
+                    sp.setTransform(transform * QTransform::fromTranslate(-bounds.left(), -bounds.top()));
+                    drawColorGlyphs(sp);
+                    sp.resetTransform();
+                    sp.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                    sp.fillRect(shadowImage.rect(), shadow);
+                }
             }
             boxBlur(shadowImage, blur);
             painter.save();
@@ -1389,7 +1527,8 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
         const int strokePosition = int(e.param("strokePosition", time));
         const bool fillOn = e.param("fillOn", time) >= 0.5;
         // Joins, caps and miter limit follow Preferences > Graphics.
-        const QPen pen = graphicsPen(strokeColor, strokeWidth * (strokePosition == 1 ? 1 : 2), e.type == "text");
+        QPen pen = graphicsPen(strokeColor, strokeWidth * (strokePosition == 1 ? 1 : 2), e.type == "text");
+        styleStroke(pen, e, time);
         // The second stroke rings the first from outside.
         if (stroke2) {
             const double inner = stroke && strokePosition == 0 ? strokeWidth : stroke && strokePosition == 1 ? strokeWidth / 2 : 0;
@@ -1404,18 +1543,17 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
         if (fillType != "Solid" && !part.fill.isValid()) {
             const QRectF box = whole.boundingRect(); // one gradient across every part
             const QColor end(e.strings.value("color2", "#000000").toString());
+            const QGradientStops stops = gradientStops(e.strings.value("gradientStops").toString(), fill, end);
             if (fillType == "Radial Gradient") {
                 QRadialGradient gradient(box.center(), qMax(1.0, qMax(box.width(), box.height()) / 2));
-                gradient.setColorAt(0, fill);
-                gradient.setColorAt(1, end);
+                gradient.setStops(stops);
                 fillBrush = QBrush(gradient);
             } else {
                 const double a = qDegreesToRadians(e.param("gradientAngle", time) - 90);
                 const QPointF dir(std::cos(a), std::sin(a));
                 const double half = (std::abs(box.width() * dir.x()) + std::abs(box.height() * dir.y())) / 2;
                 QLinearGradient gradient(box.center() - dir * half, box.center() + dir * half);
-                gradient.setColorAt(0, fill);
-                gradient.setColorAt(1, end);
+                gradient.setStops(stops);
                 fillBrush = QBrush(gradient);
             }
         }
@@ -1440,6 +1578,8 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
         if (part.blur <= 0) {
             painter.setOpacity(layerOpacity * part.opacity);
             drawFace(painter);
+            if (!colorGlyphs.isEmpty() && e.param("fillOn", time) >= 0.5)
+                drawColorGlyphs(painter);
             continue;
         }
         // Blurred (a text animator's Blur): every part at one blur level
@@ -1627,9 +1767,7 @@ hdr::ToneMap Compositor::toneMapFor(const TimelineState &state) const
         return *m_options.toneMap;
     hdr::ToneMap map;
     const QString &method = state.settings.toneMapMethod;
-    map.method = !state.settings.autoToneMap || method == "clip" ? hdr::ToneMap::Clip
-               : method == "filmic"                              ? hdr::ToneMap::Filmic
-                                                                 : hdr::ToneMap::Neutral;
+    map.method = !state.settings.autoToneMap ? int(hdr::ToneMap::Clip) : hdr::toneMapMethod(method);
     return map;
 }
 
@@ -1658,26 +1796,64 @@ FrameLayers Compositor::layers(const SequenceSet &set, qint64 frame, double scal
         const TimelineState *state = set.find(set.root);
         if (!state || !state->showCaptions)
             return;
-        if (const Caption *caption = state->captionAt(frame)) {
+        const QVector<const Caption *> shown = state->captionsShownAt(frame);
+        if (m_captions.size() < shown.size())
+            m_captions.resize(shown.size());
+        // Each caption below the last's top, so languages stack rather than overlap.
+        double ceiling = -1; // in sequence pixels
+        for (int slot = 0; slot < shown.size(); ++slot) {
+            const Caption *caption = shown[slot];
+            CaptionCache &cache = m_captions[slot];
             const QSize pixels = (QSizeF(state->width, state->height) * qBound(0.05, scale, 1.0)).toSize();
             const CaptionStyle style = state->captionStyleFor(*caption);
+            const QString standard = caption->track >= 0 && caption->track < state->captionTracks.size()
+                                         ? state->captionTracks[caption->track].format : QString();
+            const QRectF safe = captionSafeArea(standard, QSizeF(state->width, state->height));
             // Animated captions change every frame; the key carries the
             // frame only for them, so plain ones are still drawn once.
             const bool moving = captionanim::animated(*caption, style);
-            const QString key = caption->text + QString::number(pixels.width())
+            const QString key = caption->text + QString::number(pixels.width()) + standard
                                 + QJsonDocument(captionStyleToJson(style)).toJson(QJsonDocument::Compact)
                                 + (moving ? QJsonDocument(captionToJson(*caption)).toJson(QJsonDocument::Compact)
                                                 + QString::number(frame - caption->start) : QString());
-            if (m_captionKey != key) {
-                m_captionImage = moving ? captionanim::render(*caption, style, frame - caption->start, state->fps(), pixels)
-                                        : captionImage(caption->text, pixels, style);
-                m_captionKey = key;
+            if (cache.key != key) {
+                cache.image = moving ? captionanim::render(*caption, style, frame - caption->start, state->fps(), pixels, safe)
+                                     : captionImage(caption->text, pixels, style, safe);
+                cache.key = key;
+                cache.top = cache.bottom = -1;
             }
             Layer layer;
             layer.kind = Layer::Image;
-            layer.image = m_captionImage;
+            layer.image = cache.image;
             layer.size = QSizeF(state->width, state->height);
             layer.center = QPointF(state->width / 2.0, state->height / 2.0);
+            if (shown.size() > 1) {
+                // The painted rows, scanned once per new image (alpha only).
+                if (cache.top < 0) {
+                    const QImage img = cache.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                    cache.top = img.height();
+                    cache.bottom = 0;
+                    for (int y = 0; y < img.height(); ++y) {
+                        const QRgb *row = reinterpret_cast<const QRgb *>(img.constScanLine(y));
+                        for (int x = 0; x < img.width(); ++x)
+                            if (qAlpha(row[x])) {
+                                cache.top = std::min(cache.top, y);
+                                cache.bottom = y + 1;
+                                break;
+                            }
+                    }
+                }
+                const double toSeq = double(state->height) / std::max(1, cache.image.height());
+                const double top = cache.top * toSeq, bottom = cache.bottom * toSeq;
+                if (cache.bottom > cache.top) {
+                    double shift = 0;
+                    const double gap = state->height * 0.01;
+                    if (ceiling >= 0 && bottom + gap > ceiling)
+                        shift = ceiling - gap - bottom;
+                    layer.center.ry() += shift;
+                    ceiling = top + shift;
+                }
+            }
             into.layers.append(layer);
         }
     };
@@ -2470,9 +2646,24 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 layer.maskInvert = mask.invert;
                 layer.maskOpacity = std::clamp(mask.opacity, 0.0, 1.0);
                 layer.maskRotation = mask.rotation;
+                layer.maskRoundness = mask.roundness;
                 layer.maskPoints = mask.points;
                 layer.maskHandles = mask.handles;
                 layer.maskMore = std::move(mask.more);
+            }
+            // Roll Soften: a feathered box over the frame (not the moving
+            // graphic), so the roll fades at the edges it crosses.
+            if (const Effect *roll = clip.kind == "title" ? clip.effect("roll") : nullptr;
+                roll && roll->enabled && layer.maskShape == 0 && roll->param("soften", time) > 0) {
+                const QPointF off = rollOffset(clip, frame - clip.start, time, QSizeF(W, H));
+                const bool vertical = int(roll->param("mode", 0)) == 0;
+                const double span = vertical ? H : W;
+                const double soft = std::clamp(roll->param("soften", time) / 100, 0.0, 0.5) * span;
+                const QPointF center(0.5 - off.x() / W, 0.5 - off.y() / H);
+                const QSizeF size = vertical ? QSizeF(4, (H - soft) / H) : QSizeF((W - soft) / W, 4);
+                layer.maskShape = 2;
+                layer.maskRect = QRectF(center.x() - size.width() / 2, center.y() - size.height() / 2, size.width(), size.height());
+                layer.maskFeather = soft * layer.size.height() / H;
             }
             layer.size *= edge.zoom;
             if (const int matteTrack = matteTrackOf(clip, time); matteTrack >= 0) {
@@ -2973,8 +3164,9 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
             // keeps phases together; Monophonic uses short grains for one
             // voice, Polyphonic long ones for music.
             const int quality = clip.stretchQuality;
-            const bool percussive = clip.stretchMode == 2;
-            const int kGrain = quality == 0 || percussive ? 2048 : clip.stretchMode == 1 ? 1024 : 4096;
+            const int algorithm = clip.stretchAlgorithm();
+            const bool percussive = algorithm == 2;
+            const int kGrain = quality == 0 || percussive ? 2048 : algorithm == 1 ? 1024 : 4096;
             const int kHop = kGrain / 2;
             const int search = quality == 0 ? 0 : quality == 1 ? kGrain / 4 : kGrain / 2;
             const int stride = quality == 2 ? 1 : 2;
@@ -2997,7 +3189,7 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
             constexpr qint64 kAnchor = 48;
             const quint64 stretchKey = qHash(QByteArray::number(clip.id) + ':' + QByteArray::number(clip.speed, 'g', 12) + ':'
                                              + QByteArray::number(clip.in) + ':' + QByteArray::number(clip.start) + ':'
-                                             + QByteArray::number(quality * 2 + clip.stretchMode) + ':'
+                                             + QByteArray::number(quality * 4 + algorithm) + ':'
                                              + QByteArray::number(qHash(clip.path)) + ':'
                                              + QByteArray::number(remapped ? remapKey(*remapped->remap()) : 0));
             auto bestShift = [&](qint64 j, int previous) {
@@ -4241,17 +4433,26 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
         if (layer.maskShape > 0) {
             const QRectF box(rect.x() + layer.maskRect.x() * rect.width(), rect.y() + layer.maskRect.y() * rect.height(),
                              layer.maskRect.width() * rect.width(), layer.maskRect.height() * rect.height());
-            maskShape = maskshape::path(layer.maskShape, box, layer.maskRotation, layer.maskExpansion, layer.maskPoints, layer.maskHandles);
+            maskShape = maskshape::path(layer.maskShape, box, layer.maskRotation, layer.maskExpansion, layer.maskPoints, layer.maskHandles,
+                                        layer.maskRoundness);
             QPainterPath all;
             all.addRect(rect.adjusted(-1, -1, 1, 1));
             if (layer.maskInvert)
                 maskShape = all.subtracted(maskShape);
-            // The other masks add their areas.
+            // The other masks join by their Mask Blend Mode.
             for (const layerfx::Pass::Mask &other : layer.maskMore) {
                 const QRectF otherBox(rect.x() + other.rect.x() * rect.width(), rect.y() + other.rect.y() * rect.height(),
                                       other.rect.width() * rect.width(), other.rect.height() * rect.height());
-                const QPainterPath shape = maskshape::path(other.shape, otherBox, other.rotation, other.expansion, other.points, other.handles);
-                maskShape = maskShape.united(other.invert ? all.subtracted(shape) : shape);
+                QPainterPath shape = maskshape::path(other.shape, otherBox, other.rotation, other.expansion, other.points, other.handles,
+                                                     other.roundness);
+                if (other.invert)
+                    shape = all.subtracted(shape);
+                switch (other.blend) {
+                case maskshape::Subtract: maskShape = maskShape.subtracted(shape); break;
+                case maskshape::Intersect: maskShape = maskShape.intersected(shape); break;
+                case maskshape::Difference: maskShape = maskShape.subtracted(shape).united(shape.subtracted(maskShape)); break;
+                default: maskShape = maskShape.united(shape); break;
+                }
             }
         }
         QRectF drawRect = rect;
@@ -4417,3 +4618,39 @@ int shutterSamples(double sourceFps, double sequenceFps, double speed, double an
         return 1;
     return std::clamp(int(std::floor(perFrame * std::clamp(angle, 0.0, 360.0) / 360.0 + 0.5)), 1, 16);
 }
+
+QGradientStops gradientStops(const QString &stops, const QColor &start, const QColor &end)
+{
+    QGradientStops out;
+    for (const QStringView part : QStringView(stops).split(u';', Qt::SkipEmptyParts)) {
+        const qsizetype colon = part.indexOf(u':');
+        if (colon <= 0)
+            continue;
+        bool ok = false;
+        const double at = part.left(colon).toDouble(&ok);
+        const QColor color = QColor::fromString(part.mid(colon + 1).trimmed());
+        if (ok && color.isValid())
+            out.append({std::clamp(at, 0.0, 1.0), color});
+    }
+    if (out.size() < 2)
+        return {{0.0, start}, {1.0, end}};
+    std::stable_sort(out.begin(), out.end(), [](const QGradientStop &a, const QGradientStop &b) { return a.first < b.first; });
+    return out;
+}
+
+// A layer's own stroke style over Preferences': dashes (lengths in
+// sequence pixels, so they keep their size as the stroke widens or the
+// graphic scales), joins and caps.
+void styleStroke(QPen &pen, const Effect &e, double time)
+{
+    if (const int join = int(e.param("strokeJoin", time)); join > 0)
+        pen.setJoinStyle(join == 1 ? Qt::MiterJoin : join == 2 ? Qt::RoundJoin : Qt::BevelJoin);
+    if (const int cap = int(e.param("strokeCap", time)); cap > 0)
+        pen.setCapStyle(cap == 1 ? Qt::FlatCap : cap == 2 ? Qt::RoundCap : Qt::SquareCap);
+    if (e.param("strokeDash", time) >= 0.5 && pen.widthF() > 0) {
+        // Qt's dashes are in pen widths; the painter already carries the scale.
+        const double w = pen.widthF();
+        pen.setDashPattern({std::max(0.05, e.param("dashLength", time) / w), std::max(0.05, e.param("dashGap", time) / w)});
+    }
+}
+

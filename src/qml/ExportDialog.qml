@@ -149,6 +149,9 @@ PDialog {
         const s = exporter.defaultSettings()
         if (seq.fieldOrder) s.fieldOrder = seq.fieldOrder
         if (seq.workingColorSpace && seq.workingColorSpace !== "rec709") s.colorSpace = seq.workingColorSpace
+        // HDR graphics white: the sequence's override, else the project's.
+        const white = seq.graphicsWhite > 0 ? seq.graphicsWhite : (project.settings.hdrGraphicsWhite || 0)
+        if (white > 0) s.hdrWhite = white
         if (seq.pixelAspect && Math.abs(seq.pixelAspect - 1) > 0.001) s.pixelAspect = seq.pixelAspect
         if (seq.audioRate) s.sampleRate = seq.audioRate
         if (seq.audioMix === "mono") s.channels = 1
@@ -1030,7 +1033,8 @@ PDialog {
                         visible: dialog.hasVideo
                         Choice { key: "toneMapping"; fieldWidth: 220
                                  options: [{ value: "", label: qsTr("As the sequence (Auto Tone Map)") }, { value: "clip", label: qsTr("Clip") },
-                                           { value: "neutral", label: qsTr("Neutral (hues hold)") }, { value: "filmic", label: qsTr("Filmic") }] }
+                                           { value: "neutral", label: qsTr("Max RGB") }, { value: "filmic", label: qsTr("Filmic") },
+                                           { value: "hue", label: qsTr("Hue Preservation") }, { value: "channel", label: qsTr("By Channel") }] }
                     }
                     Row2 {
                         label: qsTr("Video Limiter")

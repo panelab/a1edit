@@ -1,8 +1,10 @@
 #include "compositor.h"
+#include "datatemplate.h"
 #include "timeline.h"
 #include "textpath.h"
 
 #include <QTransform>
+#include <QVarLengthArray>
 #include <algorithm>
 #include <cmath>
 
@@ -269,7 +271,7 @@ bool styleParam(const QString &key)
 
 bool styleString(const QString &key)
 {
-    static const QStringList own{"text", "uid", "pinTo", "pinEdges", "pinRef", "styleId"};
+    static const QStringList own{"text", "uid", "pinTo", "pinEdges", "pinRef", "styleId", "layerName"};
     return !own.contains(key);
 }
 
@@ -309,15 +311,48 @@ TimelineState::TextStyle *findTextStyle(TimelineState &state, int id)
 QVariantList Timeline::textStyles() const
 {
     QVariantList list;
+    if (m_state.textStyles.isEmpty())
+        return list;
+    // One pass over the clips (this runs after every edit): each style's
+    // layers, graphics and earliest graphic, for the usage indicator.
+    struct Use { int layers = 0, graphics = 0; const Clip *first = nullptr; };
+    QHash<int, Use> uses;
+    for (const Clip &clip : m_state.clips) {
+        if (clip.kind != QLatin1String("title"))
+            continue;
+        QVarLengthArray<int, 8> seen; // styles already counted for this graphic
+        for (const Effect &e : clip.effects) {
+            if (e.type != QLatin1String("text"))
+                continue;
+            const auto it = e.strings.constFind(QStringLiteral("styleId"));
+            if (it == e.strings.cend())
+                continue;
+            const int id = it->toInt();
+            if (id <= 0)
+                continue;
+            Use &u = uses[id];
+            ++u.layers;
+            if (!seen.contains(id)) {
+                seen.append(id);
+                ++u.graphics;
+                if (!u.first || clip.start < u.first->start)
+                    u.first = &clip;
+            }
+        }
+    }
     for (const TimelineState::TextStyle &s : m_state.textStyles) {
-        int uses = 0;
-        for (const Clip &clip : m_state.clips)
-            for (const Effect &e : clip.effects)
-                uses += e.type == "text" && e.strings.value("styleId").toInt() == s.id;
-        list.append(QVariantMap{{"id", s.id}, {"name", s.name}, {"uses", uses},
-                                {"font", s.look.strings.value("font").toString()},
-                                {"size", s.look.param("size", 0)},
-                                {"color", s.look.strings.value("color").toString()}});
+        const Use u = uses.value(s.id);
+        QVariantMap entry{{"id", s.id}, {"name", s.name}, {"uses", u.layers}, {"graphics", u.graphics},
+                          {"font", s.look.strings.value("font").toString()},
+                          {"size", s.look.param("size", 0)},
+                          {"color", s.look.strings.value("color").toString()}};
+        if (u.first) {
+            entry.insert("firstClip", u.first->id);
+            entry.insert("firstStart", u.first->start);
+            entry.insert("firstTrack", m_state.trackName(u.first->track));
+            entry.insert("firstTimecode", m_state.timecode(u.first->start));
+        }
+        list.append(entry);
     }
     return list;
 }
@@ -335,6 +370,26 @@ int Timeline::createTextStyle(int id, int index, const QString &name, qint64 fra
         state.textStyles.append({styleId, name.trimmed(), look});
         state.find(id)->effects[index].strings.insert("styleId", QString::number(styleId));
     });
+    return ok ? styleId : 0;
+}
+
+int Timeline::importTextStyle(const QString &name, const Effect &look)
+{
+    const QString base = name.trimmed();
+    if (base.isEmpty() || look.type != QLatin1String("text"))
+        return 0;
+    QStringList taken;
+    int styleId = 1;
+    for (const TimelineState::TextStyle &s : m_state.textStyles) {
+        if (s.name == base && s.look == look)
+            return s.id;
+        taken.append(s.name);
+        styleId = std::max(styleId, s.id + 1);
+    }
+    QString unique = base;
+    for (int n = 2; taken.contains(unique); ++n)
+        unique = QString("%1 %2").arg(base).arg(n);
+    const bool ok = editWith(tr("Add Style"), [&](TimelineState &state) { state.textStyles.append({styleId, unique, look}); });
     return ok ? styleId : 0;
 }
 
@@ -612,4 +667,205 @@ bool Timeline::renameLayerGroup(int id, const QString &from, const QString &to)
             if (e.strings.value("group").toString() == from)
                 e.strings["group"] = name;
     });
+}
+
+double Timeline::rollSpeed(int id) const
+{
+    const Clip *clip = m_state.find(id);
+    const Effect *roll = clip ? clip->effect("roll") : nullptr;
+    if (!roll)
+        return 0;
+    const double distance = Compositor::rollDistance(*clip, 0, QSizeF(m_state.width, m_state.height));
+    const double travel = clip->duration - roll->param("preroll", 0) - roll->param("postroll", 0);
+    return travel > 0 ? distance / (travel / m_state.fps()) : 0;
+}
+
+QVariantMap Timeline::rollRange(int id, bool measure) const
+{
+    const Clip *clip = m_state.find(id);
+    const Effect *roll = clip ? clip->effect("roll") : nullptr;
+    if (!roll || !roll->enabled)
+        return {};
+    const qint64 start = clip->start + qint64(roll->param("preroll", 0));
+    const qint64 end = std::max(start + 1, clip->end() - 1 - qint64(roll->param("postroll", 0)));
+    QVariantMap out{{"start", start}, {"end", end}};
+    if (measure) {
+        const double distance = Compositor::rollDistance(*clip, 0, QSizeF(m_state.width, m_state.height));
+        const double frameSize = roll->param("crawl", 0) >= 0.5 ? m_state.width : m_state.height;
+        out.insert("view", distance > 0 ? std::clamp(frameSize / (distance + frameSize), 0.05, 1.0) : 1.0);
+    }
+    return out;
+}
+
+bool Timeline::setRollSpeed(int id, double pixelsPerSecond)
+{
+    const Clip *clip = m_state.find(id);
+    const Effect *roll = clip ? clip->effect("roll") : nullptr;
+    if (!roll || pixelsPerSecond <= 0)
+        return false;
+    const double distance = Compositor::rollDistance(*clip, 0, QSizeF(m_state.width, m_state.height));
+    if (distance <= 0)
+        return false;
+    const qint64 travel = std::max<qint64>(1, std::llround(distance / pixelsPerSecond * m_state.fps()));
+    const qint64 wanted = travel + qint64(roll->param("preroll", 0)) + qint64(roll->param("postroll", 0));
+    return wanted != clip->duration && trimClip(id, false, wanted - clip->duration, false);
+}
+
+// ---- Data-driven graphics ----------------------------------------------------------
+
+QVariantMap Timeline::readDataTable(const QString &path) const
+{
+    const datatemplate::Table t = datatemplate::read(path);
+    QVariantList rows;
+    for (const QStringList &r : t.rows)
+        rows.append(r);
+    return {{"columns", t.columns}, {"types", t.types}, {"rows", rows}, {"error", t.error}};
+}
+
+QVariantList Timeline::templateFields(int id) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || clip->kind != QLatin1String("title"))
+        return {};
+    const QVariantMap map = clip->item.value("dataMap").toMap();
+    QVariantList out;
+    for (const datatemplate::Field &f : datatemplate::fields(*clip))
+        out.append(QVariantMap{{"name", f.name}, {"kind", f.kind}, {"value", datatemplate::value(*clip, f)},
+                               {"column", map.value(f.name).toString()}});
+    return out;
+}
+
+bool Timeline::setTemplateField(int id, const QString &field, const QString &value)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return false;
+    for (const datatemplate::Field &f : datatemplate::fields(*clip))
+        if (f.name == field) {
+            Clip probe = *clip;
+            if (!datatemplate::apply(probe, f, value))
+                return false;
+            return editWith(tr("Change %1").arg(field), [&](TimelineState &state) {
+                if (Clip *c = state.find(id); c && state.editable(c->track))
+                    datatemplate::apply(*c, f, value);
+            });
+        }
+    return false;
+}
+
+bool Timeline::linkDataTable(int id, const QString &path, int row, const QVariantMap &mapping)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || clip->kind != QLatin1String("title"))
+        return false;
+    if (path.isEmpty())
+        return editWith(tr("Unlink Spreadsheet"), [&](TimelineState &state) {
+            if (Clip *c = state.find(id)) {
+                c->item.remove("dataPath");
+                c->item.remove("dataRow");
+                c->item.remove("dataMap");
+            }
+        });
+    const datatemplate::Table table = datatemplate::read(path);
+    if (!table.error.isEmpty() || row < 0 || row >= table.rows.size()) {
+        if (!table.error.isEmpty())
+            emit message(table.error);
+        return false;
+    }
+    const QVector<datatemplate::Field> list = datatemplate::fields(*clip);
+    const QHash<QString, int> columns = datatemplate::resolve(list, table, mapping);
+    QVariantMap map;
+    for (auto it = columns.begin(); it != columns.end(); ++it)
+        map.insert(it.key(), table.columns[it.value()]);
+    return editWith(tr("Link Spreadsheet"), [&](TimelineState &state) {
+        Clip *c = state.find(id);
+        if (!c || !state.editable(c->track))
+            return;
+        for (const datatemplate::Field &f : list)
+            if (columns.contains(f.name))
+                datatemplate::apply(*c, f, table.rows[row].value(columns.value(f.name)));
+        c->item.insert("dataPath", path);
+        c->item.insert("dataRow", row);
+        c->item.insert("dataMap", map);
+    });
+}
+
+int Timeline::graphicsFromDataTable(int id, const QString &path, const QVariantMap &mapping)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || clip->kind != QLatin1String("title"))
+        return 0;
+    const datatemplate::Table table = datatemplate::read(path);
+    if (!table.error.isEmpty() || table.rows.isEmpty()) {
+        emit message(table.error.isEmpty() ? tr("The spreadsheet has no rows.") : table.error);
+        return 0;
+    }
+    const QVector<datatemplate::Field> list = datatemplate::fields(*clip);
+    const QHash<QString, int> columns = datatemplate::resolve(list, table, mapping);
+    if (columns.isEmpty()) {
+        emit message(tr("No column matches a field of this graphic: name the columns after its fields."));
+        return 0;
+    }
+    QVariantMap map;
+    for (auto it = columns.begin(); it != columns.end(); ++it)
+        map.insert(it.key(), table.columns[it.value()]);
+    int made = 0;
+    editWith(tr("Graphics from Spreadsheet"), [&](TimelineState &state) {
+        const Clip source = *state.find(id);
+        if (!state.editable(source.track))
+            return;
+        // The first row fills the graphic itself; the rest follow it.
+        qint64 at = source.start;
+        for (int r = 0; r < table.rows.size(); ++r) {
+            Clip copy = source;
+            if (r > 0) {
+                copy.id = state.nextId++;
+                copy.start = at;
+                copy.link = 0;
+                copy.group = 0;
+                state.clearRange(copy.track, copy.start, copy.end());
+            }
+            for (const datatemplate::Field &f : list)
+                if (columns.contains(f.name))
+                    datatemplate::apply(copy, f, table.rows[r].value(columns.value(f.name)));
+            copy.item.insert("dataPath", path);
+            copy.item.insert("dataRow", r);
+            copy.item.insert("dataMap", map);
+            if (r == 0)
+                *state.find(id) = copy;
+            else
+                state.clips.append(copy);
+            at = copy.end();
+            ++made;
+        }
+    });
+    return made;
+}
+
+int Timeline::addDataChart(const QString &path, int labelColumn, int valueColumn, bool line, qint64 frame)
+{
+    const datatemplate::Table table = datatemplate::read(path);
+    if (!table.error.isEmpty() || valueColumn < 0 || valueColumn >= table.columns.size()) {
+        if (!table.error.isEmpty())
+            emit message(table.error);
+        return 0;
+    }
+    QStringList labels;
+    QVector<double> values;
+    for (const QStringList &r : table.rows) {
+        bool ok = false;
+        const double v = r.value(valueColumn).trimmed().toDouble(&ok);
+        if (!ok)
+            continue;
+        labels.append(labelColumn >= 0 ? r.value(labelColumn) : QString());
+        values.append(v);
+        if (values.size() >= 60) // a chart with more bars than that can't be read
+            break;
+    }
+    if (values.isEmpty()) {
+        emit message(tr("%1 has no numbers to chart.").arg(table.columns[valueColumn]));
+        return 0;
+    }
+    return addGraphic(datatemplate::chartLayers(labels, values, line, m_state.width, m_state.height), frame, -1,
+                      line ? tr("Line Chart") : tr("Bar Chart"));
 }

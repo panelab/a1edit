@@ -93,7 +93,8 @@ struct Layout {
     double space = 0;
 };
 
-Layout layOut(const QVector<Word> &words, const QFont &font, const CaptionStyle &style, QSize size, const QString &place)
+Layout layOut(const QVector<Word> &words, const QFont &font, const CaptionStyle &style, QSize size, const QString &place,
+              QRectF standard = {})
 {
     Layout layout;
     const QFontMetricsF metrics(font);
@@ -117,7 +118,7 @@ Layout layOut(const QVector<Word> &words, const QFont &font, const CaptionStyle 
     double total = 0;
     for (double h : lineHeight)
         total += h;
-    const QRectF safe = safeArea(size);
+    const QRectF safe = standard.isValid() ? standard : safeArea(size);
     const double margin = size.height() * style.margin / 100.0;
     const double left = std::max(safe.left() * size.width(), size.width() * 0.05);
     const double right = std::min(safe.right() * size.width(), size.width() * 0.95);
@@ -153,6 +154,26 @@ bool animated(const Caption &caption, const CaptionStyle &style)
 {
     return style.animation != "none" || !caption.words.isEmpty() || !caption.place.isEmpty() || !style.keywords.isEmpty()
            || style.autoEmphasis || style.uppercase;
+}
+
+QString styledText(const Caption &caption, const CaptionStyle &style, QVector<int> *emphasis)
+{
+    QString text;
+    int index = 0, line = -1;
+    for (const Word &w : wordsOf(caption, style)) {
+        if (line >= 0)
+            text += w.line != line ? '\n' : ' ';
+        line = w.line;
+        if (w.emphasis && emphasis)
+            emphasis->append(index);
+        text += w.text;
+        ++index;
+        if (!w.emoji.isEmpty()) {
+            text += ' ' + w.emoji;
+            ++index;
+        }
+    }
+    return text;
 }
 
 bool emphasized(const CaptionStyle &style, const QString &word, bool longestInCaption, QString *emoji)
@@ -206,7 +227,7 @@ QString dodge(const Caption &caption, const CaptionStyle &style, QSize frame, co
     return {};
 }
 
-QImage render(const Caption &caption, const CaptionStyle &style, qint64 frame, double fps, QSize size)
+QImage render(const Caption &caption, const CaptionStyle &style, qint64 frame, double fps, QSize size, QRectF safe)
 {
     QImage image(size.expandedTo(QSize(16, 9)), QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
@@ -217,7 +238,7 @@ QImage render(const Caption &caption, const CaptionStyle &style, qint64 frame, d
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setRenderHint(QPainter::TextAntialiasing);
     const QFont font = fontFor(style, image.height());
-    const Layout layout = layOut(words, font, style, image.size(), placeOf(caption, style));
+    const Layout layout = layOut(words, font, style, image.size(), placeOf(caption, style), safe);
     const QFontMetricsF metrics(font);
     const double t = double(frame);
     const double pad = font.pixelSize() * 0.3;

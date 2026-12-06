@@ -1,0 +1,14 @@
+[
+ {"wait": 800},
+ {"eval": "Ui.showPanel('graphics'); const id = timeline.addTitle(100, 'Jane Doe', 60); timeline.addLayer(id, 'shape'); const fx = timeline.clip(id).effects; const layers = fx.filter(e => e.type === 'text' || e.type === 'shape').map(e => e.index); timeline.groupLayers(id, layers, 'Name Bar'); library.saveTemplate('Grouped Strap', id); program.seek(110); timeline.selectIds([id]); Ui.transitionClipboard = { id: id }; true"},
+ {"wait": 400},
+ {"check": "graphicsPanel.collapsed['Name Bar'] !== true && graphicsPanel.layerRows.filter(r => !r.header).length === 2", "note": "a graphic made here opens with its groups open"},
+ {"eval": "const t = library.templates.find(t => t.name === 'Grouped Strap'); Ui.transitionClipboard.newId = library.insertTemplate(t.path, 400); program.seek(410); timeline.selectIds([Ui.transitionClipboard.newId]); true"},
+ {"wait": 400},
+ {"check": "timeline.clip(Ui.transitionClipboard.newId).item.template === 'Grouped Strap'", "note": "a graphic from a template remembers it"},
+ {"check": "graphicsPanel.collapsed['Name Bar'] === true && graphicsPanel.layerRows.length === 1 && graphicsPanel.layerRows[0].header", "note": "and opens with its layer groups collapsed"},
+ {"eval": "graphicsPanel.toggleGroup('Name Bar'); true"},
+ {"wait": 100},
+ {"check": "graphicsPanel.layerRows.filter(r => !r.header).length === 2", "note": "a click opens the group"},
+ {"quit": 0}
+]

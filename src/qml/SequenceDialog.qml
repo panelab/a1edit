@@ -11,9 +11,9 @@ PDialog {
     title: settingsMode ? qsTr("Sequence Settings") : qsTr("New Sequence")
     width: 760
     bodyHeight: 520
-    property int tab: 0 // 0 presets, 1 settings, 2 tracks, 3 VR
-    readonly property var tabs: settingsMode ? [1, 3] : [0, 1, 2, 3]
-    readonly property var tabNames: [qsTr("Sequence Presets"), qsTr("Settings"), qsTr("Tracks"), qsTr("VR Video")]
+    property int tab: 0 // 0 presets, 1 settings, 2 tracks, 3 VR, 4 color management
+    readonly property var tabs: settingsMode ? [1, 4, 3] : [0, 1, 2, 4, 3]
+    readonly property var tabNames: [qsTr("Sequence Presets"), qsTr("Settings"), qsTr("Tracks"), qsTr("VR Video"), qsTr("Color Management")]
     readonly property var rates: [[24000, 1001], [24, 1], [25, 1], [30000, 1001], [30, 1], [50, 1], [60000, 1001], [60, 1], [48, 1], [15, 1], [12, 1], [10, 1]]
     readonly property var rateNames: ["23.976 fps", "24 fps", "25 fps", "29.97 fps", "30 fps", "50 fps", "59.94 fps", "60 fps", "48 fps", "15 fps", "12 fps", "10 fps"]
     readonly property var aspects: [
@@ -34,7 +34,7 @@ PDialog {
         return { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1, dropFrame: true, videoTracks: 3,
                  settings: { editingMode: "Custom", pixelAspect: 1, fieldOrder: "progressive", workingColorSpace: "rec709", autoToneMap: true, toneMapMethod: "neutral", audioRate: 48000,
                              previewFormat: "auto", previewWidth: 0, previewHeight: 0, maxBitDepth: false, maxRenderQuality: false, compositeLinear: false,
-                             audioMix: "stereo", audioChannels: 2, vrProjection: "none", vrLayout: "mono", vrHorizontal: 360, vrVertical: 180 },
+                             audioMix: "stereo", audioChannels: 2, vrProjection: "none", vrLayout: "mono", vrHorizontal: 360, vrVertical: 180, graphicsWhite: 0, awareEffects: "project" },
                  audioTracks: [{ name: "", kind: "", pan: 0 }, { name: "", kind: "", pan: 0 }, { name: "", kind: "", pan: 0 }],
                  scaleMotion: false }
     }
@@ -82,7 +82,7 @@ PDialog {
         f.fpsDen = p.fpsDen
         const s = Object.assign({}, f.settings)
         for (const key of ["editingMode", "pixelAspect", "fieldOrder", "workingColorSpace", "audioRate", "previewFormat", "previewWidth",
-                           "previewHeight", "maxBitDepth", "maxRenderQuality", "compositeLinear", "audioMix", "audioChannels", "panLaw", "vrProjection", "vrLayout",
+                           "previewHeight", "maxBitDepth", "maxRenderQuality", "compositeLinear", "audioMix", "audioChannels", "panLaw", "vrProjection", "vrLayout", "graphicsWhite", "awareEffects",
                            "vrHorizontal", "vrVertical"])
             if (p[key] !== undefined)
                 s[key] = p[key]
@@ -350,8 +350,8 @@ PDialog {
                             Layout.preferredWidth: 150
                             boxed: true
                             enabled: dialog.form.settings.autoToneMap !== false
-                            readonly property var values: ["clip", "neutral", "filmic"]
-                            model: [qsTr("Clip"), qsTr("Neutral"), qsTr("Filmic")]
+                            readonly property var values: ["clip", "neutral", "filmic", "hue", "channel"]
+                            model: [qsTr("Clip"), qsTr("Max RGB"), qsTr("Filmic"), qsTr("Hue Preservation"), qsTr("By Channel")]
                             currentIndex: Math.max(0, values.indexOf(dialog.form.settings.toneMapMethod || "neutral"))
                             onActivated: (index) => dialog.setS("toneMapMethod", values[index])
                         }
@@ -631,6 +631,58 @@ PDialog {
                     font.pixelSize: Style.small
                     wrapMode: Text.Wrap
                     renderType: Text.NativeRendering
+                }
+                Item { Layout.columnSpan: 2; Layout.fillHeight: true }
+            }
+
+            // ---- Color Management (Premiere 25.2) ----
+            GridLayout {
+                columns: 2
+                columnSpacing: 12
+                rowSpacing: 8
+                Label { text: qsTr("Color Setup:") }
+                PComboBox {
+                    objectName: "seqColorSetup"
+                    Layout.preferredWidth: 280
+                    boxed: true
+                    readonly property var values: ["rec709", "rec2100pq", "rec2100hlg"]
+                    model: [qsTr("Direct Rec. 709 (SDR)"), qsTr("Direct Rec. 2100 PQ (HDR)"), qsTr("Direct Rec. 2100 HLG (HDR)")]
+                    currentIndex: Math.max(0, values.indexOf(dialog.form.settings.workingColorSpace))
+                    onActivated: (index) => dialog.setS("workingColorSpace", values[index])
+                }
+                Label { text: qsTr("Graphics White:") }
+                PComboBox {
+                    objectName: "seqGraphicsWhite"
+                    Layout.preferredWidth: 280
+                    boxed: true
+                    readonly property var values: [0, 100, 203, 300]
+                    model: [qsTr("Same as Project"), qsTr("100 nits"), qsTr("203 nits (75% HLG, 58% PQ)"), qsTr("300 nits")]
+                    currentIndex: Math.max(0, values.indexOf(dialog.form.settings.graphicsWhite || 0))
+                    onActivated: (index) => dialog.setS("graphicsWhite", values[index])
+                }
+                Label { text: qsTr("Color Space Aware Effects:") }
+                PComboBox {
+                    objectName: "seqAwareEffects"
+                    Layout.preferredWidth: 280
+                    boxed: true
+                    readonly property var values: ["project", "on", "off"]
+                    model: [qsTr("Same as Project"), qsTr("On"), qsTr("Off")]
+                    currentIndex: Math.max(0, values.indexOf(dialog.form.settings.awareEffects || "project"))
+                    onActivated: (index) => dialog.setS("awareEffects", values[index])
+                }
+                Label { text: qsTr("Preset:") }
+                PComboBox {
+                    objectName: "seqColorPreset"
+                    Layout.preferredWidth: 280
+                    boxed: true
+                    readonly property var presets: prefs.colorSetupPresets || []
+                    model: [qsTr("None")].concat(presets.map(p => p.name))
+                    onActivated: (index) => {
+                        if (index > 0)
+                            for (const k in presets[index - 1].values)
+                                if (presets[index - 1].values[k] !== undefined)
+                                    dialog.setS(k, presets[index - 1].values[k])
+                    }
                 }
                 Item { Layout.columnSpan: 2; Layout.fillHeight: true }
             }

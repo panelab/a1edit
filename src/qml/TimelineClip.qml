@@ -227,7 +227,7 @@ Item {
                     readonly property real thumbWidth: Math.max(8, thumbHeight * 16 / 9)
                     readonly property int first: Math.floor(clipItem.visLeft / thumbWidth)
                     readonly property int last: Math.ceil(clipItem.visRight / thumbWidth)
-                    function usAt(x) { return Math.round(clipItem.inUs + x / panel.ppf * clipItem.usPerFrame * clipItem.speed) }
+                    function usAt(x) { return Math.round(clipItem.inUs + x / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed) }
                     function url(us) { return "image://thumb/" + us + "/" + encodeURIComponent(clipItem.path) }
                     visible: shown
                     anchors.fill: parent
@@ -403,8 +403,8 @@ Item {
                         }
                         text: (typeof prefs !== "undefined" && prefs.timelineSourceNames ? clipItem.sourceName : clipItem.name)
                               + (clipItem.kind === "media" && clipItem.link !== 0 ? (clipItem.isVideo ? " [V]" : " [A]") : "")
-                              + (Math.abs(clipItem.speed - 1) > 1e-6 || clipItem.reverse
-                                 ? " [" + (clipItem.reverse ? "-" : "") + Math.round(clipItem.speed * 100) + "%]" : "")
+                              + (Math.abs(clipItem.shownSpeed - 1) > 1e-6 || clipItem.reverse
+                                 ? " [" + (clipItem.reverse ? "-" : "") + Math.round(clipItem.shownSpeed * 100) + "%]" : "")
                               + (clipItem.ixmlName !== "" ? " · " + clipItem.ixmlName : "")
                         color: clipItem.audioLook ? "#101410" : "#f2f4f7"
                         font.pixelSize: Style.body

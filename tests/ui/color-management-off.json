@@ -1,0 +1,12 @@
+[
+ {"wait": 600},
+ {"eval": "Ui.showPanel('colorManagement'); Ui.transitionClipboard = { find: function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible !== false) return o; for (const c of Array.from(o.children || [])) { const r = f(c, n); if (r) return r } return null } }; true"},
+ {"wait": 300},
+ {"check": "Ui.transitionClipboard.find(colorManagementPanel, 'cmOff') !== null && !Ui.transitionClipboard.find(colorManagementPanel, 'cmOff').checked", "note": "Color Management Off is a project switch, off by default"},
+ {"eval": "Ui.transitionClipboard.find(colorManagementPanel, 'cmOff').toggled(); colorManagementPanel.setProject('colorManagementOff', true); true"},
+ {"wait": 200},
+ {"check": "project.settings.colorManagementOff === true && Ui.transitionClipboard.find(colorManagementPanel, 'cmOff').checked", "note": "turned on for the project"},
+ {"eval": "colorManagementPanel.setProject('colorManagementOff', false); true"},
+ {"check": "project.settings.colorManagementOff === false", "note": "and off again"},
+ {"quit": 0}
+]

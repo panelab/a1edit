@@ -11,7 +11,7 @@ import QtQuick.Layouts
 Item {
     id: panel
     // Collapsed sections, by name.
-    property var collapsed: ({})
+    property var collapsed: ({ advanced: true, aware: true }) // these two start closed
     function toggle(name) { const next = Object.assign({}, collapsed); next[name] = !next[name]; collapsed = next }
 
     // The source clip: the one picked in the Project panel when it has the
@@ -39,7 +39,7 @@ Item {
     readonly property string hdr: sourcePath !== "" && !sourcePath.startsWith("sequence://") ? (mediaPool.probe(sourcePath).hdr || "") : ""
     readonly property string mediaSpace: hdr === "PQ" ? "Rec. 2100 PQ" : hdr === "HLG" ? "Rec. 2100 HLG"
                                        : detected > 0 ? mediaPool.logName(detected) : "Rec. 709"
-    readonly property var overrideChoices: [0, 3, 4, 5, 6, 7]
+    readonly property var overrideChoices: mediaPool.colorSpaceChoices()
     readonly property var seq: timeline.sequenceSettings || ({})
     readonly property string working: seq.workingColorSpace || "rec709"
     function setSeq(key, value) {
@@ -58,6 +58,24 @@ Item {
         timeline.setClipColor([clipId], v, allInstances)
     }
     function setProject(key, value) { const v = {}; v[key] = value; project.setSettings(v) }
+    // Color setup presets live in Preferences, shared by every project.
+    readonly property var colorKeys: ["workingColorSpace", "autoToneMap", "toneMapMethod", "graphicsWhite", "awareEffects"]
+    readonly property var colorPresets: prefs.colorSetupPresets || []
+    function saveColorPreset(name) {
+        const values = {}
+        for (const k of colorKeys)
+            values[k] = seq[k]
+        const list = colorPresets.filter(p => p.name !== name.trim()).concat([{ name: name.trim(), values: values }])
+        prefs.set("colorSetupPresets", list)
+    }
+    function applyColorPreset(p) {
+        const info = timeline.sequenceInfo(timeline.activeSequence)
+        const next = Object.assign({}, timeline.sequenceSettings)
+        for (const k of colorKeys)
+            if (p.values[k] !== undefined)
+                next[k] = p.values[k]
+        timeline.applySequenceSettings(info.width, info.height, info.fpsNum, info.fpsDen, next, false)
+    }
     readonly property bool sourceIsHdr: hdr !== "" && override !== 99
     readonly property string workingName: working === "rec2100pq" ? "Rec. 2100 PQ" : working === "rec2100hlg" ? "Rec. 2100 HLG" : "Rec. 709"
 
@@ -163,8 +181,18 @@ Item {
                 PCheckBox {
                     Layout.leftMargin: 14
                     text: qsTr("Enable Color Space Aware Effects")
+                    enabled: project.settings.colorManagementOff !== true
                     checked: project.settings.colorSpaceAwareEffects === true
                     onToggled: panel.setProject("colorSpaceAwareEffects", checked)
+                }
+                // Color management off entirely: every file's values pass
+                // through untouched (Preserve RGB on all of them).
+                PCheckBox {
+                    Layout.leftMargin: 14
+                    objectName: "cmOff"
+                    text: qsTr("Color Management Off (pass original values through)")
+                    checked: project.settings.colorManagementOff === true
+                    onToggled: panel.setProject("colorManagementOff", checked)
                 }
             }
 
@@ -301,9 +329,55 @@ Item {
                     font.family: Style.font
                     font.pixelSize: Style.small
                 }
+                // Graphics White Override: what SDR white stands for in HDR output.
+                Row2 {
+                    label: qsTr("Graphics White:")
+                    PComboBox {
+                        objectName: "cmSeqGraphicsWhite"
+                        width: parent.width
+                        readonly property var values: [0, 100, 203, 300]
+                        model: [qsTr("Same as Project (%1 nits)").arg(project.settings.hdrGraphicsWhite || 203), qsTr("100 nits"), qsTr("203 nits (75% HLG, 58% PQ)"), qsTr("300 nits")]
+                        currentIndex: Math.max(0, values.indexOf(panel.seq.graphicsWhite || 0))
+                        onActivated: (i) => panel.setSeq("graphicsWhite", values[i])
+                    }
+                }
+                Row2 {
+                    label: qsTr("Color Space Aware Effects:")
+                    PComboBox {
+                        objectName: "cmAwareEffects"
+                        width: parent.width
+                        readonly property var values: ["project", "on", "off"]
+                        model: [qsTr("Same as Project (%1)").arg(project.settings.colorSpaceAwareEffects ? qsTr("On") : qsTr("Off")), qsTr("On"), qsTr("Off")]
+                        currentIndex: Math.max(0, values.indexOf(panel.seq.awareEffects || "project"))
+                        onActivated: (i) => panel.setSeq("awareEffects", values[i])
+                    }
+                }
+                // Color setup presets: this sequence's color settings, saved
+                // under a name and applied to others.
+                Row2 {
+                    label: qsTr("Color Setup Preset:")
+                    RowLayout {
+                        width: parent.width
+                        spacing: 4
+                        PComboBox {
+                            objectName: "cmPreset"
+                            Layout.fillWidth: true
+                            readonly property var presets: panel.colorPresets
+                            model: [qsTr("Apply a preset…")].concat(presets.map(p => p.name))
+                            currentIndex: 0
+                            onActivated: (i) => { if (i > 0) panel.applyColorPreset(presets[i - 1]); currentIndex = 0 }
+                        }
+                        IconButton {
+                            objectName: "cmSavePreset"
+                            icon: "plus"; iconSize: 12
+                            tip: qsTr("Save this sequence's color setup as a preset")
+                            onClicked: prompt.ask(qsTr("Save Color Setup"), qsTr("Color Setup %1").arg(panel.colorPresets.length + 1), (name) => panel.saveColorPreset(name))
+                        }
+                    }
+                }
                 Heading { name: "advanced"; title: qsTr("Advanced"); Layout.leftMargin: 14 }
                 ColumnLayout {
-                    visible: panel.collapsed.advanced === false
+                    visible: !panel.collapsed.advanced
                     Layout.fillWidth: true
                     PCheckBox {
                         Layout.leftMargin: 28
@@ -311,6 +385,53 @@ Item {
                         text: qsTr("Auto Tone Map Media")
                         checked: panel.seq.autoToneMap !== false
                         onToggled: panel.setSeq("autoToneMap", checked)
+                    }
+                }
+                // Which effects follow Color Space Aware Effects, and how far.
+                // Built only while open (closed by default).
+                Heading {
+                    name: "aware"; title: qsTr("Color Space Aware Effects"); Layout.leftMargin: 14
+                    detail: ""
+                }
+                Loader {
+                    objectName: "cmAwareList"
+                    active: !panel.collapsed.aware
+                    visible: active
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 28
+                    sourceComponent: ColumnLayout {
+                        spacing: 2
+                        // Read once when opened; reopening re-reads it.
+                        readonly property var rows: timeline.colorAwareEffects()
+                        readonly property int unaware: rows.filter(r => r.level === "none").length
+                        Repeater {
+                            model: parent.rows.filter(r => r.level !== "none" || r.used > 0)
+                            RowLayout {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Text {
+                                    Layout.preferredWidth: 150
+                                    text: modelData.name + (modelData.used > 0 ? "  ·" + modelData.used : "")
+                                    color: Style.text; font.pixelSize: Style.small; elide: Text.ElideRight
+                                }
+                                Text {
+                                    text: modelData.level === "partial" ? qsTr("Partially aware") : qsTr("Not aware")
+                                    color: modelData.level === "partial" ? Style.strong : Style.textDim
+                                    font.pixelSize: Style.small
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: modelData.note
+                                    color: Style.textDim; font.pixelSize: Style.small; elide: Text.ElideRight
+                                }
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: qsTr("%1 other video effects aren't color space aware: they work on display values.").arg(parent.unaware)
+                            color: Style.textDim; font.pixelSize: Style.small; wrapMode: Text.WordWrap
+                        }
                     }
                 }
             }
@@ -325,8 +446,8 @@ Item {
                     label: qsTr("Color Space Input Conversion:")
                     Text {
                         width: parent.width
-                        text: panel.sourceIsHdr || (panel.override >= 3 && panel.override !== 99) || (panel.override < 0 && panel.detected > 0 && project.settings.colorManageLogRaw === true)
-                              ? qsTr("%1 to %2").arg(panel.override >= 3 && panel.override !== 99 ? mediaPool.logName(panel.override) : panel.mediaSpace).arg(panel.workingName)
+                        text: panel.sourceIsHdr || (panel.override > 0 && panel.override !== 99) || (panel.override < 0 && panel.detected > 0 && project.settings.colorManageLogRaw === true)
+                              ? qsTr("%1 to %2").arg(panel.override > 0 && panel.override !== 99 ? mediaPool.logName(panel.override) : panel.mediaSpace).arg(panel.workingName)
                               : qsTr("Input and Working Color Spaces Match")
                         color: Style.text
                         font.pixelSize: Style.body
@@ -343,8 +464,8 @@ Item {
                     PComboBox {
                         objectName: "cmToneMap"
                         width: parent.width
-                        readonly property var values: ["clip", "neutral", "filmic"]
-                        model: panel.sourceIsHdr ? [qsTr("Clip"), qsTr("Neutral"), qsTr("Filmic")] : [qsTr("Input and Working Color Spaces Match")]
+                        readonly property var values: ["clip", "neutral", "filmic", "hue", "channel"]
+                        model: panel.sourceIsHdr ? [qsTr("Clip"), qsTr("Max RGB"), qsTr("Filmic"), qsTr("Hue Preservation"), qsTr("By Channel")] : [qsTr("Input and Working Color Spaces Match")]
                         currentIndex: panel.sourceIsHdr ? Math.max(0, values.indexOf(panel.seq.toneMapMethod || "neutral")) : 0
                         onActivated: (i) => { if (panel.sourceIsHdr) panel.setSeq("toneMapMethod", values[i]) }
                     }

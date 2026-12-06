@@ -1588,7 +1588,7 @@ namespace {
 void maskKey(QDataStream &out, const Pass::Mask &mask)
 {
     out << mask.shape << mask.rect << mask.rotation << mask.expansion << mask.feather << mask.opacity << mask.invert << mask.points
-        << mask.handles << mask.layerSize << quint32(mask.more.size());
+        << mask.handles << mask.layerSize << mask.roundness << mask.blend << quint32(mask.more.size());
     for (const Pass::Mask &other : mask.more)
         maskKey(out, other);
 }
@@ -1625,23 +1625,37 @@ QImage drawCoverage(const Pass::Mask &mask, QSize size)
     const QSizeF layer = mask.layerSize.isEmpty() ? QSizeF(size) : mask.layerSize;
     const QRectF box(mask.rect.x() * layer.width(), mask.rect.y() * layer.height(), mask.rect.width() * layer.width(),
                      mask.rect.height() * layer.height());
-    QImage cover = maskshape::coverage(mask.shape, box, mask.rotation, mask.expansion, mask.feather, mask.points, layer, size, mask.handles)
+    QImage cover = maskshape::coverage(mask.shape, box, mask.rotation, mask.expansion, mask.feather, mask.points, layer, size, mask.handles,
+                                       mask.roundness)
                        .convertToFormat(QImage::Format_Grayscale8);
     const double opacity = std::clamp(mask.opacity, 0.0, 1.0);
-    for (int y = 0; y < cover.height(); ++y) {
-        uchar *line = cover.scanLine(y);
-        for (int x = 0; x < cover.width(); ++x) {
-            const int c = mask.invert ? 255 - line[x] : line[x];
-            line[x] = uchar(std::lround(c * opacity));
+    if (mask.invert || opacity < 1) {
+        // Inverted and scaled through a table: a lookup a pixel.
+        uchar table[256];
+        for (int c = 0; c < 256; ++c)
+            table[c] = uchar(std::lround((mask.invert ? 255 - c : c) * opacity));
+        for (int y = 0; y < cover.height(); ++y) {
+            uchar *line = cover.scanLine(y);
+            for (int x = 0; x < cover.width(); ++x)
+                line[x] = table[line[x]];
         }
     }
+    // The masks below join the ones above by their Mask Blend Mode.
     for (const Pass::Mask &other : mask.more) {
-        const QImage add = drawCoverage(other, size);
+        Pass::Mask alone = other;
+        alone.more.clear();
+        const QImage add = drawCoverage(alone, size);
+        const int mode = other.blend;
         for (int y = 0; y < cover.height(); ++y) {
             uchar *line = cover.scanLine(y);
             const uchar *in = add.constScanLine(y);
-            for (int x = 0; x < cover.width(); ++x)
-                line[x] = std::max(line[x], in[x]);
+            if (mode == maskshape::Add) {
+                for (int x = 0; x < cover.width(); ++x)
+                    line[x] = std::max(line[x], in[x]);
+            } else {
+                for (int x = 0; x < cover.width(); ++x)
+                    line[x] = uchar(maskshape::blendCoverage(line[x], in[x], mode));
+            }
         }
     }
     return cover;
@@ -1739,6 +1753,8 @@ void readSlot(const Effect &effect, int slot, double time, QSizeF layerSize, Pas
     mask->opacity = effect.param(key("Opacity"), time) / 100;
     mask->rotation = effect.param(key("Rotation"), time);
     mask->invert = effect.param(key("Invert"), time) >= 0.5;
+    mask->roundness = std::max(0.0, effect.param(key("Roundness"), time));
+    mask->blend = std::clamp(int(std::lround(effect.param(key("Blend"), time))), 0, 3);
     mask->layerSize = layerSize;
     if (mask->shape >= maskshape::Polygon) {
         const QString text = effect.strings.value(key("Points")).toString();

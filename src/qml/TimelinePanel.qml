@@ -531,10 +531,14 @@ Item {
         const projects = paths.filter(p => p.toLowerCase().endsWith(".a1edit"))
         if (projects.length > 0)
             project.openOrImport(projects)
-        const media = paths.filter(p => !p.toLowerCase().endsWith(".a1edit"))
+        // Caption files go onto the caption track, the first caption at the drop.
+        const captionFile = /\.(srt|vtt|scc|mcc|stl|dfxp|ttml)$/i
+        let frame = Math.max(0, frameAt(x))
+        for (const path of paths.filter(p => captionFile.test(p)))
+            timeline.importSrt(path, frame)
+        const media = paths.filter(p => !p.toLowerCase().endsWith(".a1edit") && !captionFile.test(p))
         if (media.length === 0)
             return
-        let frame = Math.max(0, frameAt(x))
         const track = timeline.trackAtRow(rowAt(y))
         timeline.beginGesture()
         for (const path of media) {
@@ -789,6 +793,21 @@ Item {
                                 checkable: true
                                 checked: modelData.index === timeline.activeCaptionTrack
                                 onTriggered: timeline.setActiveCaptionTrack(modelData.index)
+                            }
+                        }
+                        // Each track's eye: shown with the active one, so two
+                        // languages can be checked against each other.
+                        PMenuSeparator { visible: timeline.captionTracks.length > 1 }
+                        Repeater {
+                            model: timeline.captionTracks.length > 1 ? timeline.captionTracks : []
+                            PMenuItem {
+                                required property var modelData
+                                objectName: "captionTrackShown" + modelData.index
+                                text: qsTr("Show %1").arg(modelData.name)
+                                checkable: true
+                                checked: modelData.shown
+                                enabled: modelData.index !== timeline.activeCaptionTrack
+                                onTriggered: timeline.setCaptionTrackShown(modelData.index, checked)
                             }
                         }
                         PMenuSeparator {}
@@ -2046,6 +2065,7 @@ Item {
         PMenuItem { command: "edit.cut" }
         PMenuItem { command: "edit.copy" }
         PMenuItem { command: "edit.pasteAttributes" }
+        VItem { command: "edit.pasteMask" }
         PMenuItem { command: "edit.removeAttributes" }
         PMenuItem { command: "edit.clear" }
         PMenuItem { command: "edit.rippleDelete" }

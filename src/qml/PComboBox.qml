@@ -8,6 +8,11 @@ import QtQuick.Controls.Basic
 ComboBox {
     id: box
     property var sections: []
+    // Optional picture per row (file URLs; "" for none), shown before the
+    // text in the open list: style thumbnails. Bind it to the popup being
+    // open so nothing is drawn for a closed box.
+    property var images: []
+    readonly property bool hasImages: images.length > 0 && images.some(u => !!u)
     property bool boxed: true
     // A tooltip on hover, as Premiere names its dropdowns ("Select Zoom
     // Level"); made only once one is wanted.
@@ -95,8 +100,18 @@ ComboBox {
                 color: option.highlighted ? "white" : Style.strong
                 visible: option.current
             }
-            Text {
+            Image {
+                visible: box.hasImages && status === Image.Ready
                 x: 26
+                y: (option.divided ? 7 : 0) + (box.rowHeight - height) / 2
+                width: 40
+                height: Math.min(22, box.rowHeight - 2)
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                source: box.hasImages ? (box.images[option.index] || "") : ""
+            }
+            Text {
+                x: box.hasImages ? 72 : 26
                 y: option.divided ? 7 : 0
                 width: parent.width - x - 8
                 height: box.rowHeight

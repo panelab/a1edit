@@ -653,18 +653,15 @@ int main(int argc, char *argv[])
             applyTranscription();
     });
     // Automatically transcribe: every import, or what the sequence uses.
-    QObject::connect(&pool, &MediaPool::imported, &transcriber, [&](const QStringList &paths) {
-        if (prefs.get("transcribeAuto").toBool() && prefs.get("transcribeScope").toString() == "all" && !transcriber.engine().isEmpty())
-            transcriber.transcribe(paths);
+    const auto applyAutoTranscribe = [&] {
+        transcriber.setAutoScope(prefs.get("transcribeAuto").toBool() ? prefs.get("transcribeScope").toString() : QString());
+    };
+    applyAutoTranscribe();
+    QObject::connect(&prefs, &Settings::changed, &transcriber, [&](const QString &key) {
+        if (key == "transcribeAuto" || key == "transcribeScope")
+            applyAutoTranscribe();
     });
-    QTimer transcribeSync;
-    transcribeSync.setSingleShot(true);
-    transcribeSync.setInterval(2000);
-    QObject::connect(&transcribeSync, &QTimer::timeout, &transcriber, [&] {
-        if (prefs.get("transcribeAuto").toBool() && prefs.get("transcribeScope").toString() == "sequence" && !transcriber.engine().isEmpty())
-            transcriber.transcribeSequence();
-    });
-    QObject::connect(&timeline, &Timeline::stateChanged, &transcribeSync, [&] { transcribeSync.start(); });
+    QObject::connect(&pool, &MediaPool::imported, &transcriber, &Transcriber::mediaImported);
 
     QObject::connect(&pool, &MediaPool::imported, &app, [&](const QStringList &paths) {
         const QVariantMap ps = project.settings();
@@ -758,11 +755,17 @@ int main(int argc, char *argv[])
                                    ps.value("audioDisplayFormat").toString());
         colorpipe::Options &color = colorpipe::options();
         const bool tetrahedral = ps.value("lutInterpolation").toString() != "trilinear";
-        const float white = float(qBound(50.0, ps.value("hdrGraphicsWhite").toDouble(), 1000.0));
+        // The active sequence's overrides win over the project's (Graphics
+        // White Override, Color Space Aware Effects "Same as Project").
+        const SequenceSettings seq = SequenceSettings::fromMap(timeline.sequenceSettings());
+        const float white = float(qBound(50.0, seq.effectiveGraphicsWhite(ps.value("hdrGraphicsWhite").toDouble()), 1000.0));
         const bool manageLog = ps.value("colorManageLogRaw").toBool();
-        const bool linearEffects = ps.value("colorSpaceAwareEffects").toBool();
+        const bool passthrough = ps.value("colorManagementOff").toBool();
+        const bool linearEffects = !passthrough && seq.effectiveAwareEffects(ps.value("colorSpaceAwareEffects").toBool());
         const bool colorChanged = color.tetrahedral != tetrahedral || std::abs(color.hdrWhite - white) > 0.01f
-                                  || color.manageLog != manageLog || color.linearEffects != linearEffects;
+                                  || color.manageLog != manageLog || color.linearEffects != linearEffects
+                                  || color.passthrough != passthrough;
+        color.passthrough = passthrough;
         color.tetrahedral = tetrahedral;
         color.hdrWhite = white;
         color.manageLog = manageLog;
@@ -774,6 +777,8 @@ int main(int argc, char *argv[])
             syncSequence();
     };
     QObject::connect(&project, &Project::settingsChanged, &app, applyProjectSettings);
+    // Another sequence, or its settings changed: its color overrides apply.
+    QObject::connect(&timeline, &Timeline::formatChanged, &app, applyProjectSettings);
     QObject::connect(&prefs, &Settings::changed, &app, [&](const QString &key) {
         if (key == "mediaFrameCount")
             applyProjectSettings();
