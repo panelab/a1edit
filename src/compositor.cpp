@@ -855,6 +855,31 @@ static QSize layerVideoSize(const QString &path)
 
 // The outline of one layer in its own coordinates (centered on 0,0).
 // An image layer's picture, read once per file and kept while it doesn't change.
+// An image layer's size from its header (QImageReader), kept per path and
+// modification time: outlines asked for the whole decoded picture just to
+// know it.
+QSize layerImageSize(const QString &file)
+{
+    static QMutex mutex;
+    static QHash<QString, QPair<qint64, QSize>> sizes;
+    const qint64 modified = QFileInfo(file).lastModified().toMSecsSinceEpoch();
+    {
+        QMutexLocker lock(&mutex);
+        if (const auto it = sizes.constFind(file); it != sizes.constEnd() && it->first == modified)
+            return it->second;
+    }
+    QImageReader reader(file);
+    reader.setAutoTransform(true);
+    QSize size = reader.size();
+    if (reader.transformation() & QImageIOHandler::TransformationRotate90)
+        size.transpose();
+    QMutexLocker lock(&mutex);
+    if (sizes.size() > 512)
+        sizes.clear();
+    sizes.insert(file, {modified, size});
+    return size;
+}
+
 QImage layerImage(const QString &path)
 {
     struct Entry { QDateTime modified; QImage image; qint64 checked; };
@@ -989,7 +1014,7 @@ QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVec
     if (e.type == "image") {
         // Missing files keep a placeholder's size so the layer can be found.
         const QString file = e.strings.value("path").toString();
-        const QSize found = isVideoLayerFile(file) ? layerVideoSize(file) : layerImage(file).size();
+        const QSize found = isVideoLayerFile(file) ? layerVideoSize(file) : layerImageSize(file);
         const QSizeF size = found.isEmpty() ? QSizeF(320, 180) : QSizeF(found);
         path.addRect(QRectF(QPointF(-size.width() / 2, -size.height() / 2), size));
         return path;
@@ -4324,13 +4349,19 @@ static void processSource(QImage &image, const SourceParams &p, double pixelScal
             return Tap{a, std::min(a + 1, size - 1), pos - a};
         };
         std::vector<float> rows(size_t(w) * h * 3);
+        // The row pass's taps depend only on x: worked out once per column
+        // (per pixel of every row before), as the column pass does per row.
+        std::vector<Tap> columnTaps(size_t(w) * 7);
+        for (int x = 0; x < w; ++x)
+            for (int i = -3; i <= 3; ++i)
+                columnTaps[size_t(x) * 7 + size_t(i + 3)] = tapAt(x + 0.5f + i * 0.75f * sigma, w);
         parallelFor(h, qint64(w) * h * 7, [&](int first, int last) {
             for (int y = first; y < last; ++y) {
                 const uchar *line = source.constScanLine(y);
                 for (int x = 0; x < w; ++x) {
                     float sum[3] = {0, 0, 0};
                     for (int i = -3; i <= 3; ++i) {
-                        const Tap t = tapAt(x + 0.5f + i * 0.75f * sigma, w);
+                        const Tap t = columnTaps[size_t(x) * 7 + size_t(i + 3)];
                         for (int ch = 0; ch < 3; ++ch)
                             sum[ch] += weight[i + 3] * (line[t.a * 4 + ch] * (1 - t.f) + line[t.b * 4 + ch] * t.f);
                     }
@@ -4407,20 +4438,23 @@ static void boxBlur(std::vector<float> &plane, int w, int h, int radius)
 {
     if (radius < 1 || w < 2 || h < 2)
         return;
-    std::vector<float> line;
+    // Rows, then columns, each side by side over the cores (one core, with
+    // the column pass striding through memory, before).
     auto pass = [&](int count, int length, auto at) {
-        line.resize(size_t(length));
-        for (int i = 0; i < count; ++i) {
-            double sum = 0;
-            for (int k = -radius; k <= radius; ++k)
-                sum += at(i, std::clamp(k, 0, length - 1));
-            for (int j = 0; j < length; ++j) {
-                line[size_t(j)] = float(sum / (2 * radius + 1));
-                sum += at(i, std::min(j + radius + 1, length - 1)) - at(i, std::max(j - radius, 0));
+        parallelFor(count, qint64(count) * length, [&](int first, int last) {
+            std::vector<float> line(static_cast<size_t>(length));
+            for (int i = first; i < last; ++i) {
+                double sum = 0;
+                for (int k = -radius; k <= radius; ++k)
+                    sum += at(i, std::clamp(k, 0, length - 1));
+                for (int j = 0; j < length; ++j) {
+                    line[size_t(j)] = float(sum / (2 * radius + 1));
+                    sum += at(i, std::min(j + radius + 1, length - 1)) - at(i, std::max(j - radius, 0));
+                }
+                for (int j = 0; j < length; ++j)
+                    at(i, j) = line[size_t(j)];
             }
-            for (int j = 0; j < length; ++j)
-                at(i, j) = line[size_t(j)];
-        }
+        });
     };
     pass(h, w, [&](int y, int x) -> float & { return plane[size_t(y) * w + x]; });
     pass(w, h, [&](int x, int y) -> float & { return plane[size_t(y) * w + x]; });
@@ -4485,13 +4519,15 @@ static void refineKey(Layer &layer)
     Compositor::grade(key, refine.key);
     const int w = source.width(), h = source.height();
     std::vector<float> matte(size_t(w) * h);
-    for (int y = 0; y < h; ++y) {
-        const uchar *p = key.constScanLine(y);
-        for (int x = 0; x < w; ++x) {
-            const int a = p[x * 4 + 3];
-            matte[size_t(y) * w + x] = a > 0 ? std::min(1.0f, p[x * 4] / float(a)) : 0.0f;
+    parallelFor(h, qint64(w) * h, [&](int first, int last) {
+        for (int y = first; y < last; ++y) {
+            const uchar *p = key.constScanLine(y);
+            for (int x = 0; x < w; ++x) {
+                const int a = p[x * 4 + 3];
+                matte[size_t(y) * w + x] = a > 0 ? std::min(1.0f, p[x * 4] / float(a)) : 0.0f;
+            }
         }
-    }
+    });
     const int size = std::max(w, h);
     if (refine.denoise > 0) {
         boxBlur(matte, w, h, std::max(1, int(std::lround(refine.denoise * size * 0.004))));

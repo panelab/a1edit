@@ -83,9 +83,34 @@ public:
     }
 
 private:
+public:
+    // An evaluation started: the watchdog wakes to watch it.
+    void armed()
+    {
+        m_armed.fetch_add(1, std::memory_order_release);
+        {
+            // Taken and let go so the wake can't fall between the watchdog's
+            // check and its wait.
+            std::lock_guard lock(m_mutex);
+        }
+        m_wake.notify_one();
+    }
+
+private:
     void run()
     {
         for (;;) {
+            {
+                // Asleep while nothing evaluates (it woke every 50 ms for
+                // the life of the process before).
+                std::unique_lock lock(m_mutex);
+                m_wake.wait(lock, [this] {
+                    for (const auto &e : m_entries)
+                        if (e->since.load() > 0)
+                            return true;
+                    return false;
+                });
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             std::lock_guard lock(m_mutex);
             const qint64 t = now();
@@ -98,6 +123,8 @@ private:
         }
     }
     std::mutex m_mutex;
+    std::condition_variable m_wake;
+    std::atomic<quint64> m_armed{0};
     std::vector<std::unique_ptr<Entry>> m_entries;
     std::thread m_thread;
 };
@@ -385,6 +412,8 @@ double evaluate(const QString &source, double value, double time, double fps, qu
         e.js->setInterrupted(false);
         e.watch->since = Watchdog::now();
     }
+    if (outermost)
+        Watchdog::instance().armed(); // outside the entry lock (the watchdog takes its own lock first)
     static thread_local QJSValue run;
     if (run.isUndefined())
         run = global.property("__run");
