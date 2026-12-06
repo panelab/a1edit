@@ -49,6 +49,11 @@ Item {
     }
     readonly property bool thumbnails: view.thumbnails !== false
     readonly property bool hoverScrub: view.hoverScrub !== false
+    // Thumbnail controls (Frame Step, Shuttle, In, Out) under a tile's
+    // picture: on the tile last touched, or with this on, the one hovered.
+    readonly property bool thumbControlsAll: view.thumbControlsAll === true
+    property string touchKey: ""
+    function controlsOn(item) { return thumbnails && scrubbable(item) && (touchKey === item.path || (thumbControlsAll && scrubKey === item.path)) }
     readonly property bool previewArea: view.previewArea === true
     // The project's own lock (saved with it), or this session's: opened
     // read-only, or locked by another editor (Preferences > Collaboration).
@@ -164,7 +169,7 @@ Item {
         shuttle = 0
     }
     function hoverEnd(item) {
-        if (scrubKey === item.path) {
+        if (scrubKey === item.path && touchKey !== item.path) {
             scrubKey = ""
             shuttle = 0
         }
@@ -180,6 +185,47 @@ Item {
                 bin.shuttle = 0
         }
     }
+    // The thumbnail controls. A touched tile keeps its frame until another
+    // is touched.
+    function touchTile(item) {
+        if (!scrubbable(item))
+            return
+        if (touchKey !== item.path) {
+            touchKey = item.path
+            scrubKey = item.path
+            scrubUs = scrubRange(item)[0]
+            shuttle = 0
+        }
+    }
+    function frameUsOf(item) { return 1e6 / (item.fps > 0 ? item.fps : 30) }
+    // Frame Step: frames forward (back when negative).
+    function thumbStep(item, frames) {
+        const range = scrubRange(item)
+        shuttle = 0
+        scrubKey = item.path
+        scrubUs = Math.max(range[0], Math.min(range[1] - frameUsOf(item), scrubUs + frames * frameUsOf(item)))
+    }
+    // Shuttle: each tap doubles the speed, 1x to 32x; a drag sets it, 1x
+    // at the button to 32x five steps of 24 pixels away, left for reverse.
+    function thumbShuttleTap() { shuttle = shuttle <= 0 ? 1 : Math.min(32, shuttle * 2) }
+    function shuttleForDrag(dx) {
+        if (Math.abs(dx) < 6)
+            return 0
+        return (dx < 0 ? -1 : 1) * Math.min(32, Math.pow(2, Math.floor((Math.abs(dx) - 6) / 24)))
+    }
+    // In and Out: a tap marks the frame shown; a drag scrubs (`fraction`
+    // of the clip across the tile) and marks where it lets go.
+    function thumbScrubTo(item, fraction) {
+        const range = scrubRange(item)
+        shuttle = 0
+        scrubKey = item.path
+        scrubUs = range[0] + Math.max(0, Math.min(1, fraction)) * (range[1] - range[0] - frameUsOf(item))
+    }
+    function thumbMark(item, which) {
+        scrubKey = item.path
+        scrubKeyCommand(which === "in" ? "markers.in" : "markers.out")
+    }
+
     // I, O and J/K/L on the scrubbed clip, by whatever keys they have.
     function scrubKeyCommand(id) {
         const item = scrubItem
@@ -251,6 +297,7 @@ Item {
         switch (name) {
         case "toggleView": viewMode = listMode ? "icon" : "list"; break
         case "hoverScrub": setView("hoverScrub", !hoverScrub); break
+        case "thumbControlsAll": setView("thumbControlsAll", !thumbControlsAll); break
         case "thumbnails": setView("thumbnails", !thumbnails); break
         case "previewArea": setView("previewArea", !previewArea); break
         case "fontSmall": setView("fontSize", "small"); break
@@ -1493,7 +1540,8 @@ Item {
             if (!pressed) {
                 if (!freeform)
                     Ui.placeDragProxy(this, event.x, event.y)
-                if (tile)
+                // Over the thumbnail controls the frame stays put.
+                if (tile && !(bin.controlsOn(item) && event.y > width * 9 / 16 - 26 && event.y < width * 9 / 16))
                     bin.hoverAt(item, event.x / width, event.y < width * 9 / 16, (event.modifiers & Qt.ShiftModifier) !== 0)
                 return
             }
@@ -1643,6 +1691,86 @@ Item {
                                            : qsTr("Video Usage: %1, Audio Usage: %2").arg(bin.cellValue(preview.item, "videoUsage")).arg(bin.cellValue(preview.item, "audioUsage"))].filter(t => t)
                                      : []
                 Text { required property string modelData; width: parent.width; elide: Text.ElideRight; text: modelData; color: Style.textDim; font.pixelSize: Style.small }
+            }
+        }
+    }
+
+    // A button of the thumbnail controls: tapped, or dragged sideways.
+    component ControlButton: Rectangle {
+        id: button
+        property string name
+        property string label
+        property bool lit: false
+        signal tapped()
+        signal dragged(real dx, real fraction)
+        signal released(bool dragged)
+        objectName: "thumbControl_" + name
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        radius: 3
+        color: lit || pressArea.pressed ? Style.accent : pressArea.containsMouse ? Style.hover : "transparent"
+        Text { anchors.centerIn: parent; text: button.label; color: "white"; font.pixelSize: Style.small; font.bold: true; renderType: Text.NativeRendering }
+        Accessible.role: Accessible.Button
+        Accessible.name: button.label
+        MouseArea {
+            id: pressArea
+            anchors.fill: parent
+            hoverEnabled: true
+            preventStealing: true
+            property real pressX
+            property bool moved
+            onPressed: (event) => { pressX = event.x; moved = false }
+            onPositionChanged: (event) => {
+                if (!pressed) return
+                const dx = event.x - pressX
+                if (Math.abs(dx) > 4) moved = true
+                if (moved) button.dragged(dx, mapToItem(button.parent, event.x, 0).x / Math.max(1, button.parent.width))
+            }
+            onReleased: { if (!moved) button.tapped(); button.released(moved) }
+        }
+    }
+    // Premiere's thumbnail controls: Frame Step, Shuttle, In and Out. Tap
+    // or drag each; the tile's picture follows.
+    component ThumbControls: Rectangle {
+        id: controls
+        required property var item
+        radius: 4
+        color: "#cc000000"
+        RowLayout {
+            anchors.fill: parent
+            anchors.margins: 2
+            spacing: 2
+            ControlButton {
+                name: "step"; label: "|▸"
+                property real startUs: 0
+                onTapped: bin.thumbStep(controls.item, 1)
+                // A frame per 8 pixels either way.
+                onDragged: (dx) => {
+                    if (startUs < 0) startUs = bin.scrubUs
+                    bin.scrubUs = startUs
+                    bin.thumbStep(controls.item, Math.trunc(dx / 8))
+                }
+                onReleased: startUs = -1
+                Component.onCompleted: startUs = -1
+            }
+            ControlButton {
+                name: "shuttle"; label: bin.shuttle !== 0 && bin.scrubKey === controls.item.path ? Math.abs(bin.shuttle) + "×" : "▸▸"
+                lit: bin.shuttle !== 0 && bin.scrubKey === controls.item.path
+                onTapped: { bin.scrubKey = controls.item.path; bin.thumbShuttleTap() }
+                onDragged: (dx) => { bin.scrubKey = controls.item.path; bin.shuttle = bin.shuttleForDrag(dx) }
+                onReleased: (wasDragged) => { if (wasDragged) bin.shuttle = 0 }
+            }
+            ControlButton {
+                name: "in"; label: "{"
+                onTapped: bin.thumbMark(controls.item, "in")
+                onDragged: (dx, fraction) => bin.thumbScrubTo(controls.item, fraction)
+                onReleased: (wasDragged) => { if (wasDragged) bin.thumbMark(controls.item, "in") }
+            }
+            ControlButton {
+                name: "out"; label: "}"
+                onTapped: bin.thumbMark(controls.item, "out")
+                onDragged: (dx, fraction) => bin.thumbScrubTo(controls.item, fraction)
+                onReleased: (wasDragged) => { if (wasDragged) bin.thumbMark(controls.item, "out") }
             }
         }
     }
@@ -1858,6 +1986,21 @@ Item {
                 elide: Text.ElideRight
             }
             ItemMouse { anchors.fill: parent; item: cell.item; freeform: cell.freeform; tile: true }
+            // A touch on the tile brings up its thumbnail controls (passive:
+            // the tap still selects and drags as a click does).
+            TapHandler {
+                acceptedDevices: PointerDevice.TouchScreen
+                gesturePolicy: TapHandler.DragThreshold
+                onTapped: bin.touchTile(cell.item)
+            }
+            // Made only on the tile showing them.
+            Loader {
+                objectName: "thumbControls"
+                active: bin.controlsOn(cell.item)
+                anchors { left: thumb.left; right: thumb.right; bottom: thumb.bottom; margins: 6; bottomMargin: 8 }
+                height: 22
+                sourceComponent: ThumbControls { item: cell.item }
+            }
             DropArea {
                 id: tileDrop
                 enabled: cell.item.isBin

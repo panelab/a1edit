@@ -175,6 +175,7 @@ private:
     bool m_open = false;
     bool m_hardware = false;
     bool m_still = false;
+    bool m_stillTried = false; // the probe's queued packet was tried
     bool m_inputDone = false;
     bool m_eof = false;
     bool m_hasCur = false;

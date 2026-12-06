@@ -35,8 +35,8 @@ WheelHandler {
 
     property real targetX: 0
     property real targetY: 0
-    readonly property NumberAnimation glideX: NumberAnimation { target: scroller.flick; property: "contentX"; duration: 110; easing.type: Easing.OutCubic }
-    readonly property NumberAnimation glideY: NumberAnimation { target: scroller.flick; property: "contentY"; duration: 110; easing.type: Easing.OutCubic }
+    readonly property NumberAnimation glideX: NumberAnimation { target: scroller.flick; property: "contentX"; duration: Style.motion(110); easing.type: Easing.OutCubic }
+    readonly property NumberAnimation glideY: NumberAnimation { target: scroller.flick; property: "contentY"; duration: Style.motion(110); easing.type: Easing.OutCubic }
 
     onWheel: (event) => {
         const pixel = event.pixelDelta.x !== 0 || event.pixelDelta.y !== 0

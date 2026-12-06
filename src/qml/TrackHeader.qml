@@ -26,7 +26,7 @@ Rectangle {
     readonly property string bandEffect: track.video ? "opacity" : "volume"
 
     color: Style.panelAlt
-    Behavior on height { enabled: prefs.timelineAnimateHeights && !(header.panel && header.panel.resizingRow === header.row); NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+    Behavior on height { enabled: prefs.timelineAnimateHeights && !(header.panel && header.panel.resizingRow === header.row); NumberAnimation { duration: Style.motion(120); easing.type: Easing.OutCubic } }
 
     // A track's number within its kind (V2 is 2).
     function kindNumber(t) { return parseInt((t.name || "").slice(1)) || 1 }
@@ -244,6 +244,15 @@ Rectangle {
                            : typeof prefs !== "undefined" ? prefs.cacheDirectory : ""
                 clipOps.freezeTrackLater(header.track.index, base + "/Frozen Tracks")
             }
+        }
+        PMenuItem {
+            objectName: "audioDescriptionTrack"
+            visible: header.track.video === false
+            height: visible ? implicitHeight : 0
+            text: qsTr("Audio Description Track")
+            checkable: true
+            checked: header.track.description === true
+            onTriggered: timeline.setTrackFlag(header.track.index, "description", checked)
         }
         PMenuItem { text: qsTr("Sync Lock"); checkable: true; checked: header.track.syncLock !== false; onTriggered: timeline.setTrackFlag(header.track.index, "syncLock", checked) }
         PMenuItem { text: qsTr("Target for Edits"); onTriggered: timeline.setTarget(header.track.index) }
@@ -524,6 +533,17 @@ Rectangle {
             Keys.onEscapePressed: { text = Qt.binding(() => header.track.label || ""); if (header.panel) header.panel.forceActiveFocus() }
             onActiveFocusChanged: if (!activeFocus) text = Qt.binding(() => header.track.label || "")
             MouseArea { anchors.fill: parent; enabled: !nameField.activeFocus; onDoubleClicked: nameField.edit() }
+        }
+        // An audio description track: exported as its own described stream.
+        Text {
+            objectName: "descriptionTag"
+            visible: header.track.description === true
+            text: qsTr("AD")
+            color: Style.textDim
+            font.pixelSize: Style.small
+            font.bold: true
+            renderType: Text.NativeRendering
+            Accessible.name: qsTr("Audio description track")
         }
         // Enable for recording: the microphone buttons record onto the
         // armed track, and its meter follows the input.

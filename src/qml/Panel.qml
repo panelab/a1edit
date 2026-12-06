@@ -22,6 +22,9 @@ Rectangle {
     signal tabMenu(int index)
     default property alias content: stack.data
 
+    // Screen readers: the panel by its current tab's name.
+    Accessible.role: Accessible.Pane
+    Accessible.name: titles[current] !== undefined ? String(titles[current]) : panelId
     color: Style.panel
     radius: Style.radius
     border.width: 1

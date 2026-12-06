@@ -305,7 +305,7 @@ Rectangle {
                        : (actionMouse.pressed ? Style.pressed : actionMouse.containsMouse ? Style.hover : Style.gray(0.15))
         border.width: primary ? 0 : 1
         border.color: actionMouse.containsMouse ? Style.gray(0.36) : Style.gray(0.26)
-        Behavior on color { ColorAnimation { duration: 90 } }
+        Behavior on color { ColorAnimation { duration: Style.motion(90) } }
         Icon { id: actionIcon; x: 14; anchors.verticalCenter: parent.verticalCenter; name: action.icon; size: 16; color: action.primary ? "white" : Style.text }
         Text {
             anchors.left: actionIcon.right

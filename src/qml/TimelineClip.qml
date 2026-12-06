@@ -65,8 +65,12 @@ Item {
                                      && (panel.trimId === clipId
                                          || (panel.trimLink !== 0 && link === panel.trimLink && timeline.linkedSelection))
     readonly property real delta: panel.dragFrames
+    // Live Ripple Edit: carried along by a ripple trim while it's dragged;
+    // decided once as the drag starts, so only these clips read the delta.
+    readonly property bool rippling: panel.rippleFollowers[clipId] === true
     readonly property real shownStart: start + (moving || (inGroup && panel.dragMode === "slide") ? delta : 0)
                                        + (trimming && panel.trimHead && panel.dragMode !== "ripple" ? delta : 0)
+                                       + (rippling ? (panel.trimHead ? -delta : delta) : 0)
     readonly property real shownLength: length + (trimming ? (panel.trimHead ? -delta : delta) : 0)
     // What the drawn sound starts from and how fast it plays while an edit
     // is dragged, so the waveform follows a trim, ripple, roll, rate
@@ -1452,6 +1456,8 @@ Item {
             const x = mapToItem(clipItem.parent, event.x, 0).x
             if (!moved && Math.abs(x - pressX) < 3)
                 return
+            if (!moved && panel.dragMode === "ripple" && clipItem.hasPrefs && prefs.timelineLiveRipple)
+                panel.rippleFollowers = timeline.rippleFollowers(clipItem.clipId, head)
             moved = true
             let d = Math.round((x - pressX) / panel.ppf)
             const point = head ? clipItem.start : clipItem.start + clipItem.length
@@ -1674,7 +1680,14 @@ Item {
                                        && Ui.selectedTransition.head === head
         // Frames before the cut, from the transition's Alignment.
         property real lead: Math.floor(frames / 2)
-        function updateLead() { lead = paired ? timeline.transitionLead(clipItem.clipId, head) : 0 }
+        // Frames the clips lack under it, repeated: drawn as warning stripes.
+        property var shortfall: ({ start: 0, end: 0 })
+        function updateLead() {
+            lead = paired ? timeline.transitionLead(clipItem.clipId, head) : 0
+            const s = paired ? timeline.transitionShortfall(clipItem.clipId, head) : { start: 0, end: 0 }
+            if (s.start !== shortfall.start || s.end !== shortfall.end)
+                shortfall = s
+        }
         onFramesChanged: updateLead()
         onPairedChanged: updateLead()
         Component.onCompleted: updateLead()
@@ -1761,6 +1774,42 @@ Item {
                 antialiasing: true
                 rotation: -Math.atan2(whole.height - 4, whole.width - 4) * 180 / Math.PI
                 color: "#6f4c7c"
+            }
+            // Insufficient media: red and white stripes over the frames that
+            // repeat, at the start (the incoming clip runs out) and the end
+            // (the outgoing one does). Made only when some are missing.
+            Repeater {
+                model: box.shortfall.start > 0 || box.shortfall.end > 0 ? [true, false] : []
+                Loader {
+                    id: warning
+                    required property bool modelData
+                    readonly property real span: (modelData ? box.shortfall.start : box.shortfall.end) * panel.ppf
+                    active: span > 0
+                    objectName: modelData ? "insufficientStart" : "insufficientEnd"
+                    x: modelData ? 0 : whole.width - width
+                    width: Math.min(whole.width, span)
+                    height: whole.height
+                    sourceComponent: Canvas {
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                        onPaint: {
+                            const ctx = getContext("2d")
+                            ctx.reset()
+                            ctx.fillStyle = Qt.rgba(0.85, 0.15, 0.12, 0.55)
+                            ctx.fillRect(0, 0, width, height)
+                            ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.75)
+                            ctx.lineWidth = 1.5
+                            ctx.beginPath()
+                            for (let x = -height; x < width; x += 6) {
+                                ctx.moveTo(x, height)
+                                ctx.lineTo(x + height, 0)
+                            }
+                            ctx.stroke()
+                        }
+                    }
+                    HoverHandler { id: warningHover }
+                    PTip { visible: warningHover.hovered; text: qsTr("Insufficient media: %n frame(s) repeat here", "", warning.modelData ? box.shortfall.start : box.shortfall.end) }
+                }
             }
             Row {
                 anchors.centerIn: parent

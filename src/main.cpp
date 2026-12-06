@@ -67,6 +67,8 @@
 #include "settings.h"
 #include "scriptdriver.h"
 #include "session.h"
+#include "desktopaccess.h"
+#include "srtstream.h"
 #include "theme.h"
 #include "timeline.h"
 #include "translator.h"
@@ -345,6 +347,8 @@ int main(int argc, char *argv[])
     Translator translator;
     app.installTranslator(&translator);
     Theme theme;
+    DesktopAccess desktopAccess;
+    SrtStream srtStream;
 
     // Made here so the application owns it (parallel.h).
     backgroundPool();
@@ -481,6 +485,7 @@ int main(int argc, char *argv[])
                             prefs.get("autosaveMaxVersions").toInt());
         pool.setProperty("importFolders", prefs.get("mediaImportFolders").toBool());
         pool.setProperty("importImageSequence", prefs.get("mediaImportImageSequence").toBool());
+        pool.setProperty("cardFolder", prefs.cacheDirectory() + "/Card Clips");
         proxies.setHeight(prefs.get("mediaProxyHeight").toInt());
         proxies.setCodec(prefs.get("mediaProxyCodec").toString());
         proxies.setWatermark(prefs.get("mediaProxyWatermark").toBool());
@@ -534,6 +539,7 @@ int main(int argc, char *argv[])
             player->setBackgroundVideo(prefs.get("playbackBackgroundVideo").toBool());
         }
         project.setAutosaveProject(prefs.get("autosaveSaveProject").toBool());
+        project.setAutoRelink(prefs.get("mediaAutoRelink").toBool());
         ff::setProresHardware(prefs.get("mediaProresHardware").toBool());
         session.setUseMediaTimecode(prefs.get("mediaTimecode").toString() == "source");
         pool.setGrowingRefresh(prefs.get("mediaGrowingRefresh").toBool(), prefs.get("mediaGrowingSeconds").toInt());
@@ -834,7 +840,16 @@ int main(int argc, char *argv[])
     QQmlContext *context = engine.rootContext();
     context->setContextProperty("translator", &translator);
     context->setContextProperty("theme", &theme);
+    context->setContextProperty("desktopAccess", &desktopAccess);
+    context->setContextProperty("srtStream", &srtStream);
     static TrimCursors trimCursors;
+    // Appearance > Follow the desktop: its cursor size reaches the trim cursors.
+    auto applyCursorSize = [&] {
+        trimCursors.setCursorSize(prefs.get("appearanceFollowDesktop").toBool() ? desktopAccess.cursorSize() : 24);
+    };
+    applyCursorSize();
+    QObject::connect(&desktopAccess, &DesktopAccess::changed, &app, applyCursorSize);
+    QObject::connect(&prefs, &Settings::changed, &app, applyCursorSize);
     context->setContextProperty("trimCursors", &trimCursors);
     context->setContextProperty("previews", PreviewCache::instance());
     context->setContextProperty("audioTap", AudioTap::instance());
@@ -848,6 +863,9 @@ int main(int argc, char *argv[])
     context->setContextProperty("source", &source);
     context->setContextProperty("exporter", &exporter);
     WatchFolders watchFolders(&exporter);
+    // The queue's end action; Shut Down is never kept between sessions.
+    exporter.setAfterQueue(prefs.get("exportAfterQueue").toString());
+    exporter.setAfterQueueFolder(prefs.get("exportAfterQueueFolder").toString());
     context->setContextProperty("watchFolders", &watchFolders);
     context->setContextProperty("sequencePresets", &sequencePresets);
     context->setContextProperty("picker", picker);
@@ -888,6 +906,9 @@ int main(int argc, char *argv[])
     context->setContextProperty("platformName", QGuiApplication::platformName());
     context->setContextProperty("softwareInterface", interfacebackend::software());
     context->setContextProperty("interfaceRasterizer", interfacebackend::rasterizer());
+    // Why the interface fell back to drawing without the GPU (the crash
+    // guard caught it failing), for the notice at startup; empty otherwise.
+    context->setContextProperty("gpuFallbackReason", softwareUi && !gpuOff ? uiGpuProblem : QString());
     context->setContextProperty("qtVersion", QString::fromLatin1(qVersion()));
     // A scripted run (UI tests) skips the startup dialogs a person would answer.
     context->setContextProperty("scripted", !qEnvironmentVariableIsEmpty("A1EDIT_SCRIPT"));

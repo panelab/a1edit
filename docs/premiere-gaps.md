@@ -1119,96 +1119,96 @@ Export overlay details, Content Credentials, smart rendering, SRT streaming, vid
 
 *Source: Adobe "Add a visual watermark during export"*
 
-- [ ] 856. Image overlay **Absolute Sizing**: size in pixels instead of a percent of frame height
-- [ ] 857. Text overlay **Prefix** field
-- [ ] 858. Text overlay **Suffix** field
-- [ ] 859. Text overlay Format: Prefix and Suffix Only
-- [ ] 860. Text overlay Format: Source File Name
-- [ ] 861. Text overlay Format: Source File Name (Without Extension)
-- [ ] 862. Text overlay Format: Output File Name
-- [ ] 863. Text overlay Format: Output File Name (Without Extension)
-- [ ] 864. Text overlay Offset X/Y
-- [ ] 865. Timecode overlay Time Source: Media File (the source clip's own timecode)
-- [ ] 866. Timecode overlay Offset X/Y
-- [ ] 867. Timecode overlay with frame count instead of timecode
-- [ ] 868. Overlays saved as part of a custom export preset
+- [x] 856. Image overlay **Absolute Sizing**: size in pixels instead of a percent of frame height — Absolute Sizing: the image a set number of output pixels wide (0 keeps its own width)
+- [x] 857. Text overlay **Prefix** field — Prefix field
+- [x] 858. Text overlay **Suffix** field — Suffix field
+- [x] 859. Text overlay Format: Prefix and Suffix Only — Format: Prefix and Suffix Only
+- [x] 860. Text overlay Format: Source File Name — the topmost visible clip at each frame, found again only when the frame leaves it
+- [x] 861. Text overlay Format: Source File Name (Without Extension)
+- [x] 862. Text overlay Format: Output File Name — the preview shows the name in Export Settings, not its temporary file
+- [x] 863. Text overlay Format: Output File Name (Without Extension)
+- [x] 864. Text overlay Offset X/Y
+- [x] 865. Timecode overlay Time Source: Media File (the source clip's own timecode) — the topmost clip's start timecode counted on at the media's own rate
+- [x] 866. Timecode overlay Offset X/Y
+- [x] 867. Timecode overlay with frame count instead of timecode — Display: Timecode or Frame Count, for every Time Source
+- [x] 868. Overlays saved as part of a custom export preset — every overlay setting is in the saved preset; the preview-only output name is not
 
 ### P9.2 Content Credentials (C2PA) on export
 
 *Source: Adobe "Export videos with Content Credentials"*
 
-- [ ] 869. **Content Credentials** section in Export settings
-- [ ] 870. Automatic credentials when AI-generated or AI-edited media falls inside the export range
-- [ ] 871. Opt-in identity credentials: verified name
-- [ ] 872. Opt-in: linked social media accounts
-- [ ] 873. Opt-in: generative AI training preference
-- [ ] 874. "Content Credentials: Applied" line in the Output summary
-- [ ] 875. C2PA manifest written into MP4 and MOV exports
-- [ ] 876. Credentials kept through Media Encoder queue jobs
+- [x] 869. **Content Credentials** section in Export settings — Export Settings > Content Credentials: attach, producer, certificate and key; signed with c2patool (the open-source C2PA tool) on the PATH or beside A1Edit
+- [-] 870. Automatic credentials when AI-generated or AI-edited media falls inside the export range — skipped for now (cloud / AI / stock)
+- [-] 871. Opt-in identity credentials: verified name — skipped for now (cloud / AI / stock)
+- [-] 872. Opt-in: linked social media accounts — skipped for now (cloud / AI / stock)
+- [-] 873. Opt-in: generative AI training preference — skipped for now (cloud / AI / stock)
+- [x] 874. "Content Credentials: Applied" line in the Output summary — Content Credentials: Applied (or test certificate / c2patool not found / not for this format) in the Output summary
+- [x] 875. C2PA manifest written into MP4 and MOV exports — manifest embedded in MP4 and MOV (also M4A, WAV, MP3); validates, signed by the user's certificate or the tool's test one
+- [x] 876. Credentials kept through Media Encoder queue jobs — the settings travel with queued jobs; a queued MOV comes out signed
 
 ### P9.3 Smart rendering and render options
 
 *Source: Adobe "Smart rendering supported formats", release notes 26.5 (XAVC-I smart rendering)*
 
-- [ ] 877. **Smart rendering**: export untouched segments by copying the encoded frames when the sequence and export codecs match
-- [ ] 878. Smart rendering for ProRes
-- [ ] 879. Smart rendering for DNxHD/DNxHR MXF and MOV
-- [ ] 880. Smart rendering for XAVC Intra Class 100 and Class 300
-- [ ] 881. Smart rendering for AVC-Intra and XDCAM HD
-- [ ] 882. Smart-rendered preview files reused for export of matching codecs
+- [x] 877. **Smart rendering**: export untouched segments by copying the encoded frames when the sequence and export codecs match — already built (5c1c47a): untouched stretches copied when codec, profile, size and rate match
+- [x] 878. Smart rendering for ProRes — already built: ProRes 422/LT/4444, MOV and MXF
+- [x] 879. Smart rendering for DNxHD/DNxHR MXF and MOV — already built: DNxHR in MOV and MXF (DNxHD 1080 profiles aren't export presets; DNxHR covers them)
+- [-] 880. Smart rendering for XAVC Intra Class 100 and Class 300 — there's no XAVC-I export to smart render into: FFmpeg has no XAVC-I class encoder or Sony's MXF descriptors (XAVC-I media still imports and plays)
+- [~] 881. Smart rendering for AVC-Intra and XDCAM HD — a new MXF OP1a · AVC-Intra 100 preset smart renders: untouched AVC-Intra 100 stretches are copied byte for byte (every frame is a key frame). Not done: XDCAM HD (long-GOP MPEG-2 can only be cut at GOP edges) and P2 card output
+- [x] 882. Smart-rendered preview files reused for export of matching codecs — with Use Previews, smart rendering copies ProRes/DNxHR render previews of the exported state when the codec and profile match
 - [ ] 883. Render bar state for segments that will smart render
 
 ### P9.4 SRT streaming
 
 *Source: Adobe "Overview of Secure Reliable Transport", "SRT modes", "SRT settings", "Enable SRT stream"*
 
-- [ ] 884. **Adobe SRT** transmit device: stream the Program or Source Monitor over SRT
-- [ ] 885. Video Stream and Audio Stream columns for SRT in Playback preferences
-- [ ] 886. SRT mode: Listener
-- [ ] 887. SRT mode: Caller
-- [ ] 888. SRT mode: Rendezvous
-- [ ] 889. Stream ID (Caller mode only)
-- [ ] 890. Address field
-- [ ] 891. Port field
-- [ ] 892. Passphrase (10 to 79 characters) for an encrypted stream
-- [ ] 893. Latency in milliseconds
-- [ ] 894. Quality Settings to trade bandwidth for picture
-- [ ] 895. Streaming indicator in the monitor while a client is connected
+- [~] 884. **Adobe SRT** transmit device: stream the Program or Source Monitor over SRT — Program or Source Monitor sent over SRT (H.264 + AAC in MPEG-TS through ffmpeg libsrt), Preferences > Playback; Linux and macOS (named pipes), not yet Windows
+- [x] 885. Video Stream and Audio Stream columns for SRT in Playback preferences — Video Stream / Audio Stream checkboxes; audio-only works
+- [x] 886. SRT mode: Listener — re-listens when a receiver leaves
+- [x] 887. SRT mode: Caller
+- [x] 888. SRT mode: Rendezvous
+- [x] 889. Stream ID (Caller mode only) — shown and sent only in Caller mode
+- [x] 890. Address field — empty listens on every address
+- [x] 891. Port field
+- [x] 892. Passphrase (10 to 79 characters) for an encrypted stream — AES-128, length checked
+- [x] 893. Latency in milliseconds
+- [x] 894. Quality Settings to trade bandwidth for picture — Low 720p 2.5 Mb/s, Medium 1080p 6, High 1080p 12
+- [x] 895. Streaming indicator in the monitor while a client is connected — SRT badge: grey while waiting, red once a receiver is connected
 
 ### P9.5 External video output
 
 *Source: Adobe "Display video on a second monitor", "Previewing on a television monitor", Playback preferences*
 
-- [ ] 896. Blackmagic DeckLink output on Linux (Desktop Video SDK)
-- [ ] 897. AJA output
-- [ ] 898. NDI output of the Program Monitor
+- [-] 896. Blackmagic DeckLink output on Linux (Desktop Video SDK) — no DeckLink SDK or ffmpeg decklink device on this system; Transmit to a second display covers monitoring
+- [-] 897. AJA output — no AJA SDK available
+- [-] 898. NDI output of the Program Monitor — NDI SDK is proprietary and not installed (ffmpeg has no libndi); SRT covers network output
 
 ### P9.6 Social and publishing
 
 *Source: Adobe "Export videos for social media channels", "Best practices for exporting video for social media"*
 
-- [ ] 899. Publish to YouTube from Export mode (title, description, privacy, playlist, thumbnail)
-- [ ] 900. Publish to Vimeo
-- [ ] 901. Publish to TikTok
-- [ ] 902. Publish to X
-- [ ] 903. Publish to Facebook pages
-- [ ] 904. Publish to Behance
-- [ ] 905. Upload progress and published link in the Progress panel
-- [ ] 906. Social account sign-in managed in Export mode
+- [-] 899. Publish to YouTube from Export mode (title, description, privacy, playlist, thumbnail) — skipped for now (cloud / AI / stock)
+- [-] 900. Publish to Vimeo — skipped for now (cloud / AI / stock)
+- [-] 901. Publish to TikTok — skipped for now (cloud / AI / stock)
+- [-] 902. Publish to X — skipped for now (cloud / AI / stock)
+- [-] 903. Publish to Facebook pages — skipped for now (cloud / AI / stock)
+- [-] 904. Publish to Behance — skipped for now (cloud / AI / stock)
+- [-] 905. Upload progress and published link in the Progress panel — skipped for now (cloud / AI / stock)
+- [-] 906. Social account sign-in managed in Export mode — skipped for now (cloud / AI / stock)
 
 ### P9.7 Media Encoder queue features
 
 *Source: Adobe "Export directly to Adobe Media Encoder", "Preset Manager overview"*
 
-- [ ] 907. **Watch folders**: drop files into a folder and they encode with a set preset
-- [ ] 908. Queue panel with several outputs per source
-- [ ] 909. Parallel encoding of queue items
-- [ ] 910. Encode log with per-item duration and errors
-- [ ] 911. Post-encode actions (open folder, copy to location, shut down)
-- [ ] 912. Ingest and transcode on import in the background while editing
-- [ ] 913. **Preset Manager**: import and export .epr preset files
-- [ ] 914. Preset groups and favorites in the Preset Manager
-- [ ] 915. Preset Browser search
+- [x] 907. **Watch folders**: drop files into a folder and they encode with a set preset — already built (watchfolders.h, Export dialog > Watch Folders)
+- [x] 908. Queue panel with several outputs per source — Add Output on each queued item: the same source and range with the current preset, beside the first output
+- [-] 909. Parallel encoding of queue items — one export at a time on purpose: each already fills every core (render pool + encoder threads), so two at once only contend for them
+- [x] 910. Encode log with per-item duration and errors — Encode Log.txt in the app data folder, a line per item with start, preset, output, result, duration and the error; Encode Log button
+- [x] 911. Post-encode actions (open folder, copy to location, shut down) — When done: open the output folder, copy the exports to a folder (on a worker), or shut down (session only)
+- [x] 912. Ingest and transcode on import in the background while editing — already built (ingest.h: Project Settings > Ingest copy or transcode in the background, relinked when done)
+- [~] 913. **Preset Manager**: import and export .epr preset files — presets import and export as files (with their group); Adobe .epr files are not read
+- [x] 914. Preset groups and favorites in the Preset Manager — favorites (star) listed first, user presets grouped with dividers
+- [x] 915. Preset Browser search — search field narrows presets by name or group
 
 ## P10. Formats, cameras and hardware (46)
 
@@ -1218,60 +1218,60 @@ Camera raw formats, still and legacy formats, and platform or GPU work.
 
 *Source: Adobe "What's new" 25.x to 27.0, release notes 26.5 and 27.0, "Supported file formats"*
 
-- [ ] 916. **ARRIRAW** (.ari) decode with ARRI debayer settings
-- [ ] 917. **ARRICORE** media from ALEXA 35 Xtreme without transcoding
-- [ ] 918. ARRIRAW HDE (.arx) decode
-- [ ] 919. **ProRes RAW** decode
-- [ ] 920. ProRes RAW source settings on the timeline: ISO, exposure offset, color temperature, tint
-- [ ] 921. **Canon Cinema RAW Light** (.crm) decode, including EOS C50, R6 Mark III, R6 V and C400 files
-- [ ] 922. Canon RAW source settings (ISO, white balance, color space)
-- [ ] 923. **Sony X-OCN** (LT, ST, XT) decode, including BURANO V3 5.8K anamorphic and 3.8K Super 35
-- [ ] 924. Sony FX5 X-OCN LT, C1 and C2
-- [ ] 925. Sony RAW source settings (ISO, white balance, gamma)
-- [ ] 926. **CinemaDNG** image sequences
-- [ ] 927. Phantom Cine (.cine)
-- [ ] 928. Nikon N-RAW
-- [ ] 929. RED R3D: source settings panel on the timeline (ISO, Kelvin, tint, exposure, IPP2 output transform)
-- [ ] 930. Blackmagic RAW source settings panel (ISO, white balance, exposure, gamma)
-- [ ] 931. Camera raw settings applied to many clips at once
-- [ ] 932. RED and BRAW decoders bundled so they work without me setting SDK paths
+- [-] 916. **ARRIRAW** (.ari) decode with ARRI debayer settings — ARRIRAW needs ARRI's proprietary SDK; no open decoder (ffmpeg has none)
+- [-] 917. **ARRICORE** media from ALEXA 35 Xtreme without transcoding — ARRICORE needs ARRI's proprietary SDK
+- [-] 918. ARRIRAW HDE (.arx) decode — ARRIRAW HDE needs ARRI's proprietary SDK
+- [-] 919. **ProRes RAW** decode — ProRes RAW: the system ffmpeg 6.1 has no decoder (ffmpeg 8 adds prores_raw); revisit with it
+- [-] 920. ProRes RAW source settings on the timeline: ISO, exposure offset, color temperature, tint — follows 919
+- [-] 921. **Canon Cinema RAW Light** (.crm) decode, including EOS C50, R6 Mark III, R6 V and C400 files — Canon Cinema RAW Light needs Canon's SDK; no open decoder
+- [-] 922. Canon RAW source settings (ISO, white balance, color space) — follows 921
+- [-] 923. **Sony X-OCN** (LT, ST, XT) decode, including BURANO V3 5.8K anamorphic and 3.8K Super 35 — Sony X-OCN needs Sony's RAW SDK; no open decoder
+- [-] 924. Sony FX5 X-OCN LT, C1 and C2 — follows 923
+- [-] 925. Sony RAW source settings (ISO, white balance, gamma) — follows 923
+- [x] 926. **CinemaDNG** image sequences — numbered DNG runs import as one clip, debayered by ffmpeg's DNG reader
+- [x] 927. Phantom Cine (.cine) — .cine imports and debayers (checked with FFmpeg's FATE sample)
+- [-] 928. Nikon N-RAW — Nikon N-RAW needs Nikon's SDK; no open decoder
+- [-] 929. RED R3D: source settings panel on the timeline (ISO, Kelvin, tint, exposure, IPP2 output transform) — the R3D bridge exists only when built against RED's SDK, which isn't available here to build or test a settings panel against
+- [-] 930. Blackmagic RAW source settings panel (ISO, white balance, exposure, gamma) — same for Blackmagic's BRAW SDK
+- [-] 931. Camera raw settings applied to many clips at once — follows 929 and 930
+- [-] 932. RED and BRAW decoders bundled so they work without me setting SDK paths — RED's and Blackmagic's SDK licences don't allow bundling their decoders
 
 ### P10.2 Still image and other formats
 
 - [x] 933. **Photoshop PSD** import (flattened)
 - [x] 934. PSD import as layers, as a sequence, or merged (Import Layered File dialog)
-- [ ] 935. **Illustrator AI and EPS** import, rasterized at import size
-- [ ] 936. **HEIF/HEIC** in the folder import and media browser lists (the Import dialog already lists .heic)
-- [ ] 937. **AVIF** stills
-- [ ] 938. **JPEG XL** stills
-- [ ] 939. 16-bit PNG decoded at full depth
-- [ ] 940. Targa (.tga) and ICO import
-- [ ] 941. DV and HDV (.dv, .m2t) streams
-- [ ] 942. DVD VOB import
-- [ ] 943. XDCAM and P2 card structures read as clips with spanned files joined
-- [ ] 944. Sony XAVC S, XAVC HS and XAVC-I card structures
-- [ ] 945. WMA audio
-- [ ] 946. Broadcast WAV (BWF) timecode read from the bext chunk
-- [ ] 947. Core Audio Format (.caf) import
+- [-] 935. **Illustrator AI and EPS** import, rasterized at import size — no PostScript or PDF rasterizer to build on: Ghostscript (AGPL) isn't something to bundle, Qt PDF isn't in the Qt used, and FFmpeg reads neither
+- [x] 936. **HEIF/HEIC** in the folder import and media browser lists (the Import dialog already lists .heic) — HEIF/HEIC in the folder import, Media Browser, Import dialog and watch folders lists (decoded where the system libav reads HEIF)
+- [x] 937. **AVIF** stills — AVIF stills (libdav1d), in every import list
+- [x] 938. **JPEG XL** stills — JPEG XL stills (libjxl), in every import list
+- [~] 939. 16-bit PNG decoded at full depth — 16-bit PNG imports and decodes, but frames reach the compositor at 8 bits a channel: VideoFrame has no 16-bit RGB format yet
+- [x] 940. Targa (.tga) and ICO import — Targa and ICO: single-file image2 stills decode now (the probe's queued packet is read before any seek), ICO counts as a still
+- [x] 941. DV and HDV (.dv, .m2t) streams — .dv and .m2t listed and imported (libav DV and MPEG-TS)
+- [x] 942. DVD VOB import — .vob listed and imported (MPEG-2 PS)
+- [~] 943. XDCAM and P2 card structures read as clips with spanned files joined — importing a card folder (or its CONTENTS / XDROOT / BPAV / PRIVATE folder) brings in its clips, not the files, whether folder import is on or not (cards.h). P2 joins a clip's OP-Atom video and per-channel audio, and spans the camera tied together with the XML Connection on the same card, into one MOV by stream copy on a worker (the media cache's Card Clips folder, reused while it's newer than the card). XDCAM HD and EX clips import as they are. Not done: spans that continue on another card, and XDCAM EX spanned clip folders
+- [x] 944. Sony XAVC S, XAVC HS and XAVC-I card structures — PRIVATE/M4ROOT/CLIP (XAVC S / HS) and XDROOT/Clip (XAVC-I) cards import as their clips, AVCHD's PRIVATE/AVCHD/BDMV/STREAM too
+- [x] 945. WMA audio — WMA listed and imported
+- [x] 946. Broadcast WAV (BWF) timecode read from the bext chunk — the bext time reference becomes the clip's start timecode (at the indeterminate media rate)
+- [x] 947. Core Audio Format (.caf) import — CAF listed and imported
 
 ### P10.3 Hardware and platform
 
 *Source: Adobe technical requirements 26.x and 27.0, "Hardware accelerated decoding and encoding", "Set up Premiere for DirectX HDR"*
 
 - [ ] 948. **Windows on ARM** native build
-- [ ] 949. Linux ARM64 build (aarch64)
+- [x] 949. Linux ARM64 build (aarch64) — already built (8dc4460): the CI matrix builds a1edit-linux-arm64 on ubuntu-24.04-arm, and audiodsp.h has NEON paths beside SSE
 - [ ] 950. Hardware 4:2:2 10-bit decode for H.264 and HEVC (NVIDIA Blackwell NVDEC)
-- [ ] 951. Hardware decode of H.264 and HEVC in MXF
+- [x] 951. Hardware decode of H.264 and HEVC in MXF — already built: VideoDecoder picks hardware by codec, not by container (openCodec), so H.264 and HEVC in MXF decode on VideoToolbox, D3D11VA, CUDA or VA-API like any other file (no GPU here to run it on)
 - [ ] 952. Intel Quick Sync decode and encode on Linux (QSV/oneVPL)
-- [ ] 953. On-device AI features accelerated on NVIDIA TensorRT
-- [ ] 954. On-device AI features accelerated on an NPU
-- [ ] 955. System Compatibility Report at launch with a minimum GPU memory check
-- [ ] 956. Alert when the OS falls below the minimum supported version
+- [-] 953. On-device AI features accelerated on NVIDIA TensorRT — skipped for now (cloud / AI / stock)
+- [-] 954. On-device AI features accelerated on an NPU — skipped for now (cloud / AI / stock)
+- [x] 955. System Compatibility Report at launch with a minimum GPU memory check — the startup report (and Help > System Compatibility Report, which always answers and names the OS, CPU threads, RAM and GPU memory) checks GPU memory: under 2 GB is below the minimum, under 4 GB short for 4K. Read from DRM sysfs (amdgpu, Intel discrete) or nvidia-smi on Linux and DXGI on Windows (the Windows path isn't built here); macOS unified memory isn't checked. The check runs on a worker now
+- [x] 956. Alert when the OS falls below the minimum supported version — the report alerts below Windows 10 1809, macOS 12 or Linux kernel 5.4
 - [ ] 957. **HDR UI and monitors on Linux** (Wayland color management, PQ output to an HDR display)
 - [ ] 958. DirectX HDR on Windows: HDR in the Source and Program Monitors
 - [ ] 959. Extended Dynamic Range monitoring on macOS (EDR)
-- [x] 960. HDR sequence working spaces (Rec. 2100 PQ, Rec. 2100 HLG) for sequences, not only for media *(the GPU composites in them; see TODO 184)*
-- [ ] 961. Lumetri HDR White, HDR Specular and HDR Range in an HDR sequence
+- [x] 960. HDR sequence working spaces (Rec. 2100 PQ, Rec. 2100 HLG) for sequences, not only for media — already built (72ed629): Sequence Settings and the Color Management panel set a sequence's working color space to Rec. 709, Rec. 2100 PQ or Rec. 2100 HLG, and exports follow it
+- [~] 961. Lumetri HDR White, HDR Specular and HDR Range in an HDR sequence — HDR Range on the color wheels is already built (96e1eca). HDR White and HDR Specular aren't: Lumetri bakes into an 8-bit 33³ LUT over display-encoded values, and highlights above white need a float grading path first
 
 ## P11. Projects, timeline, touch and accessibility (42)
 
@@ -1281,70 +1281,70 @@ Relinking, several open projects, 26.x and 27.0 timeline preferences, Search pan
 
 *Source: Adobe "Relink offline media automatically" (26.0), release notes 26.5 and 27.0*
 
-- [ ] 962. Historical path tracking: current path plus two earlier paths per media file
-- [ ] 963. Two-pass search: project folder and subfolders, then the parent folder
-- [ ] 964. Cross-platform relink (Windows drive letters to Linux and macOS mount paths)
-- [ ] 965. Link Media dialog context menu: Locate, Make Offline, Reset
-- [ ] 966. Relink to a file with fewer audio channels handled without orphan clips (Fewer Audio Channels dialog)
+- [x] 962. Historical path tracking: current path plus two earlier paths per media file — saved per media file in the project; on open a missing file is looked for at its earlier paths too
+- [x] 963. Two-pass search: project folder and subfolders, then the parent folder — on open, off the interface thread and cancellable: the project folder breadth-first, then the parent (that part only), at most 200,000 entries; Preferences > Media turns it off; Link Media > Search Automatically runs it again
+- [x] 964. Cross-platform relink (Windows drive letters to Linux and macOS mount paths) — Windows drive letters, UNC shares, /Volumes, /media, /run/media and /mnt paths mapped to this system's mounts and to the project folder (longest path end first)
+- [x] 965. Link Media dialog context menu: Locate, Make Offline, Reset — one shared menu for every row; Make Offline keeps a file out of the search, Reset asks for it again
+- [x] 966. Relink to a file with fewer audio channels handled without orphan clips (Fewer Audio Channels dialog) — Fewer Audio Channels dialog: remove the orphaned clips or disable them (one undo step with the link), or cancel
 - [ ] 967. **Several projects open at once**, each with its own Project panel tab
 - [ ] 968. Drag items between open projects
 - [ ] 969. Close one project while others stay open
-- [ ] 970. Adobe Stock previews with a cart icon to license in place
+- [-] 970. Adobe Stock previews with a cart icon to license in place — skipped for now (cloud / AI / stock)
 
 ### P11.2 Timeline and trim (26.x to 27.0)
 
 *Source: Adobe release notes 26.5 and 27.0*
 
-- [ ] 971. **Live Ripple Edit** preference: turn off live timeline updates so a ripple trim applies on mouse release
-- [ ] 972. Matching Trim preference to stop dynamic timeline updates during ripple trims
-- [ ] 973. Timeline preference for **automatic track creation** when an edit needs a new track
-- [ ] 974. Selection Follows Playhead button on the timeline header
-- [ ] 975. Rounded clip corners and refreshed clip styling in the timeline (26.0 UI)
-- [ ] 976. Separator lines between caption, video and audio content views drawn once
-- [ ] 977. Generative Extend stripes over the generated part of a clip
-- [ ] 978. Insufficient media warning drawn on a transition that repeats frames
+- [x] 971. **Live Ripple Edit** preference: turn off live timeline updates so a ripple trim applies on mouse release — Preferences > Timeline > Live Ripple Edit (on): the clips a ripple trim carries move with the drag; off, they move on release
+- [x] 972. Matching Trim preference to stop dynamic timeline updates during ripple trims — the same setting in Preferences > Trim (Dynamic timeline updates during ripple trims)
+- [x] 973. Timeline preference for **automatic track creation** when an edit needs a new track — already built: Preferences > Timeline > Add tracks automatically when editing source clips onto the Timeline
+- [x] 974. Selection Follows Playhead button on the timeline header — already built: the Selection Follows Playhead chip on the timeline header (tests/ui/timeline-prefs)
+- [x] 975. Rounded clip corners and refreshed clip styling in the timeline (26.0 UI) — already built: rounded clip bodies (radius 3) and Premiere 26 clip colors (1c9f2d2)
+- [x] 976. Separator lines between caption, video and audio content views drawn once — already built: the caption lane separator and the video/audio divider are one item per column, not per track
+- [-] 977. Generative Extend stripes over the generated part of a clip — skipped for now (cloud / AI / stock)
+- [x] 978. Insufficient media warning drawn on a transition that repeats frames — red and white stripes over the frames a transition repeats, at its start (incoming clip runs out) and end (outgoing), with a tooltip; follows Alignment
 
 ### P11.3 Search panel extras
 
 *Source: Adobe release notes 26.0, 26.3*
 
-- [ ] 979. Search panel size slider for thumbnails, waveforms and transcript text
-- [ ] 980. Make a subclip from a marker result in the Search panel
-- [ ] 981. Search panel results update when transcribed clips leave the sequence
-- [ ] 982. Voice Activity Detection model before speech-to-text for cleaner transcripts
+- [-] 979. Search panel size slider for thumbnails, waveforms and transcript text — skipped for now (cloud / AI / stock)
+- [-] 980. Make a subclip from a marker result in the Search panel — skipped for now (cloud / AI / stock)
+- [-] 981. Search panel results update when transcribed clips leave the sequence — skipped for now (cloud / AI / stock)
+- [-] 982. Voice Activity Detection model before speech-to-text for cleaner transcripts — skipped for now (cloud / AI / stock)
 
 ### P11.4 Touch input
 
 *Source: Adobe "Control Premiere through touch and gesture", "Use thumbnail controls in the Project panel"*
 
-- [ ] 983. **Thumbnail controls** on Icon View clips: Frame Step, Shuttle, In and Out buttons
-- [ ] 984. Shuttle button doubles speed up to 32x; drag for 1x to 32x
-- [ ] 985. Drag on the In or Out button to scrub and set the point
-- [ ] 986. "Thumbnail controls for all pointing devices" in the Project panel menu
+- [x] 983. **Thumbnail controls** on Icon View clips: Frame Step, Shuttle, In and Out buttons — Frame Step, Shuttle, In and Out under the picture of a touched tile (one bar, made only on that tile)
+- [x] 984. Shuttle button doubles speed up to 32x; drag for 1x to 32x — each tap doubles 1x to 32x; a drag sets 1x to 32x, left for reverse, stopping on release
+- [x] 985. Drag on the In or Out button to scrub and set the point — dragging In or Out scrubs across the tile and sets the point on release
+- [x] 986. "Thumbnail controls for all pointing devices" in the Project panel menu — Project panel menu: Thumbnail Controls for All Pointing Devices (saved with the project view)
 - [ ] 987. One-finger tap to select and drag clips to the timeline or Program Monitor
 - [ ] 988. Two-finger scroll in panels with scroll bars
 - [ ] 989. Two-finger scrub in Icon View and the Program Monitor
-- [ ] 990. Touch-only edits make overwrite edits
+- [x] 990. Touch-only edits make overwrite edits — already built: a drop on the timeline is an overwrite edit unless Ctrl is held (TimelinePanel dropFiles), and a touch drag carries no modifiers
 
 ### P11.5 Accessibility
 
 *Source: Adobe "Accessibility overview", "Navigate Premiere using the keyboard", "Screen reader, screen magnifier and OS accessibility support"*
 
-- [ ] 991. **Screen reader** names and roles on buttons, fields and panels (Qt Accessible properties)
-- [ ] 992. Panel focus ring that follows keyboard panel cycling
-- [ ] 993. Dialogs fully usable with Tab, arrow keys and Enter
-- [ ] 994. Ctrl+Tab moves focus to the category list in dialogs with one (Preferences, Keyboard Shortcuts)
-- [ ] 995. Follows the desktop high-contrast setting
-- [ ] 996. Follows the desktop text scale and cursor size
-- [ ] 997. Screen magnifier friendly focus tracking
-- [ ] 998. Audio description track on export (a second audio stream flagged as descriptive)
-- [ ] 999. Reduce motion setting for UI animations
+- [x] 991. **Screen reader** names and roles on buttons, fields and panels (Qt Accessible properties) — icon buttons (named by their tooltip, checkable chips report checked, press action), panels (named panes), dropdowns (their tooltip), the Preferences and Keyboard Shortcuts lists; Qt Quick buttons, fields and checkboxes name themselves
+- [x] 992. Panel focus ring that follows keyboard panel cycling — already built: Select Next/Previous Panel (Ctrl+Shift+. and ,) moves the blue panel outline
+- [~] 993. Dialogs fully usable with Tab, arrow keys and Enter — Enter presses the default button in every dialog and Tab moves through its buttons, fields, checkboxes and dropdowns; icon-only buttons are not in the Tab chain yet
+- [x] 994. Ctrl+Tab moves focus to the category list in dialogs with one (Preferences, Keyboard Shortcuts) — Preferences (categories, Up/Down pick one, focus ring) and Keyboard Shortcuts (command list)
+- [x] 995. Follows the desktop high-contrast setting — Appearance > Follow the desktop: the portal's high contrast (org.freedesktop.appearance contrast, GNOME high-contrast) raises Contrast
+- [x] 996. Follows the desktop text scale and cursor size — the desktop's text-scaling-factor multiplies the interface font size; its cursor size (or XCURSOR_SIZE) redraws the trim and tool cursors
+- [~] 997. Screen magnifier friendly focus tracking — focused Qt Quick controls report focus to the accessibility bus; custom canvases (timeline lanes, monitors) do not
+- [x] 998. Audio description track on export (a second audio stream flagged as descriptive) — Audio Description Track in the track header menu; Export leaves it out of the main mix and writes the full mix as a second stream flagged descriptions + visually impaired (MP4, TS; MKV keeps visually impaired; MOV only the track name)
+- [x] 999. Reduce motion setting for UI animations — Appearance > Reduce motion, also on when the desktop asks: panel scrolls, glides, track height, menus, toasts and indeterminate bars stop animating
 
 ### P11.6 Updates and diagnostics
 
 *Source: Adobe "Best practices for updating Premiere", technical requirements, release notes*
 
-- [ ] 1000. GPU detection that avoids falling back to software rendering, with a notice when it does
-- [ ] 1001. Feedback and bug report form inside the app with logs attached
-- [ ] 1002. Beta channel next to the release build with its own preferences
-- [ ] 1003. Long-term support build line with security fixes only
+- [x] 1000. GPU detection that avoids falling back to software rendering, with a notice when it does — detection and the software fallback were built (crash guard, Vulkan retry, CPU rasterizer check); now a notice at startup says the GPU failed last time and where to try it again
+- [-] 1001. Feedback and bug report form inside the app with logs attached — skipped for now (cloud / AI / stock)
+- [-] 1002. Beta channel next to the release build with its own preferences — skipped for now (cloud / AI / stock)
+- [-] 1003. Long-term support build line with security fixes only — skipped for now (cloud / AI / stock)

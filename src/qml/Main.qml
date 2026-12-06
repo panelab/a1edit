@@ -292,8 +292,9 @@ ApplicationWindow {
     readonly property var mediaPatterns: {
         const list = []
         for (const p of ["mp4", "mov", "mkv", "webm", "avi", "m4v", "mts", "m2ts", "mxf", "mpg", "mpeg", "wmv", "flv", "3gp",
-                         "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "aif", "aiff",
-                         "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "heic", "a1edit", "braw", "r3d"])
+                         "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "aif", "aiff", "wma", "caf", "bwf",
+                         "dv", "m2t", "vob", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "heic", "heif",
+                         "avif", "jxl", "tga", "ico", "a1edit", "braw", "r3d", "dng", "cine"])
             list.push("*." + p, "*." + p.toUpperCase())
         return list
     }
@@ -827,6 +828,7 @@ ApplicationWindow {
             // The Project panel's own keys (panel.project.*: only while it has the keyboard).
             ops.projectCommand("toggleView", qsTr("Toggle View"), ["|"]),
             ops.projectCommand("hoverScrub", qsTr("Hover Scrub"), ["Shift+H"], () => ops.projectView().hoverScrub !== false),
+            ops.projectCommand("thumbControlsAll", qsTr("Thumbnail Controls for All Pointing Devices"), [], () => ops.projectView().thumbControlsAll === true),
             ops.projectCommand("thumbnailNext", qsTr("Thumbnail Size Next"), ["}"]),
             ops.projectCommand("thumbnailPrevious", qsTr("Thumbnail Size Previous"), ["{"]),
             ops.projectCommand("zoomIn", qsTr("Zoom In"), ["=", "+"]),
@@ -1707,6 +1709,7 @@ ApplicationWindow {
             { id: "help.shortcuts", label: qsTr("Keyboard"), category: qsTr("Help"), keys: ["?"], run: () => keyboardDialog.open() },
             { id: "help.help", label: qsTr("A1Edit Help"), category: qsTr("Help"), keys: ["F1"], run: () => Qt.openUrlExternally("https://github.com/panelab/a1edit#readme") },
             { id: "help.about", label: qsTr("About A1Edit"), category: qsTr("Help"), keys: [], run: () => aboutDialog.open() },
+            { id: "help.compatibility", label: qsTr("System Compatibility Report"), category: qsTr("Help"), keys: [], run: () => prefs.checkCompatibility(true) },
             { id: "general.escape", label: qsTr("Deselect / Selection Tool"), category: qsTr("Application"), keys: ["Escape"],
               run: () => { if (ScopeSource.picking) ScopeSource.cancelPick(); else if (Ui.maskDrawClip) Ui.maskDrawClip = 0; else if (Ui.maximizedPanel !== "") Ui.maximizedPanel = ""; else { Ui.tool = "select"; Ui.selectedGap = null; Ui.selectedEdits = []; timeline.clearSelection() } } },
             { id: "project.newBin", label: qsTr("New Bin"), category: qsTr("Project"), keys: ["Ctrl+/"], run: () => { if (Ui.activePanel === "effects") { effectsPanel.newCustomBin(); return } Ui.showPanel("project"); Ui.newBinRequested() } },
@@ -1920,6 +1923,18 @@ ApplicationWindow {
     }
     Connections { target: timeline; function onMessage(text) { toast.show(text) } }
     Connections { target: project; function onMessage(text) { toast.show(text) } }
+    // Premiere's Fewer Audio Channels dialog: the new file lacks channels
+    // that clips use; remove those clips, keep them disabled, or cancel.
+    Connections {
+        target: project
+        function onFewerAudioChannels(from, to, had, has, orphaned) {
+            confirm.ask(qsTr("Fewer Audio Channels"),
+                        qsTr("%1 has %2 audio channels; %3 had %4. %n audio clip(s) use channels the new file doesn't have.", "", orphaned)
+                            .arg(to.split("/").pop()).arg(has).arg(from.split("/").pop()).arg(had),
+                        qsTr("Remove Those Clips"), () => project.relinkFile(from, to, "remove"),
+                        qsTr("Disable Them"), () => project.relinkFile(from, to, "disable"))
+        }
+    }
     // General > Show Project Load Error dialog.
     Connections {
         target: project
@@ -1959,7 +1974,13 @@ ApplicationWindow {
         function onStateChanged() { Ui.selectedGap = null }
     }
     Connections { target: program; function onAudioErrorChanged() { if (program.audioError) toast.show(program.audioError) } }
-    Connections { target: exporter; function onFinished(ok, path, message) { toast.show(message) } }
+    Connections {
+        target: exporter
+        function onFinished(ok, path, message) { toast.show(message) }
+        // The queue's end action (Export dialog > When the Queue Is Done).
+        function onRevealRequested(folder) { Qt.openUrlExternally("file://" + folder) }
+        function onAfterQueueDone(message) { toast.show(message) }
+    }
     Connections {
         target: Ui
         function onToast(text) { toast.show(text) }
@@ -2000,6 +2021,10 @@ ApplicationWindow {
         prefs.set("playbackMonitorMute", true)
     }
     Component.onCompleted: {
+        // The GPU failed last time and the interface draws in software now:
+        // say so once, and where to try the GPU again.
+        if (typeof gpuFallbackReason !== "undefined" && gpuFallbackReason !== "")
+            Qt.callLater(() => toast.show(qsTr("Drawing without the GPU, which failed at the last start (%1). Preferences > Graphics can try it again.").arg(gpuFallbackReason)))
         Ui.dragProxy = dragProxy
         Ui.voiceOverRecorder = voiceOverRecorder
         Ui.voiceOverSettings = voiceOverSettings
@@ -2017,14 +2042,9 @@ ApplicationWindow {
             win.openPath(prefs.recentProjects[0])
         // General > Show system compatibility issues: what this machine
         // lacks, once at startup.
-        if (prefs.generalCompatibilityCheck && !scripted && !project.recoveryAvailable) {
-            const issues = prefs.compatibilityIssues()
-            if (issues.length > 0)
-                confirm.ask(qsTr("System Compatibility Report"),
-                            issues.map(i => "• " + i.title + (i.detail ? "\n   " + i.detail : "")).join("\n\n"),
-                            qsTr("OK"), () => {},
-                            qsTr("Don't Show Again"), () => prefs.set("generalCompatibilityCheck", false))
-        }
+        // Checked on a worker (the GPU memory read can run nvidia-smi).
+        if (prefs.generalCompatibilityCheck && !scripted && !project.recoveryAvailable)
+            prefs.checkCompatibility(false)
         // A video plug-in that crashed the last session is switched off.
         const crashedPlugin = timeline.videoPluginCrash()
         if (crashedPlugin !== "")
@@ -2805,6 +2825,7 @@ ApplicationWindow {
             title: qsTr("&Help")
             Cmd { command: "help.help" }
             Cmd { command: "help.shortcuts" }
+            Cmd { command: "help.compatibility" }
             PMenuSeparator {}
             Cmd { command: "help.about" }
         }
@@ -3298,6 +3319,23 @@ ApplicationWindow {
             if (key === "playbackMonitorVolume" || key === "playbackMonitorMute" || key === "playbackMuteScope")
                 win.applyMute()
         }
+        // System Compatibility Report: at startup only when something's
+        // wrong; from Help always, with what the machine is.
+        function onCompatibilityChecked(issues, always, summary) {
+            if (issues.length === 0 && !always)
+                return
+            let text = issues.length > 0 ? issues.map(i => "• " + i.title + (i.detail ? "\n   " + i.detail : "")).join("\n\n")
+                                         : qsTr("No problems found.")
+            if (always && summary.os !== undefined)
+                text += "\n\n" + qsTr("%1 · %2 CPU threads · %3 GB RAM · GPU memory: %4")
+                    .arg(summary.os).arg(summary.cpus).arg(Number(summary.ramGb).toFixed(1))
+                    .arg(summary.gpuMemoryMb > 0 ? qsTr("%1 GB").arg((summary.gpuMemoryMb / 1024).toFixed(1)) : qsTr("not reported"))
+            if (always)
+                confirm.ask(qsTr("System Compatibility Report"), text, qsTr("OK"), () => {})
+            else
+                confirm.ask(qsTr("System Compatibility Report"), text, qsTr("OK"), () => {},
+                            qsTr("Don't Show Again"), () => prefs.set("generalCompatibilityCheck", false))
+        }
     }
     // An empty side frame opens to take a dragged panel only once the tab
     // comes near that side, then stays for the rest of the drag. It used to
@@ -3402,16 +3440,16 @@ ApplicationWindow {
         property real backY
         ParallelAnimation {
             id: settle
-            NumberAnimation { target: landing; property: "scale"; to: 0.82; duration: 140; easing.type: Easing.OutCubic }
-            NumberAnimation { target: landing; property: "opacity"; to: 0; duration: 140; easing.type: Easing.OutCubic }
+            NumberAnimation { target: landing; property: "scale"; to: 0.82; duration: Style.motion(140); easing.type: Easing.OutCubic }
+            NumberAnimation { target: landing; property: "opacity"; to: 0; duration: Style.motion(140); easing.type: Easing.OutCubic }
         }
         SequentialAnimation {
             id: goBack
             ParallelAnimation {
-                NumberAnimation { target: landing; property: "x"; to: landing.backX; duration: 220; easing.type: Easing.OutCubic }
-                NumberAnimation { target: landing; property: "y"; to: landing.backY; duration: 220; easing.type: Easing.OutCubic }
+                NumberAnimation { target: landing; property: "x"; to: landing.backX; duration: Style.motion(220); easing.type: Easing.OutCubic }
+                NumberAnimation { target: landing; property: "y"; to: landing.backY; duration: Style.motion(220); easing.type: Easing.OutCubic }
             }
-            NumberAnimation { target: landing; property: "opacity"; to: 0; duration: 90 }
+            NumberAnimation { target: landing; property: "opacity"; to: 0; duration: Style.motion(90) }
         }
     }
 

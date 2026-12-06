@@ -20,6 +20,9 @@ linux:!android {
 win32: LIBS += -luser32
 macx: LIBS += -framework Carbon -framework CoreGraphics -framework ApplicationServices
 
+# Windows: GPU memory for the System Compatibility Report (settings.cpp).
+win32: LIBS += -ldxgi
+
 HEADERS += $$files($$PWD/*.h)
 ALL_SOURCES = $$files($$PWD/*.cpp)
 for (file, ALL_SOURCES): !equals(file, $$PWD/main.cpp): SOURCES += $$file

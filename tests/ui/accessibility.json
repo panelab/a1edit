@@ -1,0 +1,104 @@
+[
+ {
+  "wait": 800
+ },
+ {
+  "eval": "Ui.transitionClipboard = { find: function find(item, test) { if (!item) return null; if (test(item)) return item; const kids = item.children || []; for (let i = 0; i < kids.length; ++i) { const f = find(kids[i], test); if (f) return f } return null } }"
+ },
+ {
+  "check": "(b => b && b.Accessible.name === b.tip && b.Accessible.role === Accessible.Button)(Ui.transitionClipboard.find(win.contentItem, i => i.objectName === 'selectionFollowsButton'))",
+  "note": "icon buttons have a screen reader name (their tooltip) and the Button role"
+ },
+ {
+  "check": "(p => p && p.Accessible.role === Accessible.Pane && p.Accessible.name !== '')(Ui.transitionClipboard.find(win.contentItem, i => i.panelId !== undefined && i.titles !== undefined && i.titles.length > 0))",
+  "note": "panels are named panes"
+ },
+ {
+  "check": "prefs.appearanceFollowDesktop === true && !Style.reduceMotion && Style.motion(120) === 120",
+  "note": "follows the desktop by default; animations run"
+ },
+ {
+  "eval": "prefs.set('appearanceReduceMotion', true)"
+ },
+ {
+  "check": "Style.reduceMotion && Style.motion(120) === 0",
+  "note": "Reduce Motion stops interface animations"
+ },
+ {
+  "eval": "prefs.set('appearanceReduceMotion', false); desktopAccess.apply('org.gnome.desktop.interface', 'enable-animations', false)"
+ },
+ {
+  "check": "Style.reduceMotion",
+  "note": "...and so does the desktop's reduced motion"
+ },
+ {
+  "eval": "desktopAccess.apply('org.gnome.desktop.interface', 'enable-animations', true); Ui.transitionClipboard.body = Style.body; desktopAccess.apply('org.gnome.desktop.interface', 'text-scaling-factor', 1.5)"
+ },
+ {
+  "check": "Style.body === Math.round(prefs.appearanceFontSize * 1.5)",
+  "note": "the desktop's text scale enlarges the interface text"
+ },
+ {
+  "eval": "desktopAccess.apply('org.freedesktop.appearance', 'contrast', 1)"
+ },
+ {
+  "check": "Style.contrast === 1",
+  "note": "the desktop's high contrast raises Contrast"
+ },
+ {
+  "eval": "prefs.set('appearanceFollowDesktop', false)"
+ },
+ {
+  "check": "Style.contrast === 0 && Style.body === prefs.appearanceFontSize",
+  "note": "not following the desktop leaves both alone"
+ },
+ {
+  "eval": "prefs.set('appearanceFollowDesktop', true); desktopAccess.apply('org.freedesktop.appearance', 'contrast', 0); desktopAccess.apply('org.gnome.desktop.interface', 'text-scaling-factor', 1.0)"
+ },
+ {
+  "eval": "preferencesDialog.open(0)"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "check": "preferencesDialog.visible && preferencesDialog.categoryList !== null",
+  "note": "Preferences names its category list"
+ },
+ {
+  "eval": "preferencesDialog.requestActivate()"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "key": "Ctrl+Tab"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "preferencesDialog.categoryList.activeFocus",
+  "note": "Ctrl+Tab moves the keyboard focus to the categories"
+ },
+ {
+  "key": "Down"
+ },
+ {
+  "wait": 150
+ },
+ {
+  "check": "preferencesDialog.category === 1",
+  "note": "Down picks the next category"
+ },
+ {
+  "key": "Return"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "!preferencesDialog.visible",
+  "note": "Enter presses the default button (OK)"
+ }
+]

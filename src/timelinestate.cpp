@@ -1946,8 +1946,11 @@ bool TimelineState::setTrackFlag(int track, const QString &flag, const QVariant 
                 t.routes.append(qBound(-1, r.toInt(), 31));
         return true;
     }
+    if (flag == "description" && t.video)
+        return false;
     bool *target = flag == "hidden" ? &t.hidden : flag == "muted" ? &t.muted : flag == "solo" ? &t.solo
-                 : flag == "locked" ? &t.locked : flag == "syncLock" ? &t.syncLock : flag == "styleOmit" ? &t.styleOmit : nullptr;
+                 : flag == "locked" ? &t.locked : flag == "syncLock" ? &t.syncLock : flag == "styleOmit" ? &t.styleOmit
+                 : flag == "description" ? &t.description : nullptr;
     if (!target || *target == value.toBool())
         return false;
     *target = value.toBool();
@@ -2476,6 +2479,7 @@ QJsonObject TimelineState::toJson() const
                                        }()},
                                       {"volumeAuto", paramToJson(track.volumeAuto)}, {"panAuto", paramToJson(track.panAuto)},
                                       {"safe", QJsonArray::fromStringList(track.safe)}, {"frozen", track.frozen},
+                                      {"description", track.description},
                                       {"effects", [&track] {
                                            QJsonArray list;
                                            for (const Effect &e : track.effects)
@@ -2676,6 +2680,7 @@ TimelineState TimelineState::fromJson(const QJsonObject &json, QString *error)
         track.hidden = object.value("hidden").toBool();
         track.muted = object.value("muted").toBool();
         track.solo = object.value("solo").toBool();
+        track.description = !track.video && object.value("description").toBool();
         track.locked = object.value("locked").toBool();
         track.syncLock = object.value("syncLock").toBool(true);
         track.styleOmit = object.value("styleOmit").toBool();

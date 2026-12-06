@@ -1,0 +1,10 @@
+[
+ { "wait": 800 },
+ { "check": "prefs.timelineLiveRipple === true", "note": "Live Ripple Edit is on by default" },
+ { "eval": "Ui.transitionClipboard = (() => { for (let t = 0; t < 8; ++t) { const a = timeline.clipAt(t, 0); if (a > 0 && timeline.clip(a).isVideo) { const c = timeline.clip(a); return { first: a, next: timeline.clipAt(t, c.start + c.length + 1) } } } return {} })()" },
+ { "check": "Ui.transitionClipboard.first > 0 && Ui.transitionClipboard.next > 0", "note": "two clips back to back on V1" },
+ { "check": "timeline.rippleFollowers(Ui.transitionClipboard.first, false)[String(Ui.transitionClipboard.next)] === true", "note": "a ripple trim of the first clip's tail carries the next one" },
+ { "eval": "prefs.set('timelineLiveRipple', false)" },
+ { "check": "prefs.timelineLiveRipple === false", "note": "the preference turns off" },
+ { "eval": "prefs.set('timelineLiveRipple', true)" }
+]

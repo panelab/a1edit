@@ -425,6 +425,31 @@ Item {
                     HotNumber { from: 10; to: 150; decimals: 0; suffix: "°"; value: monitor.vrFov; onEdited: (v) => monitor.vrFov = v }
                 }
             }
+            // An SRT stream of this monitor: a red "SRT" tag while a receiver
+            // gets the picture, grey while the stream waits for one.
+            Rectangle {
+                objectName: "srtBadge"
+                z: 6
+                visible: srtStream.running && srtStream.player === monitor.player
+                x: view.x + 8
+                y: 8
+                width: srtLabel.implicitWidth + 10
+                height: srtLabel.implicitHeight + 4
+                radius: 3
+                color: srtStream.state === "streaming" ? "#d8332b" : Qt.rgba(0, 0, 0, 0.6)
+                Text {
+                    id: srtLabel
+                    anchors.centerIn: parent
+                    text: qsTr("SRT")
+                    color: "white"
+                    font.pixelSize: Style.small
+                    font.bold: true
+                    renderType: Text.NativeRendering
+                }
+                HoverHandler { id: srtHover }
+                ToolTip.visible: srtHover.hovered
+                ToolTip.text: srtStream.state === "streaming" ? qsTr("Streaming over SRT") : qsTr("SRT: waiting for a receiver")
+            }
             HoverHandler { id: hudHover; enabled: !monitor.isSource && prefs.colorHud }
             // Show Dropped Frame Indicator: a light in the corner, green while
             // every frame arrives on time, yellow once some were skipped.

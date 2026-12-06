@@ -147,7 +147,7 @@ Item {
                 scrollAnim.to = Math.max(0, Math.min(contentWidth - width, x))
                 scrollAnim.start()
             }
-            NumberAnimation { id: scrollAnim; target: tabStrip; property: "contentX"; duration: 140; easing.type: Easing.OutCubic }
+            NumberAnimation { id: scrollAnim; target: tabStrip; property: "contentX"; duration: Style.motion(140); easing.type: Easing.OutCubic }
             onWidthChanged: if (contentX > Math.max(0, contentWidth - width)) contentX = Math.max(0, contentWidth - width)
             WheelHandler {
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
@@ -464,7 +464,7 @@ Item {
                 project: ["project.newBin", "file.import", "project.listView", "project.iconView", "project.freeformView",
                           "project.alignToGrid", "project.resetToGrid", "file.linkMedia", "project.newSearchBin",
                           "panel.project.toggleView", "panel.project.thumbnails", "project.multicamThumbsGrid",
-                          "project.multicamThumbsCamera", "project.sourceEffectThumbs", "panel.project.hoverScrub",
+                          "project.multicamThumbsCamera", "project.sourceEffectThumbs", "panel.project.hoverScrub", "panel.project.thumbControlsAll",
                           "panel.project.previewArea", "panel.project.refreshSort", "panel.project.metadataDisplay",
                           "panel.project.fontSmall", "panel.project.fontMedium", "panel.project.fontLarge",
                           "panel.project.fontExtraLarge", "project.automate", "project.readOnly"],

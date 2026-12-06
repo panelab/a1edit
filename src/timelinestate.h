@@ -32,6 +32,10 @@ struct Track {
     bool hidden = false; // video: output off
     bool muted = false;  // audio
     bool solo = false;   // audio
+    // Audio: an audio description track. Export leaves it out of the main
+    // mix and writes the full mix with it as a second stream flagged as
+    // descriptive (Export Settings > Audio > Audio Description).
+    bool description = false;
     bool locked = false;
     // Sync Lock: insert, extract and ripple edits on other tracks shift this
     // one too, so it stays in step with them.

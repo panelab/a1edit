@@ -265,6 +265,15 @@ public:
     Q_INVOKABLE qint64 reverseMatchFrame(const QString &path, qint64 sourceFrame) const;
     // Points clips at media that moved: {old path: new path}, in every sequence.
     bool remapMedia(const QHash<QString, QString> &moves, bool undoable);
+    // Relinking `from` to a file with `channels` audio channels: the audio
+    // clips that use a channel it lacks (a picked channel, a pair, 5.1, the
+    // right side), in every sequence.
+    static bool lacksChannels(const Clip &clip, int channels);
+    Q_INVOKABLE int orphanedAudioClips(const QString &path, int channels) const;
+    // remapMedia for one file with fewer channels, as one undo step: each
+    // clip learns the new count, and the clips it orphans are removed
+    // ("remove") or disabled ("disable").
+    bool remapMediaChannels(const QString &from, const QString &to, int channels, const QString &orphans);
     // A growing file got longer: its clips may now trim out further.
     void updateSourceLength(const QString &path, qint64 durationUs);
     Q_INVOKABLE QVariantMap sequenceInfo(int id) const;
@@ -329,6 +338,10 @@ public:
     Q_INVOKABLE bool rearrangeClips(const QVariantList &ids, qint64 frames, int rows);
     Q_INVOKABLE bool nudgeSelection(qint64 frames);
     Q_INVOKABLE bool trimClip(int id, bool head, qint64 delta, bool ripple = false);
+    // Live Ripple Edit: the clips a ripple trim of `id`'s edge moves along,
+    // as {clip id: true}; found once when the drag starts (a one-frame trial
+    // on a copy), so the timeline can show them moving with the drag.
+    Q_INVOKABLE QVariantMap rippleFollowers(int id, bool head) const;
     // Trims an audio clip's head or tail to a sample: `sourceSec` seconds
     // into its media. The frame edge moves to the frame holding that
     // sample and the sound starts (or stops) on it; linked clips stay put.
@@ -403,6 +416,10 @@ public:
     // diagram and the Insufficient Media warning; empty for a transition on
     // one clip.
     Q_INVOKABLE QVariantMap transitionHandles(int id, bool head) const;
+    // Insufficient media under a transition: {start, end}, the frames at
+    // its start the incoming clip lacks (its first frame repeats) and at
+    // its end the outgoing clip lacks (its last frame repeats).
+    Q_INVOKABLE QVariantMap transitionShortfall(int id, bool head) const;
     // Effect Controls' A or B preview of a clip's transition `at` (0..1) of
     // its way, from the clips' own pictures when `actual`, else A and B
     // stand-ins: a PNG data URL.
