@@ -376,6 +376,30 @@ const Caption *TimelineState::captionAt(qint64 frame) const
     return nullptr;
 }
 
+QVector<const Caption *> TimelineState::captionsShownAt(qint64 frame) const
+{
+    QVector<const Caption *> out;
+    if (const Caption *active = captionAt(frame))
+        out.append(active);
+    QVector<const Caption *> others(captionTracks.size(), nullptr);
+    bool any = false;
+    for (int t = 0; t < captionTracks.size(); ++t)
+        any = any || (t != activeCaptionTrack && captionTracks[t].shown);
+    if (!any)
+        return out;
+    // Captions are in time order: stop at the first that starts later.
+    for (const Caption &c : captions) {
+        if (c.start > frame)
+            break;
+        if (c.track != activeCaptionTrack && c.track >= 0 && c.track < others.size() && captionTracks[c.track].shown && frame < c.end() && !others[c.track])
+            others[c.track] = &c;
+    }
+    for (const Caption *c : others)
+        if (c)
+            out.append(c);
+    return out;
+}
+
 QString TimelineState::toSrt() const
 {
     auto stamp = [this](qint64 frame) {

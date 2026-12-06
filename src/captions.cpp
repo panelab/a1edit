@@ -134,6 +134,8 @@ QJsonArray captionTracksToJson(const TimelineState &state)
             o.insert("format", t.format);
         if (!t.stream.isEmpty())
             o.insert("stream", t.stream);
+        if (t.shown)
+            o.insert("shown", true);
         list.append(o);
     }
     return list;
@@ -156,6 +158,7 @@ void captionsFromJson(TimelineState &state, const QJsonObject &json)
         if (QStringList{"cea608", "cea708", "teletext", "opensubtitling", "op47"}.contains(format))
             track.format = format;
         track.stream = o.value("stream").toString().left(20);
+        track.shown = o.value("shown").toBool();
         state.captionTracks.append(track);
     }
     for (const QJsonValue value : json.value("captionStyles").toArray()) {
@@ -183,7 +186,7 @@ QVariantList Timeline::captionTracks() const
         const int count = int(std::count_if(m_state.captions.begin(), m_state.captions.end(), [i](const Caption &c) { return c.track == i; }));
         const CaptionFormat f = captionFormat(t.format);
         list.append(QVariantMap{{"index", i}, {"name", t.name}, {"style", t.style}, {"count", count}, {"format", t.format},
-                                {"stream", t.stream}, {"maxChars", f.maxChars}, {"maxLines", f.maxLines}, {"sidecar", f.sidecar}});
+                                {"stream", t.stream}, {"shown", t.shown || i == m_state.activeCaptionTrack}, {"maxChars", f.maxChars}, {"maxLines", f.maxLines}, {"sidecar", f.sidecar}});
     }
     return list;
 }
@@ -312,6 +315,25 @@ bool Timeline::setCaptionTrackStyle(int index, int styleId)
     if (index < 0 || index >= m_state.captionTracks.size() || (styleId && !m_state.findCaptionStyle(styleId)))
         return false;
     return editWith(tr("Track Style"), [&](TimelineState &state) { state.captionTracks[index].style = styleId; });
+}
+
+bool Timeline::setCaptionTrackShown(int index, bool shown)
+{
+    if (index < 0 || index >= m_state.captionTracks.size() || m_state.captionTracks[index].shown == shown)
+        return false;
+    return editWith(shown ? tr("Show Caption Track") : tr("Hide Caption Track"), [&](TimelineState &state) { state.captionTracks[index].shown = shown; });
+}
+
+bool Timeline::setStyleOnAllCaptionTracks(int styleId)
+{
+    if (styleId && !m_state.findCaptionStyle(styleId))
+        return false;
+    if (std::all_of(m_state.captionTracks.begin(), m_state.captionTracks.end(), [&](const CaptionTrack &t) { return t.style == styleId; }))
+        return false;
+    return editWith(tr("Track Style on Every Caption Track"), [&](TimelineState &state) {
+        for (CaptionTrack &t : state.captionTracks)
+            t.style = styleId;
+    });
 }
 
 bool Timeline::setCaptionsStyle(const QVariantList &ids, int styleId)

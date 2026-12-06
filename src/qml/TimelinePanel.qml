@@ -764,6 +764,21 @@ Item {
                                 onTriggered: timeline.setActiveCaptionTrack(modelData.index)
                             }
                         }
+                        // Each track's eye: shown with the active one, so two
+                        // languages can be checked against each other.
+                        PMenuSeparator { visible: timeline.captionTracks.length > 1 }
+                        Repeater {
+                            model: timeline.captionTracks.length > 1 ? timeline.captionTracks : []
+                            PMenuItem {
+                                required property var modelData
+                                objectName: "captionTrackShown" + modelData.index
+                                text: qsTr("Show %1").arg(modelData.name)
+                                checkable: true
+                                checked: modelData.shown
+                                enabled: modelData.index !== timeline.activeCaptionTrack
+                                onTriggered: timeline.setCaptionTrackShown(modelData.index, checked)
+                            }
+                        }
                         PMenuSeparator {}
                         PMenuItem { command: "captions.newTrack" }
                         PMenuItem { command: "captions.import" }

@@ -361,8 +361,10 @@ private:
     QHash<quint64, QVector<double>> m_stretchOnsets;
     struct TitleCache { QString key; QImage image; QSizeF size; };
     std::unordered_map<qint64, TitleCache> m_titles;
-    QString m_captionKey;
-    QImage m_captionImage;
+    // One per caption drawn (the active track's, then shown tracks'), with
+    // its painted rows once worked out (top < 0 until then).
+    struct CaptionCache { QString key; QImage image; int top = -1, bottom = -1; };
+    QVector<CaptionCache> m_captions;
     QString m_bannerKey;
     QImage m_bannerImage;
 };
