@@ -210,7 +210,7 @@ display can only be tried on a real machine.
 - [ ] 136. **System audio on Windows**: WASAPI loopback of the default output, written per segment and joined like the rest.
 - [ ] 137. **System audio on macOS**: ScreenCaptureKit (macOS 13+) audio capture, behind the Screen Recording permission.
 - [ ] 138. **Desktop Duplication capture on Windows** (ffmpeg's ddagrab), matched to the picked monitor, gdigrab as the fallback.
-- [ ] 139. **Record one window natively**: X11 (x11grab window_id) and Windows (gdigrab title), with a window list in the dialog.
+- [x] 139. **Record one window natively**: X11 (x11grab window_id) and Windows (gdigrab title), with a window list in the dialog.
 - [x] 140. **Rebindable stop key**: Preferences sets the global stop shortcut; every backend (portal, X11, Windows, Carbon, /dev/input) follows it.
 - [x] 141. **Keystrokes on macOS** through Input Monitoring (asks for the permission, then polls the key state).
 - [x] 142. **The native recorder end to end on every OS in CI**: start, pause, resume, stop, join and place, with lavfi test sources standing in for the screen and devices.

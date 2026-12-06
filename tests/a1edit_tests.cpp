@@ -1,3 +1,6 @@
+#ifdef A1EDIT_XCB
+#include <xcb/xcb.h>
+#endif
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -21925,6 +21928,102 @@ private slots:
         // Xvfb's pointer sits at (320, 240): (160, 120) in the area.
         QCOMPARE(QPointF(data.moves.first().x, data.moves.first().y), QPointF(160, 120));
         QCOMPARE(timeline.state().width, 320);
+    }
+
+    void screenRecorderWindow()
+    {
+#ifndef A1EDIT_XCB
+        QSKIP("X11 only here; gdigrab's title= is covered by its command line");
+#else
+        // A1 139: one window, listed from X and recorded by its id at its
+        // own size, the sidecar in its frame.
+        if (m_colors.isEmpty() || QStandardPaths::findExecutable("Xvfb").isEmpty())
+            QSKIP("needs ffmpeg and Xvfb");
+        int number = 0;
+        for (int n = 121; n < 150 && !number; ++n)
+            if (!QFileInfo::exists(QString("/tmp/.X11-unix/X%1").arg(n)) && !QFileInfo::exists(QString("/tmp/.X%1-lock").arg(n)))
+                number = n;
+        QVERIFY(number);
+        QProcess xvfb;
+        xvfb.start("Xvfb", {QString(":%1").arg(number), "-screen", "0", "800x600x24", "-nolisten", "tcp"});
+        QVERIFY(xvfb.waitForStarted(5000));
+        auto stopXvfb = qScopeGuard([&] {
+            xvfb.terminate();
+            xvfb.waitForFinished(3000);
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(QString("/tmp/.X11-unix/X%1").arg(number)), 10000);
+        const QString display = QString(":%1").arg(number);
+        // A titled 301x201 window at (250, 200), around the pointer: odd sizes, as windows are.
+        xcb_connection_t *c = xcb_connect(display.toLocal8Bit().constData(), nullptr);
+        QVERIFY(!xcb_connection_has_error(c));
+        auto closeX = qScopeGuard([&] { xcb_disconnect(c); });
+        xcb_screen_t *scr = xcb_setup_roots_iterator(xcb_get_setup(c)).data;
+        const xcb_window_t w = xcb_generate_id(c);
+        const uint32_t values[] = {scr->white_pixel};
+        xcb_create_window(c, XCB_COPY_FROM_PARENT, w, scr->root, 250, 200, 301, 201, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT,
+                          scr->root_visual, XCB_CW_BACK_PIXEL, values);
+        const QByteArray title = "Test Window ✓";
+        xcb_change_property(c, XCB_PROP_MODE_REPLACE, w, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, title.size(), title.constData());
+        xcb_map_window(c, w);
+        xcb_flush(c);
+
+        recinput::useDisplay(display);
+        QVector<recinput::WindowInfo> found;
+        QTRY_VERIFY_WITH_TIMEOUT((found = recinput::windows(), !found.isEmpty()), 5000);
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(found.first().id, "0x" + QString::number(w, 16));
+        QCOMPARE(found.first().rect, QRect(250, 200, 301, 201));
+        QCOMPARE(recinput::window(found.first().id).rect, QRect(250, 200, 301, 201));
+        QVERIFY(recinput::window("0x0").id.isEmpty());
+
+        // The command line follows the window by id.
+        Recorder::Options o;
+        o.backend = "x11";
+        o.display = display;
+        o.window = found.first().id;
+        o.captureRect = QRect(250, 200, 301, 201);
+        const QStringList args = Recorder::nativeArguments(o, {"s.mp4", {}, {}, {}});
+        QVERIFY2(args.join(' ').contains(QString("-window_id %1 -i %2").arg(w).arg(display)), qPrintable(args.join(' ')));
+        Recorder::Options g = o;
+        g.backend = "windows";
+        g.windowTitle = "Untitled - Notepad";
+        QVERIFY(Recorder::nativeArguments(g, {"s.mp4", {}, {}, {}}).contains("title=Untitled - Notepad"));
+
+        QTemporaryDir folder;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Recorder recorder(&timeline, &pool);
+        QSignalSpy finished(&recorder, &Recorder::finished);
+        QSignalSpy failed(&recorder, &Recorder::failed);
+        QVERIFY(recorder.start({{"backend", "x11"}, {"display", display}, {"screenRect", QRect(0, 0, 800, 600)},
+                                {"window", found.first().id}, {"countdown", 0}, {"microphone", false}, {"sidecar", true},
+                                {"folder", folder.path()}}));
+        QTRY_COMPARE_WITH_TIMEOUT(recorder.state(), QString("recording"), 10000);
+        QTest::qWait(1500);
+        recorder.stop();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1 || failed.count() > 0, 30000);
+        QVERIFY2(failed.isEmpty(), failed.isEmpty() ? "" : qPrintable(failed.first().first().toString()));
+        const QString screen = finished.first().at(1).toString();
+        const MediaInfo info = MediaInfo::probe(screen);
+        QCOMPARE(info.width, 300); // even, for H.264
+        QCOMPARE(info.height, 200);
+        const screenfx::Sidecar &data = screenfx::sidecar(screen);
+        QVERIFY(data.valid());
+        QCOMPARE(data.width, 301.0);
+        // Xvfb's pointer sits at (400, 300): (150, 100) in the window.
+        QVERIFY(!data.moves.isEmpty());
+        QCOMPARE(QPointF(data.moves.first().x, data.moves.first().y), QPointF(150, 100));
+
+        // A window that's gone fails the take with a reason.
+        xcb_destroy_window(c, w);
+        xcb_flush(c);
+        QTRY_VERIFY_WITH_TIMEOUT(recinput::windows().isEmpty(), 5000);
+        QVERIFY(recorder.start({{"backend", "x11"}, {"display", display}, {"screenRect", QRect(0, 0, 800, 600)},
+                                {"window", found.first().id}, {"countdown", 0}, {"microphone", false}, {"folder", folder.path()}}));
+        QTRY_VERIFY_WITH_TIMEOUT(failed.count() == 1, 5000);
+        QCOMPARE(recorder.state(), QString("idle"));
+        recinput::useDisplay({});
+#endif
     }
 
     void screenRecorderPlacesSidecarZooms()

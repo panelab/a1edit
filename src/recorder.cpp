@@ -225,6 +225,17 @@ QString Recorder::keyLabel(const QString &sequence) const { return GlobalShortcu
 
 bool Recorder::keystrokeAccess() const { return recinput::canPollKeys(); }
 
+QVariantList Recorder::windows() const
+{
+    QVariantList out;
+    const QString backend = defaultBackend();
+    if (backend != "x11" && backend != "windows")
+        return out;
+    for (const recinput::WindowInfo &w : recinput::windows())
+        out.append(QVariantMap{{"id", w.id}, {"title", w.title}, {"width", w.rect.width()}, {"height", w.rect.height()}});
+    return out;
+}
+
 QString Recorder::stopShortcutMethod() const
 {
     if (m_shortcut->enabled())
@@ -344,6 +355,13 @@ QStringList Recorder::nativeArguments(const Options &o, const Files &files)
     int screen = -1, cam = -1, mic = -1, sys = -1;
     if (o.testSource) {
         screen = input({"-f", "lavfi", "-i", QString("testsrc2=size=%1:rate=%2").arg(size, fps)});
+    } else if (o.backend == "x11" && !o.window.isEmpty()) {
+        // The window wherever it goes, at its own size.
+        screen = input({"-f", "x11grab", "-framerate", fps, "-draw_mouse", cursor, "-window_id",
+                        QString::number(o.window.toULongLong(nullptr, 16)), "-i",
+                        o.display.isEmpty() ? QString(":0") : o.display});
+    } else if (o.backend == "windows" && !o.window.isEmpty()) {
+        screen = input({"-f", "gdigrab", "-framerate", fps, "-draw_mouse", cursor, "-i", "title=" + o.windowTitle});
     } else if (o.backend == "x11") {
         screen = input({"-f", "x11grab", "-framerate", fps, "-draw_mouse", cursor, "-video_size", size, "-i",
                         QString("%1+%2,%3").arg(o.display.isEmpty() ? QString(":0") : o.display).arg(r.x()).arg(r.y())});
@@ -512,6 +530,15 @@ bool Recorder::start(const QVariantMap &map)
     o.display = map.value("display", qEnvironmentVariable("DISPLAY")).toString();
     if (o.backend == "windows" || o.backend == "macos")
         o.systemAudio = false; // needs a loopback device
+    o.window = map.value("window").toString();
+    if (!o.window.isEmpty()) {
+        if (o.backend != "x11" && o.backend != "windows") {
+            fail(tr("Recording one window needs X11 or Windows; pick the window from the desktop's picker instead"));
+            return false;
+        }
+        o.area = {};
+        o.pickArea = false;
+    }
     if (map.contains("stopKey"))
         setStopKey(map.value("stopKey").toString());
     // macOS reads keystrokes only with Input Monitoring: ask (the system's
@@ -643,6 +670,22 @@ void Recorder::withPermissions(const std::function<void()> &then)
 
 void Recorder::startNative()
 {
+    if (!m_options.window.isEmpty()) {
+        // One window: the grabber follows it, the sidecar maps into it.
+        if (m_options.backend == "x11")
+            recinput::useDisplay(m_options.display);
+        const recinput::WindowInfo w = recinput::window(m_options.window);
+        if (w.id.isEmpty() || w.rect.isEmpty()) {
+            fail(tr("That window has closed"));
+            return;
+        }
+        m_options.windowTitle = w.title;
+        m_options.captureRect = w.rect;
+        m_captureRect = QRectF(w.rect);
+        prepare();
+        beginCountdown();
+        return;
+    }
     if (m_options.pickArea && m_options.area.isEmpty()) {
         askArea();
         return;
@@ -828,6 +871,15 @@ void Recorder::startNativeSegment()
     }
     if (m_options.backend == "x11")
         recinput::useDisplay(m_options.display);
+    if (!m_options.window.isEmpty() && !m_segments.isEmpty()) {
+        // Moved while paused: the sidecar follows (the size is the take's).
+        const recinput::WindowInfo w = recinput::window(m_options.window);
+        if (w.id.isEmpty()) {
+            fail(tr("That window has closed"));
+            return;
+        }
+        m_captureRect.moveTopLeft(w.rect.topLeft());
+    }
     const Files files = segmentFiles(m_options, m_base, m_segments.size());
     auto *ffmpeg = new QProcess(this);
     ffmpeg->setProcessChannelMode(QProcess::SeparateChannels);
@@ -1252,6 +1304,13 @@ void Recorder::pollCursor()
     if (m_captureRect.isEmpty())
         return;
     if (native()) {
+        // A recorded window that moves takes the cursor's frame with it
+        // (checked twice a second: a few X round trips).
+        if (!m_options.window.isEmpty() && ++m_windowTicks % 30 == 0) {
+            const recinput::WindowInfo w = recinput::window(m_options.window);
+            if (!w.rect.isEmpty())
+                m_captureRect.moveTopLeft(w.rect.topLeft());
+        }
         // The pointer, which every desktop but Wayland tells anyone.
         QPoint pixels;
         if (m_options.backend == "x11" && recinput::x11Pointer(&pixels))
