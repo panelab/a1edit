@@ -1295,11 +1295,11 @@ Relinking, several open projects, 26.x and 27.0 timeline preferences, Search pan
 
 *Source: Adobe release notes 26.5 and 27.0*
 
-- [ ] 971. **Live Ripple Edit** preference: turn off live timeline updates so a ripple trim applies on mouse release
-- [ ] 972. Matching Trim preference to stop dynamic timeline updates during ripple trims
-- [ ] 973. Timeline preference for **automatic track creation** when an edit needs a new track
-- [ ] 974. Selection Follows Playhead button on the timeline header
-- [ ] 975. Rounded clip corners and refreshed clip styling in the timeline (26.0 UI)
+- [x] 971. **Live Ripple Edit** preference: turn off live timeline updates so a ripple trim applies on mouse release — Preferences > Timeline > Live Ripple Edit (on): the clips a ripple trim carries move with the drag; off, they move on release
+- [x] 972. Matching Trim preference to stop dynamic timeline updates during ripple trims — the same setting in Preferences > Trim (Dynamic timeline updates during ripple trims)
+- [x] 973. Timeline preference for **automatic track creation** when an edit needs a new track — already built: Preferences > Timeline > Add tracks automatically when editing source clips onto the Timeline
+- [x] 974. Selection Follows Playhead button on the timeline header — already built: the Selection Follows Playhead chip on the timeline header (tests/ui/timeline-prefs)
+- [x] 975. Rounded clip corners and refreshed clip styling in the timeline (26.0 UI) — already built: rounded clip bodies (radius 3) and Premiere 26 clip colors (1c9f2d2)
 - [ ] 976. Separator lines between caption, video and audio content views drawn once
 - [ ] 977. Generative Extend stripes over the generated part of a clip
 - [ ] 978. Insufficient media warning drawn on a transition that repeats frames

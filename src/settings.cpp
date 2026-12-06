@@ -199,6 +199,7 @@ QVariantMap Settings::defaults()
         {"timelineLogWaveforms", true},
         {"timelineDynamicWaveforms", true},
         {"timelineTrimComposite", true},
+        {"timelineLiveRipple", true},
         {"timelineAnimateHeights", true},
         {"timelineDisplayPresets", "[]"},
         {"soundPresets", "[]"},

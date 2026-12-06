@@ -1025,6 +1025,7 @@ PDialog {
                     Row2 { label: ""; Check { key: "timelineMatchFrameIn"; text: qsTr("Match frame sets in point") } }
                     Row2 { label: ""; Check { key: "timelineRestoreSequences"; text: qsTr("Restore open sequences when opening projects") } }
                     Row2 { label: ""; Check { key: "timelineAutoTracks"; text: qsTr("Add tracks automatically when editing source clips onto the Timeline") } }
+                    Row2 { label: ""; Check { objectName: "prefLiveRipple"; key: "timelineLiveRipple"; text: qsTr("Live Ripple Edit: update the timeline while dragging a ripple trim") } }
                     Row2 { label: ""; Check { key: "timelineWaveforms"; text: qsTr("Show audio waveforms") } }
                     Row2 { label: ""; PButton { text: qsTr("Reset Fit Clip Dialog"); enabled: prefs.timelineFitClip !== ""; onClicked: prefs.set("timelineFitClip", "") } }
                 }
@@ -1039,6 +1040,7 @@ PDialog {
                     Row2 { label: ""; Check { key: "trimNoModifier"; text: qsTr("Allow Selection tool to choose Roll and Ripple trims without modifier key") } }
                     Row2 { label: ""; Check { key: "trimShiftOverlapping"; text: qsTr("Shift clips that overlap trim point during ripple trimming") } }
                     Row2 { label: ""; Check { key: "trimAddEdits"; text: qsTr("Ripple trim adds edits to keep both sides of trim in sync") } }
+                    Row2 { label: ""; Check { key: "timelineLiveRipple"; text: qsTr("Dynamic timeline updates during ripple trims (off: the ripple applies on release)") } }
                     Note { text: qsTr("Ripple trims move sync-locked tracks along. A clip on such a track that straddles the trim point is shifted with the first option, or cut at the trim point with the second; with neither it stays and limits the trim.") }
                     Row2 { label: ""; Check { key: "trimLoopFromPlayhead"; text: qsTr("Playhead position determines trim monitor loop playback") } }
                 }

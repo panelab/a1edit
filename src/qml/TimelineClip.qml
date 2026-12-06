@@ -65,8 +65,12 @@ Item {
                                      && (panel.trimId === clipId
                                          || (panel.trimLink !== 0 && link === panel.trimLink && timeline.linkedSelection))
     readonly property real delta: panel.dragFrames
+    // Live Ripple Edit: carried along by a ripple trim while it's dragged;
+    // decided once as the drag starts, so only these clips read the delta.
+    readonly property bool rippling: panel.rippleFollowers[clipId] === true
     readonly property real shownStart: start + (moving || (inGroup && panel.dragMode === "slide") ? delta : 0)
                                        + (trimming && panel.trimHead && panel.dragMode !== "ripple" ? delta : 0)
+                                       + (rippling ? (panel.trimHead ? -delta : delta) : 0)
     readonly property real shownLength: length + (trimming ? (panel.trimHead ? -delta : delta) : 0)
     readonly property int shownRow: {
         if (!moving || isVideo !== panel.dragVideo)
@@ -1445,6 +1449,8 @@ Item {
             const x = mapToItem(clipItem.parent, event.x, 0).x
             if (!moved && Math.abs(x - pressX) < 3)
                 return
+            if (!moved && panel.dragMode === "ripple" && clipItem.hasPrefs && prefs.timelineLiveRipple)
+                panel.rippleFollowers = timeline.rippleFollowers(clipItem.clipId, head)
             moved = true
             let d = Math.round((x - pressX) / panel.ppf)
             const point = head ? clipItem.start : clipItem.start + clipItem.length
