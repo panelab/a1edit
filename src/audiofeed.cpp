@@ -1,4 +1,5 @@
 #include "audiofeed.h"
+#include "audiorack.h"
 #include "audiotap.h"
 #include "srtstream.h"
 
@@ -78,7 +79,7 @@ AudioFeed::~AudioFeed()
 
 void AudioFeed::start(const SequenceSet &scene, qint64 sample, double speed)
 {
-    std::unique_lock lock(m_mutex);
+    std::lock_guard lock(m_mutex);
     m_scene = scene;
     m_next = sample;
     m_speed = speed == 0 ? 1 : speed;
@@ -87,9 +88,12 @@ void AudioFeed::start(const SequenceSet &scene, qint64 sample, double speed)
     m_active = true;
     m_limit = -1;
     ++m_generation;
+    m_opening = true;
+    m_openingSkip = 0;
     m_wake.notify_all();
-    // A short prebuffer so playback doesn't open on a gap.
-    m_ready.wait_for(lock, std::chrono::milliseconds(250), [this] { return available() >= 4096 || m_quit; });
+    // No waiting for a prebuffer here: this runs on the GUI thread, and
+    // mixing the first chunk can take a quarter second while clips open.
+    // readData() keeps the opening in sync instead (m_opening).
 }
 
 void AudioFeed::update(const SequenceSet &scene)
@@ -241,6 +245,19 @@ qint64 AudioFeed::readData(char *data, qint64 maxSize)
     std::vector<float> out(size_t(frames) * 2, 0.0f);
     {
         std::lock_guard lock(m_mutex);
+        if (m_opening) {
+            // Silence went out while the first mix was being made: drop as
+            // much sound as that silence lasted, so it plays in sync.
+            if (available() == 0) {
+                m_openingSkip += frames;
+            } else {
+                const qint64 drop = qMin(m_openingSkip, available());
+                m_read += drop;
+                m_openingSkip -= drop;
+                if (m_openingSkip == 0)
+                    m_opening = false;
+            }
+        }
         const qint64 take = qMin(frames, available());
         if (take > 0) {
             std::memcpy(out.data(), m_buffer.data() + m_read * 2, size_t(take) * 2 * sizeof(float));
@@ -330,6 +347,7 @@ void AudioFeed::resample(std::vector<float> &chunk, int mixRate)
 
 void AudioFeed::produce()
 {
+    tl_realtimeAudio = true;
     RenderOptions renderOptions;
     renderOptions.usePreviews = m_options.usePreviews;
     Compositor compositor(renderOptions);

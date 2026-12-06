@@ -8,6 +8,9 @@
 #include <QVector>
 #include <atomic>
 #include <functional>
+#include <memory>
+
+class QFile;
 
 // Preferences > Audio > Render audio when rendering video: Render In to
 // Out also mixes the sequence's sound over each rendered stretch, once, to
@@ -41,24 +44,42 @@ public:
     static QByteArray signature(const SequenceSet &scene, qint64 from, qint64 to);
     static constexpr int kPeakBlock = 1024; // samples per stored meter reading
 
+    // What every stretch's signature shares (the root's serialized tracks,
+    // submixes and master automation, nested sequences, media dates),
+    // worked out once per scene instead of once per stretch.
+    struct SignatureBase;
+
 private:
+    // A rendered file mapped into memory, so the audio thread reads it
+    // without an open, seek and read per 1024-sample chunk.
+    struct Mapped {
+        ~Mapped();
+        QFile *file = nullptr;
+        const uchar *data = nullptr;
+        qint64 size = 0;
+    };
     struct Segment {
         qint64 from = 0, to = 0;  // sequence frames
         qint64 first = 0, count = 0; // samples
         int tracks = 0;           // meter readings per block
         QByteArray signature;
         QString path;
+        std::shared_ptr<Mapped> mapped; // valid segments only, made on first read
     };
+    static QByteArray signature(SignatureBase &base, const SequenceSet &scene, qint64 from, qint64 to);
     void loadIndex(const QString &folder);
     void saveIndex() const;
+    // Re-signs the stretches against the current scene: the work runs
+    // outside the lock (the audio thread reads under it), then swaps in.
     void revalidate();
 
     std::atomic<bool> m_enabled{false};
     QString m_folder;
     QString m_base;
-    QVector<Segment> m_all;   // main thread
-    SequenceSet m_scene;      // main thread
+    QVector<Segment> m_all;   // under m_mutex
+    SequenceSet m_scene;      // under m_mutex
+    quint64 m_generation = 0; // bumps whenever m_all or m_scene change
     mutable QMutex m_mutex;
-    QVector<Segment> m_valid; // for the current scene, any thread
+    mutable QVector<Segment> m_valid; // for the current scene, any thread
     int m_validRoot = -1;
 };
