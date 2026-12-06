@@ -193,8 +193,13 @@ QString TeamProject::name() const
 {
     if (!shared())
         return {};
-    const QString saved = readJson(QDir(m_folder).filePath("team.json")).value("name").toString();
-    return saved.isEmpty() ? QFileInfo(m_folder).completeBaseName() : saved;
+    // team.json on the share, read once per folder (it was parsed on every
+    // read of the property).
+    if (m_nameFolder != m_folder) {
+        m_name = readJson(QDir(m_folder).filePath("team.json")).value("name").toString();
+        m_nameFolder = m_folder;
+    }
+    return m_name.isEmpty() ? QFileInfo(m_folder).completeBaseName() : m_name;
 }
 
 QString TeamProject::author() const
@@ -224,16 +229,18 @@ void TeamProject::setAutoSaveSeconds(int seconds)
 QStringList TeamProject::collaborators() const
 {
     QStringList list;
-    for (const QVariant &v : m_versions) {
+    QSet<QString> seen;
+    const auto add = [&](const QVariant &v) {
         const QString who = v.toMap().value("author").toString();
-        if (!who.isEmpty() && !list.contains(who))
+        if (!who.isEmpty() && !seen.contains(who)) {
+            seen.insert(who);
             list.append(who);
-    }
-    for (const QVariant &v : m_locks) {
-        const QString who = v.toMap().value("author").toString();
-        if (!who.isEmpty() && !list.contains(who))
-            list.append(who);
-    }
+        }
+    };
+    for (const QVariant &v : m_versions)
+        add(v);
+    for (const QVariant &v : m_locks)
+        add(v);
     return list;
 }
 
@@ -332,9 +339,22 @@ void TeamProject::refresh()
     if (newVersions) {
         QVariantList list;
         for (int n = latest; n >= 1; --n) {
-            if (!QFileInfo::exists(versionFile(m_folder, n)))
-                continue;
-            QVariantMap meta = readJson(versionsDir.filePath(QString("%1.json").arg(n, 6, 10, QChar('0')))).toVariantMap();
+            // Published versions never change: each one's notes are read
+            // once (every version's were read again whenever one arrived).
+            QVariantMap meta;
+            if (const auto known = m_versionMeta.constFind(n); known != m_versionMeta.constEnd() && m_versionMetaFolder == m_folder) {
+                meta = *known;
+            } else {
+                if (!QFileInfo::exists(versionFile(m_folder, n)))
+                    continue;
+                meta = readJson(versionsDir.filePath(QString("%1.json").arg(n, 6, 10, QChar('0')))).toVariantMap();
+                if (m_versionMetaFolder != m_folder) {
+                    m_versionMeta.clear();
+                    m_versionMetaFolder = m_folder;
+                }
+                if (!meta.isEmpty()) // written just after the version: maybe not there yet
+                    m_versionMeta.insert(n, meta);
+            }
             meta.insert("version", n);
             if (!meta.contains("author"))
                 meta.insert("author", tr("Unknown"));
@@ -369,6 +389,7 @@ QString TeamProject::shareProject(const QString &parentFolder)
               {{"app", "a1edit-team"}, {"name", m_project->title()}, {"created", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
                {"createdBy", author()}});
     m_folder = QFileInfo(folder).absoluteFilePath();
+    m_nameFolder.clear(); // team.json was just written
     m_base = 0;
     m_latest = 0;
     m_versions.clear();

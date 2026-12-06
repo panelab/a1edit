@@ -96,6 +96,14 @@ public:
     // A pooled file's longest keyframe gap in seconds (MediaInfo), 0 if unknown.
     Q_INVOKABLE double keyframeGap(const QString &path) const;
     Q_INVOKABLE void setMarks(const QString &path, qint64 inUs, qint64 outUs);
+    // A file's In and Out (-1 for none) and its row (-1 when not in the
+    // pool), without building get()'s map of every role.
+    QPair<qint64, qint64> marksOf(const QString &path) const
+    {
+        const int row = rowOf(path);
+        return row < 0 ? QPair<qint64, qint64>{-1, -1} : QPair<qint64, qint64>{m_items[row].inUs, m_items[row].outUs};
+    }
+    int rowOfPath(const QString &path) const { return rowOf(path); }
     // Markers on the media itself: the Source Monitor's, as Premiere's
     // master clip markers. Each {us, name, comment, color}, in time order.
     // A clip edited in from the media takes them as its clip markers.

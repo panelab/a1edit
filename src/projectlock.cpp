@@ -191,7 +191,8 @@ void ProjectLock::release()
         return;
     m_held = false;
     // Only my own note: someone may have taken it over since.
-    if (mine(holder(m_path)) || holder(m_path).isEmpty())
+    const auto note = holder(m_path); // read once (a network round trip each)
+    if (mine(note) || note.isEmpty())
         QFile::remove(lockFileFor(m_path));
 }
 

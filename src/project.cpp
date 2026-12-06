@@ -914,13 +914,22 @@ void Project::saveVersion()
         QString error;
         if (!writeFile(folder.filePath(name), doc, &error, true))
             return;
-        const QFileInfoList versions = folder.entryInfoList({base + "-*.a1edit"}, QDir::Files, QDir::Time);
+        // This project's versions only: base, a dash, then the date and time
+        // saveVersion writes ("Promo-*" also matched another project's
+        // "Promo-Cut-..." versions in a shared folder, and pruned them).
+        const QRegularExpression ours(QStringLiteral("^%1-\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}\\.a1edit$")
+                                          .arg(QRegularExpression::escape(base)));
+        const auto onlyOurs = [&](QFileInfoList list) {
+            list.removeIf([&](const QFileInfo &f) { return !ours.match(f.fileName()).hasMatch(); });
+            return list;
+        };
+        const QFileInfoList versions = onlyOurs(folder.entryInfoList({base + "-*.a1edit"}, QDir::Files, QDir::Time));
         for (int i = keep; i < versions.size(); ++i)
             QFile::remove(versions[i].absoluteFilePath());
         if (!backupFolder.isEmpty() && QDir().mkpath(backupFolder)) {
             QDir backups(backupFolder);
             writeFile(backups.filePath(name), doc, &error, true);
-            const QFileInfoList old = backups.entryInfoList({base + "-*.a1edit"}, QDir::Files, QDir::Time);
+            const QFileInfoList old = onlyOurs(backups.entryInfoList({base + "-*.a1edit"}, QDir::Files, QDir::Time));
             for (int i = keep; i < old.size(); ++i)
                 QFile::remove(old[i].absoluteFilePath());
         }

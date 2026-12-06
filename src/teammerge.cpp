@@ -197,12 +197,17 @@ struct Merger {
             break;
         case Rule::Set:
             if (b.isArray() && m.isArray() && t.isArray()) {
-                const QStringList bs = b.toVariant().toStringList(), ms = m.toVariant().toStringList(),
-                                  ts = t.toVariant().toStringList();
+                const QStringList bl = b.toVariant().toStringList(), ml = m.toVariant().toStringList(),
+                                  tl = t.toVariant().toStringList();
+                // As sets for the tests (the lists were searched per entry).
+                const QSet<QString> bs(bl.begin(), bl.end()), ms(ml.begin(), ml.end()), ts(tl.begin(), tl.end());
                 QStringList out;
-                for (const QString &s : ms + ts)
-                    if (!out.contains(s) && !(bs.contains(s) && (!ms.contains(s) || !ts.contains(s))))
+                QSet<QString> taken;
+                for (const QString &s : ml + tl)
+                    if (!taken.contains(s) && !(bs.contains(s) && (!ms.contains(s) || !ts.contains(s)))) {
+                        taken.insert(s);
                         out.append(s);
+                    }
                 return QJsonArray::fromStringList(out);
             }
             break;
@@ -216,12 +221,17 @@ struct Merger {
     {
         QJsonObject out;
         QStringList keys = m.keys();
+        QSet<QString> seen(keys.begin(), keys.end());
         for (const QString &k : t.keys())
-            if (!keys.contains(k))
+            if (!seen.contains(k)) {
+                seen.insert(k);
                 keys.append(k);
+            }
         for (const QString &k : b.keys())
-            if (!keys.contains(k))
+            if (!seen.contains(k)) {
+                seen.insert(k);
                 keys.append(k);
+            }
         for (const QString &k : keys) {
             const QJsonValue v = value(p + QStringList{k}, b.value(k), m.value(k), t.value(k));
             if (!v.isUndefined())

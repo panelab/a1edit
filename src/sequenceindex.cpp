@@ -75,12 +75,16 @@ QVector<Row> rows(const TimelineState &state, const std::function<bool(const QSt
 {
     QVector<Row> out;
     out.reserve(state.clips.size());
+    // Each track's name once (trackName counts tracks and formats a string).
+    QVector<QString> trackNames(state.tracks.size());
+    for (int t = 0; t < trackNames.size(); ++t)
+        trackNames[t] = state.trackName(t);
     for (const Clip &clip : state.clips) {
         Row row;
         row.id = clip.id;
-        row.name = clip.name.isEmpty() ? QFileInfo(clip.path).fileName() : clip.name;
+        row.name = clip.name.isEmpty() ? clip.path.mid(clip.path.lastIndexOf(u'/') + 1) : clip.name;
         row.track = clip.track;
-        row.trackName = state.trackName(clip.track);
+        row.trackName = clip.track >= 0 && clip.track < trackNames.size() ? trackNames[clip.track] : state.trackName(clip.track);
         row.type = typeOf(clip);
         row.labelKind = labelKindOf(clip);
         row.label = clip.label;
@@ -145,11 +149,14 @@ QVector<Row> query(const QVector<Row> &all, const Query &q, const TimelineState 
     const QStringList columns = columnKeys();
     QVector<Row> out;
     out.reserve(all.size());
-    for (Row row : all) {
+    for (const Row &stored : all) {
         // The flash rule follows the query's threshold.
-        row.flash = row.duration < q.flashFrames;
-        if (q.offline && !row.offline) continue;
-        if (q.flash && !row.flash) continue;
+        const bool flash = stored.duration < q.flashFrames;
+        if (q.offline && !stored.offline) continue;
+        if (q.flash && !flash) continue;
+        // Copied only once it's in the running (every row was copied first).
+        Row row = stored;
+        row.flash = flash;
         if (q.transitions && !row.transition) continue;
         if (q.effects && row.effects == 0) continue;
         if (q.label >= 0 && shownLabel(row, q) != q.label) continue;
@@ -170,7 +177,7 @@ QVector<Row> query(const QVector<Row> &all, const Query &q, const TimelineState 
             }
             if (!hit) continue;
         }
-        out.append(row);
+        out.append(std::move(row));
     }
     const QString key = columns.contains(q.sortKey) ? q.sortKey : QStringLiteral("start");
     if (numeric(key)) {
@@ -194,8 +201,8 @@ QVector<Row> query(const QVector<Row> &all, const Query &q, const TimelineState 
         QVector<Row> sorted;
         sorted.reserve(out.size());
         for (const auto &k : keyed)
-            sorted.append(out[k.second]);
-        out = sorted;
+            sorted.append(std::move(out[k.second]));
+        out = std::move(sorted);
     }
     return out;
 }
@@ -330,6 +337,10 @@ void SequenceIndexModel::refresh(const QVariantMap &queryMap)
         m_total = int(all.size());
         m_rows = query(all, m_query, m_timeline->state());
     }
+    m_rowOfId.clear();
+    m_rowOfId.reserve(m_rows.size());
+    for (int i = 0; i < m_rows.size(); ++i)
+        m_rowOfId.insert(m_rows[i].id, i);
     endResetModel();
     emit refreshed();
 }
@@ -339,16 +350,20 @@ QVariantMap SequenceIndexModel::get(int i) const
     if (i < 0 || i >= m_rows.size())
         return {};
     QVariantMap out;
-    const QHash<int, QByteArray> roles = roleNames();
-    for (auto it = roles.cbegin(); it != roles.cend(); ++it)
-        out.insert(QString::fromLatin1(it.value()), data(index(i), it.key()));
+    static const QList<QPair<int, QString>> roles = [this] {
+        QList<QPair<int, QString>> list;
+        const QHash<int, QByteArray> names = roleNames();
+        for (auto it = names.cbegin(); it != names.cend(); ++it)
+            list.append({it.key(), QString::fromLatin1(it.value())});
+        return list;
+    }();
+    const QModelIndex at = index(i);
+    for (const auto &role : roles)
+        out.insert(role.second, data(at, role.first));
     return out;
 }
 
 int SequenceIndexModel::indexOfId(int id) const
 {
-    for (int i = 0; i < m_rows.size(); ++i)
-        if (m_rows[i].id == id)
-            return i;
-    return -1;
+    return m_rowOfId.value(id, -1);
 }
