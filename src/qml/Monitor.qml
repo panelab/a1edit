@@ -3086,8 +3086,20 @@ Item {
         }
 
         MiniScrubber {
+            id: miniScrubber
             Layout.fillWidth: true
             player: monitor.player
+            // Color Monitor's Clip mode: the ruler spans the current clip.
+            Binding on viewStart {
+                when: !monitor.isSource && Ui.colorClipRange !== null
+                value: Ui.colorClipRange ? Ui.colorClipRange.start / Math.max(1, monitor.player.duration) : 0
+                restoreMode: Binding.RestoreValue
+            }
+            Binding on viewEnd {
+                when: !monitor.isSource && Ui.colorClipRange !== null
+                value: Ui.colorClipRange ? Ui.colorClipRange.end / Math.max(1, monitor.player.duration) : 1
+                restoreMode: Binding.RestoreValue
+            }
             inPoint: monitor.markIn
             outPoint: monitor.markOut
             // The Source's markers are the media's own (session.sourceMarkers).
@@ -3217,8 +3229,12 @@ Item {
         }
         PMenuItem { objectName: "rulerNumbers"; text: qsTr("Time Ruler Numbers"); checkable: true; checked: prefs["monitorRulerNumbers_" + monitor.role] === true; onTriggered: prefs.set("monitorRulerNumbers_" + monitor.role, checked) }
         PMenuItem { objectName: "showTransport"; text: qsTr("Show Transport Controls"); checkable: true; checked: transportRow.visible; onTriggered: prefs.set("monitorTransport_" + monitor.role, checked) }
-        PMenuItem { objectName: "beforeAfter"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Before/After Split"); checkable: true; checked: monitor.player.compare; onTriggered: { monitor.player.compareEffect = ({}); monitor.player.compare = checked } }
+        PMenuItem { objectName: "beforeAfter"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Before/After Split"); checkable: true; checked: monitor.player.compare; onTriggered: { Ui.compareSource = ""; monitor.player.compareEffect = ({}); monitor.player.compare = checked } }
         PMenuItem { objectName: "globalFxMute"; text: qsTr("Global FX Mute"); checkable: true; checked: monitor.player.fxMute; onTriggered: monitor.player.fxMute = checked }
+        PMenuItem { objectName: "colorSoloItem"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Solo Current Clip"); checkable: true; checked: prefs.colorSolo === true; onTriggered: prefs.set("colorSolo", checked) }
+        PMenuItem { objectName: "colorClipModeItem"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Clip Mode"); checkable: true; checked: prefs.colorClipMode === true; onTriggered: prefs.set("colorClipMode", checked) }
+        PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.colorComparison"; checkable: true; checked: monitor.player.compare && Ui.compareSource !== "" }
+        PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "markers.addColorReference" }
         PMenu {
             title: qsTr("VR Video")
             PMenuItem { objectName: "vrEnable"; text: qsTr("Enable"); checkable: true; checked: monitor.vrView; onTriggered: monitor.vrView = checked }

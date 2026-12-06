@@ -65,6 +65,13 @@ class Player : public QObject {
     Q_PROPERTY(bool compare READ compare WRITE setCompare NOTIFY compareChanged)
     Q_PROPERTY(double compareSplit READ compareSplit WRITE setCompareSplit NOTIFY compareChanged)
     Q_PROPERTY(QVariantMap compareEffect READ compareEffect WRITE setCompareEffect NOTIFY compareChanged)
+    // Color Mode's comparison: split top and bottom instead of left and
+    // right, and the before picture on the other side.
+    Q_PROPERTY(bool compareVertical READ compareVertical WRITE setCompareVertical NOTIFY compareChanged)
+    Q_PROPERTY(bool compareSwap READ compareSwap WRITE setCompareSwap NOTIFY compareChanged)
+    // Color Monitor's Solo: only this clip (with its grade) is drawn, no
+    // tracks above or below it; 0 draws the sequence.
+    Q_PROPERTY(int soloClip READ soloClip WRITE setSoloClip NOTIFY soloClipChanged)
     // Audio Meters' Solo buttons: 0 none, 1 left, 2 right (shared by every player).
     Q_PROPERTY(int soloChannel READ soloChannel WRITE setSoloChannel NOTIFY soloChannelChanged)
     Q_PROPERTY(QVariantList trackLevels READ trackLevels NOTIFY levelsChanged)
@@ -229,12 +236,24 @@ public:
     void setCompareSplit(double at);
     QVariantMap compareEffect() const { return m_compareEffect; }
     void setCompareEffect(const QVariantMap &effect);
+    bool compareVertical() const { return m_compareVertical; }
+    void setCompareVertical(bool on);
+    bool compareSwap() const { return m_compareSwap; }
+    void setCompareSwap(bool on);
+    int soloClip() const { return m_soloClip; }
+    void setSoloClip(int id);
+    // `scene` with only `clipId` among the root sequence's video clips.
+    static void soloScene(SequenceSet &scene, int clipId);
     // The two pictures side by side as one frame: `before` left of `at`
     // (0..1 of the width), `after` right of it, each a full-frame nested
     // layer cropped at the line, so both renderers draw it as they are.
-    static FrameLayers splitFrame(const FrameLayers &before, const FrameLayers &after, double at);
+    static FrameLayers splitFrame(const FrameLayers &before, const FrameLayers &after, double at, bool vertical = false, bool swap = false);
     // `scene` with the compared effects off: one effect of the root
     // sequence's clip, or every non-intrinsic video effect everywhere.
+    // Color Mode's comparisons: {grade: true} the picture ungraded (color
+    // effects, Custom Groups and the Sequence Style off); {only: clip}
+    // that clip alone, as graded; with {frame: n} the before picture is
+    // that frame (another clip's, or a Color Reference marker's).
     static SequenceSet beforeScene(const SequenceSet &scene, const QVariantMap &effect);
     void setRunOn(bool on) { if (on != m_runOn) { m_runOn = on; emit runOnChanged(); } }
 
@@ -295,6 +314,7 @@ signals:
     void loopChanged();
     void runOnChanged();
     void fxMuteChanged();
+    void soloClipChanged();
     void compareChanged();
     void frameReady();
     // Playing has its first frame and the clock runs (after play() or a
@@ -326,6 +346,7 @@ private:
     SequenceSet m_renderScene;
     SequenceSet m_beforeScene; // compared: the scene with those effects off
     bool m_renderCompare = false;
+    qint64 m_renderCompareFrame = -1; // the before picture's frame, -1 the same
     RenderOptions m_renderOptions;
     bool m_optionsDirty = false;
     quint64 m_generation = 1;
@@ -364,6 +385,9 @@ private:
     bool m_compare = false;
     double m_compareSplit = 0.5;
     QVariantMap m_compareEffect;
+    bool m_compareVertical = false;
+    bool m_compareSwap = false;
+    int m_soloClip = 0;
     bool looping() const;
     void armLoop();
     int m_auditionClip = 0;

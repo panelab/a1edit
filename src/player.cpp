@@ -169,13 +169,20 @@ void Player::setScene(const SequenceSet &scene)
         m_renderHeight = root->height;
         m_renderScene = scene;
         if (m_fxMute)
-            for (TimelineState &state : m_renderScene.sequences)
+            for (TimelineState &state : m_renderScene.sequences) {
                 for (Clip &clip : state.clips)
                     for (Effect &effect : clip.effects)
                         if (const EffectDef *def = effects::find(effect.type); def && def->video && !def->intrinsic)
                             effect.enabled = false;
+                // Color Mode's Custom Groups and Sequence Style are effects too.
+                state.colorGroups.clear();
+                state.style.effects.clear();
+            }
+        if (m_soloClip > 0)
+            soloScene(m_renderScene, m_soloClip);
         m_renderCompare = m_compare;
         m_beforeScene = m_compare ? beforeScene(m_renderScene, m_compareEffect) : SequenceSet();
+        m_renderCompareFrame = m_compare ? m_compareEffect.value("frame", -1).toLongLong() : -1;
         ++m_generation;
         m_ahead.clear();
     }
@@ -349,11 +356,11 @@ FrameLayers Player::frame() const
 {
     std::lock_guard lock(m_mutex);
     if (m_compare && m_frame.before)
-        return splitFrame(*m_frame.before, m_frame, m_compareSplit);
+        return splitFrame(*m_frame.before, m_frame, m_compareSplit, m_compareVertical, m_compareSwap);
     return m_frame;
 }
 
-FrameLayers Player::splitFrame(const FrameLayers &before, const FrameLayers &after, double at)
+FrameLayers Player::splitFrame(const FrameLayers &before, const FrameLayers &after, double at, bool vertical, bool swap)
 {
     at = std::clamp(at, 0.0, 1.0);
     FrameLayers out;
@@ -373,16 +380,43 @@ FrameLayers Player::splitFrame(const FrameLayers &before, const FrameLayers &aft
         layer.crop = crop;
         return layer;
     };
+    // The first side (left, or top) shows the before picture unless swapped.
+    const FrameLayers &first = swap ? after : before;
+    const FrameLayers &second = swap ? before : after;
     if (at > 0)
-        out.layers.append(half(before, QMarginsF(0, 0, 1 - at, 0)));
+        out.layers.append(half(first, vertical ? QMarginsF(0, 0, 0, 1 - at) : QMarginsF(0, 0, 1 - at, 0)));
     if (at < 1)
-        out.layers.append(half(after, QMarginsF(at, 0, 0, 0)));
+        out.layers.append(half(second, vertical ? QMarginsF(0, at, 0, 0) : QMarginsF(at, 0, 0, 0)));
     return out;
 }
 
 SequenceSet Player::beforeScene(const SequenceSet &scene, const QVariantMap &effect)
 {
     SequenceSet before = scene;
+    if (effect.value("grade").toBool()) {
+        for (TimelineState &state : before.sequences) {
+            for (Clip &clip : state.clips)
+                for (Effect &e : clip.effects)
+                    if (effects::gradesColor(e.type) || e.type == QLatin1String("colorMask"))
+                        e.enabled = false;
+            state.colorGroups.clear();
+            state.style.effects.clear();
+        }
+        return before;
+    }
+    if (const int only = effect.value("only").toInt(); only > 0) {
+        if (auto it = before.sequences.find(before.root); it != before.sequences.end()) {
+            TimelineState &state = *it;
+            state.clips.removeIf([only](const Clip &c) { return c.id != only && c.video; });
+            for (Clip &clip : state.clips)
+                if (clip.id == only) {
+                    clip.enabled = true;
+                    if (state.validTrack(clip.track))
+                        state.tracks[clip.track].hidden = false;
+                }
+        }
+        return before;
+    }
     const int clipId = effect.value("clip").toInt();
     if (clipId > 0) {
         if (auto it = before.sequences.find(before.root); it != before.sequences.end())
@@ -431,6 +465,47 @@ void Player::setCompareEffect(const QVariantMap &effect)
     m_compareEffect = effect;
     if (m_compare)
         setScene(SequenceSet(m_scene));
+    emit compareChanged();
+}
+
+void Player::soloScene(SequenceSet &scene, int clipId)
+{
+    auto it = scene.sequences.find(scene.root);
+    if (it == scene.sequences.end() || !it->find(clipId))
+        return;
+    TimelineState &state = *it;
+    state.clips.removeIf([clipId](const Clip &c) { return c.video && c.id != clipId; });
+}
+
+void Player::setSoloClip(int id)
+{
+    id = std::max(0, id);
+    if (id == m_soloClip)
+        return;
+    m_soloClip = id;
+    setScene(SequenceSet(m_scene));
+    emit soloClipChanged();
+}
+
+void Player::setCompareVertical(bool on)
+{
+    if (on == m_compareVertical)
+        return;
+    {
+        std::lock_guard lock(m_mutex);
+        m_compareVertical = on;
+    }
+    emit compareChanged(); // both pictures are at hand: it only draws again
+}
+
+void Player::setCompareSwap(bool on)
+{
+    if (on == m_compareSwap)
+        return;
+    {
+        std::lock_guard lock(m_mutex);
+        m_compareSwap = on;
+    }
     emit compareChanged();
 }
 
@@ -515,6 +590,7 @@ void Player::renderLoop()
         const SequenceSet scene = m_renderScene;
         const bool compare = m_renderCompare;
         const SequenceSet before = compare ? m_beforeScene : SequenceSet();
+        const qint64 beforeFrame = compare ? m_renderCompareFrame : -1;
         const double scale = m_wantScale;
         if (m_optionsDirty || m_draft != m_drawnDraft) {
             RenderOptions options = m_renderOptions;
@@ -533,7 +609,7 @@ void Player::renderLoop()
         try {
             result = compositor.layers(scene, frame, scale);
             if (compare)
-                result.before = std::make_shared<FrameLayers>(compositor.layers(before, frame, scale));
+                result.before = std::make_shared<FrameLayers>(compositor.layers(before, beforeFrame >= 0 ? beforeFrame : frame, scale));
         } catch (...) {
             ok = false;
         }

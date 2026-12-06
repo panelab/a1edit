@@ -398,6 +398,10 @@ QVariantMap Settings::defaults()
         {"colorNudge", 1},          // percent of the range per arrow
         {"colorShiftNudge", 10},
         {"colorDetailSliders", false},
+        {"compareAllMarkers", false},
+        {"colorSolo", false},              // Color Monitor
+        {"colorClipMode", false},      // the comparison's reference list
+        {"compareIgnoreSelection", false},
         // Labels
         {"labelCaptions", 7},
         // Media

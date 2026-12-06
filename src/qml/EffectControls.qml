@@ -115,6 +115,7 @@ Item {
                     program.compare = false
                     return
                 }
+                Ui.compareSource = ""
                 program.compareEffect = { clip: effectMenu.targetClip, index: effectMenu.fx.index, name: effectMenu.fx.name || "" }
                 program.compare = true
             }

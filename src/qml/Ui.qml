@@ -395,11 +395,67 @@ QtObject {
     property var colorValueClipboard: null
     // Copied Style Modules ({modules, values, lookPath}).
     property var styleClipboard: null
-    // Comparison View against another clip of the Clip Grid: its id (0 none).
+    // Color Mode's comparison on the Program Monitor (Player::compare):
+    // "ungraded" the original, "clip" another clip (compareClipId), "marker"
+    // a Color Reference marker's frame; "" the Before/After of effects.
+    // compareOffset scrubs the reference within compareSpan frames.
+    property string compareSource: ""
+    property var colorClipRange: null // Color Monitor's Clip mode: {start, end} of the current clip
     property int compareClipId: 0
+    property real compareMarkerFrame: -1
+    property int compareOffset: 0
+    property int compareSpan: 1
     function compareClip(id) {
-        compareClipId = id
-        comparisonView = id > 0
+        if (id > 0)
+            startCompare("clip", id)
+        else
+            stopCompare()
+    }
+    function startCompare(source, arg) {
+        if (source === "clip") {
+            const c = timeline.clip(arg)
+            if (!c || !c.clipId)
+                return
+            if (compareSource !== "clip" || compareClipId !== arg)
+                compareOffset = 0
+            compareClipId = arg
+            compareSpan = Math.max(1, Math.round(c.length))
+        } else if (source === "marker") {
+            if (compareSource !== "marker" || compareMarkerFrame !== arg)
+                compareOffset = 0
+            compareMarkerFrame = arg
+            const m = timeline.markers.find(x => x.frame === arg)
+            compareSpan = Math.max(1, m && m.duration > 0 ? Math.round(m.duration) : 1)
+        }
+        compareSource = source
+        applyCompare()
+        program.compare = true
+    }
+    function applyCompare() {
+        if (compareSource === "ungraded") {
+            program.compareEffect = { grade: true }
+        } else if (compareSource === "clip") {
+            const c = timeline.clip(compareClipId)
+            program.compareEffect = { only: compareClipId, frame: c.start + Math.min(compareOffset, compareSpan - 1), name: c.name || "" }
+        } else if (compareSource === "marker") {
+            const m = timeline.markers.find(x => x.frame === compareMarkerFrame)
+            program.compareEffect = { frame: compareMarkerFrame + Math.min(compareOffset, compareSpan - 1), name: m ? (m.name || m.timecode) : "" }
+        }
+    }
+    function setCompareOffset(frames) {
+        compareOffset = Math.max(0, Math.min(compareSpan - 1, frames))
+        applyCompare()
+    }
+    function stopCompare() {
+        program.compare = false
+        program.compareEffect = ({})
+        compareSource = ""
+        compareClipId = 0
+    }
+    function clearCompareReference() {
+        compareMarkerFrame = -1
+        if (compareSource === "marker")
+            startCompare("ungraded", 0)
     }
     // Productions, Team Projects, review notes and libraries (CollabCommands):
     // its file choosers and prompts, for their panels.
