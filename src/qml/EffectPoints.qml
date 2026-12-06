@@ -27,6 +27,7 @@ Item {
         lensFlare: [["centerX", "centerY"]],
         lightning: [["startX", "startY"], ["endX", "endY"]],
         lightingEffects: [["l1X", "l1Y"], ["l2X", "l2Y"], ["l3X", "l3Y"], ["l4X", "l4Y"], ["l5X", "l5Y"]],
+        particles: [["emitterX", "emitterY"]],
         vrChroma: [["centerX", "centerY"]],
         vrGradients: [["p1X", "p1Y"], ["p2X", "p2Y"], ["p3X", "p3Y"], ["p4X", "p4Y"], ["p5X", "p5Y"]],
         // Puppet's pin slots (fx_puppet.h's kMaxPins); only those in use show.
@@ -93,9 +94,14 @@ Item {
                     continue
                 if (fx.type === "puppet" && !(byKey["pin" + (k + 1) + "On"] > 0))
                     continue
+                // Particles' emitter shows only when it isn't the whole frame,
+                // with its line, box or ring drawn round it.
+                if (fx.type === "particles" && !(byKey.emitter > 0))
+                    continue
                 if (byKey[keys[k][0]] !== undefined)
                     list.push({ index: fx.index, type: fx.type, name: fx.name, xKey: keys[k][0], yKey: keys[k][1],
-                                x: byKey[keys[k][0]], y: byKey[keys[k][1]] })
+                                x: byKey[keys[k][0]], y: byKey[keys[k][1]],
+                                emitter: byKey.emitter, w: byKey.emitterWidth, h: byKey.emitterHeight, angle: byKey.emitterAngle })
             }
         }
         if (JSON.stringify(puppetList) !== JSON.stringify(puppets))
@@ -124,6 +130,28 @@ Item {
         onPaint: {
             const ctx = getContext("2d")
             ctx.reset()
+            ctx.strokeStyle = "rgba(255,255,255,0.8)"
+            ctx.lineWidth = 1
+            for (const e of points.handles.filter(h => h.type === "particles" && h.emitter >= 2)) {
+                const sx = width / points.frameW, sy = height / points.frameH
+                ctx.save()
+                ctx.translate(e.x * sx, e.y * sy)
+                ctx.rotate((e.angle || 0) * Math.PI / 180)
+                ctx.beginPath()
+                if (e.emitter === 2) {
+                    ctx.moveTo(-e.w / 2 * sx, 0)
+                    ctx.lineTo(e.w / 2 * sx, 0)
+                } else if (e.emitter === 3) {
+                    ctx.rect(-e.w / 2 * sx, -e.h / 2 * sy, e.w * sx, e.h * sy)
+                } else {
+                    ctx.scale(Math.max(0.001, e.w / 2 * sx), Math.max(0.001, e.h / 2 * sy))
+                    ctx.arc(0, 0, 1, 0, 2 * Math.PI)
+                    ctx.restore()
+                    ctx.save()
+                }
+                ctx.stroke()
+                ctx.restore()
+            }
             const pin = points.handles.filter(h => h.type === "cornerPin")
             if (pin.length !== 4)
                 return

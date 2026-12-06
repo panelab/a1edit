@@ -44,7 +44,7 @@ PDialog {
         if (!item)
             return
         if (item.transition) {
-            timeline.addTransition(program.position, true, false, item.type, Ui.transitionFrames(true))
+            timeline.addTransition(program.position, true, false, item.type, Ui.transitionFrames(true), false)
             Ui.toast(qsTr("%1 added at the playhead's edit.").arg(item.name))
             return
         }

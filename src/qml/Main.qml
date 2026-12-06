@@ -1211,8 +1211,8 @@ ApplicationWindow {
                   const head = Math.abs(program.position - clip.start) < Math.abs(program.position - (clip.start + clip.length))
                   timeline.trimClip(clip.clipId, head, head ? program.position - clip.start : program.position - clip.start - clip.length, false)
               } },
-            { id: "sequence.videoTransition", label: qsTr("Apply Video Transition"), category: qsTr("Sequence"), keys: ["Ctrl+D"], run: () => timeline.addTransition(program.position, true, false, prefs.transitionVideoDefault, Ui.transitionFrames(true)) },
-            { id: "sequence.audioTransition", label: qsTr("Apply Audio Transition"), category: qsTr("Sequence"), keys: ["Ctrl+Shift+D"], run: () => timeline.addTransition(program.position, false, true, prefs.transitionAudioDefault, Ui.transitionFrames(false)) },
+            { id: "sequence.videoTransition", label: qsTr("Apply Video Transition"), category: qsTr("Sequence"), keys: ["Ctrl+D"], run: () => timeline.addTransition(program.position, true, false, prefs.transitionVideoDefault, Ui.transitionFrames(true), false) },
+            { id: "sequence.audioTransition", label: qsTr("Apply Audio Transition"), category: qsTr("Sequence"), keys: ["Ctrl+Shift+D"], run: () => timeline.addTransition(program.position, false, true, prefs.transitionAudioDefault, Ui.transitionFrames(false), false) },
             { id: "sequence.defaultTransitions", label: qsTr("Apply Default Transitions to Selection"), category: qsTr("Sequence"), keys: ["Shift+D"], run: () => timeline.addTransition(program.position, true, true, "", Ui.transitionFrames(true)) },
             { id: "sequence.lift", label: qsTr("Lift"), category: qsTr("Sequence"), keys: [";"], run: () => timeline.liftInOut(false) },
             { id: "sequence.extract", label: qsTr("Extract"), category: qsTr("Sequence"), keys: ["'"], run: () => timeline.liftInOut(true) },
@@ -1991,7 +1991,12 @@ ApplicationWindow {
         function onImported(paths) {
             if (prefs.mediaProxyPrompt === false || (scripted && !win.proxyPromptInScripts))
                 return
-            const slow = paths.filter(p => mediaPool.keyframeGap(p) > 2 && proxies.status(p) === "none")
+            // Worth it only where a jump decodes a lot: a long GOP of big
+            // frames in a file long enough to scrub (not a GIF clip from KLIPY).
+            const cost = Number(prefs.mediaProxyPromptCost) || 150
+            const longEnough = Number(prefs.mediaProxyPromptSeconds) || 15
+            const slow = paths.filter(p => mediaPool.keyframeGap(p) > 2 && mediaPool.seekCost(p) >= cost
+                                           && mediaPool.durationSeconds(p) >= longEnough && proxies.status(p) === "none")
             if (slow.length === 0)
                 return
             win.longGopArrivals = win.longGopArrivals.concat(slow.filter(p => win.longGopArrivals.indexOf(p) < 0))
@@ -2545,6 +2550,10 @@ ApplicationWindow {
                 Cmd { command: "screen.editZoom" }
                 Cmd { command: "screen.autoZoomClicks" }
                 Cmd { command: "screen.autoZoomMotion" }
+                PMenuSeparator {}
+                Cmd { command: "screen.addClickSounds" }
+                Cmd { command: "screen.removeClickSounds" }
+                Cmd { command: "screen.lookClickSounds"; checkable: true; checked: prefs.screenLookClickSounds === true }
             }
             Cmd { command: "screen.bypassEffects"; checkable: true; checked: clipMenu.opened && timeline.selection.length > 0 && screenTools.stackBypassed(timeline.selection[0]) }
         }

@@ -741,6 +741,44 @@ void registerEdits(Registry &r)
                return true;
            }});
 
+    r.add({"effect.setString", "Set a text, color or file setting",
+           "Sets one of an effect's text settings: a color (\"#rrggbb\", keyed at `frame` when its stopwatch is on), a "
+           "font, text, a choice, or a file such as Particles' Sprite picture (an absolute path; empty clears it). "
+           "clip_get lists each effect's strings with their kinds.",
+           {arg("clip", "integer", "Clip id"), arg("effect", "integer", "Effect index (clip_get lists them)"),
+            arg("key", "string", "Setting key, e.g. \"sprite\" or \"color\""), arg("value", "string", "New value"),
+            opt("frame", "integer", "Sequence frame for keyed colors", -1)},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const Clip *c = timeline->state().find(int(call.integer("clip")));
+               const int index = int(call.integer("effect"));
+               if (!c || index < 0 || index >= c->effects.size())
+                   return failed(call, "no such clip or effect");
+               const QString key = call.string("key");
+               QString value = call.string("value");
+               const EffectDef *def = effects::find(c->effects[index].type);
+               const StringDef *setting = nullptr;
+               for (const StringDef &s : def ? def->strings : QVector<StringDef>{})
+                   if (s.key == key)
+                       setting = &s;
+               if (!setting)
+                   return failed(call, "\"" + key + "\" isn't a text setting of this effect");
+               if (setting->kind == "file" && !value.isEmpty()) {
+                   const QFileInfo file(value);
+                   if (!file.isFile())
+                       return failed(call, "no file at " + value);
+                   value = file.absoluteFilePath();
+               }
+               const qint64 frame = call.integer("frame") >= 0 ? call.integer("frame") : c->start;
+               const bool changed = setting->kind == "color" ? timeline->setColor(c->id, index, key, value, frame)
+                                                             : timeline->setString(c->id, index, key, value);
+               if (!changed)
+                   return failed(call, "nothing changed");
+               return true;
+           }});
+
     r.add({"keyframe.add", "Add a keyframe", "Animates a parameter (if it wasn't) and sets a keyframe at a sequence frame.",
            {arg("clip", "integer", "Clip id"), arg("effect", "integer", "Effect index"), arg("param", "string", "Parameter key"),
             arg("frame", "integer", "Sequence frame"), arg("value", "number", "Value")},
@@ -1171,7 +1209,8 @@ void registerApp(Registry &r)
 
     r.add({"job.start", "Start a background job",
            "Starts long analysis in the background and returns a job id to poll with job_status: transcribe (scope: sequence, "
-           "selection, inout or bin), silences, export; matte (clip, mode subject|plate|key, frame, points [{x, y, include}] in "
+           "selection, inout or bin), silences, export; renders (inOut: makes the Warp Stabilizer, Pixel Motion Blur, Optical "
+           "Flow and Morph Cut renders the sequence plays from, which export also makes first); matte (clip, mode subject|plate|key, frame, points [{x, y, include}] in "
            "frame fractions: Remove Background, analyzed through the clip), autozoom (clip, from clicks|motion, scale) and "
            "track (clip, target, frame, x, y in sequence pixels; or face: true for the auto face blur).",
            {arg("kind", "string", "What to run", jobs::kinds()), opt("args", "object", "Arguments for it", QJsonObject())}, Reads,

@@ -1,0 +1,13 @@
+[
+ { "eval": "const id = timeline.clipAt(timeline.videoTarget, 30); timeline.selectIds([id]); program.seek(30); Ui.showPanel('effectControls'); Ui.transitionClipboard = { id: id }; timeline.addEffect([id], 'pixelMotionBlur')" },
+ { "wait": 600 },
+ { "check": "(() => { let found = 0; (function f(o) { if (!o) return; if (o.objectName === 'pixelBlurState' && o.visible && o.text.length > 0) found++; for (const c of Array.from(o.children || [])) f(c) })(effectControlsPanel); return found === 1 })()", "note": "Effect Controls shows Pixel Motion Blur's render status" },
+ { "check": "(() => { const fx = timeline.clip(Ui.transitionClipboard.id).effects.find(e => e.type === 'pixelMotionBlur'); return ['useSequence', 'shutterAngle', 'samples', 'detail'].every(k => fx.params.some(p => p.key === k)) })()", "note": "with Use Sequence Shutter Angle, Shutter Angle, Shutter Samples and Vector Detail" },
+ { "check": "['idle', 'waiting', 'rendering', 'ready'].includes(timeline.pixelBlurStatus(Ui.transitionClipboard.id).state)", "note": "the sequence's 180 degree shutter asks for a render" },
+ { "eval": "timeline.renderPixelBlur(Ui.transitionClipboard.id)" },
+ { "wait": 1500 },
+ { "check": "['rendering', 'ready'].includes(timeline.pixelBlurStatus(Ui.transitionClipboard.id).state)", "note": "Render Now starts it at once, in the background" },
+ { "eval": "(() => { const id = Ui.transitionClipboard.id; const fx = timeline.clip(id).effects.find(e => e.type === 'pixelMotionBlur'); timeline.removeEffect(id, fx.index) })()" },
+ { "wait": 300 },
+ { "check": "timeline.pixelBlurStatus(Ui.transitionClipboard.id).state === 'off' && !mediaJobs.busy", "note": "removing the effect stops its render" }
+]

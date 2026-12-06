@@ -137,6 +137,36 @@ Rectangle {
             ScrollBar.vertical: PScrollBar {}
             WheelScroller {}
             onContentYChanged: if (panel.hasNext && !openverse.imagesBusy && contentY + height > contentHeight - cellHeight * 2) panel.more()
+            // More results on their way: a row at the end of the grid.
+            footer: Item {
+                width: grid.width
+                height: openverse.imagesBusy && panel.items.length > 0 ? 44 : 0
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 8
+                    visible: parent.height > 0
+                    Spinner { size: 16; visible: parent.visible }
+                    Text { text: qsTr("Loading more…"); color: Style.textDim; font.pixelSize: Style.small; anchors.verticalCenter: parent.verticalCenter }
+                }
+            }
+            // The first page loading, nothing found, or an error: in the middle.
+            Column {
+                objectName: "stockImagesState"
+                parent: grid // over the view, not scrolling with its content
+                anchors.centerIn: parent
+                width: Math.min(parent.width - 24, 280)
+                spacing: 10
+                visible: panel.items.length === 0 && (openverse.imagesBusy || panel.message !== "")
+                Spinner { anchors.horizontalCenter: parent.horizontalCenter; size: 26; visible: openverse.imagesBusy }
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    text: openverse.imagesBusy ? (panel.query !== "" ? qsTr("Searching Openverse for “%1”…").arg(panel.query) : qsTr("Loading images…")) : panel.message
+                    color: Style.textDim
+                    font.pixelSize: Style.body
+                }
+            }
             delegate: Item {
                 id: cell
                 required property int index
@@ -150,13 +180,36 @@ Rectangle {
                     radius: 5
                     color: Style.field
                     clip: true
+                    // A soft pulse where the thumbnail will be, until it's in.
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: thumb.status !== Image.Ready
+                        color: Style.raised
+                        SequentialAnimation on opacity {
+                            running: parent.visible && thumb.status === Image.Loading
+                            loops: Animation.Infinite
+                            NumberAnimation { from: 0.45; to: 1; duration: 650; easing.type: Easing.InOutSine }
+                            NumberAnimation { from: 1; to: 0.45; duration: 650; easing.type: Easing.InOutSine }
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            visible: thumb.status === Image.Error
+                            text: qsTr("No preview")
+                            color: Style.textFaint
+                            font.pixelSize: Style.small
+                        }
+                    }
                     Image {
+                        id: thumb
                         anchors.fill: parent
                         source: cell.item.thumb || ""
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
                         cache: true
-                        sourceSize.width: width
+                        // Whole pixels: a fractional cell width asked again on every resize.
+                        sourceSize.width: Math.ceil(width / 50) * 50
+                        opacity: status === Image.Ready ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: Style.motion(140) } }
                     }
                     Rectangle {
                         anchors.fill: parent
@@ -179,8 +232,13 @@ Rectangle {
                     Rectangle {
                         visible: cell.loading
                         anchors.fill: parent
-                        color: Qt.rgba(0, 0, 0, 0.45)
-                        Text { anchors.centerIn: parent; text: qsTr("Downloading…"); color: "white"; font.pixelSize: Style.small }
+                        color: Qt.rgba(0, 0, 0, 0.5)
+                        Column {
+                            anchors.centerIn: parent
+                            spacing: 6
+                            Spinner { anchors.horizontalCenter: parent.horizontalCenter; size: 20; color: "white"; visible: cell.loading }
+                            Text { text: qsTr("Downloading…"); color: "white"; font.pixelSize: Style.small }
+                        }
                     }
                     HoverHandler { id: hover }
                     PTip { visible: hover.hovered; text: (cell.item.title || "") + (cell.item.creator ? " — " + cell.item.creator : "") }

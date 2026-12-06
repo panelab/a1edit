@@ -1,5 +1,6 @@
 #include "screentools.h"
 
+#include "clicksound.h"
 #include "compositor.h"
 #include "effects.h"
 #include "screenfx.h"
@@ -302,6 +303,54 @@ bool ScreenTools::autoZoomFromMotion(int clipId)
     });
     watcher->setFuture(future);
     return true;
+}
+
+int ScreenTools::addClickSounds(int clipId)
+{
+    // Nothing to sound: leave the clip and its Click Sound switch alone.
+    const Clip *target = m_timeline->state().find(clipId);
+    if (!target || target->kind != "media" || screenfx::sidecar(target->path).clicks.isEmpty())
+        return 0;
+    int count = 0;
+    m_timeline->editWith(tr("Add Click Sounds"), [&](TimelineState &state) {
+        Clip *clip = state.find(clipId);
+        if (!clip || !clip->video || clip->kind != "media")
+            return;
+        // Placing a clip can move `clip` in memory; the path is kept aside.
+        const QString path = clip->path;
+        for (int i = 0; i < clip->effects.size(); ++i)
+            if (clip->effects[i].type == "cursorFx") {
+                // Through the effect, so its checkbox shows it and its Sound
+                // and Volume keep steering the clip.
+                if (clip->effects[i].param("clickSound", 0) >= 0.5)
+                    count = clicksound::sync(state, clipId);
+                else if (state.setParam(clipId, i, "clickSound", 1, 0))
+                    count = int(screenfx::sidecar(path).clicks.size());
+                return;
+            }
+        count = clicksound::place(state, clipId, true, clicksound::SoftTick, clicksound::defaultVolumeDb);
+    });
+    return count;
+}
+
+bool ScreenTools::removeClickSounds(int clipId)
+{
+    return m_timeline->editWith(tr("Remove Click Sounds"), [&](TimelineState &state) {
+        Clip *clip = state.find(clipId);
+        if (!clip)
+            return;
+        for (int i = 0; i < clip->effects.size(); ++i)
+            if (clip->effects[i].type == "cursorFx" && clip->effects[i].param("clickSound", 0) >= 0.5) {
+                state.setParam(clipId, i, "clickSound", 0, 0);
+                return;
+            }
+        clicksound::place(state, clipId, false, 0, 0);
+    });
+}
+
+bool ScreenTools::hasClickSounds(int clipId) const
+{
+    return clicksound::clipFor(m_timeline->state(), clipId) != nullptr;
 }
 
 bool ScreenTools::setStackBypassed(const QVariantList &ids, bool bypassed)

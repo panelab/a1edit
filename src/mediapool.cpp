@@ -504,6 +504,20 @@ double MediaPool::keyframeGap(const QString &path) const
     return found ? found->keyframeGapSec : 0;
 }
 
+double MediaPool::seekCost(const QString &path) const
+{
+    const MediaInfo *found = info(path);
+    if (!found || !found->hasVideo || found->isStill)
+        return 0;
+    return found->keyframeGapSec * found->fps() * (double(found->width) * found->height / 1e6);
+}
+
+double MediaPool::durationSeconds(const QString &path) const
+{
+    const MediaInfo *found = info(path);
+    return found && found->durationUs > 0 ? found->durationUs / 1e6 : 0;
+}
+
 QVariantMap MediaPool::probe(const QString &path)
 {
     const MediaInfo info = MediaInfo::probe(path);
