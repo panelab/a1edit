@@ -1,0 +1,17 @@
+[
+ {"wait": 1500},
+ {"eval": "const id = timeline.topVideoClipAt(30); program.seek(30); timeline.selectIds([id]); timeline.addEffect([id], 'bw'); timeline.addEffect([id], 'lumetri'); Ui.showPanel('effectControls'); Ui.maximizedPanel = 'effectControls'; Ui.transitionClipboard = { id: id, count: timeline.clip(id).effects.length }; true"},
+ {"wait": 500},
+ {"eval": "const C = Ui.transitionClipboard; const all = []; (function f(o) { if (!o) return; if (o.objectName === 'effectBlockHeader' && o.visible) all.push(o); for (const c of Array.from(o.children || [])) f(c) })(effectControlsPanel); const at = (name) => { const h = all.find(x => x.title === name); const p = h.mapToItem(null, 80, h.height / 2); return [p.x, p.y] }; C.bw = at(timeline.clip(C.id).effects.find(e => e.type === 'bw').name); C.lu = at(timeline.clip(C.id).effects.find(e => e.type === 'lumetri').name); true"},
+ {"click": "Ui.transitionClipboard.bw"},
+ {"click": "[Ui.transitionClipboard.lu[0], Ui.transitionClipboard.lu[1], 'left', 'ctrl']"},
+ {"wait": 200},
+ {"check": "effectControlsPanel.selectedEffects.length === 2", "note": "Cmd-click picks a second effect"},
+ {"eval": "Ui.activePanel = 'effectControls'; true"},
+ {"key": "Delete"},
+ {"wait": 300},
+ {"check": "timeline.clip(Ui.transitionClipboard.id).effects.length === Ui.transitionClipboard.count - 2 && !timeline.clip(Ui.transitionClipboard.id).effects.some(e => e.type === 'bw' || e.type === 'lumetri')", "note": "Delete removes both picked effects"},
+ {"eval": "timeline.undo(); true"},
+ {"check": "timeline.clip(Ui.transitionClipboard.id).effects.length === Ui.transitionClipboard.count", "note": "in one undo step"},
+ {"quit": 0}
+]

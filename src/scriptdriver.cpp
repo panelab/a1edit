@@ -196,8 +196,20 @@ void ScriptDriver::next()
             if (!taken)
                 QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(
                     keyWindow(), QEvent::KeyPress, combo.key(), combo.keyboardModifiers(), text);
-            QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(
-                keyWindow(), QEvent::KeyRelease, combo.key(), combo.keyboardModifiers(), text);
+            // {"key": "C", "hold": 400}: the key stays down that long, as a
+            // held key (Premiere's momentary tools), then comes up.
+            const int hold = step.value("hold").toInt();
+            if (hold > 0) {
+                const int key = combo.key();
+                const Qt::KeyboardModifiers mods = combo.keyboardModifiers();
+                QTimer::singleShot(hold, this, [this, key, mods, text] {
+                    QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(keyWindow(), QEvent::KeyRelease, key, mods, text);
+                });
+                delay = hold + 60;
+            } else {
+                QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(
+                    keyWindow(), QEvent::KeyRelease, combo.key(), combo.keyboardModifiers(), text);
+            }
         }
     } else if (step.contains("wait")) {
         delay = step.value("wait").toInt();

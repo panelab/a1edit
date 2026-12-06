@@ -486,12 +486,13 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
             all.opacity = layer.maskOpacity;
             all.invert = layer.maskInvert;
             all.points = layer.maskPoints;
+            all.handles = layer.maskHandles;
             all.layerSize = layer.size;
             all.more = layer.maskMore;
             red = layerfx::maskCoverage(all, maskSize);
         } else if (opacityDrawn) {
             red = maskshape::coverage(layer.maskShape, boxOf(layer.maskRect), layer.maskRotation, layer.maskExpansion, layer.maskFeather,
-                                      layer.maskPoints, layer.size, maskSize);
+                                      layer.maskPoints, layer.size, maskSize, layer.maskHandles);
         }
         QImage green;
         if (colorMasked != 0) {

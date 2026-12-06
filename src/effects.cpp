@@ -552,6 +552,9 @@ static QVector<EffectDef> builtinCatalog()
                                                      {"bgPadding", tr("Background Size"), 30, 0, 300, 1, 0, " %"},
                                                      {"bgRadius", tr("Background Corner Radius"), 0, 0, 500, 1, 0, ""},
                                                      {"tabWidth", tr("Tab Width"), 100, 4, 2000, 1, 0, ""},
+                                                     // Paragraph text (the Type tool dragged): lines wrap at this
+                                                     // width; 0 is point text, one line per Return.
+                                                     {"boxWidth", tr("Text Box Width"), 0, 0, 20000, 1, 0, "", {}, false},
                                                      // Text on a path (textpath.h): the guide's size, where
                                                      // the text sits on it, and how.
                                                      {"pathWidth", tr("Path Width"), 800, 1, 20000, 1, 0, ""},
@@ -610,7 +613,11 @@ static QVector<EffectDef> builtinCatalog()
                         transform + QVector<ParamDef>{{"width", tr("Width"), 600, 1, 20000, 1, 0, ""},
                                                       {"height", tr("Height"), 120, 1, 20000, 1, 0, ""},
                                                       {"corner", tr("Roundness"), 0, 0, 100, 0.5, 1, " %"},
-                                                      {"sides", tr("Sides"), 6, 3, 64, 1, 0, ""}} + appearance + shapelayer::params(),
+                                                      {"sides", tr("Sides"), 6, 3, 64, 1, 0, ""},
+                                                      // Mask with Shape, as Mask with Text: the shape cuts its outline
+                                                      // out of the layers under it (inverted: keeps only that).
+                                                      {"maskWithShape", tr("Mask with Shape"), 0, 0, 1, 1, 0, "", {}, false},
+                                                      {"maskInvert", tr("Invert Mask"), 0, 0, 1, 1, 0, "", {}, false}} + appearance + shapelayer::params(),
                         {{"shape", tr("Shape"), "Rectangle", "choice", {"Rectangle", "Ellipse", "Polygon", "Star", "Path"}},
                          // The Pen tool's points: "x,y,hx,hy;..." in the box (-0.5..0.5), hx,hy the out handle.
                          {"path", tr("Path"), "", "hidden"},
@@ -1395,7 +1402,9 @@ static QVector<EffectDef> builtinCatalog()
         // keyframe like any audio effect's (held between keys).
         d.append({"volume", tr("Volume"), "", false, true,
                   {{"bypass", tr("Bypass"), 0, 0, 1, 1, 0, "", {}, true},
-                   {"level", tr("Level"), 0, -96, 15, 0.1, 1, " dB"}}, {}});
+                   {"level", tr("Level"), 0, -96, 15, 0.1, 1, " dB"},
+                   // The Clip Mixer's Mute: silence, keyframable (held between keys).
+                   {"mute", tr("Mute"), 0, 0, 1, 1, 0, "", {}, true}}, {}});
         // The fixed Channel Volume: each side's level, between Volume and Panner.
         d.append({"channelGain", tr("Channel Volume"), "", false, true,
                   {{"bypass", tr("Bypass"), 0, 0, 1, 1, 0, "", {}, true},

@@ -1,0 +1,16 @@
+[
+ {"wait": 1500},
+ {"eval": "Ui.showPanel('project'); projectPanel.setView('icon'); const id=mediaPool.newBin('Bin A',0); Ui.transitionClipboard={id:id}; projectPanel.setSelection([]); id"},
+ {"wait": 500},
+ {"eval": "const C=Ui.transitionClipboard; const f=function f(o,n,out){ if(!o) return out; if(n(o)) out.push(o); for(const c of Array.from(o.children||[])) f(c,n,out); return out}; const d=f(projectPanel,o=>o.item && o.item.path==='bin:'+C.id && o.visible && o.width>20,[]).pop(); const p=d.mapToItem(null,d.width/2,d.height/3); C.from=[p.x,p.y]; const t=f(projectPanel,o=>o.objectName==='projectTrash',[])[0]; const q=t.mapToItem(null,t.width/2,t.height/2); C.to=[q.x,q.y]; C.t=t; C.mid=[(p.x+q.x)/2,(p.y+q.y)/2]; JSON.stringify([C.from,C.to])"},
+ {"press": "Ui.transitionClipboard.from"},
+ {"move": "[Ui.transitionClipboard.from[0]+10, Ui.transitionClipboard.from[1]+10]"},
+ {"move": "Ui.transitionClipboard.mid"},
+ {"move": "[Ui.transitionClipboard.to[0]-2, Ui.transitionClipboard.to[1]]"},
+ {"move": "Ui.transitionClipboard.to", "wait": 200},
+ {"check": "Ui.transitionClipboard.t.checked && Ui.transitionClipboard.t.enabled", "note": "the trash lights while a bin is over it"},
+ {"release": "Ui.transitionClipboard.to"},
+ {"wait": 500},
+ {"check": "mediaPool.bins.length === 0", "note": "dropping a bin on the trash clears it"},
+ {"quit": 0}
+]

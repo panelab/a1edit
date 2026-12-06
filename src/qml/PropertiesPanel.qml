@@ -232,6 +232,126 @@ Item {
                     font.pixelSize: Style.small
                 }
 
+                // ---- A graphic's layer: Text, Align and Transform, Appearance,
+                // as Premiere 25's Properties panel shows for a title ----
+                Column {
+                    id: graphicProps
+                    objectName: "propertiesGraphic"
+                    width: column.width
+                    spacing: 4
+                    readonly property int clipId: panel.ids.length === 1 ? panel.ids[0] : 0
+                    visible: panel.mode === "clip" && panel.shownTab === "video" && clipId !== 0 && panel.clipData.kind === "title" && target !== null
+                    // The text target (else the first target) of the title.
+                    readonly property var target: {
+                        const list = (panel.clipData.effects || []).filter(e => e.type === "text" || e.type === "shape")
+                        return list.find(e => e.type === "text") || list[0] || null
+                    }
+                    readonly property bool isText: target !== null && target.type === "text"
+                    function num(k, fallback) { const q = target ? target.params.find(q => q.key === k) : null; return q ? q.value : fallback }
+                    function str(k, fallback) { const q = target && target.strings ? target.strings.find(q => q.key === k) : null; return q ? q.value : fallback }
+                    function setNum(k, v) { timeline.setParam(clipId, target.index, k, v, program.position) }
+                    function setStr(k, v) { timeline.setString(clipId, target.index, k, v) }
+                    component Heading: Text {
+                        topPadding: 6
+                        color: Style.text
+                        font.pixelSize: Style.small
+                        font.weight: Font.DemiBold
+                    }
+                    Heading { text: qsTr("Text"); visible: graphicProps.isText }
+                    RowLayout {
+                        visible: graphicProps.isText
+                        width: parent.width
+                        spacing: 4
+                        PComboBox {
+                            objectName: "propertiesFont"
+                            Layout.fillWidth: true
+                            boxed: true
+                            model: Qt.fontFamilies()
+                            currentIndex: Math.max(0, Qt.fontFamilies().indexOf(graphicProps.str("font", "Noto Sans")))
+                            onActivated: (index) => graphicProps.setStr("font", Qt.fontFamilies()[index])
+                        }
+                        PTextField {
+                            objectName: "propertiesFontSize"
+                            Layout.preferredWidth: 52
+                            text: Math.round(graphicProps.num("size", 96))
+                            validator: IntValidator { bottom: 4; top: 1000 }
+                            onEditingFinished: graphicProps.setNum("size", parseInt(text))
+                        }
+                    }
+                    Row {
+                        visible: graphicProps.isText
+                        spacing: 2
+                        Repeater {
+                            model: [{ label: "B", key: "weight", on: () => graphicProps.str("weight", "Bold") === "Bold" || graphicProps.str("weight", "Bold") === "Black",
+                                      flip: () => graphicProps.setStr("weight", graphicProps.str("weight", "Bold") === "Regular" ? "Bold" : "Regular"), tip: qsTr("Bold") },
+                                    { label: "I", key: "style", on: () => graphicProps.str("style", "Normal") === "Italic",
+                                      flip: () => graphicProps.setStr("style", graphicProps.str("style", "Normal") === "Italic" ? "Normal" : "Italic"), tip: qsTr("Italic") },
+                                    { label: "U", key: "underline", on: () => graphicProps.num("underline", 0) >= 0.5,
+                                      flip: () => graphicProps.setNum("underline", graphicProps.num("underline", 0) >= 0.5 ? 0 : 1), tip: qsTr("Underline") }]
+                            IconButton {
+                                required property var modelData
+                                width: 26; height: 22
+                                text: modelData.label
+                                checked: { timeline.historyIndex; return modelData.on() }
+                                tip: modelData.tip
+                                onClicked: modelData.flip()
+                            }
+                        }
+                        Item { width: 10; height: 1 }
+                        Repeater {
+                            model: [{ value: "Left", tip: qsTr("Left align text") }, { value: "Center", tip: qsTr("Center align text") },
+                                    { value: "Right", tip: qsTr("Right align text") }, { value: "Justify Left", tip: qsTr("Justify") }]
+                            IconButton {
+                                required property var modelData
+                                objectName: "propertiesAlign" + modelData.value.replace(" ", "")
+                                width: 26; height: 22
+                                icon: modelData.value === "Left" ? "textLeft" : modelData.value === "Center" ? "textCenter" : modelData.value === "Right" ? "textRight" : "textJustify"
+                                checked: graphicProps.str("align", "Center") === modelData.value
+                                tip: modelData.tip
+                                onClicked: graphicProps.setStr("align", modelData.value)
+                            }
+                        }
+                    }
+                    Heading { text: qsTr("Align and Transform") }
+                    Row {
+                        spacing: 2
+                        Repeater {
+                            model: [{ how: "left", tip: qsTr("Align Left") }, { how: "hcenter", tip: qsTr("Align Center Horizontally") },
+                                    { how: "right", tip: qsTr("Align Right") }, { how: "top", tip: qsTr("Align Top") },
+                                    { how: "vcenter", tip: qsTr("Align Center Vertically") }, { how: "bottom", tip: qsTr("Align Bottom") }]
+                            AlignButton {
+                                required property var modelData
+                                objectName: "propertiesAlignLayer_" + modelData.how
+                                how: modelData.how
+                                tip: modelData.tip
+                                onClicked: timeline.alignLayers(graphicProps.clipId, [graphicProps.target.index], modelData.how, program.position)
+                            }
+                        }
+                    }
+                    Heading { text: qsTr("Appearance") }
+                    Repeater {
+                        model: [{ on: "fillOn", color: "color", label: qsTr("Fill") }, { on: "strokeOn", color: "outlineColor", label: qsTr("Stroke") },
+                                { on: "shadowOn", color: "shadowColor", label: qsTr("Shadow") }]
+                        RowLayout {
+                            required property var modelData
+                            width: graphicProps.width
+                            spacing: 6
+                            PCheckBox {
+                                objectName: "propertiesAppearance_" + modelData.on
+                                text: modelData.label
+                                checked: graphicProps.num(modelData.on, modelData.on === "fillOn" ? 1 : 0) >= 0.5
+                                onToggled: graphicProps.setNum(modelData.on, checked ? 1 : 0)
+                            }
+                            Item { Layout.fillWidth: true }
+                            ColorSwatch {
+                                value: graphicProps.str(modelData.color, "#ffffff")
+                                dropperPurpose: "swatch:properties:" + modelData.color
+                                onEdited: (v) => graphicProps.setStr(modelData.color, v)
+                            }
+                        }
+                    }
+                }
+
                 // ---- Video and Audio: the shared properties ----
                 Repeater {
                     model: panel.mode === "clip" && (panel.shownTab === "video" || panel.shownTab === "audio")

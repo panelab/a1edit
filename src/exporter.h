@@ -173,7 +173,10 @@ public:
                                        const QString &passLog = {});
     // The video filter chain after the rendered frames, empty for none.
     static QString videoFilters(const Preset &preset, const Settings &settings, QSize output, QSize rendered);
-    static QString pixelFormat(const Preset &preset, const Settings &settings);
+    // encoderInput false: the format the written stream decodes as, which
+    // differs from the encoder's input for hardware ProRes (p210le in,
+    // yuv422p10le out).
+    static QString pixelFormat(const Preset &preset, const Settings &settings, bool encoderInput = true);
     static Preset presetById(const QString &id);
     // What the dialog offers for a format: profiles, levels, bitrate modes,
     // audio codecs, multiplexers and which switches apply.

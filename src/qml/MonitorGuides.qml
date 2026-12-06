@@ -8,19 +8,26 @@ import QtQuick
 Item {
     id: root
     required property Item picture // the ProgramView, for frameRect
+    // Whose: "program" (the sequence's frame, guides per sequence) or
+    // "source" (the Source clip's own frame, guides per clip); its settings
+    // are prefs named after it (programRulers, sourceRulers...).
+    property string prefix: "program"
+    property real frameWidth: timeline.frameWidth
+    property real frameHeight: timeline.frameHeight
+    property string storeKey: "guides:" + timeline.activeSequence
     readonly property rect frame: picture.frameRect
-    readonly property real frameW: Math.max(1, timeline.frameWidth)
-    readonly property real frameH: Math.max(1, timeline.frameHeight)
+    readonly property real frameW: Math.max(1, frameWidth)
+    readonly property real frameH: Math.max(1, frameHeight)
     readonly property real s: frame.height / frameH
     readonly property real sx: frame.width / frameW // wider with non-square pixels
-    readonly property bool rulers: prefs.programRulers === true
-    readonly property bool showGuides: prefs.programGuides === true
-    readonly property bool locked: prefs.programGuidesLocked === true
-    readonly property bool snapping: prefs.programSnapGuides === true
+    readonly property bool rulers: prefs[prefix + "Rulers"] === true
+    readonly property bool showGuides: prefs[prefix + "Guides"] === true
+    readonly property bool locked: prefs[prefix + "GuidesLocked"] === true
+    readonly property bool snapping: prefs[prefix + "SnapGuides"] === true
     // View > Show Grid: a grid over the frame, its cells a fraction of the
     // frame's height (square cells), which clips snap to as well.
-    readonly property bool grid: prefs.programGrid === true
-    readonly property int gridDivisions: Math.max(2, Number(prefs.programGridDivisions) || 8)
+    readonly property bool grid: prefs[prefix + "Grid"] === true
+    readonly property int gridDivisions: Math.max(2, Number(prefs[prefix + "GridDivisions"]) || 8)
     readonly property real gridStep: frameH / gridDivisions
     // While a clip is dragged: the other clips' edges and centers it can
     // line up with ({v: [x...], h: [y...]}, sequence pixels), and the lines
@@ -28,7 +35,7 @@ Item {
     property var others: ({ v: [], h: [] })
     property var hits: []
     readonly property int rulerSize: 16
-    readonly property string key: "guides:" + timeline.activeSequence
+    readonly property string key: storeKey
     property var guides: []               // [{o: "h" | "v", pos, color}]
     property var pending: null            // a guide being pulled out of a ruler
 
@@ -105,8 +112,8 @@ Item {
         if (!t)
             return false
         save((add ? guides : []).concat(fromFractions(t.guides)))
-        if (!prefs.programGuides)
-            prefs.set("programGuides", true)
+        if (!prefs[prefix + "Guides"])
+            prefs.set(prefix + "Guides", true)
         return true
     }
     function saveTemplate(name) {
@@ -132,8 +139,8 @@ Item {
         if (list.length === 0)
             return false
         save(list)
-        if (!prefs.programGuides)
-            prefs.set("programGuides", true)
+        if (!prefs[prefix + "Guides"])
+            prefs.set(prefix + "Guides", true)
         return true
     }
 
@@ -187,17 +194,20 @@ Item {
     // timeline.clipBounds (center cx/cy and size w/h in sequence pixels).
     // `free` (Ctrl held) moves without snapping; the lines still show when
     // something lines up exactly.
-    function snapMotion(bounds, x, y, free) {
+    // `graphic`: a title or shape, which Snap Graphics (the monitor's
+    // wrench, on by default) snaps even with Snap in Program Monitor off.
+    function snapMotion(bounds, x, y, free, graphic) {
+        const on = (snapping || (graphic === true && prefs.programSnapGraphics !== false)) && !free
         const snapAxis = (orientation, offset, center, half) => {
             const c = center + offset
-            let shift = 0, distance = (snapping && !free ? 6 : 0.5) / Math.max(0.0001, s)
+            let shift = 0, distance = (on ? 6 : 0.5) / Math.max(0.0001, s)
             for (const t of targets(orientation))
                 for (const edge of [c - half, c, c + half])
                     if (Math.abs(t - edge) < distance) {
                         distance = Math.abs(t - edge)
                         shift = t - edge
                     }
-            return snapping && !free ? offset + shift : offset
+            return on ? offset + shift : offset
         }
         const out = Qt.point(snapAxis("v", x, frameW / 2, (bounds.w || 0) / 2), snapAxis("h", y, frameH / 2, (bounds.h || 0) / 2))
         // Every edge or center sitting on a target, after the snap.
@@ -415,7 +425,7 @@ Item {
             enabled: !root.locked
             preventStealing: true
             cursorShape: ruler.vertical ? Qt.SplitHCursor : Qt.SplitVCursor
-            onPressed: if (!prefs.programGuides) prefs.set("programGuides", true)
+            onPressed: if (!prefs[prefix + "Guides"]) prefs.set(prefix + "Guides", true)
             onPositionChanged: (event) => {
                 if (!pressed)
                     return

@@ -1,0 +1,19 @@
+[
+ {"wait": 1500},
+ {"eval": "const ids = timeline.tracks.filter(t => t.video).map(t => timeline.clipAt(t.index, 200)).filter(id => id > 0); const id = ids[0]; timeline.selectIds([id]); Ui.activePanel = 'timeline'; timelinePanel.forceActiveFocus(); Ui.transitionClipboard = { id: id, start: timeline.clip(id).start, length: timeline.clip(id).length }; true"},
+ {"key": "Num++"},
+ {"wait": 100},
+ {"check": "(function f(o) { if (!o) return null; if (o.objectName === 'timelineOffsetEntry') return o; for (const c of Array.from(o.children || [])) { const r = f(c); if (r) return r } return null })(timelinePanel).visible", "note": "keypad + with a clip picked opens an offset to type"},
+ {"key": "1"}, {"key": "0"},
+ {"key": "Return"},
+ {"wait": 200},
+ {"check": "timeline.clip(Ui.transitionClipboard.id).start === Ui.transitionClipboard.start + 10", "note": "Enter moves the picked clip by the typed frames"},
+ {"eval": "timeline.undo(); Ui.selectedEdits = [{ clipId: Ui.transitionClipboard.id, head: false, mode: 'trim' }]; timeline.selectIds([]); Ui.activePanel = 'timeline'; timelinePanel.forceActiveFocus(); true"},
+ {"key": "Num+-"},
+ {"key": "5"},
+ {"key": "Return"},
+ {"wait": 200},
+ {"check": "timeline.clip(Ui.transitionClipboard.id).length === Ui.transitionClipboard.length - 5 && timeline.clip(Ui.transitionClipboard.id).start === Ui.transitionClipboard.start", "note": "with an edit point picked, a typed -5 trims it"},
+ {"check": "timelinePanel.offsetFrames('+115') === Math.round(timeline.fps) + 15 && timelinePanel.offsetFrames('-2') === -2", "note": "digits read as timecode, as Premiere's: +115 is a second and 15 frames"},
+ {"quit": 0}
+]

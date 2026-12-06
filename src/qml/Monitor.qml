@@ -168,6 +168,41 @@ Item {
         return true
     }
     readonly property string role: isSource ? "source" : "program"
+    // Wrench > Show Audio Time Units: this monitor's times in seconds and
+    // audio samples (or ms, Project Settings' Audio Display Format), as
+    // Premiere's monitors offer.
+    readonly property bool audioUnits: prefs["monitorAudioUnits_" + role] === true
+    // A new title at monitor point (x, y), straight into typing; with
+    // `boxWidth` (monitor pixels) a paragraph text box that wide, its lines
+    // wrapping and set flush left, as Premiere's dragged Type tool makes.
+    function placeTitle(x, y, boxWidth) {
+        const r = view.frameRect
+        const sx = r.width / timeline.frameWidth, s = r.height / timeline.frameHeight
+        const id = timeline.addTitle(program.position, qsTr("Title"), Ui.stillFrames())
+        if (id) {
+            const fx = timeline.clip(id).effects.findIndex(e => e.type === "motion")
+            timeline.setParam(id, fx, "x", (x - r.x) / sx - timeline.frameWidth / 2, program.position)
+            timeline.setParam(id, fx, "y", (y - r.y) / s - timeline.frameHeight / 2, program.position)
+            const text = timeline.clip(id).effects.findIndex(e => e.type === "text")
+            if (boxWidth > 0 && text >= 0) {
+                timeline.setParam(id, text, "boxWidth", Math.round(boxWidth / sx), program.position)
+                timeline.setString(id, text, "align", "Left")
+            }
+            timeline.selectIds([id])
+            const layers = timeline.graphicLayers(id, program.position)
+            if (layers.length > 0)
+                textEditor.begin(id, layers[0])
+        }
+        Ui.tool = "select"
+        return id
+    }
+    function timeText(frame) {
+        if (!audioUnits)
+            return monitor.player.timecode(frame)
+        // The Source plays at its media's rate: through seconds to the sequence's.
+        const rate = monitor.player.fps > 0 ? timeline.fps / monitor.player.fps : 1
+        return timeline.audioTimecode(frame * rate)
+    }
     readonly property real markIn: isSource ? session.sourceIn : timeline.inPoint
     readonly property real markOut: isSource ? session.sourceOut : timeline.outPoint
     readonly property bool empty: isSource ? session.sourcePath === "" : timeline.duration === 0
@@ -204,7 +239,7 @@ Item {
     readonly property var playbackResolutions: [0].concat(resolutions)
     function resolutionName(divisor) { return divisor === 0 ? qsTr("Auto") : divisor === 1 ? qsTr("Full") : "1/" + divisor }
     readonly property var displayModes: monitor.isSource
-        ? [["composite", qsTr("Composite Video")], ["alpha", qsTr("Alpha")], ["red", qsTr("Red")], ["green", qsTr("Green")], ["blue", qsTr("Blue")]]
+        ? [["composite", qsTr("Composite Video")], ["audioWaveform", qsTr("Audio Waveform")], ["alpha", qsTr("Alpha")], ["red", qsTr("Red")], ["green", qsTr("Green")], ["blue", qsTr("Blue")]]
         : [["composite", qsTr("Composite Video")], ["alpha", qsTr("Alpha")], ["red", qsTr("Red")], ["green", qsTr("Green")], ["blue", qsTr("Blue")], ["allScopes", qsTr("All Scopes")],
            ["vectorscope", qsTr("Vectorscope")], ["ycWaveform", qsTr("YC Waveform")], ["ycbcrParade", qsTr("YCbCr Parade")],
            ["rgbParade", qsTr("RGB Parade")], ["vectWaveYcbcr", qsTr("Vect/YC Wave/YCbCr Parade")],
@@ -599,23 +634,12 @@ Item {
                         Ui.tool = "select"
                         return
                     }
+                    // The Type tool: a click puts point text there, a drag a
+                    // paragraph text box as wide as the drag (made on release).
                     if (Ui.tool === "type" && !monitor.isSource) {
                         if (textEditor.editAt(event.x, event.y))
                             return
-                        const r = view.frameRect
-                        const sx = r.width / timeline.frameWidth, s = r.height / timeline.frameHeight
-                        const id = timeline.addTitle(program.position, qsTr("Title"), Ui.stillFrames())
-                        if (id) {
-                            const fx = timeline.clip(id).effects.findIndex(e => e.type === "motion")
-                            timeline.setParam(id, fx, "x", (event.x - r.x) / sx - timeline.frameWidth / 2, program.position)
-                            timeline.setParam(id, fx, "y", (event.y - r.y) / s - timeline.frameHeight / 2, program.position)
-                            timeline.selectIds([id])
-                            // Straight into typing, the placeholder selected.
-                            const layers = timeline.graphicLayers(id, program.position)
-                            if (layers.length > 0)
-                                textEditor.begin(id, layers[0])
-                        }
-                        Ui.tool = "select"
+                        shapeDraw = Qt.rect(event.x, event.y, 0, 0)
                         return
                     }
                     // A click on the picture picks the topmost clip there, as
@@ -645,6 +669,26 @@ Item {
                             Ui.dragProxy.y = q.y - Ui.dragProxy.height / 2
                         }
                     }
+                    // The mask Pen's first point was put by this press: a drag
+                    // pulls its handles, as for every later point.
+                    if (pressed && maskOverlay.drawing && maskOverlay.drawn.length === 1 && (Ui.tool === "opacityPen" || Ui.tool === "maskPen")) {
+                        let dx = event.x - pressAt.x, dy = event.y - pressAt.y
+                        if (Math.hypot(dx, dy) >= 3) {
+                            if (event.modifiers & Qt.ShiftModifier) {
+                                const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), l = Math.hypot(dx, dy)
+                                dx = Math.cos(a) * l; dy = Math.sin(a) * l
+                            }
+                            const first = Object.assign({}, maskOverlay.drawn[0])
+                            const tip = maskOverlay.toLayer(pressAt.x + dx, pressAt.y + dy)
+                            first.hx = tip.x - first.x
+                            first.hy = tip.y - first.y
+                            first.ix = -first.hx
+                            first.iy = -first.hy
+                            maskOverlay.drawn = [first]
+                            maskOverlay.penPulling = true
+                        }
+                        return
+                    }
                     if (monitor.penDragging && pressed) {
                         // A drag pulls the point's handles: a smooth point.
                         const pts = monitor.penPoints.slice()
@@ -668,6 +712,7 @@ Item {
                     }
                 }
                 onReleased: {
+                    maskOverlay.penPulling = false
                     if (monitor.penDragging) {
                         monitor.penDragging = false
                         return
@@ -682,6 +727,13 @@ Item {
                     // A copy: `r = shapeDraw` would follow the reset below.
                     const r = Qt.rect(shapeDraw.x, shapeDraw.y, shapeDraw.width, shapeDraw.height)
                     shapeDraw = Qt.rect(-1, -1, 0, 0)
+                    if (Ui.tool === "type") {
+                        if (r.width > 8)
+                            monitor.placeTitle(r.x + r.width / 2, r.y + r.height / 2, r.width)
+                        else
+                            monitor.placeTitle(r.x, r.y, 0)
+                        return
+                    }
                     if (Ui.tool.startsWith("mask")) {
                         monitor.colorMaskAt(r.x, r.y, r.width, r.height)
                         return
@@ -888,7 +940,10 @@ Item {
                 anchors.margins: 10
                 z: 5
                 readonly property var media: monitor.isSource && session.sourcePath !== "" ? mediaPool.get(session.sourcePath) : null
-                visible: media !== null && media.hasVideo === false && media.hasAudio === true
+                // A sound file always; a clip with picture too when Display Mode
+                // is Audio Waveform, as Premiere's Source Monitor offers.
+                objectName: "sourceWave"
+                visible: media !== null && media.hasAudio === true && (media.hasVideo === false || monitor.displayMode === "audioWaveform")
                 Rectangle { anchors.fill: parent; color: "#101410" }
                 Waveform {
                     anchors.fill: parent
@@ -1091,10 +1146,24 @@ Item {
                 }
                 property var outClip: ({})
                 property var inClip: ({})
+                // Out Shift / In Shift, as Premiere's Trim Monitor counts them:
+                // how far the outgoing clip's end and the incoming clip's start
+                // have moved since this edit came up in Trim mode.
+                property var shiftFrom: ({ out: 0, in: 0, outEnd: 0, inStart: 0 })
+                readonly property real outShift: outClip.start !== undefined && shiftFrom.out === outClip.clipId ? (outClip.start + outClip.length) - shiftFrom.outEnd : 0
+                readonly property real inShift: inClip.start !== undefined && shiftFrom.in === inClip.clipId ? inClip.start + inClip.inPoint / Math.max(1e-9, inClip.speed || 1) - shiftFrom.inStart : 0
+                function resetShift() {
+                    shiftFrom = { out: outClip.clipId || 0, in: inClip.clipId || 0,
+                                 outEnd: outClip.start !== undefined ? outClip.start + outClip.length : 0,
+                                 inStart: inClip.start !== undefined ? inClip.start + inClip.inPoint / Math.max(1e-9, inClip.speed || 1) : 0 }
+                }
                 function refresh() {
                     point = timeline.editPointAt(program.position)
                     outClip = point.outgoing ? timeline.clip(point.outgoing) : ({})
                     inClip = point.incoming ? timeline.clip(point.incoming) : ({})
+                    // Another edit (not this one trimmed): the counters start over.
+                    if ((outClip.clipId || 0) !== shiftFrom.out || (inClip.clipId || 0) !== shiftFrom.in)
+                        resetShift()
                 }
                 onVisibleChanged: {
                     if (visible) refresh()
@@ -1148,9 +1217,45 @@ Item {
                                     styleColor: "black"
                                     font.pixelSize: Style.small
                                 }
+                                // Out Shift / In Shift under each side.
+                                Text {
+                                    objectName: parent.modelData.kind === "out" ? "trimOutShift" : "trimInShift"
+                                    anchors { left: parent.left; bottom: parent.bottom; leftMargin: 8; bottomMargin: 6 }
+                                    readonly property real shift: parent.modelData.kind === "out" ? trimView.outShift : trimView.inShift
+                                    text: (parent.modelData.kind === "out" ? qsTr("Out Shift: ") : qsTr("In Shift: "))
+                                          + (shift < 0 ? "-" : "+") + timeline.timecode(Math.abs(Math.round(shift)))
+                                    color: shift !== 0 ? "#e8c341" : Style.textDim
+                                    style: Text.Outline
+                                    styleColor: "black"
+                                    font.pixelSize: Style.small
+                                    font.features: { "tnum": 1 }
+                                }
+                                // A click picks the side to ripple (double-click rolls);
+                                // a drag across the side trims it, a frame every 4
+                                // pixels, as dragging in Premiere's panes does.
                                 MouseArea {
+                                    objectName: parent.modelData.kind === "out" ? "trimOutPane" : "trimInPane"
                                     anchors.fill: parent
-                                    onClicked: Ui.trimKind = parent.modelData.kind
+                                    preventStealing: true
+                                    property real pressX
+                                    property int applied: 0
+                                    property bool dragged: false
+                                    onPressed: (event) => { pressX = event.x; applied = 0; dragged = false }
+                                    onPositionChanged: (event) => {
+                                        if (!pressed)
+                                            return
+                                        const want = Math.round((event.x - pressX) / 4)
+                                        if (want === applied)
+                                            return
+                                        if (!dragged) {
+                                            dragged = true
+                                            if (Ui.trimKind !== "roll")
+                                                Ui.trimKind = parent.modelData.kind
+                                        }
+                                        Ui.trimNudge(want - applied)
+                                        applied = want
+                                    }
+                                    onClicked: if (!dragged) Ui.trimKind = parent.modelData.kind
                                     onDoubleClicked: Ui.trimKind = "roll"
                                 }
                             }
@@ -1179,6 +1284,13 @@ Item {
                         }
                         PButton { text: "+1"; onClicked: Ui.trimNudge(1) }
                         PButton { objectName: "trimForwardMany"; text: "+" + Ui.largeTrimFrames(); onClicked: Ui.trimNudge(Ui.largeTrimFrames()) }
+                        // Apply Default Transitions: video and audio on this edit.
+                        IconButton {
+                            objectName: "trimApplyTransitions"
+                            icon: "transition"
+                            tip: qsTr("Apply Default Transitions")
+                            onClicked: timeline.addTransition(trimView.point.frame >= 0 ? trimView.point.frame : program.position, true, true, "", Ui.transitionFrames(true))
+                        }
                         Text { text: timeline.timecode(trimView.point.frame || 0); color: Style.accent; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
                         IconButton { icon: "close"; tip: qsTr("Leave Trim Mode (Shift+T)"); onClicked: Ui.trimMode = false }
                     }
@@ -1638,8 +1750,15 @@ Item {
                 id: guideLayer
                 anchors.fill: parent
                 z: 40
-                visible: !monitor.isSource && !Ui.trimMode
+                visible: !Ui.trimMode && (!monitor.isSource || session.sourcePath !== "")
                 picture: view
+                // The Source Monitor's own rulers, guides and grid, on the
+                // clip's frame, its guides kept per clip.
+                prefix: monitor.isSource ? "source" : "program"
+                readonly property var sourceMedia: monitor.isSource && session.sourcePath !== "" ? mediaPool.get(session.sourcePath) : null
+                frameWidth: monitor.isSource ? (sourceMedia && sourceMedia.mediaWidth > 0 ? sourceMedia.mediaWidth : timeline.frameWidth) : timeline.frameWidth
+                frameHeight: monitor.isSource ? (sourceMedia && sourceMedia.mediaHeight > 0 ? sourceMedia.mediaHeight : timeline.frameHeight) : timeline.frameHeight
+                storeKey: monitor.isSource ? "guides:source:" + session.sourcePath : "guides:" + timeline.activeSequence
             }
             // Platform safe zones (View menu) and the zoom block being edited
             // from a clip's zoom lane (SafeZoneOverlay.qml, ZoomOverlay.qml).
@@ -1690,6 +1809,43 @@ Item {
                 property var drawn: []
                 property int dragPoint: -1
                 property point dragAt
+                // The vertex last pressed: its handles (and the facing ones of
+                // its neighbours) show, as Illustrator shows a picked anchor's.
+                property int selectedPoint: -1
+                // Several vertices picked (Shift-click adds): a drag on any of
+                // them moves them all.
+                property var selectedPoints: []
+                onSlotChanged: { selectedPoint = -1; selectedPoints = [] }
+                // A mask value (Width, Height...) of the shown mask now.
+                function maskValue(k) {
+                    const c = clipId > 0 ? timeline.clip(clipId) : null
+                    const fx = c && fxIndex >= 0 ? c.effects[fxIndex] : null
+                    const q = fx ? fx.params.find(q => q.key === Ui.maskKey(slot, k)) : null
+                    return q ? q.value : 0
+                }
+                onSelectedPointChanged: canvas.requestPaint()
+                // The Pen while drawing: the pointer (for the segment to it),
+                // whether a press is pulling the last point's handles.
+                property point hoverAt: Qt.point(-1, -1)
+                property bool penPulling: false
+                // A handle tip `side` (0 in, 1 out) of shown vertex `i`, in
+                // this item's pixels; null when it has none to show.
+                function handleTip(i, side) {
+                    const p = (info.points || [])[i]
+                    if (!p || !info.curved || !p.in)
+                        return null
+                    const t = side === 0 ? p.in : p.out
+                    const a = toView(p.x, p.y), b = toView(t.x, t.y)
+                    return Math.hypot(b.x - a.x, b.y - a.y) < 0.5 ? null : b
+                }
+                // The handles on show: the picked vertex's both, the in of the
+                // next and the out of the one before.
+                function shownHandles() {
+                    const n = (info.points || []).length, i = selectedPoint
+                    if (i < 0 || i >= n)
+                        return []
+                    return [[i, 0], [i, 1], [(i + 1) % n, 0], [(i - 1 + n) % n, 1]]
+                }
                 // A drag on the mask (a vertex, its inside, the center, the
                 // feather or expansion handle): edits land at most once a
                 // frame, the whole drag one undo step.
@@ -1843,13 +1999,27 @@ Item {
                     const lx = c * px - sn * py + g.ax, ly = sn * px + c * py + g.ay
                     return Qt.point(lx / g.w + 0.5, ly / g.h + 0.5)
                 }
+                // Every point goes with its handles (zero for a clicked corner),
+                // so clicks draw straight sides and drags curves, as the Pen
+                // does in Illustrator.
                 function finishDrawing() {
                     if (drawn.length >= 3)
-                        timeline.setMaskPoints(clipId, program.position, drawn.map(p => ({ x: p.x, y: p.y })), 4, effect, slot)
+                        timeline.setMaskPoints(clipId, program.position,
+                                               drawn.map(p => ({ x: p.x, y: p.y, hx: p.hx || 0, hy: p.hy || 0, ix: p.ix || 0, iy: p.iy || 0 })),
+                                               4, effect, slot)
                     Ui.maskDrawClip = 0
                 }
                 Keys.onReturnPressed: finishDrawing()
+                Keys.onEnterPressed: finishDrawing()
                 Keys.onEscapePressed: Ui.maskDrawClip = 0
+                // Backspace takes the last point back while drawing.
+                Keys.onPressed: (event) => {
+                    if (drawing && (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) && drawn.length > 0) {
+                        drawn = drawn.slice(0, -1)
+                        canvas.requestPaint()
+                        event.accepted = true
+                    }
+                }
                 Canvas {
                     id: canvas
                     // 1 x 1 while hidden, as the motion path's canvas.
@@ -1875,7 +2045,42 @@ Item {
                             ctx.stroke()
                         }
                         if (o.drawing) {
-                            line(o.drawn, false)
+                            const d = o.drawn
+                            const v = (p, dx, dy) => o.toView(p.x + (dx || 0), p.y + (dy || 0))
+                            if (d.length > 0) {
+                                ctx.beginPath()
+                                const first = v(d[0])
+                                ctx.moveTo(first.x, first.y)
+                                for (let i = 1; i < d.length; ++i) {
+                                    const a = d[i - 1], b = d[i]
+                                    const c1 = v(a, a.hx, a.hy), c2 = v(b, b.ix, b.iy), e = v(b)
+                                    ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, e.x, e.y)
+                                }
+                                ctx.stroke()
+                                // The segment the next click would add, dashed.
+                                if (!o.penPulling && o.hoverAt.x >= 0) {
+                                    const last = d[d.length - 1], c1 = v(last, last.hx, last.hy), q = v(last)
+                                    ctx.setLineDash([4, 3])
+                                    ctx.beginPath()
+                                    ctx.moveTo(q.x, q.y)
+                                    ctx.bezierCurveTo(c1.x, c1.y, o.hoverAt.x, o.hoverAt.y, o.hoverAt.x, o.hoverAt.y)
+                                    ctx.stroke()
+                                    ctx.setLineDash([])
+                                }
+                                // The last point's handles while it's pulled.
+                                const last = d[d.length - 1]
+                                if (last.hx || last.hy || last.ix || last.iy) {
+                                    const q = v(last), h1 = v(last, last.hx, last.hy), h0 = v(last, last.ix, last.iy)
+                                    ctx.lineWidth = 1
+                                    ctx.beginPath()
+                                    ctx.moveTo(h0.x, h0.y); ctx.lineTo(q.x, q.y); ctx.lineTo(h1.x, h1.y)
+                                    ctx.stroke()
+                                    ctx.fillStyle = "white"
+                                    for (const h of [h0, h1]) {
+                                        ctx.beginPath(); ctx.arc(h.x, h.y, 3.5, 0, 2 * Math.PI); ctx.fill(); ctx.stroke()
+                                    }
+                                }
+                            }
                             return
                         }
                         const pts = o.viewOutline
@@ -1905,28 +2110,103 @@ Item {
                             ctx.stroke()
                             ctx.setLineDash([])
                         }
+                        // The picked vertex's curve handles: a line to each tip
+                        // and a round knob, Illustrator's look.
+                        const shown = o.shownHandles()
+                        ctx.lineWidth = 1
+                        ctx.strokeStyle = "#f5c518"
+                        ctx.fillStyle = "white"
+                        for (const [i, side] of shown) {
+                            const tip = o.handleTip(i, side)
+                            if (!tip)
+                                continue
+                            const p = o.info.points[i], a = o.toView(p.x, p.y)
+                            ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(tip.x, tip.y); ctx.stroke()
+                            ctx.beginPath(); ctx.arc(tip.x, tip.y, 3.5, 0, 2 * Math.PI); ctx.fill(); ctx.stroke()
+                        }
                     }
                 }
-                // Drawing: every click adds a point.
+                // Drawing, as Illustrator's Pen: a click puts a corner, a drag
+                // pulls the point's handles out both ways (Alt then bends the
+                // out handle alone, Shift keeps it to 45 degrees); clicking the
+                // first point closes the path, as does Enter or a double-click;
+                // Backspace takes the last point back, Esc gives up.
                 MouseArea {
+                    id: penArea
+                    objectName: "maskPenArea"
                     anchors.fill: parent
                     visible: maskOverlay.drawing
+                    hoverEnabled: true
+                    readonly property bool overFirst: {
+                        const d = maskOverlay.drawn
+                        if (d.length < 3 || maskOverlay.hoverAt.x < 0)
+                            return false
+                        const first = maskOverlay.toView(d[0].x, d[0].y)
+                        return Math.hypot(first.x - maskOverlay.hoverAt.x, first.y - maskOverlay.hoverAt.y) < 8
+                    }
                     cursorShape: Qt.CrossCursor
-                    onClicked: (event) => {
+                    property point pressAt
+                    onExited: { maskOverlay.hoverAt = Qt.point(-1, -1); canvas.requestPaint() }
+                    onPressed: (event) => {
                         maskOverlay.forceActiveFocus()
-                        const p = maskOverlay.toLayer(event.x, event.y)
-                        if (maskOverlay.drawn.length >= 3) {
-                            const first = maskOverlay.toView(maskOverlay.drawn[0].x, maskOverlay.drawn[0].y)
-                            if (Math.hypot(first.x - event.x, first.y - event.y) < 8) {
-                                maskOverlay.finishDrawing()
-                                return
-                            }
+                        maskOverlay.hoverAt = Qt.point(event.x, event.y)
+                        if (overFirst) {
+                            maskOverlay.finishDrawing()
+                            return
                         }
-                        maskOverlay.drawn = maskOverlay.drawn.concat([p])
+                        const p = maskOverlay.toLayer(event.x, event.y)
+                        maskOverlay.drawn = maskOverlay.drawn.concat([{ x: p.x, y: p.y, hx: 0, hy: 0, ix: 0, iy: 0 }])
+                        pressAt = Qt.point(event.x, event.y)
+                        maskOverlay.penPulling = true
                         canvas.showing = true
                         canvas.requestPaint()
                     }
-                    onDoubleClicked: maskOverlay.finishDrawing()
+                    onPositionChanged: (event) => {
+                        maskOverlay.hoverAt = Qt.point(event.x, event.y)
+                        if (!pressed || !maskOverlay.penPulling || maskOverlay.drawn.length === 0) {
+                            canvas.requestPaint()
+                            return
+                        }
+                        let dx = event.x - pressAt.x, dy = event.y - pressAt.y
+                        if (Math.hypot(dx, dy) < 3) {
+                            dx = 0; dy = 0
+                        } else if (event.modifiers & Qt.ShiftModifier) {
+                            const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), l = Math.hypot(dx, dy)
+                            dx = Math.cos(a) * l; dy = Math.sin(a) * l
+                        }
+                        const d = maskOverlay.drawn.slice()
+                        const last = Object.assign({}, d[d.length - 1])
+                        const tip = maskOverlay.toLayer(pressAt.x + dx, pressAt.y + dy)
+                        last.hx = tip.x - last.x
+                        last.hy = tip.y - last.y
+                        if (!(event.modifiers & Qt.AltModifier)) {
+                            last.ix = -last.hx
+                            last.iy = -last.hy
+                        }
+                        d[d.length - 1] = last
+                        maskOverlay.drawn = d
+                        canvas.requestPaint()
+                    }
+                    onReleased: maskOverlay.penPulling = false
+                    onDoubleClicked: {
+                        // The double-click's second press added a point on the last.
+                        const d = maskOverlay.drawn
+                        if (d.length >= 2) {
+                            const a = maskOverlay.toView(d[d.length - 1].x, d[d.length - 1].y), b = maskOverlay.toView(d[d.length - 2].x, d[d.length - 2].y)
+                            if (Math.hypot(a.x - b.x, a.y - b.y) < 4)
+                                maskOverlay.drawn = d.slice(0, -1)
+                        }
+                        maskOverlay.finishDrawing()
+                    }
+                }
+                // The first point grows a ring while the pointer is on it: a
+                // click there closes the path.
+                Rectangle {
+                    visible: penArea.visible && penArea.overFirst
+                    readonly property point at: maskOverlay.drawn.length > 0 ? maskOverlay.toView(maskOverlay.drawn[0].x, maskOverlay.drawn[0].y) : Qt.point(-100, -100)
+                    x: at.x - 8; y: at.y - 8; width: 16; height: 16; radius: 8
+                    color: "transparent"; border.color: "#f5c518"; border.width: 1.5
+                    z: 2
                 }
                 Repeater {
                     model: maskOverlay.drawing ? maskOverlay.drawn : []
@@ -1952,6 +2232,30 @@ Item {
                     property string what: "" // "point", "move", "feather", "expansion"
                     property point start
                     property point startCenter
+                    property var groupStart: []
+                    property int handlePoint: -1
+                    property int handleSide: 0
+                    property bool pulled: false
+                    // The handle knob under (x, y), as [vertex, side], or null.
+                    function hitHandle(x, y) {
+                        for (const [i, side] of maskOverlay.shownHandles()) {
+                            const tip = maskOverlay.handleTip(i, side)
+                            if (tip && Math.hypot(tip.x - x, tip.y - y) <= 6)
+                                return [i, side]
+                        }
+                        return null
+                    }
+                    // An ellipse becomes a path of eight points before one of
+                    // its four shown vertices is edited: shown vertex `i`
+                    // is then point 2i.
+                    function makePath(i) {
+                        const o = maskOverlay
+                        if (o.info.shape !== 1)
+                            return i
+                        const pt = o.info.points[i]
+                        timeline.moveMaskPoint(o.clipId, program.position, i, pt.x, pt.y, o.geo.w, o.geo.h, o.effect, o.slot)
+                        return i * 2
+                    }
                     function hitPoint(x, y) {
                         const pts = maskOverlay.info.points || []
                         for (let i = 0; i < pts.length; ++i) {
@@ -1965,12 +2269,56 @@ Item {
                         const o = maskOverlay
                         what = ""
                         const cmd = (event.modifiers & Qt.ControlModifier) !== 0
+                        const handle = !cmd ? hitHandle(event.x, event.y) : null
+                        if (handle) {
+                            what = "handle"
+                            o.beginDrag()
+                            handlePoint = makePath(handle[0])
+                            handleSide = handle[1]
+                            o.selectedPoint = handlePoint
+                            return
+                        }
                         const point = hitPoint(event.x, event.y)
                         if (point >= 0 && cmd) {
                             timeline.removeMaskPoint(o.clipId, program.position, point, o.effect, o.slot)
+                            o.selectedPoint = -1
+                            return
+                        }
+                        // Alt on a vertex: a click turns it corner <-> smooth,
+                        // a drag pulls new handles out of it.
+                        if (point >= 0 && (event.modifiers & Qt.AltModifier)) {
+                            what = "altPoint"
+                            o.beginDrag()
+                            handlePoint = makePath(point)
+                            start = Qt.point(event.x, event.y)
+                            pulled = false
+                            o.selectedPoint = handlePoint
+                            return
+                        }
+                        // Shift on a vertex: a click adds it to (or takes it out of)
+                        // the picked vertices, a drag scales the whole mask about
+                        // its center, as Premiere's Shift-drag does.
+                        if (point >= 0 && (event.modifiers & Qt.ShiftModifier) && o.info.shape !== 1) {
+                            what = "shiftPoint"
+                            o.beginDrag()
+                            handlePoint = point
+                            start = Qt.point(event.x, event.y)
+                            startCenter = Qt.point(o.maskValue("Width"), o.maskValue("Height"))
+                            pulled = false
+                            return
+                        }
+                        // A drag on one of several picked vertices moves them all.
+                        if (point >= 0 && o.selectedPoints.length > 1 && o.selectedPoints.indexOf(point) >= 0) {
+                            what = "points"
+                            o.beginDrag()
+                            start = Qt.point(event.x, event.y)
+                            groupStart = o.selectedPoints.map(i => ({ i: i, at: o.toView(o.info.points[i].x, o.info.points[i].y) }))
+                            o.selectedPoint = point
                             return
                         }
                         if (point >= 0) {
+                            o.selectedPoint = o.info.shape === 1 ? point * 2 : point
+                            o.selectedPoints = [o.selectedPoint]
                             what = "point"
                             o.beginDrag()
                             // An ellipse becomes eight points the first time a
@@ -1984,6 +2332,8 @@ Item {
                             o.dragAt = q
                             return
                         }
+                        o.selectedPoint = -1
+                        o.selectedPoints = []
                         const near = (item) => item.visible && Math.abs(item.x + item.width / 2 - event.x) <= 8 && Math.abs(item.y + item.height / 2 - event.y) <= 8
                         if (edgeHandles.visible && near(featherHandle)) { what = "feather"; o.beginDrag(); return }
                         if (edgeHandles.visible && near(expansionHandle)) { what = "expansion"; o.beginDrag(); return }
@@ -2017,6 +2367,41 @@ Item {
                             return
                         const clip = o.clipId, index = o.fxIndex, fx = o.effect, w = o.geo.w, h = o.geo.h, slot = o.slot
                         const key = (k) => Ui.maskKey(slot, k)
+                        if (what === "shiftPoint") {
+                            if (!pulled && Math.hypot(event.x - start.x, event.y - start.y) < 3)
+                                return
+                            pulled = true
+                            const c = o.viewCenter
+                            const factor = Math.max(0.01, Math.hypot(event.x - c.x, event.y - c.y) / Math.max(1, Math.hypot(start.x - c.x, start.y - c.y)))
+                            const width = Math.round(startCenter.x * factor * 10) / 10, height = Math.round(startCenter.y * factor * 10) / 10
+                            o.queue(() => timeline.setParams(clip, index, { [key("Width")]: width, [key("Height")]: height }, program.position, qsTr("Scale Mask")))
+                            return
+                        }
+                        if (what === "points") {
+                            const dx = event.x - start.x, dy = event.y - start.y
+                            const moves = groupStart.map(g => ({ i: g.i, p: o.toLayer(g.at.x + dx, g.at.y + dy) }))
+                            o.queue(() => { for (const m of moves) timeline.moveMaskPoint(clip, program.position, m.i, m.p.x, m.p.y, w, h, fx, slot) })
+                            return
+                        }
+                        if (what === "handle" || what === "altPoint") {
+                            if (what === "altPoint" && !pulled && Math.hypot(event.x - start.x, event.y - start.y) < 3)
+                                return
+                            pulled = true
+                            const pt = o.info.points[handlePoint] || o.info.points[0]
+                            const a = o.toView(pt.x, pt.y)
+                            let dx = event.x - a.x, dy = event.y - a.y
+                            if (event.modifiers & Qt.ShiftModifier) {
+                                const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), l = Math.hypot(dx, dy)
+                                dx = Math.cos(ang) * l; dy = Math.sin(ang) * l
+                            }
+                            const tip = o.toLayer(a.x + dx, a.y + dy)
+                            const side = what === "altPoint" ? 1 : handleSide
+                            const mode = what === "altPoint" ? 2 : (event.modifiers & Qt.AltModifier) ? 1 : 0
+                            const point = handlePoint
+                            o.queue(() => timeline.setMaskHandle(clip, program.position, point, side, tip.x, tip.y, w, h, fx, slot, mode))
+                            canvas.requestPaint()
+                            return
+                        }
                         if (what === "point") {
                             o.dragAt = Qt.point(event.x, event.y)
                             const p = o.toLayer(event.x, event.y), point = o.dragPoint
@@ -2047,6 +2432,16 @@ Item {
                         canvas.requestPaint()
                     }
                     function finish() {
+                        // An Alt-click that didn't drag: corner <-> smooth, in
+                        // the same undo step as the conversion to a path.
+                        if (what === "altPoint" && !pulled)
+                            timeline.convertMaskPoint(maskOverlay.clipId, program.position, handlePoint, maskOverlay.effect, maskOverlay.slot)
+                        // A Shift-click without a drag: the vertex in or out of the picked ones.
+                        if (what === "shiftPoint" && !pulled) {
+                            const o = maskOverlay, i = handlePoint
+                            o.selectedPoints = o.selectedPoints.indexOf(i) >= 0 ? o.selectedPoints.filter(x => x !== i) : o.selectedPoints.concat([i])
+                            o.selectedPoint = o.selectedPoints.length > 0 ? o.selectedPoints[o.selectedPoints.length - 1] : -1
+                        }
                         if (maskOverlay.dragging)
                             maskOverlay.endDrag()
                         maskOverlay.dragPoint = -1
@@ -2067,7 +2462,8 @@ Item {
                         readonly property point at: maskOverlay.dragPoint >= 0 && editMouse.what === "point" && (maskOverlay.info.shape === 1 ? index * 2 : index) === maskOverlay.dragPoint && maskOverlay.dragging
                                                     ? maskOverlay.dragAt : point ? maskOverlay.toView(point.x, point.y) : Qt.point(-100, -100)
                         x: at.x - 4.5; y: at.y - 4.5; width: 9; height: 9
-                        color: pointHover.containsMouse ? "#f5c518" : "white"
+                        // Filled when picked, as Illustrator fills a selected anchor.
+                        color: pointHover.containsMouse || maskOverlay.selectedPoint === index || maskOverlay.selectedPoints.indexOf(index) >= 0 ? "#f5c518" : "white"
                         border.color: "#f5c518"
                         border.width: 1.5
                         MouseArea {
@@ -2330,7 +2726,9 @@ Item {
                         // Snap in Program Monitor: an edge or the center onto
                         // the frame's, a guide, the grid or another clip.
                         // Ctrl (Cmd) moves freely.
-                        const to = guideLayer.snapMotion(overlay.bounds, startX + dx, startY + dy, (event.modifiers & Qt.ControlModifier) !== 0)
+                        const moved = timeline.clip(overlay.clipId)
+                        const graphic = !!moved && moved.kind !== "media" && moved.kind !== "sequence"
+                        const to = guideLayer.snapMotion(overlay.bounds, startX + dx, startY + dy, (event.modifiers & Qt.ControlModifier) !== 0, graphic)
                         overlay.set("x", (event.modifiers & Qt.ShiftModifier) && dx === 0 ? startX : to.x)
                         overlay.set("y", (event.modifiers & Qt.ShiftModifier) && dy === 0 ? startY : to.y)
                     }
@@ -2456,7 +2854,20 @@ Item {
                         height: 16
                         hoverEnabled: true
                         preventStealing: true
-                        cursorShape: Qt.CrossCursor
+                        // Premiere's curved rotate cursor: the system one hidden,
+                        // the arc drawn at the pointer, turned to face this corner.
+                        cursorShape: containsMouse || pressed ? Qt.BlankCursor : Qt.ArrowCursor
+                        Item {
+                            objectName: "rotateCursor"
+                            visible: parent.containsMouse || parent.pressed
+                            x: parent.mouseX - 11
+                            y: parent.mouseY - 11
+                            width: 22; height: 22
+                            z: 10
+                            rotation: (parent.modelData[0] ? (parent.modelData[1] ? 180 : 90) : (parent.modelData[1] ? 270 : 0)) + overlay.bounds.rotation
+                            Icon { anchors.centerIn: parent; name: "rotateCursor"; size: 22; color: "black"; scale: 1.18; opacity: 0.7 }
+                            Icon { anchors.centerIn: parent; name: "rotateCursor"; size: 22; color: "white" }
+                        }
                         property real startAngle
                         property real startRotation
                         function angle(p) {
@@ -2579,7 +2990,7 @@ Item {
             TimecodeField {
                 objectName: monitor.isSource ? "sourceTimecode" : "programTimecode"
                 player: monitor.player
-                shown: monitor.player.timecode(monitor.player.position)
+                shown: monitor.timeText(monitor.player.position)
                 font.family: Style.font
                 font.pixelSize: 15
                 renderType: Text.NativeRendering
@@ -2664,7 +3075,7 @@ Item {
                 text: {
                     const from = monitor.markIn >= 0 ? monitor.markIn : 0
                     const to = monitor.markOut >= 0 ? monitor.markOut : monitor.player.duration
-                    return monitor.player.timecode(Math.max(0, to - from))
+                    return monitor.timeText(Math.max(0, to - from))
                 }
                 color: Style.text
                 font.family: Style.font
@@ -2792,6 +3203,13 @@ Item {
         PMenuItem { objectName: "showScrollBars"; text: qsTr("Show Scroll Bars"); checkable: true; checked: prefs.monitorScrollBars !== false; onTriggered: prefs.set("monitorScrollBars", checked) }
         PMenuItem { objectName: "editOverlay"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Timecode Overlay During Edit"); checkable: true; checked: prefs.monitorEditOverlay !== false; onTriggered: prefs.set("monitorEditOverlay", checked) }
         PMenuItem { objectName: "showMarkers"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Markers"); checkable: true; checked: prefs["monitorShowMarkers_" + monitor.role] !== false; onTriggered: prefs.set("monitorShowMarkers_" + monitor.role, checked) }
+        PMenuItem { objectName: "monitorAudioUnits"; text: qsTr("Show Audio Time Units"); checkable: true; checked: monitor.audioUnits; onTriggered: prefs.set("monitorAudioUnits_" + monitor.role, checked) }
+        // Closed Captions Display: the sequence's captions over the Program picture.
+        PMenu {
+            visible: !monitor.isSource
+            title: qsTr("Closed Captions Display")
+            PMenuItem { objectName: "captionsDisplayEnable"; text: qsTr("Enable"); checkable: true; checked: timeline.showCaptions; onTriggered: timeline.showCaptions = checked }
+        }
         PMenuItem { objectName: "rulerNumbers"; text: qsTr("Time Ruler Numbers"); checkable: true; checked: prefs["monitorRulerNumbers_" + monitor.role] === true; onTriggered: prefs.set("monitorRulerNumbers_" + monitor.role, checked) }
         PMenuItem { objectName: "showTransport"; text: qsTr("Show Transport Controls"); checkable: true; checked: transportRow.visible; onTriggered: prefs.set("monitorTransport_" + monitor.role, checked) }
         PMenuItem { objectName: "beforeAfter"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Before/After Split"); checkable: true; checked: monitor.player.compare; onTriggered: { monitor.player.compareEffect = ({}); monitor.player.compare = checked } }
@@ -2840,6 +3258,12 @@ Item {
         PMenuItem { objectName: "aspectCorrection"; text: qsTr("Aspect Ratio Correction"); checkable: true; checked: prefs.monitorAspectCorrection !== false; onTriggered: prefs.set("monitorAspectCorrection", checked) }
         PMenuItem { text: qsTr("Toggle Proxies"); checkable: true; checked: monitor.player.useProxies; onTriggered: monitor.player.useProxies = checked }
         PMenuSeparator { visible: !monitor.isSource; height: visible ? implicitHeight : 0 }
+        // The Source Monitor's own rulers, guides and grid.
+        PMenuSeparator { visible: monitor.isSource; height: visible ? implicitHeight : 0 }
+        PMenuItem { objectName: "sourceRulers"; visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Rulers"); checkable: true; checked: prefs.sourceRulers === true; onTriggered: prefs.set("sourceRulers", checked) }
+        PMenuItem { objectName: "sourceGuides"; visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Guides"); checkable: true; checked: prefs.sourceGuides === true; onTriggered: prefs.set("sourceGuides", checked) }
+        PMenuItem { objectName: "sourceGrid"; visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Grid"); checkable: true; checked: prefs.sourceGrid === true; onTriggered: prefs.set("sourceGrid", checked) }
+        PMenuItem { visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Clear Guides"); onTriggered: guideLayer.clearGuides() }
         PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.rulers"; checkable: true; checked: prefs.programRulers === true }
         PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.guides"; checkable: true; checked: prefs.programGuides === true }
         PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.addGuide" }
@@ -2847,6 +3271,9 @@ Item {
         PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.clearGuides" }
         PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.grid"; checkable: true; checked: prefs.programGrid === true }
         PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.snapGuides"; checkable: true; checked: prefs.programSnapGuides === true }
+        // Snap Graphics: titles and shapes snap to the frame's edges and center
+        // and to each other as they're dragged in the Program Monitor.
+        PMenuItem { objectName: "snapGraphics"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Snap Graphics"); checkable: true; checked: prefs.programSnapGraphics !== false; onTriggered: prefs.set("programSnapGraphics", checked) }
         PMenuSeparator {}
         PMenuItem { text: qsTr("Button Editor…"); onTriggered: Ui.buttonEditorRequested(monitor.role) }
         PMenuSeparator {}

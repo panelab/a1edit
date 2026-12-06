@@ -34,25 +34,25 @@ against the perf-guard budgets. `[x]` done, `[ ]` open, `[-]` dropped (why).
 
 ## From the audit
 Timeline clips and bands
-- [ ] A1 Show Clip Keyframes lists every effect parameter
-- [ ] A2 fx badge click opens the property picker
-- [ ] A3 Drag a band segment between two keyframes
+- [x] A1 Show Clip Keyframes lists every effect parameter (per clip; wide ranges fit the values in use)
+- [x] A2 fx badge click opens the property picker
+- [x] A3 Drag a band segment between two keyframes (both move together, one undo step)
 - [x] A4 Right-click menu on band keyframes (interpolation, delete)
 - [x] A5 Band draws Bezier / ease curves and Hold steps
 - [ ] A6 Bezier handles on band keyframes
 - [x] A7 Band hover tooltip with the value
-- [ ] A8 Copy / paste band keyframes in the Timeline
+- [x] A8 Copy / paste band keyframes in the Timeline (at the playhead on the picked clip)
 - [x] A9 Clip marker context menu
 - [x] A10 Clip markers: double-click to edit, drag to move
-- [ ] A11 M with a clip selected adds a clip marker
+- [x] A11 M with a clip selected adds a clip marker (a linked pair gets one each, one undo step)
 - [x] A12 Razor Alt-click cuts one side of a linked pair
 - [ ] A13 Speed-ramp keyframe halves
 - [x] A14 Open in Source loads the timeline instance (In/Out, matching frame)
-- [ ] A15 Typed relative timecode (+15) moves / trims the selection
+- [x] A15 Typed relative timecode (+15) moves / trims the selection (keypad + or -, digits read as timecode)
 - [x] A16 Nudge Clip Selection Up / Down (Alt+Up / Down)
 - [x] A17 Select Nearest Edit Point as Ripple In / Out, Roll, Trim In / Out
 - [x] A18 Toggle Trim Type
-- [ ] A19 Momentary tools (hold the key)
+- [x] A19 Momentary tools (hold the key) (held longer than a tap: the last tool comes back on release)
 Cursors
 - [x] A20 Razor blade cursor
 - [x] A21 Zoom magnifier cursor (+ / - with Alt)
@@ -64,8 +64,8 @@ Ruler and markers
 - [x] A26 Marker menu: Go to Next / Previous Marker
 - [x] A27 Marker menu: Ripple Sequence Markers, Copy Paste Including Markers
 - [x] A28 Alt-drag a marker to give it a duration
-- [ ] A29 Marker selection on the ruler
-- [ ] A30 Marker color submenu
+- [x] A29 Marker selection on the ruler (click, Shift/Cmd-click; Delete clears them)
+- [x] A30 Marker color submenu (every picked marker, one undo step)
 - [x] A31 Cmd-click a timecode to switch to frames
 Track headers
 - [x] A32 (Panner Balance; Mute is not automated here yet) Audio track keyframes: Panner Balance, Mute
@@ -74,7 +74,7 @@ Program Monitor
 - [x] A34 Click the picture selects the topmost clip under the pointer
 - [x] A35 Side handles drive Scale Width / Height when Uniform Scale is off
 - [x] A36 Handle cursors per corner and edge
-- [ ] A37 Rotate cursor outside the corners
+- [x] A37 Rotate cursor outside the corners (curved arc, turned to each corner)
 - [x] A38 Crop handles
 - [ ] A39 Transform effect box and anchor
 - [ ] A40 Motion path spatial Bezier handles
@@ -87,13 +87,13 @@ Masks
 - [x] A46 Copy / paste a mask
 - [x] A47 Inverted toggle on the mask header
 - [-] A48 (our three methods differ from Premiere's: renaming would misname them) Track Method names as Premiere (Position, Position & Rotation, ...)
-- [ ] A49 Track Method per mask
+- [x] A49 Track Method per mask (kept with the mask, copied with it)
 - [x] A50 Rotate a mask in the monitor
-- [ ] A51 Mask vertex corner / smooth (Alt-click), tangents
-- [ ] A52 Select several vertices
+- [x] A51 Mask vertex corner / smooth (Alt-click), tangents (pen Bezier handles, Illustrator-style)
+- [x] A52 Select several vertices (Shift-click; a drag moves them all, one undo step)
 Effect Controls
 - [x] A53 Effect header right-click menu
-- [ ] A54 Cmd / Shift-click selects several effects
+- [x] A54 Cmd / Shift-click selects several effects (Delete and Copy take them all)
 - [x] A55 Stopwatch off asks before deleting keyframes
 - [ ] A56 Spatial Interpolation: Bezier
 - [ ] A57 Rove Across Time
@@ -109,44 +109,44 @@ Effects panel
 Monitors
 - [x] A66 Wrench: Show Markers
 - [x] A67 Wrench: Time Ruler Numbers
-- [ ] A68 Wrench: Show Audio Time Units
-- [ ] A69 Wrench: Closed Captions Display
+- [x] A68 Wrench: Show Audio Time Units (each monitor's wrench)
+- [x] A69 Wrench: Closed Captions Display (Program wrench > Enable)
 - [x] A70 Wrench: Display Color Management
 - [x] A71 Safe Margins in the Source Monitor
-- [ ] A72 Source: Audio Waveform display mode
+- [x] A72 Source: Audio Waveform display mode (Display Mode > Audio Waveform)
 - [x] A73 Source mini-ruler shows the media's markers (clips edited in take them)
 - [x] A74 M in the Source Monitor adds a clip marker
 - [x] A75 Drag In / Out marks on the mini-ruler
 - [x] A76 Mini-ruler markers clickable
 Trim Mode
-- [ ] A77 Drag in the Outgoing / Incoming panes trims
-- [ ] A78 Out Shift / In Shift counters
-- [ ] A79 Apply Default Transitions button
+- [x] A77 Drag in the Outgoing / Incoming panes trims (a frame per 4 pixels, one undo step)
+- [x] A78 Out Shift / In Shift counters
+- [x] A79 Apply Default Transitions button
 Audio mixers
 - [ ] A80 Clip Mixer: Write Keyframes
 - [ ] A81 Clip Mixer: Show Channel Volume
 - [ ] A82 Clip Mixer: keyframable mute
-- [ ] A83 Track Mixer: record-enable button
-- [ ] A84 Track Mixer: Show Audio Time Units
+- [x] A83 Track Mixer: record-enable button (R on each audio strip, the header's arm)
+- [x] A84 Track Mixer: Show Audio Time Units (panel menu)
 - [x] A85 Track Mixer: rename a track from the strip
 Graphics / Lumetri / Project
-- [ ] A86 Shape layer: Mask with Shape
-- [ ] A87 Type tool drag makes a paragraph text box
-- [ ] A88 Properties panel: Text / Align / Appearance for graphics
+- [x] A86 Shape layer: Mask with Shape (and Invert; inverted Mask with Text fixed too)
+- [x] A87 Type tool drag makes a paragraph text box (lines wrap at the box, flush left)
+- [x] A88 Properties panel: Text / Align / Appearance for graphics (font, size, B/I/U, text align; layer align; fill, stroke, shadow)
 - [x] A89 Lumetri Vignette: Roundness
-- [ ] A90 Lumetri Look preview with arrows
-- [ ] A91 I / O while hover-scrubbing a thumbnail
+- [x] A90 Lumetri Look preview with arrows (arrows apply the previous/next look; the Program Monitor previews it)
+- [x] A91 I / O while hover-scrubbing a thumbnail (already there, project-panel.json)
 Follow-ups
-- [ ] A92 Ruler marker menu: Add / Edit for range markers
+- [x] A92 Ruler marker menu: Add / Edit for range markers (Add Range Marker from In to Out; right-click the bar edits it)
 - [-] A93 (Premiere's gap menu has only Ripple Delete) Gap menu: Paste
-- [ ] A94 Effect Controls keyframe drag constrain
-- [ ] A95 Band keyframe drag Shift constrain
+- [x] A94 Effect Controls keyframe drag constrain (Shift snaps to the playhead, edges, marks and keys even with Snap off)
+- [x] A95 Band keyframe drag Shift constrain (in time or level, whichever went further)
 - [x] A96 Clip menu: Add Clip Marker / Clear Clip Markers
 - [x] A97 Cmd+L Link
-- [ ] A98 Shift-drag scales the whole mask
-- [ ] A99 Mask tracking wrench (Track Method)
+- [x] A98 Shift-drag scales the whole mask (about its center)
+- [x] A99 Mask tracking wrench (Track Method) (wrench menu on Mask Path)
 - [x] A100 Reorder effects by dragging in Effect Controls
-- [ ] A101 Source Monitor guides, rulers, grid
-- [ ] A102 Wrench: Snap Graphics
+- [x] A101 Source Monitor guides, rulers, grid (on the clip's frame, guides per clip)
+- [x] A102 Wrench: Snap Graphics (titles and shapes snap to the frame and other clips; on by default)
 - [x] A103 Clip marker hover tooltip
-- [ ] A104 Band keyframe glyphs for ease and hold
+- [x] A104 Band keyframe glyphs for ease and hold (Effect Controls' shapes)
