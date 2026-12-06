@@ -84,6 +84,15 @@ Transcriber::Transcriber(Timeline *timeline, QObject *parent)
     : QObject(parent)
     , m_timeline(timeline)
 {
+    // Connected before anything else, so the cached sequence transcript is
+    // dropped before any listener re-reads it.
+    const auto invalidate = [this] { m_sequenceTranscriptValid = false; };
+    connect(this, &Transcriber::changed, this, invalidate);
+    if (m_timeline) {
+        connect(m_timeline, &Timeline::changed, this, invalidate);
+        connect(m_timeline, &Timeline::stateChanged, this, invalidate);
+        connect(m_timeline, &Timeline::sequencesChanged, this, invalidate);
+    }
     m_process.setProcessChannelMode(QProcess::SeparateChannels);
     connect(&m_process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         const bool ok = code == 0 && status == QProcess::NormalExit;
@@ -620,6 +629,8 @@ QVariantList Transcriber::parseWhisper(const QByteArray &json)
 
 QVariantList Transcriber::sequenceTranscript() const
 {
+    if (m_sequenceTranscriptValid)
+        return m_sequenceTranscript;
     struct Line {
         qint64 start, end;
         QString text;
@@ -674,6 +685,8 @@ QVariantList Transcriber::sequenceTranscript() const
     for (const Line &line : lines)
         result.append(QVariantMap{{"start", line.start}, {"end", line.end}, {"text", line.text}, {"speaker", line.speaker},
                                   {"clipId", line.clipId}, {"path", line.path}, {"words", line.words}, {"segment", line.segment}});
+    m_sequenceTranscript = result;
+    m_sequenceTranscriptValid = true;
     return result;
 }
 

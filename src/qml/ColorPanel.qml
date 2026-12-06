@@ -1648,7 +1648,22 @@ Rectangle {
                         return
                     }
                     start = Qt.point(e.x, e.y); startValue = Qt.point(balance.bx, balance.by)
+                    // One drag, one undo step (as ColorDial).
+                    if (!inGesture) {
+                        inGesture = true
+                        timeline.beginGesture()
+                    }
                 }
+                property bool inGesture: false
+                function endDrag() {
+                    if (inGesture) {
+                        inGesture = false
+                        timeline.endGesture()
+                    }
+                }
+                onReleased: endDrag()
+                onCanceled: endDrag()
+                Component.onDestruction: endDrag()
                 onPositionChanged: (e) => {
                     if (!pressed || (pressedButtons & Qt.RightButton))
                         return

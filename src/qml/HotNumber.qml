@@ -13,7 +13,29 @@ Item {
     property bool editing: false
     // Several clips that differ (the Properties panel): a dash, not a number.
     property bool mixed: false
+    // false: a drag only shows the value and commits once, on release
+    // (Speed, where every step re-lays out clips).
+    property bool live: true
+    // A drag is one timeline gesture, so a scrub is one undo step (and
+    // merges into one state copy) instead of one per pointer move.
+    property bool gesture: true
     signal edited(real value)
+    signal scrubStarted()
+    signal scrubEnded()
+    property real dragValue: NaN
+    readonly property real shownValue: isNaN(dragValue) ? value : dragValue
+    function endScrub() {
+        if (!mouse.scrubbing)
+            return
+        mouse.scrubbing = false
+        if (!live && !isNaN(dragValue))
+            commit(dragValue)
+        dragValue = NaN
+        if (gesture && typeof timeline !== "undefined" && timeline)
+            timeline.endGesture()
+        scrubEnded()
+    }
+    Component.onDestruction: endScrub()
 
     implicitWidth: Math.max(40, label.implicitWidth + 4)
     implicitHeight: 20
@@ -28,7 +50,7 @@ Item {
         id: label
         visible: !hot.editing
         anchors.verticalCenter: parent.verticalCenter
-        text: hot.mixed ? "\u2014" : hot.value.toLocaleString(Qt.locale(), 'f', hot.decimals) + hot.suffix
+        text: hot.mixed && isNaN(hot.dragValue) ? "\u2014" : hot.shownValue.toLocaleString(Qt.locale(), 'f', hot.decimals) + hot.suffix
         color: hot.enabled ? Style.accent : Style.textFaint
         font.family: Style.font
         font.pixelSize: Style.body
@@ -46,6 +68,7 @@ Item {
         property real pressX
         property real startValue
         property bool dragged
+        property bool scrubbing: false
         onPressed: (event) => { pressX = event.x; startValue = hot.value; dragged = false }
         onPositionChanged: (event) => {
             if (!pressed)
@@ -53,11 +76,23 @@ Item {
             const dx = event.x - pressX
             if (!dragged && Math.abs(dx) < 2)
                 return
+            if (!dragged) {
+                scrubbing = true
+                if (hot.gesture && typeof timeline !== "undefined" && timeline)
+                    timeline.beginGesture()
+                hot.scrubStarted()
+            }
             dragged = true
             const speed = (event.modifiers & Qt.ShiftModifier) ? 10 : (event.modifiers & Qt.ControlModifier) ? 0.1 : 1
-            hot.commit(startValue + dx * hot.step * speed)
+            const v = Math.min(hot.to, Math.max(hot.from, startValue + dx * hot.step * speed))
+            if (hot.live)
+                hot.commit(v)
+            else
+                hot.dragValue = v
         }
+        onCanceled: hot.endScrub()
         onReleased: {
+            hot.endScrub()
             if (!dragged) {
                 hot.editing = true
                 field.text = hot.mixed ? "" : hot.value.toFixed(hot.decimals)

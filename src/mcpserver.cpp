@@ -304,9 +304,19 @@ void HttpTransport::respond(QTcpSocket *socket, int status, const QByteArray &bo
 
 void HttpTransport::read(QTcpSocket *socket)
 {
-    QByteArray &buffer = m_buffers[socket];
-    buffer += socket->readAll();
+    m_buffers[socket] += socket->readAll();
+    // Delivering a request runs the tool, which can pump events: the socket
+    // can disconnect (dropping its buffer) and other clients can add theirs
+    // (rehashing m_buffers). So the buffer is looked up afresh each round
+    // and never held across a delivery.
+    const QPointer<QTcpSocket> alive(socket);
     for (;;) {
+        if (!alive)
+            return;
+        const auto found = m_buffers.find(socket);
+        if (found == m_buffers.end())
+            return;
+        QByteArray &buffer = found.value();
         const qsizetype headerEnd = buffer.indexOf("\r\n\r\n");
         if (headerEnd < 0) {
             if (buffer.size() > 65536)
@@ -383,6 +393,8 @@ void HttpTransport::read(QTcpSocket *socket)
         if (pending.isEmpty()) {
             // Notifications and responses only: accepted, nothing to say.
             m_deliver(body, [](const QJsonObject &) {});
+            if (!alive)
+                return;
             respond(socket, 202, {}, "application/json", extra);
             continue;
         }

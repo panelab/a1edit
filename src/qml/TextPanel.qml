@@ -523,16 +523,23 @@ Item {
                 validator: DoubleValidator { bottom: 0.05; top: 60; decimals: 2 }
             }
             Text { text: qsTr("s"); color: Style.textDim; font.pixelSize: Style.small }
+            // Measuring mixes the whole sequence's sound: it runs on a worker,
+            // the button showing how far along it is (click to stop).
             PButton {
                 objectName: "findSilences"
                 compact: true
-                text: qsTr("Find Silences")
-                enabled: timeline.duration > 0
-                onClicked: {
-                    const ranges = transcriptTools.silences(parseFloat(silenceDb.text) || -45, parseFloat(silenceSeconds.text) || 0.5, 0.1)
-                    transcriptTools.setPreview(ranges, "silence")
-                    if (ranges.length === 0)
-                        Ui.toast(qsTr("No silences that long"))
+                readonly property bool busy: transcriptTools ? transcriptTools.silenceBusy : false
+                text: busy ? qsTr("Stop (%1%)").arg(Math.round(transcriptTools.silenceProgress * 100)) : qsTr("Find Silences")
+                enabled: busy || timeline.duration > 0
+                onClicked: busy ? transcriptTools.cancelSilences()
+                                : transcriptTools.findSilences(parseFloat(silenceDb.text) || -45, parseFloat(silenceSeconds.text) || 0.5, 0.1)
+                Connections {
+                    target: transcriptTools
+                    function onSilencesFound(ranges) {
+                        transcriptTools.setPreview(ranges, "silence")
+                        if (ranges.length === 0)
+                            Ui.toast(qsTr("No silences that long"))
+                    }
                 }
             }
             Item { Layout.fillWidth: true }

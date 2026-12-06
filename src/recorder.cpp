@@ -1,4 +1,6 @@
 #include "recorder.h"
+
+#include <QtConcurrent/QtConcurrentRun>
 #include "globalshortcut.h"
 #include "loopback.h"
 #include "recorderinput.h"
@@ -323,7 +325,11 @@ QString cropFilter(const QRectF &f)
 QStringList videoOutput(const QString &crop)
 {
     return {"-vf", crop + "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-            "-pix_fmt", "yuv420p", "-movflags", "+faststart"};
+            "-pix_fmt", "yuv420p"};
+    // No +faststart: after `q` it rewrites the whole file to move the index
+    // up front, which for a long or 4K take outlasts any stop timeout and
+    // left the recording without an index. Players and A1Edit read the
+    // index at the end just as well.
 }
 
 }
@@ -1024,7 +1030,9 @@ void Recorder::endSegment(const std::function<void()> &then)
                 ffmpeg->deleteLater();
         });
         ffmpeg->write("q");
-        QTimer::singleShot(8000, ffmpeg, [ffmpeg] {
+        // Only a last resort: finishing writes the index, which takes a
+        // while on a long take, and a kill mid-write ruins the file.
+        QTimer::singleShot(120000, ffmpeg, [ffmpeg] {
             if (ffmpeg && ffmpeg->state() != QProcess::NotRunning)
                 ffmpeg->kill();
         });
@@ -1158,25 +1166,39 @@ void Recorder::cancel()
 void Recorder::finish()
 {
     m_tickTimer.stop();
-    // Join each source's segments into one file.
+    // Join each source's segments into one file. Probing the segments and
+    // ffmpeg's concat take seconds to minutes, so they run on a worker and
+    // the rest comes back here.
     const Files final = segmentFiles(m_options, m_base, -1);
-    auto collect = [&](QString Files::*member) {
-        QStringList list;
-        // A segment stopped before anything reached it is left out.
-        for (const Files &f : m_segments)
-            if (!(f.*member).isEmpty() && QFileInfo(f.*member).size() > 0 && MediaInfo::probe(f.*member).durationUs > 0)
-                list.append(f.*member);
-        return list;
-    };
-    Files joined;
-    if (join(collect(&Files::screen), final.screen))
-        joined.screen = final.screen;
-    if (!final.webcam.isEmpty() && join(collect(&Files::webcam), final.webcam))
-        joined.webcam = final.webcam;
-    if (!final.microphone.isEmpty() && join(collect(&Files::microphone), final.microphone))
-        joined.microphone = final.microphone;
-    if (!final.system.isEmpty() && join(collect(&Files::system), final.system))
-        joined.system = final.system;
+    const QVector<Files> segments = m_segments;
+    QPointer<Recorder> self(this);
+    (void)QtConcurrent::run([self, final, segments] {
+        auto collect = [&](QString Files::*member) {
+            QStringList list;
+            // A segment stopped before anything reached it is left out.
+            for (const Files &f : segments)
+                if (!(f.*member).isEmpty() && QFileInfo(f.*member).size() > 0 && MediaInfo::probe(f.*member).durationUs > 0)
+                    list.append(f.*member);
+            return list;
+        };
+        Files joined;
+        if (join(collect(&Files::screen), final.screen))
+            joined.screen = final.screen;
+        if (!final.webcam.isEmpty() && join(collect(&Files::webcam), final.webcam))
+            joined.webcam = final.webcam;
+        if (!final.microphone.isEmpty() && join(collect(&Files::microphone), final.microphone))
+            joined.microphone = final.microphone;
+        if (!final.system.isEmpty() && join(collect(&Files::system), final.system))
+            joined.system = final.system;
+        QMetaObject::invokeMethod(qApp, [self, joined] {
+            if (self && self->m_state == "finishing")
+                self->finishJoined(joined);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Recorder::finishJoined(const Files &joined)
+{
     if (joined.screen.isEmpty()) {
         const QString error = m_error;
         cancel();

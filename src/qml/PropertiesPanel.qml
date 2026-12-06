@@ -773,6 +773,9 @@ Item {
                         to: 10000
                         decimals: 0
                         suffix: " %"
+                        // Applied once, on release: each step re-lays out the
+                        // clips (and at the media's end only repeats a warning).
+                        live: false
                         onEdited: (v) => panel.setSpeed(v)
                     }
                 }
@@ -1031,12 +1034,14 @@ Item {
         SectionTitle { text: section.title }
         Repeater {
             id: cardRepeater
-            model: section.list
+            // Keyed by count, as the shared-property groups: a scrub on a card
+            // replaces the list every step, which rebuilt every card (and
+            // dropped the HotNumber being dragged after one step).
+            model: section.list.length
             EffectCard {
-                required property var modelData
                 required property int index
                 clipId: section.clipId
-                fx: modelData
+                fx: section.list[index] || ({})
                 position: index
                 owner: section
             }
@@ -1189,8 +1194,8 @@ Item {
                 font.pixelSize: Style.small
             }
             Repeater {
-                model: card.rows
-                CardValue { required property var modelData; clipId: card.clipId; effectIndex: card.fx.index; param: modelData; width: card.width }
+                model: card.rows.length
+                CardValue { required property int index; clipId: card.clipId; effectIndex: card.fx.index; param: card.rows[index] || ({}); width: card.width }
             }
             Repeater {
                 model: card.maskSlots
