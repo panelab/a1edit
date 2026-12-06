@@ -3,6 +3,7 @@
 #include "imageseq.h"
 #include "rawsdk.h"
 
+#include <algorithm>
 #include <atomic>
 
 #include "ffmpeg.h"
@@ -319,6 +320,28 @@ MediaInfo MediaInfo::probe(const QString &path)
                  : par->color_trc == AVCOL_TRC_ARIB_STD_B67 ? QStringLiteral("HLG") : QString();
         const QString demuxer = QString::fromUtf8(format->iformat->name);
         info.isStill = demuxer.startsWith("image2") || demuxer.endsWith("_pipe") || demuxer == "ico" || stream->nb_frames == 1;
+        if (!info.isStill) {
+            // The container's own sample index (MP4, MOV, MKV with cues):
+            // no packets are read.
+            AVStream *indexed = format->streams[video];
+            const int entries = avformat_index_get_entries_count(indexed);
+            int64_t last = AV_NOPTS_VALUE, widest = 0;
+            for (int i = 0; i < entries; ++i) {
+                const AVIndexEntry *entry = avformat_index_get_entry(indexed, i);
+                if (!entry || !(entry->flags & AVINDEX_KEYFRAME) || entry->timestamp == AV_NOPTS_VALUE)
+                    continue;
+                if (last != AV_NOPTS_VALUE)
+                    widest = std::max<int64_t>(widest, entry->timestamp - last);
+                last = entry->timestamp;
+            }
+            // From the last keyframe to the end counts too (one keyframe at
+            // the start of a long recording is the worst case).
+            if (last != AV_NOPTS_VALUE && indexed->duration != AV_NOPTS_VALUE && indexed->duration > 0)
+                widest = std::max<int64_t>(widest, indexed->start_time != AV_NOPTS_VALUE ? indexed->start_time + indexed->duration - last
+                                                                                         : indexed->duration - last);
+            if (entries > 1 && widest > 0)
+                info.keyframeGapSec = widest * av_q2d(indexed->time_base);
+        }
         // Photos say their orientation in EXIF rather than a display matrix.
         int rotation = ff::displayRotation(stream);
         if (rotation == 0 && info.isStill)

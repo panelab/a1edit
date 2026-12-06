@@ -467,6 +467,7 @@ QVariantMap Settings::defaults()
         {"mediaWriteMarkersXmp", false},
         {"mediaXmpLinking", false},
         {"mediaShowIxml", false},
+        {"mediaProxyPrompt", true}, // offer proxies on importing long-GOP files
         {"mediaIncludeCaptions", true},
         {"mediaEnableProxies", false},
         {"mediaAllowDuplicates", false},

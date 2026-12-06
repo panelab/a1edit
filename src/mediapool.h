@@ -93,6 +93,8 @@ public:
     Q_INVOKABLE QVariantMap get(const QString &path) const;
     // Everything a probe of the file says, imported or not (Properties).
     Q_INVOKABLE static QVariantMap probe(const QString &path);
+    // A pooled file's longest keyframe gap in seconds (MediaInfo), 0 if unknown.
+    Q_INVOKABLE double keyframeGap(const QString &path) const;
     Q_INVOKABLE void setMarks(const QString &path, qint64 inUs, qint64 outUs);
     // Markers on the media itself: the Source Monitor's, as Premiere's
     // master clip markers. Each {us, name, comment, color}, in time order.
