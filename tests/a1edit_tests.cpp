@@ -13952,6 +13952,32 @@ private slots:
         QVERIFY(std::abs(out(0.6f) - 0.7f) < 0.03f);
     }
 
+    // Only Clip operations are keyframed and masked: a Custom Group's and
+    // the Sequence's operations refuse (with a message); clips' still do.
+    void colorLevelOperationsStatic()
+    {
+        Timeline timeline;
+        const int a = timeline.addSynthetic("bars", 0, 30, {}).first().toInt();
+        const int adjust = timeline.addColorAdjustment(a);
+        const int group = timeline.addColorGroup("G", {a});
+        const int style = timeline.addColorAdjustment(timeline.styleClipId());
+        QVERIFY(adjust >= 0 && group > 0 && style >= 0);
+        QSignalSpy messages(&timeline, &Timeline::message);
+        const int depth = timeline.historyIndex();
+        QVERIFY(!timeline.setAnimated(group, 0, "exposure", true, 0));
+        QVERIFY(!timeline.toggleKey(timeline.styleClipId(), style, "exposure", 0));
+        QCOMPARE(timeline.addColorMask(group, 0, 1, 0, 0.5, 0.5, {}), -1);
+        QCOMPARE(timeline.addColorMask(timeline.styleClipId(), style, 1, 0, 0.5, 0.5, {}), -1);
+        QCOMPARE(messages.count(), 4);
+        QVERIFY(messages.last().first().toString().contains("Clip operations"));
+        QCOMPARE(timeline.historyIndex(), depth);
+        // Their plain values still change.
+        QVERIFY(timeline.setParam(group, 0, "exposure", 0.5, 0));
+        // A clip's operation keyframes and masks as before.
+        QVERIFY(timeline.setAnimated(a, adjust, "exposure", true, 0));
+        QVERIFY(timeline.addColorMask(a, adjust, 1, 0, 0.5, 0.5, {}) >= 0);
+    }
+
     // The Clip Grid sorts by the Scene typed in the Project panel: as
     // numbers first, then letters, clips with none last.
     void colorGridSceneSort()

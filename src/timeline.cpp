@@ -6571,6 +6571,8 @@ int Timeline::addColorMask(int id, int adjustment, int kind, qint64 frame, doubl
     const Clip *clip = m_state.find(id);
     if (!clip || adjustment < 0 || adjustment >= clip->effects.size() || clip->effects[adjustment].type != "colorMode")
         return -1;
+    if (refuseLevelOperation(id, adjustment, tr("masked")))
+        return -1;
     const QVector<int> existing = effects::adjustmentMasks(clip->effects, adjustment);
     if (existing.size() >= layerfx::kMaxAdjustMasks) {
         emit message(tr("An Adjustment takes up to %1 masks.").arg(layerfx::kMaxAdjustMasks));
@@ -6776,10 +6778,28 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
     return true;
 }
 
+// Color Mode's rule: only Clip operations are keyframed, masked and
+// tracked; a Custom Group's or the Sequence's apply as they stand. Says so
+// and is true for a color operation at those levels. (Older projects'
+// keyframes and masks there still play.)
+bool Timeline::refuseLevelOperation(int id, int index, const QString &what)
+{
+    if (id != TimelineState::kStyleClip && !TimelineState::isGroupClip(id))
+        return false;
+    const Clip *clip = m_state.find(id);
+    if (!clip || index < 0 || index >= clip->effects.size()
+        || (clip->effects[index].type != "colorMode" && clip->effects[index].type != "colorStyle"))
+        return false;
+    emit message(tr("Only Clip operations can be %1. Move the operation to the Clip level first.").arg(what));
+    return true;
+}
+
 bool Timeline::setAnimated(int id, int index, const QString &key, bool animated, qint64 frame)
 {
     const Clip *clip = m_state.find(id);
     if (!clip)
+        return false;
+    if (animated && refuseLevelOperation(id, index, tr("keyframed")))
         return false;
     const double time = keyTime(*clip, frame);
     return edit(animated ? tr("Toggle Animation On") : tr("Toggle Animation Off"),
@@ -6790,6 +6810,8 @@ bool Timeline::toggleKey(int id, int index, const QString &key, qint64 frame)
 {
     const Clip *clip = m_state.find(id);
     if (!clip)
+        return false;
+    if (refuseLevelOperation(id, index, tr("keyframed")))
         return false;
     const double time = keyTime(*clip, frame);
     return edit(tr("Keyframe"), [&](TimelineState &state) { state.toggleKey(id, index, key, time); });
