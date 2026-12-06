@@ -14,6 +14,9 @@ Item {
     readonly property var ids: timeline.selection
     property var groups: []
     property var clipData: ({})
+    // One clip's masks, a card each (timeline.maskCards).
+    property var masks: []
+    property int maskClip: 0
     property string groupsKey: ""
     // Collapsed sections, by effect type.
     property var collapsed: ({})
@@ -48,6 +51,9 @@ Item {
         groupsKey = key
         groups = ids.length ? timeline.sharedProperties(ids, program.position) : []
         clipData = ids.length ? timeline.clip(ids[0], program.position) : ({})
+        const video = videoIds()
+        maskClip = video.length === 1 ? video[0] : 0
+        masks = maskClip ? timeline.maskCards(maskClip, program.position) : []
         speedInfo = speedOf(ids)
     }
     // Hidden, a new selection waits for the panel to show: its rows are
@@ -539,6 +545,120 @@ Item {
                     }
                 }
 
+                // ---- Masks: a card per mask (Premiere 26), on any effect or
+                // unassigned. Keyed by count: a drag on Feather updates the
+                // card in place rather than rebuilding it under the pointer.
+                Repeater {
+                    model: panel.mode === "clip" && panel.shownTab === "video" ? panel.masks.length : 0
+                    delegate: Column {
+                        id: maskCard
+                        required property int index
+                        readonly property var m: panel.masks[index] || ({ effect: -1, slot: 1, name: "", effectName: "" })
+                        readonly property string key: "mask:" + m.effect + ":" + m.slot
+                        readonly property bool open: panel.collapsed[key] !== true
+                        readonly property int clipId: panel.maskClip
+                        function set(suffix, v) { timeline.setParam(clipId, m.effect, Ui.maskKey(m.slot, suffix), v, program.position) }
+                        width: column.width
+                        spacing: 2
+                        Rectangle {
+                            width: parent.width
+                            height: 24
+                            color: Style.panelAlt
+                            radius: 3
+                            Text {
+                                x: 6
+                                width: parent.width - 60
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: (maskCard.open ? "▾ " : "▸ ") + maskCard.m.name + "  ·  " + maskCard.m.effectName
+                                color: Style.text
+                                font.pixelSize: Style.small
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+                            MouseArea {
+                                objectName: "propertiesMask_" + maskCard.index
+                                anchors.fill: parent
+                                onClicked: { const next = Object.assign({}, panel.collapsed); next[maskCard.key] = maskCard.open; panel.collapsed = next }
+                                onDoubleClicked: Ui.pickMask(maskCard.clipId, maskCard.m.effect, maskCard.m.slot)
+                            }
+                            IconButton {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                icon: "trash"; iconSize: 13
+                                tip: qsTr("Delete the mask")
+                                onClicked: timeline.deleteMask(maskCard.clipId, maskCard.m.effect, maskCard.m.slot)
+                            }
+                        }
+                        // Tracker: back, both ways, forward, by the mask's own method.
+                        RowLayout {
+                            visible: maskCard.open
+                            width: parent.width
+                            spacing: 4
+                            Text { Layout.preferredWidth: Math.min(130, maskCard.width * 0.45); text: qsTr("Tracker"); color: Style.textDim; font.pixelSize: Style.small }
+                            Repeater {
+                                model: [{ icon: "playBack", dir: -1, tip: qsTr("Track backward") }, { icon: "playAround", dir: 0, tip: qsTr("Track bi-directionally") },
+                                        { icon: "play", dir: 1, tip: qsTr("Track forward") }]
+                                IconButton {
+                                    required property var modelData
+                                    objectName: "propertiesMaskTrack_" + modelData.dir
+                                    icon: modelData.icon; iconSize: 12; tip: modelData.tip
+                                    enabled: !timeline.maskTracking
+                                    onClicked: {
+                                        const own = timeline.maskTrackMethod(maskCard.clipId, maskCard.m.effect, maskCard.m.slot)
+                                        timeline.trackMask(maskCard.clipId, program.position, modelData.dir, true, own >= 0 ? own : (prefs.maskTrackMethod || 0),
+                                                           maskCard.m.effect, maskCard.m.slot)
+                                    }
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: timeline.maskTracking ? qsTr("%1%").arg(Math.round(timeline.maskTrackProgress * 100)) : maskCard.m.tracked ? qsTr("Tracked") : ""
+                                color: Style.textFaint; font.pixelSize: Style.small
+                            }
+                        }
+                        Repeater {
+                            model: maskCard.open ? [{ k: "Feather", label: qsTr("Feather"), from: 0, to: 1000, suffix: "" },
+                                                    { k: "Opacity", label: qsTr("Opacity"), from: 0, to: 100, suffix: " %" },
+                                                    { k: "Expansion", label: qsTr("Expansion"), from: -1000, to: 1000, suffix: "" }] : []
+                            RowLayout {
+                                required property var modelData
+                                width: maskCard.width
+                                height: 24
+                                spacing: 8
+                                Text { Layout.preferredWidth: Math.min(130, maskCard.width * 0.45); text: modelData.label; color: Style.textDim; font.pixelSize: Style.small }
+                                HotNumber {
+                                    objectName: "propertiesMask" + modelData.k
+                                    Layout.fillWidth: true
+                                    value: maskCard.m[modelData.k.toLowerCase()] || 0
+                                    from: modelData.from; to: modelData.to; decimals: 1; suffix: modelData.suffix
+                                    onEdited: (v) => maskCard.set(modelData.k, v)
+                                }
+                            }
+                        }
+                        RowLayout {
+                            visible: maskCard.open
+                            width: parent.width
+                            height: 24
+                            spacing: 8
+                            Text { Layout.preferredWidth: Math.min(130, maskCard.width * 0.45); text: qsTr("Blend Mode"); color: Style.textDim; font.pixelSize: Style.small }
+                            PComboBox {
+                                objectName: "propertiesMaskBlend"
+                                Layout.fillWidth: true
+                                model: [qsTr("Add"), qsTr("Subtract"), qsTr("Intersect"), qsTr("Difference")]
+                                currentIndex: maskCard.m.blend || 0
+                                onActivated: (i) => maskCard.set("Blend", i)
+                            }
+                        }
+                        PCheckBox {
+                            objectName: "propertiesMaskInvert"
+                            visible: maskCard.open
+                            text: qsTr("Inverted")
+                            checked: !!maskCard.m.invert
+                            onToggled: maskCard.set("Invert", checked ? 1 : 0)
+                        }
+                    }
+                }
+
                 // Speed: the clips' own, not an effect's.
                 Rectangle {
                     width: parent.width
@@ -572,7 +692,7 @@ Item {
                     width: parent.width
                     spacing: 2
                     visible: panel.mode === "clip" && panel.shownTab === "effects"
-                    readonly property var applied: (panel.clipData.effects || []).filter(e => !e.intrinsic)
+                    readonly property var applied: (panel.clipData.effects || []).filter(e => !e.intrinsic && e.type !== "masks")
                     Text {
                         width: parent.width
                         visible: parent.applied.length === 0

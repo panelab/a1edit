@@ -5903,7 +5903,8 @@ QVariantList Timeline::sharedProperties(const QVariantList &ids, qint64 frame) c
             // hundreds of controls stay in the Color panel. Two of one kind
             // show the first, as the shared edit targets it. (Unknown types
             // drop out below; the catalog search is linear, so it waits.)
-            if (!types.contains(effect.type) && effect.type != QLatin1String("lumetri"))
+            // Unassigned masks get mask cards of their own instead.
+            if (!types.contains(effect.type) && effect.type != QLatin1String("lumetri") && effect.type != QLatin1String("masks"))
                 types.append(effect.type);
     // Crop always shows for video (Premiere 25's Properties): the first
     // change adds the Crop effect, so until then it reads as its defaults.
@@ -5966,6 +5967,43 @@ QVariantList Timeline::sharedProperties(const QVariantList &ids, qint64 frame) c
     return out;
 }
 
+namespace {
+bool takesMasks(const Effect &effect);
+}
+
+QVariantList Timeline::maskCards(int id, qint64 frame) const
+{
+    QVariantList out;
+    const Clip *clip = m_state.find(id);
+    if (!clip || !clip->video)
+        return out;
+    const double time = keyTime(*clip, qBound(clip->start, frame, clip->end() - 1));
+    for (int i = 0; i < clip->effects.size(); ++i) {
+        const Effect &fx = clip->effects[i];
+        if (fx.type == QLatin1String("colorMask") || !takesMasks(fx))
+            continue;
+        const EffectDef *def = effects::find(fx.type);
+        for (int slot = 1; slot <= effects::kMaxMasks; ++slot) {
+            const auto K = [slot](const char *suffix) { return effects::maskKey(slot, QLatin1StringView(suffix)); };
+            if (fx.param(K("Shape"), time) < 1)
+                continue;
+            const QString own = fx.strings.value(K("Name")).toString();
+            out.append(QVariantMap{{"effect", i}, {"slot", slot},
+                                   {"name", own.isEmpty() ? tr("Mask (%1)").arg(slot) : own},
+                                   {"effectName", fx.type == QLatin1String("masks") ? tr("Unassigned") : def ? def->name : fx.type},
+                                   {"unassigned", fx.type == QLatin1String("masks")},
+                                   {"shape", int(fx.param(K("Shape"), time))},
+                                   {"feather", fx.param(K("Feather"), time)},
+                                   {"opacity", fx.param(K("Opacity"), time)},
+                                   {"expansion", fx.param(K("Expansion"), time)},
+                                   {"blend", int(fx.param(K("Blend"), time))},
+                                   {"invert", fx.param(K("Invert"), time) >= 0.5},
+                                   {"tracked", fx.params.value(K("X")).animated()}});
+        }
+    }
+    return out;
+}
+
 QString Timeline::propertiesKey(const QVariantList &ids, qint64 frame) const
 {
     if (ids.isEmpty())
@@ -5989,6 +6027,15 @@ QString Timeline::propertiesKey(const QVariantList &ids, qint64 frame) const
         }
         map.insert("effects", effects);
         bytes += QJsonDocument(QJsonObject::fromVariantMap(map)).toJson(QJsonDocument::Compact);
+    }
+    // One video clip (its linked audio aside): its mask cards.
+    {
+        int video = 0, count = 0;
+        for (const QVariant &v : ids)
+            if (const Clip *c = m_state.find(v.toInt()); c && c->video && ++count == 1)
+                video = c->id;
+        if (count == 1)
+            bytes += QJsonDocument(QJsonArray::fromVariantList(maskCards(video, frame))).toJson(QJsonDocument::Compact);
     }
     return QString::number(quint64(qHash(bytes, 0)), 16) + u'-' + QString::number(bytes.size());
 }
