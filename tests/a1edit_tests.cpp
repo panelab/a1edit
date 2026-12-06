@@ -17297,6 +17297,57 @@ private slots:
         QVERIFY2(folders.size() <= 14, qPrintable(QStringList(folders.values()).join(", ")));
     }
 
+    // Motion Tile's Copies: the layer again behind itself, each copy where
+    // the clip's Motion had it Copy Delay frames earlier, offset and fading.
+    void motionTileCopies()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        const int id = state.placeSynthetic("matte", 0, 0, -1, 60).first();
+        Clip *clip = state.find(id);
+        clip->effect("motion")->params["scale"] = Param{20, {}};
+        Param &x = clip->effect("motion")->params["x"];
+        x.setKey(clip->in, -600, 0);
+        x.setKey(clip->in + 40, 600, 0);
+        Effect tile = effects::make("motionTile");
+        tile.params["copies"].value = 3;
+        tile.params["copyDelay"].value = 5;
+        tile.params["copyY"].value = 10;
+        clip->effects.append(tile);
+        Compositor compositor(RenderOptions{false});
+        const FrameLayers frame = compositor.layers(state, 20, 1.0);
+        QCOMPARE(frame.layers.size(), 4);
+        const double cx = state.width / 2.0;
+        // Back to front: 15, 10 and 5 frames late, then the clip itself.
+        for (int i = 0; i < 4; ++i) {
+            const int late = (3 - i) * 5;
+            const double expected = cx + clip->effect("motion")->param("x", clip->in + 20 - late);
+            QVERIFY2(std::abs(frame.layers[i].center.x() - expected) < 0.5,
+                     qPrintable(QString("%1: %2 vs %3").arg(i).arg(frame.layers[i].center.x()).arg(expected)));
+            QVERIFY(std::abs(frame.layers[i].center.y() - (state.height / 2.0 + (3 - i) * 10 * 0.2)) < 0.01);
+        }
+        QVERIFY(frame.layers[0].opacity < frame.layers[1].opacity && frame.layers[2].opacity < frame.layers[3].opacity);
+        QCOMPARE(frame.layers[3].opacity, 1.0);
+        // Off by default: no copies, so old projects render as before.
+        clip->effects.last().params["copies"].value = 0;
+        QCOMPARE(compositor.layers(state, 20, 1.0).layers.size(), 1);
+        QVERIFY(!modernfx::surprise("motionTile", 3).contains("copies"));
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            for (const int n : {0, 16}) {
+                clip->effects.last().params["copies"].value = n;
+                QElapsedTimer timer;
+                timer.start();
+                for (int i = 0; i < 200; ++i)
+                    compositor.layers(state, 20, 1.0);
+                const double layersMs = timer.nsecsElapsed() / 2e8;
+                const FrameLayers built = compositor.layers(state, 20, 1.0);
+                timer.restart();
+                for (int i = 0; i < 5; ++i)
+                    Compositor::flatten(built, QSize(1920, 1080));
+                qInfo("%d copies: %.3f ms to build the frame, %.1f ms to draw it at 1080p on the CPU", n, layersMs, timer.nsecsElapsed() / 5e6);
+            }
+        }
+    }
+
     void spacerAndAutoAlign()
     {
         Effect a = effects::make("shape"), b = effects::make("shape"), spacer = effects::make("spacer");

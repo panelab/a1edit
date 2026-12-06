@@ -2431,6 +2431,28 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
             // shape the layer here; the cursor, zoom and keystrokes follow below.
             const int screenFirst = int(out->layers.size());
             screenfx::beforeLayer(*state, clip, time, frame, QSizeF(W, H), scale, m_options.backgroundJobs, layer, &out->layers);
+            // Motion Tile's Copies (Clone To Transform): the layer again,
+            // each copy where Motion, Transform and the Behaviors had it
+            // Copy Delay frames earlier than the one in front of it, moved
+            // by the offset and fading, behind the layer.
+            if (const Effect *tile = clip.effect("motionTile"); tile && tile->enabled && layer.opacity > 0.001) {
+                const int copies = std::clamp(int(tile->param("copies", time)), 0, 16);
+                const double delay = tile->param("copyDelay", time);
+                const QPointF step(tile->param("copyX", time), tile->param("copyY", time));
+                const double keep = 1 - std::clamp(tile->param("copyFade", time) / 100, 0.0, 1.0);
+                for (int i = copies; i >= 1; --i) {
+                    Layer copy = layer;
+                    const Layer::Sample change = motionblur::poseChange(*state, clip, shownFrame, time, -i * delay);
+                    copy.center += change.offset + step * i * motionScale;
+                    copy.size = QSizeF(layer.size.width() * change.scaleX, layer.size.height() * change.scaleY);
+                    copy.rotation += change.rotation;
+                    copy.anchor += change.anchorOffset;
+                    copy.opacity *= std::pow(keep, i);
+                    copy.motionSamples.clear();
+                    if (copy.opacity > 0.001 && !copy.size.isEmpty())
+                        out->layers.append(copy);
+                }
+            }
             bool shadowOnly = false;
             if (const Effect *shadow = clip.effect("dropShadow"); shadow && shadow->enabled && layer.opacity > 0.001
                 && layer.kind != Layer::Solid) {
