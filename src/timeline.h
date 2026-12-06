@@ -1599,6 +1599,31 @@ private:
     mutable QVariantList m_selectionList; // selection(), in clip order
     // Bumped by any signal that may change what the panels show.
     quint64 m_revision = 0;
+    // Answers QML bindings ask again on every graphic change (roll distance,
+    // style matches, template fields), kept until the next change.
+    mutable QHash<QString, QVariant> m_memo;
+    mutable quint64 m_memoRevision = ~0ull;
+    template <typename F>
+    QVariant memo(const QString &key, F make) const
+    {
+        if (m_memoRevision != m_revision) {
+            m_memo.clear();
+            m_memoRevision = m_revision;
+        }
+        if (const auto it = m_memo.constFind(key); it != m_memo.constEnd())
+            return *it;
+        const QVariant value = make();
+        m_memo.insert(key, value);
+        return value;
+    }
+    double rollDistanceOf(const Clip &clip) const;
+    bool textStyleMatchesNow(int id, int index) const;
+    QVariantList templateFieldsNow(int id) const;
+    static QVariantMap readDataTableNow(const QString &path);
+    // textStyles() rebuilt only when the styles or their use changed.
+    mutable QVariantList m_textStylesList;
+    mutable size_t m_textStylesPrint = 0;
+    mutable bool m_textStylesKnown = false;
     mutable qint64 m_shownDuration = 0;
     mutable quint64 m_durationRevision = ~quint64(0);
     bool anyAnimated(const QVariantList &ids) const;
