@@ -8,6 +8,7 @@
  {"click": "Ui.transitionClipboard.at"},
  {"wait": 300},
  {"check": "Math.abs(program.position - Ui.transitionClipboard.r.end) <= 2", "note": "dragging it to the bottom scrolls to the end of the roll"},
+ {"check": "(b => b.share > 0 && Math.abs(b.thumbHeight - Math.max(16, b.height * b.share)) < 0.5)(Ui.transitionClipboard.find(programPanel, 'rollDocumentBar'))", "note": "the thumb shows how much of the roll is in view, measured once the pointer reached the bar"},
  {"eval": "timeline.selectIds([]); true"},
  {"wait": 200},
  {"check": "Ui.transitionClipboard.find(programPanel, 'rollDocumentBar') === null", "note": "gone when the roll isn't selected"},

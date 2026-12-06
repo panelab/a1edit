@@ -1370,6 +1370,40 @@ Item {
                 function finish() {
                     clipId = 0
                     textLayer = null
+                    if (emojiLoader.item)
+                        emojiLoader.item.close()
+                }
+                // The emoji picker, made on first use: it puts the emoji at
+                // the caret, over any selection, and gives the box focus back.
+                function openEmoji() {
+                    if (clipId === 0)
+                        return
+                    emojiLoader.active = true
+                    const p = emojiLoader.item
+                    const at = textBox.mapToItem(textEditor, textBox.width + 6, 0)
+                    p.x = Math.max(0, Math.min(textEditor.width - p.width, at.x))
+                    p.y = Math.max(0, Math.min(textEditor.height - p.height, at.y))
+                    p.open()
+                }
+                function insertEmoji(emoji) {
+                    if (clipId === 0)
+                        return
+                    const a = Math.min(editor.selectionStart, editor.selectionEnd), b = Math.max(editor.selectionStart, editor.selectionEnd)
+                    if (b > a)
+                        editor.remove(a, b)
+                    editor.insert(a, emoji)
+                    editor.cursorPosition = a + emoji.length
+                    editor.forceActiveFocus()
+                }
+                readonly property var emojiPicker: emojiLoader.item
+                Loader {
+                    id: emojiLoader
+                    active: false
+                    sourceComponent: EmojiPicker {
+                        objectName: "emojiPicker"
+                        onPicked: (emoji) => textEditor.insertEmoji(emoji)
+                        onClosed: if (textEditor.clipId !== 0) editor.forceActiveFocus()
+                    }
                 }
                 function refresh() {
                     if (clipId === 0)
@@ -1408,6 +1442,26 @@ Item {
                         border.color: Style.accent
                         border.width: 1
                     }
+                    // Emoji, on the box's top-right corner (or Ctrl+.).
+                    Rectangle {
+                        objectName: "emojiButton"
+                        width: 20; height: 20; radius: 4
+                        x: parent.width + 3
+                        y: 0
+                        rotation: -textBox.rotation
+                        visible: textEditor.clipId !== 0
+                        color: emojiArea.containsMouse ? Style.hover : Style.panel
+                        border.color: Style.fieldBorder
+                        Text { anchors.centerIn: parent; text: "🙂"; font.pixelSize: 12 }
+                        MouseArea {
+                            id: emojiArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onPressed: (event) => event.accepted = true
+                            onClicked: textEditor.openEmoji()
+                        }
+                        PTip { visible: emojiArea.containsMouse; text: qsTr("Emoji (Ctrl+.)") }
+                    }
                     TextEdit {
                         id: editor
                         property bool loading: false
@@ -1445,11 +1499,17 @@ Item {
                         Keys.onShortcutOverride: (event) => {
                             // Typing keys stay in the box rather than firing shortcuts.
                             if (!(event.modifiers & Qt.ControlModifier) || event.key === Qt.Key_A || event.key === Qt.Key_C
-                                    || event.key === Qt.Key_V || event.key === Qt.Key_X)
+                                    || event.key === Qt.Key_V || event.key === Qt.Key_X || event.key === Qt.Key_Period)
                                 event.accepted = true
                         }
                         Keys.onEscapePressed: textEditor.finish()
                         Keys.onPressed: (event) => {
+                            // Ctrl+. opens the emoji picker, as Windows' Win+.
+                            if (event.key === Qt.Key_Period && (event.modifiers & Qt.ControlModifier)) {
+                                textEditor.openEmoji()
+                                event.accepted = true
+                                return
+                            }
                             // Ctrl+Enter finishes; Enter makes a new line.
                             if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && (event.modifiers & Qt.ControlModifier)) {
                                 textEditor.finish()
@@ -1809,16 +1869,16 @@ Item {
                 property var range: ({})
                 // The thumb's share of the bar: measured (a text layout) when
                 // the pointer reaches the bar, -1 until then.
-                property real view: -1
+                property real share: -1
                 function update() {
                     const ids = monitor.isSource ? [] : timeline.selection.filter(id => timeline.clipKind(id) === "title")
                     clipId = ids.length === 1 ? ids[0] : 0
                     range = clipId ? timeline.rollRange(clipId) : ({})
-                    view = -1
+                    share = -1
                 }
                 function measure() {
-                    if (view < 0 && clipId)
-                        view = timeline.rollRange(clipId, true).view || 1
+                    if (share < 0 && clipId)
+                        share = timeline.rollRange(clipId, true).view || 1
                 }
                 Connections { target: monitor.isSource ? null : timeline; function onSelectionChanged() { rollBar.update() } function onChanged() { rollBar.update() } }
                 Component.onCompleted: update()
@@ -1830,7 +1890,7 @@ Item {
                 height: Math.max(40, view.frameRect.height - 8)
                 z: 44
                 readonly property real fraction: range.start !== undefined ? Math.max(0, Math.min(1, (program.position - range.start) / Math.max(1, range.end - range.start))) : 0
-                readonly property real thumbHeight: view > 0 ? Math.max(16, height * view) : 24
+                readonly property real thumbHeight: share > 0 ? Math.max(16, height * share) : 24
                 function seekTo(y) {
                     const thumb = thumbHeight
                     const f = Math.max(0, Math.min(1, (y - thumb / 2) / Math.max(1, height - thumb)))
