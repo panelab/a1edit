@@ -385,6 +385,7 @@ QStringList processFiles(const TimelineState &current, const QStringList &paths,
         track = int(state.tracks.size()) - 1;
     }
     state.tracks[track].locked = false;
+    state.tracks[track].frozen.clear(); // a frozen track isn't editable either: nothing would be processed
     QStringList made;
     const double total = double(paths.size()) * double(std::max<qsizetype>(1, steps.size()));
     for (qsizetype i = 0; i < paths.size(); ++i) {
@@ -1255,6 +1256,7 @@ QVariantList ClipOps::duplicateToNewTrack(const QVariantList &ids)
             Track track = next.tracks[it.key()];
             track.solo = false;
             track.locked = false;
+            track.frozen.clear(); // the copy plays its clips, not the original's frozen render
             if (!track.name.isEmpty())
                 track.name = tr("%1 Copy").arg(track.name);
             next.tracks.append(track);
@@ -1417,8 +1419,12 @@ bool ClipOps::freezeTrackLater(int track, const QString &folder)
     m_cancel = std::make_shared<std::atomic_bool>(false);
     emit busyChanged();
     emit progressChanged();
+    // The sequence and its track layout as they were, so a tab switch or
+    // added/removed tracks while it rendered can't freeze another track.
+    const int sequence = m_timeline->activeSequence();
+    const int trackCount = int(state.tracks.size());
     auto *watcher = new QFutureWatcher<QString>(this);
-    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, track, name] {
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, track, name, sequence, trackCount] {
         const QString path = watcher->result();
         watcher->deleteLater();
         const bool cancelled = m_cancel && *m_cancel;
@@ -1432,6 +1438,11 @@ bool ClipOps::freezeTrackLater(int track, const QString &folder)
             if (!cancelled)
                 emit message(tr("Couldn't freeze the track."));
             emit audioProcessed(name, cancelled ? -1 : 0);
+            return;
+        }
+        if (m_timeline->activeSequence() != sequence || m_timeline->state().tracks.size() != trackCount) {
+            emit message(tr("The tracks changed while freezing; freeze again."));
+            emit audioProcessed(name, 0);
             return;
         }
         const bool done = m_timeline->editWith(tr("Freeze Track"), [&](TimelineState &next) {

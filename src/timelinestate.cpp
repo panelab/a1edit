@@ -342,7 +342,13 @@ TimelineState TimelineState::makeDefault(int videoTracks, int audioTracks)
 }
 
 qint64 TimelineState::framesToUs(qint64 frames) const { return frames * 1'000'000 * fpsDen / fpsNum; }
-qint64 TimelineState::usToFrames(qint64 us) const { return us * fpsNum / (qint64(1'000'000) * fpsDen); }
+// framesToUs truncates to whole microseconds (under 1 µs short); a
+// microsecond added back here makes every frame -> µs -> frame round trip
+// land on the same frame (at 29.97, frame 1 came back as frame 0).
+qint64 TimelineState::usToFrames(qint64 us) const
+{
+    return (us >= 0 ? us + 1 : us) * fpsNum / (qint64(1'000'000) * fpsDen);
+}
 double TimelineState::usToFramesF(double us) const { return us * fpsNum / (1e6 * fpsDen); }
 int TimelineState::sampleRate() const
 {

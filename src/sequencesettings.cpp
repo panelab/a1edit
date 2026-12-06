@@ -135,15 +135,18 @@ QVariantMap preset(const QString &family, const Format &f, const QString &mode)
     const QString fieldsText = f.fields == "upper" ? QObject::tr("Upper field first") : f.fields == "lower"
                                    ? QObject::tr("Lower field first") : QObject::tr("No fields (Progressive Scan)");
     const QString parText = std::abs(f.par - 1) < 0.001 ? QObject::tr("Square Pixels (1.0)") : QString::number(f.par, 'f', 4);
+    // The "32kHz" DV presets are 32 kHz (every preset said 48000).
+    const int audioRate = f.name.contains(QLatin1String("32kHz")) ? 32000 : 48000;
     QString description = f.note.isEmpty() ? QString() : f.note + "\n\n";
     description += QObject::tr("General\n  Editing mode: %1\n  Timebase: %2 fps\n\nVideo Settings\n  Frame size: %3h %4v (%5)\n"
                                "  Frame rate: %2 frames/second\n  Pixel Aspect Ratio: %6\n  Fields: %7\n\n"
-                               "Audio Settings\n  Sample rate: 48000 samples/second")
+                               "Audio Settings\n  Sample rate: %8 samples/second")
                        .arg(mode, rateText).arg(f.width).arg(f.height)
-                       .arg(QString::number(double(f.width) * f.par / f.height, 'f', 4)).arg(parText, fieldsText);
+                       .arg(QString::number(double(f.width) * f.par / f.height, 'f', 4)).arg(parText, fieldsText)
+                       .arg(audioRate);
     return {{"family", family},  {"name", f.name},     {"description", description}, {"width", f.width},
             {"height", f.height}, {"fpsNum", f.num},   {"fpsDen", f.den},           {"pixelAspect", f.par},
-            {"fieldOrder", f.fields}, {"editingMode", mode}, {"audioRate", 48000}};
+            {"fieldOrder", f.fields}, {"editingMode", mode}, {"audioRate", audioRate}};
 }
 
 }

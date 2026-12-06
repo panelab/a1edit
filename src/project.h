@@ -198,6 +198,7 @@ private:
     QTimer m_versionTimer;
     quint64 m_mediaEdits = 0; // counts changes outside the undo stack
     bool m_autosavePending = false; // an auto-save waits for the write in flight
+    QJsonObject m_unknownExtra; // top-level keys no section reads, kept for saving
     // Versions wait while I'm working (typing, dragging, playing) and are
     // written once things go quiet, or anyway when a whole further interval
     // has passed waiting.

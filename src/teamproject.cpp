@@ -329,8 +329,12 @@ void TeamProject::refresh()
         latest = std::max(latest, QFileInfo(file).completeBaseName().toInt());
     QVariantMap locks;
     for (const QFileInfo &file : QDir(QDir(m_folder).filePath("locks")).entryInfoList({"seq-*.json"}, QDir::Files)) {
-        const QJsonObject o = readJson(file.absoluteFilePath());
-        locks.insert(file.completeBaseName().mid(4), o.toVariantMap());
+        QVariantMap o = readJson(file.absoluteFilePath()).toVariantMap();
+        // Being written or unreadable: still a lock (it was read as none,
+        // so a teammate's locked sequence could be shared over).
+        if (o.value("author").toString().isEmpty())
+            o.insert("author", tr("someone"));
+        locks.insert(file.completeBaseName().mid(4), o);
     }
     const bool newVersions = latest != m_latest || m_versions.isEmpty();
     const bool changed = newVersions || locks != m_locks;
@@ -419,6 +423,12 @@ bool TeamProject::join(const QString &teamFolder, const QString &localPath)
     }
     const QString file = versionFile(folder, latest);
     QJsonObject json = localize(readJson(file), QFileInfo(file).absolutePath());
+    // A version that doesn't read as a project (partial, corrupt) must not
+    // be written over whatever is at the local path.
+    if (json.value("app").toString() != QLatin1String("a1edit") || !json.contains("sequences")) {
+        emit message(tr("Version %1 of the team project can't be read; nothing was written.").arg(latest));
+        return false;
+    }
     const QString target = Project::isProjectFile(localPath) ? localPath : localPath + ".a1edit";
     QDir().mkpath(QFileInfo(target).absolutePath());
     json.insert("team", QJsonObject{{"folder", QFileInfo(folder).absoluteFilePath()}, {"base", latest}});
