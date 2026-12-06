@@ -1241,18 +1241,18 @@ Camera raw formats, still and legacy formats, and platform or GPU work.
 - [x] 933. **Photoshop PSD** import (flattened)
 - [x] 934. PSD import as layers, as a sequence, or merged (Import Layered File dialog)
 - [ ] 935. **Illustrator AI and EPS** import, rasterized at import size
-- [ ] 936. **HEIF/HEIC** in the folder import and media browser lists (the Import dialog already lists .heic)
-- [ ] 937. **AVIF** stills
-- [ ] 938. **JPEG XL** stills
-- [ ] 939. 16-bit PNG decoded at full depth
-- [ ] 940. Targa (.tga) and ICO import
-- [ ] 941. DV and HDV (.dv, .m2t) streams
-- [ ] 942. DVD VOB import
+- [x] 936. **HEIF/HEIC** in the folder import and media browser lists (the Import dialog already lists .heic) — HEIF/HEIC in the folder import, Media Browser, Import dialog and watch folders lists (decoded where the system libav reads HEIF)
+- [x] 937. **AVIF** stills — AVIF stills (libdav1d), in every import list
+- [x] 938. **JPEG XL** stills — JPEG XL stills (libjxl), in every import list
+- [~] 939. 16-bit PNG decoded at full depth — 16-bit PNG imports and decodes, but frames reach the compositor at 8 bits a channel: VideoFrame has no 16-bit RGB format yet
+- [x] 940. Targa (.tga) and ICO import — Targa and ICO: single-file image2 stills decode now (the probe's queued packet is read before any seek), ICO counts as a still
+- [x] 941. DV and HDV (.dv, .m2t) streams — .dv and .m2t listed and imported (libav DV and MPEG-TS)
+- [x] 942. DVD VOB import — .vob listed and imported (MPEG-2 PS)
 - [ ] 943. XDCAM and P2 card structures read as clips with spanned files joined
 - [ ] 944. Sony XAVC S, XAVC HS and XAVC-I card structures
-- [ ] 945. WMA audio
-- [ ] 946. Broadcast WAV (BWF) timecode read from the bext chunk
-- [ ] 947. Core Audio Format (.caf) import
+- [x] 945. WMA audio — WMA listed and imported
+- [x] 946. Broadcast WAV (BWF) timecode read from the bext chunk — the bext time reference becomes the clip's start timecode (at the indeterminate media rate)
+- [x] 947. Core Audio Format (.caf) import — CAF listed and imported
 
 ### P10.3 Hardware and platform
 

@@ -104,6 +104,7 @@ Item {
         nameFilters: ["*.mp4", "*.mov", "*.mkv", "*.webm", "*.avi", "*.mxf", "*.m4v", "*.mts", "*.m2ts", "*.mpg", "*.wmv",
                       "*.wav", "*.mp3", "*.aac", "*.m4a", "*.flac", "*.ogg", "*.opus", "*.aif", "*.aiff",
                       "*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp", "*.gif", "*.webp", "*.a1edit",
+                      "*.heic", "*.heif", "*.avif", "*.jxl", "*.tga", "*.ico", "*.psd", "*.dv", "*.m2t", "*.vob", "*.wma", "*.caf", "*.bwf",
                       "*.MP4", "*.MOV", "*.MKV", "*.WAV", "*.MP3", "*.PNG", "*.JPG", "*.JPEG"]
         caseSensitive: false
     }
