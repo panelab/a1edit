@@ -1,5 +1,6 @@
 #include "recorder.h"
 #include "globalshortcut.h"
+#include "recorderinput.h"
 
 #include "effects.h"
 #include "mediainfo.h"
@@ -8,6 +9,11 @@
 #include "timelinestate.h"
 
 #include <QCoreApplication>
+#include <QCursor>
+#include <QGuiApplication>
+#include <QPermissions>
+#include <QScreen>
+#include <qpa/qplatformscreen.h>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -16,6 +22,7 @@
 #include <QJsonObject>
 #include <QLocalSocket>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QSocketNotifier>
 #include <QStandardPaths>
 #include <QTemporaryFile>
@@ -34,6 +41,9 @@
 #include <csignal>
 #include <fcntl.h>
 #include <unistd.h>
+#endif
+#ifdef Q_OS_MACOS
+#include <CoreGraphics/CoreGraphics.h>
 #endif
 #ifdef Q_OS_LINUX
 #include <linux/input.h>
@@ -117,11 +127,29 @@ Recorder::~Recorder()
 
 bool Recorder::available() const
 {
+    if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
+        return false;
+    if (defaultBackend() != "portal")
+        return true;
 #ifdef A1EDIT_PORTAL
-    return !QStandardPaths::findExecutable("gst-launch-1.0").isEmpty() && !QStandardPaths::findExecutable("ffmpeg").isEmpty();
+    return !QStandardPaths::findExecutable("gst-launch-1.0").isEmpty();
 #else
     return false;
 #endif
+}
+
+bool Recorder::systemAudioAvailable() const
+{
+    const QString b = defaultBackend();
+    return b == "portal" || b == "x11";
+}
+
+QStringList Recorder::screenNames() const
+{
+    QStringList names;
+    for (const QScreen *screen : QGuiApplication::screens())
+        names.append(QString("%1 (%2×%3)").arg(screen->name()).arg(screen->size().width()).arg(screen->size().height()));
+    return names;
 }
 
 bool Recorder::inputEvents() const
@@ -134,7 +162,14 @@ bool Recorder::inputEvents() const
     return false;
 }
 
-bool Recorder::webcamPresent() const { return QFileInfo::exists(m_options.webcamDevice); }
+bool Recorder::webcamPresent() const
+{
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    return true; // found when a take starts
+#else
+    return QFileInfo::exists(m_options.webcamDevice);
+#endif
+}
 
 double Recorder::elapsed() const { return recordingSeconds(); }
 
@@ -220,15 +255,33 @@ QStringList Recorder::gstArguments(const Options &o, unsigned node, const Files 
     return QStringList{"-e", "-q"} + QProcess::splitCommand(line);
 }
 
+namespace {
+
+// The crop to an area given in fractions of the picture, as an ffmpeg
+// filter (empty for all of it).
+QString cropFilter(const QRectF &f)
+{
+    if (f.isEmpty() || f == QRectF(0, 0, 1, 1))
+        return {};
+    return QString("crop=trunc(iw*%1/2)*2:trunc(ih*%2/2)*2:trunc(iw*%3):trunc(ih*%4),")
+        .arg(f.width(), 0, 'g', 6).arg(f.height(), 0, 'g', 6).arg(f.x(), 0, 'g', 6).arg(f.y(), 0, 'g', 6);
+}
+
+// H.264 wants even sizes; a window can be any size.
+QStringList videoOutput(const QString &crop)
+{
+    return {"-vf", crop + "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart"};
+}
+
+}
+
 QStringList Recorder::ffmpegArguments(const Options &o, const Files &files)
 {
-    Q_UNUSED(o);
     QStringList args{"-y", "-hide_banner", "-loglevel", "error", "-f", "matroska", "-i", "pipe:0"};
-    // H.264 wants even sizes; a window can be any size.
-    const QStringList video{"-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-                            "-pix_fmt", "yuv420p", "-movflags", "+faststart"};
+    const QStringList video = videoOutput({});
     const QStringList audio{"-c:a", "aac", "-b:a", "192k"};
-    args << "-map" << "0:v:0" << video << files.screen;
+    args << "-map" << "0:v:0" << videoOutput(cropFilter(o.area)) << files.screen;
     if (!files.webcam.isEmpty())
         args << "-map" << "0:v:1" << video << files.webcam;
     int a = 0;
@@ -237,6 +290,116 @@ QStringList Recorder::ffmpegArguments(const Options &o, const Files &files)
     if (!files.system.isEmpty())
         args << "-map" << QString("0:a:%1").arg(a++) << audio << files.system;
     return args;
+}
+
+QStringList Recorder::nativeArguments(const Options &o, const Files &files)
+{
+    // stdin stays open: a "q" on it ends the take with every file finished.
+    QStringList args{"-y", "-hide_banner", "-loglevel", "error"};
+    const QString fps = QString::number(qMax(1, o.fps));
+    const QRect r = o.captureRect;
+    const QString size = QString("%1x%2").arg(r.width()).arg(r.height());
+    const QString cursor = o.hideCursor ? "0" : "1";
+    int inputs = 0;
+    // Live inputs get room to queue while the encoder catches up.
+    auto input = [&](const QStringList &in) {
+        args << "-thread_queue_size" << "1024" << in;
+        return inputs++;
+    };
+    QString crop; // where the grabber can't read just the area
+    int screen = -1, cam = -1, mic = -1, sys = -1;
+    if (o.testSource) {
+        screen = input({"-f", "lavfi", "-i", QString("testsrc2=size=%1:rate=%2").arg(size, fps)});
+    } else if (o.backend == "x11") {
+        screen = input({"-f", "x11grab", "-framerate", fps, "-draw_mouse", cursor, "-video_size", size, "-i",
+                        QString("%1+%2,%3").arg(o.display.isEmpty() ? QString(":0") : o.display).arg(r.x()).arg(r.y())});
+    } else if (o.backend == "windows") {
+        screen = input({"-f", "gdigrab", "-framerate", fps, "-draw_mouse", cursor, "-offset_x", QString::number(r.x()),
+                        "-offset_y", QString::number(r.y()), "-video_size", size, "-i", "desktop"});
+    } else if (o.backend == "macos") {
+        // avfoundation reads whole screens.
+        screen = input({"-f", "avfoundation", "-capture_cursor", cursor, "-capture_mouse_clicks", "0", "-framerate", fps,
+                        "-pixel_format", "uyvy422", "-i", QString("Capture screen %1:none").arg(qMax(0, o.screen))});
+        crop = cropFilter(o.area);
+    }
+    if (!files.webcam.isEmpty()) {
+        if (o.testSource)
+            cam = input({"-f", "lavfi", "-i", QString("testsrc=size=320x240:rate=%1").arg(fps)});
+        else if (o.backend == "x11")
+            cam = input({"-f", "v4l2", "-i", o.webcamDevice});
+        else if (o.backend == "windows")
+            cam = input({"-f", "dshow", "-i", "video=" + o.videoDevice});
+        else if (o.backend == "macos")
+            cam = input({"-f", "avfoundation", "-framerate", "30", "-i", "0:none"});
+    }
+    const bool tones = o.testSource || o.testAudio;
+    if (!files.microphone.isEmpty()) {
+        if (tones)
+            mic = input({"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"});
+        else if (o.backend == "x11")
+            mic = input({"-f", "pulse", "-i", "default"});
+        else if (o.backend == "windows")
+            mic = input({"-f", "dshow", "-i", "audio=" + o.audioDevice});
+        else if (o.backend == "macos")
+            mic = input({"-f", "avfoundation", "-i", "none:0"});
+    }
+    if (!files.system.isEmpty()) {
+        if (tones)
+            sys = input({"-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000"});
+        else if (o.backend == "x11")
+            sys = input({"-f", "pulse", "-i", pulseMonitor()});
+    }
+    const QStringList audio{"-c:a", "aac", "-b:a", "192k", "-ac", "2"};
+    if (screen >= 0)
+        args << "-map" << QString("%1:v").arg(screen) << videoOutput(crop) << files.screen;
+    if (cam >= 0)
+        args << "-map" << QString("%1:v").arg(cam) << videoOutput({}) << files.webcam;
+    if (mic >= 0)
+        args << "-map" << QString("%1:a").arg(mic) << audio << files.microphone;
+    if (sys >= 0)
+        args << "-map" << QString("%1:a").arg(sys) << audio << files.system;
+    return args;
+}
+
+QString Recorder::defaultBackend(const QString &platform)
+{
+#if defined(Q_OS_WIN)
+    Q_UNUSED(platform);
+    return "windows";
+#elif defined(Q_OS_MACOS)
+    Q_UNUSED(platform);
+    return "macos";
+#else
+    const QString name = platform.isEmpty() ? QGuiApplication::platformName() : platform;
+    return name == "xcb" ? "x11" : "portal";
+#endif
+}
+
+QRect Recorder::areaPixels(const QRect &screen, const QRectF &f)
+{
+    const QRectF part = f.isEmpty() ? QRectF(0, 0, 1, 1) : f.intersected(QRectF(0, 0, 1, 1));
+    int w = qMax(16, int(std::lround(part.width() * screen.width())) & ~1);
+    int h = qMax(16, int(std::lround(part.height() * screen.height())) & ~1);
+    w = qMin(w, screen.width() & ~1);
+    h = qMin(h, screen.height() & ~1);
+    const int x = qBound(0, int(std::lround(part.x() * screen.width())), screen.width() - w);
+    const int y = qBound(0, int(std::lround(part.y() * screen.height())), screen.height() - h);
+    return QRect(screen.x() + x, screen.y() + y, w, h);
+}
+
+void Recorder::parseDshowDevices(const QString &listing, QString *video, QString *audio)
+{
+    // [dshow @ 0x..] "Integrated Camera" (video)
+    // [dshow @ 0x..]   Alternative name "@device_pnp_..."
+    static const QRegularExpression line(R"re("([^"]+)"\s*\((video|audio)\))re");
+    for (const QString &l : listing.split('\n')) {
+        const QRegularExpressionMatch m = line.match(l);
+        if (!m.hasMatch() || l.contains("Alternative name"))
+            continue;
+        QString *out = m.captured(2) == "video" ? video : audio;
+        if (out && out->isEmpty())
+            *out = m.captured(1);
+    }
 }
 
 QString Recorder::keyName(int code)
@@ -305,6 +468,16 @@ bool Recorder::start(const QVariantMap &map)
     o.hideCursor = map.value("hideCursor", o.hideCursor).toBool() && o.sidecar;
     o.countdown = qBound(0, map.value("countdown", o.countdown).toInt(), 10);
     o.testSource = map.value("testSource", false).toBool();
+    o.testAudio = map.value("testAudio", false).toBool();
+    o.backend = map.value("backend").toString();
+    if (o.backend.isEmpty())
+        o.backend = defaultBackend();
+    o.area = map.value("area").toRectF();
+    o.pickArea = map.value("pickArea", false).toBool() && o.area.isEmpty();
+    o.screen = map.value("screen", -1).toInt();
+    o.display = map.value("display", qEnvironmentVariable("DISPLAY")).toString();
+    if (o.backend == "windows" || o.backend == "macos")
+        o.systemAudio = false; // needs a loopback device
     o.folder = map.value("folder").toString();
     if (o.folder.isEmpty()) {
         const QString movies = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
@@ -320,24 +493,187 @@ bool Recorder::start(const QVariantMap &map)
     m_doneSeconds = 0;
     m_sidecar = {};
     m_streamRect = {};
+    m_screenLogical = m_screenNative = {};
+    m_captureRect = {};
+    m_areaScreen = -1;
     m_base = o.folder + "/" + tr("Recording %1").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd 'at' HH.mm.ss"));
+    if (native()) {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty()) {
+            fail(tr("Recording needs ffmpeg"));
+            return false;
+        }
+        // The screen: its rectangle as Qt places it and in the pixels the
+        // grabber reads.
+        const QList<QScreen *> screens = QGuiApplication::screens();
+        QScreen *screen = o.screen >= 0 && o.screen < screens.size() ? screens.at(o.screen) : QGuiApplication::primaryScreen();
+        m_areaScreen = screen ? int(screens.indexOf(screen)) : -1;
+        m_options.screen = qMax(0, m_areaScreen);
+        const QRect given = map.value("screenRect").toRect();
+        if (!given.isEmpty()) {
+            m_screenLogical = m_screenNative = given;
+        } else if (screen) {
+            m_screenLogical = screen->geometry();
+            const double dpr = screen->devicePixelRatio();
+            if (o.backend == "macos")
+                m_screenNative = QRect(QPoint(0, 0), (QSizeF(m_screenLogical.size()) * dpr).toSize());
+            else if (screen->handle())
+                m_screenNative = screen->handle()->geometry();
+            else
+                m_screenNative = QRect((QPointF(m_screenLogical.topLeft()) * dpr).toPoint(), (QSizeF(m_screenLogical.size()) * dpr).toSize());
+        }
+        if (m_screenNative.isEmpty()) {
+            fail(tr("There is no screen to record"));
+            return false;
+        }
+        withPermissions([this] { startNative(); });
+        return true;
+    }
     if (o.testSource) {
         m_streamRect = QRectF(0, 0, 640, 360);
-        prepare();
-        beginCountdown();
+        m_screenLogical = m_screenNative = m_streamRect.toRect();
+        if (m_options.pickArea) {
+            askArea();
+            return true;
+        }
+        afterArea();
         return true;
     }
     if (!available()) {
         fail(tr("Recording needs GStreamer (gst-launch-1.0) and ffmpeg"));
         return false;
     }
-    openPortal();
+    withPermissions([this] { openPortal(); });
     return true;
+}
+
+void Recorder::withPermissions(const std::function<void()> &then)
+{
+    // macOS asks before anything may read the screen, microphone or camera
+    // (and Windows has the last two as privacy settings). The answer comes
+    // later the first time, so this goes on from there.
+    QPointer<Recorder> self(this);
+    auto again = [self, then](const QPermission &) {
+        if (self)
+            self->withPermissions(then);
+    };
+#ifdef Q_OS_MACOS
+    if (!m_options.testSource && !CGPreflightScreenCaptureAccess()) {
+        CGRequestScreenCaptureAccess();
+        fail(tr("Allow A1Edit to record the screen in System Settings, Privacy & Security, Screen & System Audio "
+                "Recording, then record again"));
+        return;
+    }
+#endif
+#if QT_CONFIG(permissions)
+    if (qApp && !m_options.testSource) {
+        if (m_options.microphone && !m_options.testAudio) {
+            QMicrophonePermission mic;
+            switch (qApp->checkPermission(mic)) {
+            case Qt::PermissionStatus::Undetermined:
+                qApp->requestPermission(mic, this, again);
+                return;
+            case Qt::PermissionStatus::Denied:
+                fail(tr("A1Edit may not use the microphone: allow it in the system's privacy settings, or record "
+                        "without it"));
+                return;
+            case Qt::PermissionStatus::Granted:
+                break;
+            }
+        }
+        if (m_options.webcam) {
+            QCameraPermission camera;
+            switch (qApp->checkPermission(camera)) {
+            case Qt::PermissionStatus::Undetermined:
+                qApp->requestPermission(camera, this, again);
+                return;
+            case Qt::PermissionStatus::Denied:
+                fail(tr("A1Edit may not use the camera: allow it in the system's privacy settings, or record without "
+                        "the webcam"));
+                return;
+            case Qt::PermissionStatus::Granted:
+                break;
+            }
+        }
+    }
+#else
+    Q_UNUSED(again);
+#endif
+    then();
+}
+
+void Recorder::startNative()
+{
+    if (m_options.pickArea && m_options.area.isEmpty()) {
+        askArea();
+        return;
+    }
+    afterArea();
+}
+
+void Recorder::askArea()
+{
+    setState("area");
+    emit areaRequested();
+}
+
+void Recorder::setArea(const QRectF &area)
+{
+    if (m_state != "area")
+        return;
+    if (!area.isEmpty() && !m_screenLogical.isEmpty()) {
+        const QRectF s(m_screenLogical);
+        m_options.area = QRectF((area.x() - s.x()) / s.width(), (area.y() - s.y()) / s.height(), area.width() / s.width(),
+                                area.height() / s.height())
+                             .intersected(QRectF(0, 0, 1, 1));
+    }
+    afterArea();
+}
+
+void Recorder::afterArea()
+{
+    // The rectangle recorded, in the capture's pixels: what the grabber
+    // reads natively, the part of the monitor the portal's stream is
+    // cropped to otherwise. The sidecar's positions are in it.
+    if (m_screenNative.isEmpty()) {
+        // A window from the portal: no place on the desktop, so no area
+        // and no cursor path.
+        m_options.area = {};
+        m_captureRect = {};
+        openRemote();
+        return;
+    }
+    const QRect pixels = areaPixels(m_screenNative, m_options.area);
+    m_options.captureRect = pixels;
+    m_captureRect = native() ? QRectF(pixels)
+                   : m_options.area.isEmpty() ? QRectF(m_screenNative)
+                   : QRectF(m_screenNative.x() + m_options.area.x() * m_screenNative.width(),
+                            m_screenNative.y() + m_options.area.y() * m_screenNative.height(),
+                            m_options.area.width() * m_screenNative.width(), m_options.area.height() * m_screenNative.height());
+    if (!native() && !m_options.testSource) {
+        openRemote();
+        return;
+    }
+    prepare();
+    beginCountdown();
 }
 
 void Recorder::prepare()
 {
-    if (m_warm || QStandardPaths::findExecutable("gst-inspect-1.0").isEmpty())
+    if (m_warm)
+        return;
+    if (defaultBackend() == "windows") {
+        // The DirectShow webcam and microphone, by name (half a second).
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
+            return;
+        m_warm = new QProcess(this);
+        m_warm->setProcessChannelMode(QProcess::MergedChannels);
+        connect(m_warm, &QProcess::finished, this, [this] {
+            parseDshowDevices(QString::fromLocal8Bit(m_warm->readAll()), &m_dshowVideo, &m_dshowAudio);
+        });
+        m_warm->start("ffmpeg", {"-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"});
+        return;
+    }
+    if (defaultBackend() != "portal" || QStandardPaths::findExecutable("gst-inspect-1.0").isEmpty())
         return;
     m_warm = new QProcess(this);
     m_warm->setProcessChannelMode(QProcess::MergedChannels);
@@ -368,6 +704,10 @@ void Recorder::beginCountdown()
 
 void Recorder::startSegment()
 {
+    if (native()) {
+        startNativeSegment();
+        return;
+    }
     const Files files = segmentFiles(m_options, m_base, m_segments.size());
     auto *gst = new QProcess(this);
     auto *ffmpeg = new QProcess(this);
@@ -404,13 +744,69 @@ void Recorder::startSegment()
     ffmpeg->start("ffmpeg", ffmpegArguments(m_options, files));
     gst->start("gst-launch-1.0", gstArguments(m_options, m_node, files));
     m_segments.append(files);
+    beginSegment();
+}
+
+void Recorder::beginSegment()
+{
     m_segmentClock.start();
     setState("recording");
     m_tickTimer.start();
     if (m_options.sidecar) {
-        m_cursorTimer.start();
         startInput();
+        if (native() && m_inputs.isEmpty()) {
+            // No /dev/input: the platform's own key and button state.
+            m_keys = std::make_unique<recinput::KeyPoller>();
+            m_buttons = recinput::buttons();
+        }
+        if (!native() && !m_captureRect.isEmpty() && qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE")
+            && qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("KDE", Qt::CaseInsensitive)) {
+            // KDE on Wayland: KWin tells the pointer through a script.
+            m_kwin = new recinput::KWinCursor(this);
+            connect(m_kwin, &recinput::KWinCursor::moved, this, [this](QPointF p) { cursorAt(toCapture(p)); });
+            if (!m_kwin->start()) {
+                m_kwin->deleteLater();
+                m_kwin = nullptr;
+            }
+        }
+        m_cursorTimer.start();
     }
+}
+
+void Recorder::startNativeSegment()
+{
+    if (m_segments.isEmpty() && m_options.backend == "windows" && !m_options.testSource) {
+        // Devices that aren't there are left out of the take.
+        m_options.videoDevice = m_dshowVideo;
+        m_options.audioDevice = m_dshowAudio;
+        if (m_dshowVideo.isEmpty())
+            m_options.webcam = false;
+        if (m_dshowAudio.isEmpty() && !m_options.testAudio)
+            m_options.microphone = false;
+    }
+    if (m_options.backend == "x11")
+        recinput::useDisplay(m_options.display);
+    const Files files = segmentFiles(m_options, m_base, m_segments.size());
+    auto *ffmpeg = new QProcess(this);
+    ffmpeg->setProcessChannelMode(QProcess::SeparateChannels);
+    connect(ffmpeg, &QProcess::errorOccurred, this, [this, ffmpeg](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart && ffmpeg == m_ffmpeg && m_state == "recording")
+            fail(tr("The screen capture didn't start: %1").arg(ffmpeg->errorString()));
+    });
+    connect(ffmpeg, &QProcess::finished, this, [this, ffmpeg](int code) {
+        // Ending on its own (a device went away, the grab failed): keep
+        // what was recorded and say why.
+        if (m_state == "recording" && ffmpeg == m_ffmpeg) {
+            if (code != 0)
+                m_error = QString::fromLocal8Bit(ffmpeg->readAllStandardError()).trimmed();
+            stop();
+        }
+    });
+    m_gst = nullptr;
+    m_ffmpeg = ffmpeg;
+    ffmpeg->start("ffmpeg", nativeArguments(m_options, files));
+    m_segments.append(files);
+    beginSegment();
 }
 
 void Recorder::endSegment(const std::function<void()> &then)
@@ -422,7 +818,24 @@ void Recorder::endSegment(const std::function<void()> &then)
     QPointer<QProcess> gst = m_gst, ffmpeg = m_ffmpeg;
     m_gst = nullptr;
     m_ffmpeg = nullptr;
+    if (!gst && ffmpeg && ffmpeg->state() != QProcess::NotRunning) {
+        // Native: q finishes every file; one that won't stop is ended.
+        ffmpeg->disconnect(this);
+        connect(ffmpeg, &QProcess::finished, this, [ffmpeg, then] {
+            then();
+            if (ffmpeg)
+                ffmpeg->deleteLater();
+        });
+        ffmpeg->write("q");
+        QTimer::singleShot(8000, ffmpeg, [ffmpeg] {
+            if (ffmpeg && ffmpeg->state() != QProcess::NotRunning)
+                ffmpeg->kill();
+        });
+        return;
+    }
     if (!gst) {
+        if (ffmpeg)
+            ffmpeg->deleteLater();
         then();
         return;
     }
@@ -575,9 +988,9 @@ void Recorder::finish()
         emit failed(m_error);
         return;
     }
-    if (m_options.sidecar && !m_sidecar.moves.isEmpty()) {
-        m_sidecar.width = m_streamRect.width();
-        m_sidecar.height = m_streamRect.height();
+    if (m_options.sidecar && !m_sidecar.moves.isEmpty() && !m_captureRect.isEmpty()) {
+        m_sidecar.width = m_captureRect.width();
+        m_sidecar.height = m_captureRect.height();
         screenfx::writeSidecar(joined.screen, m_sidecar);
     }
     cancel();
@@ -726,7 +1139,17 @@ void Recorder::openPortal()
                     fail(tr("Nothing was picked to record"));
                     return;
                 }
-                openRemote();
+                // The portal's pixels are the desktop's logical ones.
+                m_screenLogical = m_screenNative = m_streamRect.toRect();
+                if (m_options.pickArea && !m_streamRect.isEmpty()) {
+                    const QList<QScreen *> screens = QGuiApplication::screens();
+                    for (int i = 0; i < screens.size(); ++i)
+                        if (screens.at(i)->geometry() == m_screenLogical)
+                            m_areaScreen = i;
+                    askArea();
+                    return;
+                }
+                afterArea();
             });
         });
     });
@@ -760,12 +1183,60 @@ void Recorder::openRemote()
 
 // ---- The sidecar ---------------------------------------------------------------------
 
+QPointF Recorder::toCapture(const QPointF &logical) const
+{
+    // Logical desktop pixels to the capture's (the same for the portal).
+    if (m_screenLogical.isEmpty() || m_screenLogical == m_screenNative)
+        return logical;
+    const double sx = double(m_screenNative.width()) / m_screenLogical.width();
+    const double sy = double(m_screenNative.height()) / m_screenLogical.height();
+    return QPointF(m_screenNative.x() + (logical.x() - m_screenLogical.x()) * sx,
+                   m_screenNative.y() + (logical.y() - m_screenLogical.y()) * sy);
+}
+
+void Recorder::cursorAt(const QPointF &position)
+{
+    const QPointF p = position - m_captureRect.topLeft();
+    if (p == m_cursor && !m_sidecar.moves.isEmpty())
+        return;
+    m_cursor = p;
+    if (p.x() < 0 || p.y() < 0 || p.x() > m_captureRect.width() || p.y() > m_captureRect.height())
+        return;
+    m_sidecar.moves.append({recordingSeconds(), p.x(), p.y(), 0, {}});
+}
+
 void Recorder::pollCursor()
 {
+    if (m_captureRect.isEmpty())
+        return;
+    if (native()) {
+        // The pointer, which every desktop but Wayland tells anyone.
+        QPoint pixels;
+        if (m_options.backend == "x11" && recinput::x11Pointer(&pixels))
+            cursorAt(pixels);
+        else if (m_options.backend != "x11")
+            cursorAt(toCapture(QCursor::pos()));
+        if (!m_keys)
+            return;
+        // Without /dev/input: clicks from the button state, keys from the
+        // key state.
+        const double t = recordingSeconds();
+        const unsigned buttons = recinput::buttons();
+        if (buttons != m_buttons && m_cursor.x() >= 0) {
+            const bool down = (buttons & ~m_buttons) != 0;
+            m_sidecar.moves.append({t, m_cursor.x(), m_cursor.y(), down ? 1 : 2, {}});
+        }
+        m_buttons = buttons;
+        for (const QString &key : m_keys->poll())
+            m_sidecar.keys.append({t, 0, 0, 3, key});
+        if (m_keys->stopPressed() && !m_shortcut->enabled())
+            QMetaObject::invokeMethod(this, &Recorder::stopFromShortcut, Qt::QueuedConnection);
+        return;
+    }
+    if (m_kwin)
+        return; // KWin calls back as it moves
     // Wayland keeps the pointer to itself; Hyprland tells it over its
     // socket, in the same logical pixels the portal gave the monitor in.
-    if (m_streamRect.isEmpty())
-        return;
     const QString signature = qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE");
     if (signature.isEmpty())
         return;
@@ -773,15 +1244,8 @@ void Recorder::pollCursor()
         m_hypr = new QLocalSocket(this);
         connect(m_hypr, &QLocalSocket::readyRead, this, [this] {
             const QJsonObject o = QJsonDocument::fromJson(m_hypr->readAll()).object();
-            if (!o.contains("x"))
-                return;
-            const QPointF p(o.value("x").toDouble() - m_streamRect.x(), o.value("y").toDouble() - m_streamRect.y());
-            if (p == m_cursor && !m_sidecar.moves.isEmpty())
-                return;
-            m_cursor = p;
-            if (p.x() < 0 || p.y() < 0 || p.x() > m_streamRect.width() || p.y() > m_streamRect.height())
-                return;
-            m_sidecar.moves.append({recordingSeconds(), p.x(), p.y(), 0, {}});
+            if (o.contains("x"))
+                cursorAt(toCapture(QPointF(o.value("x").toDouble(), o.value("y").toDouble())));
         });
         connect(m_hypr, &QLocalSocket::disconnected, this, [this] {
             if (m_hypr)
@@ -824,6 +1288,13 @@ void Recorder::stopInput()
     }
     m_inputs.clear();
     m_modifiers = 0;
+    m_keys.reset();
+    m_buttons = 0;
+    if (m_kwin) {
+        m_kwin->stop();
+        m_kwin->deleteLater();
+        m_kwin = nullptr;
+    }
 }
 
 void Recorder::readInput(int fd)

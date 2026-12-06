@@ -2,8 +2,10 @@ import QtQuick
 import QtQuick.Layouts
 
 // File > Record Screen: picks what to capture alongside the screen, then
-// hands over to the desktop's own picker (a monitor, a window or an area),
-// counts down and records. Pause, Resume and Stop stay here; stopping puts
+// hands over to the desktop's own picker on Wayland (a monitor or a
+// window), or records a screen natively on X11, Windows and macOS; with
+// Area, a part of it dragged out on the area picker. Then it counts down
+// and records. Pause, Resume and Stop stay here; stopping puts
 // the recording on a new sequence with its canvas, cursor and zooms.
 PDialog {
     id: dialog
@@ -26,7 +28,9 @@ PDialog {
         const ok = screenRecorder.start({
             microphone: mic.checked, systemAudio: system.checked, webcam: webcam.checked,
             sidecar: sidecar.checked, hideCursor: hideCursor.checked,
-            countdown: [0, 3, 5][countdownBox.currentIndex]
+            countdown: [0, 3, 5][countdownBox.currentIndex],
+            pickArea: what.currentIndex === 1,
+            screen: screenBox.visible ? screenBox.currentIndex : -1
         })
         if (!ok && screenRecorder.lastError !== "")
             Ui.toast(screenRecorder.lastError)
@@ -45,8 +49,32 @@ PDialog {
             font.capitalization: Font.AllUppercase
             font.weight: Font.DemiBold
         }
+        RowLayout {
+            spacing: 8
+            Text { text: qsTr("Record"); color: Style.text; font.family: Style.font; font.pixelSize: Style.body }
+            PComboBox {
+                id: what
+                objectName: "recordWhat"
+                Layout.preferredWidth: 130
+                model: screenRecorder.backend === "portal" ? [qsTr("Picked Source"), qsTr("Area")] : [qsTr("Full Screen"), qsTr("Area")]
+                enabled: !dialog.busy
+            }
+            PComboBox {
+                id: screenBox
+                objectName: "recordScreenChoice"
+                Layout.fillWidth: true
+                // The desktop's picker chooses on Wayland.
+                visible: screenRecorder.backend !== "portal" && model.length > 1
+                model: dialog.visible ? screenRecorder.screenNames() : []
+                enabled: !dialog.busy
+            }
+        }
         PCheckBox { id: mic; objectName: "recordMic"; text: qsTr("Microphone"); checked: true; enabled: !dialog.busy }
-        PCheckBox { id: system; text: qsTr("System Audio"); enabled: !dialog.busy }
+        PCheckBox {
+            id: system
+            text: screenRecorder.systemAudioAvailable ? qsTr("System Audio") : qsTr("System Audio (needs a loopback device)")
+            enabled: !dialog.busy && screenRecorder.systemAudioAvailable
+        }
         PCheckBox {
             id: webcam
             text: screenRecorder.webcamPresent ? qsTr("Webcam") : qsTr("Webcam (none found)")
@@ -63,9 +91,11 @@ PDialog {
         Text {
             Layout.fillWidth: true
             Layout.leftMargin: 22
-            visible: sidecar.checked && !screenRecorder.inputEvents
+            visible: sidecar.checked && (screenRecorder.backend === "macos" || (screenRecorder.backend === "portal" && !screenRecorder.inputEvents))
             wrapMode: Text.WordWrap
-            text: qsTr("Only the cursor's path is saved: clicks and keys need read access to /dev/input (the input group).")
+            text: screenRecorder.backend === "macos"
+                  ? qsTr("The cursor and clicks are saved; keys need Input Monitoring, so they aren't.")
+                  : qsTr("Only the cursor's path is saved: clicks and keys need read access to /dev/input (the input group).")
             color: Style.textFaint
             font.family: Style.font
             font.pixelSize: Style.small

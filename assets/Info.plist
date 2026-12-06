@@ -20,6 +20,8 @@
     <true/>
     <!-- Voice-over recording and the input meters. -->
     <key>NSMicrophoneUsageDescription</key>
-    <string>A1Edit records voice-overs onto audio tracks and meters the input.</string>
+    <string>A1Edit records voice-overs onto audio tracks, meters the input, and records your voice with screen recordings.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>A1Edit records your webcam alongside screen recordings.</string>
 </dict>
 </plist>

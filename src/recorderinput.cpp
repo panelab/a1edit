@@ -1,0 +1,410 @@
+#include "recorderinput.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QHash>
+#include <QStandardPaths>
+#include <functional>
+
+#ifdef A1EDIT_PORTAL
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusInterface>
+#include <QDBusMessage>
+#include <QDBusReply>
+#endif
+
+#ifdef A1EDIT_XCB
+#include <xcb/xcb.h>
+#endif
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
+#ifdef Q_OS_MACOS
+#include <CoreGraphics/CoreGraphics.h>
+#endif
+
+namespace recinput {
+
+namespace {
+
+constexpr unsigned kCtrl = 1, kShift = 2, kAlt = 4, kSuper = 8;
+
+#ifdef A1EDIT_XCB
+QByteArray &displayName()
+{
+    static QByteArray name;
+    return name;
+}
+
+// The recorder's own connection, so polling works whatever Qt's platform
+// is (the tests run offscreen against Xvfb), and never queues behind the
+// GUI's requests.
+xcb_connection_t *connection()
+{
+    static xcb_connection_t *c = nullptr;
+    static QByteArray opened;
+    static bool tried = false;
+    const QByteArray want = displayName().isEmpty() ? qgetenv("DISPLAY") : displayName();
+    if (tried && opened == want)
+        return c;
+    if (c)
+        xcb_disconnect(c);
+    c = nullptr;
+    tried = true;
+    opened = want;
+    if (want.isEmpty())
+        return nullptr;
+    c = xcb_connect(want.constData(), nullptr);
+    if (xcb_connection_has_error(c)) {
+        xcb_disconnect(c);
+        c = nullptr;
+    }
+    return c;
+}
+
+xcb_window_t root(xcb_connection_t *c)
+{
+    return xcb_setup_roots_iterator(xcb_get_setup(c)).data->root;
+}
+#endif
+
+}
+
+void useDisplay(const QString &display)
+{
+#ifdef A1EDIT_XCB
+    displayName() = display.toLocal8Bit();
+#else
+    Q_UNUSED(display);
+#endif
+}
+
+bool x11Pointer(QPoint *position)
+{
+#ifdef A1EDIT_XCB
+    xcb_connection_t *c = connection();
+    if (!c)
+        return false;
+    xcb_query_pointer_reply_t *r = xcb_query_pointer_reply(c, xcb_query_pointer(c, root(c)), nullptr);
+    if (!r)
+        return false;
+    if (position)
+        *position = QPoint(r->root_x, r->root_y);
+    free(r);
+    return true;
+#else
+    Q_UNUSED(position);
+    return false;
+#endif
+}
+
+bool canPollButtons()
+{
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    return true;
+#elif defined(A1EDIT_XCB)
+    return connection() != nullptr;
+#else
+    return false;
+#endif
+}
+
+bool canPollKeys()
+{
+#ifdef Q_OS_WIN
+    return true;
+#elif defined(A1EDIT_XCB)
+    return connection() != nullptr;
+#else
+    return false;
+#endif
+}
+
+unsigned buttons()
+{
+#ifdef Q_OS_WIN
+    unsigned b = 0;
+    if (GetAsyncKeyState(VK_LBUTTON) & 0x8000) b |= 1;
+    if (GetAsyncKeyState(VK_RBUTTON) & 0x8000) b |= 2;
+    if (GetAsyncKeyState(VK_MBUTTON) & 0x8000) b |= 4;
+    return b;
+#elif defined(Q_OS_MACOS)
+    unsigned b = 0;
+    if (CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft)) b |= 1;
+    if (CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonRight)) b |= 2;
+    if (CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonCenter)) b |= 4;
+    return b;
+#elif defined(A1EDIT_XCB)
+    xcb_connection_t *c = connection();
+    if (!c)
+        return 0;
+    xcb_query_pointer_reply_t *r = xcb_query_pointer_reply(c, xcb_query_pointer(c, root(c)), nullptr);
+    if (!r)
+        return 0;
+    unsigned b = 0;
+    if (r->mask & XCB_KEY_BUT_MASK_BUTTON_1) b |= 1;
+    if (r->mask & XCB_KEY_BUT_MASK_BUTTON_3) b |= 2;
+    if (r->mask & XCB_KEY_BUT_MASK_BUTTON_2) b |= 4;
+    free(r);
+    return b;
+#else
+    return 0;
+#endif
+}
+
+QString modifierPrefix(unsigned bits)
+{
+    QString s;
+    if (bits & kCtrl) s += "Ctrl+";
+    if (bits & kAlt) s += "Alt+";
+    if (bits & kShift) s += "Shift+";
+    if (bits & kSuper) s += "Super+";
+    return s;
+}
+
+QString keysymName(unsigned sym, unsigned *modifierBit)
+{
+    if (modifierBit)
+        *modifierBit = 0;
+    switch (sym) {
+    case 0xffe3: case 0xffe4: if (modifierBit) *modifierBit = kCtrl; return {};
+    case 0xffe1: case 0xffe2: if (modifierBit) *modifierBit = kShift; return {};
+    case 0xffe9: case 0xffea: case 0xff7e: case 0xfe03: if (modifierBit) *modifierBit = kAlt; return {};
+    case 0xffeb: case 0xffec: case 0xffe7: case 0xffe8: if (modifierBit) *modifierBit = kSuper; return {};
+    default: break;
+    }
+    if (sym >= 'a' && sym <= 'z')
+        return QString(QChar(char(sym - 'a' + 'A')));
+    if ((sym >= 'A' && sym <= 'Z') || (sym >= '0' && sym <= '9'))
+        return QString(QChar(char(sym)));
+    if (sym >= 0xffbe && sym <= 0xffc9) // F1..F12
+        return QString("F%1").arg(sym - 0xffbe + 1);
+    static const QHash<unsigned, QString> named{
+        {0xff0d, "Enter"}, {0xff8d, "Enter"}, {0xff1b, "Esc"}, {0xff08, "Backspace"}, {0xff09, "Tab"}, {0x20, "Space"},
+        {0xffff, "Delete"}, {0xff50, "Home"}, {0xff51, "Left"}, {0xff52, "Up"}, {0xff53, "Right"}, {0xff54, "Down"},
+        {0xff55, "Page Up"}, {0xff56, "Page Down"}, {0xff57, "End"}, {0xff63, "Insert"}, {0x2d, "-"}, {0x3d, "="},
+        {0x5b, "["}, {0x5d, "]"}, {0x3b, ";"}, {0x27, "'"}, {0x60, "`"}, {0x5c, "\\"}, {0x2c, ","}, {0x2e, "."}, {0x2f, "/"}};
+    return named.value(sym);
+}
+
+QString virtualKeyName(int vk, unsigned *modifierBit)
+{
+    if (modifierBit)
+        *modifierBit = 0;
+    switch (vk) {
+    case 0xa2: case 0xa3: if (modifierBit) *modifierBit = kCtrl; return {};
+    case 0xa0: case 0xa1: if (modifierBit) *modifierBit = kShift; return {};
+    case 0xa4: case 0xa5: if (modifierBit) *modifierBit = kAlt; return {};
+    case 0x5b: case 0x5c: if (modifierBit) *modifierBit = kSuper; return {};
+    default: break;
+    }
+    if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9'))
+        return QString(QChar(char(vk)));
+    if (vk >= 0x70 && vk <= 0x7b)
+        return QString("F%1").arg(vk - 0x70 + 1);
+    static const QHash<int, QString> named{
+        {0x0d, "Enter"}, {0x1b, "Esc"}, {0x08, "Backspace"}, {0x09, "Tab"}, {0x20, "Space"}, {0x21, "Page Up"},
+        {0x22, "Page Down"}, {0x23, "End"}, {0x24, "Home"}, {0x25, "Left"}, {0x26, "Up"}, {0x27, "Right"},
+        {0x28, "Down"}, {0x2d, "Insert"}, {0x2e, "Delete"}, {0xbd, "-"}, {0xbb, "="}, {0xdb, "["}, {0xdd, "]"},
+        {0xba, ";"}, {0xde, "'"}, {0xc0, "`"}, {0xdc, "\\"}, {0xbc, ","}, {0xbe, "."}, {0xbf, "/"}};
+    return named.value(vk);
+}
+
+KeyPoller::KeyPoller()
+{
+#ifdef A1EDIT_XCB
+    xcb_connection_t *c = connection();
+    if (!c)
+        return;
+    const xcb_setup_t *setup = xcb_get_setup(c);
+    m_minCode = setup->min_keycode;
+    const int count = setup->max_keycode - setup->min_keycode + 1;
+    xcb_get_keyboard_mapping_reply_t *mapping =
+        xcb_get_keyboard_mapping_reply(c, xcb_get_keyboard_mapping(c, setup->min_keycode, uint8_t(count)), nullptr);
+    if (!mapping)
+        return;
+    const xcb_keysym_t *syms = xcb_get_keyboard_mapping_keysyms(mapping);
+    m_syms.resize(count);
+    for (int k = 0; k < count; ++k)
+        m_syms[k] = syms[k * mapping->keysyms_per_keycode];
+    free(mapping);
+#endif
+}
+
+KeyPoller::~KeyPoller() = default;
+
+QStringList KeyPoller::poll()
+{
+    QStringList pressed;
+    m_stop = false;
+    QVector<unsigned char> now;
+    // name(code) and its modifier bit, per platform.
+    std::function<QString(int, unsigned *)> name;
+    int stopCode = -1;
+#ifdef Q_OS_WIN
+    now.resize(256);
+    for (int vk = 8; vk < 256; ++vk)
+        now[vk] = (GetAsyncKeyState(vk) & 0x8000) ? 1 : 0;
+    name = [](int code, unsigned *bit) { return virtualKeyName(code, bit); };
+    stopCode = 0x79; // VK_F10
+#elif defined(A1EDIT_XCB)
+    xcb_connection_t *c = connection();
+    if (!c || m_syms.isEmpty())
+        return pressed;
+    xcb_query_keymap_reply_t *r = xcb_query_keymap_reply(c, xcb_query_keymap(c), nullptr);
+    if (!r)
+        return pressed;
+    now.resize(256);
+    for (int k = 0; k < 256; ++k)
+        now[k] = (r->keys[k / 8] >> (k % 8)) & 1;
+    free(r);
+    name = [this](int code, unsigned *bit) {
+        const int i = code - m_minCode;
+        return i >= 0 && i < m_syms.size() ? keysymName(m_syms[i], bit) : (*bit = 0, QString());
+    };
+    for (int i = 0; i < m_syms.size(); ++i)
+        if (m_syms[i] == 0xffc7)
+            stopCode = i + m_minCode;
+#else
+    return pressed;
+#endif
+    // Modifiers as held now, then the keys that went down since last time.
+    unsigned mods = 0;
+    for (int k = 0; k < now.size(); ++k) {
+        if (!now[k])
+            continue;
+        unsigned bit = 0;
+        name(k, &bit);
+        mods |= bit;
+    }
+    m_modifiers = mods;
+    if (!m_first && m_last.size() == now.size()) {
+        for (int k = 0; k < now.size(); ++k) {
+            if (!now[k] || m_last[k])
+                continue;
+            if (k == stopCode && (mods & 0xf) == (kCtrl | kShift)) {
+                m_stop = true;
+                continue;
+            }
+            unsigned bit = 0;
+            const QString n = name(k, &bit);
+            if (!n.isEmpty())
+                pressed.append(modifierPrefix(mods) + n);
+        }
+    }
+    m_first = false;
+    m_last = now;
+    return pressed;
+}
+
+// ---- KWin -------------------------------------------------------------------------------
+
+KWinCursor::KWinCursor(QObject *parent) : QObject(parent) {}
+
+KWinCursor::~KWinCursor()
+{
+    stop();
+}
+
+QString KWinCursor::script(const QString &service)
+{
+    // KWin 6 (workspace.cursorPos); KWin 5.24+ has the same names.
+    return QString("function a1send() {\n"
+                   "    var p = workspace.cursorPos;\n"
+                   "    callDBus(\"%1\", \"/cursor\", \"org.a1edit.Cursor\", \"move\", p.x, p.y);\n"
+                   "}\n"
+                   "workspace.cursorPosChanged.connect(a1send);\n"
+                   "a1send();\n")
+        .arg(service);
+}
+
+bool KWinCursor::start()
+{
+#ifdef A1EDIT_PORTAL
+    if (m_running)
+        return true;
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected() || !bus.interface() || !bus.interface()->isServiceRegistered("org.kde.KWin"))
+        return false;
+    m_service = QString("org.a1edit.Cursor.p%1").arg(QCoreApplication::applicationPid());
+    m_plugin = QString("a1edit-cursor-%1").arg(QCoreApplication::applicationPid());
+    if (!bus.registerService(m_service))
+        return false;
+    if (!bus.registerObject("/cursor", this, QDBusConnection::ExportScriptableSlots)) {
+        bus.unregisterService(m_service);
+        return false;
+    }
+    m_file = QDir::tempPath() + "/" + m_plugin + ".js";
+    QFile file(m_file);
+    if (!file.open(QIODevice::WriteOnly)) {
+        stop();
+        return false;
+    }
+    file.write(script(m_service).toUtf8());
+    file.close();
+    QDBusInterface scripting("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", bus);
+    // A script left by an earlier run of this pid goes first.
+    scripting.call("unloadScript", m_plugin);
+    const QDBusReply<int> id = scripting.call("loadScript", m_file, m_plugin);
+    if (!id.isValid() || id.value() < 0) {
+        stop();
+        return false;
+    }
+    // KWin 6 and late 5 put the script at /Scripting/ScriptN, older 5 at /N.
+    bool ran = false;
+    for (const QString &path : {QString("/Scripting/Script%1").arg(id.value()), QString("/%1").arg(id.value())}) {
+        const QDBusMessage reply =
+            bus.call(QDBusMessage::createMethodCall("org.kde.KWin", path, "org.kde.kwin.Script", "run"));
+        if (reply.type() == QDBusMessage::ReplyMessage) {
+            ran = true;
+            break;
+        }
+    }
+    if (!ran) {
+        stop();
+        return false;
+    }
+    m_running = true;
+    return true;
+#else
+    return false;
+#endif
+}
+
+void KWinCursor::stop()
+{
+#ifdef A1EDIT_PORTAL
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!m_plugin.isEmpty() && bus.isConnected()) {
+        QDBusInterface scripting("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", bus);
+        if (scripting.isValid())
+            scripting.asyncCall("unloadScript", m_plugin);
+    }
+    if (!m_service.isEmpty()) {
+        bus.unregisterObject("/cursor");
+        bus.unregisterService(m_service);
+    }
+#endif
+    if (!m_file.isEmpty())
+        QFile::remove(m_file);
+    m_service.clear();
+    m_plugin.clear();
+    m_file.clear();
+    m_running = false;
+}
+
+void KWinCursor::move(int x, int y)
+{
+    emit moved(QPointF(x, y));
+}
+
+void KWinCursor::move(double x, double y)
+{
+    emit moved(QPointF(x, y));
+}
+
+}
