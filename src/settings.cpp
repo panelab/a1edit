@@ -264,6 +264,8 @@ QVariantMap Settings::defaults()
         {"transitionAudioDefault", "constantPower"}, // Premiere's default crossfade
         {"generalLoadErrors", true},
         {"appearanceContrast", "normal"},
+        {"appearanceFollowDesktop", true},
+        {"appearanceReduceMotion", false},
         {"autosaveSaveProject", false},
         {"mediaCacheManage", "size"},
         {"mediaCacheMaxDays", 90},

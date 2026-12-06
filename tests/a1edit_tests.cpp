@@ -81,6 +81,7 @@
 #include "psd.h"
 #include "presetlibrary.h"
 #include "rawsdk.h"
+#include "desktopaccess.h"
 #include "project.h"
 #include "assetlibrary.h"
 #include "production.h"
@@ -10927,6 +10928,40 @@ private slots:
         const QString log = QString::fromUtf8(measure.readAllStandardError());
         const QRegularExpressionMatch m = QRegularExpression("I:\\s+(-?[0-9.]+) LUFS\\s+Threshold").match(log, log.lastIndexOf("Summary"));
         QVERIFY2(m.hasMatch() && std::abs(m.captured(1).toDouble() + 16) < 1.5, qPrintable(m.captured(1)));
+    }
+
+    void desktopAccessibilitySettings()
+    {
+        DesktopAccess access(nullptr, false);
+        QSignalSpy changed(&access, &DesktopAccess::changed);
+        QVERIFY(!access.highContrast() && !access.reduceMotion() && access.textScale() == 1);
+        QVERIFY(access.apply("org.freedesktop.appearance", "contrast", 1u));
+        QVERIFY(access.highContrast());
+        QVERIFY(!access.apply("org.freedesktop.appearance", "contrast", 1u)); // no change, no signal
+        QVERIFY(access.apply("org.gnome.desktop.a11y.interface", "high-contrast", false));
+        QVERIFY(!access.highContrast());
+        QVERIFY(access.apply("org.gnome.desktop.interface", "enable-animations", false));
+        QVERIFY(access.reduceMotion());
+        QVERIFY(access.apply("org.freedesktop.appearance", "reduced-motion", 0u));
+        QVERIFY(!access.reduceMotion());
+        QVERIFY(access.apply("org.gnome.desktop.interface", "text-scaling-factor", 1.25));
+        QCOMPARE(access.textScale(), 1.25);
+        access.apply("org.gnome.desktop.interface", "text-scaling-factor", 9.0);
+        QCOMPARE(access.textScale(), 3.0); // within reason
+        QVERIFY(access.apply("org.gnome.desktop.interface", "cursor-size", 48));
+        QCOMPARE(access.cursorSize(), 48);
+        QVERIFY(!access.apply("org.example", "whatever", 1));
+        QCOMPARE(changed.size(), 7);
+
+        // The trim cursors follow the desktop's cursor size.
+        TrimCursors cursors;
+        QTemporaryDir dir;
+        cursors.setCursorSize(48);
+        QVERIFY(cursors.save("ripple", true, dir.filePath("big.png")));
+        cursors.setCursorSize(24);
+        QVERIFY(cursors.save("ripple", true, dir.filePath("normal.png")));
+        const QImage big(dir.filePath("big.png")), normal(dir.filePath("normal.png"));
+        QCOMPARE(big.width(), normal.width() * 2);
     }
 
     void liveRippleFollowers()

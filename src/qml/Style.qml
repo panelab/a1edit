@@ -20,7 +20,20 @@ QtObject {
     }
     // Appearance > Contrast: lines, field borders and dim text pushed away
     // from the panels (high) or toward them (low).
-    readonly property real contrast: typeof prefs === "undefined" ? 0 : prefs.appearanceContrast === "high" ? 1 : prefs.appearanceContrast === "low" ? -1 : 0
+    // Appearance > Follow the desktop's accessibility settings: its high
+    // contrast raises Contrast, its text scale multiplies the font size, its
+    // reduced motion stops interface animations (desktopAccess, from the
+    // portal; nothing polls).
+    readonly property bool followDesktop: typeof prefs === "undefined" || prefs.appearanceFollowDesktop !== false
+    readonly property bool hasDesktop: typeof desktopAccess !== "undefined" && desktopAccess !== null
+    readonly property bool desktopHighContrast: followDesktop && hasDesktop && desktopAccess.highContrast
+    readonly property real textScale: followDesktop && hasDesktop ? desktopAccess.textScale : 1
+    readonly property bool reduceMotion: (typeof prefs !== "undefined" && prefs.appearanceReduceMotion === true)
+                                         || (followDesktop && hasDesktop && desktopAccess.reduceMotion)
+    // An animation's duration, 0 with Reduce Motion.
+    function motion(ms) { return reduceMotion ? 0 : ms }
+    readonly property real contrast: typeof prefs === "undefined" ? (desktopHighContrast ? 1 : 0)
+                                     : prefs.appearanceContrast === "high" || desktopHighContrast ? 1 : prefs.appearanceContrast === "low" ? -1 : 0
     function edge(v) { return gray(v + contrast * 0.09) }
     function ink(v) {
         const pushed = v + contrast * (v > 0.8 ? 0.06 : 0.14)
@@ -89,8 +102,8 @@ QtObject {
     // The application's font (the system's interface font: SF Pro on macOS),
     // so every Text and control matches native windows and menus.
     readonly property string font: Qt.application.font.family
-    readonly property int small: (typeof prefs !== "undefined" ? prefs.appearanceFontSize : 11) - 1
-    readonly property int body: (typeof prefs !== "undefined" ? prefs.appearanceFontSize : 11)
+    readonly property int small: body - 1
+    readonly property int body: Math.round((typeof prefs !== "undefined" ? prefs.appearanceFontSize : 11) * textScale)
     readonly property int title: body + 1
     readonly property int radius: Math.min(3, theme.radius)
 

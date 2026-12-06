@@ -28,8 +28,8 @@ Rectangle {
     }
     SequentialAnimation {
         id: fade
-        NumberAnimation { target: toast; property: "opacity"; to: 1; duration: 120 }
+        NumberAnimation { target: toast; property: "opacity"; to: 1; duration: Style.motion(120) }
         PauseAnimation { duration: 3200 }
-        NumberAnimation { target: toast; property: "opacity"; to: 0; duration: 300 }
+        NumberAnimation { target: toast; property: "opacity"; to: 0; duration: Style.motion(300) }
     }
 }

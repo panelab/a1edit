@@ -26,7 +26,7 @@ Rectangle {
     readonly property string bandEffect: track.video ? "opacity" : "volume"
 
     color: Style.panelAlt
-    Behavior on height { enabled: prefs.timelineAnimateHeights && !(header.panel && header.panel.resizingRow === header.row); NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+    Behavior on height { enabled: prefs.timelineAnimateHeights && !(header.panel && header.panel.resizingRow === header.row); NumberAnimation { duration: Style.motion(120); easing.type: Easing.OutCubic } }
 
     // A track's number within its kind (V2 is 2).
     function kindNumber(t) { return parseInt((t.name || "").slice(1)) || 1 }
