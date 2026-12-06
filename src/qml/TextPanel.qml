@@ -62,8 +62,11 @@ Item {
     }
     // Premiere's Text panel tabs: Transcript, Captions, Graphics.
     property int tab: 1
+    // The Transcript tab shows the sequence's transcript, or the Source
+    // monitor clip's (source transcripts).
+    property bool sourceMode: false
     // Delete in the Text panel: the transcript words picked, cut.
-    function cutTranscriptSelection() { return tab === 0 && transcriptView.cutSelection() }
+    function cutTranscriptSelection() { return tab === 0 && !sourceMode && transcriptView.cutSelection() }
     SettingsTabs {
         id: tabs
         x: 8
@@ -76,7 +79,9 @@ Item {
     // ---- Transcript: the sequence's speech, from Transcribe Sequence ----
     ColumnLayout {
         anchors { fill: parent; topMargin: tabs.height + 8 }
-        visible: panel.tab === 0
+        visible: live
+        // The sequence transcript, or (sourceMode) the Source monitor's clip.
+        readonly property bool live: panel.tab === 0 && !panel.sourceMode
         spacing: 0
         // Recomputed when a transcript arrives or the sequence changes.
         property int stamp: 0
@@ -85,15 +90,15 @@ Item {
         Connections { target: transcriptTools; function onSpeakersChanged() { transcriptView.stamp++ } }
         id: transcriptView
         objectName: "transcriptView"
-        readonly property var lines: { transcriptView.stamp; transcriber.revision; return panel.tab === 0 ? transcriber.sequenceTranscript() : [] }
+        readonly property var lines: { transcriptView.stamp; transcriber.revision; return transcriptView.live ? transcriber.sequenceTranscript() : [] }
         // Pauses at least this long show as […] where they fall.
         readonly property real pauseSeconds: prefs.transcriptPauseSeconds || 1
-        readonly property var pauseList: { transcriptView.stamp; transcriber.revision; return panel.tab === 0 ? transcriber.pauses(pauseSeconds) : [] }
+        readonly property var pauseList: { transcriptView.stamp; transcriber.revision; return transcriptView.live ? transcriber.pauses(pauseSeconds) : [] }
         readonly property var pauseEnds: { const m = {}; for (const p of pauseList) m[p.end] = p; return m }
         readonly property int fillerCount: lines.reduce((n, l) => n + (l.words || []).filter(w => w.filler).length, 0)
         // Earlier takes of a sentence said again: struck through, and
         // "takes" lists only the lines they're in.
-        readonly property var takes: { transcriptView.stamp; transcriber.revision; return panel.tab === 0 && lines.length ? transcriptTools.repeatedTakes(0.6) : [] }
+        readonly property var takes: { transcriptView.stamp; transcriber.revision; return transcriptView.live && lines.length ? transcriptTools.repeatedTakes(0.6) : [] }
         function inTake(frame) { return takes.some(t => frame >= t.start && frame < t.end) }
         // Words whisper wasn't sure of: underlined, click to fix.
         readonly property real unsure: 0.5
@@ -108,7 +113,7 @@ Item {
         // Censored words (Premiere 25.6): the list kept in Preferences,
         // where its words are said, and their word indexes for marking.
         readonly property var censorList: prefs.censoredWords || []
-        readonly property var censorHits: { transcriptView.stamp; transcriber.revision; return panel.tab === 0 && censorList.length ? transcriptTools.censoredHits(censorList) : [] }
+        readonly property var censorHits: { transcriptView.stamp; transcriber.revision; return transcriptView.live && censorList.length ? transcriptTools.censoredHits(censorList) : [] }
         readonly property var censorWords: { const m = {}; for (const h of censorHits) for (let i = h.from; i <= h.to; ++i) m[i] = true; return m }
         readonly property var censorStarts: { const m = {}; for (const h of censorHits) m[h.start] = true; return m }
         function censor(mode, hits) {
@@ -170,7 +175,7 @@ Item {
         }
         // Speaker filter: "" every speaker, else one speaker's key.
         property string speakerFilter: ""
-        readonly property var speakerList: { transcriptView.stamp; transcriber.revision; return panel.tab === 0 ? transcriptTools.speakers() : [] }
+        readonly property var speakerList: { transcriptView.stamp; transcriber.revision; return transcriptView.live ? transcriptTools.speakers() : [] }
         readonly property var shown: lines.filter(l => (search.text === "" || l.text.toLowerCase().includes(search.text.toLowerCase()))
                                                         && (speakerFilter === "" || String(l.speaker || 1) === speakerFilter)
                                                         && (filter === "" || (filter === "fillers" ? (l.words || []).some(w => w.filler)
@@ -192,7 +197,7 @@ Item {
         // Text-based editing: words picked in the transcript (click, drag,
         // Shift+click), by their index in transcriptTools.words(); Delete
         // ripple-cuts them from the sequence.
-        readonly property var allWords: { transcriptView.stamp; transcriber.revision; return panel.tab === 0 ? transcriptTools.words() : [] }
+        readonly property var allWords: { transcriptView.stamp; transcriber.revision; return transcriptView.live ? transcriptTools.words() : [] }
         // "line:k" (a line's k-th word) -> index in allWords.
         readonly property var wordIndex: {
             const map = {}, seen = {}
@@ -228,7 +233,7 @@ Item {
         }
         // Search scope: this sequence's lines, or every file's transcript.
         property bool searchMedia: false
-        readonly property var mediaHits: { transcriber.revision; mediaPool.revision; return panel.visible && panel.tab === 0 && searchMedia && search.text.trim() !== ""
+        readonly property var mediaHits: { transcriber.revision; mediaPool.revision; return panel.visible && transcriptView.live && searchMedia && search.text.trim() !== ""
                                            ? transcriptTools.searchMedia(search.text, mediaPool.paths()) : [] }
         function openHit(hit) {
             session.loadSource(hit.path)
@@ -284,6 +289,13 @@ Item {
                 model: [qsTr("This Sequence"), qsTr("All Media")]
                 currentIndex: transcriptView.searchMedia ? 1 : 0
                 onActivated: (index) => transcriptView.searchMedia = index === 1
+            }
+            PComboBox {
+                objectName: "transcriptOf"
+                Layout.preferredWidth: 96
+                model: [qsTr("Sequence"), qsTr("Source")]
+                currentIndex: panel.sourceMode ? 1 : 0
+                onActivated: (index) => panel.sourceMode = index === 1
             }
             PButton {
                 objectName: "paperEditToggle"
@@ -739,6 +751,155 @@ Item {
                     : transcriptView.filter === "pauses" ? qsTr("No pauses that long.")
                     : transcriptView.filter === "takes" ? qsTr("No repeated takes.")
                     : qsTr("No transcript yet. Transcribe makes one from the sequence's audio.")
+                color: Style.textFaint
+                font.pixelSize: Style.body
+            }
+        }
+    }
+
+    // ---- Source transcript: the Source monitor clip's speech ----
+    // Pick words to set the clip's In and Out, then Insert or Overwrite
+    // them into the sequence, as Premiere's source transcripts do.
+    ColumnLayout {
+        id: sourceTranscript
+        objectName: "sourceTranscript"
+        anchors { fill: parent; topMargin: tabs.height + 8 }
+        visible: panel.tab === 0 && panel.sourceMode
+        spacing: 4
+        readonly property string path: session.sourcePath
+        readonly property bool has: { transcriber.revision; return visible && path !== "" && transcriber.hasTranscript(path) }
+        readonly property var segments: { transcriber.revision; return has ? transcriber.transcriptOf(path) : [] }
+        // Every word with its time (seconds) and its line: a segment's
+        // words when the engine gave them, else the segment split evenly.
+        readonly property var units: {
+            const out = []
+            for (let s = 0; s < segments.length; ++s) {
+                const seg = segments[s]
+                const words = (seg.words && seg.words.length) ? seg.words : null
+                if (words) {
+                    for (const w of words)
+                        out.push({ text: String(w.text || w.word || "").trim(), start: w.start, end: w.end, line: s })
+                } else {
+                    const parts = String(seg.text || "").split(/\s+/).filter(t => t !== "")
+                    const step = (seg.end - seg.start) / Math.max(1, parts.length)
+                    for (let k = 0; k < parts.length; ++k)
+                        out.push({ text: parts[k], start: seg.start + k * step, end: seg.start + (k + 1) * step, line: s })
+                }
+            }
+            return out
+        }
+        readonly property var lineFirst: { const m = []; for (let i = units.length - 1; i >= 0; --i) m[units[i].line] = i; return m }
+        property int anchorUnit: -1
+        property int endUnit: -1
+        readonly property int pickFrom: Math.min(anchorUnit, endUnit)
+        readonly property int pickTo: Math.max(anchorUnit, endUnit)
+        readonly property bool picked: anchorUnit >= 0 && pickTo < units.length
+        onPathChanged: { anchorUnit = -1; endUnit = -1 }
+        function pick(index, extend) {
+            if (!extend || anchorUnit < 0)
+                anchorUnit = index
+            endUnit = index
+            source.seek(Math.round(units[index].start * (source.fps || 30)))
+        }
+        function markPicked() {
+            if (!picked)
+                return false
+            const fps = source.fps || 30
+            session.setSourceRangeFrames(Math.floor(units[pickFrom].start * fps), Math.max(Math.floor(units[pickFrom].start * fps), Math.ceil(units[pickTo].end * fps) - 1))
+            return true
+        }
+        function richLine(s) {
+            let out = ""
+            for (let i = lineFirst[s] === undefined ? units.length : lineFirst[s]; i < units.length && units[i].line === s; ++i) {
+                const u = units[i]
+                const text = u.text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+                const on = picked && i >= pickFrom && i <= pickTo
+                out += "<a href='" + i + "'>" + (on ? "<font color='" + Style.accent + "'><u>" + text + "</u></font>" : text) + "</a> "
+            }
+            return out.trim()
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.margins: 6
+            spacing: 6
+            PComboBox {
+                objectName: "transcriptOfSource"
+                Layout.preferredWidth: 96
+                model: [qsTr("Sequence"), qsTr("Source")]
+                currentIndex: panel.sourceMode ? 1 : 0
+                onActivated: (index) => panel.sourceMode = index === 1
+            }
+            Text {
+                Layout.fillWidth: true
+                elide: Text.ElideMiddle
+                text: sourceTranscript.path === "" ? qsTr("Open a clip in the Source monitor") : session.sourceName
+                color: Style.textDim
+                font.pixelSize: Style.body
+            }
+            PButton {
+                objectName: "sourceTranscribe"
+                visible: sourceTranscript.path !== "" && !sourceTranscript.has
+                text: transcriber.busy ? qsTr("Transcribing %1%").arg(Math.round(transcriber.progress * 100)) : qsTr("Transcribe")
+                enabled: !transcriber.busy
+                onClicked: transcriber.transcribe([sourceTranscript.path])
+            }
+            PButton { objectName: "sourceMarkPicked"; compact: true; text: qsTr("Set In/Out"); enabled: sourceTranscript.picked; onClicked: sourceTranscript.markPicked() }
+            PButton { objectName: "sourceInsertPicked"; compact: true; text: qsTr("Insert"); enabled: sourceTranscript.picked; onClicked: if (sourceTranscript.markPicked()) session.editSource(false) }
+            PButton { objectName: "sourceOverwritePicked"; compact: true; text: qsTr("Overwrite"); enabled: sourceTranscript.picked; onClicked: if (sourceTranscript.markPicked()) session.editSource(true) }
+        }
+        ListView {
+            WheelScroller {}
+            objectName: "sourceTranscriptList"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            model: sourceTranscript.segments.length
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar {}
+            delegate: Item {
+                id: segRow
+                required property int index
+                readonly property var seg: sourceTranscript.segments[index] || ({ start: 0, text: "" })
+                width: ListView.view.width
+                height: segText.contentHeight + 14
+                Text {
+                    x: 8; y: 7; width: 70
+                    text: timeline.timecode(Math.round(segRow.seg.start * timeline.fps))
+                    color: Style.textDim
+                    font.pixelSize: Style.small
+                    font.features: { "tnum": 1 }
+                }
+                Text {
+                    id: segText
+                    x: 84; y: 6
+                    width: parent.width - x - 10
+                    textFormat: Text.RichText
+                    text: { sourceTranscript.anchorUnit; sourceTranscript.endUnit; return sourceTranscript.richLine(segRow.index) }
+                    wrapMode: Text.Wrap
+                    color: Style.text
+                    linkColor: Style.text
+                    font.family: Style.font
+                    font.pixelSize: Style.body + 1
+                    property bool shift: false
+                    onLinkActivated: (link) => sourceTranscript.pick(parseInt(link), shiftArea.shift)
+                    MouseArea {
+                        id: shiftArea
+                        property bool shift: false
+                        anchors.fill: parent
+                        acceptedButtons: Qt.LeftButton
+                        cursorShape: segText.linkAt(mouseX, mouseY) !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onPressed: (mouse) => { shift = (mouse.modifiers & Qt.ShiftModifier) !== 0; mouse.accepted = false }
+                    }
+                }
+            }
+            Text {
+                anchors.centerIn: parent
+                visible: sourceTranscript.segments.length === 0
+                width: parent.width - 40
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: sourceTranscript.path === "" ? qsTr("Open a clip in the Source monitor to read its transcript.")
+                    : qsTr("This clip has no transcript yet. Transcribe it here or from the Project panel.")
                 color: Style.textFaint
                 font.pixelSize: Style.body
             }

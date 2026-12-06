@@ -1,0 +1,20 @@
+[
+ {"eval": "Ui.transitionClipboard = { find: (root, pred) => { let hit = null; (function f(o) { if (!o || hit) return; if (pred(o)) { hit = o; return } for (const c of Array.from(o.children || [])) f(c) })(root); return hit } }; Ui.transitionClipboard.named = (n) => Ui.transitionClipboard.find(textPanel, o => o.objectName === n); Ui.transitionClipboard.path = mediaPool.paths()[0]; true"},
+ {"eval": "transcriber.replaceTranscript(Ui.transitionClipboard.path, [{start: 0.5, end: 1.5, text: 'one two three', speaker: 1, words: [{start: 0.5, end: 0.8, text: 'one'}, {start: 0.8, end: 1.1, text: 'two'}, {start: 1.1, end: 1.5, text: 'three'}]}, {start: 2.0, end: 3.0, text: 'four five', speaker: 1}]); session.loadSource(Ui.transitionClipboard.path); Ui.showPanel('text'); textPanel.tab = 0; textPanel.sourceMode = true; true"},
+ {"wait": 500},
+ {"check": "Ui.transitionClipboard.named('sourceTranscript').visible && !Ui.transitionClipboard.named('transcriptView').visible", "note": "the Transcript tab switches to the Source monitor clip"},
+ {"check": "Ui.transitionClipboard.named('sourceTranscript').units.length === 5 && Ui.transitionClipboard.named('sourceTranscript').units[3].text === 'four'", "note": "its words are listed, split evenly where the engine gave none"},
+ {"eval": "const v = Ui.transitionClipboard.named('sourceTranscript'); v.pick(1, false); v.pick(2, true); true"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.named('sourceTranscript').picked && Ui.transitionClipboard.named('sourceTranscript').richLine(0).indexOf('<u>two') >= 0", "note": "click and Shift-click pick words"},
+ {"eval": "Ui.transitionClipboard.named('sourceMarkPicked').clicked(); true"},
+ {"wait": 200},
+ {"check": "Math.abs(session.sourceIn - Math.floor(0.8 * source.fps)) <= 1 && session.sourceOut >= Math.floor(1.4 * source.fps) && session.sourceOut <= Math.ceil(1.5 * source.fps)", "note": "Set In/Out marks the picked words on the source"},
+ {"eval": "Ui.transitionClipboard.before = timeline.duration; Ui.transitionClipboard.named('sourceInsertPicked').clicked(); true"},
+ {"wait": 400},
+ {"check": "timeline.duration > Ui.transitionClipboard.before", "note": "Insert puts those words into the sequence"},
+ {"eval": "textPanel.sourceMode = false; true"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.named('transcriptView').visible", "note": "and back to the sequence transcript"},
+ {"quit": 0}
+]
