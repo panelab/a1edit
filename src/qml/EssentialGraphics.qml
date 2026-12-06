@@ -64,6 +64,25 @@ Item {
         const edges = pin.edges.includes(edge) ? pin.edges.replace(edge, "") : pin.edges + edge
         timeline.pinLayer(graphicId, layerIndex, edges ? pin.target : -2, edges, program.position)
     }
+    // Text on a path: a built-in guide or another Shape layer's outline.
+    readonly property var pathShapes: textPicked ? layers.filter(l => l.type === "shape") : []
+    readonly property var pathKinds: [qsTr("None"), qsTr("Circle"), qsTr("Arc"), qsTr("Wave")]
+    readonly property int pathChoice: {
+        if (!textPicked)
+            return 0
+        const s = (key) => (currentLayer.strings.find(x => x.key === key) || {}).value || ""
+        const kind = s("textPath") || "None"
+        if (kind !== "Shape Layer")
+            return Math.max(0, ["None", "Circle", "Arc", "Wave"].indexOf(kind))
+        const at = pathShapes.findIndex(l => l.index === currentLayer.textPathTarget)
+        return at < 0 ? 0 : 4 + at
+    }
+    function setTextPath(choice) {
+        if (choice < 4)
+            timeline.setTextPath(graphicId, layerIndex, ["None", "Circle", "Arc", "Wave"][choice], -1)
+        else
+            timeline.setTextPath(graphicId, layerIndex, "Shape Layer", pathShapes[choice - 4].index)
+    }
     // Text styles: the picked text layer's linked style, and whether it
     // still looks like it (graphic is read so this follows every edit).
     readonly property bool textPicked: currentLayer !== null && currentLayer.type === "text"
@@ -471,6 +490,25 @@ Item {
                 Item { width: 8; height: 1 }
                 IconButton { icon: "chevronUp"; iconSize: 10; enabled: panel.layerIndex >= 0; tip: qsTr("Bring Forward"); onClicked: panel.arrange("forward") }
                 IconButton { icon: "chevronDown"; iconSize: 10; enabled: panel.layerIndex >= 0; tip: qsTr("Send Backward"); onClicked: panel.arrange("backward") }
+            }
+            // Text on a path: the picked text layer's guide.
+            RowLayout {
+                visible: panel.textPicked
+                Layout.fillWidth: true
+                Layout.topMargin: 6
+                spacing: 8
+                Text { text: qsTr("Text on Path"); color: Style.text; font.pixelSize: Style.body }
+                PComboBox {
+                    objectName: "textPath"
+                    Layout.fillWidth: true
+                    boxed: true
+                    model: panel.pathKinds.concat(panel.pathShapes.map(l => panel.layerName(l)))
+                    readonly property int wanted: panel.pathChoice
+                    currentIndex: wanted
+                    onWantedChanged: currentIndex = wanted
+                    onModelChanged: Qt.callLater(() => currentIndex = wanted)
+                    onActivated: (index) => panel.setTextPath(index)
+                }
             }
             // Responsive Design: Position. A pinned layer keeps its pinned
             // edges where they were from the frame or its parent layer, so a

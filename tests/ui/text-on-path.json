@@ -1,0 +1,19 @@
+[
+ { "eval": "Ui.showPanel('graphics'); graphicsPanel.tab = 1; program.seek(0); Ui.transitionClipboard = { find: function f(o, n) { if (!o) return null; if (o.objectName === n) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], Array.from(o.data || o.children || [])); for (const c of kids) { const r = f(c, n); if (r && r !== o) return r } return null } }" },
+ { "eval": "const id = timeline.addTitle(0, 'Around', 60); timeline.addLayer(id, 'shape'); timeline.selectIds([id])" },
+ { "wait": 300 },
+ { "eval": "graphicsPanel.pickLayer(timeline.clip(graphicsPanel.graphicId).effects.find(e => e.type === 'text').index, false)" },
+ { "wait": 200 },
+ { "check": "graphicsPanel.textPicked && graphicsPanel.pathChoice === 0 && graphicsPanel.pathShapes.length === 1", "note": "a text layer starts straight and can follow the graphic's shape" },
+ { "check": "Ui.transitionClipboard.find(graphicsPanel, 'textPath') !== null && Ui.transitionClipboard.find(graphicsPanel, 'textPath').visible && Ui.transitionClipboard.find(graphicsPanel, 'textPath').count === 5", "note": "the Text on Path menu lists the guides and the shape layer" },
+ { "eval": "graphicsPanel.setTextPath(1)" },
+ { "wait": 200 },
+ { "check": "graphicsPanel.pathChoice === 1 && Ui.transitionClipboard.find(graphicsPanel, 'textPath').currentIndex === 1", "note": "Circle is picked and the menu shows it" },
+ { "check": "timeline.graphicLayers(graphicsPanel.graphicId, 0).find(l => l.type === 'text').cy < 250", "note": "the text now sits on top of a circle" },
+ { "eval": "graphicsPanel.setTextPath(4)" },
+ { "wait": 200 },
+ { "check": "graphicsPanel.pathChoice === 4 && (timeline.clip(graphicsPanel.graphicId).effects.find(e => e.type === 'text').strings.find(s => s.key === 'textPath') || {}).value === 'Shape Layer'", "note": "the shape layer's outline guides it" },
+ { "eval": "timeline.undo(); timeline.undo()" },
+ { "wait": 200 },
+ { "check": "graphicsPanel.pathChoice === 0 && Ui.transitionClipboard.find(graphicsPanel, 'textPath').currentIndex === 0", "note": "each choice is one undo step" }
+]

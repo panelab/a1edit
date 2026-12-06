@@ -12,6 +12,33 @@
 // comes back unchanged.
 namespace shapelayer {
 
+// An outline flattened once and walked by distance: pointAtPercent() and
+// angleAtPercent() measure the whole path again on every call, so sampling
+// an outline at n points with them costs n times its length (29 ms for a
+// Wiggle on one rounded star). Lengths along the outline as Qt counts them:
+// the pieces end to end, the jumps between them free.
+struct Walker {
+    QVector<QPointF> points;
+    QVector<double> along; // distance at each point
+    QVector<bool> starts;  // a point that begins a piece (no segment to it)
+    double length = 0;
+    bool closed = false;   // ends where it starts
+
+    explicit Walker(const QPainterPath &path);
+    // By distance from the start; past the ends of the outline, on along
+    // the end's direction.
+    QPointF pointAtDistance(double d) const;
+    // The unit direction of travel (y down).
+    QPointF tangentAtDistance(double d) const;
+    // By fraction 0..1 of the length; the angle in degrees counterclockwise
+    // from the x axis, y up (angleAtPercent's).
+    QPointF pointAt(double t) const;
+    double angleAt(double t) const;
+
+private:
+    std::pair<int, double> locate(double d) const;
+};
+
 // The Shape layer's extra parameters, appended to its definition.
 QVector<ParamDef> params();
 

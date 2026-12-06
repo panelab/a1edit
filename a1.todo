@@ -119,7 +119,7 @@ Keeps calling the `whisper-cli` binary the Transcriber already supports; nothing
 - [x] 78. **Shape operators**: repeater, offset paths, round corners, wiggle paths, merge paths. *Done: Merge Paths (Merge, Subtract, Intersect, Exclude Intersections) combines the outline's own pieces (Repeater copies, separate Pen loops) or the outline with a second Rectangle, Ellipse, Polygon or Star (size, position, rotation, all keyframable). Results are cached, and Wiggle/Trim walk the outline once (29 ms → 0.2 ms).*
 - [ ] 79. **Text animators**: per-character range selectors for position, scale, rotation, opacity, blur and tracking.
 - [ ] 80. **Text animation presets**: typewriter, cascade, scramble, fade by word.
-- [ ] 81. **Text on a path**.
+- [x] 81. **Text on a path**. *Done: a text layer's Path (Essential Graphics → Text on Path, or Effect Controls) sets it along a Circle, Arc or Wave of Path Width x Height, or along another Shape layer's outline (draw it with the Pen; it may be hidden). Path Offset (keyframable, slides the text), Baseline Shift, Flip and Perpendicular. Glyphs come from the shaped layout, so kerning, ligatures and RTL hold; lines after the first stack inward.*
 - [ ] 82. **Particle generator**: emitter, birth rate, gravity, lifetime, sprite or shape particles.
 - [x] 83. **Fractal noise** generator for backgrounds and textures.
 - [~] 84. **Audiogram**: waveform or spectrum bars that move with a chosen audio track. *Left: it follows the clip's own audio or a chosen audio file, not another audio track of the sequence.*

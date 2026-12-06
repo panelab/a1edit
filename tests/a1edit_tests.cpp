@@ -67,6 +67,7 @@
 #include "imageedit.h"
 #include "generators.h"
 #include "shapelayer.h"
+#include "textpath.h"
 #include "behaviors.h"
 #include "trimcursors.h"
 #include <QQuickItem>
@@ -18637,6 +18638,174 @@ private slots:
     }
 
 private slots:
+    void textOnPath()
+    {
+        // The guides: a circle from the bottom, clockwise, so halfway is the top.
+        const shapelayer::Walker circle(textpath::guide("Circle", 400, 400));
+        QVERIFY(std::abs(circle.length - M_PI * 400) < 3);
+        QVERIFY(circle.closed);
+        QVERIFY(QLineF(circle.pointAt(0), QPointF(0, 200)).length() < 1);
+        QVERIFY(QLineF(circle.pointAt(0.25), QPointF(-200, 0)).length() < 1);
+        QVERIFY(QLineF(circle.pointAt(0.5), QPointF(0, -200)).length() < 1);
+        const shapelayer::Walker arc(textpath::guide("Arc", 600, 200));
+        QVERIFY(QLineF(arc.pointAt(0), QPointF(-300, 100)).length() < 1 && QLineF(arc.pointAt(1), QPointF(300, 100)).length() < 1);
+        QVERIFY(QLineF(arc.pointAt(0.5), QPointF(0, -100)).length() < 1 && !arc.closed);
+        const shapelayer::Walker wave(textpath::guide("Wave", 600, 100));
+        QVERIFY(std::abs(wave.pointAt(0.5).y()) < 1 && wave.pointAt(0.25).y() < -40 && wave.pointAt(0.75).y() > 40);
+        QVERIFY(textpath::guide("None", 100, 100).isEmpty());
+
+        QFont font("Noto Sans");
+        font.setPixelSize(40);
+        const QPainterPath ring = textpath::guide("Circle", 400, 400);
+        textpath::Options o;
+        // Centered on the top, sitting on the outside of the line.
+        QRectF box;
+        const QPainterPath top = textpath::place(ring, {"TOP TEXT"}, font, o, &box);
+        QVERIFY(!top.isEmpty());
+        QVERIFY2(std::abs(box.center().x()) < 6, qPrintable(QString::number(box.center().x())));
+        // ~210 wide on a 200 radius: about 60 degrees of the circle, so the
+        // ends sit lower (y -200 cos 30 = -173) than the middle's baseline.
+        QVERIFY2(box.top() < -220 && box.bottom() < -165 && box.bottom() > -195,
+                 qPrintable(QStringLiteral("%1 %2").arg(box.top()).arg(box.bottom())));
+        // Flipped: on the inside, hanging below the line.
+        o.flip = true;
+        textpath::place(ring, {"TOP TEXT"}, font, o, &box);
+        QVERIFY2(box.top() > -205 && box.bottom() > -180, qPrintable(QStringLiteral("%1 %2").arg(box.top()).arg(box.bottom())));
+        o.flip = false;
+        // Path Offset 0: the bottom of the circle, still outside it (below),
+        // upside down.
+        o.offset = 0;
+        textpath::place(ring, {"BOTTOM"}, font, o, &box);
+        QVERIFY2(box.top() > 160 && box.center().y() > 200, qPrintable(QStringLiteral("%1 %2").arg(box.top()).arg(box.bottom())));
+        // Left alignment starts at the offset: the text runs on clockwise
+        // from the left side, up and over towards the top.
+        o.offset = 0.25;
+        o.align = "Left";
+        textpath::place(ring, {"LEFT"}, font, o, &box);
+        QVERIFY(box.left() < -200 && box.top() < 0 && box.bottom() > -60);
+        // Perpendicular off: an "I" on the left side stands upright (taller
+        // than wide); on, it lies along the circle.
+        o.align = "Center";
+        textpath::place(ring, {"I"}, font, o, &box);
+        QVERIFY(box.width() > box.height());
+        o.perpendicular = false;
+        textpath::place(ring, {"I"}, font, o, &box);
+        QVERIFY(box.height() > box.width());
+        o.perpendicular = true;
+        // A second line stacks inside the first.
+        o.offset = 0.5;
+        o.lineHeight = 50;
+        QRectF two;
+        textpath::place(ring, {"ONE", "TWO"}, font, o, &two);
+        QVERIFY(two.bottom() > -160 && two.top() < -220);
+        // Spaces take their room but draw nothing; nothing on an empty guide.
+        QVERIFY(textpath::place(QPainterPath(), {"X"}, font, o).isEmpty());
+        QVERIFY(textpath::place(ring, {"   "}, font, o).isEmpty());
+
+        // In a graphic: Circle from the menu, then another Shape layer's outline.
+        Timeline timeline;
+        const int id = timeline.addTitle(0, "On a path", 60);
+        QVERIFY(timeline.addLayer(id, "shape"));
+        const auto indexOf = [&](const QString &type) {
+            const auto &list = timeline.state().find(id)->effects;
+            for (int i = 0; i < list.size(); ++i)
+                if (list[i].type == type)
+                    return i;
+            return -1;
+        };
+        const int text = indexOf("text"), shape = indexOf("shape");
+        const auto textBox = [&]() {
+            const QVector<Effect> pinned = Compositor::pinLayers(timeline.state().find(id)->effects, 0, QSizeF(1920, 1080));
+            return Compositor::layerBox(pinned[text], 0);
+        };
+        const QRectF straight = textBox();
+        QVERIFY(timeline.setTextPath(id, text, "Circle"));
+        QCOMPARE(timeline.state().find(id)->effects[text].strings.value("textPath").toString(), QString("Circle"));
+        const QRectF curved = textBox();
+        QVERIFY(curved.top() < -380 && straight.top() > -200); // on top of an 800 circle
+        QVERIFY(!timeline.setTextPath(id, text, "Spiral"));
+        QVERIFY(!timeline.setTextPath(id, text, "Shape Layer", text)); // not a shape
+        QVERIFY(!timeline.setTextPath(id, shape, "Circle"));           // not text
+        // The shape: a 1000 wide rectangle; the text follows its outline,
+        // and moves with it.
+        timeline.setParam(id, shape, "width", 1000, 0);
+        timeline.setParam(id, shape, "height", 300, 0);
+        QVERIFY(timeline.setTextPath(id, text, "Shape Layer", shape));
+        const Effect &host = timeline.state().find(id)->effects[shape];
+        QVERIFY(!host.strings.value("uid").toString().isEmpty());
+        QCOMPARE(timeline.state().find(id)->effects[text].strings.value("textPathLayer").toString(), host.strings.value("uid").toString());
+        const QRectF onShape = textBox();
+        QVERIFY2(!onShape.isEmpty() && onShape.width() > 50, qPrintable(QStringLiteral("%1").arg(onShape.width())));
+        const double shapeX = timeline.state().find(id)->effects[shape].param("x", 0);
+        timeline.setParam(id, shape, "x", shapeX + 300, 0);
+        QVERIFY(std::abs(textBox().center().x() - onShape.center().x() - 300) < 2);
+        // A hidden guide still guides (draw a path, hide it, keep the text).
+        const QRectF moved = textBox();
+        QVERIFY(timeline.setEffectEnabled(id, shape, false));
+        QVERIFY(std::abs(textBox().center().x() - moved.center().x()) < 0.5);
+        timeline.undo();
+        timeline.undo();
+        timeline.undo();
+        QCOMPARE(timeline.state().find(id)->effects[text].strings.value("textPath").toString(), QString("Circle"));
+        QVERIFY(timeline.setTextPath(id, text, "None"));
+        QVERIFY(std::abs(textBox().top() - straight.top()) < 0.5);
+
+        // Drawn: text round an 800 circle lights its top, not the middle.
+        Effect drawn = effects::make("text");
+        drawn.strings["text"] = "AROUND THE CIRCLE";
+        drawn.strings["textPath"] = "Circle";
+        QImage out = Compositor::renderGraphic({drawn}, 0, 0.5, QSize(1920, 1080)).convertToFormat(QImage::Format_ARGB32);
+        const auto litNear = [&](QPointF c) {
+            for (int dy = -20; dy <= 20; ++dy)
+                for (int dx = -20; dx <= 20; ++dx)
+                    if (qAlpha(out.pixel(int(c.x() * 0.5) + dx, int(c.y() * 0.5) + dy)) > 128)
+                        return true;
+            return false;
+        };
+        QVERIFY(litNear(QPointF(960, 540 - 430)));
+        QVERIFY(!litNear(QPointF(960, 540)));
+
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            QString words;
+            while (words.size() < 200)
+                words += "Text set along a path ";
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < 20; ++i)
+                textpath::place(textpath::guide("Circle", 1600, 1600), {words.left(200)}, font, o);
+            const double placeMs = timer.nsecsElapsed() / 20e6;
+            Effect long200 = drawn;
+            long200.strings["text"] = words.left(200);
+            QFont straightFont = font;
+            timer.start();
+            for (int i = 0; i < 20; ++i) {
+                QPainterPath p;
+                p.addText(0, 0, straightFont, words.left(200));
+            }
+            const double straightMs = timer.nsecsElapsed() / 20e6;
+            timer.start();
+            for (int i = 0; i < 5; ++i)
+                Compositor::renderGraphic({long200}, i, 1.0, QSize(1920, 1080));
+            const double frameMs = timer.nsecsElapsed() / 5e6;
+            long200.strings["textPath"] = "None";
+            timer.start();
+            for (int i = 0; i < 5; ++i)
+                Compositor::renderGraphic({long200}, i, 1.0, QSize(1920, 1080));
+            qInfo("text on path, 200 characters: place %.2f ms (straight addText %.2f ms), 1080p frame %.2f ms (straight %.2f ms)",
+                  placeMs, straightMs, frameMs, timer.nsecsElapsed() / 5e6);
+            // A text that fits once round the circle (40 characters).
+            Effect fits = drawn;
+            fits.strings["text"] = words.left(40);
+            for (const char *kind : {"Circle", "None"}) {
+                fits.strings["textPath"] = kind;
+                timer.start();
+                for (int i = 0; i < 5; ++i)
+                    Compositor::renderGraphic({fits}, i, 1.0, QSize(1920, 1080));
+                qInfo("text on path, 40 characters, %s: 1080p frame %.2f ms", kind, timer.nsecsElapsed() / 5e6);
+            }
+        }
+    }
+
     // ---- Motion: motion blur, behaviors ----
     void motionBlurShutterOffsetsAndAdaptiveCount()
     {
