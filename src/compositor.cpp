@@ -49,6 +49,7 @@
 #include <QElapsedTimer>
 #include <QScopeGuard>
 #include <QMutex>
+#include <QTextBoundaryFinder>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPainterPathStroker>
@@ -62,10 +63,25 @@
 
 namespace {
 
-QString &cacheDirectory()
+// Set on the GUI thread, read on render and decode threads: always copied
+// out under its lock (a QString assigned while another thread copies it can
+// tear).
+QMutex &cacheDirectoryMutex()
+{
+    static QMutex mutex;
+    return mutex;
+}
+
+QString &cacheDirectoryStorage()
 {
     static QString directory = apppaths::writable(QStandardPaths::GenericCacheLocation) + "/a1edit";
     return directory;
+}
+
+QString cacheDirectory()
+{
+    QMutexLocker lock(&cacheDirectoryMutex());
+    return cacheDirectoryStorage();
 }
 
 qint64 decoderKey(int sequenceId, int clipId) { return (qint64(sequenceId) << 32) | quint32(clipId); }
@@ -231,8 +247,10 @@ QString Compositor::cacheDirectoryPath()
 
 void Compositor::setCacheDirectory(const QString &directory)
 {
-    if (!directory.isEmpty())
-        cacheDirectory() = directory;
+    if (!directory.isEmpty()) {
+        QMutexLocker lock(&cacheDirectoryMutex());
+        cacheDirectoryStorage() = directory;
+    }
 }
 
 QString Compositor::proxyPathFor(const QString &path)
@@ -663,7 +681,7 @@ void boxBlur(QImage &image, int radius)
                 for (int j = 0; j < length; ++j) {
                     quint32 out = 0;
                     for (int c = 0; c < 4; ++c)
-                        out |= quint32(sum[c] / window) << (c * 8);
+                        out |= quint32((sum[c] + window / 2) / window) << (c * 8); // rounded, not truncated (it darkened every pass)
                     at(j) = out;
                     const quint32 add = line[size_t(qBound(0, j + radius + 1, length - 1))],
                                   drop = line[size_t(qBound(0, j - radius, length - 1))];
@@ -738,7 +756,7 @@ void gaussianBlur(QImage &image, double sigma)
 // replaced, the emoji font behind it, ligatures on or off.
 QFont graphicsFont(const QString &family)
 {
-    const effects::GraphicsOptions &o = effects::graphicsOptions();
+    const effects::GraphicsOptions o = effects::graphicsOptions();
     const QString wanted = family.isEmpty() ? o.defaultFont : family;
     QFont font(fontInstalled(wanted) || o.missingFont.isEmpty() ? wanted : o.missingFont);
     if (!o.emojiFont.isEmpty())
@@ -752,7 +770,7 @@ QFont graphicsFont(const QString &family)
 
 QPen graphicsPen(const QColor &color, double width, bool text)
 {
-    const effects::GraphicsOptions &o = effects::graphicsOptions();
+    const effects::GraphicsOptions o = effects::graphicsOptions();
     QPen pen(color, width);
     const int join = text ? o.textJoin : o.shapeJoin, cap = text ? o.textCap : o.shapeCap;
     pen.setJoinStyle(join == 0 ? Qt::MiterJoin : join == 2 ? Qt::BevelJoin : Qt::RoundJoin);
@@ -1099,19 +1117,31 @@ QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVec
         // column on the right.
         const double columnWidth = lineHeight;
         const double charHeight = fullMetrics.height() + spacing;
+        // Stacked by grapheme cluster: an emoji, a non-BMP character or a
+        // letter with combining marks is one row, never split into halves.
+        QVector<QStringList> columns;
         int longest = 1;
-        for (const QString &line : lines)
-            longest = qMax(longest, int(line.size()));
+        for (const QString &line : lines) {
+            QStringList glyphs;
+            QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, line);
+            for (qsizetype at = 0, next; at < line.size(); at = next) {
+                next = finder.toNextBoundary();
+                if (next <= at)
+                    next = line.size();
+                glyphs.append(line.mid(at, next - at));
+            }
+            longest = qMax(longest, int(glyphs.size()));
+            columns.append(glyphs);
+        }
         width = columnWidth * lines.size();
         height = charHeight * longest;
-        for (int c = 0; c < lines.size(); ++c) {
+        for (int c = 0; c < columns.size(); ++c) {
+            const QStringList &glyphs = columns[c];
             const double cx = width / 2 - columnWidth * (c + 0.5);
-            const double top = -height / 2 + (align == "Left" ? 0 : align == "Right" ? height - charHeight * lines[c].size()
-                                                                                     : (height - charHeight * lines[c].size()) / 2);
-            for (int i = 0; i < lines[c].size(); ++i) {
-                const QString glyph = lines[c].mid(i, 1);
-                addLayerText(path, cx - metrics.horizontalAdvance(glyph) / 2, top + i * charHeight + fullMetrics.ascent(), font, glyph);
-            }
+            const double top = -height / 2 + (align == "Left" ? 0 : align == "Right" ? height - charHeight * glyphs.size()
+                                                                                     : (height - charHeight * glyphs.size()) / 2);
+            for (int i = 0; i < glyphs.size(); ++i)
+                addLayerText(path, cx - metrics.horizontalAdvance(glyphs[i]) / 2, top + i * charHeight + fullMetrics.ascent(), font, glyphs[i]);
         }
     } else if (const textpath::Animator animator = textpath::Animator::read(e, time); animator.on) {
         // Animated: glyph by glyph, laid out as below (no underline), the
@@ -1448,9 +1478,11 @@ QRectF Compositor::layerBox(const Effect &layer, double time)
     const QPainterPath path = layerPath(layer, time, &background);
     if (layer.type == "shape" || layer.type == "image")
         return path.boundingRect();
-    // The text's own block: the background box less its padding.
-    const double pad = qMax(1.0, layer.param("size", time)) * 0.3;
-    return background.adjusted(pad, pad * 0.6, -pad, -pad * 0.6);
+    // The text's own block: the background box less the padding it was
+    // given (Background Size, as layerPath pads it), never inside out.
+    const double pad = qMax(1.0, layer.param("size", time)) * layer.param("bgPadding", time) / 100.0;
+    const QRectF box = background.adjusted(pad, pad * 0.6, -pad, -pad * 0.6);
+    return box.isValid() ? box : QRectF(background.center(), QSizeF(0, 0));
 }
 
 QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, double scale, QSize frame, double fps)
@@ -1530,8 +1562,17 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
             const QPainterPath device = transform.map(silhouette);
             const int blur = qMax(0, int(e.param(prefix + "Size", time) * scale * layerScale / 2));
             const QRectF shape = colorGlyphs.isEmpty() ? device.boundingRect() : device.boundingRect().united(transform.mapRect(colorBox));
-            const QRectF bounds = shape.adjusted(-blur * 3 - 2, -blur * 3 - 2, blur * 3 + 2, blur * 3 + 2);
+            // Only the part that can land in the frame (with the blur's
+            // reach): a big scale or a far shadow never allocates gigabytes.
+            const QPointF offset = QPointF(std::sin(angle), -std::cos(angle)) * distance * scale * layerScale;
+            const double reach = blur * 3 + 2;
+            const QRectF visible = QRectF(image.rect()).translated(-offset).adjusted(-reach, -reach, reach, reach);
+            const QRectF bounds = shape.adjusted(-reach, -reach, reach, reach).intersected(visible).toAlignedRect();
+            if (bounds.isEmpty())
+                continue;
             QImage shadowImage(bounds.size().toSize().expandedTo(QSize(1, 1)), QImage::Format_ARGB32_Premultiplied);
+            if (shadowImage.isNull())
+                continue;
             shadowImage.fill(Qt::transparent);
             {
                 QPainter sp(&shadowImage);
@@ -1552,8 +1593,7 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
             boxBlur(shadowImage, blur);
             painter.save();
             painter.setOpacity(opacity);
-            painter.drawImage(bounds.topLeft() + QPointF(std::sin(angle), -std::cos(angle)) * distance * scale * layerScale,
-                              shadowImage);
+            painter.drawImage(bounds.topLeft() + offset, shadowImage);
             painter.restore();
         }
 
@@ -1767,7 +1807,8 @@ QImage Compositor::renderTitle(const Effect &text, double time, double scale, QS
     const double height = qMax(1.0, lineHeight * lines.size());
     const double stroke = text.param("outline", time) * scale;
     const double bgOpacity = text.param("bgOpacity", time) / 100.0;
-    const double pad = bgOpacity > 0 ? pixels * 0.3 : stroke + 2;
+    // Room for the background and for a wide outline, whichever is more.
+    const double pad = bgOpacity > 0 ? qMax(pixels * 0.3, stroke + 2) : stroke + 2;
 
     QImage image(qMax(1, int(std::ceil(width + 2 * pad))), qMax(1, int(std::ceil(height + 2 * pad))),
                  QImage::Format_ARGB32_Premultiplied);
@@ -2229,10 +2270,22 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                         timed = true;
                     for (const Param &p : e.params)
                         timed = timed || p.animated();
+                    // Wiggle, loop and expressions live in the strings
+                    // ("@wiggle.<param>", "@expr.<param>"...) with no keys,
+                    // and change every frame.
+                    for (auto it = e.strings.cbegin(); !timed && it != e.strings.cend(); ++it)
+                        timed = it.key().startsWith(u'@') && !it.value().toString().isEmpty();
                     if (timed)
                         break;
                 }
-                const QString timeKey = timed ? QString::number(time) : QString();
+                // Image layers' files (edited on disk) and Preferences >
+                // Graphics count too.
+                QString timeKey = timed ? QString::number(time) : QString();
+                timeKey += QLatin1Char('|') + QString::number(effects::graphicsGeneration());
+                for (const Effect &e : clip.effects)
+                    if (e.type == "image" && (effects::isLayer(e.type)))
+                        if (const QString file = e.strings.value("path").toString(); !file.isEmpty())
+                            timeKey += QLatin1Char('|') + QString::number(QFileInfo(file).lastModified().toMSecsSinceEpoch());
                 auto cached = m_titles.find(key);
                 // The very same layers (an unedited graphic keeps sharing
                 // them from one frame's scene to the next): no key to build.
@@ -2245,8 +2298,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                     for (const Effect &e : clip.effects)
                         if (effects::isLayer(e.type) || e.type == "spacer") {
                             cacheKey += QString::fromUtf8(QJsonDocument(effectToJson(e)).toJson(QJsonDocument::Compact));
-                            if (timed)
-                                cacheKey += timeKey;
+                            cacheKey += timeKey;
                         }
                     if (cached != m_titles.end() && cached->second.key == cacheKey) {
                         layer.image = cached->second.image;
@@ -2760,7 +2812,9 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                                             .arg(numbers.whites).arg(numbers.blacks).arg(numbers.temperature).arg(numbers.tint)
                                             .arg(numbers.saturation).arg(numbers.vibrance).arg(numbers.bw).arg(numbers.invert)
                                             .arg(numbers.tintAmount).arg(numbers.tintBlack.name()).arg(numbers.tintWhite.name())
-                                            .arg(numbers.brightness).arg(numbers.gamma).arg(numbers.active).arg(QString());
+                                            .arg(numbers.brightness).arg(numbers.gamma).arg(numbers.active)
+                                            // Color Space Aware Effects changes the exposure math.
+                                            .arg(colorpipe::options().linearEffects.load() ? "linear" : "display");
                     auto combined = lumetri::bakeWithInput(inputLut, [numbers](float &r, float &g, float &b) {
                         if (numbers.active)
                             gradeColor(r, g, b, numbers);
@@ -2940,8 +2994,13 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                                               ? shutterSamples(MediaInfo::knownFps(clip.path) * MediaInfo::interpretation(clip.path),
                                                                state->fps(), std::abs(clip.speed), state->settings.shutterAngle)
                                               : 1;
+                // The copies go "over" one another, so each one's opacity is
+                // chosen to make every sample count a/n and the background
+                // 1 - a (a layer at 50% stays 50%, not 62.5%).
+                const qsizetype baseIndex = out->layers.size() - 1;
                 if (shutterFrames > 1) {
                     const double step = 1e6 / MediaInfo::knownFps(clip.path) * (clip.reverse ? -1 : 1);
+                    QVector<VideoFramePtr> pictures;
                     for (int k = 1; k < shutterFrames; ++k) {
                         const qint64 at = std::llround(shownUs + k * step);
                         if (at < 0)
@@ -2949,9 +3008,16 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                         const VideoFramePtr picture = shownDecoder->frame(at);
                         if (!picture)
                             break;
+                        pictures.append(picture);
+                    }
+                    const int n = int(pictures.size()) + 1;
+                    const double a = layer.opacity, share = a / n;
+                    auto alphaFor = [&](int i) { return share / qMax(1e-9, 1 - (n - 1 - i) * share); };
+                    out->layers[baseIndex].opacity = alphaFor(0);
+                    for (int i = 1; i < n; ++i) {
                         Layer sample = layer;
-                        sample.frame = picture;
-                        sample.opacity = layer.opacity / (k + 1);
+                        sample.frame = pictures[i - 1];
+                        sample.opacity = alphaFor(i);
                         out->layers.append(sample);
                     }
                 } else if (clip.interpolation >= 1 && clip.holdAt < 0 && flowFactor <= 0 && clip.kind == "media" && layer.kind == Layer::Frame
@@ -2959,12 +3025,18 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                     const double whole = std::floor(time), fraction = time - whole;
                     if (fraction > 0.02 && fraction < 0.98) {
                         VideoDecoder *second = video(decoderKey(sequenceId, clip.id) | (qint64(1) << 61), mediaPath);
-                        const double next = clip.reverse ? whole : whole + 1;
+                        // The picture shown is floor(time) either way (the decoder
+                        // gives the last frame not after it); the source position
+                        // lies `fraction` of the way to the frame after, whichever
+                        // way the clip plays (reversed picked the shown frame itself).
+                        const double next = whole + 1;
                         const qint64 us = std::llround(next * 1e6 * state->fpsDen / state->fpsNum * MediaInfo::interpretation(clip.path));
                         if (const VideoFramePtr picture = second->isOpen() ? (second->setDraft(m_options.draft), second->setPreferSoftware(m_options.paused), second->frame(us)) : nullptr) {
+                            const double a = layer.opacity;
                             Layer blended = layer;
                             blended.frame = picture;
-                            blended.opacity = layer.opacity * (clip.reverse ? 1 - fraction : fraction);
+                            blended.opacity = a * fraction;
+                            out->layers[baseIndex].opacity = a * (1 - fraction) / qMax(1e-9, 1 - a * fraction);
                             out->layers.append(blended);
                         }
                     }
@@ -3166,11 +3238,17 @@ void Compositor::readClipAudio(const SequenceSet &set, int sequenceId, const Tim
         if (std::abs(ratio - 1) < 1e-6) {
             decoder->read(std::llround(sourceSample), frames, out);
         } else {
-            const int need = int(std::ceil(frames * ratio)) + 2;
+            // From the sample before the exact start, with the fraction
+            // carried, so each block continues the last one seamlessly
+            // (rounding the start made a phase jump every block).
+            const double begin = double(sourceSample) * ratio;
+            const qint64 base = qint64(std::floor(begin));
+            const double offset = begin - double(base);
+            const int need = int(std::ceil(frames * ratio + offset)) + 2;
             std::vector<float> raw(size_t(need) * 2);
-            decoder->read(std::llround(sourceSample * ratio), need, raw.data());
+            decoder->read(base, need, raw.data());
             for (int i = 0; i < frames; ++i) {
-                const double at = i * ratio;
+                const double at = offset + i * ratio;
                 const int a = std::min(int(at), need - 1), b = std::min(a + 1, need - 1);
                 const float f = float(at - a);
                 out[i * 2] = raw[size_t(a) * 2] * (1 - f) + raw[size_t(b) * 2] * f;
@@ -4462,6 +4540,36 @@ static bool hdrNative(const Layer &layer)
         && layer.blur <= 0.5 && layer.colorMask.shape <= 0 && layer.motionSamples.isEmpty() && !layer.matte;
 }
 
+// A layer's opacity mask as a path in the rect it's drawn into: the first
+// mask, then the others joined by their Mask Blend Mode, with roundness
+// (the HDR and SDR software paths share it).
+static QPainterPath layerMaskPath(const Layer &layer, const QRectF &rect)
+{
+    const QRectF box(rect.x() + layer.maskRect.x() * rect.width(), rect.y() + layer.maskRect.y() * rect.height(),
+                     layer.maskRect.width() * rect.width(), layer.maskRect.height() * rect.height());
+    QPainterPath maskShape = maskshape::path(layer.maskShape, box, layer.maskRotation, layer.maskExpansion, layer.maskPoints, layer.maskHandles,
+                                             layer.maskRoundness);
+    QPainterPath all;
+    all.addRect(rect.adjusted(-1, -1, 1, 1));
+    if (layer.maskInvert)
+        maskShape = all.subtracted(maskShape);
+    for (const layerfx::Pass::Mask &other : layer.maskMore) {
+        const QRectF otherBox(rect.x() + other.rect.x() * rect.width(), rect.y() + other.rect.y() * rect.height(),
+                              other.rect.width() * rect.width(), other.rect.height() * rect.height());
+        QPainterPath shape = maskshape::path(other.shape, otherBox, other.rotation, other.expansion, other.points, other.handles,
+                                             other.roundness);
+        if (other.invert)
+            shape = all.subtracted(shape);
+        switch (other.blend) {
+        case maskshape::Subtract: maskShape = maskShape.subtracted(shape); break;
+        case maskshape::Intersect: maskShape = maskShape.intersected(shape); break;
+        case maskshape::Difference: maskShape = maskShape.subtracted(shape).united(shape.subtracted(maskShape)); break;
+        default: maskShape = maskShape.united(shape); break;
+        }
+    }
+    return maskShape;
+}
+
 QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
 {
     const int working = frame.working;
@@ -4521,22 +4629,8 @@ QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
             painter.setClipRect(rect.adjusted(rect.width() * layer.crop.left(), rect.height() * layer.crop.top(),
                                               -rect.width() * layer.crop.right(), -rect.height() * layer.crop.bottom()),
                                 Qt::IntersectClip);
-        if (layer.maskShape > 0) {
-            const QRectF box(rect.x() + layer.maskRect.x() * rect.width(), rect.y() + layer.maskRect.y() * rect.height(),
-                             layer.maskRect.width() * rect.width(), layer.maskRect.height() * rect.height());
-            QPainterPath shape = maskshape::path(layer.maskShape, box, layer.maskRotation, layer.maskExpansion, layer.maskPoints, layer.maskHandles);
-            QPainterPath all;
-            all.addRect(rect.adjusted(-1, -1, 1, 1));
-            if (layer.maskInvert)
-                shape = all.subtracted(shape);
-            for (const layerfx::Pass::Mask &other : layer.maskMore) {
-                const QRectF otherBox(rect.x() + other.rect.x() * rect.width(), rect.y() + other.rect.y() * rect.height(),
-                                      other.rect.width() * rect.width(), other.rect.height() * rect.height());
-                const QPainterPath more = maskshape::path(other.shape, otherBox, other.rotation, other.expansion, other.points, other.handles);
-                shape = shape.united(other.invert ? all.subtracted(more) : more);
-            }
-            painter.setClipPath(shape, Qt::IntersectClip);
-        }
+        if (layer.maskShape > 0)
+            painter.setClipPath(layerMaskPath(layer, rect), Qt::IntersectClip);
         painter.drawImage(rect, source);
         painter.restore();
     }
@@ -4618,31 +4712,8 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
         // The opacity mask in layer coordinates; software masks are
         // hard-edged, the GPU feathers them.
         QPainterPath maskShape;
-        if (layer.maskShape > 0) {
-            const QRectF box(rect.x() + layer.maskRect.x() * rect.width(), rect.y() + layer.maskRect.y() * rect.height(),
-                             layer.maskRect.width() * rect.width(), layer.maskRect.height() * rect.height());
-            maskShape = maskshape::path(layer.maskShape, box, layer.maskRotation, layer.maskExpansion, layer.maskPoints, layer.maskHandles,
-                                        layer.maskRoundness);
-            QPainterPath all;
-            all.addRect(rect.adjusted(-1, -1, 1, 1));
-            if (layer.maskInvert)
-                maskShape = all.subtracted(maskShape);
-            // The other masks join by their Mask Blend Mode.
-            for (const layerfx::Pass::Mask &other : layer.maskMore) {
-                const QRectF otherBox(rect.x() + other.rect.x() * rect.width(), rect.y() + other.rect.y() * rect.height(),
-                                      other.rect.width() * rect.width(), other.rect.height() * rect.height());
-                QPainterPath shape = maskshape::path(other.shape, otherBox, other.rotation, other.expansion, other.points, other.handles,
-                                                     other.roundness);
-                if (other.invert)
-                    shape = all.subtracted(shape);
-                switch (other.blend) {
-                case maskshape::Subtract: maskShape = maskShape.subtracted(shape); break;
-                case maskshape::Intersect: maskShape = maskShape.intersected(shape); break;
-                case maskshape::Difference: maskShape = maskShape.subtracted(shape).united(shape.subtracted(maskShape)); break;
-                default: maskShape = maskShape.united(shape); break;
-                }
-            }
-        }
+        if (layer.maskShape > 0)
+            maskShape = layerMaskPath(layer, rect);
         QRectF drawRect = rect;
         if (layer.silhouette || layer.pad > 0 || !layer.fx.isEmpty()) {
             // Crop and mask go into the picture itself here, before the

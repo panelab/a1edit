@@ -586,18 +586,43 @@ std::shared_ptr<const ColorLut> lumetri::loadCube(const QString &path, QString *
             *error = QCoreApplication::translate("Lumetri", "%1 isn't a complete 3D .cube LUT.").arg(info.fileName());
         return {};
     }
+    const bool identityDomain = domainMin[0] == 0 && domainMin[1] == 0 && domainMin[2] == 0 && domainMax[0] == 1 && domainMax[1] == 1
+                                && domainMax[2] == 1;
     auto lut = std::make_shared<ColorLut>();
     lut->size = size;
     lut->image = QImage(size * size, size, QImage::Format_RGBA8888);
     for (int bi = 0; bi < size; ++bi)
         for (int gi = 0; gi < size; ++gi)
             for (int ri = 0; ri < size; ++ri) {
-                const float *v = values.constData() + ((bi * size + gi) * size + ri) * 3;
                 uchar *px = lut->image.scanLine(gi) + (bi * size + ri) * 4;
-                for (int c = 0; c < 3; ++c) {
-                    const float normalized = (v[c] - domainMin[c]) / std::max(1e-6f, domainMax[c] - domainMin[c]);
-                    px[c] = uchar(std::lround(std::clamp(normalized, 0.0f, 1.0f) * 255));
+                // DOMAIN_MIN/MAX are the lattice's *input* range: the table
+                // here spans input 0..1, so each of its points samples the
+                // file's lattice where that input falls (outputs as written).
+                float v[3];
+                if (identityDomain) {
+                    const float *at = values.constData() + ((bi * size + gi) * size + ri) * 3;
+                    v[0] = at[0], v[1] = at[1], v[2] = at[2];
+                } else {
+                    const float in[3] = {float(ri) / (size - 1), float(gi) / (size - 1), float(bi) / (size - 1)};
+                    float t[3];
+                    int i0[3], i1[3];
+                    for (int c = 0; c < 3; ++c) {
+                        const float pos = std::clamp((in[c] - domainMin[c]) / std::max(1e-6f, domainMax[c] - domainMin[c]), 0.0f, 1.0f) * (size - 1);
+                        i0[c] = std::min(int(pos), size - 1);
+                        i1[c] = std::min(i0[c] + 1, size - 1);
+                        t[c] = pos - i0[c];
+                    }
+                    auto sample = [&](int r, int g, int b, int c) { return values[((b * size + g) * size + r) * 3 + c]; };
+                    for (int c = 0; c < 3; ++c) {
+                        const float c00 = sample(i0[0], i0[1], i0[2], c) * (1 - t[0]) + sample(i1[0], i0[1], i0[2], c) * t[0];
+                        const float c10 = sample(i0[0], i1[1], i0[2], c) * (1 - t[0]) + sample(i1[0], i1[1], i0[2], c) * t[0];
+                        const float c01 = sample(i0[0], i0[1], i1[2], c) * (1 - t[0]) + sample(i1[0], i0[1], i1[2], c) * t[0];
+                        const float c11 = sample(i0[0], i1[1], i1[2], c) * (1 - t[0]) + sample(i1[0], i1[1], i1[2], c) * t[0];
+                        v[c] = (c00 * (1 - t[1]) + c10 * t[1]) * (1 - t[2]) + (c01 * (1 - t[1]) + c11 * t[1]) * t[2];
+                    }
                 }
+                for (int c = 0; c < 3; ++c)
+                    px[c] = uchar(std::lround(std::clamp(v[c], 0.0f, 1.0f) * 255));
                 px[3] = 255;
             }
     cubeCache().put(key, lut);
@@ -710,7 +735,11 @@ static bool lookOf(const Effect &e, double time, Look &look, QString &key)
 
     // The cache key is everything that went into the table.
     QTextStream keyStream(&key);
-    keyStream << lookPath << '|' << look.intensity << '|' << look.faded << '|' << look.vibrance << '|' << look.saturation
+    // Floats at full precision (the default 6 digits made slow keyframe ramps
+    // reuse one table), and the look file's modification time (an edited
+    // .cube reloads, so its bake must too).
+    keyStream.setRealNumberPrecision(9);
+    keyStream << lookPath << '@' << (lookPath.isEmpty() ? 0 : QFileInfo(lookPath).lastModified().toMSecsSinceEpoch()) << '|' << look.intensity << '|' << look.faded << '|' << look.vibrance << '|' << look.saturation
               << '|' << look.balance;
     for (int c = 0; c < 3; ++c)
         keyStream << '|' << look.shadowTint[c] << '|' << look.highlightTint[c] << '|' << look.lift[c] << '|'
@@ -816,9 +845,13 @@ void saturate(float &r, float &g, float &b, float amount)
 }
 
 // Input black, gray (gamma) and white, then output black and white, 0..1.
+// The input span of Levels, kept away from zero but with its sign: Input
+// White below Input Black is an inverted ramp, not a hard threshold.
+inline float signedSpan(float span) { return span < 0 ? std::min(-1e-4f, span) : std::max(1e-4f, span); }
+
 float levels(float c, float inBlack, float inGray, float inWhite, float outBlack, float outWhite)
 {
-    c = std::clamp((c - inBlack) / std::max(1e-4f, inWhite - inBlack), 0.0f, 1.0f);
+    c = std::clamp((c - inBlack) / signedSpan(inWhite - inBlack), 0.0f, 1.0f);
     c = std::pow(c, 1.0f / std::max(0.01f, inGray));
     return outBlack + c * (outWhite - outBlack);
 }
@@ -906,7 +939,7 @@ void ColorOp::apply(float &r, float &g, float &b) const
         // Input black/white, gamma, output black/white, as Premiere's Levels.
         float rgb[3] = {r, g, b};
         for (float &c : rgb) {
-            c = std::clamp((c - v[0]) / std::max(1e-4f, v[1] - v[0]), 0.0f, 1.0f);
+            c = std::clamp((c - v[0]) / signedSpan(v[1] - v[0]), 0.0f, 1.0f);
             c = std::pow(c, 1.0f / std::max(0.01f, v[2]));
             c = v[3] + c * (v[4] - v[3]);
         }
@@ -1105,7 +1138,7 @@ void ColorOp::apply(float &r, float &g, float &b) const
                     lin = softLimit(lin, 1.0f, v[6] * 0.5f);
                 c = ib + lin * (iw - ib);
             } else if (v[0] < 1.5f) {
-                const float lin = std::clamp((c - ib) / std::max(1e-4f, iw - ib), 0.0f, 1.0f);
+                const float lin = std::clamp((c - ib) / signedSpan(iw - ib), 0.0f, 1.0f);
                 const float display = std::pow(lin, gamma / 1.7f);
                 const float code = white + 0.6f / 0.002f * std::log10(std::max(1e-6f, display * (1 - floor) + floor));
                 c = code / 1023;
@@ -1976,11 +2009,13 @@ std::shared_ptr<const ColorLut> lumetri::bakeWithInput(const QString &inputPath,
     const std::shared_ptr<const ColorLut> input = loadCube(inputPath);
     if (!input)
         return after;
-    const QString key = QString("input:%1|%2|%3|%4").arg(inputPath).arg(QFileInfo(inputPath).lastModified().toMSecsSinceEpoch())
-                            .arg(middleKey).arg(quintptr(after.get()));
+    // The `after` table by its serial (never reused, unlike its address)
+    // and the interpolation the bake samples with.
+    const bool tetra = colorpipe::options().tetrahedral;
+    const QString key = QString("input:%1|%2|%3|%4|%5").arg(inputPath).arg(QFileInfo(inputPath).lastModified().toMSecsSinceEpoch())
+                            .arg(middleKey).arg(after ? after->serial : 0).arg(tetra ? 't' : 'l');
     if (auto cached = bakedCache().get(key))
         return cached;
-    const bool tetra = colorpipe::options().tetrahedral;
     auto lut = std::make_shared<ColorLut>();
     lut->size = kLutSize;
     lut->image = QImage(kLutSize * kLutSize, kLutSize, QImage::Format_RGBA8888);
@@ -2121,9 +2156,14 @@ int logTransferFor(const QString &path)
 {
     static QMutex mutex;
     static QHash<QString, int> cache;
+    // By path, size and modification time: a file replaced at the same path
+    // (re-encoded media) is looked at again.
+    const QFileInfo info(path);
+    const QString cacheKey = path + QLatin1Char('|') + QString::number(info.size()) + QLatin1Char('|')
+                             + QString::number(info.lastModified().toMSecsSinceEpoch());
     {
         QMutexLocker lock(&mutex);
-        if (auto it = cache.constFind(path); it != cache.constEnd())
+        if (auto it = cache.constFind(cacheKey); it != cache.constEnd())
             return *it;
     }
     // Cameras write it in different places: Sony's NRT XML
@@ -2160,8 +2200,25 @@ int logTransferFor(const QString &path)
             {"acescct", AcesCct},
             {"s-log", SLog1}, {"slog", SLog1},
         };
+        // A name counts only inside readable text (metadata: XML, atoms'
+        // strings), never in compressed picture data, where a 4-letter
+        // name like "vlog" turns up by chance in a few percent of files.
+        auto inText = [&lower](const char *text) {
+            const qsizetype length = qsizetype(qstrlen(text));
+            auto printable = [](char c) { return (uchar(c) >= 0x20 && uchar(c) < 0x7f) || c == '\t' || c == '\n' || c == '\r'; };
+            for (qsizetype at = lower.indexOf(text); at >= 0; at = lower.indexOf(text, at + 1)) {
+                bool readable = true;
+                for (qsizetype i = qMax<qsizetype>(0, at - 6); readable && i < at; ++i)
+                    readable = printable(lower[i]);
+                for (qsizetype i = at + length; readable && i < qMin(lower.size(), at + length + 6); ++i)
+                    readable = printable(lower[i]);
+                if (readable)
+                    return true;
+            }
+            return false;
+        };
         for (const Mark &m : marks)
-            if (lower.contains(m.text)) {
+            if (inText(m.text)) {
                 found = m.transfer;
                 break;
             }
@@ -2171,7 +2228,9 @@ int logTransferFor(const QString &path)
             found = SLog3Gamut3;
     }
     QMutexLocker lock(&mutex);
-    cache.insert(path, found);
+    if (cache.size() > 20000)
+        cache.clear();
+    cache.insert(cacheKey, found);
     return found;
 }
 

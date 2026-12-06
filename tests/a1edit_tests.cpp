@@ -19310,14 +19310,17 @@ private slots:
 
     void graphicsPreferences()
     {
-        effects::GraphicsOptions &options = effects::graphicsOptions();
+        effects::GraphicsOptions options = effects::graphicsOptions();
         const effects::GraphicsOptions saved = options;
         options.smartQuotes = true;
         options.hindiDigits = true;
+        effects::setGraphicsOptions(options); // a copy now: set it back
         QCOMPARE(effects::shapeText("\"Hi\" it's 42"), QString::fromUtf8("“Hi” it’s ٤٢"));
         options.smartQuotes = options.hindiDigits = false;
+        effects::setGraphicsOptions(options); // a copy now: set it back
         QCOMPARE(effects::shapeText("\"7\""), QString("\"7\""));
         options.defaultFont = "DejaVu Sans";
+        effects::setGraphicsOptions(options); // a copy now: set it back
         QCOMPARE(effects::make("text").strings.value("font").toString(), QString("DejaVu Sans"));
 
         // Per-line backgrounds leave the corner beside a short line empty.
@@ -19338,10 +19341,13 @@ private slots:
             return qAlpha(image.pixel(box.left() + 1, box.bottom() - 1));
         };
         options.backgroundPerLine = false;
+        effects::setGraphicsOptions(options); // a copy now: set it back
         QVERIFY(corner() > 200);
         options.backgroundPerLine = true;
+        effects::setGraphicsOptions(options); // a copy now: set it back
         QCOMPARE(corner(), 0);
         options = saved;
+        effects::setGraphicsOptions(options); // a copy now: set it back
 
         // Growing files: a longer file is probed again and reported.
         if (!m_tone.isEmpty()) {

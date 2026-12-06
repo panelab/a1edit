@@ -78,6 +78,14 @@ float inputToLinear(float decoded, int transfer);
 struct ColorLut {
     int size = 0;
     QImage image; // (size * size) x size, Format_RGBA8888
+    // A number no other table ever gets, for cache keys (an address can be
+    // reused once a table is freed, and a stale bake would come back).
+    quint64 serial = nextSerial();
+    static quint64 nextSerial()
+    {
+        static std::atomic<quint64> counter{0};
+        return ++counter;
+    }
 
     bool isNull() const { return size < 2 || image.isNull(); }
     void apply(float &r, float &g, float &b) const;
