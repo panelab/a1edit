@@ -1,6 +1,8 @@
 #include "exporter.h"
 #include "apppaths.h"
 #include "mediainfo.h"
+#include <limits>
+#include <QImageReader>
 #include "captionexport.h"
 #include "p2export.h"
 #include "mediajobs.h"
@@ -263,6 +265,10 @@ const std::vector<Field> &fields()
         {"captions", &S::captions}, {"captionFormat", &S::captionFormat}, {"captionFps", &S::captionFps},
         {"sidecarCaptions", &S::sidecarCaptions}, {"effects", &S::effects}, {"lut", &S::lut},
         {"imageOverlay", &S::imageOverlay}, {"imagePosition", &S::imagePosition}, {"imageSize", &S::imageSize},
+        {"imageAbsolute", &S::imageAbsolute}, {"imagePixels", &S::imagePixels}, {"nameFormat", &S::nameFormat},
+        {"namePrefix", &S::namePrefix}, {"nameSuffix", &S::nameSuffix}, {"nameOffsetX", &S::nameOffsetX},
+        {"nameOffsetY", &S::nameOffsetY}, {"timecodeFormat", &S::timecodeFormat}, {"timecodeOffsetX", &S::timecodeOffsetX},
+        {"timecodeOffsetY", &S::timecodeOffsetY},
         {"imageOpacity", &S::imageOpacity}, {"imageOffsetX", &S::imageOffsetX}, {"imageOffsetY", &S::imageOffsetY},
         {"nameOverlay", &S::nameOverlay}, {"namePosition", &S::namePosition}, {"nameSize", &S::nameSize},
         {"nameOpacity", &S::nameOpacity}, {"timecodeOverlay", &S::timecodeOverlay}, {"timecodePosition", &S::timecodePosition},
@@ -1276,7 +1282,8 @@ QPointF placeIn(const QString &position, QSizeF size, QSizeF frame, QPointF offs
 }
 
 // Text on a dark plate, as Premiere's Name and Timecode overlays.
-void drawLabel(QPainter &painter, const QString &text, const QString &position, double sizePercent, double opacity, QSizeF frame)
+void drawLabel(QPainter &painter, const QString &text, const QString &position, double sizePercent, double opacity, QSizeF frame,
+               QPointF offset = {})
 {
     if (text.isEmpty())
         return;
@@ -1286,7 +1293,7 @@ void drawLabel(QPainter &painter, const QString &text, const QString &position, 
     painter.setFont(font);
     const QFontMetricsF metrics(font);
     const QSizeF box(metrics.horizontalAdvance(text) + font.pixelSize(), metrics.height() + font.pixelSize() * 0.3);
-    const QRectF rect(placeIn(position, box, frame), box);
+    const QRectF rect(placeIn(position, box, frame, offset), box);
     painter.setOpacity(qBound(0.0, opacity / 100, 1.0));
     painter.fillRect(rect, QColor(0, 0, 0, 160));
     painter.setPen(Qt::white);
@@ -1729,6 +1736,61 @@ bool runFfmpeg(const QStringList &arguments, const std::function<bool()> &keepGo
     return ffmpeg.exitStatus() == QProcess::NormalExit && ffmpeg.exitCode() == 0;
 }
 
+}
+
+namespace {
+// The clip shown on top at `frame` (highest visible video track, enabled
+// media), and the frames [from, to) it stays the answer; -1 for none.
+int topClipAt(const TimelineState &state, qint64 frame, qint64 *from, qint64 *to)
+{
+    // `to` also stops where a clip on a track above starts.
+    *from = frame;
+    qint64 next = std::numeric_limits<qint64>::max();
+    for (int t = state.tracks.size() - 1; t >= 0; --t) {
+        if (!state.tracks[t].video || state.tracks[t].hidden)
+            continue;
+        int found = -1;
+        for (const int index : state.clipsOnTrack(t)) {
+            const Clip &clip = state.clips[index];
+            if (!clip.enabled || clip.kind != "media" || clip.path.isEmpty())
+                continue;
+            if (frame >= clip.start && frame < clip.end())
+                found = index;
+            else if (clip.start > frame)
+                next = std::min(next, clip.start);
+        }
+        if (found >= 0) {
+            *from = state.clips[found].start;
+            *to = std::min(next, state.clips[found].end());
+            return found;
+        }
+    }
+    *to = next;
+    return -1;
+}
+}
+
+QString Exporter::overlayText(const Settings &s, const QString &source, const QString &output)
+{
+    QString body;
+    if (s.nameFormat == "source")
+        body = QFileInfo(source).fileName();
+    else if (s.nameFormat == "sourceNoExt")
+        body = QFileInfo(source).completeBaseName();
+    else if (s.nameFormat == "output")
+        body = QFileInfo(output).fileName();
+    else if (s.nameFormat == "outputNoExt")
+        body = QFileInfo(output).completeBaseName();
+    else if (s.nameFormat != "prefixSuffix")
+        body = s.nameOverlay;
+    return s.namePrefix + body + s.nameSuffix;
+}
+
+QString Exporter::mediaTimecode(const QString &startTimecode, double mediaFps, double seconds, bool frames)
+{
+    const double fps = mediaFps > 0 ? mediaFps : 30;
+    const qint64 frame = parseTimecode(startTimecode, fps) + qMax<qint64>(0, std::llround(seconds * fps));
+    return frames ? QString::number(frame) : formatTimecode(frame, fps);
 }
 
 int Exporter::smartEncode(const SequenceSet &scene, qint64 from, qint64 to, const QString &path, const Preset &preset,
@@ -2306,6 +2368,12 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     const QImage overlayImage = settings.effects && !settings.imageOverlay.isEmpty() ? QImage(settings.imageOverlay) : QImage();
     const qint64 startFrame = parseTimecode(settings.startTimecode, outputRate);
     const QString overlayName = settings.nameOverlay;
+    const QString outputName = settings.outputNameHint.isEmpty() ? path : settings.outputNameHint;
+    const bool wantsTopClip = (!overlayName.isEmpty() && settings.nameFormat.startsWith("source"))
+                              || (settings.timecodeOverlay && settings.timecodeSource == "media");
+    int topClip = -1;
+    qint64 topFrom = 1, topTo = 0; // empty: found at the first frame
+    QHash<QString, QPair<QString, double>> mediaStarts;
     // Asked while waiting on the GPU or on ffmpeg: false once the export is
     // canceled, so no wait outlasts a cancel by more than a moment.
     double reported = 0.1;
@@ -2408,6 +2476,15 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                 }
                 // Crop masks, then the Effects section's overlays.
                 const bool overlays = settings.effects && (!overlayImage.isNull() || !overlayName.isEmpty() || settings.timecodeOverlay);
+                // The topmost clip at this frame, for the file name and media
+                // timecode overlays; found again only when the frame leaves it.
+                const Clip *top = nullptr;
+                if (overlays && wantsTopClip) {
+                    if (frame < topFrom || frame >= topTo)
+                        topClip = topClipAt(state, frame, &topFrom, &topTo);
+                    if (topClip >= 0)
+                        top = &state.clips[topClip];
+                }
                 if (masked || overlays) {
                     QImage view(reinterpret_cast<uchar *>(rgba.data()), rendered.width(), rendered.height(),
                                 rendered.width() * bytesPerPixel, deep ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
@@ -2426,19 +2503,39 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                         painter.setRenderHint(QPainter::SmoothPixmapTransform);
                         const QSizeF frameSize(rendered);
                         if (!overlayImage.isNull()) {
-                            const double w = frameSize.width() * qBound(1.0, settings.imageSize, 100.0) / 100;
+                            const double w = settings.imageAbsolute
+                                                 ? (settings.imagePixels > 0 ? settings.imagePixels : overlayImage.width()) * supersample
+                                                 : frameSize.width() * qBound(1.0, settings.imageSize, 100.0) / 100;
                             const QSizeF size(w, w * overlayImage.height() / qMax(1, overlayImage.width()));
                             const QPointF offset(settings.imageOffsetX * supersample, settings.imageOffsetY * supersample);
                             painter.setOpacity(qBound(0.0, settings.imageOpacity / 100, 1.0));
                             painter.drawImage(QRectF(placeIn(settings.imagePosition, size, frameSize, offset), size), overlayImage);
                             painter.setOpacity(1);
                         }
-                        drawLabel(painter, overlayName, settings.namePosition, settings.nameSize, settings.nameOpacity, frameSize);
+                        if (!overlayName.isEmpty())
+                            drawLabel(painter, overlayText(settings, top ? top->path : QString(), outputName),
+                                      settings.namePosition, settings.nameSize, settings.nameOpacity, frameSize,
+                                      QPointF(settings.nameOffsetX, settings.nameOffsetY) * supersample);
                         if (settings.timecodeOverlay) {
                             const qint64 outputIndex = index / (interlaced ? 2 : 1);
-                            const QString tc = settings.timecodeSource == "output" ? formatTimecode(startFrame + outputIndex, outputRate)
-                                                                                   : state.timecode(frame);
-                            drawLabel(painter, tc, settings.timecodePosition, settings.timecodeSize, settings.timecodeOpacity, frameSize);
+                            const bool count = settings.timecodeFormat == "frames";
+                            QString tc;
+                            if (settings.timecodeSource == "output")
+                                tc = count ? QString::number(startFrame + outputIndex) : formatTimecode(startFrame + outputIndex, outputRate);
+                            else if (settings.timecodeSource == "media") {
+                                if (top) {
+                                    auto it = mediaStarts.find(top->path);
+                                    if (it == mediaStarts.end())
+                                        it = mediaStarts.insert(top->path, [&] {
+                                            const MediaInfo info = MediaInfo::probe(top->path);
+                                            return qMakePair(info.startTimecode, info.fps());
+                                        }());
+                                    tc = mediaTimecode(it->first, it->second, top->sourceAt(frame) * state.fpsDen / qMax(1, state.fpsNum), count);
+                                }
+                            } else
+                                tc = count ? QString::number(frame + state.startTimecode) : state.timecode(frame);
+                            drawLabel(painter, tc, settings.timecodePosition, settings.timecodeSize, settings.timecodeOpacity, frameSize,
+                                      QPointF(settings.timecodeOffsetX, settings.timecodeOffsetY) * supersample);
                         }
                     }
                 }
@@ -2896,12 +2993,16 @@ void Exporter::renderPreview(qint64 frame, const QVariantMap &map)
     s.fieldOrder = "progressive";
     s.fpsNum = 0;
     const int w = s.width > 0 ? s.width : state->width, h = s.height > 0 ? s.height : state->height;
+    if (s.imageAbsolute && s.imagePixels <= 0 && !s.imageOverlay.isEmpty())
+        s.imagePixels = QImageReader(s.imageOverlay).size().width();
     if (w > 960) {
         s.width = 960;
         s.height = qMax(2, int(std::lround(h * 960.0 / w)) / 2 * 2);
-        s.imageOffsetX = s.imageOffsetX * 960 / w;
-        s.imageOffsetY = s.imageOffsetY * 960 / w;
+        for (int *v : {&s.imageOffsetX, &s.imageOffsetY, &s.imagePixels, &s.nameOffsetX, &s.nameOffsetY, &s.timecodeOffsetX,
+                       &s.timecodeOffsetY})
+            *v = *v * 960 / w;
     }
+    s.outputNameHint = map.value("outputPath").toString();
     const int serial = ++m_previewSerial;
     const RenderOptions options = m_options;
     QPointer<Exporter> self(this);

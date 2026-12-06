@@ -281,7 +281,7 @@ PDialog {
     onOutWidthChanged: refreshPreview()
     onOutHeightChanged: refreshPreview()
     onPreviewFrameChanged: refreshPreview()
-    Timer { id: previewTimer; interval: 250; onTriggered: exporter.renderPreview(dialog.previewFrame, dialog.settings()) }
+    Timer { id: previewTimer; interval: 250; onTriggered: exporter.renderPreview(dialog.previewFrame, Object.assign(dialog.settings(), { outputPath: dialog.outputPath })) }
     Connections {
         target: exporter
         function onPreviewReady(url) { dialog.previewUrl = url }
@@ -799,8 +799,14 @@ PDialog {
                         label: ""
                         visible: dialog.hasVideo && !!dialog.opts.imageOverlay
                         Choice { key: "imagePosition"; options: dialog.positions; fieldWidth: 130 }
-                        NumberField { key: "imageSize"; suffix: "%"; high: 100 }
+                        NumberField { key: "imageSize"; suffix: "%"; high: 100; visible: !dialog.opts.imageAbsolute }
+                        NumberField { key: "imagePixels"; suffix: qsTr("px"); high: 8192; fieldWidth: 64; visible: !!dialog.opts.imageAbsolute }
                         NumberField { key: "imageOpacity"; suffix: qsTr("% opacity"); high: 100 }
+                    }
+                    Row2 {
+                        label: ""
+                        visible: dialog.hasVideo && !!dialog.opts.imageOverlay
+                        Toggle { objectName: "exportImageAbsolute"; key: "imageAbsolute"; text: qsTr("Absolute Sizing") }
                     }
                     Row2 {
                         label: qsTr("Offset")
@@ -809,10 +815,33 @@ PDialog {
                         NumberField { key: "imageOffsetY"; suffix: "Y"; low: -8000; high: 8000 }
                     }
                     Row2 {
-                        label: qsTr("Name Overlay")
+                        label: qsTr("Text Overlay")
                         visible: dialog.hasVideo
-                        PCheckBox { checked: dialog.opts.nameOverlay !== ""; onToggled: dialog.set("nameOverlay", checked ? timeline.activeName : "") }
-                        PTextField { Layout.fillWidth: true; visible: dialog.opts.nameOverlay !== ""; text: dialog.opts.nameOverlay; onEditingFinished: dialog.set("nameOverlay", text) }
+                        PCheckBox { objectName: "exportTextOverlay"; checked: dialog.opts.nameOverlay !== ""; onToggled: dialog.set("nameOverlay", checked ? timeline.activeName : "") }
+                        Choice {
+                            objectName: "exportTextFormat"
+                            key: "nameFormat"
+                            visible: dialog.opts.nameOverlay !== ""
+                            fieldWidth: 230
+                            options: [{ value: "custom", label: qsTr("Custom Text") }, { value: "prefixSuffix", label: qsTr("Prefix and Suffix Only") },
+                                      { value: "source", label: qsTr("Source File Name") }, { value: "sourceNoExt", label: qsTr("Source File Name (Without Extension)") },
+                                      { value: "output", label: qsTr("Output File Name") }, { value: "outputNoExt", label: qsTr("Output File Name (Without Extension)") }]
+                        }
+                    }
+                    Row2 {
+                        label: qsTr("Text")
+                        visible: dialog.hasVideo && dialog.opts.nameOverlay !== "" && (dialog.opts.nameFormat || "custom") === "custom"
+                        PTextField { Layout.fillWidth: true; text: dialog.opts.nameOverlay; onEditingFinished: if (text !== "") dialog.set("nameOverlay", text) }
+                    }
+                    Row2 {
+                        label: qsTr("Prefix")
+                        visible: dialog.hasVideo && dialog.opts.nameOverlay !== ""
+                        Field { objectName: "exportTextPrefix"; key: "namePrefix" }
+                    }
+                    Row2 {
+                        label: qsTr("Suffix")
+                        visible: dialog.hasVideo && dialog.opts.nameOverlay !== ""
+                        Field { objectName: "exportTextSuffix"; key: "nameSuffix" }
                     }
                     Row2 {
                         label: ""
@@ -822,10 +851,33 @@ PDialog {
                         NumberField { key: "nameOpacity"; suffix: qsTr("% opacity"); high: 100 }
                     }
                     Row2 {
+                        label: qsTr("Offset")
+                        visible: dialog.hasVideo && dialog.opts.nameOverlay !== ""
+                        NumberField { key: "nameOffsetX"; suffix: "X"; low: -8000; high: 8000 }
+                        NumberField { key: "nameOffsetY"; suffix: "Y"; low: -8000; high: 8000 }
+                    }
+                    Row2 {
                         label: qsTr("Timecode Overlay")
                         visible: dialog.hasVideo
                         Toggle { key: "timecodeOverlay"; text: "" }
-                        Choice { key: "timecodeSource"; visible: dialog.opts.timecodeOverlay; options: [{ value: "sequence", label: qsTr("Sequence timecode") }, { value: "output", label: qsTr("Output, from start timecode") }]; fieldWidth: 200 }
+                        Choice {
+                            objectName: "exportTimecodeSource"
+                            key: "timecodeSource"
+                            visible: dialog.opts.timecodeOverlay
+                            options: [{ value: "sequence", label: qsTr("Sequence timecode") }, { value: "media", label: qsTr("Media File") },
+                                      { value: "output", label: qsTr("Output, from start timecode") }]
+                            fieldWidth: 200
+                        }
+                    }
+                    Row2 {
+                        label: qsTr("Display")
+                        visible: dialog.hasVideo && dialog.opts.timecodeOverlay
+                        Choice {
+                            objectName: "exportTimecodeFormat"
+                            key: "timecodeFormat"
+                            options: [{ value: "timecode", label: qsTr("Timecode") }, { value: "frames", label: qsTr("Frame Count") }]
+                            fieldWidth: 130
+                        }
                     }
                     Row2 {
                         label: ""
@@ -833,6 +885,12 @@ PDialog {
                         Choice { key: "timecodePosition"; options: dialog.positions; fieldWidth: 130 }
                         NumberField { key: "timecodeSize"; suffix: "%"; high: 50 }
                         NumberField { key: "timecodeOpacity"; suffix: qsTr("% opacity"); high: 100 }
+                    }
+                    Row2 {
+                        label: qsTr("Offset")
+                        visible: dialog.hasVideo && dialog.opts.timecodeOverlay
+                        NumberField { key: "timecodeOffsetX"; suffix: "X"; low: -8000; high: 8000 }
+                        NumberField { key: "timecodeOffsetY"; suffix: "Y"; low: -8000; high: 8000 }
                     }
                     Row2 {
                         label: qsTr("Time Tuner")

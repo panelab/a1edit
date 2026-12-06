@@ -1119,19 +1119,19 @@ Export overlay details, Content Credentials, smart rendering, SRT streaming, vid
 
 *Source: Adobe "Add a visual watermark during export"*
 
-- [ ] 856. Image overlay **Absolute Sizing**: size in pixels instead of a percent of frame height
-- [ ] 857. Text overlay **Prefix** field
-- [ ] 858. Text overlay **Suffix** field
-- [ ] 859. Text overlay Format: Prefix and Suffix Only
-- [ ] 860. Text overlay Format: Source File Name
-- [ ] 861. Text overlay Format: Source File Name (Without Extension)
-- [ ] 862. Text overlay Format: Output File Name
-- [ ] 863. Text overlay Format: Output File Name (Without Extension)
-- [ ] 864. Text overlay Offset X/Y
-- [ ] 865. Timecode overlay Time Source: Media File (the source clip's own timecode)
-- [ ] 866. Timecode overlay Offset X/Y
-- [ ] 867. Timecode overlay with frame count instead of timecode
-- [ ] 868. Overlays saved as part of a custom export preset
+- [x] 856. Image overlay **Absolute Sizing**: size in pixels instead of a percent of frame height — Absolute Sizing: the image a set number of output pixels wide (0 keeps its own width)
+- [x] 857. Text overlay **Prefix** field — Prefix field
+- [x] 858. Text overlay **Suffix** field — Suffix field
+- [x] 859. Text overlay Format: Prefix and Suffix Only — Format: Prefix and Suffix Only
+- [x] 860. Text overlay Format: Source File Name — the topmost visible clip at each frame, found again only when the frame leaves it
+- [x] 861. Text overlay Format: Source File Name (Without Extension)
+- [x] 862. Text overlay Format: Output File Name — the preview shows the name in Export Settings, not its temporary file
+- [x] 863. Text overlay Format: Output File Name (Without Extension)
+- [x] 864. Text overlay Offset X/Y
+- [x] 865. Timecode overlay Time Source: Media File (the source clip's own timecode) — the topmost clip's start timecode counted on at the media's own rate
+- [x] 866. Timecode overlay Offset X/Y
+- [x] 867. Timecode overlay with frame count instead of timecode — Display: Timecode or Frame Count, for every Time Source
+- [x] 868. Overlays saved as part of a custom export preset — every overlay setting is in the saved preset; the preview-only output name is not
 
 ### P9.2 Content Credentials (C2PA) on export
 
@@ -1150,9 +1150,9 @@ Export overlay details, Content Credentials, smart rendering, SRT streaming, vid
 
 *Source: Adobe "Smart rendering supported formats", release notes 26.5 (XAVC-I smart rendering)*
 
-- [ ] 877. **Smart rendering**: export untouched segments by copying the encoded frames when the sequence and export codecs match
-- [ ] 878. Smart rendering for ProRes
-- [ ] 879. Smart rendering for DNxHD/DNxHR MXF and MOV
+- [x] 877. **Smart rendering**: export untouched segments by copying the encoded frames when the sequence and export codecs match — already built (5c1c47a): untouched stretches copied when codec, profile, size and rate match
+- [x] 878. Smart rendering for ProRes — already built: ProRes 422/LT/4444, MOV and MXF
+- [x] 879. Smart rendering for DNxHD/DNxHR MXF and MOV — already built: DNxHR in MOV and MXF (DNxHD 1080 profiles aren't export presets; DNxHR covers them)
 - [ ] 880. Smart rendering for XAVC Intra Class 100 and Class 300
 - [ ] 881. Smart rendering for AVC-Intra and XDCAM HD
 - [ ] 882. Smart-rendered preview files reused for export of matching codecs
