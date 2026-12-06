@@ -39,6 +39,9 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QFontMetricsF>
+#include <QGlyphRun>
+#include <QRawFont>
+#include <QTextLayout>
 #include <QMutex>
 #include <QPainter>
 #include <QPainterPath>
@@ -707,6 +710,82 @@ QImage layerImage(const QString &path)
     return image;
 }
 
+// Color fonts (OpenType COLR, SVG, Apple sbix, Google CBDT: emoji and
+// color type): a filled path can't carry their colors, so while the frame
+// renderer builds a text layer's path, the glyphs from such fonts are kept
+// out of the path and listed here, then drawn in their own colors over it.
+// Off (null) for the other path users (bounds, hit tests, masks).
+struct ColorGlyphs {
+    QPointF origin; // the run's line origin in layer coordinates
+    QGlyphRun run;
+};
+thread_local QVector<ColorGlyphs> *t_colorGlyphs = nullptr;
+
+bool isColorFont(const QRawFont &font)
+{
+    static QMutex mutex;
+    static QHash<QString, bool> known; // family + style: a handful of fonts
+    const QString key = font.familyName() + '\n' + font.styleName();
+    QMutexLocker lock(&mutex);
+    const auto it = known.constFind(key);
+    if (it != known.cend())
+        return *it;
+    const bool color = !font.fontTable("COLR").isEmpty() || !font.fontTable("CBDT").isEmpty()
+                       || !font.fontTable("sbix").isEmpty() || !font.fontTable("SVG ").isEmpty();
+    if (known.size() > 256)
+        known.clear();
+    known.insert(key, color);
+    return color;
+}
+
+// Text that may draw from a color font: anything outside the Basic
+// Multilingual Plane (most emoji), the BMP's symbol and dingbat blocks,
+// and the emoji presentation selector. Plain text skips the glyph runs.
+bool mayHaveColorGlyphs(const QString &text)
+{
+    for (const QChar c : text) {
+        const ushort u = c.unicode();
+        if (c.isSurrogate() || (u >= 0x2190 && u <= 0x2BFF) || u == 0xFE0F || u == 0x00A9 || u == 0x00AE || u == 0x203C
+            || u == 0x2049 || u == 0x2122 || u == 0x2139 || (u >= 0x3030 && u <= 0x303D) || u == 0x3297 || u == 0x3299)
+            return true;
+    }
+    return false;
+}
+
+// path.addText, but with color glyphs set aside when the renderer asks.
+void addLayerText(QPainterPath &path, double x, double baseline, const QFont &font, const QString &text)
+{
+    if (!t_colorGlyphs || !mayHaveColorGlyphs(text)) {
+        path.addText(x, baseline, font, text);
+        return;
+    }
+    QTextLayout layout(text, font);
+    QTextOption option(Qt::AlignLeft | Qt::AlignAbsolute);
+    option.setWrapMode(QTextOption::NoWrap);
+    layout.setTextOption(option);
+    layout.beginLayout();
+    QTextLine line = layout.createLine();
+    if (!line.isValid()) {
+        layout.endLayout();
+        return;
+    }
+    line.setLineWidth(1e6);
+    line.setPosition(QPointF(0, 0));
+    layout.endLayout();
+    const QPointF origin(x, baseline - line.ascent());
+    for (const QGlyphRun &run : line.glyphRuns()) {
+        const QRawFont raw = run.rawFont();
+        if (isColorFont(raw)) {
+            t_colorGlyphs->append({origin, run});
+            continue;
+        }
+        const QVector<quint32> glyphs = run.glyphIndexes();
+        const QVector<QPointF> positions = run.positions();
+        for (int i = 0; i < glyphs.size() && i < positions.size(); ++i)
+            path.addPath(raw.pathForGlyph(glyphs[i]).translated(origin + positions[i]));
+    }
+}
+
 // `lineBoxes` gets each text line's box, for per-line backgrounds. `parts`
 // (when given) gets the layer cut by opacity and fill for drawing: one part,
 // the whole outline, unless a text animator splits it.
@@ -895,7 +974,7 @@ QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVec
                                                                                      : (height - charHeight * lines[c].size()) / 2);
             for (int i = 0; i < lines[c].size(); ++i) {
                 const QString glyph = lines[c].mid(i, 1);
-                path.addText(cx - metrics.horizontalAdvance(glyph) / 2, top + i * charHeight + fullMetrics.ascent(), font, glyph);
+                addLayerText(path, cx - metrics.horizontalAdvance(glyph) / 2, top + i * charHeight + fullMetrics.ascent(), font, glyph);
             }
         }
     } else if (const textpath::Animator animator = textpath::Animator::read(e, time); animator.on) {
@@ -943,7 +1022,7 @@ QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVec
                 const double gap = (width - wordsWidth) / (words.size() - 1);
                 double x = -width / 2;
                 for (const QString &word : words) {
-                    path.addText(x, baseline, font, word);
+                    addLayerText(path, x, baseline, font, word);
                     x += metrics.horizontalAdvance(word) + gap;
                 }
             } else {
@@ -951,7 +1030,7 @@ QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVec
                                         : align == "Justify Left" || align == "Justify All" ? "Left" : align;
                 const double x = -width / 2 + (lastAlign == "Left" ? 0 : lastAlign == "Right" ? width - lineWidth : (width - lineWidth) / 2);
                 // A right-to-left mark sets the paragraph direction for the bidi run.
-                path.addText(x, baseline, font, rtl ? QChar(0x200F) + line : line);
+                addLayerText(path, x, baseline, font, rtl ? QChar(0x200F) + line : line);
                 if (e.param("underline", time) >= 0.5 && lineWidth > 0)
                     path.addRect(x, baseline + metrics.underlinePos(), lineWidth, qMax(1.0, metrics.lineWidth()));
             }
@@ -1189,7 +1268,24 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
         // The layer in parts that share an opacity and fill (a text
         // animator's fading or recolored characters); usually one.
         QVector<textpath::Part> parts;
+        // Color glyphs (emoji, color fonts), drawn over the face in their
+        // own colors; only plain (unanimated) text sets them aside.
+        QVector<ColorGlyphs> colorGlyphs;
+        if (e.type == "text")
+            t_colorGlyphs = &colorGlyphs;
         const QPainterPath whole = layerPath(e, time, &background, &lineBoxes, &parts);
+        t_colorGlyphs = nullptr;
+        const QTransform italic = e.type == "text" && e.param("fauxItalic", time) >= 0.5 ? QTransform().shear(-0.21, 0) : QTransform();
+        QRectF colorBox;
+        for (const ColorGlyphs &g : std::as_const(colorGlyphs))
+            colorBox = colorBox.united(italic.mapRect(g.run.boundingRect().translated(g.origin)));
+        const auto drawColorGlyphs = [&](QPainter &p) {
+            const QTransform base = p.transform();
+            p.setTransform(italic * base);
+            for (const ColorGlyphs &g : std::as_const(colorGlyphs))
+                p.drawGlyphRun(g.origin, g.run);
+            p.setTransform(base);
+        };
         QTransform transform;
         transform.scale(scale, scale);
         transform.translate(frame.width() / 2.0 + e.param("x", time), frame.height() / 2.0 + e.param("y", time));
@@ -1229,14 +1325,25 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
             }
             const QPainterPath device = transform.map(silhouette);
             const int blur = qMax(0, int(e.param(prefix + "Size", time) * scale * layerScale / 2));
-            const QRectF bounds = device.boundingRect().adjusted(-blur * 3 - 2, -blur * 3 - 2, blur * 3 + 2, blur * 3 + 2);
+            const QRectF shape = colorGlyphs.isEmpty() ? device.boundingRect() : device.boundingRect().united(transform.mapRect(colorBox));
+            const QRectF bounds = shape.adjusted(-blur * 3 - 2, -blur * 3 - 2, blur * 3 + 2, blur * 3 + 2);
             QImage shadowImage(bounds.size().toSize().expandedTo(QSize(1, 1)), QImage::Format_ARGB32_Premultiplied);
             shadowImage.fill(Qt::transparent);
             {
                 QPainter sp(&shadowImage);
                 sp.setRenderHint(QPainter::Antialiasing);
                 sp.translate(-bounds.topLeft());
-                sp.fillPath(device, shadow);
+                // Solid first when color glyphs join it, so the tint below
+                // applies the shadow's opacity once.
+                sp.fillPath(device, colorGlyphs.isEmpty() ? shadow : QColor(shadow.red(), shadow.green(), shadow.blue()));
+                if (!colorGlyphs.isEmpty()) {
+                    // Color glyphs cast the shadow's color too.
+                    sp.setTransform(transform * QTransform::fromTranslate(-bounds.left(), -bounds.top()));
+                    drawColorGlyphs(sp);
+                    sp.resetTransform();
+                    sp.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                    sp.fillRect(shadowImage.rect(), shadow);
+                }
             }
             boxBlur(shadowImage, blur);
             painter.save();
@@ -1393,6 +1500,8 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
         if (part.blur <= 0) {
             painter.setOpacity(layerOpacity * part.opacity);
             drawFace(painter);
+            if (!colorGlyphs.isEmpty() && e.param("fillOn", time) >= 0.5)
+                drawColorGlyphs(painter);
             continue;
         }
         // Blurred (a text animator's Blur): every part at one blur level
