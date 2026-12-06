@@ -749,9 +749,12 @@ int main(int argc, char *argv[])
                                    ps.value("audioDisplayFormat").toString());
         colorpipe::Options &color = colorpipe::options();
         const bool tetrahedral = ps.value("lutInterpolation").toString() != "trilinear";
-        const float white = float(qBound(50.0, ps.value("hdrGraphicsWhite").toDouble(), 1000.0));
+        // The active sequence's overrides win over the project's (Graphics
+        // White Override, Color Space Aware Effects "Same as Project").
+        const SequenceSettings seq = SequenceSettings::fromMap(timeline.sequenceSettings());
+        const float white = float(qBound(50.0, seq.effectiveGraphicsWhite(ps.value("hdrGraphicsWhite").toDouble()), 1000.0));
         const bool manageLog = ps.value("colorManageLogRaw").toBool();
-        const bool linearEffects = ps.value("colorSpaceAwareEffects").toBool();
+        const bool linearEffects = seq.effectiveAwareEffects(ps.value("colorSpaceAwareEffects").toBool());
         const bool colorChanged = color.tetrahedral != tetrahedral || std::abs(color.hdrWhite - white) > 0.01f
                                   || color.manageLog != manageLog || color.linearEffects != linearEffects;
         color.tetrahedral = tetrahedral;
@@ -765,6 +768,8 @@ int main(int argc, char *argv[])
             syncSequence();
     };
     QObject::connect(&project, &Project::settingsChanged, &app, applyProjectSettings);
+    // Another sequence, or its settings changed: its color overrides apply.
+    QObject::connect(&timeline, &Timeline::formatChanged, &app, applyProjectSettings);
     QObject::connect(&prefs, &Settings::changed, &app, [&](const QString &key) {
         if (key == "mediaFrameCount")
             applyProjectSettings();

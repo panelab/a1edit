@@ -47,6 +47,8 @@ QVariantMap Settings::defaults()
 {
     const QString cache = apppaths::writable(QStandardPaths::GenericCacheLocation) + "/a1edit";
     return {
+        // Color setup presets (Color Management > Sequence): [{name, values}].
+        {"colorSetupPresets", QVariantList()},
         // General
         {"generalStartup", "home"},
         {"generalTooltips", true},
