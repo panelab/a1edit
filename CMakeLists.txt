@@ -229,6 +229,15 @@ if(UNIX AND NOT APPLE)
             RENAME application-x-a1edit-project.svg)
 endif()
 
+# Particles must draw the same bits as the old drawer kept in
+# particles_reference.cpp. GCC fuses multiplies and adds into FMAs by
+# default (-ffp-contract=fast), and fuses the rewritten loops differently
+# from the reference, so both are compiled without fusing.
+if(NOT MSVC)
+    set_source_files_properties("${SRC}/layerfx_particles.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/particles_reference.cpp"
+                                PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
 # ---- Tests ----------------------------------------------------------------------
 if(A1EDIT_TESTS)
     enable_testing()
