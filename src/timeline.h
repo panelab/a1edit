@@ -895,6 +895,15 @@ public:
     // band's height, 0..1.
     Q_INVOKABLE bool setBand(int id, double value, qint64 frame, bool addKey);
     Q_INVOKABLE bool moveBandKey(int id, double fromFrame, double toFrame, double value);
+    // Drags the stretch between two band keys (or one end's flat run) up
+    // or down: the keys at source `times` move by `deltaBand` from the
+    // levels they had at `startLevels`. By key time, not frame: a Speed
+    // line's keys move along the timeline as the speed changes.
+    Q_INVOKABLE bool shiftBandKeys(int id, const QVariantList &times, const QVariantList &startLevels, double deltaBand);
+    // A Speed keyframe's half (the band key at source `time`) dragged to
+    // `toFrame`: splits, moves, or joins halves; `whole` moves the pair.
+    // The dragged half's new time, -1 when nothing was there.
+    Q_INVOKABLE double dragSpeedKey(int id, double time, double toFrame, bool whole);
     // What a clip's rubber band edits: effect type, param key and kind
     // ("opacity", "volume" or "speed"), with the value <-> 0..1 mapping.
     struct BandTarget {

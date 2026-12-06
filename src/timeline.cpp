@@ -449,10 +449,24 @@ QVariant Timeline::data(const QModelIndex &index, int role) const
             return {};
         const Param param = effect->params.value(target.key);
         QVariantList keys;
-        for (const Keyframe &key : param.keys)
-            keys.append(QVariantMap{{"x", (clip.frameAt(key.time) - clip.start) / qMax<qint64>(1, clip.duration)},
-                                    {"y", target.toBand(key.value)},
-                                    {"frame", clip.frameAt(key.time)}, {"interpolation", key.interpolation}});
+        const bool speed = target.kind == QLatin1String("speed");
+        const auto &k = param.keys;
+        for (int i = 0; i < k.size(); ++i) {
+            const Keyframe &key = k[i];
+            QVariantMap entry{{"x", (clip.frameAt(key.time) - clip.start) / qMax<qint64>(1, clip.duration)},
+                              {"y", target.toBand(key.value)}, {"time", key.time},
+                              {"frame", clip.frameAt(key.time)}, {"interpolation", key.interpolation}};
+            // Speed keys' halves (dragSpeedKey): a Linear key before a Hold
+            // one is a left half, that Hold key the right; a Hold key alone
+            // is both, together.
+            if (speed) {
+                const bool hold = key.interpolation == 1;
+                entry.insert("half", !hold && i + 1 < k.size() && k[i + 1].interpolation == 1 ? "left"
+                                     : hold && i > 0 && k[i - 1].interpolation != 1 ? "right"
+                                     : hold ? "whole" : "");
+            }
+            keys.append(entry);
+        }
         return QVariantMap{{"level", target.toBand(param.value)}, {"keys", keys},
                            {"effect", int(effect - clip.effects.constData())}, {"key", target.key}, {"kind", target.kind}};
     }
@@ -7311,6 +7325,17 @@ bool Timeline::setBand(int id, double value, qint64 frame, bool addKey)
     const double time = keyTime(*clip, frame);
     const double v = target.fromBand(value);
     const bool animated = clip->effects[index].params.value(key).animated();
+    // A Speed key, as Premiere's: the speed steps there (a Hold key), the
+    // stretch before keeping the speed it had (a key at the clip's start).
+    if (addKey && target.kind == QLatin1String("speed")) {
+        const double head = clip->sourceAt(double(clip->start));
+        return edit(tr("Time Remapping"), [&](TimelineState &state) {
+            Param &param = state.find(id)->effects[index].params[key];
+            if (param.keys.isEmpty())
+                param.keys.append(Keyframe{head, param.value, 1});
+            param.setKey(time, v, 1);
+        });
+    }
     return edit(target.kind == "speed" ? tr("Time Remapping") : target.kind == "param" ? tr("Keyframe") : clip->video ? tr("Opacity") : tr("Volume"), [&](TimelineState &state) {
         if (addKey && !animated)
             state.setAnimated(id, index, key, true, time);
