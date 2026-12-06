@@ -5,6 +5,7 @@
 #include <QElapsedTimer>
 #include <QObject>
 #include <QPointer>
+#include <QVector>
 #include <QtGlobal>
 #include <cmath>
 #include <functional>
@@ -33,6 +34,12 @@ class VoiceOver : public QObject {
     Q_PROPERTY(qint64 startFrame READ startFrame NOTIFY recordingChanged)
     // A punch-in take's Out, where its clip will end; -1 otherwise.
     Q_PROPERTY(qint64 punchOut READ punchOut NOTIFY recordingChanged)
+    // While recording: the take's file, whose peaks WaveformStore has as
+    // they come in (a tenth of a second at a time), so the timeline draws
+    // the waveform live; and the sequence frame the file begins at (a
+    // punch-in's file starts in its preroll).
+    Q_PROPERTY(QString livePath READ livePath NOTIFY recordingChanged)
+    Q_PROPERTY(qint64 fileFrame READ fileFrame NOTIFY recordingChanged)
     // A tone from a timer instead of a device (A1EDIT_FAKE_MIC=1 sets it):
     // takes record and land the same way on a machine without a microphone.
     Q_PROPERTY(bool fakeInput READ fakeInput WRITE setFakeInput NOTIFY recordingChanged)
@@ -50,6 +57,8 @@ public:
     int track() const { return m_track; }
     qint64 startFrame() const { return m_punchIn >= 0 ? m_punchIn : m_frame; }
     qint64 punchOut() const { return m_punchOut; }
+    QString livePath() const { return m_recording ? m_path : QString(); }
+    qint64 fileFrame() const { return m_frame; }
     bool fakeInput() const { return m_fake; }
     void setFakeInput(bool on);
     double level() const { return m_level; } // linear peak, decaying
@@ -158,4 +167,10 @@ private:
     QElapsedTimer m_fakeClock;
     QString m_path;
     double m_level = 0;
+    // Live peaks of the take (WaveformStore's 100 a second).
+    void livePeaks(const char *data, qint64 bytes);
+    QVector<float> m_live;
+    float m_bucketPeak = 0;
+    qint64 m_bucketFill = 0;
+    QElapsedTimer m_livePushed;
 };

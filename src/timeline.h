@@ -1,6 +1,7 @@
 #pragma once
 
 #include "timelinestate.h"
+#include "sequenceindex.h"
 
 #include <QAbstractListModel>
 #include <QJsonArray>
@@ -39,6 +40,8 @@ struct EditPrefs {
     // scales back up sharp; Scale to Frame Size instead renders it at frame size.
     bool setToFrame = false;
 };
+
+struct RemixCut; // Timeline::remix's cuts (timeline.cpp)
 
 class Timeline : public QAbstractListModel {
     Q_OBJECT
@@ -140,6 +143,25 @@ public:
     // Every clip of the open sequence in brief, for the Search panel:
     // [{id, name, start, track, video, kind, effects: [names]}].
     Q_INVOKABLE QVariantList clipSummaries() const;
+    // Search panel: clips whose name holds `needle` and clips with an effect
+    // whose name does (any case), at most `limit` of each, video or audio
+    // only when `kind` says so: {clips: [{id, name, start, timecode, video,
+    // path, in, sourceDuration}], effects: [{id, name (the effect), clip,
+    // start, timecode}]}. Only matches are built, not a map per clip.
+    Q_INVOKABLE QVariantMap searchClips(const QString &needle, const QString &kind, int limit) const;
+    // Sequence Index panel: {rows, total, flash, offline}, each row a clip
+    // of the open sequence with its columns' text ({id, name, track,
+    // trackName, type, label, start, end, duration, startText, endText,
+    // durationText, sourceInText, labelName, effects, effectsText,
+    // transition, speedText, status, flash}). `query`: search, offline,
+    // flash, transitions, effects (bools), label, type, status, sortKey,
+    // descending, flashFrames, labelDefaults {kind: index}, labelNames.
+    Q_INVOKABLE QVariantMap sequenceIndex(const QVariantMap &query) const;
+    // The same rows as CSV, `columns` (keys) in that order under `headers`.
+    // Every clip of the open sequence as a Sequence Index row (offline
+    // media checked with the media pool), for SequenceIndexModel.
+    QVector<seqindex::Row> indexRows(int flashFrames) const;
+    Q_INVOKABLE bool exportSequenceIndex(const QString &path, const QVariantMap &query, const QStringList &columns, const QStringList &headers) const;
     QVariantList captions() const; // [{id, start, duration, text, timecode, endTimecode}]
     bool showCaptions() const { return m_state.showCaptions; }
     void setShowCaptions(bool on);
@@ -392,6 +414,12 @@ public:
     Q_INVOKABLE QVariantMap effectChannels(int clipId, int track, int index) const;
     Q_INVOKABLE bool setTrackEffect(int track, int slot, const QString &type); // empty type clears the slot
     Q_INVOKABLE bool setTrackEffectEnabled(int track, int slot, bool enabled);
+    // Dragging an insert in the Audio Track Mixer: the effect at
+    // `fromTrack`/`fromSlot` moves (or with `copy`, a copy goes) to
+    // `toTrack`'s `toSlot`, keeping its settings and automation; the chain
+    // closes up behind it. A full target track (five inserts) refuses a
+    // copy or a move from another track. One undo step.
+    Q_INVOKABLE bool moveTrackEffect(int fromTrack, int fromSlot, int toTrack, int toSlot, bool copy);
     Q_INVOKABLE bool setTrackEffectParam(int track, int slot, const QString &key, double value);
     // Several values at once (a preset), as one undo step.
     Q_INVOKABLE bool setTrackEffectParams(int track, int slot, const QVariantMap &values, const QString &undoText = QString());
@@ -442,13 +470,30 @@ public:
     // by cutting it where it jumps to a moment that sounds the same, with a
     // short crossfade over the join. False (with a message) when the clip
     // can't take it: sped up, too short, or with no room to grow.
-    Q_INVOKABLE bool remix(int id, qint64 frames);
+    // `segments` (1-4) splits the change over that many cuts; `variation`
+    // picks another ranked first cut (0 the best). Each seam gets a clip
+    // marker "Remix" with how well the two sides match, so the cuts can be
+    // checked by ear. Runs on the calling thread (tests, the command line).
+    Q_INVOKABLE bool remix(int id, qint64 frames, int segments = 1, int variation = 0);
+    // The same, the listening done on a worker thread; remixFinished says
+    // how it went and how many variations the music offered. A newer call
+    // replaces one still listening, and an edit to the clip meanwhile
+    // drops the result.
+    Q_INVOKABLE void remixAsync(int id, qint64 frames, int segments, int variation);
+    Q_INVOKABLE bool remixBusy() const { return m_remixBusy; }
     // Essential Sound's Ducking: dips the clips' volume wherever a clip of
     // a type in `against` plays ("dialogue", "music", "sfx", "ambience",
     // "" for untagged). With a sensitivity (0-10) it listens to them and
     // dips only where they're loud enough, more often the higher it is.
+    // With `autoUpdate` (Premiere 27's Auto-update keyframes) the clips
+    // keep these settings and their dips are drawn again inside every
+    // later edit that adds, moves, trims, mutes or retags what they duck
+    // under; ducking again without it, or Clear Auto Ducking, stops that.
     Q_INVOKABLE int duck(const QVariantList &ids, double reduceDb, int fadeFrames,
-                         const QStringList &against = {"dialogue"}, double sensitivity = -1);
+                         const QStringList &against = {"dialogue"}, double sensitivity = -1, bool autoUpdate = false);
+    Q_INVOKABLE int clearAutoDuck(const QVariantList &ids);
+    // Whether a clip keeps auto-updating ducking settings.
+    Q_INVOKABLE bool autoDucked(int id) const;
     // Envelope follower to automation: the selected audio clip on the top
     // track is the key; every other selected audio clip gets volume keys
     // from its smoothed loudness, dipping by up to amountDb where the key
@@ -1014,6 +1059,7 @@ public:
     void setEditPrefs(const EditPrefs &prefs) { m_prefs = prefs; }
 
 signals:
+    void remixFinished(bool ok, int variations);
     // Each fires only when its value moved (checkProperties(), after
     // changed()), so bindings on them skip the edits that leave them be.
     void audioUnitsChanged();
@@ -1049,6 +1095,29 @@ signals:
     void message(const QString &text);
 
 private:
+    // markers() as last built: QML reads the property again on every element
+    // access (a loop over 100 markers built the list 200 times), so it is
+    // kept until the markers (shared data, detached by any change) or the
+    // timecode display change.
+    mutable QVector<Marker> m_markersKey;
+    mutable QString m_markersFormat;
+    mutable QVariantList m_markersCache;
+    mutable bool m_markersCached = false;
+    // Auto Ducking: the ducked clips' dips drawn again on `next` (inside
+    // edit()); loudness a sensitivity needs that isn't measured yet is
+    // measured on a worker, then an "Update Ducking" edit draws it.
+    void updateAutoDuck(TimelineState &next);
+    void measureForDuck(const QVector<Clip> &clips, double thresholdDb);
+    bool m_measuringDuck = false;
+    bool m_forceDuck = false;    // the next edit draws ducking even if nothing else changed
+    bool m_skipAutoDuck = false; // duck() itself is drawing the dips
+
+    // Remix: checks a clip can take it ("" when it can) and applies a plan.
+    QString remixProblem(const Clip *clip, qint64 frames) const;
+    bool applyRemix(int id, qint64 frames, const QVector<RemixCut> &cuts);
+    quint64 m_remixGeneration = 0;
+    bool m_remixBusy = false;
+
     const Clip *holdTarget(qint64 frame) const;
     // The Object Mask's outline of what is under (fx, fy) in clip `id` at
     // `frame`, as mask values ({maskShape, maskX, ..., maskPoints}); empty

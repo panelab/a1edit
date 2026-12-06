@@ -1,0 +1,88 @@
+[
+ {
+  "wait": 600
+ },
+ {
+  "check": "projectLock.state === 'readWrite' && !projectLock.readOnly && Ui.panelTitle('project').indexOf('Read Only') < 0",
+  "note": "with locking off a project opens read/write"
+ },
+ {
+  "eval": "prefs.set('collabAuthor', 'Sam'); prefs.set('projectLocking', true); true"
+ },
+ {
+  "wait": 100
+ },
+ {
+  "check": "projectLock.enabled && projectLock.state === 'readWrite' && (prefs.readJsonFile(project.path + '.lock') || {}).user === 'Sam'",
+  "note": "Enable project locking: the open project gets a lock file with my name"
+ },
+ {
+  "eval": "projectPanel.command('readOnly'); true"
+ },
+ {
+  "wait": 100
+ },
+ {
+  "check": "projectLock.readOnly && projectPanel.readOnly && timeline.readOnly && Ui.panelTitle('project').indexOf('(Read Only)') > 0",
+  "note": "the Project panel's lock makes it read-only, shown on its tab"
+ },
+ {
+  "check": "!(prefs.readJsonFile(project.path + '.lock') || {}).user",
+  "note": "going read-only lets the lock go for others"
+ },
+ {
+  "check": "(mediaPool.viewState('projectPanel') || {}).readOnly !== true",
+  "note": "this session's read-only isn't saved into the project"
+ },
+ {
+  "eval": "prefs.writeJsonFile(project.path + '.lock', { user: 'Alex', host: 'edit-bay-2', pid: 4242 }); projectPanel.command('readOnly'); true"
+ },
+ {
+  "wait": 100
+ },
+ {
+  "check": "projectLock.readOnly && projectLock.lockedBy === 'Alex'",
+  "note": "while another editor holds it, it can't be made writable; their name shows"
+ },
+ {
+  "check": "(() => { const b = Ui.transitionClipboard = { find: function f(o, n) { if (!o) return null; if (o.objectName === n) return o; for (const c of Array.from(o.children || [])) { const r = f(c, n); if (r) return r } return null } }; const i = b.find(projectPanel, 'projectLock'); return i && i.icon === 'lock' && i.tip.indexOf('Alex') >= 0 })()",
+  "note": "the lock icon reads red with the holder's name"
+ },
+ {
+  "check": "!win.saveProject(false)",
+  "note": "a read-only project doesn't save over the file"
+ },
+ {
+  "eval": "prefs.writeJsonFile(project.path + '.lock', {}); projectLock.recheck(); projectPanel.command('readOnly'); true"
+ },
+ {
+  "wait": 100
+ },
+ {
+  "check": "!projectLock.readOnly && !timeline.readOnly && (prefs.readJsonFile(project.path + '.lock') || {}).user === 'Sam'",
+  "note": "once they let go it can be made writable, taking the lock"
+ },
+ {
+  "eval": "Ui.transitionClipboard.path = project.path; project.newProject(); true"
+ },
+ {
+  "wait": 100
+ },
+ {
+  "check": "projectLock.state === 'closed' && !(prefs.readJsonFile(Ui.transitionClipboard.path + '.lock') || {}).user",
+  "note": "closing the project removes the lock"
+ },
+ {
+  "eval": "projectLock.openReadOnly(Ui.transitionClipboard.path); true"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "project.path === Ui.transitionClipboard.path && projectLock.readOnly && !(prefs.readJsonFile(Ui.transitionClipboard.path + '.lock') || {}).user",
+  "note": "File > Open Project Read-Only opens it without taking the lock"
+ },
+ {
+  "quit": 0
+ }
+]

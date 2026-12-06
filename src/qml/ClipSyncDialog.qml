@@ -12,7 +12,7 @@ PDialog {
     title: merging ? qsTr("Merge Clips") : qsTr("Synchronize Clips")
     width: 420
     readonly property var points: merging
-        ? [["in", qsTr("In Point")], ["out", qsTr("Out Point")], ["audio", qsTr("Audio")]]
+        ? [["in", qsTr("In Point")], ["out", qsTr("Out Point")], ["timecode", qsTr("Timecode")], ["audio", qsTr("Audio")]]
         : [["start", qsTr("Clip Start")], ["end", qsTr("Clip End")], ["timecode", qsTr("Timecode")], ["marker", qsTr("Clip Marker")], ["audio", qsTr("Audio")]]
     // Clip Marker: the names the selected clips' markers share (clips with
     // no markers, such as the sound linked to a picture, follow along).
@@ -50,12 +50,13 @@ PDialog {
         nameField.text = mediaPool.get(video[0]).name.replace(/\.[^.]*$/, "") + qsTr(" - Merged")
         pointBox.currentIndex = 0
         removeBox.checked = false
+        audioCodeBox.checked = false
         open()
     }
     function apply() {
         const point = points[pointBox.currentIndex][0]
         if (merging) {
-            const id = clipOps.mergeClips(paths, nameField.text, point, removeBox.checked)
+            const id = clipOps.mergeClips(paths, nameField.text, point, removeBox.checked, audioCodeBox.checked)
             if (id > 0) {
                 mediaPool.moveToBin(["sequence://" + id], Ui.projectBin)
                 Ui.toast(qsTr("Merged into %1").arg(nameField.text))
@@ -100,6 +101,8 @@ PDialog {
             model: dialog.markerNames.map(n => n || qsTr("(unnamed)"))
         }
         PCheckBox { id: removeBox; visible: dialog.merging; text: qsTr("Remove Audio from AV Clip"); Layout.columnSpan: 2 }
+        // The merged clip's timecode: the camera's, or the sound recorder's.
+        PCheckBox { id: audioCodeBox; objectName: "mergeAudioTimecode"; visible: dialog.merging; text: qsTr("Use Audio Timecode"); Layout.columnSpan: 2 }
         // Recorders and cameras keep slightly different time: over a long
         // take the sound slides out of sync unless it is stretched to match.
         PCheckBox {

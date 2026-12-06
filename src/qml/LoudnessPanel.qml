@@ -20,6 +20,44 @@ ColumnLayout {
     property bool paused: false
     spacing: 8
 
+    // Loudness standards as presets: target loudness and True Peak Maximum
+    // (Premiere's Loudness Meter Presets menu). Picking one sets both.
+    readonly property var standards: [
+        { name: qsTr("EBU R128 (Europe broadcast)"), target: -23, peak: -1, unit: 0 },
+        { name: qsTr("ATSC A/85 (US broadcast)"), target: -24, peak: -2, unit: 2 },
+        { name: qsTr("ARIB TR-B32 (Japan broadcast)"), target: -24, peak: -1, unit: 2 },
+        { name: qsTr("OP-59 (Australia broadcast)"), target: -24, peak: -2, unit: 2 },
+        { name: qsTr("Netflix dialogue"), target: -27, peak: -2, unit: 2 },
+        { name: qsTr("Streaming (YouTube, Spotify)"), target: -14, peak: -1, unit: 0 },
+        { name: qsTr("Podcast (Apple)"), target: -16, peak: -1, unit: 0 }
+    ]
+    readonly property real peakMax: host ? host.value("peakMax") : -1
+    readonly property int standardIndex: standards.findIndex(p => Math.abs(p.target - target) < 0.05 && Math.abs(p.peak - peakMax) < 0.05
+                                                                 && (!radar || p.unit === unit))
+    function applyStandard(index) {
+        const p = standards[index]
+        if (!p || !host)
+            return
+        host.set("target", p.target)
+        if (host.param("peakMax"))
+            host.set("peakMax", p.peak)
+        if (radar)
+            host.set("unit", p.unit)
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 8
+        Text { text: qsTr("Preset"); color: Style.textDim; font.pixelSize: Style.body }
+        PComboBox {
+            objectName: "loudnessStandard"
+            Layout.fillWidth: true
+            boxed: true
+            model: panel.standards.map(p => p.name).concat(panel.standardIndex < 0 ? [qsTr("Custom")] : [])
+            currentIndex: panel.standardIndex < 0 ? panel.standards.length : panel.standardIndex
+            onActivated: (index) => panel.applyStandard(index)
+        }
+    }
+
     // Short-term loudness around the radar, one value per degree.
     property var history: []
     // The meter's history graph: [{t, m, s}] (seconds, momentary, short-term).
@@ -188,6 +226,40 @@ ColumnLayout {
                 Text { Layout.alignment: Qt.AlignHCenter; text: modelData[2]; color: Style.textDim; font.pixelSize: 9 }
             }
         }
+        // True peak, -60 to +3 dBTP: the red region starts at True Peak
+        // Maximum, so the setting shows where the limit is.
+        ColumnLayout {
+            objectName: "truePeakBar"
+            Layout.fillHeight: true
+            spacing: 4
+            readonly property real tp: panel.reading.truePeak === undefined ? -120 : panel.reading.truePeak
+            readonly property real lo: -60
+            readonly property real hi: 3
+            function share(db) { return Math.max(0, Math.min(1, (db - lo) / (hi - lo))) }
+            Rectangle {
+                Layout.fillHeight: true
+                Layout.preferredWidth: 26
+                Layout.alignment: Qt.AlignHCenter
+                color: "#0b0b0b"
+                border.color: Style.line
+                // The region over the maximum, always tinted red.
+                Rectangle {
+                    objectName: "truePeakRedZone"
+                    width: parent.width
+                    height: parent.height * (1 - parent.parent.share(panel.peakMax))
+                    color: Qt.alpha(Style.danger, 0.22)
+                }
+                Rectangle {
+                    anchors.bottom: parent.bottom
+                    width: parent.width
+                    height: parent.height * parent.parent.share(parent.parent.tp)
+                    color: parent.parent.tp > panel.peakMax ? Style.danger : "#4cbf5c"
+                }
+                Rectangle { width: parent.width; height: 2; y: parent.height * (1 - parent.parent.share(panel.peakMax)) - 1; color: Style.danger }
+            }
+            Text { Layout.alignment: Qt.AlignHCenter; text: parent.tp <= -119 ? "--" : parent.tp.toFixed(1); color: "white"; font.pixelSize: Style.body; font.bold: true }
+            Text { Layout.alignment: Qt.AlignHCenter; text: qsTr("TP"); color: Style.textDim; font.pixelSize: 9 }
+        }
         GridLayout {
             Layout.alignment: Qt.AlignTop
             columns: 2
@@ -251,6 +323,39 @@ ColumnLayout {
         Text { x: 4; y: 2; text: qsTr("Short-term"); color: "#e8c341"; font.pixelSize: 9 }
         Text { x: 64; y: 2; text: qsTr("Momentary"); color: "#4cbf5c"; font.pixelSize: 9 }
         Text { anchors.right: parent.right; anchors.rightMargin: 4; y: 2; text: qsTr("last %1 s").arg(panel.trendSeconds); color: Style.textFaint; font.pixelSize: 9 }
+    }
+
+    // Channel map: the channels coming in, how BS.1770 weights each in the
+    // measurement (the LFE is left out, surrounds count +1.5 dB), and the
+    // channels going out (the meter passes the sound through untouched).
+    RowLayout {
+        id: channelMap
+        objectName: "loudnessChannelMap"
+        Layout.fillWidth: true
+        spacing: 4
+        readonly property var io: host && host.fx ? (timeline.historyIndex, timeline.effectChannels(host.clipId, host.track, host.clipId ? host.effectIndex : host.slot)) : ({})
+        readonly property int count: io.in || 2
+        readonly property var names: count === 1 ? [qsTr("M")] : count === 2 ? [qsTr("L"), qsTr("R")]
+                                     : count === 6 ? [qsTr("L"), qsTr("R"), qsTr("C"), qsTr("LFE"), qsTr("Ls"), qsTr("Rs")]
+                                     : Array.from({ length: count }, (_, i) => String(i + 1))
+        function weight(i) { return count === 6 ? [1, 1, 1, 0, 1.41, 1.41][i] : 1 }
+        Text { text: qsTr("In"); color: Style.textDim; font.pixelSize: Style.small; Layout.preferredWidth: 22 }
+        Repeater {
+            model: channelMap.names.length
+            Rectangle {
+                required property int index
+                implicitWidth: 34; implicitHeight: 30; radius: 3
+                color: channelMap.weight(index) > 0 ? Style.gray(0.2) : "transparent"
+                border.color: Style.line
+                Column {
+                    anchors.centerIn: parent
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: channelMap.names[parent.parent.index]; color: Style.text; font.pixelSize: Style.small }
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: channelMap.weight(parent.parent.index) > 0 ? "×" + channelMap.weight(parent.parent.index).toFixed(2) : qsTr("off"); color: Style.textFaint; font.pixelSize: 9 }
+                }
+            }
+        }
+        Text { text: "→ " + qsTr("Out %n", "", channelMap.io.out || channelMap.count); color: Style.textDim; font.pixelSize: Style.small; leftPadding: 6 }
+        Item { Layout.fillWidth: true }
     }
 
     RowLayout {

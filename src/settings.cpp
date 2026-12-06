@@ -130,6 +130,7 @@ QVariantMap Settings::defaults()
         // one); live saving of team projects; my own media cache while a
         // production's is in use.
         {"collabAuthor", QString()},
+        {"projectLocking", false}, // Preferences > Collaboration: lock files beside projects on shared storage
         {"libraryFolder", QString()},
         {"teamAutoSaveSeconds", 20},
         {"productionSavedCache", QString()},
@@ -271,7 +272,17 @@ QVariantMap Settings::defaults()
         // The top bar's playback volume, 0..1, and its mute.
         {"playbackMonitorVolume", 1.0},
         {"playbackMonitorMute", false},
+        // Global Mute's reach while playbackMonitorMute is on: "all", or
+        // only the "source" or "program" monitor.
+        {"playbackMuteScope", "all"},
         {"monitorScrollBars", true},
+        // Sequence Index: column order (keys), columns left out of CSV,
+        // and clips shorter than this many frames count as flash frames.
+        {"sequenceIndexColumns", QStringList()},
+        {"sequenceIndexCsvOff", QStringList()},
+        {"sequenceIndexFlashFrames", 3},
+        // Source Monitor: the clip's waveform in a strip under its picture.
+        {"monitorWaveStrip", false},
         {"monitorEditOverlay", true},
         {"monitorShowMarkers_source", true},
         {"monitorShowMarkers_program", true},
@@ -355,7 +366,8 @@ QVariantMap Settings::defaults()
         // Appearance: darkest, dark or light.
         {"appearanceTheme", "dark"},
         // Audio
-        {"audioMultithreadWaveforms", false},
+        // Conform and peak files for several media at once (Premiere 25.x).
+        {"audioMultithreadWaveforms", true},
         {"audioEditorRenderTo", "original"}, // Render Edit in Audio Editor files to: "scratch" or "original"
         {"compositorCommand", ""},           // Edit in Compositor's command line ({source}, {output}...), empty opens the folder
         {"audioEditorCommand", ""},          // the audio editor to open, empty for the system's default

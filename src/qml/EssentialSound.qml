@@ -149,29 +149,81 @@ Item {
         return v
     }
     // Enhance Speech: noise, room and rumble out, voice evened and brought
-    // forward, all from one Mix Amount (0-10).
+    // forward, from Enhancement (0-10, Premiere's Mix Amount), with its own
+    // Reverb Reduction (0-10) and Dialogue Volume (dB), as Premiere 27's
+    // Enhance Audio has. They live in the clip's effects, so an enhanced
+    // clip picked later shows its settings and stays editable.
     property real enhanceMix: 7
+    property real enhanceReverb: 5.4
+    property real enhanceVolume: 0
     readonly property bool enhanced: has("denoise") && has("dereverb") && has("highpass") && has("compressor") && has("eq")
-    function enhance(mix) {
+    // What the controls show: the enhanced clip's own settings, read back.
+    readonly property real shownMix: enhanced ? Math.max(0, Math.min(10, Math.round((value("denoise", "amount", 62) - 20) / 6 * 10) / 10)) : enhanceMix
+    readonly property real shownReverb: enhanced ? Math.round(value("dereverb", "amount", 54) / 10 * 10) / 10 : enhanceReverb
+    readonly property real shownVolume: enhanced ? Math.round((value("compressor", "makeup", 0) - Math.round(2 + 4 * shownMix / 10)) * 10) / 10 : enhanceVolume
+    function enhance(mix, reverb, volume) {
         const m = Math.max(0, Math.min(10, mix)) / 10
+        const r = reverb === undefined ? 1.5 + 5.5 * m : Math.max(0, Math.min(10, reverb))
+        const v = volume === undefined ? 0 : Math.max(-12, Math.min(12, volume))
+        enhanceMix = mix
+        enhanceReverb = r
+        enhanceVolume = v
         set("denoise", { amount: Math.round(20 + 60 * m) })
-        set("dereverb", { amount: Math.round(15 + 55 * m) })
+        set("dereverb", { amount: Math.round(r * 10) })
         set("highpass", { cutoff: Math.round(60 + 40 * m) })
-        set("compressor", { threshold: Math.round(-14 - 12 * m), ratio: Math.round((2 + 2 * m) * 10) / 10, makeup: Math.round(2 + 4 * m) })
+        set("compressor", { threshold: Math.round(-14 - 12 * m), ratio: Math.round((2 + 2 * m) * 10) / 10, makeup: Math.round(2 + 4 * m) + v })
         set("eq", { low: -Math.round(2 * m * 10) / 10, lowFrequency: 150, mid: Math.round(3 * m * 10) / 10, midFrequency: 3000, midQ: 1,
                     high: Math.round(1.5 * m * 10) / 10, highFrequency: 8000 })
+    }
+    // One Enhance Speech slider: label, slider, value.
+    component EnhanceRow: RowLayout {
+        id: enhanceRow
+        property string label
+        property real from: 0
+        property real to: 10
+        property real shown: 0
+        property string text
+        signal movedTo(real value)
+        x: 12
+        width: parent ? parent.width - 24 : 0
+        height: 26
+        spacing: 8
+        Text { Layout.preferredWidth: 96; text: enhanceRow.label; color: Style.text; font.pixelSize: Style.body; elide: Text.ElideRight }
+        PSlider {
+            Layout.fillWidth: true
+            from: enhanceRow.from; to: enhanceRow.to
+            value: enhanceRow.shown
+            onMoved: enhanceRow.movedTo(Math.round(value * 10) / 10)
+        }
+        Text { Layout.preferredWidth: 48; text: enhanceRow.text; color: Style.accent; font.pixelSize: Style.small; horizontalAlignment: Text.AlignRight }
     }
     function unenhance() {
         for (const type of ["denoise", "dereverb", "highpass", "compressor", "eq"])
             remove(type)
+    }
+    // Remix > Customize: how many cuts share the change (more, shorter
+    // pieces) and which of the ranked variations to use.
+    property int remixSegments: 1
+    property int remixVariation: 0
+    property int remixVariations: 0
+    property bool remixing: false
+    Connections {
+        target: timeline
+        function onRemixFinished(ok, variations) {
+            panel.remixing = false
+            panel.remixVariations = variations
+        }
     }
     // Duration: Remix (0) or Stretch (1) the one selected music clip to `frames`.
     function applyDuration(method, frames) {
         const clip = first
         if (!clip.clipId || frames <= 0 || frames === clip.length)
             return false
-        if (method === 0)
-            return timeline.remix(clip.clipId, frames)
+        if (method === 0) {
+            remixing = true
+            timeline.remixAsync(clip.clipId, frames, remixSegments, remixVariation)
+            return true
+        }
         timeline.setClipValue([clip.clipId], "maintainPitch", true)
         return timeline.setSpeed([clip.clipId], clip.length * (clip.speed || 1) / frames, !!clip.reverse, false)
     }
@@ -373,17 +425,33 @@ Item {
                         text: panel.enhanced ? qsTr("Enhanced") : qsTr("Enhance")
                         primary: panel.enhanced
                         compact: true
-                        onClicked: panel.enhanced ? panel.unenhance() : panel.enhance(panel.enhanceMix)
+                        onClicked: panel.enhanced ? panel.unenhance() : panel.enhance(panel.enhanceMix, panel.enhanceReverb, panel.enhanceVolume)
                     }
-                    Text { text: qsTr("Mix Amount"); color: Style.text; font.pixelSize: Style.body }
-                    PSlider {
-                        objectName: "enhanceMix"
-                        Layout.fillWidth: true
-                        from: 0; to: 10
-                        value: panel.enhanceMix
-                        onMoved: { panel.enhanceMix = Math.round(value * 10) / 10; if (panel.enhanced) panel.enhance(panel.enhanceMix) }
-                    }
-                    Text { Layout.preferredWidth: 28; text: panel.enhanceMix.toFixed(1); color: Style.accent; font.pixelSize: Style.small; horizontalAlignment: Text.AlignRight }
+                    Item { Layout.fillWidth: true }
+                }
+                EnhanceRow {
+                    objectName: "enhanceMix"
+                    label: qsTr("Enhancement")
+                    from: 0; to: 10
+                    shown: panel.shownMix
+                    text: shown.toFixed(1)
+                    onMovedTo: (v) => { panel.enhanceMix = v; if (panel.enhanced) panel.enhance(v, panel.shownReverb, panel.shownVolume) }
+                }
+                EnhanceRow {
+                    objectName: "enhanceReverb"
+                    label: qsTr("Reduce Reverb")
+                    from: 0; to: 10
+                    shown: panel.shownReverb
+                    text: shown.toFixed(1)
+                    onMovedTo: (v) => { panel.enhanceReverb = v; if (panel.enhanced) panel.enhance(panel.shownMix, v, panel.shownVolume) }
+                }
+                EnhanceRow {
+                    objectName: "enhanceVolume"
+                    label: qsTr("Dialogue Volume")
+                    from: -12; to: 12
+                    shown: panel.shownVolume
+                    text: (shown > 0 ? "+" : "") + shown.toFixed(1) + " dB"
+                    onMovedTo: (v) => { panel.enhanceVolume = v; if (panel.enhanced) panel.enhance(panel.shownMix, panel.shownReverb, v) }
                 }
             }
 
@@ -508,10 +576,58 @@ Item {
                     }
                     PButton {
                         objectName: "durationApply"
-                        text: qsTr("Apply")
+                        text: panel.remixing ? qsTr("Remixing…") : qsTr("Apply")
                         compact: true
-                        enabled: panel.ids.length === 1
+                        enabled: panel.ids.length === 1 && !panel.remixing
                         onClicked: panel.applyDuration(durationMethod.currentIndex, timeline.parseTimecode(targetDuration.text, -1))
+                    }
+                }
+                // Customize (Remix): Segments, from one long piece either side
+                // of a single cut to four cuts with shorter pieces, and which
+                // variation of the remix to use. Each seam gets a "Remix"
+                // clip marker saying how well the two sides match.
+                RowLayout {
+                    x: 12
+                    width: parent.width - 24
+                    height: 26
+                    visible: durationMethod.currentIndex === 0
+                    Text { Layout.preferredWidth: 90; text: qsTr("Segments"); color: Style.text; font.pixelSize: Style.body }
+                    Text { text: qsTr("Longer"); color: Style.textFaint; font.pixelSize: Style.small }
+                    PSlider {
+                        objectName: "remixSegments"
+                        Layout.fillWidth: true
+                        from: 1; to: 4; stepSize: 1
+                        value: panel.remixSegments
+                        onMoved: panel.remixSegments = Math.round(value)
+                    }
+                    Text { text: qsTr("Shorter"); color: Style.textFaint; font.pixelSize: Style.small }
+                }
+                RowLayout {
+                    x: 12
+                    width: parent.width - 24
+                    height: 26
+                    visible: durationMethod.currentIndex === 0
+                    Text { Layout.preferredWidth: 90; text: qsTr("Variation"); color: Style.text; font.pixelSize: Style.body }
+                    PComboBox {
+                        objectName: "remixVariation"
+                        Layout.fillWidth: true
+                        boxed: true
+                        model: Array.from({ length: Math.max(1, panel.remixVariations, panel.remixVariation + 1) }, (_, i) => qsTr("Variation %1").arg(i + 1))
+                        currentIndex: panel.remixVariation
+                        onActivated: (index) => panel.remixVariation = index
+                    }
+                    PButton {
+                        objectName: "remixNext"
+                        text: qsTr("Try Next")
+                        compact: true
+                        enabled: panel.ids.length === 1 && !panel.remixing && panel.remixVariations > 1
+                        // Undo the last remix and apply the next variation.
+                        onClicked: {
+                            if (timeline.undoText === "Remix" || timeline.undoText === qsTr("Remix"))
+                                timeline.undo()
+                            panel.remixVariation = (panel.remixVariation + 1) % panel.remixVariations
+                            panel.applyDuration(0, timeline.parseTimecode(targetDuration.text, -1))
+                        }
                     }
                 }
             }
@@ -569,12 +685,25 @@ Item {
                     PSlider { id: fades; Layout.fillWidth: true; from: 0; to: 2000; value: 500 }
                     Text { text: Math.round(fades.value) + " ms"; color: Style.accent; font.pixelSize: Style.small }
                 }
+                // Auto-update keyframes (Premiere 27): the dips are drawn
+                // again whenever what they duck under is added, trimmed,
+                // moved or muted. Editing a ducked clip's keys by hand
+                // stops it for that clip.
+                PCheckBox {
+                    id: duckAuto
+                    objectName: "duckAutoUpdate"
+                    x: 12
+                    text: qsTr("Auto-update keyframes")
+                    checked: panel.first.clipId ? (timeline.historyIndex, timeline.autoDucked(panel.first.clipId)) : true
+                    onToggled: if (!checked && panel.ids.some(id => timeline.autoDucked(id))) timeline.clearAutoDuck(panel.ids)
+                }
                 PButton {
                     x: 12
+                    objectName: "duckGenerate"
                     text: qsTr("Generate Keyframes")
                     onClicked: {
                         const n = timeline.duck(panel.ids, Math.round(reduceBy.value), Math.round(fades.value / 1000 * timeline.fps),
-                                                panel.duckAgainst, Math.round(sensitivity.value * 10) / 10)
+                                                panel.duckAgainst, Math.round(sensitivity.value * 10) / 10, duckAuto.checked)
                         if (n > 0)
                             Ui.toast(qsTr("Ducked %n clip(s).", "", n))
                     }

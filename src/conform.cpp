@@ -36,6 +36,15 @@ QThreadPool *pool()
     return p;
 }
 
+} // namespace
+
+void setMultithreaded(bool on)
+{
+    pool()->setMaxThreadCount(on ? qBound(1, QThread::idealThreadCount() / 2, 4) : 1);
+}
+
+namespace {
+
 // A WAVE file's "pcro" chunk payload: the media's size and modification time.
 QByteArray stamp(const QFileInfo &media)
 {

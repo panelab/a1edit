@@ -28,6 +28,9 @@ public:
     qint64 sourceOut() const;
 
     Q_INVOKABLE void loadSource(const QString &path);
+    // A part of a file in the Source monitor (a Search panel result): In
+    // and Out set to it (microseconds of the file) and the playhead at In.
+    Q_INVOKABLE void loadSourceSection(const QString &path, qint64 inUs, qint64 outUs);
     // Preferences > Media > Timecode: count from the media's own start
     // timecode (true) or from zero.
     void setUseMediaTimecode(bool on) { m_useMediaTimecode = on; }
