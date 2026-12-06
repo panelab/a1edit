@@ -68,8 +68,11 @@ PDialog {
         out.pixelAspect = aspects[aspectBox.currentIndex][0]
         if (hasAudio) {
             out.sampleRate = rates[rateBox.currentIndex]
-            if (kind === "bars" || kind === "hdBars")
-                out.toneDb = Math.max(-96, Math.min(0, Number(toneField.text) || -12))
+            if (kind === "bars" || kind === "hdBars") {
+                // 0 dB is a real level (|| turned it into -12).
+                const tone = Number(toneField.text.trim().replace(",", "."))
+                out.toneDb = toneField.text.trim() === "" || isNaN(tone) ? -12 : Math.max(-96, Math.min(0, tone))
+            }
         }
         return out
     }
@@ -113,7 +116,7 @@ PDialog {
             Text { visible: dialog.kind === "bars" || dialog.kind === "hdBars"; text: qsTr("Tone Level:"); color: Style.textDim }
             RowLayout {
                 visible: dialog.kind === "bars" || dialog.kind === "hdBars"
-                PTextField { id: toneField; objectName: "newItemTone"; Layout.preferredWidth: 60 }
+                PTextField { id: toneField; objectName: "newItemTone"; Layout.preferredWidth: 60; validator: DoubleValidator {} }
                 Text { text: qsTr("dB (1 kHz, referenced to 0 dBFS)"); color: Style.textDim; font.pixelSize: Style.small }
             }
         }

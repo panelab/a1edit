@@ -62,8 +62,17 @@ Window {
     // Kept on the owner's screen: a tall dialog over a small or partly
     // off-screen window had its buttons below the edge (and the body
     // scrolls when it can't fit at all, see bodyCap).
+    // A resizable dialog the user enlarged opens at that size again (it went
+    // back to its default on every open); kept per title for the session.
+    readonly property string sizeKey: objectName !== "" ? objectName : title
     function place() {
-        height = layout.implicitHeight
+        const kept = resizable ? (Ui.dialogSizes || {})[sizeKey] : null
+        if (kept) {
+            width = kept.w
+            height = kept.h
+        } else {
+            height = layout.implicitHeight
+        }
         const owner = transientParent
         if (owner) {
             x = owner.x + Math.round((owner.width - width) / 2)
@@ -102,6 +111,11 @@ Window {
     function close() {
         if (!visible)
             return
+        if (resizable && sizeKey !== "") {
+            const sizes = Object.assign({}, Ui.dialogSizes || {})
+            sizes[sizeKey] = { w: width, h: height }
+            Ui.dialogSizes = sizes
+        }
         aboutToHide()
         announced = true
         visible = false

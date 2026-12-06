@@ -83,8 +83,11 @@ PDialog {
             const r = rate()
             timeline.newSequence(result.name, result.width, result.height, r[0], r[1], Math.max(1, paths.length), 1)
             const video = timeline.tracks.filter(t => t.video).map(t => t.index).sort((a, b) => a - b)
+            // The layers go on as one undo step (one per layer before).
+            timeline.beginGesture()
             for (let i = 0; i < paths.length && i < video.length; ++i)
                 timeline.placeMedia(paths[i], 0, video[i], false, -1, -1, 0, 1)
+            timeline.endGesture()
         }
         close()
     }
@@ -125,7 +128,7 @@ PDialog {
                 clip: true
                 model: dialog.layers
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar {}
+                ScrollBar.vertical: PScrollBar {}
                 delegate: PCheckBox {
                     required property var modelData
                     width: list.width

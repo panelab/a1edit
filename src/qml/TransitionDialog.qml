@@ -28,14 +28,19 @@ PDialog {
         defaultBox.checked = type === (video ? prefs.transitionVideoDefault : prefs.transitionAudioDefault)
         previewAt.value = 0.5
         open()
+        // The one value it is for has the keyboard at once.
+        Qt.callLater(() => { durationField.forceActiveFocus(); durationField.selectAll() })
     }
     function apply() {
         const nextType = types[typeBox.currentIndex] || type
         const nextFrames = Math.max(1, timeline.parseTimecode(durationField.text, frames))
+        // One undo step for the type, length and alignment.
+        timeline.beginGesture()
         if (nextType !== type || nextFrames !== frames)
             timeline.setClipTransition(clipId, head, nextFrames, nextType)
         if (paired && alignBox.currentIndex !== Number(values.alignment || 0))
             timeline.setClipTransitionSetting(clipId, head, "alignment", alignBox.currentIndex)
+        timeline.endGesture()
         if (defaultBox.checked)
             prefs.set(video ? "transitionVideoDefault" : "transitionAudioDefault", nextType)
         close()
@@ -117,7 +122,8 @@ PDialog {
         PButton {
             text: qsTr("Effect Controls")
             compact: true
-            onClicked: { dialog.close(); Ui.selectedTransition = { clipId: dialog.clipId, head: dialog.head }; Ui.effectControlsRequested() }
+            // What was changed here is applied first (it was thrown away).
+            onClicked: { dialog.apply(); Ui.selectedTransition = { clipId: dialog.clipId, head: dialog.head }; Ui.effectControlsRequested() }
         }
     ]
     buttons: [

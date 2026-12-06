@@ -26,6 +26,8 @@ PDialog {
         durationField.text = qsTr("for clips placed from now on")
         reverseBox.checked = mediaPool.masterReverse(paths[0])
         open()
+        // The one value it is for has the keyboard at once.
+        Qt.callLater(() => { speedField.forceActiveFocus(); speedField.selectAll() })
     }
     function openFor(selection) {
         paths = []
@@ -39,6 +41,8 @@ PDialog {
         modeBox.currentIndex = [1, 2, 3, 0][clip.stretchMode || 0]
         pitchField.value = timeline.clipPitch(selection)
         open()
+        // The one value it is for has the keyboard at once.
+        Qt.callLater(() => { speedField.forceActiveFocus(); speedField.selectAll() })
     }
     GridLayout {
         width: parent.width

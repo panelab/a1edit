@@ -30,6 +30,8 @@ PDialog {
         formatIndex = Math.max(0, formats.findIndex(f => f.id === prefs.exportFrameFormat))
         importIntoProject = prefs.exportFrameImport
         open()
+        // The one value it is for has the keyboard at once.
+        Qt.callLater(() => { nameField.forceActiveFocus(); nameField.selectAll() })
     }
     function picked(paths) {
         if (paths.length > 0)
@@ -78,10 +80,19 @@ PDialog {
         PTextField { id: folderField; objectName: "exportFramePath"; Layout.fillWidth: true }
         PButton { text: qsTr("Browse…"); onClicked: win.openFolder("frame:folder", qsTr("Export Frame to…")) }
         Item { width: 1 }
+        // Said here, before rendering (it came as a toast behind the dialog).
+        Text {
+            Layout.columnSpan: 2
+            visible: dialog.folder !== "" && !prefs.fileExists(dialog.folder)
+            text: qsTr("This folder doesn't exist.")
+            color: Style.danger
+            font.pixelSize: Style.small
+        }
+        Item { width: 1; visible: dialog.folder !== "" && !prefs.fileExists(dialog.folder) }
         PCheckBox { id: importBox; objectName: "exportFrameImport"; text: qsTr("Import into project"); Layout.columnSpan: 2 }
     }
     buttons: [
         PButton { text: qsTr("Cancel"); onClicked: dialog.close() },
-        PButton { text: qsTr("OK"); primary: true; onClicked: dialog.save() }
+        PButton { text: qsTr("OK"); primary: true; enabled: dialog.name.trim() !== "" && prefs.fileExists(dialog.folder); onClicked: dialog.save() }
     ]
 }

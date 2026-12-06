@@ -21,7 +21,15 @@ PDialog {
                 ++n
         return n
     }
-    function refresh() { offline = mediaPool.offlinePaths(); ++revision }
+    // Only a real change replaces the list: thumbnail and waveform updates
+    // across the pool reset its selection and scroll while a file was picked.
+    function refresh() {
+        const next = mediaPool.offlinePaths()
+        if (next.length === offline.length && next.every((p, i) => p === offline[i]))
+            return
+        offline = next
+        ++revision
+    }
     onAboutToShow: refresh()
     Connections { target: mediaPool; function onDataChanged() { if (dialog.visible) dialog.refresh() } }
     Connections { target: mediaPool; function onOfflineChanged() { if (dialog.visible) dialog.refresh() } }
@@ -80,7 +88,7 @@ PDialog {
                                 width: parent.width
                                 text: row.kept ? qsTr("Offline: %1").arg(row.modelData) : row.modelData
                                 color: Style.textFaint
-                                font.pixelSize: 9
+                                font.pixelSize: Style.small
                                 elide: Text.ElideMiddle
                             }
                         }

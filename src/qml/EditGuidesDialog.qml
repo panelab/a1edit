@@ -40,7 +40,7 @@ PDialog {
             PButton {
                 text: qsTr("Delete")
                 enabled: !!dialog.guides && templateBox.currentIndex >= 0 && !(dialog.guides.templates[templateBox.currentIndex] || {}).builtIn
-                onClicked: dialog.guides.deleteTemplate(templateBox.currentText)
+                onClicked: { const name = templateBox.currentText; confirm.ask(qsTr("Delete template “%1”?").arg(name), qsTr("This can't be undone."), qsTr("Delete"), () => dialog.guides.deleteTemplate(name)) }
             }
         }
         Rectangle {
