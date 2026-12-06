@@ -66,6 +66,11 @@ public:
     QString lastError() const { return m_lastError; }
 
     Q_INVOKABLE void transcribe(const QStringList &paths);
+    // The Transcribe dialog's choices for these files only, over
+    // Preferences: language ("auto" to detect), speakers (label speaker
+    // turns or not) and channel (0 a mix of all channels, else that
+    // channel, from 1).
+    Q_INVOKABLE void transcribeWith(const QStringList &paths, const QVariantMap &options);
     // Every file under the active sequence's audio that has no transcript.
     Q_INVOKABLE int transcribeSequence();
     Q_INVOKABLE void cancelAll();
@@ -134,6 +139,8 @@ private:
     Options m_options;
     QStringList m_queue;
     QString m_current;
+    QHash<QString, QVariantMap> m_jobOptions; // per file, from transcribeWith
+    QVariantMap m_job;                        // the current file's
     double m_progress = 0;
     int m_revision = 0;
     QString m_lastError;

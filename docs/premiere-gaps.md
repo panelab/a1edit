@@ -695,9 +695,9 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [x] 540. Speaker filter: show only one speaker's dialogue — *(A1Edit: speaker filter in the Transcript tab)*
 - [x] 541. Delete all dialogue of one speaker from the sequence — *(A1Edit: transcript ⋯ menu > Delete All Dialogue of, one ripple step)*
 - [x] 542. **Edit speakers**: rename the speakers of a transcript — *(A1Edit: already in A1Edit)*
-- [ ] 543. Speaker labeling choice per transcription (separate speakers or not) in the Transcribe dialog
-- [ ] 544. Language choice per transcription
-- [ ] 545. Multichannel transcription: transcribe one chosen channel or a mix of all channels
+- [x] 543. Speaker labeling choice per transcription (separate speakers or not) in the Transcribe dialog — *(A1Edit: Transcribe dialog: Separate speakers on or off for this run (off gives one speaker))*
+- [x] 544. Language choice per transcription — *(A1Edit: Transcribe dialog: language, or detect automatically, for this run)*
+- [x] 545. Multichannel transcription: transcribe one chosen channel or a mix of all channels — *(A1Edit: Transcribe dialog: a mix of all channels or one channel (1 to 8))*
 - [x] 546. Export a transcript to a text file — *(A1Edit: transcript ⋯ menu > Export as Text)*
 - [ ] 547. Import a corrected transcript (.txt) that only fixes spelling
 - [ ] 548. Spell check of transcripts

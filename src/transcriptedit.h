@@ -67,6 +67,9 @@ QVariantList lowConfidence(const QVariantList &words, double threshold = 0.5);
 // the original: `regions` are the kept sample ranges, in order.
 QVariantList ungate(const QVariantList &segments, const QVector<silence::Range> &regions, int rate);
 
+// Every segment given to speaker 1 (Transcribe without speaker labels).
+QVariantList singleSpeaker(const QVariantList &segments);
+
 // Speaker names kept in Project Settings ("speakerNames": {"1": "Ana"}).
 QString speakerName(const QVariantMap &names, const QVariant &speaker);
 
@@ -136,7 +139,9 @@ public:
     Q_INVOKABLE QString transcriptText(const QString &format) const;
     Q_INVOKABLE bool exportTranscript(const QString &path, const QString &format) const;
     // Transcribe only what I pick: "inout", "selection" or a bin id.
-    Q_INVOKABLE int transcribeScope(const QString &scope, int bin = 0);
+    // `options`: the Transcribe dialog's language, speakers and channel
+    // for these files (Transcriber::transcribeWith).
+    Q_INVOKABLE int transcribeScope(const QString &scope, int bin = 0, const QVariantMap &options = {});
 
     // Red ranges the timeline and Text panel draw before a cut.
     QVariantList previewRanges() const { return m_preview; }

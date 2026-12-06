@@ -21968,6 +21968,18 @@ private slots:
         QCOMPARE(tools.importWordList(more.fileName()), (QStringList{"heck", "Damn*", "darn"}));
     }
 
+    // Transcribe without speaker labels: every segment is speaker 1.
+    void transcribeSingleSpeaker()
+    {
+        const QVariantList two{QVariantMap{{"start", 0.0}, {"end", 1.0}, {"text", "a"}, {"speaker", "1"}},
+                               QVariantMap{{"start", 1.0}, {"end", 2.0}, {"text", "b"}, {"speaker", "2"}}};
+        const QVariantList one = transcript::singleSpeaker(two);
+        QCOMPARE(one.size(), 2);
+        for (const QVariant &v : one)
+            QCOMPARE(v.toMap().value("speaker").toString(), QString("1"));
+        QCOMPARE(one[1].toMap().value("text").toString(), QString("b"));
+    }
+
     void transcriptSpeakersAndExport()
     {
         MediaPool pool;

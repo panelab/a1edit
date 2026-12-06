@@ -255,6 +255,18 @@ QVariantList fillers(const QVariantList &words, const QStringList &extra)
     return hits;
 }
 
+QVariantList singleSpeaker(const QVariantList &segments)
+{
+    QVariantList out;
+    out.reserve(segments.size());
+    for (const QVariant &v : segments) {
+        QVariantMap m = v.toMap();
+        m.insert("speaker", QStringLiteral("1"));
+        out.append(m);
+    }
+    return out;
+}
+
 QVariantList censored(const QVariantList &words, const QStringList &list)
 {
     QSet<QString> exact;
@@ -719,7 +731,7 @@ bool TranscriptTools::renameSpeaker(const QVariant &speaker, const QString &name
     return true;
 }
 
-int TranscriptTools::transcribeScope(const QString &scope, int bin)
+int TranscriptTools::transcribeScope(const QString &scope, int bin, const QVariantMap &options)
 {
     QStringList paths;
     const TimelineState &state = m_timeline->state();
@@ -742,10 +754,15 @@ int TranscriptTools::transcribeScope(const QString &scope, int bin)
         for (const QString &path : pool->paths())
             if (pool->isInside(pool->binOf(path), bin))
                 add(path);
-    } else {
+    } else if (options.isEmpty()) {
         return m_transcriber->transcribeSequence();
+    } else {
+        paths = m_transcriber->sequencePathsWithout();
     }
-    m_transcriber->transcribe(paths);
+    if (options.isEmpty())
+        m_transcriber->transcribe(paths);
+    else
+        m_transcriber->transcribeWith(paths, options);
     return int(paths.size());
 }
 
