@@ -130,6 +130,12 @@ Item {
     // Thumbnails in the rows (Premiere 27): off unless turned on; only
     // rows in view load theirs, at row size, off the GUI thread.
     readonly property bool thumbnails: prefs.effectsPanelThumbnails === true
+    // By Task (Premiere 26's layout): video effects in folders for what
+    // they're for (Correct Color, Move and Animate…), Legacy apart.
+    readonly property bool byTask: prefs.effectsPanelByTask === true
+    readonly property var shownCatalog: byTask
+        ? catalog.map(i => i.task ? Object.assign({}, i, { category: "Video Effects/" + i.task }) : i)
+        : catalog
     Timer { id: previewDelay; interval: 450; onTriggered: panel.hovered = panel.pending }
     Timer {
         interval: 110
@@ -178,7 +184,7 @@ Item {
     // Flattened tree rows: folders then their items.
     readonly property var rows: {
         const groups = {}
-        for (const item of catalog) {
+        for (const item of shownCatalog) {
             const parts = item.category.split("/")
             const top = parts[0], sub = parts[1] || ""
             groups[top] = groups[top] || {}
@@ -350,6 +356,13 @@ Item {
                 checked: panel.thumbnails
                 tip: qsTr("Show a thumbnail of each effect and transition")
                 onClicked: prefs.set("effectsPanelThumbnails", !panel.thumbnails)
+            }
+            IconButton {
+                objectName: "effectsByTask"
+                icon: "list"
+                checked: panel.byTask
+                tip: qsTr("Group video effects by task")
+                onClicked: prefs.set("effectsPanelByTask", !panel.byTask)
             }
             IconButton { icon: "folder"; tip: qsTr("Import Premiere Pro presets (.prfpst)"); onClicked: Ui.run("effects.importPremiere") }
             IconButton { icon: "plus"; tip: qsTr("New Custom Bin (Ctrl+/)"); onClicked: panel.newCustomBin() }
