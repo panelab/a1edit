@@ -77,6 +77,18 @@ bool replaceWith(const QString &from, const QString &to)
     return false;
 }
 
+// Copies `from` over `to` without losing `to` on failure: the copy lands
+// under a temporary name in the destination folder, then swaps in.
+bool copyOver(const QString &from, const QString &to)
+{
+    const QString partial = to + QStringLiteral(".part");
+    QFile::remove(partial);
+    if (QFile::copy(from, partial) && replaceWith(partial, to))
+        return true;
+    QFile::remove(partial);
+    return false;
+}
+
 
 const QSet<QString> &encoderCache()
 {
@@ -649,7 +661,7 @@ QStringList videoArguments(const Exporter::Preset &preset, const Exporter::Setti
         if (mode == "cbr")
             x265 << QString("vbv-maxrate=%1").arg(s.videoKbps) << QString("vbv-bufsize=%1").arg(s.videoKbps) << "strict-cbr=1";
         if (pass > 0 && mode == "vbr2")
-            x265 << QString("pass=%1").arg(pass) << "stats=" + passLog + ".x265";
+            x265 << QString("pass=%1").arg(pass) << "stats=" + QString(passLog + ".x265").replace(":", "\\:"); // x265-params splits on ":" (C:/ on Windows)
         a += QStringList{"-profile:v", profile == "main10" || (hdrSpace(s) && profile == "main") ? "main10" : profile, "-tag:v", "hvc1"};
         if (!s.level.isEmpty())
             x265 << "level-idc=" + s.level;
@@ -1431,22 +1443,46 @@ void drawLabel(QPainter &painter, const QString &text, const QString &position, 
     painter.setOpacity(1);
 }
 
-QString formatTimecode(qint64 frame, double fps)
+// Drop-frame counting applies at 29.97 and 59.94 only.
+bool dropFrameRate(double fps) { return std::abs(fps * 1.001 - std::round(fps * 1.001)) < 0.01 && std::abs(fps - std::round(fps)) > 0.01
+                                        && (std::lround(fps) == 30 || std::lround(fps) == 60); }
+
+QString formatTimecode(qint64 frame, double fps, bool dropFrame = false)
 {
     const int nominal = qMax(1, int(std::lround(fps)));
+    dropFrame = dropFrame && dropFrameRate(fps);
+    if (dropFrame) {
+        // Frame count to display count: skip the dropped numbers.
+        const int drop = nominal / 15; // 2 at 29.97, 4 at 59.94
+        const qint64 perMinute = qint64(nominal) * 60 - drop, perTen = perMinute * 10 + drop;
+        const qint64 tens = frame / perTen, rest = frame % perTen;
+        frame += qint64(9) * drop * tens + (rest > drop ? drop * ((rest - drop) / perMinute) : 0);
+    }
     const qint64 total = frame / nominal;
-    return QString("%1:%2:%3:%4").arg(total / 3600, 2, 10, QChar('0')).arg(total / 60 % 60, 2, 10, QChar('0'))
-        .arg(total % 60, 2, 10, QChar('0')).arg(frame % nominal, 2, 10, QChar('0'));
+    return QString("%1:%2:%3").arg(total / 3600, 2, 10, QChar('0')).arg(total / 60 % 60, 2, 10, QChar('0'))
+               .arg(total % 60, 2, 10, QChar('0'))
+           + QChar(dropFrame ? ';' : ':') + QString("%1").arg(frame % nominal, 2, 10, QChar('0'));
 }
 
+// "HH:MM:SS:FF"; a ';' (or '.') before the frames at 29.97/59.94 counts drop
+// frame, so 01:00:00;00 is 107892 frames, not 108000.
 qint64 parseTimecode(const QString &text, double fps)
 {
     const QStringList parts = text.split(QRegularExpression("[:;.]"));
     if (parts.size() != 4)
         return 0;
     const qint64 nominal = qMax<qint64>(1, std::llround(fps));
-    return ((parts[0].toLongLong() * 60 + parts[1].toLongLong()) * 60 + parts[2].toLongLong()) * nominal + parts[3].toLongLong();
+    const qint64 hours = parts[0].toLongLong(), minutes = parts[1].toLongLong();
+    qint64 frame = ((hours * 60 + minutes) * 60 + parts[2].toLongLong()) * nominal + parts[3].toLongLong();
+    const QChar separator = text.size() > parts[3].size() ? text.at(text.size() - parts[3].size() - 1) : QChar(':');
+    if (separator != ':' && dropFrameRate(fps)) {
+        const qint64 totalMinutes = hours * 60 + minutes;
+        frame -= (nominal / 15) * (totalMinutes - totalMinutes / 10);
+    }
+    return frame;
 }
+
+bool isDropTimecode(const QString &text, double fps) { return (text.contains(';') || text.count('.') == 1) && dropFrameRate(fps); }
 
 // The format's fixed frame for disc and broadcast presets.
 void conform(const Exporter::Preset &preset, const TimelineState &state, Exporter::Settings &s)
@@ -1588,11 +1624,55 @@ QString Exporter::loudnessFilter(const QString &rawAudio, const Settings &s, dou
 bool Exporter::injectSpherical(const QString &path, const Settings &s, QSize size, QString *error)
 {
     QFile file(path);
-    if (!file.open(QIODevice::ReadWrite)) {
+    if (!file.open(QIODevice::ReadOnly)) {
         *error = file.errorString();
         return false;
     }
-    QByteArray data = file.readAll();
+    // Walk the top-level boxes by seeking (an export can be many GB), with
+    // 64-bit sizes (size 1 + largesize, as ffmpeg writes mdat past 4 GB) and
+    // size 0 (to the end of the file). Only the moov is read into memory.
+    const qint64 fileSize = file.size();
+    qint64 moovAt = -1, moovSize = 0, mdatAt = -1;
+    for (qint64 at = 0; at + 8 <= fileSize;) {
+        file.seek(at);
+        const QByteArray head = file.read(16);
+        if (head.size() < 8)
+            break;
+        auto be = [&](int from, int bytes) {
+            quint64 v = 0;
+            for (int i = 0; i < bytes; ++i)
+                v = v << 8 | uchar(head[from + i]);
+            return v;
+        };
+        qint64 boxSize = qint64(be(0, 4));
+        if (boxSize == 1) {
+            if (head.size() < 16)
+                break;
+            boxSize = qint64(be(8, 8));
+        } else if (boxSize == 0) {
+            boxSize = fileSize - at;
+        }
+        if (boxSize < 8 || boxSize > fileSize - at)
+            break;
+        const QByteArray type = head.mid(4, 4);
+        if (type == "moov") {
+            moovAt = at;
+            moovSize = boxSize;
+        } else if (type == "mdat" && mdatAt < 0) {
+            mdatAt = at;
+        }
+        at += boxSize;
+    }
+    if (moovAt < 0 || moovSize > (qint64(1) << 31)) {
+        *error = QStringLiteral("no moov box");
+        return false;
+    }
+    file.seek(moovAt);
+    QByteArray data = file.read(moovSize);
+    if (data.size() != moovSize) {
+        *error = file.errorString();
+        return false;
+    }
     auto u32 = [&](qsizetype at) { return quint32(uchar(data[at])) << 24 | quint32(uchar(data[at + 1])) << 16 | quint32(uchar(data[at + 2])) << 8 | uchar(data[at + 3]); };
     auto put32 = [&](qsizetype at, quint32 v) {
         data[at] = char(v >> 24);
@@ -1600,22 +1680,9 @@ bool Exporter::injectSpherical(const QString &path, const Settings &s, QSize siz
         data[at + 2] = char(v >> 8);
         data[at + 3] = char(v);
     };
-    // Find moov at the top level, then the trak holding a video handler.
-    qsizetype moov = -1;
-    for (qsizetype at = 0; at + 8 <= data.size();) {
-        const quint32 boxSize = u32(at);
-        if (boxSize < 8)
-            break;
-        if (data.mid(at + 4, 4) == "moov")
-            moov = at;
-        at += boxSize;
-    }
-    if (moov < 0) {
-        *error = QStringLiteral("no moov box");
-        return false;
-    }
+    const qsizetype moov = 0;
     // The moov must come after the media, or growing it would move the samples.
-    if (data.indexOf("mdat") > moov) {
+    if (mdatAt > moovAt || u32(moov) != quint32(moovSize)) {
         *error = QStringLiteral("the movie header comes before the media");
         return false;
     }
@@ -1666,8 +1733,32 @@ bool Exporter::injectSpherical(const QString &path, const Settings &s, QSize siz
     put32(moov, u32(moov) + grow);
     put32(trak, u32(trak) + grow);
     data.insert(at, box);
-    if (!file.resize(0) || file.write(data) != data.size()) {
-        *error = file.errorString();
+    // Write the result to a new file beside the export and swap it in: the
+    // original stays intact if the disk fills or the write fails.
+    const QString temp = path + QStringLiteral(".vr~");
+    QFile out(temp);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        *error = out.errorString();
+        return false;
+    }
+    auto copyRange = [&](qint64 from, qint64 to) {
+        file.seek(from);
+        QByteArray chunk;
+        while (from < to) {
+            chunk = file.read(qMin<qint64>(8 << 20, to - from));
+            if (chunk.isEmpty() || out.write(chunk) != chunk.size())
+                return false;
+            from += chunk.size();
+        }
+        return true;
+    };
+    const bool written = copyRange(0, moovAt) && out.write(data) == data.size() && copyRange(moovAt + moovSize, fileSize) && out.flush();
+    const QString writeError = out.errorString();
+    out.close();
+    file.close();
+    if (!written || !replaceWith(temp, path)) {
+        *error = written ? QStringLiteral("couldn't replace the export") : writeError;
+        QFile::remove(temp);
         return false;
     }
     return true;
@@ -1720,7 +1811,10 @@ bool Exporter::run(const SequenceSet &scene, qint64 from, qint64 to, const QStri
     if (!encode(scene, from, to, path, presetId, progress, error, preferGpu, options, rendererName, settings))
         return false;
     // Signed once the file is complete, before it goes anywhere.
-    if (settings.contentCredentials && !applyCredentials(path, settings, error))
+    // Image sequences, P2 cards and "no muxer" leave no file at `path` (their
+    // output is a folder or a pair): those aren't signed, rather than failing
+    // an export that succeeded.
+    if (settings.contentCredentials && QFileInfo(path).isFile() && !applyCredentials(path, settings, error))
         return false;
     return !settings.ftp || ftpUpload(path, settings, progress, error);
 }
@@ -1830,8 +1924,18 @@ QList<QPair<QString, QString>> Exporter::outputFiles(const QString &path)
     if (info.isFile()) {
         files.append({info.absoluteFilePath(), info.fileName()});
         // Sidecars: captions, XMP, the separate audio of "no muxer".
+        // Only `<name>.<sidecar extension>`: an older `clip.final.mp4` or a
+        // `clip.prproj` beside the export isn't part of it (and would be
+        // uploaded, or moved away with "delete local").
+        static const QSet<QString> sidecars = [] {
+            QSet<QString> set{"xmp", "264", "265", "m2v", "m4v", "ivf", "aac", "ac3", "mp3", "mp2", "wav"};
+            for (const QString &format : captionexport::formats())
+                set.insert(captionexport::extension(format).toLower());
+            return set;
+        }();
         for (const QFileInfo &side : dir.entryInfoList({info.completeBaseName() + ".*"}, QDir::Files, QDir::Name))
-            if (side.fileName() != info.fileName())
+            if (side.fileName() != info.fileName() && side.completeBaseName() == info.completeBaseName()
+                && sidecars.contains(side.suffix().toLower()))
                 files.append({side.absoluteFilePath(), side.fileName()});
         return files;
     }
@@ -2042,7 +2146,7 @@ QString Exporter::mediaTimecode(const QString &startTimecode, double mediaFps, d
 {
     const double fps = mediaFps > 0 ? mediaFps : 30;
     const qint64 frame = parseTimecode(startTimecode, fps) + qMax<qint64>(0, std::llround(seconds * fps));
-    return frames ? QString::number(frame) : formatTimecode(frame, fps);
+    return frames ? QString::number(frame) : formatTimecode(frame, fps, isDropTimecode(startTimecode, fps));
 }
 
 int Exporter::smartEncode(const SequenceSet &scene, qint64 from, qint64 to, const QString &path, const Preset &preset,
@@ -2204,9 +2308,18 @@ int Exporter::smartEncode(const SequenceSet &scene, qint64 from, qint64 to, cons
     const QString audioCodec = audioCodecOf(preset, s);
     QStringList mux{"-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", listPath,
                     "-f", "s16le", "-ar", QString::number(state->sampleRate()), "-ac", "2", "-i", audio.fileName(),
-                    "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", audioCodec.isEmpty() ? QStringLiteral("pcm_s16le") : audioCodec};
-    if (s.channels == 1)
-        mux += {"-ac", "1"};
+                    "-map", "0:v", "-map", "1:a", "-c:v", "copy"};
+    // The export's own audio settings (rate, bitrate, channels), as a full
+    // render would use; the mixdown is stereo, so no more than two channels.
+    if (audioCodec.isEmpty()) {
+        mux += {"-c:a", "pcm_s16le"};
+        if (s.channels == 1)
+            mux += {"-ac", "1"};
+    } else {
+        Settings audioSettings = s;
+        audioSettings.channels = qBound(1, s.channels, 2);
+        mux += audioArguments(preset, audioSettings);
+    }
     if (preset.extension == "mov")
         mux += {"-movflags", "+faststart"};
     if (!s.title.isEmpty() && s.metadata != "none")
@@ -2462,7 +2575,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         if (!QDir().mkpath(partialFolder) || (presetId == "p2" && !p2::makeFolders(partialFolder)))
             return fail(tr("Couldn't create %1.").arg(partialFolder));
     }
-    const QString output = imageSequence ? QDir(partialFolder).filePath(target.completeBaseName() + "_%05d." + preset->extension) : partial;
+    const QString output = imageSequence ? QDir(partialFolder).filePath(QString(target.completeBaseName()).replace("%", "%%") + "_%05d." + preset->extension) /* image2 reads % as a format: a literal one is %% */ : partial;
     const QString clipName = p2::clipName(target.completeBaseName());
     const int cardChannels = qBound(1, settings.channels, 2);
 
@@ -2609,7 +2722,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
             videoMap(a);
             a += videoArguments(*preset, settings, 0, passLog);
             if (!settings.startTimecode.isEmpty())
-                a += {"-timecode", formatTimecode(parseTimecode(settings.startTimecode, outputRate), outputRate)};
+                a += {"-timecode", formatTimecode(parseTimecode(settings.startTimecode, outputRate), outputRate, isDropTimecode(settings.startTimecode, outputRate))};
             a += {"-f", "mxf_opatom", p2::videoPath(partialFolder, clipName)};
             const QString codec = audioCodecOf(*preset, settings);
             for (int c = 0; c < cardChannels; ++c) {
@@ -2658,7 +2771,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
             if (settings.metadata == "none")
                 a += {"-map_metadata", "-1", "-fflags", "+bitexact"};
             if (!settings.startTimecode.isEmpty() && (muxer == "mov" || muxer == "mp4" || muxer == "mxf"))
-                a += {"-timecode", formatTimecode(parseTimecode(settings.startTimecode, outputRate), outputRate)};
+                a += {"-timecode", formatTimecode(parseTimecode(settings.startTimecode, outputRate), outputRate, isDropTimecode(settings.startTimecode, outputRate))};
             if (!audioOnly && outputPar > 0 && std::abs(outputPar - 1) > 1e-3)
                 a += {"-aspect", QString::number(width * outputPar / height, 'f', 6)};
             a += encodeArguments(*preset, settings, twoPass ? 2 : 0, passLog);
@@ -2860,7 +2973,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                             const bool count = settings.timecodeFormat == "frames";
                             QString tc;
                             if (settings.timecodeSource == "output")
-                                tc = count ? QString::number(startFrame + outputIndex) : formatTimecode(startFrame + outputIndex, outputRate);
+                                tc = count ? QString::number(startFrame + outputIndex) : formatTimecode(startFrame + outputIndex, outputRate, isDropTimecode(settings.startTimecode, outputRate));
                             else if (settings.timecodeSource == "media") {
                                 if (top) {
                                     auto it = mediaStarts.find(top->path);
@@ -2953,7 +3066,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         clip.fpsDen = fpsDen;
         clip.interlaced = interlaced;
         clip.height = height;
-        clip.startTimecode = formatTimecode(startFrame, outputRate);
+        clip.startTimecode = formatTimecode(startFrame, outputRate, isDropTimecode(settings.startTimecode, outputRate));
         // A drop-frame start (";") stays drop-frame on NTSC rates.
         if (fpsDen == 1001 && settings.startTimecode.contains(';'))
             clip.startTimecode = clip.startTimecode.left(8) + ';' + clip.startTimecode.mid(9);
@@ -2999,7 +3112,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         const double fps = settings.captionFps > 0 ? settings.captionFps : exportFps;
         QSaveFile file(target.dir().filePath(target.completeBaseName() + "." + captionexport::extension(settings.captionFormat)));
         if (file.open(QIODevice::WriteOnly)) {
-            file.write(captionexport::write(settings.captionFormat, cues, fps, state.dropFrame, title));
+            file.write(captionexport::write(settings.captionFormat, cues, fps, state.dropFrame && dropFrameRate(fps), title));
             file.commit();
         }
     }
@@ -3040,7 +3153,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
             if (!settings.startTimecode.isEmpty()) {
                 xml.writeStartElement("http://ns.adobe.com/xmp/1.0/DynamicMedia/", "startTimecode");
                 xml.writeAttribute("http://ns.adobe.com/xmp/1.0/DynamicMedia/", "timeValue",
-                                   formatTimecode(parseTimecode(settings.startTimecode, outputRate), outputRate));
+                                   formatTimecode(parseTimecode(settings.startTimecode, outputRate), outputRate, isDropTimecode(settings.startTimecode, outputRate)));
                 xml.writeEndElement();
             }
             if (settings.markers) {
@@ -3134,7 +3247,7 @@ void Exporter::runJob(int index)
         const bool ok = run(copy.scene, copy.from, copy.to, copy.path, copy.presetId, [&](double value) {
             if (value - last >= 0.002 || value >= 1.0) {
                 last = value;
-                QMetaObject::invokeMethod(self, [self, value] {
+                QMetaObject::invokeMethod(qApp, [self, value] {
                     if (!self)
                         return;
                     self->m_progress = value;
@@ -3149,7 +3262,7 @@ void Exporter::runJob(int index)
         }, &error, copy.preferGpu, copy.options, &renderer, copy.settings);
         // What it measures now it's written (integrated, range, true peak).
         const QString loudness = ok && !m_cancel.load() ? loudnessReport(copy.path) : QString();
-        QMetaObject::invokeMethod(self, [self, ok, copy, error, renderer, loudness] {
+        QMetaObject::invokeMethod(qApp, [self, ok, copy, error, renderer, loudness] {
             if (!self)
                 return;
             self->m_running = false;
@@ -3386,28 +3499,24 @@ void Exporter::queueEnded()
         QThreadPool::globalInstance()->start([self, outputs, folder] {
             int copied = 0;
             for (const QString &path : outputs) {
-                const QString target = folder + "/" + QFileInfo(path).fileName();
-                // Already there (the copy folder is the export's own): removing
-                // the "old copy" would delete the export itself.
-                const QString source = QFileInfo(path).canonicalFilePath();
-                if (!source.isEmpty() && source == QFileInfo(target).canonicalFilePath()) {
-                    ++copied;
-                    continue;
-                }
-                // Copied under a temporary name, then swapped in: an older copy
-                // goes only once the new one is whole.
-                const QString partial = target + ".part";
-                QFile::remove(partial);
-                if (QFile::copy(path, partial)) {
-                    QFile::remove(target);
-                    if (QFile::rename(partial, target)) {
-                        ++copied;
+                // Every file of the export: an image sequence's or P2 card's
+                // folder, "no muxer"'s pair, caption and XMP sidecars.
+                const QList<QPair<QString, QString>> files = outputFiles(path);
+                bool whole = !files.isEmpty();
+                for (const auto &[file, relative] : files) {
+                    const QString target = folder + "/" + relative;
+                    // Already there (the copy folder is the export's own):
+                    // replacing the "old copy" would delete the export itself.
+                    const QString source = QFileInfo(file).canonicalFilePath();
+                    if (!source.isEmpty() && source == QFileInfo(target).canonicalFilePath())
                         continue;
-                    }
+                    QDir().mkpath(QFileInfo(target).absolutePath());
+                    if (!copyOver(file, target))
+                        whole = false;
                 }
-                QFile::remove(partial);
+                copied += whole ? 1 : 0;
             }
-            QMetaObject::invokeMethod(self, [self, copied, total = outputs.size(), folder] {
+            QMetaObject::invokeMethod(qApp, [self, copied, total = outputs.size(), folder] {
                 if (self)
                     emit self->afterQueueDone(copied == total ? tr("Copied %n export(s) to %1", nullptr, copied).arg(folder)
                                                               : tr("Copied %1 of %2 exports to %3").arg(copied).arg(total).arg(folder));
@@ -3539,8 +3648,7 @@ bool Exporter::exportPreset(const QString &name, const QString &path) const
     const QString source = presetFileName(name);
     if (!QFile::exists(source))
         return false;
-    QFile::remove(path);
-    return QFile::copy(source, path);
+    return copyOver(source, path);
 }
 
 void Exporter::renderPreview(qint64 frame, const QVariantMap &map)
@@ -3587,7 +3695,7 @@ void Exporter::renderPreview(qint64 frame, const QVariantMap &map)
                  nullptr, s))
             return;
         const QString file = folder + "/" + name + "/" + name + "_00001.png";
-        QMetaObject::invokeMethod(self, [self, file, serial] {
+        QMetaObject::invokeMethod(qApp, [self, file, serial] {
             if (self && serial == self->m_previewSerial)
                 emit self->previewReady(QUrl::fromLocalFile(file).toString());
         }, Qt::QueuedConnection);
@@ -3617,8 +3725,7 @@ void Exporter::exportFrameLater(qint64 frame, const QString &path, const QString
                          false, options, nullptr, s);
         if (ok) {
             QDir().mkpath(QFileInfo(path).absolutePath());
-            QFile::remove(path);
-            ok = QFile::copy(folder.filePath("frame/frame_00001." + extension), path);
+            ok = copyOver(folder.filePath("frame/frame_00001." + extension), path);
         }
         QMetaObject::invokeMethod(qApp, [self, ok, path, error] {
             if (self)
@@ -3649,6 +3756,5 @@ bool Exporter::exportFrame(qint64 frame, const QString &path, const QString &pre
         return false;
     }
     QDir().mkpath(QFileInfo(path).absolutePath());
-    QFile::remove(path);
-    return QFile::copy(folder.filePath("frame/frame_00001." + preset.extension), path);
+    return copyOver(folder.filePath("frame/frame_00001." + preset.extension), path);
 }
