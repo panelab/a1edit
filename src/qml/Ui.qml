@@ -1125,11 +1125,13 @@ QtObject {
     signal sourceTabRequested()
     // The iXML track names an audio clip plays: the one it picks, a pair,
     // or all of them for the whole file ("" when the file names none).
-    function ixmlChannels(clipId, path) {
+    // `channels` from the clip's model (its channel mode), so a binding on
+    // this follows a Channels change; read from the clip when not given.
+    function ixmlChannels(clipId, path, channels) {
         const names = mediaMeta.channelNames(path)
         if (!names || names.length === 0)
             return ""
-        const c = timeline.clip(clipId).channels || 0
+        const c = channels !== undefined ? channels : (timeline.clip(clipId).channels || 0)
         if (c >= 64)
             return [names[2 * (c - 64)], names[2 * (c - 64) + 1]].filter(n => !!n).join(" + ")
         if (c >= 16)
