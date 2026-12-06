@@ -659,6 +659,12 @@ static QVector<EffectDef> builtinCatalog()
                    {"tint", tr("Tint"), 0, -100, 100, 0.5, 1, ""},
                    {"saturation", tr("Saturation"), 100, 0, 200, 0.5, 1, ""},
                    {"vibrance", tr("Vibrance"), 0, -100, 100, 0.5, 1, ""},
+                   // HDR sequences (A1 145): the level Basic Correction
+                   // treats as white, and how bright what's above it (the
+                   // specular highlights) comes out, about a stop either way.
+                   {"hdrWhite", tr("HDR White"), 203, 100, 10000, 10, 0, " nits"},
+                   {"hdrSpecular", tr("HDR Specular"), 0, -100, 100, 0.5, 1, ""},
+                   {"hdrPeak", tr("HDR Peak"), 10000, 400, 10000, 10, 0, " nits"},
                    // Creative
                    {"creativeOn", tr("Creative"), 1, 0, 1, 1, 0, "", {}, false},
                    {"lookIntensity", tr("Look Intensity"), 100, 0, 200, 0.5, 1, ""},

@@ -752,6 +752,15 @@ void toSdr(float rgb[3], int transfer, const ToneMap &map)
         for (float &v : l)
             v *= gain;
     }
+    toSdrFromLight(l, map);
+    // Display-referred Rec. 709 (BT.1886, gamma 2.4).
+    for (int i = 0; i < 3; ++i)
+        rgb[i] = std::pow(l[i], 1.0f / 2.4f);
+}
+
+void toSdrFromLight(float l[3], const ToneMap &map)
+{
+    const float kReferenceWhite = std::clamp(colorpipe::options().hdrWhite.load(), 50.0f, 1000.0f);
     // Rec. 2020 primaries to Rec. 709, in linear light.
     float c[3] = {1.6605f * l[0] - 0.5876f * l[1] - 0.0728f * l[2],
                   -0.1246f * l[0] + 1.1329f * l[1] - 0.0083f * l[2],
@@ -805,9 +814,8 @@ void toSdr(float rgb[3], int transfer, const ToneMap &map)
         for (float &v : c)
             v = y + (v - y) * keep;
     }
-    // Display-referred Rec. 709 (BT.1886, gamma 2.4).
     for (int i = 0; i < 3; ++i)
-        rgb[i] = std::pow(std::clamp(c[i], 0.0f, 1.0f), 1.0f / 2.4f);
+        l[i] = std::clamp(c[i], 0.0f, 1.0f);
 }
 
 int workingTransfer(const QString &space)
@@ -933,6 +941,16 @@ void sdrImageToHdr(uchar *data, qsizetype pixels, int transfer, float white)
 
 QImage VideoFrame::toImage(QSize maxSize, const hdr::ToneMap &map) const
 {
+    return convertImage(maxSize, map, false);
+}
+
+QImage VideoFrame::toSignal(QSize maxSize) const
+{
+    return convertImage(maxSize, {}, true);
+}
+
+QImage VideoFrame::convertImage(QSize maxSize, const hdr::ToneMap &map, bool signal) const
+{
     if (!frame)
         return {};
     QSize target = display.isValid() ? display : QSize(width, height);
@@ -946,16 +964,17 @@ QImage VideoFrame::toImage(QSize maxSize, const hdr::ToneMap &map) const
                                : AV_PIX_FMT_YUV420P;
     // HDR goes through 16-bit R'G'B' so tone mapping starts from the full
     // precision, then down to 8 bits after it.
-    const bool toneMap = transfer != Sdr && format != RGBA;
+    const bool toneMap = !signal && transfer != Sdr && format != RGBA;
+    const bool deepOut = toneMap || signal;
     SwsContext *sws = sws_getContext(width, height, source, scaled.width(), scaled.height(),
-                                     toneMap ? AV_PIX_FMT_RGBA64LE : AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+                                     deepOut ? AV_PIX_FMT_RGBA64LE : AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
     if (!sws)
         return {};
     if (format != RGBA) {
         const int *coefficients = sws_getCoefficients(colorspace == 601 ? SWS_CS_ITU601 : colorspace == 2020 ? SWS_CS_BT2020 : SWS_CS_ITU709);
         sws_setColorspaceDetails(sws, coefficients, fullRange ? 1 : 0, sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
     }
-    QImage image(scaled, toneMap ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
+    QImage image(scaled, deepOut ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
     uint8_t *planes[4] = {image.bits(), nullptr, nullptr, nullptr};
     int strides[4] = {int(image.bytesPerLine()), 0, 0, 0};
     sws_scale(sws, frame->data, frame->linesize, 0, height, planes, strides);

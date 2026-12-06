@@ -5,6 +5,8 @@
 #include <QFile>
 #include <QHash>
 #include <QStandardPaths>
+#include <algorithm>
+#include <cstring>
 #include <functional>
 
 #ifdef A1EDIT_PORTAL
@@ -21,6 +23,7 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <dxgi.h>
 #endif
 
 #ifdef Q_OS_MACOS
@@ -83,6 +86,174 @@ void useDisplay(const QString &display)
 #endif
 }
 
+#ifdef A1EDIT_XCB
+namespace {
+xcb_atom_t atom(xcb_connection_t *c, const char *name)
+{
+    xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(c, xcb_intern_atom(c, 0, uint16_t(strlen(name)), name), nullptr);
+    const xcb_atom_t a = r ? r->atom : XCB_ATOM_NONE;
+    free(r);
+    return a;
+}
+
+QByteArray property(xcb_connection_t *c, xcb_window_t w, xcb_atom_t prop, xcb_atom_t type)
+{
+    xcb_get_property_reply_t *r = xcb_get_property_reply(c, xcb_get_property(c, 0, w, prop, type, 0, 4096), nullptr);
+    QByteArray out;
+    if (r && r->type != XCB_ATOM_NONE)
+        out = QByteArray(static_cast<const char *>(xcb_get_property_value(r)),
+                         xcb_get_property_value_length(r));
+    free(r);
+    return out;
+}
+
+WindowInfo x11Window(xcb_connection_t *c, xcb_window_t w, xcb_atom_t netName, xcb_atom_t utf8, xcb_atom_t netPid)
+{
+    WindowInfo info;
+    xcb_get_window_attributes_reply_t *attr = xcb_get_window_attributes_reply(c, xcb_get_window_attributes(c, w), nullptr);
+    const bool viewable = attr && attr->map_state == XCB_MAP_STATE_VIEWABLE && attr->_class == XCB_WINDOW_CLASS_INPUT_OUTPUT;
+    free(attr);
+    if (!viewable)
+        return info;
+    const QByteArray pid = netPid ? property(c, w, netPid, XCB_ATOM_CARDINAL) : QByteArray();
+    if (pid.size() >= 4 && *reinterpret_cast<const quint32 *>(pid.constData()) == quint32(QCoreApplication::applicationPid()))
+        return info;
+    QByteArray title = netName ? property(c, w, netName, utf8) : QByteArray();
+    if (title.isEmpty())
+        title = property(c, w, XCB_ATOM_WM_NAME, XCB_ATOM_STRING);
+    xcb_get_geometry_reply_t *g = xcb_get_geometry_reply(c, xcb_get_geometry(c, w), nullptr);
+    if (!g)
+        return info;
+    xcb_translate_coordinates_reply_t *t =
+        xcb_translate_coordinates_reply(c, xcb_translate_coordinates(c, w, root(c), 0, 0), nullptr);
+    if (t) {
+        info.rect = QRect(t->dst_x, t->dst_y, g->width, g->height);
+        free(t);
+    }
+    free(g);
+    info.title = QString::fromUtf8(title);
+    info.id = "0x" + QString::number(w, 16);
+    return info;
+}
+}
+#endif
+
+#ifdef Q_OS_WIN
+namespace {
+WindowInfo winWindow(HWND w)
+{
+    WindowInfo info;
+    if (!IsWindowVisible(w) || IsIconic(w) || GetWindow(w, GW_OWNER))
+        return info;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid == GetCurrentProcessId())
+        return info;
+    wchar_t title[512];
+    const int n = GetWindowTextW(w, title, 512);
+    RECT r;
+    if (n <= 0 || !GetWindowRect(w, &r))
+        return info;
+    info.title = QString::fromWCharArray(title, n);
+    info.rect = QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+    info.id = "0x" + QString::number(quintptr(w), 16);
+    return info;
+}
+
+BOOL CALLBACK collectWindow(HWND w, LPARAM out)
+{
+    const WindowInfo info = winWindow(w);
+    if (!info.id.isEmpty())
+        reinterpret_cast<QVector<WindowInfo> *>(out)->append(info);
+    return TRUE;
+}
+}
+#endif
+
+QVector<WindowInfo> windows()
+{
+    QVector<WindowInfo> out;
+#ifdef A1EDIT_XCB
+    xcb_connection_t *c = connection();
+    if (!c)
+        return out;
+    const xcb_atom_t netName = atom(c, "_NET_WM_NAME"), utf8 = atom(c, "UTF8_STRING"), netPid = atom(c, "_NET_WM_PID");
+    // The window manager's list, bottom to top; without one, the root's
+    // mapped children (also bottom to top).
+    QVector<xcb_window_t> ids;
+    const QByteArray list = property(c, root(c), atom(c, "_NET_CLIENT_LIST_STACKING"), XCB_ATOM_WINDOW);
+    for (int i = 0; i + 4 <= list.size(); i += 4)
+        ids.append(*reinterpret_cast<const xcb_window_t *>(list.constData() + i));
+    if (ids.isEmpty()) {
+        xcb_query_tree_reply_t *tree = xcb_query_tree_reply(c, xcb_query_tree(c, root(c)), nullptr);
+        if (tree) {
+            const xcb_window_t *kids = xcb_query_tree_children(tree);
+            ids = QVector<xcb_window_t>(kids, kids + xcb_query_tree_children_length(tree));
+            free(tree);
+        }
+    }
+    for (auto it = ids.crbegin(); it != ids.crend(); ++it) {
+        const WindowInfo info = x11Window(c, *it, netName, utf8, netPid);
+        if (!info.id.isEmpty() && !info.title.isEmpty())
+            out.append(info);
+    }
+#elif defined(Q_OS_WIN)
+    EnumWindows(collectWindow, reinterpret_cast<LPARAM>(&out)); // top to bottom
+#endif
+    out.erase(std::remove_if(out.begin(), out.end(), [](const WindowInfo &w) { return w.rect.width() < 64 || w.rect.height() < 48; }),
+              out.end());
+    return out;
+}
+
+int dxgiOutput(const QRect &desktop, QRect *monitor)
+{
+#ifdef Q_OS_WIN
+    IDXGIFactory1 *factory = nullptr;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory))))
+        return -1;
+    IDXGIAdapter1 *adapter = nullptr;
+    int found = -1;
+    if (factory->EnumAdapters1(0, &adapter) == S_OK) {
+        IDXGIOutput *output = nullptr;
+        for (UINT i = 0; found < 0 && adapter->EnumOutputs(i, &output) != DXGI_ERROR_NOT_FOUND; ++i) {
+            DXGI_OUTPUT_DESC desc;
+            if (SUCCEEDED(output->GetDesc(&desc))) {
+                const RECT &r = desc.DesktopCoordinates;
+                const QRect rect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+                if (desc.AttachedToDesktop && rect.contains(desktop.center())) {
+                    found = int(i);
+                    if (monitor)
+                        *monitor = rect;
+                }
+            }
+            output->Release();
+        }
+        adapter->Release();
+    }
+    factory->Release();
+    return found;
+#else
+    Q_UNUSED(desktop);
+    Q_UNUSED(monitor);
+    return -1;
+#endif
+}
+
+WindowInfo window(const QString &id)
+{
+    bool ok = false;
+    const quint64 handle = id.toULongLong(&ok, 16);
+    if (!ok || !handle)
+        return {};
+#ifdef A1EDIT_XCB
+    if (xcb_connection_t *c = connection())
+        return x11Window(c, xcb_window_t(handle), atom(c, "_NET_WM_NAME"), atom(c, "UTF8_STRING"), XCB_ATOM_NONE);
+#elif defined(Q_OS_WIN)
+    return winWindow(reinterpret_cast<HWND>(quintptr(handle)));
+#endif
+    return {};
+}
+
 bool x11Pointer(QPoint *position)
 {
 #ifdef A1EDIT_XCB
@@ -117,10 +288,24 @@ bool canPollKeys()
 {
 #ifdef Q_OS_WIN
     return true;
+#elif defined(Q_OS_MACOS)
+    // Input Monitoring (Privacy & Security), granted per app.
+    return CGPreflightListenEventAccess();
 #elif defined(A1EDIT_XCB)
     return connection() != nullptr;
 #else
     return false;
+#endif
+}
+
+bool requestKeyAccess()
+{
+#ifdef Q_OS_MACOS
+    // Asks once (macOS shows its own prompt and lists the app under Input
+    // Monitoring); the answer takes effect on the next launch.
+    return CGPreflightListenEventAccess() || CGRequestListenEventAccess();
+#else
+    return canPollKeys();
 #endif
 }
 
@@ -156,9 +341,17 @@ unsigned buttons()
 #endif
 }
 
-QString modifierPrefix(unsigned bits)
+QString modifierPrefix(unsigned bits, bool mac)
 {
     QString s;
+    if (mac) {
+        // As a Mac names them, in its order.
+        if (bits & kSuper) s += "Control+";
+        if (bits & kAlt) s += "Option+";
+        if (bits & kShift) s += "Shift+";
+        if (bits & kCtrl) s += "Cmd+";
+        return s;
+    }
     if (bits & kCtrl) s += "Ctrl+";
     if (bits & kAlt) s += "Alt+";
     if (bits & kShift) s += "Shift+";
@@ -214,6 +407,34 @@ QString virtualKeyName(int vk, unsigned *modifierBit)
     return named.value(vk);
 }
 
+QString macKeyName(int code, unsigned *modifierBit)
+{
+    if (modifierBit)
+        *modifierBit = 0;
+    // Command is the shortcut modifier (Qt's Ctrl), Control is Qt's Meta.
+    switch (code) {
+    case 0x37: case 0x36: if (modifierBit) *modifierBit = kCtrl; return {};
+    case 0x38: case 0x3c: if (modifierBit) *modifierBit = kShift; return {};
+    case 0x3a: case 0x3d: if (modifierBit) *modifierBit = kAlt; return {};
+    case 0x3b: case 0x3e: if (modifierBit) *modifierBit = kSuper; return {};
+    default: break;
+    }
+    // kVK_ codes name key positions on an ANSI keyboard.
+    static const QHash<int, QString> named{
+        {0x00, "A"}, {0x01, "S"}, {0x02, "D"}, {0x03, "F"}, {0x04, "H"}, {0x05, "G"}, {0x06, "Z"}, {0x07, "X"},
+        {0x08, "C"}, {0x09, "V"}, {0x0b, "B"}, {0x0c, "Q"}, {0x0d, "W"}, {0x0e, "E"}, {0x0f, "R"}, {0x10, "Y"},
+        {0x11, "T"}, {0x12, "1"}, {0x13, "2"}, {0x14, "3"}, {0x15, "4"}, {0x16, "6"}, {0x17, "5"}, {0x18, "="},
+        {0x19, "9"}, {0x1a, "7"}, {0x1b, "-"}, {0x1c, "8"}, {0x1d, "0"}, {0x1e, "]"}, {0x1f, "O"}, {0x20, "U"},
+        {0x21, "["}, {0x22, "I"}, {0x23, "P"}, {0x24, "Enter"}, {0x25, "L"}, {0x26, "J"}, {0x27, "'"}, {0x28, "K"},
+        {0x29, ";"}, {0x2a, "\\"}, {0x2b, ","}, {0x2c, "/"}, {0x2d, "N"}, {0x2e, "M"}, {0x2f, "."}, {0x30, "Tab"},
+        {0x31, "Space"}, {0x32, "`"}, {0x33, "Backspace"}, {0x35, "Esc"}, {0x4c, "Enter"}, {0x72, "Insert"},
+        {0x73, "Home"}, {0x74, "Page Up"}, {0x75, "Delete"}, {0x77, "End"}, {0x79, "Page Down"}, {0x7b, "Left"},
+        {0x7c, "Right"}, {0x7d, "Down"}, {0x7e, "Up"}, {0x7a, "F1"}, {0x78, "F2"}, {0x63, "F3"}, {0x76, "F4"},
+        {0x60, "F5"}, {0x61, "F6"}, {0x62, "F7"}, {0x64, "F8"}, {0x65, "F9"}, {0x6d, "F10"}, {0x67, "F11"},
+        {0x6f, "F12"}};
+    return named.value(code);
+}
+
 KeyPoller::KeyPoller()
 {
 #ifdef A1EDIT_XCB
@@ -237,6 +458,14 @@ KeyPoller::KeyPoller()
 
 KeyPoller::~KeyPoller() = default;
 
+void KeyPoller::setStop(unsigned x11Keysym, unsigned windowsKey, unsigned macKey, unsigned modifiers)
+{
+    m_stopKeysym = x11Keysym;
+    m_stopWindows = windowsKey;
+    m_stopMac = macKey;
+    m_stopMods = modifiers & 0xf;
+}
+
 QStringList KeyPoller::poll()
 {
     QStringList pressed;
@@ -250,7 +479,16 @@ QStringList KeyPoller::poll()
     for (int vk = 8; vk < 256; ++vk)
         now[vk] = (GetAsyncKeyState(vk) & 0x8000) ? 1 : 0;
     name = [](int code, unsigned *bit) { return virtualKeyName(code, bit); };
-    stopCode = 0x79; // VK_F10
+    stopCode = int(m_stopWindows);
+#elif defined(Q_OS_MACOS)
+    // Without Input Monitoring every key reads as up.
+    if (!CGPreflightListenEventAccess())
+        return pressed;
+    now.resize(128);
+    for (int k = 0; k < 128; ++k)
+        now[k] = CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, CGKeyCode(k)) ? 1 : 0;
+    name = [](int code, unsigned *bit) { return macKeyName(code, bit); };
+    stopCode = int(m_stopMac);
 #elif defined(A1EDIT_XCB)
     xcb_connection_t *c = connection();
     if (!c || m_syms.isEmpty())
@@ -267,7 +505,7 @@ QStringList KeyPoller::poll()
         return i >= 0 && i < m_syms.size() ? keysymName(m_syms[i], bit) : (*bit = 0, QString());
     };
     for (int i = 0; i < m_syms.size(); ++i)
-        if (m_syms[i] == 0xffc7)
+        if (m_syms[i] == m_stopKeysym)
             stopCode = i + m_minCode;
 #else
     return pressed;
@@ -286,7 +524,7 @@ QStringList KeyPoller::poll()
         for (int k = 0; k < now.size(); ++k) {
             if (!now[k] || m_last[k])
                 continue;
-            if (k == stopCode && (mods & 0xf) == (kCtrl | kShift)) {
+            if (k == stopCode && (mods & 0xf) == m_stopMods) {
                 m_stop = true;
                 continue;
             }

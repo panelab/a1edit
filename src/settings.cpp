@@ -64,6 +64,8 @@ QVariantMap Settings::defaults()
         {"appearanceBrightness", 0},
         {"appearanceHighlight", "blue"},
         {"appearanceFontSize", 11},
+        // Record Screen's system-wide stop key (A1 140).
+        {"recorderStopKey", "Ctrl+Shift+F10"},
         // Audio
         {"audioTransitionFrames", 30},
         {"audioScrub", true},
@@ -504,6 +506,7 @@ QVariantMap Settings::defaults()
         {"srtLatencyMs", 120},
         {"srtQuality", "medium"},
         {"srtSource", "program"},
+        {"transmitHdr", false},
         // Timeline: the units the default durations are typed in, and how
         // each kind of audio file lands on tracks.
         {"timelineVideoTransitionUnit", "frames"},

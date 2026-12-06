@@ -1,5 +1,6 @@
 // a1edit: a non-linear video editor in the shape of Premiere Pro.
 
+#include "hdroutput.h"
 #include "keyedlistmodel.h"
 #include "sequenceindex.h"
 #include "audioautotag.h"
@@ -860,6 +861,8 @@ int main(int argc, char *argv[])
     context->setContextProperty("autoTagger", &autoTagger);
     context->setContextProperty("project", &project);
     context->setContextProperty("program", &program);
+    // Owned by the player, so it outlives the engine that reads it.
+    context->setContextProperty("hdrOutput", new HdrOutput(&program, &program));
     context->setContextProperty("source", &source);
     context->setContextProperty("exporter", &exporter);
     WatchFolders watchFolders(&exporter);

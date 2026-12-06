@@ -21,8 +21,24 @@ Window {
             return named
         return screens.length > 1 ? screens[1] : screens[0]
     }
-    screen: transmitting ? transmitScreen : Qt.application.screens[0]
-    visibility: shown ? Window.FullScreen : transmitting ? (prefs.transmitFullScreen ? Window.FullScreen : Window.Windowed) : Window.Hidden
+    // "HDR to an HDR display": Transmit goes through a window of its own
+    // with an HDR10 swapchain (hdroutput.cpp) instead of this Qt Quick one.
+    readonly property bool hdrTransmit: transmitting && prefs.transmitHdr === true && hdrOutput.supported
+    readonly property string hdrRequest: hdrTransmit ? (prefs.transmitScreen || "") + "|" + (prefs.transmitFullScreen === true) : ""
+    onHdrRequestChanged: {
+        if (hdrRequest === "")
+            hdrOutput.close()
+        else
+            hdrOutput.show(prefs.transmitScreen || "", prefs.transmitFullScreen === true)
+    }
+    Component.onCompleted: if (hdrRequest !== "") hdrOutput.show(prefs.transmitScreen || "", prefs.transmitFullScreen === true)
+    Connections {
+        target: hdrOutput
+        function onDismissed() { output.dismiss() }
+    }
+    readonly property bool quickTransmit: transmitting && !hdrTransmit
+    screen: quickTransmit ? transmitScreen : Qt.application.screens[0]
+    visibility: shown ? Window.FullScreen : quickTransmit ? (prefs.transmitFullScreen ? Window.FullScreen : Window.Windowed) : Window.Hidden
     onClosing: dismiss()
     // Escape, a double-click or closing: back to the monitor, and Transmit
     // off if it was what showed the window.
@@ -35,7 +51,7 @@ Window {
     ProgramView {
         id: view
         anchors.fill: parent
-        player: output.shown || output.transmitting ? program : null
+        player: output.shown || output.quickTransmit ? program : null
         focus: true
         Keys.onShortcutOverride: (event) => event.accepted = event.key === Qt.Key_Escape
         Keys.onPressed: (event) => {

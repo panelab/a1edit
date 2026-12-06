@@ -1,3 +1,6 @@
+#ifdef A1EDIT_XCB
+#include <xcb/xcb.h>
+#endif
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -23,6 +26,8 @@
 #include <new>
 
 #include "cards.h"
+#include "hdrsoft.h"
+#include "hdroutput.h"
 #include "ofxhost.h"
 #include "audioautotag.h"
 #include "keyedlistmodel.h"
@@ -110,6 +115,7 @@
 #include "screentools.h"
 #include "recorder.h"
 #include "globalshortcut.h"
+#include "loopback.h"
 #include "recorderinput.h"
 #include "mediameta.h"
 #include "timelinestate.h"
@@ -13317,11 +13323,9 @@ private slots:
         // SDR white at 203 nits, by either renderer.
         QVERIFY2(std::abs(lifted.x() - 0.5807) < 0.012, qPrintable(QString::number(lifted.x())));
         QVERIFY2(hdr.x() > hdr.y(), qPrintable(QString("%1 %2").arg(hdr.x()).arg(hdr.y())));
-        if (renderer != "GPU") {
-            qWarning("HDR timeline highlights not checked: the export rendered on the %s", qPrintable(renderer));
-            return;
-        }
-        // The highlight and graphics white come through as they were.
+        // The highlight and graphics white come through as they were, on
+        // the GPU and (A1 147) in the software renderer's 16-bit HDR path.
+        qInfo("HDR timeline rendered on the %s", qPrintable(renderer));
         QVERIFY2(std::abs(hdr.x() - 0.7518) < 0.012, qPrintable(QString::number(hdr.x())));
         QVERIFY2(std::abs(hdr.y() - 0.5807) < 0.012, qPrintable(QString::number(hdr.y())));
         // An SDR sequence can't: its highlight was tone-mapped to SDR first.
@@ -13336,6 +13340,299 @@ private slots:
               hdr.x(), hdr.y(), legacy.x(), legacy.y(), toned.x(), toned.y(), reference.x(), reference.y());
         QVERIFY2(std::abs(toned.x() - reference.x()) < 0.02 && std::abs(toned.y() - reference.y()) < 0.02,
                  qPrintable(QString("%1 %2 vs %3 %4").arg(toned.x()).arg(toned.y()).arg(reference.x()).arg(reference.y())));
+
+        // A1 143: Composite in Linear Color in the HDR sequence. Graphics
+        // white at 50% over black is half the light, 101.5 nits (PQ 0.509),
+        // not half the code value (0.29) as without it.
+        auto halfWhite = [&](bool linear, const QString &name) {
+            TimelineState state = TimelineState::makeDefault();
+            state.width = W;
+            state.height = H;
+            state.settings.workingColorSpace = "rec2100pq";
+            state.settings.compositeLinear = linear;
+            const QList<int> ids = state.place(MediaInfo::probe(sdr), -1, -1, 0, 0, 3, false, true, false);
+            state.setParam(ids[0], 1, "opacity", 50, 0);
+            const QString out = m_media.filePath(name);
+            QString error;
+            const bool ok = Exporter::run(single(state), 0, 6, out, "prores", [](double) { return true; }, &error, true, {}, nullptr,
+                                          Exporter::Settings::fromMap({{"colorSpace", "rec2100pq"}}));
+            return ok ? signal(out).x() : -1.0;
+        };
+        const double codes = halfWhite(false, "hdr-half-codes.mov");
+        QVERIFY2(std::abs(codes - 0.29) < 0.02, qPrintable(QString::number(codes)));
+        if (renderer == "GPU") { // the software renderer mixes code values
+            const double light = halfWhite(true, "hdr-half-linear.mov");
+            qInfo("HDR 50%% graphics white over black: %.4f mixing codes, %.4f in linear light", codes, light);
+            QVERIFY2(std::abs(light - 0.509) < 0.015, qPrintable(QString::number(light)));
+        }
+
+        // A1 145: Lumetri's HDR Specular lifts what's above HDR White and
+        // leaves graphics white where it was: +100 takes the 1000 nit patch
+        // to about 1800 (PQ 0.816), -100 to about 600 (0.697).
+        auto specular = [&](double amount, const QString &name) {
+            TimelineState state = TimelineState::makeDefault();
+            state.width = W;
+            state.height = H;
+            state.settings.workingColorSpace = "rec2100pq";
+            const QList<int> ids = state.place(MediaInfo::probe(pq), -1, -1, 0, 0, 3, false, true, false);
+            state.addEffect(ids[0], "lumetri");
+            const int index = int(state.find(ids[0])->effects.size()) - 1;
+            state.setParam(ids[0], index, "hdrSpecular", amount, 0);
+            const QString out = m_media.filePath(name);
+            QString error;
+            const bool ok = Exporter::run(single(state), 0, 6, out, "prores", [](double) { return true; }, &error, true, {}, nullptr,
+                                          Exporter::Settings::fromMap({{"colorSpace", "rec2100pq"}}));
+            return ok ? signal(out) : QPointF(-1, -1);
+        };
+        const QPointF up = specular(100, "hdr-specular-up.mov"), down = specular(-100, "hdr-specular-down.mov");
+        qInfo("HDR Specular +100: %.4f / %.4f, -100: %.4f / %.4f", up.x(), up.y(), down.x(), down.y());
+        QVERIFY2(std::abs(up.x() - 0.816) < 0.015 && std::abs(down.x() - 0.697) < 0.015,
+                 qPrintable(QString("%1 %2").arg(up.x()).arg(down.x())));
+        QVERIFY2(std::abs(up.y() - 0.5807) < 0.012 && std::abs(down.y() - 0.5807) < 0.012,
+                 qPrintable(QString("%1 %2").arg(up.y()).arg(down.y())));
+        // HDR Peak 400: the 1000 nit patch rolls off just under 400
+        // (1 + 0.97 (1 - e^-4.05) of graphics white = 396 nits), graphics
+        // white stays.
+        auto ranged = [&](double nits, const QString &name) {
+            TimelineState state = TimelineState::makeDefault();
+            state.width = W;
+            state.height = H;
+            state.settings.workingColorSpace = "rec2100pq";
+            const QList<int> ids = state.place(MediaInfo::probe(pq), -1, -1, 0, 0, 3, false, true, false);
+            state.addEffect(ids[0], "lumetri");
+            const int index = int(state.find(ids[0])->effects.size()) - 1;
+            state.setParam(ids[0], index, "hdrPeak", nits, 0);
+            const QString out = m_media.filePath(name);
+            QString error;
+            const bool ok = Exporter::run(single(state), 0, 6, out, "prores", [](double) { return true; }, &error, true, {}, nullptr,
+                                          Exporter::Settings::fromMap({{"colorSpace", "rec2100pq"}}));
+            return ok ? signal(out) : QPointF(-1, -1);
+        };
+        const QPointF capped = ranged(400, "hdr-peak-400.mov");
+        const double expected = scopes::pqOf(203 * (1 + (400.0 / 203 - 1) * (1 - std::exp(-(1000.0 / 203 - 1) / (400.0 / 203 - 1)))));
+        qInfo("HDR Peak 400: %.4f / %.4f (expected %.4f)", capped.x(), capped.y(), expected);
+        QVERIFY2(std::abs(capped.x() - expected) < 0.015, qPrintable(QString::number(capped.x())));
+        QVERIFY2(std::abs(capped.y() - 0.5807) < 0.012, qPrintable(QString::number(capped.y())));
+    }
+
+    void hdrSoftwareRenderer()
+    {
+        // A1 147: the software renderer composites an HDR sequence in its
+        // working space in 16 bits. SDR white lands at graphics white (PQ
+        // 0.5807), Lumetri Exposure +1 doubles it (406 nits, PQ 0.6709)
+        // instead of clipping at SDR white, and flatten() tone-maps the
+        // result for the monitors.
+        const QSize size(1920, 1080);
+        QImage white(size, QImage::Format_RGBA8888);
+        white.fill(Qt::white);
+        auto frameOf = [&](int working, double exposure) {
+            FrameLayers frame;
+            frame.width = size.width();
+            frame.height = size.height();
+            frame.working = working;
+            Layer layer;
+            layer.kind = Layer::Image;
+            layer.image = white;
+            layer.size = QSizeF(size);
+            layer.center = QPointF(size.width() / 2.0, size.height() / 2.0);
+            if (exposure != 0) {
+                layer.color.active = true;
+                layer.color.exposure = float(exposure);
+            }
+            frame.layers.append(layer);
+            return frame;
+        };
+        auto at = [](const QImage &image) {
+            return image.pixelColor(image.width() / 2, image.height() / 2).greenF();
+        };
+        const QImage plain = Compositor::flattenHdr(frameOf(VideoFrame::Pq, 0), size);
+        QCOMPARE(plain.format(), QImage::Format_RGBA64_Premultiplied);
+        QVERIFY2(std::abs(at(plain) - 0.5807) < 0.004, qPrintable(QString::number(at(plain))));
+        // A 1000 nit highlight graded: white stays white (Exposure grades
+        // it as SDR), the 797 nits above it double, 1797 nits in all.
+        QImage highlight(64, 32, QImage::Format_RGBA64_Premultiplied);
+        const float bright = scopes::pqOf(1000);
+        highlight.fill(QColor::fromRgba64(quint16(bright * 65535 + 0.5f), quint16(bright * 65535 + 0.5f), quint16(bright * 65535 + 0.5f)));
+        ColorParams exposure;
+        exposure.active = true;
+        exposure.exposure = 1;
+        exposure.hdrWhite = 203;
+        hdrsoft::grade(highlight, exposure, VideoFrame::Pq);
+        const double expected = scopes::pqOf(203 * (1 + (1000.0 / 203 - 1) * 2));
+        qInfo("software HDR: white %.4f; 1000 nits at Exposure +1 %.4f (expected %.4f)", at(plain), at(highlight), expected);
+        QVERIFY2(std::abs(at(highlight) - expected) < 0.004, qPrintable(QString::number(at(highlight))));
+        // HDR export to HLG converts through light.
+        const QImage hlg = hdrsoft::toOutput(plain, VideoFrame::Pq, VideoFrame::Hlg, {});
+        float grey[3] = {203, 203, 203};
+        hdr::encodeHdr(grey, VideoFrame::Hlg);
+        QVERIFY2(std::abs(at(hlg) - grey[0]) < 0.006, qPrintable(QString("%1 vs %2").arg(at(hlg)).arg(grey[0])));
+        // The monitors: white back near white, the brighter one no darker.
+        const QImage shown = Compositor::flatten(frameOf(VideoFrame::Pq, 0), size);
+        QVERIFY2(at(shown) > 0.9, qPrintable(QString::number(at(shown))));
+
+        // The cost against the SDR path, the same graded 1080p layer.
+        auto timeOf = [&](int working) {
+            const FrameLayers frame = frameOf(working, 1);
+            Compositor::flatten(frame, size); // tables, threads
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < 5; ++i)
+                Compositor::flatten(frame, size);
+            return timer.nsecsElapsed() / 5e6;
+        };
+        const double sdrMs = timeOf(0), hdrMs = timeOf(VideoFrame::Pq);
+        qInfo("software 1080p graded frame: SDR %.1f ms, HDR (16-bit working space, tone-mapped) %.1f ms", sdrMs, hdrMs);
+    }
+
+    void hdrOutputWindow()
+    {
+        // A1 146: Transmit's HDR window. HDR10 is PQ: an SDR sequence
+        // composites in PQ (graphics white), an HDR one stays in its space;
+        // without an HDR swapchain the frame goes out as the monitors show it.
+        FrameLayers sdr;
+        FrameLayers hlg;
+        hlg.working = VideoFrame::Hlg;
+        hlg.output = VideoFrame::Hlg;
+        QCOMPARE(HdrOutputWindow::forOutput(sdr, true).working, int(VideoFrame::Pq));
+        QCOMPARE(HdrOutputWindow::forOutput(sdr, true).output, int(VideoFrame::Pq));
+        QCOMPARE(HdrOutputWindow::forOutput(hlg, true).working, int(VideoFrame::Hlg));
+        QCOMPARE(HdrOutputWindow::forOutput(hlg, true).output, int(VideoFrame::Pq));
+        QCOMPARE(HdrOutputWindow::forOutput(hlg, false).working, int(VideoFrame::Hlg));
+        QCOMPARE(HdrOutputWindow::forOutput(hlg, false).output, 0);
+
+        if (QGuiApplication::platformName() == "offscreen")
+            QSKIP("the output window needs a window system");
+        // Xvfb has no HDR display: the window opens, draws, and says why
+        // it shows SDR.
+        HdrOutput output(nullptr);
+        QSignalSpy changed(&output, &HdrOutput::changed);
+        QElapsedTimer clock;
+        clock.start();
+        output.show(QString(), false);
+        QVERIFY(output.isOpen());
+        auto *window = qobject_cast<HdrOutputWindow *>(QGuiApplication::topLevelWindows().last());
+        QVERIFY(window);
+        FrameLayers frame;
+        frame.width = 320;
+        frame.height = 180;
+        frame.working = VideoFrame::Pq;
+        Layer white;
+        white.kind = Layer::Solid;
+        white.solid = Qt::white;
+        white.size = QSizeF(320, 180);
+        white.center = QPointF(160, 90);
+        frame.layers.append(white);
+        window->setFrame(frame);
+        QTRY_VERIFY_WITH_TIMEOUT(window->framesShown() >= 1, 120000);
+        const qint64 first = clock.restart();
+        const int shown = window->framesShown();
+        window->setFrame(frame);
+        QTRY_VERIFY_WITH_TIMEOUT(window->framesShown() > shown, 10000);
+        qInfo("HDR output window: hdr %d, reason \"%s\", frames %d; first frame %lld ms, next %lld ms", output.hdr(),
+              qPrintable(output.reason()), window->framesShown(), first, clock.elapsed());
+        QVERIFY(!output.hdr());
+        QVERIFY(!output.reason().isEmpty());
+        QVERIFY(changed.count() >= 2); // opened, then the first frame
+        output.close();
+        QVERIFY(!output.isOpen());
+    }
+
+    void hdrScopesSignal()
+    {
+        // A1 144: an HDR sequence's scopes read its signal. The renderer
+        // copies the composite in its working space (PQ code values) for
+        // them while the monitor shows the SDR; the scopes mark PQ in nits.
+        // The shared source goes back to empty for the tests after this.
+        const auto clearSource = qScopeGuard([] {
+            ScopeSource::instance()->deliver(QImage(), QRectF(0, 0, 1, 1), 0);
+            QTRY_VERIFY(!ScopeSource::instance()->hasFrame());
+        });
+        QCOMPARE(std::lround(scopes::pqOf(203) * 1000), 581L);
+        QCOMPARE(std::lround(scopes::pqOf(10000) * 1000), 1000L);
+        QVERIFY(scopes::pqOf(0) < 1e-5);
+        QImage pqFrame(16, 16, QImage::Format_RGBA8888);
+        pqFrame.fill(QColor(148, 148, 148));
+        ScopeSource::instance()->deliver(pqFrame, QRectF(0, 0, 1, 1), 1);
+        QTRY_COMPARE(ScopeSource::instance()->transfer(), 1);
+        ScopeSource::instance()->deliver(pqFrame, QRectF(0, 0, 1, 1), 0);
+        QTRY_COMPARE(ScopeSource::instance()->transfer(), 0);
+
+#if QT_CONFIG(vulkan) && defined(Q_OS_LINUX)
+        if (QGuiApplication::platformName() == "offscreen")
+            QSKIP("the working copy needs the GPU (Vulkan under a window system)");
+        QVulkanInstance vulkan;
+        vulkan.setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions());
+        if (!vulkan.create())
+            QSKIP("no Vulkan");
+        QRhiVulkanInitParams params;
+        params.inst = &vulkan;
+        std::unique_ptr<QRhi> rhi(QRhi::create(QRhi::Vulkan, &params));
+        if (!rhi || !rhi->isTextureFormatSupported(QRhiTexture::RGBA16F))
+            QSKIP("no Vulkan device with half floats");
+        auto gpu = std::make_unique<GpuRenderer>(rhi.get());
+        QVERIFY(gpu->isValid());
+        const QSize size(64, 36);
+        std::unique_ptr<QRhiTexture> texture(rhi->newTexture(QRhiTexture::RGBA8, size, 1,
+                                                             QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+        texture->create();
+        std::unique_ptr<QRhiTextureRenderTarget> target(rhi->newTextureRenderTarget({QRhiColorAttachment(texture.get())}));
+        std::unique_ptr<QRhiRenderPassDescriptor> pass(target->newCompatibleRenderPassDescriptor());
+        target->setRenderPassDescriptor(pass.get());
+        target->create();
+        // A white solid (SDR, so at graphics white) in a PQ sequence shown
+        // in SDR.
+        FrameLayers frame;
+        frame.width = size.width();
+        frame.height = size.height();
+        frame.working = VideoFrame::Pq;
+        frame.output = 0;
+        Layer white;
+        white.kind = Layer::Solid;
+        white.solid = Qt::white;
+        white.size = QSizeF(size);
+        white.center = QPointF(size.width() / 2.0, size.height() / 2.0);
+        frame.layers.append(white);
+        auto read = [&](QRhiTexture *from) {
+            QRhiCommandBuffer *cb = nullptr;
+            QRhiReadbackResult result;
+            if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+                return -1;
+            gpu->setKeepWorking(true);
+            gpu->render(cb, target.get(), frame, QRectF(QPointF(0, 0), QSizeF(size)), Qt::black);
+            QRhiResourceUpdateBatch *batch = rhi->nextResourceUpdateBatch();
+            QRhiTexture *source = from ? from : gpu->workingCopy();
+            if (!source) {
+                batch->release();
+                rhi->endOffscreenFrame();
+                return -2;
+            }
+            batch->readBackTexture({source}, &result);
+            cb->resourceUpdate(batch);
+            rhi->endOffscreenFrame();
+            const QImage image(reinterpret_cast<const uchar *>(result.data.constData()), result.pixelSize.width(),
+                               result.pixelSize.height(), QImage::Format_RGBA8888);
+            return qGreen(image.pixel(image.width() / 2, image.height() / 2));
+        };
+        const int signal = read(nullptr), shown = read(texture.get());
+        qInfo("HDR scopes: working copy %d (PQ 0.581 = 148), monitor %d", signal, shown);
+        QVERIFY2(std::abs(signal - 148) <= 3, qPrintable(QString::number(signal)));
+        QVERIFY2(shown > 200, qPrintable(QString::number(shown)));
+        QCOMPARE(gpu->workingTransfer(), int(VideoFrame::Pq));
+        // Off (the scopes not due), no extra pass and no copy.
+        QRhiCommandBuffer *cb = nullptr;
+        QVERIFY(rhi->beginOffscreenFrame(&cb) == QRhi::FrameOpSuccess);
+        gpu->setKeepWorking(false);
+        gpu->render(cb, target.get(), frame, QRectF(QPointF(0, 0), QSizeF(size)), Qt::black);
+        rhi->endOffscreenFrame();
+        QVERIFY(!gpu->workingCopy());
+        target.reset();
+        pass.reset();
+        texture.reset();
+        gpu.reset();
+        rhi.reset();
+#else
+        QSKIP("the working copy is checked with Vulkan on Linux");
+#endif
     }
 
     void unsharpMaskOnBothRenderers()
@@ -24685,28 +24982,65 @@ private slots:
 
     void globalStopShortcut()
     {
+        GlobalShortcut shortcut("test", "Test");
         // X11 state: Control|Shift, with or without Num Lock and Caps Lock;
         // not with Alt or Super, not Control alone.
-        QVERIFY(GlobalShortcut::x11Matches(4 | 1));
-        QVERIFY(GlobalShortcut::x11Matches(4 | 1 | 16));     // Num Lock
-        QVERIFY(GlobalShortcut::x11Matches(4 | 1 | 2));      // Caps Lock
-        QVERIFY(!GlobalShortcut::x11Matches(4));
-        QVERIFY(!GlobalShortcut::x11Matches(4 | 1 | 8));     // Alt
-        QVERIFY(!GlobalShortcut::x11Matches(4 | 1 | 64));    // Super
+        QVERIFY(shortcut.x11Matches(4 | 1));
+        QVERIFY(shortcut.x11Matches(4 | 1 | 16));     // Num Lock
+        QVERIFY(shortcut.x11Matches(4 | 1 | 2));      // Caps Lock
+        QVERIFY(!shortcut.x11Matches(4));
+        QVERIFY(!shortcut.x11Matches(4 | 1 | 8));     // Alt
+        QVERIFY(!shortcut.x11Matches(4 | 1 | 64));    // Super
         // /dev/input: KEY_F10 with Ctrl and Shift held, nothing else.
-        QVERIFY(GlobalShortcut::inputMatches(68, 1 | 2));
-        QVERIFY(!GlobalShortcut::inputMatches(68, 1));
-        QVERIFY(!GlobalShortcut::inputMatches(68, 1 | 2 | 4));
-        QVERIFY(!GlobalShortcut::inputMatches(67, 1 | 2));   // F9
-        QVERIFY(!GlobalShortcut::text().isEmpty());
+        QVERIFY(shortcut.inputMatches(68, 1 | 2));
+        QVERIFY(!shortcut.inputMatches(68, 1));
+        QVERIFY(!shortcut.inputMatches(68, 1 | 2 | 4));
+        QVERIFY(!shortcut.inputMatches(67, 1 | 2));   // F9
+        QVERIFY(!shortcut.text().isEmpty());
+
+        // A1 140: rebinding. Each backend's terms for one key.
+        const auto k = GlobalShortcut::parse("Ctrl+Alt+P");
+        QVERIFY(k.valid);
+        QCOMPARE(k.portal, QString("CTRL+ALT+p"));
+        QCOMPARE(k.x11Keysym, 0x70u);              // XK_p
+        QCOMPARE(k.x11Mods, 4u | 8u);
+        QCOMPARE(k.windowsKey, unsigned('P'));
+        QCOMPARE(k.windowsMods, 0x2u | 0x1u);
+        QCOMPARE(k.macKey, 0x23u);                 // kVK_ANSI_P
+        QCOMPARE(k.macMods, 0x100u | 0x800u);
+        QCOMPARE(k.inputCode, 25);                 // KEY_P
+        QCOMPARE(k.inputMods, 1u | 4u);
+        const auto fKey = GlobalShortcut::parse("F9");
+        QVERIFY(fKey.valid);                         // F keys alone are fine
+        QCOMPARE(fKey.inputCode, 67);
+        QCOMPARE(fKey.x11Mods, 0u);
+        QVERIFY(!GlobalShortcut::parse("A").valid);       // would steal typing
+        QVERIFY(!GlobalShortcut::parse("Shift+5").valid);  // so would this
+        QVERIFY(!GlobalShortcut::parse("Ctrl+Shift").valid);
+        QVERIFY(!GlobalShortcut::parse("Ctrl+F10, F11").valid);
+        QVERIFY(!GlobalShortcut::parse("").valid);
+        QVERIFY(shortcut.setKey("Alt+F9"));
+        QVERIFY(shortcut.inputMatches(67, 4));
+        QVERIFY(!shortcut.inputMatches(68, 1 | 2));
+        QVERIFY(!shortcut.setKey("Q"));            // refused: the old key stays
+        QVERIFY(shortcut.inputMatches(67, 4));
 
         // The recorder holds the key only during a take, and the key stops
         // or cancels it.
         MediaPool pool;
         Timeline timeline(&pool);
         Recorder recorder(&timeline, &pool);
-        QCOMPARE(recorder.stopShortcut(), GlobalShortcut::text());
+        QCOMPARE(recorder.stopShortcut(), GlobalShortcut::text(GlobalShortcut::kDefault));
         QVERIFY(recorder.stopShortcutMethod().isEmpty());   // idle
+        QCOMPARE(recorder.keySequence(Qt::Key_F7, Qt::ControlModifier), QString("Ctrl+F7"));
+        QVERIFY(recorder.keySequence(Qt::Key_Shift, Qt::ShiftModifier).isEmpty());
+        QSignalSpy keyChanged(&recorder, &Recorder::stopKeyChanged);
+        QVERIFY(recorder.setStopKey("Ctrl+F7"));
+        QCOMPARE(keyChanged.count(), 1);
+        QCOMPARE(recorder.stopKey(), QString("Ctrl+F7"));
+        QVERIFY(!recorder.setStopKey("B"));
+        QCOMPARE(recorder.stopKey(), QString("Ctrl+F7"));
+        QVERIFY(recorder.setStopKey(GlobalShortcut::kDefault));
         recorder.stopFromShortcut();                         // idle: nothing
         QCOMPARE(recorder.state(), QString("idle"));
         if (m_colors.isEmpty())
@@ -24799,6 +25133,22 @@ private slots:
         const QString win = Recorder::nativeArguments(o, Recorder::segmentFiles(o, "/tmp/rec", 0)).join(' ');
         QVERIFY2(win.contains("-f gdigrab -framerate 30 -draw_mouse 1 -offset_x -1920 -offset_y 0 -video_size 1920x1080 -i desktop"), qPrintable(win));
         QVERIFY(win.contains("-f dshow -i video=Integrated Camera") && win.contains("-f dshow -i audio=Microphone (Realtek)"));
+        // A1 138: Desktop Duplication on the screen's DXGI output, the area
+        // within that monitor, read back from the GPU; not paced by -re.
+        o.ddaOutput = 1;
+        o.monitor = QRect(-1920, 0, 1920, 1080);
+        o.captureRect = QRect(-1920 + 100, 60, 1280, 720);
+        const QString dda = Recorder::nativeArguments(o, Recorder::segmentFiles(o, "/tmp/rec", 0)).join(' ');
+        QVERIFY2(dda.contains("-thread_queue_size 1024 -f lavfi -i ddagrab=output_idx=1:framerate=30:draw_mouse=1:"
+                              "video_size=1280x720:offset_x=100:offset_y=60"), qPrintable(dda));
+        QVERIFY2(dda.contains("-vf hwdownload,format=bgra,scale="), qPrintable(dda));
+        QVERIFY(!dda.contains("-re "));
+        o.captureRect = QRect(0, 0, 1280, 720); // another monitor: GDI
+        QVERIFY(Recorder::nativeArguments(o, Recorder::segmentFiles(o, "/tmp/rec", 0)).join(' ').contains("-f gdigrab"));
+        o.ddaOutput = -1;
+        QVERIFY(Recorder::hasDdagrab("Filter ddagrab\n  Grab Windows Desktop images using Desktop Duplication API.\n"
+                                     "ddagrab AVOptions:\n  output_idx        <int>        ..FV....... dxgi output index"));
+        QVERIFY(!Recorder::hasDdagrab("Unknown filter 'ddagrab'."));
 
         o.backend = "macos";
         o.screen = 1;
@@ -24840,10 +25190,76 @@ private slots:
         QCOMPARE(recinput::virtualKeyName(0x79), QString("F10"));
         QCOMPARE(recinput::virtualKeyName(0x2e), QString("Delete"));
         QVERIFY(recinput::virtualKeyName(0xa1, &bit).isEmpty() && bit == 2);
-        QCOMPARE(recinput::modifierPrefix(1 | 2 | 4 | 8), QString("Ctrl+Alt+Shift+Super+"));
+        QCOMPARE(recinput::modifierPrefix(1 | 2 | 4 | 8, false), QString("Ctrl+Alt+Shift+Super+"));
+        // A1 141: macOS key codes and names.
+        QCOMPARE(recinput::modifierPrefix(1 | 2 | 4 | 8, true), QString("Control+Option+Shift+Cmd+"));
+        QCOMPARE(recinput::macKeyName(0x01), QString("S"));
+        QCOMPARE(recinput::macKeyName(0x6d), QString("F10"));
+        QCOMPARE(recinput::macKeyName(0x24), QString("Enter"));
+        QCOMPARE(recinput::macKeyName(0x2a), QString("\\"));
+        QVERIFY(recinput::macKeyName(0x37, &bit).isEmpty() && bit == 1);   // Command: Qt's Ctrl
+        QVERIFY(recinput::macKeyName(0x3b, &bit).isEmpty() && bit == 8);   // Control: Qt's Meta
+        QVERIFY(recinput::macKeyName(0x3a, &bit).isEmpty() && bit == 4);   // Option
+        // Every kVK_ the stop key can be has a name (the poller skips it,
+        // but the sidecar shows it when the modifiers differ).
+        for (const QString &seq : {"F1", "F12", "Ctrl+A", "Ctrl+Z", "Ctrl+0", "Ctrl+9", "Ctrl+Space", "Insert", "Delete",
+                                   "Home", "End", "PgUp", "PgDown"}) {
+            const GlobalShortcut::Key k = GlobalShortcut::parse(seq);
+            QVERIFY2(k.valid, qPrintable(seq));
+            QVERIFY2(!recinput::macKeyName(int(k.macKey)).isEmpty(), qPrintable(seq));
+        }
         const QString script = recinput::KWinCursor::script("org.a1edit.Cursor.p42");
         QVERIFY(script.contains("workspace.cursorPosChanged.connect"));
         QVERIFY(script.contains("callDBus(\"org.a1edit.Cursor.p42\", \"/cursor\", \"org.a1edit.Cursor\", \"move\""));
+    }
+
+    void screenRecorderNativeEveryOs()
+    {
+        // A1 142: the native recorder from start to sequence on whichever OS
+        // runs the tests (Windows and macOS in CI), lavfi test sources
+        // standing in for the screen, webcam, microphone and system audio.
+        if (m_colors.isEmpty())
+            QSKIP("needs ffmpeg");
+        QString backend = Recorder::defaultBackend();
+        if (backend == "portal")
+            backend = "x11"; // test sources: no X server is read
+        QTemporaryDir folder;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Recorder recorder(&timeline, &pool);
+        QSignalSpy finished(&recorder, &Recorder::finished);
+        QSignalSpy failed(&recorder, &Recorder::failed);
+        QVERIFY(recorder.start({{"backend", backend}, {"testSource", true}, {"screenRect", QRect(0, 0, 640, 360)},
+                                {"area", QRectF(0, 0, 0.5, 0.5)}, {"countdown", 0}, {"microphone", true},
+                                {"systemAudio", true}, {"webcam", true}, {"sidecar", false}, {"folder", folder.path()}}));
+        // What went wrong, when the take ends on its own.
+        const auto why = [&] { return failed.isEmpty() ? QString("state %1").arg(recorder.state()) : failed.first().first().toString(); };
+        QTRY_COMPARE_WITH_TIMEOUT(recorder.state(), QString("recording"), 20000);
+        QTest::qWait(1500);
+        QVERIFY2(recorder.state() == "recording" && failed.isEmpty(), qPrintable(why()));
+        recorder.pause();
+        QTRY_VERIFY_WITH_TIMEOUT(recorder.state() == "paused" || !failed.isEmpty(), 15000);
+        QVERIFY2(recorder.state() == "paused", qPrintable(why()));
+        recorder.resume();
+        QCOMPARE(recorder.state(), QString("recording"));
+        QTest::qWait(1200);
+        recorder.stop();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1 || failed.count() > 0, 60000);
+        QVERIFY2(failed.isEmpty(), failed.isEmpty() ? "" : qPrintable(failed.first().first().toString()));
+        const QString screen = finished.first().at(1).toString();
+        const MediaInfo info = MediaInfo::probe(screen);
+        QCOMPARE(info.width, 320); // the area: a quarter of the screen
+        QCOMPARE(info.height, 180);
+        const double seconds = info.durationUs / 1e6;
+        QVERIFY2(seconds > 1.8 && seconds < 4.5, qPrintable(QString::number(seconds)));
+        const QStringList written = QDir(folder.path()).entryList(QDir::Files);
+        QVERIFY2(written.filter("-webcam.mp4").size() == 1 && written.filter("-mic.m4a").size() == 1, qPrintable(written.join(", ")));
+        // System audio where the platform records it.
+        // (test tones, on every OS).
+        QCOMPARE(written.filter("-system.m4a").size(), 1);
+        const TimelineState &state = timeline.state();
+        QCOMPARE(state.width, 320);
+        QVERIFY(std::any_of(state.clips.begin(), state.clips.end(), [](const Clip &c) { return c.effect("webcamBubble"); }));
     }
 
     void screenRecorderNativeX11()
@@ -24888,17 +25304,28 @@ private slots:
         QCOMPARE(asked.count(), 1);
         QCOMPARE(recorder.areaScreen(), QRectF(0, 0, 640, 480));
         // The middle half, around Xvfb's pointer (at the screen's centre).
+        // The clock starts before setArea: the take may start inside it.
+        QElapsedTimer wall;
+        wall.start();
         recorder.setArea(QRectF(160, 120, 320, 240));
+        qInfo("setArea took %lld ms", wall.elapsed());
         QTRY_COMPARE_WITH_TIMEOUT(recorder.state(), QString("recording"), 10000);
         QTest::qWait(1500);
         recorder.pause();
+        const double upToPause = wall.nsecsElapsed() / 1e9;
         QTRY_COMPARE_WITH_TIMEOUT(recorder.state(), QString("paused"), 15000);
+        // The time recorded, up to the pause: not less than the wait, not
+        // more than the wall clock (a busy CI runner stretches both).
         const double first = recorder.elapsed();
-        QVERIFY2(first > 1.2 && first < 2.5, qPrintable(QString::number(first)));
+        QVERIFY2(first > 1.2 && first <= upToPause + 0.05,
+                 qPrintable(QString("%1 recorded, %2 s to the pause").arg(first).arg(upToPause)));
         recorder.resume();
         QCOMPARE(recorder.state(), QString("recording"));
+        QElapsedTimer second;
+        second.start();
         QTest::qWait(1200);
         recorder.stop();
+        const double takeWall = upToPause + second.nsecsElapsed() / 1e9;
         QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1 || failed.count() > 0, 30000);
         QVERIFY2(failed.isEmpty(), failed.isEmpty() ? "" : qPrintable(failed.first().first().toString()));
         const QString screen = finished.first().at(1).toString();
@@ -24906,7 +25333,7 @@ private slots:
         QCOMPARE(info.width, 320);
         QCOMPARE(info.height, 240);
         const double seconds = info.durationUs / 1e6;
-        QVERIFY2(seconds > 1.8 && seconds < 4.0, qPrintable(QString::number(seconds)));
+        QVERIFY2(seconds > 1.8 && seconds < takeWall + 0.5, qPrintable(QString("%1 s, %2 s of wall clock").arg(seconds).arg(takeWall)));
         // The screen, two audio files and the sidecar.
         const QStringList written = QDir(folder.path()).entryList(QDir::Files);
         QVERIFY2(written.filter("-mic.m4a").size() == 1 && written.filter("-system.m4a").size() == 1, qPrintable(written.join(", ")));
@@ -24917,6 +25344,131 @@ private slots:
         // Xvfb's pointer sits at (320, 240): (160, 120) in the area.
         QCOMPARE(QPointF(data.moves.first().x, data.moves.first().y), QPointF(160, 120));
         QCOMPARE(timeline.state().width, 320);
+    }
+
+    void systemAudioLoopback()
+    {
+        // A1 136/137: Windows records what plays through WASAPI loopback,
+        // macOS through ScreenCaptureKit, gaps filled with silence, as a
+        // WAV ffmpeg reads.
+        Loopback loopback;
+        QTemporaryDir folder;
+        const QString wav = folder.filePath("system.wav");
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
+        QVERIFY(!Loopback::available());
+        QVERIFY(!loopback.start(wav));
+        QVERIFY(!QFileInfo::exists(wav));
+#else
+        if (!Loopback::available())
+            QSKIP("no audio output device (a CI runner), or macOS before 13");
+        if (!loopback.start(wav))
+            QSKIP("the output couldn't be opened (macOS: no screen recording permission on a CI runner)");
+        QVERIFY(loopback.ok());
+        QTest::qWait(800);
+        loopback.stop();
+        QVERIFY(!loopback.running());
+        const MediaInfo info = MediaInfo::probe(wav);
+        QVERIFY(info.hasAudio);
+        // Silence or sound, the file is as long as it ran.
+        const double seconds = info.durationUs / 1e6;
+        QVERIFY2(seconds > 0.6 && seconds < 1.5, qPrintable(QString::number(seconds)));
+#endif
+    }
+
+    void screenRecorderWindow()
+    {
+#ifndef A1EDIT_XCB
+        QSKIP("X11 only here; gdigrab's title= is covered by its command line");
+#else
+        // A1 139: one window, listed from X and recorded by its id at its
+        // own size, the sidecar in its frame.
+        if (m_colors.isEmpty() || QStandardPaths::findExecutable("Xvfb").isEmpty())
+            QSKIP("needs ffmpeg and Xvfb");
+        int number = 0;
+        for (int n = 121; n < 150 && !number; ++n)
+            if (!QFileInfo::exists(QString("/tmp/.X11-unix/X%1").arg(n)) && !QFileInfo::exists(QString("/tmp/.X%1-lock").arg(n)))
+                number = n;
+        QVERIFY(number);
+        QProcess xvfb;
+        xvfb.start("Xvfb", {QString(":%1").arg(number), "-screen", "0", "800x600x24", "-nolisten", "tcp"});
+        QVERIFY(xvfb.waitForStarted(5000));
+        auto stopXvfb = qScopeGuard([&] {
+            xvfb.terminate();
+            xvfb.waitForFinished(3000);
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(QString("/tmp/.X11-unix/X%1").arg(number)), 10000);
+        const QString display = QString(":%1").arg(number);
+        // A titled 301x201 window at (250, 200), around the pointer: odd sizes, as windows are.
+        xcb_connection_t *c = xcb_connect(display.toLocal8Bit().constData(), nullptr);
+        QVERIFY(!xcb_connection_has_error(c));
+        auto closeX = qScopeGuard([&] { xcb_disconnect(c); });
+        xcb_screen_t *scr = xcb_setup_roots_iterator(xcb_get_setup(c)).data;
+        const xcb_window_t w = xcb_generate_id(c);
+        const uint32_t values[] = {scr->white_pixel};
+        xcb_create_window(c, XCB_COPY_FROM_PARENT, w, scr->root, 250, 200, 301, 201, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT,
+                          scr->root_visual, XCB_CW_BACK_PIXEL, values);
+        const QByteArray title = "Test Window ✓";
+        xcb_change_property(c, XCB_PROP_MODE_REPLACE, w, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, title.size(), title.constData());
+        xcb_map_window(c, w);
+        xcb_flush(c);
+
+        recinput::useDisplay(display);
+        QVector<recinput::WindowInfo> found;
+        QTRY_VERIFY_WITH_TIMEOUT((found = recinput::windows(), !found.isEmpty()), 5000);
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(found.first().id, "0x" + QString::number(w, 16));
+        QCOMPARE(found.first().rect, QRect(250, 200, 301, 201));
+        QCOMPARE(recinput::window(found.first().id).rect, QRect(250, 200, 301, 201));
+        QVERIFY(recinput::window("0x0").id.isEmpty());
+
+        // The command line follows the window by id.
+        Recorder::Options o;
+        o.backend = "x11";
+        o.display = display;
+        o.window = found.first().id;
+        o.captureRect = QRect(250, 200, 301, 201);
+        const QStringList args = Recorder::nativeArguments(o, {"s.mp4", {}, {}, {}});
+        QVERIFY2(args.join(' ').contains(QString("-window_id %1 -i %2").arg(w).arg(display)), qPrintable(args.join(' ')));
+        Recorder::Options g = o;
+        g.backend = "windows";
+        g.windowTitle = "Untitled - Notepad";
+        QVERIFY(Recorder::nativeArguments(g, {"s.mp4", {}, {}, {}}).contains("title=Untitled - Notepad"));
+
+        QTemporaryDir folder;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Recorder recorder(&timeline, &pool);
+        QSignalSpy finished(&recorder, &Recorder::finished);
+        QSignalSpy failed(&recorder, &Recorder::failed);
+        QVERIFY(recorder.start({{"backend", "x11"}, {"display", display}, {"screenRect", QRect(0, 0, 800, 600)},
+                                {"window", found.first().id}, {"countdown", 0}, {"microphone", false}, {"sidecar", true},
+                                {"folder", folder.path()}}));
+        QTRY_COMPARE_WITH_TIMEOUT(recorder.state(), QString("recording"), 10000);
+        QTest::qWait(1500);
+        recorder.stop();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1 || failed.count() > 0, 30000);
+        QVERIFY2(failed.isEmpty(), failed.isEmpty() ? "" : qPrintable(failed.first().first().toString()));
+        const QString screen = finished.first().at(1).toString();
+        const MediaInfo info = MediaInfo::probe(screen);
+        QCOMPARE(info.width, 300); // even, for H.264
+        QCOMPARE(info.height, 200);
+        const screenfx::Sidecar &data = screenfx::sidecar(screen);
+        QVERIFY(data.valid());
+        QCOMPARE(data.width, 301.0);
+        // Xvfb's pointer sits at (400, 300): (150, 100) in the window.
+        QVERIFY(!data.moves.isEmpty());
+        QCOMPARE(QPointF(data.moves.first().x, data.moves.first().y), QPointF(150, 100));
+
+        // A window that's gone fails the take with a reason.
+        xcb_destroy_window(c, w);
+        xcb_flush(c);
+        QTRY_VERIFY_WITH_TIMEOUT(recinput::windows().isEmpty(), 5000);
+        QVERIFY(recorder.start({{"backend", "x11"}, {"display", display}, {"screenRect", QRect(0, 0, 800, 600)},
+                                {"window", found.first().id}, {"countdown", 0}, {"microphone", false}, {"folder", folder.path()}}));
+        QTRY_VERIFY_WITH_TIMEOUT(failed.count() == 1, 5000);
+        QCOMPARE(recorder.state(), QString("idle"));
+        recinput::useDisplay({});
+#endif
     }
 
     void screenRecorderPlacesSidecarZooms()

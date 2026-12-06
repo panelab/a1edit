@@ -1,0 +1,13 @@
+[
+ { "run": "file.recordScreen" },
+ { "wait": 400 },
+ { "eval": "Ui.transitionClipboard = { find: function f(o, n) { if (!o) return null; if (o.objectName === n) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], Array.from(o.data || o.children || [])); for (const c of kids) { const r = f(c, n); if (r && r !== o) return r } return null } }; Ui.transitionClipboard.what = Ui.transitionClipboard.find(screenCommands.recorderDialog, 'recordWhat'); Ui.transitionClipboard.box = Ui.transitionClipboard.find(screenCommands.recorderDialog, 'recordWindowChoice'); Ui.transitionClipboard.rec = Ui.transitionClipboard.find(screenCommands.recorderDialog, 'recordButton')" },
+ { "check": "Ui.transitionClipboard.what.model.length === 3 && !Ui.transitionClipboard.box.visible", "note": "on X11 Record offers Window, and its list stays hidden until chosen" },
+ { "eval": "Ui.transitionClipboard.what.currentIndex = 2; Ui.transitionClipboard.what.activated(2)" },
+ { "check": "Ui.transitionClipboard.box.visible && screenCommands.recorderDialog.windowList.length !== undefined", "note": "choosing Window lists the desktop's windows" },
+ { "check": "screenCommands.recorderDialog.windowList.length > 0 ? Ui.transitionClipboard.rec.enabled : (!Ui.transitionClipboard.rec.enabled && Ui.transitionClipboard.box.model[0] === 'No windows to record')", "note": "Record waits for a window to record" },
+ { "check": "screenCommands.recorderDialog.windowList.every(w => w.title !== '' && w.width >= 64)", "note": "only titled, visible windows (not the editor's own)" },
+ { "eval": "Ui.transitionClipboard.what.currentIndex = 0" },
+ { "check": "!Ui.transitionClipboard.box.visible && Ui.transitionClipboard.rec.enabled", "note": "Full Screen hides it again" },
+ { "quit": 0 }
+]

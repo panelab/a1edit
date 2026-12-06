@@ -1,3 +1,4 @@
+#include "hdrsoft.h"
 #include "exporter.h"
 #include "colorlut.h"
 #include "apppaths.h"
@@ -2653,17 +2654,25 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                     gpu.reset();
                     QImage canvas(rendered, deep ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
                     canvas.fill(clear);
+                    // An HDR sequence composites in its working space in 16
+                    // bits (A1 147) and goes out in the export's transfer.
+                    const bool hdrComposite = layers.working > 0 && deep;
                     {
                         QPainter painter(&canvas);
-                        painter.drawImage(viewport, Compositor::flatten(layers, viewport.size().toSize().expandedTo(QSize(1, 1))));
+                        const QSize pixels = viewport.size().toSize().expandedTo(QSize(1, 1));
+                        if (hdrComposite)
+                            painter.drawImage(viewport, hdrsoft::toOutput(Compositor::flattenHdr(layers, pixels), layers.working,
+                                                                          outputTransfer, layers.toneMap));
+                        else
+                            painter.drawImage(viewport, Compositor::flatten(layers, pixels));
                     }
                     rgba.resize(qsizetype(rendered.width()) * rendered.height() * bytesPerPixel);
                     for (int y = 0; y < rendered.height(); ++y)
                         std::memcpy(rgba.data() + qsizetype(y) * rendered.width() * bytesPerPixel, canvas.constScanLine(y),
                                     size_t(rendered.width()) * bytesPerPixel);
-                    // The software renderer composites in SDR: its frames
-                    // are lifted into the HDR signal the GPU's would be.
-                    if (outputTransfer)
+                    // An SDR sequence's frames are lifted into the HDR
+                    // signal the GPU's would be.
+                    if (outputTransfer && !hdrComposite)
                         hdr::sdrImageToHdr(reinterpret_cast<uchar *>(rgba.data()), qsizetype(rendered.width()) * rendered.height(),
                                            outputTransfer, std::clamp(colorpipe::options().hdrWhite.load(), 50.0f, 1000.0f));
                 } else if (alpha) {

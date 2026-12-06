@@ -1,5 +1,6 @@
 #include "recorder.h"
 #include "globalshortcut.h"
+#include "loopback.h"
 #include "recorderinput.h"
 
 #include "effects.h"
@@ -19,6 +20,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QKeySequence>
 #include <QJsonObject>
 #include <QLocalSocket>
 #include <QRandomGenerator>
@@ -141,6 +143,12 @@ bool Recorder::available() const
 bool Recorder::systemAudioAvailable() const
 {
     const QString b = defaultBackend();
+    if (b == "windows" || b == "macos") {
+        // WASAPI loopback on the default output (asked once: a COM call);
+        // ScreenCaptureKit's audio on macOS 13 and later.
+        static const bool output = Loopback::available();
+        return output;
+    }
     return b == "portal" || b == "x11";
 }
 
@@ -193,7 +201,47 @@ void Recorder::setState(const QString &state)
     emit stateChanged();
 }
 
-QString Recorder::stopShortcut() const { return GlobalShortcut::text(); }
+QString Recorder::stopShortcut() const { return m_shortcut->text(); }
+
+QString Recorder::stopKey() const { return m_shortcut->key().sequence; }
+
+bool Recorder::setStopKey(const QString &sequence)
+{
+    const QString before = stopKey();
+    if (!m_shortcut->setKey(sequence))
+        return false;
+    if (stopKey() != before)
+        emit stopKeyChanged();
+    return true;
+}
+
+QString Recorder::keySequence(int key, int modifiers) const
+{
+    // Modifier keys alone aren't a sequence yet.
+    if (key == Qt::Key_Control || key == Qt::Key_Shift || key == Qt::Key_Alt || key == Qt::Key_Meta || key == 0)
+        return {};
+    return QKeySequence(QKeyCombination(Qt::KeyboardModifiers(modifiers & (Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier
+                                                                           | Qt::MetaModifier)),
+                                        Qt::Key(key)))
+        .toString(QKeySequence::PortableText);
+}
+
+bool Recorder::stopKeyValid(const QString &sequence) const { return GlobalShortcut::parse(sequence).valid; }
+
+QString Recorder::keyLabel(const QString &sequence) const { return GlobalShortcut::text(sequence); }
+
+bool Recorder::keystrokeAccess() const { return recinput::canPollKeys(); }
+
+QVariantList Recorder::windows() const
+{
+    QVariantList out;
+    const QString backend = defaultBackend();
+    if (backend != "x11" && backend != "windows")
+        return out;
+    for (const recinput::WindowInfo &w : recinput::windows())
+        out.append(QVariantMap{{"id", w.id}, {"title", w.title}, {"width", w.rect.width()}, {"height", w.rect.height()}});
+    return out;
+}
 
 QString Recorder::stopShortcutMethod() const
 {
@@ -228,8 +276,12 @@ Recorder::Files Recorder::segmentFiles(const Options &options, const QString &ba
         files.webcam = base + "-webcam" + suffix + ".mp4";
     if (options.microphone)
         files.microphone = base + "-mic" + suffix + ".m4a";
+    // Windows and macOS record it themselves (WASAPI loopback,
+    // ScreenCaptureKit) as WAV.
     if (options.systemAudio)
-        files.system = base + "-system" + suffix + ".m4a";
+        files.system = base + "-system" + suffix
+                     + ((options.backend == "windows" || options.backend == "macos") && !options.testSource && !options.testAudio
+                            ? ".wav" : ".m4a");
     return files;
 }
 
@@ -303,6 +355,10 @@ QStringList Recorder::nativeArguments(const Options &o, const Files &files)
     int inputs = 0;
     // Live inputs get room to queue while the encoder catches up.
     auto input = [&](const QStringList &in) {
+        // Test sources (lavfi) run at their own rate, as devices do, not as
+        // fast as they can be made.
+        if (in.size() > 3 && in.at(1) == "lavfi" && !in.at(3).startsWith("ddagrab"))
+            args << "-re";
         args << "-thread_queue_size" << "1024" << in;
         return inputs++;
     };
@@ -310,9 +366,25 @@ QStringList Recorder::nativeArguments(const Options &o, const Files &files)
     int screen = -1, cam = -1, mic = -1, sys = -1;
     if (o.testSource) {
         screen = input({"-f", "lavfi", "-i", QString("testsrc2=size=%1:rate=%2").arg(size, fps)});
+    } else if (o.backend == "x11" && !o.window.isEmpty()) {
+        // The window wherever it goes, at its own size.
+        screen = input({"-f", "x11grab", "-framerate", fps, "-draw_mouse", cursor, "-window_id",
+                        QString::number(o.window.toULongLong(nullptr, 16)), "-i",
+                        o.display.isEmpty() ? QString(":0") : o.display});
+    } else if (o.backend == "windows" && !o.window.isEmpty()) {
+        screen = input({"-f", "gdigrab", "-framerate", fps, "-draw_mouse", cursor, "-i", "title=" + o.windowTitle});
     } else if (o.backend == "x11") {
         screen = input({"-f", "x11grab", "-framerate", fps, "-draw_mouse", cursor, "-video_size", size, "-i",
                         QString("%1+%2,%3").arg(o.display.isEmpty() ? QString(":0") : o.display).arg(r.x()).arg(r.y())});
+    } else if (o.backend == "windows" && o.ddaOutput >= 0 && o.monitor.contains(r)) {
+        // Desktop Duplication: the GPU hands over changed frames, a few
+        // percent of a core where gdigrab copies the whole desktop through
+        // GDI each frame. Offsets are within its monitor.
+        screen = input({"-f", "lavfi", "-i",
+                        QString("ddagrab=output_idx=%1:framerate=%2:draw_mouse=%3:video_size=%4:offset_x=%5:offset_y=%6")
+                            .arg(o.ddaOutput).arg(fps, cursor == "1" ? "1" : "0", size)
+                            .arg(r.x() - o.monitor.x()).arg(r.y() - o.monitor.y())});
+        crop = "hwdownload,format=bgra,";
     } else if (o.backend == "windows") {
         screen = input({"-f", "gdigrab", "-framerate", fps, "-draw_mouse", cursor, "-offset_x", QString::number(r.x()),
                         "-offset_y", QString::number(r.y()), "-video_size", size, "-i", "desktop"});
@@ -359,6 +431,11 @@ QStringList Recorder::nativeArguments(const Options &o, const Files &files)
     if (sys >= 0)
         args << "-map" << QString("%1:a").arg(sys) << audio << files.system;
     return args;
+}
+
+bool Recorder::hasDdagrab(const QString &help)
+{
+    return help.contains("output_idx") && !help.contains("Unknown filter");
 }
 
 QString Recorder::defaultBackend(const QString &platform)
@@ -476,8 +553,23 @@ bool Recorder::start(const QVariantMap &map)
     o.pickArea = map.value("pickArea", false).toBool() && o.area.isEmpty();
     o.screen = map.value("screen", -1).toInt();
     o.display = map.value("display", qEnvironmentVariable("DISPLAY")).toString();
-    if (o.backend == "windows" || o.backend == "macos")
-        o.systemAudio = false; // needs a loopback device
+    if ((o.backend == "windows" || o.backend == "macos") && !o.testSource && !o.testAudio && !systemAudioAvailable())
+        o.systemAudio = false; // no loopback here
+    o.window = map.value("window").toString();
+    if (!o.window.isEmpty()) {
+        if (o.backend != "x11" && o.backend != "windows") {
+            fail(tr("Recording one window needs X11 or Windows; pick the window from the desktop's picker instead"));
+            return false;
+        }
+        o.area = {};
+        o.pickArea = false;
+    }
+    if (map.contains("stopKey"))
+        setStopKey(map.value("stopKey").toString());
+    // macOS reads keystrokes only with Input Monitoring: ask (the system's
+    // prompt, shown once; the take still records without them).
+    if (o.sidecar && o.backend == "macos" && !o.testSource)
+        recinput::requestKeyAccess();
     o.folder = map.value("folder").toString();
     if (o.folder.isEmpty()) {
         const QString movies = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
@@ -603,6 +695,22 @@ void Recorder::withPermissions(const std::function<void()> &then)
 
 void Recorder::startNative()
 {
+    if (!m_options.window.isEmpty()) {
+        // One window: the grabber follows it, the sidecar maps into it.
+        if (m_options.backend == "x11")
+            recinput::useDisplay(m_options.display);
+        const recinput::WindowInfo w = recinput::window(m_options.window);
+        if (w.id.isEmpty() || w.rect.isEmpty()) {
+            fail(tr("That window has closed"));
+            return;
+        }
+        m_options.windowTitle = w.title;
+        m_options.captureRect = w.rect;
+        m_captureRect = QRectF(w.rect);
+        prepare();
+        beginCountdown();
+        return;
+    }
     if (m_options.pickArea && m_options.area.isEmpty()) {
         askArea();
         return;
@@ -667,8 +775,18 @@ void Recorder::prepare()
             return;
         m_warm = new QProcess(this);
         m_warm->setProcessChannelMode(QProcess::MergedChannels);
+        // Then whether this ffmpeg has Desktop Duplication (ddagrab, 6.0
+        // and later, with D3D11). The same process object runs both, so a
+        // countdown waiting on it waits for both.
         connect(m_warm, &QProcess::finished, this, [this] {
-            parseDshowDevices(QString::fromLocal8Bit(m_warm->readAll()), &m_dshowVideo, &m_dshowAudio);
+            const QString out = QString::fromLocal8Bit(m_warm->readAll());
+            if (!m_ddaChecked) {
+                m_ddaChecked = true;
+                parseDshowDevices(out, &m_dshowVideo, &m_dshowAudio);
+                m_warm->start("ffmpeg", {"-hide_banner", "-h", "filter=ddagrab"});
+            } else {
+                m_ddagrab = hasDdagrab(out);
+            }
         });
         m_warm->start("ffmpeg", {"-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"});
         return;
@@ -757,6 +875,8 @@ void Recorder::beginSegment()
         if (native() && m_inputs.isEmpty()) {
             // No /dev/input: the platform's own key and button state.
             m_keys = std::make_unique<recinput::KeyPoller>();
+            const GlobalShortcut::Key &key = m_shortcut->key();
+            m_keys->setStop(key.x11Keysym, key.windowsKey, key.macKey, key.inputMods);
             m_buttons = recinput::buttons();
         }
         if (!native() && !m_captureRect.isEmpty() && qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE")
@@ -776,6 +896,10 @@ void Recorder::beginSegment()
 void Recorder::startNativeSegment()
 {
     if (m_segments.isEmpty() && m_options.backend == "windows" && !m_options.testSource) {
+        // The screen through Desktop Duplication where it can be.
+        m_options.ddaOutput = m_ddagrab && !m_ddaFailed && m_options.window.isEmpty() && qEnvironmentVariableIsEmpty("A1EDIT_GDIGRAB")
+                                  ? recinput::dxgiOutput(m_screenNative, &m_options.monitor)
+                                  : -1;
         // Devices that aren't there are left out of the take.
         m_options.videoDevice = m_dshowVideo;
         m_options.audioDevice = m_dshowAudio;
@@ -786,6 +910,15 @@ void Recorder::startNativeSegment()
     }
     if (m_options.backend == "x11")
         recinput::useDisplay(m_options.display);
+    if (!m_options.window.isEmpty() && !m_segments.isEmpty()) {
+        // Moved while paused: the sidecar follows (the size is the take's).
+        const recinput::WindowInfo w = recinput::window(m_options.window);
+        if (w.id.isEmpty()) {
+            fail(tr("That window has closed"));
+            return;
+        }
+        m_captureRect.moveTopLeft(w.rect.topLeft());
+    }
     const Files files = segmentFiles(m_options, m_base, m_segments.size());
     auto *ffmpeg = new QProcess(this);
     ffmpeg->setProcessChannelMode(QProcess::SeparateChannels);
@@ -797,6 +930,29 @@ void Recorder::startNativeSegment()
         // Ending on its own (a device went away, the grab failed): keep
         // what was recorded and say why.
         if (m_state == "recording" && ffmpeg == m_ffmpeg) {
+            // Desktop Duplication refused at the start (a remote session,
+            // a GPU without it): the take starts over with GDI, for good.
+            if (code != 0 && m_options.ddaOutput >= 0 && m_segments.size() == 1 && m_segmentClock.isValid()
+                && m_segmentClock.elapsed() < 5000) {
+                qWarning("ddagrab failed, recording with gdigrab: %s", ffmpeg->readAllStandardError().constData());
+                m_ddaFailed = true;
+                m_options.ddaOutput = -1;
+                if (m_loopback)
+                    m_loopback->stop();
+                const Files dropped = m_segments.takeLast();
+                for (const QString &f : {dropped.screen, dropped.webcam, dropped.microphone, dropped.system})
+                    if (!f.isEmpty())
+                        QFile::remove(f);
+                m_cursorTimer.stop();
+                stopInput();
+                m_keys.reset();
+                m_segmentClock.invalidate();
+                m_sidecar = {};
+                m_ffmpeg = nullptr;
+                ffmpeg->deleteLater();
+                startNativeSegment();
+                return;
+            }
             if (code != 0)
                 m_error = QString::fromLocal8Bit(ffmpeg->readAllStandardError()).trimmed();
             stop();
@@ -805,12 +961,25 @@ void Recorder::startNativeSegment()
     m_gst = nullptr;
     m_ffmpeg = ffmpeg;
     ffmpeg->start("ffmpeg", nativeArguments(m_options, files));
-    m_segments.append(files);
+    Files kept = files;
+    if (!files.system.isEmpty() && files.system.endsWith(".wav")) {
+        // What the computer plays, from WASAPI; a take goes on without it
+        // if the output can't be opened.
+        if (!m_loopback)
+            m_loopback = std::make_unique<Loopback>();
+        if (!m_loopback->start(files.system)) {
+            qWarning("System audio: the output device couldn't be recorded");
+            kept.system.clear();
+        }
+    }
+    m_segments.append(kept);
     beginSegment();
 }
 
 void Recorder::endSegment(const std::function<void()> &then)
 {
+    if (m_loopback)
+        m_loopback->stop();
     m_cursorTimer.stop();
     stopInput();
     m_doneSeconds += m_segmentClock.isValid() ? m_segmentClock.elapsed() / 1000.0 : 0;
@@ -1210,6 +1379,13 @@ void Recorder::pollCursor()
     if (m_captureRect.isEmpty())
         return;
     if (native()) {
+        // A recorded window that moves takes the cursor's frame with it
+        // (checked twice a second: a few X round trips).
+        if (!m_options.window.isEmpty() && ++m_windowTicks % 30 == 0) {
+            const recinput::WindowInfo w = recinput::window(m_options.window);
+            if (!w.rect.isEmpty())
+                m_captureRect.moveTopLeft(w.rect.topLeft());
+        }
         // The pointer, which every desktop but Wayland tells anyone.
         QPoint pixels;
         if (m_options.backend == "x11" && recinput::x11Pointer(&pixels))
@@ -1332,7 +1508,7 @@ void Recorder::readInput(int fd)
                 continue;
             // The stop key, seen here where no global shortcut could be
             // registered (and kept out of the keystrokes either way).
-            if (GlobalShortcut::inputMatches(e.code, m_modifiers)) {
+            if (m_shortcut->inputMatches(e.code, m_modifiers)) {
                 if (!m_shortcut->enabled())
                     QMetaObject::invokeMethod(this, &Recorder::stopFromShortcut, Qt::QueuedConnection);
                 continue;

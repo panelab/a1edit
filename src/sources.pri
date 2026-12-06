@@ -17,8 +17,14 @@ linux:!android {
         DEFINES += A1EDIT_XCB
     }
 }
-win32: LIBS += -luser32
-macx: LIBS += -framework Carbon -framework CoreGraphics -framework ApplicationServices
+win32: LIBS += -luser32 -ldxgi -lole32
+macx {
+    LIBS += -framework Carbon -framework CoreGraphics -framework ApplicationServices \
+            -framework CoreMedia -framework Foundation -weak_framework ScreenCaptureKit
+    # Objective-C++ for the macOS-only parts (loopback_mac.mm: ScreenCaptureKit).
+    OBJECTIVE_SOURCES += $$files($$PWD/*.mm)
+    QMAKE_OBJECTIVE_CFLAGS += -fobjc-arc
+}
 
 # Windows: GPU memory for the System Compatibility Report (settings.cpp).
 win32: LIBS += -ldxgi

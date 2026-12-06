@@ -1,0 +1,277 @@
+#include "hdroutput.h"
+
+#include "gpurenderer.h"
+#include "player.h"
+#include "videodecoder.h"
+
+#include <QGuiApplication>
+#include <QKeyEvent>
+#include <QOffscreenSurface>
+#include <QPlatformSurfaceEvent>
+#include <QScreen>
+#include <rhi/qrhi.h>
+#if QT_CONFIG(vulkan)
+#include <QVulkanInstance>
+#endif
+
+HdrOutputWindow::HdrOutputWindow(QScreen *screen) : QWindow(screen)
+{
+    // The surface the graphics API wants, set before the window exists.
+#if defined(Q_OS_WIN)
+    setSurfaceType(QSurface::Direct3DSurface);
+#elif defined(Q_OS_MACOS)
+    setSurfaceType(QSurface::MetalSurface);
+#else
+#if QT_CONFIG(vulkan)
+    m_vulkan = std::make_unique<QVulkanInstance>();
+    m_vulkan->setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions());
+    if (m_vulkan->create()) {
+        setSurfaceType(QSurface::VulkanSurface);
+        setVulkanInstance(m_vulkan.get());
+    } else {
+        m_vulkan.reset();
+        setSurfaceType(QSurface::OpenGLSurface);
+    }
+#else
+    setSurfaceType(QSurface::OpenGLSurface);
+#endif
+#endif
+    setTitle(tr("HDR Output"));
+}
+
+HdrOutputWindow::~HdrOutputWindow()
+{
+    release();
+    // The surface goes while the Vulkan instance it was made from is alive.
+    destroy();
+}
+
+void HdrOutputWindow::release()
+{
+    m_renderer.reset();
+    m_pass.reset();
+    m_swapChain.reset();
+    m_rhi.reset();
+    m_hasSwapChain = false;
+}
+
+void HdrOutputWindow::setPlayer(Player *player)
+{
+    if (m_player)
+        disconnect(m_player, nullptr, this, nullptr);
+    m_player = player;
+    if (!player)
+        return;
+    m_frame = player->frame();
+    connect(player, &Player::frameReady, this, [this] {
+        m_frame = m_player->frame();
+        requestUpdate();
+    });
+    requestUpdate();
+}
+
+void HdrOutputWindow::setFrame(const FrameLayers &frame)
+{
+    m_frame = frame;
+    requestUpdate();
+}
+
+FrameLayers HdrOutputWindow::forOutput(FrameLayers frame, bool hdr)
+{
+    if (!hdr) {
+        // SDR out: what the monitors show (an HDR sequence tone-mapped).
+        frame.output = 0;
+        return frame;
+    }
+    // HDR10 is PQ: an HDR sequence goes as it is (HLG converted), an SDR
+    // one composites in PQ with its white at HDR graphics white.
+    if (frame.working == 0)
+        frame.working = VideoFrame::Pq;
+    frame.output = VideoFrame::Pq;
+    return frame;
+}
+
+bool HdrOutputWindow::init()
+{
+    if (m_tried)
+        return m_rhi != nullptr;
+    m_tried = true;
+#if defined(Q_OS_WIN)
+    QRhiD3D11InitParams params;
+    m_rhi.reset(QRhi::create(QRhi::D3D11, &params));
+#elif defined(Q_OS_MACOS)
+    QRhiMetalInitParams params;
+    m_rhi.reset(QRhi::create(QRhi::Metal, &params));
+#else
+#if QT_CONFIG(vulkan)
+    if (m_vulkan) {
+        QRhiVulkanInitParams params;
+        params.inst = m_vulkan.get();
+        params.window = this;
+        m_rhi.reset(QRhi::create(QRhi::Vulkan, &params));
+    }
+#endif
+#if QT_CONFIG(opengl)
+    if (!m_rhi && surfaceType() == QSurface::OpenGLSurface) {
+        QRhiGles2InitParams params;
+        params.fallbackSurface = QRhiGles2InitParams::newFallbackSurface();
+        params.window = this;
+        m_rhi.reset(QRhi::create(QRhi::OpenGLES2, &params));
+    }
+#endif
+#endif
+    if (!m_rhi) {
+        m_reason = tr("No graphics device for the output window");
+        return false;
+    }
+    m_swapChain.reset(m_rhi->newSwapChain());
+    m_swapChain->setWindow(this);
+    // HDR10 where the display (and the API) can show it.
+    m_hdr = m_swapChain->isFormatSupported(QRhiSwapChain::HDR10);
+    if (m_hdr) {
+        m_swapChain->setFormat(QRhiSwapChain::HDR10);
+    } else {
+        m_reason = screen() && screen()->name().isEmpty() ? tr("This display doesn't take HDR")
+                                                          : tr("%1 doesn't take HDR (or HDR is off for it)").arg(screen() ? screen()->name() : QString());
+    }
+    m_pass.reset(m_swapChain->newCompatibleRenderPassDescriptor());
+    m_swapChain->setRenderPassDescriptor(m_pass.get());
+    m_renderer = std::make_unique<GpuRenderer>(m_rhi.get());
+    if (!m_renderer->isValid()) {
+        m_reason = tr("The output window's renderer couldn't start");
+        release();
+        return false;
+    }
+    return true;
+}
+
+void HdrOutputWindow::resizeSwapChain()
+{
+    m_hasSwapChain = m_swapChain->createOrResize();
+}
+
+void HdrOutputWindow::render()
+{
+    if (!m_rhi || !m_swapChain || !isExposed())
+        return;
+    if (!m_hasSwapChain || m_swapChain->currentPixelSize() != m_swapChain->surfacePixelSize())
+        resizeSwapChain();
+    if (!m_hasSwapChain)
+        return;
+    const QRhi::FrameOpResult begun = m_rhi->beginFrame(m_swapChain.get());
+    if (begun == QRhi::FrameOpSwapChainOutOfDate) {
+        resizeSwapChain();
+        if (!m_hasSwapChain || m_rhi->beginFrame(m_swapChain.get()) != QRhi::FrameOpSuccess)
+            return;
+    } else if (begun != QRhi::FrameOpSuccess) {
+        return;
+    }
+    QRhiCommandBuffer *cb = m_swapChain->currentFrameCommandBuffer();
+    QRhiRenderTarget *target = m_swapChain->currentFrameRenderTarget();
+    // The frame fitted to the window, black around it.
+    const QSizeF out = QSizeF(m_swapChain->currentPixelSize());
+    const QSizeF frame(qMax(1, m_frame.width), qMax(1, m_frame.height));
+    const double fit = std::min(out.width() / frame.width(), out.height() / frame.height());
+    const QSizeF shown = frame * fit;
+    const QRectF viewport(QPointF((out.width() - shown.width()) / 2, (out.height() - shown.height()) / 2), shown);
+    m_renderer->render(cb, target, forOutput(m_frame, m_hdr), viewport, Qt::black);
+    m_rhi->endFrame(m_swapChain.get());
+    ++m_frames;
+    emit frameShown();
+}
+
+void HdrOutputWindow::exposeEvent(QExposeEvent *)
+{
+    if (!isExposed())
+        return;
+    if (init())
+        render();
+}
+
+bool HdrOutputWindow::event(QEvent *e)
+{
+    switch (e->type()) {
+    case QEvent::UpdateRequest:
+        render();
+        break;
+    case QEvent::PlatformSurface:
+        // The surface goes before the swapchain may: let go of it first.
+        if (static_cast<QPlatformSurfaceEvent *>(e)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed)
+            release();
+        break;
+    default:
+        break;
+    }
+    return QWindow::event(e);
+}
+
+void HdrOutputWindow::keyPressEvent(QKeyEvent *e)
+{
+    if (e->key() == Qt::Key_Escape)
+        emit dismissRequested();
+    QWindow::keyPressEvent(e);
+}
+
+void HdrOutputWindow::mouseDoubleClickEvent(QMouseEvent *e)
+{
+    emit dismissRequested();
+    QWindow::mouseDoubleClickEvent(e);
+}
+
+bool HdrOutput::supported()
+{
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    return true;
+#else
+    return QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
+#endif
+}
+
+QString HdrOutput::unsupportedReason()
+{
+    return supported() ? QString() : tr("X11 has no HDR output; under Wayland the HDR window is used where the display offers HDR");
+}
+
+HdrOutput::HdrOutput(Player *player, QObject *parent) : QObject(parent), m_player(player) {}
+
+HdrOutput::~HdrOutput() { close(); }
+
+void HdrOutput::show(const QString &screenName, bool fullScreen)
+{
+    const QList<QScreen *> screens = QGuiApplication::screens();
+    QScreen *screen = nullptr;
+    for (QScreen *s : screens)
+        if (s->name() == screenName)
+            screen = s;
+    if (!screen)
+        screen = screens.size() > 1 ? screens.at(1) : QGuiApplication::primaryScreen();
+    if (!m_window) {
+        m_window = new HdrOutputWindow(screen);
+        m_window->setPlayer(m_player);
+        connect(m_window, &HdrOutputWindow::frameShown, this, [this] {
+            // The first frame settles hdr and reason.
+            if (m_window && m_window->framesShown() == 1)
+                emit changed();
+        });
+        connect(m_window, &HdrOutputWindow::dismissRequested, this, &HdrOutput::dismissed);
+    } else {
+        m_window->setScreen(screen);
+    }
+    if (screen)
+        m_window->setGeometry(screen->geometry());
+    if (fullScreen)
+        m_window->showFullScreen();
+    else
+        m_window->show();
+    emit changed();
+}
+
+void HdrOutput::close()
+{
+    if (!m_window)
+        return;
+    m_window->setPlayer(nullptr);
+    delete m_window;
+    m_window = nullptr;
+    emit changed();
+}

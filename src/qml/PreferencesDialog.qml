@@ -1033,6 +1033,13 @@ PDialog {
                         NumberField { key: "transmitOffsetMs"; from: -500; to: 500; suffix: qsTr("ms") }
                     }
                     Row2 { label: ""; enabled: prefs.playbackTransmit; Check { key: "transmitFullScreen"; text: qsTr("Full screen on the device") } }
+                    Row2 { label: ""; enabled: prefs.playbackTransmit; Check { objectName: "transmitHdr"; key: "transmitHdr"; text: qsTr("HDR to an HDR display (an HDR sequence shown in HDR)") } }
+                    Note {
+                        objectName: "transmitHdrNote"
+                        visible: prefs.playbackTransmit === true && prefs.transmitHdr === true
+                                 && (!hdrOutput.supported || (hdrOutput.open && !hdrOutput.hdr && hdrOutput.reason !== ""))
+                        text: qsTr("Showing SDR: %1.").arg(hdrOutput.supported ? hdrOutput.reason : hdrOutput.unsupportedReason)
+                    }
                     Note { text: qsTr("The picture shows on that display while Transmit is on; the offset delays (or advances) it against the sound.") }
                     // Premiere's Adobe SRT device: the picture and the mix over Secure
                     // Reliable Transport (srtstream.h), sent while Start is on.
