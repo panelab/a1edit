@@ -71,6 +71,7 @@ Item {
     // copied (and for Cut ripple-deleted), pasted before the picked word
     // or at the playhead, every track.
     readonly property bool transcriptPicked: tab === 0 && !sourceMode && transcriptView.selCount > 0
+    function pickedWords() { return transcriptPicked ? { from: transcriptView.selFrom, to: transcriptView.selTo } : null }
     function copyTranscriptSelection() { return transcriptPicked && transcriptView.copySelection() }
     function cutTranscriptToClipboard() { return transcriptPicked && transcriptView.copySelection() && transcriptView.cutSelection() }
     function pasteTranscript() { return tab === 0 && !sourceMode && timeline.hasRangeClipboard && transcriptView.pasteHere() }

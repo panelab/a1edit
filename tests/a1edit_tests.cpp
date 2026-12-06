@@ -21868,6 +21868,56 @@ private slots:
         QVERIFY(us < 500000);
     }
 
+    // Create Captions with a format (a new track keeping to its limits),
+    // a style, and only a picked stretch of the transcript.
+    void createCaptionsOptions()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        const QString media = "/nowhere/talk.wav";
+        speechTimeline(timeline, media, 300);
+        Transcriber transcriber(&timeline);
+        Transcriber::Options options;
+        options.cache = "none";
+        transcriber.setOptions(options);
+        QVERIFY(transcriber.replaceTranscript(media, {
+            QVariantMap{{"start", 0.0}, {"end", 3.0}, {"text", "the quick brown fox jumps over the lazy dog again and again today"}, {"speaker", "1"},
+                        {"words", QVariantList{QVariantMap{{"start", 0.0}, {"end", 0.3}, {"text", "the"}}, QVariantMap{{"start", 0.3}, {"end", 0.6}, {"text", "quick"}},
+                                               QVariantMap{{"start", 0.6}, {"end", 0.9}, {"text", "brown"}}, QVariantMap{{"start", 0.9}, {"end", 1.2}, {"text", "fox"}},
+                                               QVariantMap{{"start", 1.2}, {"end", 1.5}, {"text", "jumps"}}, QVariantMap{{"start", 1.5}, {"end", 1.8}, {"text", "over"}},
+                                               QVariantMap{{"start", 1.8}, {"end", 2.0}, {"text", "the"}}, QVariantMap{{"start", 2.0}, {"end", 2.3}, {"text", "lazy"}},
+                                               QVariantMap{{"start", 2.3}, {"end", 2.5}, {"text", "dog"}}, QVariantMap{{"start", 2.5}, {"end", 2.7}, {"text", "again"}},
+                                               QVariantMap{{"start", 2.7}, {"end", 2.85}, {"text", "and"}}, QVariantMap{{"start", 2.85}, {"end", 3.0}, {"text", "today"}}}}},
+            QVariantMap{{"start", 4.0}, {"end", 6.0}, {"text", "a second line here"}, {"speaker", "1"}}}));
+        const int tracksBefore = timeline.captionTracks().size();
+        const int style = timeline.newCaptionStyle("Big", {{"size", 60}});
+        QVERIFY(style > 0);
+        const int made = transcriber.createCaptionsWith({{"format", "cea608"}, {"stream", "CC3"}, {"maxChars", 60}, {"style", style}});
+        QVERIFY(made > 0);
+        QCOMPARE(timeline.captionTracks().size(), tracksBefore + 1);
+        const QVariantMap track = timeline.captionTracks().last().toMap();
+        QCOMPARE(track.value("format").toString(), QString("cea608"));
+        QCOMPARE(track.value("stream").toString(), QString("CC3"));
+        QCOMPARE(track.value("style").toInt(), style);
+        for (const QVariant &v : timeline.captions())
+            for (const QString &line : v.toMap().value("text").toString().split('\n'))
+                QVERIFY2(line.size() <= 32 * 2, qPrintable(line)); // 608 keeps to 32 a line
+        // Only a picked stretch: "brown fox jumps", nothing from the second line.
+        const double fps = timeline.state().fps();
+        const qint64 from = std::llround(0.6 * fps), to = std::llround(1.5 * fps);
+        const int before = timeline.state().captions.size();
+        const int few = transcriber.createCaptionsWith({{"format", "subtitle"}, {"from", from}, {"to", to}});
+        QVERIFY(few >= 1);
+        QStringList texts;
+        for (const Caption &c : timeline.state().captions)
+            if (c.track == timeline.state().activeCaptionTrack)
+                texts << c.text;
+        QCOMPARE(timeline.state().captions.size(), before + few);
+        QCOMPARE(texts.join(' ').simplified(), QString("brown fox jumps"));
+        timeline.undo();
+        QCOMPARE(timeline.state().captions.size(), before);
+    }
+
     // Censored words: single words, * prefixes and phrases, the audio clips
     // under them, and the list as a text file.
     void censoredWords()

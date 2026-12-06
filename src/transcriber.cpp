@@ -719,19 +719,81 @@ int Transcriber::createCaptionsWith(const QVariantMap &options)
     // double), Minimum duration, Gap between captions, and Single word
     // (one word per caption, as social video uses).
     const bool singleWord = options.value("singleWord").toBool();
-    const int maxChars = qMax(singleWord ? 1 : 16, options.value("maxChars", 42).toInt());
-    const int linesPer = options.value("lines", 2).toInt() == 1 ? 1 : 2;
+    // Format (and Stream): a new caption track of that standard, whose
+    // character and line limits the captions keep to.
+    const QString format = options.value("format").toString();
+    const CaptionFormat limits = captionFormat(format.isEmpty() ? QStringLiteral("subtitle") : format);
+    int maxChars = qMax(singleWord ? 1 : 16, options.value("maxChars", 42).toInt());
+    if (!format.isEmpty() && limits.maxChars > 0)
+        maxChars = qMin(maxChars, limits.maxChars);
+    const int linesPer = options.value("lines", 2).toInt() == 1 || (!format.isEmpty() && limits.maxLines == 1) ? 1 : 2;
+    const int style = options.value("style", 0).toInt();
+    // From a picked stretch of the transcript only: its words, by frame.
+    const qint64 rangeFrom = options.value("from", -1).toLongLong(), rangeTo = options.value("to", -1).toLongLong();
+    QVariantList picked;
+    if (rangeTo > rangeFrom && rangeFrom >= 0) {
+        for (const QVariant &v : lines) {
+            QVariantMap line = v.toMap();
+            if (line.value("end").toLongLong() <= rangeFrom || line.value("start").toLongLong() >= rangeTo)
+                continue;
+            const QVariantList words = line.value("words").toList();
+            if (!words.isEmpty()) {
+                QStringList kept;
+                qint64 first = -1, last = -1;
+                for (const QVariant &w : words) {
+                    const QVariantMap word = w.toMap();
+                    const qint64 a = word.value("start").toLongLong(), b = word.value("end").toLongLong();
+                    if (a < rangeFrom || b > rangeTo)
+                        continue;
+                    kept.append(word.value("text").toString().trimmed());
+                    first = first < 0 ? a : first;
+                    last = b;
+                }
+                if (kept.isEmpty())
+                    continue;
+                line.insert("text", kept.join(' '));
+                line.insert("start", first);
+                line.insert("end", last);
+            } else {
+                line.insert("start", qMax(rangeFrom, line.value("start").toLongLong()));
+                line.insert("end", qMin(rangeTo, line.value("end").toLongLong()));
+            }
+            picked.append(line);
+        }
+        if (picked.isEmpty())
+            return 0;
+    }
+    const QVariantList &source = picked.isEmpty() ? lines : picked;
     const bool replaceExisting = options.value("replace").toBool();
     const TimelineState &now = m_timeline->state();
     const qint64 minFrames = std::llround(qMax(0.0, options.value("minSeconds", 0).toDouble()) * now.fps());
     const qint64 gap = qMax<qint64>(0, options.value("gapFrames", 0).toLongLong());
     int count = 0;
     m_timeline->editWith(tr("Create Captions"), [&](TimelineState &state) {
-        if (replaceExisting)
-            while (!state.captions.isEmpty())
-                state.removeCaption(state.captions.first().id);
+        if (!format.isEmpty()) {
+            CaptionTrack track;
+            const QString fallback = state.captionTracks.isEmpty() ? QStringLiteral("Subtitle") : QStringLiteral("Subtitle %1").arg(state.captionTracks.size() + 1);
+            track.name = options.value("trackName").toString().trimmed().left(80);
+            track.format = QStringList{"cea608", "cea708", "teletext", "opensubtitling", "op47"}.contains(format) ? format : QStringLiteral("subtitle");
+            if (track.name.isEmpty())
+                track.name = track.format == QLatin1String("subtitle") ? fallback : track.format.toUpper() + (options.value("stream").toString().isEmpty() ? QString() : " " + options.value("stream").toString());
+            const QStringList streams = captionFormat(track.format).streams;
+            track.stream = streams.contains(options.value("stream").toString()) ? options.value("stream").toString() : streams.value(0);
+            state.captionTracks.append(track);
+            state.activeCaptionTrack = int(state.captionTracks.size()) - 1;
+        }
+        if (style > 0 && state.findCaptionStyle(style) && state.activeCaptionTrack >= 0 && state.activeCaptionTrack < state.captionTracks.size())
+            state.captionTracks[state.activeCaptionTrack].style = style;
+        if (replaceExisting && format.isEmpty()) {
+            QList<int> ids;
+            for (const Caption &c : state.captions)
+                if (c.track == state.activeCaptionTrack)
+                    ids.append(c.id);
+            for (const int id : ids)
+                state.removeCaption(id);
+        }
         qint64 lastEnd = 0;
-        for (const QVariant &v : lines) {
+        for (const QVariant &v : source) {
             const QVariantMap line = v.toMap();
             const qint64 start = qMax(line.value("start").toLongLong(), lastEnd);
             const qint64 end = line.value("end").toLongLong();

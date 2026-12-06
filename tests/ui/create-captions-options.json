@@ -1,0 +1,16 @@
+[
+ {"eval": "Ui.transitionClipboard = { f: function f(o, n) { if (!o) return null; if (o.objectName === n) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], Array.from(o.children || [])); for (const c of kids) { const r = f(c, n); if (r) return r } return null } }; Ui.transitionClipboard.n = (name) => Ui.transitionClipboard.f(createCaptionsDialog, name); true"},
+ {"eval": "transcriber.replaceTranscript(mediaPool.paths()[0], [{start: 0.2, end: 1.2, text: 'hello there everyone', speaker: 1}, {start: 1.5, end: 2.5, text: 'welcome to the show', speaker: 1}]); Ui.showPanel('text'); textPanel.tab = 0; textPanel.sourceMode = false; true"},
+ {"wait": 300},
+ {"run": "captions.fromTranscript"},
+ {"wait": 300},
+ {"check": "createCaptionsDialog.visible && Ui.transitionClipboard.n('captionsPreset').count === 5 && Ui.transitionClipboard.n('captionsFormat').count === 7", "note": "Create Captions offers caption presets and every format"},
+ {"check": "!Ui.transitionClipboard.n('captionsStream').visible && !Ui.transitionClipboard.n('captionsPickedOnly').enabled", "note": "no stream for subtitles, no range without picked words"},
+ {"eval": "createCaptionsDialog.applyPreset(3); true"},
+ {"wait": 200},
+ {"check": "createCaptionsDialog.format === 'cea608' && Ui.transitionClipboard.n('captionsStream').visible && Ui.transitionClipboard.n('captionsStream').count === 4", "note": "the CEA-608 preset picks its format, with CC1 to CC4"},
+ {"eval": "Ui.transitionClipboard.tracks = timeline.captionTracks.length; createCaptionsDialog.apply(); true"},
+ {"wait": 300},
+ {"check": "timeline.captionTracks.length === Ui.transitionClipboard.tracks + 1 && timeline.captionTracks[timeline.captionTracks.length - 1].format === 'cea608' && timeline.captions.length > 0", "note": "Create makes a CEA-608 track with the captions"},
+ {"quit": 0}
+]
