@@ -2482,7 +2482,7 @@ Item {
                         property var entry: ({})
                         Component.onCompleted: entry = stringRows.shown[index] || ({})
                         width: controls.leftWidth + controls.laneWidth
-                        height: entry.kind === "text" ? 66 : entry.kind === "curve" ? 150 : entry.kind === "gradient" ? 58 : 28
+                        height: entry.kind === "text" ? Math.max(40, (stringEditor.item ? stringEditor.item.implicitHeight : 34) + 6) : entry.kind === "curve" ? 150 : entry.kind === "gradient" ? 58 : 28
                         // A keyframed color's keys in the lane, as a number's:
                         // its stopwatch used to key it with nothing to see,
                         // pick or drag on the right.
@@ -2520,8 +2520,10 @@ Item {
                         }
                         Text { Layout.preferredWidth: 110; Layout.alignment: Qt.AlignTop; Layout.topMargin: 6; text: entry.label || ""; color: Style.text; font.pixelSize: Style.body }
                         Loader {
+                            id: stringEditor
                             Layout.fillWidth: true
                             Layout.rightMargin: 10
+                            Layout.preferredHeight: item ? item.implicitHeight : 0
                             sourceComponent: entry.kind === "text" ? textEditor : entry.kind === "color" ? colorEditor : entry.kind === "font" ? fontEditor
                                            : entry.kind === "file" ? fileEditor
                                            : entry.kind === "noiseProfile" ? noiseProfileEditor
@@ -3432,20 +3434,62 @@ Item {
 
     Component {
         id: textEditor
+        // A text layer's words. They reach the picture as you type (in
+        // 120 ms batches, one undo step for the whole typing); it used to
+        // wait for the field to lose focus, so typing showed nothing. It
+        // grows with its lines, scrolling past about eight.
         ScrollView {
-            WheelScroller {}
+            id: textRoot
+            objectName: "ecTextField"
             property var entry
             property int clipId
             property int effectIndex
-            height: 60
+            readonly property real lineHeight: area.font.pixelSize * 1.35
+            implicitHeight: Math.min(area.contentHeight + area.topPadding + area.bottomPadding, lineHeight * 8 + 12)
+            clip: true
             TextArea {
-                text: parent.parent.entry ? parent.parent.entry.value : ""
+                id: area
+                property string sent: ""
+                property bool typing: false
+                text: textRoot.entry ? textRoot.entry.value : ""
                 color: Style.text
                 font.pixelSize: Style.body
                 wrapMode: TextArea.Wrap
-                background: Rectangle { color: Style.field; border.color: parent.activeFocus ? Style.accent : Style.fieldBorder; radius: Style.radius }
-                onEditingFinished: timeline.setString(parent.parent.clipId, parent.parent.effectIndex, parent.parent.entry.key || "text", text)
+                selectByMouse: true
+                placeholderText: qsTr("Type the text here")
+                placeholderTextColor: Style.textFaint
+                background: Rectangle { color: Style.field; border.color: area.activeFocus ? Style.accent : Style.fieldBorder; radius: Style.radius }
+                function send() {
+                    if (!textRoot.entry || text === sent)
+                        return
+                    sent = text
+                    timeline.setString(textRoot.clipId, textRoot.effectIndex, textRoot.entry.key || "text", text)
+                }
+                function finish() {
+                    live.stop()
+                    send()
+                    if (typing) {
+                        typing = false
+                        timeline.endGesture()
+                    }
+                }
+                Component.onCompleted: sent = text
+                onTextChanged: {
+                    if (!activeFocus || text === sent)
+                        return
+                    if (!typing) {
+                        typing = true
+                        timeline.beginGesture()
+                    }
+                    live.restart()
+                }
+                onActiveFocusChanged: if (!activeFocus) finish()
+                Component.onDestruction: if (typing) { typing = false; timeline.endGesture() }
+                // Enter makes a new line, as in Premiere's text box; Shift+Enter
+                // or Escape is done.
+                Keys.onReturnPressed: (event) => { if (event.modifiers & Qt.ShiftModifier) area.focus = false; else event.accepted = false }
                 Keys.onEscapePressed: focus = false
+                Timer { id: live; interval: 120; onTriggered: area.send() }
             }
         }
     }
@@ -3682,9 +3726,13 @@ Item {
             property var entry
             property int clipId
             property int effectIndex
-            model: Qt.fontFamilies()
-            currentIndex: Math.max(0, Qt.fontFamilies().indexOf(entry ? entry.value : ""))
-            onActivated: (index) => timeline.setString(clipId, effectIndex, "font", Qt.fontFamilies()[index])
+            readonly property var families: Ui.fontFamilies()
+            readonly property string fontName: entry ? entry.value : ""
+            model: families
+            // A font that isn't installed shows by name, not as the list's first.
+            currentIndex: families.indexOf(fontName)
+            displayText: currentIndex >= 0 ? currentText : qsTr("%1 (not installed)").arg(fontName)
+            onActivated: (index) => timeline.setString(clipId, effectIndex, "font", families[index])
         }
     }
     // A file the effect or layer reads: a graphic's image (replaced through
@@ -3769,8 +3817,8 @@ Item {
             property var entry
             property int clipId
             property int effectIndex
-            model: entry ? entry.choices : []
-            currentIndex: entry ? Math.max(0, entry.choices.indexOf(entry.value)) : 0
+            model: entry && entry.choices ? entry.choices : []
+            currentIndex: entry && entry.choices ? Math.max(0, entry.choices.indexOf(entry.value)) : 0
             onActivated: (index) => timeline.setString(clipId, effectIndex, entry.key, entry.choices[index])
         }
     }

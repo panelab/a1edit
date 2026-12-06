@@ -374,9 +374,12 @@ Item {
                             objectName: "propertiesFont"
                             Layout.fillWidth: true
                             boxed: true
-                            model: Qt.fontFamilies()
-                            currentIndex: Math.max(0, Qt.fontFamilies().indexOf(graphicProps.str("font", "Noto Sans")))
-                            onActivated: (index) => graphicProps.setStr("font", Qt.fontFamilies()[index])
+                            readonly property var families: Ui.fontFamilies()
+                            readonly property string fontName: graphicProps.str("font", "Noto Sans")
+                            model: families
+                            currentIndex: families.indexOf(fontName)
+                            displayText: currentIndex >= 0 ? currentText : qsTr("%1 (not installed)").arg(fontName)
+                            onActivated: (index) => graphicProps.setStr("font", families[index])
                         }
                         PTextField {
                             objectName: "propertiesFontSize"

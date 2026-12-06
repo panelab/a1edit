@@ -82,7 +82,7 @@ PDialog {
     // A font family from those installed.
     component FontChoice: PComboBox {
         property string key
-        readonly property var families: Qt.fontFamilies()
+        readonly property var families: Ui.fontFamilies()
         Layout.preferredWidth: 240
         model: families
         currentIndex: Math.max(0, families.indexOf(prefs[key]))

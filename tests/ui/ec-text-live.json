@@ -1,0 +1,75 @@
+[
+ {
+  "eval": "program.seek(30)"
+ },
+ {
+  "key": "Ctrl+T"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "Ui.showPanel('effectControls'); ''"
+ },
+ {
+  "wait": 700
+ },
+ {
+  "eval": "const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const box = all(effectControlsPanel, o => o.objectName === 'ecTextField' && o.visible, [])[0]; const area = all(box, o => o.placeholderText !== undefined && o.wrapMode !== undefined, [])[0]; Ui.transitionClipboard = { id: timeline.selection[0], area: area, box: box }; area.forceActiveFocus(); area.selectAll(); 'area ' + !!area + ' text ' + area.text"
+ },
+ {
+  "key": "H"
+ },
+ {
+  "key": "I"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "Ui.transitionClipboard.area.activeFocus && timeline.graphicLayers(Ui.transitionClipboard.id, program.position)[0].text === 'hi'",
+  "note": "typing in Effect Controls' Text reaches the title live, before the field loses focus"
+ },
+ {
+  "eval": "Ui.transitionClipboard.h1 = Ui.transitionClipboard.box.implicitHeight; ''"
+ },
+ {
+  "key": "Return"
+ },
+ {
+  "key": "Y"
+ },
+ {
+  "key": "O"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "timeline.graphicLayers(Ui.transitionClipboard.id, program.position)[0].text === 'hi\\nyo' && Ui.transitionClipboard.box.implicitHeight > Ui.transitionClipboard.h1",
+  "note": "Enter adds a line and the field grows with it"
+ },
+ {
+  "key": "Escape"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "!Ui.transitionClipboard.area.activeFocus",
+  "note": "Escape is done"
+ },
+ {
+  "eval": "Ui.run('edit.undo'); ''"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "timeline.graphicLayers(Ui.transitionClipboard.id, program.position)[0].text !== 'hi\\nyo' && timeline.graphicLayers(Ui.transitionClipboard.id, program.position)[0].text !== 'hi'",
+  "note": "one undo takes back the whole typing"
+ },
+ {
+  "quit": 0
+ }
+]

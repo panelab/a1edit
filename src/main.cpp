@@ -562,7 +562,19 @@ int main(int argc, char *argv[])
         graphics.backgroundPerLine = prefs.get("graphicsBackgroundFill").toString() == "perLine";
         graphics.shapeJoin = join("graphicsShapeJoin");
         graphics.shapeCap = cap("graphicsShapeCap");
+        // New text in the chosen font, or, where that isn't installed
+        // ("Noto Sans", the default, isn't on a stock Mac), the platform's
+        // own: the Font list showed the first family it had instead.
         graphics.defaultFont = prefs.get("graphicsDefaultFont").toString();
+        if (!QFontDatabase::hasFamily(graphics.defaultFont)) {
+#if defined(Q_OS_MACOS)
+            graphics.defaultFont = QStringLiteral("Helvetica Neue");
+#elif defined(Q_OS_WIN)
+            graphics.defaultFont = QStringLiteral("Segoe UI");
+#else
+            graphics.defaultFont = QStringLiteral("Noto Sans");
+#endif
+        }
         graphics.missingFont = prefs.get("graphicsMissingFont").toString();
         graphics.emojiFont = prefs.get("graphicsEmojiFont").toString();
         graphics.captionFont = prefs.get("graphicsCaptionFont").toString();
