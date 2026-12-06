@@ -7476,7 +7476,20 @@ QVariantMap Timeline::motionPath(int id) const
 
 QVariantList Timeline::effectCatalog() const
 {
-    return effects::catalogForQml();
+    // With each video effect's badges (Accelerated, 32-bit, YUV); video
+    // transitions all draw on the GPU.
+    QVariantList list = effects::catalogForQml();
+    for (QVariant &v : list) {
+        QVariantMap e = v.toMap();
+        if (e.value("video").toBool() == false)
+            continue;
+        const int badges = e.value("transition").toBool() ? Compositor::BadgeAccelerated : Compositor::effectBadges(e.value("type").toString());
+        e.insert("accelerated", (badges & Compositor::BadgeAccelerated) != 0);
+        e.insert("bits32", (badges & Compositor::Badge32) != 0);
+        e.insert("yuv", (badges & Compositor::BadgeYuv) != 0);
+        v = e;
+    }
+    return list;
 }
 
 int Timeline::scanAudioPlugins(const QStringList &extra)

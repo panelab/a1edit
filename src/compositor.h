@@ -304,6 +304,10 @@ public:
     static void fileChanged(const QString &path);
     // Every open decoder reopens: frames already decoded used old settings.
     static void flushFrames();
+    // The Effects panel's Accelerated, 32-bit and YUV badges for a video
+    // effect: how this renderer runs it (compositor.cpp says what each means).
+    enum Badge { BadgeAccelerated = 1, Badge32 = 2, BadgeYuv = 4 };
+    static int effectBadges(const QString &type);
 
     // Where a media clip's picture comes from: a finished Warp Stabilizer or
     // Optical Flow render when it has one, else its own file. `missing` gets
