@@ -4,6 +4,7 @@
 #include "layerfx.h"
 
 #include <QStringList>
+#include <QVariantMap>
 #include <QVector>
 
 // The modern video effects of Premiere 25.5 to 27.0 that work on the whole
@@ -24,6 +25,9 @@ void add(QVector<layerfx::Pass> &passes, const Effect &effect, const layerfx::Co
 // The video track (counted from the bottom, 1 up) the effect reads, or 0.
 int inputTrack(const Effect &effect, double time);
 QStringList pointKeys(const QString &type);
+// Surprise Me: a random new look for the effect, as {key: value} (numbers,
+// and colors as "#rrggbb"); the same seed gives the same look.
+QVariantMap surprise(const QString &type, quint32 seed);
 // Whether a pass kind is one of these (modernfx.frag draws it).
 inline bool isModernKind(int kind) { return kind >= 100; }
 

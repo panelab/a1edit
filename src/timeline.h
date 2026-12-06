@@ -753,6 +753,11 @@ public:
     Q_INVOKABLE bool setColorAnimated(int id, int index, const QString &key, bool on, qint64 frame);
     Q_INVOKABLE bool removeColorKey(int id, int index, const QString &key, qint64 frame);
     Q_INVOKABLE bool resetEffect(int id, int index);
+    // Surprise Me (Premiere 27): a random new look for a modern effect or
+    // transition, one undo step per click.
+    Q_INVOKABLE bool canSurprise(const QString &type) const;
+    Q_INVOKABLE bool surpriseEffect(int id, int index, qint64 frame);
+    Q_INVOKABLE bool surpriseTransition(int id, bool head);
     // Presets and templates. Keyframe times in the JSON are relative to the
     // clip's in point, so they land the same way on any clip.
     Q_INVOKABLE QJsonArray effectsJson(int id, const QVariantList &indexes) const;

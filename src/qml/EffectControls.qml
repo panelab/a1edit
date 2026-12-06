@@ -758,7 +758,17 @@ Item {
                 id: transitionColumn
                 width: parent.width
                 spacing: 10
-                Text { text: Ui.transitionName(transitionPanel.type); color: "white"; font.pixelSize: Style.title; font.weight: Font.DemiBold }
+                Row {
+                    spacing: 8
+                    Text { text: Ui.transitionName(transitionPanel.type); color: "white"; font.pixelSize: Style.title; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                    PButton {
+                        objectName: "ecTransitionSurprise"
+                        visible: timeline.canSurprise(transitionPanel.type)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Surprise Me")
+                        onClicked: timeline.surpriseTransition(controls.transitionPick.clipId, transitionPanel.head)
+                    }
+                }
                 Text {
                     text: qsTr("On %1, at its %2").arg(controls.transitionClip.name || "").arg(transitionPanel.head ? qsTr("start") : qsTr("end"))
                     color: Style.textDim
@@ -1802,6 +1812,13 @@ Item {
         Row {
             x: controls.leftWidth - width - 4
             anchors.verticalCenter: parent.verticalCenter
+            // Surprise Me on the modern effects: a random new look per click.
+            IconButton {
+                objectName: "ecSurprise"
+                visible: !!blockHeader.effectData && timeline.canSurprise(blockHeader.effectData.type)
+                icon: "dice"; iconSize: 15; tip: qsTr("Surprise Me")
+                onClicked: timeline.surpriseEffect(blockHeader.clipId, blockHeader.effectData.index, program.position)
+            }
             IconButton { visible: blockHeader.canToggle; icon: "star"; iconSize: 14; tip: qsTr("Save Preset…"); onClicked: Ui.run("internal.savePreset:" + blockHeader.clipId + ":" + blockHeader.blockKey) }
             IconButton { visible: blockHeader.removable; icon: "trash"; iconSize: 15; tip: qsTr("Remove Effect"); onClicked: blockHeader.removed() }
             IconButton { visible: blockHeader.canToggle; icon: "resetArrow"; iconSize: 17; tip: qsTr("Reset Effect"); onClicked: blockHeader.reset() }

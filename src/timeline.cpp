@@ -1,5 +1,8 @@
 #include "timeline.h"
 #include "transitions.h"
+#include "fx_modern.h"
+
+#include <QRandomGenerator>
 
 #include <QElapsedTimer>
 #include <QSet>
@@ -6961,6 +6964,31 @@ bool Timeline::addLayer(int id, const QString &type)
 {
     return edit(type == "text" ? tr("New Text Layer") : tr("New Shape Layer"),
                 [&](TimelineState &state) { state.addEffect(id, type); });
+}
+
+bool Timeline::canSurprise(const QString &type) const { return modernfx::handles(type) || transitions::isModern(type); }
+
+bool Timeline::surpriseEffect(int id, int index, qint64 frame)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || index < 0 || index >= clip->effects.size())
+        return false;
+    const QVariantMap look = modernfx::surprise(clip->effects[index].type, QRandomGenerator::global()->generate());
+    return !look.isEmpty() && setParams(id, index, look, frame, tr("Surprise Me"));
+}
+
+bool Timeline::surpriseTransition(int id, bool head)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return false;
+    const QVariantMap look = transitions::surprise(head ? clip->transInType : clip->transOutType, QRandomGenerator::global()->generate());
+    if (look.isEmpty())
+        return false;
+    return edit(tr("Surprise Me"), [&](TimelineState &state) {
+        for (auto it = look.begin(); it != look.end(); ++it)
+            state.setTransitionSetting(id, head, it.key(), it.value());
+    });
 }
 
 bool Timeline::resetEffect(int id, int index)
