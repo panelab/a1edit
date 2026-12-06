@@ -5,4 +5,4 @@ TARGET = a1edit_tests
 TEMPLATE = app
 
 include(../src/sources.pri)
-SOURCES += a1edit_tests.cpp
+SOURCES += a1edit_tests.cpp particles_reference.cpp

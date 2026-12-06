@@ -128,6 +128,10 @@
 #include "timelinestate.h"
 #include "transitions.h"
 #include "fx_modern.h"
+namespace particlesref {
+// The Particles drawer before A1 82 (tests/particles_reference.cpp).
+QImage drawParticles(const Effect &effect, const layerfx::Context &context, QSize pixels);
+}
 #include "translator.h"
 #include "keymap.h"
 #include "keywatch.h"
@@ -14656,6 +14660,310 @@ private slots:
                  Compositor::flatten(compositor.layers(state, 12, 1.0), QSize(320, 180)));
     }
 
+    // Projects saved before the emitter and particle shapes existed (A1 82)
+    // draw exactly what they drew then: each type, at several moments and
+    // settings, against the drawer as it was (tests/particles_reference.cpp).
+    void particlesDrawAsBefore()
+    {
+        const QList<QVariantMap> variants{
+            {},
+            {{"wind", 40}, {"gravity", -30}, {"direction", 25}},
+            {{"birthRate", 450}, {"size", 180}, {"sizeRandom", 100}, {"spread", 300}},
+            {{"speed", 260}, {"lifetime", 40}, {"fadeIn", 0}, {"fadeOut", 0}, {"seed", 17}},
+            {{"colorRandom", 70}, {"softness", 60}, {"opacity", 55}, {"color", QString("#ff8040")}}};
+        for (int type = 0; type <= 5; ++type)
+            for (int v = 0; v < variants.size(); ++v)
+                for (const double seconds : {0.0, 0.4, 2.5, 7.77, 61.3}) {
+                    Effect effect = effects::make("particles");
+                    effect.params["type"] = Param{double(type), {}};
+                    for (auto it = variants[v].begin(); it != variants[v].end(); ++it)
+                        if (it.value().typeId() == QMetaType::QString)
+                            effect.strings[it.key()] = it.value();
+                        else
+                            effect.params[it.key()] = Param{it.value().toDouble(), {}};
+                    layerfx::Context context;
+                    context.frame = QSizeF(320, 180);
+                    context.seconds = seconds;
+                    for (const QSize size : {QSize(320, 180), QSize(533, 300)}) {
+                        const QImage now = layerfx::drawParticles(effect, context, size);
+                        const QImage then = particlesref::drawParticles(effect, context, size);
+                        QVERIFY2(now == then, qPrintable(QString("type %1, variant %2, %3 s, %4 wide").arg(type).arg(v).arg(seconds).arg(size.width())));
+                    }
+                }
+    }
+
+    // Milliseconds per Particles frame, the drawer before A1 82 against the
+    // one now, per type and per particle shape, at 1080p and 4K, Birth Rate
+    // 100% and 1000% (the fastest of several moments). Only with
+    // A1EDIT_BENCH set: it prints a table and checks nothing.
+    void particlesBenchmark()
+    {
+        if (qEnvironmentVariableIsEmpty("A1EDIT_BENCH"))
+            QSKIP("set A1EDIT_BENCH to time Particles");
+        QTemporaryDir dir;
+        QImage blob(256, 256, QImage::Format_ARGB32_Premultiplied);
+        blob.fill(Qt::transparent);
+        {
+            QPainter painter(&blob);
+            QRadialGradient g(128, 128, 128);
+            g.setColorAt(0, Qt::white);
+            g.setColorAt(1, Qt::transparent);
+            painter.fillRect(blob.rect(), g);
+        }
+        const QString sprite = dir.filePath("blob.png");
+        blob.save(sprite);
+        auto time = [](auto draw, const Effect &effect, QSize size) -> double {
+            QList<double> ms;
+            const int runs = size.width() > 2000 ? 9 : 15;
+            for (int i = 0; i <= runs; ++i) {
+                layerfx::Context context;
+                context.frame = QSizeF(1920, 1080);
+                context.scale = size.width() / 1920.0;
+                context.seconds = 3.0 + i * 0.37;
+                QElapsedTimer timer;
+                timer.start();
+                const QImage image = draw(effect, context, size);
+                if (i > 0) // the first warms the caches
+                    ms << timer.nsecsElapsed() / 1e6;
+                if (image.isNull())
+                    return -1;
+            }
+            std::sort(ms.begin(), ms.end());
+            return ms.first(); // the fastest: other work on the machine only ever adds
+        };
+        const QStringList types{"Snow", "Rain", "Sparks", "Dust", "Bokeh", "Custom"};
+        const QStringList shapes{"Dot", "Square", "Star", "Ring", "Triangle", "Streak", "Sprite"};
+        QString table = "\n| Case | Rate | 1080p before | 1080p now | 4K before | 4K now |\n|---|---|---|---|---|---|\n";
+        for (const double rate : {100.0, 1000.0}) {
+            for (int type = 0; type < types.size(); ++type) {
+                Effect effect = effects::make("particles");
+                effect.params["type"] = Param{double(type), {}};
+                effect.params["birthRate"] = Param{rate, {}};
+                table += QString("| %1 (Dot) | %2%").arg(types[type]).arg(rate);
+                for (const QSize size : {QSize(1920, 1080), QSize(3840, 2160)})
+                    table += QString(" | %1 | %2").arg(time(particlesref::drawParticles, effect, size), 0, 'f', 2)
+                                 .arg(time(layerfx::drawParticles, effect, size), 0, 'f', 2);
+                table += " |\n";
+            }
+            for (int shape = 1; shape < shapes.size(); ++shape) {
+                Effect effect = effects::make("particles");
+                effect.params["birthRate"] = Param{rate, {}};
+                effect.params["shape"] = Param{double(shape), {}};
+                effect.params["rotationSpeed"] = Param{90, {}};
+                effect.strings["sprite"] = sprite;
+                Effect dots = effects::make("particles");
+                dots.params["birthRate"] = Param{rate, {}};
+                table += QString("| Snow, %1 | %2%").arg(shapes[shape]).arg(rate);
+                for (const QSize size : {QSize(1920, 1080), QSize(3840, 2160)})
+                    table += QString(" | %1 | %2").arg(time(particlesref::drawParticles, dots, size), 0, 'f', 2)
+                                 .arg(time(layerfx::drawParticles, effect, size), 0, 'f', 2);
+                table += " |\n";
+            }
+        }
+        for (const int emitter : {1, 2, 3, 4, 5}) {
+            Effect effect = effects::make("particles");
+            effect.params["type"] = Param{5, {}};
+            effect.params["emitter"] = Param{double(emitter), {}};
+            table += QString("| Custom, emitter %1 | 100%").arg(emitter);
+            for (const QSize size : {QSize(1920, 1080), QSize(3840, 2160)})
+                table += QString(" | - | %1").arg(time(layerfx::drawParticles, effect, size), 0, 'f', 2);
+            table += " |\n";
+        }
+        qInfo().noquote() << table;
+    }
+
+    // The emitter: particles born at a point, along a line, in a box or on a
+    // ring land only there (held still, so where they were born is where
+    // they are drawn); a burst is born all at once at its time and gone
+    // after its lifetime, again at each repeat.
+    void particlesFromAnEmitter()
+    {
+        auto lit = [](const QImage &image) {
+            QVector<QPoint> points;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    if (qAlpha(image.pixel(x, y)) > 24)
+                        points << QPoint(x, y);
+            return points;
+        };
+        auto still = [](int emitter) {
+            Effect effect = effects::make("particles");
+            effect.params["type"] = Param{5, {}};
+            effect.params["speed"] = Param{0, {}};
+            effect.params["size"] = Param{300, {}};
+            effect.params["emitter"] = Param{double(emitter), {}};
+            effect.params["emitterX"] = Param{200, {}};
+            effect.params["emitterY"] = Param{100, {}};
+            effect.params["emitterWidth"] = Param{60, {}};
+            effect.params["emitterHeight"] = Param{40, {}};
+            return effect;
+        };
+        layerfx::Context context;
+        context.frame = QSizeF(320, 180);
+        context.seconds = 3;
+        const QSize size(320, 180);
+
+        QVector<QPoint> points = lit(layerfx::drawParticles(still(1), context, size));
+        QVERIFY(points.size() > 4);
+        for (const QPoint &p : points)
+            QVERIFY2(std::hypot(p.x() + 0.5 - 200, p.y() + 0.5 - 100) < 5, qPrintable(QString("%1,%2").arg(p.x()).arg(p.y())));
+
+        points = lit(layerfx::drawParticles(still(3), context, size));
+        int left = 320, right = 0, top = 180, bottom = 0;
+        for (const QPoint &p : points) {
+            QVERIFY2(p.x() >= 166 && p.x() <= 233 && p.y() >= 76 && p.y() <= 123, qPrintable(QString("%1,%2").arg(p.x()).arg(p.y())));
+            left = std::min(left, p.x()), right = std::max(right, p.x()), top = std::min(top, p.y()), bottom = std::max(bottom, p.y());
+        }
+        QVERIFY(right - left > 45 && bottom - top > 28);
+
+        points = lit(layerfx::drawParticles(still(5), context, size));
+        QVERIFY(points.size() > 20);
+        for (const QPoint &p : points) {
+            // On the ellipse 60 x 40 round (200, 100), give or take a dot.
+            const double ex = (p.x() + 0.5 - 200) / 30, ey = (p.y() + 0.5 - 100) / 20;
+            QVERIFY2(std::abs(std::hypot(ex, ey) - 1) < 0.25, qPrintable(QString("%1,%2").arg(p.x()).arg(p.y())));
+        }
+
+        // A line turned upright by its angle.
+        Effect line = still(2);
+        line.params["emitterAngle"] = Param{90, {}};
+        points = lit(layerfx::drawParticles(line, context, size));
+        top = 180, bottom = 0;
+        for (const QPoint &p : points) {
+            QVERIFY2(std::abs(p.x() + 0.5 - 200) < 5, qPrintable(QString("%1,%2").arg(p.x()).arg(p.y())));
+            top = std::min(top, p.y()), bottom = std::max(bottom, p.y());
+        }
+        QVERIFY(bottom - top > 45);
+
+        // Moving from the point: Direction and Speed apply from there (Custom
+        // falls; heading 90 sends it right).
+        Effect moving = still(1);
+        moving.params["speed"] = Param{100, {}};
+        moving.params["direction"] = Param{-90, {}};
+        moving.params["spread"] = Param{0, {}};
+        points = lit(layerfx::drawParticles(moving, context, size));
+        QVERIFY(points.size() > 4);
+        for (const QPoint &p : points)
+            QVERIFY2(p.x() >= 197 && std::abs(p.y() + 0.5 - 100) < 5, qPrintable(QString("%1,%2").arg(p.x()).arg(p.y())));
+
+        // A burst at one second: nothing before, all of it just after, none
+        // once its lifetime (Custom's five seconds) is over; with a repeat
+        // every two seconds it comes back.
+        Effect burst = still(1);
+        burst.params["birthMode"] = Param{1, {}};
+        burst.params["burstTime"] = Param{1, {}};
+        burst.params["fadeIn"] = Param{0, {}};
+        context.seconds = 0.95;
+        QVERIFY(lit(layerfx::drawParticles(burst, context, size)).isEmpty());
+        context.seconds = 1.05;
+        const int born = lit(layerfx::drawParticles(burst, context, size)).size();
+        QVERIFY(born > 4);
+        context.seconds = 6.5;
+        QVERIFY(lit(layerfx::drawParticles(burst, context, size)).isEmpty());
+        burst.params["burstRepeat"] = Param{2, {}};
+        QVERIFY(!lit(layerfx::drawParticles(burst, context, size)).isEmpty());
+        // A burst over the whole frame, not from an emitter, works the same.
+        burst.params["emitter"] = Param{0, {}};
+        context.seconds = 0.95;
+        QVERIFY(lit(layerfx::drawParticles(burst, context, size)).isEmpty());
+        context.seconds = 1.05;
+        QVERIFY(lit(layerfx::drawParticles(burst, context, size)).size() > 20);
+
+        // The emitter is a point the Program Monitor drags, and it keeps its
+        // place in the frame on any sequence size.
+        QCOMPARE(layerfx::pointKeys("particles"), QStringList{"emitterX,emitterY"});
+        Effect fitted = effects::make("particles");
+        layerfx::fitDefaults(fitted, QSizeF(3840, 2160));
+        QCOMPARE(fitted.param("emitterX", 0), 1920.0);
+        QCOMPARE(fitted.param("emitterWidth", 0), 800.0);
+    }
+
+    // Each particle shape draws, the same every time and unlike the dots;
+    // shapes and pictures turn with Rotation. A sprite is read from disk
+    // once, keeps its own colors unless tinted, and a missing one leaves
+    // the dots.
+    void particleShapesAndSprites()
+    {
+        layerfx::Context context;
+        context.frame = QSizeF(320, 180);
+        context.seconds = 2.5;
+        const QSize size(320, 180);
+        Effect base = effects::make("particles");
+        base.params["type"] = Param{5, {}};
+        base.params["size"] = Param{500, {}};
+        const QImage dots = layerfx::drawParticles(base, context, size);
+        for (int shape = 1; shape <= 5; ++shape) {
+            Effect effect = base;
+            effect.params["shape"] = Param{double(shape), {}};
+            const QImage a = layerfx::drawParticles(effect, context, size);
+            QCOMPARE(layerfx::drawParticles(effect, context, size), a);
+            QVERIFY2(a != dots, qPrintable(QString::number(shape)));
+            int count = 0;
+            for (int y = 0; y < a.height(); ++y)
+                for (int x = 0; x < a.width(); ++x)
+                    count += qAlpha(a.pixel(x, y)) > 64;
+            QVERIFY2(count > 100, qPrintable(QString("shape %1: %2").arg(shape).arg(count)));
+            if (shape <= 4) {
+                effect.params["rotation"] = Param{30, {}};
+                QVERIFY2(layerfx::drawParticles(effect, context, size) != a, qPrintable(QString::number(shape)));
+            }
+        }
+
+        QTemporaryDir dir;
+        QImage red(24, 24, QImage::Format_ARGB32);
+        red.fill(QColor(255, 0, 0));
+        QImage white(24, 24, QImage::Format_ARGB32);
+        white.fill(Qt::white);
+        QVERIFY(red.save(dir.filePath("red.png")));
+        QVERIFY(white.save(dir.filePath("white.png")));
+        Effect sprite = base;
+        sprite.params["shape"] = Param{6, {}};
+        sprite.params["rotationSpeed"] = Param{45, {}};
+        sprite.strings["sprite"] = dir.filePath("red.png");
+        const int decodes = layerfx::particleSpriteDecodes();
+        const QImage reds = layerfx::drawParticles(sprite, context, size);
+        context.seconds = 2.6;
+        layerfx::drawParticles(sprite, context, size);
+        context.seconds = 2.5;
+        QCOMPARE(layerfx::drawParticles(sprite, context, size), reds);
+        QCOMPARE(layerfx::particleSpriteDecodes(), decodes + 1);
+        int solid = 0;
+        for (int y = 0; y < reds.height(); ++y)
+            for (int x = 0; x < reds.width(); ++x) {
+                const QColor c = QColor::fromRgba(reds.pixel(x, y));
+                if (c.alpha() > 250) {
+                    ++solid;
+                    QVERIFY2(c.red() > 240 && c.green() < 10 && c.blue() < 10, qPrintable(c.name()));
+                }
+            }
+        QVERIFY(solid > 50);
+        // Tinted by Color: a white picture comes out green.
+        sprite.strings["sprite"] = dir.filePath("white.png");
+        sprite.strings["color"] = QString("#00ff00");
+        sprite.params["spriteTint"] = Param{1, {}};
+        const QImage greens = layerfx::drawParticles(sprite, context, size);
+        solid = 0;
+        for (int y = 0; y < greens.height(); ++y)
+            for (int x = 0; x < greens.width(); ++x) {
+                const QColor c = QColor::fromRgba(greens.pixel(x, y));
+                if (c.alpha() > 250) {
+                    ++solid;
+                    QVERIFY2(c.green() > 240 && c.red() < 10, qPrintable(c.name()));
+                }
+            }
+        QVERIFY(solid > 50);
+        // A sprite that isn't there: the dots, rather than nothing.
+        sprite.strings["sprite"] = dir.filePath("gone.png");
+        sprite.strings["color"] = QString("#ffffff");
+        QVERIFY(layerfx::drawParticles(sprite, context, size) != QImage(size, QImage::Format_RGBA8888_Premultiplied));
+        int any = 0;
+        const QImage fallback = layerfx::drawParticles(sprite, context, size);
+        for (int y = 0; y < fallback.height(); ++y)
+            for (int x = 0; x < fallback.width(); ++x)
+                any += qAlpha(fallback.pixel(x, y)) > 64;
+        QVERIFY(any > 100);
+    }
+
     void glowAndParticlesOnBothRenderers()
     {
         if (m_colors.isEmpty())
@@ -25722,6 +26030,44 @@ private slots:
             names.insert(name);
             QVERIFY(QRegularExpression("^[A-Za-z0-9_-]{1,64}$").match(name).hasMatch());
         }
+    }
+
+    // An effect's text settings through the agent tools: Particles' Sprite
+    // by path, a color, and what isn't a setting or a file turned away.
+    void agentSetsEffectStrings()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        speechTimeline(timeline, "/nowhere/talk.wav", 300);
+        int video = -1;
+        for (const Clip &c : timeline.state().clips)
+            if (c.video)
+                video = c.id;
+        QVERIFY(video >= 0);
+        QVERIFY(timeline.addEffect({video}, "particles"));
+        const int index = int(timeline.state().find(video)->effects.size()) - 1;
+        QCOMPARE(timeline.state().find(video)->effects[index].type, QString("particles"));
+        QTemporaryDir dir;
+        QImage picture(8, 8, QImage::Format_ARGB32);
+        picture.fill(Qt::white);
+        QVERIFY(picture.save(dir.filePath("flake.png")));
+        agent::Context context;
+        context.timeline = &timeline;
+        context.pool = &pool;
+        auto &registry = agent::Registry::instance();
+        agent::Outcome o = registry.call(context, "effect_setString",
+                                         {{"clip", video}, {"effect", index}, {"key", "sprite"}, {"value", dir.filePath("flake.png")}});
+        QVERIFY2(o.ok, qPrintable(o.error));
+        QCOMPARE(timeline.state().find(video)->effects[index].strings.value("sprite").toString(), dir.filePath("flake.png"));
+        o = registry.call(context, "effect_setParam", {{"clip", video}, {"effect", index}, {"param", "shape"}, {"value", 6}});
+        QVERIFY2(o.ok, qPrintable(o.error));
+        o = registry.call(context, "effect_setString", {{"clip", video}, {"effect", index}, {"key", "color"}, {"value", "#ff0000"}});
+        QVERIFY2(o.ok, qPrintable(o.error));
+        QCOMPARE(timeline.state().find(video)->effects[index].strings.value("color").toString(), QString("#ff0000"));
+        o = registry.call(context, "effect_setString", {{"clip", video}, {"effect", index}, {"key", "sprite"}, {"value", dir.filePath("none.png")}});
+        QVERIFY(!o.ok);
+        o = registry.call(context, "effect_setString", {{"clip", video}, {"effect", index}, {"key", "nonsense"}, {"value", "x"}});
+        QVERIFY(!o.ok);
     }
 
     // One request is one undo step named for the agent; a dry run reports

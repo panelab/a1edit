@@ -232,7 +232,8 @@ endif()
 # ---- Tests ----------------------------------------------------------------------
 if(A1EDIT_TESTS)
     enable_testing()
-    qt_add_executable(a1edit_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/a1edit_tests.cpp")
+    qt_add_executable(a1edit_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/a1edit_tests.cpp"
+                                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/particles_reference.cpp")
     target_link_libraries(a1edit_tests PRIVATE a1edit_core Qt6::Test)
     if(MSVC)
         # One very large test file: more sections than an object holds.

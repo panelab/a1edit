@@ -1,0 +1,14 @@
+[
+ {"eval": "program.seek(60)"},
+ {"eval": "timeline.selectIds([timeline.clipAt(0, 60)])"},
+ {"check": "timeline.addEffect([timeline.clipAt(0, 60)], 'particles')", "note": "Particles goes on the clip"},
+ {"run": "window.effectControls"},
+ {"wait": 500},
+ {"check": "(() => { const p = timeline.clip(timeline.clipAt(0, 60)).effects.find(e => e.type === 'particles'); const at = k => p.params.find(x => x.key === k); return at('emitter').value === 0 && at('emitter').choices.length === 6 && at('shape').value === 0 && at('shape').choices.length === 7 && at('emitterX').value === 960 && p.strings.some(s => s.key === 'sprite' && s.kind === 'file') })()", "note": "the emitter starts as the whole frame, the shape as dots, the emitter point in the middle of the frame, and there is a Sprite file"},
+ {"eval": "(() => { const id = timeline.clipAt(0, 60); const fx = timeline.clip(id).effects.find(e => e.type === 'particles'); timeline.setParam(id, fx.index, 'emitter', 3, 60); timeline.setParam(id, fx.index, 'emitterX', 400, 60); timeline.setParam(id, fx.index, 'shape', 2, 60); timeline.setParam(id, fx.index, 'birthMode', 1, 60) })()"},
+ {"wait": 400},
+ {"check": "(() => { const p = timeline.clip(timeline.clipAt(0, 60)).effects.find(e => e.type === 'particles'); const at = k => p.params.find(x => x.key === k).value; return at('emitter') === 3 && at('emitterX') === 400 && at('shape') === 2 && at('birthMode') === 1 })()", "note": "a box emitter, moved, with stars born in a burst"},
+ {"eval": "timeline.undo()"},
+ {"check": "timeline.clip(timeline.clipAt(0, 60)).effects.find(e => e.type === 'particles').params.find(p => p.key === 'birthMode').value === 0", "note": "undo takes the burst back"},
+ {"wait": 300}
+]
