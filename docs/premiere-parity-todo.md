@@ -105,7 +105,7 @@ Effects panel
 - [x] A62 Accelerated / 32-bit / YUV badges and filters
 - [x] A63 Set Selected as Default Transition
 - [x] A64 Default transition marked in the list
-- [ ] A65 Preset Properties (scale / anchor to In or Out)
+- [x] A65 Preset Properties (scale / anchor to In or Out)
 Monitors
 - [x] A66 Wrench: Show Markers
 - [x] A67 Wrench: Time Ruler Numbers
