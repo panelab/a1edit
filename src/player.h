@@ -429,6 +429,7 @@ private:
     bool m_zoomed = false;
     QTimer m_timer;
     double m_tickElapsed = 0; // the clock's seconds at the last tick
+    QElapsedTimer m_burstClock; // the last scrub burst
     QTimer m_scrubIdle;
     QTimer m_scrubRelease; // lets the suspended scrub stream go
     bool m_scrubAudio = true;

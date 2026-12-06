@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QObject>
+#include <functional>
 #include <QQuickAsyncImageProvider>
 #include <QVariantList>
 
@@ -153,6 +154,19 @@ private:
     QString m_directory;
     // templates(): the last list and when it was made, and each file's
     // entry while its size and time hold (empty: not a template).
+    QVariantList presetsNow() const;
+    QVariantList stylePresetsNow() const;
+    QVariantList looksNow() const;
+    QVariantList customBinsNow() const;
+    QVariantList localStylesNow() const;
+    QVariantList cachedList(const char *key, const std::function<QVariantList()> &make) const;
+    struct Cached {
+        QVariantList list;
+        quint64 epoch = 0;
+        QElapsedTimer read;
+    };
+    mutable QHash<QString, Cached> m_lists;
+    quint64 m_epoch = 0; // bumped by every change made here
     mutable QVariantList m_templates;
     mutable QElapsedTimer m_templatesRead;
     struct TemplateEntry {

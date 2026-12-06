@@ -36,15 +36,41 @@ PresetLibrary::PresetLibrary(Timeline *timeline, const QString &directory, QObje
                   : apppaths::writable(QStandardPaths::GenericDataLocation) + "/a1edit")
 {
     // A change made here lists the templates afresh at the next read.
-    connect(this, &PresetLibrary::changed, this, [this] { m_templatesRead.invalidate(); });
+    connect(this, &PresetLibrary::changed, this, [this] {
+        m_templatesRead.invalidate();
+        ++m_epoch;
+    });
+    connect(this, &PresetLibrary::localStylesChanged, this, [this] { ++m_epoch; });
 }
+
+// The folder-backed lists (presets, looks, styles, bins) are bound by the
+// panels and re-read on every change of anything: each is read from disk
+// at most every two seconds (files added outside show up after that), and
+// at once after a change made here.
+QVariantList PresetLibrary::cachedList(const char *key, const std::function<QVariantList()> &make) const
+{
+    Cached &c = m_lists[QLatin1String(key)];
+    if (c.read.isValid() && c.read.elapsed() < 2000 && c.epoch == m_epoch)
+        return c.list;
+    c.list = make();
+    c.epoch = m_epoch;
+    c.read.start();
+    return c.list;
+}
+
+QVariantList PresetLibrary::presets() const { return cachedList("presets", [this] { return presetsNow(); }); }
+QVariantList PresetLibrary::stylePresets() const { return cachedList("stylePresets", [this] { return stylePresetsNow(); }); }
+QVariantList PresetLibrary::looks() const { return cachedList("looks", [this] { return looksNow(); }); }
+QVariantList PresetLibrary::customBins() const { return cachedList("customBins", [this] { return customBinsNow(); }); }
+QVariantList PresetLibrary::localStyles() const { return cachedList("localStyles", [this] { return localStylesNow(); }); }
+
 
 QString PresetLibrary::presetDir() const { return m_directory + "/presets"; }
 QString PresetLibrary::templateDir() const { return m_directory + "/templates"; }
 QString PresetLibrary::lookDir() const { return m_directory + "/looks"; }
 QString PresetLibrary::stylePresetDir() const { return m_directory + "/style-presets"; }
 
-QVariantList PresetLibrary::stylePresets() const
+QVariantList PresetLibrary::stylePresetsNow() const
 {
     QVariantList out;
     const QDir dir(stylePresetDir());
@@ -126,7 +152,7 @@ static QString cubeTitle(const QString &path)
     return {};
 }
 
-QVariantList PresetLibrary::looks() const
+QVariantList PresetLibrary::looksNow() const
 {
     QVariantList list;
     auto add = [&](const QString &folder, bool builtIn) {
@@ -360,7 +386,7 @@ QVariantList PresetLibrary::builtInPresets() const
     return list;
 }
 
-QVariantList PresetLibrary::presets() const
+QVariantList PresetLibrary::presetsNow() const
 {
     QVariantList list;
     QDirIterator it(presetDir(), {"*.json"}, QDir::Files);
@@ -404,22 +430,22 @@ QVariantList PresetLibrary::templates() const
         // at most, a couple of thousand files, so a folder picked by mistake
         // can't stall the panels), exported .pgt files too; anything without
         // layers isn't a template.
-        QStringList files;
+        QFileInfoList files; // the listing's own infos: no second stat per file
         QStringList level{directory};
         for (int depth = 0; !level.isEmpty() && files.size() < 2000 && depth <= (local ? 3 : 0); ++depth) {
             QStringList next;
             for (const QString &folder : std::as_const(level)) {
                 const QDir dir(folder);
                 for (const QFileInfo &file : dir.entryInfoList(local ? QStringList{"*.json", "*.pgt"} : QStringList{"*.json"}, QDir::Files, QDir::Name))
-                    files.append(file.filePath());
+                    files.append(file);
                 if (local && next.size() < 400)
                     for (const QFileInfo &sub : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
                         next.append(sub.filePath());
             }
             level = next;
         }
-        for (const QString &path : std::as_const(files)) {
-            const QFileInfo info(path);
+        for (const QFileInfo &info : std::as_const(files)) {
+            const QString path = info.filePath();
             const qint64 size = info.size(), modified = info.lastModified().toMSecsSinceEpoch();
             const QString key = path + u'\n' + (local ? directory : QString());
             TemplateEntry &known = m_templateEntries[key];
@@ -459,7 +485,7 @@ QJsonArray PresetLibrary::readLocalStyles() const
     return readJson(localStylesFile()).value("styles").toArray();
 }
 
-QVariantList PresetLibrary::localStyles() const
+QVariantList PresetLibrary::localStylesNow() const
 {
     QVariantList out;
     for (const QJsonValue v : readLocalStyles())
@@ -967,7 +993,7 @@ QString PresetLibrary::installTemplate(const QString &path)
 
 QString PresetLibrary::customBinsFile() const { return m_directory + "/custom-bins.json"; }
 
-QVariantList PresetLibrary::customBins() const
+QVariantList PresetLibrary::customBinsNow() const
 {
     QVariantList list;
     for (const QJsonValue bin : readJson(customBinsFile()).value("bins").toArray()) {

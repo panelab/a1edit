@@ -101,7 +101,17 @@ bool Production::isProduction(const QString &folder)
 
 QJsonObject Production::manifest() const
 {
-    return readJson(manifestPath(m_folder));
+    // name and cacheFolder are properties read by bindings: the manifest is
+    // parsed again only when the file changed (a stat, not a read and parse).
+    const QString path = manifestPath(m_folder);
+    const QFileInfo file(path);
+    const qint64 modified = file.exists() ? file.lastModified().toMSecsSinceEpoch() : -1;
+    if (path != m_manifestPath || modified != m_manifestModified) {
+        m_manifest = readJson(path);
+        m_manifestPath = path;
+        m_manifestModified = modified;
+    }
+    return m_manifest;
 }
 
 QString Production::name() const
@@ -150,6 +160,7 @@ QString Production::create(const QString &parentFolder, const QString &name)
         return {};
     }
     QDir(folder).mkpath("Media Cache");
+    m_manifestModified = -2; // written: read it afresh
     writeJson(manifestPath(folder), {{"app", "a1edit-production"}, {"version", 1}, {"name", clean},
                                      {"mediaCache", "Media Cache"}, {"createdBy", author()}});
     const QString first = uniquePath(folder, tr("Project 01"));
@@ -458,6 +469,7 @@ QString Production::convertProject(const QString &parentFolder, const QString &n
         return {};
     }
     QDir(folder).mkpath("Media Cache");
+    m_manifestModified = -2; // written: read it afresh
     writeJson(manifestPath(folder), {{"app", "a1edit-production"}, {"version", 1}, {"name", clean},
                                      {"mediaCache", "Media Cache"}, {"createdBy", author()}});
     // Written again rather than copied, so its media paths relative to the
@@ -780,8 +792,8 @@ void Production::updateReferences()
                     entry.state = state;
                     changedAny = true;
                     for (const Clip &clip : state.clips)
-                        if (clip.kind == "media" && !clip.path.isEmpty() && !m_pool->paths().contains(clip.path))
-                            m_pool->addNow(clip.path);
+                        if (clip.kind == "media" && !clip.path.isEmpty() && !m_pool->info(clip.path))
+                            m_pool->addNow(clip.path); // the pool's index, not a copy of its list per clip
                 }
         }
         m_seen.insert(path, info.lastModified());

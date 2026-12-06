@@ -1130,6 +1130,13 @@ void Player::scrub(qint64 frame)
         return;
     // About two frames of sound, at least 40 ms, so a slow drag still talks.
     const qint64 samples = qMax<qint64>(m_state.sampleRate() / 25, m_state.framesToSamples(2));
+    // A burst at most every 30 ms: each one makes the feed drop the chunk
+    // it's mixing and start again, so a 120 Hz drag never finished one.
+    if (m_burstClock.isValid() && m_burstClock.elapsed() < 30) {
+        m_scrubIdle.start();
+        return;
+    }
+    m_burstClock.start();
     m_feed->burst(m_scene, m_state.framesToSamples(m_position), samples);
     if (m_native) {
         if (!m_native->active())
