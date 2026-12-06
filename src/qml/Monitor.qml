@@ -3206,7 +3206,12 @@ Item {
         PMenuItem { objectName: "monitorAudioUnits"; text: qsTr("Show Audio Time Units"); checkable: true; checked: monitor.audioUnits; onTriggered: prefs.set("monitorAudioUnits_" + monitor.role, checked) }
         // Closed Captions Display: the sequence's captions over the Program picture.
         PMenu {
-            visible: !monitor.isSource
+            id: captionsDisplayMenu
+            // Program only. Not `visible:` (on a Menu that means open: bound
+            // true it opens the submenu while the window loads, and Qt 6.9
+            // crashes there); isSource never changes, so the Source Monitor
+            // takes it out once.
+            Component.onCompleted: if (monitor.isSource) Qt.callLater(() => monitorMenu.removeMenu(captionsDisplayMenu))
             title: qsTr("Closed Captions Display")
             PMenuItem { objectName: "captionsDisplayEnable"; text: qsTr("Enable"); checkable: true; checked: timeline.showCaptions; onTriggered: timeline.showCaptions = checked }
         }
