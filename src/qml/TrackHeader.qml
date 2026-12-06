@@ -205,7 +205,7 @@ Rectangle {
         width: frozenText.implicitWidth + 8
         height: 13
         radius: 3
-        color: Qt.rgba(0.2, 0.42, 0.75, 0.85)
+        color: Qt.alpha(Style.accent, 0.85)
         Text { id: frozenText; anchors.centerIn: parent; text: qsTr("Frozen"); color: "white"; font.pixelSize: Style.small - 2 }
     }
     PMenu {
@@ -347,6 +347,8 @@ Rectangle {
         Rectangle {
             id: patchCell
             objectName: "patch"
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Source Patch")
             width: 24
             height: header.cellHeight
             radius: 4
@@ -435,6 +437,8 @@ Rectangle {
             height: header.cellHeight
             radius: 4
             objectName: "target"
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Target Track %1").arg(header.track.name || "")
             color: header.targeted ? header.cellBlue : targetCellMouse.containsMouse ? Style.hover : "transparent"
             Text {
                 anchors.centerIn: parent
@@ -574,9 +578,14 @@ Rectangle {
             // Enter or a click away keeps the typed name, as every other field
             // does; only Escape takes it back.
             property bool cancelled: false
+            // Trimmed; an empty or unchanged name changes nothing (it pushed
+            // an undo step, or blanked the label).
             function commit() {
-                if (text !== (header.track.label || ""))
-                    timeline.setTrackFlag(header.track.index, "name", text)
+                const name = text.trim()
+                if (name !== "" && name !== (header.track.label || ""))
+                    timeline.setTrackFlag(header.track.index, "name", name)
+                else
+                    text = Qt.binding(() => header.track.label || "")
             }
             onAccepted: {
                 cancelled = true // committed here; the focus loss after needn't again
@@ -616,7 +625,11 @@ Rectangle {
             Layout.preferredWidth: 26
             Layout.preferredHeight: 24
             radius: 5
-            color: armed ? (armMouse.containsMouse ? "#f0705f" : "#e45a49") : armMouse.containsMouse ? Style.hover : Style.raised
+            color: armed ? (armMouse.containsMouse ? Qt.lighter(Style.danger, 1.1) : Style.danger) : armMouse.containsMouse ? Style.hover : Style.raised
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Arm for Voice-over Recording")
+            Accessible.checkable: true
+            Accessible.checked: armed
             Text {
                 anchors.centerIn: parent
                 text: "R"
@@ -668,7 +681,8 @@ Rectangle {
                 anchors.centerIn: parent
                 text: chip.letter
                 color: chip.on ? "#151515" : chipMouse.containsMouse ? Style.strong : Style.textDim
-                font.pixelSize: 11
+                font.family: Style.font
+                font.pixelSize: Style.small
                 font.bold: true
             }
         }
@@ -679,6 +693,15 @@ Rectangle {
             onClicked: (event) => { chip.clickModifiers = event.modifiers; chip.clicked() }
         }
         PTip { visible: chipMouse.containsMouse && chip.tip !== ""; text: chip.tip }
+        // A toggle button to screen readers and the keyboard.
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: chip.tip !== "" ? chip.tip : chip.letter
+        Accessible.checkable: true
+        Accessible.checked: chip.on
+        Accessible.onPressAction: { chip.clickModifiers = 0; chip.clicked() }
+        Keys.onSpacePressed: { chip.clickModifiers = 0; chip.clicked() }
+        Rectangle { anchors.centerIn: parent; width: 20; height: 19; radius: 4; color: "transparent"; border.color: Style.accent; visible: chip.activeFocus }
     }
     Component {
         id: syncLockButton
@@ -736,7 +759,7 @@ Rectangle {
             objectName: "muteButton"
             letter: "M"
             on: header.track.muted === true
-            onColor: "#3fbf6f"
+            onColor: Style.mute
             tip: qsTr("Mute Track (Shift-click: every audio track)")
             onClicked: {
                 if (clickModifiers & Qt.ShiftModifier)
@@ -752,7 +775,7 @@ Rectangle {
             objectName: "soloButton"
             letter: "S"
             on: header.track.solo === true
-            onColor: "#e9c63b"
+            onColor: Style.solo
             tip: qsTr("Solo Track (Shift-click: every audio track)")
             onClicked: {
                 if (clickModifiers & Qt.ShiftModifier)
@@ -839,7 +862,9 @@ Rectangle {
                 font.pixelSize: Style.small
                 elide: Text.ElideRight
             }
-            MouseArea { anchors.fill: parent; onDoubleClicked: nameField.edit() }
+            // Rename from here only on a collapsed track (its name isn't
+            // shown); expanded, the name field is where it's renamed.
+            MouseArea { anchors.fill: parent; onDoubleClicked: if (!header.nameRowFits) nameField.edit() }
         }
     }
     Component {
@@ -862,7 +887,7 @@ Rectangle {
             to: 100
             neutral: 0
             value: header.track.pan || 0
-            text: value === 0 ? qsTr("C") : (value < 0 ? "L" : "R") + Math.abs(Math.round(value))
+            text: value === 0 ? qsTr("C") : value < 0 ? qsTr("L%1").arg(Math.abs(Math.round(value))) : qsTr("R%1").arg(Math.abs(Math.round(value)))
             onEdited: (v) => timeline.setTrackFlag(header.track.index, "pan", Math.round(v))
         }
     }
