@@ -516,6 +516,13 @@ static QVector<EffectDef> builtinCatalog()
             {"strokeOn", tr("Stroke"), 0, 0, 1, 1, 0, "", {}, false},
             {"outline", tr("Stroke Width"), 4, 0, 200, 0.5, 1, ""},
             {"strokePosition", tr("Stroke Position"), 0, 0, 2, 1, 0, "", {tr("Outer"), tr("Center"), tr("Inner")}, false},
+            // Stroke style: dashes, and its joins and ends (Preferences >
+            // Graphics unless set here).
+            {"strokeDash", tr("Stroke Dashes"), 0, 0, 1, 1, 0, "", {}, false},
+            {"dashLength", tr("Dash Length"), 20, 0.5, 2000, 0.5, 1, ""},
+            {"dashGap", tr("Dash Gap"), 12, 0.5, 2000, 0.5, 1, ""},
+            {"strokeJoin", tr("Line Join"), 0, 0, 3, 1, 0, "", {tr("As Preferences"), tr("Miter"), tr("Round"), tr("Bevel")}, false},
+            {"strokeCap", tr("Line Cap"), 0, 0, 3, 1, 0, "", {tr("As Preferences"), tr("Butt"), tr("Round"), tr("Projecting")}, false},
             // A second stroke, outside the first.
             {"stroke2On", tr("Second Stroke"), 0, 0, 1, 1, 0, "", {}, false},
             {"outline2", tr("Second Stroke Width"), 4, 0, 200, 0.5, 1, ""},
@@ -601,6 +608,8 @@ static QVector<EffectDef> builtinCatalog()
                         {"fillType", tr("Fill Type"), "Solid", "choice", {"Solid", "Linear Gradient", "Radial Gradient"}},
                         {"color", tr("Fill Color"), "#ffffff", "color"},
                         {"color2", tr("Gradient End Color"), "#3a6ea5", "color"},
+                        // The gradient's stops, each with its opacity (compositor.h gradientStops).
+                        {"gradientStops", tr("Gradient"), "", "gradient"},
                         {"outlineColor", tr("Stroke Color"), "#000000", "color"},
                         {"outlineColor2", tr("Second Stroke Color"), "#ffffff", "color"},
                         {"depthColor", tr("Depth Color"), "#404040", "color"},
@@ -624,6 +633,7 @@ static QVector<EffectDef> builtinCatalog()
                          {"fillType", tr("Fill Type"), "Solid", "choice", {"Solid", "Linear Gradient", "Radial Gradient"}},
                          {"color", tr("Fill Color"), "#2d8ceb", "color"},
                          {"color2", tr("Gradient End Color"), "#0b2a4a", "color"},
+                         {"gradientStops", tr("Gradient"), "", "gradient"},
                          {"outlineColor", tr("Stroke Color"), "#ffffff", "color"},
                          {"outlineColor2", tr("Second Stroke Color"), "#000000", "color"},
                          {"depthColor", tr("Depth Color"), "#404040", "color"},

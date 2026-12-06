@@ -1319,7 +1319,8 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
         const int strokePosition = int(e.param("strokePosition", time));
         const bool fillOn = e.param("fillOn", time) >= 0.5;
         // Joins, caps and miter limit follow Preferences > Graphics.
-        const QPen pen = graphicsPen(strokeColor, strokeWidth * (strokePosition == 1 ? 1 : 2), e.type == "text");
+        QPen pen = graphicsPen(strokeColor, strokeWidth * (strokePosition == 1 ? 1 : 2), e.type == "text");
+        styleStroke(pen, e, time);
         // The second stroke rings the first from outside.
         if (stroke2) {
             const double inner = stroke && strokePosition == 0 ? strokeWidth : stroke && strokePosition == 1 ? strokeWidth / 2 : 0;
@@ -1334,18 +1335,17 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
         if (fillType != "Solid" && !part.fill.isValid()) {
             const QRectF box = whole.boundingRect(); // one gradient across every part
             const QColor end(e.strings.value("color2", "#000000").toString());
+            const QGradientStops stops = gradientStops(e.strings.value("gradientStops").toString(), fill, end);
             if (fillType == "Radial Gradient") {
                 QRadialGradient gradient(box.center(), qMax(1.0, qMax(box.width(), box.height()) / 2));
-                gradient.setColorAt(0, fill);
-                gradient.setColorAt(1, end);
+                gradient.setStops(stops);
                 fillBrush = QBrush(gradient);
             } else {
                 const double a = qDegreesToRadians(e.param("gradientAngle", time) - 90);
                 const QPointF dir(std::cos(a), std::sin(a));
                 const double half = (std::abs(box.width() * dir.x()) + std::abs(box.height() * dir.y())) / 2;
                 QLinearGradient gradient(box.center() - dir * half, box.center() + dir * half);
-                gradient.setColorAt(0, fill);
-                gradient.setColorAt(1, end);
+                gradient.setStops(stops);
                 fillBrush = QBrush(gradient);
             }
         }
@@ -4134,3 +4134,39 @@ int shutterSamples(double sourceFps, double sequenceFps, double speed, double an
         return 1;
     return std::clamp(int(std::floor(perFrame * std::clamp(angle, 0.0, 360.0) / 360.0 + 0.5)), 1, 16);
 }
+
+QGradientStops gradientStops(const QString &stops, const QColor &start, const QColor &end)
+{
+    QGradientStops out;
+    for (const QStringView part : QStringView(stops).split(u';', Qt::SkipEmptyParts)) {
+        const qsizetype colon = part.indexOf(u':');
+        if (colon <= 0)
+            continue;
+        bool ok = false;
+        const double at = part.left(colon).toDouble(&ok);
+        const QColor color = QColor::fromString(part.mid(colon + 1).trimmed());
+        if (ok && color.isValid())
+            out.append({std::clamp(at, 0.0, 1.0), color});
+    }
+    if (out.size() < 2)
+        return {{0.0, start}, {1.0, end}};
+    std::stable_sort(out.begin(), out.end(), [](const QGradientStop &a, const QGradientStop &b) { return a.first < b.first; });
+    return out;
+}
+
+// A layer's own stroke style over Preferences': dashes (lengths in
+// sequence pixels, so they keep their size as the stroke widens or the
+// graphic scales), joins and caps.
+void styleStroke(QPen &pen, const Effect &e, double time)
+{
+    if (const int join = int(e.param("strokeJoin", time)); join > 0)
+        pen.setJoinStyle(join == 1 ? Qt::MiterJoin : join == 2 ? Qt::RoundJoin : Qt::BevelJoin);
+    if (const int cap = int(e.param("strokeCap", time)); cap > 0)
+        pen.setCapStyle(cap == 1 ? Qt::FlatCap : cap == 2 ? Qt::RoundCap : Qt::SquareCap);
+    if (e.param("strokeDash", time) >= 0.5 && pen.widthF() > 0) {
+        // Qt's dashes are in pen widths; the painter already carries the scale.
+        const double w = pen.widthF();
+        pen.setDashPattern({std::max(0.05, e.param("dashLength", time) / w), std::max(0.05, e.param("dashGap", time) / w)});
+    }
+}
+

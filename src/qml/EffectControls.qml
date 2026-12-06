@@ -2122,7 +2122,7 @@ Item {
                         required property int index
                         readonly property var entry: stringRows.shown[index] || ({})
                         width: controls.leftWidth
-                        height: entry.kind === "text" ? 66 : entry.kind === "curve" ? 150 : 28
+                        height: entry.kind === "text" ? 66 : entry.kind === "curve" ? 150 : entry.kind === "gradient" ? 58 : 28
                         spacing: 6
                         Item {
                             Layout.preferredWidth: 44
@@ -2149,6 +2149,7 @@ Item {
                             sourceComponent: entry.kind === "text" ? textEditor : entry.kind === "color" ? colorEditor : entry.kind === "font" ? fontEditor
                                            : entry.kind === "file" ? fileEditor
                                            : entry.kind === "noiseProfile" ? noiseProfileEditor
+                                           : entry.kind === "gradient" ? gradientEditor
                                            : entry.kind === "curve" ? curveEditor : choiceEditor
                             onLoaded: { item.entry = Qt.binding(() => parent.entry); item.clipId = block.clipId; item.effectIndex = Qt.binding(() => block.fx.index) }
                         }
@@ -2997,6 +2998,157 @@ Item {
                 background: Rectangle { color: Style.field; border.color: parent.activeFocus ? Style.accent : Style.fieldBorder; radius: Style.radius }
                 onEditingFinished: timeline.setString(parent.parent.clipId, parent.parent.effectIndex, parent.parent.entry.key || "text", text)
                 Keys.onEscapePressed: focus = false
+            }
+        }
+    }
+    // A graphic's gradient (Premiere 25's gradient editor): a bar with its
+    // stops; click a stop to pick it, drag to move it, click the bar to add
+    // one, and set the picked stop's color, opacity and location below.
+    Component {
+        id: gradientEditor
+        Column {
+            id: gradRoot
+            objectName: "ecGradient"
+            property var entry
+            property int clipId
+            property int effectIndex
+            spacing: 4
+            // The layer's Fill and Gradient End colors start it off.
+            readonly property var fx: (timeline.clip(clipId).effects || [])[effectIndex] || ({})
+            function str(key, fallback) { const s = (fx.strings || []).find(s => s.key === key); return s ? s.value : fallback }
+            function argb(c) {
+                const q = Qt.color(c), h = (v) => ("0" + Math.round(v * 255).toString(16)).slice(-2)
+                return "#" + h(q.a) + h(q.r) + h(q.g) + h(q.b)
+            }
+            function parse(text) {
+                const out = []
+                for (const part of (text || "").split(";")) {
+                    const i = part.indexOf(":")
+                    if (i > 0 && !isNaN(parseFloat(part.slice(0, i))))
+                        out.push({ at: Math.max(0, Math.min(1, parseFloat(part.slice(0, i)))), color: part.slice(i + 1).trim() })
+                }
+                if (out.length < 2)
+                    return [{ at: 0, color: argb(str("color", "#ffffff")) }, { at: 1, color: argb(str("color2", "#000000")) }]
+                return out.sort((a, b) => a.at - b.at)
+            }
+            property var stops: parse(entry ? entry.value : "")
+            onEntryChanged: stops = parse(entry ? entry.value : "")
+            property int picked: 0
+            function commit(list) {
+                const sorted = list.slice().sort((a, b) => a.at - b.at)
+                timeline.setString(clipId, effectIndex, "gradientStops", sorted.map(s => (Math.round(s.at * 1000) / 1000) + ":" + s.color).join(";"))
+            }
+            function change(i, what) {
+                const list = stops.map(s => Object.assign({}, s))
+                Object.assign(list[i], what)
+                commit(list)
+            }
+            function addAt(at) {
+                // The color the bar already has there.
+                let a = stops[0], b = stops[stops.length - 1]
+                for (let i = 0; i + 1 < stops.length; ++i)
+                    if (at >= stops[i].at && at <= stops[i + 1].at) { a = stops[i]; b = stops[i + 1] }
+                const t = b.at > a.at ? (at - a.at) / (b.at - a.at) : 0
+                const ca = Qt.color(a.color), cb = Qt.color(b.color)
+                const color = argb(Qt.rgba(ca.r + (cb.r - ca.r) * t, ca.g + (cb.g - ca.g) * t, ca.b + (cb.b - ca.b) * t, ca.a + (cb.a - ca.a) * t))
+                const list = stops.concat([{ at: at, color: color }]).sort((x, y) => x.at - y.at)
+                picked = list.findIndex(s => s.at === at && s.color === color)
+                commit(list)
+            }
+            Item {
+                width: parent.width
+                height: 26
+                Canvas {
+                    id: bar
+                    objectName: "ecGradientBar"
+                    width: parent.width
+                    height: 14
+                    onWidthChanged: requestPaint()
+                    Connections { target: gradRoot; function onStopsChanged() { bar.requestPaint() } }
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        // A checkerboard under it, so opacity shows.
+                        for (let x = 0; x < width; x += 7)
+                            for (let y = 0; y < height; y += 7) {
+                                ctx.fillStyle = ((x + y) / 7) % 2 ? "#9a9a9a" : "#d0d0d0"
+                                ctx.fillRect(x, y, 7, 7)
+                            }
+                        const g = ctx.createLinearGradient(0, 0, width, 0)
+                        for (const s of gradRoot.stops)
+                            g.addColorStop(s.at, Qt.color(s.color))
+                        ctx.fillStyle = g
+                        ctx.fillRect(0, 0, width, height)
+                    }
+                    MouseArea { anchors.fill: parent; onClicked: (mouse) => gradRoot.addAt(Math.max(0, Math.min(1, mouse.x / width))) }
+                }
+                Repeater {
+                    model: gradRoot.stops.length
+                    Rectangle {
+                        id: stopMark
+                        required property int index
+                        objectName: "ecGradientStop" + index
+                        readonly property var stop: gradRoot.stops[index] || ({ at: 0, color: "#ffffffff" })
+                        x: stop.at * bar.width - width / 2
+                        y: 14
+                        width: 10
+                        height: 12
+                        radius: 2
+                        color: Qt.color(stop.color)
+                        border.width: gradRoot.picked === index ? 2 : 1
+                        border.color: gradRoot.picked === index ? Style.accent : "#7a7a7a"
+                        MouseArea {
+                            anchors.fill: parent
+                            property real pressX: 0
+                            property real startAt: 0
+                            property bool moved: false
+                            onPressed: (mouse) => { gradRoot.picked = stopMark.index; pressX = mapToItem(bar, mouse.x, 0).x; startAt = stopMark.stop.at; moved = false }
+                            // The mark follows the pointer; the stop changes once, on release.
+                            onPositionChanged: (mouse) => {
+                                const at = Math.max(0, Math.min(1, startAt + (mapToItem(bar, mouse.x, 0).x - pressX) / Math.max(1, bar.width)))
+                                stopMark.x = at * bar.width - stopMark.width / 2
+                                moved = true
+                            }
+                            onReleased: (mouse) => {
+                                if (moved)
+                                    gradRoot.change(stopMark.index, { at: Math.max(0, Math.min(1, (stopMark.x + stopMark.width / 2) / Math.max(1, bar.width))) })
+                            }
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                width: parent.width
+                spacing: 6
+                readonly property var stop: gradRoot.stops[Math.min(gradRoot.picked, gradRoot.stops.length - 1)] || ({ at: 0, color: "#ffffffff" })
+                readonly property int at: Math.min(gradRoot.picked, gradRoot.stops.length - 1)
+                ColorSwatch {
+                    objectName: "ecGradientColor"
+                    value: { const c = Qt.color(parent.stop.color); return Qt.rgba(c.r, c.g, c.b, 1) }
+                    onEdited: (v) => { const c = Qt.color(v), a = Qt.color(parent.stop.color).a; gradRoot.change(parent.at, { color: gradRoot.argb(Qt.rgba(c.r, c.g, c.b, a)) }) }
+                }
+                HotNumber {
+                    objectName: "ecGradientOpacity"
+                    Layout.preferredWidth: 56
+                    value: Math.round(Qt.color(parent.stop.color).a * 100)
+                    from: 0; to: 100; decimals: 0; suffix: " %"
+                    onEdited: (v) => { const c = Qt.color(parent.stop.color); gradRoot.change(parent.at, { color: gradRoot.argb(Qt.rgba(c.r, c.g, c.b, v / 100)) }) }
+                }
+                HotNumber {
+                    objectName: "ecGradientLocation"
+                    Layout.preferredWidth: 56
+                    value: Math.round(parent.stop.at * 100)
+                    from: 0; to: 100; decimals: 0; suffix: " %"
+                    onEdited: (v) => gradRoot.change(parent.at, { at: v / 100 })
+                }
+                IconButton {
+                    objectName: "ecGradientRemove"
+                    icon: "trash"; iconSize: 12
+                    enabled: gradRoot.stops.length > 2
+                    tip: qsTr("Delete Stop")
+                    onClicked: { const list = gradRoot.stops.filter((s, i) => i !== parent.at); gradRoot.picked = 0; gradRoot.commit(list) }
+                }
+                Item { Layout.fillWidth: true }
             }
         }
     }
