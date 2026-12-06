@@ -115,13 +115,13 @@ The modern GPU effects Premiere added from 25.5 to 27.0 (most built with Film Im
 
 - [x] 70. **3D Rotate** effect: full 3D rotation of the clip — done: 3D Rotate: X, Y, Z rotation, perspective, Show Back (a true projective warp)
 - [x] 71. **Spin** effect: continuous rotation — done: Spin (the Spin behavior, now in Transform)
-- [ ] 72. **Spacer** effect: deliberate spacing between elements
+- [x] 72. **Spacer** effect: deliberate spacing between elements — done: Video Effects > Transform > Spacer lays a graphic's text and shape layers out in a column or a row with an even Spacing between their boxes, aligned at start, center or end; the group keeps its center, keyframed moves are carried along, pinned layers keep their pins (it acts on a graphic's layers; on a plain clip there is nothing to space)
 - [x] 73. **Shrink** effect: animate the element smaller over time — done: Shrink, Move, Grow, Wiggle, Camera Shake in Transform: timed blocks like the behaviors, eased, seeded smooth noise, Camera Shake zooms to hide edges
 - [x] 74. **Move** effect: smooth motion across the frame — done: Shrink, Move, Grow, Wiggle, Camera Shake in Transform: timed blocks like the behaviors, eased, seeded smooth noise, Camera Shake zooms to hide edges
 - [x] 75. **Grow** effect: animate the element larger — done: Shrink, Move, Grow, Wiggle, Camera Shake in Transform: timed blocks like the behaviors, eased, seeded smooth noise, Camera Shake zooms to hide edges
 - [x] 76. **Wiggle** effect: random lively motion — done: Shrink, Move, Grow, Wiggle, Camera Shake in Transform: timed blocks like the behaviors, eased, seeded smooth noise, Camera Shake zooms to hide edges
 - [x] 77. **Camera Shake** effect: handheld shake on a locked shot — done: Shrink, Move, Grow, Wiggle, Camera Shake in Transform: timed blocks like the behaviors, eased, seeded smooth noise, Camera Shake zooms to hide edges
-- [ ] 78. **Auto Align** effect: place titles or logos in the layout automatically
+- [x] 78. **Auto Align** effect: place titles or logos in the layout automatically — done: Video Effects > Transform > Auto Align moves the clip's content (a graphic's layer bounds, or the cropped, scaled picture) to one of nine positions with horizontal and vertical margins, both axes or one; follows Motion and the effects above it, so a title or logo stays put when its text or size changes
 - [~] 79. **Motion Tile** effect (27.0 rename of Clone To Transform): duplicate and animate copies with offset timing — partly: Motion Tile tiles the picture with tile size, mirror edges and phase shift; copies with offset timing are missing
 - [x] 80. **Rounded Crop** effect: crop with rounded corners — done: Rounded Crop: four edges, corner radius, feather
 - [x] 81. **Stroke** effect: outline text, shapes or footage — done: Stroke: width, Outside/Center/Inside, color, opacity, on the layer's alpha

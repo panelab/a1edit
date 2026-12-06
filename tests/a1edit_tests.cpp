@@ -17273,6 +17273,89 @@ private slots:
         QVERIFY(!timeline.groupLayers(id, {999}, "X"));
     }
 
+    // Spacer lays a graphic's layers out with even gaps; Auto Align puts
+    // a clip's content at a corner, edge or center, a margin in.
+    void spacerAndAutoAlign()
+    {
+        Effect a = effects::make("shape"), b = effects::make("shape"), spacer = effects::make("spacer");
+        a.params["width"].value = 200;
+        a.params["height"].value = 100;
+        b.params["width"].value = 300;
+        b.params["height"].value = 100;
+        b.params["x"].value = 500;
+        b.params["y"].value = 300;
+        b.params["x"].setKey(0, 500);
+        b.params["x"].setKey(10, 600);
+        auto shown = [](const QVector<Effect> &list, int i) { return Compositor::layerFrameRect(Compositor::pinLayers(list, 0, QSizeF(1920, 1080))[i], 0); };
+        // Down the group's middle, 24 px apart, the group's center kept.
+        QRectF ra = shown({a, b, spacer}, 0), rb = shown({a, b, spacer}, 1);
+        QVERIFY2(std::abs(rb.top() - ra.bottom() - 24) < 0.01, qPrintable(QString::number(rb.top() - ra.bottom())));
+        QVERIFY(std::abs(ra.center().x() - 275) < 0.01 && std::abs(rb.center().x() - 275) < 0.01);
+        QVERIFY(std::abs((ra.top() + rb.bottom()) / 2 - 150) < 0.01);
+        // Across, 10 px apart, tops lined up; keyframes move along.
+        spacer.params["direction"].value = 1;
+        spacer.params["gap"].value = 10;
+        spacer.params["align"].value = 0;
+        ra = shown({a, b, spacer}, 0);
+        rb = shown({a, b, spacer}, 1);
+        QVERIFY(std::abs(rb.left() - ra.right() - 10) < 0.01 && std::abs(ra.top() - rb.top()) < 0.01);
+        const Effect moved = Compositor::pinLayers({a, b, spacer}, 0, QSizeF(1920, 1080))[1];
+        QVERIFY(std::abs(moved.param("x", 10) - moved.param("x", 0) - 100) < 0.01);
+        // Off, the layers stay where they are.
+        spacer.enabled = false;
+        QCOMPARE(shown({a, b, spacer}, 1), Compositor::layerFrameRect(b, 0));
+
+        // Auto Align on a graphic: its text's box sits at the bottom
+        // center, 8% up from the frame's foot.
+        Timeline timeline;
+        const int title = timeline.addTitle(0, "Lower third", 60);
+        QVERIFY(timeline.addEffect({title}, "autoAlign"));
+        const TimelineState &state = timeline.state();
+        Compositor compositor(RenderOptions{false});
+        const QRectF box = Compositor::graphicBounds(state.find(title)->effects, 0, QSizeF(state.width, state.height));
+        QVERIFY(!box.isEmpty());
+        Layer layer = compositor.layers(state, 0, 1.0).layers.last();
+        QVERIFY2(std::abs(layer.center.y() + box.bottom() - state.height * 0.92) < 0.5, qPrintable(QString::number(layer.center.y())));
+        QVERIFY(std::abs(layer.center.x() + box.center().x() - state.width / 2.0) < 0.5);
+        // Top Left, after Motion's 50%: the scaled box at the margins.
+        TimelineState scaled = state;
+        scaled.find(title)->effect("motion")->params["scale"] = Param{50, {}};
+        scaled.find(title)->effect("autoAlign")->params["position"] = Param{0, {}};
+        layer = compositor.layers(scaled, 0, 1.0).layers.last();
+        QVERIFY2(std::abs(layer.center.x() + box.left() * 0.5 - state.width * 0.05) < 0.5, qPrintable(QString::number(layer.center.x())));
+        QVERIFY(std::abs(layer.center.y() + box.top() * 0.5 - state.height * 0.08) < 0.5);
+
+        // On a picture: a 30% matte in the bottom right corner.
+        TimelineState plain = TimelineState::makeDefault();
+        const int matte = plain.placeSynthetic("matte", 0, 0, -1, 10).first();
+        Clip *clip = plain.find(matte);
+        clip->effect("motion")->params["scale"] = Param{30, {}};
+        Effect align = effects::make("autoAlign");
+        align.params["position"].value = 8;
+        clip->effects.append(align);
+        layer = compositor.layers(plain, 0, 1.0).layers.last();
+        QVERIFY(std::abs(layer.center.x() - (plain.width * 0.95 - plain.width * 0.15)) < 0.5);
+        QVERIFY(std::abs(layer.center.y() - (plain.height * 0.92 - plain.height * 0.15)) < 0.5);
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < 100; ++i)
+                Compositor::graphicBounds(state.find(title)->effects, 0, QSizeF(state.width, state.height));
+            qInfo("graphic bounds: %.3f ms", timer.nsecsElapsed() / 1e8);
+            compositor.layers(scaled, 0, 1.0);
+            timer.restart();
+            for (int i = 0; i < 100; ++i)
+                compositor.layers(scaled, 0, 1.0);
+            qInfo("title frame with Auto Align, cached: %.3f ms", timer.nsecsElapsed() / 1e8);
+            scaled.find(title)->effects.removeLast();
+            compositor.layers(scaled, 0, 1.0);
+            timer.restart();
+            for (int i = 0; i < 100; ++i)
+                compositor.layers(scaled, 0, 1.0);
+            qInfo("title frame without, cached: %.3f ms", timer.nsecsElapsed() / 1e8);
+        }
+    }
+
     void responsiveDesignPosition()
     {
         Timeline timeline;
