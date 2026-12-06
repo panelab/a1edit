@@ -338,7 +338,7 @@ Item {
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: !parent.parent.info ? "" : (parent.parent.info.delta < 0 ? "−" : "+") + timeline.smpteTimecode(Math.abs(parent.parent.info.delta))
-                        color: parent.parent.info && parent.parent.info.delta !== 0 ? "#ffd75e" : "white"
+                        color: parent.parent.info && parent.parent.info.delta !== 0 ? Style.editDelta : "white"
                         font.pixelSize: Style.body + 1
                         font.weight: Font.DemiBold
                         font.features: { "tnum": 1 }
@@ -367,9 +367,17 @@ Item {
                     visible: view.zoom > 0 && content > viewLength + 1 && prefs.monitorScrollBars !== false
                     x: horizontal ? view.x : view.x + view.width - width
                     y: horizontal ? view.y + view.height - height : view.y
-                    width: horizontal ? view.width - 8 : 8
-                    height: horizontal ? 8 : view.height - 8
-                    color: Qt.rgba(0, 0, 0, 0.35)
+                    // 12 px to grab, the bar drawn 8 px at the edge.
+                    width: horizontal ? view.width - 12 : 12
+                    height: horizontal ? 12 : view.height - 12
+                    color: "transparent"
+                    Rectangle {
+                        x: bar.horizontal ? 0 : 4
+                        y: bar.horizontal ? 4 : 0
+                        width: bar.horizontal ? bar.width : 8
+                        height: bar.horizontal ? 8 : bar.height
+                        color: Qt.rgba(0, 0, 0, 0.35)
+                    }
                     z: 5
                     readonly property real track: horizontal ? width : height
                     readonly property real thumbLength: Math.max(20, track * viewLength / Math.max(1, content))
@@ -383,10 +391,10 @@ Item {
                         view.pan = horizontal ? Qt.point(edge - centred, view.pan.y) : Qt.point(view.pan.x, edge - centred)
                     }
                     Rectangle {
-                        x: bar.horizontal ? bar.thumbStart : 1
-                        y: bar.horizontal ? 1 : bar.thumbStart
-                        width: bar.horizontal ? bar.thumbLength : bar.width - 2
-                        height: bar.horizontal ? bar.height - 2 : bar.thumbLength
+                        x: bar.horizontal ? bar.thumbStart : 5
+                        y: bar.horizontal ? 5 : bar.thumbStart
+                        width: bar.horizontal ? bar.thumbLength : 6
+                        height: bar.horizontal ? 6 : bar.thumbLength
                         radius: 3
                         color: thumbMouse.pressed ? Qt.rgba(1, 1, 1, 0.7) : thumbMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.55) : Qt.rgba(1, 1, 1, 0.4)
                     }
@@ -463,7 +471,7 @@ Item {
                 width: srtLabel.implicitWidth + 10
                 height: srtLabel.implicitHeight + 4
                 radius: 3
-                color: srtStream.state === "streaming" ? "#d8332b" : Qt.rgba(0, 0, 0, 0.6)
+                color: srtStream.state === "streaming" ? Style.danger : Qt.rgba(0, 0, 0, 0.6)
                 Text {
                     id: srtLabel
                     anchors.centerIn: parent
@@ -488,12 +496,13 @@ Item {
                 x: view.x + view.width - width - 8
                 y: 8
                 width: 10; height: 10; radius: 5
-                border.color: "#000000"; border.width: 1
-                color: monitor.player.droppedFrames > 0 ? "#e8c23a" : "#43b649"
-                HoverHandler { id: droppedHover }
+                border.color: "black"; border.width: 1
+                color: monitor.player.droppedFrames > 0 ? Style.warning : Style.ok
+                // A 18 px target round the 10 px dot, and the tip says it resets.
+                HoverHandler { id: droppedHover; margin: 4 }
                 ToolTip.visible: droppedHover.hovered
-                ToolTip.text: qsTr("Dropped frames: %1   Playing at %2 fps").arg(monitor.player.droppedFrames).arg(monitor.player.measuredFps.toFixed(1))
-                TapHandler { onTapped: monitor.player.resetStats() }
+                ToolTip.text: qsTr("Dropped frames: %1   Playing at %2 fps (click to reset)").arg(monitor.player.droppedFrames).arg(monitor.player.measuredFps.toFixed(1))
+                TapHandler { margin: 4; onTapped: monitor.player.resetStats() }
             }
             // Lumetri heads-up display (Preferences > Color > Heads-up Display
             // Options): the control being changed, in a corner, for a moment.
@@ -666,7 +675,7 @@ Item {
                     pressAt = Qt.point(event.x, event.y)
                     startPan = view.pan
                     if (event.button === Qt.RightButton) {
-                        monitorMenu.popup()
+                        (monitorMenuLoader.active = true, monitorMenuLoader.item.menu.popup())
                         return
                     }
                     if (event.button === Qt.MiddleButton)
@@ -914,14 +923,16 @@ Item {
                 readonly property var cfg: prefs.overlaySettings || ({})
                 visible: prefs.monitorOverlays === true && !monitor.empty && (cfg.playback !== false || !monitor.player.playing)
                 opacity: (cfg.opacity || 70) / 100
+                // The position is read only by the kinds that show it, so a
+                // corner with the name, format or duration doesn't re-run on
+                // every playback frame.
                 function textFor(kind) {
                     const p = monitor.player
-                    const pos = p.position
                     switch (kind) {
-                    case "timecode": return p.timecode(pos)
+                    case "timecode": return p.timecode(p.position)
                     case "name": return monitor.isSource ? session.sourceName : (timeline.sequenceInfo(timeline.activeSequence).name || "")
                     case "duration": return p.timecode(Math.max(0, p.duration))
-                    case "frame": return String(pos)
+                    case "frame": return String(p.position)
                     case "inOut": {
                         const a = monitor.isSource ? session.sourceIn : timeline.inPoint, b = monitor.isSource ? session.sourceOut : timeline.outPoint
                         return (a >= 0 ? p.timecode(a) : "--") + " / " + (b >= 0 ? p.timecode(Math.max(0, b - 1)) : "--")
@@ -929,6 +940,7 @@ Item {
                     case "marker": {
                         if (monitor.isSource)
                             return ""
+                        const pos = p.position
                         const m = timeline.markers.find(m => pos >= m.frame && pos < m.frame + Math.max(1, m.duration))
                         return m ? m.name : ""
                     }
@@ -940,7 +952,7 @@ Item {
                     model: ["topLeft", "topRight", "bottomLeft", "bottomRight"]
                     Rectangle {
                         required property string modelData
-                        readonly property string value: { monitor.player.position; timeline.markers; return overlayText.textFor(overlayText.cfg[modelData] || "none") }
+                        readonly property string value: overlayText.textFor(overlayText.cfg[modelData] || "none")
                         objectName: "overlay_" + modelData
                         visible: value !== ""
                         x: modelData.endsWith("Left") ? 6 : overlayText.width - width - 6
@@ -954,8 +966,9 @@ Item {
                             anchors.centerIn: parent
                             text: parent.value
                             color: "white"
-                            font.pixelSize: overlayText.cfg.size || 14
-                            font.family: "monospace"
+                            font.pixelSize: overlayText.cfg.size || Style.body + 3
+                            font.family: Style.font
+                            font.features: { "tnum": 1 }
                         }
                     }
                 }
@@ -970,7 +983,9 @@ Item {
                 visible: monitor.isSource && media !== null && media.hasVideo === true && media.hasAudio === true
                 anchors { bottom: parent.bottom; bottomMargin: 6; horizontalCenter: parent.horizontalCenter }
                 spacing: 6
-                readonly property var media: monitor.isSource && session.sourcePath !== "" ? mediaPool.get(session.sourcePath) : null
+                // revision/offlineRevision: a probe that finishes later or a
+                // relink shows (get() itself doesn't notify).
+                readonly property var media: monitor.isSource && session.sourcePath !== "" ? (mediaPool.revision, mediaPool.offlineRevision, mediaPool.get(session.sourcePath)) : null
                 function dragItem(streams) {
                     // Read now, not from `media`: that's a snapshot from when
                     // the clip opened, so marks set since were missed.
@@ -980,7 +995,7 @@ Item {
                              inUs: m.inUs !== undefined ? m.inUs : -1, outUs: m.outUs !== undefined ? m.outUs : -1, streams: streams }
                 }
                 Repeater {
-                    model: [{ streams: 1, label: "▣", tip: qsTr("Drag Video Only") }, { streams: 2, label: "∿", tip: qsTr("Drag Audio Only") }]
+                    model: [{ streams: 1, icon: "film", tip: qsTr("Drag Video Only") }, { streams: 2, icon: "wave", tip: qsTr("Drag Audio Only") }]
                     Rectangle {
                         id: handle
                         required property var modelData
@@ -990,7 +1005,9 @@ Item {
                         radius: 3
                         color: handleArea.containsMouse ? Qt.rgba(1, 1, 1, 0.25) : Qt.rgba(0, 0, 0, 0.55)
                         border.color: Qt.rgba(1, 1, 1, 0.3)
-                        Text { anchors.centerIn: parent; text: handle.modelData.label; color: "white"; font.pixelSize: 12 }
+                        Accessible.role: Accessible.Button
+                        Accessible.name: handle.modelData.tip
+                        Icon { anchors.centerIn: parent; name: handle.modelData.icon; size: 14; color: "white" }
                         MouseArea {
                             id: handleArea
                             anchors.fill: parent
@@ -1027,18 +1044,20 @@ Item {
                 anchors.fill: parent
                 anchors.margins: 10
                 z: 5
-                readonly property var media: monitor.isSource && session.sourcePath !== "" ? mediaPool.get(session.sourcePath) : null
+                // revision/offlineRevision: a probe that finishes later or a
+                // relink shows (get() itself doesn't notify).
+                readonly property var media: monitor.isSource && session.sourcePath !== "" ? (mediaPool.revision, mediaPool.offlineRevision, mediaPool.get(session.sourcePath)) : null
                 // A sound file always; a clip with picture too when Display Mode
                 // is Audio Waveform, as Premiere's Source Monitor offers.
                 objectName: "sourceWave"
                 visible: media !== null && media.hasAudio === true && (media.hasVideo === false || monitor.displayMode === "audioWaveform")
-                Rectangle { anchors.fill: parent; color: "#101410" }
+                Rectangle { anchors.fill: parent; color: Style.waveBack }
                 Waveform {
                     anchors.fill: parent
                     path: sourceWave.visible ? session.sourcePath : ""
                     startUs: 0
                     endUs: sourceWave.media ? sourceWave.media.durationUs : 1
-                    color: "#3fbf73"
+                    color: Style.waveTrace
                 }
                 // Show iXML metadata: the file's channel names, top left.
                 Text {
@@ -1048,7 +1067,7 @@ Item {
                     readonly property var names: sourceWave.visible && prefs.mediaShowIxml ? mediaMeta.channelNames(session.sourcePath) : []
                     visible: names.length > 0
                     text: names.map((n, i) => (i + 1) + ": " + n).join("   ")
-                    color: "#cfe8d8"
+                    color: Style.waveText
                     font.pixelSize: Style.small
                 }
                 Rectangle {
@@ -1080,7 +1099,7 @@ Item {
                 anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
                 width: parent.width / 2
                 z: 54
-                color: "#0b0b0b"
+                color: Style.monitorBack
                 Image {
                     anchors.fill: parent
                     anchors.margins: 4
@@ -1121,7 +1140,7 @@ Item {
                 anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
                 width: parent.width / 2
                 z: 55
-                color: "#0b0b0b"
+                color: Style.monitorBack
                 property int clipId: 0
                 property var angles: []
                 property int active: 0
@@ -1152,7 +1171,7 @@ Item {
                             height: width * 9 / 16
                             color: "black"
                             border.width: 2
-                            border.color: modelData.angle === multicamView.active ? (program.playing ? "#e0362d" : "#e8c341") : "#333"
+                            border.color: modelData.angle === multicamView.active ? (program.playing ? Style.live : Style.picked) : Style.line
                             Image {
                                 anchors.fill: parent
                                 anchors.margins: 2
@@ -1210,7 +1229,7 @@ Item {
                 anchors.fill: parent
                 z: 60
                 visible: Ui.trimMode && !monitor.isSource
-                color: "#0b0b0b"
+                color: Style.monitorBack
                 property var point: ({})
                 property bool looping: false
                 property real loopCenter: 0
@@ -1266,7 +1285,13 @@ Item {
                     else if (looping) stopLoop()
                 }
                 Connections { target: timeline; function onChanged() { if (trimView.visible) trimView.refresh() } }
-                Connections { target: program; function onPositionChanged() { if (trimView.visible) trimView.refresh() } }
+                // Not on every frame of the loop playback: the edit point
+                // doesn't move while playing; once it stops, it is read again.
+                Connections {
+                    target: program
+                    function onPositionChanged() { if (trimView.visible && !program.playing) trimView.refresh() }
+                    function onPlayingChanged() { if (trimView.visible && !program.playing) trimView.refresh() }
+                }
                 function frameUrl(clip, last) {
                     if (!clip.path || clip.kind !== "media")
                         return ""
@@ -1290,7 +1315,7 @@ Item {
                                 Layout.fillHeight: true
                                 color: "black"
                                 border.width: Ui.trimKind === modelData.kind || Ui.trimKind === "roll" ? 2 : 1
-                                border.color: Ui.trimKind === modelData.kind ? "#e8c341" : Ui.trimKind === "roll" ? Style.accent : Style.line
+                                border.color: Ui.trimKind === modelData.kind ? Style.picked : Ui.trimKind === "roll" ? Style.accent : Style.line
                                 Image {
                                     anchors.fill: parent
                                     anchors.margins: 2
@@ -1320,7 +1345,7 @@ Item {
                                     readonly property real shift: parent.modelData.kind === "out" ? trimView.outShift : trimView.inShift
                                     text: (parent.modelData.kind === "out" ? qsTr("Out Shift: ") : qsTr("In Shift: "))
                                           + (shift < 0 ? "-" : "+") + timeline.timecode(Math.abs(Math.round(shift)))
-                                    color: shift !== 0 ? "#e8c341" : Style.textDim
+                                    color: shift !== 0 ? Style.picked : Style.textDim
                                     style: Text.Outline
                                     styleColor: "black"
                                     font.pixelSize: Style.small
@@ -1880,8 +1905,8 @@ Item {
                         width: modelData.w * editDrop.width - 4
                         height: modelData.h * editDrop.height - 4
                         radius: 4
-                        color: hot ? Qt.alpha(Style.accent, 0.6) : Qt.alpha("#0d1c33", 0.78)
-                        border.color: hot ? "white" : Qt.alpha(Style.accent, 0.8)
+                        color: hot ? Qt.alpha(Style.accent, 0.6) : Qt.alpha(Qt.darker(Style.panel, 1.6), 0.78)
+                        border.color: hot ? Style.strong : Qt.alpha(Style.accent, 0.8)
                         border.width: hot ? 2 : 1
                         // The source frame in the Overwrite zone.
                         Image {
@@ -1977,7 +2002,7 @@ Item {
                             width: parent.width * Math.max(0, Math.min(1, (db + 60) / 60))
                             height: parent.height
                             radius: 2
-                            color: db > -1 ? "#e0483e" : db > -9 ? "#e6b13a" : "#4cc26b"
+                            color: db > -1 ? Style.danger : db > -9 ? Style.warning : Style.ok
                         }
                     }
                 }
@@ -1993,7 +2018,7 @@ Item {
                 // The Source Monitor's own rulers, guides and grid, on the
                 // clip's frame, its guides kept per clip.
                 prefix: monitor.isSource ? "source" : "program"
-                readonly property var sourceMedia: monitor.isSource && session.sourcePath !== "" ? mediaPool.get(session.sourcePath) : null
+                readonly property var sourceMedia: monitor.isSource && session.sourcePath !== "" ? (mediaPool.revision, mediaPool.offlineRevision, mediaPool.get(session.sourcePath)) : null
                 frameWidth: monitor.isSource ? (sourceMedia && sourceMedia.mediaWidth > 0 ? sourceMedia.mediaWidth : timeline.frameWidth) : timeline.frameWidth
                 frameHeight: monitor.isSource ? (sourceMedia && sourceMedia.mediaHeight > 0 ? sourceMedia.mediaHeight : timeline.frameHeight) : timeline.frameHeight
                 storeKey: monitor.isSource ? "guides:source:" + session.sourcePath : "guides:" + timeline.activeSequence
@@ -3582,19 +3607,19 @@ Item {
         Item {
             id: waveStrip
             objectName: "sourceWaveStrip"
-            readonly property var media: monitor.isSource && session.sourcePath !== "" && !session.sourcePath.startsWith("sequence://") ? mediaPool.get(session.sourcePath) : null
+            readonly property var media: monitor.isSource && session.sourcePath !== "" && !session.sourcePath.startsWith("sequence://") ? (mediaPool.revision, mediaPool.offlineRevision, mediaPool.get(session.sourcePath)) : null
             visible: monitor.isSource && prefs.monitorWaveStrip === true && media !== null && media.hasAudio === true && media.hasVideo === true
                      && monitor.displayMode !== "audioWaveform"
             Layout.fillWidth: true
             Layout.preferredHeight: visible ? Math.max(36, Math.min(90, monitor.height * 0.16)) : 0
-            Rectangle { anchors.fill: parent; color: "#101410"; radius: 2 }
+            Rectangle { anchors.fill: parent; color: Style.waveBack; radius: 2 }
             Waveform {
                 anchors.fill: parent
                 anchors.margins: 2
                 path: waveStrip.visible ? session.sourcePath : ""
                 startUs: 0
                 endUs: waveStrip.media ? waveStrip.media.durationUs : 1
-                color: "#3fbf73"
+                color: Style.waveTrace
             }
             Rectangle {
                 visible: session.sourceIn >= 0 || session.sourceOut >= 0
@@ -3626,7 +3651,7 @@ Item {
                 player: monitor.player
                 shown: monitor.timeText(monitor.player.position)
                 font.family: Style.font
-                font.pixelSize: 15
+                font.pixelSize: Style.body + 4
                 renderType: Text.NativeRendering
                 // The source counts from its own start timecode at its own rate.
                 parse: (input) => {
@@ -3716,7 +3741,7 @@ Item {
                 }
                 color: Style.text
                 font.family: Style.font
-                font.pixelSize: 15
+                font.pixelSize: Style.body + 4
                 font.features: { "tnum": 1 }
                 renderType: Text.NativeRendering
             }
@@ -3765,195 +3790,206 @@ Item {
         MonitorTransport { id: transportRow; objectName: "transportRow"; Layout.fillWidth: true; host: monitor; visible: prefs["monitorTransport_" + monitor.role] !== false }
     }
 
-    PMenu {
-        id: monitorMenu
-        // Source: the recent clips, then Close and Close All.
-        Repeater {
-            model: monitor.isSource ? Ui.recentSources : []
-            PMenuItem {
-                required property string modelData
-                text: modelData.startsWith("sequence://") ? modelData.substring(11) : modelData.substring(modelData.lastIndexOf("/") + 1)
-                checkable: true
-                checked: session.sourcePath === modelData
-                onTriggered: session.loadSource(modelData)
-            }
-        }
-        PMenuItem {
-            objectName: "sourceClose"
-            visible: monitor.isSource; height: visible ? implicitHeight : 0
-            enabled: session.sourcePath !== ""
-            text: qsTr("Close")
-            onTriggered: monitor.closeSource()
-        }
-        PMenuItem {
-            objectName: "sourceCloseAll"
-            visible: monitor.isSource; height: visible ? implicitHeight : 0
-            enabled: Ui.recentSources.length > 0
-            text: qsTr("Close All")
-            onTriggered: monitor.closeAllSources()
-        }
-        PMenuSeparator { visible: monitor.isSource; height: visible ? implicitHeight : 0 }
-        PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "multicam.view"; checkable: true; checked: Ui.multicamView }
-        PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.comparison"; checkable: true; checked: Ui.comparisonView }
+    // Built on the first right-click (about 70 rows, 8 submenus with live
+    // checks on prefs and the player, for both monitors at launch).
+    Loader {
+        id: monitorMenuLoader
+        active: false
+        sourceComponent: Component {
+            Item {
+                readonly property alias menu: monitorMenu
         PMenu {
-            title: qsTr("Display Mode")
+            id: monitorMenu
+            // Source: the recent clips, then Close and Close All.
             Repeater {
-                model: monitor.displayModes
-                PMenuItem {
-                    required property var modelData
-                    text: modelData[1]
-                    checkable: true
-                    checked: monitor.displayMode === modelData[0]
-                    onTriggered: monitor.displayMode = modelData[0]
-                }
-            }
-        }
-        // Premiere 26's mask overlay: how a picked mask shows over the
-        // picture besides its outline.
-        PMenu {
-            title: qsTr("Mask Overlay")
-            enabled: !monitor.isSource
-            Repeater {
-                model: [["outline", qsTr("Outline Only")], ["fill", qsTr("Tint Inside")], ["dim", qsTr("Darken Outside")]]
-                PMenuItem {
-                    required property var modelData
-                    objectName: "maskOverlay_" + modelData[0]
-                    text: modelData[1]
-                    checkable: true
-                    checked: (prefs.maskOverlayMode || "outline") === modelData[0]
-                    onTriggered: { prefs.set("maskOverlayMode", modelData[0]); canvas.requestPaint() }
-                }
-            }
-        }
-        PMenu {
-            title: qsTr("Playback Resolution")
-            Repeater {
-                model: monitor.playbackResolutions
-                PMenuItem {
-                    required property int modelData
-                    text: monitor.resolutionName(modelData)
-                    checkable: true
-                    checked: monitor.player.resolution === modelData
-                    onTriggered: monitor.player.resolution = modelData
-                }
-            }
-        }
-        PMenu {
-            title: qsTr("Paused Resolution")
-            Repeater {
-                model: monitor.resolutions
-                PMenuItem {
-                    required property int modelData
-                    text: monitor.resolutionName(modelData)
-                    checkable: true
-                    checked: monitor.player.pausedResolution === modelData
-                    onTriggered: monitor.player.pausedResolution = modelData
-                }
-            }
-        }
-        PMenuItem { text: qsTr("High Quality Playback"); checkable: true; checked: monitor.player.highQuality; onTriggered: monitor.player.highQuality = checked }
-        PMenu {
-            title: qsTr("Magnification")
-            Repeater {
-                model: monitor.zoomLevels
-                PMenuItem {
-                    required property real modelData
-                    text: modelData === 0 ? qsTr("Fit") : Math.round(modelData * 100) + "%"
-                    checkable: true
-                    checked: view.zoom === modelData
-                    onTriggered: monitor.setZoom(modelData)
-                }
-            }
-        }
-        PMenuItem { text: qsTr("Show Transparency Grid"); checkable: true; checked: monitor.transparencyGrid; onTriggered: monitor.transparencyGrid = checked }
-        PMenuItem { objectName: "showScrollBars"; text: qsTr("Show Scroll Bars"); checkable: true; checked: prefs.monitorScrollBars !== false; onTriggered: prefs.set("monitorScrollBars", checked) }
-        PMenuItem { objectName: "editOverlay"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Timecode Overlay During Edit"); checkable: true; checked: prefs.monitorEditOverlay !== false; onTriggered: prefs.set("monitorEditOverlay", checked) }
-        PMenuItem { objectName: "showMarkers"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Markers"); checkable: true; checked: prefs["monitorShowMarkers_" + monitor.role] !== false; onTriggered: prefs.set("monitorShowMarkers_" + monitor.role, checked) }
-        PMenuItem { objectName: "waveStripToggle"; visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Audio Waveform with Video"); checkable: true; checked: prefs.monitorWaveStrip === true; onTriggered: prefs.set("monitorWaveStrip", checked) }
-        PMenuItem { objectName: "monitorAudioUnits"; text: qsTr("Show Audio Time Units"); checkable: true; checked: monitor.audioUnits; onTriggered: prefs.set("monitorAudioUnits_" + monitor.role, checked) }
-        // Closed Captions Display: the sequence's captions over the Program picture.
-        // A submenu's `visible` opens it (Qt 6.9 crashes doing that while
-        // the window isn't set), so the Source monitor takes it out instead.
-        PMenu {
-            id: captionsDisplayMenu
-            title: qsTr("Closed Captions Display")
-            Component.onCompleted: if (monitor.isSource) Qt.callLater(() => monitorMenu.removeMenu(captionsDisplayMenu))
-            PMenuItem { objectName: "captionsDisplayEnable"; text: qsTr("Enable"); checkable: true; checked: timeline.showCaptions; onTriggered: timeline.showCaptions = checked }
-        }
-        PMenuItem { objectName: "rulerNumbers"; text: qsTr("Time Ruler Numbers"); checkable: true; checked: prefs["monitorRulerNumbers_" + monitor.role] === true; onTriggered: prefs.set("monitorRulerNumbers_" + monitor.role, checked) }
-        PMenuItem { objectName: "showTransport"; text: qsTr("Show Transport Controls"); checkable: true; checked: transportRow.visible; onTriggered: prefs.set("monitorTransport_" + monitor.role, checked) }
-        PMenuItem { objectName: "beforeAfter"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Before/After Split"); checkable: true; checked: monitor.player.compare; onTriggered: { Ui.compareSource = ""; monitor.player.compareEffect = ({}); monitor.player.compare = checked } }
-        PMenuItem { objectName: "globalFxMute"; text: qsTr("Global FX Mute"); checkable: true; checked: monitor.player.fxMute; onTriggered: monitor.player.fxMute = checked }
-        PMenuItem { objectName: "colorSoloItem"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Solo Current Clip"); checkable: true; checked: prefs.colorSolo === true; onTriggered: prefs.set("colorSolo", checked) }
-        PMenuItem { objectName: "colorClipModeItem"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Clip Mode"); checkable: true; checked: prefs.colorClipMode === true; onTriggered: prefs.set("colorClipMode", checked) }
-        PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.colorComparison"; checkable: true; checked: monitor.player.compare && Ui.compareSource !== "" }
-        PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "markers.addColorReference" }
-        PMenu {
-            title: qsTr("VR Video")
-            PMenuItem { objectName: "vrEnable"; text: qsTr("Enable"); checkable: true; checked: monitor.vrView; onTriggered: monitor.vrView = checked }
-            PMenuItem { text: qsTr("Reset View"); enabled: monitor.vrView; onTriggered: { monitor.vrPan = 0; monitor.vrTilt = 0; monitor.vrFov = 90 } }
-        }
-        PMenu {
-            title: qsTr("Display Field")
-            Repeater {
-                model: [qsTr("Display First Field"), qsTr("Display Second Field"), qsTr("Display Both Fields")]
+                model: monitor.isSource ? Ui.recentSources : []
                 PMenuItem {
                     required property string modelData
-                    required property int index
-                    readonly property int field: index === 2 ? 0 : index + 1
-                    objectName: "displayField" + field
-                    text: modelData
+                    text: modelData.startsWith("sequence://") ? modelData.substring(11) : modelData.substring(modelData.lastIndexOf("/") + 1)
                     checkable: true
-                    checked: monitor.displayField === field
-                    onTriggered: monitor.displayField = field
+                    checked: session.sourcePath === modelData
+                    onTriggered: session.loadSource(modelData)
                 }
             }
+            PMenuItem {
+                objectName: "sourceClose"
+                visible: monitor.isSource; height: visible ? implicitHeight : 0
+                enabled: session.sourcePath !== ""
+                text: qsTr("Close")
+                onTriggered: monitor.closeSource()
+            }
+            PMenuItem {
+                objectName: "sourceCloseAll"
+                visible: monitor.isSource; height: visible ? implicitHeight : 0
+                enabled: Ui.recentSources.length > 0
+                text: qsTr("Close All")
+                onTriggered: monitor.closeAllSources()
+            }
+            PMenuSeparator { visible: monitor.isSource; height: visible ? implicitHeight : 0 }
+            PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "multicam.view"; checkable: true; checked: Ui.multicamView }
+            PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.comparison"; checkable: true; checked: Ui.comparisonView }
+            PMenu {
+                title: qsTr("Display Mode")
+                Repeater {
+                    model: monitor.displayModes
+                    PMenuItem {
+                        required property var modelData
+                        text: modelData[1]
+                        checkable: true
+                        checked: monitor.displayMode === modelData[0]
+                        onTriggered: monitor.displayMode = modelData[0]
+                    }
+                }
+            }
+            // Premiere 26's mask overlay: how a picked mask shows over the
+            // picture besides its outline.
+            PMenu {
+                title: qsTr("Mask Overlay")
+                enabled: !monitor.isSource
+                Repeater {
+                    model: [["outline", qsTr("Outline Only")], ["fill", qsTr("Tint Inside")], ["dim", qsTr("Darken Outside")]]
+                    PMenuItem {
+                        required property var modelData
+                        objectName: "maskOverlay_" + modelData[0]
+                        text: modelData[1]
+                        checkable: true
+                        checked: (prefs.maskOverlayMode || "outline") === modelData[0]
+                        onTriggered: { prefs.set("maskOverlayMode", modelData[0]); canvas.requestPaint() }
+                    }
+                }
+            }
+            PMenu {
+                title: qsTr("Playback Resolution")
+                Repeater {
+                    model: monitor.playbackResolutions
+                    PMenuItem {
+                        required property int modelData
+                        text: monitor.resolutionName(modelData)
+                        checkable: true
+                        checked: monitor.player.resolution === modelData
+                        onTriggered: monitor.player.resolution = modelData
+                    }
+                }
+            }
+            PMenu {
+                title: qsTr("Paused Resolution")
+                Repeater {
+                    model: monitor.resolutions
+                    PMenuItem {
+                        required property int modelData
+                        text: monitor.resolutionName(modelData)
+                        checkable: true
+                        checked: monitor.player.pausedResolution === modelData
+                        onTriggered: monitor.player.pausedResolution = modelData
+                    }
+                }
+            }
+            PMenuItem { text: qsTr("High Quality Playback"); checkable: true; checked: monitor.player.highQuality; onTriggered: monitor.player.highQuality = checked }
+            PMenu {
+                title: qsTr("Magnification")
+                Repeater {
+                    model: monitor.zoomLevels
+                    PMenuItem {
+                        required property real modelData
+                        text: modelData === 0 ? qsTr("Fit") : Math.round(modelData * 100) + "%"
+                        checkable: true
+                        checked: view.zoom === modelData
+                        onTriggered: monitor.setZoom(modelData)
+                    }
+                }
+            }
+            PMenuItem { text: qsTr("Show Transparency Grid"); checkable: true; checked: monitor.transparencyGrid; onTriggered: monitor.transparencyGrid = checked }
+            PMenuItem { objectName: "showScrollBars"; text: qsTr("Show Scroll Bars"); checkable: true; checked: prefs.monitorScrollBars !== false; onTriggered: prefs.set("monitorScrollBars", checked) }
+            PMenuItem { objectName: "editOverlay"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Timecode Overlay During Edit"); checkable: true; checked: prefs.monitorEditOverlay !== false; onTriggered: prefs.set("monitorEditOverlay", checked) }
+            PMenuItem { objectName: "showMarkers"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Markers"); checkable: true; checked: prefs["monitorShowMarkers_" + monitor.role] !== false; onTriggered: prefs.set("monitorShowMarkers_" + monitor.role, checked) }
+            PMenuItem { objectName: "waveStripToggle"; visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Audio Waveform with Video"); checkable: true; checked: prefs.monitorWaveStrip === true; onTriggered: prefs.set("monitorWaveStrip", checked) }
+            PMenuItem { objectName: "monitorAudioUnits"; text: qsTr("Show Audio Time Units"); checkable: true; checked: monitor.audioUnits; onTriggered: prefs.set("monitorAudioUnits_" + monitor.role, checked) }
+            // Closed Captions Display: the sequence's captions over the Program picture.
+            // A submenu's `visible` opens it (Qt 6.9 crashes doing that while
+            // the window isn't set), so the Source monitor takes it out instead.
+            PMenu {
+                id: captionsDisplayMenu
+                title: qsTr("Closed Captions Display")
+                Component.onCompleted: if (monitor.isSource) Qt.callLater(() => monitorMenu.removeMenu(captionsDisplayMenu))
+                PMenuItem { objectName: "captionsDisplayEnable"; text: qsTr("Enable"); checkable: true; checked: timeline.showCaptions; onTriggered: timeline.showCaptions = checked }
+            }
+            PMenuItem { objectName: "rulerNumbers"; text: qsTr("Time Ruler Numbers"); checkable: true; checked: prefs["monitorRulerNumbers_" + monitor.role] === true; onTriggered: prefs.set("monitorRulerNumbers_" + monitor.role, checked) }
+            PMenuItem { objectName: "showTransport"; text: qsTr("Show Transport Controls"); checkable: true; checked: transportRow.visible; onTriggered: prefs.set("monitorTransport_" + monitor.role, checked) }
+            PMenuItem { objectName: "beforeAfter"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Before/After Split"); checkable: true; checked: monitor.player.compare; onTriggered: { Ui.compareSource = ""; monitor.player.compareEffect = ({}); monitor.player.compare = checked } }
+            PMenuItem { objectName: "globalFxMute"; text: qsTr("Global FX Mute"); checkable: true; checked: monitor.player.fxMute; onTriggered: monitor.player.fxMute = checked }
+            PMenuItem { objectName: "colorSoloItem"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Solo Current Clip"); checkable: true; checked: prefs.colorSolo === true; onTriggered: prefs.set("colorSolo", checked) }
+            PMenuItem { objectName: "colorClipModeItem"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Clip Mode"); checkable: true; checked: prefs.colorClipMode === true; onTriggered: prefs.set("colorClipMode", checked) }
+            PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.colorComparison"; checkable: true; checked: monitor.player.compare && Ui.compareSource !== "" }
+            PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "markers.addColorReference" }
+            PMenu {
+                title: qsTr("VR Video")
+                PMenuItem { objectName: "vrEnable"; text: qsTr("Enable"); checkable: true; checked: monitor.vrView; onTriggered: monitor.vrView = checked }
+                PMenuItem { text: qsTr("Reset View"); enabled: monitor.vrView; onTriggered: { monitor.vrPan = 0; monitor.vrTilt = 0; monitor.vrFov = 90 } }
+            }
+            PMenu {
+                title: qsTr("Display Field")
+                Repeater {
+                    model: [qsTr("Display First Field"), qsTr("Display Second Field"), qsTr("Display Both Fields")]
+                    PMenuItem {
+                        required property string modelData
+                        required property int index
+                        readonly property int field: index === 2 ? 0 : index + 1
+                        objectName: "displayField" + field
+                        text: modelData
+                        checkable: true
+                        checked: monitor.displayField === field
+                        onTriggered: monitor.displayField = field
+                    }
+                }
+            }
+            PMenuSeparator {}
+            PMenuItem { text: qsTr("Loop"); checkable: true; checked: monitor.player.loop; onTriggered: monitor.player.loop = checked }
+            PMenuItem { text: qsTr("Show Dropped Frame Indicator"); checkable: true; checked: prefs.monitorDroppedFrames === true; onTriggered: prefs.set("monitorDroppedFrames", checked) }
+            PMenuItem {
+                objectName: "monitorSafeMargins"
+                text: qsTr("Safe Margins")
+                checkable: true
+                checked: monitor.isSource ? Ui.safeMarginsSource : Ui.safeMargins
+                onTriggered: { if (monitor.isSource) Ui.safeMarginsSource = checked; else Ui.safeMargins = checked }
+            }
+            PMenuItem {
+                objectName: "displayColorManagement"
+                text: qsTr("Display Color Management")
+                checkable: true
+                checked: prefs.colorDisplayManagement === true
+                onTriggered: prefs.set("colorDisplayManagement", checked)
+            }
+            PMenuItem { objectName: "overlaysToggle"; text: qsTr("Overlays"); checkable: true; checked: prefs.monitorOverlays === true; onTriggered: prefs.set("monitorOverlays", checked) }
+            PMenuItem { text: qsTr("Overlay Settings…"); onTriggered: overlaySettingsDialog.openDialog() }
+            PMenuItem { text: qsTr("Gang Source and Program"); checkable: true; checked: Ui.gangMonitors; onTriggered: Ui.gangMonitors = checked }
+            PMenuItem { objectName: "aspectCorrection"; text: qsTr("Aspect Ratio Correction"); checkable: true; checked: prefs.monitorAspectCorrection !== false; onTriggered: prefs.set("monitorAspectCorrection", checked) }
+            PMenuItem { text: qsTr("Toggle Proxies"); checkable: true; checked: monitor.player.useProxies; onTriggered: monitor.player.useProxies = checked }
+            PMenuSeparator { visible: !monitor.isSource; height: visible ? implicitHeight : 0 }
+            // The Source Monitor's own rulers, guides and grid.
+            PMenuSeparator { visible: monitor.isSource; height: visible ? implicitHeight : 0 }
+            PMenuItem { objectName: "sourceRulers"; visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Rulers"); checkable: true; checked: prefs.sourceRulers === true; onTriggered: prefs.set("sourceRulers", checked) }
+            PMenuItem { objectName: "sourceGuides"; visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Guides"); checkable: true; checked: prefs.sourceGuides === true; onTriggered: prefs.set("sourceGuides", checked) }
+            PMenuItem { objectName: "sourceGrid"; visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Grid"); checkable: true; checked: prefs.sourceGrid === true; onTriggered: prefs.set("sourceGrid", checked) }
+            PMenuItem { visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Clear Guides"); onTriggered: guideLayer.clearGuides() }
+            PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.rulers"; checkable: true; checked: prefs.programRulers === true }
+            PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.guides"; checkable: true; checked: prefs.programGuides === true }
+            PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.addGuide" }
+            PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.lockGuides"; checkable: true; checked: prefs.programGuidesLocked === true }
+            PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.clearGuides" }
+            PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.grid"; checkable: true; checked: prefs.programGrid === true }
+            PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.snapGuides"; checkable: true; checked: prefs.programSnapGuides === true }
+            // Snap Graphics: titles and shapes snap to the frame's edges and center
+            // and to each other as they're dragged in the Program Monitor.
+            PMenuItem { objectName: "snapGraphics"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Snap Graphics"); checkable: true; checked: prefs.programSnapGraphics !== false; onTriggered: prefs.set("programSnapGraphics", checked) }
+            PMenuSeparator {}
+            PMenuItem { text: qsTr("Button Editor…"); onTriggered: Ui.buttonEditorRequested(monitor.role) }
+            PMenuSeparator {}
+            PMenuItem { command: "file.exportFrame"; visible: !monitor.isSource }
+            PMenuItem { command: "markers.in" }
+            PMenuItem { command: "markers.out" }
+            PMenuItem { command: "markers.clearInOut" }
         }
-        PMenuSeparator {}
-        PMenuItem { text: qsTr("Loop"); checkable: true; checked: monitor.player.loop; onTriggered: monitor.player.loop = checked }
-        PMenuItem { text: qsTr("Show Dropped Frame Indicator"); checkable: true; checked: prefs.monitorDroppedFrames === true; onTriggered: prefs.set("monitorDroppedFrames", checked) }
-        PMenuItem {
-            objectName: "monitorSafeMargins"
-            text: qsTr("Safe Margins")
-            checkable: true
-            checked: monitor.isSource ? Ui.safeMarginsSource : Ui.safeMargins
-            onTriggered: { if (monitor.isSource) Ui.safeMarginsSource = checked; else Ui.safeMargins = checked }
+            }
         }
-        PMenuItem {
-            objectName: "displayColorManagement"
-            text: qsTr("Display Color Management")
-            checkable: true
-            checked: prefs.colorDisplayManagement === true
-            onTriggered: prefs.set("colorDisplayManagement", checked)
-        }
-        PMenuItem { objectName: "overlaysToggle"; text: qsTr("Overlays"); checkable: true; checked: prefs.monitorOverlays === true; onTriggered: prefs.set("monitorOverlays", checked) }
-        PMenuItem { text: qsTr("Overlay Settings…"); onTriggered: overlaySettingsDialog.openDialog() }
-        PMenuItem { text: qsTr("Gang Source and Program"); checkable: true; checked: Ui.gangMonitors; onTriggered: Ui.gangMonitors = checked }
-        PMenuItem { objectName: "aspectCorrection"; text: qsTr("Aspect Ratio Correction"); checkable: true; checked: prefs.monitorAspectCorrection !== false; onTriggered: prefs.set("monitorAspectCorrection", checked) }
-        PMenuItem { text: qsTr("Toggle Proxies"); checkable: true; checked: monitor.player.useProxies; onTriggered: monitor.player.useProxies = checked }
-        PMenuSeparator { visible: !monitor.isSource; height: visible ? implicitHeight : 0 }
-        // The Source Monitor's own rulers, guides and grid.
-        PMenuSeparator { visible: monitor.isSource; height: visible ? implicitHeight : 0 }
-        PMenuItem { objectName: "sourceRulers"; visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Rulers"); checkable: true; checked: prefs.sourceRulers === true; onTriggered: prefs.set("sourceRulers", checked) }
-        PMenuItem { objectName: "sourceGuides"; visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Guides"); checkable: true; checked: prefs.sourceGuides === true; onTriggered: prefs.set("sourceGuides", checked) }
-        PMenuItem { objectName: "sourceGrid"; visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Show Grid"); checkable: true; checked: prefs.sourceGrid === true; onTriggered: prefs.set("sourceGrid", checked) }
-        PMenuItem { visible: monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Clear Guides"); onTriggered: guideLayer.clearGuides() }
-        PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.rulers"; checkable: true; checked: prefs.programRulers === true }
-        PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.guides"; checkable: true; checked: prefs.programGuides === true }
-        PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.addGuide" }
-        PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.lockGuides"; checkable: true; checked: prefs.programGuidesLocked === true }
-        PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.clearGuides" }
-        PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.grid"; checkable: true; checked: prefs.programGrid === true }
-        PMenuItem { visible: !monitor.isSource; height: visible ? implicitHeight : 0; command: "view.snapGuides"; checkable: true; checked: prefs.programSnapGuides === true }
-        // Snap Graphics: titles and shapes snap to the frame's edges and center
-        // and to each other as they're dragged in the Program Monitor.
-        PMenuItem { objectName: "snapGraphics"; visible: !monitor.isSource; height: visible ? implicitHeight : 0; text: qsTr("Snap Graphics"); checkable: true; checked: prefs.programSnapGraphics !== false; onTriggered: prefs.set("programSnapGraphics", checked) }
-        PMenuSeparator {}
-        PMenuItem { text: qsTr("Button Editor…"); onTriggered: Ui.buttonEditorRequested(monitor.role) }
-        PMenuSeparator {}
-        PMenuItem { command: "file.exportFrame"; visible: !monitor.isSource }
-        PMenuItem { command: "markers.in" }
-        PMenuItem { command: "markers.out" }
-        PMenuItem { command: "markers.clearInOut" }
     }
 }

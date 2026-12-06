@@ -191,7 +191,7 @@ Item {
         id: body
         anchors.fill: parent
         radius: Math.min(3, theme.radius)
-        color: clipItem.offline ? (clipItem.selected ? "#d2463c" : "#b3322a")
+        color: clipItem.offline ? (clipItem.selected ? Style.offlineClipSelected : Style.offlineClip)
                : !clipItem.isVideo && clipItem.shownLabel < 0 && clipItem.kind === "media"
                ? (clipItem.selected ? Style.audioClipSelected : Style.audioClip)
                : clipItem.audioLook ? (clipItem.selected ? Qt.lighter(clipItem.baseColor, 1.12) : clipItem.baseColor)
@@ -401,7 +401,7 @@ Item {
                         width: syncText.implicitWidth + 6
                         height: 12
                         radius: 2
-                        color: "#c8322a"
+                        color: Style.syncBadge
                         Text {
                             id: syncText
                             anchors.centerIn: parent
@@ -431,7 +431,7 @@ Item {
                               + (Math.abs(clipItem.shownSpeed - 1) > 1e-6 || clipItem.reverse
                                  ? " [" + (clipItem.reverse ? "-" : "") + Math.round(clipItem.shownSpeed * 100) + "%]" : "")
                               + (clipItem.ixmlName !== "" ? " · " + clipItem.ixmlName : "")
-                        color: clipItem.audioLook ? "#101410" : "#f2f4f7"
+                        color: clipItem.audioLook ? Style.clipNameDark : Style.clipNameLight
                         font.pixelSize: Style.body
                         font.weight: Font.Medium
                 // Linked clips have their names underlined, as in Premiere.
@@ -496,7 +496,7 @@ Item {
                 // another fixed effect changed; purple: an effect applied;
                 // green: both. A red underline: the master clip has effects.
                 readonly property int lit: clipItem.fxState & 3
-                color: ["transparent", "#e3c249", "#a687d8", "#5fc46a"][lit]
+                color: ["transparent", Style.fxBadge[0], Style.fxBadge[1], Style.fxBadge[2]][lit]
                         border.color: clipItem.keyframed ? "white" : "transparent"
                         Text {
                             anchors.centerIn: parent
@@ -512,7 +512,7 @@ Item {
                     anchors.top: parent.bottom
                     width: parent.width
                     height: 2
-                    color: "#e0473d"
+                    color: Style.masterLine
                         }
                     }
                 }
@@ -561,7 +561,7 @@ Item {
                         width: Math.max(2, (modelData.to - modelData.from) * clipItem.width)
                         y: parent.height - 5
                         height: 4
-                        color: ["#e04f4f", "#4fb0e0", "#e0c34f", "#7ed05a", "#c45ae0", "#e08a4f", "#4fe0c0", "#e04fa6", "#8f8fe0", "#c0e04f"][modelData.color % 10]
+                        color: Style.duplicateColors[modelData.color % 10]
                     }
                 }
                 // Clip markers, on the media: a small flag at the top.
@@ -1173,7 +1173,7 @@ Item {
             width: parent.width
             height: 1
             y: Math.round((1 - rubber.level) * parent.height)
-            color: clipItem.isVideo ? "#e6fff5c8" : "#e6143c28"
+            color: clipItem.isVideo ? Style.rubberBandVideo : Style.rubberBandAudio
         }
         Loader {
             id: lineLoader
@@ -1187,7 +1187,7 @@ Item {
                 const ctx = getContext("2d")
                 ctx.reset()
                 // White over the clip, as Premiere draws its rubber bands.
-                ctx.strokeStyle = clipItem.isVideo ? "rgba(255,245,200,0.9)" : "rgba(255,255,255,0.9)"
+                ctx.strokeStyle = clipItem.isVideo ? Style.rubberBandVideo : Style.rubberBandAudioLine
                 ctx.lineWidth = 1
                 ctx.beginPath()
                 const k = rubber.keys
@@ -1609,7 +1609,11 @@ Item {
     component Edge: MouseArea {
         id: edge
         required property bool head
-        width: Math.max(3, Math.min(9, clipItem.width / 3))
+        // At least 6 px to grab: on a narrow clip the edge reaches out past
+        // it (into the gap or the neighbour), leaving the middle third to the
+        // body, as Premiere's do.
+        width: Math.max(6, Math.min(9, clipItem.width / 3))
+        readonly property real overhang: Math.max(0, width - clipItem.width / 3)
         height: parent.height
         enabled: Ui.tool === "select" || Ui.tool === "ripple" || Ui.tool === "roll" || Ui.tool === "rateStretch"
         hoverEnabled: true
@@ -1779,8 +1783,8 @@ Item {
         z: 6
         sourceComponent: Component {
             Item {
-                Edge { head: true; anchors.left: parent.left }
-                Edge { head: false; anchors.right: parent.right }
+                Edge { id: headEdge; head: true; anchors.left: parent.left; anchors.leftMargin: -headEdge.overhang }
+                Edge { id: tailEdge; head: false; anchors.right: parent.right; anchors.rightMargin: -tailEdge.overhang }
             }
         }
     }
