@@ -1,4 +1,5 @@
 #include "clipops.h"
+#include <QScopeGuard>
 #include "audiosync.h"
 #include "parallel.h"
 #include <QSet>
@@ -47,8 +48,20 @@ QList<int> toIds(const QVariantList &ids)
 }
 
 // The loudness envelope the syncs compare (audiosync.cpp).
+// The reference's envelopes, decoded once per Correct Drift run (each job
+// decoded the same two minutes of the reference again), per thread.
+thread_local QHash<QString, QVector<float>> *t_envelopes = nullptr;
+
 QVector<float> envelope(const QString &path, qint64 startUs, int hops = 12000)
 {
+    if (t_envelopes) {
+        const QString key = QStringLiteral("%1|%2|%3").arg(path).arg(startUs).arg(hops);
+        if (const auto it = t_envelopes->constFind(key); it != t_envelopes->constEnd())
+            return *it;
+        const QVector<float> made = audiosync::envelope(path, startUs, hops);
+        t_envelopes->insert(key, made);
+        return made;
+    }
     return audiosync::envelope(path, startUs, hops);
 }
 
@@ -271,6 +284,10 @@ int ClipOps::correctDrift(const QVariantList &ids)
     });
     watcher->setFuture(QtConcurrent::run([jobs, refPath = refSound->path, refStart = clipStartUs(now, *refSound)] {
         Result result;
+        // Envelopes kept for this run: the reference's are shared by every job.
+        QHash<QString, QVector<float>> envelopes;
+        t_envelopes = &envelopes;
+        const auto done = qScopeGuard([] { t_envelopes = nullptr; });
         const MediaInfo refInfo = MediaInfo::probe(refPath);
         for (const Job &job : jobs) {
             const MediaInfo info = MediaInfo::probe(job.path);
@@ -1121,17 +1138,32 @@ double ClipOps::peakOf(SequenceSet scene)
     it.value().masterVolume = 0;
     const TimelineState &root = it.value();
     const qint64 total = root.framesToSamples(root.duration());
-    Compositor compositor;
-    constexpr int block = 4800;
-    std::vector<float> buffer(block * 2);
+    if (total <= 0)
+        return -96;
+    // Ten-second parts side by side, as loudnessOf does, each with two
+    // seconds of warm-up so effects with memory sound as they do in a run.
+    const qint64 rate = root.sampleRate(), segment = rate * 10, preroll = rate * 2;
+    QVector<QPair<qint64, qint64>> parts;
+    for (qint64 from = 0; from < total; from += segment)
+        parts.append({from, std::min(total, from + segment)});
+    const QList<float> peaks = QtConcurrent::blockingMapped<QList<float>>(parts, [&scene, preroll](const QPair<qint64, qint64> &part) {
+        Compositor compositor;
+        constexpr int block = 4800;
+        std::vector<float> buffer(block * 2);
+        float peak = 0;
+        for (qint64 at = std::max<qint64>(0, part.first - preroll); at < part.second; at += block) {
+            const int n = int(qMin<qint64>(block, part.second - at));
+            std::fill(buffer.begin(), buffer.end(), 0.0f);
+            compositor.mixAudio(scene, at, n, buffer.data());
+            for (int i = 0; i < n; ++i)
+                if (at + i >= part.first)
+                    peak = qMax(peak, qMax(std::abs(buffer[size_t(i) * 2]), std::abs(buffer[size_t(i) * 2 + 1])));
+        }
+        return peak;
+    });
     float peak = 0;
-    for (qint64 at = 0; at < total; at += block) {
-        const int n = int(qMin<qint64>(block, total - at));
-        std::fill(buffer.begin(), buffer.end(), 0.0f);
-        compositor.mixAudio(scene, at, n, buffer.data());
-        for (int i = 0; i < n * 2; ++i)
-            peak = qMax(peak, std::abs(buffer[i]));
-    }
+    for (const float p : peaks)
+        peak = qMax(peak, p);
     return peak <= 1e-6f ? -96 : 20 * std::log10(peak);
 }
 
