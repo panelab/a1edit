@@ -1102,6 +1102,27 @@ PDialog {
                     }
                 }
 
+                // Content Credentials (C2PA): signed with c2patool after the
+                // file is written; the Output summary says whether they apply.
+                Section {
+                    title: qsTr("Content Credentials")
+                    Row2 { label: ""; Toggle { objectName: "exportContentCredentials"; key: "contentCredentials"; text: qsTr("Attach Content Credentials") } }
+                    Row2 { label: qsTr("Producer"); visible: !!dialog.opts.contentCredentials; Field { objectName: "exportCredentialsAuthor"; key: "credentialsAuthor"; placeholderText: qsTr("Your name (optional)") } }
+                    Row2 { label: qsTr("Certificate"); visible: !!dialog.opts.contentCredentials; Field { key: "credentialsCert"; placeholderText: qsTr("PEM certificate chain (empty: test certificate)") } }
+                    Row2 { label: qsTr("Private Key"); visible: !!dialog.opts.contentCredentials; Field { key: "credentialsKey"; placeholderText: qsTr("PEM private key") } }
+                    Text {
+                        objectName: "exportCredentialsNote"
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        color: Style.textDim
+                        font.pixelSize: Style.small
+                        renderType: Text.NativeRendering
+                        visible: !!dialog.opts.contentCredentials
+                        text: exporter.c2paAvailable
+                              ? qsTr("Without a certificate of your own the credentials are signed with c2patool's test certificate, which viewers show as untrusted.")
+                              : qsTr("Needs c2patool, the open-source C2PA tool, on the PATH or beside A1Edit.")
+                    }
+                }
                 Section {
                     title: qsTr("FTP")
                     switchKey: "ftp"

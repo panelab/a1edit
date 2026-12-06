@@ -3,6 +3,7 @@
 #include "compositor.h"
 #include "timelinestate.h"
 
+#include <QJsonObject>
 #include <QObject>
 #include <QVariantList>
 #include <atomic>
@@ -21,6 +22,7 @@ class Exporter : public QObject {
     Q_PROPERTY(QVariantList presets READ presets CONSTANT)
     Q_PROPERTY(QVariantList queue READ queue NOTIFY queueChanged)
     Q_PROPERTY(QVariantList userPresets READ userPresets NOTIFY userPresetsChanged)
+    Q_PROPERTY(bool c2paAvailable READ c2paAvailable CONSTANT) // c2patool found at start
     // Media Encoder's queue end actions: "none", "openFolder", "copy" (the
     // outputs to afterQueueFolder) or "shutdown".
     Q_PROPERTY(QString afterQueue READ afterQueue WRITE setAfterQueue NOTIFY afterQueueChanged)
@@ -154,6 +156,15 @@ public:
         // main mix, the full mix with them written as a second audio stream
         // flagged descriptive. Off: mixed in like any track.
         bool audioDescription = true;
+        // Content Credentials (C2PA), signed by c2patool when it's on the
+        // PATH or beside A1Edit: a manifest naming A1Edit (and the author,
+        // when given) as the maker. Without a certificate and key of the
+        // user's own, c2patool's built-in test certificate signs it, which
+        // viewers show as untrusted.
+        bool contentCredentials = false;
+        QString credentialsAuthor;
+        QString credentialsCert; // PEM certificate chain
+        QString credentialsKey;  // PEM private key
         // Destinations > FTP: the finished export sent to a server as well
         // (by curl). The password is kept out of saved presets.
         bool ftp = false;
@@ -254,6 +265,17 @@ public:
     Q_INVOKABLE QString encodeLogUrl() const;
     Q_INVOKABLE QStringList encodeLog(int lines = 200) const;
     Q_INVOKABLE void clearEncodeLog();
+    // Content Credentials: the c2patool found (empty: none), whether a
+    // format can carry them, the manifest written for an export, and the
+    // signing itself (the file at `path` replaced by the signed one).
+    static QString c2patool();
+    bool c2paAvailable() const { return !c2patool().isEmpty(); }
+    static bool credentialsFormat(const QString &extension);
+    static QJsonObject credentialsManifest(const Settings &settings, const QString &path);
+    static bool applyCredentials(const QString &path, const Settings &settings, QString *error);
+    // What c2patool reads back from a file (its JSON report), for tests and
+    // the Output summary.
+    static QJsonObject readCredentials(const QString &path);
     // What "shutdown" runs on this system.
     static QStringList shutdownCommand();
     QString afterQueue() const { return m_afterQueue; }

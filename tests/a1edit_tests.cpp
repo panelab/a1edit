@@ -2129,6 +2129,75 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QVERIFY(QColor(frame.layers[0].image.pixel(2, 2)).red() > 100);
     }
 
+    void exportContentCredentials()
+    {
+        // The manifest and the summary line need no tool.
+        Exporter::Settings s;
+        s.credentialsAuthor = "Sam Editor";
+        const QJsonObject manifest = Exporter::credentialsManifest(s, "/out/film.mp4");
+        QCOMPARE(manifest.value("title").toString(), QString("film.mp4"));
+        QCOMPARE(manifest.value("claim_generator_info").toArray().first().toObject().value("name").toString(), QString("A1Edit"));
+        QVERIFY(QJsonDocument(manifest).toJson().contains("Sam Editor"));
+        QVERIFY(!manifest.contains("private_key")); // no certificate: the tool's test signer
+        s.credentialsCert = "/k/cert.pem";
+        s.credentialsKey = "/k/key.pem";
+        QCOMPARE(Exporter::credentialsManifest(s, "/out/film.mp4").value("private_key").toString(), QString("/k/key.pem"));
+        QVERIFY(Exporter::credentialsFormat("MOV") && Exporter::credentialsFormat("mp4") && !Exporter::credentialsFormat("webm"));
+        Exporter exporter;
+        QVariantMap map{{"contentCredentials", true}};
+        QVERIFY(exporter.summary("h264", map, 10).contains("Content Credentials:"));
+        QVERIFY(!exporter.summary("h264", {}, 10).contains("Content Credentials"));
+
+        if (m_colors.isEmpty() || Exporter::c2patool().isEmpty())
+            QSKIP("no c2patool on the PATH");
+        QVERIFY(exporter.summary("h264", map, 10).endsWith("Content Credentials: Applied (test certificate)"));
+        const MediaInfo info = MediaInfo::probe(m_colors);
+        TimelineState state = TimelineState::makeDefault();
+        state.place(info, -1, -1, 0, 0, 3, false);
+        const QString out = m_media.filePath("credentials.mp4");
+        Exporter::Settings settings;
+        settings.contentCredentials = true;
+        settings.credentialsAuthor = "Sam Editor";
+        QString error;
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY2(Exporter::run(single(state), 0, state.duration(), out, "h264", [](double) { return true; }, &error, false, {}, nullptr, settings),
+                 qPrintable(error));
+        const qint64 signedMs = timer.elapsed();
+        const QJsonObject report = Exporter::readCredentials(out);
+        QCOMPARE(report.value("validation_state").toString(), QString("Valid"));
+        // The only complaint: the test certificate isn't a trusted one.
+        for (const QJsonValue &f : report.value("validation_results").toObject().value("activeManifest").toObject().value("failure").toArray())
+            QCOMPARE(f.toObject().value("code").toString(), QString("signingCredential.untrusted"));
+        const QByteArray text = QJsonDocument(report).toJson();
+        QVERIFY(text.contains("A1Edit") && text.contains("c2pa.created") && text.contains("Sam Editor"));
+        QVERIFY(MediaInfo::probe(out).hasVideo); // still plays
+        // Half a key pair is refused before anything is written.
+        settings.credentialsCert = "/nowhere/cert.pem";
+        QVERIFY(!Exporter::run(single(state), 0, state.duration(), out, "h264", [](double) { return true; }, &error, false, {}, nullptr, settings));
+        QVERIFY(error.contains("private key"));
+        // A format that can't carry them says so.
+        settings.credentialsCert.clear();
+        QVERIFY(!Exporter::run(single(state), 0, state.duration(), m_media.filePath("credentials.webm"), "vp9", [](double) { return true; }, &error,
+                               false, {}, nullptr, settings));
+        QVERIFY(error.contains(".webm"));
+
+        // Kept through the queue.
+        exporter.setScene(single(state));
+        const QString queued = m_media.filePath("credentials-queued.mov");
+        exporter.enqueue(queued, "prores", false, {{"contentCredentials", true}}, "Queued");
+        QSignalSpy finished(&exporter, &Exporter::finished);
+        exporter.startQueue();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.size() == 1, 60'000);
+        QVERIFY2(finished.first().value(0).toBool(), qPrintable(finished.first().value(2).toString()));
+        QCOMPARE(Exporter::readCredentials(queued).value("validation_state").toString(), QString("Valid"));
+        timer.restart();
+        settings.contentCredentials = false;
+        QVERIFY(Exporter::run(single(state), 0, state.duration(), out, "h264", [](double) { return true; }, &error, false, {}, nullptr, settings));
+        qInfo("1 s export: %lld ms signed, %lld ms without", signedMs, timer.elapsed());
+        QVERIFY(Exporter::readCredentials(out).isEmpty() || !Exporter::readCredentials(out).contains("active_manifest"));
+    }
+
     void exportsAudioDescriptionStream()
     {
         if (m_colors.isEmpty())

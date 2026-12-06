@@ -1137,14 +1137,14 @@ Export overlay details, Content Credentials, smart rendering, SRT streaming, vid
 
 *Source: Adobe "Export videos with Content Credentials"*
 
-- [ ] 869. **Content Credentials** section in Export settings
-- [ ] 870. Automatic credentials when AI-generated or AI-edited media falls inside the export range
+- [x] 869. **Content Credentials** section in Export settings — Export Settings > Content Credentials: attach, producer, certificate and key; signed with c2patool (the open-source C2PA tool) on the PATH or beside A1Edit
+- [-] 870. Automatic credentials when AI-generated or AI-edited media falls inside the export range — skipped for now (cloud / AI / stock)
 - [-] 871. Opt-in identity credentials: verified name — skipped for now (cloud / AI / stock)
 - [-] 872. Opt-in: linked social media accounts — skipped for now (cloud / AI / stock)
-- [ ] 873. Opt-in: generative AI training preference
-- [ ] 874. "Content Credentials: Applied" line in the Output summary
-- [ ] 875. C2PA manifest written into MP4 and MOV exports
-- [ ] 876. Credentials kept through Media Encoder queue jobs
+- [-] 873. Opt-in: generative AI training preference — skipped for now (cloud / AI / stock)
+- [x] 874. "Content Credentials: Applied" line in the Output summary — Content Credentials: Applied (or test certificate / c2patool not found / not for this format) in the Output summary
+- [x] 875. C2PA manifest written into MP4 and MOV exports — manifest embedded in MP4 and MOV (also M4A, WAV, MP3); validates, signed by the user's certificate or the tool's test one
+- [x] 876. Credentials kept through Media Encoder queue jobs — the settings travel with queued jobs; a queued MOV comes out signed
 
 ### P9.3 Smart rendering and render options
 
