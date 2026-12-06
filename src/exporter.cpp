@@ -575,6 +575,13 @@ QString Exporter::videoFilters(const Preset &preset, const Settings &s, QSize ou
         const int white = qMin(255, int(std::lround(16 + 219 * s.limiterLevel / 100)));
         chain << "format=gbrp" << QString("limiter=min=16:max=%1").arg(white);
     }
+    if (preset.id == "exr" && !s.alphaOnly) {
+        // EXR is scene-linear by definition: undo the display encoding
+        // (sRGB curve) at 16 bits before the float conversion, or every
+        // compositor reads the frames washed out.
+        const QString curve = "if(lte(val\\,0.04045*maxval)\\,val/12.92\\,pow((val/maxval+0.055)/1.055\\,2.4)*maxval)";
+        chain << (s.alpha ? "format=rgba64le" : "format=rgb48le") << QString("lutrgb=r=%1:g=%1:b=%1").arg(curve);
+    }
     if (!pix.isEmpty() && preset.id != "gif")
         chain << "format=" + pix;
     // Tag the frames too: FFmpeg 7.1 and later take an encoder's color tags
@@ -2356,13 +2363,69 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     if (presetId == "mxf_rewrap") {
         // Match Source (Rewrap): the source's frames copied as they are.
         double start = 0;
-        const QString source = rewrapSource(inputScene, from, to, &start);
+        QString source = rewrapSource(inputScene, from, to, &start);
+        // A stream copy can only start on a keyframe: a long-GOP source cut
+        // mid-GOP would start at the previous I-frame (early, and longer),
+        // so only from the file's start; otherwise it's encoded.
+        const double frameSeconds = double(root->fpsDen) / root->fpsNum;
+        if (!source.isEmpty() && start > frameSeconds / 2) {
+            static const QStringList longGop{"h264", "hevc", "mpeg2video"};
+            if (longGop.contains(MediaInfo::probe(source).videoCodec))
+                source.clear();
+        }
+        // The timeline's own sound: the source's audio is copied only when
+        // what's heard is that file's audio, in sync, untouched; no audio
+        // clips at all is a silent export. Anything else is encoded.
+        bool withAudio = false;
+        if (!source.isEmpty()) {
+            const Clip *picture = nullptr;
+            for (const Clip &clip : root->clips)
+                if (root->tracks[clip.track].video && !root->tracks[clip.track].hidden && clip.enabled && clip.end() > from && clip.start < to)
+                    picture = &clip;
+            bool anySolo = false;
+            for (const Track &track : root->tracks)
+                anySolo |= !track.video && track.solo;
+            auto untouched = [](const QVector<Effect> &list) {
+                for (const Effect &effect : list) {
+                    if (!effect.enabled)
+                        continue;
+                    const EffectDef *def = effects::find(effect.type);
+                    if (!def || !def->intrinsic)
+                        return false;
+                    const Effect fresh = effects::make(effect.type);
+                    for (auto it = effect.params.begin(); it != effect.params.end(); ++it)
+                        if (it->animated() || std::abs(it->value - fresh.params.value(it.key()).value) > 1e-9)
+                            return false;
+                }
+                return true;
+            };
+            for (const Clip &clip : root->clips) {
+                const Track &track = root->tracks[clip.track];
+                if (track.video || track.muted || track.description || (anySolo && !track.solo) || !clip.enabled || clip.end() <= from
+                    || clip.start >= to)
+                    continue;
+                const bool same = picture && clip.kind == "media" && clip.path == source && clip.start - clip.in == picture->start - picture->in
+                                  && clip.start <= from && clip.end() >= to && std::abs(clip.speed - 1) < 1e-9 && !clip.reverse
+                                  && clip.channels == 0 && untouched(clip.effects) && untouched(track.effects) && std::abs(track.volume) < 1e-9
+                                  && std::abs(track.pan) < 1e-9 && !track.volumeAuto.animated();
+                if (!same) {
+                    source.clear();
+                    break;
+                }
+                withAudio = true;
+            }
+        }
         if (!source.isEmpty()) {
             const double seconds = double(to - from) * root->fpsDen / root->fpsNum;
+            QStringList args{"-hide_banner", "-loglevel", "error", "-y", "-ss", QString::number(start, 'f', 6), "-i", source,
+                             "-t", QString::number(seconds, 'f', 6), "-map", "0:v:0", "-c:v", "copy"};
+            if (withAudio)
+                args += {"-map", "0:a?", "-c:a", "pcm_s24le", "-ar", "48000"};
+            else
+                args += "-an";
+            args += {"-f", "mxf", path};
             QProcess ffmpeg;
-            ffmpeg.start("ffmpeg", {"-hide_banner", "-loglevel", "error", "-y", "-ss", QString::number(start, 'f', 6), "-i", source,
-                                    "-t", QString::number(seconds, 'f', 6), "-map", "0:v:0", "-map", "0:a?", "-c:v", "copy",
-                                    "-c:a", "pcm_s24le", "-ar", "48000", "-f", "mxf", path});
+            ffmpeg.start("ffmpeg", args);
             if (!ffmpeg.waitForStarted(10000))
                 return fail(tr("ffmpeg couldn't be started."));
             while (!ffmpeg.waitForFinished(200)) {

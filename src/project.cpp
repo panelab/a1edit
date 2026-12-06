@@ -1,6 +1,7 @@
 #include "project.h"
 #include "apppaths.h"
 #include "imageseq.h"
+#include "compositor.h"
 
 #include "mediapool.h"
 #include "timeline.h"
@@ -288,16 +289,40 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
         }
         return *mounted;
     };
+    // Stills made from PSD layers live in the cache folder of whoever made
+    // them; on another machine or user that path is missing (and often not
+    // writable), so they're made again under this cache folder instead.
+    QHash<QString, QString> layeredMoves;
+    {
+        const QString cache = Compositor::cacheDirectoryPath();
+        const QJsonObject layered = root.value("organization").toObject().value("layered").toObject();
+        for (auto it = layered.begin(); it != layered.end(); ++it) {
+            const QString still = it.key();
+            if (still.startsWith(cache + "/") || QFileInfo::exists(still))
+                continue;
+            const QFileInfo info(still);
+            layeredMoves.insert(still, cache + "/Layered Files/" + info.dir().dirName() + "/" + info.fileName());
+        }
+        for (auto it = layeredMoves.cbegin(); it != layeredMoves.cend(); ++it)
+            document->relocated.insert(it.key(), it.value());
+    }
     QSet<QString> listed; // document->media as a set (contains() per entry was O(n^2))
     for (const QJsonValue value : root.value("media").toArray()) {
         const QJsonObject object = value.toObject();
         QString media = object.value("path").toString();
+        media = layeredMoves.value(media, media);
         const QString relative = object.value("relative").toString();
         QStringList earlier;
         for (const QJsonValue p : object.value("history").toArray())
             if (const QString e = p.toString(); !e.isEmpty() && e != media && earlier.size() < 2)
                 earlier.append(e);
-        if (!media.isEmpty() && !imageseq::isPattern(media) && !QFileInfo::exists(media)) {
+        // An image sequence is "there" when its run has stills (a pattern
+        // path itself never exists as a file).
+        const bool pattern = imageseq::isPattern(media);
+        const auto present = [pattern](const QString &path) {
+            return pattern ? !imageseq::scan(path)->files.isEmpty() : QFileInfo(path).isFile();
+        };
+        if (!media.isEmpty() && !(pattern ? present(media) : QFileInfo::exists(media))) {
             // Next to the project as it was, then where it lived before,
             // then the same path on this system's mounts.
             QStringList tries;
@@ -306,7 +331,7 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
             tries += earlier;
             tries += crossPlatformCandidates(media, base.absolutePath(), mountRoots, volumes());
             for (const QString &candidate : std::as_const(tries))
-                if (QFileInfo(candidate).isFile()) {
+                if (present(candidate)) {
                     const QString found = QFileInfo(candidate).absoluteFilePath();
                     document->relocated.insert(media, found);
                     earlier.removeAll(found);
@@ -314,11 +339,6 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
                     media = found;
                     break;
                 }
-        } else if (!QFileInfo::exists(media) && !relative.isEmpty() && QFileInfo::exists(base.filePath(relative))) {
-            const QString found = QFileInfo(base.filePath(relative)).absoluteFilePath();
-            document->relocated.insert(media, found);
-            earlier.prepend(media);
-            media = found;
         }
         if (media.isEmpty() || listed.contains(media))
             continue;
@@ -621,7 +641,12 @@ bool Project::open(const QString &path)
         m_mediaDirty = true;
         ++m_mediaEdits;
         emit dirtyChanged();
-        emit message(tr("Relinked %n file(s) found next to the project.", "", int(doc.relocated.size())));
+        // PSD layer stills re-homed to this cache folder aren't "found".
+        int found = 0;
+        for (auto it = doc.relocated.cbegin(); it != doc.relocated.cend(); ++it)
+            found += it.value().contains(QStringLiteral("/Layered Files/")) ? 0 : 1;
+        if (found)
+            emit message(tr("Relinked %n file(s) found next to the project.", "", found));
     }
     QStringList offline;
     for (const QString &file : media)
@@ -1227,6 +1252,9 @@ int Project::consolidateDuplicates()
         for (auto it = moves.cbegin(); it != moves.cend(); ++it) {
             if (const int bin = m_pool->binOf(it.key()); bin && !m_pool->binOf(it.value()))
                 m_pool->moveToBin({it.value()}, bin);
+            // Its subclips cut from the kept spelling, or they'd go offline
+            // with the removed one.
+            m_pool->repointSubclips(it.key(), it.value());
             m_pool->remove(it.key());
             ++removed;
         }
@@ -1260,17 +1288,32 @@ QString Project::collectFiles(const QString &folder)
     Document doc = document();
     QHash<QString, QString> copies;
     QStringList failed;
+    // Destinations already given to a file of this project: two different
+    // files with the same name (A/clip.mov, B/clip.mov) never share one,
+    // even at the same size.
+    QSet<QString> claimed;
+    auto freeName = [&](const QString &stem, const QString &suffix, auto &&usable) {
+        QString destination = target.filePath("Media/" + stem + (suffix.isEmpty() ? QString() : "." + suffix));
+        for (int i = 2; claimed.contains(destination) || !usable(destination); ++i)
+            destination = target.filePath(QString("Media/%1 %2").arg(stem).arg(i) + (suffix.isEmpty() ? QString() : "." + suffix));
+        claimed.insert(destination);
+        return destination;
+    };
     for (const QString &file : doc.media) {
-        // An image sequence copies every still of its run.
+        // An image sequence copies every still of its run into a folder of
+        // its own: two shots' render.0001.png never land on one another.
         if (imageseq::isPattern(file)) {
             const auto run = imageseq::scan(file);
-            bool copied = !run->files.isEmpty();
+            const QString folderName = QFileInfo(QFileInfo(file).absolutePath()).fileName();
+            const QString sub = freeName(folderName.isEmpty() ? QStringLiteral("Sequence") : folderName, {},
+                                         [](const QString &path) { return !QFileInfo::exists(path) || QDir(path).isEmpty(); });
+            bool copied = !run->files.isEmpty() && QDir().mkpath(sub);
             for (const QString &still : run->files) {
-                const QString to = target.filePath("Media/" + QFileInfo(still).fileName());
-                copied = (QFileInfo::exists(to) || QFile::copy(still, to)) && copied;
+                const QString to = sub + "/" + QFileInfo(still).fileName();
+                copied = copied && (QFileInfo::exists(to) || QFile::copy(still, to));
             }
             if (copied)
-                copies.insert(file, target.filePath("Media/" + QFileInfo(file).fileName()));
+                copies.insert(file, sub + "/" + QFileInfo(file).fileName());
             else
                 failed.append(QFileInfo(file).fileName());
             continue;
@@ -1279,9 +1322,11 @@ QString Project::collectFiles(const QString &folder)
             failed.append(QFileInfo(file).fileName());
             continue;
         }
-        QString destination = target.filePath("Media/" + QFileInfo(file).fileName());
-        for (int i = 2; QFileInfo::exists(destination) && QFileInfo(destination).size() != QFileInfo(file).size(); ++i)
-            destination = target.filePath(QString("Media/%1 %2.%3").arg(QFileInfo(file).completeBaseName()).arg(i).arg(QFileInfo(file).suffix()));
+        // A file left by an earlier collect of this project (same name and
+        // size, not claimed by another file now) is reused.
+        const qint64 size = QFileInfo(file).size();
+        const QString destination = freeName(QFileInfo(file).completeBaseName(), QFileInfo(file).suffix(),
+                                             [size](const QString &path) { return !QFileInfo::exists(path) || QFileInfo(path).size() == size; });
         if (!QFileInfo::exists(destination) && !QFile::copy(file, destination)) {
             failed.append(QFileInfo(file).fileName());
             continue;
