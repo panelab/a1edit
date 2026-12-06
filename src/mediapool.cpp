@@ -26,6 +26,7 @@
 #include <QThread>
 #include <QThreadPool>
 #include <QtConcurrent/QtConcurrentMap>
+#include <QDateTime>
 #include <QUrl>
 #include <QSet>
 #include <algorithm>
@@ -113,7 +114,14 @@ QVariant MediaPool::data(const QModelIndex &index, int role) const
     case OfflineRole: return !info.valid || m_forcedOffline.contains(info.path);
     case InUsRole: return item.inUs;
     case OutUsRole: return item.outUs;
-    case CodecRole: return QStringList{info.videoCodec, info.audioCodec}.filter(QRegularExpression(".")).join(" / ");
+    case CodecRole: {
+        QStringList parts; // no regex compiled per read just to drop empties
+        if (!info.videoCodec.isEmpty())
+            parts << info.videoCodec;
+        if (!info.audioCodec.isEmpty())
+            parts << info.audioCodec;
+        return parts.join(QStringLiteral(" / "));
+    }
     case VideoInfoRole:
         // Non-square pixels read as Premiere shows them: stored size, then aspect.
         return info.hasVideo ? (std::abs(info.pixelAspect - 1.0) > 0.001 && info.codedWidth > 0
@@ -351,12 +359,14 @@ void MediaPool::importCardClips(const QString &root, int bin, const QVector<card
         // of the card on the global pool.
         processPool()->start([self, clip, output, out, bin] {
             // Joined before and nothing newer since: used as it is.
-            bool fresh = QFileInfo(output).exists();
+            const QFileInfo joined(output); // statted once, not per source
+            bool fresh = joined.exists();
+            const QDateTime joinedAt = fresh ? joined.lastModified() : QDateTime();
             QStringList sources = clip.video;
             for (const QStringList &channel : clip.audio)
                 sources += channel;
             for (const QString &source : sources)
-                fresh = fresh && QFileInfo(source).lastModified() <= QFileInfo(output).lastModified();
+                fresh = fresh && QFileInfo(source).lastModified() <= joinedAt;
             QString error;
             if (!fresh) {
                 QDir().mkpath(out);
@@ -434,9 +444,16 @@ void MediaPool::importFiles(const QVariantList &pathsOrUrls, int bin, int sequen
                                  .arg(QFileInfo(path).fileName()));
                 continue;
             }
+            ++m_quietBins;
             const int folderBin = newBin(QFileInfo(path).fileName(), bin);
             QStringList found;
             collectFolder(path, folderBin, &found, 0);
+            if (--m_quietBins == 0 && m_binsPending) {
+                m_binsPending = false;
+                emit organizationChanged();
+                emit edited();
+                bump();
+            }
             if (found.isEmpty())
                 emit message(tr("%1 has no media files.").arg(QFileInfo(path).fileName()));
             if (asSequence) {
@@ -603,9 +620,18 @@ QVariantMap MediaPool::get(const QString &path) const
     if (row < 0)
         return {};
     QVariantMap map;
-    const auto roles = roleNames();
-    for (auto it = roles.begin(); it != roles.end(); ++it)
-        map.insert(QString::fromUtf8(it.value()), data(index(row), it.key()));
+    // The role names as QStrings, made once (roleNames() built a hash of
+    // byte arrays per call, and items() calls this per item).
+    static const QList<QPair<int, QString>> roles = [this] {
+        QList<QPair<int, QString>> list;
+        const auto names = roleNames();
+        for (auto it = names.begin(); it != names.end(); ++it)
+            list.append({it.key(), QString::fromUtf8(it.value())});
+        return list;
+    }();
+    const QModelIndex at = index(row);
+    for (const auto &role : roles)
+        map.insert(role.second, data(at, role.first));
     map.insert("pixelAspect", m_items[row].info.pixelAspect);
     map.insert("channels", m_items[row].info.channels); // Modify > Audio Channels reads it
     return map;
@@ -657,15 +683,30 @@ void MediaPool::setGrowingRefresh(bool on, int seconds)
 int MediaPool::refreshGrowing()
 {
     int grew = 0;
+    // Every file is looked at every tenth tick; in between only the ones
+    // written lately (a stat of every file in the pool each tick was most
+    // of the cost on a big project).
+    const bool everyFile = m_growTick++ % 10 == 0;
+    const QDateTime recent = QDateTime::currentDateTime().addSecs(-300);
     for (int row = 0; row < m_items.size(); ++row) {
         const QString path = m_items[row].info.path;
         if (m_items[row].info.isStill || m_forcedOffline.contains(path))
             continue;
-        const qint64 size = QFileInfo(path).size();
+        if (!everyFile && !m_growCandidates.contains(path))
+            continue;
+        const QFileInfo file(path);
+        const qint64 size = file.size();
         const qint64 before = m_seenSize.value(path, -1);
         m_seenSize.insert(path, size);
+        if (everyFile) {
+            if (file.lastModified() >= recent)
+                m_growCandidates.insert(path);
+            else
+                m_growCandidates.remove(path);
+        }
         if (before < 0 || size == before)
             continue;
+        m_growCandidates.insert(path);
         const MediaInfo info = MediaInfo::probe(path);
         if (!info.valid || info.durationUs == m_items[row].info.durationUs)
             continue;
@@ -816,6 +857,11 @@ int MediaPool::newBin(const QString &name, int parent)
     for (int n = 1; taken.contains(unique); ++n)
         unique = QString("%1 %2").arg(name.trimmed().isEmpty() ? tr("Bin") : name.trimmed()).arg(n, 2, 10, QChar('0'));
     m_bins.append(Bin{id, unique, parent});
+    // A folder import makes a bin per subfolder: announced once at its end.
+    if (m_quietBins > 0) {
+        m_binsPending = true;
+        return id;
+    }
     emit organizationChanged();
     emit edited();
     bump();
@@ -984,10 +1030,10 @@ bool MediaPool::addMarker(const QString &path, qint64 us)
     for (const QVariant &v : std::as_const(list))
         if (v.toMap().value("us").toLongLong() == us)
             return false;
-    list.append(QVariantMap{{"us", us}, {"name", QString()}, {"comment", QString()}, {"color", 0}});
-    std::sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
-        return a.toMap().value("us").toLongLong() < b.toMap().value("us").toLongLong();
-    });
+    // In time order: inserted at its place (the sort copied two maps per
+    // comparison).
+    const auto at = std::find_if(list.begin(), list.end(), [us](const QVariant &v) { return v.toMap().value("us").toLongLong() > us; });
+    list.insert(at, QVariantMap{{"us", us}, {"name", QString()}, {"comment", QString()}, {"color", 0}});
     ++m_markersRevision;
     emit markersChanged();
     emit edited();
@@ -1165,12 +1211,16 @@ bool MediaPool::renameSubclip(const QString &key, const QString &name)
 
 void MediaPool::makeOffline(const QStringList &paths)
 {
+    QVector<int> rows;
     for (const QString &path : paths)
-        if (rowOf(path) >= 0)
+        if (const int row = rowOf(path); row >= 0 && !m_forcedOffline.contains(path)) {
             m_forcedOffline.insert(path);
+            rows.append(row);
+        }
     publishOffline();
-    if (!m_items.isEmpty())
-        emit dataChanged(index(0), index(m_items.size() - 1), {OfflineRole});
+    // Only the rows that went offline (every row was announced before).
+    for (const int row : std::as_const(rows))
+        emit dataChanged(index(row), index(row), {OfflineRole});
     emit organizationChanged();
     emit edited();
     bump();

@@ -313,6 +313,10 @@ private:
     std::shared_ptr<std::atomic<bool>> m_findFacesCancel;
     QSet<QString> m_inFlight;
     int m_pending = 0;
+    int m_quietBins = 0;
+    int m_growTick = 0;               // refreshGrowing's ticks
+    QSet<QString> m_growCandidates;   // files written lately, looked at every tick       // newBin holds its signals while above 0
+    bool m_binsPending = false; // ...and one is owed
     // Probed files waiting to be added together (arrive, flushArrived).
     QVector<MediaInfo> m_arrived;
     QTimer *m_arriveTimer = nullptr;

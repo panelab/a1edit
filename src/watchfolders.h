@@ -88,6 +88,12 @@ private:
     void markHandled(const QString &file);
     void loadLedger(const QString &folder);
     void saveLedger(const QString &folder) const;
+    void saveDirtyLedgers();
+    void rescanChanged();
+    QTimer m_rescanTimer;
+    QSet<QString> m_changedFolders;
+    QTimer m_ledgerTimer;
+    QSet<QString> m_dirtyLedgers;
     bool queue(const Folder &folder, const QString &file);
     void finished(bool ok, const QString &path, const QString &message);
     const Folder *find(const QString &folder) const;

@@ -18,23 +18,26 @@
 #include <cmath>
 #include <numeric>
 
-static QMutex sizesMutex;
+// Read for every clip of every frame by the renderers, written by probes
+// and Interpret Footage: readers no longer queue behind each other.
+static QReadWriteLock sizesMutex;
 // Bumped by anything that changes what a probe reports for a file without
 // touching it (Interpret Footage, the indeterminate rate, forgetProbes).
 static std::atomic<quint64> probeGeneration{1};
+static void forgetProbe(const QString &path);
 static QHash<QString, QSize> sizes;
 static QHash<QString, QString> knownFields; // path -> field order as probed (after Interpret Footage)
 static QHash<QString, double> knownRates;   // path -> the file's own frame rate
 
 QSize MediaInfo::knownDisplaySize(const QString &path)
 {
-    QMutexLocker lock(&sizesMutex);
+    QReadLocker lock(&sizesMutex);
     return sizes.value(path);
 }
 
 QString MediaInfo::knownFieldOrder(const QString &path)
 {
-    QMutexLocker lock(&sizesMutex);
+    QReadLocker lock(&sizesMutex);
     return knownFields.value(path);
 }
 
@@ -55,8 +58,8 @@ static QHash<QString, double> ratios;               // path -> assumed / native
 
 void MediaInfo::setInterpretedRate(const QString &path, int num, int den)
 {
-    QMutexLocker lock(&sizesMutex);
-    ++probeGeneration;
+    QWriteLocker lock(&sizesMutex);
+    forgetProbe(path); // only this file probes differently
     if (num <= 0 || den <= 0) {
         interpreted.remove(path);
         ratios.remove(path);
@@ -67,13 +70,13 @@ void MediaInfo::setInterpretedRate(const QString &path, int num, int den)
 
 double MediaInfo::knownFps(const QString &path)
 {
-    QMutexLocker lock(&sizesMutex);
+    QReadLocker lock(&sizesMutex);
     return knownRates.value(path, 0.0);
 }
 
 double MediaInfo::interpretation(const QString &path)
 {
-    QMutexLocker lock(&sizesMutex);
+    QReadLocker lock(&sizesMutex);
     return ratios.value(path, 1.0);
 }
 
@@ -82,8 +85,8 @@ static QHash<QString, QString> fieldOrders; // path -> assumed field order
 
 void MediaInfo::setInterpretedAspect(const QString &path, double pixelAspect)
 {
-    QMutexLocker lock(&sizesMutex);
-    ++probeGeneration;
+    QWriteLocker lock(&sizesMutex);
+    forgetProbe(path); // only this file probes differently
     if (pixelAspect > 0)
         aspects.insert(path, pixelAspect);
     else
@@ -92,8 +95,8 @@ void MediaInfo::setInterpretedAspect(const QString &path, double pixelAspect)
 
 void MediaInfo::setInterpretedFieldOrder(const QString &path, const QString &order)
 {
-    QMutexLocker lock(&sizesMutex);
-    ++probeGeneration;
+    QWriteLocker lock(&sizesMutex);
+    forgetProbe(path); // only this file probes differently
     if (order == "none" || order == "upper" || order == "lower")
         fieldOrders.insert(path, order);
     else
@@ -104,8 +107,8 @@ static QHash<QString, QString> alphaModes; // path -> Interpret Footage alpha
 
 void MediaInfo::setInterpretedAlpha(const QString &path, const QString &mode)
 {
-    QMutexLocker lock(&sizesMutex);
-    ++probeGeneration;
+    QWriteLocker lock(&sizesMutex);
+    forgetProbe(path); // only this file probes differently
     if (mode == "ignore" || mode == "invert" || mode == "premultiplied")
         alphaModes.insert(path, mode);
     else
@@ -114,7 +117,7 @@ void MediaInfo::setInterpretedAlpha(const QString &path, const QString &mode)
 
 QString MediaInfo::interpretedAlpha(const QString &path)
 {
-    QMutexLocker lock(&sizesMutex);
+    QReadLocker lock(&sizesMutex);
     return alphaModes.value(path);
 }
 
@@ -141,7 +144,7 @@ static MediaInfo finishProbe(MediaInfo info)
     info.valid = true;
     info.nativeFpsNum = info.fpsNum;
     info.nativeFpsDen = info.fpsDen;
-    QMutexLocker lock(&sizesMutex);
+    QWriteLocker lock(&sizesMutex);
     if (info.hasVideo)
         sizes.insert(path, QSize(info.width, info.height));
     knownFields.insert(path, info.fieldOrder);
@@ -193,9 +196,16 @@ QReadWriteLock knownProbesLock;
 QHash<QString, KnownProbe> knownProbes;
 }
 
+static void forgetProbe(const QString &path)
+{
+    QWriteLocker lock(&knownProbesLock);
+    knownProbes.remove(path);
+}
+
 MediaInfo MediaInfo::probe(const QString &path)
 {
-    if (imageseq::isPattern(path))
+    // A pattern has a %d token: anything else skips the regex and a stat.
+    if (path.contains(u'%') && imageseq::isPattern(path))
         return probeFile(path);
     const QFileInfo file(path);
     const qint64 size = file.size();
@@ -225,7 +235,7 @@ MediaInfo MediaInfo::probeFile(const QString &path)
 
     // An image sequence: the first still says the size and format; the
     // numbers it spans say how long it runs at the indeterminate rate.
-    if (imageseq::isPattern(path)) {
+    if (path.contains(u'%') && imageseq::isPattern(path)) {
         const std::shared_ptr<const imageseq::Run> run = imageseq::scan(path);
         if (run->files.isEmpty()) {
             info.error = tr("%1 is missing.").arg(path);
@@ -246,7 +256,7 @@ MediaInfo MediaInfo::probeFile(const QString &path)
         imageseq::rememberRate(path, first.fpsNum, first.fpsDen);
         {
             // Interpret Footage's pixel aspect and field order, as for any file.
-            QMutexLocker lock(&sizesMutex);
+            QReadLocker lock(&sizesMutex);
             first.pixelAspect = aspects.value(path, first.nativePixelAspect);
             first.fieldOrder = fieldOrders.value(path, first.nativeFieldOrder);
         }
@@ -297,6 +307,11 @@ MediaInfo MediaInfo::probeFile(const QString &path)
     }
     auto close = qScopeGuard([&] { avformat_close_input(&format); });
 
+    // MP4/MOV carry every stream's parameters in their index: a short look
+    // is enough, rather than decoding up to 5 s of each of a camera file's
+    // many audio, timecode and data tracks.
+    if (format->iformat && QByteArray(format->iformat->name).startsWith("mov,"))
+        format->max_analyze_duration = AV_TIME_BASE / 2;
     if ((result = avformat_find_stream_info(format, nullptr)) < 0) {
         info.error = tr("Can't read %1: %2").arg(info.name, ff::errorString(result));
         return info;
@@ -360,7 +375,7 @@ MediaInfo MediaInfo::probeFile(const QString &path)
         info.fieldOrder = info.nativeFieldOrder;
         {
             // Interpret Footage overrides what the file says.
-            QMutexLocker lock(&sizesMutex);
+            QReadLocker lock(&sizesMutex);
             info.pixelAspect = aspects.value(path, info.nativePixelAspect);
             info.fieldOrder = fieldOrders.value(path, info.nativeFieldOrder);
         }

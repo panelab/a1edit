@@ -1,4 +1,6 @@
 #include "ingest.h"
+#include "parallel.h"
+#include <QElapsedTimer>
 
 #include "ffmpeg.h"
 #include "mediainfo.h"
@@ -118,7 +120,9 @@ void Ingest::next()
         emit changed();
         m_partial.clear();
         emit ingested(m_job.path, destination);
-        next();
+        // The next file from the event loop, not by recursing: 300 files
+        // already there were 300 nested calls (and relinks) in one go.
+        QMetaObject::invokeMethod(this, &Ingest::next, Qt::QueuedConnection);
         return;
     }
     for (int i = 2; QFileInfo::exists(destination); ++i)
@@ -135,12 +139,17 @@ void Ingest::next()
     g_cancelCopy = false;
     QPointer<Ingest> self(this);
     const QString from = m_job.path, partial = m_partial;
-    QThread *thread = QThread::create([self, from, partial] {
+    // On the I/O pool (a new thread per file before).
+    ioPool()->start([self, from, partial] {
         QFile in(from), out(partial);
         bool ok = in.open(QIODevice::ReadOnly) && out.open(QIODevice::WriteOnly);
         const qint64 total = qMax<qint64>(1, in.size());
         qint64 done = 0;
         QByteArray buffer(8 << 20, Qt::Uninitialized);
+        // Progress about ten times a second, not per 8 MB chunk (over a
+        // hundred a second on a fast disk, each re-running the bindings).
+        QElapsedTimer reported;
+        reported.start();
         while (ok && !in.atEnd()) {
             if (g_cancelCopy) {
                 ok = false;
@@ -149,6 +158,9 @@ void Ingest::next()
             const qint64 n = in.read(buffer.data(), buffer.size());
             ok = n >= 0 && out.write(buffer.constData(), n) == n;
             done += qMax<qint64>(0, n);
+            if (reported.elapsed() < 100 && !in.atEnd())
+                continue;
+            reported.restart();
             const double progress = double(done) / double(total);
             QMetaObject::invokeMethod(self, [self, progress] {
                 if (self) {
@@ -161,8 +173,6 @@ void Ingest::next()
         QMetaObject::invokeMethod(self, [self, ok] { if (self) self->finish(ok, ok ? QString() : tr("the copy failed")); },
                                   Qt::QueuedConnection);
     });
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-    thread->start();
 }
 
 void Ingest::finish(bool ok, const QString &error)
