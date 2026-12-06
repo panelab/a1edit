@@ -44,6 +44,7 @@
 #include <QFileInfo>
 #include <QFont>
 #include <QFontDatabase>
+#include <QFontInfo>
 #include <QFontMetricsF>
 #include <QGlyphRun>
 #include <QRawFont>
@@ -674,8 +675,19 @@ QFont graphicsFont(const QString &family)
     const effects::GraphicsOptions &o = effects::graphicsOptions();
     const QString wanted = family.isEmpty() ? o.defaultFont : family;
     QFont font(QFontDatabase::hasFamily(wanted) || o.missingFont.isEmpty() ? wanted : o.missingFont);
-    if (!o.emojiFont.isEmpty())
-        font.setFamilies({font.family(), o.emojiFont});
+    if (!o.emojiFont.isEmpty()) {
+        // Qt takes the first installed family in the list for the whole
+        // text, so when the font isn't installed either (Noto Sans on a
+        // Linux that has only Noto Color Emoji) the text would be set and
+        // measured in the emoji font. The family Qt would put in its place
+        // goes ahead of the emoji font instead.
+        QStringList families{font.family()};
+        if (!QFontDatabase::hasFamily(font.family()))
+            if (const QString stand = QFontInfo(font).family(); stand != o.emojiFont)
+                families.append(stand);
+        families.append(o.emojiFont);
+        font.setFamilies(families);
+    }
     if (!o.ligatures) {
         font.setFeature(QFont::Tag("liga"), 0);
         font.setFeature(QFont::Tag("clig"), 0);
