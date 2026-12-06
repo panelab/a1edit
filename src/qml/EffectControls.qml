@@ -148,16 +148,22 @@ Item {
         if (!clip)
             return false
         const effects = selectedEffect ? clip.effects.filter(e => e.index === selectedEffect.index) : clip.effects
-        let any = false
-        timeline.beginGesture()
+        // Premiere's rule: if any keyframed property has no key here, add
+        // keys to those; only when they all have one, remove them all
+        // (toggling each on its own added some and removed others).
+        const targets = []
         for (const fx of effects)
             for (const p of fx.params)
-                if (p.animated) {
-                    timeline.toggleKey(id, fx.index, p.key, program.position)
-                    any = true
-                }
+                if (p.animated)
+                    targets.push({ index: fx.index, key: p.key, here: (p.keys || []).some(k => Math.abs(k.frame - program.position) < 0.5) })
+        if (targets.length === 0)
+            return false
+        const missing = targets.filter(t => !t.here)
+        timeline.beginGesture()
+        for (const t of (missing.length > 0 ? missing : targets))
+            timeline.toggleKey(id, t.index, t.key, program.position)
         timeline.endGesture()
-        return any
+        return true
     }
     readonly property real clipStart: pinned ? (anyClip.start || 0) : 0
     readonly property real clipLength: pinned ? Math.max(1, anyClip.length || 1) : Math.max(1, timeline.duration, (anyClip.start || 0) + (anyClip.length || 1))
@@ -263,7 +269,11 @@ Item {
     ExpressionDialog { id: expressionDialog }
     // Values follow the playhead (for keyframes), no faster than needed.
     Connections { target: program; function onPositionChanged() { if ((controls.videoId || controls.audioId) && !refreshTimer.running) refreshTimer.start() } }
-    Timer { id: refreshTimer; interval: program.playing ? 100 : 33; onTriggered: controls.refresh() }
+    Timer { id: refreshTimer; interval: program.playing ? 100 : 33; onTriggered: { controls.playhead = program.position; controls.refresh() } }
+    // The playhead as the panel's values follow it (no faster than the
+    // refresh): the rows' on-key and previous/next checks read this, not
+    // the 60 Hz position, and only rows with keys read it at all.
+    property real playhead: program.position
 
     // The part of the clip the lanes show, as fractions of it: the zoom
     // bar under the lanes narrows it, as in Premiere.
@@ -785,12 +795,23 @@ Item {
             function onChanged() {
                 if (controls.transitionPick) {
                     controls.transitionClip = timeline.clip(controls.transitionPick.clipId)
-                    transitionPanel.revision++
+                    transitionPanel.editRevision++
+                    // The A/B previews compose frames on the GUI thread: only
+                    // when this clip changed (not every edit in the sequence),
+                    // and once a drag of its duration pauses.
+                    const signature = JSON.stringify(controls.transitionClip)
+                    if (signature !== transitionPanel.signature) {
+                        transitionPanel.signature = signature
+                        previewSettle.restart()
+                    }
                 }
             }
         }
-        // Bumped on every edit, so the A and B previews redraw.
+        // Bumped when the picked clip changes, so the A and B previews redraw.
         property int revision: 0
+        property string signature: ""
+        property int editRevision: 0 // every edit (the handles depend on the neighbours too)
+        Timer { id: previewSettle; interval: 150; onTriggered: transitionPanel.revision++ }
         property bool actualSources: false
         function preview(at) {
             return controls.transitionPick && revision >= 0 && controls.transitionClip.isVideo
@@ -972,7 +993,7 @@ Item {
                 Column {
                     id: handleDiagram
                     objectName: "transitionHandleDiagram"
-                    readonly property var handles: transitionPanel.revision >= 0 && controls.transitionPick
+                    readonly property var handles: transitionPanel.editRevision >= 0 && controls.transitionPick
                                                    ? timeline.transitionHandles(controls.transitionPick.clipId, transitionPanel.head) : ({})
                     readonly property int repeated: handles.frames ? handles.outgoing.repeated + handles.incoming.repeated : 0
                     visible: !!handles.frames
@@ -1736,12 +1757,6 @@ Item {
         clip: true
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.gray(0.1) }
         MarqueeArea { anchors.fill: parent }
-        Rectangle {
-            visible: program.position >= controls.viewFirst && program.position <= controls.viewFirst + controls.viewFrames
-            x: controls.laneX(program.position)
-            width: 1; height: parent.height
-            color: Style.accent
-        }
         Repeater {
             model: colorLane.keys.length
             Item {
@@ -1824,9 +1839,12 @@ Item {
                 onClosed: destroy()
                 property real frame
                 readonly property var targets: Ui.selectedKeys.length > 0 ? Ui.selectedKeys : colorLane.entriesAt(frame, 0)
+                // Every picked key (three channels each) as one undo step.
                 function set(kind) {
+                    timeline.beginGesture()
                     for (const k of targets)
                         timeline.setKeyInterpolation(k.clipId, k.index, k.key, k.frame, kind)
+                    timeline.endGesture()
                 }
                 PMenuItem { text: qsTr("Go to Keyframe"); onTriggered: program.seek(Math.round(keyMenuPopup.frame)) }
                 PMenuSeparator {}
@@ -1896,14 +1914,6 @@ Item {
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
-            }
-            Rectangle {
-                visible: program.position >= controls.viewFirst && program.position <= controls.viewFirst + controls.viewFrames
-                x: controls.laneX(program.position)
-                width: 1
-                height: parent.height
-                color: Style.accent
-                z: 2
             }
         }
     }
@@ -2066,13 +2076,6 @@ Item {
         // heading's lane, so a collapsed effect still shows its timing.
         // Click picks all the keys there, drag moves them together,
         // double-click goes there.
-        Rectangle {
-            visible: controls.lanesShown && program.position >= controls.viewFirst && program.position <= controls.viewFirst + controls.viewFrames
-            x: controls.leftWidth + controls.laneX(program.position)
-            width: 1
-            height: parent.height
-            color: Style.accent
-        }
         // A Behavior's block (BehaviorBlock.qml): drag to move or trim it.
         Loader {
             x: controls.leftWidth
@@ -2636,7 +2639,7 @@ Item {
                             frames.push({ frame: k.frame, interpolation: k.interpolation, rove: k.rove === true })
             return frames
         }
-        readonly property bool onKey: keyFrames.some(k => Math.abs(k.frame - program.position) < 0.5)
+        readonly property bool onKey: animated && keyFrames.some(k => Math.abs(k.frame - controls.playhead) < 0.5)
         readonly property string expandKey: clipId + ":" + effectIndex + ":" + params.map(p => p ? p.key : "").join(",")
         // Twirled open: the graphs when keyframed, otherwise a slider (one value).
         readonly property bool twirls: row.kind === "param" && params.length === 1 && !!params[0] && isFinite(params[0].min) && isFinite(params[0].max) && params[0].max > params[0].min
@@ -2657,18 +2660,31 @@ Item {
             onClicked: controls.toggleExpanded(propertyRow.expandKey)
         }
 
+        // A pair (Position, Anchor Point, mask centre and size) is one undo
+        // step, never X done and Y not.
         function setAll(animated) {
+            timeline.beginGesture()
             for (const p of params)
                 timeline.setAnimated(clipId, effectIndex, p.key, animated, program.position)
+            timeline.endGesture()
         }
+        // As Premiere: when any of them has no key here, add keys to those;
+        // only when all have one, remove them all.
         function toggleKeyAll() {
-            for (const p of params)
+            const here = p => (p.keys || []).some(k => Math.abs(k.frame - program.position) < 0.5)
+            const present = params.filter(p => p)
+            const missing = present.filter(p => !here(p))
+            timeline.beginGesture()
+            for (const p of (missing.length > 0 ? missing : present))
                 timeline.toggleKey(clipId, effectIndex, p.key, program.position)
+            timeline.endGesture()
         }
         function signedFrames(frames) { return (frames < 0 ? "-" : "+") + timeline.timecode(Math.abs(Math.round(frames))) }
         function resetAll() {
+            timeline.beginGesture()
             for (const p of params)
                 timeline.setParam(clipId, effectIndex, p.key, p.defaultValue, program.position)
+            timeline.endGesture()
         }
 
         // Fixed columns: stopwatch, label, values, then the keyframe
@@ -3159,15 +3175,17 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             visible: propertyRow.animated
             spacing: 0
-            readonly property bool hasPrev: propertyRow.keyFrames.some(k => k.frame < program.position - 0.5)
-            readonly property bool hasNext: propertyRow.keyFrames.some(k => k.frame > program.position + 0.5)
+            readonly property bool hasPrev: propertyRow.animated && propertyRow.keyFrames.some(k => k.frame < controls.playhead - 0.5)
+            readonly property bool hasNext: propertyRow.animated && propertyRow.keyFrames.some(k => k.frame > controls.playhead + 0.5)
             NavButton {
                 iconSize: 17
                 icon: "kfPrev"
                 enabled: parent.hasPrev
                 ink: enabled ? Style.gray(0.62) : Style.gray(0.3)
                 tip: qsTr("Go to Previous Keyframe")
-                onClicked: program.seek(timeline.nextKey(propertyRow.clipId, program.position, false))
+                // This property's own keys (timeline.nextKey looked at every
+                // property of the clip, so the arrow landed on others').
+                onClicked: { const f = propertyRow.keyFrames.map(k => k.frame).filter(f => f < program.position - 0.5); if (f.length) program.seek(Math.max(...f)) }
             }
             NavButton {
                 objectName: "ecAddKey"
@@ -3184,7 +3202,7 @@ Item {
                 enabled: parent.hasNext
                 ink: enabled ? Style.gray(0.62) : Style.gray(0.3)
                 tip: qsTr("Go to Next Keyframe")
-                onClicked: program.seek(timeline.nextKey(propertyRow.clipId, program.position, true))
+                onClicked: { const f = propertyRow.keyFrames.map(k => k.frame).filter(f => f > program.position + 0.5); if (f.length) program.seek(Math.min(...f)) }
             }
         }
         IconButton {
@@ -3214,19 +3232,12 @@ Item {
             // Empty lane: click deselects keyframes, drag draws a marquee
             // that can span rows; Shift or Ctrl adds to the selection.
             MarqueeArea { anchors.fill: parent }
-            Rectangle {
-                visible: program.position >= controls.viewFirst && program.position <= controls.viewFirst + controls.viewFrames
-                x: controls.laneX(program.position)
-                width: 1; height: parent.height
-                color: Style.accent
-            }
             Repeater {
                 model: propertyRow.keyFrames
                 Item {
                     id: keyItem
                     objectName: "ecKey"
                     required property var modelData
-                    readonly property bool current: Math.abs(modelData.frame - program.position) < 0.5
                     readonly property bool picked: { Ui.selectedKeys; return propertyRow.params.some(p => p && Ui.isKeySelected(propertyRow.clipId, propertyRow.effectIndex, p.key, modelData.frame)) }
                     // This keyframe as selection entries, one per parameter keyed here.
                     function entries() {
@@ -3332,9 +3343,12 @@ Item {
                     // (the clicked one is always among them).
                     readonly property var targets: Ui.selectedKeys.length > 0 ? Ui.selectedKeys
                         : propertyRow.params.map(p => ({ clipId: propertyRow.clipId, index: propertyRow.effectIndex, key: p.key, frame: menu.frame }))
+                    // Every picked key as one undo step, as setSpatial is.
                     function set(kind) {
+                        timeline.beginGesture()
                         for (const k of targets)
                             timeline.setKeyInterpolation(k.clipId, k.index, k.key, k.frame, kind)
+                        timeline.endGesture()
                     }
                     readonly property var current: {
                         const p = propertyRow.params[0]
@@ -3593,7 +3607,10 @@ Item {
                         required property int index
                         objectName: "ecGradientStop" + index
                         readonly property var stop: gradRoot.stops[index] || ({ at: 0, color: "#ffffffff" })
-                        x: stop.at * bar.width - width / 2
+                        // While dragged it follows dragAt; the binding to the
+                        // stop's place stays, so edits, undo and resizes show.
+                        property real dragAt: -1
+                        x: (dragAt >= 0 ? dragAt : stop.at) * bar.width - width / 2
                         y: 14
                         width: 10
                         height: 12
@@ -3610,13 +3627,16 @@ Item {
                             // The mark follows the pointer; the stop changes once, on release.
                             onPositionChanged: (mouse) => {
                                 const at = Math.max(0, Math.min(1, startAt + (mapToItem(bar, mouse.x, 0).x - pressX) / Math.max(1, bar.width)))
-                                stopMark.x = at * bar.width - stopMark.width / 2
+                                stopMark.dragAt = at
                                 moved = true
                             }
                             onReleased: (mouse) => {
-                                if (moved)
-                                    gradRoot.change(stopMark.index, { at: Math.max(0, Math.min(1, (stopMark.x + stopMark.width / 2) / Math.max(1, bar.width))) })
+                                const at = stopMark.dragAt
+                                stopMark.dragAt = -1
+                                if (moved && at >= 0)
+                                    gradRoot.change(stopMark.index, { at: at })
                             }
+                            onCanceled: stopMark.dragAt = -1
                         }
                     }
                 }
@@ -3669,7 +3689,7 @@ Item {
             // eyedropper or typed, keys the color at the playhead.
             readonly property bool animated: !!entry && entry.animated === true
             readonly property var keys: animated ? entry.keys : []
-            readonly property bool onKey: keys.some(f => Math.abs(f - program.position) < 0.5)
+            readonly property bool onKey: animated && keys.some(f => Math.abs(f - controls.playhead) < 0.5)
             ColorSwatch {
                 value: colorRoot.entry ? colorRoot.entry.value : "#ffffff"
                 dropperPurpose: colorRoot.entry ? "swatch:ec:" + colorRoot.clipId + ":" + colorRoot.effectIndex + ":" + colorRoot.entry.key : ""
@@ -3680,8 +3700,8 @@ Item {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 visible: colorRoot.animated
-                readonly property bool hasPrev: colorRoot.keys.some(f => f < program.position - 0.5)
-                readonly property bool hasNext: colorRoot.keys.some(f => f > program.position + 0.5)
+                readonly property bool hasPrev: colorRoot.animated && colorRoot.keys.some(f => f < controls.playhead - 0.5)
+                readonly property bool hasNext: colorRoot.animated && colorRoot.keys.some(f => f > controls.playhead + 0.5)
                 NavButton {
                     iconSize: 17
                     icon: "kfPrev"
