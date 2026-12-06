@@ -244,7 +244,7 @@ QHash<int, QByteArray> Timeline::roleNames() const
             {ThroughRole, "throughEdit"}, {SyncOffsetRole, "syncOffset"}, {DuplicatesRole, "duplicates"},
             {ClipMarkersRole, "clipMarkers"}, {SourceNameRole, "sourceName"},
             {LayoutRole, "layout"}, {ChannelModeRole, "channelMode"}, {SoundTypeRole, "soundType"},
-            {FxStateRole, "fxState"}};
+            {FxStateRole, "fxState"}, {HoldRole, "holdAt"}};
 }
 
 const Timeline::Derived &Timeline::derived(int clipId) const
@@ -374,6 +374,7 @@ QVariant Timeline::data(const QModelIndex &index, int role) const
     case TransInTypeRole: return clip.transInType;
     case TransOutTypeRole: return clip.transOutType;
     case SpeedRole: return clip.speed;
+    case HoldRole: return clip.holdAt;
     case ReverseRole: return clip.reverse;
     case LabelRole: return clip.label;
     case EnabledRole: return clip.enabled;
