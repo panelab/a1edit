@@ -110,7 +110,7 @@ Keeps calling the `whisper-cli` binary the Transcriber already supports; nothing
 - [x] 66. **Behaviors**: drag a fade in, pop in, slide, bounce, spin, oscillate or throw onto a layer and it animates with no keyframes; its length is a block I trim.
 - [~] 67. **Motion sketch**: press record and drag the layer on the monitor; position keyframes are written as I move. *Left: the live capture in the monitor has no automated UI test; writing the keys from a path is tested.*
 - [x] 68. **Curve library**: expo, back, elastic, bounce and custom curves, one click to apply, savable as presets.
-- [ ] 69. **Value graph** with bezier handles next to the existing speed graph.
+- [x] 69. **Value graph** with bezier handles next to the existing speed graph. *Done: a keyframed property twirled open in Effect Controls shows its Value graph over the Velocity graph (KeyframeGraph.qml); drag a key for its value or a Bezier handle to bend the curve, Ctrl-drag breaks a Continuous Bezier.*
 - [ ] 70. **Motion paths on the monitor** with bezier handles, and auto-orient along the path.
 - [x] 71. **Loop keyframes** (cycle, ping-pong, continue) without writing an expression.
 - [x] 72. **Wiggle without code**: frequency and amount sliders on any property.
