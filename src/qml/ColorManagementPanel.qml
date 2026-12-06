@@ -20,7 +20,22 @@ Item {
     // behind a hidden panel, and reading the whole clip on every slider tick
     // in the Color workspace cost each drag a frame.
     readonly property int clipId: visible && timeline.selection.length > 0 ? timeline.selection[0] : 0
-    readonly property var clipData: { timeline.historyIndex; return clipId > 0 ? timeline.clip(clipId) : noClip }
+    // Handed on only when what the panel shows (file, kind, name, colour
+    // settings) changed, so its own bindings don't all re-run per undo step.
+    readonly property var clipData: {
+        timeline.historyIndex
+        if (clipId <= 0)
+            return noClip
+        const c = timeline.clip(clipId)
+        const key = JSON.stringify([c.path, c.kind, c.name, c.colorClip || null])
+        if (key === clipKey && clipMemo)
+            return clipMemo
+        clipKey = key
+        clipMemo = c
+        return c
+    }
+    property string clipKey: ""
+    property var clipMemo: null
     readonly property var noClip: ({})
     readonly property string sourcePath: {
         const picked = (Ui.projectSelection || []).filter(p => p && !p.startsWith("bin:") && !p.startsWith("sequence://") && !p.startsWith("search:"))
@@ -36,7 +51,18 @@ Item {
     readonly property int override: { revision; return sourcePath !== "" ? mediaPool.colorOverride(sourcePath) : -1 }
     readonly property int detected: sourcePath !== "" ? mediaPool.detectedLog(sourcePath) : 0
     // HDR as the file says (probed once per file shown).
-    readonly property string hdr: sourcePath !== "" && !sourcePath.startsWith("sequence://") ? (mediaPool.probe(sourcePath).hdr || "") : ""
+    // The pool's cached info when it carries it; else a probe, once per file
+    // (each Project click re-probed the file behind the panel).
+    property var hdrSeen: ({})
+    readonly property string hdr: {
+        if (sourcePath === "" || sourcePath.startsWith("sequence://"))
+            return ""
+        if (source.hdr !== undefined)
+            return source.hdr || ""
+        if (hdrSeen[sourcePath] === undefined)
+            hdrSeen[sourcePath] = mediaPool.probe(sourcePath).hdr || ""
+        return hdrSeen[sourcePath]
+    }
     readonly property string mediaSpace: hdr === "PQ" ? "Rec. 2100 PQ" : hdr === "HLG" ? "Rec. 2100 HLG"
                                        : detected > 0 ? mediaPool.logName(detected) : "Rec. 709"
     readonly property var overrideChoices: mediaPool.colorSpaceChoices()

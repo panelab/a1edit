@@ -125,7 +125,7 @@ PDialog {
                         x: 12
                         height: 24
                         text: modelData.name
-                        checked: !manager.disabled.includes(modelData.type)
+                        source: () => !manager.disabled.includes(modelData.type)
                         onToggled: manager.setEnabled(modelData.type, checked)
                     }
                 }

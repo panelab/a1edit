@@ -43,6 +43,11 @@ PDialog {
         peak = loudest
     }
     Timer { id: measureTimer; interval: 50; onTriggered: if (dialog.visible) dialog.measure() }
+    // A typed number, with a comma decimal as a point; NaN for anything else.
+    function num(text) {
+        const t = String(text).trim().replace(",", ".")
+        return t === "" || !/^[-+]?(\d+\.?\d*|\.\d+)$/.test(t) ? NaN : Number(t)
+    }
     function apply(db, relative) {
         if (paths.length > 0)
             timeline.setMasterAudioGain(paths, db, relative)
@@ -65,17 +70,19 @@ PDialog {
         columns: 2
         rowSpacing: 8
         columnSpacing: 10
+        // Radio-like: a click picks this mode (clicking the picked one keeps
+        // it), and every box follows dialog.mode again.
         component Choice: PCheckBox {
             property int value
-            checked: dialog.mode === value
+            source: () => dialog.mode === value
             onToggled: dialog.mode = value
         }
         Choice { id: setChoice; value: 0; text: qsTr("Set Gain to:") }
-        RowLayout { PTextField { id: setField; Layout.preferredWidth: 70; text: "0"; enabled: dialog.mode === 0 } Text { text: "dB"; color: Style.textDim } }
+        RowLayout { PTextField { id: setField; Layout.preferredWidth: 70; text: "0"; enabled: dialog.mode === 0; validator: DoubleValidator { locale: "C" } } Text { text: "dB"; color: Style.textDim } }
         Choice { value: 1; text: qsTr("Adjust Gain by:") }
-        RowLayout { PTextField { id: adjustField; Layout.preferredWidth: 70; text: "0"; enabled: dialog.mode === 1 } Text { text: "dB"; color: Style.textDim } }
+        RowLayout { PTextField { id: adjustField; Layout.preferredWidth: 70; text: "0"; enabled: dialog.mode === 1; validator: DoubleValidator { locale: "C" } } Text { text: "dB"; color: Style.textDim } }
         Choice { value: 2; text: qsTr("Normalize Max Peak to:") }
-        RowLayout { PTextField { id: peakField; Layout.preferredWidth: 70; text: "-1"; enabled: dialog.mode === 2 } Text { text: "dB"; color: Style.textDim } }
+        RowLayout { PTextField { id: peakField; Layout.preferredWidth: 70; text: "-1"; enabled: dialog.mode === 2; validator: DoubleValidator { locale: "C" } } Text { text: "dB"; color: Style.textDim } }
         // Each clip to the same integrated loudness (BS.1770), through its
         // Volume, as Essential Sound's Auto-Match.
         Choice { value: 3; text: qsTr("Normalize Loudness to:"); enabled: dialog.paths.length === 0 }
@@ -86,18 +93,20 @@ PDialog {
         PButton { text: qsTr("Cancel"); onClicked: dialog.close() },
         PButton {
             text: qsTr("OK")
+            // A field that isn't a number gives no gain to anything.
+            enabled: !isNaN(dialog.num(dialog.mode === 0 ? setField.text : dialog.mode === 1 ? adjustField.text : dialog.mode === 3 ? lufsField.text : peakField.text))
             primary: true
             onClicked: {
                 if (dialog.mode === 0)
-                    dialog.apply(Number(setField.text), false)
+                    dialog.apply(dialog.num(setField.text), false)
                 else if (dialog.mode === 1)
-                    dialog.apply(Number(adjustField.text), true)
+                    dialog.apply(dialog.num(adjustField.text), true)
                 else if (dialog.mode === 3)
-                    timeline.matchLoudness(dialog.ids, Number(lufsField.text))
+                    timeline.matchLoudness(dialog.ids, dialog.num(lufsField.text))
                 else {
                     if (isNaN(dialog.peak))
                         dialog.measure()
-                    dialog.apply(Number(peakField.text) - dialog.peak, true)
+                    dialog.apply(dialog.num(peakField.text) - dialog.peak, true)
                 }
                 dialog.close()
             }

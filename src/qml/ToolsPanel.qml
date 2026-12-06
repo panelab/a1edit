@@ -155,6 +155,20 @@ Rectangle {
         shown = next
         Ui.tool = id
     }
+    // A tool picked any other way (its shortcut, a menu) is remembered by
+    // its slot too, so the slot doesn't flip back once another tool is on.
+    Connections {
+        target: Ui
+        function onToolChanged() {
+            for (const group of panel.groups)
+                if (group.length > 1 && group.indexOf(Ui.tool) >= 0 && panel.shown[group[0]] !== Ui.tool) {
+                    const next = Object.assign({}, panel.shown)
+                    next[group[0]] = Ui.tool
+                    panel.shown = next
+                    break
+                }
+        }
+    }
 
     readonly property int cell: 26
     readonly property int columns: Math.max(1, Math.floor((width - 8) / (cell + 4)))

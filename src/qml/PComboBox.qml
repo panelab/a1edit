@@ -33,8 +33,12 @@ ComboBox {
         const i = searchPick >= 0 ? searchPick : firstMatch(0, 1)
         if (i < 0)
             return
-        currentIndex = i
+        // Activated first: a box whose currentIndex is bound to its value
+        // usually follows on its own, and then isn't assigned (assigning
+        // broke that binding, so the box later showed a stale choice).
         activated(i)
+        if (currentIndex !== i)
+            currentIndex = i
         popup.close()
     }
     // A tooltip on hover, as Premiere names its dropdowns ("Select Zoom

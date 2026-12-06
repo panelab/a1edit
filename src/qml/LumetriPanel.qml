@@ -14,13 +14,20 @@ Item {
     id: panel
 
     // ---- Target ---------------------------------------------------------------
+    // Only while the panel shows (hidden in another workspace it ran on
+    // every playback frame), and again after edits that add, remove or
+    // disable the clip under a parked playhead.
     readonly property int targetId: {
+        if (!visible)
+            return lastTarget
+        timeline.historyIndex
         program.position
         for (const id of timeline.selection)
             if (timeline.clipIsVideo(id))
                 return id
         return timeline.topVideoClipAt(program.position)
     }
+    property int lastTarget: 0
     property var target: ({})
     // Every Lumetri Color on the clip, and which one the panel edits
     // (the instance dropdown); the first by default.
@@ -81,7 +88,7 @@ Item {
         targetKey = "loaded"
     }
     onVisibleChanged: if (visible && stale) refresh()
-    onTargetIdChanged: { instance = 0; refresh() }
+    onTargetIdChanged: { lastTarget = targetId; instance = 0; refresh() }
     Connections { target: timeline; function onChanged() { panel.refresh() } }
     Connections {
         target: program
@@ -217,16 +224,25 @@ Item {
         const saturation = Math.max(0.05, value("saturation", 100) / 100)
         const temperature = value("temperature", 0) + (c.b - c.r) / 0.006 / saturation
         const tint = value("tint", 0) + (c.g - (c.r + c.b) / 2) / 0.003 / saturation
+        // Both as one undo step (Undo left Tint back and Temperature not).
+        timeline.beginGesture()
         set("temperature", round1(clampTo(temperature, -100, 100)))
         set("tint", round1(clampTo(tint, -100, 100)))
+        timeline.endGesture()
     }
     function hueDelta(from, to) { return ((to - from) % 360 + 540) % 360 - 180 }
     // HSL Secondary's Set color, Add color and Remove color.
+    // One click, one undo step, however many values it sets.
     function hslPick(c, how) {
         if (c.hsvSaturation < 0.02 || c.hsvHue < 0) {
             Ui.toast(qsTr("That's a gray: there's no hue to key on."))
             return
         }
+        timeline.beginGesture()
+        hslPickIn(c, how)
+        timeline.endGesture()
+    }
+    function hslPickIn(c, how) {
         const hue = c.hsvHue * 360, lum = lumaOf(c) * 100
         if (how === "set" || value("hslOn", 0) < 0.5) {
             set("hslOn", 1)
@@ -294,8 +310,10 @@ Item {
             return
         }
         const next = autoLevels(levels.low, levels.high, value("whites", 0), value("blacks", 0))
+        timeline.beginGesture()
         set("whites", next.whites)
         set("blacks", next.blacks)
+        timeline.endGesture()
     }
     function autoLevels(low, high, whites, blacks) {
         if (high - low < 0.05)
@@ -1254,11 +1272,18 @@ Item {
                             timeline.endGesture()
                         }
                     }
+                    // Where the puck was before the last two presses: a
+                    // double-click's presses each jump it, so the double-click
+                    // puts it back (or resets it, with that preference on).
+                    property point beforePress: Qt.point(0, 0)
+                    property point beforePrevious: Qt.point(0, 0)
                     onPressed: (e) => {
                         startX = e.x
                         startY = e.y
                         originX = wheel.vx
                         originY = wheel.vy
+                        beforePrevious = beforePress
+                        beforePress = Qt.point(wheel.vx, wheel.vy)
                         if (!inGesture) {
                             inGesture = true
                             timeline.beginGesture()
@@ -1270,7 +1295,12 @@ Item {
                     onCanceled: endDrag()
                     Component.onDestruction: endDrag()
                     onPositionChanged: (e) => { if (pressed) place(e) }
-                    onDoubleClicked: { if (prefs.colorDoubleClickReset) panel.setPair(wheel.keyX, 0, wheel.keyY, 0) }
+                    onDoubleClicked: {
+                        if (prefs.colorDoubleClickReset)
+                            panel.setPair(wheel.keyX, 0, wheel.keyY, 0)
+                        else
+                            panel.setPair(wheel.keyX, beforePrevious.x, wheel.keyY, beforePrevious.y)
+                    }
                 }
             }
         }

@@ -217,7 +217,7 @@ Rectangle {
         PMenuItem { text: qsTr("Delete Track"); onTriggered: timeline.deleteTracks([header.track.index]) }
         PMenuItem { command: "sequence.deleteTracks" }
         PMenuItem { command: "sequence.deleteEmptyTracks" }
-        PMenuItem { command: "sequence.addSubmix"; visible: header.track.video === false }
+        PMenuItem { command: "sequence.addSubmix"; visible: header.track.video === false; height: visible ? implicitHeight : 0 }
         PMenuSeparator {}
         // As Premiere's track menu: on every targeted track of this kind,
         // in one undo step.
@@ -237,6 +237,7 @@ Rectangle {
         PMenuItem {
             objectName: "freezeTrackItem"
             visible: header.track.video === false
+            height: visible ? implicitHeight : 0
             enabled: header.track.frozen === true || (!clipOps.busy && header.track.kind !== "5.1" && header.track.kind !== "adaptive" && header.track.empty === false)
             text: header.track.frozen === true ? qsTr("Unfreeze Track") : qsTr("Freeze Track")
             onTriggered: {
@@ -307,6 +308,7 @@ Rectangle {
         }
         PMenuItem {
             visible: header.track.video === false
+            height: visible ? implicitHeight : 0
             text: qsTr("Track Keyframes (Volume)")
             checkable: true
             checked: header.keyframeMode === "track"
@@ -314,6 +316,7 @@ Rectangle {
         }
         PMenuItem {
             visible: header.track.video === false
+            height: visible ? implicitHeight : 0
             text: qsTr("Track Keyframes (Panner: Balance)")
             checkable: true
             checked: header.keyframeMode === "trackPan"
@@ -555,18 +558,41 @@ Rectangle {
             font.pixelSize: Style.body + 1
             selectByMouse: true
             readOnly: !activeFocus
+            // A collapsed track grows first; the row can only take focus once
+            // it shows (the height animates), so focus waits for it.
+            property bool editWanted: false
             function edit() {
-                if (!header.nameRowFits)
+                if (!header.nameRowFits) {
+                    editWanted = true
                     timeline.setTrackHeight(header.track.index, Math.round(header.baseHeight * 2.4))
+                    return
+                }
                 forceActiveFocus()
                 selectAll()
             }
+            onVisibleChanged: if (visible && editWanted) { editWanted = false; forceActiveFocus(); selectAll() }
+            // Enter or a click away keeps the typed name, as every other field
+            // does; only Escape takes it back.
+            property bool cancelled: false
+            function commit() {
+                if (text !== (header.track.label || ""))
+                    timeline.setTrackFlag(header.track.index, "name", text)
+            }
             onAccepted: {
-                timeline.setTrackFlag(header.track.index, "name", text)
+                cancelled = true // committed here; the focus loss after needn't again
+                commit()
                 if (header.panel) header.panel.forceActiveFocus()
             }
-            Keys.onEscapePressed: { text = Qt.binding(() => header.track.label || ""); if (header.panel) header.panel.forceActiveFocus() }
-            onActiveFocusChanged: if (!activeFocus) text = Qt.binding(() => header.track.label || "")
+            Keys.onEscapePressed: { cancelled = true; text = Qt.binding(() => header.track.label || ""); if (header.panel) header.panel.forceActiveFocus() }
+            onActiveFocusChanged: {
+                if (activeFocus) {
+                    cancelled = false
+                    return
+                }
+                if (!cancelled)
+                    commit()
+                text = Qt.binding(() => header.track.label || "")
+            }
             MouseArea { anchors.fill: parent; enabled: !nameField.activeFocus; onDoubleClicked: nameField.edit() }
         }
         // An audio description track: exported as its own described stream.
