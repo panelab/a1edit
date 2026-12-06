@@ -173,7 +173,15 @@ Item {
                     PMenuItem { required property string modelData; text: modelData.split("/").pop(); enabled: cardMenu.t.folder !== modelData; onTriggered: library.copyTemplate(cardMenu.t.path, modelData, true) }
                 }
             }
-            PMenuItem { text: qsTr("Delete Template"); enabled: !cardMenu.t.builtIn && !cardMenu.t.folder; onTriggered: library.deleteTemplate(cardMenu.t.path) }
+            PMenuItem {
+                text: qsTr("Delete Template")
+                enabled: !cardMenu.t.builtIn && !cardMenu.t.folder
+                onTriggered: {
+                    const path = cardMenu.t.path
+                    confirm.ask(qsTr("Delete Template?"), qsTr("\"%1\" will be deleted. This can't be undone.").arg(cardMenu.t.name || path.split("/").pop()),
+                                qsTr("Delete"), () => library.deleteTemplate(path))
+                }
+            }
         }
         Text {
             Layout.fillWidth: true

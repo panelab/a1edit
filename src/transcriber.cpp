@@ -746,10 +746,48 @@ QVariantList Transcriber::parseWhisper(const QByteArray &json)
     return segments;
 }
 
+// What the sequence transcript is made from: the audible clips' places,
+// trims and files, and the transcripts' revision. Cheap next to building
+// it, so an edit that touches none of that keeps the cached transcript.
+QByteArray Transcriber::sequenceFingerprint() const
+{
+    QByteArray key = QByteArray::number(m_revision);
+    if (!m_timeline)
+        return key;
+    const TimelineState &state = m_timeline->state();
+    key += '|' + QByteArray::number(state.fps());
+    for (const Clip &clip : state.clips) {
+        if (clip.video)
+            continue;
+        const bool muted = state.validTrack(clip.track) && state.tracks[clip.track].muted;
+        key += '|' + clip.path.toUtf8() + ':' + QByteArray::number(clip.id) + ':' + QByteArray::number(clip.start) + ':'
+             + QByteArray::number(clip.in) + ':' + QByteArray::number(clip.duration) + ':' + QByteArray::number(clip.speed)
+             + ':' + QByteArray::number(int(clip.enabled) | int(clip.ignoreTranscript) << 1 | int(clip.reverse) << 2 | int(muted) << 3);
+    }
+    return key;
+}
+
+int Transcriber::sequenceTranscriptRevision() const
+{
+    const QByteArray key = sequenceFingerprint();
+    if (key != m_fingerprintSeen) {
+        m_fingerprintSeen = key;
+        ++m_fingerprintRevision;
+    }
+    return m_fingerprintRevision;
+}
+
 QVariantList Transcriber::sequenceTranscript() const
 {
     if (m_sequenceTranscriptValid)
         return m_sequenceTranscript;
+    // Invalidated by an edit, but maybe not one that changes it.
+    const QByteArray fingerprint = sequenceFingerprint();
+    if (!m_sequenceTranscriptFor.isEmpty() && fingerprint == m_sequenceTranscriptFor) {
+        m_sequenceTranscriptValid = true;
+        return m_sequenceTranscript;
+    }
+    m_sequenceTranscriptFor = fingerprint;
     struct Line {
         qint64 start, end;
         QString text;

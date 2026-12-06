@@ -54,6 +54,7 @@ Rectangle {
         const colors = markerColorsOn
         if (q === "" && colors.length === 0) {
             results = []
+            resultsJson = ""
             return
         }
         const out = []
@@ -161,8 +162,22 @@ Rectangle {
                            detail: hit.project, projectPath: hit.projectPath, what: hit.kind, id: hit.id, path: hit.path })
             }
         }
+        // The same results after an unrelated edit leave the list alone (a
+        // new array rebuilt every row, scrolled to the top and dropped the
+        // highlight); changed ones keep the highlighted row where it can.
+        const json = JSON.stringify(out)
+        if (json === resultsJson)
+            return
+        const was = list.currentIndex >= 0 && list.currentIndex < results.length ? JSON.stringify(results[list.currentIndex]) : ""
+        resultsJson = json
         results = out
+        if (was !== "") {
+            const again = out.findIndex(r => JSON.stringify(r) === was)
+            if (again >= 0)
+                list.currentIndex = again
+        }
     }
+    property string resultsJson: ""
     // Seconds as m:ss (h:mm:ss past an hour), for a transcript line.
     function clock(seconds) {
         const t = Math.max(0, Math.floor(seconds || 0))

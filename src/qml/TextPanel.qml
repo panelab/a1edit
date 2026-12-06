@@ -102,7 +102,21 @@ Item {
         spacing: 0
         // Recomputed when a transcript arrives or the sequence changes.
         property int stamp: 0
-        Connections { target: timeline; function onChanged() { if (transcriptView.visible) transcriptView.stamp++ } }
+        // Only edits that change what the transcript is made from (the
+        // audible clips) re-run the transcript bindings, not every drag step.
+        property int seenRevision: -1
+        Connections {
+            target: timeline
+            function onChanged() {
+                if (!transcriptView.visible)
+                    return
+                const r = transcriber.sequenceTranscriptRevision()
+                if (r !== transcriptView.seenRevision) {
+                    transcriptView.seenRevision = r
+                    transcriptView.stamp++
+                }
+            }
+        }
         onVisibleChanged: if (visible) stamp++
         Connections { target: transcriptTools; function onSpeakersChanged() { transcriptView.stamp++ } }
         id: transcriptView
@@ -1080,7 +1094,15 @@ Item {
                             timeline.setCaption(row.modelData.id, row.modelData.start, row.modelData.duration, text)
                         }
                     }
-                    Keys.onShortcutOverride: (event) => { if (!(event.modifiers & Qt.ControlModifier) || event.key === Qt.Key_Z) event.accepted = event.key !== Qt.Key_Z }
+                    // Ctrl/Cmd+Z undoes the typing while there's typing to undo
+                    // (it isn't an edit until the field lets go); with none, it
+                    // goes on to the app's Undo.
+                    Keys.onShortcutOverride: (event) => {
+                        if (event.key === Qt.Key_Z && (event.modifiers & Qt.ControlModifier))
+                            event.accepted = (event.modifiers & Qt.ShiftModifier) ? canRedo : (canUndo || text !== row.modelData.text)
+                        else if (!(event.modifiers & Qt.ControlModifier))
+                            event.accepted = true
+                    }
                     Keys.onEscapePressed: focus = false
                     Connections {
                         target: panel
@@ -1197,7 +1219,15 @@ Item {
                             timeline.setString(grow.modelData.id, grow.modelData.index, "text", text)
                         }
                     }
-                    Keys.onShortcutOverride: (event) => { if (!(event.modifiers & Qt.ControlModifier) || event.key === Qt.Key_Z) event.accepted = event.key !== Qt.Key_Z }
+                    // Ctrl/Cmd+Z undoes the typing while there's typing to undo
+                    // (it isn't an edit until the field lets go); with none, it
+                    // goes on to the app's Undo.
+                    Keys.onShortcutOverride: (event) => {
+                        if (event.key === Qt.Key_Z && (event.modifiers & Qt.ControlModifier))
+                            event.accepted = (event.modifiers & Qt.ShiftModifier) ? canRedo : (canUndo || text !== grow.modelData.text)
+                        else if (!(event.modifiers & Qt.ControlModifier))
+                            event.accepted = true
+                    }
                     Keys.onEscapePressed: focus = false
                 }
             }

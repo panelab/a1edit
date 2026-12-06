@@ -50,9 +50,17 @@ Item {
         const path = pathOf(files.get(index, "fileUrl"))
         picked = [path]
         if (!files.get(index, "fileIsDir") && !/\.a1edit$/i.test(path))
-            session.previewFile(path)
+            previewLater(path)
         list.positionViewAtIndex(index, ListView.Contain)
     }
+    // The Source monitor opens the file once the cursor settles: holding
+    // Down through a folder opened a decoder for every file passed.
+    property string previewPath: ""
+    function previewLater(path) {
+        previewPath = path
+        previewTimer.restart()
+    }
+    Timer { id: previewTimer; interval: 200; onTriggered: if (browser.previewPath !== "") session.previewFile(browser.previewPath) }
     function command(name) {
         const placeIndex = places.findIndex(p => pathOf(p.url) === folderPath)
         switch (name) {
@@ -156,12 +164,12 @@ Item {
                     iconSize: 11
                     tip: qsTr("Up one folder")
                     enabled: browser.folderPath !== "/"
-                    onClicked: browser.folder = "file://" + (browser.folderPath.substring(0, browser.folderPath.lastIndexOf("/")) || "/")
+                    onClicked: browser.folder = Ui.fileUrl(browser.folderPath.substring(0, browser.folderPath.lastIndexOf("/")) || "/")
                 }
                 PTextField {
                     Layout.fillWidth: true
                     text: browser.folderPath
-                    onAccepted: browser.folder = "file://" + text
+                    onAccepted: browser.folder = Ui.fileUrl(text)
                 }
             }
             ListView {
@@ -197,6 +205,7 @@ Item {
                         anchors.fill: parent
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        drag.target: row.fileIsDir ? null : dragProxy
                         onClicked: (event) => {
                             browser.activate()
                             browser.focusList = "media"
@@ -206,10 +215,14 @@ Item {
                             else
                                 browser.picked = [row.path]
                             if (!row.fileIsDir && !/\.a1edit$/i.test(row.fileName))
-                                session.previewFile(row.path)
-                            if (event.button === Qt.RightButton)
+                                browser.previewLater(row.path)
+                            if (event.button === Qt.RightButton) {
+                                browser.menuPath = row.path
+                                browser.menuIsDir = row.fileIsDir
                                 rowMenu.popup()
+                            }
                         }
+                        onReleased: { dragProxy.x = 0; dragProxy.y = 0 }
                         onDoubleClicked: {
                             if (row.fileIsDir)
                                 browser.folder = row.fileUrl
@@ -219,11 +232,16 @@ Item {
                                 browser.importFiles([row.path])
                         }
                     }
-                    PMenu {
-                        id: rowMenu
-                        PMenuItem { text: qsTr("Import"); onTriggered: browser.importPicked() }
-                        PMenuItem { enabled: !row.fileIsDir; text: qsTr("Open in Source Monitor"); onTriggered: session.previewFile(row.path) }
-                        PMenuItem { text: qsTr("Reveal in File Manager"); onTriggered: Qt.openUrlExternally("file://" + browser.folderPath) }
+                    // Dragged out: the picked files as file URLs, which the
+                    // Project panel and the timeline take as an import.
+                    Item {
+                        id: dragProxy
+                        width: parent.width
+                        height: parent.height
+                        Drag.active: rowMouse.drag.active
+                        Drag.dragType: Drag.Automatic
+                        Drag.supportedActions: Qt.CopyAction
+                        Drag.mimeData: ({ "text/uri-list": (browser.picked.includes(row.path) ? browser.picked : [row.path]).map(p => Ui.fileUrl(p)).join("\r\n") })
                     }
                 }
                 Text {
@@ -247,5 +265,15 @@ Item {
                 }
             }
         }
+    }
+    // One menu for every row (each row had its own), for the row last
+    // right-clicked.
+    property string menuPath: ""
+    property bool menuIsDir: false
+    PMenu {
+        id: rowMenu
+        PMenuItem { text: qsTr("Import"); onTriggered: browser.importPicked() }
+        PMenuItem { enabled: !browser.menuIsDir; text: qsTr("Open in Source Monitor"); onTriggered: session.previewFile(browser.menuPath) }
+        PMenuItem { text: qsTr("Reveal in File Manager"); onTriggered: theme.revealInFileManager(browser.menuPath !== "" ? browser.menuPath : browser.folderPath) }
     }
 }

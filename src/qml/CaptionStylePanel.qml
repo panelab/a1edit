@@ -19,7 +19,13 @@ ColumnLayout {
     readonly property var look: { timeline.captionStyles; Ui.selectedCaption; return timeline.captionStyleOf(picked ? picked.id : 0) }
     readonly property var families: Ui.fontFamilies()
 
+    // One undo step, the style (and track) it may make first included.
     function edit(key, value) {
+        timeline.beginGesture()
+        editInGesture(key, value)
+        timeline.endGesture()
+    }
+    function editInGesture(key, value) {
         let id = styleId
         if (!id) {
             // The default look: give the active track a style to hold the change.

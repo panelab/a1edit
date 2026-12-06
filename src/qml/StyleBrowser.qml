@@ -59,14 +59,23 @@ Popup {
         previewName = ""
         pickedModules = []
         startHistory = timeline.historyIndex
+        browserIndex = -1
+        accepted = false
         open()
     }
     // The Style operation a preset goes into: the current one, or a new
     // one made by the first preview.
+    // Where the undo stack stood after the browser's own last edit: Cancel
+    // takes previews back only while nothing else was done since (the
+    // popup isn't modal), and a new preview replaces the last one rather
+    // than stacking an undo step per preset tried.
+    property int browserIndex: -1
+    property bool accepted: false
     function target() {
         if (mode === "add" && !previewed) {
             panel.addStyle(level, {})
             previewed = true
+            browserIndex = timeline.historyIndex
         }
         return panel.current && panel.current.type === "colorStyle" ? panel.current : null
     }
@@ -74,9 +83,12 @@ Popup {
         const op = target()
         if (!op)
             return
+        if (previewName !== "" && timeline.historyIndex === browserIndex && timeline.undoText === qsTr("Preview Style"))
+            timeline.undo()
         previewName = p.name
         previewed = true
         panel.styleView.apply(p, mode === "append", qsTr("Preview Style"))
+        browserIndex = timeline.historyIndex
     }
     function addModules() {
         const op = target()
@@ -87,15 +99,24 @@ Popup {
             panel.styleView.setModules(pickedModules)
         else
             panel.styleView.addModules(pickedModules)
+        accepted = true
         close()
     }
     function cancel() {
-        // Back to before the browser opened.
-        while (previewed && timeline.historyIndex > startHistory && timeline.canUndo)
-            timeline.undo()
-        previewed = false
+        takeBack()
+        accepted = true // nothing more to take back on close
         close()
     }
+    // Back to before the browser opened, if the browser's edits are still
+    // the newest; an edit made meanwhile elsewhere isn't undone.
+    function takeBack() {
+        if (previewed && timeline.historyIndex === browserIndex)
+            while (timeline.historyIndex > startHistory && timeline.canUndo)
+                timeline.undo()
+        previewed = false
+    }
+    // Escape or a click outside is a Cancel, as the header says.
+    onClosed: if (!accepted) takeBack()
 
     Column {
         anchors.fill: parent
@@ -163,7 +184,7 @@ Popup {
                                 browser.preview(parent.modelData)
                             }
                         }
-                        onDoubleClicked: { browser.preview(parent.modelData); browser.close() }
+                        onDoubleClicked: { browser.preview(parent.modelData); browser.accepted = true; browser.close() }
                     }
                 }
             }
@@ -208,7 +229,7 @@ Popup {
             PButton {
                 objectName: "styleBrowserOk"
                 text: browser.tab === 1 ? qsTr("Add") : qsTr("OK")
-                onClicked: browser.tab === 1 ? browser.addModules() : browser.close()
+                onClicked: { if (browser.tab === 1) browser.addModules(); else { browser.accepted = true; browser.close() } }
             }
         }
     }
