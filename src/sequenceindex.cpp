@@ -173,7 +173,8 @@ QVector<Row> query(const QVector<Row> &all, const Query &q, const TimelineState 
             // be one (digits), since making them is the costly part.
             bool hit = row.name.contains(needle, Qt::CaseInsensitive) || row.trackName.contains(needle, Qt::CaseInsensitive)
                     || row.type.contains(needle, Qt::CaseInsensitive) || row.status().contains(needle, Qt::CaseInsensitive)
-                    || row.effectNames.join(QLatin1Char(' ')).contains(needle, Qt::CaseInsensitive)
+                    || std::any_of(row.effectNames.cbegin(), row.effectNames.cend(),
+                                   [&needle](const QString &name) { return name.contains(needle, Qt::CaseInsensitive); })
                     || cell(row, QStringLiteral("label"), q, state).contains(needle, Qt::CaseInsensitive)
                     || (row.transition && QStringLiteral("yes").contains(needle));
             if (!hit && std::any_of(needle.begin(), needle.end(), [](QChar c) { return c.isDigit(); })) {
@@ -330,9 +331,8 @@ QVariant SequenceIndexModel::data(const QModelIndex &index, int role) const
 
 void SequenceIndexModel::refresh(const QVariantMap &queryMap)
 {
-    beginResetModel();
     m_query = parse(queryMap);
-    m_rows.clear();
+    QVector<Row> rows;
     m_total = m_flash = m_offline = 0;
     if (m_timeline) {
         const QVector<Row> all = m_timeline->indexRows(m_query.flashFrames);
@@ -341,8 +341,25 @@ void SequenceIndexModel::refresh(const QVariantMap &queryMap)
             m_offline += row.offline;
         }
         m_total = int(all.size());
-        m_rows = query(all, m_query, m_timeline->state());
+        rows = query(all, m_query, m_timeline->state());
     }
+    // The same clips in the same order (most edits: a trim, a rename, a
+    // label): only the rows that changed are announced, so the delegates,
+    // the scroll position and the selection stay. Otherwise a reset.
+    bool sameOrder = rows.size() == m_rows.size();
+    for (int i = 0; sameOrder && i < rows.size(); ++i)
+        sameOrder = rows[i].id == m_rows[i].id;
+    if (sameOrder) {
+        for (int i = 0; i < rows.size(); ++i)
+            if (!(rows[i] == m_rows[i])) {
+                m_rows[i] = rows[i];
+                emit dataChanged(index(i), index(i));
+            }
+        emit refreshed();
+        return;
+    }
+    beginResetModel();
+    m_rows = rows;
     m_rowOfId.clear();
     m_rowOfId.reserve(m_rows.size());
     for (int i = 0; i < m_rows.size(); ++i)

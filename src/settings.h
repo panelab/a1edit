@@ -85,6 +85,7 @@ public:
     Q_INVOKABLE static bool fileExists(const QString &path);
     // Size, dates and folder of a file, for the Metadata panel.
     Q_INVOKABLE static QVariantMap fileDetails(const QString &path);
+    static QVariantMap fileDetailsNow(const QString &path);
     // Label color presets (Preferences > Labels): the label names, colors
     // and defaults saved as a JSON file in the presets folder, listed by
     // name, applied by name or imported from any file.
@@ -130,6 +131,8 @@ public:
     // Media Cache > Delete…: cache files for media not in `keep` (unused),
     // or all of them. Returns how many went.
     Q_INVOKABLE int deleteCacheFiles(bool unusedOnly, const QStringList &keep);
+    // The same on a worker; cacheFilesDeleted(count) when done.
+    Q_INVOKABLE bool deleteCacheFilesLater(bool unusedOnly, const QStringList &keep);
     // A program beside the A1Edit binary or on PATH, or empty.
     Q_INVOKABLE static QString findProgram(const QStringList &names);
     // General > Projects > Open in new window: a second A1Edit with
@@ -142,6 +145,7 @@ signals:
     void cacheDirectoryChanged();
     void cacheBytesChanged();
     void cachePruned(int removed);
+    void cacheFilesDeleted(int count);
 
 protected:
     QVariant updateValue(const QString &key, const QVariant &input) override;
@@ -160,6 +164,7 @@ private:
     // pruneCache's work, any thread.
     static int prune(const QString &directory, const QString &mode, int maxDays, double maxGb);
     static qint64 folderSize(const QString &directory);
+    static int deleteCacheFilesIn(const QString &directory, bool unusedOnly, const QStringList &keep);
     // Per thread, so a worker reading a preference never touches the set.
     static inline thread_local QSet<QString> *m_reads = nullptr;
 };

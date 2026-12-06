@@ -738,12 +738,26 @@ void Settings::pruneCacheLater()
 bool Settings::clearCache(bool includeProxies)
 {
     // Only A1Edit's own cache folders, never anything else in there.
+    // Each folder renamed aside at once (gone from the cache's point of
+    // view) and deleted on a worker: thousands of files took seconds on the
+    // GUI thread. A folder that can't be renamed is deleted in place.
     bool ok = true;
+    QStringList aside;
     for (const QString &sub : QStringList{"waveforms", "thumbnails", "conformed"} + (includeProxies ? QStringList{"proxies"} : QStringList{})) {
-        QDir directory(cacheDirectory() + "/" + sub);
-        if (directory.exists())
-            ok &= directory.removeRecursively();
+        const QString folder = cacheDirectory() + "/" + sub;
+        if (!QFileInfo(folder).isDir())
+            continue;
+        const QString gone = folder + QStringLiteral(".deleting-%1").arg(QDateTime::currentMSecsSinceEpoch());
+        if (QDir().rename(folder, gone))
+            aside.append(gone);
+        else
+            ok &= QDir(folder).removeRecursively();
     }
+    if (!aside.isEmpty())
+        ioPool()->start([aside] {
+            for (const QString &folder : aside)
+                QDir(folder).removeRecursively();
+        });
     // Renderers keep "this proxy/output is there" for a moment: not now.
     Compositor::flushFrames();
     return ok;
@@ -844,6 +858,22 @@ QString Settings::audioDeviceClass()
 
 QVariantMap Settings::fileDetails(const QString &path)
 {
+    // Kept two seconds per path: the Metadata panel asks again on every pool
+    // change and Home on every recent row (a stat each, a wait each on a
+    // network or ejected volume).
+    static QHash<QString, QPair<qint64, QVariantMap>> recent;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (const auto it = recent.constFind(path); it != recent.constEnd() && now - it->first < 2000)
+        return it->second;
+    const QVariantMap details = fileDetailsNow(path);
+    if (recent.size() > 256)
+        recent.clear();
+    recent.insert(path, {now, details});
+    return details;
+}
+
+QVariantMap Settings::fileDetailsNow(const QString &path)
+{
     const QFileInfo info(path);
     if (!info.exists())
         return {};
@@ -863,11 +893,29 @@ QString Settings::labelPresetFolder() const
     return folder;
 }
 
+namespace {
+// labelPresets() as last listed; saving or deleting one forgets it.
+QString g_presetsFolder;
+qint64 g_presetsStamp = -1;
+QStringList g_presets;
+}
+
 QStringList Settings::labelPresets() const
 {
+    // Listed again only when the folder changed (the Labels page binds this).
+    QString &cachedFolder = g_presetsFolder;
+    qint64 &cachedStamp = g_presetsStamp;
+    QStringList &cached = g_presets;
+    const QString folder = labelPresetFolder();
+    const qint64 stamp = QFileInfo(folder).lastModified().toMSecsSinceEpoch();
+    if (folder == cachedFolder && stamp == cachedStamp)
+        return cached;
     QStringList names;
-    for (const QFileInfo &info : QDir(labelPresetFolder()).entryInfoList({"*.json"}, QDir::Files, QDir::Name))
+    for (const QFileInfo &info : QDir(folder).entryInfoList({"*.json"}, QDir::Files, QDir::Name))
         names.append(info.completeBaseName());
+    cachedFolder = folder;
+    cachedStamp = stamp;
+    cached = names;
     return names;
 }
 
@@ -882,6 +930,7 @@ bool Settings::saveLabelPreset(const QString &name)
         object.insert(key, QJsonValue::fromVariant(value(key)));
     QDir().mkpath(labelPresetFolder());
     QSaveFile file(labelPresetFolder() + "/" + clean + ".json");
+    g_presetsStamp = -1;
     if (!file.open(QIODevice::WriteOnly))
         return false;
     file.write(QJsonDocument(object).toJson());
@@ -912,6 +961,7 @@ bool Settings::fileExists(const QString &path)
 
 bool Settings::deleteLabelPreset(const QString &name)
 {
+    g_presetsStamp = -1;
     return !name.isEmpty() && QFile::remove(labelPresetFolder() + "/" + name + ".json");
 }
 
@@ -1154,6 +1204,25 @@ bool Settings::openSoundSettings()
 
 int Settings::deleteCacheFiles(bool unusedOnly, const QStringList &keep)
 {
+    return deleteCacheFilesIn(cacheDirectory(), unusedOnly, keep);
+}
+
+bool Settings::deleteCacheFilesLater(bool unusedOnly, const QStringList &keep)
+{
+    QPointer<Settings> self(this);
+    ioPool()->start([self, directory = cacheDirectory(), unusedOnly, keep] {
+        const int count = deleteCacheFilesIn(directory, unusedOnly, keep);
+        QMetaObject::invokeMethod(qApp, [self, count] {
+            if (self)
+                emit self->cacheFilesDeleted(count);
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+int Settings::deleteCacheFilesIn(const QString &directory, bool unusedOnly, const QStringList &keep)
+{
+    const auto cacheDirectory = [&directory] { return directory; };
     if (!unusedOnly) {
         int count = 0;
         for (const QString &sub : {QStringLiteral("waveforms"), QStringLiteral("thumbnails"), QStringLiteral("analysis"), QStringLiteral("conformed")}) {

@@ -192,8 +192,18 @@ struct Merger {
                 && m.toArray().size() == t.toArray().size()) {
                 QJsonArray out;
                 const QJsonArray ba = b.toArray(), ma = m.toArray(), ta = t.toArray();
-                for (int i = 0; i < ma.size(); ++i)
-                    out.append(value(p + QStringList{QString::number(i)}, ba[i], ma[i], ta[i]));
+                // One path for the children, its last segment rewritten (a
+                // new list per element before).
+                QStringList child = p;
+                child.append(QString());
+                for (int i = 0; i < ma.size(); ++i) {
+                    if (ba[i] == ma[i] && ma[i] == ta[i]) {
+                        out.append(ma[i]);
+                        continue;
+                    }
+                    child.last() = QString::number(i);
+                    out.append(value(child, ba[i], ma[i], ta[i]));
+                }
                 return out;
             }
             break;
@@ -234,8 +244,11 @@ struct Merger {
                 seen.insert(k);
                 keys.append(k);
             }
+        QStringList child = p;
+        child.append(QString());
         for (const QString &k : keys) {
-            const QJsonValue v = value(p + QStringList{k}, b.value(k), m.value(k), t.value(k));
+            child.last() = k;
+            const QJsonValue v = value(child, b.value(k), m.value(k), t.value(k));
             if (!v.isUndefined())
                 out.insert(k, v);
         }
@@ -265,10 +278,13 @@ struct Merger {
             if (!mm.contains(k))
                 order.append(k);
         QJsonArray out;
+        QStringList child = p;
+        child.append(QString());
         for (const QString &k : order) {
             // A missing element is undefined (deleted or never there), not null.
             const QJsonValue none(QJsonValue::Undefined);
-            const QJsonValue v = value(p + QStringList{"#" + k}, bm.value(k, none), mm.value(k, none), tm.value(k, none));
+            child.last() = QLatin1Char('#') + k;
+            const QJsonValue v = value(child, bm.value(k, none), mm.value(k, none), tm.value(k, none));
             if (!v.isUndefined())
                 out.append(v);
         }

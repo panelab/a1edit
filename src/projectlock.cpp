@@ -300,7 +300,15 @@ bool ProjectLock::setWritable(bool writable)
         emit changed();
         return true;
     }
-    if (enabled()) {
+    // The lock note read again only when the lock file itself changed (the
+    // folder watch fires for every render or export written beside the
+    // project; each re-read is a network round trip).
+    const QFileInfo lockInfo(lockFileFor(m_path));
+    const QString lockStamp = lockInfo.exists() ? QStringLiteral("%1|%2").arg(lockInfo.lastModified().toMSecsSinceEpoch()).arg(lockInfo.size())
+                                                : QString();
+    const bool lockMoved = lockStamp != m_lockStamp;
+    m_lockStamp = lockStamp;
+    if (enabled() && lockMoved) {
         const QVariantMap note = holder(m_path);
         if (!note.isEmpty() && !mine(note)) {
             m_lockedBy = note.value("user").toString();
@@ -348,6 +356,7 @@ void ProjectLock::watch()
         return;
     m_watcher.addPath(m_path);
     m_watcher.addPath(QFileInfo(m_path).absolutePath());
+    m_lockStamp = QStringLiteral("?"); // the first look reads the note
 }
 
 void ProjectLock::diskChanged()

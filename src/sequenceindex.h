@@ -38,6 +38,7 @@ struct Row {
     // Timecode text, filled once per row by withText() (the costly part).
     QString startText, endText, durationText, sourceInText;
     QString status() const { return offline ? QStringLiteral("offline") : disabled ? QStringLiteral("disabled") : QStringLiteral("enabled"); }
+    bool operator==(const Row &) const = default;
 };
 
 struct Query {
