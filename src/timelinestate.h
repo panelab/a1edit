@@ -195,7 +195,10 @@ struct Clip {
     // Rendered Medium, 2 Rendered High (grains lined up with the sound);
     // algorithm 0 Polyphonic (music), 1 Monophonic (a single voice).
     int stretchQuality = 0;
-    int stretchMode = 0; // 0 Polyphonic, 1 Monophonic, 2 Percussive (keeps transients)
+    int stretchMode = 0; // 0 Polyphonic, 1 Monophonic, 2 Percussive (keeps transients), 3 Automatic (by soundType)
+    // The algorithm stretchMode stands for: Automatic picks Monophonic for
+    // dialogue and Polyphonic for the rest (Audio Auto-Tagging's types).
+    int stretchAlgorithm() const { return stretchMode == 3 ? (soundType == QLatin1String("dialogue") ? 1 : 0) : stretchMode; }
     QString soundType;          // Essential Sound: dialogue, music, sfx, ambience, or empty
     bool ignoreTranscript = false; // left out of the sequence's transcript (Text panel, captions)
     int channels = 0;           // 0 stereo, 1 left only, 2 right only, 3 mono mix, 4 swapped, PickChannel + n source channel n alone

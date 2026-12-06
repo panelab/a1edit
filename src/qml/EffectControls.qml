@@ -433,11 +433,16 @@ Item {
     property int menuMaskEffect: -1
     property int menuMaskSlot: 1
     property bool menuMaskPaste: false
+    // The clip's other effects that take masks, for Assign to Effect:
+    // [{index, name}], read when the menu opens.
+    property var menuMaskTargets: []
     function openMaskMenu(clipId, index, slot, item, x, y) {
         menuMaskClip = clipId
         menuMaskEffect = index
         menuMaskSlot = slot
         menuMaskPaste = timeline.hasCopiedMask()
+        const fx = (timeline.clip(clipId).effects || [])
+        menuMaskTargets = fx.filter(e => e.index !== index && e.params.some(q => q.key === "maskShape")).map(e => ({ index: e.index, name: e.name, type: e.type }))
         maskMenuLoader.active = true
         const p = item.mapToItem(controls, x, y)
         maskMenuLoader.item.popup(controls, p.x, p.y)
@@ -485,7 +490,40 @@ Item {
                         Ui.pickMask(controls.menuMaskClip, controls.menuMaskEffect, slot)
                 }
             }
+            PMenuSeparator {}
+            // Premiere 26: a mask can be handed to Opacity, a blur, or any
+            // other effect on the clip that takes masks.
+            PMenuItem {
+                objectName: "maskAssignOpacity"
+                text: qsTr("Assign to Opacity")
+                enabled: controls.menuMaskTargets.some(t => t.type === "opacity")
+                onTriggered: controls.assignMask("opacity")
+            }
+            PMenuItem {
+                objectName: "maskAssignBlur"
+                text: qsTr("Assign to Blur")
+                onTriggered: controls.assignMask("blur")
+            }
+            PMenu {
+                title: qsTr("Assign to Effect")
+                enabled: controls.menuMaskTargets.length > 0
+                Repeater {
+                    model: controls.menuMaskTargets.length
+                    PMenuItem {
+                        required property int index
+                        readonly property var target: controls.menuMaskTargets[index] || ({})
+                        text: target.name || ""
+                        onTriggered: controls.assignMask(target.index)
+                    }
+                }
+            }
         }
+    }
+    function assignMask(target) {
+        const to = timeline.assignMask(menuMaskClip, menuMaskEffect, menuMaskSlot, target)
+        if (to.slot > 0)
+            Ui.pickMask(menuMaskClip, to.effect, to.slot)
+        return to
     }
     function deleteMask(clipId, index, slot) {
         if (!timeline.deleteMask(clipId, index, slot))
@@ -625,6 +663,10 @@ Item {
                 if (at("Opacity"))
                     rows.push({ kind: "param", slot: k, param: at("Opacity"), label: at("Opacity").label })
                 rows.push({ kind: "param", slot: k, param: at("Expansion"), label: at("Expansion").label })
+                if (at("Roundness") && shape.value >= 2)
+                    rows.push({ kind: "param", slot: k, param: at("Roundness"), label: at("Roundness").label })
+                if (at("Blend"))
+                    rows.push({ kind: "choice", slot: k, param: at("Blend"), label: at("Blend").label })
                 rows.push({ kind: "check", slot: k, param: at("Invert"), label: at("Invert").label })
             }
         }
@@ -677,7 +719,7 @@ Item {
         // Opacity, and the mask's rows after the effect's own.
         if (byKey.maskShape)
             rows.push({ kind: "maskTools", param: byKey.maskShape, label: "" })
-        const maskKey = /^mask\d?(Shape|X|Y|Width|Height|Rotation|Feather|Opacity|Expansion|Invert)$/
+        const maskKey = /^mask\d?(Shape|X|Y|Width|Height|Rotation|Feather|Opacity|Expansion|Invert|Roundness|Blend)$/
         const list = fx.params.filter(p => !byKey.maskShape || !maskKey.test(p.key))
         // Dynamics Processing with a drawn curve: Threshold, Ratio and Knee
         // no longer shape it, so they show dimmed.

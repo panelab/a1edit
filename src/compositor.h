@@ -101,6 +101,7 @@ struct Layer {
     bool maskInvert = false;
     double maskOpacity = 1;               // how much of the masked area shows
     double maskRotation = 0;              // degrees, about the mask's center
+    double maskRoundness = 0;             // Rounded Corners radius, layer pixels
     QVector<QPointF> maskPoints;          // polygon and path points, relative to the mask's box
     QVector<QPointF> maskHandles;         // their pen Bezier handles (two per point), or none
     // Opacity's other masks (Mask (2), (3)...), added to the one above.

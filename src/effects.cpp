@@ -2386,7 +2386,15 @@ static QVector<EffectDef> builtinCatalog()
             if (def.type == "colorMask")
                 continue;
             static const QStringList keys{"maskShape", "maskX", "maskY", "maskWidth", "maskHeight", "maskRotation",
-                                          "maskFeather", "maskOpacity", "maskExpansion", "maskInvert"};
+                                          "maskFeather", "maskOpacity", "maskExpansion", "maskInvert", "maskRoundness", "maskBlend"};
+            // Premiere 26's mask rows every mask has: Rounded Corners (on
+            // rectangle and pen masks) and Mask Blend Mode, how a mask
+            // joins the masks above it.
+            if (std::any_of(def.params.begin(), def.params.end(), [](const ParamDef &p) { return p.key == QLatin1String("maskShape"); })
+                && std::none_of(def.params.begin(), def.params.end(), [](const ParamDef &p) { return p.key == QLatin1String("maskBlend"); }))
+                def.params += QVector<ParamDef>{
+                    {"maskRoundness", tr("Rounded Corners"), 0, 0, 1000, 0.5, 1, ""},
+                    {"maskBlend", tr("Mask Blend Mode"), 0, 0, 3, 1, 0, "", {tr("Add"), tr("Subtract"), tr("Intersect"), tr("Difference")}, false}};
             QVector<ParamDef> more;
             for (const ParamDef &p : def.params)
                 if (keys.contains(p.key))

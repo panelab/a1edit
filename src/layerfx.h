@@ -46,6 +46,8 @@ struct Pass {
         QRectF rect;   // fractions of the layer
         double rotation = 0, expansion = 0, feather = 0, opacity = 1;
         bool invert = false;
+        double roundness = 0; // Rounded Corners radius, layer pixels
+        int blend = 0;        // Mask Blend Mode with the masks above: maskshape::Blend
         QVector<QPointF> points;
         QVector<QPointF> handles; // pen Bezier handles, two per point, or none
         QSizeF layerSize;

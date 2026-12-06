@@ -371,6 +371,12 @@ public:
     // stand-ins: a PNG data URL.
     Q_INVOKABLE QString transitionPreview(int id, bool head, double at, bool actual) const;
     Q_INVOKABLE bool setSpeed(const QVariantList &ids, double speed, bool reverse, bool ripple);
+    // Speed/Duration's Pitch (Premiere 27): the audio of these clips (and
+    // the audio linked to them) shifted by `semitones` through a Pitch
+    // Shifter, added when missing and taken off at 0; one undo step.
+    Q_INVOKABLE bool setClipPitch(const QVariantList &ids, double semitones);
+    // The pitch shift the first of these clips' audio has, in semitones.
+    Q_INVOKABLE double clipPitch(const QVariantList &ids) const;
     Q_INVOKABLE bool setClipValue(const QVariantList &ids, const QString &key, const QVariant &value);
     Q_INVOKABLE bool setLinked(bool linked);
     Q_INVOKABLE bool setTrackFlag(int track, const QString &flag, const QVariant &value);
@@ -699,6 +705,15 @@ public:
     // as a new mask on any masked effect.
     Q_INVOKABLE bool copyMask(int id, int effect, int mask);
     Q_INVOKABLE int pasteMask(int id, int effect);
+    // Moves mask `mask` of effect `effect` to effect `toEffect` of the same
+    // clip (Premiere 26's Assign to Effect, or a mask card dragged onto an
+    // effect), one undo step: {effect, slot} where it landed, or {} when
+    // the target takes no masks or has no room.
+    Q_INVOKABLE QVariantMap moveMask(int id, int effect, int mask, int toEffect);
+    // The mask card's Assign to Opacity and Assign to Blur: "opacity" or
+    // "blur" (a Gaussian Blur added for it when the clip has none), or an
+    // effect index. As moveMask.
+    Q_INVOKABLE QVariantMap assignMask(int id, int effect, int mask, const QVariant &target);
     Q_INVOKABLE bool hasCopiedMask() const { return !m_maskClipParams.isEmpty(); }
     // The clip the tool works on at `frame`: a selected video clip there,
     // else the topmost one. 0 if none.
@@ -727,6 +742,9 @@ public:
     // Sets one of them on every clip in `ids`, as one undo step.
     Q_INVOKABLE bool setSharedProperty(const QVariantList &ids, const QString &type, const QString &key, double value, qint64 frame);
     Q_INVOKABLE bool resetSharedProperties(const QVariantList &ids, const QString &type);
+    // The Properties panel's keyframe button: animation of `key` on or off
+    // for every clip in `ids` (on keys the value at `frame`), one undo step.
+    Q_INVOKABLE bool setSharedAnimated(const QVariantList &ids, const QString &type, const QString &key, bool animated, qint64 frame);
     Q_INVOKABLE bool setSharedEffectEnabled(const QVariantList &ids, const QString &type, bool enabled);
     // Lumetri's Apply Match: the color wheels that bring clip `id` at
     // `frame` to the look of the reference frame saved at `referencePath`

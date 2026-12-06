@@ -434,6 +434,16 @@ Item {
                                     for (const [key, value] of todo)
                                         owner.set(type, key, value)
                                 }
+                                // Premiere 25.2's keyframe button beside each value:
+                                // the stopwatch, on for every selected clip at once.
+                                IconButton {
+                                    objectName: "propertyKey_" + group.modelData.type + "_" + prop.modelData.key
+                                    visible: !prop.isChoice && !prop.isSwitch && !prop.isSection
+                                    Layout.preferredWidth: 18
+                                    icon: prop.modelData.animated ? "stopwatchOn" : "stopwatch"; iconSize: 12
+                                    tip: prop.modelData.animated ? qsTr("Turn off animation") : qsTr("Toggle animation")
+                                    onClicked: timeline.setSharedAnimated(panel.ids, group.modelData.type, prop.modelData.key, !prop.modelData.animated, program.position)
+                                }
                                 Text {
                                     Layout.preferredWidth: Math.min(130, group.width * 0.45)
                                     Layout.fillWidth: prop.isSection

@@ -156,14 +156,33 @@ QVector<QPointF> defaultPoints()
     return {QPointF(-0.5, -0.5), QPointF(0.5, -0.5), QPointF(0.5, 0.5), QPointF(-0.5, 0.5)};
 }
 
+namespace {
+// The outline grown (positive) or shrunk by `by` with round joins.
+QPainterPath offset(const QPainterPath &path, double by)
+{
+    if (std::abs(by) < 0.01 || path.isEmpty())
+        return path;
+    QPainterPathStroker stroker;
+    stroker.setWidth(2 * std::abs(by));
+    stroker.setJoinStyle(Qt::RoundJoin);
+    const QPainterPath edge = stroker.createStroke(path);
+    QPainterPath out = by > 0 ? path.united(edge) : path.subtracted(edge);
+    out.setFillRule(Qt::WindingFill);
+    return out;
+}
+}
+
 QPainterPath path(int shape, const QRectF &box, double rotation, double expansion, const QVector<QPointF> &given,
-                  const QVector<QPointF> &handles)
+                  const QVector<QPointF> &handles, double roundness)
 {
     QPainterPath out;
     if (shape == Ellipse || shape == Rectangle) {
         const QRectF grown = box.adjusted(-expansion, -expansion, expansion, expansion);
+        const double r = std::min({std::max(roundness, 0.0), std::abs(grown.width()) / 2, std::abs(grown.height()) / 2});
         if (shape == Ellipse)
             out.addEllipse(grown);
+        else if (r > 0.01)
+            out.addRoundedRect(grown, r, r);
         else
             out.addRect(grown);
     } else if (shape == Polygon || shape == Bezier) {
@@ -201,13 +220,19 @@ QPainterPath path(int shape, const QRectF &box, double rotation, double expansio
             out.closeSubpath();
         }
         out.setFillRule(Qt::WindingFill);
-        if (std::abs(expansion) > 0.01) {
-            QPainterPathStroker stroker;
-            stroker.setWidth(2 * std::abs(expansion));
-            stroker.setJoinStyle(Qt::RoundJoin);
-            const QPainterPath edge = stroker.createStroke(out);
-            out = expansion > 0 ? out.united(edge) : out.subtracted(edge);
+        if (roundness > 0.01) {
+            // Rounded Corners: shrink then grow by the radius rounds the
+            // outward corners, grow then shrink the inward ones; edges
+            // and curves away from corners stay where they were.
+            const QRectF b = out.boundingRect();
+            const double r = std::min(roundness, std::min(b.width(), b.height()) / 2 - 0.5);
+            if (r > 0.01) {
+                QPainterPath opened = offset(offset(out, -r), r);
+                if (!opened.isEmpty())
+                    out = offset(offset(opened, r), -r);
+            }
         }
+        out = offset(out, expansion);
     }
     if (rotation != 0 && !out.isEmpty())
         out = QTransform().translate(box.center().x(), box.center().y()).rotate(rotation).translate(-box.center().x(), -box.center().y()).map(out);
@@ -215,13 +240,16 @@ QPainterPath path(int shape, const QRectF &box, double rotation, double expansio
 }
 
 namespace {
-// Three box blurs make a close Gaussian; `radius` in pixels.
-void blur(QImage &image, double radius)
+// Three box blurs make a close Gaussian; `radius` in pixels. Only `area`
+// changes: the caller makes it hold every lit pixel plus three radii, so
+// the result is the same as over the whole picture.
+void blur(QImage &image, double radius, QRect area)
 {
     const int r = int(std::round(radius / 1.7));
-    if (r < 1)
+    area &= image.rect();
+    if (r < 1 || area.isEmpty())
         return;
-    const int w = image.width(), h = image.height();
+    const int left = area.left(), top = area.top(), w = area.width(), h = area.height();
     // One detach, then raw rows: scanLine() per pixel was most of the time.
     uchar *bits = image.bits();
     const qsizetype stride = image.bytesPerLine();
@@ -229,7 +257,7 @@ void blur(QImage &image, double radius)
         parallelFor(h, qint64(w) * h, [&](int first, int last) {
             std::vector<int> line(static_cast<size_t>(w));
             for (int y = first; y < last; ++y) {
-                uchar *row = bits + y * stride;
+                uchar *row = bits + (top + y) * stride + left;
                 for (int x = 0; x < w; ++x)
                     line[size_t(x)] = row[x];
                 int sum = 0;
@@ -244,13 +272,14 @@ void blur(QImage &image, double radius)
         parallelFor(w, qint64(w) * h, [&](int first, int last) {
             std::vector<int> line(static_cast<size_t>(h));
             for (int x = first; x < last; ++x) {
+                uchar *column = bits + top * stride + left + x;
                 for (int y = 0; y < h; ++y)
-                    line[size_t(y)] = bits[y * stride + x];
+                    line[size_t(y)] = column[y * stride];
                 int sum = 0;
                 for (int y = -r; y <= r; ++y)
                     sum += line[size_t(std::clamp(y, 0, h - 1))];
                 for (int y = 0; y < h; ++y) {
-                    bits[y * stride + x] = uchar(sum / (2 * r + 1));
+                    column[y * stride] = uchar(sum / (2 * r + 1));
                     sum += line[size_t(std::min(y + r + 1, h - 1))] - line[size_t(std::max(y - r, 0))];
                 }
             }
@@ -260,7 +289,7 @@ void blur(QImage &image, double radius)
 }
 
 QImage coverage(int shape, const QRectF &box, double rotation, double expansion, double feather, const QVector<QPointF> &points,
-                QSizeF layerSize, QSize size, const QVector<QPointF> &handles)
+                QSizeF layerSize, QSize size, const QVector<QPointF> &handles, double roundness)
 {
     QImage out(size.expandedTo(QSize(1, 1)), QImage::Format_Grayscale8);
     out.fill(0);
@@ -270,9 +299,14 @@ QImage coverage(int shape, const QRectF &box, double rotation, double expansion,
     QPainter painter(&out);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.scale(sx, sy);
-    painter.fillPath(path(shape, box, rotation, expansion, points, handles), Qt::white);
+    const QPainterPath shapePath = path(shape, box, rotation, expansion, points, handles, roundness);
+    painter.fillPath(shapePath, Qt::white);
     painter.end();
-    blur(out, feather * std::min(sx, sy));
+    // The blur spreads at most three box radii past the lit pixels.
+    const double radius = feather * std::min(sx, sy);
+    const int reach = 3 * int(std::round(radius / 1.7)) + 3;
+    const QRectF lit = QTransform::fromScale(sx, sy).mapRect(shapePath.boundingRect());
+    blur(out, radius, lit.toAlignedRect().adjusted(-reach, -reach, reach, reach));
     return out;
 }
 

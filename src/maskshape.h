@@ -15,6 +15,18 @@
 namespace maskshape {
 
 enum Shape { None = 0, Ellipse = 1, Rectangle = 2, Polygon = 3, Bezier = 4 };
+// Mask Blend Mode: how a mask joins the masks above it in the stack.
+enum Blend { Add = 0, Subtract = 1, Intersect = 2, Difference = 3 };
+// One coverage value joined to the coverage above (0..255).
+inline int blendCoverage(int above, int mask, int mode)
+{
+    switch (mode) {
+    case Subtract: return above * (255 - mask) / 255;
+    case Intersect: return above * mask / 255;
+    case Difference: return above > mask ? above - mask : mask - above;
+    }
+    return above > mask ? above : mask;
+}
 
 // "x,y;x,y;..." to points, and back.
 QVector<QPointF> parsePoints(const QString &text);
@@ -49,12 +61,13 @@ QVector<QPointF> defaultPoints();
 // The mask's outline in layer pixels: `box` is the mask's box there,
 // turned `rotation` degrees about its center, grown (or shrunk, negative)
 // by `expansion` pixels.
+// `roundness` rounds its corners by that radius (Rounded Corners).
 QPainterPath path(int shape, const QRectF &box, double rotation, double expansion, const QVector<QPointF> &points,
-                  const QVector<QPointF> &handles = {});
+                  const QVector<QPointF> &handles = {}, double roundness = 0);
 
 // The mask as coverage (white inside) at `size`, for a layer `layerSize`
 // pixels big, with its edge softened by `feather` layer pixels.
 QImage coverage(int shape, const QRectF &box, double rotation, double expansion, double feather, const QVector<QPointF> &points,
-                QSizeF layerSize, QSize size, const QVector<QPointF> &handles = {});
+                QSizeF layerSize, QSize size, const QVector<QPointF> &handles = {}, double roundness = 0);
 
 }
