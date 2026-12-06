@@ -154,6 +154,10 @@ private:
     QVariantMap m_job;                        // the current file's
     double m_progress = 0;
     int m_revision = 0;
+    // sequenceTranscript(), built once per change: the Text panel and the
+    // transcript tools read it many times per edit.
+    mutable QVariantList m_sequenceTranscript;
+    mutable bool m_sequenceTranscriptValid = false;
     QString m_lastError;
     qint64 m_durationUs = 0;
     QProcess m_process;

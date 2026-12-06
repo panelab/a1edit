@@ -26362,6 +26362,42 @@ private slots:
     }
 
     // Animated captions from the transcript, through the agent tool.
+    // Audit B: Find Silences measures on a worker and reports by signal,
+    // with the same ranges as the blocking call; the sequence transcript
+    // is cached and still follows edits.
+    void findSilencesRunsOnAWorker()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        const QString media = "/nowhere/talk.wav";
+        speechTimeline(timeline, media, 300);
+        Transcriber transcriber(&timeline);
+        Transcriber::Options options;
+        options.cache = "none";
+        transcriber.setOptions(options);
+        QVERIFY(transcriber.replaceTranscript(media, whisperFixture()));
+        TranscriptTools tools(&transcriber, &timeline);
+        const QVariantList blocking = tools.silences(-45, 0.5, 0.1);
+        QSignalSpy found(&tools, &TranscriptTools::silencesFound);
+        tools.findSilences(-45, 0.5, 0.1);
+        QVERIFY(tools.silenceBusy());
+        tools.findSilences(-45, 0.5, 0.1); // ignored while one runs
+        QVERIFY(found.wait(20000));
+        QCOMPARE(found.count(), 1);
+        QVERIFY(!tools.silenceBusy());
+        QCOMPARE(found.first().first().toList(), blocking);
+        // The cache: the same lines until an edit, then the edit shows.
+        const QVariantList before = transcriber.sequenceTranscript();
+        QCOMPARE(transcriber.sequenceTranscript(), before);
+        QVERIFY(timeline.editWith("move", [](TimelineState &state) {
+            for (Clip &clip : state.clips)
+                clip.start += 30;
+        }));
+        const QVariantList after = transcriber.sequenceTranscript();
+        QCOMPARE(after.size(), before.size());
+        QCOMPARE(after.first().toMap().value("start").toLongLong(), before.first().toMap().value("start").toLongLong() + 30);
+    }
+
     void captionsFromTranscriptTool()
     {
         MediaPool pool;
@@ -26544,7 +26580,7 @@ private slots:
         // The screen first and the webcam second, as ffmpeg maps them.
         QVERIFY(gst.indexOf("pipewiresrc") < gst.indexOf("v4l2src"));
         const QStringList ffmpeg = Recorder::ffmpegArguments(options, files);
-        QCOMPARE(ffmpeg.at(ffmpeg.indexOf("0:v:0") + 13), files.screen);
+        QCOMPARE(ffmpeg.at(ffmpeg.indexOf("0:v:0") + 11), files.screen);
         QVERIFY(ffmpeg.contains("0:v:1") && ffmpeg.contains("0:a:1"));
         // Without a microphone, system audio is the first audio track.
         options.microphone = false;
@@ -26689,7 +26725,7 @@ private slots:
         const QString line = x11.join(' ');
         QVERIFY2(line.contains("-f x11grab -framerate 30 -draw_mouse 0 -video_size 1280x360 -i :5+2560,720"), qPrintable(line));
         QVERIFY(line.contains("-f pulse -i default") && line.contains("-f pulse -i @DEFAULT_MONITOR@"));
-        QCOMPARE(x11.at(x11.indexOf("0:v") + 13), files.screen);
+        QCOMPARE(x11.at(x11.indexOf("0:v") + 11), files.screen);
         QVERIFY(x11.contains("1:a") && x11.contains("2:a"));
         QVERIFY(!line.contains("crop="));
         // Odd, tiny and out-of-range areas still give an even rectangle

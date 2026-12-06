@@ -227,6 +227,7 @@ private:
     void startSegment();
     void endSegment(const std::function<void()> &then);
     void finish();
+    void finishJoined(const Files &joined); // back on the GUI thread
     void pollCursor();
     void startInput();
     void stopInput();

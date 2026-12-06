@@ -170,12 +170,22 @@ Item {
     function resetKeys(keys) {
         if (effectIndex < 0)
             return
+        // One edit for the numbers and one gesture around it all: a section
+        // reset is one undo step and one re-render, not one per key.
+        const values = {}
+        let any = false
         for (const p of effect.params)
-            if (keys.includes(p.key))
-                timeline.setParam(targetId, effectIndex, p.key, p.defaultValue, program.position)
+            if (keys.includes(p.key)) {
+                values[p.key] = p.defaultValue
+                any = true
+            }
+        timeline.beginGesture()
+        if (any)
+            timeline.setParams(targetId, effectIndex, values, program.position, qsTr("Reset"))
         for (const s of effect.strings)
             if (keys.includes(s.key))
                 timeline.setString(targetId, effectIndex, s.key, s.key === "look" || hueCurveKeys.includes(s.key) ? "" : "0,0;1,1")
+        timeline.endGesture()
     }
     function round1(v) { return Math.round(v * 10) / 10 }
     function clampTo(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }
@@ -1236,14 +1246,29 @@ Item {
                         }
                         panel.setPair(wheel.keyX, Math.round(x * 1000) / 1000, wheel.keyY, Math.round(y * 1000) / 1000)
                     }
+                    // One drag, one undo step.
+                    property bool inGesture: false
+                    function endDrag() {
+                        if (inGesture) {
+                            inGesture = false
+                            timeline.endGesture()
+                        }
+                    }
                     onPressed: (e) => {
                         startX = e.x
                         startY = e.y
                         originX = wheel.vx
                         originY = wheel.vy
+                        if (!inGesture) {
+                            inGesture = true
+                            timeline.beginGesture()
+                        }
                         if (!(e.modifiers & Qt.ShiftModifier) && Math.abs(sensitivity - 1) <= 0.01)
                             place(e)
                     }
+                    onReleased: endDrag()
+                    onCanceled: endDrag()
+                    Component.onDestruction: endDrag()
                     onPositionChanged: (e) => { if (pressed) place(e) }
                     onDoubleClicked: { if (prefs.colorDoubleClickReset) panel.setPair(wheel.keyX, 0, wheel.keyY, 0) }
                 }
