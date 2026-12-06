@@ -271,6 +271,98 @@ Rectangle {
     }
     onStyleCurrentChanged: acceptLatch()
 
+    // ---- Copying a control, a zone or a group between clips ---------------------------
+    // One menu for every dial: Copy the control (both its values), the
+    // zone (Global, Shadows, Midtones or Highlights: its contrast,
+    // exposure, temperature, balance and saturation) or the whole group;
+    // Paste here, or to the clips picked in the Clip Grid.
+    property string valueMenuLabel: ""
+    property var valueMenuKeys: []
+    property string valueMenuGroup: ""
+    function openValueMenu(label, keys, item) {
+        valueMenuLabel = label
+        valueMenuKeys = keys
+        valueMenuGroup = contrastKeys.includes(keys[0]) ? "contrast" : shiftKeys.includes(keys[0]) || keys[0].startsWith("shiftWidth") ? "shift" : "detail"
+        valueMenu.popup(item)
+    }
+    function zoneKeys() {
+        return ["contrast", "exposure", "temperature", "balanceX", "balanceY", "saturation"].map(k => k + range)
+                .concat(range === "" ? ["pivot", "black", "tint"] : [])
+    }
+    readonly property string zoneName: range === "S" ? qsTr("Shadows") : range === "M" ? qsTr("Midtones") : range === "H" ? qsTr("Highlights") : qsTr("Global")
+    function copyValues(keys, label) {
+        const map = {}
+        for (const k of keys)
+            if (values[k] !== undefined)
+                map[k] = values[k]
+        Ui.colorValueClipboard = { label: label, values: map }
+    }
+    function pasteValues(ids) {
+        const clip = Ui.colorValueClipboard
+        if (!clip || Object.keys(clip.values).length === 0)
+            return
+        if (ids)
+            timeline.pasteColorValues(ids, clip.values, qsTr("Paste %1").arg(clip.label))
+        else
+            setMany(clip.values, qsTr("Paste %1").arg(clip.label))
+    }
+    readonly property alias valueMenu: valueMenu
+    PMenu {
+        id: valueMenu
+        objectName: "colorValueMenu"
+        PMenuItem { objectName: "colorCopyControl"; text: qsTr("Copy %1").arg(panel.valueMenuLabel); onTriggered: panel.copyValues(panel.valueMenuKeys, panel.valueMenuLabel) }
+        PMenuItem {
+            objectName: "colorCopyZone"
+            text: qsTr("Copy Zone (%1)").arg(panel.zoneName)
+            onTriggered: panel.copyValues(panel.zoneKeys(), qsTr("%1 Zone").arg(panel.zoneName))
+        }
+        PMenuItem {
+            objectName: "colorCopyGroup"
+            text: panel.valueMenuGroup === "contrast" ? qsTr("Copy Color & Contrast") : panel.valueMenuGroup === "shift" ? qsTr("Copy Color Shift") : qsTr("Copy Detail")
+            onTriggered: {
+                const keys = panel.valueMenuGroup === "contrast" ? panel.contrastKeys
+                           : panel.valueMenuGroup === "shift" ? panel.shiftKeys.concat([1, 2, 3, 4, 5, 6, 7, 8].map(n => "shiftWidth" + n))
+                           : panel.detailKeys.concat(["textureRadius", "textureThreshold", "sharpRadius", "sharpThreshold"])
+                panel.copyValues(keys, text.replace(/^Copy /, ""))
+            }
+        }
+        PMenuSeparator {}
+        PMenuItem {
+            objectName: "colorPasteValues"
+            text: Ui.colorValueClipboard ? qsTr("Paste %1").arg(Ui.colorValueClipboard.label) : qsTr("Paste")
+            enabled: Ui.colorValueClipboard !== null
+            onTriggered: panel.pasteValues(null)
+        }
+        PMenuItem {
+            text: qsTr("Paste to Clips Picked in the Clip Grid")
+            enabled: Ui.colorValueClipboard !== null && Ui.clipGrid !== null && Ui.clipGrid.picked.length > 0
+            onTriggered: panel.pasteValues(Ui.clipGrid.picked)
+        }
+    }
+
+    // ---- Clip Grid thumbnails dropped on the Custom Group level ----------------------
+    // They join the group shown, or make a new one. The Clip Grid asks with
+    // a point in window coordinates while dragging (hover) and on release.
+    property Item groupColumn: null
+    property bool groupDropHot: false
+    function overGroups(p) {
+        if (!visible || !groupColumn)
+            return false
+        const q = groupColumn.mapFromItem(null, p.x, p.y)
+        return q.x >= -6 && q.y >= -6 && q.x <= groupColumn.width + 6 && q.y <= groupColumn.height + 6
+    }
+    function groupDropAt(p, ids, dropped) {
+        const over = overGroups(p)
+        groupDropHot = over && !dropped
+        if (!over || !dropped || !ids || ids.length === 0)
+            return false
+        if (shownGroup > 0)
+            timeline.addToColorGroups([shownGroup], ids)
+        else
+            showGroup(timeline.addColorGroup("", ids))
+        return true
+    }
+
     // Back to the defaults, as one undo step.
     function resetKeys(keys, label) {
         if (!current)
@@ -425,6 +517,21 @@ Rectangle {
                 readonly property int picked: panel.pickOf(which)
                 readonly property int ownerId: panel.idOf(which)
                 spacing: 6
+                // Clip Grid thumbnails dragged here (groupDropAt) light it up.
+                Item {
+                    width: 0
+                    height: 0
+                    visible: scopeColumn.which === "group"
+                    Component.onCompleted: if (scopeColumn.which === "group") panel.groupColumn = scopeColumn
+                    Rectangle {
+                        objectName: "colorGroupDrop"
+                        y: -parent.y
+                        width: scopeColumn.width
+                        height: scopeColumn.height
+                        visible: panel.groupDropHot
+                        color: "transparent"; border.color: Style.accent; border.width: 2; radius: 4
+                    }
+                }
                 Row {
                     spacing: 6
                     height: 18
@@ -1371,7 +1478,15 @@ Rectangle {
                 property real startSecond
                 property bool moved: false
                 property bool wasLatched: false
+                property bool menuPress: false
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
                 onPressed: (e) => {
+                    menuPress = e.button === Qt.RightButton
+                    if (menuPress) {
+                        panel.acceptLatch()
+                        panel.openValueMenu(dial.label, [dial.key].concat(dial.secondKey ? [dial.secondKey] : []), dial)
+                        return
+                    }
                     wasLatched = dial.latched
                     if (panel.latched && !wasLatched)
                         panel.acceptLatch()
@@ -1387,6 +1502,8 @@ Rectangle {
                     dial.adjust(e.x - start.x, e.y - start.y, e.modifiers, startValue, startSecond)
                 }
                 onReleased: {
+                    if (menuPress)
+                        return
                     timeline.endGesture()
                     // A click without moving latches; a click on the latched dial accepts.
                     if (wasLatched)
@@ -1475,9 +1592,16 @@ Rectangle {
                 cursorShape: Qt.SizeAllCursor
                 property point start
                 property point startValue
-                onPressed: (e) => { start = Qt.point(e.x, e.y); startValue = Qt.point(balance.bx, balance.by) }
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onPressed: (e) => {
+                    if (e.button === Qt.RightButton) {
+                        panel.openValueMenu(qsTr("Balance"), [balance.keyX, balance.keyY], balance)
+                        return
+                    }
+                    start = Qt.point(e.x, e.y); startValue = Qt.point(balance.bx, balance.by)
+                }
                 onPositionChanged: (e) => {
-                    if (!pressed)
+                    if (!pressed || (pressedButtons & Qt.RightButton))
                         return
                     const k = (e.modifiers & Qt.ShiftModifier) ? 300 : 60
                     balance.move(startValue.x + (e.x - start.x) / k, startValue.y - (e.y - start.y) / k)
@@ -1493,3 +1617,4 @@ Rectangle {
         }
     }
 }
+

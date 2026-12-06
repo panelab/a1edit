@@ -243,6 +243,23 @@ Item {
                 z: -1
                 hoverEnabled: true
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
+                // Drag the picked thumbnails (or this one) to a Custom Group.
+                drag.target: dragProxy
+                drag.threshold: 8
+                preventStealing: true // the grid would flick instead
+                onPressed: (e) => {
+                    if (e.button !== Qt.LeftButton)
+                        return
+                    const p = mapToItem(grid, e.x, e.y)
+                    dragProxy.x = p.x - dragProxy.width / 2
+                    dragProxy.y = p.y - dragProxy.height / 2
+                    dragProxy.ids = grid.picked.includes(cell.item.id) ? grid.picked.slice() : [cell.item.id]
+                }
+                drag.onActiveChanged: {
+                    dragProxy.cellDragging = drag.active
+                    if (!drag.active && Ui.colorPanel)
+                        Ui.colorPanel.groupDropAt(dragProxy.mapToItem(null, dragProxy.width / 2, dragProxy.height / 2), dragProxy.ids, true)
+                }
                 onClicked: (e) => {
                     grid.forceActiveFocus()
                     if (e.button === Qt.RightButton) {
@@ -263,6 +280,23 @@ Item {
         text: grid.filter === "all" ? qsTr("No video clips in this sequence.") : qsTr("No clips match the filter.")
         color: Style.textFaint
         font.pixelSize: Style.body
+    }
+
+    // One drag proxy for every thumbnail: what's dragged and how many.
+    Rectangle {
+        id: dragProxy
+        objectName: "clipGridDragProxy"
+        property var ids: []
+        width: 56; height: 24; radius: 4
+        z: 100
+        color: Style.selection
+        border.color: Style.accent
+        visible: cellDragging
+        property bool cellDragging: false
+        // Lights the Custom Group level up while over it.
+        onXChanged: if (cellDragging && Ui.colorPanel) Ui.colorPanel.groupDropAt(mapToItem(null, width / 2, height / 2), ids, false)
+        onYChanged: if (cellDragging && Ui.colorPanel) Ui.colorPanel.groupDropAt(mapToItem(null, width / 2, height / 2), ids, false)
+        Text { anchors.centerIn: parent; text: qsTr("%n clip(s)", "", dragProxy.ids.length); color: Style.strong; font.pixelSize: Style.small }
     }
 
     // ---- One shared menu for every thumbnail -------------------------------------------
