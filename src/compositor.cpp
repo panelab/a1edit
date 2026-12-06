@@ -1,5 +1,6 @@
 #include "hdrsoft.h"
 #include "compositor.h"
+#include "clicksound.h"
 #include "fx_modern.h"
 #include "ofxhost.h"
 #include "imageedit.h"
@@ -33,6 +34,7 @@
 #include "mediajobs.h"
 #include "videodecoder.h"
 #include "parallel.h"
+#include "pixelblur.h"
 
 #include <QCryptographicHash>
 #include <QJsonDocument>
@@ -189,6 +191,34 @@ bool morphCutJob(const TimelineState &state, const Clip &clip, MediaJob *job)
                               seconds(clip, double(clip.start)), int(qMax<qint64>(1, qMin(clip.transIn, clip.duration))),
                               state.width, state.height);
     return true;
+}
+
+bool pixelBlurJob(const TimelineState &state, const Clip &clip, const QString &source, MediaJob *job)
+{
+    const Effect *blur = clip.effect("pixelMotionBlur");
+    if (!blur || !blur->enabled || clip.kind != "media" || clip.sourceUs < 0 || clip.path.isEmpty())
+        return false;
+    const double angle = blur->param("useSequence", 0) >= 0.5 ? state.settings.shutterAngle : blur->param("shutterAngle", 0);
+    // Interpret Footage changes how fast the source plays, so the shutter
+    // spans that many more or fewer of its frames. Time remapping is
+    // variable; the clip's own speed stands in for it.
+    const double exposure = pixelblur::exposure(angle, MediaInfo::knownFps(clip.path) * MediaInfo::interpretation(clip.path),
+                                                state.fps(), clip.speed);
+    if (exposure < 0.01)
+        return false;
+    *job = MediaJob::pixelBlur(source, exposure, int(blur->param("samples", 0)), int(blur->param("detail", 0)));
+    job->owner = kPixelBlurOwner + clip.path + "|" + QString::number(clip.id);
+    return true;
+}
+
+QSet<QString> pixelBlurOwners(const SequenceSet &scene)
+{
+    QSet<QString> owners;
+    for (const TimelineState &state : scene.sequences)
+        for (const Clip &clip : state.clips)
+            if (const Effect *blur = clip.effect("pixelMotionBlur"); blur && blur->enabled)
+                owners.insert(kPixelBlurOwner + clip.path + "|" + QString::number(clip.id));
+    return owners;
 }
 
 double clipStrength(const TimelineState &state, const Clip &clip, double frame, bool audio)
@@ -1696,6 +1726,18 @@ Compositor::MediaSource Compositor::mediaSource(const TimelineState &state, cons
         }
         source.path = job.output;
     }
+    // Pixel Motion Blur reads the stabilized file when there is one, and
+    // Optical Flow then retimes the blurred one.
+    if (MediaJob blur; pixelBlurJob(state, clip, source.path, &blur)) {
+        if (!QFileInfo::exists(blur.output)) {
+            source.blurring = blur.output;
+            if (missing)
+                missing->append(blur);
+            return source;
+        }
+        source.path = blur.output;
+        source.blurred = true;
+    }
     if (clip.interpolation == 2 && std::abs(clip.speed - 1) > 1e-6) {
         const double factor = clip.speed * MediaInfo::interpretation(clip.path);
         const MediaJob job = MediaJob::opticalFlow(source.path, factor, state.fpsNum, state.fpsDen);
@@ -2040,7 +2082,8 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
             bool ok = true;
             // A graphic's own cache entry, for Auto Align's box.
             TitleCache *graphic = nullptr;
-            QString stabilizing, mediaPath = clip.path;
+            QString stabilizing, blurring, mediaPath = clip.path;
+            bool blurred = false;
             double flowFactor = 0;
             // Shutter Emulation: the decoder and time of the picture shown, for
             // the frames after it inside the shutter.
@@ -2137,6 +2180,8 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 for (const MediaJob &job : missing)
                     MediaJobs::instance()->request(job);
                 stabilizing = resolved.stabilizing;
+                blurring = resolved.blurring;
+                blurred = resolved.blurred;
                 QString path = resolved.path;
                 mediaPath = path;
                 flowFactor = resolved.flowFactor;
@@ -2221,6 +2266,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 context.clip = &clip;
                 context.fps = state->fps();
                 context.background = m_options.backgroundJobs;
+                context.layer = &layer;
                 const int before = layer.fx.size();
                 layerfx::add(layer.fx, effect, context);
                 if (effects::hasMask(masked, time)) {
@@ -2779,7 +2825,8 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 // shutter would have stayed open for are averaged, each laid
                 // over at 1/k so all count the same, as a camera at that
                 // shutter angle would have caught the motion.
-                const int shutterFrames = clip.interpolation == 3 && clip.holdAt < 0 && shownDecoder && shownUs >= 0
+                // A Pixel Motion Blur render has the shutter in it already.
+                const int shutterFrames = clip.interpolation == 3 && clip.holdAt < 0 && shownDecoder && shownUs >= 0 && !blurred
                                               && layer.kind == Layer::Frame && layer.frame
                                               // Interpret Footage (120 played as 24) slows it: count by the rate it plays at.
                                               ? shutterSamples(MediaInfo::knownFps(clip.path) * MediaInfo::interpretation(clip.path),
@@ -2822,6 +2869,19 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 Layer note;
                 note.kind = Layer::Image;
                 note.image = banner(QObject::tr("Analyzing in background"), (QSizeF(W, H) * scale).toSize());
+                note.size = QSizeF(W, H);
+                note.center = QPointF(W / 2, H / 2);
+                out->layers.append(note);
+            }
+            if (!blurring.isEmpty() && stabilizing.isEmpty() && m_options.backgroundJobs) {
+                // The clip plays sharp until its blurred render is ready;
+                // the Progress panel and Effect Controls show how far it is.
+                const int step = MediaJobs::instance()->state(blurring);
+                Layer note;
+                note.kind = Layer::Image;
+                note.image = banner(step >= 1 ? QObject::tr("Pixel Motion Blur: rendering in background")
+                                              : QObject::tr("Pixel Motion Blur: waiting to render"),
+                                    (QSizeF(W, H) * scale).toSize());
                 note.size = QSizeF(W, H);
                 note.center = QPointF(W / 2, H / 2);
                 out->layers.append(note);
@@ -2985,6 +3045,11 @@ void Compositor::readClipAudio(const SequenceSet &set, int sequenceId, const Tim
                     break;
                 }
         }
+        return;
+    }
+    if (clip.kind == "clicks") {
+        // Click Sounds: synthesized at the recording's presses (clicksound.h).
+        clicksound::renderClip(clip, m_rate, sourceSample, frames, out);
         return;
     }
     if (clip.kind == "bars" || clip.kind == "hdBars") {

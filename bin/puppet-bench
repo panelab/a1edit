@@ -1,0 +1,94 @@
+#!/bin/bash
+# Measures Puppet (Video Effects > Distort) where it costs:
+#  - the render thread at 4K (a1edit_tests puppetRenderBench and
+#    puppetSpeed): the deformation, the mesh and factoring, and a 4K frame
+#    drawn on the GPU and the CPU without the effect, with Corner Pin and
+#    with Puppet;
+#  - a 4K clip exported end to end on the GPU and on the CPU, without the
+#    effect, with three pins animated so every frame deforms anew, and with
+#    the pins at rest (no pass); decoding and encoding dominate these;
+#  - a 500-clip timeline in the interface: a Corner Pin drag step against a
+#    Puppet pin drag step (the edit and the monitor's handles), and one with
+#    Show Mesh on.
+# Prints one line per number.
+#   bin/puppet-bench                         the cmake build
+#   APP=/other/a1edit bin/puppet-bench       another build (to compare; the
+#                                            Puppet lines need a build with it)
+# Everything runs in PERF_DIR (a fresh temporary folder by default), with
+# A1EDIT_HOME and HOME there, so the real profile is never touched.
+set -u
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+W="${PERF_DIR:-$(mktemp -d)}"
+APP="${APP:-$ROOT/build-cmake/a1edit.app/Contents/MacOS/a1edit}"
+[ -x "$APP" ] || APP="$ROOT/build/a1edit"
+mkdir -p "$W/home"
+export A1EDIT_HOME="$W/home" HOME="$W/home" XDG_STATE_HOME="$W/home/state" XDG_CONFIG_HOME="$W/home/config" \
+    XDG_CACHE_HOME="$W/home/cache" XDG_DATA_HOME="$W/home/data"
+if [ ! -f "$W/uhd.mp4" ]; then
+    ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=s=3840x2160:r=30:d=2" \
+        -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$W/uhd.mp4"
+    ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=s=1920x1080:r=30:d=6" -f lavfi -i "sine=f=330:d=6" \
+        -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest "$W/a.mp4"
+fi
+
+# The 4K projects: plain, Puppet bending (pins keyed so each frame moves),
+# Puppet with its pins at rest.
+"$APP" new "$W/uhd.a1edit" "$W/uhd.mp4" >/dev/null
+python3 - "$W" <<'PY'
+import copy, json, sys
+w = sys.argv[1]
+d = json.load(open(w + "/uhd.a1edit")); s = d["sequences"][0]["sequence"]
+v = [c for c in s["clips"] if c["video"]][0]
+def puppet(moving):
+    params = {"triangles": 350}
+    pins = [(800, 1080, 800, 1080), (1920, 1080, 1920, 900), (3040, 1080, 3040, 700)]
+    for k, (rx, ry, x, y) in enumerate(pins, 1):
+        params.update({"pin%dOn" % k: 1, "pin%dRestX" % k: rx, "pin%dRestY" % k: ry})
+        if moving:
+            params["pin%dX" % k] = {"value": x, "keys": [[0, rx, 0], [59, x, 0]]}
+            params["pin%dY" % k] = {"value": y, "keys": [[0, ry, 0], [59, y, 0]]}
+        else:
+            params["pin%dX" % k] = rx; params["pin%dY" % k] = ry
+    return {"type": "puppet", "enabled": True, "params": params, "strings": {}}
+for name, fx in (("bent", puppet(True)), ("rest", puppet(False))):
+    e = copy.deepcopy(d); c = [c for c in e["sequences"][0]["sequence"]["clips"] if c["video"]][0]
+    c["effects"].append(fx)
+    json.dump(e, open("%s/uhd-%s.a1edit" % (w, name), "w"))
+PY
+TESTS="${TESTS:-$ROOT/build-cmake/a1edit_tests}"
+if [ -x "$TESTS" ]; then
+    A1EDIT_BENCH=1 QT_QPA_PLATFORM=offscreen "$TESTS" puppetRenderBench puppetSpeed 2>&1 | grep -E "BENCH|QINFO" | sed 's/^QINFO  : A1EditTests::[a-zA-Z]*() //'
+fi
+
+frames=60
+for mode in gpu cpu; do
+    flag=""; [ "$mode" = cpu ] && flag="--cpu"
+    for p in uhd uhd-rest uhd-bent; do
+        best=""
+        for run in 1 2 3; do
+            t=$(python3 -c 'import subprocess, sys, time; t = time.perf_counter(); subprocess.run(sys.argv[1:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); print(time.perf_counter() - t)' \
+                "$APP" export "$W/$p.a1edit" "$W/out-$p-$mode.mp4" $flag)
+            best=$(python3 -c "print(min(float('$t'), float('${best:-1e9}')))")
+        done
+        python3 -c "print('EXPORT 4K %s %-9s %.2f ms a frame (best of 3, decode and encode included)' % ('$mode', '$p', float('$best') * 1000 / $frames))"
+    done
+done
+
+# The 500-clip timeline in the interface.
+"$APP" new "$W/big.a1edit" "$W/a.mp4" "$W/a.mp4" "$W/a.mp4" >/dev/null
+python3 - "$W/big.a1edit" <<'PY'
+import copy, json, sys
+p = sys.argv[1]; d = json.load(open(p)); s = d["sequences"][0]["sequence"]
+base = list(s["clips"]); length = max(c["start"] + c["duration"] for c in base)
+for k in range(1, 167):
+    for c in base:
+        c = copy.deepcopy(c)
+        c["id"] += 10 * k; c["link"] += 10 * k; c["start"] += length * k
+        s["clips"].append(c)
+s["nextId"] = max(c["id"] for c in s["clips"]) + 1
+s["nextLink"] = max(c["link"] for c in s["clips"]) + 1
+json.dump(d, open(p, "w"))
+print("clips", sum(1 for c in s["clips"] if c["video"]), "video,", len(s["clips"]), "in all")
+PY
+QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 A1EDIT_SCRIPT="$ROOT/tests/perf/puppet-drag.json" timeout 300 \
+    "$APP" "$W/big.a1edit" 2>&1 >/dev/null | grep -E "^qml: DRAG" | sed "s/^qml: //"

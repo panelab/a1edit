@@ -1,0 +1,123 @@
+[
+ {
+  "eval": "program.seek(60)"
+ },
+ {
+  "eval": "timeline.selectIds([timeline.clipAt(0, 60)])"
+ },
+ {
+  "run": "window.effectControls"
+ },
+ {
+  "check": "timeline.addEffect([timeline.clipAt(0, 60)], 'puppet')",
+  "note": "Puppet goes on the clip"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "(() => { const find = (item, name) => { if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null }; const a = find(win.contentItem, 'puppetPinArea'); return a && !a.enabled })()",
+  "note": "with Puppet not picked, a click on the picture puts no pin"
+ },
+ {
+  "eval": "Ui.pickedEffect = ({ clipId: timeline.clipAt(0, 60), index: timeline.clip(timeline.clipAt(0, 60)).effects.find(e => e.type === 'puppet').index })"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "(() => { const find = (item, name) => { if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null }; const a = find(win.contentItem, 'puppetPinArea'); return a && a.enabled && a.width > 100 })()",
+  "note": "picked, the picture takes pins"
+ },
+ {
+  "click": "(() => { const find = (item, name) => { if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null }; const a = find(win.contentItem, 'puppetPinArea'); const p = a.mapToItem(null, a.width * 0.2, a.height * 0.5); return [p.x, p.y] })()"
+ },
+ {
+  "click": "(() => { const find = (item, name) => { if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null }; const a = find(win.contentItem, 'puppetPinArea'); const p = a.mapToItem(null, a.width * 0.5, a.height * 0.3); return [p.x, p.y] })()"
+ },
+ {
+  "click": "(() => { const find = (item, name) => { if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null }; const a = find(win.contentItem, 'puppetPinArea'); const p = a.mapToItem(null, a.width * 0.8, a.height * 0.5); return [p.x, p.y] })()"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "(() => { const f = timeline.clip(timeline.clipAt(0, 60)).effects.find(e => e.type === 'puppet'); const v = k => (f.params.find(x => x.key === k) || { value: 0 }).value; return v('pin1On') === 1 && v('pin2On') === 1 && v('pin3On') === 1 && v('pin4On') === 0 })()",
+  "note": "three clicks put three pins"
+ },
+ {
+  "check": "(() => { const f = timeline.clip(timeline.clipAt(0, 60)).effects.find(e => e.type === 'puppet'); const v = k => (f.params.find(x => x.key === k) || { value: 0 }).value; return Math.abs(v('pin1RestX') - timeline.frameWidth * 0.2) < 12 && Math.abs(v('pin1RestY') - timeline.frameHeight * 0.5) < 12 && v('pin1X') === v('pin1RestX') })()",
+  "note": "a pin rests where it was clicked"
+ },
+ {
+  "check": "(() => { const find = (item, name) => { if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null }; const pts = find(win.contentItem, 'effectPoints'); return pts.handles.filter(h => h.type === 'puppet').length === 3 })()",
+  "note": "the monitor shows a handle per pin"
+ },
+ {
+  "eval": "program.seek(90)"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "drag": "(() => { const find = (item, name) => { if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null }; const pts = find(win.contentItem, 'effectPoints'); const h = pts.handles.find(x => x.xKey === 'pin3X'); const p = pts.mapToItem(null, h.x / pts.frameW * pts.width, h.y / pts.frameH * pts.height); return [p.x, p.y, p.x + 0, p.y + -60] })()"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "(() => { const f = timeline.clip(timeline.clipAt(0, 60), 90).effects.find(e => e.type === 'puppet'); const y = f.params.find(x => x.key === 'pin3Y'); return y.keys.length === 2 && y.value < f.params.find(x => x.key === 'pin3RestY').value - 100 })()",
+  "note": "dragging a pin at a later time keys it there"
+ },
+ {
+  "eval": "timeline.undo()"
+ },
+ {
+  "check": "timeline.clip(timeline.clipAt(0, 60)).effects.find(e => e.type === 'puppet').params.find(x => x.key === 'pin3Y').keys.length === 1",
+  "note": "the whole drag is one undo step"
+ },
+ {
+  "click": "(() => { const find = (item, name) => { if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null }; const pts = find(win.contentItem, 'effectPoints'); const h = pts.handles.find(x => x.xKey === 'pin2X'); const p = pts.mapToItem(null, h.x / pts.frameW * pts.width, h.y / pts.frameH * pts.height); return [p.x, p.y, 'left', 'alt'] })()"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "(() => { const f = timeline.clip(timeline.clipAt(0, 60)).effects.find(e => e.type === 'puppet'); return !f.params.some(x => x.key === 'pin2On') && f.params.some(x => x.key === 'pin1On' && x.value === 1) })()",
+  "note": "Alt-click takes a pin off"
+ },
+ {
+  "eval": "timeline.undo()"
+ },
+ {
+  "check": "timeline.clip(timeline.clipAt(0, 60)).effects.find(e => e.type === 'puppet').params.some(x => x.key === 'pin2On' && x.value === 1)",
+  "note": "undo puts it back"
+ },
+ {
+  "eval": "timeline.setParam(timeline.clipAt(0, 60), timeline.clip(timeline.clipAt(0, 60)).effects.find(e => e.type === 'puppet').index, 'showMesh', 1, 90)"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "(() => { const find = (item, name) => { if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null }; const pts = find(win.contentItem, 'effectPoints'); return pts.meshLines.length > 400 })()",
+  "note": "Show Mesh draws the triangles over the picture"
+ },
+ {
+  "check": "(() => { const find = (item, name) => { if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null }; const pts = find(win.contentItem, 'effectPoints'); const id = timeline.clipAt(0, 60), index = timeline.clip(timeline.clipAt(0, 60)).effects.find(e => e.type === 'puppet').index; const t0 = Date.now(); for (let i = 0; i < 100; ++i) { timeline.setParams(id, index, { pin1X: 300 + i, pin1Y: 500 + i }, 90); pts.refresh() } const ms = (Date.now() - t0) / 100; console.log('puppet drag step ' + ms + ' ms (edit, handles and mesh)'); return ms < 8 })()",
+  "note": "a pin drag step (edit, handles, mesh) stays light"
+ },
+ {
+  "eval": "timeline.setParam(timeline.clipAt(0, 60), timeline.clip(timeline.clipAt(0, 60)).effects.find(e => e.type === 'puppet').index, 'showMesh', 0, 90)"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "(() => { const find = (item, name) => { if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null }; const pts = find(win.contentItem, 'effectPoints'); return pts.meshLines.length === 0 })()",
+  "note": "Show Mesh off hides it"
+ },
+ {
+  "eval": "Ui.pickedEffect = null"
+ }
+]
