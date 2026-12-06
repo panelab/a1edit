@@ -143,6 +143,10 @@ void ClipStrip::refresh()
     }
     const bool changed = bars.size() != before || bars.size() > 0;
     m_bars = std::move(bars);
+    // Empty, it has no node at all: a transparent image the size of the
+    // timeline was still blended on every frame (the software renderer
+    // dropped from 17 to 13 frames a second zooming a 420-clip sequence).
+    setFlag(ItemHasContents, !m_bars.isEmpty());
     // Nothing shown before or now: no paint (a scroll zoomed in costs
     // nothing here).
     if (changed)

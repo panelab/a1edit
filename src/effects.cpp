@@ -3079,9 +3079,13 @@ QVariantMap defForQml(const QString &type)
     for (const StringDef &s : def->strings)
         strings.append(QVariantMap{{"key", s.key}, {"label", s.label}, {"defaultValue", s.defaultValue},
                                    {"kind", s.kind}, {"choices", s.choices}});
-    return {{"type", def->type}, {"name", def->name}, {"category", def->category}, {"task", taskFolder(*def)}, {"video", def->video},
-            {"intrinsic", def->intrinsic}, {"layer", def->layer}, {"params", params}, {"strings", strings},
-            {"aliases", searchAliases(def->type)}, {"accelerated", accelerated(def->type)}};
+    QVariantMap out{{"type", def->type}, {"name", def->name}, {"category", def->category}, {"task", taskFolder(*def)}, {"video", def->video},
+                    {"intrinsic", def->intrinsic}, {"layer", def->layer}, {"params", params}, {"strings", strings},
+                    {"aliases", searchAliases(def->type)}};
+    // Badges are for video only, as Premiere's columns: audio effects carry none.
+    if (def->video)
+        out.insert("accelerated", accelerated(def->type));
+    return out;
 }
 
 QString taskFolder(const EffectDef &def)
@@ -3138,11 +3142,15 @@ QVariantList catalogForQml()
         if (!def.intrinsic && !def.layer && def.type != QLatin1String("colorMask") && def.type != QLatin1String("masks"))
             list.append(defForQml(def.type));
     for (const transitions::Info &info : transitions::all())
-        if (info.listed)
-            list.append(QVariantMap{{"type", info.type}, {"name", transitionName(info.type)}, {"video", info.video},
-                                    {"transition", true}, {"category", transitionCategory(info.type)},
-                                    {"settings", transitions::settingsFor(info.type)}, {"aliases", searchAliases(info.type)},
-                                    {"accelerated", info.video}});
+        if (info.listed) {
+            QVariantMap entry{{"type", info.type}, {"name", transitionName(info.type)}, {"video", info.video},
+                              {"transition", true}, {"category", transitionCategory(info.type)},
+                              {"settings", transitions::settingsFor(info.type)}, {"aliases", searchAliases(info.type)}};
+            // Video transitions all draw on the GPU; audio ones carry no badge.
+            if (info.video)
+                entry.insert("accelerated", true);
+            list.append(entry);
+        }
     return list;
 }
 
