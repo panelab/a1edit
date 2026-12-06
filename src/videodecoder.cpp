@@ -86,7 +86,7 @@ VideoDecoder::VideoDecoder(const QString &path, bool hardware)
         width = width * sar.num / sar.den;
     m_display = QSize(qMax(2, int(width + 0.5)), qMax(2, par->height));
     const QString demuxer = QString::fromUtf8(m_format->iformat->name);
-    m_still = demuxer.startsWith("image2") || demuxer.endsWith("_pipe") || stream->nb_frames == 1;
+    m_still = demuxer.startsWith("image2") || demuxer.endsWith("_pipe") || demuxer == "ico" || stream->nb_frames == 1;
     if (m_rotation == 0 && m_still)
         m_rotation = ff::exifRotation(m_path);
     if (m_rotation == 90 || m_rotation == 270)
@@ -299,9 +299,18 @@ bool VideoDecoder::position(qint64 us)
 
     if (m_still) {
         if (!m_hasCur) {
-            seek(0);
+            // The image2 demuxer can't seek back over a single file (Targa,
+            // SGI...), but the probe's packet is still queued: read that
+            // first, and seek only if it didn't decode.
             qint64 at = 0;
-            m_hasCur = decodeInto(m_cur, &at);
+            if (!m_stillTried) {
+                m_stillTried = true;
+                m_hasCur = decodeInto(m_cur, &at);
+            }
+            if (!m_hasCur) {
+                seek(0);
+                m_hasCur = decodeInto(m_cur, &at);
+            }
             m_curUs = 0;
         }
         return m_hasCur;

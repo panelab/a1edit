@@ -70,7 +70,8 @@ bool WatchFolders::isMedia(const QString &path)
 {
     static const QSet<QString> extensions{"mp4", "mov", "m4v", "mkv", "webm", "avi", "mxf", "mts", "m2ts", "ts", "mpg", "mpeg",
                                           "wmv", "flv", "3gp", "dv", "gif", "wav", "aif", "aiff", "mp3", "m4a", "aac", "flac",
-                                          "ogg", "opus", "png", "jpg", "jpeg", "tif", "tiff", "exr", "dpx", "psd", "braw", "r3d"};
+                                          "ogg", "opus", "png", "jpg", "jpeg", "tif", "tiff", "exr", "dpx", "psd", "braw", "r3d",
+                                          "m2t", "vob", "wma", "caf", "bwf", "heic", "heif", "avif", "jxl", "tga"};
     const QFileInfo info(path);
     return !info.fileName().startsWith('.') && extensions.contains(info.suffix().toLower());
 }

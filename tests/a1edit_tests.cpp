@@ -353,6 +353,61 @@ private slots:
 
     // ---- Import: image sequences and layered PSDs ----------------------------
 
+    void moreStillAndLegacyFormatsImport()
+    {
+        // Broadcast WAV time reference: 4 hours at 48 kHz is 04:00:00:00.
+        QCOMPARE(MediaInfo::timecodeFromSamples(qint64(4) * 3600 * 48000, 48000, 25), QString("04:00:00:00"));
+        QCOMPARE(MediaInfo::timecodeFromSamples(48000 + 24000, 48000, 30), QString("00:00:01:15"));
+        QCOMPARE(MediaInfo::timecodeFromSamples(48000, 48000, 29.97), QString("00:00:01:00"));
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir dir;
+        const QStringList picture{"-f", "lavfi", "-i", "testsrc=s=64x48:d=1", "-frames:v", "1"};
+        struct Case {
+            QString name;
+            QStringList args;
+            bool still, video, audio;
+        };
+        const QList<Case> cases{
+            {"a.avif", picture, true, true, false},
+            {"a.jxl", picture, true, true, false},
+            {"a.tga", picture, true, true, false},
+            {"a.ico", {"-f", "lavfi", "-i", "testsrc=s=32x32:d=1", "-frames:v", "1"}, true, true, false},
+            {"deep.png", picture + QStringList{"-pix_fmt", "rgb48be"}, true, true, false},
+            {"a.dv", {"-f", "lavfi", "-i", "testsrc=s=720x480:r=30000/1001:d=1", "-f", "lavfi", "-i", "sine=d=1:r=48000", "-target", "ntsc-dv"}, false, true, true},
+            {"a.vob", {"-f", "lavfi", "-i", "testsrc=s=64x48:d=1", "-f", "lavfi", "-i", "sine=d=1", "-target", "ntsc-dvd"}, false, true, true},
+            {"a.m2t", {"-f", "lavfi", "-i", "testsrc=s=64x48:d=1", "-c:v", "mpeg2video", "-f", "mpegts"}, false, true, false},
+            {"a.wma", {"-f", "lavfi", "-i", "sine=d=1", "-c:a", "wmav2"}, false, false, true},
+            {"a.caf", {"-f", "lavfi", "-i", "sine=d=1"}, false, false, true},
+        };
+        for (const Case &c : cases) {
+            const QString path = dir.filePath(c.name);
+            if (!ffmpeg(c.args + QStringList{path})) {
+                qInfo("ffmpeg can't write %s here; skipped", qPrintable(c.name));
+                continue;
+            }
+            const MediaInfo info = MediaInfo::probe(path);
+            QVERIFY2(info.valid, qPrintable(c.name + ": " + info.error));
+            QCOMPARE(info.isStill, c.still);
+            QCOMPARE(info.hasVideo, c.video);
+            QCOMPARE(info.hasAudio, c.audio);
+            if (c.video) {
+                VideoDecoder decoder(path, false);
+                QVERIFY2(!decoder.frameAt(0).isNull(), qPrintable(c.name));
+            }
+        }
+        // The folder import picks them all up.
+        const QStringList files = QDir(dir.path()).entryList(MediaPool::mediaFilePatterns(), QDir::Files);
+        QVERIFY2(files.size() >= 8, qPrintable(files.join(", ")));
+        // Broadcast WAV: the bext time reference becomes the start timecode.
+        const QString bwf = dir.filePath("take.wav");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "sine=d=1:r=48000", "-write_bext", "1", "-metadata", "time_reference=172800000", bwf}));
+        MediaInfo::setIndeterminateRate(25, 1);
+        const QString tc = MediaInfo::probe(bwf).startTimecode;
+        MediaInfo::setIndeterminateRate(30000, 1001);
+        QCOMPARE(tc, QString("01:00:00:00"));
+    }
+
     void imageSequenceImportsAsOneClip()
     {
         QTemporaryDir dir;
