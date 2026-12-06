@@ -9,6 +9,8 @@
 #include <functional>
 #include <QHash>
 #include <QMutex>
+#include <QThread>
+#include <QtConcurrent/QtConcurrentRun>
 #include <list>
 
 namespace shapelayer {
@@ -243,6 +245,51 @@ QPainterPath merge(const QVector<QPainterPath> &input, int mode)
 
 namespace {
 
+// `poly` without the points that lie within `tolerance` of the line through
+// the points kept either side of them (Douglas-Peucker).
+QPolygonF thinned(const QPolygonF &poly, double tolerance)
+{
+    const int n = poly.size();
+    if (n < 4)
+        return poly;
+    QVector<bool> keep(n, false);
+    keep[0] = keep[n - 1] = true;
+    QVector<std::pair<int, int>> spans{{0, n - 1}};
+    const double limit = tolerance * tolerance;
+    while (!spans.isEmpty()) {
+        const auto [a, b] = spans.takeLast();
+        const QPointF p = poly.at(a), q = poly.at(b), d = q - p;
+        const double len2 = QPointF::dotProduct(d, d);
+        double worst = -1;
+        int at = -1;
+        for (int i = a + 1; i < b; ++i) {
+            const QPointF v = poly.at(i) - p;
+            double dist2;
+            if (len2 <= 1e-12) {
+                dist2 = QPointF::dotProduct(v, v);
+            } else {
+                const double cross = v.x() * d.y() - v.y() * d.x();
+                dist2 = cross * cross / len2;
+            }
+            if (dist2 > worst) {
+                worst = dist2;
+                at = i;
+            }
+        }
+        if (at >= 0 && worst > limit) {
+            keep[at] = true;
+            spans.append({a, at});
+            spans.append({at, b});
+        }
+    }
+    QPolygonF out;
+    out.reserve(n);
+    for (int i = 0; i < n; ++i)
+        if (keep[i])
+            out.append(poly.at(i));
+    return out;
+}
+
 QPainterPath mergeUncached(const QVector<QPainterPath> &input, int mode)
 {
     QVector<QPainterPath> shapes = input;
@@ -252,26 +299,58 @@ QPainterPath mergeUncached(const QVector<QPainterPath> &input, int mode)
     }
     if (shapes.size() == 1)
         return shapes.first();
+    // The booleans work on straight edges (curves flattened) and give
+    // straight edges back, at a cost that grows faster than their number. A
+    // wiggled outline is sampled every 3 px, mostly along gentle bends:
+    // the points within a tenth of a layer pixel of the line through their
+    // neighbours change nothing visible and are left out first (a wiggled
+    // star, ~470 points, keeps a fraction of them).
+    if (mode >= 1 && mode <= 3) {
+        for (QPainterPath &s : shapes) {
+            QPainterPath thin;
+            thin.setFillRule(Qt::WindingFill);
+            for (const QPolygonF &poly : s.toSubpathPolygons()) {
+                const QPolygonF kept = thinned(poly, 0.25);
+                if (kept.size() >= 3) {
+                    thin.addPolygon(kept);
+                    thin.closeSubpath();
+                }
+            }
+            s = thin;
+        }
+    }
     // Combined in pairs, then pairs of pairs: each boolean sees two outlines
     // of similar size. (One simplified() over all the pieces at once, or a
-    // running total, costs 50 to 60 times more on 100 copies.)
-    const std::function<QPainterPath(int, int)> tree = [&](int a, int b) -> QPainterPath {
+    // running total, costs 50 to 60 times more on 100 copies.) The two
+    // halves of a big tree are worked out at once, on `spare` threads: one
+    // half on the pool, the other here. Waiting on a half no thread has
+    // started runs it on the waiting thread, so a busy pool can't stall it.
+    // Intersect goes the same way (an empty half ends it).
+    const int cores = std::max(1, QThread::idealThreadCount());
+    const bool intersect = mode == 3;
+    const auto join = [intersect](const QPainterPath &x, const QPainterPath &y) {
+        if (!intersect)
+            return x.united(y);
+        return x.isEmpty() || y.isEmpty() ? QPainterPath() : x.intersected(y);
+    };
+    const std::function<QPainterPath(int, int, int)> tree = [&](int a, int b, int spare) -> QPainterPath {
         if (b - a == 1)
             return shapes[a];
         const int m = (a + b) / 2;
-        return tree(a, m).united(tree(m, b));
+        if (spare > 1 && b - a >= 8) {
+            QFuture<QPainterPath> left = QtConcurrent::run([&tree, a, m, spare] { return tree(a, m, spare / 2); });
+            const QPainterPath right = tree(m, b, spare - spare / 2);
+            return join(left.result(), right);
+        }
+        return join(tree(a, m, 1), tree(m, b, 1));
     };
     switch (mode) {
     case 1:
-        return tree(0, int(shapes.size()));
+        return tree(0, int(shapes.size()), cores);
     case 2:
-        return shapes.first().subtracted(tree(1, int(shapes.size())));
-    case 3: {
-        QPainterPath out = shapes.first();
-        for (int i = 1; i < shapes.size() && !out.isEmpty(); ++i)
-            out = out.intersected(shapes[i]);
-        return out;
-    }
+        return shapes.first().subtracted(tree(1, int(shapes.size()), cores));
+    case 3:
+        return tree(0, int(shapes.size()), cores);
     default: {
         // Where an odd number of them cover. Two shapes (an outline and the
         // second shape): the union less the overlap, so an outline that

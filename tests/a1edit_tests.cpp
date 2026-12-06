@@ -19644,6 +19644,46 @@ private slots:
             }
         }
 
+        // Merge over many copies (worked out in parallel, from outlines
+        // thinned to a quarter pixel) fills exactly what all the copies
+        // cover: the same pixels as filling them together, non-zero.
+        {
+            Effect many = effects::make("shape");
+            many.params["sides"].value = 8;
+            many.params["roundCorners"].value = 10;
+            many.params["repeatCopies"].value = 40;
+            many.params["repeatX"].value = 12;
+            many.params["repeatRotation"].value = 7;
+            many.params["wiggleSize"].value = 4;
+            const QPainterPath star = shapelayer::regular(many, 0, 300, 300, true);
+            const QPainterPath copies = shapelayer::operators(star, many, 3);
+            many.params["mergeMode"].value = 1;
+            const QPainterPath merged = shapelayer::operators(star, many, 3);
+            QCOMPARE(shapelayer::pieces(merged).size() < shapelayer::pieces(copies).size(), true);
+            const QRectF box = copies.boundingRect().adjusted(-4, -4, 4, 4);
+            const auto raster = [&](QPainterPath p) {
+                QImage img(box.size().toSize(), QImage::Format_Grayscale8);
+                img.fill(0);
+                QPainter painter(&img);
+                painter.translate(-box.topLeft());
+                p.setFillRule(Qt::WindingFill);
+                painter.fillPath(p, Qt::white);
+                return img;
+            };
+            const QImage a = raster(copies), b = raster(merged);
+            int differ = 0, lit = 0;
+            for (int y = 0; y < a.height(); ++y) {
+                const uchar *ra = a.constScanLine(y), *rb = b.constScanLine(y);
+                for (int x = 0; x < a.width(); ++x) {
+                    differ += (ra[x] > 127) != (rb[x] > 127);
+                    lit += ra[x] > 127;
+                }
+            }
+            QVERIFY(lit > 10000);
+            // Edge pixels only: well under 1% of the area.
+            QVERIFY2(differ < lit / 200, qPrintable(QStringLiteral("%1 of %2 pixels differ").arg(differ).arg(lit)));
+        }
+
         // Drawn as a graphic: a star.
         Effect drawn = effects::make("shape");
         drawn.strings["shape"] = "Star";
