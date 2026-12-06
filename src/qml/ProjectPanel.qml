@@ -143,7 +143,22 @@ Item {
     readonly property var searchBins: { mediaPool.bins; return mediaPool.viewState("searchBins") || [] }
     // Video/Audio Usage over every sequence, refreshed shortly after edits.
     property var usage: ({})
-    Timer { id: usageTimer; interval: 150; onTriggered: bin.usage = clipOps.usageCounts() }
+    // Counting walks every clip of every sequence: only while the panel
+    // shows (and once when it next shows after edits made while hidden).
+    property bool usageStale: false
+    Timer {
+        id: usageTimer
+        interval: 150
+        onTriggered: {
+            if (!bin.visible) {
+                bin.usageStale = true
+                return
+            }
+            bin.usageStale = false
+            bin.usage = clipOps.usageCounts()
+        }
+    }
+    onVisibleChanged: if (visible && usageStale) usageTimer.restart()
     Connections {
         target: timeline
         function onStateChanged() { usageTimer.restart() }
@@ -524,8 +539,11 @@ Item {
 
     // ---- Column values ----
     function frameUs(item) { return 1e6 / (item.fps > 0 ? item.fps : 30) }
+    // Set while sorting, so the timecode map is read once per sort, not
+    // twice per comparison.
+    property var sortingOffsets: null
     function timecodeStart(item) {
-        const offsets = mediaPool.viewState("timecode") || ({})
+        const offsets = sortingOffsets || mediaPool.viewState("timecode") || ({})
         const seconds = offsets[item.mediaPath || item.path]
         return seconds ? seconds * 1e6 : 0
     }
@@ -724,21 +742,23 @@ Item {
     property int sequenceRevision: 0
     Timer { id: sequenceThumbTimer; interval: 600; onTriggered: bin.sequenceRevision++ }
     Connections { target: timeline; function onStateChanged() { sequenceThumbTimer.restart() } }
-    function thumbSource(item) {
+    function thumbSource(item, scrubbed) {
         if (item.isSequence)
-            return "image://seqthumb/" + item.sequenceId + "/" + bin.thumbUs(item) + "/" + (prefs.projectMulticamThumbs || "grid") + "/" + sequenceRevision
+            return "image://seqthumb/" + item.sequenceId + "/" + bin.thumbUs(item, scrubbed) + "/" + (prefs.projectMulticamThumbs || "grid") + "/" + sequenceRevision
         // Source clip (master clip) effects on the tile, when the panel
         // menu's Show Source Clip Effects is on and the media has some.
         const path = item.mediaPath || item.path
         if (prefs.projectSourceEffectThumbs !== false && sequenceRevision >= 0) {
             const fx = timeline.masterEffectsKey(path)
             if (fx !== "")
-                return "image://srcfx/" + bin.thumbUs(item) + "/" + fx + "/" + encodeURIComponent(path)
+                return "image://srcfx/" + bin.thumbUs(item, scrubbed) + "/" + fx + "/" + encodeURIComponent(path)
         }
-        return "image://thumb/" + bin.thumbUs(item) + "/" + encodeURIComponent(path)
+        return "image://thumb/" + bin.thumbUs(item, scrubbed) + "/" + encodeURIComponent(path)
     }
-    function thumbUs(item) {
-        if (item.path === scrubKey) {
+    // scrubbed: the frame under the pointer while hover-scrubbing (only
+    // the scrubbed tile asks for it, so the rest don't read scrubKey).
+    function thumbUs(item, scrubbed) {
+        if (scrubbed && item.path === scrubKey) {
             const step = frameUs(item)
             return Math.round(Math.round(scrubUs / step) * step)
         }
@@ -1042,6 +1062,8 @@ Item {
         return viewHidden ? all : all.filter(i => !i.hidden)
     }
     function hideSelected(hidden) {
+        if (!editable())
+            return
         mediaPool.setHidden(selected.filter(k => !k.startsWith("bin:") && !k.startsWith("search:")), hidden)
     }
     // A subclip: its own key for bins and labels, the file's path to play.
@@ -1073,24 +1095,36 @@ Item {
     }
     readonly property var allSearchBins: searchBins.map(describeSearch)
 
-    function compare(a, b) {
-        const x = sortValue(a, sortKey), y = sortValue(b, sortKey)
+    readonly property var collation: ({ numeric: true, sensitivity: "base" })
+    function compareKeys(x, y, a, b) {
         let d = typeof x === "number" && typeof y === "number" ? x - y
-              : String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: "base" })
-        if (d === 0) d = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
+              : String(x).localeCompare(String(y), undefined, collation)
+        if (d === 0) d = a.name.localeCompare(b.name, undefined, collation)
         return sortAscending ? d : -d
+    }
+    function compare(a, b) { return compareKeys(sortValue(a, sortKey), sortValue(b, sortKey), a, b) }
+    // Sorted by the sort column, each item's key worked out once (a sort
+    // compares each item about log n times).
+    function sorted(items) {
+        sortingOffsets = mediaPool.viewState("timecode") || ({})
+        const keyed = items.map(item => ({ item: item, key: sortValue(item, sortKey) }))
+        sortingOffsets = null
+        keyed.sort((p, q) => compareKeys(p.key, q.key, p.item, q.item))
+        return keyed.map(p => p.item)
     }
     // Icon view in User Order: the order I dragged them into, newcomers
     // after in the sort order.
     function arrange(items, binId) {
-        const sorted = items.sort(compare)
+        const list = sorted(items)
         if (listMode || iconSort !== "user" || !userOrder[binId])
-            return sorted
+            return list
         const order = userOrder[binId]
-        const rank = k => { const i = order.indexOf(k); return i < 0 ? order.length : i }
-        return sorted.map((item, i) => ({ item: item, i: i }))
-                     .sort((p, q) => (rank(p.item.path) - rank(q.item.path)) || (p.i - q.i))
-                     .map(p => p.item)
+        const ranks = {}
+        order.forEach((k, i) => { if (ranks[k] === undefined) ranks[k] = i })
+        const rank = k => ranks[k] !== undefined ? ranks[k] : order.length
+        return list.map((item, i) => ({ item: item, i: i, r: rank(item.path) }))
+                   .sort((p, q) => (p.r - q.r) || (p.i - q.i))
+                   .map(p => p.item)
     }
     // The rows on screen: bins first, then items, walking into expanded
     // bins in the list view. A search (or an open search bin) lists
@@ -1150,7 +1184,8 @@ Item {
             // Breadcrumbs: the project, then each bin down to the open one.
             // Each is a drop target, so dragging items onto one moves them up.
             Repeater {
-                model: [{ id: 0, name: project.title + ".a1edit" }].concat(bin.binPath(bin.currentBin))
+                // mediaPool.bins: a rename of the open bin or a parent shows.
+                model: (mediaPool.bins, [{ id: 0, name: project.title + ".a1edit" }].concat(bin.binPath(bin.currentBin)))
                 RowLayout {
                     required property var modelData
                     required property int index
@@ -1674,7 +1709,7 @@ Item {
                 retainWhileLoading: true
                 fillMode: Image.PreserveAspectFit
                 sourceSize.width: 256
-                source: visible ? bin.thumbSource(preview.item) : ""
+                source: visible ? bin.thumbSource(preview.item, true) : ""
             }
             Icon {
                 visible: !previewImage.visible && preview.item !== null
@@ -1797,9 +1832,10 @@ Item {
     component RenameField: PTextField {
         required property var item
         Component.onCompleted: { text = item.name; forceActiveFocus(); selectAll() }
-        onAccepted: bin.finishRename(item, text)
+        onAccepted: { bin.finishRename(item, text); bin.forceActiveFocus() }
         onActiveFocusChanged: if (!activeFocus && bin.renamingKey === item.path) bin.finishRename(item, text)
-        onEscaped: bin.renamingKey = ""
+        // Focus back to the bin, so its keys work without a click.
+        onEscaped: { bin.renamingKey = ""; bin.forceActiveFocus() }
         Keys.onPressed: (event) => bin.fieldKey(event, item.path, "name", () => bin.finishRename(item, text))
     }
     // A metadata field typed into in the List view.
@@ -1815,9 +1851,9 @@ Item {
                 bin.setMetadata(item.path, column, value)
             }
         }
-        onAccepted: commit()
+        onAccepted: { commit(); bin.forceActiveFocus() }
         onActiveFocusChanged: if (!activeFocus) commit()
-        onEscaped: bin.editCell = null
+        onEscaped: { bin.editCell = null; bin.forceActiveFocus() }
         Keys.onPressed: (event) => bin.fieldKey(event, item.path, column, metaField.commit)
     }
 
@@ -1887,8 +1923,23 @@ Item {
                             // Keeps the last frame up while the next one decodes, so scrubbing doesn't flicker.
                             retainWhileLoading: true
                             fillMode: Image.PreserveAspectFit
-                            sourceSize.width: 320
-                            source: visible ? bin.thumbSource(cell.item) : ""
+                            // Decoded at the tile's size on this screen, in 64 px
+                            // steps so tiles of near sizes share cache entries.
+                            sourceSize.width: Math.ceil(cell.tileSize * Ui.devicePixelRatio / 64) * 64
+                            source: visible ? bin.thumbSource(cell.item, false) : ""
+                            // Hover scrub: the frame under the pointer, made only on
+                            // the scrubbed tile, over the resting thumbnail.
+                            Loader {
+                                anchors.fill: parent
+                                active: thumbImage.visible && bin.scrubKey === cell.item.path
+                                sourceComponent: Image {
+                                    asynchronous: true
+                                    retainWhileLoading: true
+                                    fillMode: Image.PreserveAspectFit
+                                    sourceSize.width: thumbImage.sourceSize.width
+                                    source: bin.thumbSource(cell.item, true)
+                                }
+                            }
                         }
                         Icon {
                             visible: !thumbImage.visible
@@ -2435,18 +2486,18 @@ Item {
                 required property var modelData
                 required property int index
                 text: modelData.name
-                onTriggered: mediaPool.setLabel(bin.selected, index)
+                onTriggered: if (bin.editable()) mediaPool.setLabel(bin.selected, index)
             }
         }
         PMenuSeparator {}
-        PMenuItem { text: qsTr("Default"); onTriggered: mediaPool.setLabel(bin.selected, -1) }
+        PMenuItem { text: qsTr("Default"); onTriggered: if (bin.editable()) mediaPool.setLabel(bin.selected, -1) }
     }
 
     PMenu {
         id: binMenu
         PMenuItem { text: qsTr("Open Bin"); onTriggered: bin.openItem(bin.menuItem) }
-        PMenuItem { text: qsTr("New Bin"); onTriggered: { const id = mediaPool.newBin("", bin.menuItem.binId); bin.expanded = Object.assign({}, bin.expanded, { [bin.menuItem.binId]: true }); bin.setSelection(["bin:" + id]); bin.renamingKey = "bin:" + id } }
-        PMenuItem { text: qsTr("Rename"); onTriggered: bin.renamingKey = bin.menuItem.path }
+        PMenuItem { text: qsTr("New Bin"); onTriggered: { if (!bin.editable()) return; const id = mediaPool.newBin("", bin.menuItem.binId); bin.expanded = Object.assign({}, bin.expanded, { [bin.menuItem.binId]: true }); bin.setSelection(["bin:" + id]); bin.renamingKey = "bin:" + id } }
+        PMenuItem { text: qsTr("Rename"); onTriggered: bin.startEdit(bin.menuItem.path, "name") }
         LabelMenu {}
         PMenuSeparator {}
         PMenuItem { text: bin.menuItem && bin.menuItem.hidden ? qsTr("Unhide") : qsTr("Hide"); onTriggered: bin.hideSelected(!(bin.menuItem && bin.menuItem.hidden)) }
@@ -2489,7 +2540,7 @@ Item {
         }
         PMenuSeparator {}
         PMenuItem { enabled: bin.menuItem && !bin.menuItem.isSubclip; text: qsTr("New Sequence From Clip"); onTriggered: Ui.run("internal.sequenceFromClip") }
-        PMenuItem { text: qsTr("New Bin from Selection"); onTriggered: { const keys = bin.selected; const id = mediaPool.newBin("", bin.currentBin); mediaPool.moveToBin(keys, id); bin.setSelection(["bin:" + id]); bin.renamingKey = "bin:" + id } }
+        PMenuItem { text: qsTr("New Bin from Selection"); onTriggered: { if (!bin.editable()) return; const keys = bin.selected; const id = mediaPool.newBin("", bin.currentBin); mediaPool.moveToBin(keys, id); bin.setSelection(["bin:" + id]); bin.renamingKey = "bin:" + id } }
         PMenuItem {
             enabled: bin.menuItem && !bin.menuItem.isSubclip
             text: qsTr("Make Subclip…")
@@ -2499,7 +2550,7 @@ Item {
             }
         }
         PMenuItem { visible: bin.menuItem && bin.menuItem.isSubclip === true; height: visible ? implicitHeight : 0; command: "clip.editSubclip" }
-        PMenuItem { visible: bin.menuItem && bin.menuItem.isSubclip === true; height: visible ? implicitHeight : 0; text: qsTr("Rename"); onTriggered: bin.renamingKey = bin.menuItem.path }
+        PMenuItem { visible: bin.menuItem && bin.menuItem.isSubclip === true; height: visible ? implicitHeight : 0; text: qsTr("Rename"); onTriggered: bin.startEdit(bin.menuItem.path, "name") }
         PMenuItem { command: "clip.createMulticam" }
         PMenuSeparator {}
         // On master clips: the speed new instances get, and a gain every
@@ -2547,7 +2598,7 @@ Item {
         PMenuItem {
             enabled: bin.menuItem && !bin.menuItem.isSubclip && !bin.menuItem.offline
             text: qsTr("Make Offline")
-            onTriggered: mediaPool.makeOffline(bin.selected.filter(k => !k.startsWith("bin:") && !k.startsWith("sequence://") && !k.startsWith("subclip://")))
+            onTriggered: if (bin.editable()) mediaPool.makeOffline(bin.selected.filter(k => !k.startsWith("bin:") && !k.startsWith("sequence://") && !k.startsWith("subclip://")))
         }
         PMenuItem { visible: bin.menuItem && bin.menuItem.offline === true; height: visible ? implicitHeight : 0; command: "file.editOffline" }
         PMenuItem { command: "clip.mergeClips" }
@@ -2641,15 +2692,15 @@ Item {
         id: sequenceMenu
         PMenuItem { text: qsTr("Open in Timeline"); onTriggered: bin.openItem(bin.menuItem) }
         PMenuItem { text: qsTr("Sequence Settings…"); onTriggered: { timeline.openSequence(bin.menuItem.sequenceId); Ui.run("sequence.settings") } }
-        PMenuItem { text: qsTr("Rename"); onTriggered: bin.renamingKey = bin.menuItem.path }
-        PMenuItem { text: qsTr("Duplicate"); onTriggered: timeline.duplicateSequence(bin.menuItem.sequenceId) }
+        PMenuItem { text: qsTr("Rename"); onTriggered: bin.startEdit(bin.menuItem.path, "name") }
+        PMenuItem { text: qsTr("Duplicate"); onTriggered: if (bin.editable()) timeline.duplicateSequence(bin.menuItem.sequenceId) }
         PMenuSeparator {}
         LabelMenu {}
-        PMenuItem { text: qsTr("New Bin from Selection"); onTriggered: { const keys = bin.selected; const id = mediaPool.newBin("", bin.currentBin); mediaPool.moveToBin(keys, id); bin.setSelection(["bin:" + id]); bin.renamingKey = "bin:" + id } }
+        PMenuItem { text: qsTr("New Bin from Selection"); onTriggered: { if (!bin.editable()) return; const keys = bin.selected; const id = mediaPool.newBin("", bin.currentBin); mediaPool.moveToBin(keys, id); bin.setSelection(["bin:" + id]); bin.renamingKey = "bin:" + id } }
         PMenuSeparator {}
         PMenuItem { text: bin.menuItem && bin.menuItem.hidden ? qsTr("Unhide") : qsTr("Hide"); onTriggered: bin.hideSelected(!(bin.menuItem && bin.menuItem.hidden)) }
         PMenuItem { text: qsTr("View Hidden"); checkable: true; checked: bin.viewHidden; onTriggered: bin.viewHidden = !bin.viewHidden }
-        PMenuItem { text: qsTr("Delete"); enabled: timeline.sequences.length > 1; onTriggered: timeline.deleteSequence(bin.menuItem.sequenceId) }
+        PMenuItem { text: qsTr("Delete"); enabled: timeline.sequences.length > 1; onTriggered: if (bin.editable()) timeline.deleteSequence(bin.menuItem.sequenceId) }
     }
     PMenu {
         id: emptyMenu
