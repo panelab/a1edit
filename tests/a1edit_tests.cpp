@@ -11956,6 +11956,13 @@ private slots:
             make.closeWriteChannel();
             QVERIFY(make.waitForFinished(60000) && make.exitCode() == 0);
         }
+        // Some ffmpeg builds write ProRes without the transfer tag asked
+        // for; such a file is SDR to every reader, and the HDR checks mean
+        // nothing on it.
+        const QString pqTag = MediaInfo::probe(pq).hdr;
+        qInfo("PQ source tagged \"%s\"", qPrintable(pqTag));
+        if (pqTag.isEmpty())
+            QSKIP("this ffmpeg wrote the PQ test clip without its transfer tag");
         const QString sdr = m_media.filePath("sdr-white.mp4");
         QVERIFY(ffmpeg({"-f", "lavfi", "-i", QString("color=white:s=%1x%2:r=10:d=1").arg(W).arg(H), "-c:v", "libx264", "-qp", "0",
                         "-pix_fmt", "yuv444p", sdr}));
@@ -22372,8 +22379,15 @@ private slots:
         o.monitor = QRect(-1920, 0, 1920, 1080);
         o.captureRect = QRect(-1920 + 100, 60, 1280, 720);
         const QString dda = Recorder::nativeArguments(o, Recorder::segmentFiles(o, "/tmp/rec", 0)).join(' ');
-        QVERIFY2(dda.contains("-thread_queue_size 1024 -f lavfi -i ddagrab=output_idx=1:framerate=30:draw_mouse=1:"
+        // -thread_queue_size only for ffmpeg before 8, which refuses it on inputs.
+        const QString queue = Recorder::inputQueueOption() ? "-thread_queue_size 1024 " : "";
+        QVERIFY2(dda.contains(queue + "-f lavfi -i ddagrab=output_idx=1:framerate=30:draw_mouse=1:"
                               "video_size=1280x720:offset_x=100:offset_y=60"), qPrintable(dda));
+        QCOMPARE(Recorder::ffmpegMajor("ffmpeg version 8.0.1 Copyright (c) 2000-2025"), 8);
+        QCOMPARE(Recorder::ffmpegMajor("ffmpeg version 6.1.1-3ubuntu5 Copyright"), 6);
+        QCOMPARE(Recorder::ffmpegMajor("ffmpeg version n7.1 Copyright"), 7);
+        QCOMPARE(Recorder::ffmpegMajor("ffmpeg version N-118000-g1234abcd Copyright"), 99);
+        QCOMPARE(Recorder::ffmpegMajor("something else"), 0);
         QVERIFY2(dda.contains("-vf hwdownload,format=bgra,scale="), qPrintable(dda));
         QVERIFY(!dda.contains("-re "));
         o.captureRect = QRect(0, 0, 1280, 720); // another monitor: GDI

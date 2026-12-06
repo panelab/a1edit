@@ -174,6 +174,10 @@ public:
     // The one ffmpeg command line of a native segment.
     static QStringList nativeArguments(const Options &options, const Files &files);
     // Whether `ffmpeg -h filter=ddagrab` describes the filter.
+    // The installed ffmpeg's major version from `ffmpeg -version` (0 unknown),
+    // and whether it takes -thread_queue_size on inputs (before 8).
+    static int ffmpegMajor(const QString &versionText);
+    static bool inputQueueOption();
     static bool hasDdagrab(const QString &help);
     // The backend for a Qt platform ("xcb", "wayland", "windows", "cocoa").
     static QString defaultBackend(const QString &platform = QString());
