@@ -1656,10 +1656,51 @@ Item {
                             height: (parent.height - 4) * Math.min(1, voiceOver.level)
                             color: "#ff8a80"
                         }
+                    }
+                    // The take's status where it's happening, on its track at
+                    // the playhead: waiting for the microphone, counting
+                    // down, then recording with its length. Outside the
+                    // live clip, so it reads from the first frame (the clip
+                    // starts 2 px wide and clipped its label).
+                    Rectangle {
+                        id: takeStatus
+                        objectName: "takeStatus"
+                        readonly property var recorder: Ui.voiceOverRecorder
+                        readonly property int track: recorder ? recorder.activeTrack : -1
+                        readonly property int row: track >= 0 ? tl.tracks.findIndex(t => t.index === track) : -1
+                        readonly property bool live: voiceOver.recording && !(recorder && recorder.waiting)
+                        visible: row >= 0
+                        x: Math.max(0, program.position * tl.ppf + 6)
+                        y: row >= 0 ? tl.rowY(row) + Math.max(2, (tl.heightOf(row) - height) / 2) : 0
+                        width: statusText.implicitWidth + 22
+                        height: 20
+                        radius: 10
+                        color: live ? "#c8372d" : Qt.rgba(0, 0, 0, 0.78)
+                        border.color: live ? "#ff8a80" : recorder && recorder.asking ? "#e0a030" : "#e0483e"
+                        border.width: 1
+                        z: 51
+                        Rectangle {
+                            x: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 7; height: 7; radius: 3.5
+                            color: takeStatus.live ? "white" : takeStatus.recorder && takeStatus.recorder.asking ? "#e0a030" : "#e0483e"
+                            SequentialAnimation on opacity {
+                                running: takeStatus.visible && takeStatus.live
+                                loops: Animation.Infinite
+                                onStopped: parent.opacity = 1
+                                NumberAnimation { to: 0.25; duration: 500; easing.type: Easing.InOutSine }
+                                NumberAnimation { to: 1; duration: 500; easing.type: Easing.InOutSine }
+                            }
+                        }
                         Text {
-                            x: 6
-                            y: 3
-                            text: qsTr("● REC %1 · Space to stop").arg(timeline.timecode(Math.round(liveTake.frames)))
+                            id: statusText
+                            x: 19
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: !takeStatus.recorder ? ""
+                                  : takeStatus.recorder.asking ? qsTr("Waiting for microphone access…")
+                                  : takeStatus.live ? qsTr("REC %1 · Space to stop").arg(timeline.timecode(Math.round(liveTake.frames)))
+                                  : takeStatus.recorder.countdown > 0 ? qsTr("Recording in %1…").arg(takeStatus.recorder.countdown)
+                                  : qsTr("Starting…")
                             color: "white"
                             font.family: Style.font
                             font.pixelSize: Style.small
