@@ -2537,6 +2537,23 @@ bool gradesColor(const QString &type)
     return lumetri::isColorEffect(type) || simple.contains(type);
 }
 
+QString colorAwareness(const QString &type, QString *note)
+{
+    const EffectDef *def = find(type);
+    if (!def || !def->video || def->intrinsic || def->layer)
+        return {};
+    // Matches compositor gradePixel() and shaders/fx.frag: only Lumetri's
+    // Exposure scales linear light; everything else is display-referred.
+    if (type == QLatin1String("lumetri")) {
+        if (note)
+            *note = QObject::tr("Exposure works in linear light; the other controls on display values");
+        return QStringLiteral("partial");
+    }
+    if (note)
+        *note = QString();
+    return QStringLiteral("none");
+}
+
 QVector<int> adjustmentMasks(const QVector<Effect> &list, int index)
 {
     QVector<int> out;

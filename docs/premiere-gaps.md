@@ -536,7 +536,7 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 - [ ] 418. **Output Gamut Compression**
 - [x] 419. **Graphics White Override** per sequence — *(A1Edit: Graphics White in Color Management (Sequence) and the New Sequence dialog: Same as Project, 100, 203 or 300 nits; titles and export use it)*
 - [x] 420. Color Space Aware Effects setting per sequence ("Same as Project") — *(A1Edit: Color Space Aware Effects per sequence: Same as Project, On or Off)*
-- [ ] 421. List of color-space-aware effects with their awareness level
+- [x] 421. List of color-space-aware effects with their awareness level — *(A1Edit: Color Management > Color Space Aware Effects lists each video effect: Lumetri partially aware (Exposure in linear light), the rest not aware, with how many clips use each)*
 - [x] 422. Save and reuse custom color setup presets — *(A1Edit: Color setup presets (color space, tone mapping, graphics white, aware effects) saved in Preferences; apply from the Color Management panel or the New Sequence dialog)*
 - [x] 423. Color setup chosen in the New Sequence dialog's Color Management tab — *(A1Edit: New Sequence and Sequence Settings have a Color Management tab: color setup, graphics white, aware effects, preset)*
 - [~] 424. Turn color management off entirely (passthrough of original values) — *(A1Edit: Preserve RGB turns input color management off per clip; no project-wide off switch)*

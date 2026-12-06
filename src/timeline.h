@@ -1077,6 +1077,10 @@ public:
     Q_INVOKABLE QString clipKind(int id) const { const Clip *c = m_state.find(id); return c ? c->kind : QString(); }
     Q_INVOKABLE QString clipPath(int id) const { const Clip *c = m_state.find(id); return c ? c->path : QString(); }
     Q_INVOKABLE QVariantList effectCatalog() const;
+    // Color Management's list of video effects and how each handles the
+    // color space: {type, name, level ("partial" or "none"), note, used}
+    // (`used`: how many clips in this sequence have it); aware ones first.
+    Q_INVOKABLE QVariantList colorAwareEffects() const;
     // Audio Plug-in Manager: scans the plug-in folders (`extra` first) for
     // LADSPA plug-ins and adds new ones to the catalog; returns how many
     // were new. audioPlugins lists every one found: {type, name, maker, file, channels}.
