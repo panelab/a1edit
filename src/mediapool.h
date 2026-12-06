@@ -261,6 +261,10 @@ private:
         MediaInfo info;
         qint64 inUs = -1;
         qint64 outUs = -1;
+        // The display strings, made once per change of what they show
+        // (they were rebuilt with arg() chains on every data() read).
+        mutable size_t textsFor = 0;
+        mutable QString durationText, videoText, audioText, codecText;
     };
     void add(const MediaInfo &info);
     int rowOf(const QString &path) const;
@@ -315,7 +319,17 @@ private:
     QHash<QString, QJsonObject> m_layered;
     static bool renderLayered(const QString &still, const QJsonObject &spec);
     QHash<QString, int> m_arrivingBin; // files on their way in, and the bin they go to
-    void collectFolder(const QString &folder, int bin, QStringList *files, int depth);
+    // A folder's media files and subfolders, as walked on a worker.
+    struct FolderWalk {
+        QString name;
+        QStringList files;
+        QVector<FolderWalk> subfolders;
+    };
+    static FolderWalk walkFolder(const QString &folder, int depth);
+    // On the GUI thread: bins for the walk's folders, its files headed for them.
+    void placeWalk(const FolderWalk &walk, int bin, QStringList *files);
+    void importWalked(const QString &path, const FolderWalk &walk, int bin, bool asSequence);
+    void startProbes(const QStringList &paths);
     QVector<Item> m_items;
     mutable QHash<QString, int> m_rowCache; // path -> row of every item, verified on use (rowOf)
     mutable bool m_rowsIndexed = true;      // m_rowCache holds every row
