@@ -379,6 +379,10 @@ public:
     Q_INVOKABLE QVariantList transitionSettings(const QString &type) const;
     // Frames of a clip's transition before its cut (see transitionLead()).
     Q_INVOKABLE qint64 transitionLead(int id, bool head) const;
+    // Insufficient media under a transition: {start, end}, the frames at
+    // its start the incoming clip lacks (its first frame repeats) and at
+    // its end the outgoing clip lacks (its last frame repeats).
+    Q_INVOKABLE QVariantMap transitionShortfall(int id, bool head) const;
     // Effect Controls' A or B preview of a clip's transition `at` (0..1) of
     // its way, from the clips' own pictures when `actual`, else A and B
     // stand-ins: a PNG data URL.

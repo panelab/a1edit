@@ -1300,9 +1300,9 @@ Relinking, several open projects, 26.x and 27.0 timeline preferences, Search pan
 - [x] 973. Timeline preference for **automatic track creation** when an edit needs a new track — already built: Preferences > Timeline > Add tracks automatically when editing source clips onto the Timeline
 - [x] 974. Selection Follows Playhead button on the timeline header — already built: the Selection Follows Playhead chip on the timeline header (tests/ui/timeline-prefs)
 - [x] 975. Rounded clip corners and refreshed clip styling in the timeline (26.0 UI) — already built: rounded clip bodies (radius 3) and Premiere 26 clip colors (1c9f2d2)
-- [ ] 976. Separator lines between caption, video and audio content views drawn once
+- [x] 976. Separator lines between caption, video and audio content views drawn once — already built: the caption lane separator and the video/audio divider are one item per column, not per track
 - [-] 977. Generative Extend stripes over the generated part of a clip — skipped for now (cloud / AI / stock)
-- [ ] 978. Insufficient media warning drawn on a transition that repeats frames
+- [x] 978. Insufficient media warning drawn on a transition that repeats frames — red and white stripes over the frames a transition repeats, at its start (incoming clip runs out) and end (outgoing), with a tooltip; follows Alignment
 
 ### P11.3 Search panel extras
 

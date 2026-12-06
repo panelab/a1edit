@@ -1,0 +1,43 @@
+[
+ {
+  "wait": 800
+ },
+ {
+  "eval": "Ui.transitionClipboard = { find: function find(item, test) { if (!item) return null; if (test(item)) return item; const kids = item.children || []; for (let i = 0; i < kids.length; ++i) { const f = find(kids[i], test); if (f) return f } return null } }"
+ },
+ {
+  "eval": "Ui.transitionClipboard.clip = timeline.clipAt(0, 0); true"
+ },
+ {
+  "check": "(s => s.start === 15 && s.end === 15)(timeline.transitionShortfall(Ui.transitionClipboard.clip, false))",
+  "note": "a centred 30-frame dissolve between two whole clips lacks 15 frames each side"
+ },
+ {
+  "check": "Ui.transitionClipboard.find(timelinePanel, i => i.objectName === 'insufficientStart' && i.active) !== null && Ui.transitionClipboard.find(timelinePanel, i => i.objectName === 'insufficientEnd' && i.active) !== null",
+  "note": "the transition draws its insufficient media stripes"
+ },
+ {
+  "eval": "timeline.setClipTransitionSetting(Ui.transitionClipboard.clip, false, 'alignment', 2)"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "(s => s.start === 30 && s.end === 0)(timeline.transitionShortfall(Ui.transitionClipboard.clip, false))",
+  "note": "End at Cut: only the incoming clip lacks frames"
+ },
+ {
+  "check": "Ui.transitionClipboard.find(timelinePanel, i => i.objectName === 'insufficientStart' && i.active) !== null && Ui.transitionClipboard.find(timelinePanel, i => i.objectName === 'insufficientEnd' && i.active) === null",
+  "note": "...and only its stripes show"
+ },
+ {
+  "eval": "timeline.setClipTransition(Ui.transitionClipboard.clip, false, 0, '')"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "!Ui.transitionClipboard.find(timelinePanel, i => (i.objectName === 'insufficientStart' || i.objectName === 'insufficientEnd') && i.active)",
+  "note": "gone with the transition"
+ }
+]
