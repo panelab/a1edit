@@ -497,6 +497,14 @@ Item {
                     function onColorHudStampChanged() { colorHud.shown = true; hudTimer.restart() }
                 }
             }
+            // Color Mode's scope HUD over the Program picture.
+            Loader {
+                z: 7
+                // Not sized: the HUD keeps its own size, placed in the
+                // view's parent's coordinates (the Loader sits at 0, 0).
+                active: !monitor.isSource && prefs.colorModeHud === true
+                sourceComponent: Component { ColorScopeHud { picture: view } }
+            }
             MonitorScopes {
                 anchors.fill: view
                 z: 4

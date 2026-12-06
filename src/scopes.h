@@ -118,6 +118,14 @@ class ScopeItem : public QQuickPaintedItem {
     Q_PROPERTY(QString scale READ scale WRITE setScale NOTIFY optionsChanged)
     // On, levels outside 0..100 IRE are cut off; off, the plot runs -20..120.
     Q_PROPERTY(bool clamp READ clamp WRITE setClamp NOTIFY optionsChanged)
+    // Color Mode's Video Scope Settings and HUDs: the graticule's opacity,
+    // hue angle lines on vectorscopes, the frame's darkest and brightest
+    // levels as lines on waveforms and parades, and a Reference White line
+    // (a level 0..1, or -1 for none) for HDR outputs.
+    Q_PROPERTY(double overlayOpacity READ overlayOpacity WRITE setOverlayOpacity NOTIFY optionsChanged)
+    Q_PROPERTY(bool hueAngles READ hueAngles WRITE setHueAngles NOTIFY optionsChanged)
+    Q_PROPERTY(bool minMax READ minMax WRITE setMinMax NOTIFY optionsChanged)
+    Q_PROPERTY(double referenceWhite READ referenceWhite WRITE setReferenceWhite NOTIFY optionsChanged)
 
 public:
     explicit ScopeItem(QQuickItem *parent = nullptr);
@@ -136,6 +144,14 @@ public:
     void setScale(const QString &scale);
     bool clamp() const { return m_options.clamp; }
     void setClamp(bool on);
+    double overlayOpacity() const { return m_options.overlay; }
+    void setOverlayOpacity(double value);
+    bool hueAngles() const { return m_options.hueAngles; }
+    void setHueAngles(bool on);
+    bool minMax() const { return m_options.minMax; }
+    void setMinMax(bool on);
+    double referenceWhite() const { return m_options.referenceWhite; }
+    void setReferenceWhite(double level);
 
     void paint(QPainter *painter) override;
 
@@ -143,6 +159,10 @@ public:
         QString colorspace = "rec709";
         bool clamp = true;
         double brightness = 1;
+        double overlay = 1;          // graticule opacity
+        bool hueAngles = false;
+        bool minMax = false;
+        double referenceWhite = -1;
         QString paradeType = "rgb";
         bool operator==(const Options &) const = default;
     };
@@ -173,11 +193,14 @@ public:
         QImage view;
         Request drawn;
         QThread *thread = nullptr;
+        float minLevel = 0, maxLevel = 0; // luma, with Options::minMax
     };
     // Builds the plot for a ScopeItem mode, as rebuild() shows it, and its
     // finished picture when the request says how. Pure, so it runs on any
     // thread.
     static Plot compute(const Request &request);
+    // The PQ (ST 2084) light of a code value 0..1, in nits.
+    static double pqNits(double level);
     static Plot compute(const QImage &frame, const QString &mode, const Options &options)
     {
         return compute(Request{frame, mode, options});

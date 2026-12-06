@@ -167,10 +167,21 @@ Rectangle {
         setPick(which, Math.max(0, pickOf(which) - 1))
     }
     function hud(key, v) {
-        if (typeof prefs !== "undefined" && prefs.colorHud) {
-            const name = key.replace(/[SMH]$|[0-9]$/, "").replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase())
-            Ui.colorHud = name + "  " + (Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(1))
+        if (typeof prefs === "undefined" || (!prefs.colorHud && !prefs.colorModeHud) || typeof v !== "number")
+            return
+        let base = key.replace(/[SMH]$|[0-9]$/, "")
+        if (base.startsWith("balance"))
+            base = "balance"
+        else if (base === "shiftWidth")
+            base = "hueShift"
+        const name = key.replace(/[SMH]$|[0-9]$/, "").replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase())
+        Ui.colorHud = name + "  " + (Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(1))
+        if (prefs.colorHud)
             Ui.colorHudStamp = Date.now()
+        // Color Mode's scope HUD, for the control being adjusted.
+        if (prefs.colorModeHud) {
+            Ui.colorHudKey = base
+            Ui.colorScopeStamp = Date.now()
         }
     }
     function set(key, v) {
@@ -182,8 +193,11 @@ Rectangle {
     }
     function setMany(map, label) {
         const index = ensure()
-        if (index >= 0)
-            timeline.setParams(targetId, index, map, program.position, label)
+        if (index < 0)
+            return
+        timeline.setParams(targetId, index, map, program.position, label)
+        const first = Object.keys(map)[0]
+        hud(first, map[first])
     }
     // ---- Latching 2D controls ------------------------------------------------------
     // The latched dial: the pointer moves it until a click, Return or
@@ -199,6 +213,7 @@ Rectangle {
             acceptLatch()
         latched = d
         latchStarted = false
+        hud(d.key, d.value) // its HUD shows on the click, before any move
         timeline.beginGesture()
         latchKeys.forceActiveFocus()
     }
@@ -1127,6 +1142,57 @@ Rectangle {
                     onActivated: (i) => prefs.set("colorFineKey", i === 1 ? "ctrl" : "alt")
                 }
             }
+            Text { text: qsTr("Heads-Up Displays"); color: Style.strong; font.pixelSize: Style.body; font.bold: true }
+            PCheckBox { objectName: "colorOptHud"; text: qsTr("Show HUDs when using Color Controls"); checked: prefs.colorModeHud; onToggled: prefs.set("colorModeHud", checked) }
+            Row {
+                spacing: 8
+                Text { width: 120; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Position"); color: Style.text; font.pixelSize: Style.small }
+                PComboBox {
+                    objectName: "colorOptHudAnchor"
+                    width: 150
+                    model: [qsTr("Anchor to Program Monitor"), qsTr("Freeform"), qsTr("Anchor to Tools Tray")]
+                    currentIndex: Math.max(0, ["monitor", "free", "tray"].indexOf(prefs.colorHudAnchor))
+                    onActivated: (i) => prefs.set("colorHudAnchor", ["monitor", "free", "tray"][i])
+                }
+            }
+            Row {
+                spacing: 8
+                Text { width: 120; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Size and Placement"); color: Style.text; font.pixelSize: Style.small }
+                PComboBox {
+                    objectName: "colorOptHudSize"
+                    width: 70
+                    model: [qsTr("Small"), qsTr("Medium"), qsTr("Large")]
+                    currentIndex: Math.max(0, ["small", "medium", "large"].indexOf(prefs.colorHudSize))
+                    onActivated: (i) => prefs.set("colorHudSize", ["small", "medium", "large"][i])
+                }
+                PComboBox {
+                    objectName: "colorOptHudCorner"
+                    width: 80
+                    model: [qsTr("Top Left"), qsTr("Top Right"), qsTr("Bottom Left"), qsTr("Bottom Right")]
+                    currentIndex: Math.max(0, ["topLeft", "topRight", "bottomLeft", "bottomRight"].indexOf(prefs.colorHudScopeCorner))
+                    onActivated: (i) => prefs.set("colorHudScopeCorner", ["topLeft", "topRight", "bottomLeft", "bottomRight"][i])
+                }
+            }
+            Repeater {
+                model: [{ key: "colorHudScopeOpacity", label: qsTr("Scope Opacity") }, { key: "colorHudOverlay", label: qsTr("Overlay Opacity") },
+                        { key: "colorHudSaturation", label: qsTr("Saturation") }]
+                Row {
+                    required property var modelData
+                    spacing: 8
+                    Text { width: 120; anchors.verticalCenter: parent.verticalCenter; text: parent.modelData.label; color: Style.text; font.pixelSize: Style.small }
+                    PSlider {
+                        objectName: "colorOpt_" + parent.modelData.key
+                        width: 110
+                        from: 0; to: 1
+                        value: prefs[parent.modelData.key]
+                        onMoved: prefs.set(parent.modelData.key, Math.round(value * 100) / 100)
+                    }
+                }
+            }
+            PCheckBox { objectName: "colorOptHudNumbers"; text: qsTr("Show number values"); checked: prefs.colorHudNumbers; onToggled: prefs.set("colorHudNumbers", checked) }
+            PCheckBox { text: qsTr("Min and Max lines (Waveform, Parade)"); checked: prefs.colorHudMinMax; onToggled: prefs.set("colorHudMinMax", checked) }
+            PCheckBox { text: qsTr("Reference White line (HDR)"); checked: prefs.colorHudReferenceWhite; onToggled: prefs.set("colorHudReferenceWhite", checked) }
+            PCheckBox { text: qsTr("Hue Angles (Vectorscope)"); checked: prefs.colorHudHueAngles; onToggled: prefs.set("colorHudHueAngles", checked) }
         }
     }
 

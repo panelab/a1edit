@@ -399,7 +399,25 @@ QVariantMap Settings::defaults()
         {"colorShiftNudge", 10},
         {"colorDetailSliders", false},
         {"compareAllMarkers", false},
-        {"colorSolo", false},              // Color Monitor
+        {"colorSolo", false},
+        {"scopesLayout", "auto"},
+        // Color Mode's scope HUDs.
+        {"colorModeHud", true},
+        {"colorHudAnchor", "monitor"},     // monitor, free, tray
+        {"colorHudScopeCorner", "bottomRight"},
+        {"colorHudSize", "medium"},
+        {"colorHudX", 0.75},
+        {"colorHudY", 0.7},
+        {"colorHudScopeOpacity", 0.9},
+        {"colorHudOverlay", 0.6},
+        {"colorHudSaturation", 1.0},
+        {"colorHudNumbers", true},
+        {"colorHudMinMax", true},
+        {"colorHudReferenceWhite", true},
+        {"colorHudHueAngles", true},
+        {"colorHudGraphs", QVariantMap{}},          // Video Scopes: auto, grid, horizontal, vertical
+        {"scopesOpacity", 1.0},
+        {"scopesOverlayOpacity", 1.0},              // Color Monitor
         {"colorClipMode", false},      // the comparison's reference list
         {"compareIgnoreSelection", false},
         // Labels
