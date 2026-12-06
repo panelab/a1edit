@@ -4538,6 +4538,19 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(clip.responsiveFrames(10), 10.0);
     }
 
+    // Audit B: an SRT missing the blank line between cues reads as two cues.
+    void srtWithoutBlankLines()
+    {
+        const QByteArray srt = "1\n00:00:01,000 --> 00:00:02,000\nFirst\n2\n00:00:03,000 --> 00:00:04,500\nSecond line\nand more\n\n"
+                               "3\n00:00:05,000 --> 00:00:06,000\nThird\n";
+        const QVector<captionexport::Cue> cues = captionimport::read(srt, "srt");
+        QCOMPARE(cues.size(), 3);
+        QCOMPARE(cues[0].text, QString("First"));
+        QCOMPARE(cues[1].text, QString("Second line\nand more"));
+        QCOMPARE(cues[1].start, 3.0);
+        QCOMPARE(cues[2].text, QString("Third"));
+    }
+
     void captionImportFormats()
     {
         const QVector<captionexport::Cue> cues{{1.0, 3.5, "Hello there"},

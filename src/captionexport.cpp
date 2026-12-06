@@ -652,16 +652,24 @@ QByteArray stl(const QVector<Cue> &cues, double fps, const QString &title)
         tti[4] = 0;                        // not cumulative
         stamp(5, c.start);
         stamp(9, c.end);
-        const QStringList lines = wrap608(c.text).mid(0, 2);
-        tti[13] = char(22 - 2 * (lines.size() - 1)); // vertical position, rows from the top
+        // Every line that fits the TTI's 112 text bytes (it took the first
+        // two and dropped the rest), the block raised to make room.
+        const QStringList all = wrap608(c.text);
+        QStringList lines;
+        QByteArray text;
+        for (const QString &line : all) {
+            const QByteArray encoded = iso6937(line);
+            const qsizetype need = encoded.size() + (lines.isEmpty() ? 0 : 1);
+            if (text.size() + need > 112)
+                break;
+            if (!lines.isEmpty())
+                text += char(0x8a);
+            text += encoded;
+            lines.append(line);
+        }
+        tti[13] = char(22 - 2 * (qMax<qsizetype>(1, lines.size()) - 1)); // vertical position, rows from the top
         tti[14] = 2;                       // centered
         tti[15] = 0;                       // subtitle data
-        QByteArray text;
-        for (int i = 0; i < lines.size(); ++i) {
-            if (i > 0)
-                text += char(0x8a);
-            text += iso6937(lines[i]);
-        }
         tti.replace(16, qMin<qsizetype>(text.size(), 112), text.left(112));
         out += tti;
         ++number;

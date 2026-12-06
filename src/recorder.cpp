@@ -125,6 +125,19 @@ Recorder::Recorder(Timeline *timeline, MediaPool *pool, QObject *parent)
 
 Recorder::~Recorder()
 {
+    // Quitting while recording: let ffmpeg finish its files (q writes the
+    // index; GStreamer's -e turns an interrupt into end of stream) for a
+    // bounded time, so the takes on disk stay playable, then tear down.
+    if (m_gst && m_gst->state() != QProcess::NotRunning) {
+#ifdef Q_OS_UNIX
+        ::kill(pid_t(m_gst->processId()), SIGINT);
+#endif
+        m_gst->waitForFinished(5000);
+    }
+    if (m_ffmpeg && m_ffmpeg->state() != QProcess::NotRunning) {
+        m_ffmpeg->write("q");
+        m_ffmpeg->waitForFinished(10000);
+    }
     cancel();
     if (m_warm && m_warm->state() != QProcess::NotRunning) {
         m_warm->kill();
@@ -888,9 +901,17 @@ void Recorder::startSegment()
         });
     }
 #endif
-    connect(gst, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
-        if (m_state == "recording")
+    connect(gst, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (m_state != "recording")
+            return;
+        // Never started: nothing to keep. A crash or error mid-take ends
+        // the segment cleanly and keeps what was recorded.
+        if (error == QProcess::FailedToStart) {
             fail(tr("The screen capture stopped: %1").arg(m_gst ? m_gst->errorString() : QString()));
+            return;
+        }
+        m_error = tr("The screen capture stopped: %1").arg(m_gst ? m_gst->errorString() : QString());
+        stop();
     });
     connect(gst, &QProcess::finished, this, [this, gst](int code) {
         // Ending on its own while recording (the portal stream closed, a

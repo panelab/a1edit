@@ -38,7 +38,9 @@ QVector<Word> wordsOf(const Caption &caption, const CaptionStyle &style)
     if (!caption.words.isEmpty()) {
         for (const QJsonValue v : caption.words) {
             const QJsonObject o = v.toObject();
-            out.append({o.value("text").toString(), o.value("start").toDouble(), o.value("end").toDouble(), o.value("line").toInt()});
+            // The line from the project file, kept to the lines layOut has
+            // room for (a bad value indexed outside them).
+            out.append({o.value("text").toString(), o.value("start").toDouble(), o.value("end").toDouble(), std::clamp(o.value("line").toInt(), 0, 8)});
         }
     } else {
         // Plain captions: the words share the time by their length, lines

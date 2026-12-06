@@ -143,16 +143,6 @@ QString pngBase64(const QImage &image)
     return QString::fromLatin1(bytes.toBase64());
 }
 
-QImage renderFrame(Timeline *timeline, qint64 frame, int width)
-{
-    const SequenceSet scene = timeline->scene();
-    const TimelineState &state = timeline->state();
-    const double scale = width > 0 ? std::min(1.0, double(width) / std::max(1, state.width)) : 1.0;
-    const QSize size = (QSizeF(state.width, state.height) * scale).toSize().expandedTo(QSize(16, 9));
-    Compositor compositor;
-    return Compositor::flatten(compositor.layers(scene, frame, scale), size);
-}
-
 // Runs `work` on a worker thread while this one keeps serving events and
 // reports `progress` (0..1, written by the worker).
 bool runInThread(Call &call, const std::function<bool(std::atomic<double> &, std::atomic<bool> &)> &work, const QString &label)
@@ -477,7 +467,19 @@ void registerReads(Registry &r)
                Timeline *timeline = tl(call);
                if (!timeline)
                    return {};
-               const QImage image = renderFrame(timeline, call.integer("frame"), int(call.integer("width")));
+               // Composed on a worker: the app keeps drawing meanwhile.
+               const SequenceSet scene = timeline->scene();
+               const TimelineState &st = timeline->state();
+               const int width = int(call.integer("width"));
+               const qint64 at = call.integer("frame");
+               const double scale = width > 0 ? std::min(1.0, double(width) / std::max(1, st.width)) : 1.0;
+               const QSize size = (QSizeF(st.width, st.height) * scale).toSize().expandedTo(QSize(16, 9));
+               QImage image;
+               runInThread(call, [&](std::atomic<double> &, std::atomic<bool> &) {
+                   Compositor compositor;
+                   image = Compositor::flatten(compositor.layers(scene, at, scale), size);
+                   return true;
+               }, "Rendering");
                QJsonObject o{{"frame", double(call.integer("frame"))}, {"width", image.width()}, {"height", image.height()},
                              {"timecode", timeline->state().timecode(call.integer("frame"))}};
                if (!call.string("path").isEmpty()) {
@@ -513,17 +515,33 @@ void registerReads(Registry &r)
                font.setPixelSize(12);
                painter.setFont(font);
                QJsonArray frames;
-               for (int i = 0; i < count; ++i) {
-                   const qint64 frame = from + (to - from) * (2 * i + 1) / (2 * count);
-                   const QImage image = renderFrame(timeline, frame, cell);
+               // Every cell composed on one worker with one compositor and one
+               // copy of the scene (warm decoders), the app drawing meanwhile.
+               const SequenceSet scene = timeline->scene();
+               const double scale = std::min(1.0, double(cell) / std::max(1, state.width));
+               const QSize size = (QSizeF(state.width, state.height) * scale).toSize().expandedTo(QSize(16, 9));
+               QVector<qint64> at;
+               for (int i = 0; i < count; ++i)
+                   at.append(from + (to - from) * (2 * i + 1) / (2 * count));
+               QVector<QImage> images(count);
+               int made = 0;
+               runInThread(call, [&](std::atomic<double> &progress, std::atomic<bool> &cancel) {
+                   Compositor compositor;
+                   for (int i = 0; i < count && !cancel.load(); ++i) {
+                       images[i] = Compositor::flatten(compositor.layers(scene, at[i], scale), size);
+                       made = i + 1;
+                       progress = double(i + 1) / count;
+                   }
+                   return true;
+               }, "Rendering frames");
+               for (int i = 0; i < made; ++i) {
+                   const qint64 frame = at[i];
                    const int x = (i % columns) * cell, y = (i / columns) * (cellH + label);
-                   painter.drawImage(QRect(x, y, cell, cellH), image);
+                   painter.drawImage(QRect(x, y, cell, cellH), images[i]);
                    painter.setPen(QColor("#d0d0d0"));
                    painter.drawText(QRect(x + 4, y + cellH, cell - 8, label), Qt::AlignVCenter | Qt::AlignLeft,
                                     QStringLiteral("%1  #%2").arg(state.timecode(frame)).arg(frame));
                    frames.append(double(frame));
-                   if (!call.progress(double(i + 1) / count, "Rendering frames"))
-                       break;
                }
                painter.end();
                QJsonObject o{{"frames", frames}, {"width", sheet.width()}, {"height", sheet.height()}};
@@ -886,13 +904,19 @@ void registerEdits(Registry &r)
                const SequenceSet scene = timeline->scene();
                const qint64 to = timeline->state().duration();
                silence::Levels levels;
+               bool stopped = false;
                runInThread(call, [&](std::atomic<double> &progress, std::atomic<bool> &cancel) {
                    levels = silence::measure(scene, 0, to, [&](double p) {
                        progress = p;
                        return !cancel.load();
                    });
+                   stopped = cancel.load();
                    return true;
                }, "Measuring audio");
+               // Cancelled part way: the levels so far would delete a partial
+               // set and clip the word at the cut-off. No edit.
+               if (stopped)
+                   return failed(call, "cancelled");
                QVariantList ranges;
                for (const silence::Range &range : silence::silentRanges(levels.rmsDb, 0, call.number("threshold"),
                                                                         std::llround(call.number("minSeconds") * fps),
@@ -999,8 +1023,12 @@ void registerEdits(Registry &r)
                scene.sequences[scene.root] = bare;
                Compositor compositor;
                const double scale = std::min(1.0, 480.0 / std::max(1, state.width));
-               for (const Caption &c : state.captions) {
-                   if (c.track != state.activeCaptionTrack)
+               // A copy: progress() pumps events, and an edit meanwhile would
+               // reallocate the live list under the loop.
+               const QVector<Caption> captions = state.captions;
+               const int activeTrack = state.activeCaptionTrack;
+               for (const Caption &c : captions) {
+                   if (c.track != activeTrack)
                        continue;
                    const QImage picture = Compositor::flatten(compositor.layers(scene, c.start + c.duration / 2, scale),
                                                               (QSizeF(frameSize) * scale).toSize());
@@ -1008,7 +1036,7 @@ void registerEdits(Registry &r)
                    places.insert(c.id, place);
                    if (!place.isEmpty())
                        ++moved;
-                   if (!call.progress(double(++i) / std::max<qsizetype>(1, state.captions.size()), "Finding faces"))
+                   if (!call.progress(double(++i) / std::max<qsizetype>(1, captions.size()), "Finding faces"))
                        break;
                }
                timeline->editWith(QObject::tr("Move Captions off Faces"), [&](TimelineState &next) {

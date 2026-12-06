@@ -38,16 +38,25 @@ QVector<Cue> textCues(const QByteArray &data)
     text.replace("\r\n", "\n").replace('\r', '\n');
     QVector<Cue> cues;
     for (const QString &block : text.split(QRegularExpression("\\n\\s*\\n"), Qt::SkipEmptyParts)) {
+        // Every timing line in the block starts a cue: a file missing the
+        // blank line between cues still reads as separate cues (the second
+        // one used to vanish into the first one's text). A cue's text runs
+        // to the next timing line, less a numeric index just before it.
+        static const QRegularExpression index("^\\s*\\d+\\s*$");
         const QStringList lines = block.trimmed().split('\n');
-        for (int i = 0; i < lines.size(); ++i) {
-            const QRegularExpressionMatch m = timing.match(lines[i]);
-            if (!m.hasMatch())
-                continue;
-            QString body = lines.mid(i + 1).join('\n');
+        QVector<int> at;
+        for (int i = 0; i < lines.size(); ++i)
+            if (timing.match(lines[i]).hasMatch())
+                at.append(i);
+        for (int k = 0; k < at.size(); ++k) {
+            const QRegularExpressionMatch m = timing.match(lines[at[k]]);
+            int end = k + 1 < at.size() ? at[k + 1] : int(lines.size());
+            if (k + 1 < at.size() && end - 1 > at[k] && index.match(lines[end - 1]).hasMatch())
+                --end;
+            QString body = lines.mid(at[k] + 1, end - at[k] - 1).join('\n');
             body.remove(tags);
             body.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ");
             cues.append({seconds(m, 1), seconds(m, 5), body});
-            break;
         }
     }
     return cues;

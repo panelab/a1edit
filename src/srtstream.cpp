@@ -345,7 +345,15 @@ bool SrtStream::startWithFrames(QSize sequence, double fps, const Settings &s)
 
 void SrtStream::stopThreads()
 {
-    m_stop = true;
+    // Set under each wait's mutex, so a thread between testing the flag and
+    // waiting can't miss the wake-up and sleep forever (hanging join()).
+    {
+        std::lock_guard lock(m_mutex);
+        m_stop = true;
+    }
+    {
+        std::lock_guard lock(m_tickMutex);
+    }
     m_wake.notify_all();
     m_tick.notify_all();
     if (m_flattener.joinable())
