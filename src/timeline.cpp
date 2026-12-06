@@ -7074,7 +7074,7 @@ int Timeline::pictureClipAt(qint64 frame, double x, double y, bool fitToFrame) c
     return best;
 }
 
-QVariantMap Timeline::clipBounds(int id, qint64 frame, bool fitToFrame) const
+QVariantMap Timeline::clipBounds(int id, qint64 frame, bool fitToFrame, int effect) const
 {
     const Clip *clip = m_state.find(id);
     if (!clip || !clip->video)
@@ -7103,6 +7103,30 @@ QVariantMap Timeline::clipBounds(int id, qint64 frame, bool fitToFrame) const
     // Uniform Scale off: Scale is the height, Scale Width the width.
     const bool uniform = clip->param("motion", "uniform", time, 1) >= 0.5;
     const double scaleWidth = uniform ? scale : clip->param("motion", "scaleWidth", time, 100) / 100.0;
+    // A Transform effect's own box: on top of Motion's (the effects before
+    // it that move the layer are Motion's job here, as Premiere draws it).
+    if (effect >= 0 && effect < clip->effects.size() && clip->effects[effect].type == QLatin1String("transform")) {
+        const Effect &t = clip->effects[effect];
+        const double ts = t.param("scale", time) / 100.0;
+        return {{"valid", true},
+                {"start", clip->start},
+                {"end", clip->end()},
+                {"cx", m_state.width / 2.0 + clip->param("motion", "x", time, 0) + t.param("x", time)},
+                {"cy", m_state.height / 2.0 + clip->param("motion", "y", time, 0) + t.param("y", time)},
+                {"w", native.width() * fit * scaleWidth * ts},
+                {"h", native.height() * fit * scale * ts},
+                {"rotation", t.param("rotation", time)},
+                {"rotationBase", clip->param("motion", "rotation", time, 0)},
+                {"scale", ts * 100},
+                {"scaleWidth", ts * 100},
+                {"uniform", true},
+                {"x", t.param("x", time)},
+                {"y", t.param("y", time)},
+                {"ax", t.param("anchorX", time)},
+                {"ay", t.param("anchorY", time)},
+                {"transformEffect", true},
+                {"motionIndex", effect}};
+    }
     return {{"valid", true},
             {"start", clip->start},
             {"end", clip->end()},
@@ -7121,9 +7145,9 @@ QVariantMap Timeline::clipBounds(int id, qint64 frame, bool fitToFrame) const
             {"motionIndex", [clip] { for (int i = 0; i < clip->effects.size(); ++i) if (clip->effects[i].type == "motion") return i; return -1; }()}};
 }
 
-QVariant Timeline::clipBoundsIfChanged(int id, qint64 frame, bool fitToFrame, const QVariantMap &previous) const
+QVariant Timeline::clipBoundsIfChanged(int id, qint64 frame, bool fitToFrame, const QVariantMap &previous, int effect) const
 {
-    const QVariantMap next = clipBounds(id, frame, fitToFrame);
+    const QVariantMap next = clipBounds(id, frame, fitToFrame, effect);
     // From script, numbers come back as doubles: compare as numbers.
     bool same = next.size() == previous.size();
     for (auto it = next.cbegin(); same && it != next.cend(); ++it) {

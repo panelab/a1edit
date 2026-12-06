@@ -65,8 +65,14 @@ Item {
     // Every picked effect (Cmd or Shift-click adds, as in Premiere), the
     // last one also `selectedEffect`; Delete and Copy take them all.
     property var selectedEffects: []
-    onSelectedEffectChanged: if (!selectedEffect) selectedEffects = []
-                             else if (!selectedEffects.some(e => e.clipId === selectedEffect.clipId && e.index === selectedEffect.index)) selectedEffects = [selectedEffect]
+    onSelectedEffectChanged: {
+        // A Transform effect picked gets the Program Monitor's box.
+        Ui.pickedEffect = selectedEffect
+        if (!selectedEffect)
+            selectedEffects = []
+        else if (!selectedEffects.some(e => e.clipId === selectedEffect.clipId && e.index === selectedEffect.index))
+            selectedEffects = [selectedEffect]
+    }
     function isEffectPicked(clipId, index) { return selectedEffects.some(e => e.clipId === clipId && e.index === index) }
     // The picked effects' indexes on the picked clip, for copy and delete.
     function pickedIndexes() {
