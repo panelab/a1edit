@@ -2148,10 +2148,16 @@ bool TimelineState::moveKey(int id, int index, const QString &key, double fromTi
     if (!clip || index < 0 || index >= clip->effects.size() || !editable(clip->track))
         return false;
     Effect &effect = clip->effects[index];
-    const ParamDef *def = paramDef(effect.type, key);
-    if (!def || !effect.params.contains(key))
+    if (!effect.params.contains(key))
         return false;
-    return effect.params[key].moveKey(fromTime, toTime, qBound(def->min, value, def->max));
+    // A keyframed color's channels (<key>@r, @g, @b) have no definition of
+    // their own: 0..255. Without this its keys couldn't be dragged.
+    static const QRegularExpression channel(QStringLiteral("@[rgb]$"));
+    const ParamDef *def = paramDef(effect.type, key);
+    if (!def && !key.contains(channel))
+        return false;
+    const double low = def ? def->min : 0, high = def ? def->max : 255;
+    return effect.params[key].moveKey(fromTime, toTime, qBound(low, value, high));
 }
 
 bool TimelineState::setKeyInterpolation(int id, int index, const QString &key, double time, int interpolation)
