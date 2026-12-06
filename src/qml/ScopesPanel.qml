@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls.Basic
 import A1Edit
 
 // Lumetri Scopes: what the Program monitor shows, measured. As in
@@ -16,6 +17,17 @@ Rectangle {
     property string colorspace: "auto"   // auto, rec601, rec709, rec2100
     property string scale: "8bit"        // 8bit, float
     property bool clamp: false
+    objectName: "scopesPanel"
+    // Layout (Color Mode's Video Scopes): Automatic by the panel's shape,
+    // Grid (two columns), Horizontal (one row) or Vertical (one column).
+    readonly property string layoutMode: prefs.scopesLayout || "auto"
+    readonly property int columns: {
+        const n = shown.length
+        if (n <= 1)
+            return 1
+        const mode = layoutMode === "auto" ? (width > height * 2.2 ? "horizontal" : height > width * 1.6 ? "vertical" : "grid") : layoutMode
+        return mode === "horizontal" ? n : mode === "vertical" ? 1 : 2
+    }
     readonly property var kinds: [
         { id: "vectorscope", name: qsTr("Vectorscope YUV") },
         { id: "vectorscopeHls", name: qsTr("Vectorscope HLS") },
@@ -85,7 +97,7 @@ Rectangle {
             id: grid
             Layout.fillWidth: true
             Layout.fillHeight: true
-            columns: panel.shown.length > 1 ? 2 : 1
+            columns: panel.columns
             rowSpacing: 1
             columnSpacing: 1
             Repeater {
@@ -97,8 +109,10 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     // An odd one out takes the whole last row.
-                    Layout.columnSpan: grid.columns === 2 && index === panel.shown.length - 1 && panel.shown.length % 2 === 1 ? 2 : 1
+                    Layout.columnSpan: grid.columns === 2 && panel.shown.length > 2 && index === panel.shown.length - 1 && panel.shown.length % 2 === 1 ? 2 : 1
                     mode: panel.modeFor(modelData)
+                    opacity: prefs.scopesOpacity
+                    overlayOpacity: prefs.scopesOverlayOpacity
                     brightness: brightnessSlider.value
                     paradeType: panel.paradeType
                     colorspace: panel.colorspace
@@ -242,8 +256,57 @@ Rectangle {
             }
         }
         PMenuSeparator {}
+        PMenu {
+            title: qsTr("Layout")
+            Repeater {
+                model: [{ id: "auto", name: qsTr("Automatic") }, { id: "grid", name: qsTr("Grid") },
+                        { id: "horizontal", name: qsTr("Horizontal") }, { id: "vertical", name: qsTr("Vertical") }]
+                PMenuItem {
+                    required property var modelData
+                    text: modelData.name
+                    checkable: true
+                    checked: panel.layoutMode === modelData.id
+                    onTriggered: prefs.set("scopesLayout", modelData.id)
+                }
+            }
+        }
+        PMenuItem { text: qsTr("Video Scope Settings…"); onTriggered: settingsPopup.open() }
+        PMenuSeparator {}
         PMenuItem { text: qsTr("8 bit"); checkable: true; checked: panel.scale === "8bit"; onTriggered: panel.scale = "8bit" }
+        PMenuItem { text: qsTr("10-bit Code Values"); checkable: true; checked: panel.scale === "10bit"; onTriggered: panel.scale = "10bit" }
+        PMenuItem { text: qsTr("Percentage"); checkable: true; checked: panel.scale === "percent"; onTriggered: panel.scale = "percent" }
+        PMenuItem { text: qsTr("HDR Nits"); checkable: true; checked: panel.scale === "nits"; onTriggered: panel.scale = "nits" }
         PMenuItem { text: qsTr("Float"); checkable: true; checked: panel.scale === "float"; onTriggered: panel.scale = "float" }
         PMenuItem { text: qsTr("Clamp Signal"); checkable: true; checked: panel.clamp; onTriggered: panel.clamp = !panel.clamp }
+    }
+    // Video Scope Settings: how strongly the traces and the graticule draw.
+    Popup {
+        id: settingsPopup
+        objectName: "scopeSettings"
+        x: 8
+        y: Math.max(0, panel.height - height - 36)
+        padding: 12
+        background: Rectangle { color: Style.menu; radius: Style.menuRadius; border.color: Style.menuRim }
+        Column {
+            spacing: 8
+            Text { text: qsTr("Video Scope Settings"); color: Style.strong; font.pixelSize: Style.body; font.bold: true }
+            Repeater {
+                model: [{ key: "scopesOpacity", label: qsTr("Scope Opacity") }, { key: "scopesOverlayOpacity", label: qsTr("Overlay Opacity") }]
+                Row {
+                    required property var modelData
+                    spacing: 8
+                    Text { width: 100; anchors.verticalCenter: parent.verticalCenter; text: parent.modelData.label; color: Style.text; font.pixelSize: Style.small }
+                    PSlider {
+                        objectName: "scopeSetting_" + parent.modelData.key
+                        width: 120
+                        from: 0.1; to: 1
+                        resetValue: 1
+                        value: prefs[parent.modelData.key]
+                        onMoved: prefs.set(parent.modelData.key, Math.round(value * 100) / 100)
+                    }
+                    Text { anchors.verticalCenter: parent.verticalCenter; text: Math.round(prefs[parent.modelData.key] * 100) + "%"; color: Style.textDim; font.pixelSize: Style.small }
+                }
+            }
+        }
     }
 }

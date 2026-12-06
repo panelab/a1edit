@@ -364,7 +364,9 @@ QtObject {
     // Gang Source and Program (monitor menu).
     property bool gangMonitors: false
     property Item panelPool: null   // where panels wait while no frame shows them
-    property bool colorLatched: false // a Color Controls dial is latched and owns the keys
+    property bool colorLatched: false
+    property string colorHudKey: ""    // Color Mode's HUD: the control being adjusted
+    property real colorScopeStamp: 0 // a Color Controls dial is latched and owns the keys
     property var mainWindow: null  // the app's window, for dialogs whose panel waits in the pool
     property string dragPanel: ""   // the tab being dragged to another frame
     // Keyframes picked in Effect Controls: [{clipId, index, type, key, frame, value, interpolation}],

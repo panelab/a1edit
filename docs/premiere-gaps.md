@@ -481,23 +481,23 @@ Premiere 27.0's Color Mode, which replaced the Lumetri panel workflow: the Clip 
 
 ### P3.9 Color Mode: HUDs and Video Scopes panel
 
-- [ ] 375. **Heads-Up Displays**: a scope drawn over the image for the control being adjusted
-- [ ] 376. HUD Video Scope Graph picked per control
-- [ ] 377. HUD Min and Max lines on Waveform and Parade HUDs
-- [ ] 378. HUD Reference White line on HDR outputs
-- [ ] 379. HUD Hue Angles graticule on vectorscope HUDs
+- [x] 375. **Heads-Up Displays**: a scope drawn over the image for the control being adjusted
+- [x] 376. HUD Video Scope Graph picked per control
+- [x] 377. HUD Min and Max lines on Waveform and Parade HUDs
+- [x] 378. HUD Reference White line on HDR outputs
+- [x] 379. HUD Hue Angles graticule on vectorscope HUDs
 - [ ] 380. HUD Texture graphs for Texture controls
-- [ ] 381. Show a control's HUD without adjusting (click once without moving)
-- [ ] 382. Preference: Show HUDs when using Color Controls
-- [ ] 383. HUD positioning: Anchor to Program Monitor, Freeform, Anchor to Tools Tray
-- [ ] 384. HUD Size and Placement
-- [ ] 385. HUD Scope Opacity and Overlay Opacity
-- [ ] 386. HUD Saturation setting
-- [ ] 387. HUD Show number values
-- [ ] 388. **Video Scopes** panel layout: Automatic, Grid, Horizontal, Vertical
-- [ ] 389. Add Scopes menu: Vectorscope, Waveform Monitor, Parade, Overlay
-- [ ] 390. Scope scales: 10-bit code values, Percentage, HDR nits
-- [ ] 391. Video Scope Settings: Scope Opacity and Overlay Opacity
+- [x] 381. Show a control's HUD without adjusting (click once without moving)
+- [x] 382. Preference: Show HUDs when using Color Controls
+- [x] 383. HUD positioning: Anchor to Program Monitor, Freeform, Anchor to Tools Tray
+- [x] 384. HUD Size and Placement
+- [x] 385. HUD Scope Opacity and Overlay Opacity
+- [x] 386. HUD Saturation setting
+- [x] 387. HUD Show number values
+- [x] 388. **Video Scopes** panel layout: Automatic, Grid, Horizontal, Vertical
+- [~] 389. Add Scopes menu: Vectorscope, Waveform Monitor, Parade, Overlay — partial: the scopes menu adds or removes Vectorscope, Waveform, Parade and Histogram; the Overlay scope is missing
+- [x] 390. Scope scales: 10-bit code values, Percentage, HDR nits
+- [x] 391. Video Scope Settings: Scope Opacity and Overlay Opacity
 
 ## P4. Color management, masks, Properties panel and speed (136)
 

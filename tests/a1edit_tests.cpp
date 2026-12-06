@@ -13770,6 +13770,48 @@ private slots:
         QCOMPARE(swapped.layers[1].nested->frame, qint64(3));
     }
 
+    // Color Mode's scope options: Min and Max levels found from the frame,
+    // the nits scale, and the overlay, hue angle and reference white
+    // options drawing without changing the plot.
+    void colorModeScopeOptions()
+    {
+        QImage frame(64, 32, QImage::Format_RGB32);
+        for (int y = 0; y < 32; ++y)
+            for (int x = 0; x < 64; ++x) {
+                const int v = 40 + x * 2; // 40..166
+                frame.setPixel(x, y, qRgb(v, v, v));
+            }
+        ScopeItem::Options options;
+        options.minMax = true;
+        const ScopeItem::Plot plot = ScopeItem::compute(frame, "waveform", options);
+        QVERIFY(std::abs(plot.minLevel - 40 / 255.0f) < 0.01f);
+        QVERIFY(std::abs(plot.maxLevel - 166 / 255.0f) < 0.01f);
+        options.minMax = false;
+        QCOMPARE(ScopeItem::compute(frame, "waveform", options).maxLevel, 0.0f);
+        // PQ: 0.58 is about 203 nits (HDR reference white), 1.0 is 10000.
+        QVERIFY(std::abs(ScopeItem::pqNits(0.58) - 203) < 8);
+        QVERIFY(std::abs(ScopeItem::pqNits(1.0) - 10000) < 1);
+        // The overlay options draw differently, on the same plot.
+        auto drawn = [&](const ScopeItem::Options &o, const QString &mode, const QString &scale) {
+            QImage out(200, 140, QImage::Format_ARGB32_Premultiplied);
+            out.fill(Qt::black);
+            QPainter painter(&out);
+            ScopeItem::draw(&painter, QRectF(0, 0, 200, 140), ScopeItem::compute(frame, mode, o), scale);
+            return out;
+        };
+        ScopeItem::Options plain;
+        ScopeItem::Options faint = plain;
+        faint.overlay = 0.2;
+        QVERIFY(drawn(plain, "waveform", "8bit") != drawn(faint, "waveform", "8bit"));
+        QVERIFY(drawn(plain, "waveform", "8bit") != drawn(plain, "waveform", "nits"));
+        ScopeItem::Options white = plain;
+        white.referenceWhite = 0.58;
+        QVERIFY(drawn(plain, "waveform", "8bit") != drawn(white, "waveform", "8bit"));
+        ScopeItem::Options angles = plain;
+        angles.hueAngles = true;
+        QVERIFY(drawn(plain, "vectorscope", "8bit") != drawn(angles, "vectorscope", "8bit"));
+    }
+
     void colorModeGridScale()
     {
         Timeline timeline;
