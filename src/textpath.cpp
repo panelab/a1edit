@@ -4,6 +4,7 @@
 #include "shapelayer.h"
 
 #include <QCoreApplication>
+#include <QFontMetricsF>
 #include <QGlyphRun>
 #include <QHash>
 #include <QRawFont>
@@ -200,20 +201,48 @@ QVector<Glyph> straight(const QStringList &lines, const QFont &font, const QStri
         const bool lastLine = lineIndex == lines.size() - 1;
         const int spaces = int(std::count(line.begin(), line.end(), QChar(' ')));
         const bool spread = justify && spaces > 0 && (!lastLine || align == "Justify All");
-        const double gap = spread ? (width - lineWidth) / spaces : 0;
         const double x0 = -width / 2 + (spread || lastAlign == "Left" ? 0 : lastAlign == "Right" ? width - lineWidth : (width - lineWidth) / 2);
         const double baseline = firstBaseline + lineIndex * lineHeight;
-        // Spread lines: each space before a glyph adds the gap (spaces
-        // before each character, counted once).
+        // Spread lines put each word where the plain layer does: words
+        // measured alone, the room left shared between them. Glyphs keep
+        // their place inside their word. A character's word is the number
+        // of spaces before it.
         QVector<int> spacesBefore(line.size() + 1, 0);
         for (int c = 0; c < line.size(); ++c)
             spacesBefore[c + 1] = spacesBefore[c] + (line.at(c) == ' ');
+        QVector<double> wordAt, wordFrom;
+        if (spread) {
+            const QFontMetricsF metrics(font);
+            const QStringList words = line.split(' ');
+            double wordsWidth = 0;
+            for (const QString &word : words)
+                wordsWidth += metrics.horizontalAdvance(word);
+            const double gap = (width - wordsWidth) / qMax(1, int(words.size()) - 1);
+            double x = 0;
+            for (const QString &word : words) {
+                wordAt.append(x);
+                x += metrics.horizontalAdvance(word) + gap;
+            }
+            // Where each word starts in the shaped line.
+            wordFrom.fill(-1, words.size());
+            for (const LineGlyph &lg : glyphs) {
+                const int c = std::clamp(lg.character, 0, int(line.size()));
+                const int w = std::min(spacesBefore[c], int(words.size()) - 1);
+                if (c < line.size() && line.at(c) != ' ' && (wordFrom[w] < 0 || lg.x < wordFrom[w]))
+                    wordFrom[w] = lg.x;
+            }
+        }
         for (const LineGlyph &lg : glyphs) {
-            const int before = spread ? spacesBefore[std::clamp(lg.character, 0, int(line.size()))] : 0;
+            double x = x0 + lg.x;
+            if (spread) {
+                const int c = std::clamp(lg.character, 0, int(line.size()));
+                const int w = std::min(spacesBefore[c], int(wordAt.size()) - 1);
+                x = x0 + wordAt[w] + (wordFrom[w] >= 0 ? lg.x - wordFrom[w] : 0);
+            }
             Glyph g;
             g.outline = lg.outline;
             g.advance = lg.advance;
-            g.place = QTransform::fromTranslate(x0 + lg.x + before * gap, baseline);
+            g.place = QTransform::fromTranslate(x, baseline);
             g.character = n.lineStart[lineIndex] + lg.character;
             g.word = n.wordOf.value(g.character);
             g.line = lineIndex;
