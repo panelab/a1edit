@@ -103,6 +103,7 @@
 #include "screentools.h"
 #include "recorder.h"
 #include "globalshortcut.h"
+#include "recorderinput.h"
 #include "mediameta.h"
 #include "timelinestate.h"
 #include "transitions.h"
@@ -21477,6 +21478,8 @@ private slots:
         QVERIFY(recorder.stopShortcutMethod().isEmpty());   // idle
         recorder.stopFromShortcut();                         // idle: nothing
         QCOMPARE(recorder.state(), QString("idle"));
+        if (m_colors.isEmpty())
+            return; // no ffmpeg: native capture can't start
         QTemporaryDir folder;
         QVERIFY(recorder.start({{"testSource", true}, {"countdown", 3}, {"folder", folder.path()}}));
         QTRY_COMPARE(recorder.state(), QString("countdown"));
@@ -21526,6 +21529,163 @@ private slots:
         QVERIFY(on(1) != state.clips.end() && on(1)->effect("webcamBubble"));
         QVERIFY(on(3) != state.clips.end() && !on(3)->video);
         QVERIFY(on(4) != state.clips.end() && !on(4)->video);
+    }
+
+    void screenRecorderNativeCommandLines()
+    {
+        // A1 43/44: one ffmpeg reads the screen, devices and tones into a
+        // file per source; the grabbers read just the area, avfoundation
+        // and the portal crop to it.
+        Recorder::Options o;
+        o.backend = "x11";
+        o.display = ":5";
+        o.microphone = true;
+        o.systemAudio = true;
+        o.captureRect = Recorder::areaPixels(QRect(1920, 0, 2560, 1440), QRectF(0.25, 0.5, 0.5, 0.25));
+        QCOMPARE(o.captureRect, QRect(1920 + 640, 720, 1280, 360));
+        const Recorder::Files files = Recorder::segmentFiles(o, "/tmp/rec", 0);
+        const QStringList x11 = Recorder::nativeArguments(o, files);
+        const QString line = x11.join(' ');
+        QVERIFY2(line.contains("-f x11grab -framerate 30 -draw_mouse 0 -video_size 1280x360 -i :5+2560,720"), qPrintable(line));
+        QVERIFY(line.contains("-f pulse -i default") && line.contains("-f pulse -i @DEFAULT_MONITOR@"));
+        QCOMPARE(x11.at(x11.indexOf("0:v") + 13), files.screen);
+        QVERIFY(x11.contains("1:a") && x11.contains("2:a"));
+        QVERIFY(!line.contains("crop="));
+        // Odd, tiny and out-of-range areas still give an even rectangle
+        // inside the screen.
+        const QRect odd = Recorder::areaPixels(QRect(0, 0, 1366, 768), QRectF(0.9, 0.9, 0.5, 0.5));
+        QVERIFY(odd.width() % 2 == 0 && odd.height() % 2 == 0 && QRect(0, 0, 1366, 768).contains(odd));
+        QCOMPARE(Recorder::areaPixels(QRect(0, 0, 1366, 768), {}), QRect(0, 0, 1366, 768));
+        QVERIFY(Recorder::areaPixels(QRect(0, 0, 1366, 768), QRectF(0.5, 0.5, 0.001, 0.001)).width() >= 16);
+
+        o.backend = "windows";
+        o.systemAudio = false;
+        o.videoDevice = "Integrated Camera";
+        o.audioDevice = "Microphone (Realtek)";
+        o.webcam = true;
+        o.hideCursor = false;
+        o.captureRect = QRect(-1920, 0, 1920, 1080);
+        const QString win = Recorder::nativeArguments(o, Recorder::segmentFiles(o, "/tmp/rec", 0)).join(' ');
+        QVERIFY2(win.contains("-f gdigrab -framerate 30 -draw_mouse 1 -offset_x -1920 -offset_y 0 -video_size 1920x1080 -i desktop"), qPrintable(win));
+        QVERIFY(win.contains("-f dshow -i video=Integrated Camera") && win.contains("-f dshow -i audio=Microphone (Realtek)"));
+
+        o.backend = "macos";
+        o.screen = 1;
+        o.area = QRectF(0.5, 0, 0.5, 1);
+        const QString mac = Recorder::nativeArguments(o, Recorder::segmentFiles(o, "/tmp/rec", 0)).join(' ');
+        QVERIFY2(mac.contains("-f avfoundation -capture_cursor 1 -capture_mouse_clicks 0 -framerate 30 -pixel_format uyvy422 -i Capture screen 1:none"), qPrintable(mac));
+        QVERIFY(mac.contains("crop=trunc(iw*0.5/2)*2:trunc(ih*1/2)*2:trunc(iw*0.5):trunc(ih*0),scale="));
+        QVERIFY(mac.contains("-f avfoundation -i none:0"));
+        // The portal's stream is cropped the same way.
+        Recorder::Options portal;
+        portal.area = QRectF(0.5, 0, 0.5, 1);
+        QVERIFY(Recorder::ffmpegArguments(portal, Recorder::segmentFiles(portal, "/tmp/rec", 0)).join(' ').contains("crop=trunc(iw*0.5/2)*2"));
+
+#ifdef Q_OS_LINUX
+        QCOMPARE(Recorder::defaultBackend("xcb"), QString("x11"));
+        QCOMPARE(Recorder::defaultBackend("wayland"), QString("portal"));
+#endif
+        QString video, audio;
+        Recorder::parseDshowDevices("[dshow @ 0000] \"Integrated Camera\" (video)\n"
+                                    "[dshow @ 0000]   Alternative name \"@device_pnp_\\\\?\\usb\"\n"
+                                    "[dshow @ 0000] \"OBS Virtual Camera\" (video)\n"
+                                    "[dshow @ 0000] \"Microphone (Realtek(R) Audio)\" (audio)\n",
+                                    &video, &audio);
+        QCOMPARE(video, QString("Integrated Camera"));
+        QCOMPARE(audio, QString("Microphone (Realtek(R) Audio)"));
+    }
+
+    void screenRecorderInputNames()
+    {
+        // A1 46: keys read from X11's keymap or Windows' key state, named
+        // as /dev/input's are.
+        unsigned bit = 0;
+        QCOMPARE(recinput::keysymName('s'), QString("S"));
+        QCOMPARE(recinput::keysymName(0xff0d), QString("Enter"));
+        QCOMPARE(recinput::keysymName(0xffc7), QString("F10"));
+        QVERIFY(recinput::keysymName(0xffe3, &bit).isEmpty() && bit == 1);
+        QVERIFY(recinput::keysymName(0xffeb, &bit).isEmpty() && bit == 8);
+        QCOMPARE(recinput::virtualKeyName('S'), QString("S"));
+        QCOMPARE(recinput::virtualKeyName(0x79), QString("F10"));
+        QCOMPARE(recinput::virtualKeyName(0x2e), QString("Delete"));
+        QVERIFY(recinput::virtualKeyName(0xa1, &bit).isEmpty() && bit == 2);
+        QCOMPARE(recinput::modifierPrefix(1 | 2 | 4 | 8), QString("Ctrl+Alt+Shift+Super+"));
+        const QString script = recinput::KWinCursor::script("org.a1edit.Cursor.p42");
+        QVERIFY(script.contains("workspace.cursorPosChanged.connect"));
+        QVERIFY(script.contains("callDBus(\"org.a1edit.Cursor.p42\", \"/cursor\", \"org.a1edit.Cursor\", \"move\""));
+    }
+
+    void screenRecorderNativeX11()
+    {
+        // Records Xvfb natively: the area picked, a pause, tones for the
+        // microphone and system audio, and the pointer's path from X.
+        if (m_colors.isEmpty() || QStandardPaths::findExecutable("Xvfb").isEmpty())
+            QSKIP("needs ffmpeg and Xvfb");
+        {
+            QProcess formats;
+            formats.start("ffmpeg", {"-hide_banner", "-devices"});
+            formats.waitForFinished(10000);
+            if (!formats.readAll().contains("x11grab"))
+                QSKIP("ffmpeg has no x11grab");
+        }
+        int number = 0;
+        for (int n = 91; n < 120 && !number; ++n)
+            if (!QFileInfo::exists(QString("/tmp/.X11-unix/X%1").arg(n)) && !QFileInfo::exists(QString("/tmp/.X%1-lock").arg(n)))
+                number = n;
+        QVERIFY(number);
+        QProcess xvfb;
+        xvfb.start("Xvfb", {QString(":%1").arg(number), "-screen", "0", "640x480x24", "-nolisten", "tcp"});
+        QVERIFY(xvfb.waitForStarted(5000));
+        auto stopXvfb = qScopeGuard([&] {
+            xvfb.terminate();
+            xvfb.waitForFinished(3000);
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(QString("/tmp/.X11-unix/X%1").arg(number)), 10000);
+        const QString display = QString(":%1").arg(number);
+
+        QTemporaryDir folder;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Recorder recorder(&timeline, &pool);
+        QSignalSpy finished(&recorder, &Recorder::finished);
+        QSignalSpy failed(&recorder, &Recorder::failed);
+        QSignalSpy asked(&recorder, &Recorder::areaRequested);
+        QVERIFY(recorder.start({{"backend", "x11"}, {"display", display}, {"screenRect", QRect(0, 0, 640, 480)},
+                                {"pickArea", true}, {"countdown", 0}, {"microphone", true}, {"systemAudio", true},
+                                {"testAudio", true}, {"sidecar", true}, {"folder", folder.path()}}));
+        QCOMPARE(recorder.state(), QString("area"));
+        QCOMPARE(asked.count(), 1);
+        QCOMPARE(recorder.areaScreen(), QRectF(0, 0, 640, 480));
+        // The middle half, around Xvfb's pointer (at the screen's centre).
+        recorder.setArea(QRectF(160, 120, 320, 240));
+        QTRY_COMPARE_WITH_TIMEOUT(recorder.state(), QString("recording"), 10000);
+        QTest::qWait(1500);
+        recorder.pause();
+        QTRY_COMPARE_WITH_TIMEOUT(recorder.state(), QString("paused"), 15000);
+        const double first = recorder.elapsed();
+        QVERIFY2(first > 1.2 && first < 2.5, qPrintable(QString::number(first)));
+        recorder.resume();
+        QCOMPARE(recorder.state(), QString("recording"));
+        QTest::qWait(1200);
+        recorder.stop();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1 || failed.count() > 0, 30000);
+        QVERIFY2(failed.isEmpty(), failed.isEmpty() ? "" : qPrintable(failed.first().first().toString()));
+        const QString screen = finished.first().at(1).toString();
+        const MediaInfo info = MediaInfo::probe(screen);
+        QCOMPARE(info.width, 320);
+        QCOMPARE(info.height, 240);
+        const double seconds = info.durationUs / 1e6;
+        QVERIFY2(seconds > 1.8 && seconds < 4.0, qPrintable(QString::number(seconds)));
+        // The screen, two audio files and the sidecar.
+        const QStringList written = QDir(folder.path()).entryList(QDir::Files);
+        QVERIFY2(written.filter("-mic.m4a").size() == 1 && written.filter("-system.m4a").size() == 1, qPrintable(written.join(", ")));
+        const screenfx::Sidecar &data = screenfx::sidecar(screen);
+        QVERIFY2(data.valid(), qPrintable(written.join(", ")));
+        QCOMPARE(data.width, 320.0);
+        QVERIFY(!data.moves.isEmpty());
+        // Xvfb's pointer sits at (320, 240): (160, 120) in the area.
+        QCOMPARE(QPointF(data.moves.first().x, data.moves.first().y), QPointF(160, 120));
+        QCOMPARE(timeline.state().width, 320);
     }
 
     void screenRecorderPlacesSidecarZooms()
