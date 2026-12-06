@@ -17091,6 +17091,78 @@ private slots:
     // Graphics Templates: keywords, Copy To and Move To between My
     // Templates and local folders, date and type for sorting, and the
     // hover animation's stills.
+    void localTextStyles()
+    {
+        QTemporaryDir data, home;
+        qputenv("A1EDIT_HOME", home.path().toUtf8());
+        const auto unset = qScopeGuard([] { qunsetenv("A1EDIT_HOME"); });
+        auto textIndex = [](Timeline &tl, int id) {
+            const auto &fx = tl.state().find(id)->effects;
+            for (int i = 0; i < fx.size(); ++i)
+                if (fx[i].type == "text")
+                    return i;
+            return -1;
+        };
+        // Project A: a red style, saved to Local Styles.
+        Timeline a;
+        a.setSequenceFormat(1920, 1080, 30, 1);
+        PresetLibrary libA(&a, data.path());
+        const int titleA = a.addTitle(0, "One", 60);
+        QVERIFY(a.setString(titleA, textIndex(a, titleA), "color", "#ff0000"));
+        const int red = a.createTextStyle(titleA, textIndex(a, titleA), "Red Strap");
+        QVERIFY(red);
+        QVERIFY(libA.saveLocalStyle(red));
+        QCOMPARE(libA.localStyles().size(), 1);
+        QVERIFY(libA.saveLocalStyle(red)); // same name: replaced, not doubled
+        QCOMPARE(libA.localStyles().size(), 1);
+        // Project B (another timeline, same library folder): used on a layer.
+        Timeline b;
+        b.setSequenceFormat(1920, 1080, 30, 1);
+        PresetLibrary libB(&b, data.path());
+        QCOMPARE(libB.localStyles().first().toMap().value("name").toString(), QStringLiteral("Red Strap"));
+        const int titleB = b.addTitle(0, "Two", 60);
+        const int used = libB.useLocalStyle(0, titleB, {textIndex(b, titleB)});
+        QVERIFY(used);
+        QCOMPARE(b.state().textStyles.size(), 1);
+        QCOMPARE(b.state().find(titleB)->effects[textIndex(b, titleB)].strings.value("color").toString(), QStringLiteral("#ff0000"));
+        QCOMPARE(b.state().find(titleB)->effects[textIndex(b, titleB)].strings.value("styleId").toString(), QString::number(used));
+        // Used again: the same project style, not a copy.
+        QCOMPARE(libB.useLocalStyle(0), used);
+        QCOMPARE(b.state().textStyles.size(), 1);
+        // A project style of that name with another look: the local one comes in numbered.
+        Timeline c;
+        c.setSequenceFormat(1920, 1080, 30, 1);
+        PresetLibrary libC(&c, data.path());
+        const int titleC = c.addTitle(0, "Three", 60);
+        QVERIFY(c.createTextStyle(titleC, textIndex(c, titleC), "Red Strap"));
+        const int numbered = libC.useLocalStyle(0);
+        QVERIFY(numbered);
+        QCOMPARE(c.state().textStyles.last().name, QStringLiteral("Red Strap 2"));
+        QVERIFY(libC.useLocalStyle(5) == 0);
+        // Thumbnails: drawn once per look, cached on disk in the isolated home.
+        QElapsedTimer timer;
+        timer.start();
+        const QString thumb = libB.textStyleThumbnail(used);
+        const double first = timer.nsecsElapsed() / 1e6;
+        QVERIFY(!thumb.isEmpty());
+        QVERIFY(QUrl(thumb).toLocalFile().startsWith(home.path()));
+        const QImage image(QUrl(thumb).toLocalFile());
+        QCOMPARE(image.size(), QSize(40, 22));
+        bool reddish = false;
+        for (int x = 0; x < image.width() && !reddish; ++x)
+            for (int y = 0; y < image.height() && !reddish; ++y) {
+                const QColor px = image.pixelColor(x, y);
+                reddish = px.alpha() > 128 && px.red() > 150 && px.green() < 90;
+            }
+        QVERIFY2(reddish, "the thumbnail shows the style's red fill");
+        timer.restart();
+        QCOMPARE(libB.textStyleThumbnail(used), thumb);
+        const double cached = timer.nsecsElapsed() / 1e6;
+        qInfo("style thumbnail: %.2f ms drawn, %.3f ms cached", first, cached);
+        QVERIFY(c.state().textStyles.size() == 2 && libC.textStyleThumbnail(c.state().textStyles.first().id) != thumb);
+        QVERIFY(libA.deleteLocalStyle(0));
+        QCOMPARE(libA.localStyles().size(), 0);
+    }
     void templateLibraryManagement()
     {
         QTemporaryDir data, shared, home;

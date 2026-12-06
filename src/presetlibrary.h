@@ -24,6 +24,9 @@ class PresetLibrary : public QObject {
     // Local template folders (Essential Graphics' Browse > Local Templates
     // Folder): templates read in place from folders of my choosing.
     Q_PROPERTY(QStringList templateFolders READ templateFolders NOTIFY changed)
+    // Local Styles (Premiere 26): text styles kept outside any project, for
+    // use in every project: [{name}], in the order saved.
+    Q_PROPERTY(QVariantList localStyles READ localStyles NOTIFY localStylesChanged)
 
 public:
     explicit PresetLibrary(Timeline *timeline, const QString &directory = {}, QObject *parent = nullptr);
@@ -94,7 +97,22 @@ public:
     };
     static QList<Imported> parsePremierePresets(const QByteArray &xml, double fps);
 
+    QVariantList localStyles() const;
+    // Saves this project's text style to Local Styles (one of that name is
+    // replaced).
+    Q_INVOKABLE bool saveLocalStyle(int styleId);
+    // Brings Local Style `index` into the project (Timeline::importTextStyle)
+    // and links the text layers `indexes` of graphic `clipId` to it (none:
+    // just adds it). Returns the project style's id, 0 on failure.
+    Q_INVOKABLE int useLocalStyle(int index, int clipId = 0, const QVariantList &indexes = {});
+    Q_INVOKABLE bool deleteLocalStyle(int index);
+    // A small picture of a text style ("Aa" in its font, fill, stroke and
+    // shadow) for the style dropdown, as a file URL, cached on disk by the
+    // look. `styleId` is a project style; empty when it can't be drawn.
+    Q_INVOKABLE QString textStyleThumbnail(int styleId);
+
 signals:
+    void localStylesChanged();
     void changed();
     void message(const QString &text);
 
@@ -104,6 +122,8 @@ private:
     QString lookDir() const;
     QString customBinsFile() const;
     QString templateFoldersFile() const;
+    QString localStylesFile() const;
+    QJsonArray readLocalStyles() const;
     bool writeCustomBins(const QJsonArray &bins);
     static QJsonObject readJson(const QString &path);
     static bool writeJson(const QString &path, const QJsonObject &json);

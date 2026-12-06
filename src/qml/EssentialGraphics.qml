@@ -623,13 +623,19 @@ Item {
                     Layout.fillWidth: true
                     boxed: true
                     readonly property var styles: timeline.textStyles
+                    // Local Styles: kept outside the project, for every project.
+                    readonly property var locals: library.localStyles
                     function styleName(s) { return panel.layerStyle === s.id && !panel.styleMatches ? s.name + qsTr(" (modified)") : s.name }
                     // Each entry says where the style is used: sequence, track,
                     // timecode of its first graphic, and how many layers.
                     model: [qsTr("None")].concat(styles.map(s => s.uses > 0
                                                  ? qsTr("%1   %2 · %3 · %4 · %n layer(s)", "", s.uses).arg(styleName(s)).arg(timeline.activeName).arg(s.firstTrack).arg(s.firstTimecode)
                                                  : qsTr("%1   (unused)").arg(styleName(s))))
-                                         .concat([qsTr("Create Style…")])
+                                         .concat(locals.map(l => qsTr("%1   (Local Styles)").arg(l.name)))
+                                         .concat([qsTr("Create Style…"), qsTr("Save Style to Local Styles")])
+                    sections: [1 + styles.length + locals.length].concat(locals.length > 0 ? [1 + styles.length] : [])
+                    // Thumbnails while the list is open only.
+                    images: popup.visible ? [""].concat(styles.map(s => library.textStyleThumbnail(s.id))) : []
                     readonly property int wanted: panel.layerStyle ? 1 + styles.findIndex(s => s.id === panel.layerStyle) : 0
                     displayText: currentIndex > 0 && currentIndex <= styles.length ? styleName(styles[currentIndex - 1]) : currentText
                     currentIndex: wanted
@@ -637,8 +643,16 @@ Item {
                     onWantedChanged: currentIndex = wanted
                     onModelChanged: Qt.callLater(() => currentIndex = wanted)
                     onActivated: (index) => {
-                        if (index === styles.length + 1)
+                        const local = index - 1 - styles.length, after = local - locals.length
+                        if (after === 0)
                             panel.createStyle()
+                        else if (after === 1) {
+                            if (panel.layerStyle)
+                                library.saveLocalStyle(panel.layerStyle)
+                            else
+                                Ui.toast(qsTr("Link the layer to a style first, or create one."))
+                        } else if (local >= 0)
+                            library.useLocalStyle(local, panel.graphicId, [panel.layerIndex])
                         else
                             timeline.setLayerTextStyle(panel.graphicId, [panel.layerIndex], index === 0 ? 0 : styles[index - 1].id)
                         currentIndex = wanted
