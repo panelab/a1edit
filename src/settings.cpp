@@ -385,6 +385,19 @@ QVariantMap Settings::defaults()
         {"colorGridFilter", "all"},
         {"colorGridLabel", -1},
         {"colorGridSort", "sequence"},
+        // Color Controls: labels, layout and the Color Control Options.
+        {"colorShowLabels", true},
+        {"colorControlsLayout", "auto"}, // auto, wrap, center
+        {"colorLinkSensitivity", true},
+        {"colorSensitivity", 100},  // percent, vertical (and horizontal when linked)
+        {"colorSensitivityH", 100},
+        {"colorLockAxis", false},
+        {"colorStability", 4},      // pixels the smaller axis waits for
+        {"colorFineKey", "alt"},    // alt or ctrl
+        {"colorFineMultiplier", 5},
+        {"colorNudge", 1},          // percent of the range per arrow
+        {"colorShiftNudge", 10},
+        {"colorDetailSliders", false},
         // Labels
         {"labelCaptions", 7},
         // Media
