@@ -636,6 +636,19 @@ void Timeline::applyLibrary(const QVector<SequenceEntry> &sequences, int active)
     loadActive(m_sequences[entryIndex(m_active)].state);
 }
 
+// Everything computeDerived() reads from a clip: neighbours, through
+// edits, sync offsets and duplicate frames all follow from these.
+bool Timeline::samePlacement(const Clip &a, const Clip &b)
+{
+    if (a.track != b.track || a.start != b.start || a.duration != b.duration || a.in != b.in || a.sourceUs != b.sourceUs
+        || a.speed != b.speed || a.reverse != b.reverse || a.holdAt != b.holdAt || a.video != b.video || a.link != b.link
+        || a.transIn != b.transIn || a.transOut != b.transOut || a.sequenceId != b.sequenceId || a.kind != b.kind || a.path != b.path)
+        return false;
+    // Time Remapping moves sourceAt and frameAt.
+    const Param *ra = a.remap(), *rb = b.remap();
+    return ra == rb || (ra && rb && *ra == *rb);
+}
+
 // The roles that differ when a clip only moved in time, or in time and
 // track; empty (every role) for any other change. Band and clip markers
 // are placed against the clip's start, so they go along.
@@ -689,9 +702,14 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
         m_derivedValid = true;
     }
     m_applying = true;
+    // An edit that leaves every clip where it was (a value, an effect, a
+    // label) can't change neighbours, through edits or duplicates: the
+    // derived pass was a third of each such edit on a 2,040-clip sequence.
+    bool placementChanged = tracksDiffer;
 
     for (int row = m_state.clips.size() - 1; row >= 0; --row)
         if (!sameRows && !nextRows.contains(m_state.clips.at(row).id)) {
+            placementChanged = true;
             beginRemoveRows({}, row, row);
             m_state.clips.removeAt(row);
             endRemoveRows();
@@ -706,7 +724,8 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
         if (tracksDiffer) {
             m_state.clips[row] = updated;
             emit dataChanged(index(row), index(row));
-        } else if (!(updated == m_state.clips[row])) {
+        } else if (!(updated == m_state.clips.at(row))) {
+            placementChanged = placementChanged || !samePlacement(m_state.clips.at(row), updated);
             // A clip that only moved (a ripple shifts hundreds) announces
             // just what moved: with no roles every delegate re-read all of
             // them and re-ran every binding, over half of a ripple edit.
@@ -721,6 +740,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
             if (!present.contains(clip.id))
                 added.append(clip);
     if (!added.isEmpty()) {
+        placementChanged = true;
         beginInsertRows({}, m_state.clips.size(), m_state.clips.size() + added.size() - 1);
         m_state.clips += added;
         endInsertRows();
@@ -730,7 +750,9 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming)
     m_state = next;
     m_state.clips = rows;
     // Only the rows whose neighbour-dependent values changed.
-    {
+    if (!placementChanged) {
+        m_applying = false;
+    } else {
         QHash<int, Derived> fresh = computeDerived();
         QVector<int> moved;
         for (int row = 0; row < m_state.clips.size(); ++row) {
@@ -1803,9 +1825,9 @@ QList<int> Timeline::expand(const QList<int> &ids) const
 void Timeline::fixTargets()
 {
     const int oldVideo = m_videoTarget, oldAudio = m_audioTarget;
-    if (!m_state.validTrack(m_videoTarget) || !m_state.tracks[m_videoTarget].video)
+    if (!m_state.validTrack(m_videoTarget) || !m_state.tracks.at(m_videoTarget).video)
         m_videoTarget = m_state.trackOfKind(true, 1);
-    if (!m_state.validTrack(m_audioTarget) || m_state.tracks[m_audioTarget].video)
+    if (!m_state.validTrack(m_audioTarget) || m_state.tracks.at(m_audioTarget).video)
         m_audioTarget = m_state.trackOfKind(false, 1);
     bool pruned = false;
     for (auto it = m_extraTargets.begin(); it != m_extraTargets.end();) {

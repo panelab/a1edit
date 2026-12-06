@@ -1136,6 +1136,7 @@ private:
     // from the sequence's Start Time.
     qint64 parseTimecodeIn(const QString &text, qint64 fallback, bool relative) const;
     static QList<int> movedRoles(const Clip &was, const Clip &now);
+    static bool samePlacement(const Clip &a, const Clip &b);
     const Derived &derived(int clipId) const;
     mutable QHash<int, Derived> m_derived;
     mutable bool m_derivedValid = false;
