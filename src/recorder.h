@@ -95,6 +95,9 @@ public:
         int screen = 0;
         QRect captureRect;
         QString display;            // X11, ":0"
+        // A1 139: one window instead of the screen (X11 and Windows): its
+        // id from windows(), the title gdigrab finds it by, where it is.
+        QString window, windowTitle;
         // Tones instead of the microphone and system audio (tests).
         bool testAudio = false;
         // Windows: the DirectShow devices for webcam and microphone.
@@ -129,6 +132,9 @@ public:
     // Whether the sidecar can read keystrokes without /dev/input (macOS:
     // Input Monitoring granted).
     Q_INVOKABLE bool keystrokeAccess() const;
+    // The windows a take can follow natively ({id, title, width, height});
+    // empty on Wayland and macOS, which pick through the desktop instead.
+    Q_INVOKABLE QVariantList windows() const;
     QString backend() const { return defaultBackend(); }
     bool systemAudioAvailable() const;
     QRectF areaScreen() const { return m_state == "area" ? QRectF(m_screenLogical) : QRectF(); }
@@ -237,6 +243,7 @@ private:
     // the capture's pixels: the sidecar's space.
     QRect m_screenLogical, m_screenNative;
     QRectF m_captureRect;
+    int m_windowTicks = 0;
     int m_areaScreen = -1;
     int m_requests = 0;
 

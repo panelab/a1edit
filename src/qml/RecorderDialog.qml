@@ -20,7 +20,17 @@ PDialog {
     // Read when the dialog opens (macOS: Input Monitoring may have been
     // granted since).
     property bool keysAllowed: true
-    onAboutToShow: { screenRecorder.prepare(); keysAllowed = screenRecorder.keystrokeAccess() }
+    // A1 139: X11 and Windows record one window; listed when Window is
+    // chosen (and again on reopening), not polled.
+    readonly property bool canPickWindow: screenRecorder.backend === "x11" || screenRecorder.backend === "windows"
+    property var windowList: []
+    function listWindows() { windowList = screenRecorder.windows() }
+    onAboutToShow: {
+        screenRecorder.prepare()
+        keysAllowed = screenRecorder.keystrokeAccess()
+        if (what.currentIndex === 2)
+            listWindows()
+    }
 
     function clock(seconds) {
         const s = Math.floor(seconds)
@@ -34,6 +44,8 @@ PDialog {
             countdown: [0, 3, 5][countdownBox.currentIndex],
             pickArea: what.currentIndex === 1,
             screen: screenBox.visible ? screenBox.currentIndex : -1,
+            window: what.currentIndex === 2 && windowBox.currentIndex >= 0 && windowBox.currentIndex < dialog.windowList.length
+                    ? dialog.windowList[windowBox.currentIndex].id : "",
             stopKey: prefs.recorderStopKey || "Ctrl+Shift+F10"
         })
         if (!ok && screenRecorder.lastError !== "")
@@ -60,15 +72,28 @@ PDialog {
                 id: what
                 objectName: "recordWhat"
                 Layout.preferredWidth: 130
-                model: screenRecorder.backend === "portal" ? [qsTr("Picked Source"), qsTr("Area")] : [qsTr("Full Screen"), qsTr("Area")]
+                model: screenRecorder.backend === "portal" ? [qsTr("Picked Source"), qsTr("Area")]
+                     : dialog.canPickWindow ? [qsTr("Full Screen"), qsTr("Area"), qsTr("Window")]
+                     : [qsTr("Full Screen"), qsTr("Area")]
                 enabled: !dialog.busy
+                onActivated: if (currentIndex === 2) dialog.listWindows()
+            }
+            PComboBox {
+                id: windowBox
+                objectName: "recordWindowChoice"
+                Layout.fillWidth: true
+                visible: what.currentIndex === 2
+                model: dialog.windowList.length
+                       ? dialog.windowList.map(w => w.title + "  (" + w.width + " × " + w.height + ")")
+                       : [qsTr("No windows to record")]
+                enabled: !dialog.busy && dialog.windowList.length > 0
             }
             PComboBox {
                 id: screenBox
                 objectName: "recordScreenChoice"
                 Layout.fillWidth: true
                 // The desktop's picker chooses on Wayland.
-                visible: screenRecorder.backend !== "portal" && model.length > 1
+                visible: screenRecorder.backend !== "portal" && what.currentIndex !== 2 && model.length > 1
                 model: dialog.visible ? screenRecorder.screenNames() : []
                 enabled: !dialog.busy
             }
@@ -228,6 +253,7 @@ PDialog {
             objectName: "recordButton"
             primary: true
             enabled: screenRecorder.available && dialog.phase !== "finishing" && dialog.phase !== "selecting"
+                     && (dialog.busy || what.currentIndex !== 2 || dialog.windowList.length > 0)
             text: dialog.phase === "recording" || dialog.phase === "paused" || dialog.phase === "countdown" ? qsTr("Stop") : qsTr("Record")
             onClicked: dialog.busy ? screenRecorder.stop() : dialog.record()
         }

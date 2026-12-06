@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QPoint>
 #include <QPointF>
+#include <QRect>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -28,6 +29,18 @@ namespace recinput {
 void useDisplay(const QString &display);
 // X11: the pointer on the root window, in the display's pixels.
 bool x11Pointer(QPoint *position);
+// A top-level window the recorder can follow (A1 139): X11 by window id
+// (x11grab's window_id), Windows by its title (gdigrab's title=). Its
+// rectangle is in the desktop's pixels, for the sidecar.
+struct WindowInfo {
+    QString id;    // X11: "0x2a00007"; Windows: the HWND in hex
+    QString title;
+    QRect rect;
+};
+// The windows on the desktop, front to back where known; not this app's,
+// minimized or tiny ones. Empty where it can't list them (Wayland, macOS).
+QVector<WindowInfo> windows();
+WindowInfo window(const QString &id);
 // Bits: 1 left, 2 right, 4 middle. 0 where they can't be read.
 unsigned buttons();
 // Whether buttons() and KeyPoller work on this platform and session.

@@ -5,6 +5,8 @@
 #include <QFile>
 #include <QHash>
 #include <QStandardPaths>
+#include <algorithm>
+#include <cstring>
 #include <functional>
 
 #ifdef A1EDIT_PORTAL
@@ -81,6 +83,140 @@ void useDisplay(const QString &display)
 #else
     Q_UNUSED(display);
 #endif
+}
+
+#ifdef A1EDIT_XCB
+namespace {
+xcb_atom_t atom(xcb_connection_t *c, const char *name)
+{
+    xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(c, xcb_intern_atom(c, 0, uint16_t(strlen(name)), name), nullptr);
+    const xcb_atom_t a = r ? r->atom : XCB_ATOM_NONE;
+    free(r);
+    return a;
+}
+
+QByteArray property(xcb_connection_t *c, xcb_window_t w, xcb_atom_t prop, xcb_atom_t type)
+{
+    xcb_get_property_reply_t *r = xcb_get_property_reply(c, xcb_get_property(c, 0, w, prop, type, 0, 4096), nullptr);
+    QByteArray out;
+    if (r && r->type != XCB_ATOM_NONE)
+        out = QByteArray(static_cast<const char *>(xcb_get_property_value(r)),
+                         xcb_get_property_value_length(r));
+    free(r);
+    return out;
+}
+
+WindowInfo x11Window(xcb_connection_t *c, xcb_window_t w, xcb_atom_t netName, xcb_atom_t utf8, xcb_atom_t netPid)
+{
+    WindowInfo info;
+    xcb_get_window_attributes_reply_t *attr = xcb_get_window_attributes_reply(c, xcb_get_window_attributes(c, w), nullptr);
+    const bool viewable = attr && attr->map_state == XCB_MAP_STATE_VIEWABLE && attr->_class == XCB_WINDOW_CLASS_INPUT_OUTPUT;
+    free(attr);
+    if (!viewable)
+        return info;
+    const QByteArray pid = netPid ? property(c, w, netPid, XCB_ATOM_CARDINAL) : QByteArray();
+    if (pid.size() >= 4 && *reinterpret_cast<const quint32 *>(pid.constData()) == quint32(QCoreApplication::applicationPid()))
+        return info;
+    QByteArray title = netName ? property(c, w, netName, utf8) : QByteArray();
+    if (title.isEmpty())
+        title = property(c, w, XCB_ATOM_WM_NAME, XCB_ATOM_STRING);
+    xcb_get_geometry_reply_t *g = xcb_get_geometry_reply(c, xcb_get_geometry(c, w), nullptr);
+    if (!g)
+        return info;
+    xcb_translate_coordinates_reply_t *t =
+        xcb_translate_coordinates_reply(c, xcb_translate_coordinates(c, w, root(c), 0, 0), nullptr);
+    if (t) {
+        info.rect = QRect(t->dst_x, t->dst_y, g->width, g->height);
+        free(t);
+    }
+    free(g);
+    info.title = QString::fromUtf8(title);
+    info.id = "0x" + QString::number(w, 16);
+    return info;
+}
+}
+#endif
+
+#ifdef Q_OS_WIN
+namespace {
+WindowInfo winWindow(HWND w)
+{
+    WindowInfo info;
+    if (!IsWindowVisible(w) || IsIconic(w) || GetWindow(w, GW_OWNER))
+        return info;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid == GetCurrentProcessId())
+        return info;
+    wchar_t title[512];
+    const int n = GetWindowTextW(w, title, 512);
+    RECT r;
+    if (n <= 0 || !GetWindowRect(w, &r))
+        return info;
+    info.title = QString::fromWCharArray(title, n);
+    info.rect = QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+    info.id = "0x" + QString::number(quintptr(w), 16);
+    return info;
+}
+
+BOOL CALLBACK collectWindow(HWND w, LPARAM out)
+{
+    const WindowInfo info = winWindow(w);
+    if (!info.id.isEmpty())
+        reinterpret_cast<QVector<WindowInfo> *>(out)->append(info);
+    return TRUE;
+}
+}
+#endif
+
+QVector<WindowInfo> windows()
+{
+    QVector<WindowInfo> out;
+#ifdef A1EDIT_XCB
+    xcb_connection_t *c = connection();
+    if (!c)
+        return out;
+    const xcb_atom_t netName = atom(c, "_NET_WM_NAME"), utf8 = atom(c, "UTF8_STRING"), netPid = atom(c, "_NET_WM_PID");
+    // The window manager's list, bottom to top; without one, the root's
+    // mapped children (also bottom to top).
+    QVector<xcb_window_t> ids;
+    const QByteArray list = property(c, root(c), atom(c, "_NET_CLIENT_LIST_STACKING"), XCB_ATOM_WINDOW);
+    for (int i = 0; i + 4 <= list.size(); i += 4)
+        ids.append(*reinterpret_cast<const xcb_window_t *>(list.constData() + i));
+    if (ids.isEmpty()) {
+        xcb_query_tree_reply_t *tree = xcb_query_tree_reply(c, xcb_query_tree(c, root(c)), nullptr);
+        if (tree) {
+            const xcb_window_t *kids = xcb_query_tree_children(tree);
+            ids = QVector<xcb_window_t>(kids, kids + xcb_query_tree_children_length(tree));
+            free(tree);
+        }
+    }
+    for (auto it = ids.crbegin(); it != ids.crend(); ++it) {
+        const WindowInfo info = x11Window(c, *it, netName, utf8, netPid);
+        if (!info.id.isEmpty() && !info.title.isEmpty())
+            out.append(info);
+    }
+#elif defined(Q_OS_WIN)
+    EnumWindows(collectWindow, reinterpret_cast<LPARAM>(&out)); // top to bottom
+#endif
+    out.erase(std::remove_if(out.begin(), out.end(), [](const WindowInfo &w) { return w.rect.width() < 64 || w.rect.height() < 48; }),
+              out.end());
+    return out;
+}
+
+WindowInfo window(const QString &id)
+{
+    bool ok = false;
+    const quint64 handle = id.toULongLong(&ok, 16);
+    if (!ok || !handle)
+        return {};
+#ifdef A1EDIT_XCB
+    if (xcb_connection_t *c = connection())
+        return x11Window(c, xcb_window_t(handle), atom(c, "_NET_WM_NAME"), atom(c, "UTF8_STRING"), XCB_ATOM_NONE);
+#elif defined(Q_OS_WIN)
+    return winWindow(reinterpret_cast<HWND>(quintptr(handle)));
+#endif
+    return {};
 }
 
 bool x11Pointer(QPoint *position)
