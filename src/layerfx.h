@@ -122,8 +122,15 @@ QImage drawParticles(const Effect &effect, const Context &context, QSize pixels)
 // How many sprite pictures Particles has read from disk (each file once
 // until it changes or drops out of the cache), for the tests.
 int particleSpriteDecodes();
-// Runs the passes over a premultiplied picture on the CPU.
+// Runs the passes over a premultiplied picture on the CPU. It comes back
+// ARGB32 premultiplied when it went in that way, RGBA8888 premultiplied
+// otherwise.
 void apply(QImage &image, const QVector<Pass> &passes);
+// The same passes the plain way: the picture copied to floats first, each
+// pass over every pixel into a float picture, and converted back at the
+// end (RGBA8888 premultiplied). Slower; kept as what apply() must match
+// byte for byte (tests).
+void applyPlain(QImage &image, const QVector<Pass> &passes);
 // The video track (counted from the bottom, 1 up) a pass wants drawn as
 // its input, or 0.
 int inputTrack(const Effect &effect, double time);

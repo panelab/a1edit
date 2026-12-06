@@ -19,7 +19,10 @@
 #include <QRandomGenerator>
 #include <QtMath>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
+#include <utility>
 #include <vector>
 
 namespace layerfx {
@@ -91,64 +94,312 @@ inline V3 splat(float s) { return {s, s, s}; }
 
 constexpr float PI = 3.14159265358979f;
 
+// The allocator of float pictures: their pixels are left unset when made.
+// Every pass writes all of them, and clearing 133 MB at 4K on one thread
+// first cost more than some passes.
+template <typename T>
+struct Unset : std::allocator<T> {
+    template <typename U>
+    struct rebind {
+        using other = Unset<U>;
+    };
+    Unset() = default;
+    template <typename U>
+    Unset(const Unset<U> &) {}
+    template <typename U>
+    void construct(U *) noexcept {}
+    template <typename U, typename... A>
+    void construct(U *p, A &&...a)
+    {
+        ::new (static_cast<void *>(p)) U(std::forward<A>(a)...);
+    }
+};
+
+// Four floats in one register where GCC and Clang can say so (NEON, SSE):
+// a texel's channels are sampled together. Each lane does what the scalar
+// code does to that channel, operation for operation (no fused
+// multiply-add the scalar code doesn't have: each step is its own
+// statement), so the result is the same to the bit.
+#if defined(__GNUC__) || defined(__clang__)
+#define LAYERFX_VECTORS 1
+typedef float F4 __attribute__((vector_size(16)));
+typedef quint32 U4 __attribute__((vector_size(16)));
+
+typedef qint32 I4 __attribute__((vector_size(16)));
+
+// std::min(a, b), std::max(a, b) and std::floor() in each lane, NaNs and
+// all.
+Q_ALWAYS_INLINE F4 vmin(F4 a, F4 b) { return b < a ? b : a; }
+Q_ALWAYS_INLINE F4 vmax(F4 a, F4 b) { return a < b ? b : a; }
+Q_ALWAYS_INLINE F4 vfloor(F4 v)
+{
+#if defined(__clang__)
+    return __builtin_elementwise_floor(v);
+#else
+    return F4{std::floor(v[0]), std::floor(v[1]), std::floor(v[2]), std::floor(v[3])};
+#endif
+}
+
+// mix(mix(a, b, fx), mix(c, d, fx), fy), as mix() computes it.
+Q_ALWAYS_INLINE F4 bilinear(F4 a, F4 b, F4 c, F4 d, float fx, float fy)
+{
+    const F4 ab = b - a, cd = d - c;
+    const F4 abx = ab * fx, cdx = cd * fx;
+    const F4 top = a + abx, bottom = c + cdx;
+    const F4 tb = bottom - top;
+    const F4 tby = tb * fy;
+    return top + tby;
+}
+#endif
+
+// v / 255.0f for each byte: what an 8-bit channel reads as.
+const float *byteFloats()
+{
+    static const auto table = [] {
+        std::array<float, 256> t{};
+        for (int i = 0; i < 256; ++i)
+            t[size_t(i)] = float(i) / 255.0f;
+        return t;
+    }();
+    return table.data();
+}
+
+// A picture a pass reads: premultiplied RGBA floats. Either floats in
+// memory, or the 8-bit premultiplied picture a chain starts from, read as
+// floats texel by texel (the same values a float copy would hold). At 4K a
+// float copy is 133 MB to write and read back, more than most passes cost.
 struct Img {
     int w = 0, h = 0;
-    std::vector<V4> px;
+    std::vector<V4, Unset<V4>> px;
+    QImage bytes;              // the 8-bit picture, when there are no floats
+    const uchar *bits = nullptr;
+    qsizetype stride = 0;
+    int r = 0, g = 1, b = 2, a = 3; // where each channel sits in a texel's bytes
+    const float *table = nullptr;
+    // Sampled one channel at a time, as the reference path does (tests).
+    bool reference = false;
+
+    bool empty() const { return w == 0; }
+    Q_ALWAYS_INLINE V4 at(int x, int y) const
+    {
+        if (bits) {
+            const uchar *s = bits + y * stride + x * 4;
+            return {table[s[r]], table[s[g]], table[s[b]], table[s[a]]};
+        }
+        return px[size_t(y) * w + x];
+    }
+#ifdef LAYERFX_VECTORS
+    Q_ALWAYS_INLINE F4 texel(int x, int y) const
+    {
+        if (bits) {
+            const uchar *s = bits + y * stride + x * 4;
+            return F4{table[s[r]], table[s[g]], table[s[b]], table[s[a]]};
+        }
+        F4 t;
+        std::memcpy(&t, &px[size_t(y) * w + x], sizeof t);
+        return t;
+    }
+    Q_ALWAYS_INLINE static F4 rgba(F4 v) { return v; }
+#endif
     // texture() with a linear, clamp-to-edge sampler.
-    V4 sample(V2 q) const
+    Q_ALWAYS_INLINE V4 sample(V2 q) const
     {
         const float tx = q.x * w - 0.5f, ty = q.y * h - 0.5f;
         const float fx0 = std::floor(tx), fy0 = std::floor(ty);
         const float fx = tx - fx0, fy = ty - fy0;
         const int x0 = std::clamp(int(fx0), 0, w - 1), x1 = std::clamp(int(fx0) + 1, 0, w - 1);
         const int y0 = std::clamp(int(fy0), 0, h - 1), y1 = std::clamp(int(fy0) + 1, 0, h - 1);
-        const V4 a = px[size_t(y0) * w + x0], b = px[size_t(y0) * w + x1];
-        const V4 c = px[size_t(y1) * w + x0], d = px[size_t(y1) * w + x1];
+#ifdef LAYERFX_VECTORS
+        if (!reference) {
+            const F4 v = bilinear(texel(x0, y0), texel(x1, y0), texel(x0, y1), texel(x1, y1), fx, fy);
+            return {v[0], v[1], v[2], v[3]};
+        }
+#endif
+        const V4 a = at(x0, y0), b = at(x1, y0);
+        const V4 c = at(x0, y1), d = at(x1, y1);
         return mix(mix(a, b, fx), mix(c, d, fx), fy);
     }
 };
 
-Img toImg(const QImage &image)
+// Img::sample() for an 8-bit picture whose layout is known where it's
+// compiled, its size and rows held where the loop can keep them: what
+// Corner Pin and Puppet read through. `Argb` is ARGB32 premultiplied, else
+// RGBA8888 premultiplied.
+template <bool Argb>
+struct ByteSampler {
+    const uchar *bits;
+    qsizetype stride;
+    int w, h;
+
+    const float *table = byteFloats();
+
+    explicit ByteSampler(const Img &img) : bits(img.bits), stride(img.stride), w(img.w), h(img.h) {}
+
+#ifdef LAYERFX_VECTORS
+    // A texel's four bytes in memory order as floats.
+    Q_ALWAYS_INLINE F4 texel(int x, int y) const
+    {
+        const uchar *t = bits + y * stride + x * 4;
+        return F4{table[t[0]], table[t[1]], table[t[2]], table[t[3]]};
+    }
+    // Memory order to RGBA.
+    Q_ALWAYS_INLINE static F4 rgba(F4 v)
+    {
+        if constexpr (!Argb)
+            return v;
+#if Q_BYTE_ORDER == Q_LITTLE_ENDIAN
+        return F4{v[2], v[1], v[0], v[3]};
+#else
+        return F4{v[1], v[2], v[3], v[0]};
+#endif
+    }
+#endif
+    Q_ALWAYS_INLINE V4 sample(V2 q) const
+    {
+        const float tx = q.x * w - 0.5f, ty = q.y * h - 0.5f;
+        const float fx0 = std::floor(tx), fy0 = std::floor(ty);
+        const float fx = tx - fx0, fy = ty - fy0;
+        const int x0 = std::clamp(int(fx0), 0, w - 1), x1 = std::clamp(int(fx0) + 1, 0, w - 1);
+        const int y0 = std::clamp(int(fy0), 0, h - 1), y1 = std::clamp(int(fy0) + 1, 0, h - 1);
+#ifdef LAYERFX_VECTORS
+        // Mixed in memory order (each channel alone), put in RGBA after.
+        const F4 v = rgba(bilinear(texel(x0, y0), texel(x1, y0), texel(x0, y1), texel(x1, y1), fx, fy));
+        return {v[0], v[1], v[2], v[3]};
+#else
+        auto at = [&](int x, int y) {
+            const uchar *s = bits + y * stride + x * 4;
+            const float *t = byteFloats();
+            if constexpr (Argb) {
+                const QRgb c = *reinterpret_cast<const QRgb *>(s);
+                return V4{t[qRed(c)], t[qGreen(c)], t[qBlue(c)], t[qAlpha(c)]};
+            }
+            return V4{t[s[0]], t[s[1]], t[s[2]], t[s[3]]};
+        };
+        const V4 a = at(x0, y0), b = at(x1, y0);
+        const V4 c = at(x0, y1), d = at(x1, y1);
+        return mix(mix(a, b, fx), mix(c, d, fx), fy);
+#endif
+    }
+};
+
+// A w x h float picture, its pixels unset.
+Img floats(int w, int h)
 {
-    // ARGB32 premultiplied (what the layers mostly are) reads as it is.
-    const bool argb = image.format() == QImage::Format_ARGB32_Premultiplied;
-    const QImage in = argb ? image : image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
     Img img;
-    img.w = in.width();
-    img.h = in.height();
-    img.px.resize(size_t(img.w) * img.h);
+    img.w = w;
+    img.h = h;
+    img.px.resize(size_t(w) * h);
+    return img;
+}
+
+// An 8-bit premultiplied picture read as floats without copying it.
+// ARGB32 premultiplied (what the layers mostly are) reads as it is,
+// anything else as RGBA8888 premultiplied.
+Img byteImg(const QImage &image)
+{
+    const bool argb = image.format() == QImage::Format_ARGB32_Premultiplied;
+    Img img;
+    img.bytes = argb ? image : image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    img.w = img.bytes.width();
+    img.h = img.bytes.height();
+    img.bits = img.bytes.constBits();
+    img.stride = img.bytes.bytesPerLine();
+    img.table = byteFloats();
+    if (argb) {
+        // A QRgb is 0xAARRGGBB as a 32-bit word.
+#if Q_BYTE_ORDER == Q_LITTLE_ENDIAN
+        img.r = 2, img.g = 1, img.b = 0, img.a = 3;
+#else
+        img.r = 1, img.g = 2, img.b = 3, img.a = 0;
+#endif
+    }
+    return img;
+}
+
+// The picture as floats in memory (for a pass that reads them as an
+// array), in rows across the cores.
+Img toFloats(const Img &in)
+{
+    if (!in.bits)
+        return in;
+    Img img = floats(in.w, in.h);
+    img.reference = in.reference;
     parallelFor(img.h, qint64(img.w) * img.h, [&](int first, int last) {
         for (int y = first; y < last; ++y) {
-            if (argb) {
-                const QRgb *s = reinterpret_cast<const QRgb *>(in.constScanLine(y));
-                for (int x = 0; x < img.w; ++x)
-                    img.px[size_t(y) * img.w + x] = {qRed(s[x]) / 255.0f, qGreen(s[x]) / 255.0f, qBlue(s[x]) / 255.0f, qAlpha(s[x]) / 255.0f};
-                continue;
-            }
-            const uchar *s = in.constScanLine(y);
-            for (int x = 0; x < img.w; ++x, s += 4)
-                img.px[size_t(y) * img.w + x] = {s[0] / 255.0f, s[1] / 255.0f, s[2] / 255.0f, s[3] / 255.0f};
+            V4 *d = &img.px[size_t(y) * img.w];
+            for (int x = 0; x < img.w; ++x)
+                d[x] = in.at(x, y);
         }
     });
     return img;
 }
 
-QImage fromImg(const Img &img)
+Img toImg(const QImage &image)
 {
-    QImage out(img.w, img.h, QImage::Format_RGBA8888_Premultiplied);
+    return toFloats(byteImg(image));
+}
+
+// A float pixel to 8 bits, premultiplied (color no brighter than alpha), in
+// the byte order of `argb`. One channel at a time: the reference store()
+// must match.
+inline void storeScalar(V4 c, uchar *d, bool argb)
+{
+    const float a = clampf(c.w, 0, 1);
+    const uchar r = uchar(clampf(c.x, 0, a) * 255 + 0.5f), g = uchar(clampf(c.y, 0, a) * 255 + 0.5f),
+                b = uchar(clampf(c.z, 0, a) * 255 + 0.5f), alpha = uchar(a * 255 + 0.5f);
+    if (argb) {
+        *reinterpret_cast<QRgb *>(d) = qRgba(r, g, b, alpha);
+        return;
+    }
+    d[0] = r;
+    d[1] = g;
+    d[2] = b;
+    d[3] = alpha;
+}
+
+// storeScalar(), the four channels at once where there are vectors: alpha
+// clamped to [0, alpha] is alpha.
+inline void store(V4 c, uchar *d, bool argb)
+{
+#ifdef LAYERFX_VECTORS
+    const float a = clampf(c.w, 0, 1);
+    const F4 k = vmin(vmax(F4{c.x, c.y, c.z, c.w}, F4{}), F4{} + a) * 255 + 0.5f;
+    const U4 n = __builtin_convertvector(k, U4);
+    if (argb) {
+        const QRgb word = qRgba(int(n[0]), int(n[1]), int(n[2]), int(n[3]));
+        std::memcpy(d, &word, 4);
+    } else {
+        const uchar bytes[4] = {uchar(n[0]), uchar(n[1]), uchar(n[2]), uchar(n[3])};
+        std::memcpy(d, bytes, 4);
+    }
+#else
+    storeScalar(c, d, argb);
+#endif
+}
+
+// The picture a pass chain ends with: ARGB32 premultiplied when the layer
+// came in that way (the compositor then draws it without converting),
+// RGBA8888 premultiplied otherwise.
+QImage::Format outputFormat(bool argb)
+{
+    return argb ? QImage::Format_ARGB32_Premultiplied : QImage::Format_RGBA8888_Premultiplied;
+}
+
+QImage fromImg(const Img &img, bool argb)
+{
+    const bool reference = img.reference;
+    QImage out(img.w, img.h, outputFormat(argb));
     uchar *bits = out.bits();
     const qsizetype stride = out.bytesPerLine();
     parallelFor(img.h, qint64(img.w) * img.h, [&](int first, int last) {
         for (int y = first; y < last; ++y) {
             uchar *d = bits + y * stride;
-            for (int x = 0; x < img.w; ++x, d += 4) {
-                const V4 c = img.px[size_t(y) * img.w + x];
-                const float a = clampf(c.w, 0, 1);
-                d[0] = uchar(clampf(c.x, 0, a) * 255 + 0.5f);
-                d[1] = uchar(clampf(c.y, 0, a) * 255 + 0.5f);
-                d[2] = uchar(clampf(c.z, 0, a) * 255 + 0.5f);
-                d[3] = uchar(a * 255 + 0.5f);
-            }
+            if (reference)
+                for (int x = 0; x < img.w; ++x, d += 4)
+                    storeScalar(img.at(x, y), d, argb);
+            else
+                for (int x = 0; x < img.w; ++x, d += 4)
+                    store(img.at(x, y), d, argb);
         }
     });
     return out;
@@ -318,12 +569,14 @@ struct Runner {
     // ColorAdjust's shape masks, one to a channel (channelCoverage()).
     const QImage *cover = nullptr;
 
-    V4 src(V2 q) const { return in.sample(q); }
+    Q_ALWAYS_INLINE V4 src(V2 q) const { return in.sample(q); }
     V2 pv(int i) const { return {p[i * 4], p[i * 4 + 1]}; }
     V3 pc(int i) const { return {p[i * 4], p[i * 4 + 1], p[i * 4 + 2]}; }
     float pf(int i, int c) const { return p[i * 4 + c]; }
 
-    V4 homography(V2 uv, V2 &q) const
+    Q_ALWAYS_INLINE V4 homography(V2 uv, V2 &q) const { return homography(in, uv, q); }
+    template <typename Sampler>
+    Q_ALWAYS_INLINE V4 homography(const Sampler &in, V2 uv, V2 &q) const
     {
         const float sx = p[0] * uv.x + p[1] * uv.y + p[2];
         const float sy = p[4] * uv.x + p[5] * uv.y + p[6];
@@ -335,8 +588,44 @@ struct Runner {
         q = {sx / sz, sy / sz};
         const V2 inside = V2{std::min(q.x, 1 - q.x), std::min(q.y, 1 - q.y)} / V2{std::max(texel.x, 1e-6f), std::max(texel.y, 1e-6f)};
         const float edge = clampf(std::min(inside.x, inside.y) + 0.5f, 0, 1);
-        return edge > 0 ? src(clamp(q, {0, 0}, {1, 1})) * edge : V4{};
+        return edge > 0 ? in.sample(clamp(q, {0, 0}, {1, 1})) * edge : V4{};
     }
+
+#ifdef LAYERFX_VECTORS
+    // homography() for pixels x .. x + 3 of the row at uy, each lane doing
+    // what it does to one pixel, stored to out.
+    template <typename Sampler>
+    Q_ALWAYS_INLINE void homography4(const Sampler &in, int x, float uy, uchar *out, bool argb) const
+    {
+        const int w = in.w, h = in.h;
+        const float fw = float(w), fh = float(h);
+        const F4 ux = (__builtin_convertvector(I4{x, x + 1, x + 2, x + 3}, F4) + 0.5f) / fw;
+        const F4 sx = p[0] * ux + p[1] * uy + p[2];
+        const F4 sy = p[4] * ux + p[5] * uy + p[6];
+        const F4 sz = p[8] * ux + p[9] * uy + p[10];
+        const F4 qx = sx / sz, qy = sy / sz;
+        const F4 insideX = vmin(qx, 1 - qx) / std::max(texel.x, 1e-6f), insideY = vmin(qy, 1 - qy) / std::max(texel.y, 1e-6f);
+        const F4 edge = vmin(vmax(vmin(insideX, insideY) + 0.5f, F4{}), F4{} + 1);
+        const F4 cx = vmin(vmax(qx, F4{}), F4{} + 1), cy = vmin(vmax(qy, F4{}), F4{} + 1);
+        const F4 tx = cx * fw - 0.5f, ty = cy * fh - 0.5f;
+        const F4 fx0 = vfloor(tx), fy0 = vfloor(ty);
+        const F4 fx = tx - fx0, fy = ty - fy0;
+        const I4 ix0 = __builtin_convertvector(fx0, I4), iy0 = __builtin_convertvector(fy0, I4);
+        for (int i = 0; i < 4; ++i) {
+            uchar *d = out + i * 4;
+            // homography()'s sz <= 1e-6f and edge > 0 (a NaN fails both
+            // ways there too, edge being NaN).
+            if (!(sz[i] > 1e-6f) || !(edge[i] > 0)) {
+                std::memset(d, 0, 4);
+                continue;
+            }
+            const int x0 = std::clamp(ix0[i], 0, w - 1), x1 = std::clamp(ix0[i] + 1, 0, w - 1);
+            const int y0 = std::clamp(iy0[i], 0, h - 1), y1 = std::clamp(iy0[i] + 1, 0, h - 1);
+            const F4 c = in.rgba(bilinear(in.texel(x0, y0), in.texel(x1, y0), in.texel(x0, y1), in.texel(x1, y1), fx[i], fy[i])) * edge[i];
+            store(V4{c[0], c[1], c[2], c[3]}, d, argb);
+        }
+    }
+#endif
 
     void eyeOf(V2 uv, int layout, V2 &org, V2 &size) const
     {
@@ -389,29 +678,38 @@ struct Runner {
         return v4(b, std::max({b.x, b.y, b.z}));
     }
 
+    // Corner Pin and Basic 3D.
+    Q_ALWAYS_INLINE V4 perspective(V2 uv) const { return perspective(in, uv); }
+    template <typename Sampler>
+    Q_ALWAYS_INLINE V4 perspective(const Sampler &in, V2 uv) const
+    {
+        V2 q;
+        V4 outc = homography(in, uv, q);
+        if (pass.kind == Basic3D && outc.w > 0) {
+            if (pf(3, 0) > 0.5f) {
+                const float d = length((q - V2{pf(3, 2), pf(3, 3)}) * V2{aspect, 1});
+                const float s = pf(3, 1) * std::exp(-d * d / 0.08f) * outc.w;
+                outc = outc + V4{s, s, s, 0};
+            }
+            if (pf(4, 0) > 0.5f) {
+                const V2 inside = V2{std::min(q.x, 1 - q.x), std::min(q.y, 1 - q.y)} / V2{std::max(texel.x, 1e-6f), std::max(texel.y, 1e-6f)};
+                if (std::min(inside.x, inside.y) < 2)
+                    outc = {1, 1, 1, 1};
+            }
+        }
+        return outc;
+    }
+
     V4 run(V2 uv) const
     {
         const int kind = pass.kind;
+        if (kind == CornerPin || kind == Basic3D)
+            return perspective(uv); // reads nothing at uv itself
         const V2 P{uv.x * aspect, uv.y};
         const V4 here = src(uv);
         V4 outc = here;
 
-        if (kind == CornerPin || kind == Basic3D) {
-            V2 q;
-            outc = homography(uv, q);
-            if (kind == Basic3D && outc.w > 0) {
-                if (pf(3, 0) > 0.5f) {
-                    const float d = length((q - V2{pf(3, 2), pf(3, 3)}) * V2{aspect, 1});
-                    const float s = pf(3, 1) * std::exp(-d * d / 0.08f) * outc.w;
-                    outc = outc + V4{s, s, s, 0};
-                }
-                if (pf(4, 0) > 0.5f) {
-                    const V2 inside = V2{std::min(q.x, 1 - q.x), std::min(q.y, 1 - q.y)} / V2{std::max(texel.x, 1e-6f), std::max(texel.y, 1e-6f)};
-                    if (std::min(inside.x, inside.y) < 2)
-                        outc = {1, 1, 1, 1};
-                }
-            }
-        } else if (kind == Magnify) {
+        if (kind == Magnify) {
             const V2 c = pv(0);
             const V2 d{(uv.x - c.x) * aspect, uv.y - c.y};
             const float dist = pf(0, 3) > 0.5f ? std::max(std::abs(d.x), std::abs(d.y)) : length(d);
@@ -1797,67 +2095,185 @@ void readMask(const Effect &effect, double time, QSizeF layerSize, Pass::Mask *m
     }
 }
 
-void apply(QImage &image, const QVector<Pass> &passes)
+namespace {
+
+// apply() and applyPlain(). The fast way reads the layer's own bytes in the
+// first pass instead of a float copy, writes the last pass's pixels
+// straight to 8 bits, and draws Puppet's mesh only where it covers. Both
+// ways run the same per-pixel code, so they come out the same: only where
+// a float picture is kept between steps differs, and nothing is computed
+// across that step that a compiler could fuse differently.
+void run(QImage &image, const QVector<Pass> &passes, bool plain)
 {
     if (passes.isEmpty() || image.isNull())
         return;
-    Img current = toImg(image);
+    // Passes read floats and hand floats on (as the GPU's float targets
+    // do).
+    const bool argb = !plain && image.format() == QImage::Format_ARGB32_Premultiplied;
+    Img current = plain ? toImg(image) : byteImg(image);
+    current.reference = plain;
+    const int w = current.w, h = current.h;
     Img before; // what came into the pass before, for a pass that reads it
     for (int index = 0; index < passes.size(); ++index) {
         const Pass &pass = passes[index];
-        if (index + 1 < passes.size() && passes[index + 1].original)
-            before = current;
         Img overlay;
         QImage picture = pass.image;
         if (pass.input)
-            picture = Compositor::flatten(*pass.input, QSize(current.w, current.h));
-        if (!picture.isNull())
-            overlay = toImg(picture.scaled(current.w, current.h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
-        Img next;
-        next.w = current.w;
-        next.h = current.h;
-        next.px.resize(current.px.size());
-        static_assert(sizeof(V4) == 4 * sizeof(float), "an Img is RGBA floats");
+            picture = Compositor::flatten(*pass.input, QSize(w, h));
+        if (!picture.isNull()) {
+            overlay = toImg(picture.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+            overlay.reference = plain;
+        }
+        const bool modern = modernfx::isModernKind(pass.kind);
+        if (modern && current.bits)
+            current = toFloats(current); // it reads an array of floats
         const bool meshed = pass.kind == Puppet && pass.warp;
-        if (modernfx::isModernKind(pass.kind))
-            modernfx::run(pass, &current.px[0].x, current.w, current.h, picture.isNull() ? nullptr : &overlay.px[0].x, &next.px[0].x);
-        else if (meshed)
-            puppet::rasterize(&current.px[0].x, &next.px[0].x, current.w, current.h, *pass.warp);
-        const QImage cover = pass.channels.isEmpty() || modernfx::isModernKind(pass.kind)
-                                 ? QImage()
-                                 : channelCoverage(pass, QSize(current.w, current.h));
+        const QImage cover = pass.channels.isEmpty() || modern ? QImage() : channelCoverage(pass, QSize(w, h));
         const Runner runner{pass, current, picture.isNull() ? nullptr : &overlay, pass.p,
-                            float(current.w) / std::max(1, current.h), {1.0f / current.w, 1.0f / current.h},
-                            pass.original && !before.px.empty() ? &before : nullptr, &cover};
-        if (!modernfx::isModernKind(pass.kind) && !meshed)
-            parallelFor(current.h, qint64(current.w) * current.h, [&](int first, int last) {
-                for (int y = first; y < last; ++y)
-                    for (int x = 0; x < current.w; ++x)
-                        next.px[size_t(y) * current.w + x] = runner.run({(x + 0.5f) / current.w, (y + 0.5f) / current.h});
+                            float(w) / std::max(1, h), {1.0f / w, 1.0f / h},
+                            pass.original && !before.empty() ? &before : nullptr, &cover};
+        const V2 size{float(w), float(h)};
+        if (!plain && index + 1 == passes.size() && !modern && !pass.intermediate && pass.mask.shape <= 0) {
+            // The last pass writes 8 bits straight, in the layer's byte
+            // order (the compositor then draws it without converting),
+            // instead of a float picture that would then be converted.
+            QImage out(w, h, outputFormat(argb));
+            uchar *bits = out.bits();
+            const qsizetype stride = out.bytesPerLine();
+            // The picture's own bytes are read through a sampler made for
+            // their layout when this is the first pass, else the floats.
+            auto withSampler = [&](auto &&f) {
+                if (!current.bits)
+                    f(current);
+                else if (argb)
+                    f(ByteSampler<true>(current));
+                else
+                    f(ByteSampler<false>(current));
+            };
+            if (meshed) {
+                // What no triangle covers stays clear.
+                parallelFor(h, qint64(w) * h, [&](int first, int last) {
+                    std::memset(bits + first * stride, 0, size_t(last - first) * stride);
+                });
+                withSampler([&](const auto &in) {
+                    puppet::rasterize(w, h, *pass.warp, [&](int x, int y, float u, float v) {
+                        store(in.sample({u, v}), bits + y * stride + x * 4, argb);
+                    });
+                });
+            } else if (pass.kind == CornerPin || pass.kind == Basic3D) {
+                // A loop of their own, the sampler inlined into it (run()
+                // is too big to inline). Pixels go to a small buffer on the
+                // stack and then to the picture: byte stores straight into
+                // it could alias anything, so each would make the compiler
+                // read the pass's settings and the picture's size from
+                // memory again.
+                // Corner Pin, and Basic 3D without its highlight or
+                // wireframe, are their homography alone: four pixels at a
+                // time where the compiler has vectors.
+                [[maybe_unused]] const bool plainHomography = pass.kind == CornerPin || (pass.p[12] <= 0.5f && pass.p[16] <= 0.5f);
+                withSampler([&](const auto &in) {
+                    parallelFor(h, qint64(w) * h, [&](int first, int last) {
+                        constexpr int span = 256;
+                        alignas(16) uchar row[span * 4];
+                        for (int y = first; y < last; ++y)
+                            for (int x0 = 0; x0 < w; x0 += span) {
+                                const int n = std::min(span, w - x0);
+                                int i = 0;
+#ifdef LAYERFX_VECTORS
+                                if (plainHomography) {
+                                    const float uy = (y + 0.5f) / size.y;
+                                    for (; i + 4 <= n; i += 4)
+                                        runner.homography4(in, x0 + i, uy, row + i * 4, argb);
+                                }
+#endif
+                                for (; i < n; ++i)
+                                    store(runner.perspective(in, V2{x0 + i + 0.5f, y + 0.5f} / size), row + i * 4, argb);
+                                std::memcpy(bits + y * stride + x0 * 4, row, size_t(n) * 4);
+                            }
+                    });
+                });
+            } else {
+                parallelFor(h, qint64(w) * h, [&](int first, int last) {
+                    constexpr int span = 256;
+                    alignas(16) uchar row[span * 4];
+                    for (int y = first; y < last; ++y)
+                        for (int x0 = 0; x0 < w; x0 += span) {
+                            const int n = std::min(span, w - x0);
+                            for (int i = 0; i < n; ++i)
+                                store(runner.run(V2{x0 + i + 0.5f, y + 0.5f} / size), row + i * 4, argb);
+                            std::memcpy(bits + y * stride + x0 * 4, row, size_t(n) * 4);
+                        }
+                });
+            }
+            image = out;
+            return;
+        }
+        Img next = floats(w, h);
+        next.reference = plain;
+        static_assert(sizeof(V4) == 4 * sizeof(float), "an Img is RGBA floats");
+        if (modern) {
+            modernfx::run(pass, &current.px[0].x, w, h, picture.isNull() ? nullptr : &overlay.px[0].x, &next.px[0].x);
+        } else if (meshed) {
+            parallelFor(h, qint64(w) * h, [&](int first, int last) {
+                std::fill(next.px.begin() + ptrdiff_t(first) * w, next.px.begin() + ptrdiff_t(last) * w, V4{});
             });
+            auto draw = [&](int x, int y, float u, float v) { next.px[size_t(y) * w + x] = current.sample({u, v}); };
+            if (plain)
+                puppet::rasterize<false>(w, h, *pass.warp, draw);
+            else
+                puppet::rasterize(w, h, *pass.warp, draw);
+        } else {
+            parallelFor(h, qint64(w) * h, [&](int first, int last) {
+                for (int y = first; y < last; ++y)
+                    for (int x = 0; x < w; ++x)
+                        next.px[size_t(y) * w + x] = runner.run(V2{x + 0.5f, y + 0.5f} / size);
+            });
+        }
         if (pass.intermediate) {
             // The GPU keeps what passes between the two passes in 8 bits.
-            for (V4 &c : next.px)
-                c = {std::round(clampf(c.x, 0, 1) * 255) / 255, std::round(clampf(c.y, 0, 1) * 255) / 255,
-                     std::round(clampf(c.z, 0, 1) * 255) / 255, std::round(clampf(c.w, 0, 1) * 255) / 255};
+            parallelFor(h, qint64(w) * h, [&](int first, int last) {
+                for (size_t i = size_t(first) * w; i < size_t(last) * w; ++i) {
+                    V4 &c = next.px[i];
+                    c = {std::round(clampf(c.x, 0, 1) * 255) / 255, std::round(clampf(c.y, 0, 1) * 255) / 255,
+                         std::round(clampf(c.z, 0, 1) * 255) / 255, std::round(clampf(c.w, 0, 1) * 255) / 255};
+                }
+            });
         } else if (pass.mask.shape > 0) {
             // Only inside the mask: the pass mixed over what came in (or,
             // for a second pass, over what came into the first).
-            const Img &under = pass.original && !before.px.empty() ? before : current;
-            const QImage cover = maskCoverage(pass.mask, QSize(current.w, current.h));
-            for (int y = 0; y < current.h; ++y) {
-                const uchar *c = cover.constScanLine(y);
-                for (int x = 0; x < current.w; ++x) {
-                    const float t = c[x] / 255.0f;
-                    V4 &out = next.px[size_t(y) * current.w + x];
-                    const V4 &in = under.px[size_t(y) * current.w + x];
-                    out = {in.x + (out.x - in.x) * t, in.y + (out.y - in.y) * t, in.z + (out.z - in.z) * t, in.w + (out.w - in.w) * t};
+            const Img &under = pass.original && !before.empty() ? before : current;
+            const QImage cover = maskCoverage(pass.mask, QSize(w, h));
+            parallelFor(h, qint64(w) * h, [&](int first, int last) {
+                for (int y = first; y < last; ++y) {
+                    const uchar *c = cover.constScanLine(y);
+                    for (int x = 0; x < w; ++x) {
+                        const float t = c[x] / 255.0f;
+                        V4 &out = next.px[size_t(y) * w + x];
+                        const V4 in = under.at(x, y);
+                        out = {in.x + (out.x - in.x) * t, in.y + (out.y - in.y) * t, in.z + (out.z - in.z) * t, in.w + (out.w - in.w) * t};
+                    }
                 }
-            }
+            });
         }
+        // The pass after reads what came into this one too: it's kept
+        // (moved, not copied: 133 MB of floats at 4K).
+        if (index + 1 < passes.size() && passes[index + 1].original)
+            before = std::move(current);
         current = std::move(next);
     }
-    image = fromImg(current);
+    image = fromImg(current, argb);
+}
+
+}
+
+void apply(QImage &image, const QVector<Pass> &passes)
+{
+    run(image, passes, false);
+}
+
+void applyPlain(QImage &image, const QVector<Pass> &passes)
+{
+    run(image, passes, true);
 }
 
 Pass viewPass(double pan, double tilt, double fov, double aspect, int layout)
