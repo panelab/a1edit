@@ -1313,6 +1313,95 @@ int Timeline::makeSubsequence()
     return sub.id;
 }
 
+int Timeline::sequenceFromRanges(const QVariantList &ranges, const QString &name)
+{
+    SequenceEntry sub;
+    sub.id = m_nextSequence++;
+    sub.name = name.trimmed().isEmpty() ? activeName() + tr(" Paper Edit") : name.trimmed();
+    sub.state = TimelineState::makeDefault(0, 0);
+    for (const Track &track : m_state.tracks) {
+        Track fresh = track;
+        fresh.height = 0;
+        fresh.volumeAuto = Param();
+        fresh.panAuto = Param();
+        fresh.locked = false;
+        fresh.frozen.clear();
+        sub.state.tracks.append(fresh);
+    }
+    sub.state.setFormat(m_state.width, m_state.height, m_state.fpsNum, m_state.fpsDen);
+    sub.state.dropFrame = m_state.dropFrame;
+    sub.state.nextId = m_state.nextId;
+    sub.state.nextLink = m_state.nextLink;
+    // Each range in the order given: the sequence cut at its edges (on a
+    // copy, every track open), the pieces between laid end to end.
+    // The cutting copy holds only the clips under the range: the sequence
+    // without its clips, captions and markers, copied once.
+    TimelineState base = m_state;
+    base.clips.clear();
+    base.captions.clear();
+    base.markers.clear();
+    for (Track &track : base.tracks) {
+        track.locked = false;
+        track.frozen.clear();
+    }
+    qint64 cursor = 0;
+    for (const QVariant &v : ranges) {
+        const QVariantList r = v.toList();
+        const QVariantMap m = v.toMap();
+        const qint64 a = r.size() >= 2 ? r[0].toLongLong() : m.value("start").toLongLong();
+        const qint64 b = r.size() >= 2 ? r[1].toLongLong() : m.value("end").toLongLong();
+        if (b <= a)
+            continue;
+        TimelineState cut = base;
+        for (const Clip &clip : m_state.clips)
+            if (clip.start < b && clip.end() > a)
+                cut.clips.append(clip);
+        auto under = [&] {
+            QList<int> ids;
+            for (const Clip &clip : cut.clips)
+                if (clip.start < b && clip.end() > a)
+                    ids.append(clip.id);
+            return ids;
+        };
+        cut.split(under(), a);
+        cut.split(under(), b);
+        QHash<int, int> links;
+        for (const Clip &clip : std::as_const(cut.clips)) {
+            if (clip.start < a || clip.end() > b || clip.duration <= 0)
+                continue;
+            Clip copy = clip;
+            copy.id = sub.state.nextId++;
+            copy.start = cursor + clip.start - a;
+            copy.group = 0;
+            if (clip.link) {
+                auto it = links.find(clip.link);
+                if (it == links.end())
+                    it = links.insert(clip.link, sub.state.nextLink++);
+                copy.link = *it;
+            }
+            // No transition across a cut the paper edit made.
+            if (clip.start == a)
+                copy.transIn = 0;
+            if (clip.end() == b)
+                copy.transOut = 0;
+            sub.state.clips.append(copy);
+        }
+        cursor += b - a;
+    }
+    if (sub.state.clips.isEmpty()) {
+        emit message(tr("Nothing on the sequence under that selection."));
+        return 0;
+    }
+    std::sort(sub.state.clips.begin(), sub.state.clips.end(), [](const Clip &x, const Clip &y) {
+        return x.start != y.start ? x.start < y.start : x.track < y.track;
+    });
+    QVector<SequenceEntry> next = library();
+    next.append(sub);
+    editLibrary(tr("Create Sequence from Paper Edit"), next, m_active);
+    emit message(tr("Made %1").arg(sub.name));
+    return sub.id;
+}
+
 qint64 Timeline::reverseMatchFrame(const QString &path, qint64 sourceFrame) const
 {
     // The sequence frame showing that source frame: the targeted video

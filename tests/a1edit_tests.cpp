@@ -21777,6 +21777,78 @@ private slots:
 
     // Transcript speaker filter source, Delete Speaker, word replace and
     // export (TXT, CSV, SRT).
+    // Paper Edit's Create Sequence: picked stretches, in pick order, every
+    // track cut at their edges, into a new sequence; the source untouched.
+    void paperEditSequence()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        speechTimeline(timeline, "/nowhere/interview.wav", 300);
+        timeline.editWith("link", [](TimelineState &state) {
+            for (Clip &c : state.clips)
+                c.link = 7;
+        });
+        const int source = timeline.activeSequence();
+        const QVector<Clip> before = timeline.state().clips;
+        QCOMPARE(timeline.sequenceFromRanges({}), 0);
+        QCOMPARE(timeline.sequenceFromRanges({QVariant(QVariantList{500, 600})}), 0); // nothing there
+        const int made = timeline.sequenceFromRanges({QVariant(QVariantList{100, 150}), QVariantMap{{"start", 20}, {"end", 40}}}, "Rough");
+        QVERIFY(made > 0);
+        QCOMPARE(timeline.activeSequence(), source);
+        QCOMPARE(timeline.state().clips, before);
+        timeline.openSequence(made);
+        const TimelineState &cut = timeline.state();
+        QCOMPARE(cut.clips.size(), 4); // picture and sound, two picks each
+        QCOMPARE(cut.duration(), 70);
+        QSet<int> links;
+        for (const Clip &c : cut.clips) {
+            if (c.start == 0) {
+                QCOMPARE(c.duration, 50);
+                QCOMPARE(c.in, 100);
+            } else {
+                QCOMPARE(c.start, 50);
+                QCOMPARE(c.duration, 20);
+                QCOMPARE(c.in, 20);
+            }
+            QVERIFY(c.link != 0);
+            links.insert(c.link);
+        }
+        QCOMPARE(links.size(), 2); // each pick's picture and sound linked to each other
+        bool named = false;
+        for (const QVariant &v : timeline.sequences())
+            named = named || (v.toMap().value("id").toInt() == made && v.toMap().value("name").toString() == "Rough");
+        QVERIFY(named);
+        // 100 picks over 500 clips stay quick.
+        Timeline big;
+        big.setSequenceFormat(1920, 1080, 30, 1);
+        big.editWith("fill", [](TimelineState &state) {
+            for (int i = 0; i < 500; ++i) {
+                Clip clip;
+                clip.id = state.nextId++;
+                clip.path = "/nowhere/a.wav";
+                clip.video = false;
+                for (int t = 0; t < state.tracks.size(); ++t)
+                    if (!state.tracks[t].video) {
+                        clip.track = t;
+                        break;
+                    }
+                clip.start = i * 60;
+                clip.duration = 60;
+                clip.in = i;
+                state.clips.append(clip);
+            }
+        });
+        QVariantList picks;
+        for (int i = 0; i < 100; ++i)
+            picks.append(QVariant(QVariantList{i * 290 + 10, i * 290 + 100}));
+        QElapsedTimer clock;
+        clock.start();
+        QVERIFY(big.sequenceFromRanges(picks) > 0);
+        const qint64 us = clock.nsecsElapsed() / 1000;
+        qDebug() << "paper edit: 100 picks over 500 clips" << us << "us";
+        QVERIFY(us < 500000);
+    }
+
     // Censored words: single words, * prefixes and phrases, the audio clips
     // under them, and the list as a text file.
     void censoredWords()
