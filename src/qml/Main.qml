@@ -1915,6 +1915,8 @@ ApplicationWindow {
         function onMouseShortcut(id, sequence) { win.runShortcut(id, sequence) }
     }
     Binding { target: keymap; property: "mouseShortcutsEnabled"; value: !win.modalOpen && Ui.openMenus === 0 }
+    // Duplicate-frame stretches are worked out only while their markers show.
+    Binding { target: timeline; property: "duplicateMarkers"; value: prefs.timelineDuplicateFrames === true }
     // Momentary tools, as Premiere's: a tool's key held (longer than a tap)
     // gives that tool only while it's down; letting go brings the last tool
     // back. A tap switches for good.
