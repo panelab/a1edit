@@ -91,6 +91,7 @@ void AudioDecoder::seek(qint64 sample)
     m_floor = sample;
     m_positioned = false;
     m_inputDone = m_eof = false;
+    m_readErrors = 0;
 }
 
 bool AudioDecoder::setUpResampler(const AVFrame *frame)
@@ -320,11 +321,20 @@ bool AudioDecoder::decodeMore()
             return false;
         }
         result = av_read_frame(m_format, m_packet);
+        // Only the real end ends the input: EAGAIN (a growing or network
+        // file) and a passing I/O error leave it for the next read, which
+        // tries again (a few times, for errors), instead of silence to the
+        // end of the clip until a seek.
+        if (result == AVERROR(EAGAIN))
+            return false;
+        if (result < 0 && result != AVERROR_EOF && ++m_readErrors <= 16)
+            return false;
         if (result < 0) {
             avcodec_send_packet(m_codec, nullptr);
             m_inputDone = true;
             continue;
         }
+        m_readErrors = 0;
         if (m_packet->stream_index == m_stream)
             avcodec_send_packet(m_codec, m_packet);
         av_packet_unref(m_packet);

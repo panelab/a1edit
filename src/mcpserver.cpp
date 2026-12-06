@@ -1,5 +1,6 @@
 #include "mcpserver.h"
 #include <QElapsedTimer>
+#include <QUrl>
 
 #include "timeline.h"
 
@@ -66,8 +67,22 @@ void McpServer::handleText(const QByteArray &text, const Send &send)
         return;
     }
     if (doc.isArray()) {
-        for (const QJsonValue v : doc.array())
-            handle(v.toObject(), send);
+        // JSON-RPC: an empty batch, or a member that isn't an object, is an
+        // Invalid Request each (they were dropped without a reply).
+        if (doc.array().isEmpty()) {
+            send(error(QJsonValue::Null, -32600, "invalid request: empty batch"));
+            return;
+        }
+        for (const QJsonValue v : doc.array()) {
+            if (!v.isObject())
+                send(error(QJsonValue::Null, -32600, "invalid request: a batch member is not an object"));
+            else
+                handle(v.toObject(), send);
+        }
+        return;
+    }
+    if (!doc.isObject()) {
+        send(error(QJsonValue::Null, -32600, "invalid request"));
         return;
     }
     handle(doc.object(), send);
@@ -169,7 +184,10 @@ QJsonObject McpServer::callTool(const QJsonObject &params, const QJsonValue &id,
     const QJsonObject meta = params.value("_meta").toObject();
     const QJsonValue token = meta.value("progressToken");
     const QString key = idKey(id);
-    m_cancelled.remove(key);
+    // Cancelled while it waited its turn: not run at all (the cancel was
+    // erased here before, and the call went ahead).
+    if (m_cancelled.take(key))
+        return {{"error", QJsonObject{{"code", -32800}, {"message", "request cancelled"}}}};
     double lastSent = -1;
     QElapsedTimer sincePump;
     auto progress = [&](double value, const QString &text) {
@@ -338,7 +356,13 @@ void HttpTransport::read(QTcpSocket *socket)
             if (colon > 0)
                 headers.insert(lines[i].left(colon).trimmed().toLower(), lines[i].mid(colon + 1).trimmed());
         }
-        const qint64 length = headers.value("content-length", "0").toLongLong();
+        bool lengthOk = true;
+        const qint64 length = headers.value("content-length", "0").toLongLong(&lengthOk);
+        if (!lengthOk || length < 0) {
+            respond(socket, 400, "{\"error\":\"bad Content-Length\"}");
+            socket->disconnectFromHost();
+            return;
+        }
         if (length > 64 * 1024 * 1024) {
             respond(socket, 413, {});
             socket->disconnectFromHost();
@@ -352,8 +376,13 @@ void HttpTransport::read(QTcpSocket *socket)
 
         // DNS rebinding: a page in a browser could reach localhost; only
         // local origins (or none, from a program) get in.
+        // The host itself must be local: a prefix test let
+        // "http://localhost.attacker.com" through.
         const QByteArray origin = headers.value("origin");
-        if (!origin.isEmpty() && !origin.startsWith("http://localhost") && !origin.startsWith("http://127.0.0.1")) {
+        const QString originHost = QUrl(QString::fromUtf8(origin)).host();
+        const bool localOrigin = originHost == QLatin1String("localhost") || originHost == QLatin1String("127.0.0.1")
+                                 || originHost == QLatin1String("::1");
+        if (!origin.isEmpty() && !localOrigin) {
             respond(socket, 403, "{\"error\":\"origin not allowed\"}");
             continue;
         }
@@ -375,7 +404,12 @@ void HttpTransport::read(QTcpSocket *socket)
             respond(socket, 405, {}, "application/json", {{"Allow", "POST, DELETE"}});
             continue;
         }
-        const QJsonDocument doc = QJsonDocument::fromJson(body);
+        QJsonParseError parseError;
+        const QJsonDocument doc = QJsonDocument::fromJson(body, &parseError);
+        if (parseError.error != QJsonParseError::NoError) {
+            respond(socket, 400, QJsonDocument(McpServer::error(QJsonValue::Null, -32700, "parse error: " + parseError.errorString())).toJson(QJsonDocument::Compact));
+            continue;
+        }
         const QJsonArray messages = doc.isArray() ? doc.array() : QJsonArray{doc.object()};
         QSet<QString> pending;
         bool initialize = false, wantsProgress = false;

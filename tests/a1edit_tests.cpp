@@ -4551,6 +4551,28 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(cues[2].text, QString("Third"));
     }
 
+    // Audit B: SRT keeps "<" text and decodes &amp; last; TTML times count
+    // from the enclosing div, and the frame-rate multiplier applies in any
+    // attribute order.
+    void captionImportTextAndTtmlOffsets()
+    {
+        const QByteArray srt = "1\n00:00:01,000 --> 00:00:02,000\nif a < b and c > d\n\n"
+                               "2\n00:00:03,000 --> 00:00:04,000\n<i>Tom &amp;lt; Jerry</i> {\\an8}\n";
+        const QVector<captionexport::Cue> cues = captionimport::read(srt, "srt");
+        QCOMPARE(cues.size(), 2);
+        QCOMPARE(cues[0].text, QString("if a < b and c > d"));
+        QCOMPARE(cues[1].text.trimmed(), QString("Tom &lt; Jerry"));
+        const QByteArray ttml = "<?xml version=\"1.0\"?><tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:ttp=\"http://www.w3.org/ns/ttml#parameter\" "
+                                "ttp:frameRateMultiplier=\"1000 1001\" ttp:frameRate=\"30\"><body><div begin=\"10s\">"
+                                "<p begin=\"1s\" end=\"2s\">Late</p><p begin=\"00:00:00:30\" end=\"00:00:02:00\">Frames</p></div></body></tt>";
+        const QVector<captionexport::Cue> timed = captionimport::read(ttml, "xml");
+        QCOMPARE(timed.size(), 2);
+        QCOMPARE(timed[0].start, 11.0);
+        QCOMPARE(timed[0].end, 12.0);
+        // 30 frames at 29.97 is 1.001 s, after the div's 10 s.
+        QVERIFY(std::abs(timed[1].start - 11.001) < 1e-6);
+    }
+
     void captionImportFormats()
     {
         const QVector<captionexport::Cue> cues{{1.0, 3.5, "Hello there"},

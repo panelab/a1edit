@@ -145,6 +145,7 @@ private:
     static QString findVadModel(const QString &engine, const QString &model);
     static QVector<silence::Range> gateFile(const QString &wav);
     static void writeStoreFile(const QString &store, const QString &path, const QString &engineName, const QVariantList &segments);
+    bool m_cancelling = false; // cancelAll() is killing the process
     quint64 m_jobSerial = 0; // bumps per job and on cancel; late worker results check it
     bool loadStore(const QString &path) const;
     QString storePath(const QString &path) const;

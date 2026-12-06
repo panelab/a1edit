@@ -377,6 +377,27 @@ void reverse(Buffer &b)
 
 namespace {
 
+// A Hann window of n points, made once per size (the analyses below worked
+// out the cosine for every sample of every frame).
+const std::vector<double> &hannTable(int n, bool centred)
+{
+    thread_local std::vector<double> table;
+    thread_local int size = 0;
+    thread_local bool half = false;
+    if (size != n || half != centred) {
+        table.resize(size_t(n));
+        for (int k = 0; k < n; ++k)
+            table[size_t(k)] = 0.5 - 0.5 * std::cos(2 * M_PI * (k + (centred ? 0.5 : 0.0)) / n);
+        size = n;
+        half = centred;
+    }
+    return table;
+}
+
+} // namespace
+
+namespace {
+
 // Average power per bin (size/2 + 1) of a stereo buffer's mid, over frames
 // louder than -60 dBFS RMS (Hann, half overlap); empty when none are.
 std::vector<double> averageSpectrum(const Buffer &b, int size)
@@ -387,12 +408,13 @@ std::vector<double> averageSpectrum(const Buffer &b, int size)
     std::vector<std::complex<float>> data(static_cast<size_t>(size));
     std::vector<double> power(size_t(size / 2 + 1), 0.0);
     int used = 0;
+    const std::vector<double> &hann = hannTable(size, true);
     for (int64_t at = 0; at + size <= n; at += size / 2) {
         double energy = 0;
         for (int i = 0; i < size; ++i) {
             const float m = 0.5f * (b[size_t(at + i) * 2] + b[size_t(at + i) * 2 + 1]);
             energy += double(m) * m;
-            data[size_t(i)] = {m * float(0.5 - 0.5 * std::cos(2 * M_PI * (i + 0.5) / size)), 0.0f};
+            data[size_t(i)] = {m * float(hann[size_t(i)]), 0.0f};
         }
         if (energy / size < 1e-6) // under -60 dBFS RMS: silence, not tone
             continue;
@@ -1157,9 +1179,10 @@ double spectralCentroid(const Buffer &b, int rate)
     fft.setup(n);
     std::vector<std::complex<float>> frame(static_cast<size_t>(n));
     double weighted = 0, total = 0;
+    const std::vector<double> &hann = hannTable(int(n), false);
     for (int64_t at = 0; at + n <= frames(b); at += n) {
         for (int k = 0; k < n; ++k) {
-            const double w = 0.5 - 0.5 * std::cos(2 * M_PI * k / n);
+            const double w = hann[size_t(k)];
             frame[size_t(k)] = {float(0.5 * (b[size_t(at + k) * 2] + b[size_t(at + k) * 2 + 1]) * w), 0.0f};
         }
         fft.forward(frame.data());
@@ -1182,9 +1205,10 @@ double estimateBpm(const Buffer &b, int rate)
     std::vector<std::complex<float>> frame(static_cast<size_t>(n));
     std::vector<float> last(static_cast<size_t>(n / 2 + 1), 0.0f);
     std::vector<double> flux;
+    const std::vector<double> &hann = hannTable(int(n), false);
     for (int64_t at = 0; at + n <= frames(b); at += hop) {
         for (int k = 0; k < n; ++k) {
-            const double w = 0.5 - 0.5 * std::cos(2 * M_PI * k / n);
+            const double w = hann[size_t(k)];
             frame[size_t(k)] = {float(0.5 * (b[size_t(at + k) * 2] + b[size_t(at + k) * 2 + 1]) * w), 0.0f};
         }
         fft.forward(frame.data());
@@ -1789,9 +1813,10 @@ Buffer roomTone(const Buffer &source, int rate, int64_t count, bool matchLevel, 
                 if (matchLevel)
                     rms[c] = std::sqrt(sum / double(second));
                 int frames = 0;
+                const std::vector<double> &hann = hannTable(int(n), false);
                 for (int64_t at = best; at + n <= best + second; at += half, ++frames) {
                     for (int k = 0; k < n; ++k) {
-                        const double w = 0.5 - 0.5 * std::cos(2 * M_PI * k / n);
+                        const double w = hann[size_t(k)];
                         frame[size_t(k)] = {float(source[size_t(at + k) * 2 + size_t(c)] * w), 0.0f};
                     }
                     fft.forward(frame.data());

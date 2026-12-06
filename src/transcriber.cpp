@@ -1,4 +1,5 @@
 #include "transcriber.h"
+#include <QtEndian>
 #include <QSet>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QCoreApplication>
@@ -99,6 +100,10 @@ Transcriber::Transcriber(Timeline *timeline, QObject *parent)
     }
     m_process.setProcessChannelMode(QProcess::SeparateChannels);
     connect(&m_process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        // Killed by Cancel: not a failure (it would land in m_failed, never
+        // tried again, with a "Couldn't transcribe" message).
+        if (m_cancelling)
+            return;
         const bool ok = code == 0 && status == QProcess::NormalExit;
         const QString error = QString::fromLocal8Bit(m_process.readAllStandardError()).trimmed().section('\n', -1);
         if (m_step == 1) {
@@ -408,8 +413,10 @@ void Transcriber::cancelAll()
     ++m_jobSerial; // whatever a worker is still doing for the job is dropped
     m_queue.clear();
     if (m_process.state() != QProcess::NotRunning) {
+        m_cancelling = true;
         m_process.kill();
         m_process.waitForFinished(2000);
+        m_cancelling = false;
     }
     m_current.clear();
     m_jobOptions.clear();
@@ -521,7 +528,17 @@ QVector<silence::Range> Transcriber::gateFile(const QString &wav)
         return {};
     const QByteArray bytes = file.readAll();
     file.close();
-    const qsizetype dataAt = bytes.indexOf("data");
+    // Walk the RIFF chunks to "data": a LIST/INFO chunk ffmpeg copies the
+    // source's tags into can hold the word "data" itself.
+    qsizetype dataAt = -1;
+    for (qsizetype at = 12; at + 8 <= bytes.size();) {
+        const quint32 size = qFromLittleEndian<quint32>(bytes.constData() + at + 4);
+        if (bytes.mid(at, 4) == "data") {
+            dataAt = at;
+            break;
+        }
+        at += 8 + qsizetype(size) + (size & 1);
+    }
     if (dataAt < 0 || bytes.size() < dataAt + 8)
         return {};
     const qsizetype start = dataAt + 8;
@@ -593,7 +610,7 @@ void Transcriber::launchEngine()
     if (isCpp()) {
         // Full JSON: each token's time, for word-level editing.
         args << "-m" << model() << "-f" << wav << "-ojf" << "-of" << m_work->filePath("out") << "-pp"
-             << "-l" << (autoLanguage ? QStringLiteral("auto") : language)
+             << "-l" << (autoLanguage || language.trimmed().isEmpty() ? QStringLiteral("auto") : language)
              << "-t" << QString::number(qBound(1, QThread::idealThreadCount() - 1, 8));
         // Speaker turns need a tinydiarize model.
         if (speakers && model().contains("tdrz"))
@@ -1090,7 +1107,8 @@ int Transcriber::createCaptionsWith(const QVariantMap &options)
                 QString text = pieces[i];
                 // Double lines: break near the middle.
                 if (linesPer == 2 && !singleWord && text.size() > maxChars) {
-                    int cut = text.lastIndexOf(' ', text.size() / 2 + 4);
+                    // Near the middle, the first line never longer than a row.
+                    int cut = text.lastIndexOf(' ', std::min<qsizetype>(text.size() / 2 + 4, maxChars));
                     if (cut <= 0)
                         cut = text.indexOf(' ', text.size() / 2);
                     if (cut > 0)

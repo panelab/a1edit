@@ -92,6 +92,7 @@ private:
     qint64 m_floor = 0;     // nothing before this exists without a seek
     bool m_positioned = false;
     bool m_inputDone = false;
+    int m_readErrors = 0; // failed packet reads in a row (EOF aside)
     bool m_eof = false;
     int m_failures = 0;
 };

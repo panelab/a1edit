@@ -27,7 +27,11 @@ QVector<Cue> textCues(const QByteArray &data)
 {
     static const QRegularExpression timing(
         "(?:(\\d+):)?(\\d{1,2}):(\\d{1,2})[,.](\\d{1,3})\\s*-->\\s*(?:(\\d+):)?(\\d{1,2}):(\\d{1,2})[,.](\\d{1,3})");
-    static const QRegularExpression tags("<[^>]*>");
+    // Only the tags SubRip and WebVTT use (and WebVTT timestamps, ASS-style
+    // {\an8}): SRT has no escaping, so "a < b and c > d" is text.
+    static const QRegularExpression tags(
+        "</?(?:i|b|u|s|font|c|v|lang|ruby|rt)(?:[\\s.][^>]*)?>|<\\d+:\\d{2}(?::\\d{2})?[.,]\\d+>|\\{\\\\an?\\d+\\}",
+        QRegularExpression::CaseInsensitiveOption);
     auto seconds = [](const QRegularExpressionMatch &m, int first) {
         return m.captured(first).toDouble() * 3600 + m.captured(first + 1).toDouble() * 60 + m.captured(first + 2).toDouble()
              + m.captured(first + 3).leftJustified(3, '0').left(3).toDouble() / 1000;
@@ -55,7 +59,8 @@ QVector<Cue> textCues(const QByteArray &data)
                 --end;
             QString body = lines.mid(at[k] + 1, end - at[k] - 1).join('\n');
             body.remove(tags);
-            body.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ");
+            // &amp; last, so a written "&amp;lt;" stays "&lt;".
+            body.replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").replace("&amp;", "&");
             cues.append({seconds(m, 1), seconds(m, 5), body});
         }
     }
@@ -93,6 +98,7 @@ QVector<Cue> ttml(const QByteArray &data)
     double frameRate = 30, tickRate = 1;
     QVector<Cue> cues;
     Cue current;
+    QVector<double> offsets; // begin offsets of the open elements around <p>
     int depth = 0; // inside a <p>
     while (!xml.atEnd()) {
         xml.readNext();
@@ -100,32 +106,47 @@ QVector<Cue> ttml(const QByteArray &data)
             const QString name = xml.name().toString();
             const QXmlStreamAttributes attributes = xml.attributes();
             if (name == "tt") {
+                // Rate and multiplier read first and combined after, in
+                // whatever order the attributes come.
+                double multiplier = 1;
                 for (const QXmlStreamAttribute &a : attributes) {
                     if (a.name() == QLatin1String("frameRate"))
                         frameRate = qMax(1.0, a.value().toDouble());
                     else if (a.name() == QLatin1String("frameRateMultiplier")) {
                         const QStringList parts = a.value().toString().split(' ', Qt::SkipEmptyParts);
-                        if (parts.size() == 2 && parts[1].toDouble() > 0)
-                            frameRate *= parts[0].toDouble() / parts[1].toDouble();
+                        if (parts.size() == 2 && parts[1].toDouble() > 0 && parts[0].toDouble() > 0)
+                            multiplier = parts[0].toDouble() / parts[1].toDouble();
                     } else if (a.name() == QLatin1String("tickRate"))
                         tickRate = qMax(1.0, a.value().toDouble());
                 }
-            } else if (name == "p" && depth == 0) {
+                frameRate *= multiplier;
+            }
+            if (name == "p" && depth == 0) {
                 bool okBegin = false, okEnd = false, okDur = false;
                 current = {};
-                current.start = ttmlTime(attributes.value("begin").toString(), frameRate, tickRate, &okBegin);
-                current.end = ttmlTime(attributes.value("end").toString(), frameRate, tickRate, &okEnd);
+                // Times count from the enclosing body/div's begin.
+                const double base = offsets.isEmpty() ? 0.0 : offsets.last();
+                current.start = base + ttmlTime(attributes.value("begin").toString(), frameRate, tickRate, &okBegin);
+                current.end = base + ttmlTime(attributes.value("end").toString(), frameRate, tickRate, &okEnd);
                 const double dur = ttmlTime(attributes.value("dur").toString(), frameRate, tickRate, &okDur);
                 if (!okEnd && okDur)
                     current.end = current.start + dur;
                 if (!okBegin)
                     current.end = -1; // dropped
                 depth = 1;
+            } else if (depth == 0) {
+                // An element around the paragraphs: its begin adds to theirs.
+                bool ok = false;
+                const double begin = ttmlTime(attributes.value("begin").toString(), frameRate, tickRate, &ok);
+                offsets.append((offsets.isEmpty() ? 0.0 : offsets.last()) + (ok ? begin : 0.0));
             } else if (depth > 0) {
                 if (name == "br")
                     current.text += '\n';
                 ++depth;
             }
+        } else if (xml.isEndElement() && depth == 0) {
+            if (!offsets.isEmpty())
+                offsets.removeLast();
         } else if (xml.isEndElement() && depth > 0) {
             if (--depth == 0)
                 cues.append(current);
@@ -267,6 +288,19 @@ QVector<Cue> stl(const QByteArray &data)
     static const QHash<quint8, ushort> marks{{0xc1, 0x300}, {0xc2, 0x301}, {0xc3, 0x302}, {0xc4, 0x303}, {0xc5, 0x304},
                                              {0xc6, 0x306}, {0xc7, 0x307}, {0xc8, 0x308}, {0xca, 0x30a}, {0xcb, 0x327},
                                              {0xcd, 0x30b}, {0xce, 0x328}, {0xcf, 0x30c}};
+    // ISO 6937's letters and signs in the upper half (æ ø ß œ Ł ♪ …),
+    // which were dropped: "Straße" read as "Strae".
+    static const QHash<quint8, ushort> upper{
+        {0xa0, 0xa0}, {0xa1, 0xa1}, {0xa2, 0xa2}, {0xa3, 0xa3}, {0xa5, 0xa5}, {0xa7, 0xa7}, {0xa8, 0xa4}, {0xa9, 0x2018},
+        {0xaa, 0x201c}, {0xab, 0xab}, {0xac, 0x2190}, {0xad, 0x2191}, {0xae, 0x2192}, {0xaf, 0x2193}, {0xb0, 0xb0},
+        {0xb1, 0xb1}, {0xb2, 0xb2}, {0xb3, 0xb3}, {0xb4, 0xd7}, {0xb5, 0xb5}, {0xb6, 0xb6}, {0xb7, 0xb7}, {0xb8, 0xf7},
+        {0xb9, 0x2019}, {0xba, 0x201d}, {0xbb, 0xbb}, {0xbc, 0xbc}, {0xbd, 0xbd}, {0xbe, 0xbe}, {0xbf, 0xbf},
+        {0xd0, 0x2015}, {0xd1, 0xb9}, {0xd2, 0xae}, {0xd3, 0xa9}, {0xd4, 0x2122}, {0xd5, 0x266a}, {0xd6, 0xac}, {0xd7, 0xa6},
+        {0xdc, 0x215b}, {0xdd, 0x215c}, {0xde, 0x215d}, {0xdf, 0x215e}, {0xe0, 0x2126}, {0xe1, 0xc6}, {0xe2, 0x110},
+        {0xe3, 0xaa}, {0xe4, 0x126}, {0xe6, 0x132}, {0xe7, 0x13f}, {0xe8, 0x141}, {0xe9, 0xd8}, {0xea, 0x152}, {0xeb, 0xba},
+        {0xec, 0xde}, {0xed, 0x166}, {0xee, 0x14a}, {0xef, 0x149}, {0xf0, 0x138}, {0xf1, 0xe6}, {0xf2, 0x111}, {0xf3, 0xf0},
+        {0xf4, 0x127}, {0xf5, 0x131}, {0xf6, 0x133}, {0xf7, 0x140}, {0xf8, 0x142}, {0xf9, 0xf8}, {0xfa, 0x153}, {0xfb, 0xdf},
+        {0xfc, 0xfe}, {0xfd, 0x167}, {0xfe, 0x14b}};
     QVector<Cue> cues;
     int lastNumber = -1;
     for (qsizetype offset = 1024; offset + 128 <= data.size(); offset += 128) {
@@ -286,8 +320,8 @@ QVector<Cue> stl(const QByteArray &data)
                     text += '\n';
             } else if (marks.contains(c)) {
                 pendingMark = marks.value(c);
-            } else if (c >= 0x20 && c < 0x7f) {
-                QString ch = QString(QChar(c));
+            } else if ((c >= 0x20 && c < 0x7f) || upper.contains(c)) {
+                QString ch = QString(QChar(c < 0x7f ? ushort(c) : upper.value(c)));
                 if (pendingMark)
                     ch = (ch + QChar(pendingMark)).normalized(QString::NormalizationForm_C);
                 pendingMark = 0;

@@ -526,10 +526,16 @@ QVariantList Timeline::restoreCaptionsFromGraphics(const QVariantList &ids)
             const int keepTrack = state.activeCaptionTrack;
             if (from.contains("track") && from.value("track").toInt() < state.captionTracks.size())
                 state.activeCaptionTrack = from.value("track").toInt();
-            const int id = state.addCaption(clip.start, clip.duration, text);
-            for (Caption &c : state.captions)
-                if (c.id == id)
-                    c.style = from.value("style").toInt();
+            // Put in as it was, beside what is there: addCaption trims the
+            // captions it overlaps and deletes those starting inside it.
+            state.ensureCaptionTrack();
+            int id = 1;
+            for (const Caption &c : state.captions)
+                id = qMax(id, c.id + 1);
+            Caption caption{id, qMax<qint64>(0, clip.start), qMax<qint64>(1, clip.duration), text.left(2000), state.activeCaptionTrack};
+            caption.style = from.value("style").toInt();
+            state.captions.append(caption);
+            std::sort(state.captions.begin(), state.captions.end(), [](const Caption &a, const Caption &b) { return a.start < b.start; });
             state.activeCaptionTrack = keepTrack;
             made.append(id);
             gone.append(clip.id);
@@ -625,7 +631,11 @@ int Timeline::mergeCaptions(const QVariantList &ids)
     for (const Caption &c : picked)
         if (!c.text.trimmed().isEmpty())
             texts.append(c.text.trimmed());
-    const qint64 start = picked.first().start, end = picked.last().end();
+    // The latest end among them: a long caption can outlast the next one.
+    const qint64 start = picked.first().start;
+    qint64 end = start;
+    for (const Caption &c : picked)
+        end = std::max(end, c.end());
     QSet<int> gone;
     for (const Caption &c : picked)
         if (c.id != keep)
