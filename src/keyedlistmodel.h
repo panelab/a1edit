@@ -49,7 +49,11 @@ public:
     struct Row {
         QString key;
         QJSValue value;
-        QVariant variant; // what the row holds, compared to tell a change
+        // What the row holds, compared to tell a change. Filled only when a
+        // kept row's value isn't the very same JS object, so a rebuild
+        // that reuses its objects compares nothing deeply.
+        QVariant variant;
+        bool converted = false;
     };
     void apply(QVector<Row> next);
 
@@ -60,6 +64,8 @@ signals:
 
 private:
     QString keyOf(const QJSValue &value) const;
+    static bool sameValue(Row &a, Row &b);
+    void reset(QVector<Row> next);
 
     QJSValue m_values;
     QStringList m_keyPath;
