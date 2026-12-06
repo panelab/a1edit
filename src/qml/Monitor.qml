@@ -3006,6 +3006,43 @@ Item {
                 Timer { id: flushTimer; interval: 16; onTriggered: liveEdit.flush() }
             }
 
+            // Align and Transform over the picture while a graphic is
+            // selected: the same buttons as Essential Graphics' and
+            // Properties', which a layout without those panels hid.
+            Rectangle {
+                id: alignBar
+                objectName: "monitorAlignBar"
+                readonly property var graphics: Ui.panelItems ? Ui.panelItems.graphics : null
+                visible: !monitor.isSource && !program.playing && graphics !== null && graphics !== undefined
+                         && graphics.graphicId !== 0 && timeline.selection.indexOf(graphics.graphicId) >= 0
+                anchors.horizontalCenter: view.horizontalCenter
+                anchors.top: view.top
+                anchors.topMargin: 8
+                z: 21
+                width: alignRow.implicitWidth + 10
+                height: 30
+                radius: 7
+                color: Qt.rgba(0.11, 0.11, 0.11, 0.88)
+                border.color: Style.border
+                Row {
+                    id: alignRow
+                    anchors.centerIn: parent
+                    spacing: 1
+                    Repeater {
+                        model: [{ how: "left", tip: qsTr("Align Left") }, { how: "hcenter", tip: qsTr("Align Center Horizontally") },
+                                { how: "right", tip: qsTr("Align Right") }, { how: "top", tip: qsTr("Align Top") },
+                                { how: "vcenter", tip: qsTr("Align Center Vertically") }, { how: "bottom", tip: qsTr("Align Bottom") }]
+                        AlignButton {
+                            required property var modelData
+                            objectName: "monitorAlign_" + modelData.how
+                            how: modelData.how
+                            tip: modelData.tip
+                            onClicked: alignBar.graphics.align(modelData.how)
+                        }
+                    }
+                }
+            }
+
             // The Motion panel's Motion Sketch and Anchor Point tool
             // (MotionMonitorTools.qml), over the frame while one is on.
             Loader {
