@@ -354,7 +354,7 @@ Premiere 27.0's Color Mode, which replaced the Lumetri panel workflow: the Clip 
 - [x] 263. Move operations to a different level
 - [x] 264. Delete operations
 - [~] 265. Only Clip operations can be keyframed, masked and tracked — partial: moving or pasting to the Custom Group or Sequence level drops masks and keyframes; the mask tools still draw on Sequence-level operations (older projects use that)
-- [ ] 266. Edit-mode Properties Color section drives the first Clip Adjust operation; deleting it hands control to the next one
+- [x] 266. Edit-mode Properties Color section drives the first Clip Adjust operation; deleting it hands control to the next one
 - [x] 267. Color Controls options: Show Labels on or off
 - [x] 268. Layout: Automatically Choose Layout, Wrapping panel (tall), Centered panel (wide)
 - [x] 269. Color Control Options: link horizontal and vertical sensitivity
