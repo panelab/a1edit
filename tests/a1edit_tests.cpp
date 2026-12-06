@@ -526,8 +526,10 @@ private slots:
             QCOMPARE(reopenedPool.info(pattern)->durationUs, qint64(160000));
             // Project Manager collects every still of the run.
             project.collectFiles(dir.filePath("collected"));
-            QVERIFY(QFileInfo::exists(dir.filePath("collected/Media/shot_0001.png")));
-            QVERIFY(QFileInfo::exists(dir.filePath("collected/Media/shot_0004.png")));
+            // ...into a folder of its own (named after the run's folder).
+            const QString runFolder = "collected/Media/" + QFileInfo(QFileInfo(pattern).absolutePath()).fileName() + "/";
+            QVERIFY(QFileInfo::exists(dir.filePath(runFolder + "shot_0001.png")));
+            QVERIFY(QFileInfo::exists(dir.filePath(runFolder + "shot_0004.png")));
         }
 
         // Relinking to a still of a moved run takes the run.

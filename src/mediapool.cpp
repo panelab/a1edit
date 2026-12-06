@@ -782,6 +782,18 @@ bool MediaPool::relinkProbed(const QString &from, const MediaInfo &info)
     const int row = rowOf(from);
     if (row < 0 || !info.valid)
         return false;
+    // Relinked to a file the pool already has: the two rows become one (two
+    // rows with one path can't be told apart). The existing row stays; this
+    // one's subclips, bin and label go to it where it has none.
+    if (const int other = from != info.path ? rowOf(info.path) : -1; other >= 0 && other != row) {
+        if (m_binOf.contains(from) && !m_binOf.contains(info.path))
+            m_binOf.insert(info.path, m_binOf.value(from));
+        if (m_labelOf.contains(from) && !m_labelOf.contains(info.path))
+            m_labelOf.insert(info.path, m_labelOf.value(from));
+        repointSubclips(from, info.path);
+        remove(from);
+        return true;
+    }
     m_items[row].info = info;
     if (from != info.path) {
         m_rowsIndexed = false;
@@ -855,6 +867,22 @@ void MediaPool::movePathState(const QString &from, const QString &to)
     for (Subclip &subclip : m_subclips)
         if (subclip.path == from)
             subclip.path = to;
+}
+
+int MediaPool::repointSubclips(const QString &from, const QString &to)
+{
+    int count = 0;
+    for (Subclip &subclip : m_subclips)
+        if (subclip.path == from) {
+            subclip.path = to;
+            ++count;
+        }
+    if (count) {
+        emit organizationChanged();
+        emit edited();
+        bump();
+    }
+    return count;
 }
 
 void MediaPool::setMarks(const QString &path, qint64 inUs, qint64 outUs)
@@ -1249,6 +1277,11 @@ bool MediaPool::removeSubclip(const QString &key)
         return false;
     m_binOf.remove(key);
     m_labelOf.remove(key);
+    // Ids are reused (max + 1): a later subclip mustn't inherit this one's
+    // hidden flag, freeform position or markers.
+    m_hidden.remove(key);
+    m_freeform.remove(key);
+    m_markers.remove(key);
     emit organizationChanged();
     emit edited();
     bump();
@@ -1608,11 +1641,22 @@ void MediaPool::setOrganization(const QJsonObject &json)
         if (it.value().toInt(-1) >= 0)
             m_labelOf.insert(it.key(), it.value().toInt());
     m_subclips.clear();
+    // A repeated id (a hand merge, a team merge's "keep both") is renumbered
+    // past the highest, so each subclip keeps an address of its own.
+    QSet<int> subclipIds;
+    int topId = 0;
+    for (const QJsonValue value : json.value("subclips").toArray())
+        topId = std::max(topId, value.toObject().value("id").toInt());
     for (const QJsonValue value : json.value("subclips").toArray()) {
         const QJsonObject o = value.toObject();
-        if (o.value("id").toInt() > 0 && !o.value("path").toString().isEmpty())
-            m_subclips.append({o.value("id").toInt(), o.value("name").toString(), o.value("path").toString(),
-                               qint64(o.value("in").toDouble()), qint64(o.value("out").toDouble())});
+        int id = o.value("id").toInt();
+        if (id <= 0 || o.value("path").toString().isEmpty())
+            continue;
+        if (subclipIds.contains(id))
+            id = ++topId;
+        subclipIds.insert(id);
+        m_subclips.append({id, o.value("name").toString(), o.value("path").toString(), qint64(o.value("in").toDouble()),
+                           qint64(o.value("out").toDouble())});
     }
     m_forcedOffline.clear();
     for (const QJsonValue value : json.value("offline").toArray())

@@ -185,6 +185,8 @@ public:
     Q_INVOKABLE bool renameSubclip(const QString &key, const QString &name);
     // Clip > Edit Subclip: new start and end inside the file.
     Q_INVOKABLE bool setSubclipRange(const QString &key, qint64 inUs, qint64 outUs);
+    // Subclips of `from` now cut from `to` (Consolidate Duplicates).
+    int repointSubclips(const QString &from, const QString &to);
     // Make Offline: the file is left alone but the project stops using it
     // until it's linked again.
     Q_INVOKABLE void makeOffline(const QStringList &paths);
