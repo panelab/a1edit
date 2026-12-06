@@ -740,7 +740,7 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 *Source: Adobe "Create linked and track styles", "Check spelling", "Use color fonts", "Create source graphics", "Create credit rolls"*
 
 - [x] 577. **Style usage indicators**: how many graphics or caption tracks use a style — *(A1Edit: Essential Graphics shows how many layers use the linked style (◆ N, tooltip with graphics count); caption style entries show tracks and captions using each)*
-- [~] 578. Usage indicator jumps to the first graphic or caption track using the style — *(A1Edit: clicking the graphics indicator selects the first graphic using the style and moves the playhead there; caption styles show their counts but don't jump yet)*
+- [x] 578. Usage indicator jumps to the first graphic or caption track using the style — *(A1Edit: graphics: the indicator selects the first graphic using the style and moves the playhead there; captions: the Track Style row's indicator goes to the first caption showing the style, making its track active and picking it)*
 - [x] 579. Style dropdown entries list sequence, track, timecode and layer count — *(A1Edit: Text style dropdown entries read sequence, track, timecode of the first graphic and layer count; the box itself shows just the name)*
 - [x] 580. Save a style to **Local Styles** for use in other projects — *(A1Edit: Essential Graphics style dropdown > Save Style to Local Styles: kept with the user's presets, listed in every project's dropdown; picking one brings it in (the same project style when its look matches, else numbered) and links the layer)*
 - [ ] 581. Save a style to the project as a Project panel item

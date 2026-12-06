@@ -1,0 +1,51 @@
+[
+ {
+  "wait": 800
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard = { find: function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible !== false) return o; for (const c of Array.from(o.children || [])) { const r = f(c, n); if (r) return r } return null } }; C.hello = timeline.addCaption(0, 60, 'Hello'); timeline.addCaptionTrack('French'); C.french = timeline.activeCaptionTrack; C.late = timeline.addCaption(300, 60, 'Plus tard'); C.early = timeline.addCaption(120, 60, 'Bonjour'); C.style = timeline.newCaptionStyle('Yellow', { color: '#ffff00' }); timeline.setCaptionTrackStyle(C.french, C.style); timeline.setCaptionsStyle([C.hello], C.style); Ui.showPanel('text'); true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "(() => { const s = timeline.captionStyles.find(s => s.name === 'Yellow'); return s.trackUses === 1 && s.captionUses === 1 && s.firstCaption === Ui.transitionClipboard.hello && s.firstCaptionStart === 0 })()",
+  "note": "the style knows the first caption showing it (its own use counts)"
+ },
+ {
+  "eval": "timeline.setCaptionsStyle([Ui.transitionClipboard.hello], 0); true"
+ },
+ {
+  "check": "(() => { const s = timeline.captionStyles.find(s => s.name === 'Yellow'); return s.firstCaption === Ui.transitionClipboard.early && s.firstCaptionTrack === Ui.transitionClipboard.french })()",
+  "note": "else the earliest caption on a track using it"
+ },
+ {
+  "eval": "timeline.setActiveCaptionTrack(Ui.transitionClipboard.french); Ui.selectedCaption = 0; program.seek(500); textPanel.forceLayout ? textPanel.forceLayout() : 0; true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "const all = function f(o, n) { if (!o) return null; if (o.objectName === n) return o; for (const c of Array.from(o.children || [])) { const r = f(c, n); if (r) return r } return null }; const u = all(textPanel, 'captionStyleUsage'); u.parent.parent.expanded = true; Ui.transitionClipboard.u = u; true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "const u = Ui.transitionClipboard.u; Ui.transitionClipboard.found = u.visible && u.text.indexOf('1') >= 0; u.jump(); true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "Ui.transitionClipboard.found",
+  "note": "the Track Style row shows a usage indicator"
+ },
+ {
+  "check": "program.position === 120 && timeline.activeCaptionTrack === Ui.transitionClipboard.french && Ui.selectedCaption === Ui.transitionClipboard.early",
+  "note": "clicking it goes to the first caption showing the style and picks it"
+ },
+ {
+  "quit": 0
+ }
+]

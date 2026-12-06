@@ -199,9 +199,20 @@ QVariantList Timeline::captionStyles() const
     // Usage: the caption tracks with it as their Track Style, and captions
     // with it as their own (one pass; this runs after every edit).
     QHash<int, int> ownUses;
-    for (const Caption &c : m_state.captions)
+    // The earliest caption showing each style (its own, else its track's):
+    // where the usage indicator jumps.
+    QHash<int, const Caption *> firstShown;
+    for (const Caption &c : m_state.captions) {
         if (c.style > 0)
             ++ownUses[c.style];
+        const int shown = c.style > 0 ? c.style
+                          : c.track >= 0 && c.track < m_state.captionTracks.size() ? m_state.captionTracks[c.track].style : 0;
+        if (shown > 0) {
+            const Caption *&at = firstShown[shown];
+            if (!at || c.start < at->start)
+                at = &c;
+        }
+    }
     for (const CaptionStyle &s : m_state.captionStyles) {
         QVariantMap entry = captionStyleToJson(s).toVariantMap();
         int tracks = 0, first = -1;
@@ -214,6 +225,11 @@ QVariantList Timeline::captionStyles() const
         entry.insert("trackUses", tracks);
         entry.insert("captionUses", ownUses.value(s.id));
         entry.insert("firstTrack", first);
+        if (const Caption *c = firstShown.value(s.id)) {
+            entry.insert("firstCaption", c->id);
+            entry.insert("firstCaptionStart", c->start);
+            entry.insert("firstCaptionTrack", c->track);
+        }
         list.append(entry);
     }
     return list;
