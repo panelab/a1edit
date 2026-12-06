@@ -219,6 +219,7 @@ PDialog {
                     Row2 { label: ""; Check { key: "generalEventMessages"; text: qsTr("Show Event Indicator (status messages)") } }
                     Row2 { label: ""; Check { key: "generalTooltips"; text: qsTr("Show Tool Tips") } }
                     Row2 { label: ""; Check { enabled: prefs.generalTooltips === true; key: "generalRichTooltips"; text: qsTr("Enable rich tooltips (with keyboard shortcuts)") } }
+                    Row2 { label: ""; Check { key: "generalFocusPanelSearch"; text: qsTr("Focus a panel's search field when its shortcut opens it") } }
                     Row2 { label: ""; Check { key: "generalWorkspaceResetWarning"; text: qsTr("Show warning dialog on workspace reset") } }
                     Row2 { label: ""; Check { key: "generalCompatibilityCheck"; text: qsTr("Show system compatibility issues at startup") } }
                     Row2 { label: ""; Check { key: "generalLoadErrors"; text: qsTr("Show Project Load Error dialog") } }

@@ -1793,6 +1793,12 @@ private slots:
         }
         QVERIFY2(left < leftBefore * 0.01 && std::abs(right - rightBefore) < 1e-4, qPrintable(QString("%1 %2 %3 %4").arg(left).arg(leftBefore).arg(right).arg(rightBefore)));
         state.setParam(sound, sides, "left", 0, 0);
+        // The Clip Mixer's Mute: the clip's Volume Mute silences it.
+        const int volumeIndex = int(soundClip->effect("volume") - soundClip->effects.constData());
+        state.setParam(sound, volumeIndex, "mute", 1, 0);
+        compositor.mixAudio(state, 0, 4800, audio.data());
+        QVERIFY(*std::max_element(audio.begin(), audio.end()) < 1e-4f);
+        state.setParam(sound, volumeIndex, "mute", 0, 0);
         state.setTrackFlag(3, "muted", true);
         compositor.mixAudio(state, 0, 4800, audio.data());
         QCOMPARE(*std::max_element(audio.begin(), audio.end()), 0.0f);
@@ -12550,6 +12556,123 @@ private slots:
         QCOMPARE(clip->markers[0].frame, qint64(std::llround(state.usToFramesF(500000))));
     }
 
+    // The Pen's Bezier handles: kept in the points string, drawn as their
+    // own cubics, a smooth path's curve unchanged when its handles are made
+    // explicit, and a point added on a curve not bending it.
+    void penMaskHandles()
+    {
+        using namespace maskshape;
+        QCOMPARE(parseHandles("0,0;1,0;1,1"), QVector<QPointF>());
+        const QVector<QPointF> h = parseHandles("0,0,-0.1,0,0.1,0;1,0;1,1,0,0.2,0,-0.2");
+        QCOMPARE(int(h.size()), 6);
+        QCOMPARE(h[1], QPointF(0.1, 0));
+        QCOMPARE(h[2], QPointF(0, 0)); // a point without handles is a corner
+        QCOMPARE(h[5], QPointF(0, -0.2));
+        QCOMPARE(parsePoints("0,0,-0.1,0,0.1,0;1,0;1,1,0,0.2,0,-0.2").size(), 3);
+        const QVector<QPointF> pts{{-0.5, -0.5}, {0.5, -0.4}, {0.4, 0.5}, {-0.4, 0.3}};
+        const QVector<QPointF> smooth = smoothHandles(pts);
+        QCOMPARE(parseHandles(formatPoints(pts, smooth)).size(), smooth.size());
+        QCOMPARE(formatPoints(pts, {}), formatPoints(pts)); // no handles: the old text
+        const QRectF box(20, 10, 160, 80);
+        const auto cover = [&](const QVector<QPointF> &p, const QVector<QPointF> &hs) {
+            return coverage(Bezier, box, 0, 0, 0, p, QSizeF(200, 100), QSize(200, 100), hs);
+        };
+        const auto differing = [](const QImage &a, const QImage &b) {
+            int n = 0;
+            for (int y = 0; y < a.height(); ++y)
+                for (int x = 0; x < a.width(); ++x)
+                    n += std::abs(qGray(a.pixel(x, y)) - qGray(b.pixel(x, y))) > 64;
+            return n;
+        };
+        const QImage curve = cover(pts, {});
+        QVERIFY(differing(curve, cover(pts, smooth)) <= 4);
+        // All handles zero: straight sides, the polygon.
+        const QImage straight = coverage(Polygon, box, 0, 0, 0, pts, QSizeF(200, 100), QSize(200, 100));
+        QVERIFY(differing(straight, cover(pts, QVector<QPointF>(8, QPointF()))) <= 4);
+        QVERIFY(differing(straight, curve) > 50);
+        // Split a segment at its middle: same outline, one point more.
+        const Split split = splitSegment(pts, smooth, 1, 0.5);
+        QVector<QPointF> more = pts, moreHandles = smooth;
+        moreHandles[3] = split.prevOut;
+        moreHandles[4] = split.nextIn;
+        more.insert(2, split.point);
+        moreHandles.insert(4, split.out);
+        moreHandles.insert(4, split.in);
+        QVERIFY(differing(curve, cover(more, moreHandles)) <= 4);
+        int segment = -1;
+        double t = 0;
+        nearestOnPath(pts, smooth, split.point, box.size(), &segment, &t);
+        QCOMPARE(segment, 1);
+        QVERIFY(std::abs(t - 0.5) < 0.02);
+
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        MediaPool pool;
+        pool.load({m_colors}, {});
+        Timeline timeline(&pool);
+        const int id = timeline.placeMedia(m_colors, 0).first().toInt();
+        // A pen path: a corner, a pulled smooth point, two corners.
+        QVariantList drawn;
+        drawn << QVariantMap{{"x", 0.3}, {"y", 0.3}, {"hx", 0.0}, {"hy", 0.0}}
+              << QVariantMap{{"x", 0.7}, {"y", 0.3}, {"hx", 0.0}, {"hy", 0.1}}
+              << QVariantMap{{"x", 0.7}, {"y", 0.7}, {"hx", 0.0}, {"hy", 0.0}}
+              << QVariantMap{{"x", 0.3}, {"y", 0.7}, {"hx", 0.0}, {"hy", 0.0}};
+        QVERIFY(timeline.setMaskPoints(id, 0, drawn, Bezier));
+        QVariantMap outline = timeline.maskOutline(id, 0);
+        QVERIFY(outline.value("curved").toBool());
+        QVariantList points = outline.value("points").toList();
+        QCOMPARE(points.size(), 4);
+        QVERIFY(points[0].toMap().value("corner").toBool());
+        QVERIFY(!points[1].toMap().value("corner").toBool());
+        const auto tip = [&](int i, const char *side) {
+            const QVariantMap m = timeline.maskOutline(id, 0).value("points").toList()[i].toMap().value(side).toMap();
+            return QPointF(m.value("x").toDouble(), m.value("y").toDouble());
+        };
+        const auto at = [&](int i) {
+            const QVariantMap m = timeline.maskOutline(id, 0).value("points").toList()[i].toMap();
+            return QPointF(m.value("x").toDouble(), m.value("y").toDouble());
+        };
+        QVERIFY(std::abs(tip(1, "out").y() - 0.4) < 1e-3);
+        QVERIFY(std::abs(tip(1, "in").y() - 0.2) < 1e-3); // mirrored
+        // Smooth: dragging the out handle turns the in one, keeping its length.
+        const int undoBefore = timeline.undoStack()->count();
+        QVERIFY(timeline.setMaskHandle(id, 0, 1, 1, 0.78, 0.32, 1000, 1000, -1, 1, 0));
+        QVERIFY(timeline.setMaskHandle(id, 0, 1, 1, 0.8, 0.3, 1000, 1000, -1, 1, 0)); // a drag: one step
+        QCOMPARE(timeline.undoStack()->count(), undoBefore + 1);
+        QPointF out = tip(1, "out") - at(1), in = tip(1, "in") - at(1);
+        QVERIFY(std::abs(out.x() - 0.1) < 1e-3 && std::abs(out.y()) < 1e-3);
+        QVERIFY(std::abs(in.x() + 0.1) < 1e-3 && std::abs(in.y()) < 1e-3);
+        // Alt: this handle alone.
+        QVERIFY(timeline.setMaskHandle(id, 0, 1, 1, 0.7, 0.45, 1000, 1000, -1, 1, 1));
+        in = tip(1, "in") - at(1);
+        QVERIFY(std::abs(in.x() + 0.1) < 1e-3);
+        // Alt-click: smooth to corner and back.
+        QVERIFY(timeline.convertMaskPoint(id, 0, 1));
+        QVERIFY(timeline.maskOutline(id, 0).value("points").toList()[1].toMap().value("corner").toBool());
+        QVERIFY(timeline.convertMaskPoint(id, 0, 1));
+        QVERIFY(!timeline.maskOutline(id, 0).value("points").toList()[1].toMap().value("corner").toBool());
+        // A point added on the curve keeps it and its handles; moving a point
+        // brings its handles along; deleting it takes them.
+        QVERIFY(timeline.insertMaskPoint(id, 0, 0.5, 0.3));
+        QCOMPARE(timeline.maskOutline(id, 0).value("points").toList().size(), 5);
+        const QPointF before = tip(2, "out") - at(2);
+        QVERIFY(timeline.moveMaskPoint(id, 0, 2, 0.75, 0.32));
+        QVERIFY(std::abs((tip(2, "out") - at(2) - before).manhattanLength()) < 1e-3);
+        QVERIFY(timeline.removeMaskPoint(id, 0, 1));
+        QCOMPARE(timeline.maskOutline(id, 0).value("points").toList().size(), 4);
+        QCOMPARE(int(parseHandles(timeline.state().find(id)->effects[1].strings.value("maskPoints").toString()).size()), 8);
+        // A path drawn without handles is still the old smooth curve, its
+        // handles made its own (unchanged) by the first handle edit.
+        QVariantList clicks;
+        for (const QPointF &p : {QPointF(0.3, 0.3), QPointF(0.7, 0.35), QPointF(0.65, 0.7), QPointF(0.35, 0.65)})
+            clicks << QVariantMap{{"x", p.x()}, {"y", p.y()}};
+        QVERIFY(timeline.setMaskPoints(id, 0, clicks, Bezier));
+        QVERIFY(parseHandles(timeline.state().find(id)->effects[1].strings.value("maskPoints").toString()).isEmpty());
+        const QPointF smoothTip = tip(0, "out");
+        QVERIFY(timeline.setMaskHandle(id, 0, 0, 1, smoothTip.x(), smoothTip.y()));
+        QVERIFY(std::abs((tip(1, "in") - at(1)).manhattanLength()) > 1e-3); // the neighbour's own curve kept
+    }
+
     void severalMasksAddUp()
     {
         // Mask (2) on the same effect: read with the first, and the
@@ -16029,6 +16152,23 @@ private slots:
         for (int x = 0; x < cut.width(); ++x)
             holes += cut.pixelColor(x, cut.height() / 2).alpha() == 0;
         QVERIFY(holes > 10);
+        // Inverted, the text keeps only its letters: the corner goes.
+        mask.params["maskInvert"].value = 1;
+        QCOMPARE(Compositor::renderGraphic({under, mask}, 0, 0.25, QSize(1920, 1080)).pixelColor(10, 10).alpha(), 0);
+        // Mask with Shape: a shape on top cuts its outline out of the one under
+        // it; inverted, it keeps only that outline.
+        Effect hole = effects::make("shape");
+        hole.strings["shape"] = "Ellipse";
+        hole.params["width"].value = 400;
+        hole.params["height"].value = 400;
+        hole.params["maskWithShape"].value = 1;
+        QImage punched = Compositor::renderGraphic({under, hole}, 0, 0.25, QSize(1920, 1080));
+        QCOMPARE(punched.pixelColor(punched.width() / 2, punched.height() / 2).alpha(), 0);
+        QCOMPARE(punched.pixelColor(10, 10).alpha(), 255);
+        hole.params["maskInvert"].value = 1;
+        punched = Compositor::renderGraphic({under, hole}, 0, 0.25, QSize(1920, 1080));
+        QCOMPARE(punched.pixelColor(punched.width() / 2, punched.height() / 2).alpha(), 255);
+        QCOMPARE(punched.pixelColor(10, 10).alpha(), 0);
         // Stroke positions all draw.
         for (int position = 0; position < 3; ++position) {
             Effect stroked = polygon;
@@ -19743,6 +19883,75 @@ private slots:
         QCOMPARE(spot.scale, 1.0);
         QVERIFY(spot.spot > 0.99);
         QVERIFY(std::abs(spot.spotRect.width() - 0.5) < 1e-6);
+    }
+
+    // Smart Zoom inside the picture, as Screen Studio frames it: a 4:3
+    // clip in a 2:1 sequence zooms within its own rectangle (the bars stay
+    // black), Whole Frame fills the frame, and the move carries motion blur.
+    // Paragraph text: with a box width the lines wrap at it, flush within
+    // the box; without, point text keeps one line per Return.
+    void paragraphTextWraps()
+    {
+        Effect text = effects::make("text");
+        text.strings["text"] = "the quick brown fox jumps over the lazy dog again and again";
+        text.params["size"] = Param{40, {}};
+        const QRectF point = Compositor::layerBox(text, 0);
+        text.params["boxWidth"] = Param{220, {}};
+        const QRectF box = Compositor::layerBox(text, 0);
+        QVERIFY2(point.width() > 600, qPrintable(QString::number(point.width())));
+        QVERIFY2(box.width() >= 219 && box.width() < 260, qPrintable(QString::number(box.width())));
+        QVERIFY2(box.height() > point.height() * 2.5, qPrintable(QString::number(box.height() / point.height())));
+    }
+
+    void smartZoomWithinPicture()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        MediaPool pool;
+        pool.load({m_colors}, {});
+        Timeline timeline(&pool);
+        timeline.newSequence("Wide", 96, 48, 10, 1);
+        const int id = timeline.placeMedia(m_colors, 0).first().toInt();
+        QVERIFY(timeline.addEffect({id}, "smartZoom"));
+        TimelineState state = timeline.state();
+        Effect *zoom = state.find(id)->effect("smartZoom");
+        QVERIFY(zoom);
+        screenfx::setZoomBlocks(*zoom, {{0, 30, 2, 0.5, 0.5, false, false}});
+        Compositor compositor(RenderOptions{false});
+        // Settled (frame 9, still red): one cut layer, cropped to the picture.
+        FrameLayers frame = compositor.layers(state, 9, 1.0);
+        const Layer *cut = nullptr;
+        for (const Layer &l : frame.layers)
+            if (l.kind == Layer::Nested)
+                cut = &l;
+        QVERIFY(cut);
+        QVERIFY2(std::abs(cut->crop.left() - 16.0 / 96) < 0.01 && std::abs(cut->crop.right() - 16.0 / 96) < 0.01,
+                 qPrintable(QString::number(cut->crop.left())));
+        QVERIFY(cut->nested && !cut->nested->layers.isEmpty());
+        QVERIFY(cut->nested->layers.first().size.width() > 64 * 1.9);
+        QImage image = Compositor::flatten(frame, QSize(96, 48));
+        QVERIFY2(qRed(image.pixel(4, 24)) < 40, "the bars stay black");
+        QVERIFY(qRed(image.pixel(20, 24)) > 200 && qRed(image.pixel(76, 24)) > 200); // the picture's edges, zoomed
+        // Whole Frame: the zoomed picture spills over the bars.
+        zoom->params["zoomArea"] = Param{2, {}};
+        image = Compositor::flatten(compositor.layers(state, 9, 1.0), QSize(96, 48));
+        QVERIFY2(qRed(image.pixel(4, 24)) > 200, "Whole Frame fills the frame");
+        zoom->params["zoomArea"] = Param{0, {}};
+        // Mid-move: motion samples on the zoomed layers; none when still or with Motion Blur off.
+        const auto samples = [&](qint64 at) {
+            int n = 0;
+            for (const Layer &l : compositor.layers(state, at, 1.0).layers)
+                if (l.kind == Layer::Nested && l.nested)
+                    for (const Layer &inner : l.nested->layers)
+                        n = std::max(n, int(inner.motionSamples.size()));
+            return n;
+        };
+        QVERIFY2(samples(2) >= 2, qPrintable(QString::number(samples(2))));
+        QCOMPARE(samples(25), 0); // settled: nothing moves
+        zoom->params["motionBlur"] = Param{0, {}};
+        QCOMPARE(samples(2), 0);
+        // The Smooth easing glides: not yet half way after a tenth of a second.
+        QVERIFY(screenfx::camera(*zoom, 1, 10, QString()).scale < 1.2);
     }
 
     void screenSidecarAndAutoZoom()

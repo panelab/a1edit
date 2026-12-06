@@ -47,6 +47,8 @@ Item {
     required property int effectCount
     required property bool keyframed
     required property var band
+    // The fx badge, for the corner's fade handle to give way to.
+    property Item badgeItem: null // set by the badge as it's made
     required property bool throughEdit
     required property int syncOffset
     required property var duplicates
@@ -449,6 +451,7 @@ Item {
                     Rectangle {
                         id: fxBadge
                         objectName: "fxBadge"
+                        Component.onCompleted: clipItem.badgeItem = fxBadge
                         visible: !clipItem.hasPrefs || prefs.timelineFxBadges
                         width: 15
                         height: 11
@@ -594,6 +597,7 @@ Item {
 
     MouseArea {
         id: bodyMouse
+        property bool badgePress: false
         anchors.fill: parent
         enabled: Ui.tool !== "hand"
         hoverEnabled: true
@@ -633,6 +637,17 @@ Item {
         }
         onPressed: (event) => {
             Ui.selectedTransition = null
+            // A left click on the fx badge: Show Clip Keyframes for this clip.
+            const badge = clipItem.badgeItem
+            if (event.button === Qt.LeftButton && badge && badge.visible && Ui.tool === "select") {
+                const b = badge.mapFromItem(bodyMouse, event.x, event.y)
+                if (b.x >= -2 && b.y >= -2 && b.x <= badge.width + 2 && b.y <= badge.height + 2) {
+                    // Opened on release: a menu closes on a release outside it.
+                    Ui.activePanel = "timeline"
+                    badgePress = true
+                    return
+                }
+            }
             const marker = Ui.tool === "select" ? markerAt(event.x, event.y) : null
             if (marker) {
                 const at = Math.round(clipItem.start + marker.x * clipItem.length)
@@ -820,6 +835,11 @@ Item {
             panel.showHint(panel.signedTimecode(f), clipItem, event.x, event.y)
         }
         onReleased: (event) => {
+            if (badgePress) {
+                badgePress = false
+                panel.openBandMenu(clipItem.clipId, clipItem.badgeItem)
+                return
+            }
             if (event.button === Qt.RightButton)
                 return
             if (markerDrag >= 0) {
@@ -1146,11 +1166,22 @@ Item {
                 return event.x > edgeZone && event.x < width - edgeZone
                        && Math.abs(event.y - (1 - rubber.lineAt(event.x / width)) * height) < 4
             }
+            // With keys: the segment pressed, its keys either side (one past
+            // the first or last key) moved up or down together, as Premiere.
+            property var segment: []
             onPositionChanged: (event) => {
                 if (!pressed)
                     return
-                if (rubber.keys.length > 0)
+                if (rubber.keys.length > 0) {
+                    if (segment.length === 0)
+                        return
+                    const dy = -(event.y - startY) / height
+                    const moves = segment.map(k => ({ frame: k.frame, y: Math.max(0, Math.min(1, k.y + dy)) }))
+                    for (const m of moves)
+                        timeline.moveBandKey(clipItem.clipId, m.frame, m.frame, m.y)
+                    panel.showHint(rubber.label(moves[0].y), rubber, event.x, event.y)
                     return
+                }
                 const value = Math.max(0, Math.min(1, startLevel - (event.y - startY) / height))
                 timeline.setBand(clipItem.clipId, value, panel.frameAt(clipItem.x + event.x), false)
                 const shown = rubber.label(value)
@@ -1169,8 +1200,24 @@ Item {
                 }
                 startY = event.y
                 startLevel = rubber.level
+                segment = []
+                if (rubber.keys.length > 0) {
+                    const fx = event.x / width
+                    const keys = rubber.keys.slice().sort((a, b) => a.x - b.x)
+                    const after = keys.findIndex(k => k.x > fx)
+                    segment = (after < 0 ? [keys[keys.length - 1]] : after === 0 ? [keys[0]] : [keys[after - 1], keys[after]])
+                              .map(k => ({ frame: Math.round(k.frame), y: k.y }))
+                    timeline.beginGesture()
+                }
             }
-            onReleased: panel.hint = ""
+            onReleased: {
+                panel.hint = ""
+                if (segment.length > 0) {
+                    segment = []
+                    timeline.endGesture()
+                }
+            }
+            onCanceled: if (segment.length > 0) { segment = []; timeline.endGesture() }
         }
         Repeater {
             model: rubber.keys
@@ -1183,12 +1230,25 @@ Item {
                 y: (1 - Math.max(0, Math.min(1, modelData.y + (shifted ? rubber.groupDy : 0)))) * rubber.height - 3.5
                 width: 7
                 height: 7
-                // Round for Bezier keys, square for linear and hold.
-                radius: modelData.interpolation === 0 || modelData.interpolation === 1 ? 0 : 3.5
-                rotation: modelData.interpolation === 0 ? 45 : 0
                 readonly property bool picked: rubber.picked(modelData)
-                color: dotMouse.pressed || picked ? Style.accent : "white"
-                border.color: "#202020"
+                // Effect Controls' glyphs, smaller: a diamond for Linear, an
+                // hourglass for Bezier and the eases, a circle for Auto Bezier,
+                // a half diamond and block for Hold. Blue when picked.
+                readonly property string shape: ["kfLinear", "kfHold", "kfBezier", "kfBezier", "kfBezier", "kfAuto", "kfBezier"][modelData.interpolation] || "kfLinear"
+                color: "transparent"
+                Icon {
+                    anchors.centerIn: parent
+                    name: dot.shape + "Edge"
+                    size: dotHover.hovered || dotMouse.pressed ? 15 : 14
+                    color: "#161616"
+                }
+                Icon {
+                    anchors.centerIn: parent
+                    name: dot.shape
+                    size: dotHover.hovered || dotMouse.pressed ? 15 : 14
+                    color: dotMouse.pressed || dot.picked ? Style.accent : dotHover.hovered ? "#ffffff" : Style.gray(0.9)
+                }
+                HoverHandler { id: dotHover }
                 MouseArea {
                     id: dotMouse
                     anchors.fill: parent
@@ -1237,15 +1297,22 @@ Item {
                         startY = dot.modelData.y
                     }
                     onPositionChanged: (event) => {
-                        if (!pressed || (event.modifiers & Qt.ControlModifier) || (event.modifiers & Qt.ShiftModifier))
+                        if (!pressed || (event.modifiers & Qt.ControlModifier))
                             return
                         const p = mapToItem(rubber, event.x, event.y)
                         if (group.length > 0) {
+                            // Shift keeps the drag to one way, as Premiere's: in
+                            // time or in level, whichever it has gone further.
+                            let mx = p.x - press.x, my = p.y - press.y
+                            if (event.modifiers & Qt.ShiftModifier) {
+                                if (Math.abs(mx) >= Math.abs(my)) my = 0
+                                else mx = 0
+                            }
                             // Every picked key (or just this one) by the same time and level.
-                            const df = Math.round((p.x - press.x) / rubber.width * clipItem.length)
+                            const df = Math.round(mx / rubber.width * clipItem.length)
                             const lo = clipItem.start, hi = clipItem.start + clipItem.length - 1
                             rubber.groupShift = Math.max(lo - Math.min(...group.map(g => g.from)), Math.min(hi - Math.max(...group.map(g => g.from)), df))
-                            rubber.groupDy = -(p.y - press.y) / rubber.height
+                            rubber.groupDy = -my / rubber.height
                             rubber.grouping = true
                             const level = Math.max(0, Math.min(1, dot.modelData.y + rubber.groupDy))
                             panel.showHint(panel.signedTimecode(rubber.groupShift) + "  "
@@ -1530,6 +1597,16 @@ Item {
             property real pressX
             property string type
             onPressed: (event) => {
+                // The fx badge sits in the same corner: a press on it is the
+                // badge's (Show Clip Keyframes), not a fade.
+                const badge = clipItem.badgeItem
+                if (!fade.head && badge && badge.visible) {
+                    const b = badge.mapFromItem(area, event.x, event.y)
+                    if (b.x >= -1 && b.y >= -1 && b.x <= badge.width + 1 && b.y <= badge.height + 1) {
+                        event.accepted = false
+                        return
+                    }
+                }
                 pressX = mapToItem(clipItem, event.x, 0).x
                 fade.dragging = true
                 type = fade.defaultType

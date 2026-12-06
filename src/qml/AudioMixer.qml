@@ -11,6 +11,9 @@ import A1Edit
 Item {
     id: mixer
     property bool clipMixer: false
+    // The panel menu's Show Audio Time Units: its times in audio units.
+    readonly property bool audioUnits: prefs[clipMixer ? "clipMixerAudioUnits" : "mixerAudioUnits"] === true
+    function timeText(frame) { return audioUnits ? timeline.audioTimecode(frame) : timeline.timecode(frame) }
     property bool showEffects: true
     // The right-click menu of the strips' background.
     readonly property alias contextMenu: mixerMenu
@@ -73,10 +76,17 @@ Item {
         const p = fx ? fx.params.find(q => q.key === key) : null
         return p ? p.value : fallback
     }
+    // The clip mixer's panel menu > Write Keyframes: its faders, knobs and
+    // Mute key the clip at the playhead instead of setting one value.
+    readonly property bool writeKeys: clipMixer && prefs.clipMixerWriteKeys === true
     function setClipParam(clip, type, key, value) {
         const fx = clip && clip.effects ? clip.effects.find(e => e.type === type) : null
-        if (fx)
-            timeline.setParam(clip.clipId, fx.index, key, value, program.position)
+        if (!fx)
+            return
+        const p = fx.params.find(q => q.key === key)
+        if (writeKeys && p && !p.animated)
+            timeline.toggleKey(clip.clipId, fx.index, key, program.position)
+        timeline.setParam(clip.clipId, fx.index, key, value, program.position)
     }
     Component.onCompleted: refresh()
     onClipMixerChanged: refresh()
@@ -431,27 +441,27 @@ Item {
         radius: height / 2 > 8 ? 6 : 4
         color: comboMouse.pressed ? Style.pressed : comboMouse.containsMouse ? Style.hover : Style.gray(0.16)
         border.color: comboMouse.containsMouse ? Style.gray(0.50) : Style.gray(0.36)
-        Text {
+        // The mode's state as a small lamp before its name (green Read,
+        // amber Latch/Touch, red Write), the chevron always at the end.
+        Rectangle {
+            id: statusDot
+            visible: combo.hasStatus
             x: 7
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - 28
+            width: 6; height: 6; radius: 3
+            color: combo.status
+        }
+        Text {
+            x: combo.hasStatus ? 18 : 7
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width - x - 18
             text: combo.options[combo.current] || ""
             color: comboMouse.containsMouse ? Style.strong : Style.text
             font.family: Style.font
             font.pixelSize: Style.small
             elide: Text.ElideRight
         }
-        Rectangle {
-            visible: combo.hasStatus
-            anchors { right: parent.right; rightMargin: 3; verticalCenter: parent.verticalCenter }
-            width: combo.height - 6
-            height: width
-            radius: width / 2
-            color: combo.status
-            Icon { anchors.centerIn: parent; name: "check"; size: parent.width - 4; color: "white" }
-        }
         Icon {
-            visible: !combo.hasStatus
             anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
             name: "chevronDown"; size: 12; color: Style.text
         }
@@ -629,20 +639,18 @@ Item {
             anchors.margins: 4
             spacing: 3
 
-            // Effect inserts: five slots in Premiere's light box.
+            // Effect inserts: five slots, then the sends, in one dark well
+            // as current Premiere draws them.
             Rectangle {
+                id: slotBox
+                readonly property int row: 18
                 visible: mixer.showEffects && !mixer.clipMixer
                 Layout.fillWidth: true
-                Layout.preferredHeight: 5 * 16 + 4 + (strip.master || strip.submix ? 0 : 2 * 16 + 3)
+                Layout.preferredHeight: 5 * row + 4 + (strip.master || strip.submix ? 0 : 2 * row + 3)
                 radius: 5
-                border.color: "#8a8a8a"
-                gradient: Gradient {
-                    GradientStop { position: 0; color: "#b4b4b4" }
-                    GradientStop { position: 0.04; color: "#c6c6c6" }
-                    GradientStop { position: 0.96; color: "#bdbdbd" }
-                    GradientStop { position: 1; color: "#9c9c9c" }
-                }
-                opacity: strip.master ? 0.35 : 1
+                color: Style.gray(0.115)
+                border.color: Style.gray(0.27)
+                opacity: strip.master ? 0.4 : 1
                 Column {
                     anchors.fill: parent
                     anchors.margins: 2
@@ -656,42 +664,71 @@ Item {
                             readonly property bool bypassed: slot.effect !== "" && (strip.trackInfo.effectsOn || [])[index] === false
                             objectName: "mixerInsert" + index
                             width: parent.width
-                            height: 16
-                            Rectangle { visible: slot.index < 4; anchors.bottom: parent.bottom; width: parent.width; height: 1; color: "#afafaf" }
-                            Text {
-                                x: 3
+                            height: slotBox.row
+                            Rectangle {
+                                anchors { fill: parent; margins: 1 }
+                                radius: 3
+                                color: slotMouse.containsMouse ? Style.hover : "transparent"
+                            }
+                            Rectangle { visible: slot.index < 4; anchors.bottom: parent.bottom; x: 4; width: parent.width - 8; height: 1; color: Style.gray(0.19) }
+                            // A filled slot's lamp: lit while it plays, dark bypassed.
+                            Rectangle {
+                                visible: slot.effect !== ""
+                                x: 5
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width - 14
+                                width: 5; height: 5; radius: 2.5
+                                color: slot.bypassed ? Style.gray(0.35) : Style.accent
+                            }
+                            Text {
+                                x: slot.effect !== "" ? 14 : 6
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - x - 16
                                 text: slot.effect
                                 font.strikeout: slot.bypassed
-                                opacity: slot.bypassed ? 0.5 : 1
-                                color: "#111"
+                                opacity: slot.bypassed ? 0.55 : 1
+                                color: Style.strong
                                 font.family: Style.font
-                                font.pixelSize: 9
+                                font.pixelSize: Style.small
                                 elide: Text.ElideRight
                             }
                             Icon {
                                 visible: !strip.master
-                                anchors { right: parent.right; rightMargin: 2; verticalCenter: parent.verticalCenter }
-                                name: "cornerDown"
-                                size: 9
-                                color: "#6a6a6a"
+                                anchors { right: parent.right; rightMargin: 3; verticalCenter: parent.verticalCenter }
+                                name: "chevronDown"
+                                size: 10
+                                color: arrowMouse.containsMouse ? Style.strong : Style.textDim
                             }
+                            function openMenu() {
+                                slotMenu.slot = slot.index
+                                slotMenu.filled = slot.effect !== ""
+                                const fx = slotMenu.filled ? timeline.trackEffects(strip.trackIndex)[slot.index] : null
+                                const user = fx ? ((prefs.audioUserPresets || {})[fx.type] || []).map(p => ({ name: "★ " + p.name, values: p.values })) : []
+                                slotMenu.presets = fx ? audioTap.presets(fx.type).concat(user) : []
+                                slotMenu.popup(slot, 0, slot.height)
+                            }
+                            // An empty slot: a click picks its effect. A filled one:
+                            // double-click edits it (its window opens), the arrow
+                            // or a right-click gives its menu, as in Premiere.
                             MouseArea {
                                 id: slotMouse
+                                objectName: "mixerInsertArea"
                                 anchors.fill: parent
                                 enabled: !strip.master
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 hoverEnabled: true
-                                onClicked: {
-                                    slotMenu.slot = slot.index
-                                    slotMenu.filled = slot.effect !== ""
-                                    const fx = slotMenu.filled ? timeline.trackEffects(strip.trackIndex)[slot.index] : null
-                                    const user = fx ? ((prefs.audioUserPresets || {})[fx.type] || []).map(p => ({ name: "★ " + p.name, values: p.values })) : []
-                                    slotMenu.presets = fx ? audioTap.presets(fx.type).concat(user) : []
-                                    slotMenu.popup()
+                                onClicked: (event) => {
+                                    if (slot.effect === "" || event.button === Qt.RightButton)
+                                        slot.openMenu()
                                 }
-                                onDoubleClicked: if (slot.effect !== "") Ui.openTrackFx(strip.trackIndex, slot.index)
+                                onDoubleClicked: (event) => { if (slot.effect !== "" && event.button === Qt.LeftButton) Ui.openTrackFx(strip.trackIndex, slot.index) }
+                            }
+                            MouseArea {
+                                id: arrowMouse
+                                enabled: !strip.master
+                                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                                width: 16
+                                hoverEnabled: true
+                                onClicked: slot.openMenu()
                             }
                             PTip { text: slot.effect === "" ? qsTr("Effect Selection") : slot.bypassed ? qsTr("%1, bypassed (double-click to edit)").arg(slot.effect) : qsTr("%1 (double-click to edit)").arg(slot.effect); visible: slotMouse.containsMouse }
                         }
@@ -702,23 +739,23 @@ Item {
                     objectName: "mixerFxLatency"
                     // In the last slot's corner, while that slot is free.
                     visible: !strip.master && (strip.trackInfo.fxLatencyMs || 0) >= 0.05 && !(strip.trackInfo.effectNames || [])[4]
-                    anchors { right: parent.right; rightMargin: 14; top: parent.top; topMargin: 5 * 16 - 12 }
+                    anchors { right: parent.right; rightMargin: 18; top: parent.top; topMargin: 4 * slotBox.row + 2 + (slotBox.row - height) / 2 }
                     text: qsTr("%1 ms").arg(Number(strip.trackInfo.fxLatencyMs || 0).toFixed(1))
-                    color: "#555"
-                    font.pixelSize: 8
+                    color: Style.textDim
+                    font.pixelSize: 9
                     PTip { text: qsTr("Delay through this track's effects (compensated in playback)"); visible: latencyMouse.containsMouse }
                     MouseArea { id: latencyMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
                 }
                 // Sends: under the inserts, as in Premiere's box.
                 Rectangle {
                     visible: !strip.master && !strip.submix
-                    x: 0; y: 5 * 16 + 3
+                    x: 0; y: 5 * slotBox.row + 3
                     width: parent.width; height: 1
-                    color: "#5a5a5a"
+                    color: Style.gray(0.27)
                 }
                 Column {
                     visible: !strip.master && !strip.submix
-                    x: 2; y: 5 * 16 + 5
+                    x: 2; y: 5 * slotBox.row + 5
                     width: parent.width - 4
                     Repeater {
                         model: 2
@@ -728,27 +765,27 @@ Item {
                             readonly property var send: (strip.sends || [])[index] || ({ target: -1, level: 0, pre: false })
                             readonly property string targetName: send.target >= 0 && timeline.submixes[send.target] ? timeline.submixes[send.target].name : ""
                             width: parent.width
-                            height: 16
+                            height: slotBox.row
                             Text {
-                                x: 2
+                                x: 6
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: parent.width - 34
                                 text: sendRow.targetName !== "" ? (sendRow.send.pre ? "› " : "") + sendRow.targetName : ""
-                                color: "#111"
+                                color: Style.strong
                                 font.family: Style.font
-                                font.pixelSize: 9
+                                font.pixelSize: Style.small
                                 elide: Text.ElideRight
                             }
                             Text {
                                 visible: sendRow.targetName !== ""
-                                anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
                                 text: Number(sendRow.send.level).toFixed(1)
-                                color: "#174a8a"
-                                font.pixelSize: 9
+                                color: Style.accent
+                                font.pixelSize: Style.small
                             }
                             Icon {
                                 anchors { right: parent.right; rightMargin: 1; verticalCenter: parent.verticalCenter }
-                                name: "cornerDown"; size: 9; color: "#6a6a6a"
+                                name: "chevronDown"; size: 10; color: Style.textDim
                             }
                             MouseArea {
                                 id: sendMouse
@@ -931,6 +968,25 @@ Item {
             readonly property string trackKind: strip.trackInfo.kind || ""
             readonly property bool surroundPan: !strip.master && !mixer.clipMixer && mixer.mixType === "5.1"
                                                 && trackKind !== "5.1" && trackKind !== "adaptive"
+            // Show Channel Volume (clip mixer's menu): the clip's left and
+            // right levels (its Channel Volume), each its own knob.
+            Row {
+                objectName: "clipChannelVolume"
+                Layout.alignment: Qt.AlignHCenter
+                visible: mixer.clipMixer && !strip.master && prefs.clipMixerChannelVolume === true && strip.clip !== null
+                spacing: 6
+                Repeater {
+                    model: [{ key: "left", label: "L" }, { key: "right", label: "R" }]
+                    HeaderKnob {
+                        required property var modelData
+                        label: modelData.label
+                        from: -96; to: 15; neutral: 0
+                        value: mixer.paramOf(strip.clip, "channelGain", modelData.key, 0)
+                        text: Number(value).toFixed(1)
+                        onEdited: (v) => mixer.setClipParam(strip.clip, "channelGain", modelData.key, Math.round(v * 10) / 10)
+                    }
+                }
+            }
             PanKnob {
                 Layout.alignment: Qt.AlignHCenter
                 visible: !strip.master && !parent.surroundPan && !(parent.trackKind === "5.1" && mixer.mixChannels > 2 && !mixer.clipMixer)
@@ -993,9 +1049,11 @@ Item {
                     visible: !strip.master
                     label: "M"
                     onColor: "#c9a227"
-                    on: mixer.clipMixer ? (strip.clip ? strip.clip.enabled === false : false) : strip.trackInfo.muted === true
+                    // A clip's Mute is its Volume Mute, keyframable as Premiere's
+                    // (keyed at the playhead with Write Keyframes on).
+                    on: mixer.clipMixer ? (strip.clip ? mixer.paramOf(strip.clip, "volume", "mute", 0) >= 0.5 : false) : strip.trackInfo.muted === true
                     tip: mixer.clipMixer ? qsTr("Mute Clip") : qsTr("Mute Track")
-                    onClicked: mixer.clipMixer ? (strip.clip && timeline.setClipValue([strip.clip.clipId], "enabled", strip.clip.enabled === false))
+                    onClicked: mixer.clipMixer ? (strip.clip && mixer.setClipParam(strip.clip, "volume", "mute", on ? 0 : 1))
                                                : timeline.setTrackFlag(strip.trackIndex, "muted", !strip.trackInfo.muted)
                 }
                 MiniToggle {
@@ -1012,6 +1070,17 @@ Item {
                     on: strip.v.automated === true
                     tip: strip.v.automated ? qsTr("Clear this track's volume and pan automation") : qsTr("No automation recorded yet")
                     onClicked: timeline.clearTrackAutomation(strip.trackIndex, program.position)
+                }
+                // Record-enable, as Premiere's mixer R: the same arm as the
+                // track header's R, for voice-over takes onto this track.
+                MiniToggle {
+                    objectName: "mixerRecordEnable"
+                    visible: !mixer.clipMixer && !strip.submix && !strip.master
+                    label: "R"
+                    onColor: "#d6453d"
+                    on: voiceOver.armedTrack === strip.trackIndex && strip.trackIndex >= 0
+                    tip: on ? qsTr("Recording onto this track (click to disarm)") : qsTr("Enable track for recording")
+                    onClicked: voiceOver.armedTrack = on ? -1 : strip.trackIndex
                 }
             }
             Fader {
@@ -1113,6 +1182,13 @@ Item {
                     PMenuItem { text: mixer.showEffects ? qsTr("Hide Effects and Sends") : qsTr("Show Effects and Sends"); onTriggered: mixer.showEffects = !mixer.showEffects }
                     PMenuSeparator { visible: !mixer.clipMixer }
                     PMenuItem { visible: !mixer.clipMixer; command: "mixer.showHideTracks" }
+                    PMenuItem { objectName: "clipMixerWriteKeys"; visible: mixer.clipMixer; height: visible ? implicitHeight : 0; text: qsTr("Write Keyframes"); checkable: true
+                                checked: prefs.clipMixerWriteKeys === true; onTriggered: prefs.set("clipMixerWriteKeys", checked) }
+                    PMenuItem { objectName: "clipMixerChannelVolume"; visible: mixer.clipMixer; height: visible ? implicitHeight : 0; text: qsTr("Show Channel Volume"); checkable: true
+                                checked: prefs.clipMixerChannelVolume === true; onTriggered: prefs.set("clipMixerChannelVolume", checked) }
+                    // Show Audio Time Units: the mixer's times in seconds and samples (or ms).
+                    PMenuItem { objectName: "mixerAudioUnits"; text: qsTr("Show Audio Time Units"); checkable: true; checked: mixer.audioUnits
+                                onTriggered: prefs.set(mixer.clipMixer ? "clipMixerAudioUnits" : "mixerAudioUnits", checked) }
                     PMenuItem { visible: !mixer.clipMixer; text: qsTr("Loop"); shortcut: "Ctrl+L"; checkable: true; checked: program.loop
                                  onTriggered: { Ui.run("mixer.loop"); checked = Qt.binding(() => program.loop) } }
                     PMenuItem {
@@ -1195,7 +1271,7 @@ Item {
                 anchors.fill: parent
                 anchors.leftMargin: 8
                 anchors.rightMargin: 8
-                Text { text: timeline.timecode(program.position); color: Style.accent; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
+                Text { objectName: "mixerTimecode"; text: mixer.timeText(program.position); color: Style.accent; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
                 Text { visible: mixer.meterInputs; text: qsTr("Metering inputs"); color: "#e8c341"; font.pixelSize: Style.small }
                 Item { Layout.fillWidth: true }
                 IconButton { icon: "goIn"; tip: qsTr("Go to In"); onClicked: Ui.run("markers.goIn") }
@@ -1204,7 +1280,7 @@ Item {
                 IconButton { icon: "playInOut"; tip: qsTr("Play In to Out"); onClicked: Ui.run("play.inToOut") }
                 IconButton { icon: "loop"; checked: program.loop; tip: qsTr("Loop"); onClicked: program.loop = !program.loop }
                 Item { Layout.fillWidth: true }
-                Text { text: timeline.timecode(timeline.duration); color: Style.textDim; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
+                Text { text: mixer.timeText(timeline.duration); color: Style.textDim; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
             }
         }
     }

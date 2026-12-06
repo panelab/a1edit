@@ -1,0 +1,14 @@
+[
+ {"wait": 1500},
+ {"eval": "const id = timeline.topVideoClipAt(30); timeline.selectIds([id]); Ui.showPanel('effectControls'); const op = timeline.clip(id).effects.find(e => e.type === 'opacity').index; timeline.toggleKey(id, op, 'opacity', 10); timeline.setParam(id, op, 'opacity', 50, 40); program.seek(25); effectControlsPanel.snapKeys = false; Ui.transitionClipboard = { id: id, op: op }; true"},
+ {"wait": 500},
+ {"eval": "const C = Ui.transitionClipboard; const all = []; (function f(o) { if (!o) return; if (o.objectName === 'ecKey' && o.visible) all.push(o); for (const c of Array.from(o.children || [])) f(c) })(effectControlsPanel); all.sort((a, b) => a.modelData.frame - b.modelData.frame); const k = all.find(x => Math.round(x.modelData.frame) === 10); const p = k.mapToItem(null, k.width / 2, k.height / 2); C.at = [p.x, p.y]; C.ppf = effectControlsPanel.lanePxPerFrame; all.length"},
+ {"press": "Ui.transitionClipboard.at"},
+ {"move": "[Ui.transitionClipboard.at[0] + 5, Ui.transitionClipboard.at[1]]"},
+ {"move": "[Ui.transitionClipboard.at[0] + 13.5 * Ui.transitionClipboard.ppf, Ui.transitionClipboard.at[1], 'left', 'shift']", "wait": 60},
+ {"release": "[Ui.transitionClipboard.at[0] + 13.5 * Ui.transitionClipboard.ppf, Ui.transitionClipboard.at[1], 'left', 'shift']"},
+ {"wait": 300},
+ {"eval": "JSON.stringify(timeline.clip(Ui.transitionClipboard.id).effects[Ui.transitionClipboard.op].params.find(p => p.key === 'opacity').keys.map(k => k.frame))"},
+ {"check": "timeline.clip(Ui.transitionClipboard.id).effects[Ui.transitionClipboard.op].params.find(p => p.key === 'opacity').keys.some(k => Math.abs(timeline.clip(Ui.transitionClipboard.id).start + k.frame - timeline.clip(Ui.transitionClipboard.id).inPoint - 25) < 0.5)", "note": "Shift-dragging a keyframe snaps it to the playhead even with Snap off"},
+ {"quit": 0}
+]

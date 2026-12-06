@@ -1,0 +1,10 @@
+[
+ {"wait": 1500},
+ {"eval": "session.loadSource(mediaPool.paths().find(p => p.endsWith('/a.mp4'))); Ui.transitionClipboard = {}; Ui.transitionClipboard.find = (name) => (function f(item) { if (item.objectName === name) return item; for (const c of item.children) { const r = f(c); if (r) return r } return null })(sourcePanel); true"},
+ {"wait": 500},
+ {"check": "!Ui.transitionClipboard.find('sourceWave').visible", "note": "a clip with picture shows its picture"},
+ {"eval": "sourcePanel.displayMode = 'audioWaveform'; true"},
+ {"wait": 300},
+ {"check": "Ui.transitionClipboard.find('sourceWave').visible && sourcePanel.displayModes.some(m => m[0] === 'audioWaveform')", "note": "Display Mode > Audio Waveform shows its sound instead"},
+ {"quit": 0}
+]

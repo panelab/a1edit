@@ -55,7 +55,13 @@ QtObject {
     readonly property color menuSeparator: light ? Qt.rgba(0, 0, 0, 0.1) : Qt.rgba(1, 1, 1, 0.1)
     readonly property int menuFont: body + 2
     readonly property int menuRow: 22
-    readonly property int menuRadius: 10
+    // Native macOS menu geometry: the sheet's corners concentric with the
+    // rows' highlight (menuRowRadius plus the side inset), rows clear of
+    // the top and bottom curves.
+    readonly property int menuRadius: 9
+    readonly property int menuRowRadius: 4
+    readonly property int menuInsetX: 5
+    readonly property int menuInsetY: 6
     readonly property color text: ink(0.925)
     readonly property color textDim: ink(0.663)
     readonly property color textFaint: ink(0.431)
@@ -164,6 +170,14 @@ QtObject {
         search: { s: "M10 3.5 A6.5 6.5 0 1 1 9.99 3.5 Z M15 15 L21 21", w: 2.2 },
         close: { s: "M6 6 L18 18 M18 6 L6 18", w: 2.2 },
         undo: { s: "M8 13 L3.5 8.5 L8 4 M3.5 8.5 H14 A6 6 0 0 1 14 20.5 H10", w: 2.2 },
+        // The Program Monitor's rotate cursor: an arc around a corner with an
+        // arrowhead at each end, as Premiere's.
+        // Text alignment, as the Properties panel's buttons draw it.
+        textLeft: { s: "M4 6 H20 M4 10 H14 M4 14 H20 M4 18 H12", w: 2 },
+        textCenter: { s: "M4 6 H20 M7 10 H17 M4 14 H20 M8 18 H16", w: 2 },
+        textRight: { s: "M4 6 H20 M10 10 H20 M4 14 H20 M12 18 H20", w: 2 },
+        textJustify: { s: "M4 6 H20 M4 10 H20 M4 14 H20 M4 18 H20", w: 2 },
+        rotateCursor: { s: "M5.5 17.5 A12 12 0 0 1 17.5 5.5 M2.8 14.6 L5.5 17.5 L8.6 15 M14.6 2.8 L17.5 5.5 L15 8.6", w: 2 },
         redo: { s: "M16 13 L20.5 8.5 L16 4 M20.5 8.5 H10 A6 6 0 0 0 10 20.5 H14", w: 2.2 },
         wave: { s: "M3 12 H4.5 M7 8.5 V15.5 M10.5 5 V19 M14 8 V16 M17.5 10 V14 M21 12 H19.5", w: 2.2 },
         film: { s: "M4.5 4 H19.5 V20 H4.5 Z M8.5 4 V20 M15.5 4 V20 M4.5 9.3 H8.5 M4.5 14.7 H8.5 M15.5 9.3 H19.5 M15.5 14.7 H19.5", w: 1.8 },
