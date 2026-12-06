@@ -1356,6 +1356,10 @@ ApplicationWindow {
             { id: "new.captions", label: qsTr("Captions…"), category: qsTr("File"), keys: [], run: () => newCaptionsDialog.openNew() },
             { id: "captions.nextTrack", label: qsTr("Activate Next Caption Track"), category: qsTr("Captions"), keys: [], enabled: () => timeline.captionTracks.length > 1, run: () => timeline.activateCaptionTrack(1) },
             { id: "captions.previousTrack", label: qsTr("Activate Previous Caption Track"), category: qsTr("Captions"), keys: [], enabled: () => timeline.captionTracks.length > 1, run: () => timeline.activateCaptionTrack(-1) },
+            { id: "view.colorComparison", label: qsTr("Color Comparison View"), category: qsTr("View"), keys: [],
+              run: () => { if (program.compare && Ui.compareSource !== "") Ui.stopCompare(); else Ui.startCompare(Ui.compareSource !== "" ? Ui.compareSource : "ungraded", Ui.compareSource === "clip" ? Ui.compareClipId : Ui.compareMarkerFrame) } },
+            { id: "markers.addColorReference", label: qsTr("Add Color Reference Marker"), category: qsTr("Markers"), keys: [],
+              run: () => { if (timeline.addTypedMarker(program.position, "Color Reference")) Ui.startCompare("marker", program.position) } },
             { id: "markers.addChapter", label: qsTr("Add Chapter Marker"), category: qsTr("Markers"), keys: [], run: () => timeline.addTypedMarker(program.position, "Chapter") },
             { id: "markers.addFlashCue", label: qsTr("Add Flash Cue Marker"), category: qsTr("Markers"), keys: [], run: () => timeline.addTypedMarker(program.position, "Flash Cue") },
             { id: "markers.next", label: qsTr("Go to Next Marker"), category: qsTr("Markers"), keys: ["Shift+M"], run: () => program.seek(timeline.nextMarker(program.position)) },
@@ -1364,7 +1368,10 @@ ApplicationWindow {
             { id: "graphics.newTitle", label: qsTr("New Layer > Text"), category: qsTr("Graphics and Titles"), keys: ["Ctrl+T"],
               run: () => { if (timeline.addTitle(program.position, qsTr("Title"), Ui.stillFrames())) Ui.effectControlsRequested() } },
             // Playback
-            { id: "play.toggle", label: qsTr("Play-Stop Toggle"), category: qsTr("Playback"), keys: ["Space"], run: () => Ui.player().togglePlay() },
+            { id: "play.toggle", label: qsTr("Play-Stop Toggle"), category: qsTr("Playback"), keys: ["Space"], run: () => {
+                  // Color Monitor's Clip mode: play the current clip in a loop.
+                  if (Ui.colorClipRange && Ui.player() === program && !program.playing) { win.playClipLoop(); return }
+                  Ui.player().togglePlay() } },
             { id: "play.shuttleLeft", label: qsTr("Shuttle Left"), category: qsTr("Playback"), keys: ["J"], run: () => Ui.trimMode && Ui.player() === program ? Ui.shuttleTrim(-1, false) : Ui.player().shuttle(-1) },
             { id: "play.shuttleStop", label: qsTr("Shuttle Stop"), category: qsTr("Playback"), keys: ["K"], run: () => Ui.trimMode && Ui.player() === program ? Ui.shuttleTrim(0, false) : Ui.player().shuttle(0) },
             { id: "play.shuttleRight", label: qsTr("Shuttle Right"), category: qsTr("Playback"), keys: ["L"], run: () => Ui.trimMode && Ui.player() === program ? Ui.shuttleTrim(1, false) : Ui.player().shuttle(1) },
@@ -1570,7 +1577,7 @@ ApplicationWindow {
               enabled: () => Ui.projectSelection.filter(k => !k.startsWith("bin:") && !k.startsWith("sequence://") && !k.startsWith("subclip://")).length >= 2,
               run: () => multicamDialog.openFor(Ui.projectSelection.filter(k => !k.startsWith("bin:") && !k.startsWith("sequence://") && !k.startsWith("subclip://"))) },
             { id: "view.beforeAfter", label: qsTr("Before/After Split"), category: qsTr("View"), keys: [],
-              run: () => { program.compareEffect = ({}); program.compare = !program.compare } },
+              run: () => { Ui.compareSource = ""; program.compareEffect = ({}); program.compare = !program.compare } },
             { id: "view.comparison", label: qsTr("Comparison View"), category: qsTr("View"), keys: [],
               run: () => { Ui.comparisonView = !Ui.comparisonView; if (Ui.comparisonView && Ui.referenceFrame === "") commands.run("view.setReference") } },
             { id: "view.setReference", label: qsTr("Set Reference Frame"), category: qsTr("View"), keys: [],
@@ -3101,6 +3108,35 @@ ApplicationWindow {
     }
     readonly property Item timelinePanel: timelineFrame.timelineView
     readonly property bool colorWorkspace: Ui.workspace === "color"
+    // Color Monitor: Solo draws only the current clip; Clip mode limits the
+    // ruler to it and loops it. The current clip is read only while either is on.
+    readonly property int colorCurrentClip: colorWorkspace && (prefs.colorSolo || prefs.colorClipMode)
+                                            ? (Ui.clipGrid && Ui.clipGrid.visible ? Ui.clipGrid.currentId : timeline.topVideoClipAt(program.position)) : 0
+    Binding { target: program; property: "soloClip"; value: win.colorWorkspace && prefs.colorSolo ? win.colorCurrentClip : 0 }
+    Binding {
+        target: Ui
+        property: "colorClipRange"
+        value: { const c = win.colorWorkspace && prefs.colorClipMode && win.colorCurrentClip > 0 ? timeline.clip(win.colorCurrentClip) : null; return c && c.clipId ? { start: c.start, end: c.start + c.length } : null }
+    }
+    property bool colorLoopActive: false
+    property bool colorLoopRestore: false
+    function playClipLoop() {
+        const r = Ui.colorClipRange
+        colorLoopRestore = program.loop
+        program.loop = true
+        colorLoopActive = true
+        program.playRange(r.start, r.end)
+    }
+    Connections {
+        target: program
+        enabled: win.colorLoopActive
+        function onPlayingChanged() {
+            if (!program.playing) {
+                win.colorLoopActive = false
+                program.loop = win.colorLoopRestore
+            }
+        }
+    }
 
     // Premiere's status bar: what the current tool does.
     readonly property var toolHints: ({

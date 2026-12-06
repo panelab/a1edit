@@ -459,25 +459,25 @@ Premiere 27.0's Color Mode, which replaced the Lumetri panel workflow: the Clip 
 
 ### P3.8 Color Mode: Color Monitor and comparison
 
-- [ ] 356. **Color Monitor** with Sequence mode and Clip mode on the time ruler
-- [ ] 357. Clip mode limits the ruler to the current clip and loops it
-- [ ] 358. **Solo mode**: hide overlays and composited layers to see only the current clip
-- [ ] 359. Mask controls stay editable while Solo is on
-- [ ] 360. RGB channel selection (view R, G or B alone)
-- [ ] 361. Monitor buttons: Previous/Next Marker, Previous/Next Edit Point (clip), Play, Loop
-- [ ] 362. Toggle Proxies button
-- [ ] 363. **Global FX Mute** button (effects off, color management stays on)
-- [ ] 364. Audio Mute button on the Color Monitor
-- [ ] 365. **Add Color Reference Marker**
-- [ ] 366. Comparison View of a graded clip against its ungraded original
-- [ ] 367. Comparison of two clips picked in the Clip Grid
-- [ ] 368. Comparison against a Color Reference Marker frame
-- [ ] 369. Reference List with Show All Markers and Ignore Selection in Timeline
-- [ ] 370. Remove from Comparison and Clear Pinned Reference
-- [ ] 371. Swap Sides button
-- [ ] 372. Drag the split edge; double-click resets it to the middle
-- [ ] 373. Split Horizontal and Split Vertical buttons
-- [ ] 374. Scrub the reference thumbnail to change the comparison frame
+- [x] 356. **Color Monitor** with Sequence mode and Clip mode on the time ruler
+- [x] 357. Clip mode limits the ruler to the current clip and loops it
+- [x] 358. **Solo mode**: hide overlays and composited layers to see only the current clip
+- [x] 359. Mask controls stay editable while Solo is on
+- [x] 360. RGB channel selection (view R, G or B alone)
+- [x] 361. Monitor buttons: Previous/Next Marker, Previous/Next Edit Point (clip), Play, Loop
+- [x] 362. Toggle Proxies button
+- [x] 363. **Global FX Mute** button (effects off, color management stays on)
+- [x] 364. Audio Mute button on the Color Monitor
+- [x] 365. **Add Color Reference Marker**
+- [x] 366. Comparison View of a graded clip against its ungraded original
+- [x] 367. Comparison of two clips picked in the Clip Grid
+- [x] 368. Comparison against a Color Reference Marker frame
+- [x] 369. Reference List with Show All Markers and Ignore Selection in Timeline
+- [x] 370. Remove from Comparison and Clear Pinned Reference
+- [x] 371. Swap Sides button
+- [x] 372. Drag the split edge; double-click resets it to the middle
+- [x] 373. Split Horizontal and Split Vertical buttons
+- [x] 374. Scrub the reference thumbnail to change the comparison frame
 
 ### P3.9 Color Mode: HUDs and Video Scopes panel
 

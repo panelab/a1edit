@@ -15,10 +15,10 @@ PDialog {
     property int clipId: 0
     property real clipAt: 0
     property int color: 0
-    readonly property var types: ["Comment", "Chapter", "Segmentation", "Web Link", "Flash Cue"]
+    readonly property var types: ["Comment", "Chapter", "Segmentation", "Web Link", "Flash Cue", "Color Reference"]
     function typeName(type) {
         return { "Comment": qsTr("Comment Marker"), "Chapter": qsTr("Chapter Marker"), "Segmentation": qsTr("Segmentation Marker"),
-                 "Web Link": qsTr("Web Link"), "Flash Cue": qsTr("Flash Cue Point") }[type] || type
+                 "Web Link": qsTr("Web Link"), "Flash Cue": qsTr("Flash Cue Point"), "Color Reference": qsTr("Color Reference Marker") }[type] || type
     }
 
     function openFor(at) {

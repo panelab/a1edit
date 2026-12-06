@@ -13713,6 +13713,63 @@ private slots:
 
     // The Clip Grid's list on a 500-clip sequence: rebuilt after each edit
     // while it shows, so it has to fit in a frame's budget.
+    // Color Mode's comparisons: ungraded (the grade, Custom Groups and the
+    // Sequence Style off, other effects kept), one clip alone, another
+    // frame; the split left/right or top/bottom, either side first.
+    void colorModeComparison()
+    {
+        Timeline timeline;
+        const int a = timeline.addSynthetic("bars", 0, 30, {}).first().toInt();
+        const int b = timeline.addSynthetic("bars", 30, 30, {}).first().toInt();
+        const int adjust = timeline.addColorAdjustment(a);
+        QVERIFY(timeline.setParam(a, adjust, "saturation", 0, 0));
+        QVERIFY(timeline.addEffect({a}, "blur"));
+        const int group = timeline.addColorGroup("G", {a});
+        QVERIFY(group > 0);
+        const int style = timeline.addColorAdjustment(timeline.styleClipId());
+        QVERIFY(style >= 0);
+        SequenceSet scene;
+        scene.root = 0;
+        scene.sequences.insert(0, timeline.state());
+        const SequenceSet ungraded = Player::beforeScene(scene, {{"grade", true}});
+        const TimelineState &u = ungraded.sequences.value(0);
+        const Clip *ua = u.find(a);
+        QVERIFY(ua);
+        QVERIFY(!ua->effects[adjust].enabled);
+        QVERIFY(std::any_of(ua->effects.begin(), ua->effects.end(), [](const Effect &e) { return e.type == "blur" && e.enabled; }));
+        QVERIFY(u.colorGroups.isEmpty());
+        QVERIFY(!u.hasStyle());
+        // One clip alone, graded, even when disabled.
+        QVERIFY(timeline.setClipValue({b}, "enabled", false));
+        scene.sequences.insert(0, timeline.state());
+        const SequenceSet alone = Player::beforeScene(scene, {{"only", b}});
+        const auto &kept = alone.sequences.value(0).clips;
+        QCOMPARE(std::count_if(kept.begin(), kept.end(), [](const Clip &c) { return c.video; }), 1);
+        QVERIFY(alone.sequences.value(0).find(b) && alone.sequences.value(0).find(b)->enabled);
+        // Solo: only that clip among the video clips; audio stays.
+        SequenceSet solo = scene;
+        Player::soloScene(solo, a);
+        const auto &left = solo.sequences.value(0).clips;
+        QCOMPARE(std::count_if(left.begin(), left.end(), [](const Clip &c) { return c.video; }), 1);
+        QVERIFY(std::any_of(left.begin(), left.end(), [](const Clip &c) { return !c.video; }));
+        // The split.
+        FrameLayers before, after;
+        before.width = after.width = 100;
+        before.height = after.height = 50;
+        const FrameLayers across = Player::splitFrame(before, after, 0.3);
+        QCOMPARE(across.layers.size(), 2);
+        QCOMPARE(across.layers[0].crop, QMarginsF(0, 0, 0.7, 0));
+        const FrameLayers down = Player::splitFrame(before, after, 0.3, true);
+        QCOMPARE(down.layers[0].crop, QMarginsF(0, 0, 0, 0.7));
+        QCOMPARE(down.layers[1].crop, QMarginsF(0, 0.3, 0, 0));
+        // Swapped, the after picture takes the first side.
+        after.frame = 7;
+        before.frame = 3;
+        const FrameLayers swapped = Player::splitFrame(before, after, 0.5, false, true);
+        QCOMPARE(swapped.layers[0].nested->frame, qint64(7));
+        QCOMPARE(swapped.layers[1].nested->frame, qint64(3));
+    }
+
     void colorModeGridScale()
     {
         Timeline timeline;
