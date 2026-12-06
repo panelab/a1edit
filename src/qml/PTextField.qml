@@ -16,14 +16,14 @@ TextField {
     color: Style.text
     placeholderTextColor: Style.textFaint
     selectionColor: Style.accent
-    selectedTextColor: "white"
+    selectedTextColor: Style.accentText
     selectByMouse: true
     renderType: Text.NativeRendering
     background: Rectangle {
         radius: Style.radius
         color: Style.field
         border.width: 1
-        border.color: field.activeFocus ? Style.accent : field.hovered ? "#4a4a4a" : Style.fieldBorder
+        border.color: field.activeFocus ? Style.accent : field.hovered ? Style.fieldBorderHover : Style.fieldBorder
     }
     signal escaped()
     // Escape belongs to the field while it's typing, not to the app's

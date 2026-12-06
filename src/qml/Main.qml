@@ -346,11 +346,15 @@ ApplicationWindow {
     }
     // File > Import Recent File keeps the last ten files imported.
     function rememberImports(paths) {
-        let list = (prefs.recentImports || []).slice()
-        for (const raw of paths) {
-            const path = String(raw).replace(/^file:\/\//, "")
-            list = [path].concat(list.filter(p => p !== path))
+        // Only the last ten paths can end up in the list (2,000 imported
+        // files made 2M comparisons before the slice).
+        const fresh = []
+        for (let i = paths.length - 1; i >= 0 && fresh.length < 10; --i) {
+            const path = Ui.localPath(paths[i])
+            if (!fresh.includes(path))
+                fresh.push(path)
         }
+        const list = fresh.concat((prefs.recentImports || []).filter(p => !fresh.includes(p)))
         prefs.set("recentImports", list.slice(0, 10))
     }
     // Paths of the project items picked in the Project panel (media only).

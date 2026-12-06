@@ -453,6 +453,14 @@ QtObject {
     // Keyframes picked in Effect Controls: [{clipId, index, type, key, frame, value, interpolation}],
     // and the last ones copied: [{type, index, key, offset, value, interpolation}].
     property var selectedKeys: []
+    // The same as a lookup ("clip:index:key:frame"), made once per change:
+    // every key dot asks isKeySelected, which scanned the whole list.
+    readonly property var selectedKeySet: {
+        const set = {}
+        for (const k of selectedKeys)
+            set[k.clipId + ":" + k.index + ":" + k.key + ":" + Math.round(k.frame)] = true
+        return set
+    }
     property var keyClipboard: []
     // Whether the key clipboard came from the Timeline's bands (Paste there).
     property bool keyClipboardBand: false
@@ -666,7 +674,7 @@ QtObject {
     signal clipFxRequested(int clipId, int index) // an audio clip effect's Custom Setup
     function openClipFx(clipId, index) { clipFxRequested(clipId, index) }
     function isKeySelected(clipId, index, key, frame) {
-        return selectedKeys.some(k => k.clipId === clipId && k.index === index && k.key === key && Math.abs(k.frame - frame) < 0.5)
+        return selectedKeySet[clipId + ":" + index + ":" + key + ":" + Math.round(frame)] === true
     }
     signal layoutApplied()
     // A menu row right-clicked: open Keyboard Shortcuts on its command.

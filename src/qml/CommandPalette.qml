@@ -105,17 +105,29 @@ Popup {
             current = (current + by + n) % n
     }
     function runCurrent() {
+        // Enter straight after typing: the list for what was typed first.
+        if (filterTimer.running) {
+            filterTimer.stop()
+            filter(field.text)
+        }
         const item = shown[current]
-        if (!item || !item.enabled())
+        if (!item)
             return
+        if (!item.enabled()) {
+            // Said, not silently ignored.
+            Ui.toast(qsTr("“%1” isn't available now (select what it works on first).").arg(item.label))
+            return
+        }
         close()
         remember(item.key)
         item.run()
     }
 
+    Timer { id: filterTimer; interval: 60; onTriggered: paletteBox.filter(field.text) }
     onAboutToShow: {
         collect()
         field.text = ""
+        filterTimer.stop()
         filter("")
         field.forceActiveFocus()
     }
@@ -129,7 +141,9 @@ Popup {
             width: parent.width - 16
             height: 26
             placeholderText: qsTr("Type a command, effect, preset or panel")
-            onTextChanged: paletteBox.filter(text)
+            // Scored once typing pauses (every command, effect and preset,
+            // twice, on each letter before).
+            onTextChanged: filterTimer.restart()
             // Up, Down, Tab and the page keys are the list's while the field
             // has the keyboard: claimed here before the app's shortcuts
             // (Up and Down go to edit points) take them.
@@ -178,7 +192,8 @@ Popup {
                 id: row
                 required property int index
                 readonly property var item: paletteBox.shown[index] || ({ label: "", detail: "", shortcut: "", enabled: () => false })
-                readonly property bool on: item.enabled()
+                // Again when the selection changes behind the palette.
+                readonly property bool on: { timeline.selection; Ui.projectSelection; return item.enabled() }
                 width: view.width
                 height: 26
                 radius: 2

@@ -283,10 +283,18 @@ Item {
         }
         return out
     }
+    // Track index -> row, made once per track change, not per ghost per step.
+    readonly property var rowOfTrack: {
+        const map = {}
+        for (let i = 0; i < tracks.length; ++i)
+            map[tracks[i].index] = i
+        return map
+    }
     readonly property var dragGhosts: {
         const out = []
         for (const c of dragGhostClips) {
-            const row = tracks.findIndex(t => t.index === c.track)
+            const found = rowOfTrack[c.track]
+            const row = found === undefined ? -1 : found
             if (row < 0)
                 continue
             const target = c.video === dragVideo
@@ -992,7 +1000,7 @@ Item {
                     font.pixelSize: Style.small
                 }
                 Item { width: 10; height: 1 }
-                IconButton { text: "−"; tip: qsTr("Zoom Out (-)"); onClicked: tl.zoomBy(1 / 1.5) }
+                IconButton { text: "−"; tip: qsTr("Zoom Out"); shortcut: Ui.keyText("sequence.zoomOut"); onClicked: tl.zoomBy(1 / 1.5) }
                 PSlider {
                     Layout.preferredWidth: 120
                     from: Math.log(tl.minPpf)
@@ -1000,8 +1008,8 @@ Item {
                     value: Math.log(Ui.pxPerFrame)
                     onMoved: tl.zoomBy(Math.exp(value) / Ui.pxPerFrame)
                 }
-                IconButton { text: "+"; tip: qsTr("Zoom In (=)"); onClicked: tl.zoomBy(1.5) }
-                IconButton { text: qsTr("Fit"); tip: qsTr("Zoom to Sequence (\\)"); onClicked: tl.zoomToFit() }
+                IconButton { text: "+"; tip: qsTr("Zoom In"); shortcut: Ui.keyText("sequence.zoomIn"); onClicked: tl.zoomBy(1.5) }
+                IconButton { text: qsTr("Fit"); tip: qsTr("Zoom to Sequence"); shortcut: Ui.keyText("sequence.zoomFit"); onClicked: tl.zoomToFit() }
                 }
             }
         }
@@ -1033,7 +1041,7 @@ Item {
                     y: 2
                     height: parent.height - 4
                     radius: 2
-                    color: workMouse.containsMouse || workMouse.pressed ? "#9aa7b8" : "#6f7b8b"
+                    color: workMouse.containsMouse || workMouse.pressed ? Style.workAreaHover : Style.workArea
                     MouseArea {
                         id: workMouse
                         anchors.fill: parent
@@ -1271,14 +1279,17 @@ Item {
                                 color: Style.textDim
                                 font.pixelSize: Style.small
                             }
-                            Text {
+                            // A real button: hover, a 20 px target, a name for
+                            // screen readers, the theme's colours.
+                            IconButton {
                                 id: muteButton
-                                anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                                anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                                width: 20; height: 20
                                 text: "M"
-                                color: modelData.muted ? "#c9a227" : Style.textFaint
-                                font.pixelSize: Style.small
-                                font.weight: Font.DemiBold
-                                MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: timeline.setTrackFlag(modelData.index, "muted", !modelData.muted) }
+                                chip: true
+                                checked: modelData.muted
+                                tip: modelData.muted ? qsTr("Unmute Submix") : qsTr("Mute Submix")
+                                onClicked: timeline.setTrackFlag(modelData.index, "muted", !modelData.muted)
                             }
                         }
                     }
@@ -1356,15 +1367,15 @@ Item {
                                 width: Math.max(3, (modelData.duration - headFrames + tailFrames) * tl.ppf)
                                 height: tl.captionHeight - 4
                                 radius: 2
-                                color: picked ? "#b8c8de" : "#8fa0b8"
-                                border.color: picked ? "white" : "#5d6b7e"
+                                color: picked ? Style.captionBlockPicked : Style.captionBlock
+                                border.color: picked ? Style.strong : Style.captionEdge
                                 clip: true
                                 Text {
                                     x: 4
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: parent.width - 8
                                     text: captionBlock.modelData.text.replace(/\n/g, " ")
-                                    color: "#14181e"
+                                    color: Style.captionText
                                     font.pixelSize: Style.small
                                     elide: Text.ElideRight
                                 }
@@ -1835,7 +1846,7 @@ Item {
                         y: gap ? tl.rowY(gap.row) + 1 : 0
                         width: gap ? (gap.end - gap.start) * tl.ppf : 0
                         height: gap ? tl.heightOf(gap.row) - 2 : 0
-                        color: Style.light ? "#9a9a9a" : "#c4c4c4"
+                        color: Style.gapPicked
                         radius: 2
                         z: 20
                     }
@@ -1852,8 +1863,8 @@ Item {
                             width: entry.w || 0
                             height: entry.h || 0
                             radius: 2
-                            color: Qt.rgba(1, 1, 1, 0.12)
-                            border.color: "white"
+                            color: Style.ghostFill
+                            border.color: Style.ghostEdge
                             border.width: 1
                             z: 40
                             clip: true
@@ -2352,14 +2363,14 @@ Item {
         width: hintText.implicitWidth + 16
         height: hintText.implicitHeight + 8
         radius: 2
-        color: Style.light ? "#f2f2f2" : "#4b4b4b"
-        border.color: Style.light ? "#a0a0a0" : "#5a5a5a"
+        color: Style.tipBack
+        border.color: Style.tipBorder
         z: 100
         Text {
             id: hintText
             anchors.centerIn: parent
             text: tl.hint
-            color: Style.light ? "#111111" : "#ececec"
+            color: Style.tipText
             font.pixelSize: Style.body
             font.features: { "tnum": 1 }
         }

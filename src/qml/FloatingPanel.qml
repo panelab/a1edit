@@ -13,7 +13,9 @@ Window {
     color: Style.window
     minimumWidth: 240
     minimumHeight: 160
-    flags: Qt.Window
+    // A tool window over the main one, as Premiere's floating panels: a
+    // plain window went behind the main window on every click there.
+    flags: Qt.Tool
 
     Component.onCompleted: {
         const g = geometry
