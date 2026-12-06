@@ -48,6 +48,14 @@ WatchFolders::WatchFolders(Exporter *exporter, QObject *parent)
 {
     m_settle.setInterval(1000);
     connect(&m_settle, &QTimer::timeout, this, &WatchFolders::check);
+    // Handled files are written to the ledger a moment later, together (a
+    // whole rewrite per file made 1,000 arrivals O(n^2) bytes).
+    m_rescanTimer.setSingleShot(true);
+    m_rescanTimer.setInterval(300);
+    connect(&m_rescanTimer, &QTimer::timeout, this, &WatchFolders::rescanChanged);
+    m_ledgerTimer.setSingleShot(true);
+    m_ledgerTimer.setInterval(2000);
+    connect(&m_ledgerTimer, &QTimer::timeout, this, &WatchFolders::saveDirtyLedgers);
     connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, &WatchFolders::folderChanged);
     if (m_exporter)
         connect(m_exporter, &Exporter::finished, this, &WatchFolders::finished);
@@ -59,7 +67,18 @@ WatchFolders::WatchFolders(Exporter *exporter, QObject *parent)
             scan(f, false);
 }
 
-WatchFolders::~WatchFolders() = default;
+WatchFolders::~WatchFolders()
+{
+    saveDirtyLedgers();
+}
+
+void WatchFolders::saveDirtyLedgers()
+{
+    m_ledgerTimer.stop();
+    for (const QString &folder : std::as_const(m_dirtyLedgers))
+        saveLedger(folder);
+    m_dirtyLedgers.clear();
+}
 
 QString WatchFolders::configFile()
 {
@@ -261,7 +280,9 @@ void WatchFolders::markHandled(const QString &file)
     const QString folder = QDir::cleanPath(info.absolutePath());
     m_ledger[folder].remove("skip:" + keyOf(info));
     m_ledger[folder].insert(keyOf(info));
-    saveLedger(folder);
+    m_dirtyLedgers.insert(folder);
+    if (!m_ledgerTimer.isActive())
+        m_ledgerTimer.start();
 }
 
 void WatchFolders::watchAll()
@@ -278,17 +299,31 @@ void WatchFolders::watchAll()
 
 void WatchFolders::folderChanged(const QString &folder)
 {
-    if (const Folder *f = find(folder); f && f->enabled)
-        scan(*f, false);
+    // A copy of many files notifies once per file: one scan after they
+    // settle a moment, not a whole-folder scan per notification.
+    m_changedFolders.insert(folder);
+    if (!m_rescanTimer.isActive())
+        m_rescanTimer.start();
+}
+
+void WatchFolders::rescanChanged()
+{
+    const QSet<QString> folders = std::exchange(m_changedFolders, {});
+    for (const QString &folder : folders)
+        if (const Folder *f = find(folder); f && f->enabled)
+            scan(*f, false);
 }
 
 int WatchFolders::scan(const Folder &folder, bool queueOld)
 {
     int found = 0;
+    // Sources already queued, as a set (a search of the queue per file).
+    const QList<QString> queuedList = m_queued.values();
+    const QSet<QString> queuedSources(queuedList.begin(), queuedList.end());
     // The folder's top level only: Output (and anything else in it) is left alone.
     for (const QFileInfo &info : QDir(folder.folder).entryInfoList(QDir::Files)) {
         const QString path = info.absoluteFilePath();
-        if (!isMedia(path) || m_waiting.contains(path) || std::find(m_queued.cbegin(), m_queued.cend(), path) != m_queued.cend())
+        if (!isMedia(path) || m_waiting.contains(path) || queuedSources.contains(path))
             continue;
         if (handled(path)) {
             // Encode Existing: the files skipped when the folder was added,

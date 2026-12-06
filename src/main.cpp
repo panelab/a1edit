@@ -627,18 +627,38 @@ int main(int argc, char *argv[])
             return;
         const TimelineState &state = timeline.state();
         const double fps = qMax(1.0, state.fps());
+        // Nothing to do unless some clip's markers changed since the last
+        // pass: each clip's marker list is shared data, so a cheap key.
+        QVector<const void *> fingerprint;
+        for (const Clip &clip : state.clips)
+            if (!clip.markers.isEmpty())
+                fingerprint.append(clip.markers.constData());
+        static QVector<const void *> lastFingerprint;
+        static double lastFps = 0;
+        static bool synced = false;
+        if (synced && fingerprint == lastFingerprint && fps == lastFps)
+            return;
+        lastFingerprint = fingerprint;
+        lastFps = fps;
+        synced = true;
         QHash<QString, QVector<mediameta::XmpMarker>> byFile;
+        QHash<QString, QSet<QPair<qint64, QString>>> seen; // (ms, name) per file
         for (const Clip &clip : state.clips) {
             if (clip.markers.isEmpty() || clip.path.isEmpty() || clip.path.contains("://"))
                 continue;
             auto &list = byFile[clip.path];
+            auto &taken = seen[clip.path];
             for (const Marker &m : clip.markers) {
                 const mediameta::XmpMarker x{m.frame / fps, m.duration / fps, m.name, m.comment};
-                if (std::none_of(list.begin(), list.end(), [&](const mediameta::XmpMarker &o) { return qAbs(o.startSeconds - x.startSeconds) < 0.001 && o.name == x.name; }))
+                const QPair<qint64, QString> key{std::llround(x.startSeconds * 1000), x.name};
+                if (!taken.contains(key)) {
+                    taken.insert(key);
                     list.append(x);
+                }
             }
-            std::sort(list.begin(), list.end(), [](const auto &a, const auto &b) { return a.startSeconds < b.startSeconds; });
         }
+        for (auto &list : byFile)
+            std::sort(list.begin(), list.end(), [](const auto &a, const auto &b) { return a.startSeconds < b.startSeconds; });
         mediaMeta.syncMarkers(byFile);
     });
     QObject::connect(&timeline, &Timeline::stateChanged, &markerSync, [&] { markerSync.start(); });

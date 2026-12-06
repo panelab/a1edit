@@ -1,5 +1,9 @@
 #include "mediameta.h"
 #include "parallel.h"
+#include <QElapsedTimer>
+#include <atomic>
+#include "compositor.h"
+#include <QCryptographicHash>
 #include "colorlut.h"
 
 #include <QDateTime>
@@ -395,11 +399,27 @@ QString vttToSrt(const QString &vtt)
     return out.join("\n\n") + "\n";
 }
 
+// Set as the app quits: running extractions stop rather than hold the
+// exit for up to their 30 s.
+std::atomic<bool> g_stopping{false};
+
+// waitForFinished in short steps, giving up when the app quits.
+bool finished(QProcess &process, int ms)
+{
+    QElapsedTimer clock;
+    clock.start();
+    while (!process.waitForFinished(200)) {
+        if (g_stopping || clock.elapsed() >= ms || process.state() == QProcess::NotRunning)
+            return process.state() == QProcess::NotRunning;
+    }
+    return true;
+}
+
 QString runFfmpeg(const QStringList &args)
 {
     QProcess process;
     process.start("ffmpeg", args);
-    if (!process.waitForFinished(30000)) {
+    if (!finished(process, 30000)) {
         process.kill();
         process.waitForFinished(1000);
         return {};
@@ -409,7 +429,45 @@ QString runFfmpeg(const QStringList &args)
 
 } // namespace
 
+static QString findCaptions(const QString &path, bool *closed);
+
 QString captionsFor(const QString &path, bool *closed)
+{
+    // What a file carries is kept in the media cache per (path, size, time),
+    // "none" included: the extraction can cost 30 s of ffmpeg, and it ran
+    // again on every import and open of the same file.
+    const QFileInfo info(path);
+    // A sidecar beside the file wins and is read fresh (it can change alone).
+    for (const QString &suffix : {QStringLiteral("srt"), QStringLiteral("SRT"), QStringLiteral("vtt"), QStringLiteral("VTT")})
+        if (QFileInfo::exists(info.dir().filePath(info.completeBaseName() + "." + suffix)))
+            return findCaptions(path, closed);
+    const QByteArray key = QCryptographicHash::hash(QStringLiteral("%1|%2|%3").arg(path).arg(info.size())
+                                                        .arg(info.lastModified().toMSecsSinceEpoch()).toUtf8(),
+                                                    QCryptographicHash::Sha1).toHex();
+    const QString folder = Compositor::cacheDirectoryPath() + "/captions";
+    const QString base = folder + "/" + QString::fromLatin1(key);
+    for (const char *kind : {".srt", ".cc.srt", ".none"}) {
+        QFile cached(base + QLatin1String(kind));
+        if (!cached.open(QIODevice::ReadOnly))
+            continue;
+        if (closed)
+            *closed = QLatin1String(kind) == QLatin1String(".cc.srt");
+        return QLatin1String(kind) == QLatin1String(".none") ? QString() : QString::fromUtf8(cached.readAll());
+    }
+    bool isClosed = false;
+    const QString text = findCaptions(path, &isClosed);
+    if (closed)
+        *closed = isClosed;
+    if (info.exists()) {
+        QDir().mkpath(folder);
+        QFile out(base + (text.isEmpty() ? ".none" : isClosed ? ".cc.srt" : ".srt"));
+        if (out.open(QIODevice::WriteOnly))
+            out.write(text.toUtf8());
+    }
+    return text;
+}
+
+static QString findCaptions(const QString &path, bool *closed)
 {
     if (closed)
         *closed = false;
@@ -428,7 +486,7 @@ QString captionsFor(const QString &path, bool *closed)
     {
         QProcess probe;
         probe.start("ffprobe", {"-v", "error", "-show_entries", "stream=codec_type,closed_captions", "-of", "csv=p=0", path});
-        if (!probe.waitForFinished(15000)) {
+        if (!finished(probe, 15000)) {
             probe.kill();
             probe.waitForFinished(1000);
             return {};
@@ -473,6 +531,8 @@ MediaMetaService::MediaMetaService(QObject *parent)
 
 MediaMetaService::~MediaMetaService()
 {
+    // Its own jobs stop (the extraction's ffmpeg is killed), then a short wait.
+    mediameta::g_stopping = true;
     processPool()->waitForDone(3000);
     ioPool()->waitForDone(3000);
 }
@@ -557,16 +617,29 @@ void MediaMetaService::syncMarkers(const QHash<QString, QVector<mediameta::XmpMa
 
 QVariantMap MediaMetaService::xmp(const QString &path)
 {
+    // Bound to every pool revision by the Metadata panel: read again only
+    // when the file or its sidecar changed.
+    const QFileInfo media(path), sidecar(mediameta::sidecarPath(path));
+    const QString key = QStringLiteral("%1|%2|%3|%4").arg(path).arg(media.lastModified().toMSecsSinceEpoch())
+                            .arg(sidecar.exists() ? sidecar.lastModified().toMSecsSinceEpoch() : -1).arg(m_revision);
+    if (const auto it = m_xmpCache.constFind(path); it != m_xmpCache.constEnd() && it->first == key)
+        return it->second;
     bool found = false;
     const mediameta::Xmp x = mediameta::readXmp(path, &found);
-    if (!found)
+    if (!found) {
+        m_xmpCache.insert(path, {key, {}});
         return {};
+    }
     QVariantList markers;
     for (const auto &m : x.markers)
         markers.append(QVariantMap{{"start", m.startSeconds}, {"duration", m.durationSeconds}, {"name", m.name}, {"comment", m.comment}});
-    return {{"sidecar", mediameta::sidecarPath(path)}, {"instanceId", x.instanceId}, {"documentId", x.documentId},
-            {"title", x.title}, {"description", x.description}, {"logComment", x.logComment},
-            {"keywords", x.keywords}, {"rating", x.rating}, {"markers", markers}};
+    const QVariantMap result{{"sidecar", mediameta::sidecarPath(path)}, {"instanceId", x.instanceId}, {"documentId", x.documentId},
+                             {"title", x.title}, {"description", x.description}, {"logComment", x.logComment},
+                             {"keywords", x.keywords}, {"rating", x.rating}, {"markers", markers}};
+    if (m_xmpCache.size() > 512)
+        m_xmpCache.clear();
+    m_xmpCache.insert(path, {key, result});
+    return result;
 }
 
 QStringList MediaMetaService::channelNames(const QString &path)
