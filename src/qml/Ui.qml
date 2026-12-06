@@ -238,10 +238,20 @@ QtObject {
         // Premiere 26's Color mode: the Program Monitor over the Color
         // panel (Main puts it where the timeline goes), the clip's panels
         // on the right.
-        { id: "color", name: qsTr("Color"),
-          frames: { A: [], B: ["program"], C: ["clipGrid", "properties", "effectControls", "lumetri", "scopes", "project", "colorManagement"],
+        // Premiere 27's Color Mode layout: Color Management on the left,
+        // the Color Monitor in the middle, the Clip Grid (and the clip's
+        // panels) on the right, the Color Controls and the tools along the
+        // bottom. Color workspaces (mode "color") are listed under the
+        // Color tab, the rest under Edit.
+        { id: "color", name: qsTr("Color"), mode: "color",
+          frames: { A: ["colorManagement", "scopes"], B: ["program"], C: ["clipGrid", "properties", "effectControls", "lumetri", "project"],
                     D: ["source", "effects", "markers", "history", "mixer", "graphics"] },
-          sizes: { a: 0, c: 0.25, d: 0.24, top: 0.68 } },
+          sizes: { a: 0.2, c: 0.25, d: 0.24, top: 0.68 } },
+        // The same with the Video Scopes beside the monitor, for checking levels.
+        { id: "colorScopes", name: qsTr("Color Scopes"), mode: "color",
+          frames: { A: ["scopes", "colorManagement"], B: ["program"], C: ["clipGrid", "properties", "effectControls", "lumetri", "project"],
+                    D: ["source", "effects", "markers", "history", "mixer", "graphics"] },
+          sizes: { a: 0.3, c: 0.22, d: 0.24, top: 0.64 } },
         { id: "effects", name: qsTr("Effects"),
           frames: { A: ["effectControls", "source", "mixer", "lumetri", "scopes"], B: ["program"], C: ["effects", "graphics"],
                     D: ["project", "markers", "history"] },
@@ -316,6 +326,14 @@ QtObject {
         return all.slice().sort((a, b) => rank(a) - rank(b))
     }
     readonly property var menuWorkspaces: orderedWorkspaces.filter(w => !hiddenWorkspaces.includes(w.id))
+    // Each mode's own list: Color workspaces under the Color tab, the
+    // others under Edit; and the mode of the workspace on screen.
+    function modeOf(id) {
+        const w = builtInWorkspaces.concat(customWorkspaces).find(o => o.id === id)
+        return w && w.mode === "color" ? "color" : "edit"
+    }
+    readonly property string workspaceMode: (customWorkspaces, modeOf(workspace))
+    function modeWorkspaces(mode) { return menuWorkspaces.filter(w => (w.mode === "color" ? "color" : "edit") === mode) }
     // Saves an arrangement from the dialog; custom ones left out of `keep` go.
     function arrangeWorkspaces(order, hidden, keep) {
         const kept = customWorkspaces.filter(w => keep.includes(w.id))
@@ -942,26 +960,64 @@ QtObject {
         workspace = id
         let saved = {}
         try { saved = JSON.parse(typeof prefs !== "undefined" ? prefs.workspaceLayouts : "{}") } catch (e) {}
-        layout = saved[id] && saved[id].frames ? withoutTimelineTab(saved[id]) : workspaceById(id)
+        layout = saved[id] && saved[id].frames ? withoutTimelineTab(saved[id]) : savedLayoutOf(id)
         maximizedPanel = ""
         if (typeof prefs !== "undefined")
             prefs.set("workspaceName", id)
         layoutApplied()
+    }
+    // Reset to Saved Layout: the layout last saved with Save Changes to
+    // this Workspace, else the workspace as it came. Moving panels about
+    // changes only the working layout (kept per workspace).
+    function savedLayoutOf(id) {
+        let saved = {}
+        try { saved = JSON.parse(typeof prefs !== "undefined" ? prefs.workspaceSaved || "{}" : "{}") } catch (e) {}
+        return saved[id] && saved[id].frames ? withoutTimelineTab(saved[id]) : workspaceById(id)
     }
     function resetWorkspace() {
         let saved = {}
         try { saved = JSON.parse(prefs.workspaceLayouts || "{}") } catch (e) {}
         delete saved[workspace]
         prefs.set("workspaceLayouts", JSON.stringify(saved))
-        layout = workspaceById(workspace)
+        layout = savedLayoutOf(workspace)
         maximizedPanel = ""
         layoutApplied()
+    }
+    // Save Changes to this Workspace: the layout on screen (and its frame
+    // sizes) becomes what Reset goes back to. A custom workspace's own
+    // definition changes; a built-in one keeps its original for Edit
+    // Workspaces' sake, with the saved layout on top.
+    function saveWorkspaceChanges(sizes) {
+        const entry = copyLayout()
+        if (sizes)
+            entry.sizes = sizes
+        const i = customWorkspaces.findIndex(w => w.id === workspace)
+        if (i >= 0) {
+            const list = customWorkspaces.slice()
+            entry.id = list[i].id
+            entry.name = list[i].name
+            if (list[i].mode)
+                entry.mode = list[i].mode
+            list[i] = entry
+            customWorkspaces = list
+            prefs.set("workspaceCustom", JSON.stringify(customWorkspaces))
+            return
+        }
+        let saved = {}
+        try { saved = JSON.parse(prefs.workspaceSaved || "{}") } catch (e) {}
+        saved[workspace] = entry
+        prefs.set("workspaceSaved", JSON.stringify(saved))
     }
     function saveWorkspaceAs(name, sizes) {
         const id = "custom-" + Date.now()
         const entry = copyLayout()
         entry.id = id
         entry.name = name
+        // A workspace saved in Color mode is one of Color's.
+        if (workspaceMode === "color")
+            entry.mode = "color"
+        else
+            delete entry.mode
         if (sizes)
             entry.sizes = sizes
         customWorkspaces = customWorkspaces.concat([entry])

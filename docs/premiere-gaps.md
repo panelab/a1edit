@@ -299,11 +299,11 @@ Premiere 27.0's Color Mode, which replaced the Lumetri panel workflow: the Clip 
 *Source: Adobe "Color Mode in Premiere", "Work in Color Mode", "Color Mode workflow"*
 
 - [x] 216. **Edit / Color mode tabs** in the app header to switch the whole UI into Color Mode
-- [ ] 217. Color Mode workspace layout: Color Management, Color Controls, Clip Grid, toolbar and Color Monitor
-- [ ] 218. Workspaces kept per mode: each mode has its own workspace list
-- [ ] 219. Selecting the active mode tab again opens that mode's workspace menu
-- [ ] 220. Mode workspace menu: Reset to Saved Layout, Save Changes to this Workspace, Save as New Workspace, Edit Workspaces
-- [ ] 221. Clip Grid, Color Controls and Video Scopes panels each have horizontal and vertical orientations
+- [x] 217. Color Mode workspace layout: Color Management, Color Controls, Clip Grid, toolbar and Color Monitor
+- [x] 218. Workspaces kept per mode: each mode has its own workspace list
+- [x] 219. Selecting the active mode tab again opens that mode's workspace menu
+- [x] 220. Mode workspace menu: Reset to Saved Layout, Save Changes to this Workspace, Save as New Workspace, Edit Workspaces
+- [x] 221. Clip Grid, Color Controls and Video Scopes panels each have horizontal and vertical orientations
 - [x] 222. Color Mode keeps the sequence playhead and selection in step with Edit mode
 - [ ] 223. Warning when a sequence's color setup was set from the first clip (such as iPhone HLG) and may be wrong
 - [-] 224. Lumetri Color panel retired: Lumetri effects edited in Properties and Effect Controls only (keep for old projects) — dropped: the Lumetri Color panel stays alongside Color Mode, since older projects and Lumetri users rely on it

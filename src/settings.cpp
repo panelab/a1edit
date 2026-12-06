@@ -289,6 +289,8 @@ QVariantMap Settings::defaults()
         {"workspaceName", "editing"},
         {"workspaceLayouts", "{}"},
         {"workspaceCustom", "[]"},
+        {"workspaceSaved", "{}"},
+        {"clipGridOrientation", "auto"},
         {"workspaceOrder", "[]"},       // Edit Workspaces: menu order and hidden ones
         {"workspaceHidden", "[]"},
         {"workspaceFromProjects", false}, // Import Workspace from Projects

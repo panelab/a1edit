@@ -30,6 +30,8 @@ ApplicationWindow {
     // Color the Color workspace (Edit goes back to the one I came from).
     property bool importMode: false
     property string editWorkspace: "editing"
+    // Each mode comes back to the workspace it last showed.
+    property string colorModeWorkspace: "color"
     // Sequence > Format Template and File > New Sequence from Template.
     function applyFormatTemplate(id, asNew) {
         const result = formatTemplates.apply(id, asNew)
@@ -45,11 +47,12 @@ ApplicationWindow {
     }
     function setMode(mode) {
         if (mode === "color" || mode === "edit") {
-            if (mode === "color" && Ui.workspace !== "color") {
+            if (mode === "color" && Ui.workspaceMode !== "color") {
                 editWorkspace = Ui.workspace
-                switchWorkspace("color")
-            } else if (mode === "edit" && Ui.workspace === "color") {
-                switchWorkspace(editWorkspace !== "color" ? editWorkspace : "editing")
+                switchWorkspace(Ui.modeOf(colorModeWorkspace) === "color" ? colorModeWorkspace : "color")
+            } else if (mode === "edit" && Ui.workspaceMode === "color") {
+                colorModeWorkspace = Ui.workspace
+                switchWorkspace(Ui.modeOf(editWorkspace) === "edit" ? editWorkspace : "editing")
             }
         }
         if (mode === "import") {
@@ -1499,6 +1502,8 @@ ApplicationWindow {
                   if (!Ui.importWorkspaceFile(prefs.readJsonFile(path)))
                       toast.show(qsTr("That file isn't an A1Edit workspace"))
               }) },
+            { id: "workspace.saveChanges", label: qsTr("Save Changes to this Workspace"), category: qsTr("Workspaces"), keys: [],
+              run: () => { Ui.saveWorkspaceChanges(win.currentSizes()); toast.show(qsTr("Saved the %1 workspace").arg(Ui.projectWorkspace().name)) } },
             { id: "workspace.saveAs", label: qsTr("Save as New Workspace…"), category: qsTr("Workspaces"), keys: [],
               run: () => prompt.ask(qsTr("New Workspace"), qsTr("My Workspace"), (name) => { if (name.trim() !== "") Ui.saveWorkspaceAs(name.trim(), win.currentSizes()) }) },
             // Audio Clip Effect Editor: the selected audio clip's effects (or
@@ -2640,6 +2645,7 @@ ApplicationWindow {
                 }
                 PMenuSeparator {}
                 Cmd { command: "workspace.reset" }
+                Cmd { command: "workspace.saveChanges" }
                 Cmd { command: "workspace.saveAs" }
                 Cmd { command: "workspace.export" }
                 Cmd { command: "workspace.import" }
@@ -2731,7 +2737,7 @@ ApplicationWindow {
             spacing: 2
             // No project on Home: nothing to switch, undo or export.
             visible: x > appMenuBar.width + 12 && !win.showHome
-            readonly property string mode: win.importMode ? "import" : exportDialog.opened ? "export" : Ui.workspace === "color" ? "color" : "edit"
+            readonly property string mode: win.importMode ? "import" : exportDialog.opened ? "export" : Ui.workspaceMode === "color" ? "color" : "edit"
             Repeater {
                 model: [{ id: "import", label: qsTr("Import") }, { id: "edit", label: qsTr("Edit") }, { id: "color", label: qsTr("Color") },
                         { id: "export", label: qsTr("Export") }]
@@ -2756,7 +2762,13 @@ ApplicationWindow {
                         id: modeMouse
                         anchors.fill: parent
                         hoverEnabled: true
-                        onClicked: win.setMode(modelData.id)
+                        // The active Edit or Color tab again: that mode's workspace menu.
+                        onClicked: {
+                            if (parent.current && (modelData.id === "edit" || modelData.id === "color"))
+                                modeWorkspaceMenu.popup(parent, 0, parent.height + 2)
+                            else
+                                win.setMode(modelData.id)
+                        }
                     }
                 }
             }
@@ -3107,7 +3119,7 @@ ApplicationWindow {
         }
     }
     readonly property Item timelinePanel: timelineFrame.timelineView
-    readonly property bool colorWorkspace: Ui.workspace === "color"
+    readonly property bool colorWorkspace: Ui.workspaceMode === "color"
     // Color Monitor: Solo draws only the current clip; Clip mode limits the
     // ruler to it and loops it. The current clip is read only while either is on.
     readonly property int colorCurrentClip: colorWorkspace && (prefs.colorSolo || prefs.colorClipMode)
@@ -3474,6 +3486,33 @@ ApplicationWindow {
     DeleteOptionsDialog { id: deleteOptionsDialog }
     MetadataDisplayDialog { id: metadataDisplayDialog }
     EditWorkspacesDialog { id: editWorkspacesDialog }
+    // The mode tab's workspace menu: the mode's own workspaces, then
+    // Reset, Save Changes, Save as New and Edit Workspaces. One shared menu;
+    // its list is read only while it is open.
+    PMenu {
+        id: modeWorkspaceMenu
+        objectName: "modeWorkspaceMenu"
+        readonly property var list: opened ? Ui.modeWorkspaces(Ui.workspaceMode) : []
+        Instantiator {
+            model: modeWorkspaceMenu.list
+            onObjectAdded: (index, object) => modeWorkspaceMenu.insertItem(index, object)
+            onObjectRemoved: (index, object) => modeWorkspaceMenu.removeItem(object)
+            delegate: PMenuItem {
+                required property var modelData
+                objectName: "modeWorkspace_" + modelData.id
+                text: modelData.name
+                checkable: true
+                bullet: true
+                checked: Ui.workspace === modelData.id
+                onTriggered: win.switchWorkspace(modelData.id)
+            }
+        }
+        PMenuSeparator {}
+        Cmd { objectName: "modeWorkspaceReset"; command: "workspace.reset" }
+        Cmd { objectName: "modeWorkspaceSave"; command: "workspace.saveChanges" }
+        Cmd { command: "workspace.saveAs" }
+        Cmd { command: "workspace.edit" }
+    }
     OfflineFileDialog { id: offlineFileDialog }
     VideoOutputWindow { id: videoOutput; monitor: programPanel }
     TrackFxEditor { id: trackFxEditor; transientParent: win }
