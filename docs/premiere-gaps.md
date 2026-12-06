@@ -699,8 +699,8 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [x] 544. Language choice per transcription — *(A1Edit: Transcribe dialog: language, or detect automatically, for this run)*
 - [x] 545. Multichannel transcription: transcribe one chosen channel or a mix of all channels — *(A1Edit: Transcribe dialog: a mix of all channels or one channel (1 to 8))*
 - [x] 546. Export a transcript to a text file — *(A1Edit: transcript ⋯ menu > Export as Text)*
-- [ ] 547. Import a corrected transcript (.txt) that only fixes spelling
-- [ ] 548. Spell check of transcripts
+- [x] 547. Import a corrected transcript (.txt) that only fixes spelling — *(A1Edit: transcript ⋯ menu > Import Corrected Transcript (and Import Corrections in the source view): differing words fixed in place, timings kept, added or dropped words stepped over)*
+- [-] 548. Spell check of transcripts — *(A1Edit: needs a spelling dictionary (Hunspell or similar), which this build doesn't have; left for when one is bundled)*
 - [x] 549. Find and replace in the transcript — *(A1Edit: transcript ⋯ menu > Replace Word, keeps punctuation)*
 - [x] 550. Search transcripts across all source clips and the project (not just the sequence) — *(A1Edit: already in A1Edit: search every clip's transcript)*
 - [x] 551. Transcript export formats: TXT, CSV and SRT — *(A1Edit: TXT, CSV and SRT)*
@@ -729,7 +729,7 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [x] 569. Merge selected captions — *(A1Edit: Ctrl/Shift-click captions, then Merge Captions)*
 - [x] 570. Shift all captions in time — *(A1Edit: Shift Captions… (all, or the picked ones))*
 - [x] 571. Caption find and replace — *(A1Edit: find bar in the Captions tab: match case, whole word, Replace All in one undo step)*
-- [ ] 572. Spell check in captions
+- [-] 572. Spell check in captions — *(A1Edit: needs a spelling dictionary, as 548)*
 - [x] 573. Export captions as plain TXT — *(A1Edit: Export Captions as Text)*
 - [x] 574. Export captions as CSV — *(A1Edit: Export Captions as CSV)*
 - [ ] 575. Import a caption file by dragging it onto the timeline
@@ -746,10 +746,10 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [ ] 581. Save a style to the project as a Project panel item
 - [ ] 582. Style thumbnails in the Linked/Track style dropdown
 - [ ] 583. Redefine a linked or track style from the current text
-- [ ] 584. **Spell check** for graphics: Edit > Spelling > Check Spelling
-- [ ] 585. Spell Check Settings: language
-- [ ] 586. Learn and Forget words in the OS dictionary
-- [ ] 587. Red underline on misspelled words with right-click suggestions
+- [-] 584. **Spell check** for graphics: Edit > Spelling > Check Spelling — *(A1Edit: needs a spelling dictionary, as 548)*
+- [-] 585. Spell Check Settings: language — *(A1Edit: needs a spelling dictionary, as 548)*
+- [-] 586. Learn and Forget words in the OS dictionary — *(A1Edit: needs a spelling dictionary, as 548)*
+- [-] 587. Red underline on misspelled words with right-click suggestions — *(A1Edit: needs a spelling dictionary, as 548)*
 - [x] 588. **Graphics tab** in the Text panel: every text layer of the sequence in one editable list — *(A1Edit: Graphics tab in the Text panel: every text layer in time order, edited in place)*
 - [x] 589. Find and replace text across all graphics — *(A1Edit: find and replace across every graphic, one undo step)*
 - [ ] 590. **Color fonts** (OpenType SVG/COLR) rendered in color

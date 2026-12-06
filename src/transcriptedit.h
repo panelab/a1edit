@@ -67,6 +67,16 @@ QVariantList lowConfidence(const QVariantList &words, double threshold = 0.5);
 // the original: `regions` are the kept sample ranges, in order.
 QVariantList ungate(const QVariantList &segments, const QVector<silence::Range> &regions, int rate);
 
+// A corrected transcript that only fixes spelling, lined up with the
+// current words: the (index into `current`, corrected word) pairs that
+// differ. Words are matched in order, case and punctuation ignored; an
+// added or dropped word is stepped over (up to four ahead) rather than
+// shifting every word after it. Linear time.
+QVector<QPair<int, QString>> spellingFixes(const QStringList &current, const QStringList &corrected);
+// The words of a transcript exported as text (Export Transcript as
+// Text): its "Speaker 1  00:00:02.000" heading lines left out.
+QStringList wordsOfExportedText(const QString &text);
+
 // Every segment given to speaker 1 (Transcribe without speaker labels).
 QVariantList singleSpeaker(const QVariantList &segments);
 
@@ -138,6 +148,11 @@ public:
     // (Speaker, Start, End, Text) or "srt".
     Q_INVOKABLE QString transcriptText(const QString &format) const;
     Q_INVOKABLE bool exportTranscript(const QString &path, const QString &format) const;
+    // Import a corrected transcript (.txt) that only fixes spelling: the
+    // words that differ are fixed in place, timings kept. `mediaPath`
+    // names a file's transcript; empty, the sequence's. How many words
+    // changed, or -1 when the file can't be read.
+    Q_INVOKABLE int importCorrections(const QString &textPath, const QString &mediaPath = QString());
     // Transcribe only what I pick: "inout", "selection" or a bin id.
     // `options`: the Transcribe dialog's language, speakers and channel
     // for these files (Transcriber::transcribeWith).

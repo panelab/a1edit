@@ -4,6 +4,7 @@
  {"wait": 500},
  {"check": "Ui.transitionClipboard.named('sourceTranscript').visible && !Ui.transitionClipboard.named('transcriptView').visible", "note": "the Transcript tab switches to the Source monitor clip"},
  {"check": "Ui.transitionClipboard.named('sourceTranscript').units.length === 5 && Ui.transitionClipboard.named('sourceTranscript').units[3].text === 'four'", "note": "its words are listed, split evenly where the engine gave none"},
+ {"check": "Ui.transitionClipboard.named('sourceImportCorrections').visible", "note": "a transcribed clip offers Import Corrections"},
  {"eval": "const v = Ui.transitionClipboard.named('sourceTranscript'); v.pick(1, false); v.pick(2, true); true"},
  {"wait": 200},
  {"check": "Ui.transitionClipboard.named('sourceTranscript').picked && Ui.transitionClipboard.named('sourceTranscript').richLine(0).indexOf('<u>two') >= 0", "note": "click and Shift-click pick words"},

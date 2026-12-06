@@ -58,6 +58,14 @@ Item {
     // pause updates the lines it touches instead of rebuilding the list.
     KeyedListModel { id: transcriptRows; keyProperty: "start"; values: transcriptView.shown }
 
+    // A corrected transcript (.txt) that only fixes spelling, onto the
+    // sequence's transcript or (mediaPath) one file's.
+    function importCorrections(mediaPath) {
+        win.chooseFile(false, qsTr("Import Corrected Transcript"), "", qsTr("Plain text"), ["*.txt"], (p) => {
+            const n = transcriptTools.importCorrections(p, mediaPath)
+            Ui.toast(n < 0 ? qsTr("Couldn't read %1").arg(p.split("/").pop()) : qsTr("Fixed %n word(s)", "", n))
+        })
+    }
     function exportTranscript(path, format) {
         Ui.toast(transcriptTools.exportTranscript(path, format) ? qsTr("Saved %1").arg(path.split("/").pop()) : qsTr("Couldn't save the transcript."))
     }
@@ -355,6 +363,7 @@ Item {
             PMenuItem { text: qsTr("Export Transcript as Text…"); onTriggered: win.chooseFile(true, qsTr("Export Transcript"), timeline.activeName + " transcript.txt", qsTr("Plain text"), ["*.txt"], (p) => panel.exportTranscript(p, "txt")) }
             PMenuItem { text: qsTr("Export Transcript as CSV…"); onTriggered: win.chooseFile(true, qsTr("Export Transcript"), timeline.activeName + " transcript.csv", qsTr("Comma-separated values"), ["*.csv"], (p) => panel.exportTranscript(p, "csv")) }
             PMenuItem { text: qsTr("Export Transcript as SRT…"); onTriggered: win.chooseFile(true, qsTr("Export Transcript"), timeline.activeName + " transcript.srt", qsTr("SubRip"), ["*.srt"], (p) => panel.exportTranscript(p, "srt")) }
+            PMenuItem { objectName: "importCorrections"; text: qsTr("Import Corrected Transcript…"); onTriggered: panel.importCorrections("") }
             PMenuSeparator {}
             PMenuItem {
                 text: qsTr("Replace Word…")
@@ -857,6 +866,7 @@ Item {
                 enabled: !transcriber.busy
                 onClicked: transcriber.transcribe([sourceTranscript.path])
             }
+            PButton { objectName: "sourceImportCorrections"; compact: true; visible: sourceTranscript.has; text: qsTr("Import Corrections…"); onClicked: panel.importCorrections(sourceTranscript.path) }
             PButton { objectName: "sourceMarkPicked"; compact: true; text: qsTr("Set In/Out"); enabled: sourceTranscript.picked; onClicked: sourceTranscript.markPicked() }
             PButton { objectName: "sourceInsertPicked"; compact: true; text: qsTr("Insert"); enabled: sourceTranscript.picked; onClicked: if (sourceTranscript.markPicked()) session.editSource(false) }
             PButton { objectName: "sourceOverwritePicked"; compact: true; text: qsTr("Overwrite"); enabled: sourceTranscript.picked; onClicked: if (sourceTranscript.markPicked()) session.editSource(true) }
