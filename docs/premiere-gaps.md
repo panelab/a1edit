@@ -525,7 +525,7 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 - [x] 407. Standard color spaces: Rec. 601 NTSC and Rec. 601 PAL as separate choices — *(A1Edit: Rec. 601 NTSC and PAL as separate choices (601 matrix and primaries))*
 - [x] 408. Scene-referred variants: Rec. 709 (Scene), Rec. 2020 (Scene), Rec. 2100 HLG (Scene), Rec. 2100 PQ (Scene) — *(A1Edit: Rec. 709 / 2020 / 2100 HLG / 2100 PQ (Scene): camera curve undone, highlights rolled off)*
 - [x] 409. sRGB as an override color space — *(A1Edit: sRGB override, display-referred)*
-- [ ] 410. Camera raw color management for ProRes RAW, ARRI, Canon, RED and Sony raw
+- [-] 410. Camera raw color management for ProRes RAW, ARRI, Canon, RED and Sony raw — *(A1Edit: dropped: camera raw needs the vendors' SDKs (ProRes RAW, ARRIRAW, R3D, Canon and Sony raw); ffmpeg can't decode them, so there's nothing to color manage)*
 - [ ] 411. **Wide Gamut (Tone Mapped)** color setup
 - [ ] 412. Working Color Space choice: Rec. 709, Rec. 2100 PQ, Rec. 2100 HLG, ACEScct
 - [~] 413. **Output Tone Mapping** with algorithm choice — *(A1Edit: the algorithm choice is on media tone mapping (Sequence Settings) and on export; no separate sequence Output Tone Mapping stage yet)*
@@ -542,7 +542,7 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 - [~] 424. Turn color management off entirely (passthrough of original values) — *(A1Edit: Preserve RGB turns input color management off per clip; no project-wide off switch)*
 - [ ] 425. Look LUTs applied in a color-space-aware way
 - [ ] 426. Lumetri working in the sequence working space (Lumetri color space note)
-- [ ] 427. Premiere and After Effects shared color management settings for round trips
+- [-] 427. Premiere and After Effects shared color management settings for round trips — *(A1Edit: dropped: there's no After Effects to share settings with)*
 
 ### P4.2 Masks: tools and drawing (26.0 redesign)
 
@@ -597,7 +597,7 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 - [x] 471. **Frame-level** mask adjustments that add a keyframe on that frame only — *(A1Edit: Frame (the default): moving a tracked mask keys that frame only, the rest of the track kept)*
 - [ ] 472. Path keyframes on vector masks shown and edited
 - [x] 473. Mask Transform controls (position, scale, rotation of the whole mask) — *(A1Edit: Mask Center, Width/Height and Rotation move, scale and turn the whole mask (its points are relative to that box), keyframable)*
-- [ ] 474. Isolated color adjustments with masks in Color Mode (Color Controls panel mask list)
+- [x] 474. Isolated color adjustments with masks in Color Mode (Color Controls panel mask list) — *(A1Edit: already in A1Edit: each Color panel Adjustment (Color Mode) takes masks (shape, pen, object, HSL, luminance), listed in the Adjustment chip's Masks menu; the grade applies only inside them)*
 
 ### P4.4 Masks: Object Mask (AI)
 
@@ -635,7 +635,7 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 
 - [ ] 500. **Perspective** tracking for vector masks (signs and screens seen at an angle)
 - [x] 501. Track any combination of Position, Scale and Rotation (independent check boxes) — *(A1Edit: Mask Path wrench menu: Position, Scale and Rotation check boxes in any mix (one stays on), kept per mask; the tracker searches and keys only those)*
-- [ ] 502. Rebuilt vector tracker on classic computer vision
+- [x] 502. Rebuilt vector tracker on classic computer vision — *(A1Edit: already in A1Edit: the mask tracker is classic computer vision (mean-removed patch matching, coarse to fine over position, scale and rotation), no AI model)*
 - [x] 503. Track bi-directionally button — *(A1Edit: Track selected mask bi-directionally: back to the clip's start, then on to its end from the playhead, one undo step)*
 - [x] 504. **HSL Mask Tool**: click a color in the Program Monitor to build a mask — *(A1Edit: already in A1Edit (Color mode))*
 - [x] 505. HSL mask refined with Hue, Saturation and Luminance range controls — *(A1Edit: already in A1Edit (Color mode))*
@@ -754,7 +754,7 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [x] 589. Find and replace text across all graphics — *(A1Edit: find and replace across every graphic, one undo step)*
 - [ ] 590. **Color fonts** (OpenType SVG/COLR) rendered in color
 - [ ] 591. Emoji picker for titles
-- [ ] 592. **Source Graphics**: upgrade Legacy Titler titles to editable graphics
+- [-] 592. **Source Graphics**: upgrade Legacy Titler titles to editable graphics — *(A1Edit: dropped: A1Edit doesn't import Premiere projects or Legacy Titler (.prtl) titles, so there's nothing to upgrade)*
 - [x] 593. Credit roll **Soften** option — *(A1Edit: Roll/Crawl Soften (Essential Graphics > Edit, and Effect Controls): the roll fades over that share of the frame at the edges it crosses)*
 - [ ] 594. Credit roll Document View: a scroll bar in the Program Monitor to scroll through the roll
 - [x] 595. Credit roll speed shown and set as a speed value — *(A1Edit: Essential Graphics shows the roll's Speed in pixels a second; typing one sets the graphic's length (preroll and postroll kept))*
@@ -769,8 +769,8 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 
 *Source: Adobe "Data-driven Motion Graphics templates", "Media Replacement", "Organize Motion Graphics templates"*
 
-- [ ] 602. Open Adobe **.mogrt** files (After Effects and Premiere authored)
-- [ ] 603. Export a graphic as .mogrt with all layers, effects and keyframes
+- [-] 602. Open Adobe **.mogrt** files (After Effects and Premiere authored) — *(A1Edit: dropped: .mogrt is Adobe's closed format, and After Effects-authored ones need After Effects to render; A1Edit's own graphics templates (Save as Template, Graphics Templates panel) cover it)*
+- [-] 603. Export a graphic as .mogrt with all layers, effects and keyframes — *(A1Edit: dropped: same as 602; Save as Template keeps a graphic with all its layers, effects and keys as an A1Edit template instead)*
 - [x] 604. **Data-driven templates**: map a CSV or TSV spreadsheet to template fields — *(A1Edit: Essential Graphics > Edit > Data: Link Spreadsheet (CSV or TSV) fills a graphic's fields from a row, columns matched by name or picked per field; One Graphic per Row makes a filled copy per row, back to back, one undo step)*
 - [x] 605. Data types per column: Text, Color, Number — *(A1Edit: each column typed Text, Number or Color from its cells (#RRGGBB colors), and fields are text, color, number or media)*
 - [x] 606. Unmapped Number fields as hot-text sliders, Color fields as hex with a swatch — *(A1Edit: free number fields are hot text, color fields a hex value with a swatch, text fields a text box)*
