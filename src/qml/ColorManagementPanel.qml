@@ -39,7 +39,7 @@ Item {
     readonly property string hdr: sourcePath !== "" && !sourcePath.startsWith("sequence://") ? (mediaPool.probe(sourcePath).hdr || "") : ""
     readonly property string mediaSpace: hdr === "PQ" ? "Rec. 2100 PQ" : hdr === "HLG" ? "Rec. 2100 HLG"
                                        : detected > 0 ? mediaPool.logName(detected) : "Rec. 709"
-    readonly property var overrideChoices: [0, 3, 4, 5, 6, 7]
+    readonly property var overrideChoices: mediaPool.colorSpaceChoices()
     readonly property var seq: timeline.sequenceSettings || ({})
     readonly property string working: seq.workingColorSpace || "rec709"
     function setSeq(key, value) {
@@ -287,8 +287,8 @@ Item {
                     label: qsTr("Color Space Input Conversion:")
                     Text {
                         width: parent.width
-                        text: panel.sourceIsHdr || (panel.override >= 3 && panel.override !== 99) || (panel.override < 0 && panel.detected > 0 && project.settings.colorManageLogRaw === true)
-                              ? qsTr("%1 to %2").arg(panel.override >= 3 && panel.override !== 99 ? mediaPool.logName(panel.override) : panel.mediaSpace).arg(panel.workingName)
+                        text: panel.sourceIsHdr || (panel.override > 0 && panel.override !== 99) || (panel.override < 0 && panel.detected > 0 && project.settings.colorManageLogRaw === true)
+                              ? qsTr("%1 to %2").arg(panel.override > 0 && panel.override !== 99 ? mediaPool.logName(panel.override) : panel.mediaSpace).arg(panel.workingName)
                               : qsTr("Input and Working Color Spaces Match")
                         color: Style.text
                         font.pixelSize: Style.body
@@ -305,8 +305,8 @@ Item {
                     PComboBox {
                         objectName: "cmToneMap"
                         width: parent.width
-                        readonly property var values: ["clip", "neutral", "filmic"]
-                        model: panel.sourceIsHdr ? [qsTr("Clip"), qsTr("Neutral"), qsTr("Filmic")] : [qsTr("Input and Working Color Spaces Match")]
+                        readonly property var values: ["clip", "neutral", "filmic", "hue", "channel"]
+                        model: panel.sourceIsHdr ? [qsTr("Clip"), qsTr("Max RGB"), qsTr("Filmic"), qsTr("Hue Preservation"), qsTr("By Channel")] : [qsTr("Input and Working Color Spaces Match")]
                         currentIndex: panel.sourceIsHdr ? Math.max(0, values.indexOf(panel.seq.toneMapMethod || "neutral")) : 0
                         onActivated: (i) => { if (panel.sourceIsHdr) panel.setSeq("toneMapMethod", values[i]) }
                     }

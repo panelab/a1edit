@@ -869,7 +869,8 @@ PDialog {
                         visible: dialog.hasVideo
                         Choice { key: "toneMapping"; fieldWidth: 220
                                  options: [{ value: "", label: qsTr("As the sequence (Auto Tone Map)") }, { value: "clip", label: qsTr("Clip") },
-                                           { value: "neutral", label: qsTr("Neutral (hues hold)") }, { value: "filmic", label: qsTr("Filmic") }] }
+                                           { value: "neutral", label: qsTr("Max RGB") }, { value: "filmic", label: qsTr("Filmic") },
+                                           { value: "hue", label: qsTr("Hue Preservation") }, { value: "channel", label: qsTr("By Channel") }] }
                     }
                     Row2 {
                         label: qsTr("Video Limiter")
