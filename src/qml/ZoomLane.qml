@@ -60,7 +60,7 @@ Item {
             width: Math.max(4, liveLength * lane.ppf)
             height: lane.height
             radius: 2
-            color: modelData.spotlight ? (selected ? "#f0c74f" : "#c99a2a") : (selected ? "#a98bf5" : "#7d62d0")
+            color: modelData.spotlight ? (selected ? Style.spotBlock : Style.spotBlockDark) : (selected ? Style.zoomBlock : Style.zoomBlockDark)
             border.width: selected ? 1 : 0
             border.color: "white"
             opacity: host && host.clipEnabled ? 1 : 0.5
@@ -90,8 +90,11 @@ Item {
                     from = block.modelData
                     bounds = block.room()
                     if (event.button === Qt.RightButton) {
+                        menuLoader.active = true
+                        const menu = menuLoader.item.menu
                         menu.index = block.modelData.index
                         menu.block = block.modelData
+                        menu.sidecar = screenTools.hasSidecar(lane.clipId)
                         menu.popup()
                         return
                     }
@@ -135,9 +138,10 @@ Item {
                 MouseArea {
                     required property int index
                     readonly property bool head: index === 0
-                    width: 5
+                    // 8 px, reaching 3 px outside the block.
+                    width: 8
                     height: parent.height
-                    x: head ? -1 : parent.width - 4
+                    x: head ? -3 : parent.width - 5
                     cursorShape: Qt.SizeHorCursor
                     preventStealing: true
                     property real pressX
@@ -189,38 +193,50 @@ Item {
         }
     }
 
-    PMenu {
-        id: menu
-        property int index: -1
-        property var block: ({})
-        PMenuItem { text: qsTr("Zoom 1.5×"); checkable: true; checked: menu.block.scale === 1.5; onTriggered: screenTools.setZoomBlock(lane.clipId, menu.index, { scale: 1.5 }) }
-        PMenuItem { text: qsTr("Zoom 2×"); checkable: true; checked: menu.block.scale === 2; onTriggered: screenTools.setZoomBlock(lane.clipId, menu.index, { scale: 2 }) }
-        PMenuItem { text: qsTr("Zoom 3×"); checkable: true; checked: menu.block.scale === 3; onTriggered: screenTools.setZoomBlock(lane.clipId, menu.index, { scale: 3 }) }
-        PMenuSeparator {}
-        PMenuItem {
-            text: qsTr("Follow Cursor")
-            checkable: true
-            checked: menu.block.follow === true
-            enabled: screenTools.hasSidecar(lane.clipId)
-            onTriggered: screenTools.setZoomBlock(lane.clipId, menu.index, { follow: !menu.block.follow })
+    // Made on the first right-click (one per lane, 11 rows each, was built
+    // for every lane), and the sidecar checked on the disk only then.
+    Loader {
+        id: menuLoader
+        active: false
+        sourceComponent: Component {
+            Item {
+                readonly property alias menu: menu
+            PMenu {
+                id: menu
+                property int index: -1
+                property var block: ({})
+        property bool sidecar: false
+                PMenuItem { text: qsTr("Zoom 1.5×"); checkable: true; checked: menu.block.scale === 1.5; onTriggered: screenTools.setZoomBlock(lane.clipId, menu.index, { scale: 1.5 }) }
+                PMenuItem { text: qsTr("Zoom 2×"); checkable: true; checked: menu.block.scale === 2; onTriggered: screenTools.setZoomBlock(lane.clipId, menu.index, { scale: 2 }) }
+                PMenuItem { text: qsTr("Zoom 3×"); checkable: true; checked: menu.block.scale === 3; onTriggered: screenTools.setZoomBlock(lane.clipId, menu.index, { scale: 3 }) }
+                PMenuSeparator {}
+                PMenuItem {
+                    text: qsTr("Follow Cursor")
+                    checkable: true
+                    checked: menu.block.follow === true
+                    enabled: menu.sidecar
+                    onTriggered: screenTools.setZoomBlock(lane.clipId, menu.index, { follow: !menu.block.follow })
+                }
+                PMenuItem {
+                    text: qsTr("Spotlight")
+                    checkable: true
+                    checked: menu.block.spotlight === true
+                    onTriggered: screenTools.setZoomBlock(lane.clipId, menu.index, { spotlight: !menu.block.spotlight })
+                }
+                PMenuSeparator {}
+                PMenuItem {
+                    text: qsTr("Split at Playhead")
+                    onTriggered: screenTools.splitZoom(lane.clipId, menu.index, Math.round(program.position))
+                }
+                PMenuItem {
+                    text: qsTr("Delete Zoom")
+                    onTriggered: { screenTools.removeZoom(lane.clipId, menu.index); screenTools.editing = { clipId: 0, index: -1 } }
+                }
+                PMenuSeparator {}
+                PMenuItem { command: "screen.autoZoomClicks" }
+                PMenuItem { command: "screen.autoZoomMotion" }
+            }
+            }
         }
-        PMenuItem {
-            text: qsTr("Spotlight")
-            checkable: true
-            checked: menu.block.spotlight === true
-            onTriggered: screenTools.setZoomBlock(lane.clipId, menu.index, { spotlight: !menu.block.spotlight })
-        }
-        PMenuSeparator {}
-        PMenuItem {
-            text: qsTr("Split at Playhead")
-            onTriggered: screenTools.splitZoom(lane.clipId, menu.index, Math.round(program.position))
-        }
-        PMenuItem {
-            text: qsTr("Delete Zoom")
-            onTriggered: { screenTools.removeZoom(lane.clipId, menu.index); screenTools.editing = { clipId: 0, index: -1 } }
-        }
-        PMenuSeparator {}
-        PMenuItem { command: "screen.autoZoomClicks" }
-        PMenuItem { command: "screen.autoZoomMotion" }
     }
 }

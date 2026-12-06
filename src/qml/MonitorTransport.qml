@@ -76,6 +76,10 @@ RowLayout {
         }
         return false
     }
+    // The buttons that toggle (checked() knows them): checkable in the
+    // overflow menu whether on or off.
+    readonly property var toggles: ["loop", "proxy", "safe", "comparison", "multicam", "trimMode", "rulers", "fxMute", "audioMute",
+                                    "colorCompare", "colorSolo", "colorClipMode"]
     function isEnabled(id) {
         switch (id) {
         case "goIn": return host.markIn >= 0
@@ -163,7 +167,7 @@ RowLayout {
                     readonly property var button: transport.find(modelData)
                     text: transport.label(button)
                     shortcut: button.command ? (keymap.revision, keymap.shortcutText(button.command)) : ""
-                    checkable: transport.checked(modelData)
+                    checkable: transport.toggles.includes(modelData)
                     checked: transport.checked(modelData)
                     enabled: transport.isEnabled(modelData)
                     onTriggered: transport.trigger(button)

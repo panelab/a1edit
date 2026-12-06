@@ -46,7 +46,7 @@ Item {
         for (let i = 0; saved && i < (saved.length || 0); ++i) {
             const g = saved[i]
             if (g && (g.o === "h" || g.o === "v") && isFinite(g.pos))
-                list.push({ o: g.o, pos: Number(g.pos), color: g.color || "#36c5f0" })
+                list.push({ o: g.o, pos: Number(g.pos), color: g.color || Style.guide })
         }
         guides = list
     }
@@ -56,7 +56,7 @@ Item {
 
     function save(list) { mediaPool.setViewState(key, list.length > 0 ? list : null) }
     function addGuide(orientation, pos, color) {
-        save(guides.concat([{ o: orientation, pos: Math.round(pos * 100) / 100, color: color || "#36c5f0" }]))
+        save(guides.concat([{ o: orientation, pos: Math.round(pos * 100) / 100, color: color || Style.guide }]))
     }
     function moveGuide(index, pos) {
         const next = guides.slice()
@@ -104,7 +104,7 @@ Item {
     function fromFractions(list, color) {
         return Array.from(list || []).filter(g => g && (g.o === "h" || g.o === "v") && isFinite(g.f)).map(g => ({
             o: g.o, pos: Math.round(Math.max(0, Math.min(1, g.f)) * (g.o === "v" ? frameW : frameH) * 100) / 100,
-            color: g.color || color || "#36c5f0" }))
+            color: g.color || color || Style.guide }))
     }
     // Replaces the guides, or adds to them.
     function applyTemplate(name, add) {
@@ -220,7 +220,11 @@ Item {
         const cx = frameW / 2 + out.x, cy = frameH / 2 + out.y, hw = (bounds.w || 0) / 2, hh = (bounds.h || 0) / 2
         mark("v", [cx - hw, cx, cx + hw])
         mark("h", [cy - hh, cy, cy + hh])
-        hits = lines
+        // Only when the lit lines change: a fresh array every pointer move
+        // rebuilt the alignment lines about 60 times a second.
+        const same = lines.length === hits.length && lines.every((l, i) => l.o === hits[i].o && Math.abs(l.pos - hits[i].pos) < 0.5)
+        if (!same)
+            hits = lines
         return out
     }
 
@@ -233,16 +237,17 @@ Item {
             required property var modelData
             required property int index
             readonly property bool vertical: modelData.o === "v"
-            x: vertical ? root.frame.x + modelData.pos * root.sx - 3 : 0
-            y: vertical ? 0 : root.frame.y + modelData.pos * root.s - 3
-            width: vertical ? 7 : root.width
-            height: vertical ? root.height : 7
+            // A 13 px strip to grab, the 1 px line drawn in its middle.
+            x: vertical ? root.frame.x + modelData.pos * root.sx - 6 : 0
+            y: vertical ? 0 : root.frame.y + modelData.pos * root.s - 6
+            width: vertical ? 13 : root.width
+            height: vertical ? root.height : 13
             z: 2
             Rectangle {
                 anchors.centerIn: parent
                 width: guide.vertical ? 1 : parent.width
                 height: guide.vertical ? parent.height : 1
-                color: guide.modelData.color || "#36c5f0"
+                color: guide.modelData.color || Style.guide
                 opacity: guideMouse.containsMouse || guideMouse.pressed ? 1 : 0.8
             }
             MouseArea {
@@ -329,7 +334,7 @@ Item {
             y: vertical ? 0 : Math.round(root.frame.y + modelData.pos * root.s)
             width: vertical ? 1 : root.width
             height: vertical ? root.height : 1
-            color: "#4fd6f5"
+            color: Style.guideAlign
             z: 5
         }
     }
@@ -343,13 +348,13 @@ Item {
         y: vertical || root.pending === null ? 0 : root.frame.y + root.pending.pos * root.s
         width: vertical ? 1 : root.width
         height: vertical ? root.height : 1
-        color: root.pending && root.pending.color ? root.pending.color : "#36c5f0"
+        color: root.pending && root.pending.color ? root.pending.color : Style.guide
         Rectangle {
             x: parent.vertical ? 4 : 24
             y: parent.vertical ? 24 : 4
             width: posLabel.implicitWidth + 8
             height: posLabel.implicitHeight + 4
-            color: "#dd000000"
+            color: Style.labelBack
             Text {
                 id: posLabel
                 anchors.centerIn: parent
@@ -364,7 +369,7 @@ Item {
     component Ruler: Rectangle {
         id: ruler
         property bool vertical: false
-        color: "#e01a1a1a"
+        color: Style.rulerBack
         z: 4
         Canvas {
             id: ticks
@@ -388,9 +393,9 @@ Item {
                 const origin = ruler.vertical ? root.frame.y - ruler.y : root.frame.x - ruler.x
                 const length = ruler.vertical ? height : width
                 const first = Math.floor(-origin / s / minor) * minor
-                ctx.strokeStyle = "#8a8a8a"
-                ctx.fillStyle = "#b8b8b8"
-                ctx.font = "9px '" + Style.font + "'"
+                ctx.strokeStyle = Style.rulerTick
+                ctx.fillStyle = Style.rulerText
+                ctx.font = Math.max(8, Style.small - 2) + "px '" + Style.font + "'"
                 ctx.lineWidth = 1
                 ctx.beginPath()
                 for (let v = first; origin + v * s <= length; v += minor) {
@@ -433,7 +438,7 @@ Item {
                 const p = mapToItem(root, event.x, event.y)
                 const o = ruler.vertical ? "v" : "h"
                 const value = ruler.vertical ? root.toFrameX(p.x) : root.toFrameY(p.y)
-                root.pending = { o: o, pos: root.snapValue(o, value), color: "#36c5f0", index: -1 }
+                root.pending = { o: o, pos: root.snapValue(o, value), color: Style.guide, index: -1 }
             }
             onCanceled: root.pending = null
             onReleased: (event) => {
@@ -451,5 +456,5 @@ Item {
     }
     Ruler { objectName: "rulerTop"; visible: root.rulers; x: root.rulerSize; width: parent.width - root.rulerSize; height: root.rulerSize }
     Ruler { objectName: "rulerLeft"; visible: root.rulers; vertical: true; y: root.rulerSize; width: root.rulerSize; height: parent.height - root.rulerSize }
-    Rectangle { visible: root.rulers; width: root.rulerSize; height: root.rulerSize; color: "#e01a1a1a"; z: 4 }
+    Rectangle { visible: root.rulers; width: root.rulerSize; height: root.rulerSize; color: Style.rulerBack; z: 4 }
 }

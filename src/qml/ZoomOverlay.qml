@@ -136,7 +136,7 @@ Item {
         x: overlay.box.x; y: overlay.box.y
         width: overlay.box.width; height: overlay.box.height
         color: "transparent"
-        border.color: overlay.block && overlay.block.spotlight ? "#f0c74f" : "#a98bf5"
+        border.color: overlay.block && overlay.block.spotlight ? Style.spotBlock : Style.zoomBlock
         border.width: 2
 
         Rectangle {

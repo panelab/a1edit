@@ -86,6 +86,7 @@ Rectangle {
             model: labelModel
             Rectangle {
                 id: label
+                function rename() { editor.text = label.modelData.name; editor.visible = true; editor.forceActiveFocus(); editor.selectAll() }
                 required property var modelData
                 objectName: "label_" + modelData.name
                 property real dragDx: 0
@@ -148,8 +149,11 @@ Rectangle {
                     onPressed: (event) => { pressX = mapToItem(lane, event.x, 0).x }
                     onPositionChanged: (event) => { if (pressed && pressedButtons & Qt.LeftButton) label.dragDx = Math.round((mapToItem(lane, event.x, 0).x - pressX) / track.ppf) * track.ppf }
                     onReleased: (event) => {
+                        // Right-click opens Rename/Color/Delete, as the ruler's
+                        // markers do (it deleted the label at once).
                         if (event.button === Qt.RightButton) {
-                            timeline.removeMarker(label.modelData.frame)
+                            labelMenu.target = label
+                            labelMenu.popup()
                             return
                         }
                         const frames = Math.round(label.dragDx / track.ppf)
@@ -159,7 +163,7 @@ Rectangle {
                             timeline.editMarker(m.frame, Math.max(0, m.frame + frames), m.duration, m.name, m.comment, m.color)
                     }
                     onCanceled: label.dragDx = 0 // nothing left shifted to add to the next drag
-                    onDoubleClicked: { editor.text = label.modelData.name; editor.visible = true; editor.forceActiveFocus(); editor.selectAll() }
+                    onDoubleClicked: label.rename()
                 }
                 // The right edge: the label's length.
                 MouseArea {
@@ -181,5 +185,29 @@ Rectangle {
                 }
             }
         }
+    }
+    PMenu {
+        id: labelMenu
+        property Item target: null
+        readonly property var marker: target ? target.modelData : ({})
+        PMenuItem { text: qsTr("Rename"); onTriggered: if (labelMenu.target) labelMenu.target.rename() }
+        PMenu {
+            title: qsTr("Color")
+            Repeater {
+                model: Style.markerColors.length
+                PMenuItem {
+                    required property int index
+                    text: [qsTr("Green"), qsTr("Red"), qsTr("Purple"), qsTr("Orange"), qsTr("Yellow"), qsTr("White"), qsTr("Blue"), qsTr("Cyan")][index]
+                    checkable: true
+                    checked: labelMenu.marker.color === index
+                    onTriggered: {
+                        const m = labelMenu.marker
+                        timeline.editMarker(m.frame, m.frame, m.duration, m.name, m.comment, index)
+                    }
+                }
+            }
+        }
+        PMenuSeparator {}
+        PMenuItem { text: qsTr("Delete Label"); onTriggered: timeline.removeMarker(labelMenu.marker.frame) }
     }
 }

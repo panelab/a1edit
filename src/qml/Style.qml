@@ -138,6 +138,22 @@ QtObject {
     readonly property color waveBack: light ? "#e6ece8" : "#101410"
     readonly property color waveTrace: light ? "#1d7a4c" : "#3fbf73"
     readonly property color waveText: light ? "#20402c" : "#cfe8d8"
+    // Guides and rulers.
+    readonly property color guide: "#36c5f0"
+    readonly property color guideAlign: "#4fd6f5"
+    readonly property color rulerBack: light ? "#e0f0f0f0" : "#e01a1a1a"
+    readonly property color rulerTick: light ? "#6a6a6a" : "#8a8a8a"
+    readonly property color rulerText: light ? "#333333" : "#b8b8b8"
+    readonly property color labelBack: "#dd000000"
+    // Smart Zoom: zoom and spotlight blocks.
+    readonly property color zoomBlock: "#a98bf5"
+    readonly property color zoomBlockDark: "#7d62d0"
+    readonly property color spotBlock: "#f0c74f"
+    readonly property color spotBlockDark: "#c99a2a"
+    // Render bar states.
+    readonly property color rendered: "#3fbf5f"
+    readonly property color renderHeavy: "#d9443b"
+    readonly property color renderRealtime: "#e6d24a"
     // Duplicate-frame stripes, one shared palette.
     readonly property var duplicateColors: ["#e04f4f", "#4fb0e0", "#e0c34f", "#7ed05a", "#c45ae0", "#e08a4f", "#4fe0c0", "#e04fa6", "#8f8fe0", "#c0e04f"]
     // The application's font (the system's interface font: SF Pro on macOS),
