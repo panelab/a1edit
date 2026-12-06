@@ -47,7 +47,21 @@ Item {
                     knob.edited(Math.max(knob.from, Math.min(knob.to, startValue + (startY - e.y) * (knob.to - knob.from) / 150)))
             }
             onDoubleClicked: knob.edited(knob.neutral)
-            onWheel: (w) => knob.edited(Math.max(knob.from, Math.min(knob.to, knob.value + (w.angleDelta.y > 0 ? 1 : -1) * (knob.to - knob.from) / 60)))
+            // A sixtieth of the range per wheel notch, scaled by how far it
+            // went; a sideways swipe goes on to the track list behind.
+            property real wheelRest: 0
+            onWheel: (w) => {
+                if (w.angleDelta.y === 0 || Math.abs(w.angleDelta.x) > Math.abs(w.angleDelta.y)) {
+                    w.accepted = false
+                    return
+                }
+                wheelRest += w.angleDelta.y
+                const steps = wheelRest > 0 ? Math.floor(wheelRest / 120) : Math.ceil(wheelRest / 120)
+                if (steps === 0)
+                    return
+                wheelRest -= steps * 120
+                knob.edited(Math.max(knob.from, Math.min(knob.to, knob.value + steps * (knob.to - knob.from) / 60)))
+            }
         }
         PTip { visible: mouse.containsMouse; text: knob.label + ": " + knob.text }
     }

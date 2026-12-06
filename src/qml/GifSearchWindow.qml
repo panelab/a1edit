@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtQuick.Window
+import A1Edit
 
 // GIFs from KLIPY without leaving the app: search (Trending when empty),
 // stills in a grid that play while the pointer is over them, and each one
@@ -227,16 +228,51 @@ Window {
             readonly property int columns: Math.max(2, Math.floor(width / 170))
             cellWidth: Math.floor(width / columns)
             cellHeight: cellWidth
-            model: gifs.items.length
+            // Keyed by slug: a new page appends tiles instead of rebuilding them.
+            model: KeyedListModel { keyProperty: "slug"; values: gifs.items }
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: PScrollBar {}
             WheelScroller {}
+            // The keyboard: arrows move a visible highlight, Enter imports
+            // the GIF, Up from the top row goes back to the search field.
+            keyNavigationEnabled: true
+            currentIndex: -1
+            onActiveFocusChanged: if (activeFocus && currentIndex < 0 && count > 0) currentIndex = 0
+            highlightFollowsCurrentItem: true
+            highlight: Rectangle { color: "transparent"; border.color: Style.accent; border.width: 2; radius: 7; visible: grid.activeFocus; z: 5 }
+            Keys.onReturnPressed: if (currentIndex >= 0) gifs.want(gifs.items[currentIndex], "import")
+            Keys.onEnterPressed: if (currentIndex >= 0) gifs.want(gifs.items[currentIndex], "import")
+            Keys.onUpPressed: (event) => {
+                if (currentIndex < columns) {
+                    searchField.forceActiveFocus()
+                    return
+                }
+                event.accepted = false
+            }
+            // Loading, empty and error states in the grid itself, as the
+            // stock panels show them.
+            Text {
+                anchors.centerIn: parent
+                width: parent.width - 40
+                visible: gifs.items.length === 0 && (klipy.busy || gifs.message !== "")
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                text: klipy.busy ? qsTr("Loading GIFs…") : gifs.message
+                color: Style.textDim
+                font.pixelSize: Style.body
+            }
+            footer: Item {
+                width: grid.width
+                height: klipy.busy && gifs.items.length > 0 ? 28 : 0
+                Text { anchors.centerIn: parent; visible: parent.height > 0; text: qsTr("Loading more…"); color: Style.textDim; font.pixelSize: Style.small }
+            }
             // The next page as the end comes near.
             onContentYChanged: if (gifs.hasNext && !klipy.busy && contentY + height > contentHeight - cellHeight * 2) gifs.more()
             delegate: Item {
                 id: cell
                 required property int index
-                readonly property var item: gifs.items[index] || ({})
+                required property var modelData
+                readonly property var item: modelData || ({})
                 readonly property bool loading: gifs.pending[item.slug] !== undefined
                 width: grid.cellWidth
                 height: grid.cellHeight
@@ -283,8 +319,9 @@ Window {
                     }
                     HoverHandler { id: hover }
                     PTip { visible: hover.hovered && (cell.item.title || "") !== ""; text: cell.item.title || "" }
-                    // Press starts the download; the drag carries the file once
-                    // it's there (onto the timeline or the Project panel).
+                    // A drag (past the threshold) starts the download, and carries
+                    // the file once it's there (onto the timeline or the Project
+                    // panel); a click alone fetches nothing.
                     MouseArea {
                         id: press
                         anchors.fill: parent
@@ -293,13 +330,14 @@ Window {
                         onPressed: (event) => {
                             start = Qt.point(event.x, event.y)
                             wantsDrag = false
-                            gifs.want(cell.item, "drag")
                         }
                         onPositionChanged: (event) => {
                             if (!pressed || dragger.Drag.active)
                                 return
                             if (Math.abs(event.x - start.x) + Math.abs(event.y - start.y) < 6)
                                 return
+                            if (!wantsDrag)
+                                gifs.want(cell.item, "drag")
                             wantsDrag = true
                             cell.tryDrag()
                         }

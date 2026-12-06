@@ -115,16 +115,21 @@ Item {
             text: qsTr("Sequences")
             font.weight: Font.DemiBold
         }
-        Column {
+        // A list of its own, at most about six rows tall: many sequences in a
+        // plain column pushed Version History below it down to nothing.
+        ListView {
             visible: teamProject.shared
             Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(contentHeight, 168)
+            clip: true
             spacing: 2
-            Repeater {
-                model: teamProject.shared ? timeline.sequences : []
-                RowLayout {
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: PScrollBar {}
+            model: teamProject.shared ? timeline.sequences : []
+            delegate: RowLayout {
                     required property var modelData
                     readonly property string locker: (teamProject.locks, teamProject.lockedBy(modelData.id))
-                    width: parent.width
+                    width: ListView.view.width
                     spacing: 6
                     Icon { name: "sequence"; size: 14; color: Style.textDim }
                     Label { Layout.fillWidth: true; text: modelData.name; elide: Text.ElideRight }
@@ -139,7 +144,6 @@ Item {
                         enabled: locker === "" || locker === teamProject.author
                         onClicked: locker === "" ? teamProject.lockSequence(modelData.id) : teamProject.unlockSequence(modelData.id)
                     }
-                }
             }
         }
 
@@ -200,7 +204,12 @@ Item {
                     PButton {
                         compact: true
                         text: qsTr("Restore")
-                        onClicked: teamProject.restoreVersion(modelData.version)
+                        // It replaces the open project: changes not shared yet would go.
+                        onClicked: {
+                            const version = modelData.version
+                            confirm.ask(qsTr("Restore version %1?").arg(version), qsTr("Changes you haven't shared will be lost."),
+                                        qsTr("Restore"), () => teamProject.restoreVersion(version))
+                        }
                     }
                 }
             }

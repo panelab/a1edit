@@ -2,6 +2,7 @@ import QtCore
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import A1Edit
 
 // Stock Images: openly licensed photos and illustrations from Openverse
 // (Flickr, Wikimedia Commons...), no account needed. A grid of thumbnails
@@ -132,7 +133,9 @@ Rectangle {
             readonly property int columns: Math.max(2, Math.floor(width / 150))
             cellWidth: Math.floor(width / columns)
             cellHeight: Math.round(cellWidth * 0.75)
-            model: panel.items.length
+            // Keyed by id: a new page appends rows instead of rebuilding them all
+            // (images went back to loading, the playing waveform repainted).
+            model: KeyedListModel { keyProperty: "id"; values: panel.items }
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: PScrollBar {}
             WheelScroller {}
@@ -170,7 +173,8 @@ Rectangle {
             delegate: Item {
                 id: cell
                 required property int index
-                readonly property var item: panel.items[index] || ({})
+                required property var modelData
+                readonly property var item: modelData || ({})
                 readonly property bool loading: panel.pending[item.id] !== undefined
                 width: grid.cellWidth
                 height: grid.cellHeight
@@ -247,10 +251,14 @@ Rectangle {
                         anchors.fill: parent
                         property point start
                         property bool wantsDrag: false
-                        onPressed: (event) => { start = Qt.point(event.x, event.y); wantsDrag = false; panel.want(cell.item, "drag") }
+                        // Fetched only once a drag really starts: a click to look or pick
+                        // wrote the full file into the project folder.
+                        onPressed: (event) => { start = Qt.point(event.x, event.y); wantsDrag = false }
                         onPositionChanged: (event) => {
                             if (!pressed || dragger.Drag.active || Math.abs(event.x - start.x) + Math.abs(event.y - start.y) < 6)
                                 return
+                            if (!wantsDrag)
+                                panel.want(cell.item, "drag")
                             wantsDrag = true
                             cell.tryDrag()
                         }
