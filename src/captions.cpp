@@ -2,6 +2,8 @@
 #include "timeline.h"
 
 #include <QJsonArray>
+#include <QRegularExpression>
+#include <QSaveFile>
 #include <algorithm>
 #include <cmath>
 
@@ -116,11 +118,32 @@ CaptionFormat captionFormat(const QString &format)
         return {42, 4, "mcc", {"Service 1", "Service 2", "Service 3", "Service 4", "Service 5", "Service 6"}};
     if (format == "teletext")
         return {37, 2, "stl", {"801", "888"}};
-    if (format == "op47")
+    // Australia's Free TV Teletext captions: OP-42 (page 801 in the
+    // picture's VBI) and OP-47 (the same pages carried in HD's VANC).
+    if (format == "op42" || format == "op47")
         return {37, 2, "stl", {"801", "888"}};
     if (format == "opensubtitling")
         return {37, 2, "stl", {}};
     return {0, 0, "srt", {}};
+}
+
+bool isCaptionStandard(const QString &format)
+{
+    static const QStringList standards{"cea608", "cea708", "teletext", "opensubtitling", "op42", "op47"};
+    return standards.contains(format);
+}
+
+QRectF captionSafeArea(const QString &format, QSizeF frame)
+{
+    if (format == "teletext" || format == "op42" || format == "op47") {
+        // The 40-column page fills a 4:3 screen less a small border: on a
+        // wide frame, the centre 4:3, inset 5% across and 8% top and bottom.
+        const double share = frame.width() > 0 ? std::min(1.0, frame.height() * 4.0 / 3.0 / frame.width()) : 1.0;
+        return QRectF((1 - share) / 2 + share * 0.05, 0.08, share * 0.9, 0.84);
+    }
+    if (format == "cea608" || format == "cea708" || format == "opensubtitling")
+        return QRectF(0.1, 0.1, 0.8, 0.8);
+    return {};
 }
 
 QJsonArray captionTracksToJson(const TimelineState &state)
@@ -132,6 +155,8 @@ QJsonArray captionTracksToJson(const TimelineState &state)
             o.insert("format", t.format);
         if (!t.stream.isEmpty())
             o.insert("stream", t.stream);
+        if (t.shown)
+            o.insert("shown", true);
         list.append(o);
     }
     return list;
@@ -151,9 +176,10 @@ void captionsFromJson(TimelineState &state, const QJsonObject &json)
         const QJsonObject o = value.toObject();
         CaptionTrack track{o.value("name").toString(QStringLiteral("Subtitle")).left(80), o.value("style").toInt()};
         const QString format = o.value("format").toString();
-        if (QStringList{"cea608", "cea708", "teletext", "opensubtitling", "op47"}.contains(format))
+        if (isCaptionStandard(format))
             track.format = format;
         track.stream = o.value("stream").toString().left(20);
+        track.shown = o.value("shown").toBool();
         state.captionTracks.append(track);
     }
     for (const QJsonValue value : json.value("captionStyles").toArray()) {
@@ -181,7 +207,7 @@ QVariantList Timeline::captionTracks() const
         const int count = int(std::count_if(m_state.captions.begin(), m_state.captions.end(), [i](const Caption &c) { return c.track == i; }));
         const CaptionFormat f = captionFormat(t.format);
         list.append(QVariantMap{{"index", i}, {"name", t.name}, {"style", t.style}, {"count", count}, {"format", t.format},
-                                {"stream", t.stream}, {"maxChars", f.maxChars}, {"maxLines", f.maxLines}, {"sidecar", f.sidecar}});
+                                {"stream", t.stream}, {"shown", t.shown || i == m_state.activeCaptionTrack}, {"maxChars", f.maxChars}, {"maxLines", f.maxLines}, {"sidecar", f.sidecar}});
     }
     return list;
 }
@@ -189,21 +215,61 @@ QVariantList Timeline::captionTracks() const
 QVariantList Timeline::captionStyles() const
 {
     QVariantList list;
-    for (const CaptionStyle &s : m_state.captionStyles)
-        list.append(captionStyleToJson(s).toVariantMap());
+    if (m_state.captionStyles.isEmpty())
+        return list;
+    // Usage: the caption tracks with it as their Track Style, and captions
+    // with it as their own (one pass; this runs after every edit).
+    QHash<int, int> ownUses;
+    // The earliest caption showing each style (its own, else its track's):
+    // where the usage indicator jumps.
+    QHash<int, const Caption *> firstShown;
+    for (const Caption &c : m_state.captions) {
+        if (c.style > 0)
+            ++ownUses[c.style];
+        const int shown = c.style > 0 ? c.style
+                          : c.track >= 0 && c.track < m_state.captionTracks.size() ? m_state.captionTracks[c.track].style : 0;
+        if (shown > 0) {
+            const Caption *&at = firstShown[shown];
+            if (!at || c.start < at->start)
+                at = &c;
+        }
+    }
+    for (const CaptionStyle &s : m_state.captionStyles) {
+        QVariantMap entry = captionStyleToJson(s).toVariantMap();
+        int tracks = 0, first = -1;
+        for (int t = 0; t < m_state.captionTracks.size(); ++t)
+            if (m_state.captionTracks[t].style == s.id) {
+                ++tracks;
+                if (first < 0)
+                    first = t;
+            }
+        entry.insert("trackUses", tracks);
+        entry.insert("captionUses", ownUses.value(s.id));
+        entry.insert("firstTrack", first);
+        if (const Caption *c = firstShown.value(s.id)) {
+            entry.insert("firstCaption", c->id);
+            entry.insert("firstCaptionStart", c->start);
+            entry.insert("firstCaptionTrack", c->track);
+        }
+        list.append(entry);
+    }
     return list;
 }
 
 QVariantMap Timeline::captionFormatInfo(const QString &format) const
 {
     const CaptionFormat f = captionFormat(format);
-    return {{"maxChars", f.maxChars}, {"maxLines", f.maxLines}, {"sidecar", f.sidecar}, {"streams", f.streams}};
+    QVariantMap info{{"maxChars", f.maxChars}, {"maxLines", f.maxLines}, {"sidecar", f.sidecar}, {"streams", f.streams}};
+    const QRectF safe = captionSafeArea(format, QSizeF(frameWidth(), frameHeight()));
+    if (safe.isValid())
+        info.insert("safe", QVariantMap{{"x", safe.x()}, {"y", safe.y()}, {"width", safe.width()}, {"height", safe.height()}});
+    return info;
 }
 
 int Timeline::addCaptionTrack(const QString &name, const QString &format, const QString &stream)
 {
     int index = -1;
-    const QString standard = QStringList{"cea608", "cea708", "teletext", "opensubtitling", "op47"}.contains(format) ? format : QString("subtitle");
+    const QString standard = isCaptionStandard(format) ? format : QString("subtitle");
     editWith(tr("Add Caption Track"), [&](TimelineState &state) {
         // The first track a sequence gets is plain "Subtitle".
         const QString fallback = state.captionTracks.isEmpty() ? QStringLiteral("Subtitle")
@@ -310,6 +376,25 @@ bool Timeline::setCaptionTrackStyle(int index, int styleId)
     if (index < 0 || index >= m_state.captionTracks.size() || (styleId && !m_state.findCaptionStyle(styleId)))
         return false;
     return editWith(tr("Track Style"), [&](TimelineState &state) { state.captionTracks[index].style = styleId; });
+}
+
+bool Timeline::setCaptionTrackShown(int index, bool shown)
+{
+    if (index < 0 || index >= m_state.captionTracks.size() || m_state.captionTracks[index].shown == shown)
+        return false;
+    return editWith(shown ? tr("Show Caption Track") : tr("Hide Caption Track"), [&](TimelineState &state) { state.captionTracks[index].shown = shown; });
+}
+
+bool Timeline::setStyleOnAllCaptionTracks(int styleId)
+{
+    if (styleId && !m_state.findCaptionStyle(styleId))
+        return false;
+    if (std::all_of(m_state.captionTracks.begin(), m_state.captionTracks.end(), [&](const CaptionTrack &t) { return t.style == styleId; }))
+        return false;
+    return editWith(tr("Track Style on Every Caption Track"), [&](TimelineState &state) {
+        for (CaptionTrack &t : state.captionTracks)
+            t.style = styleId;
+    });
 }
 
 bool Timeline::setCaptionsStyle(const QVariantList &ids, int styleId)
@@ -447,4 +532,299 @@ QVariantList Timeline::restoreCaptionsFromGraphics(const QVariantList &ids)
         state.clips.removeIf([&](const Clip &c) { return gone.contains(c.id); });
     });
     return made;
+}
+
+// ---- Caption edits from the Text panel ---------------------------------------------
+
+namespace {
+QRegularExpression findPattern(const QString &find, bool caseSensitive, bool wholeWord)
+{
+    QString escaped = QRegularExpression::escape(find);
+    if (wholeWord)
+        escaped = QStringLiteral("(?<![\\w'])") + escaped + QStringLiteral("(?![\\w'])");
+    return QRegularExpression(escaped, caseSensitive ? QRegularExpression::NoPatternOption : QRegularExpression::CaseInsensitiveOption);
+}
+// Every match replaced by `replace` as typed (no \1 back references).
+QString replaceLiteral(const QString &text, const QRegularExpression &pattern, const QString &replace)
+{
+    QString out;
+    qsizetype from = 0;
+    for (auto it = pattern.globalMatch(text); it.hasNext();) {
+        const auto m = it.next();
+        out += QStringView(text).mid(from, m.capturedStart() - from);
+        out += replace;
+        from = m.capturedEnd();
+    }
+    out += QStringView(text).mid(from);
+    return out;
+}
+}
+
+int Timeline::splitCaption(int id, qint64 frame)
+{
+    const Caption *found = nullptr;
+    for (const Caption &c : m_state.captions)
+        if (c.id == id)
+            found = &c;
+    if (!found || frame <= found->start || frame >= found->end())
+        return 0;
+    const Caption original = *found;
+    int added = 0;
+    editWith(tr("Split Caption"), [&](TimelineState &state) {
+        // The words go to each half by how much of the time it keeps.
+        const QStringList words = original.text.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+        const double share = double(frame - original.start) / double(original.duration);
+        const int first = words.isEmpty() ? 0 : std::clamp(int(std::lround(words.size() * share)), words.size() > 1 ? 1 : 0,
+                                                            words.size() > 1 ? int(words.size()) - 1 : int(words.size()));
+        const QString left = words.mid(0, first).join(' '), right = words.mid(first).join(' ');
+        int next = 1;
+        for (const Caption &c : state.captions)
+            next = std::max(next, c.id + 1);
+        for (Caption &c : state.captions)
+            if (c.id == original.id) {
+                c.duration = frame - original.start;
+                c.text = words.size() > 1 ? left : original.text;
+                c.words = {};
+            }
+        Caption second = original;
+        second.id = next;
+        second.start = frame;
+        second.duration = original.end() - frame;
+        second.text = words.size() > 1 ? right : original.text;
+        second.words = {};
+        state.captions.append(second);
+        std::sort(state.captions.begin(), state.captions.end(), [](const Caption &a, const Caption &b) { return a.start < b.start; });
+        added = next;
+    });
+    return added;
+}
+
+int Timeline::mergeCaptions(const QVariantList &ids)
+{
+    QSet<int> wanted;
+    for (const QVariant &v : ids)
+        wanted.insert(v.toInt());
+    QVector<Caption> picked;
+    for (const Caption &c : m_state.captions)
+        if (wanted.contains(c.id))
+            picked.append(c);
+    if (picked.size() < 2)
+        return 0;
+    // Only captions on one track merge, in time order (captions are kept sorted).
+    const int track = picked.first().track;
+    picked.removeIf([track](const Caption &c) { return c.track != track; });
+    if (picked.size() < 2)
+        return 0;
+    const int keep = picked.first().id;
+    QStringList texts;
+    for (const Caption &c : picked)
+        if (!c.text.trimmed().isEmpty())
+            texts.append(c.text.trimmed());
+    const qint64 start = picked.first().start, end = picked.last().end();
+    QSet<int> gone;
+    for (const Caption &c : picked)
+        if (c.id != keep)
+            gone.insert(c.id);
+    editWith(tr("Merge Captions"), [&](TimelineState &state) {
+        state.captions.removeIf([&](const Caption &c) { return gone.contains(c.id); });
+        for (Caption &c : state.captions)
+            if (c.id == keep) {
+                c.start = start;
+                c.duration = end - start;
+                c.text = texts.join(' ').left(2000);
+                c.words = {};
+            }
+    });
+    return keep;
+}
+
+int Timeline::shiftCaptions(const QVariantList &ids, qint64 frames)
+{
+    if (frames == 0 || m_state.captions.isEmpty())
+        return 0;
+    QSet<int> wanted;
+    for (const QVariant &v : ids)
+        wanted.insert(v.toInt());
+    const int track = m_state.activeCaptionTrack;
+    auto picked = [&](const Caption &c) { return wanted.isEmpty() ? c.track == track : wanted.contains(c.id); };
+    // Never before the sequence's start: the earliest picked caption stops at 0.
+    qint64 earliest = std::numeric_limits<qint64>::max();
+    for (const Caption &c : m_state.captions)
+        if (picked(c))
+            earliest = std::min(earliest, c.start);
+    if (earliest == std::numeric_limits<qint64>::max())
+        return 0;
+    const qint64 by = std::max(frames, -earliest);
+    if (by == 0)
+        return 0;
+    int moved = 0;
+    editWith(tr("Shift Captions"), [&](TimelineState &state) {
+        for (Caption &c : state.captions)
+            if (picked(c)) {
+                c.start += by;
+                ++moved;
+            }
+        std::sort(state.captions.begin(), state.captions.end(), [](const Caption &a, const Caption &b) { return a.start < b.start; });
+    });
+    return moved;
+}
+
+int Timeline::countInCaptions(const QString &find, bool caseSensitive, bool wholeWord) const
+{
+    if (find.isEmpty())
+        return 0;
+    const QRegularExpression pattern = findPattern(find, caseSensitive, wholeWord);
+    int count = 0;
+    for (const Caption &c : m_state.captions)
+        if (c.track == m_state.activeCaptionTrack)
+            for (auto it = pattern.globalMatch(c.text); it.hasNext(); it.next())
+                ++count;
+    return count;
+}
+
+int Timeline::replaceInCaptions(const QString &find, const QString &replace, bool caseSensitive, bool wholeWord, const QVariantList &ids)
+{
+    if (find.isEmpty())
+        return 0;
+    QSet<int> wanted;
+    for (const QVariant &v : ids)
+        wanted.insert(v.toInt());
+    const QRegularExpression pattern = findPattern(find, caseSensitive, wholeWord);
+    int count = 0;
+    QHash<int, QString> changed;
+    for (const Caption &c : m_state.captions) {
+        if (wanted.isEmpty() ? c.track != m_state.activeCaptionTrack : !wanted.contains(c.id))
+            continue;
+        int here = 0;
+        for (auto it = pattern.globalMatch(c.text); it.hasNext(); it.next())
+            ++here;
+        if (here == 0)
+            continue;
+        QString text = replaceLiteral(c.text, pattern, replace);
+        text = text.simplified().isEmpty() ? QString() : text;
+        changed.insert(c.id, text.left(2000));
+        count += here;
+    }
+    if (changed.isEmpty())
+        return 0;
+    editWith(tr("Replace in Captions"), [&](TimelineState &state) {
+        for (Caption &c : state.captions)
+            if (auto it = changed.constFind(c.id); it != changed.constEnd()) {
+                c.text = *it;
+                c.words = {};
+            }
+    });
+    return count;
+}
+
+// ---- Graphics tab: every text layer of the sequence ---------------------------
+
+QVariantList Timeline::graphicTexts() const
+{
+    struct Row { qint64 start; int track; int id; int index; };
+    std::vector<Row> rows;
+    for (const Clip &clip : m_state.clips)
+        for (int i = 0; i < clip.effects.size(); ++i)
+            if (clip.effects[i].type == QLatin1String("text"))
+                rows.push_back({clip.start, clip.track, clip.id, i});
+    std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) { return a.start != b.start ? a.start < b.start : a.track != b.track ? a.track < b.track : a.index < b.index; });
+    QVariantList out;
+    out.reserve(int(rows.size()));
+    for (const Row &r : rows) {
+        const Clip *clip = m_state.find(r.id);
+        const Effect &e = clip->effects[r.index];
+        out.append(QVariantMap{{"key", QStringLiteral("%1:%2").arg(r.id).arg(r.index)}, {"id", r.id}, {"index", r.index},
+                               {"start", r.start}, {"timecode", m_state.displayTime(r.start)}, {"track", r.track},
+                               {"clipName", clip->name}, {"text", e.strings.value("text").toString()}});
+    }
+    return out;
+}
+
+int Timeline::countInGraphics(const QString &find, bool caseSensitive, bool wholeWord) const
+{
+    if (find.isEmpty())
+        return 0;
+    const QRegularExpression pattern = findPattern(find, caseSensitive, wholeWord);
+    int count = 0;
+    for (const Clip &clip : m_state.clips)
+        for (const Effect &e : clip.effects)
+            if (e.type == QLatin1String("text"))
+                for (auto it = pattern.globalMatch(e.strings.value("text").toString()); it.hasNext(); it.next())
+                    ++count;
+    return count;
+}
+
+int Timeline::replaceInGraphics(const QString &find, const QString &replace, bool caseSensitive, bool wholeWord)
+{
+    if (find.isEmpty())
+        return 0;
+    const QRegularExpression pattern = findPattern(find, caseSensitive, wholeWord);
+    int count = 0;
+    // Found first, so nothing changes (and no undo step is made) when
+    // nothing matches.
+    QHash<QPair<int, int>, QString> changed;
+    for (const Clip &clip : m_state.clips)
+        for (int i = 0; i < clip.effects.size(); ++i) {
+            const Effect &e = clip.effects[i];
+            if (e.type != QLatin1String("text"))
+                continue;
+            QString text = e.strings.value("text").toString();
+            int here = 0;
+            for (auto it = pattern.globalMatch(text); it.hasNext(); it.next())
+                ++here;
+            if (here == 0)
+                continue;
+            changed.insert({clip.id, i}, replaceLiteral(text, pattern, replace));
+            count += here;
+        }
+    if (changed.isEmpty())
+        return 0;
+    editWith(tr("Replace in Graphics"), [&](TimelineState &state) {
+        for (Clip &clip : state.clips)
+            for (int i = 0; i < clip.effects.size(); ++i)
+                if (auto it = changed.constFind({clip.id, i}); it != changed.constEnd())
+                    clip.effects[i].strings.insert("text", *it);
+    });
+    return count;
+}
+
+QString Timeline::captionsText(const QString &format, bool timecodes) const
+{
+    const bool csv = format.compare(QLatin1String("csv"), Qt::CaseInsensitive) == 0;
+    auto quote = [](QString text) {
+        text.replace('"', QLatin1String("\"\""));
+        return u'"' + text + u'"';
+    };
+    QString out;
+    if (csv)
+        out += QStringLiteral("Start,End,Duration,Text\n");
+    bool first = true;
+    for (const Caption &c : m_state.captions) {
+        if (c.track != m_state.activeCaptionTrack)
+            continue;
+        const QString start = timecode(c.start), end = timecode(c.end()), length = timecode(c.duration);
+        if (csv) {
+            out += start + u',' + end + u',' + length + u',' + quote(c.text.trimmed()) + u'\n';
+        } else {
+            if (!first)
+                out += u'\n';
+            if (timecodes)
+                out += start + QStringLiteral(" - ") + end + u'\n';
+            out += c.text.trimmed() + u'\n';
+        }
+        first = false;
+    }
+    return out;
+}
+
+bool Timeline::exportCaptionsText(const QString &path, const QString &format, bool timecodes) const
+{
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return false;
+    // A byte order mark helps spreadsheets read CSV as UTF-8.
+    if (format.compare(QLatin1String("csv"), Qt::CaseInsensitive) == 0)
+        file.write("\xEF\xBB\xBF");
+    file.write(captionsText(format, timecodes).toUtf8());
+    return file.commit();
 }

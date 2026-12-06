@@ -132,6 +132,11 @@ int addPlugins(const QVector<EffectDef> &defs);
 // The effects that go into the clip's one color grade (Lumetri, the color
 // correctors, Tint, Brightness...).
 bool gradesColor(const QString &type);
+// How a video effect handles the sequence's color space when Color Space
+// Aware Effects is on: "partial" (some controls work in linear light; the
+// note says which) or "none" (it works on the display-encoded values).
+// Empty for audio, intrinsic effects and graphic layers.
+QString colorAwareness(const QString &type, QString *note = nullptr);
 // The source-space effects that run as a stylize pass when masked (Sharpen,
 // Unsharp Mask, Mosaic, Noise, Vignette, Directional Blur, Mirror).
 bool masksAsStyle(const QString &type);

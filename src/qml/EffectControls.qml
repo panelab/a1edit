@@ -37,6 +37,12 @@ Item {
     property bool timelineView: true
     // The sequence markers that fall inside the clip, for the time ruler.
     readonly property var laneMarkers: timeline.markers.filter(m => m.frame >= clipStart && m.frame < clipStart + clipLength)
+    // The clip's own markers (at: their sequence frame), to time a graphic's
+    // animation against, as Premiere 25's Effect Controls shows them.
+    readonly property var laneClipMarkers: {
+        const c = videoId ? videoClip : audioClip
+        return (c && c.markers ? c.markers : []).filter(m => m.at >= clipStart && m.at < clipStart + clipLength)
+    }
     // The keyframe area shows while the panel has room for it beside the
     // properties; a narrow panel gives the properties the whole width.
     // Squeezed, it pushed the property column out of sight but for its
@@ -383,6 +389,10 @@ Item {
             consider(timeline.inPoint)
         if (timeline.outPoint >= 0)
             consider(timeline.outPoint)
+        for (const m of laneMarkers)
+            consider(m.frame)
+        for (const m of laneClipMarkers)
+            consider(m.at)
         for (const pair of [[videoId, videoClip], [audioId, audioClip]]) {
             const c = pair[1]
             if (!pair[0] || !c || !c.effects)
@@ -434,11 +444,16 @@ Item {
     property int menuMaskEffect: -1
     property int menuMaskSlot: 1
     property bool menuMaskPaste: false
+    // The clip's other effects that take masks, for Assign to Effect:
+    // [{index, name}], read when the menu opens.
+    property var menuMaskTargets: []
     function openMaskMenu(clipId, index, slot, item, x, y) {
         menuMaskClip = clipId
         menuMaskEffect = index
         menuMaskSlot = slot
         menuMaskPaste = timeline.hasCopiedMask()
+        const fx = (timeline.clip(clipId).effects || [])
+        menuMaskTargets = fx.filter(e => e.index !== index && e.params.some(q => q.key === "maskShape")).map(e => ({ index: e.index, name: e.type === "masks" ? qsTr("Unassigned") : e.name, type: e.type }))
         maskMenuLoader.active = true
         const p = item.mapToItem(controls, x, y)
         maskMenuLoader.item.popup(controls, p.x, p.y)
@@ -486,7 +501,40 @@ Item {
                         Ui.pickMask(controls.menuMaskClip, controls.menuMaskEffect, slot)
                 }
             }
+            PMenuSeparator {}
+            // Premiere 26: a mask can be handed to Opacity, a blur, or any
+            // other effect on the clip that takes masks.
+            PMenuItem {
+                objectName: "maskAssignOpacity"
+                text: qsTr("Assign to Opacity")
+                enabled: controls.menuMaskTargets.some(t => t.type === "opacity")
+                onTriggered: controls.assignMask("opacity")
+            }
+            PMenuItem {
+                objectName: "maskAssignBlur"
+                text: qsTr("Assign to Blur")
+                onTriggered: controls.assignMask("blur")
+            }
+            PMenu {
+                title: qsTr("Assign to Effect")
+                enabled: controls.menuMaskTargets.length > 0
+                Repeater {
+                    model: controls.menuMaskTargets.length
+                    PMenuItem {
+                        required property int index
+                        readonly property var target: controls.menuMaskTargets[index] || ({})
+                        text: target.name || ""
+                        onTriggered: controls.assignMask(target.index)
+                    }
+                }
+            }
         }
+    }
+    function assignMask(target) {
+        const to = timeline.assignMask(menuMaskClip, menuMaskEffect, menuMaskSlot, target)
+        if (to.slot > 0)
+            Ui.pickMask(menuMaskClip, to.effect, to.slot)
+        return to
     }
     function deleteMask(clipId, index, slot) {
         if (!timeline.deleteMask(clipId, index, slot))
@@ -626,6 +674,10 @@ Item {
                 if (at("Opacity"))
                     rows.push({ kind: "param", slot: k, param: at("Opacity"), label: at("Opacity").label })
                 rows.push({ kind: "param", slot: k, param: at("Expansion"), label: at("Expansion").label })
+                if (at("Roundness") && shape.value >= 2)
+                    rows.push({ kind: "param", slot: k, param: at("Roundness"), label: at("Roundness").label })
+                if (at("Blend"))
+                    rows.push({ kind: "choice", slot: k, param: at("Blend"), label: at("Blend").label })
                 rows.push({ kind: "check", slot: k, param: at("Invert"), label: at("Invert").label })
             }
         }
@@ -679,7 +731,7 @@ Item {
         // Opacity, and the mask's rows after the effect's own.
         if (byKey.maskShape)
             rows.push({ kind: "maskTools", param: byKey.maskShape, label: "" })
-        const maskKey = /^mask\d?(Shape|X|Y|Width|Height|Rotation|Feather|Opacity|Expansion|Invert)$/
+        const maskKey = /^mask\d?(Shape|X|Y|Width|Height|Rotation|Feather|Opacity|Expansion|Invert|Roundness|Blend)$/
         const list = fx.params.filter(p => !byKey.maskShape || !maskKey.test(p.key))
         // Dynamics Processing with a drawn curve: Threshold, Ratio and Knee
         // no longer shape it, so they show dimmed.
@@ -1219,6 +1271,24 @@ Item {
                         Rectangle { width: 7; height: 7; rotation: 45; color: Style.markerColor(modelData.color); border.color: "#111" }
                         PTip { visible: markerHover.containsMouse && text !== ""; text: modelData.name || modelData.comment || "" }
                         MouseArea { id: markerHover; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
+                    }
+                }
+                // The clip's markers: a line down the lanes from a notch on
+                // the ruler, so keys can be lined up with them (and snap there).
+                Repeater {
+                    model: controls.laneClipMarkers
+                    Item {
+                        required property var modelData
+                        objectName: "ecClipMarker"
+                        x: controls.laneX(modelData.at) - 4
+                        y: 1
+                        width: 8
+                        height: 10
+                        z: 2
+                        Rectangle { x: 0; y: 0; width: 8; height: 6; color: Style.markerColor(0); border.color: "#111" }
+                        Rectangle { x: 3.5; y: 6; width: 1; height: 4; color: Style.markerColor(0) }
+                        PTip { visible: clipMarkerHover.containsMouse; text: modelData.name || qsTr("Clip marker") }
+                        MouseArea { id: clipMarkerHover; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
                     }
                 }
                 MouseArea {
@@ -1790,6 +1860,32 @@ Item {
                 drop.accept()
             }
         }
+        // A mask heading dropped on another effect's heading of the same
+        // clip moves the mask there with its keys (Premiere 26's drag a
+        // mask onto an effect; onto Masks it goes back to unassigned).
+        DropArea {
+            id: maskDrop
+            objectName: "ecMaskDrop"
+            anchors.fill: parent
+            keys: ["a1edit/mask"]
+            readonly property var dragged: Ui.dragMedia
+            enabled: !!blockHeader.effectData && !!dragged && dragged.fromClip === blockHeader.clipId
+                     && dragged.fromIndex !== blockHeader.effectData.index
+                     && timeline.effectTakesMasks(blockHeader.clipId, blockHeader.effectData.index)
+            onDropped: (drop) => {
+                const to = timeline.moveMask(blockHeader.clipId, dragged.fromIndex, dragged.slot, blockHeader.effectData.index)
+                if (to.slot !== undefined)
+                    Ui.pickMask(blockHeader.clipId, to.effect, to.slot)
+                drop.accept()
+            }
+        }
+        Rectangle {
+            visible: maskDrop.containsDrag
+            anchors.fill: parent
+            color: "transparent"
+            border.color: Style.accent
+            border.width: 2
+        }
         Rectangle {
             visible: reorderDrop.containsDrag
             width: parent.width
@@ -1964,7 +2060,9 @@ Item {
         readonly property bool adjustment: fx.type === "colorMode" && !!fx.instance
         readonly property bool firstAdjustment: adjustment && (clipData.effects || []).findIndex(e => e.type === "colorMode" && !!e.instance) === fx.index
         width: parent ? parent.width : 0
+        // The unassigned Masks holder shows only while it holds a mask.
         visible: (!controls.onlyKeyframed || rows.length > 0 || (bypassParam !== null && bypassParam.animated)) && !(fx.type === "colorMask" && controls.collapsed[clipId + ":" + fx.adjustment])
+                 && (fx.type !== "masks" || rows.some(r => r.kind === "maskHeader"))
 
         Repeater {
             model: block.firstAdjustment ? [qsTr("Color Mode Effect"), qsTr("Clip")] : []
@@ -2221,7 +2319,7 @@ Item {
                         required property int index
                         readonly property var entry: stringRows.shown[index] || ({})
                         width: controls.leftWidth
-                        height: entry.kind === "text" ? 66 : entry.kind === "curve" ? 150 : 28
+                        height: entry.kind === "text" ? 66 : entry.kind === "curve" ? 150 : entry.kind === "gradient" ? 58 : 28
                         spacing: 6
                         Item {
                             Layout.preferredWidth: 44
@@ -2248,6 +2346,7 @@ Item {
                             sourceComponent: entry.kind === "text" ? textEditor : entry.kind === "color" ? colorEditor : entry.kind === "font" ? fontEditor
                                            : entry.kind === "file" ? fileEditor
                                            : entry.kind === "noiseProfile" ? noiseProfileEditor
+                                           : entry.kind === "gradient" ? gradientEditor
                                            : entry.kind === "curve" ? curveEditor : choiceEditor
                             onLoaded: { item.entry = Qt.binding(() => parent.entry); item.clipId = block.clipId; item.effectIndex = Qt.binding(() => block.fx.index) }
                         }
@@ -2547,9 +2646,25 @@ Item {
             }
             MouseArea {
                 id: headerHover
+                objectName: "maskHeadingDrag"
                 anchors.fill: parent
                 hoverEnabled: true
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
+                // Dragged onto another effect's heading, the mask moves there.
+                preventStealing: true
+                drag.target: Ui.dragProxy
+                drag.threshold: 6
+                onPressed: (event) => { if (event.button === Qt.LeftButton) Ui.placeDragProxy(this, event.x, event.y) }
+                onPositionChanged: (event) => { if (pressed) Ui.followPointer(this, event.x, event.y) }
+                drag.onActiveChanged: {
+                    if (drag.active) {
+                        Ui.beginMediaDrag({ name: propertyRow.row.label || qsTr("Mask"), mask: true, fromClip: propertyRow.clipId,
+                                            fromIndex: propertyRow.effectIndex, slot: maskHeading.slot }, ["a1edit/mask"])
+                        Ui.followPointer(headerHover, headerHover.mouseX, headerHover.mouseY)
+                    } else {
+                        Ui.endMediaDrag()
+                    }
+                }
                 onClicked: (event) => {
                     const header = parent
                     if (event.button === Qt.RightButton) {
@@ -2725,6 +2840,12 @@ Item {
                     onClicked: timeline.trackMask(propertyRow.clipId, program.position, -1, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                 }
                 IconButton {
+                    objectName: "maskTrackBoth"
+                    icon: "playAround"; iconSize: 12; enabled: !timeline.maskTracking
+                    tip: qsTr("Track selected mask bi-directionally")
+                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, 0, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                }
+                IconButton {
                     icon: "play"; iconSize: 12; enabled: !timeline.maskTracking
                     tip: qsTr("Track selected mask forward")
                     onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
@@ -2733,6 +2854,16 @@ Item {
                     icon: "stepForward"; iconSize: 12; enabled: !timeline.maskTracking
                     tip: qsTr("Track selected mask forward one frame")
                     onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, false, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                }
+                // Frame or Clip: what moving the tracked mask in the Program
+                // Monitor changes (this frame's key, or all of them).
+                IconButton {
+                    objectName: "maskClipLevel"
+                    icon: "film"; iconSize: 12
+                    checked: Ui.maskClipLevel
+                    tip: Ui.maskClipLevel ? qsTr("Clip-level adjustments: moving, scaling or turning the mask shifts every tracked key")
+                                          : qsTr("Frame-level adjustments: moving the mask keys this frame only (click for clip-level)")
+                    onClicked: Ui.maskClipLevel = !Ui.maskClipLevel
                 }
                 IconButton {
                     visible: timeline.maskTracking
@@ -2754,22 +2885,34 @@ Item {
                         const own = timeline.maskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1)
                         return own >= 0 ? own : (prefs.maskTrackMethod || 0)
                     }
+                    // The method as Position (1), Scale (2), Rotation (4) bits;
+                    // masktrack::flagsOf / methodOf in C++.
+                    readonly property int flags: method >= 8 ? (method & 7) : method === 2 ? 7 : method === 1 ? 3 : 1
+                    function setFlags(f) {
+                        if ((f & 7) === 0)
+                            return
+                        const m = f === 1 ? 0 : f === 3 ? 1 : f === 7 ? 2 : (8 | f)
+                        timeline.setMaskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1, m)
+                        prefs.set("maskTrackMethod", m)
+                    }
                     onClicked: trackMenu.popup(trackOptions, 0, trackOptions.height)
                     PMenu {
                         id: trackMenu
                         objectName: "maskTrackMenu"
+                        // Premiere 26: Position, Scale and Rotation tracked in
+                        // any mix (at least one stays on).
                         Repeater {
-                            model: [qsTr("Location"), qsTr("Location and Scale"), qsTr("Location, Scale and Rotation")]
+                            model: [qsTr("Position"), qsTr("Scale"), qsTr("Rotation")]
                             PMenuItem {
                                 required property int index
                                 required property string modelData
+                                objectName: "maskTrack_" + modelData
+                                readonly property int bit: 1 << index
                                 text: modelData
                                 checkable: true
-                                checked: trackOptions.method === index
-                                onTriggered: {
-                                    timeline.setMaskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1, index)
-                                    prefs.set("maskTrackMethod", index)
-                                }
+                                checked: (trackOptions.flags & bit) !== 0
+                                enabled: !checked || trackOptions.flags !== bit
+                                onTriggered: trackOptions.setFlags(trackOptions.flags ^ bit)
                             }
                         }
                         PMenuSeparator {}
@@ -3096,6 +3239,157 @@ Item {
                 background: Rectangle { color: Style.field; border.color: parent.activeFocus ? Style.accent : Style.fieldBorder; radius: Style.radius }
                 onEditingFinished: timeline.setString(parent.parent.clipId, parent.parent.effectIndex, parent.parent.entry.key || "text", text)
                 Keys.onEscapePressed: focus = false
+            }
+        }
+    }
+    // A graphic's gradient (Premiere 25's gradient editor): a bar with its
+    // stops; click a stop to pick it, drag to move it, click the bar to add
+    // one, and set the picked stop's color, opacity and location below.
+    Component {
+        id: gradientEditor
+        Column {
+            id: gradRoot
+            objectName: "ecGradient"
+            property var entry
+            property int clipId
+            property int effectIndex
+            spacing: 4
+            // The layer's Fill and Gradient End colors start it off.
+            readonly property var fx: (timeline.clip(clipId).effects || [])[effectIndex] || ({})
+            function str(key, fallback) { const s = (fx.strings || []).find(s => s.key === key); return s ? s.value : fallback }
+            function argb(c) {
+                const q = Qt.color(c), h = (v) => ("0" + Math.round(v * 255).toString(16)).slice(-2)
+                return "#" + h(q.a) + h(q.r) + h(q.g) + h(q.b)
+            }
+            function parse(text) {
+                const out = []
+                for (const part of (text || "").split(";")) {
+                    const i = part.indexOf(":")
+                    if (i > 0 && !isNaN(parseFloat(part.slice(0, i))))
+                        out.push({ at: Math.max(0, Math.min(1, parseFloat(part.slice(0, i)))), color: part.slice(i + 1).trim() })
+                }
+                if (out.length < 2)
+                    return [{ at: 0, color: argb(str("color", "#ffffff")) }, { at: 1, color: argb(str("color2", "#000000")) }]
+                return out.sort((a, b) => a.at - b.at)
+            }
+            property var stops: parse(entry ? entry.value : "")
+            onEntryChanged: stops = parse(entry ? entry.value : "")
+            property int picked: 0
+            function commit(list) {
+                const sorted = list.slice().sort((a, b) => a.at - b.at)
+                timeline.setString(clipId, effectIndex, "gradientStops", sorted.map(s => (Math.round(s.at * 1000) / 1000) + ":" + s.color).join(";"))
+            }
+            function change(i, what) {
+                const list = stops.map(s => Object.assign({}, s))
+                Object.assign(list[i], what)
+                commit(list)
+            }
+            function addAt(at) {
+                // The color the bar already has there.
+                let a = stops[0], b = stops[stops.length - 1]
+                for (let i = 0; i + 1 < stops.length; ++i)
+                    if (at >= stops[i].at && at <= stops[i + 1].at) { a = stops[i]; b = stops[i + 1] }
+                const t = b.at > a.at ? (at - a.at) / (b.at - a.at) : 0
+                const ca = Qt.color(a.color), cb = Qt.color(b.color)
+                const color = argb(Qt.rgba(ca.r + (cb.r - ca.r) * t, ca.g + (cb.g - ca.g) * t, ca.b + (cb.b - ca.b) * t, ca.a + (cb.a - ca.a) * t))
+                const list = stops.concat([{ at: at, color: color }]).sort((x, y) => x.at - y.at)
+                picked = list.findIndex(s => s.at === at && s.color === color)
+                commit(list)
+            }
+            Item {
+                width: parent.width
+                height: 26
+                Canvas {
+                    id: bar
+                    objectName: "ecGradientBar"
+                    width: parent.width
+                    height: 14
+                    onWidthChanged: requestPaint()
+                    Connections { target: gradRoot; function onStopsChanged() { bar.requestPaint() } }
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        // A checkerboard under it, so opacity shows.
+                        for (let x = 0; x < width; x += 7)
+                            for (let y = 0; y < height; y += 7) {
+                                ctx.fillStyle = ((x + y) / 7) % 2 ? "#9a9a9a" : "#d0d0d0"
+                                ctx.fillRect(x, y, 7, 7)
+                            }
+                        const g = ctx.createLinearGradient(0, 0, width, 0)
+                        for (const s of gradRoot.stops)
+                            g.addColorStop(s.at, Qt.color(s.color))
+                        ctx.fillStyle = g
+                        ctx.fillRect(0, 0, width, height)
+                    }
+                    MouseArea { anchors.fill: parent; onClicked: (mouse) => gradRoot.addAt(Math.max(0, Math.min(1, mouse.x / width))) }
+                }
+                Repeater {
+                    model: gradRoot.stops.length
+                    Rectangle {
+                        id: stopMark
+                        required property int index
+                        objectName: "ecGradientStop" + index
+                        readonly property var stop: gradRoot.stops[index] || ({ at: 0, color: "#ffffffff" })
+                        x: stop.at * bar.width - width / 2
+                        y: 14
+                        width: 10
+                        height: 12
+                        radius: 2
+                        color: Qt.color(stop.color)
+                        border.width: gradRoot.picked === index ? 2 : 1
+                        border.color: gradRoot.picked === index ? Style.accent : "#7a7a7a"
+                        MouseArea {
+                            anchors.fill: parent
+                            property real pressX: 0
+                            property real startAt: 0
+                            property bool moved: false
+                            onPressed: (mouse) => { gradRoot.picked = stopMark.index; pressX = mapToItem(bar, mouse.x, 0).x; startAt = stopMark.stop.at; moved = false }
+                            // The mark follows the pointer; the stop changes once, on release.
+                            onPositionChanged: (mouse) => {
+                                const at = Math.max(0, Math.min(1, startAt + (mapToItem(bar, mouse.x, 0).x - pressX) / Math.max(1, bar.width)))
+                                stopMark.x = at * bar.width - stopMark.width / 2
+                                moved = true
+                            }
+                            onReleased: (mouse) => {
+                                if (moved)
+                                    gradRoot.change(stopMark.index, { at: Math.max(0, Math.min(1, (stopMark.x + stopMark.width / 2) / Math.max(1, bar.width))) })
+                            }
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                width: parent.width
+                spacing: 6
+                readonly property var stop: gradRoot.stops[Math.min(gradRoot.picked, gradRoot.stops.length - 1)] || ({ at: 0, color: "#ffffffff" })
+                readonly property int at: Math.min(gradRoot.picked, gradRoot.stops.length - 1)
+                ColorSwatch {
+                    objectName: "ecGradientColor"
+                    value: { const c = Qt.color(parent.stop.color); return Qt.rgba(c.r, c.g, c.b, 1) }
+                    onEdited: (v) => { const c = Qt.color(v), a = Qt.color(parent.stop.color).a; gradRoot.change(parent.at, { color: gradRoot.argb(Qt.rgba(c.r, c.g, c.b, a)) }) }
+                }
+                HotNumber {
+                    objectName: "ecGradientOpacity"
+                    Layout.preferredWidth: 56
+                    value: Math.round(Qt.color(parent.stop.color).a * 100)
+                    from: 0; to: 100; decimals: 0; suffix: " %"
+                    onEdited: (v) => { const c = Qt.color(parent.stop.color); gradRoot.change(parent.at, { color: gradRoot.argb(Qt.rgba(c.r, c.g, c.b, v / 100)) }) }
+                }
+                HotNumber {
+                    objectName: "ecGradientLocation"
+                    Layout.preferredWidth: 56
+                    value: Math.round(parent.stop.at * 100)
+                    from: 0; to: 100; decimals: 0; suffix: " %"
+                    onEdited: (v) => gradRoot.change(parent.at, { at: v / 100 })
+                }
+                IconButton {
+                    objectName: "ecGradientRemove"
+                    icon: "trash"; iconSize: 12
+                    enabled: gradRoot.stops.length > 2
+                    tip: qsTr("Delete Stop")
+                    onClicked: { const list = gradRoot.stops.filter((s, i) => i !== parent.at); gradRoot.picked = 0; gradRoot.commit(list) }
+                }
+                Item { Layout.fillWidth: true }
             }
         }
     }

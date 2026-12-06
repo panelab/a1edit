@@ -7,6 +7,7 @@
 #include <limits>
 #include <QImageReader>
 #include "captionexport.h"
+#include "captionanim.h"
 #include "p2export.h"
 #include "mediajobs.h"
 #include "ffmpeg.h"
@@ -236,8 +237,7 @@ std::optional<hdr::ToneMap> exportToneMap(const Exporter::Settings &s, const Seq
         return std::nullopt;
     hdr::ToneMap map;
     const QString name = method ? s.toneMapping : sequence.autoToneMap ? sequence.toneMapMethod : QString("clip");
-    map.method = name == "clip" ? hdr::ToneMap::Clip : name == "filmic" ? hdr::ToneMap::Filmic
-                                                                                             : hdr::ToneMap::Neutral;
+    map.method = hdr::toneMapMethod(name);
     if (s.sdrConform) {
         map.gain = float(std::pow(2.0, std::clamp(s.sdrBrightness, -100.0, 100.0) / 50.0));
         map.contrast = float(std::clamp(s.sdrContrast, -100.0, 100.0) / 200.0);
@@ -2351,7 +2351,17 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     for (const Caption &c : state.captions) {
         if (c.end() <= from || c.start >= to)
             continue;
-        cues.append({relative(std::max(c.start, from)), relative(std::min(c.end(), to)), c.text});
+        // As styled: the caption style's look, upper case, keyword emoji
+        // and emphasized words go into the formats that can carry them.
+        const CaptionStyle style = state.captionStyleFor(c);
+        captionexport::Cue cue{relative(std::max(c.start, from)), relative(std::min(c.end(), to)), c.text};
+        cue.text = captionanim::styledText(c, style, &cue.emphasis);
+        if (cue.text.trimmed().isEmpty())
+            cue.text = c.text;
+        cue.style = {style.id > 0 ? style.id : captionexport::kDefaultStyle, style.font, style.size, style.bold, style.italic, style.color,
+                     style.background, style.backgroundOpacity, style.align, style.position == "Top",
+                     cue.emphasis.isEmpty() ? QString() : style.emphasisColor};
+        cues.append(cue);
     }
     QTemporaryDir side;
     QStringList sideInputs;

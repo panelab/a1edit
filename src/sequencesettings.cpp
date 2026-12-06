@@ -32,6 +32,7 @@ QVariantMap SequenceSettings::toMap() const
 {
     return {{"editingMode", editingMode},       {"pixelAspect", pixelAspect},   {"fieldOrder", fieldOrder},
             {"workingColorSpace", workingColorSpace}, {"autoToneMap", autoToneMap}, {"toneMapMethod", toneMapMethod},
+            {"graphicsWhite", graphicsWhite}, {"awareEffects", awareEffects},
             {"audioRate", audioRate}, {"audioSamples", audioSamples},
             {"previewFormat", previewFormat},   {"previewWidth", previewWidth}, {"previewHeight", previewHeight},
             {"maxBitDepth", maxBitDepth},       {"maxRenderQuality", maxRenderQuality},
@@ -59,6 +60,9 @@ SequenceSettings SequenceSettings::fromMap(const QVariantMap &map, const Sequenc
     if (map.contains("autoToneMap"))
         s.autoToneMap = map.value("autoToneMap").toBool();
     text("toneMapMethod", s.toneMapMethod, {"clip", "neutral", "filmic"});
+    if (map.contains("graphicsWhite"))
+        s.graphicsWhite = map.value("graphicsWhite").toInt() <= 0 ? 0 : qBound(80, map.value("graphicsWhite").toInt(), 1000);
+    text("awareEffects", s.awareEffects, {"project", "on", "off"});
     if (const int rate = map.value("audioRate").toInt(); QList<int>{32000, 44100, 48000, 96000}.contains(rate))
         s.audioRate = rate;
     if (map.contains("audioSamples"))

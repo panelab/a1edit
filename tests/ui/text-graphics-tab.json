@@ -1,0 +1,22 @@
+[
+ {"wait": 600},
+ {"eval": "const a = timeline.addTitle(10, 'Opening Night', 60); const b = timeline.addTitle(100, 'Night Market', 60); Ui.transitionClipboard = { a: a, b: b, all: function f(o, n, out) { if (!o) return out; if (o.objectName === n) out.push(o); for (const x of Array.from(o.children || [])) f(x, n, out); return out }, text: (id) => timeline.clip(id).effects.find(e => e.type === 'text').strings.find(s => s.key === 'text').value }; Ui.showPanel('text'); textPanel.tab = 2; true"},
+ {"wait": 500},
+ {"check": "Ui.transitionClipboard.a > 0 && Ui.transitionClipboard.b > 0", "note": "two titles on the sequence"},
+ {"check": "Ui.transitionClipboard.all(textPanel, 'graphicsTab', [])[0].visible", "note": "the Text panel has a Graphics tab"},
+ {"check": "Ui.transitionClipboard.all(textPanel, 'graphicText', []).filter(f => f.visible).map(f => f.text).join('|').indexOf('Opening Night|Night Market') >= 0", "note": "it lists every text layer in time order"},
+ {"eval": "const C = Ui.transitionClipboard; const f = C.all(textPanel, 'graphicText', []).find(f => f.visible && f.text === 'Night Market'); f.forceActiveFocus(); f.text = 'Night Bazaar'; f.focus = false; textPanel.forceActiveFocus(); true"},
+ {"wait": 300},
+ {"check": "Ui.transitionClipboard.text(Ui.transitionClipboard.b) === 'Night Bazaar'", "note": "editing a row changes that title's text"},
+ {"eval": "const C = Ui.transitionClipboard; C.all(textPanel, 'graphicsFind', [])[0].text = 'night'; C.all(textPanel, 'graphicsReplace', [])[0].text = 'Day'; true"},
+ {"wait": 300},
+ {"check": "timeline.countInGraphics('night') === 2 && Ui.transitionClipboard.all(textPanel, 'graphicsReplaceAll', [])[0].enabled", "note": "Find counts matches across all graphics"},
+ {"eval": "Ui.transitionClipboard.all(textPanel, 'graphicsReplaceAll', [])[0].clicked(); true"},
+ {"wait": 300},
+ {"check": "Ui.transitionClipboard.text(Ui.transitionClipboard.a) === 'Opening Day' && Ui.transitionClipboard.text(Ui.transitionClipboard.b) === 'Day Bazaar'", "note": "Replace All changes every graphic"},
+ {"check": "Ui.transitionClipboard.all(textPanel, 'graphicText', []).filter(f => f.visible).map(f => f.text).join('|').indexOf('Opening Day|Day Bazaar') >= 0", "note": "and the list follows"},
+ {"eval": "timeline.undo(); true"},
+ {"wait": 300},
+ {"check": "Ui.transitionClipboard.text(Ui.transitionClipboard.a) === 'Opening Night' && Ui.transitionClipboard.text(Ui.transitionClipboard.b) === 'Night Bazaar'", "note": "in one undo step"},
+ {"quit": 0}
+]

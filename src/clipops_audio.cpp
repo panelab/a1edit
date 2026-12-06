@@ -183,6 +183,27 @@ ProcessedBatch processClips(const TimelineState &state, const QVariantList &ids,
             ap::studioFadeOut(part, std::max<int64_t>(0, body - seconds), body, rate);
         } else if (op == "adjustableFade") {
             ap::adjustableFade(part, from, to, o.value("start", 0.0).toDouble(), o.value("end", 100.0).toDouble(), curveOf(o));
+        } else if ((op == "silence" || op == "bleep") && o.contains("frameRanges")) {
+            // Censored words: each [start, end] sequence frame range over
+            // this clip, bleeped or silenced in one pass.
+            bool any = false;
+            for (const QVariant &v : o.value("frameRanges").toList()) {
+                const QVariantList r = v.toList();
+                if (r.size() < 2)
+                    continue;
+                const qint64 a = std::max(clip->start, r[0].toLongLong()), b = std::min(clip->end(), r[1].toLongLong());
+                if (b <= a)
+                    continue;
+                const int64_t f = std::clamp<int64_t>(state.framesToSamples(a - clip->start), 0, body);
+                const int64_t t = std::clamp<int64_t>(state.framesToSamples(b - clip->start), f, body);
+                if (op == "bleep")
+                    ap::bleep(part, f, t, rate, o.value("hz", 1000.0).toDouble(), o.value("level", -12.0).toDouble());
+                else
+                    ap::silence(part, f, t);
+                any = true;
+            }
+            if (!any)
+                continue;
         } else if (op == "silence") {
             ap::silence(part, from, to);
         } else if (op == "bleep") {

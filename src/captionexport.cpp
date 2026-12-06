@@ -1,12 +1,15 @@
 #include "captionexport.h"
 
+#include <QColor>
 #include <QDateTime>
+#include <QMap>
 #include <QHash>
 #include <QUuid>
 #include <QXmlStreamWriter>
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
 
 namespace captionexport {
@@ -50,22 +53,120 @@ QVector<Cue> sorted(QVector<Cue> cues)
     return cues;
 }
 
+// The cue's text rebuilt word by word (spaces and line breaks kept), each
+// word through `word` with whether it's emphasized.
+QString rebuild(const Cue &cue, const std::function<QString(const QString &, bool)> &word)
+{
+    const QString text = cue.text.trimmed();
+    QString out, current;
+    int index = 0;
+    auto flush = [&]() {
+        if (!current.isEmpty())
+            out += word(current, cue.emphasis.contains(index));
+        current.clear();
+    };
+    for (const QChar c : text) {
+        if (c == ' ' || c == '\n') {
+            if (!current.isEmpty()) {
+                flush();
+                ++index;
+            }
+            out += c;
+        } else {
+            current += c;
+        }
+    }
+    flush();
+    return out;
+}
+
+QString styleName(int id)
+{
+    return id == kDefaultStyle ? QStringLiteral("default") : QString("s%1").arg(id);
+}
+
+QString escaped(QString text)
+{
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+}
+
+QString cssColor(const QString &color, double opacity)
+{
+    const QColor c(color);
+    if (!c.isValid())
+        return "black";
+    return opacity >= 100 ? c.name() : QString("rgba(%1,%2,%3,%4)").arg(c.red()).arg(c.green()).arg(c.blue()).arg(std::clamp(opacity, 0.0, 100.0) / 100.0, 0, 'g', 3);
+}
+
 QByteArray srt(const QVector<Cue> &cues)
 {
     QString out;
     int index = 1;
-    for (const Cue &c : cues)
-        out += QString("%1\n%2 --> %3\n%4\n\n").arg(index++).arg(clockStamp(c.start, ','), clockStamp(c.end, ','), c.text.trimmed());
+    for (const Cue &c : cues) {
+        QString text = c.text.trimmed();
+        if (c.style.id != 0) {
+            // SubRip's tags: bold, italic, a color, and the emphasized
+            // words in theirs.
+            const QString color = QColor(c.style.color).name();
+            const bool tinted = color != "#ffffff";
+            text = rebuild(c, [&](const QString &w, bool em) {
+                return em && !c.style.emphasisColor.isEmpty()
+                       ? QString("<font color=\"%1\">%2</font>").arg(QColor(c.style.emphasisColor).name(), w) : w;
+            });
+            if (tinted)
+                text = QString("<font color=\"%1\">%2</font>").arg(color, text);
+            if (c.style.italic)
+                text = "<i>" + text + "</i>";
+            if (c.style.bold)
+                text = "<b>" + text + "</b>";
+            if (c.style.top)
+                text = "{\\an8}" + text;
+        }
+        out += QString("%1\n%2 --> %3\n%4\n\n").arg(index++).arg(clockStamp(c.start, ','), clockStamp(c.end, ','), text);
+    }
     return out.toUtf8();
 }
 
 QByteArray vtt(const QVector<Cue> &cues)
 {
     QString out = "WEBVTT\n\n";
+    // One class per caption style: its font, size, colors and weight.
+    QMap<int, CueStyle> styles;
+    for (const Cue &c : cues)
+        if (c.style.id != 0)
+            styles.insert(c.style.id, c.style);
+    if (!styles.isEmpty()) {
+        out += "STYLE\n";
+        for (const CueStyle &s : std::as_const(styles)) {
+            out += QString("::cue(.%1) {").arg(styleName(s.id));
+            if (!s.font.isEmpty())
+                out += QString(" font-family: \"%1\";").arg(s.font);
+            if (s.size > 0)
+                out += QString(" font-size: %1vh;").arg(s.size, 0, 'g', 4);
+            out += QString(" color: %1;").arg(QColor(s.color).name());
+            out += QString(" background-color: %1;").arg(s.backgroundOpacity > 0 ? cssColor(s.background, s.backgroundOpacity) : QString("transparent"));
+            if (s.bold)
+                out += " font-weight: bold;";
+            if (s.italic)
+                out += " font-style: italic;";
+            out += " }\n";
+            if (!s.emphasisColor.isEmpty())
+                out += QString("::cue(.%1.em) { color: %2; }\n").arg(styleName(s.id), QColor(s.emphasisColor).name());
+        }
+        out += "\n";
+    }
     for (const Cue &c : cues) {
-        QString text = c.text.trimmed();
-        text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
-        out += QString("%1 --> %2 line:85% align:center\n%3\n\n").arg(clockStamp(c.start, '.'), clockStamp(c.end, '.'), text);
+        if (c.style.id == 0) {
+            out += QString("%1 --> %2 line:85% align:center\n%3\n\n").arg(clockStamp(c.start, '.'), clockStamp(c.end, '.'), escaped(c.text.trimmed()));
+            continue;
+        }
+        const QString cls = styleName(c.style.id);
+        const QString text = rebuild(c, [&](const QString &w, bool em) {
+            return em && !c.style.emphasisColor.isEmpty() ? QString("<c.%1.em>%2</c>").arg(cls, escaped(w)) : escaped(w);
+        });
+        const QString align = c.style.align == "Left" ? "start" : c.style.align == "Right" ? "end" : "center";
+        out += QString("%1 --> %2 line:%3 align:%4\n<c.%5>%6</c>\n\n").arg(clockStamp(c.start, '.'), clockStamp(c.end, '.'),
+                                                                          c.style.top ? "10%" : "85%", align, cls, text);
     }
     return out.toUtf8();
 }
@@ -93,6 +194,30 @@ QByteArray ttml(const QVector<Cue> &cues, const QString &title)
     xml.writeAttribute("http://www.w3.org/ns/ttml#styling", "color", "white");
     xml.writeAttribute("http://www.w3.org/ns/ttml#styling", "backgroundColor", "black");
     xml.writeAttribute("http://www.w3.org/ns/ttml#styling", "fontFamily", "proportionalSansSerif");
+    // Each caption style as a style of its own.
+    const QString tts = "http://www.w3.org/ns/ttml#styling";
+    QMap<int, CueStyle> styles;
+    for (const Cue &c : cues)
+        if (c.style.id != 0)
+            styles.insert(c.style.id, c.style);
+    for (const CueStyle &s : std::as_const(styles)) {
+        xml.writeEmptyElement("style");
+        xml.writeAttribute("xml:id", styleName(s.id));
+        xml.writeAttribute(tts, "textAlign", s.align.toLower() == "left" ? "left" : s.align.toLower() == "right" ? "right" : "center");
+        xml.writeAttribute(tts, "color", QColor(s.color).name());
+        const QColor bg(s.background);
+        xml.writeAttribute(tts, "backgroundColor", s.backgroundOpacity > 0
+                               ? QString("#%1%2").arg(bg.name().mid(1)).arg(int(std::lround(std::clamp(s.backgroundOpacity, 0.0, 100.0) * 255 / 100)), 2, 16, QChar('0'))
+                               : QString("transparent"));
+        if (!s.font.isEmpty())
+            xml.writeAttribute(tts, "fontFamily", s.font);
+        if (s.size > 0)
+            xml.writeAttribute(tts, "fontSize", QString("%1%").arg(s.size / 4.5 * 100, 0, 'g', 4)); // of the default 1c cell
+        if (s.bold)
+            xml.writeAttribute(tts, "fontWeight", "bold");
+        if (s.italic)
+            xml.writeAttribute(tts, "fontStyle", "italic");
+    }
     xml.writeEndElement();
     xml.writeStartElement("layout");
     xml.writeEmptyElement("region");
@@ -100,6 +225,11 @@ QByteArray ttml(const QVector<Cue> &cues, const QString &title)
     xml.writeAttribute("http://www.w3.org/ns/ttml#styling", "origin", "10% 75%");
     xml.writeAttribute("http://www.w3.org/ns/ttml#styling", "extent", "80% 20%");
     xml.writeAttribute("http://www.w3.org/ns/ttml#styling", "displayAlign", "after");
+    xml.writeEmptyElement("region");
+    xml.writeAttribute("xml:id", "top");
+    xml.writeAttribute(tts, "origin", "10% 5%");
+    xml.writeAttribute(tts, "extent", "80% 20%");
+    xml.writeAttribute(tts, "displayAlign", "before");
     xml.writeEndElement();
     xml.writeEndElement(); // head
     xml.writeStartElement("body");
@@ -110,12 +240,49 @@ QByteArray ttml(const QVector<Cue> &cues, const QString &title)
         xml.writeStartElement("p");
         xml.writeAttribute("begin", clockStamp(c.start, '.'));
         xml.writeAttribute("end", clockStamp(c.end, '.'));
-        const QStringList lines = c.text.trimmed().split('\n');
-        for (int i = 0; i < lines.size(); ++i) {
-            if (i > 0)
-                xml.writeEmptyElement("br");
-            xml.writeCharacters(lines[i].trimmed());
+        if (c.style.id == 0) {
+            const QStringList lines = c.text.trimmed().split('\n');
+            for (int i = 0; i < lines.size(); ++i) {
+                if (i > 0)
+                    xml.writeEmptyElement("br");
+                xml.writeCharacters(lines[i].trimmed());
+            }
+            xml.writeEndElement();
+            continue;
         }
+        xml.writeAttribute("style", styleName(c.style.id));
+        if (c.style.top)
+            xml.writeAttribute("region", "top");
+        // Word by word, so the emphasized ones get their color.
+        const QString text = c.text.trimmed();
+        int index = 0;
+        QString word;
+        auto flush = [&]() {
+            if (word.isEmpty())
+                return;
+            if (c.emphasis.contains(index) && !c.style.emphasisColor.isEmpty()) {
+                xml.writeStartElement("span");
+                xml.writeAttribute(tts, "color", QColor(c.style.emphasisColor).name());
+                xml.writeCharacters(word);
+                xml.writeEndElement();
+            } else {
+                xml.writeCharacters(word);
+            }
+            word.clear();
+            ++index;
+        };
+        for (const QChar ch : text) {
+            if (ch == ' ' || ch == '\n') {
+                flush();
+                if (ch == '\n')
+                    xml.writeEmptyElement("br");
+                else
+                    xml.writeCharacters(" ");
+            } else {
+                word += ch;
+            }
+        }
+        flush();
         xml.writeEndElement();
     }
     xml.writeEndDocument();

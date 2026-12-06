@@ -69,13 +69,45 @@ ColumnLayout {
         PComboBox {
             objectName: "trackStyleBox"
             Layout.fillWidth: true
-            model: [qsTr("None")].concat(root.styles.map(s => s.name))
+            model: [qsTr("None")].concat(root.styles.map(s => s.trackUses + s.captionUses > 0
+                                         ? qsTr("%1   %n track(s), %2 caption(s)", "", s.trackUses).arg(s.name).arg(s.captionUses) : qsTr("%1   (unused)").arg(s.name)))
+            displayText: currentIndex > 0 && currentIndex <= root.styles.length ? root.styles[currentIndex - 1].name : currentText
             readonly property int wanted: root.track ? Math.max(0, root.styles.findIndex(s => s.id === root.track.style) + 1) : 0
             currentIndex: wanted
             // A new model resets the index, so I put the wanted one back.
             onWantedChanged: currentIndex = wanted
             onModelChanged: Qt.callLater(() => currentIndex = wanted)
             onActivated: (index) => timeline.setCaptionTrackStyle(timeline.activeCaptionTrack, index === 0 ? 0 : root.styles[index - 1].id)
+        }
+        // Usage indicator: tracks and captions using the style; a click
+        // goes to the first caption showing it (its track made active).
+        Text {
+            id: captionStyleUsage
+            objectName: "captionStyleUsage"
+            readonly property var style: root.styleId ? root.styles.find(s => s.id === root.styleId) || null : null
+            visible: style !== null
+            text: style ? "◆ " + (style.trackUses + style.captionUses) : ""
+            color: Style.textDim
+            font.pixelSize: Style.small
+            function jump() {
+                if (!style || style.firstCaption === undefined)
+                    return
+                // Copied first: picking the caption rebinds `style`.
+                const id = style.firstCaption, at = style.firstCaptionStart, track = style.firstCaptionTrack
+                if (track !== timeline.activeCaptionTrack)
+                    timeline.setActiveCaptionTrack(track)
+                program.seek(at)
+                Ui.selectedCaption = id
+            }
+            MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: captionStyleUsage.jump()
+                ToolTip.visible: containsMouse
+                ToolTip.text: captionStyleUsage.style ? qsTr("Used by %n caption track(s) and %1 caption(s) of their own. Click to go to the first caption showing it.", "",
+                                                             captionStyleUsage.style.trackUses).arg(captionStyleUsage.style.captionUses) : ""
+            }
         }
         IconButton {
             icon: "star"
@@ -90,6 +122,14 @@ ColumnLayout {
                 else
                     timeline.setCaptionTrackStyle(timeline.activeCaptionTrack, id)
             })
+        }
+        IconButton {
+            objectName: "styleAllTracks"
+            icon: "layers"; iconSize: 11
+            visible: timeline.captionTracks.length > 1
+            enabled: root.track !== null && root.track !== undefined
+            tip: qsTr("Use this Track Style on every caption track")
+            onClicked: timeline.setStyleOnAllCaptionTracks(root.track.style)
         }
         IconButton { icon: "trash"; iconSize: 11; enabled: root.styleId !== 0; tip: qsTr("Delete Style"); onClicked: timeline.deleteCaptionStyle(root.styleId) }
     }

@@ -1,0 +1,11 @@
+[
+ {"wait": 800},
+ {"eval": "win.switchWorkspace('editing'); const id = timeline.addTitle(100, 'Lower Third', 90); timeline.selectIds([id]); program.seek(110); timeline.addClipMarker(id, 140); Ui.showPanel('effectControls'); effectControlsPanel.snapKeys = true; Ui.transitionClipboard = { id: id, all: function f(o, n, out) { if (!o) return out; if (o.objectName === n && o.visible) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out } }; true"},
+ {"wait": 600},
+ {"check": "effectControlsPanel.laneClipMarkers.length === 1 && effectControlsPanel.laneClipMarkers[0].at === 140 && Ui.transitionClipboard.all(effectControlsPanel, 'ecClipMarker', []).length === 1", "note": "the graphic's clip marker shows on the Effect Controls time ruler"},
+ {"check": "effectControlsPanel.snapKeyFrame(141, false) === 140", "note": "a dragged keyframe snaps to it"},
+ {"eval": "timeline.addMarker(160); true"},
+ {"wait": 300},
+ {"check": "effectControlsPanel.laneMarkers.some(m => m.frame === 160) && effectControlsPanel.snapKeyFrame(161, false) === 160", "note": "and to sequence markers over the clip"},
+ {"quit": 0}
+]

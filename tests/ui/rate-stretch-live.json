@@ -1,0 +1,13 @@
+[
+ { "wait": 800 },
+ { "eval": "const f = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const v = timeline.topVideoClipAt(30); const all = f(timelinePanel, o => o.clipId !== undefined && o.shownSpeed !== undefined, []); const vd = all.find(o => o.clipId === v); const ad = all.find(o => o.link !== 0 && o.link === vd.link && o.clipId !== v); Ui.transitionClipboard = { f: f, vd: vd, ad: ad }; !!vd && !!ad" },
+ { "check": "Ui.transitionClipboard.ad && Math.abs(Ui.transitionClipboard.ad.shownSpeed - Ui.transitionClipboard.ad.speed) < 1e-9", "note": "at rest a clip shows its own speed" },
+ { "eval": "const t = Ui.transitionClipboard; const w = t.f(t.ad, o => o.startUs !== undefined && o.endUs !== undefined && o.visible, [])[0]; t.w = w; t.perPx0 = w && w.width > 0 ? (w.endUs - w.startUs) / w.width : -1; t.width0 = t.ad.width; timelinePanel.trimId = t.vd.clipId; timelinePanel.trimLink = t.vd.link; timelinePanel.trimHead = false; timelinePanel.dragFrames = 0; timelinePanel.dragMode = 'stretch'; const n = 200; const s = Date.now(); for (let i = 1; i <= n; ++i) { timelinePanel.dragFrames = t.ad.length * i / n; void t.ad.width; void (w ? w.endUs : 0) } t.stepMs = (Date.now() - s) / n; console.log('rate stretch drag step ms', t.stepMs.toFixed(3)); t.stepMs" },
+ { "check": "Math.abs(Ui.transitionClipboard.ad.shownSpeed - Ui.transitionClipboard.ad.speed / 2) < 1e-6", "note": "dragging the linked video's end out to twice the length plays the audio at half speed" },
+ { "check": "Math.abs(Ui.transitionClipboard.ad.width - 2 * Ui.transitionClipboard.width0) < 4", "note": "the clip grows live" },
+ { "check": "(t => t.w && t.w.width > 0 && t.perPx0 > 0 && Math.abs((t.w.endUs - t.w.startUs) / t.w.width - t.perPx0 / 2) < t.perPx0 * 0.02)(Ui.transitionClipboard)", "note": "the waveform shows half the source per pixel: the same audio stretched over the longer clip" },
+ { "check": "Ui.transitionClipboard.stepMs < 4", "note": "each drag step stays under 4 ms" },
+ { "eval": "timelinePanel.dragMode = 'trim'; Ui.transitionClipboard.trimSpeed = Ui.transitionClipboard.ad.shownSpeed; timelinePanel.dragMode = ''; timelinePanel.dragFrames = 0; timelinePanel.trimId = 0; timelinePanel.trimLink = 0; true" },
+ { "check": "Math.abs(Ui.transitionClipboard.trimSpeed - Ui.transitionClipboard.ad.speed) < 1e-9", "note": "a plain trim keeps the speed (more source, not stretched)" },
+ { "quit": 0 }
+]

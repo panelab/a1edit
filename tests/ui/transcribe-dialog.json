@@ -1,0 +1,12 @@
+[
+ {"eval": "Ui.transitionClipboard = { f: function f(o, n) { if (!o) return null; if (o.objectName === n) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], Array.from(o.children || [])); for (const c of kids) { const r = f(c, n); if (r) return r } return null } }; Ui.transitionClipboard.d = () => textPanel.transcribeDialog; Ui.showPanel('text'); textPanel.tab = 0; textPanel.sourceMode = false; true"},
+ {"wait": 300},
+ {"eval": "Ui.transitionClipboard.f(textPanel, 'transcribeSequence').clicked(); true"},
+ {"wait": 300},
+ {"check": "Ui.transitionClipboard.d().visible", "note": "Transcribe opens its dialog"},
+ {"check": "Ui.transitionClipboard.f(Ui.transitionClipboard.d(), 'transcribeLanguage').count === 17 && Ui.transitionClipboard.f(Ui.transitionClipboard.d(), 'transcribeChannel').count === 9", "note": "language (or detect) and audio channel (or a mix) for this run"},
+ {"eval": "const d = Ui.transitionClipboard.d(); Ui.transitionClipboard.f(d, 'transcribeLanguage').currentIndex = 3; Ui.transitionClipboard.f(d, 'transcribeChannel').currentIndex = 2; Ui.transitionClipboard.f(d, 'transcribeSpeakers').checked = false; true"},
+ {"check": "JSON.stringify(Ui.transitionClipboard.d().options()) === JSON.stringify({ language: 'fr', speakers: false, channel: 2 })", "note": "the choices go to this transcription"},
+ {"eval": "Ui.transitionClipboard.d().close(); true"},
+ {"quit": 0}
+]

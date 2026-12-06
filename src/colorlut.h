@@ -21,13 +21,31 @@ struct Options {
     std::atomic<float> hdrWhite{203.0f};    // HDR Graphics White: the nits that sequence white stands for
     std::atomic<bool> manageLog{false};     // Color Manage Auto Detected Log and Raw Media
     std::atomic<bool> linearEffects{false}; // Enable Color Space Aware Effects: exposure in linear light
+    // Project Settings > Color > Color Management Off: every file's values
+    // pass through as they are (Preserve RGB on everything), no HDR or log
+    // conversion, no tone mapping, no linear-light effects.
+    std::atomic<bool> passthrough{false};
 };
 Options &options();
 
-// Camera log encodings, as frame transfers after Sdr/Pq/Hlg (1, 2):
-// each is decoded to scene light, its gamut taken to Rec. 709 and the
-// highlights rolled off into the Rec. 709 sequence.
-enum LogTransfer { SLog3 = 3, VLog = 4, LogC3 = 5, FLog = 6, AppleLog = 7 };
+// Input color spaces (Premiere's Color Space Override list), as frame
+// transfers after Sdr/Pq/Hlg (1, 2): each is decoded to linear light, its
+// gamut taken to Rec. 709, and, for scene-referred ones (camera logs,
+// ACEScct, the "(Scene)" variants, HDR), the highlights rolled off into
+// the Rec. 709 sequence; display-referred ones (DCDM, Rec. 601, sRGB) are
+// cut at white. The numbers are stored in projects: append only.
+enum LogTransfer {
+    SLog3 = 3, VLog = 4, LogC3 = 5, FLog = 6, AppleLog = 7,
+    AcesCct = 8, LLog = 9, LogC4 = 10, CanonLog = 11, CanonLog2 = 12, CanonLog3 = 13, DLog = 14, Log3G10 = 15,
+    SLog1 = 16, SLog2 = 17, SLog3Gamut3 = 18, FLog2020 = 19, Dcdm = 20, P3Hlg = 21, P3Pq = 22, Rec601Ntsc = 23,
+    Rec601Pal = 24, Rec709Scene = 25, Rec2020Scene = 26, Rec2100HlgScene = 27, Rec2100PqScene = 28, SRgb = 29,
+    LastTransfer = SRgb
+};
+// Every input color space in menu order (0 is Rec. 709): what the Color
+// Space Override menus list.
+QList<int> inputSpaces();
+// True for the spaces Rec. 601 matrices decode (their YUV is 601).
+inline bool uses601(int transfer) { return transfer == Rec601Ntsc || transfer == Rec601Pal; }
 // An override that turns input color management off for a file (Color
 // Management > Preserve RGB): HDR and log values pass through as they are.
 constexpr int PreserveRgb = 99;
@@ -48,6 +66,9 @@ void setInputLut(const QString &path, const QString &lut);
 QString inputLut(const QString &path);
 // Software path of the conversion, the same math as the shader's.
 void logToSdr(float rgb[3], int transfer);
+// One channel of an input encoding to linear light (1 = diffuse white for
+// scene spaces, display white for display ones).
+float inputToLinear(float decoded, int transfer);
 }
 
 // A 3D color lookup table stored as a 2D image, so every GPU backend and
@@ -121,5 +142,10 @@ std::shared_ptr<const ColorLut> loadCube(const QString &path, QString *error = n
 // The color a wheel at (x, y), radius 1, pushes toward: zero luma, so the
 // wheel shifts hue without brightening.
 void wheelColor(double x, double y, float rgb[3]);
+
+// Color Mode's White Balance Selector: from a color picked off the graded
+// picture and the Temperature and Tint already applied, the pair that
+// makes that color neutral (each clamped to -1..1).
+void colorModeWhiteBalance(double r, double g, double b, double &temperature, double &tint);
 
 }

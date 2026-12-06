@@ -172,7 +172,9 @@ public:
     // Stretch)}, changePitch {semitones, formant}, paulstretch {factor,
     // resolution}. Range
     // operations (adjustableFade, silence, repair) take the In/Out points
-    // inside the clip, else the whole clip. One undo step; how many clips.
+    // inside the clip, else the whole clip; silence and bleep {hz, level}
+    // also take frameRanges ([[start, end]...] sequence frames, censored
+    // words) and change only those. One undo step; how many clips.
     Q_INVOKABLE int processAudio(const QVariantList &ids, const QString &op, const QVariantMap &options, const QString &folder);
     // The same on a worker, with progress and Cancel; audioProcessed(name,
     // clips changed, -1 if cancelled) when done. False while busy.

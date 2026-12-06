@@ -283,6 +283,14 @@ void Transcriber::transcribe(const QStringList &paths)
         next();
 }
 
+void Transcriber::transcribeWith(const QStringList &paths, const QVariantMap &options)
+{
+    for (const QString &path : paths)
+        if (!path.isEmpty())
+            m_jobOptions.insert(path, options);
+    transcribe(paths);
+}
+
 QStringList Transcriber::sequencePathsWithout() const
 {
     QStringList paths;
@@ -292,6 +300,38 @@ QStringList Transcriber::sequencePathsWithout() const
             && !hasTranscript(clip.path) && !m_failed.contains(clip.path))
             paths.append(clip.path);
     return paths;
+}
+
+void Transcriber::setAutoScope(const QString &scope)
+{
+    const QString next = scope == "all" || scope == "sequence" ? scope : QString();
+    if (next == m_autoScope)
+        return;
+    m_autoScope = next;
+    if (!m_autoSync) {
+        m_autoSync = new QTimer(this);
+        m_autoSync->setSingleShot(true);
+        m_autoSync->setInterval(2000);
+        connect(m_autoSync, &QTimer::timeout, this, [this] {
+            if (m_autoScope == "sequence" && !engine().isEmpty())
+                transcribeSequence();
+        });
+        // Edits restart the wait, so a drag or a run of edits checks once.
+        connect(m_timeline, &Timeline::stateChanged, m_autoSync, [this] {
+            if (m_autoScope == "sequence")
+                m_autoSync->start();
+        });
+    }
+    if (m_autoScope == "sequence")
+        m_autoSync->start();
+    else
+        m_autoSync->stop();
+}
+
+void Transcriber::mediaImported(const QStringList &paths)
+{
+    if (m_autoScope == "all" && !engine().isEmpty())
+        transcribe(paths);
 }
 
 int Transcriber::transcribeSequence()
@@ -309,6 +349,8 @@ void Transcriber::cancelAll()
         m_process.waitForFinished(2000);
     }
     m_current.clear();
+    m_jobOptions.clear();
+    m_job.clear();
     m_work.reset();
     emit changed();
 }
@@ -322,6 +364,7 @@ void Transcriber::next()
         return;
     }
     m_current = m_queue.takeFirst();
+    m_job = m_jobOptions.take(m_current);
     m_progress = 0;
     m_lastError.clear();
     if (engine().isEmpty()) {
@@ -337,8 +380,14 @@ void Transcriber::next()
     emit changed();
     // Step 1: the sound as 16 kHz mono, what whisper models take.
     m_step = 1;
-    m_process.start("ffmpeg", {"-hide_banner", "-loglevel", "error", "-y", "-i", m_current, "-vn", "-ac", "1", "-ar", "16000",
-                               "-c:a", "pcm_s16le", m_work->filePath("audio.wav")});
+    // One channel of a multichannel recording (a lav on channel 2, say),
+    // or every channel mixed.
+    const int channel = m_job.value("channel", 0).toInt();
+    QStringList mix{"-ac", "1"};
+    if (channel >= 1)
+        mix = {"-af", QStringLiteral("pan=mono|c0=c%1").arg(channel - 1)};
+    m_process.start("ffmpeg", QStringList{"-hide_banner", "-loglevel", "error", "-y", "-i", m_current, "-vn"} + mix
+                                  + QStringList{"-ar", "16000", "-c:a", "pcm_s16le", m_work->filePath("audio.wav")});
 }
 
 QString Transcriber::promptText() const
@@ -427,13 +476,18 @@ void Transcriber::startEngine()
     const QString wav = m_work->filePath("audio.wav");
     gateSilence(wav);
     QStringList args;
+    // This job's language and speaker choice, else Preferences'.
+    const QString jobLanguage = m_job.value("language").toString();
+    const bool autoLanguage = jobLanguage.isEmpty() ? m_options.autoLanguage : jobLanguage == QLatin1String("auto");
+    const QString language = jobLanguage.isEmpty() || jobLanguage == QLatin1String("auto") ? m_options.language : jobLanguage;
+    const bool speakers = m_job.contains("speakers") ? m_job.value("speakers").toBool() : m_options.speakers;
     if (isCpp()) {
         // Full JSON: each token's time, for word-level editing.
         args << "-m" << model() << "-f" << wav << "-ojf" << "-of" << m_work->filePath("out") << "-pp"
-             << "-l" << (m_options.autoLanguage ? QStringLiteral("auto") : m_options.language)
+             << "-l" << (autoLanguage ? QStringLiteral("auto") : language)
              << "-t" << QString::number(qBound(1, QThread::idealThreadCount() - 1, 8));
         // Speaker turns need a tinydiarize model.
-        if (m_options.speakers && model().contains("tdrz"))
+        if (speakers && model().contains("tdrz"))
             args << "-tdrz";
         if (const QString prompt = promptText(); !prompt.isEmpty())
             args << "--prompt" << prompt;
@@ -446,8 +500,8 @@ void Transcriber::startEngine()
              << "--verbose" << "True" << "--fp16" << "False" << "--word_timestamps" << "True";
         if (const QString prompt = promptText(); !prompt.isEmpty())
             args << "--initial_prompt" << prompt;
-        if (!m_options.autoLanguage)
-            args << "--language" << m_options.language;
+        if (!autoLanguage)
+            args << "--language" << language;
     }
     m_process.start(engine(), args);
 }
@@ -465,6 +519,9 @@ void Transcriber::finish(bool ok, const QString &error)
     }
     if (ok && !m_gate.isEmpty())
         segments = transcript::ungate(segments, m_gate, 16000);
+    // Speaker labeling off for this job: one speaker throughout.
+    if (ok && m_job.contains("speakers") && !m_job.value("speakers").toBool())
+        segments = transcript::singleSpeaker(segments);
     if (ok) {
         m_absent.remove(path);
         m_memory.insert(path, segments);
@@ -750,19 +807,81 @@ int Transcriber::createCaptionsWith(const QVariantMap &options)
     // double), Minimum duration, Gap between captions, and Single word
     // (one word per caption, as social video uses).
     const bool singleWord = options.value("singleWord").toBool();
-    const int maxChars = qMax(singleWord ? 1 : 16, options.value("maxChars", 42).toInt());
-    const int linesPer = options.value("lines", 2).toInt() == 1 ? 1 : 2;
+    // Format (and Stream): a new caption track of that standard, whose
+    // character and line limits the captions keep to.
+    const QString format = options.value("format").toString();
+    const CaptionFormat limits = captionFormat(format.isEmpty() ? QStringLiteral("subtitle") : format);
+    int maxChars = qMax(singleWord ? 1 : 16, options.value("maxChars", 42).toInt());
+    if (!format.isEmpty() && limits.maxChars > 0)
+        maxChars = qMin(maxChars, limits.maxChars);
+    const int linesPer = options.value("lines", 2).toInt() == 1 || (!format.isEmpty() && limits.maxLines == 1) ? 1 : 2;
+    const int style = options.value("style", 0).toInt();
+    // From a picked stretch of the transcript only: its words, by frame.
+    const qint64 rangeFrom = options.value("from", -1).toLongLong(), rangeTo = options.value("to", -1).toLongLong();
+    QVariantList picked;
+    if (rangeTo > rangeFrom && rangeFrom >= 0) {
+        for (const QVariant &v : lines) {
+            QVariantMap line = v.toMap();
+            if (line.value("end").toLongLong() <= rangeFrom || line.value("start").toLongLong() >= rangeTo)
+                continue;
+            const QVariantList words = line.value("words").toList();
+            if (!words.isEmpty()) {
+                QStringList kept;
+                qint64 first = -1, last = -1;
+                for (const QVariant &w : words) {
+                    const QVariantMap word = w.toMap();
+                    const qint64 a = word.value("start").toLongLong(), b = word.value("end").toLongLong();
+                    if (a < rangeFrom || b > rangeTo)
+                        continue;
+                    kept.append(word.value("text").toString().trimmed());
+                    first = first < 0 ? a : first;
+                    last = b;
+                }
+                if (kept.isEmpty())
+                    continue;
+                line.insert("text", kept.join(' '));
+                line.insert("start", first);
+                line.insert("end", last);
+            } else {
+                line.insert("start", qMax(rangeFrom, line.value("start").toLongLong()));
+                line.insert("end", qMin(rangeTo, line.value("end").toLongLong()));
+            }
+            picked.append(line);
+        }
+        if (picked.isEmpty())
+            return 0;
+    }
+    const QVariantList &source = picked.isEmpty() ? lines : picked;
     const bool replaceExisting = options.value("replace").toBool();
     const TimelineState &now = m_timeline->state();
     const qint64 minFrames = std::llround(qMax(0.0, options.value("minSeconds", 0).toDouble()) * now.fps());
     const qint64 gap = qMax<qint64>(0, options.value("gapFrames", 0).toLongLong());
     int count = 0;
     m_timeline->editWith(tr("Create Captions"), [&](TimelineState &state) {
-        if (replaceExisting)
-            while (!state.captions.isEmpty())
-                state.removeCaption(state.captions.first().id);
+        if (!format.isEmpty()) {
+            CaptionTrack track;
+            const QString fallback = state.captionTracks.isEmpty() ? QStringLiteral("Subtitle") : QStringLiteral("Subtitle %1").arg(state.captionTracks.size() + 1);
+            track.name = options.value("trackName").toString().trimmed().left(80);
+            track.format = isCaptionStandard(format) ? format : QStringLiteral("subtitle");
+            if (track.name.isEmpty())
+                track.name = track.format == QLatin1String("subtitle") ? fallback : track.format.toUpper() + (options.value("stream").toString().isEmpty() ? QString() : " " + options.value("stream").toString());
+            const QStringList streams = captionFormat(track.format).streams;
+            track.stream = streams.contains(options.value("stream").toString()) ? options.value("stream").toString() : streams.value(0);
+            state.captionTracks.append(track);
+            state.activeCaptionTrack = int(state.captionTracks.size()) - 1;
+        }
+        if (style > 0 && state.findCaptionStyle(style) && state.activeCaptionTrack >= 0 && state.activeCaptionTrack < state.captionTracks.size())
+            state.captionTracks[state.activeCaptionTrack].style = style;
+        if (replaceExisting && format.isEmpty()) {
+            QList<int> ids;
+            for (const Caption &c : state.captions)
+                if (c.track == state.activeCaptionTrack)
+                    ids.append(c.id);
+            for (const int id : ids)
+                state.removeCaption(id);
+        }
         qint64 lastEnd = 0;
-        for (const QVariant &v : lines) {
+        for (const QVariant &v : source) {
             const QVariantMap line = v.toMap();
             const qint64 start = qMax(line.value("start").toLongLong(), lastEnd);
             const qint64 end = line.value("end").toLongLong();

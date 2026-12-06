@@ -13,7 +13,7 @@
   "note": "the Pen collects its points"
  },
  {
-  "eval": "Ui.transitionClipboard = programPanel.finishPen(); 0"
+  "eval": "Ui.transitionClipboard = programPanel.finishPen(true); 0"
  },
  {
   "wait": 300
