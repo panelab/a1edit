@@ -18,9 +18,13 @@ Rectangle {
     readonly property bool patched: track.video ? timeline.videoPatched : timeline.audioPatched
     readonly property var buttons: (track.video ? prefs.timelineVideoHeader : prefs.timelineAudioHeader) || []
     readonly property bool expanded: height >= baseHeight * 1.6
+    // The expanded rows under the top one show only once they fit whole:
+    // between 1.6 and 2.3 base heights they spilled over the next track.
+    readonly property bool nameRowFits: expanded && height >= baseHeight + 26
+    readonly property bool knobRowFits: expanded && height >= baseHeight + 26 + 4 + 18 + 2
     // Volume, pan and meter fit beside the buttons only in a wide header;
-    // a narrow one cut them off, so they wait for the expanded track.
-    readonly property bool inline: !expanded && width >= 280
+    // a narrow one cut them off, so they wait for the knob row.
+    readonly property bool inline: !knobRowFits && width >= 280
     readonly property string keyframeMode: track.keyframes || ""
 
     color: Style.panelAlt
@@ -540,6 +544,7 @@ Rectangle {
         spacing: 4
         RowLayout {
             Layout.fillWidth: true
+            visible: header.nameRowFits
             spacing: 6
         TextInput {
             id: nameField
@@ -551,7 +556,7 @@ Rectangle {
             selectByMouse: true
             readOnly: !activeFocus
             function edit() {
-                if (!header.expanded)
+                if (!header.nameRowFits)
                     timeline.setTrackHeight(header.track.index, Math.round(header.baseHeight * 2.4))
                 forceActiveFocus()
                 selectAll()
@@ -603,7 +608,7 @@ Rectangle {
         }
         }
         RowLayout {
-            visible: header.track.video === false
+            visible: header.track.video === false && header.knobRowFits
             spacing: 8
             Loader { active: header.buttons.indexOf("volume") >= 0; sourceComponent: volumeKnob }
             Loader { active: header.buttons.indexOf("pan") >= 0; sourceComponent: panKnob }
