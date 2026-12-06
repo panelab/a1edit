@@ -378,18 +378,42 @@ ApplicationWindow {
         if (ripple === undefined)
             ripple = true
         const at = program.position
-        let id = timeline.clipAt(timeline.videoTarget, at)
-        if (!id)
-            id = timeline.clipAt(timeline.audioTarget, at)
+        // A selected clip under the playhead (a voice-over picked on its
+        // audio track), as Premiere does; else one on a targeted track,
+        // video or audio. It used to take the video target's clip first and
+        // ignore the selection, so Q on a selected voice-over trimmed the
+        // picture above it instead.
+        const under = c => c && c.clipId && c.start < at && c.start + c.length > at
+        let id = 0
+        for (const s of timeline.selection) {
+            if (under(timeline.clip(s))) {
+                id = s
+                break
+            }
+        }
+        if (!id) {
+            for (const t of timeline.targetedTracks) {
+                const found = timeline.clipAt(t, at)
+                if (found && under(timeline.clip(found))) {
+                    id = found
+                    break
+                }
+            }
+        }
         if (!id)
             return
         const clip = timeline.clip(id)
-        if (head) {
-            if (timeline.trimClip(id, true, at - clip.start, ripple) && ripple)
+        const delta = head ? at - clip.start : at - (clip.start + clip.length)
+        if (timeline.trimClip(id, head, delta, ripple)) {
+            if (head && ripple)
                 program.seek(clip.start)
-        } else {
-            timeline.trimClip(id, false, at - (clip.start + clip.length), ripple)
+            return
         }
+        // A ripple the sync-locked tracks can't follow (picture running on
+        // across the edit above a voice-over) used to do nothing at all:
+        // the clip is still cut at the playhead, leaving a gap, and says why.
+        if (ripple && timeline.trimClip(id, head, delta, false))
+            toast.show(qsTr("Trimmed without rippling: sync-locked tracks have clips across the edit. Turn off their Sync Lock to ripple."))
     }
     // Alt+, and Alt+.: slide each selected clip (once per link) by frames.
     function slideSelection(frames) {
@@ -1125,7 +1149,7 @@ ApplicationWindow {
                   Ui.showSourceTab()
               } },
             { id: "sequence.addEdit", label: qsTr("Add Edit"), category: qsTr("Sequence"), keys: ["Ctrl+K"], run: () => timeline.splitAt(program.position) },
-            { id: "sequence.addEditAll", label: qsTr("Add Edit to All Tracks"), category: qsTr("Sequence"), keys: ["Ctrl+Shift+K"], run: () => { timeline.clearSelection(); timeline.splitAt(program.position) } },
+            { id: "sequence.addEditAll", label: qsTr("Add Edit to All Tracks"), category: qsTr("Sequence"), keys: ["Ctrl+Shift+K"], run: () => { timeline.clearSelection(); timeline.splitAt(program.position, true) } },
             { id: "sequence.extendEdit", label: qsTr("Extend Selected Edit to Playhead"), category: qsTr("Sequence"), keys: ["E"], enabled: () => timeline.selection.length > 0,
               run: () => {
                   const clip = timeline.clip(timeline.selection[0])
@@ -1780,7 +1804,11 @@ ApplicationWindow {
     // gives that tool only while it's down; letting go brings the last tool
     // back. A tap switches for good.
     property var momentaryTool: null // { previous, key, at }
+    // The last shortcut that fired, for scripted checks that a key reaches
+    // its command (tests/ui/shortcut-sweep.json).
+    property string lastShortcut
     function runShortcut(id, sequence) {
+        lastShortcut = id
         const before = Ui.tool
         commands.runKey(id)
         const single = typeof sequence === "string" && sequence.length > 0 && sequence.indexOf("+") < 0
