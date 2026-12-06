@@ -1065,6 +1065,7 @@ Item {
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.NoButton
+                cursorShape: undefined
                 onDoubleClicked: panel.reset(row.key, row.fallback)
             }
             TapHandler { onDoubleTapped: panel.reset(row.key, row.fallback) }

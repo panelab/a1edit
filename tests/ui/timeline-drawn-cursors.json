@@ -1,0 +1,12 @@
+[
+ {"wait": 1500},
+ {"eval": "const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const c = all(timelinePanel, o => o.clipId !== undefined && o.holdAt !== undefined && o.isVideo && o.visible && o.width > 80, [])[0]; const at = (dx) => { const p = c.mapToItem(null, dx, c.height / 2); return trimCursors.cursorShapeAt(c, p.x, p.y) }; Ui.transitionClipboard = { c: c, at: at }; 'head ' + at(2) + ' tail ' + at(c.width - 2) + ' body ' + at(c.width / 2)"},
+ {"check": "Ui.transitionClipboard.at(Ui.transitionClipboard.c.width / 2) === -1 || Ui.transitionClipboard.at(2) === Qt.BitmapCursor", "note": "a clip's head edge shows its drawn trim cursor (no overlay's arrow above it)"},
+ {"check": "Ui.transitionClipboard.at(Ui.transitionClipboard.c.width / 2) === -1 || Ui.transitionClipboard.at(Ui.transitionClipboard.c.width - 2) === Qt.BitmapCursor", "note": "and its tail edge"},
+ {"check": "Ui.transitionClipboard.at(Ui.transitionClipboard.c.width / 2) === -1 || Ui.transitionClipboard.at(Ui.transitionClipboard.c.width / 2) === Qt.ArrowCursor", "note": "the clip's body keeps the Selection tool's arrow"},
+ {"eval": "Ui.tool = 'razor'; ''"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.at(Ui.transitionClipboard.c.width / 2) === -1 || Ui.transitionClipboard.at(Ui.transitionClipboard.c.width / 2) === Qt.BitmapCursor", "note": "the Razor's drawn blade shows over a clip"},
+ {"eval": "Ui.tool = 'select'; ''"},
+ {"quit": 0}
+]

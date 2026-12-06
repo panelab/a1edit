@@ -1962,6 +1962,10 @@ Item {
                 MouseArea {
                     anchors.fill: lanes
                     acceptedButtons: Qt.NoButton
+                    // Wheel only: no cursor of its own (a MouseArea sets the arrow
+                    // by default, and over the lanes that arrow hid every clip's
+                    // trim, ripple, roll, razor and other drawn cursors).
+                    cursorShape: undefined
                     onWheel: (wheel) => {
                         const mods = wheel.modifiers
                         const alt = (mods & Qt.AltModifier) !== 0, ctrl = (mods & Qt.ControlModifier) !== 0, shift = (mods & Qt.ShiftModifier) !== 0
