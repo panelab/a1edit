@@ -1,6 +1,8 @@
 #include "project.h"
 #include "apppaths.h"
 #include "imageseq.h"
+#include "parallel.h"
+#include "mediainfo.h"
 #include "compositor.h"
 
 #include "mediapool.h"
@@ -25,6 +27,7 @@
 #include <QUrl>
 #include <QRegularExpression>
 #include <QThreadPool>
+#include <QtConcurrent/QtConcurrentMap>
 #include <QtConcurrent/QtConcurrentRun>
 #include <optional>
 
@@ -307,6 +310,17 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
             document->relocated.insert(it.key(), it.value());
     }
     QSet<QString> listed; // document->media as a set (contains() per entry was O(n^2))
+    // Whether each candidate's folder is there, asked once per folder: 300
+    // offline files on a dead mount were thousands of stats, each waiting
+    // on the network, where one per folder says "not here".
+    QHash<QString, bool> folderThere;
+    const auto inLiveFolder = [&folderThere](const QString &path) {
+        const QString folder = QFileInfo(path).absolutePath();
+        auto it = folderThere.constFind(folder);
+        if (it == folderThere.constEnd())
+            it = folderThere.insert(folder, QFileInfo(folder).isDir());
+        return *it;
+    };
     for (const QJsonValue value : root.value("media").toArray()) {
         const QJsonObject object = value.toObject();
         QString media = object.value("path").toString();
@@ -319,7 +333,9 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
         // An image sequence is "there" when its run has stills (a pattern
         // path itself never exists as a file).
         const bool pattern = imageseq::isPattern(media);
-        const auto present = [pattern](const QString &path) {
+        const auto present = [pattern, &inLiveFolder](const QString &path) {
+            if (!inLiveFolder(path))
+                return false;
             return pattern ? !imageseq::scan(path)->files.isEmpty() : QFileInfo(path).isFile();
         };
         if (!media.isEmpty() && !(pattern ? present(media) : QFileInfo::exists(media))) {
@@ -773,6 +789,16 @@ int Project::importProject(const QString &path, int bin, bool folder, bool dupli
             if (!clip.path.isEmpty())
                 used.insert(clip.path);
     QStringList hide;
+    // The files new to this project probed once each, side by side on the
+    // pool's threads (one probe after another before).
+    QStringList fresh;
+    for (const QString &file : doc.media)
+        if (!m_pool->info(file))
+            fresh.append(file);
+    const QList<MediaInfo> probedList = QtConcurrent::blockingMapped<QList<MediaInfo>>(fresh, &MediaInfo::probe);
+    QHash<QString, MediaInfo> probed;
+    for (int i = 0; i < fresh.size(); ++i)
+        probed.insert(fresh[i], probedList[i]);
     for (const QString &file : doc.media) {
         if (m_pool->info(file)) {
             if (duplicates) {
@@ -784,7 +810,7 @@ int Project::importProject(const QString &path, int bin, bool folder, bool dupli
             }
             continue;
         }
-        if (!m_pool->addNow(file, binFor(file)))
+        if (!m_pool->addProbed(probed.value(file), binFor(file)))
             continue;
         ++count;
         if (hideDependent && used.contains(file))
@@ -1007,39 +1033,74 @@ static QString linkedPath(const QString &from, const QString &to)
     return to;
 }
 
+namespace {
+// Each offline file's match in `folder` (walked once, by file name), with
+// image sequences matched by their run's pattern (grouped once, not every
+// file tried against every offline pattern), and the matches probed.
+QHash<QString, MediaInfo> findInFolder(const QString &folder, const QStringList &offline)
+{
+    QHash<QString, QStringList> byName;
+    QStringList all;
+    QDirIterator it(folder, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QFileInfo file = it.nextFileInfo();
+        byName[file.fileName().toLower()].append(file.absoluteFilePath());
+        all.append(file.absoluteFilePath());
+    }
+    QHash<QString, QString> runByName;
+    if (std::any_of(offline.cbegin(), offline.cend(), [](const QString &path) { return imageseq::isPattern(path); }))
+        for (const QString &item : imageseq::group(all))
+            if (imageseq::isPattern(item))
+                runByName.insert(QFileInfo(item).fileName().toLower(), item);
+    QHash<QString, MediaInfo> found;
+    for (const QString &path : offline) {
+        const QString name = QFileInfo(path).fileName().toLower();
+        QString candidate = byName.value(name).value(0);
+        if (candidate.isEmpty() && imageseq::isPattern(path))
+            candidate = runByName.value(name);
+        if (!candidate.isEmpty())
+            found.insert(path, MediaInfo::probe(linkedPath(path, candidate)));
+    }
+    return found;
+}
+}
+
 int Project::relinkFromFolder(const QString &folder)
 {
     const QStringList offline = m_pool->offlinePaths();
     if (offline.isEmpty())
         return 0;
-    // Index the folder once by file name.
-    QHash<QString, QStringList> byName;
-    QDirIterator it(folder, QDir::Files, QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        const QFileInfo file = it.nextFileInfo();
-        byName[file.fileName().toLower()].append(file.absoluteFilePath());
-    }
+    return applyRelinks(findInFolder(folder, offline), int(offline.size()));
+}
+
+bool Project::relinkFromFolderLater(const QString &folder)
+{
+    const QStringList offline = m_pool->offlinePaths();
+    if (offline.isEmpty())
+        return false;
+    // The walk (a drive's worth of folders) and the probes on a worker.
+    QPointer<Project> self(this);
+    ioPool()->start([self, folder, offline] {
+        const QHash<QString, MediaInfo> found = findInFolder(folder, offline);
+        QMetaObject::invokeMethod(qApp, [self, found, total = int(offline.size())] {
+            if (self)
+                emit self->relinkedFromFolder(self->applyRelinks(found, total));
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+int Project::applyRelinks(const QHash<QString, MediaInfo> &found, int total)
+{
     QHash<QString, QString> moves;
-    for (const QString &path : offline) {
-        QStringList candidates = byName.value(QFileInfo(path).fileName().toLower());
-        // An image sequence: any still of its run, which links the run.
-        if (candidates.isEmpty() && imageseq::isPattern(path))
-            for (auto it = byName.cbegin(); it != byName.cend() && candidates.isEmpty(); ++it)
-                for (const QString &file : it.value())
-                    if (imageseq::matches(path, QFileInfo(file).fileName())) {
-                        candidates.append(file);
-                        break;
-                    }
-        if (candidates.isEmpty())
-            continue;
-        if (m_pool->relink(path, candidates.first())) {
-            moves.insert(path, linkedPath(path, candidates.first()));
-            rememberMove(path, linkedPath(path, candidates.first()));
+    for (auto it = found.cbegin(); it != found.cend(); ++it)
+        if (it.value().valid && m_pool->relinkProbed(it.key(), it.value())) {
+            moves.insert(it.key(), it.value().path);
+            rememberMove(it.key(), it.value().path);
         }
-    }
     if (!moves.isEmpty())
         m_timeline->remapMedia(moves, true);
-    emit message(tr("Linked %1 of %2 offline files.").arg(moves.size()).arg(offline.size()));
+    emit message(tr("Linked %1 of %2 offline files.").arg(moves.size()).arg(total));
     return int(moves.size());
 }
 
@@ -1233,13 +1294,45 @@ void Project::searchOffline()
     });
 }
 
+namespace {
+// Each path's canonical spelling (realpath: slow on network volumes).
+QHash<QString, QString> canonicalPaths(const QStringList &paths)
+{
+    const QList<QString> reals = QtConcurrent::blockingMapped<QList<QString>>(paths, [](const QString &path) {
+        return QFileInfo(path).canonicalFilePath();
+    });
+    QHash<QString, QString> out;
+    for (int i = 0; i < paths.size(); ++i)
+        out.insert(paths[i], reals[i]);
+    return out;
+}
+}
+
 int Project::consolidateDuplicates()
+{
+    return consolidateWith(canonicalPaths(m_pool->paths()));
+}
+
+bool Project::consolidateDuplicatesLater()
+{
+    QPointer<Project> self(this);
+    ioPool()->start([self, paths = m_pool->paths()] {
+        const QHash<QString, QString> canonical = canonicalPaths(paths);
+        QMetaObject::invokeMethod(qApp, [self, canonical] {
+            if (self)
+                emit self->duplicatesConsolidated(self->consolidateWith(canonical));
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+int Project::consolidateWith(const QHash<QString, QString> &canonical)
 {
     int removed = 0;
     // The same file under two paths (a symlink, a ../ spelling).
     QHash<QString, QString> keepFor, moves;
     for (const QString &path : m_pool->paths()) {
-        const QString real = QFileInfo(path).canonicalFilePath();
+        const QString real = canonical.value(path);
         if (real.isEmpty())
             continue;
         if (!keepFor.contains(real))
@@ -1282,10 +1375,32 @@ int Project::consolidateDuplicates()
 
 QString Project::collectFiles(const QString &folder)
 {
+    const QString report = collectInto(folder, document(), title());
+    emit message(report);
+    return report;
+}
+
+bool Project::collectFilesLater(const QString &folder)
+{
+    // Copying many gigabytes: on a worker, from a copy of the document.
+    QPointer<Project> self(this);
+    ioPool()->start([self, folder, doc = document(), name = title()] {
+        const QString report = collectInto(folder, doc, name);
+        QMetaObject::invokeMethod(qApp, [self, report] {
+            if (!self)
+                return;
+            emit self->message(report);
+            emit self->filesCollected(report);
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+QString Project::collectInto(const QString &folder, Document doc, const QString &name)
+{
     QDir target(folder);
     if (!target.mkpath("Media"))
         return tr("Couldn't create %1.").arg(folder);
-    Document doc = document();
     QHash<QString, QString> copies;
     QStringList failed;
     // Destinations already given to a file of this project: two different
@@ -1344,13 +1459,12 @@ QString Project::collectFiles(const QString &folder)
         for (Clip &clip : entry.state.clips)
             if (clip.kind == "media")
                 clip.path = copies.value(clip.path, clip.path);
-    const QString projectPath = target.filePath(title() + ".a1edit");
+    const QString projectPath = target.filePath(name + ".a1edit");
     QString error;
     if (!writeFile(projectPath, doc, &error))
         return tr("Couldn't write the project: %1").arg(error);
     QString report = tr("Collected %n file(s) into %1.", "", int(copies.size())).arg(folder);
     if (!failed.isEmpty())
         report += " " + tr("Missing or unreadable: %1.").arg(failed.join(", "));
-    emit message(report);
     return report;
 }
