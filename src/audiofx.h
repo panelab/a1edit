@@ -51,8 +51,16 @@ private:
         bool fed = false; // the dry line holds the last slice's sound
     };
     std::vector<Routing> m_routing;
-    std::vector<float> m_scratch, m_input;
-    bool runSlot(int slot, const Effect &stored, const Effect &e, double time, float *samples, int frames, int rate);
+    std::vector<float> m_scratch, m_input, m_pair;
+    bool runSlot(int slot, const Effect &stored, const Effect &e, double time, float *samples, int frames, int rate,
+                 bool identityMap = false);
+    // Slots [from, to) of the chain, the rest left out, without copying it
+    // (processWide copied the whole chain per group per block, and the
+    // copies' changed flags re-made every obsolete effect each time).
+    // identityMap: the slot's own Channel Map is ignored (processWide has
+    // already picked its two channels).
+    void runChain(const QVector<Effect> &effects, int from, int to, double time, float *samples, int frames, int rate,
+                  double timePerSample, bool identityMap);
 public:
     // Gain reduction per band in dB, for the editor's meters (last block).
     std::array<float, 4> bandReduction{};

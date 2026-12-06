@@ -76,83 +76,169 @@ double SpectrogramStore::rowOf(double hz)
     return std::log(std::max(hz, 1.0) / kLowHz) / std::log(kHighHz / kLowHz) * (kRows - 1);
 }
 
-SpectrogramStore::Data SpectrogramStore::computeFrom(const std::vector<float> &stereo, int fftSize)
-{
-    const int kFftSize = fftSize == 1024 || fftSize == 4096 ? fftSize : 2048;
-    Data data;
-    const qint64 samples = qint64(stereo.size() / 2);
-    if (samples == 0)
-        return data;
-    dsp::Fft fft;
-    fft.setup(kFftSize);
-    std::vector<float> window(kFftSize);
-    for (int i = 0; i < kFftSize; ++i)
-        window[size_t(i)] = float(0.5 - 0.5 * std::cos(2 * M_PI * i / kFftSize));
-    // Bin range each row takes the strongest of; rows narrower than a bin
-    // interpolate between the two bins around their center.
-    const double binHz = double(kRate) / kFftSize;
-    std::vector<int> lo(kRows), hi(kRows);
-    std::vector<double> center(kRows);
-    for (int r = 0; r < kRows; ++r) {
-        center[size_t(r)] = rowHz(r) / binHz;
-        lo[size_t(r)] = int(std::ceil(rowHz(r - 0.5) / binHz));
-        hi[size_t(r)] = std::min(kFftSize / 2, int(std::floor(rowHz(r + 0.5) / binHz)));
-    }
-    data.frames = int((samples + kHop - 1) / kHop);
-    data.levels.resize(qsizetype(data.frames) * kRows);
-    std::vector<std::complex<float>> buffer(kFftSize);
-    std::vector<float> power(kFftSize / 2 + 1);
-    // A full-scale sine reads 0 dB: a Hann window's sum is N/2, a sine's peak half that.
-    const double norm = 4.0 / kFftSize;
-    for (int f = 0; f < data.frames; ++f) {
-        const qint64 start = qint64(f) * kHop - kFftSize / 2;
-        for (int i = 0; i < kFftSize; ++i) {
-            const qint64 s = start + i;
-            const float mid = s >= 0 && s < samples ? 0.5f * (stereo[size_t(s * 2)] + stereo[size_t(s * 2 + 1)]) : 0.0f;
-            buffer[size_t(i)] = {mid * window[size_t(i)], 0.0f};
+namespace {
+
+// One analysis frame at a time: a Hann-windowed FFT of kFftSize mono
+// samples, folded into the store's rows (the strongest bin a row spans, or
+// the two bins around a narrow row's centre), as dB below full scale.
+class FrameAnalyzer {
+public:
+    explicit FrameAnalyzer(int fftSize)
+        : m_size(fftSize == 1024 || fftSize == 4096 ? fftSize : 2048)
+    {
+        m_fft.setup(m_size);
+        m_window.resize(size_t(m_size));
+        for (int i = 0; i < m_size; ++i)
+            m_window[size_t(i)] = float(0.5 - 0.5 * std::cos(2 * M_PI * i / m_size));
+        const double binHz = double(SpectrogramStore::kRate) / m_size;
+        m_lo.resize(SpectrogramStore::kRows);
+        m_hi.resize(SpectrogramStore::kRows);
+        m_center.resize(SpectrogramStore::kRows);
+        for (int r = 0; r < SpectrogramStore::kRows; ++r) {
+            m_center[size_t(r)] = SpectrogramStore::rowHz(r) / binHz;
+            m_lo[size_t(r)] = int(std::ceil(SpectrogramStore::rowHz(r - 0.5) / binHz));
+            m_hi[size_t(r)] = std::min(m_size / 2, int(std::floor(SpectrogramStore::rowHz(r + 0.5) / binHz)));
         }
-        fft.forward(buffer.data());
-        for (int k = 0; k <= kFftSize / 2; ++k)
-            power[size_t(k)] = std::norm(buffer[size_t(k)]);
-        qint8 *out = data.levels.data() + qsizetype(f) * kRows;
-        for (int r = 0; r < kRows; ++r) {
+        m_buffer.resize(size_t(m_size));
+        m_power.resize(size_t(m_size / 2 + 1));
+    }
+    int size() const { return m_size; }
+    // `mono`: the frame's m_size samples (zero outside the sound).
+    void run(const float *mono, qint8 *out)
+    {
+        // A full-scale sine reads 0 dB: a Hann window's sum is N/2, a sine's peak half that.
+        const double norm = 4.0 / m_size;
+        for (int i = 0; i < m_size; ++i)
+            m_buffer[size_t(i)] = {mono[i] * m_window[size_t(i)], 0.0f};
+        m_fft.forward(m_buffer.data());
+        for (int k = 0; k <= m_size / 2; ++k)
+            m_power[size_t(k)] = std::norm(m_buffer[size_t(k)]);
+        for (int r = 0; r < SpectrogramStore::kRows; ++r) {
             double p = 0;
-            if (hi[size_t(r)] >= lo[size_t(r)]) {
-                for (int k = lo[size_t(r)]; k <= hi[size_t(r)]; ++k)
-                    p = std::max(p, double(power[size_t(k)]));
+            if (m_hi[size_t(r)] >= m_lo[size_t(r)]) {
+                for (int k = m_lo[size_t(r)]; k <= m_hi[size_t(r)]; ++k)
+                    p = std::max(p, double(m_power[size_t(k)]));
             } else {
-                const double c = std::min(center[size_t(r)], double(kFftSize / 2 - 1));
+                const double c = std::min(m_center[size_t(r)], double(m_size / 2 - 1));
                 const int k = int(c);
                 const double t = c - k;
-                p = power[size_t(k)] * (1 - t) + power[size_t(k + 1)] * t;
+                p = m_power[size_t(k)] * (1 - t) + m_power[size_t(k + 1)] * t;
             }
             const double db = 10.0 * std::log10(p * norm * norm + 1e-14);
             out[r] = qint8(-std::clamp(std::lround(db), -120L, 0L));
         }
     }
+
+private:
+    int m_size;
+    dsp::Fft m_fft;
+    std::vector<float> m_window, m_power;
+    std::vector<int> m_lo, m_hi;
+    std::vector<double> m_center;
+    std::vector<std::complex<float>> m_buffer;
+};
+
+} // namespace
+
+SpectrogramStore::Data SpectrogramStore::computeFrom(const std::vector<float> &stereo, int fftSize)
+{
+    Data data;
+    const qint64 samples = qint64(stereo.size() / 2);
+    if (samples == 0)
+        return data;
+    FrameAnalyzer analyzer(fftSize);
+    const int size = analyzer.size();
+    data.frames = int((samples + kHop - 1) / kHop);
+    data.levels.resize(qsizetype(data.frames) * kRows);
+    std::vector<float> mono(static_cast<size_t>(size));
+    for (int f = 0; f < data.frames; ++f) {
+        const qint64 start = qint64(f) * kHop - size / 2;
+        for (int i = 0; i < size; ++i) {
+            const qint64 s = start + i;
+            mono[size_t(i)] = s >= 0 && s < samples ? 0.5f * (stereo[size_t(s * 2)] + stereo[size_t(s * 2 + 1)]) : 0.0f;
+        }
+        analyzer.run(mono.data(), data.levels.data() + qsizetype(f) * kRows);
+    }
     return data;
 }
 
+// Streamed: frames are analysed as the sound is decoded, keeping only a
+// window of mono samples (the whole file in stereo floats was about a
+// gigabyte for an hour, more while the vector grew).
 SpectrogramStore::Data SpectrogramStore::compute(const QString &path, int fftSize)
 {
     AudioDecoder decoder(path, kRate);
     if (!decoder.isOpen())
         return {};
-    std::vector<float> stereo;
+    FrameAnalyzer analyzer(fftSize);
+    const int size = analyzer.size();
+    Data data;
+    std::vector<float> ring;   // mono samples from ringBase on
+    qint64 ringBase = 0;
+    qint64 decoded = 0;        // mono samples read so far
+    qint64 lastSound = -1;     // the last sample that isn't silent (trailing silence is dropped)
+    int frame = 0;
+    std::vector<float> window(static_cast<size_t>(size));
+    auto analyze = [&](qint64 limit) {
+        // Frames whose window ends at or before `limit` samples, zeros
+        // outside [0, limit).
+        for (;; ++frame) {
+            const qint64 start = qint64(frame) * kHop - size / 2;
+            if (start + size > limit)
+                break; // its window isn't all decoded yet
+            for (int i = 0; i < size; ++i) {
+                const qint64 s = start + i;
+                window[size_t(i)] = s >= 0 && s < limit && s >= ringBase && s - ringBase < qint64(ring.size()) ? ring[size_t(s - ringBase)] : 0.0f;
+            }
+            data.levels.resize(qsizetype(frame + 1) * kRows);
+            analyzer.run(window.data(), data.levels.data() + qsizetype(frame) * kRows);
+        }
+        // Keep only what the next frame's window still needs.
+        const qint64 keepFrom = std::max<qint64>(0, qint64(frame) * kHop - size / 2);
+        if (keepFrom > ringBase) {
+            const qint64 drop = std::min<qint64>(keepFrom - ringBase, qint64(ring.size()));
+            ring.erase(ring.begin(), ring.begin() + drop);
+            ringBase += drop;
+        }
+    };
     constexpr int kChunk = kRate; // a second at a time
     std::vector<float> chunk(size_t(kChunk) * 2);
-    qint64 position = 0;
     // Cap at six hours so a broken length can't loop forever.
     for (int block = 0; block < 6 * 3600; ++block) {
-        decoder.read(position, kChunk, chunk.data());
-        stereo.insert(stereo.end(), chunk.begin(), chunk.end());
-        position += kChunk;
+        decoder.read(decoded, kChunk, chunk.data());
+        for (int i = 0; i < kChunk; ++i) {
+            const float l = chunk[size_t(i) * 2], r = chunk[size_t(i) * 2 + 1];
+            ring.push_back(0.5f * (l + r));
+            if (l != 0 || r != 0)
+                lastSound = decoded + i;
+        }
+        decoded += kChunk;
+        analyze(decoded);
         if (decoder.atEnd())
             break;
     }
-    while (stereo.size() >= 2 && stereo[stereo.size() - 1] == 0 && stereo[stereo.size() - 2] == 0)
-        stereo.resize(stereo.size() - 2);
-    return computeFrom(stereo, fftSize);
+    // The sound ends at its last non-silent sample, as computeFrom sees it
+    // once trailing silence is trimmed: the remaining frames, then the count.
+    const qint64 samples = lastSound + 1;
+    if (samples <= 0)
+        return {};
+    const int frames = int((samples + kHop - 1) / kHop);
+    // Frames already made past the end read only silence there either way;
+    // those still to come are made with nothing past `samples`.
+    if (frame < frames) {
+        for (; frame < frames; ++frame) {
+            const qint64 start = qint64(frame) * kHop - size / 2;
+            for (int i = 0; i < size; ++i) {
+                const qint64 s = start + i;
+                window[size_t(i)] = s >= 0 && s < samples && s >= ringBase && s - ringBase < qint64(ring.size()) ? ring[size_t(s - ringBase)] : 0.0f;
+            }
+            data.levels.resize(qsizetype(frame + 1) * kRows);
+            analyzer.run(window.data(), data.levels.data() + qsizetype(frame) * kRows);
+        }
+    }
+    data.frames = frames;
+    data.levels.resize(qsizetype(frames) * kRows);
+    return data;
 }
 
 SpectrogramStore::Data SpectrogramStore::spectrogram(const QString &path, int fftSize)
@@ -192,6 +278,7 @@ void SpectrogramStore::forget(const QString &path)
 SpectrogramItem::SpectrogramItem(QQuickItem *parent)
     : QQuickPaintedItem(parent)
 {
+    connect(this, &SpectrogramItem::changed, this, [this] { ++m_revision; });
     connect(SpectrogramStore::instance(), &SpectrogramStore::ready, this, [this](const QString &path) {
         if (path == m_path)
             refresh();
@@ -294,6 +381,13 @@ QImage SpectrogramItem::render(QSize size) const
     }
     const double range = std::max(1.0, m_rangeDb);
     const double framesPerUs = SpectrogramStore::kFramesPerSecond / 1e6;
+    // The scheme's colours once (colorFor compares strings and blends a
+    // gradient), looked up per pixel; pixels written straight to the rows.
+    QRgb lut[256];
+    for (int i = 0; i < 256; ++i)
+        lut[i] = colorFor(m_scheme, i / 255.0);
+    const auto rowsOut = reinterpret_cast<QRgb *>(image.bits());
+    const qsizetype stride = image.bytesPerLine() / qsizetype(sizeof(QRgb));
     std::vector<double> column(static_cast<size_t>(SpectrogramStore::kRows));
     for (int x = 0; x < w; ++x) {
         const double us0 = m_startUs + (m_endUs - m_startUs) * x / w;
@@ -324,7 +418,7 @@ QImage SpectrogramItem::render(QSize size) const
                 db = column[size_t(r)] * (1 - t) + column[size_t(r + 1)] * t;
             }
             const double level = (db + m_gainDb + range) / range;
-            image.setPixel(x, y, colorFor(m_scheme, level));
+            rowsOut[y * stride + x] = lut[std::clamp(int(level * 255.0 + 0.5), 0, 255)];
         }
     }
     return image;
@@ -335,5 +429,9 @@ void SpectrogramItem::paint(QPainter *painter)
     const QSize size(int(std::ceil(width())), int(std::ceil(height())));
     if (size.isEmpty())
         return;
-    painter->drawImage(QPoint(0, 0), render(size));
+    if (m_painted.size() != size || m_paintedRevision != m_revision) {
+        m_painted = render(size);
+        m_paintedRevision = m_revision;
+    }
+    painter->drawImage(QPoint(0, 0), m_painted);
 }

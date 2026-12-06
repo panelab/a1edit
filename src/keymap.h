@@ -141,6 +141,8 @@ private:
     QHash<QString, int> m_index;                  // id -> m_commands index, kept as commands are defined
     int m_revision = 0;
     QTimer m_saveTimer; // keyboard.json writes are batched
+    mutable QStringList m_presetsCache;
+    mutable bool m_presetsValid = false;
 
     QString m_file;
     bool m_profile = false; // presets in Documents, as Premiere keeps them

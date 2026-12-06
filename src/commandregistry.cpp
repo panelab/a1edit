@@ -264,6 +264,83 @@ QJsonObject snapshot(const Context &context)
 
 namespace {
 
+// The project before and after a command, as states rather than JSON:
+// comparing states is cheap, so only the sequences a command changed are
+// serialised and diffed (snapshot() serialised every sequence twice per
+// command, on the GUI thread).
+struct StateSnapshot {
+    QVector<SequenceEntry> sequences;
+    int active = 0;
+    QStringList media;
+    bool hasTimeline = false, hasPool = false;
+};
+
+StateSnapshot takeSnapshot(const Context &context)
+{
+    StateSnapshot s;
+    if (context.timeline) {
+        s.hasTimeline = true;
+        s.sequences = context.timeline->library();
+        s.active = context.timeline->activeSequence();
+    }
+    if (context.pool) {
+        s.hasPool = true;
+        s.media = context.pool->paths();
+    }
+    return s;
+}
+
+QJsonObject entryJson(const SequenceEntry &entry)
+{
+    return QJsonObject{{"id", entry.id}, {"name", entry.name}, {"state", entry.state.toJson()}};
+}
+
+// The same result as diff(snapshot(before), snapshot(after)): keys in
+// QJsonObject's sorted order (active, media, sequences), sequences matched
+// by id, and within a kept sequence its id, name and state.
+QJsonArray snapshotDiff(const StateSnapshot &a, const StateSnapshot &b)
+{
+    QJsonArray out;
+    auto append = [&](const QJsonArray &part) {
+        for (const QJsonValue v : part)
+            out.append(v);
+    };
+    if (a.hasTimeline || b.hasTimeline) {
+        if (a.active != b.active)
+            out.append(QJsonObject{{"path", "active"}, {"op", "change"}, {"before", a.active}, {"after", b.active}});
+    }
+    if ((a.hasPool || b.hasPool) && a.media != b.media)
+        append(diff(QJsonArray::fromStringList(a.media), QJsonArray::fromStringList(b.media), QStringLiteral("media")));
+    if (!(a.hasTimeline || b.hasTimeline) || (a.sequences.isEmpty() && b.sequences.isEmpty()) || a.sequences == b.sequences)
+        return out;
+    QHash<int, const SequenceEntry *> left, right;
+    QList<int> order;
+    for (const SequenceEntry &e : a.sequences) {
+        left.insert(e.id, &e);
+        order.append(e.id);
+    }
+    for (const SequenceEntry &e : b.sequences) {
+        right.insert(e.id, &e);
+        if (!left.contains(e.id))
+            order.append(e.id);
+    }
+    for (const int id : std::as_const(order)) {
+        const QString sub = QStringLiteral("sequences[id=%1]").arg(id);
+        const SequenceEntry *l = left.value(id), *r = right.value(id);
+        if (!l) {
+            out.append(QJsonObject{{"path", sub}, {"op", "add"}, {"after", entryJson(*r)}});
+        } else if (!r) {
+            out.append(QJsonObject{{"path", sub}, {"op", "remove"}, {"before", entryJson(*l)}});
+        } else {
+            if (l->name != r->name)
+                out.append(QJsonObject{{"path", sub + ".name"}, {"op", "change"}, {"before", l->name}, {"after", r->name}});
+            if (!(l->state == r->state))
+                append(diff(l->state.toJson(), r->state.toJson(), sub + ".state"));
+        }
+    }
+    return out;
+}
+
 bool hasIds(const QJsonArray &array)
 {
     if (array.isEmpty())
@@ -379,7 +456,7 @@ Outcome Registry::call(Context &context, const QString &idOrName, const QJsonObj
     Call call{context, args, progress ? progress : [](double, const QString &) { return true; }};
     call.dryRun = dryRun;
     QUndoStack *stack = context.timeline ? context.timeline->undoStack() : nullptr;
-    const QJsonObject before = edits ? snapshot(context) : QJsonObject();
+    const StateSnapshot before = edits ? takeSnapshot(context) : StateSnapshot();
     // Everything one request changes is one named step in Edit > Undo.
     const bool grouped = edits && stack;
     const int stepBefore = stack ? stack->index() : 0;
@@ -393,8 +470,7 @@ Outcome Registry::call(Context &context, const QString &idOrName, const QJsonObj
     }
     if (grouped) {
         stack->endMacro();
-        const QJsonObject after = snapshot(context);
-        outcome.diff = diff(before, after);
+        outcome.diff = snapshotDiff(before, takeSnapshot(context));
         outcome.changed = !outcome.diff.isEmpty();
         // An empty step, a failure or a dry run leaves no trace: marked
         // obsolete, undo takes the step back and drops it from the stack.
@@ -408,7 +484,7 @@ Outcome Registry::call(Context &context, const QString &idOrName, const QJsonObj
             }
         }
     } else if (edits) {
-        outcome.diff = diff(before, snapshot(context));
+        outcome.diff = snapshotDiff(before, takeSnapshot(context));
         outcome.changed = !outcome.diff.isEmpty();
     }
     if (!call.error.isEmpty()) {

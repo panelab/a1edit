@@ -721,17 +721,19 @@ int Timeline::replaceInCaptions(const QString &find, const QString &replace, boo
 
 QVariantList Timeline::graphicTexts() const
 {
-    struct Row { qint64 start; int track; int id; int index; };
+    // The clip goes in the row, so building the list doesn't look every
+    // row's clip up again by id (a linear search each).
+    struct Row { qint64 start; int track; int id; int index; const Clip *clip; };
     std::vector<Row> rows;
     for (const Clip &clip : m_state.clips)
         for (int i = 0; i < clip.effects.size(); ++i)
             if (clip.effects[i].type == QLatin1String("text"))
-                rows.push_back({clip.start, clip.track, clip.id, i});
+                rows.push_back({clip.start, clip.track, clip.id, i, &clip});
     std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) { return a.start != b.start ? a.start < b.start : a.track != b.track ? a.track < b.track : a.index < b.index; });
     QVariantList out;
     out.reserve(int(rows.size()));
     for (const Row &r : rows) {
-        const Clip *clip = m_state.find(r.id);
+        const Clip *clip = r.clip;
         const Effect &e = clip->effects[r.index];
         out.append(QVariantMap{{"key", QStringLiteral("%1:%2").arg(r.id).arg(r.index)}, {"id", r.id}, {"index", r.index},
                                {"start", r.start}, {"timecode", m_state.displayTime(r.start)}, {"track", r.track},

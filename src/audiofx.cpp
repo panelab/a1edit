@@ -43,7 +43,9 @@ void AudioFx::processWide(const QVector<Effect> &effects, double time, float *sa
     const auto mapped = [&](int slot) {
         return effects[slot].enabled && !isWide(slot) && !audiorack::channelMap(effects[slot]).identity;
     };
-    std::vector<float> pair(size_t(frames) * 2);
+    if (m_pair.size() < size_t(frames) * 2)
+        m_pair.resize(size_t(frames) * 2);
+    float *pair = m_pair.data();
     for (int slot = 0; slot < effects.size();) {
         if (isWide(slot)) {
             if (!audiorack::bypassed(effects[slot], time))
@@ -56,11 +58,7 @@ void AudioFx::processWide(const QVector<Effect> &effects, double time, float *sa
             for (int i = 0; i < frames; ++i)
                 for (int c = 0; c < 2; ++c)
                     pair[size_t(i) * 2 + c] = map.in[c] >= 0 && map.in[c] < channels ? samples[size_t(i) * channels + map.in[c]] : 0.0f;
-            QVector<Effect> run = effects;
-            for (int k = 0; k < run.size(); ++k)
-                run[k].enabled = k == slot;
-            run[slot].strings[QStringLiteral("channelMap")] = QStringLiteral("0,1;0,1");
-            process(run, time, pair.data(), frames, rate);
+            runChain(effects, slot, slot + 1, time, pair, frames, rate, 0, true);
             // Bypassed, the bus keeps its dry sound; otherwise a channel
             // no effect channel goes to keeps it too.
             if (!audiorack::bypassed(effects[slot], time))
@@ -83,19 +81,15 @@ void AudioFx::processWide(const QVector<Effect> &effects, double time, float *sa
         int end = slot;
         while (end < effects.size() && !isWide(end) && !mapped(end))
             ++end;
-        QVector<Effect> run = effects;
         bool any = false;
-        for (int k = 0; k < run.size(); ++k) {
-            if (k < slot || k >= end)
-                run[k].enabled = false;
-            any |= run[k].enabled;
-        }
+        for (int k = slot; k < end && !any; ++k)
+            any = effects[k].enabled;
         if (any) {
             for (int i = 0; i < frames; ++i) {
                 pair[size_t(i) * 2] = samples[size_t(i) * channels];
                 pair[size_t(i) * 2 + 1] = samples[size_t(i) * channels + 1];
             }
-            process(run, time, pair.data(), frames, rate);
+            runChain(effects, slot, end, time, pair, frames, rate, 0, false);
             for (int i = 0; i < frames; ++i) {
                 samples[size_t(i) * channels] = pair[size_t(i) * 2];
                 samples[size_t(i) * channels + 1] = pair[size_t(i) * 2 + 1];
@@ -109,9 +103,11 @@ void AudioFx::processWide(const QVector<Effect> &effects, double time, float *sa
 // latency, while the node keeps running on a copy so it stays in step),
 // else the Channel Map around the node. An output channel no effect
 // channel goes to keeps its dry sound.
-bool AudioFx::runSlot(int slot, const Effect &stored, const Effect &e, double time, float *samples, int frames, int rate)
+bool AudioFx::runSlot(int slot, const Effect &stored, const Effect &e, double time, float *samples, int frames, int rate,
+                      bool identityMap)
 {
     Routing &route = m_routing[size_t(slot)];
+    static const audiorack::ChannelMap identity;
     const int latency = std::max(0, route.latency);
     const size_t count = size_t(frames) * 2;
     const bool bypassed = audiorack::bypassed(stored, time);
@@ -119,7 +115,8 @@ bool AudioFx::runSlot(int slot, const Effect &stored, const Effect &e, double ti
     // kept fed only where keyed Bypass may switch over to it.
     const auto bypassKey = stored.params.constFind(QStringLiteral("bypass"));
     const bool keyedBypass = bypassKey != stored.params.cend() && bypassKey->animated();
-    if (!bypassed && route.map.identity && (latency == 0 || !keyedBypass)) {
+    const audiorack::ChannelMap &map = identityMap ? identity : route.map;
+    if (!bypassed && map.identity && (latency == 0 || !keyedBypass)) {
         route.fed = false;
         return m_rack.process(slot, e, time, samples, frames, rate);
     }
@@ -152,7 +149,6 @@ bool AudioFx::runSlot(int slot, const Effect &stored, const Effect &e, double ti
         }
         return false;
     }
-    const audiorack::ChannelMap &map = route.map;
     if (!map.identity)
         for (int i = 0; i < frames; ++i) {
             const float x[2] = {m_input[size_t(i) * 2], m_input[size_t(i) * 2 + 1]};
@@ -180,9 +176,15 @@ bool AudioFx::runSlot(int slot, const Effect &stored, const Effect &e, double ti
 
 void AudioFx::process(const QVector<Effect> &effects, double time, float *samples, int frames, int rate, double timePerSample)
 {
+    runChain(effects, 0, int(effects.size()), time, samples, frames, rate, timePerSample, false);
+}
+
+void AudioFx::runChain(const QVector<Effect> &effects, int from, int to, double time, float *samples, int frames, int rate,
+                       double timePerSample, bool identityMap)
+{
     if (m_modern.size() < size_t(effects.size()))
         m_modern.resize(size_t(effects.size()));
-    for (int slot = 0; slot < effects.size(); ++slot) {
+    for (int slot = std::max(0, from); slot < std::min(to, int(effects.size())); ++slot) {
         // An obsolete effect plays as its replacement.
         Modern &modern = m_modern[size_t(slot)];
         if (!modern.made || !(modern.source == effects[slot])) {
@@ -219,9 +221,9 @@ void AudioFx::process(const QVector<Effect> &effects, double time, float *sample
         bool ran = false;
         if (keyed) {
             for (int at = 0; at < frames; at += 64)
-                ran |= runSlot(slot, stored, e, time + at * timePerSample, samples + size_t(at) * 2, std::min(64, frames - at), rate);
+                ran |= runSlot(slot, stored, e, time + at * timePerSample, samples + size_t(at) * 2, std::min(64, frames - at), rate, identityMap);
         } else {
-            ran = runSlot(slot, stored, e, time, samples, frames, rate);
+            ran = runSlot(slot, stored, e, time, samples, frames, rate, identityMap);
         }
         if (ran)
             if (const AudioNode *node = m_rack.node(slot))

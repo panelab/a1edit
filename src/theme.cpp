@@ -4,6 +4,7 @@
 #include <QDesktopServices>
 
 #include <QColor>
+#include <QGuiApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -42,10 +43,16 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
             emit changed();
         }
     });
+    // The corner radius is asked of Hyprland when the theme changes (reload)
+    // and whenever the app comes back to the front, not polled every second
+    // (a fork and exec of hyprctl per second, for the app's whole life).
     m_roundingPoll.setInterval(1000);
     connect(&m_roundingPoll, &QTimer::timeout, this, &Theme::refreshRounding);
-    if (!m_hyprctl.isEmpty())
-        m_roundingPoll.start();
+    if (!m_hyprctl.isEmpty() && qGuiApp)
+        connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+            if (state == Qt::ApplicationActive)
+                refreshRounding();
+        });
     reload();
 }
 

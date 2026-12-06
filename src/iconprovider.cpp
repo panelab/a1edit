@@ -1,5 +1,8 @@
 #include "iconprovider.h"
 
+#include <QCache>
+#include <QHash>
+#include <QMutex>
 #include <QPainter>
 #include <QRegularExpression>
 #include <cmath>
@@ -187,6 +190,19 @@ static QPainterPath snapped(const QPainterPath &path, const QTransform &toPixels
     return out;
 }
 
+// The same path strings come back for every colour, size and state of an
+// icon: parsed once (a regex tokenizer pass each), kept for the session.
+static QPainterPath cachedPath(const QString &data)
+{
+    static QMutex mutex;
+    static QHash<QString, QPainterPath> paths;
+    QMutexLocker lock(&mutex);
+    auto it = paths.constFind(data);
+    if (it == paths.constEnd())
+        it = paths.insert(data, IconProvider::parsePath(data));
+    return *it;
+}
+
 QImage IconProvider::render(const QString &fill, const QString &stroke, double strokeWidth, double cx, double cy,
                             int px, const QColor &color)
 {
@@ -200,7 +216,7 @@ QImage IconProvider::render(const QString &fill, const QString &stroke, double s
     toPixels.scale(scale, scale);
     toPixels.translate(-cx, -cy);
     if (!fill.isEmpty()) {
-        QPainterPath path = snapped(parsePath(fill), toPixels, 0);
+        QPainterPath path = snapped(cachedPath(fill), toPixels, 0);
         path.setFillRule(Qt::WindingFill);
         painter.fillPath(path, color);
     }
@@ -208,7 +224,7 @@ QImage IconProvider::render(const QString &fill, const QString &stroke, double s
         const double width = std::max(1.0, std::round((strokeWidth > 0 ? strokeWidth : 2) * scale));
         const double offset = int(width) % 2 ? 0.5 : 0.0;
         QPen pen(color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-        painter.strokePath(snapped(parsePath(stroke), toPixels, offset), pen);
+        painter.strokePath(snapped(cachedPath(stroke), toPixels, offset), pen);
     }
     return image;
 }
@@ -229,8 +245,25 @@ QImage IconProvider::requestImage(const QString &id, QSize *size, const QSize &r
     QColor color = QColor(QStringLiteral("#") + hex);
     if (!color.isValid())
         color = Qt::white;
+    // Rendered icons by (id, size): QML's own pixmap cache drops them as it
+    // goes, and hover, selection and disabled states ask again and again.
+    static QMutex mutex;
+    static QCache<QString, QImage> rendered(4 * 1024 * 1024); // bytes
+    const QString key = id + QLatin1Char('@') + QString::number(px);
+    {
+        QMutexLocker lock(&mutex);
+        if (const QImage *hit = rendered.object(key)) {
+            if (size)
+                *size = hit->size();
+            return *hit;
+        }
+    }
     const QImage image = render(fromBase64Url(parts[5]), fromBase64Url(parts[6]), parts[2].toDouble(),
                                 parts[3].toDouble(), parts[4].toDouble(), px, color);
+    {
+        QMutexLocker lock(&mutex);
+        rendered.insert(key, new QImage(image), int(std::max<qsizetype>(1, image.sizeInBytes())));
+    }
     if (size)
         *size = image.size();
     return image;

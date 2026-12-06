@@ -9070,6 +9070,38 @@ private slots:
         QVERIFY2(step <= original * 1.01, qPrintable(QString::number(step)));
     }
 
+    // Audit B: compute() streams the file instead of holding it all in
+    // memory; it must give exactly what computeFrom does on the whole sound
+    // (trailing silence trimmed), here for a tone, then two seconds of
+    // silence, a short tone and silence again.
+    void spectrogramStreamsTheSame()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("streamed.wav");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "sine=f=700:d=1.3", "-f", "lavfi", "-i", "anullsrc=r=32000:cl=stereo:d=2",
+                        "-f", "lavfi", "-i", "sine=f=3000:d=0.4", "-f", "lavfi", "-i", "anullsrc=r=32000:cl=stereo:d=1.5",
+                        "-filter_complex", "[0]aformat=sample_rates=32000:channel_layouts=stereo[a];[2]aformat=sample_rates=32000:channel_layouts=stereo[c];[a][1][c][3]concat=n=4:v=0:a=1",
+                        "-ar", "32000", "-ac", "2", "-c:a", "pcm_f32le", path}));
+        std::vector<float> stereo;
+        {
+            AudioDecoder decoder(path, SpectrogramStore::kRate);
+            QVERIFY(decoder.isOpen());
+            std::vector<float> chunk(size_t(SpectrogramStore::kRate) * 2);
+            for (qint64 at = 0; !decoder.atEnd() && at < qint64(SpectrogramStore::kRate) * 60; at += SpectrogramStore::kRate) {
+                decoder.read(at, SpectrogramStore::kRate, chunk.data());
+                stereo.insert(stereo.end(), chunk.begin(), chunk.end());
+            }
+        }
+        while (stereo.size() >= 2 && stereo[stereo.size() - 1] == 0 && stereo[stereo.size() - 2] == 0)
+            stereo.resize(stereo.size() - 2);
+        for (const int size : {1024, 2048, 4096}) {
+            const SpectrogramStore::Data whole = SpectrogramStore::computeFrom(stereo, size);
+            const SpectrogramStore::Data streamed = SpectrogramStore::compute(path, size);
+            QCOMPARE(streamed.frames, whole.frames);
+            QVERIFY(streamed.levels == whole.levels);
+        }
+    }
+
     void spectrogramMeasuresRight()
     {
         // A second of 1 kHz at -6 dB, then a second of 4 kHz at -26 dB.
@@ -25860,6 +25892,34 @@ private slots:
             names.insert(name);
             QVERIFY(QRegularExpression("^[A-Za-z0-9_-]{1,64}$").match(name).hasMatch());
         }
+    }
+
+    // Audit B: a command's diff comes from comparing states and serialising
+    // only the sequences it changed; it must read exactly as the full
+    // snapshot diff did.
+    void agentDiffMatchesFullSnapshot()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        speechTimeline(timeline, "/nowhere/talk.wav", 300);
+        const int first = timeline.activeSequence();
+        timeline.newSequence("Second", 1920, 1080, 30000, 1000, 2, 2);
+        timeline.openSequence(first);
+        agent::Context context;
+        context.timeline = &timeline;
+        context.pool = &pool;
+        auto &registry = agent::Registry::instance();
+        for (const QJsonObject &args : {QJsonObject{{"frame", 100}}, QJsonObject{{"frame", 150}}}) {
+            const QJsonObject before = agent::snapshot(context);
+            const agent::Outcome o = registry.call(context, "clip_split", args);
+            QVERIFY2(o.ok, qPrintable(o.error));
+            QCOMPARE(o.diff, agent::diff(before, agent::snapshot(context)));
+            QVERIFY(!o.diff.isEmpty());
+        }
+        const QJsonObject before = agent::snapshot(context);
+        const agent::Outcome marker = registry.call(context, "marker.add", {{"frame", 10}, {"name", "A"}});
+        QVERIFY(marker.ok);
+        QCOMPARE(marker.diff, agent::diff(before, agent::snapshot(context)));
     }
 
     // One request is one undo step named for the agent; a dry run reports
