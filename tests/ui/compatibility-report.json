@@ -1,0 +1,9 @@
+[
+ { "wait": 600 },
+ { "eval": "commands.run('help.compatibility')" },
+ { "wait": 2500 },
+ { "check": "confirm.visible && confirm.title === qsTr('System Compatibility Report')", "note": "Help > System Compatibility Report opens the report, from a worker's answer" },
+ { "check": "confirm.body.indexOf('CPU threads') > 0 && confirm.body.indexOf('GPU memory:') > 0", "note": "it says what the machine is, GPU memory included" },
+ { "check": "confirm.otherText === ''", "note": "asked for: no Don't Show Again" },
+ { "eval": "confirm.close()" }
+]

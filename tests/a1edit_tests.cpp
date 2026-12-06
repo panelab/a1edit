@@ -12001,6 +12001,55 @@ private slots:
         QCOMPARE(many[499].audio.size(), 4);
     }
 
+    void compatibilityReportGpuAndOs()
+    {
+        // GPU memory from the kernel's DRM files: amdgpu's VRAM, Intel
+        // discrete local memory; connectors skipped; the largest GPU wins.
+        QTemporaryDir drm;
+        QDir(drm.path()).mkpath("card0/device");
+        QDir(drm.path()).mkpath("card1/device");
+        QDir(drm.path()).mkpath("card1-HDMI-A-1/device");
+        auto put = [&](const QString &file, const QByteArray &text) {
+            QFile f(drm.filePath(file));
+            return f.open(QIODevice::WriteOnly) && f.write(text) == text.size();
+        };
+        QVERIFY(put("card0/device/mem_info_vram_total", "4294967296\n"));
+        QVERIFY(put("card1/device/lmem_total_bytes", "17179869184\n"));
+        QVERIFY(put("card1-HDMI-A-1/device/mem_info_vram_total", "99999999999999\n"));
+#ifdef Q_OS_LINUX
+        QCOMPARE(Settings::gpuMemoryMb(drm.path(), false), qint64(16384));
+        QTemporaryDir none;
+        QCOMPARE(Settings::gpuMemoryMb(none.path(), false), qint64(-1)); // integrated or virtual: unknown, no issue
+#endif
+        QVERIFY(Settings::gpuMemoryIssue(-1).isEmpty());
+        QVERIFY(Settings::gpuMemoryIssue(8192).isEmpty());
+        QVERIFY(Settings::gpuMemoryIssue(1024).value("title").toString().contains("below the minimum"));
+        QVERIFY(Settings::gpuMemoryIssue(3072).value("title").toString().contains("4K"));
+        // The OS minimums.
+        QVERIFY(!Settings::osIssue("windows", 10, 0, 17134).isEmpty());
+        QVERIFY(Settings::osIssue("windows", 10, 0, 19045).isEmpty());
+        QVERIFY(!Settings::osIssue("windows", 6, 1, 7601).isEmpty());
+        QVERIFY(!Settings::osIssue("macos", 11, 7, 0).isEmpty());
+        QVERIFY(Settings::osIssue("macos", 14, 0, 0).isEmpty());
+        QVERIFY(!Settings::osIssue("linux", 4, 19, 0).isEmpty());
+        QVERIFY(Settings::osIssue("linux", 6, 8, 0).isEmpty());
+        QVERIFY(Settings::osIssue("windows", 10, 0, 17134).value("detail").toString().contains("1809"));
+        // The check runs on a worker and answers with a signal; the GUI
+        // thread only asks.
+        QTemporaryDir dir;
+        Settings prefs(dir.path() + "/preferences.json");
+        QSignalSpy spy(&prefs, &Settings::compatibilityChecked);
+        QElapsedTimer timer;
+        timer.start();
+        prefs.checkCompatibility(true);
+        const qint64 askMs = timer.elapsed();
+        QVERIFY(spy.wait(10'000));
+        qInfo("compatibility check: %lld ms on the GUI thread, answered after %lld ms", askMs, timer.elapsed());
+        QCOMPARE(spy.first().at(1).toBool(), true);
+        const QVariantMap summary = spy.first().at(2).toMap();
+        QVERIFY(summary.value("cpus").toInt() >= 1 && summary.value("ramGb").toDouble() > 0 && !summary.value("os").toString().isEmpty());
+    }
+
     void exportToFtp()
     {
 #ifndef Q_OS_UNIX
