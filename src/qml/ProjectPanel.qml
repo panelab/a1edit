@@ -29,6 +29,9 @@ Item {
     readonly property string panelId: rootBin > 0 ? "bin:" + rootBin : "project"
     property var expanded: ({})
     property var selected: []
+    // The selection as a set, so each tile and row checks itself in O(1)
+    // rather than searching the whole selection on every change.
+    readonly property var selectedSet: { const m = {}; for (const k of selected) m[k] = true; return m }
     property string anchorKey: ""
     property string renamingKey: ""
     property string sortKey: "name"
@@ -366,8 +369,12 @@ Item {
             return 1
         if (freeformMode)
             return canvas.columns
-        return Math.max(1, Math.floor((content.width + 10) / (tileWidth + 10)))
+        return tileColumns
     }
+    // Icon view's grid, laid out by index (no Flow): each tile knows its
+    // place from creation, so only those near the view are filled in.
+    readonly property int tileColumns: Math.max(1, Math.floor((list.width - 2 * 6 + 10) / (tileWidth + 10)))
+    readonly property real tileHeight: tileWidth * 9 / 16 + 28
     function moveCursor(name) {
         const keys = rows.map(r => r.item.path)
         if (keys.length === 0)
@@ -743,7 +750,7 @@ Item {
     // Automate to Sequence: the selection as [{path, inUs, outUs}], in the
     // panel's order or the order it was picked.
     function automateItems(selectionOrder) {
-        const keys = selectionOrder ? selected : rows.map(r => r.item.path).filter(k => selected.includes(k))
+        const keys = selectionOrder ? selected : rows.map(r => r.item.path).filter(k => selectedSet[k] === true)
         const out = []
         for (const key of keys) {
             const item = allItems.find(i => i.path === key)
@@ -1309,11 +1316,15 @@ Item {
                     preventStealing: true
                     property point from
                     property var base: []
+                    property var baseSet: ({})
                     onPressed: (event) => {
                         bin.activate()
                         bin.renamingKey = ""
                         from = Qt.point(event.x, event.y)
                         base = (event.modifiers & (Qt.ControlModifier | Qt.ShiftModifier | Qt.MetaModifier)) ? bin.selected : []
+                        baseSet = {}
+                        for (const k of base)
+                            baseSet[k] = true
                         bin.setSelection(base)
                         if (event.button === Qt.RightButton)
                             bin.showMenu(null)
@@ -1338,10 +1349,14 @@ Item {
                                 continue
                             // A List view row counts by its name column, as Finder does.
                             const right = bin.listMode ? cell.x + list.nameWidth : cell.x + cell.width
-                            if (cell.x < x1 && right > x0 && cell.y < y1 && cell.y + cell.height > y0 && !base.includes(cell.item.path))
+                            if (cell.x < x1 && right > x0 && cell.y < y1 && cell.y + cell.height > y0 && !baseSet[cell.item.path])
                                 hits.push(cell.item.path)
                         }
-                        bin.setSelection(base.concat(hits))
+                        // Only when what's under the box changed: each new
+                        // selection re-checks every tile.
+                        const next = base.concat(hits)
+                        if (next.length !== bin.selected.length || next.some((k, i) => k !== bin.selected[i]))
+                            bin.setSelection(next)
                     }
                     onReleased: listMarqueeBox.visible = false
                     onCanceled: listMarqueeBox.visible = false
@@ -1354,15 +1369,25 @@ Item {
                     color: Qt.alpha(Style.accent, 0.15)
                     border.color: Style.accent
                 }
-                Flow {
+                Item {
                     id: content
                     // The gutter is padding, not a margin, so a marquee can start in it.
-                    padding: bin.listMode ? 0 : 6
+                    readonly property real padding: bin.listMode ? 0 : 6
                     width: bin.listMode ? list.contentWidth : list.width
-                    spacing: bin.listMode ? 0 : 10
+                    implicitHeight: bin.listMode ? rowModel.count * bin.rowHeight
+                                  : rowModel.count === 0 ? 0
+                                  : 2 * padding + Math.ceil(rowModel.count / bin.tileColumns) * (bin.tileHeight + 10) - 10
+                    // One Repeater per view: swapping one Repeater's delegate
+                    // removed the old items one by one, shifting every later
+                    // item's index (and place) on each removal. Dropping the
+                    // model clears a Repeater in one go.
                     Repeater {
-                        model: rowModel
-                        delegate: bin.listMode ? rowDelegate : tileDelegate
+                        model: bin.listMode ? rowModel : null
+                        delegate: rowDelegate
+                    }
+                    Repeater {
+                        model: bin.listMode ? null : rowModel
+                        delegate: tileDelegate
                     }
                 }
             }
@@ -1814,364 +1839,397 @@ Item {
     component TileCell: Item {
             id: cell
             required property var modelData
+            required property int index
+            // Icon view's place; the freeform delegate sets its own.
+            x: content.padding + (index % bin.tileColumns) * (tileSize + 10)
+            y: content.padding + Math.floor(index / bin.tileColumns) * (bin.tileHeight + 10)
             property real tileSize: bin.tileWidth
             property bool freeform: false
             readonly property var item: modelData.item
             opacity: item.hidden ? 0.45 : 1
-            readonly property bool chosen: bin.selected.includes(item.path)
-            readonly property string proxyState: { proxies.revision; return item.isSequence || item.isBin || item.isSubclip ? "none" : proxies.status(item.path) }
+            readonly property bool chosen: bin.selectedSet[item.path] === true
             width: tileSize
             height: tileSize * 9 / 16 + 28 + (freeform && bin.freeformInfo !== "" ? 14 : 0)
-            // Near the view (a screen's margin): only then does the tile ask
-            // for its thumbnail, kept once it has one. A big bin asked for
-            // every thumbnail at once, a decode each, though a screenful shows.
-            readonly property bool near: freeform || (y + height >= bin.tilesTop - 400 && y <= bin.tilesTop + list.height + 600)
-            property bool seen: false
-            onNearChanged: if (near) seen = true
-            Component.onCompleted: if (near) seen = true
-
-            Rectangle {
-                id: thumb
-                // Above the tile's mouse area, so the usage badge can be clicked.
-                z: 1
-                width: parent.width
-                height: parent.width * 9 / 16
-                radius: Style.radius
-                color: cell.item.isBin ? (tileDrop.containsDrag ? Qt.alpha(Style.accent, 0.25) : Style.gray(0.082)) : "#0d0d0d"
-                border.width: cell.chosen || tileDrop.containsDrag ? 2 : 1
-                border.color: cell.chosen || tileDrop.containsDrag ? Style.accent : "#2c2c2c"
-                clip: true
-                Image {
-                    id: thumbImage
-                    anchors.fill: parent
-                    anchors.margins: 1
-                    visible: bin.thumbnails && cell.item.hasVideo && !cell.item.offline && !cell.item.isSearchBin
-                    asynchronous: true
-                    // Keeps the last frame up while the next one decodes, so scrubbing doesn't flicker.
-                    retainWhileLoading: true
-                    fillMode: Image.PreserveAspectFit
-                    sourceSize.width: 320
-                    source: visible && cell.seen ? bin.thumbSource(cell.item) : ""
-                }
-                Icon {
-                    visible: !thumbImage.visible
-                    anchors.centerIn: parent
-                    name: cell.item.isBin ? "folder" : cell.item.isSearchBin ? "search" : cell.item.isTextStyle ? "type" : cell.item.isShortcut ? "exportArrow" : cell.item.offline ? "close" : cell.item.isSequence ? "sequence" : cell.item.hasVideo ? "film" : "wave"
-                    size: 30
-                    color: cell.item.isBin || cell.item.isSearchBin ? "#b9a46a" : cell.item.offline ? Style.danger : cell.item.isSequence ? Style.sequenceClip
-                         : cell.item.hasVideo ? Style.videoClip : Style.audioClip
-                }
-                Text {
-                    visible: cell.item.isBin || cell.item.isSearchBin === true
-                    anchors { horizontalCenter: parent.horizontalCenter; top: parent.verticalCenter; topMargin: 20 }
-                    width: parent.width - 12
-                    horizontalAlignment: Text.AlignHCenter
-                    elide: Text.ElideRight
-                    text: {
-                        if (cell.item.isSearchBin)
-                            return qsTr("Search: %1").arg(cell.item.query)
-                        if (!cell.item.isBin)
-                            return ""
-                        return qsTr("%n item(s)", "", bin.binCounts[cell.item.binId] || 0)
-                    }
-                    color: Style.textFaint
-                    font.pixelSize: Style.small
-                }
-                // Hover scrub: where the mouse is in the clip, and its In/Out.
-                Rectangle {
-                    visible: bin.scrubKey === cell.item.path
-                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 1 }
-                    height: 4
-                    color: "#a0000000"
-                    readonly property var range: bin.scrubRange(cell.item)
-                    readonly property real span: Math.max(1, range[1] - range[0])
+            // Near the view (a screen's margin, read in 200 px steps): only
+            // then is the tile's content made. A big bin built every tile
+            // (an image, drop areas, handlers and dozens of bindings each)
+            // and asked for every thumbnail, though a screenful shows.
+            readonly property bool near: freeform
+                ? (x + width >= canvas.viewLeft - 400 && x <= canvas.viewLeft + canvas.width + 600
+                   && y + height >= canvas.viewTop - 400 && y <= canvas.viewTop + canvas.height + 600)
+                : (y + height >= bin.tilesTop - 400 && y <= bin.tilesTop + list.height + 600)
+            Loader {
+                anchors.fill: parent
+                active: cell.near
+                sourceComponent: tileContent
+            }
+            Component {
+                id: tileContent
+                Item {
+                    readonly property string proxyState: { proxies.revision; return cell.item.isSequence || cell.item.isBin || cell.item.isSubclip ? "none" : proxies.status(cell.item.path) }
                     Rectangle {
-                        readonly property var marks: bin.markRange(cell.item)
-                        visible: !cell.item.isSubclip && (cell.item.inUs >= 0 || cell.item.outUs > 0)
-                        x: (marks[0] - parent.range[0]) / parent.span * parent.width
-                        width: Math.max(1, (marks[1] - marks[0]) / parent.span * parent.width)
-                        height: parent.height
-                        color: Qt.alpha(Style.accent, 0.6)
+                        id: thumb
+                        // Above the tile's mouse area, so the usage badge can be clicked.
+                        z: 1
+                        width: parent.width
+                        height: parent.width * 9 / 16
+                        radius: Style.radius
+                        color: cell.item.isBin ? (tileDrop.containsDrag ? Qt.alpha(Style.accent, 0.25) : Style.gray(0.082)) : "#0d0d0d"
+                        border.width: cell.chosen || tileDrop.containsDrag ? 2 : 1
+                        border.color: cell.chosen || tileDrop.containsDrag ? Style.accent : "#2c2c2c"
+                        clip: true
+                        Image {
+                            id: thumbImage
+                            anchors.fill: parent
+                            anchors.margins: 1
+                            visible: bin.thumbnails && cell.item.hasVideo && !cell.item.offline && !cell.item.isSearchBin
+                            asynchronous: true
+                            // Keeps the last frame up while the next one decodes, so scrubbing doesn't flicker.
+                            retainWhileLoading: true
+                            fillMode: Image.PreserveAspectFit
+                            sourceSize.width: 320
+                            source: visible ? bin.thumbSource(cell.item) : ""
+                        }
+                        Icon {
+                            visible: !thumbImage.visible
+                            anchors.centerIn: parent
+                            name: cell.item.isBin ? "folder" : cell.item.isSearchBin ? "search" : cell.item.isTextStyle ? "type" : cell.item.isShortcut ? "exportArrow" : cell.item.offline ? "close" : cell.item.isSequence ? "sequence" : cell.item.hasVideo ? "film" : "wave"
+                            size: 30
+                            color: cell.item.isBin || cell.item.isSearchBin ? "#b9a46a" : cell.item.offline ? Style.danger : cell.item.isSequence ? Style.sequenceClip
+                                 : cell.item.hasVideo ? Style.videoClip : Style.audioClip
+                        }
+                        Text {
+                            visible: cell.item.isBin || cell.item.isSearchBin === true
+                            anchors { horizontalCenter: parent.horizontalCenter; top: parent.verticalCenter; topMargin: 20 }
+                            width: parent.width - 12
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideRight
+                            text: {
+                                if (cell.item.isSearchBin)
+                                    return qsTr("Search: %1").arg(cell.item.query)
+                                if (!cell.item.isBin)
+                                    return ""
+                                return qsTr("%n item(s)", "", bin.binCounts[cell.item.binId] || 0)
+                            }
+                            color: Style.textFaint
+                            font.pixelSize: Style.small
+                        }
+                        // Hover scrub: where the mouse is in the clip, and its In/Out.
+                        // Made only on the tile being scrubbed: its playhead reads
+                        // the scrub position, which moves with every pointer move.
+                        Loader {
+                            active: bin.scrubKey === cell.item.path
+                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 1 }
+                            height: 4
+                            sourceComponent: Rectangle {
+                            color: "#a0000000"
+                            readonly property var range: bin.scrubRange(cell.item)
+                            readonly property real span: Math.max(1, range[1] - range[0])
+                            Rectangle {
+                                readonly property var marks: bin.markRange(cell.item)
+                                visible: !cell.item.isSubclip && (cell.item.inUs >= 0 || cell.item.outUs > 0)
+                                x: (marks[0] - parent.range[0]) / parent.span * parent.width
+                                width: Math.max(1, (marks[1] - marks[0]) / parent.span * parent.width)
+                                height: parent.height
+                                color: Qt.alpha(Style.accent, 0.6)
+                            }
+                            Rectangle {
+                                x: (bin.scrubUs - parent.range[0]) / parent.span * parent.width - 1
+                                width: 2
+                                height: parent.height
+                                color: "white"
+                            }
+                            }
+                        }
+                        // How often it's used in sequences; click for where.
+                        Rectangle {
+                            id: usageBadge
+                            readonly property var counts: bin.usage[cell.item.path] || null
+                            readonly property int total: counts ? counts.video + counts.audio : 0
+                            visible: total > 0 && !cell.item.isBin
+                            anchors { left: parent.left; top: parent.top; margins: 4 }
+                            width: usageRow.implicitWidth + 8
+                            height: 16
+                            radius: 2
+                            color: usageMouse.containsMouse ? Style.accent : "#cc000000"
+                            Row {
+                                id: usageRow
+                                anchors.centerIn: parent
+                                spacing: 3
+                                Icon { name: "sequence"; size: 10; color: "white"; anchors.verticalCenter: parent.verticalCenter }
+                                Text { text: Math.max(usageBadge.counts ? usageBadge.counts.video : 0, usageBadge.counts ? usageBadge.counts.audio : 0); color: "white"; font.pixelSize: 9 }
+                            }
+                            MouseArea {
+                                id: usageMouse
+                                anchors.fill: parent
+                                anchors.margins: -2
+                                z: 5
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: bin.showUses(cell.item, usageBadge)
+                            }
+                        }
+                        Rectangle {
+                            visible: cell.item.durationText !== ""
+                            anchors { right: parent.right; bottom: parent.bottom; margins: 4 }
+                            width: durationLabel.implicitWidth + 8
+                            height: durationLabel.implicitHeight + 2
+                            radius: 2
+                            color: "#cc000000"
+                            Text {
+                                id: durationLabel
+                                anchors.centerIn: parent
+                                text: cell.item.durationText
+                                color: "white"
+                                font.pixelSize: 10
+                                font.features: { "tnum": 1 }
+                            }
+                        }
+                        Rectangle {
+                            visible: proxyState !== "none"
+                            anchors { left: parent.left; bottom: parent.bottom; margins: 4 }
+                            width: proxyLabel.implicitWidth + 8
+                            height: proxyLabel.implicitHeight + 2
+                            radius: 2
+                            color: proxyState === "ready" ? "#cc1f6f3a" : "#cc7a5a10"
+                            Text { id: proxyLabel; anchors.centerIn: parent; text: proxyState === "ready" ? qsTr("PROXY") : qsTr("…"); color: "white"; font.pixelSize: 9 }
+                        }
                     }
                     Rectangle {
-                        x: (bin.scrubUs - parent.range[0]) / parent.span * parent.width - 1
-                        width: 2
-                        height: parent.height
-                        color: "white"
+                        id: tileLabel
+                        anchors { top: thumb.bottom; topMargin: 6; left: parent.left }
+                        width: 9
+                        height: 9
+                        radius: 1
+                        color: Style.itemColor(cell.item.label, bin.labelKind(cell.item), cell.item.isBin ? "#b9a46a" : cell.item.isSequence ? Style.sequenceClip : cell.item.hasVideo ? Style.videoClip : "#3aa77a")
                     }
-                }
-                // How often it's used in sequences; click for where.
-                Rectangle {
-                    id: usageBadge
-                    readonly property var counts: bin.usage[cell.item.path] || null
-                    readonly property int total: counts ? counts.video + counts.audio : 0
-                    visible: total > 0 && !cell.item.isBin
-                    anchors { left: parent.left; top: parent.top; margins: 4 }
-                    width: usageRow.implicitWidth + 8
-                    height: 16
-                    radius: 2
-                    color: usageMouse.containsMouse ? Style.accent : "#cc000000"
-                    Row {
-                        id: usageRow
-                        anchors.centerIn: parent
-                        spacing: 3
-                        Icon { name: "sequence"; size: 10; color: "white"; anchors.verticalCenter: parent.verticalCenter }
-                        Text { text: Math.max(usageBadge.counts ? usageBadge.counts.video : 0, usageBadge.counts ? usageBadge.counts.audio : 0); color: "white"; font.pixelSize: 9 }
-                    }
-                    MouseArea {
-                        id: usageMouse
-                        anchors.fill: parent
-                        anchors.margins: -2
-                        z: 5
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: bin.showUses(cell.item, usageBadge)
-                    }
-                }
-                Rectangle {
-                    visible: cell.item.durationText !== ""
-                    anchors { right: parent.right; bottom: parent.bottom; margins: 4 }
-                    width: durationLabel.implicitWidth + 8
-                    height: durationLabel.implicitHeight + 2
-                    radius: 2
-                    color: "#cc000000"
                     Text {
-                        id: durationLabel
-                        anchors.centerIn: parent
-                        text: cell.item.durationText
-                        color: "white"
-                        font.pixelSize: 10
-                        font.features: { "tnum": 1 }
+                        visible: bin.renamingKey !== cell.item.path
+                        anchors { top: thumb.bottom; topMargin: 4; left: tileLabel.right; leftMargin: 5; right: parent.right }
+                        text: cell.item.name
+                        color: cell.item.offline ? Style.danger : Style.text
+                        font.pixelSize: Math.round(Style.small * bin.fontScale)
+                        elide: Text.ElideMiddle
+                    }
+                    Text {
+                        visible: cell.freeform && bin.freeformInfo !== ""
+                        objectName: "freeformInfo"
+                        anchors { top: thumb.bottom; topMargin: 20; left: parent.left; leftMargin: 14; right: parent.right }
+                        text: visible ? bin.cellValue(cell.item, bin.freeformInfo) : ""
+                        color: Style.textDim
+                        font.pixelSize: Math.round((Style.small - 1) * bin.fontScale)
+                        elide: Text.ElideRight
+                    }
+                    ItemMouse { anchors.fill: parent; item: cell.item; freeform: cell.freeform; tile: true }
+                    // A touch on the tile brings up its thumbnail controls (passive:
+                    // the tap still selects and drags as a click does).
+                    TapHandler {
+                        acceptedDevices: PointerDevice.TouchScreen
+                        gesturePolicy: TapHandler.DragThreshold
+                        onTapped: bin.touchTile(cell.item)
+                    }
+                    // Made only on the tile showing them.
+                    Loader {
+                        objectName: "thumbControls"
+                        active: bin.controlsOn(cell.item)
+                        anchors { left: thumb.left; right: thumb.right; bottom: thumb.bottom; margins: 6; bottomMargin: 8 }
+                        height: 22
+                        sourceComponent: ThumbControls { item: cell.item }
+                    }
+                    DropArea {
+                        id: tileDrop
+                        enabled: cell.item.isBin
+                        anchors.fill: parent
+                        keys: ["a1edit/media", "a1edit/bin"]
+                        onEntered: (drag) => { if (Ui.dragMedia && Ui.dragMedia.path === cell.item.path) drag.accepted = false }
+                        onDropped: bin.dropInto(cell.item.binId)
+                    }
+                    // Icon view: dropping a clip from this bin on another puts it
+                    // before that one, in User Order.
+                    DropArea {
+                        id: orderDrop
+                        enabled: !cell.freeform && !cell.item.isBin && !cell.item.isSearchBin && bin.filter === "" && bin.searchBin === 0
+                        anchors.fill: parent
+                        keys: ["a1edit/media"]
+                        onEntered: (drag) => {
+                            const dragged = Ui.dragMedia ? Ui.dragMedia.path : ""
+                            if (dragged === "" || dragged === cell.item.path || !bin.rows.some(r => r.item.path === dragged))
+                                drag.accepted = false
+                        }
+                        onDropped: {
+                            const dragged = Ui.dragMedia ? Ui.dragMedia.path : ""
+                            if (bin.editable())
+                                bin.reorder(bin.selected.includes(dragged) ? bin.selected : [dragged], cell.item.path)
+                        }
+                    }
+                    Rectangle {
+                        visible: orderDrop.containsDrag
+                        x: -6
+                        width: 2
+                        height: thumb.height
+                        color: Style.accent
+                    }
+                    Loader {
+                        active: bin.renamingKey === cell.item.path
+                        anchors { top: thumb.bottom; topMargin: 1; left: parent.left; right: parent.right }
+                        sourceComponent: RenameField { item: cell.item }
                     }
                 }
-                Rectangle {
-                    visible: cell.proxyState !== "none"
-                    anchors { left: parent.left; bottom: parent.bottom; margins: 4 }
-                    width: proxyLabel.implicitWidth + 8
-                    height: proxyLabel.implicitHeight + 2
-                    radius: 2
-                    color: cell.proxyState === "ready" ? "#cc1f6f3a" : "#cc7a5a10"
-                    Text { id: proxyLabel; anchors.centerIn: parent; text: cell.proxyState === "ready" ? qsTr("PROXY") : qsTr("…"); color: "white"; font.pixelSize: 9 }
-                }
-            }
-            Rectangle {
-                id: tileLabel
-                anchors { top: thumb.bottom; topMargin: 6; left: parent.left }
-                width: 9
-                height: 9
-                radius: 1
-                color: Style.itemColor(cell.item.label, bin.labelKind(cell.item), cell.item.isBin ? "#b9a46a" : cell.item.isSequence ? Style.sequenceClip : cell.item.hasVideo ? Style.videoClip : "#3aa77a")
-            }
-            Text {
-                visible: bin.renamingKey !== cell.item.path
-                anchors { top: thumb.bottom; topMargin: 4; left: tileLabel.right; leftMargin: 5; right: parent.right }
-                text: cell.item.name
-                color: cell.item.offline ? Style.danger : Style.text
-                font.pixelSize: Math.round(Style.small * bin.fontScale)
-                elide: Text.ElideMiddle
-            }
-            Text {
-                visible: cell.freeform && bin.freeformInfo !== ""
-                objectName: "freeformInfo"
-                anchors { top: thumb.bottom; topMargin: 20; left: parent.left; leftMargin: 14; right: parent.right }
-                text: visible ? bin.cellValue(cell.item, bin.freeformInfo) : ""
-                color: Style.textDim
-                font.pixelSize: Math.round((Style.small - 1) * bin.fontScale)
-                elide: Text.ElideRight
-            }
-            ItemMouse { anchors.fill: parent; item: cell.item; freeform: cell.freeform; tile: true }
-            // A touch on the tile brings up its thumbnail controls (passive:
-            // the tap still selects and drags as a click does).
-            TapHandler {
-                acceptedDevices: PointerDevice.TouchScreen
-                gesturePolicy: TapHandler.DragThreshold
-                onTapped: bin.touchTile(cell.item)
-            }
-            // Made only on the tile showing them.
-            Loader {
-                objectName: "thumbControls"
-                active: bin.controlsOn(cell.item)
-                anchors { left: thumb.left; right: thumb.right; bottom: thumb.bottom; margins: 6; bottomMargin: 8 }
-                height: 22
-                sourceComponent: ThumbControls { item: cell.item }
-            }
-            DropArea {
-                id: tileDrop
-                enabled: cell.item.isBin
-                anchors.fill: parent
-                keys: ["a1edit/media", "a1edit/bin"]
-                onEntered: (drag) => { if (Ui.dragMedia && Ui.dragMedia.path === cell.item.path) drag.accepted = false }
-                onDropped: bin.dropInto(cell.item.binId)
-            }
-            // Icon view: dropping a clip from this bin on another puts it
-            // before that one, in User Order.
-            DropArea {
-                id: orderDrop
-                enabled: !cell.freeform && !cell.item.isBin && !cell.item.isSearchBin && bin.filter === "" && bin.searchBin === 0
-                anchors.fill: parent
-                keys: ["a1edit/media"]
-                onEntered: (drag) => {
-                    const dragged = Ui.dragMedia ? Ui.dragMedia.path : ""
-                    if (dragged === "" || dragged === cell.item.path || !bin.rows.some(r => r.item.path === dragged))
-                        drag.accepted = false
-                }
-                onDropped: {
-                    const dragged = Ui.dragMedia ? Ui.dragMedia.path : ""
-                    if (bin.editable())
-                        bin.reorder(bin.selected.includes(dragged) ? bin.selected : [dragged], cell.item.path)
-                }
-            }
-            Rectangle {
-                visible: orderDrop.containsDrag
-                x: -6
-                width: 2
-                height: thumb.height
-                color: Style.accent
-            }
-            Loader {
-                active: bin.renamingKey === cell.item.path
-                anchors { top: thumb.bottom; topMargin: 1; left: parent.left; right: parent.right }
-                sourceComponent: RenameField { item: cell.item }
             }
     }
 
     Component {
         id: rowDelegate
-        Rectangle {
+        Item {
             id: line
             required property var modelData
+            required property int index
+            y: index * bin.rowHeight
             readonly property var item: modelData.item
             opacity: item.hidden ? 0.45 : 1
-            readonly property bool chosen: bin.selected.includes(item.path)
+            readonly property bool chosen: bin.selectedSet[item.path] === true
             width: content.width
             height: bin.rowHeight
-            color: rowDrop.containsDrag ? Qt.alpha(Style.accent, 0.3) : chosen ? Style.selection : rowHover.hovered ? Style.hover : "transparent"
-            HoverHandler { id: rowHover }
-            Row {
-                anchors.fill: parent
-                anchors.leftMargin: 6
-                Item {
-                    width: list.nameWidth
-                    height: parent.height
-                    Row {
-                        x: line.modelData.depth * 16
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 6
-                        Item {
-                            width: 12
-                            height: 12
-                            Icon {
-                                visible: line.item.isBin
-                                anchors.centerIn: parent
-                                name: bin.expanded[line.item.binId] ? "chevronDown" : "chevronRight"
-                                size: 9
-                                color: Style.textDim
-                            }
-                        }
-                        Rectangle {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 10
-                            height: 10
-                            radius: 1
-                            color: Style.itemColor(line.item.label, bin.labelKind(line.item), line.item.isBin ? "#b9a46a" : line.item.isSequence ? Style.sequenceClip : line.item.hasVideo ? Style.videoClip : "#3aa77a")
-                        }
-                        Icon {
-                            anchors.verticalCenter: parent.verticalCenter
-                            name: line.item.isBin ? "folder" : line.item.isSearchBin ? "search" : line.item.isTextStyle ? "type" : line.item.isShortcut ? "exportArrow" : line.item.offline ? "close" : line.item.isSequence ? "sequence" : line.item.hasVideo ? "film" : "wave"
-                            size: 12
-                            color: line.item.isBin || line.item.isSearchBin ? "#b9a46a" : line.item.offline ? Style.danger : line.item.isSequence ? Style.sequenceClip : line.item.hasVideo ? Style.videoClip : "#3aa77a"
-                        }
-                        Text {
-                            visible: bin.renamingKey !== line.item.path
-                            width: list.nameWidth - line.modelData.depth * 16 - 60
-                            text: line.item.name
-                            color: line.item.offline ? Style.danger : Style.text
-                            font.pixelSize: Math.round(Style.body * bin.fontScale)
-                            elide: Text.ElideMiddle
-                        }
-                    }
-                }
-                Repeater {
-                    model: bin.shownColumns
-                    Cell {
-                        required property var modelData
-                        width: modelData.width
-                        height: line.height
-                        mono: modelData.mono === true
-                        text: modelData.check ? "" : bin.cellValue(line.item, modelData.id)
-                    }
-                }
-            }
-            ItemMouse { anchors.fill: parent; item: line.item }
-            // Fields I can type in or tick, above the row's mouse area: a
-            // click on a picked row's field edits it.
-            Row {
-                x: 6 + list.nameWidth
-                height: parent.height
-                Repeater {
-                    model: bin.shownColumns
-                    Item {
-                        id: field
-                        required property var modelData
-                        readonly property bool editing: bin.editCell !== null && bin.editCell.key === line.item.path && bin.editCell.column === modelData.id
-                        readonly property bool usable: (modelData.edit === true || modelData.check === true) && !line.item.isBin && !line.item.isSearchBin
-                        width: modelData.width
-                        height: parent.height
-                        PCheckBox {
-                            visible: field.modelData.check === true && field.usable
-                            anchors.verticalCenter: parent.verticalCenter
-                            x: 4
-                            checked: bin.cellValue(line.item, field.modelData.id) === true
-                            onToggled: bin.setMetadata(line.item.path, field.modelData.id, checked)
-                        }
-                        MouseArea {
-                            enabled: field.usable && field.modelData.edit === true && !field.editing
-                            anchors.fill: parent
-                            property bool wasPicked: false
-                            onPressed: (event) => {
-                                bin.activate()
-                                wasPicked = line.chosen && bin.selected.length === 1
-                                if (!wasPicked)
-                                    bin.select(line.item, (event.modifiers & Qt.ControlModifier) ? 1 : (event.modifiers & Qt.ShiftModifier) ? 2 : 0)
-                            }
-                            onClicked: if (wasPicked) bin.startEdit(line.item.path, field.modelData.id)
-                            onDoubleClicked: bin.startEdit(line.item.path, field.modelData.id)
-                        }
-                        Loader {
-                            active: field.editing
-                            anchors.fill: parent
-                            anchors.margins: 1
-                            sourceComponent: MetaField { item: line.item; column: field.modelData.id }
-                        }
-                    }
-                }
-            }
-            // The disclosure triangle sits above the row's mouse area.
-            MouseArea {
-                visible: line.item.isBin
-                x: 6 + line.modelData.depth * 16 - 4
-                width: 20
-                height: parent.height
-                onClicked: {
-                    const next = Object.assign({}, bin.expanded)
-                    next[line.item.binId] = !next[line.item.binId]
-                    bin.expanded = next
-                }
-            }
-            DropArea {
-                id: rowDrop
-                enabled: line.item.isBin
-                anchors.fill: parent
-                keys: ["a1edit/media", "a1edit/bin"]
-                onEntered: (drag) => { if (Ui.dragMedia && Ui.dragMedia.path === line.item.path) drag.accepted = false }
-                onDropped: bin.dropInto(line.item.binId)
-            }
+            // Rows are made only near the view (in 200 px steps), as the
+            // tiles: each one is a Repeater of cells over every column.
+            readonly property bool near: y + height >= bin.tilesTop - 400 && y <= bin.tilesTop + list.height + 600
             Loader {
-                active: bin.renamingKey === line.item.path
-                x: 6 + line.modelData.depth * 16 + 46
-                width: list.nameWidth - x
-                height: parent.height
-                sourceComponent: RenameField { item: line.item }
+                anchors.fill: parent
+                active: line.near
+                sourceComponent: rowContent
+            }
+            Component {
+                id: rowContent
+                Rectangle {
+                    color: rowDrop.containsDrag ? Qt.alpha(Style.accent, 0.3) : line.chosen ? Style.selection : rowHover.hovered ? Style.hover : "transparent"
+                    HoverHandler { id: rowHover }
+                    Row {
+                        anchors.fill: parent
+                        anchors.leftMargin: 6
+                        Item {
+                            width: list.nameWidth
+                            height: parent.height
+                            Row {
+                                x: line.modelData.depth * 16
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 6
+                                Item {
+                                    width: 12
+                                    height: 12
+                                    Icon {
+                                        visible: line.item.isBin
+                                        anchors.centerIn: parent
+                                        name: bin.expanded[line.item.binId] ? "chevronDown" : "chevronRight"
+                                        size: 9
+                                        color: Style.textDim
+                                    }
+                                }
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 10
+                                    height: 10
+                                    radius: 1
+                                    color: Style.itemColor(line.item.label, bin.labelKind(line.item), line.item.isBin ? "#b9a46a" : line.item.isSequence ? Style.sequenceClip : line.item.hasVideo ? Style.videoClip : "#3aa77a")
+                                }
+                                Icon {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    name: line.item.isBin ? "folder" : line.item.isSearchBin ? "search" : line.item.isTextStyle ? "type" : line.item.isShortcut ? "exportArrow" : line.item.offline ? "close" : line.item.isSequence ? "sequence" : line.item.hasVideo ? "film" : "wave"
+                                    size: 12
+                                    color: line.item.isBin || line.item.isSearchBin ? "#b9a46a" : line.item.offline ? Style.danger : line.item.isSequence ? Style.sequenceClip : line.item.hasVideo ? Style.videoClip : "#3aa77a"
+                                }
+                                Text {
+                                    visible: bin.renamingKey !== line.item.path
+                                    width: list.nameWidth - line.modelData.depth * 16 - 60
+                                    text: line.item.name
+                                    color: line.item.offline ? Style.danger : Style.text
+                                    font.pixelSize: Math.round(Style.body * bin.fontScale)
+                                    elide: Text.ElideMiddle
+                                }
+                            }
+                        }
+                        Repeater {
+                            model: bin.shownColumns
+                            Cell {
+                                required property var modelData
+                                width: modelData.width
+                                height: line.height
+                                mono: modelData.mono === true
+                                text: modelData.check ? "" : bin.cellValue(line.item, modelData.id)
+                            }
+                        }
+                    }
+                    ItemMouse { anchors.fill: parent; item: line.item }
+                    // Fields I can type in or tick, above the row's mouse area: a
+                    // click on a picked row's field edits it.
+                    Row {
+                        x: 6 + list.nameWidth
+                        height: parent.height
+                        Repeater {
+                            model: bin.shownColumns
+                            Item {
+                                id: field
+                                required property var modelData
+                                readonly property bool editing: bin.editCell !== null && bin.editCell.key === line.item.path && bin.editCell.column === modelData.id
+                                readonly property bool usable: (modelData.edit === true || modelData.check === true) && !line.item.isBin && !line.item.isSearchBin
+                                width: modelData.width
+                                height: parent.height
+                                PCheckBox {
+                                    visible: field.modelData.check === true && field.usable
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    x: 4
+                                    checked: bin.cellValue(line.item, field.modelData.id) === true
+                                    onToggled: bin.setMetadata(line.item.path, field.modelData.id, checked)
+                                }
+                                MouseArea {
+                                    enabled: field.usable && field.modelData.edit === true && !field.editing
+                                    anchors.fill: parent
+                                    property bool wasPicked: false
+                                    onPressed: (event) => {
+                                        bin.activate()
+                                        wasPicked = line.chosen && bin.selected.length === 1
+                                        if (!wasPicked)
+                                            bin.select(line.item, (event.modifiers & Qt.ControlModifier) ? 1 : (event.modifiers & Qt.ShiftModifier) ? 2 : 0)
+                                    }
+                                    onClicked: if (wasPicked) bin.startEdit(line.item.path, field.modelData.id)
+                                    onDoubleClicked: bin.startEdit(line.item.path, field.modelData.id)
+                                }
+                                Loader {
+                                    active: field.editing
+                                    anchors.fill: parent
+                                    anchors.margins: 1
+                                    sourceComponent: MetaField { item: line.item; column: field.modelData.id }
+                                }
+                            }
+                        }
+                    }
+                    // The disclosure triangle sits above the row's mouse area.
+                    MouseArea {
+                        visible: line.item.isBin
+                        x: 6 + line.modelData.depth * 16 - 4
+                        width: 20
+                        height: parent.height
+                        onClicked: {
+                            const next = Object.assign({}, bin.expanded)
+                            next[line.item.binId] = !next[line.item.binId]
+                            bin.expanded = next
+                        }
+                    }
+                    DropArea {
+                        id: rowDrop
+                        enabled: line.item.isBin
+                        anchors.fill: parent
+                        keys: ["a1edit/media", "a1edit/bin"]
+                        onEntered: (drag) => { if (Ui.dragMedia && Ui.dragMedia.path === line.item.path) drag.accepted = false }
+                        onDropped: bin.dropInto(line.item.binId)
+                    }
+                    Loader {
+                        active: bin.renamingKey === line.item.path
+                        x: 6 + line.modelData.depth * 16 + 46
+                        width: list.nameWidth - x
+                        height: parent.height
+                        sourceComponent: RenameField { item: line.item }
+                    }
+                }
             }
         }
     }
@@ -2200,6 +2258,9 @@ Item {
         readonly property real cellW: 1 + 12 / tile
         readonly property real cellH: (tile * 9 / 16 + 28 + (bin.freeformInfo !== "" ? 14 : 0) + 12) / tile
         readonly property int columns: Math.max(1, Math.floor((width + 12) / (cellW * tile)))
+        // The scroll position in 200 px steps, for the tiles' near test.
+        readonly property real viewLeft: Math.floor(contentX / 200) * 200
+        readonly property real viewTop: Math.floor(contentY / 200) * 200
         property point dragOffset: Qt.point(0, 0)
         property bool moving: false
         // Where every tile on screen sits: its saved spot, or, for one I
@@ -2297,11 +2358,15 @@ Item {
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             property point from
             property var base: []
+            property var baseSet: ({})
             onPressed: (event) => {
                 bin.activate()
                 bin.renamingKey = ""
                 from = Qt.point(event.x, event.y)
                 base = (event.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) ? bin.selected : []
+                baseSet = {}
+                for (const k of base)
+                    baseSet[k] = true
                 bin.setSelection(base)
                 if (event.button === Qt.RightButton)
                     bin.showMenu(null)
@@ -2319,10 +2384,12 @@ Item {
                     if (!p)
                         continue
                     const tx = p.x * area.tile, ty = p.y * area.tile
-                    if (tx < x1 && tx + area.tile > x0 && ty < y1 && ty + area.tile * 9 / 16 + 28 > y0 && !base.includes(r.item.path))
+                    if (tx < x1 && tx + area.tile > x0 && ty < y1 && ty + area.tile * 9 / 16 + 28 > y0 && !baseSet[r.item.path])
                         hits.push(r.item.path)
                 }
-                bin.setSelection(base.concat(hits))
+                const next = base.concat(hits)
+                if (next.length !== bin.selected.length || next.some((k, i) => k !== bin.selected[i]))
+                    bin.setSelection(next)
             }
             onReleased: marquee.visible = false
             onDoubleClicked: Ui.run("file.import")

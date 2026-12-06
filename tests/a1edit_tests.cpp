@@ -1105,10 +1105,14 @@ private slots:
         QCOMPARE(keys, QStringList({"3", "4", "1"}));
         QCOMPARE(model.data(model.index(1), KeyedListModel::ModelDataRole).value<QJSValue>().property("v").toString(), QString("d"));
         QCOMPARE(resets.count(), 0);
-        // Duplicate keys can't be matched, so they reset.
+        // Duplicate keys are told apart by occurrence, so they still diff
+        // row by row (Audit B: they used to reset the whole list).
         set("[{id:5},{id:5}]");
-        QCOMPARE(resets.count(), 1);
+        QCOMPARE(resets.count(), 0);
         QCOMPARE(model.count(), 2);
+        set("[{id:5},{id:5},{id:6}]");
+        QCOMPARE(model.lastInserted(), 1);
+        QCOMPARE(model.lastRemoved(), 0);
         // Plain values key themselves.
         KeyedListModel names;
         names.setValues(engine.evaluate("['a','b']"));
@@ -1122,6 +1126,39 @@ private slots:
         tracks.setValues(engine.toScriptValue(QVariantList{QVariantMap{{"index", 0}}, QVariantMap{{"index", 1}}}));
         QCOMPARE(tracks.count(), 2);
         QCOMPARE(tracks.get(1).property("index").toInt(), 1);
+    }
+
+    // Audit B: scattered removals (a search narrowing a big bin) reset once
+    // instead of emitting a removal per run.
+    void keyedListModelResetsOnScatteredChanges()
+    {
+        QJSEngine engine;
+        KeyedListModel model;
+        model.setKeyProperty("id");
+        QString all = "[", odd = "[";
+        for (int i = 0; i < 1000; ++i) {
+            all += QString("{id:%1},").arg(i);
+            if (i % 2)
+                odd += QString("{id:%1},").arg(i);
+        }
+        model.setValues(engine.evaluate(all + "]"));
+        QSignalSpy resets(&model, &QAbstractItemModel::modelReset);
+        QSignalSpy removes(&model, &QAbstractItemModel::rowsRemoved);
+        model.setValues(engine.evaluate(odd + "]"));
+        QCOMPARE(model.count(), 500);
+        QCOMPARE(resets.count(), 1);
+        QCOMPARE(removes.count(), 0);
+        QCOMPARE(model.get(0).property("id").toInt(), 1);
+        // A few removals still go row by row.
+        model.setValues(engine.evaluate("[" + odd.mid(1).section(',', 2, -1) + "]"));
+        QCOMPARE(resets.count(), 1);
+        QCOMPARE(removes.count(), 1);
+        QCOMPARE(model.count(), 498);
+        // The same array again changes nothing and says nothing.
+        const QJSValue same = model.values();
+        QSignalSpy values(&model, &KeyedListModel::valuesChanged);
+        model.setValues(same);
+        QCOMPARE(values.count(), 0);
     }
 
     void mediaPoolLoadsInOrderWithOneReset()
