@@ -704,7 +704,7 @@ Paper Edit, source transcripts, caption tools, graphics styling and Motion Graph
 - [x] 549. Find and replace in the transcript — *(A1Edit: transcript ⋯ menu > Replace Word, keeps punctuation)*
 - [x] 550. Search transcripts across all source clips and the project (not just the sequence) — *(A1Edit: already in A1Edit: search every clip's transcript)*
 - [x] 551. Transcript export formats: TXT, CSV and SRT — *(A1Edit: TXT, CSV and SRT)*
-- [ ] 552. Transcribe only clips in sequences, or every imported clip, as a background job with a queue
+- [x] 552. Transcribe only clips in sequences, or every imported clip, as a background job with a queue — *(A1Edit: Preferences > Automatically transcribe on import: only clips used in sequences (checked 2 s after edits settle) or all imported clips, one file at a time in the background queue)*
 - [-] 553. Language packs downloaded from inside the app with a progress bar — *(A1Edit: skipped for now (cloud / AI / stock))*
 - [x] 554. Censored word list: add words, import and export the list — *(A1Edit: transcript ⋯ menu > Censored Words: edit list (with * prefixes and phrases), add selected words, import and export a text list)*
 - [x] 555. Filter the transcript to censored words — *(A1Edit: Censored filter button marks and shows only lines with censored words)*
