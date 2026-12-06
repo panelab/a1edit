@@ -376,6 +376,28 @@ bool PreviewCache::lookup(int root, qint64 frame, QString *path, qint64 *us) con
     return false;
 }
 
+bool PreviewCache::previewFor(const SequenceSet &scene, qint64 from, qint64 to, QString *path, double *startSeconds) const
+{
+    const TimelineState *state = scene.find(scene.root);
+    if (!state || to <= from)
+        return false;
+    Segment found;
+    {
+        QMutexLocker lock(&m_mutex);
+        if (scene.root != m_validRoot)
+            return false;
+        const auto it = std::find_if(m_valid.cbegin(), m_valid.cend(), [&](const Segment &s) { return s.from <= from && to <= s.to; });
+        if (it == m_valid.cend())
+            return false;
+        found = *it;
+    }
+    if (!QFileInfo::exists(found.path) || signature(scene, found.from, found.to) != found.signature)
+        return false;
+    *path = found.path;
+    *startSeconds = double(state->framesToUs(from - found.from)) / 1e6;
+    return true;
+}
+
 // ---- Rendering -------------------------------------------------------------------------
 
 void PreviewCache::render(qint64 from, qint64 to, int minCost)

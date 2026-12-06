@@ -1155,7 +1155,7 @@ Export overlay details, Content Credentials, smart rendering, SRT streaming, vid
 - [x] 879. Smart rendering for DNxHD/DNxHR MXF and MOV — already built: DNxHR in MOV and MXF (DNxHD 1080 profiles aren't export presets; DNxHR covers them)
 - [ ] 880. Smart rendering for XAVC Intra Class 100 and Class 300
 - [ ] 881. Smart rendering for AVC-Intra and XDCAM HD
-- [ ] 882. Smart-rendered preview files reused for export of matching codecs
+- [x] 882. Smart-rendered preview files reused for export of matching codecs — with Use Previews, smart rendering copies ProRes/DNxHR render previews of the exported state when the codec and profile match
 - [ ] 883. Render bar state for segments that will smart render
 
 ### P9.4 SRT streaming

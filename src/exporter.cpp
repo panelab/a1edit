@@ -1,5 +1,6 @@
 #include "exporter.h"
 #include "apppaths.h"
+#include "previewcache.h"
 #include "mediainfo.h"
 #include <limits>
 #include <QImageReader>
@@ -1844,6 +1845,10 @@ int Exporter::smartEncode(const SequenceSet &scene, qint64 from, qint64 to, cons
         const qint64 a = cuts[i], b = cuts[i + 1];
         double start = 0;
         QString source = rewrapSource(scene, a, b, &start);
+        // Use Previews: a render preview of this stretch in the same codec
+        // is copied as well, instead of rendering its effects again.
+        if (source.isEmpty() && s.usePreviews)
+            PreviewCache::instance()->previewFor(scene, a, b, &source, &start);
         if (!source.isEmpty()) {
             if (!matches.contains(source)) {
                 const QStringList stream = videoStreamOf(source);
