@@ -265,15 +265,40 @@ ColumnLayout {
                 Ui.toast(r.ok ? qsTr("%1 animated captions").arg(r.result.captions) : r.error)
             }
         }
+        // Finding faces under every caption takes a while: it runs as a
+        // background job, the button showing how far it's got (click to stop).
         PButton {
+            id: dodgeButton
             objectName: "dodgeFaces"
             Layout.columnSpan: 2
-            text: qsTr("Move Off Faces")
+            property int job: 0
+            property real progress: 0
+            text: job > 0 ? qsTr("Stop (%1%)").arg(Math.round(progress * 100)) : qsTr("Move Off Faces")
             ToolTip.visible: hovered
             ToolTip.text: qsTr("Move captions that would cover a face to the top or middle")
             onClicked: {
-                const r = agentBridge.run("captions.dodgeFaces", {})
-                Ui.toast(r.ok ? qsTr("Moved %1 captions").arg(r.result.moved) : r.error)
+                if (job > 0) {
+                    agentBridge.cancelJob(job)
+                    return
+                }
+                progress = 0
+                job = agentBridge.startJob("dodgeFaces", {})
+            }
+            Timer {
+                interval: 150
+                repeat: true
+                running: dodgeButton.job > 0
+                onTriggered: {
+                    const s = agentBridge.jobStatus(dodgeButton.job)
+                    dodgeButton.progress = s.progress || 0
+                    if (s.state === "running")
+                        return
+                    dodgeButton.job = 0
+                    if (s.state === "done")
+                        Ui.toast(qsTr("Moved %1 captions").arg(s.result.moved))
+                    else if (s.state === "failed")
+                        Ui.toast(s.error)
+                }
             }
         }
     }

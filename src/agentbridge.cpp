@@ -1,4 +1,5 @@
 #include "agentbridge.h"
+#include "agentjobs.h"
 
 #include "mcpserver.h"
 
@@ -92,6 +93,27 @@ bool AgentBridge::confirm(const QString &question)
     tick.start(50);
     loop.exec();
     return m_answer == 1;
+}
+
+int AgentBridge::startJob(const QString &kind, const QVariantMap &args)
+{
+    agent::Context context = m_context;
+    context.readOnly = false; // my own click, as run()
+    QString error;
+    const int id = jobs::start(context, kind, QJsonObject::fromVariantMap(args), &error);
+    if (id == 0)
+        emit acted(error);
+    return id;
+}
+
+QVariantMap AgentBridge::jobStatus(int id) const
+{
+    return jobs::status(id).toVariantMap();
+}
+
+bool AgentBridge::cancelJob(int id)
+{
+    return jobs::cancel(id);
 }
 
 QVariantMap AgentBridge::run(const QString &id, const QVariantMap &args)

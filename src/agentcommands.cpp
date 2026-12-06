@@ -991,16 +991,17 @@ void registerEdits(Registry &r)
                const QSize frameSize(state.width, state.height);
                QHash<int, QString> places;
                int moved = 0, i = 0;
+               // Faces from the picture without its captions: the bare
+               // sequence and the compositor made once, not per caption.
+               TimelineState bare = state;
+               bare.showCaptions = false;
+               SequenceSet scene = timeline->scene();
+               scene.sequences[scene.root] = bare;
+               Compositor compositor;
+               const double scale = std::min(1.0, 480.0 / std::max(1, state.width));
                for (const Caption &c : state.captions) {
                    if (c.track != state.activeCaptionTrack)
                        continue;
-                   // Faces from the picture without its captions.
-                   TimelineState bare = state;
-                   bare.showCaptions = false;
-                   SequenceSet scene = timeline->scene();
-                   scene.sequences[scene.root] = bare;
-                   Compositor compositor;
-                   const double scale = std::min(1.0, 480.0 / std::max(1, state.width));
                    const QImage picture = Compositor::flatten(compositor.layers(scene, c.start + c.duration / 2, scale),
                                                               (QSizeF(frameSize) * scale).toSize());
                    const QString place = captionanim::dodge(c, state.captionStyleFor(c), frameSize, facefind::faces(picture));

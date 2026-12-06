@@ -54,12 +54,23 @@ PDialog {
             color: "#0d0d0d"
             border.color: Style.line
             Image {
+                id: previewImage
                 anchors.fill: parent
                 anchors.margins: 1
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
                 cache: false
-                source: dialog.visible && dialog.video && dialog.clipId > 0 ? timeline.transitionPreview(dialog.clipId, dialog.head, previewAt.value, true) : ""
+                // Each preview composes both clips' frames on the GUI thread:
+                // while the slider moves it renders once the hand pauses (or
+                // lets go), not at every step.
+                property real shownAt: 0.5
+                source: dialog.visible && dialog.video && dialog.clipId > 0 ? timeline.transitionPreview(dialog.clipId, dialog.head, shownAt, true) : ""
+                Timer { id: previewSettle; interval: 120; onTriggered: previewImage.shownAt = previewAt.value }
+                Connections {
+                    target: previewAt
+                    function onValueChanged() { if (previewAt.pressed) previewSettle.restart(); else { previewSettle.stop(); previewImage.shownAt = previewAt.value } }
+                    function onPressedChanged() { if (!previewAt.pressed) { previewSettle.stop(); previewImage.shownAt = previewAt.value } }
+                }
             }
         }
         RowLayout {

@@ -42,6 +42,12 @@ public:
     // Silences), as one undo step named after the command. Returns
     // {ok, result, error}.
     Q_INVOKABLE QVariantMap run(const QString &id, const QVariantMap &args = {});
+    // Background jobs for the panels (see agentjobs.h): start returns the
+    // job's id (0 and an error toast on failure); status gives {id, state,
+    // progress, result, error}, polled while state is "running".
+    Q_INVOKABLE int startJob(const QString &kind, const QVariantMap &args = {});
+    Q_INVOKABLE QVariantMap jobStatus(int id) const;
+    Q_INVOKABLE bool cancelJob(int id);
 
     agent::Context &context() { return m_context; }
 
