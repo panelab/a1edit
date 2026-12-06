@@ -140,6 +140,15 @@ QtObject {
     readonly property color waveText: light ? "#20402c" : "#cfe8d8"
     // Guides and rulers.
     readonly property color reviewNote: "#f5a524"
+    readonly property color folder: light ? "#b08a3a" : "#c9a85a"
+    // Curves and graphs.
+    readonly property color curveRed: "#e5534b"
+    readonly property color curveGreen: "#57c46a"
+    readonly property color curveBlue: "#4a8ff0"
+    readonly property color graphValue: light ? "#303030" : "#e8e8e8"
+    readonly property color graphSpeed: "#e0a040"
+    readonly property color graphKey: "#3d7fd6"
+    readonly property color graphKeyHandle: "#7aa7e0"
     readonly property color guide: "#36c5f0"
     readonly property color guideAlign: "#4fd6f5"
     readonly property color rulerBack: light ? "#e0f0f0f0" : "#e01a1a1a"

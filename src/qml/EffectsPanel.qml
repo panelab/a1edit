@@ -466,9 +466,16 @@ Item {
                         hoverEnabled: true
                         onClicked: prefs.set(modelData.key, !parent.on)
                     }
-                    ToolTip.visible: badgeMouse.containsMouse
-                    ToolTip.delay: 600
-                    ToolTip.text: modelData.tip
+                    PTip { visible: badgeMouse.containsMouse; text: modelData.tip }
+                    // A check box to the keyboard and screen readers.
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: modelData.tip
+                    Accessible.checked: on
+                    Accessible.onToggleAction: prefs.set(modelData.key, !on)
+                    Accessible.onPressAction: prefs.set(modelData.key, !on)
+                    Keys.onSpacePressed: prefs.set(modelData.key, !on)
+                    border.width: activeFocus ? 2 : 1
                 }
             }
             IconButton { icon: "folder"; tip: qsTr("Import Premiere Pro presets (.prfpst)"); onClicked: Ui.run("effects.importPremiere") }
@@ -496,7 +503,7 @@ Item {
             clip: true
             model: panel.rows
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: PScrollBar {}
             delegate: Rectangle {
                 id: entry
                 required property var modelData
@@ -554,7 +561,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         name: "folder"
                         size: 13
-                        color: "#c9a85a"
+                        color: Style.folder
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter

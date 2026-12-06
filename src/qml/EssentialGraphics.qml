@@ -6,6 +6,7 @@ import QtQuick.Layouts
 // the selected graphic's layers (front at the top, as in Premiere).
 Item {
     id: panel
+    property var menuTemplate: null // the card right-clicked
     property int tab: 0
     property string browseQuery: ""
     property int browseSource: 0
@@ -333,8 +334,17 @@ Item {
             TemplateFoldersMenu { id: browseFolderMenu }
         }
         GridView {
+            id: templateGrid
             WheelScroller {}
             visible: panel.tab === 0
+            // Arrow keys move between cards, Enter adds the current one.
+            keyNavigationEnabled: true
+            currentIndex: -1
+            Keys.onReturnPressed: {
+                const t = panel.browseShown[currentIndex]
+                if (t && !t.folder && library.insertTemplate(t.path, program.position))
+                    panel.tab = 1
+            }
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.margins: 6
@@ -345,6 +355,7 @@ Item {
             ScrollBar.vertical: PScrollBar {}
             delegate: Item {
                 required property var modelData
+                required property int index
                 width: GridView.view.cellWidth
                 height: 118
                 Rectangle {
@@ -352,7 +363,7 @@ Item {
                     anchors.margins: 4
                     radius: Style.radius
                     color: mouse.containsMouse ? Style.hover : Style.panelAlt
-                    border.color: "#333"
+                    border.color: templateGrid.currentIndex === index && templateGrid.activeFocus ? Style.accent : Style.border
                     Column {
                         anchors.fill: parent
                         anchors.margins: 8
@@ -361,7 +372,7 @@ Item {
                             width: parent.width
                             height: 52
                             radius: 2
-                            color: "#0c0c0c"
+                            color: Style.field
                             Icon { anchors.centerIn: parent; name: "type"; size: 22; color: Style.titleClip }
                         }
                         Text { width: parent.width; text: modelData.name; color: Style.text; font.pixelSize: Style.body; elide: Text.ElideRight }
@@ -376,20 +387,37 @@ Item {
                             if (library.insertTemplate(modelData.path, program.position))
                                 panel.tab = 1
                         }
-                        onClicked: (event) => { if (event.button === Qt.RightButton && !modelData.builtIn && !modelData.folder) templateMenu.popup() }
-                        PTip { visible: mouse.containsMouse; text: qsTr("Double-click to add at the playhead") }
-                    }
-                    PMenu {
-                        id: templateMenu
-                        PMenuItem {
-                            text: qsTr("Delete Template")
-                            onTriggered: {
-                                const path = modelData.path
-                                confirm.ask(qsTr("Delete Template?"), qsTr("\"%1\" will be deleted. This can't be undone.").arg(modelData.name || path.split("/").pop()),
-                                            qsTr("Delete"), () => library.deleteTemplate(path))
+                        onClicked: (event) => {
+                            templateGrid.currentIndex = index
+                            if (event.button === Qt.RightButton && !modelData.builtIn && !modelData.folder) {
+                                panel.menuTemplate = modelData
+                                templateMenu.popup()
                             }
                         }
+                        PTip { visible: mouse.containsMouse; text: qsTr("Double-click (or Enter) to add at the playhead") }
                     }
+                }
+            }
+            Text {
+                anchors.centerIn: parent
+                visible: templateGrid.count === 0
+                text: qsTr("No templates match")
+                color: Style.textFaint
+                font.pixelSize: Style.body
+            }
+        }
+        // One menu for every card (it was built and kept per card).
+        PMenu {
+            id: templateMenu
+            PMenuItem {
+                text: qsTr("Delete Template")
+                onTriggered: {
+                    const t = panel.menuTemplate || {}
+                    const path = t.path
+                    if (!path)
+                        return
+                    confirm.ask(qsTr("Delete Template?"), qsTr("\"%1\" will be deleted. This can't be undone.").arg(t.name || path.split("/").pop()),
+                                qsTr("Delete"), () => library.deleteTemplate(path))
                 }
             }
         }
@@ -421,7 +449,7 @@ Item {
                 RowLayout {
                     visible: panel.graphicId !== 0
                     Layout.fillWidth: true
-                    Text { Layout.fillWidth: true; text: panel.graphic.name || ""; color: "white"; font.pixelSize: Style.body; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                    Text { Layout.fillWidth: true; text: panel.graphic.name || ""; color: Style.strong; font.pixelSize: Style.body; font.weight: Font.DemiBold; elide: Text.ElideRight }
                     IconButton { icon: "type"; tip: qsTr("New Text Layer"); onClicked: panel.newLayer("text", {}) }
                     IconButton { icon: "rectangle"; tip: qsTr("New Rectangle"); onClicked: panel.newLayer("shape", {}) }
                     IconButton { icon: "ellipse"; tip: qsTr("New Ellipse"); onClicked: panel.newLayer("shape", { shape: "Ellipse" }) }
@@ -465,6 +493,7 @@ Item {
                                     width: 20
                                     icon: (rowItem.isHeader ? rowItem.modelData.enabled : rowItem.entry.enabled) ? "eye" : "eyeOff"
                                     iconSize: 12
+                                    tip: qsTr("Toggle Layer Visibility")
                                     onClicked: rowItem.isHeader ? timeline.setLayerGroupEnabled(panel.graphicId, rowItem.modelData.group, !rowItem.modelData.enabled)
                                                               : timeline.setEffectEnabled(panel.graphicId, rowItem.entry.index, !rowItem.entry.enabled)
                                 }
@@ -576,9 +605,19 @@ Item {
                         model: [panel.animated ? qsTr("Remove Animator") : qsTr("None")].concat(panel.animatorPresets.map(p => p.name))
                         currentIndex: 0
                         onActivated: (index) => { panel.applyAnimator(index); currentIndex = 0 }
-                        ToolTip.visible: hovered && currentIndex > 0
-                        ToolTip.text: currentIndex > 0 ? panel.animatorPresets[currentIndex - 1].description : ""
                     }
+                }
+                // The preset under the pointer in the open list, described
+                // (the box resets to its first row, so a tip on the box never
+                // showed one).
+                Text {
+                    readonly property int at: animatorBox.popup.visible ? animatorBox.highlightedIndex : -1
+                    visible: at > 0
+                    Layout.fillWidth: true
+                    text: at > 0 ? (panel.animatorPresets[at - 1] || {}).description || "" : ""
+                    color: Style.textDim
+                    font.pixelSize: Style.small
+                    wrapMode: Text.Wrap
                 }
                 // Responsive Design: Position. A pinned layer keeps its pinned
                 // edges where they were from the frame or its parent layer, so a
@@ -625,7 +664,7 @@ Item {
                                 width: modelData.w
                                 height: modelData.h
                                 radius: 1
-                                color: panel.pin && panel.pin.edges.includes(modelData.edge) ? Style.accent : edgeMouse.containsMouse ? "#8a8a8a" : "#555"
+                                color: panel.pin && panel.pin.edges.includes(modelData.edge) ? Style.accent : edgeMouse.containsMouse ? Style.textDim : Style.textFaint
                                 MouseArea {
                                     id: edgeMouse
                                     anchors.fill: parent

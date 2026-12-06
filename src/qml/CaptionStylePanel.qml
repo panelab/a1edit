@@ -110,9 +110,11 @@ ColumnLayout {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: captionStyleUsage.jump()
-                ToolTip.visible: containsMouse
-                ToolTip.text: captionStyleUsage.style ? qsTr("Used by %n caption track(s) and %1 caption(s) of their own. Click to go to the first caption showing it.", "",
-                                                             captionStyleUsage.style.trackUses).arg(captionStyleUsage.style.captionUses) : ""
+                PTip {
+                    visible: parent.containsMouse
+                    text: captionStyleUsage.style ? qsTr("Used by %n caption track(s) and %1 caption(s) of their own. Click to go to the first caption showing it.", "",
+                                                         captionStyleUsage.style.trackUses).arg(captionStyleUsage.style.captionUses) : ""
+                }
             }
         }
         IconButton {
@@ -263,8 +265,7 @@ ColumnLayout {
             objectName: "animateCaptions"
             Layout.columnSpan: 2
             text: qsTr("Animated Captions")
-            ToolTip.visible: hovered
-            ToolTip.text: qsTr("Rebuild this track's captions from the transcript, a few words at a time")
+            PTip { visible: parent.hovered; text: qsTr("Rebuild this track's captions from the transcript, a few words at a time") }
             onClicked: {
                 const animation = root.look.animation && root.look.animation !== "none" ? root.look.animation : "pop"
                 const r = agentBridge.run("captions.animate", { preset: animation, maxWordsPerLine: wordsPerLine.value, lines: linesPer.value })
@@ -280,8 +281,7 @@ ColumnLayout {
             property int job: 0
             property real progress: 0
             text: job > 0 ? qsTr("Stop (%1%)").arg(Math.round(progress * 100)) : qsTr("Move Off Faces")
-            ToolTip.visible: hovered
-            ToolTip.text: qsTr("Move captions that would cover a face to the top or middle")
+            PTip { visible: parent.hovered; text: qsTr("Move captions that would cover a face to the top or middle") }
             onClicked: {
                 if (job > 0) {
                     agentBridge.cancelJob(job)

@@ -275,7 +275,10 @@ Item {
         // Search scope: this sequence's lines, or every file's transcript.
         property bool searchMedia: false
         readonly property var mediaHits: { transcriber.revision; mediaPool.revision; return panel.visible && transcriptView.live && searchMedia && search.text.trim() !== ""
-                                           ? transcriptTools.searchMedia(search.text, mediaPool.paths()) : [] }
+                                           ? transcriptTools.searchMedia(mediaQuery, mediaPool.paths()) : [] }
+        // All Media searches every clip's transcript: once typing pauses.
+        property string mediaQuery: ""
+        Timer { id: mediaSearchDelay; interval: 250; onTriggered: transcriptView.mediaQuery = search.text }
         function openHit(hit) {
             session.loadSource(hit.path)
             Ui.activeMonitor = "source"
@@ -285,31 +288,42 @@ Item {
         }
         function escaped(text) { return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
         // A line as rich text: filler words marked, pauses as […].
+        // Each line's row in `lines`, made once per transcript (a findIndex
+        // per rendered line, re-run on every word picked, before). The list
+        // shown can be filtered, so its own index isn't this one.
+        readonly property var lineRow: {
+            const map = {}
+            for (let i = 0; i < lines.length; ++i)
+                map[lines[i].start + "|" + lines[i].text] = i
+            return map
+        }
         function richText(line) {
+            const at = lineRow[line.start + "|" + line.text]
             const words = line.words || []
             if (words.length === 0)
                 return escaped(line.text)
             const marked = filter === "fillers"
-            const pauseColor = filter === "pauses" ? "#e3b65a" : Style.textFaint
-            const lineIndex = lines.findIndex(l => l.start === line.start && l.text === line.text)
+            const warn = String(Style.warning), bad = String(Style.danger)
+            const pauseColor = filter === "pauses" ? warn : Style.textFaint
+            const lineIndex = at !== undefined ? at : lines.findIndex(l => l.start === line.start && l.text === line.text)
             let out = ""
             for (let k = 0; k < words.length; ++k) {
                 const w = words[k]
                 if (pauseEnds[w.start] !== undefined)
                     out += "<font color='" + pauseColor + "'>[…]</font> "
-                let text = w.filler ? "<font color='" + (marked ? "#ffb347" : Style.textDim) + "'>" + (marked ? "<u>" : "") + escaped(w.text) + (marked ? "</u>" : "") + "</font>"
+                let text = w.filler ? "<font color='" + (marked ? warn : Style.textDim) + "'>" + (marked ? "<u>" : "") + escaped(w.text) + (marked ? "</u>" : "") + "</font>"
                                     : escaped(w.text)
                 const global = wordIndex[lineIndex + ":" + k]
                 if (global !== undefined && selCount > 0 && global >= selFrom && global <= selTo)
                     text = "<font color='" + Style.accent + "'><u>" + text + "</u></font>"
                 if (w.p !== undefined && w.p < unsure)
-                    text = "<a href='w:" + lineIndex + ":" + k + "'><font color='#e3b65a'>" + text + "</font></a>"
+                    text = "<a href='w:" + lineIndex + ":" + k + "'><font color='" + warn + "'>" + text + "</font></a>"
                 else
                     text = "<a href='s:" + lineIndex + ":" + k + "'>" + text + "</a>"
                 if (global !== undefined && censorWords[global])
                     text = "<font color='#e5484d'>" + (filter === "censored" ? "<u>" + text + "</u>" : text) + "</font>"
                 if (takes.length && inTake(w.start))
-                    text = "<s><font color='" + (filter === "takes" ? "#e5484d" : Style.textDim) + "'>" + text + "</font></s>"
+                    text = "<s><font color='" + (filter === "takes" ? bad : Style.textDim) + "'>" + text + "</font></s>"
                 out += text + " "
             }
             return out.trim()
@@ -323,6 +337,7 @@ Item {
                 objectName: "transcriptSearch"
                 Layout.fillWidth: true
                 placeholderText: transcriptView.searchMedia ? qsTr("Search every clip's transcript") : qsTr("Search the transcript")
+                onTextChanged: mediaSearchDelay.restart()
             }
             PComboBox {
                 objectName: "transcriptSearchScope"
@@ -523,18 +538,21 @@ Item {
                 id: silenceDb
                 objectName: "silenceDb"
                 Layout.preferredWidth: 40
-                text: "-45"
+                // Kept in prefs, as the pause length is.
+                text: prefs.transcriptSilenceDb !== undefined ? String(prefs.transcriptSilenceDb) : "-45"
                 horizontalAlignment: TextInput.AlignRight
                 validator: DoubleValidator { bottom: -90; top: 0; decimals: 0 }
+                onEditingFinished: prefs.set("transcriptSilenceDb", Math.max(-90, Math.min(0, parseFloat(text) || -45)))
             }
             Text { text: qsTr("dB for"); color: Style.textDim; font.pixelSize: Style.small }
             PTextField {
                 id: silenceSeconds
                 objectName: "silenceSeconds"
                 Layout.preferredWidth: 34
-                text: "0.5"
+                text: prefs.transcriptSilenceSeconds !== undefined ? String(prefs.transcriptSilenceSeconds) : "0.5"
                 horizontalAlignment: TextInput.AlignRight
                 validator: DoubleValidator { bottom: 0.05; top: 60; decimals: 2 }
+                onEditingFinished: prefs.set("transcriptSilenceSeconds", Math.max(0.05, Math.min(60, parseFloat(text) || 0.5)))
             }
             Text { text: qsTr("s"); color: Style.textDim; font.pixelSize: Style.small }
             // Measuring mixes the whole sequence's sound: it runs on a worker,
@@ -654,7 +672,7 @@ Item {
             clip: true
             model: transcriptView.mediaHits
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: PScrollBar {}
             delegate: Rectangle {
                 required property var modelData
                 width: ListView.view.width
@@ -698,7 +716,7 @@ Item {
             clip: true
             model: transcriptRows
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: PScrollBar {}
             delegate: Rectangle {
                 id: line
                 required property var modelData
@@ -900,7 +918,7 @@ Item {
             clip: true
             model: sourceTranscript.segments.length
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: PScrollBar {}
             delegate: Item {
                 id: segRow
                 required property int index
@@ -1003,7 +1021,36 @@ Item {
             Layout.rightMargin: 6
             spacing: 4
             readonly property int matches: { timeline.historyIndex; return visible ? timeline.countInCaptions(findField.text, matchCase.checked, wholeWord.checked) : 0 }
-            PTextField { id: findField; objectName: "captionFind"; Layout.fillWidth: true; placeholderText: qsTr("Find") }
+            // Next and Previous: the caption with a match after (or before)
+            // the one picked, picked and shown at the playhead.
+            function step(dir) {
+                const needle = findField.text
+                if (needle === "")
+                    return
+                const all = captionRows.values || []
+                const esc = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+                const re = new RegExp(wholeWord.checked ? "\\b" + esc + "\\b" : esc, matchCase.checked ? "" : "i")
+                const from = all.findIndex(c => c.id === Ui.selectedCaption)
+                for (let n = 1; n <= all.length; ++n) {
+                    const i = ((from < 0 ? (dir > 0 ? -1 : 0) : from) + dir * n + all.length * 2) % all.length
+                    if (re.test(all[i].text || "")) {
+                        Ui.selectedCaption = all[i].id
+                        Ui.pickedCaptions = []
+                        program.seek(all[i].start)
+                        list.positionViewAtIndex(i, ListView.Contain)
+                        return
+                    }
+                }
+            }
+            PTextField {
+                id: findField; objectName: "captionFind"; Layout.fillWidth: true; placeholderText: qsTr("Find")
+                // Enter finds the next match (Shift+Enter the one before),
+                // Escape closes the bar.
+                Keys.onReturnPressed: (event) => findBar.step((event.modifiers & Qt.ShiftModifier) ? -1 : 1)
+                onEscaped: findBar.visible = false
+            }
+            IconButton { icon: "chevronLeft"; iconSize: 12; tip: qsTr("Previous Match"); enabled: findBar.matches > 0; onClicked: findBar.step(-1) }
+            IconButton { icon: "chevronRight"; iconSize: 12; tip: qsTr("Next Match"); enabled: findBar.matches > 0; onClicked: findBar.step(1) }
             PTextField { id: replaceField; objectName: "captionReplace"; Layout.fillWidth: true; placeholderText: qsTr("Replace") }
             PCheckBox { id: matchCase; text: qsTr("Match case") }
             PCheckBox { id: wholeWord; text: qsTr("Whole word") }
@@ -1024,9 +1071,31 @@ Item {
             clip: true
             model: captionRows
             onVisibleChanged: if (visible && panel.captionsStale) panel.refreshCaptions()
+            // While playing, the caption under the playhead stays in view
+            // (found by halving: the captions are in time order).
+            property int liveIndex: -1
+            Connections {
+                target: program
+                enabled: list.visible && program.playing
+                function onPositionChanged() {
+                    const all = captionRows.values || []
+                    const at = program.position
+                    let lo = 0, hi = all.length - 1, found = -1
+                    while (lo <= hi) {
+                        const mid = (lo + hi) >> 1
+                        if (all[mid].start <= at) { found = mid; lo = mid + 1 } else hi = mid - 1
+                    }
+                    if (found >= 0 && at >= all[found].start + all[found].duration)
+                        found = -1
+                    if (found >= 0 && found !== list.liveIndex) {
+                        list.liveIndex = found
+                        list.positionViewAtIndex(found, ListView.Contain)
+                    }
+                }
+            }
             Component.onCompleted: panel.refreshCaptions()
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: PScrollBar {}
             delegate: Rectangle {
                 id: row
                 required property var modelData
@@ -1148,7 +1217,7 @@ Item {
             Layout.rightMargin: 6
             spacing: 4
             readonly property int matches: { timeline.historyIndex; return panel.tab === 2 && graphicsFindField.text !== "" ? timeline.countInGraphics(graphicsFindField.text, graphicsCase.checked, graphicsWhole.checked) : 0 }
-            PTextField { id: graphicsFindField; objectName: "graphicsFind"; Layout.fillWidth: true; placeholderText: qsTr("Find") }
+            PTextField { id: graphicsFindField; objectName: "graphicsFind"; Layout.fillWidth: true; placeholderText: qsTr("Find"); onEscaped: graphicsFind.visible = false }
             PTextField { id: graphicsReplaceField; objectName: "graphicsReplace"; Layout.fillWidth: true; placeholderText: qsTr("Replace") }
             PCheckBox { id: graphicsCase; text: qsTr("Match case") }
             PCheckBox { id: graphicsWhole; text: qsTr("Whole word") }
@@ -1169,7 +1238,7 @@ Item {
             clip: true
             model: graphicRows
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: PScrollBar {}
             delegate: Rectangle {
                 id: grow
                 required property var modelData
