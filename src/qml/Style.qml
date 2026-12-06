@@ -141,6 +141,17 @@ QtObject {
     readonly property color waveText: light ? "#20402c" : "#cfe8d8"
     // Guides and rulers.
     readonly property color reviewNote: "#f5a524"
+    // Meters (one set for the meters, mixer and headers).
+    readonly property color meterWell: light ? "#2a2a2a" : "#121212"
+    readonly property color meterHot: "#e5534b"
+    readonly property color meterWarm: "#e0c341"
+    readonly property color meterOk: "#58c26b"
+    readonly property color meterLow: "#2f8a45"
+    readonly property color meterClipOff: "#3a2222"
+    readonly property color meterValley: "#7fb2ff"
+    // Mute and Solo, the same in the track headers and the mixer.
+    readonly property color mute: "#3fbf6f"
+    readonly property color solo: "#e9c63b"
     // Project panel.
     readonly property color binColor: "#b9a46a"
     readonly property color thumbBack: light ? "#d8d8d8" : "#0d0d0d"

@@ -15,6 +15,18 @@ Item {
     implicitWidth: 18 + valueText.implicitWidth + 4
     implicitHeight: 18
     readonly property real fraction: (value - from) / Math.max(1e-6, to - from)
+    // A dial to screen readers and the keyboard: arrows step a hundredth
+    // of the range (Shift a thousandth), Home goes to the neutral value.
+    activeFocusOnTab: true
+    Accessible.role: Accessible.Dial
+    Accessible.name: label
+    Accessible.description: text
+    function stepBy(n) { edited(Math.max(from, Math.min(to, value + n * (to - from) / 100))) }
+    Keys.onUpPressed: (e) => stepBy((e.modifiers & Qt.ShiftModifier) ? 0.1 : 1)
+    Keys.onRightPressed: (e) => stepBy((e.modifiers & Qt.ShiftModifier) ? 0.1 : 1)
+    Keys.onDownPressed: (e) => stepBy((e.modifiers & Qt.ShiftModifier) ? -0.1 : -1)
+    Keys.onLeftPressed: (e) => stepBy((e.modifiers & Qt.ShiftModifier) ? -0.1 : -1)
+    Keys.onPressed: (e) => { if (e.key === Qt.Key_Home) { edited(neutral); e.accepted = true } }
 
     Rectangle {
         id: dial
@@ -23,12 +35,12 @@ Item {
         radius: 8
         anchors.verticalCenter: parent.verticalCenter
         color: Style.gray(0.169)
-        border.color: mouse.containsMouse || mouse.pressed ? Style.accent : "#555"
+        border.color: mouse.containsMouse || mouse.pressed || knob.activeFocus ? Style.accent : Style.edge(0.333)
         Rectangle {
             width: 2
             height: 6
             radius: 1
-            color: "white"
+            color: Style.strong
             x: dial.width / 2 - 1
             y: 1
             transformOrigin: Item.Bottom
@@ -41,10 +53,21 @@ Item {
             preventStealing: true
             property real startY
             property real startValue
-            onPressed: (e) => { startY = e.y; startValue = knob.value }
+            property bool fine: false
+            onPressed: (e) => { startY = e.y; startValue = knob.value; fine = (e.modifiers & Qt.ShiftModifier) !== 0 }
             onPositionChanged: (e) => {
-                if (pressed)
-                    knob.edited(Math.max(knob.from, Math.min(knob.to, startValue + (startY - e.y) * (knob.to - knob.from) / 150)))
+                if (!pressed)
+                    return
+                // Shift: a tenth of the travel for fine changes, re-anchored
+                // where it was pressed or released, so the value never jumps.
+                const nowFine = (e.modifiers & Qt.ShiftModifier) !== 0
+                if (nowFine !== fine) {
+                    startY = e.y
+                    startValue = knob.value
+                    fine = nowFine
+                }
+                const span = (knob.to - knob.from) / (fine ? 1500 : 150)
+                knob.edited(Math.max(knob.from, Math.min(knob.to, startValue + (startY - e.y) * span)))
             }
             onDoubleClicked: knob.edited(knob.neutral)
             // A sixtieth of the range per wheel notch, scaled by how far it

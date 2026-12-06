@@ -150,7 +150,7 @@ Rectangle {
                     readonly property real level: meters.levels[index] || 0
                     width: meters.barWidth
                     height: area.height
-                    color: "#121212"
+                    color: Style.meterWell
                     // Clip indicator: lit once the channel reaches 0 dBFS.
                     Rectangle {
                         objectName: "meterClip" + bar.index
@@ -158,7 +158,7 @@ Rectangle {
                         anchors.bottomMargin: 2
                         width: parent.width
                         height: 6
-                        color: meters.clipped[bar.index] ? "#e5534b" : "#3a2222"
+                        color: meters.clipped[bar.index] ? Style.meterHot : Style.meterClipOff
                         // A 14 px target, and it says what a click does.
                         MouseArea {
                             id: clipMouse
@@ -181,17 +181,17 @@ Rectangle {
                             height: area.height
                             visible: meters.gradientOn
                             gradient: Gradient {
-                                GradientStop { position: 0.0; color: "#e5534b" }
-                                GradientStop { position: 0.1; color: "#e0c341" }
-                                GradientStop { position: 0.3; color: "#58c26b" }
-                                GradientStop { position: 1.0; color: "#2f8a45" }
+                                GradientStop { position: 0.0; color: Style.meterHot }
+                                GradientStop { position: 0.1; color: Style.meterWarm }
+                                GradientStop { position: 0.3; color: Style.meterOk }
+                                GradientStop { position: 1.0; color: Style.meterLow }
                             }
                         }
                         // Without the gradient, a solid color per zone of the level.
                         Rectangle {
                             anchors.fill: parent
                             visible: !meters.gradientOn
-                            color: meters.db(bar.level) > -6 ? "#e0c341" : "#58c26b"
+                            color: meters.db(bar.level) > -6 ? Style.meterWarm : Style.meterOk
                         }
                     }
                     // RMS (300 ms) as a brighter core inside the peak bar.
@@ -210,7 +210,7 @@ Rectangle {
                         height: 2
                         visible: meters.peaks[bar.index] > 0.000001
                         y: parent.height * (1 - meters.fraction(meters.peaks[bar.index])) - 1
-                        color: meters.db(meters.peaks[bar.index]) > -0.1 ? "#e5534b" : "#e0c341"
+                        color: meters.db(meters.peaks[bar.index]) > -0.1 ? Style.meterHot : Style.meterWarm
                     }
                     // Valley.
                     Rectangle {
@@ -218,7 +218,7 @@ Rectangle {
                         height: 1
                         visible: meters.showValleys && meters.valleys[bar.index] < 1
                         y: parent.height * (1 - meters.fraction(meters.valleys[bar.index]))
-                        color: "#7fb2ff"
+                        color: Style.meterValley
                     }
                 }
             }
@@ -341,7 +341,7 @@ Rectangle {
                 objectName: modelData.name
                 readonly property real value: modelData.key === "M" ? program.momentaryLufs : modelData.key === "S" ? program.shortTermLufs
                                             : modelData.key === "I" ? program.integratedLufs : program.truePeakDb
-                readonly property color valueColor: modelData.key === "I" ? Style.accent : modelData.key === "TP" && value > -1 ? "#e5534b" : Style.textDim
+                readonly property color valueColor: modelData.key === "I" ? Style.accent : modelData.key === "TP" && value > -1 ? Style.meterHot : Style.textDim
                 readonly property string text: modelData.key + " " + meters.lufsText(value)
                 width: parent.width
                 height: 11
@@ -400,8 +400,17 @@ Rectangle {
                 radius: 2
                 color: on ? Style.accent : Style.panelAlt
                 border.color: Style.border
-                Text { anchors.centerIn: parent; text: "S"; color: parent.on ? "white" : Style.textDim; font.pixelSize: 8 }
-                MouseArea { anchors.fill: parent; onClicked: program.soloChannel = parent.on ? 0 : index + 1 }
+                Text { anchors.centerIn: parent; text: "S"; color: parent.on ? Style.accentText : Style.textDim; font.pixelSize: Math.max(8, Style.small - 2) }
+                // A 16 px target, named, and from the keyboard.
+                MouseArea { anchors.fill: parent; anchors.topMargin: -2; anchors.bottomMargin: -2; onClicked: parent.toggle() }
+                function toggle() { program.soloChannel = on ? 0 : index + 1 }
+                activeFocusOnTab: true
+                Accessible.role: Accessible.Button
+                Accessible.name: index === 0 ? qsTr("Solo Left") : qsTr("Solo Right")
+                Accessible.checkable: true
+                Accessible.checked: on
+                Accessible.onPressAction: toggle()
+                Keys.onSpacePressed: toggle()
             }
         }
     }
