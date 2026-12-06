@@ -57,6 +57,8 @@ QVariantMap Settings::defaults()
         {"appearanceBrightness", 0},
         {"appearanceHighlight", "blue"},
         {"appearanceFontSize", 11},
+        // Record Screen's system-wide stop key (A1 140).
+        {"recorderStopKey", "Ctrl+Shift+F10"},
         // Audio
         {"audioTransitionFrames", 30},
         {"audioScrub", true},

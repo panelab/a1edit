@@ -13,8 +13,9 @@
 //   X11      QCursor::pos for the pointer, xcb_query_pointer for the
 //            buttons, xcb_query_keymap for the keys.
 //   Windows  QCursor::pos, GetAsyncKeyState for buttons and keys.
-//   macOS    QCursor::pos, CGEventSourceButtonState for the buttons; keys
-//            need Input Monitoring, so none.
+//   macOS    QCursor::pos, CGEventSourceButtonState for the buttons,
+//            CGEventSourceKeyState for the keys once the app has Input
+//            Monitoring (requestKeyAccess asks for it).
 //   KDE      on Wayland, a KWin script that sends the pointer over D-Bus
 //            (KWinCursor below).
 //
@@ -32,6 +33,9 @@ unsigned buttons();
 // Whether buttons() and KeyPoller work on this platform and session.
 bool canPollButtons();
 bool canPollKeys();
+// macOS: asks for Input Monitoring if not granted (the system's prompt,
+// once); elsewhere canPollKeys().
+bool requestKeyAccess();
 
 // Keys pressed since the last poll, as the sidecar names them ("Ctrl+S").
 // The first poll only takes the state, so held keys don't count.
@@ -43,13 +47,16 @@ public:
     // The modifier bits held at the last poll (1 Ctrl, 2 Shift, 4 Alt,
     // 8 Super), as Recorder::readInput tracks them.
     unsigned modifiers() const { return m_modifiers; }
-    // Whether the last poll saw Ctrl+Shift+F10 go down (kept out of the
-    // returned keys), for the recorder's stop key.
+    // The recorder's stop key (GlobalShortcut::Key's X keysym, Windows
+    // key, kVK_ code and input modifier bits): kept out of the returned
+    // keys, and stopPressed() says whether the last poll saw it go down.
+    void setStop(unsigned x11Keysym, unsigned windowsKey, unsigned macKey, unsigned modifiers);
     bool stopPressed() const { return m_stop; }
 
 private:
     unsigned m_modifiers = 0;
     bool m_stop = false;
+    unsigned m_stopKeysym = 0xffc7, m_stopWindows = 0x79, m_stopMac = 0x6d, m_stopMods = 1 | 2; // Ctrl+Shift+F10
     bool m_first = true;
     QVector<unsigned char> m_last;
     QVector<unsigned> m_syms; // X11: the first keysym of each key code
@@ -60,8 +67,15 @@ private:
 // modifiers and keys it doesn't show. Bits for modifiers via the out arg.
 QString keysymName(unsigned keysym, unsigned *modifierBit = nullptr);
 QString virtualKeyName(int vk, unsigned *modifierBit = nullptr);
-// "Ctrl+Alt+Shift+Super+" for the bits.
-QString modifierPrefix(unsigned bits);
+// A macOS kVK_ key code; Command counts as Ctrl and Control as Super, as
+// in Qt.
+QString macKeyName(int code, unsigned *modifierBit = nullptr);
+// "Ctrl+Alt+Shift+Super+" for the bits; on a Mac "Control+Option+Shift+Cmd+".
+#ifdef Q_OS_MACOS
+QString modifierPrefix(unsigned bits, bool mac = true);
+#else
+QString modifierPrefix(unsigned bits, bool mac = false);
+#endif
 
 // KDE Plasma on Wayland: loads a KWin script that calls back with the
 // pointer's position whenever it moves, in the desktop's logical pixels.
