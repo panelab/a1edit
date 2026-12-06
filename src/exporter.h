@@ -89,17 +89,35 @@ public:
         QString imageOverlay;
         QString imagePosition = "bottomRight";
         double imageSize = 15;    // percent of the frame width
+        // Absolute Sizing: the image `imagePixels` wide (output pixels;
+        // 0 its own width) instead of a percent of the frame.
+        bool imageAbsolute = false;
+        int imagePixels = 0;
         double imageOpacity = 100;
         int imageOffsetX = 0, imageOffsetY = 0;
+        // Text Overlay: on while nameOverlay (the Custom Text) isn't empty.
+        // nameFormat picks what it shows: custom, prefixSuffix,
+        // source, sourceNoExt (the topmost clip's file at each frame), output,
+        // outputNoExt; the prefix and suffix go either side of it.
         QString nameOverlay;
+        QString nameFormat = "custom";
+        QString namePrefix, nameSuffix;
         QString namePosition = "bottom";
         double nameSize = 5;      // percent of the frame height
         double nameOpacity = 100;
+        int nameOffsetX = 0, nameOffsetY = 0;
         bool timecodeOverlay = false;
         QString timecodePosition = "bottomLeft";
         double timecodeSize = 5;
         double timecodeOpacity = 100;
-        QString timecodeSource = "sequence"; // sequence, or output (from the start timecode)
+        // sequence, output (from the start timecode), or media (the topmost
+        // clip's own source timecode)
+        QString timecodeSource = "sequence";
+        QString timecodeFormat = "timecode"; // timecode, or frames (a frame count)
+        int timecodeOffsetX = 0, timecodeOffsetY = 0;
+        // The output file name the Text Overlay shows when that differs from
+        // the path written (the dialog's preview); not saved.
+        QString outputNameHint;
         double tuneSeconds = 0;   // Time Tuner: the output's length, within 10% of the source
         bool videoLimiter = false;
         double limiterLevel = 100; // percent of white, 100 to 109
@@ -172,6 +190,12 @@ public:
     static QStringList encodeArguments(const Preset &preset, const Settings &settings, int pass = 0,
                                        const QString &passLog = {});
     // The video filter chain after the rendered frames, empty for none.
+    // The Text Overlay's text for a frame whose topmost clip is `source`.
+    static QString overlayText(const Settings &settings, const QString &source, const QString &output);
+    // A media file's own timecode `seconds` into it: its start timecode
+    // (empty for 00:00:00:00) counted on at its rate; `frames` gives the
+    // frame number instead.
+    static QString mediaTimecode(const QString &startTimecode, double mediaFps, double seconds, bool frames);
     static QString videoFilters(const Preset &preset, const Settings &settings, QSize output, QSize rendered);
     // encoderInput false: the format the written stream decodes as, which
     // differs from the encoder's input for hardware ProRes (p210le in,

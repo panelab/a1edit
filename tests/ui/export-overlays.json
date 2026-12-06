@@ -1,0 +1,23 @@
+[
+ { "run": "file.export" },
+ { "wait": 400 },
+ { "check": "exportDialog.visible", "note": "Export Settings opens" },
+ { "eval": "exportDialog.presetId = 'h264'; exportDialog.set('nameOverlay', timeline.activeName)" },
+ { "eval": "Ui.transitionClipboard = { find: function find(item, name) { if (!item) return null; if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null } }" },
+ { "check": "(f => { const c = f(exportDialog.contentItem, 'exportTextFormat'); return c && c.visible && c.model.length === 6 })(Ui.transitionClipboard.find)", "note": "the Text Overlay offers its six formats" },
+ { "check": "(f => { const p = f(exportDialog.contentItem, 'exportTextPrefix'), s = f(exportDialog.contentItem, 'exportTextSuffix'); return p && s && p.visible && s.visible })(Ui.transitionClipboard.find)", "note": "Prefix and Suffix fields show with the overlay on" },
+ { "eval": "exportDialog.set('nameFormat', 'sourceNoExt'); exportDialog.set('namePrefix', 'Clip: '); exportDialog.set('nameSuffix', ' (draft)'); exportDialog.set('nameOffsetX', 40)" },
+ { "check": "(s => s.nameFormat === 'sourceNoExt' && s.namePrefix === 'Clip: ' && s.nameSuffix === ' (draft)' && s.nameOffsetX === 40)(exportDialog.settings())", "note": "text overlay format, prefix, suffix and offset reach the exporter" },
+ { "eval": "exportDialog.set('timecodeOverlay', true); exportDialog.set('timecodeSource', 'media'); exportDialog.set('timecodeFormat', 'frames'); exportDialog.set('timecodeOffsetY', -20)" },
+ { "check": "(f => { const c = f(exportDialog.contentItem, 'exportTimecodeSource'); return c && c.model.indexOf('Media File') >= 0 })(Ui.transitionClipboard.find)", "note": "Time Source offers Media File" },
+ { "check": "(f => { const c = f(exportDialog.contentItem, 'exportTimecodeFormat'); return c && c.visible && c.currentIndex === 1 })(Ui.transitionClipboard.find)", "note": "the timecode overlay can show a frame count" },
+ { "check": "(s => s.timecodeSource === 'media' && s.timecodeFormat === 'frames' && s.timecodeOffsetY === -20)(exportDialog.settings())", "note": "timecode overlay settings reach the exporter" },
+ { "eval": "exportDialog.set('imageOverlay', '$SCRIPT_DIR/fixtures/logo.png'); exportDialog.set('imageAbsolute', true); exportDialog.set('imagePixels', 200)" },
+ { "check": "(f => { const t = f(exportDialog.contentItem, 'exportImageAbsolute'); return t && t.visible && t.checked })(Ui.transitionClipboard.find)", "note": "Absolute Sizing shows for an image overlay" },
+ { "wait": 5000 },
+ { "check": "exportDialog.previewUrl !== ''", "note": "the preview renders with every overlay on" },
+ { "check": "exporter.savePreset('ui-overlays', 'h264', exportDialog.settings())", "note": "a custom preset saves" },
+ { "check": "(p => p && p.settings.nameFormat === 'sourceNoExt' && p.settings.timecodeFormat === 'frames' && p.settings.imageAbsolute === true && p.settings.imagePixels === 200)(exporter.userPresets.find(p => p.name === 'ui-overlays'))", "note": "...with its overlays" },
+ { "eval": "exporter.deletePreset('ui-overlays')" },
+ { "key": "Escape" }
+]

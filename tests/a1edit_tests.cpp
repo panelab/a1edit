@@ -10874,6 +10874,98 @@ private slots:
         QVERIFY2(m.hasMatch() && std::abs(m.captured(1).toDouble() + 16) < 1.5, qPrintable(m.captured(1)));
     }
 
+    void exportOverlayFormatsOffsetsAndSizing()
+    {
+        // Text Overlay formats with prefix and suffix.
+        Exporter::Settings s;
+        s.nameOverlay = "Seq 1";
+        s.namePrefix = "[";
+        s.nameSuffix = "]";
+        QCOMPARE(Exporter::overlayText(s, "/m/clip.mov", "/o/out.mp4"), QString("[Seq 1]"));
+        s.nameFormat = "prefixSuffix";
+        QCOMPARE(Exporter::overlayText(s, "/m/clip.mov", "/o/out.mp4"), QString("[]"));
+        s.nameFormat = "source";
+        QCOMPARE(Exporter::overlayText(s, "/m/clip.mov", "/o/out.mp4"), QString("[clip.mov]"));
+        s.nameFormat = "sourceNoExt";
+        QCOMPARE(Exporter::overlayText(s, "/m/clip.v2.mov", "/o/out.mp4"), QString("[clip.v2]"));
+        s.nameFormat = "output";
+        QCOMPARE(Exporter::overlayText(s, "", "/o/out.mp4"), QString("[out.mp4]"));
+        s.nameFormat = "outputNoExt";
+        QCOMPARE(Exporter::overlayText(s, "", "/o/out.mp4"), QString("[out]"));
+        // Media timecode counts on from the file's start timecode; or a frame count.
+        QCOMPARE(Exporter::mediaTimecode("01:00:00:00", 25, 2.0, false), QString("01:00:02:00"));
+        QCOMPARE(Exporter::mediaTimecode("", 25, 2.0, true), QString("50"));
+        QCOMPARE(Exporter::mediaTimecode("00:00:01:00", 24, 0.5, true), QString("36"));
+        // Every overlay setting survives the settings map (and so a saved preset).
+        Exporter::Settings all;
+        all.imageAbsolute = true;
+        all.imagePixels = 120;
+        all.nameFormat = "sourceNoExt";
+        all.namePrefix = "P";
+        all.nameSuffix = "S";
+        all.nameOffsetX = 7;
+        all.nameOffsetY = -3;
+        all.timecodeSource = "media";
+        all.timecodeFormat = "frames";
+        all.timecodeOffsetX = 4;
+        all.timecodeOffsetY = 9;
+        all.outputNameHint = "not saved";
+        const QVariantMap map = all.toMap();
+        QVERIFY(!map.contains("outputNameHint"));
+        const Exporter::Settings back = Exporter::Settings::fromMap(map);
+        QVERIFY(back.imageAbsolute && back.imagePixels == 120 && back.nameFormat == "sourceNoExt" && back.namePrefix == "P"
+                && back.nameSuffix == "S" && back.nameOffsetX == 7 && back.nameOffsetY == -3 && back.timecodeSource == "media"
+                && back.timecodeFormat == "frames" && back.timecodeOffsetX == 4 && back.timecodeOffsetY == 9);
+
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const MediaInfo info = MediaInfo::probe(m_colors);
+        TimelineState state = TimelineState::makeDefault();
+        state.place(info, -1, -1, 0, 0, 3, false);
+        QString error;
+        auto frame = [&](const QString &name, const QVariantMap &map) {
+            const QString out = m_media.filePath(name);
+            if (!Exporter::run(single(state), 0, 2, out, "png", [](double) { return true; }, &error, false, {}, nullptr,
+                               Exporter::Settings::fromMap(map)))
+                return QImage();
+            return QImage(QDir(m_media.filePath(QFileInfo(name).completeBaseName())).filePath(QFileInfo(name).completeBaseName() + "_00001.png"));
+        };
+        auto lightIn = [](const QImage &image, QRect r) {
+            int n = 0;
+            for (int y = r.top(); y <= r.bottom(); ++y)
+                for (int x = r.left(); x <= r.right(); ++x)
+                    n += QColor(image.pixel(x, y)).lightness() > 200;
+            return n;
+        };
+        // The source file name lands bottom centre; an X offset moves it right.
+        const QVariantMap text{{"width", 320}, {"height", 240}, {"nameOverlay", "x"}, {"nameFormat", "source"}, {"nameSize", 8}};
+        QImage plain = frame("tname.png", text);
+        QVERIFY(!plain.isNull());
+        QVariantMap moved = text;
+        moved["nameOffsetX"] = 100;
+        QImage shifted = frame("tnamemoved.png", moved);
+        const QRect middle(130, 180, 60, 59);
+        QVERIFY2(lightIn(plain, middle) > 10, qPrintable(QString::number(lightIn(plain, middle))));
+        QVERIFY(lightIn(shifted, middle) < lightIn(plain, middle) / 2);
+        QVERIFY(lightIn(shifted, QRect(260, 180, 59, 59)) > 10);
+        // Timecode offset Y moves the plate up out of the bottom corner.
+        QImage tc = frame("tcmoved.png", {{"width", 320}, {"height", 240}, {"timecodeOverlay", true}, {"timecodeSize", 10},
+                                          {"timecodeFormat", "frames"}, {"timecodeSource", "media"}, {"timecodeOffsetY", -120}});
+        QVERIFY(lightIn(tc, QRect(0, 200, 160, 39)) < 5);
+        QVERIFY(lightIn(tc, QRect(0, 60, 160, 80)) > 5);
+        // Absolute Sizing: a 16-pixel-wide image overlay is 16 pixels wide whatever the frame.
+        QImage logo(8, 8, QImage::Format_RGB32);
+        logo.fill(Qt::white);
+        const QString logoPath = m_media.filePath("logo.png");
+        QVERIFY(logo.save(logoPath));
+        QImage abs = frame("absolute.png", {{"width", 320}, {"height", 240}, {"imageOverlay", logoPath}, {"imageAbsolute", true},
+                                            {"imagePixels", 16}, {"imagePosition", "center"}});
+        int wide = 0;
+        for (int x = 0; x < 320; ++x)
+            wide += QColor(abs.pixel(x, 120)).lightness() > 200;
+        QVERIFY2(wide >= 15 && wide <= 17, qPrintable(QString::number(wide)));
+    }
+
     void exportPresetsQueueAndCaptionFormats()
     {
         // Settings survive a round trip through a preset.
