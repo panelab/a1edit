@@ -105,12 +105,6 @@ Item {
             ctx.moveTo(graph.laneLeft, graph.vyOf(0) + 0.5)
             ctx.lineTo(graph.laneLeft + graph.laneWidth, graph.vyOf(0) + 0.5)
             ctx.stroke()
-            const px = graph.xOf(program.position)
-            ctx.strokeStyle = "#3d7fd6"
-            ctx.beginPath()
-            ctx.moveTo(px + 0.5, 0)
-            ctx.lineTo(px + 0.5, graph.height)
-            ctx.stroke()
             let c = 0
             for (const key of graph.paramKeys) {
                 const g = graph.graphs[key]
@@ -160,7 +154,17 @@ Item {
             ctx.restore()
         }
     }
-    Connections { target: program; function onPositionChanged() { canvas.requestPaint() } }
+    // The playhead is a line over the canvas: the curves are drawn again
+    // only when they change, not on every frame of playback.
+    Rectangle {
+        readonly property real px: graph.xOf(program.position)
+        x: canvas.x + Math.round(px)
+        y: canvas.y
+        width: 1
+        height: canvas.height
+        color: "#3d7fd6"
+        visible: px >= graph.laneLeft && px <= graph.laneLeft + graph.laneWidth
+    }
 
     MouseArea {
         id: mouse
@@ -214,6 +218,8 @@ Item {
             }
             graph.frozen = true
             keyFrame = graph.graphs[grab.key].keys[grab.index].frame
+            // One drag (a Ctrl-drag's switch to Bezier included) is one undo step.
+            timeline.beginGesture()
         }
         onPositionChanged: (event) => {
             if (!pressed || !grab)
@@ -251,7 +257,7 @@ Item {
             }
             timeline.setKeyHandles(graph.clipId, graph.effectIndex, grab.key, k.frame, inSpeed, inInf, outSpeed, outInf)
         }
-        onReleased: { grab = null; graph.frozen = false; graph.refresh() }
-        onCanceled: { grab = null; graph.frozen = false; graph.refresh() }
+        onReleased: { if (grab) timeline.endGesture(); grab = null; graph.frozen = false; graph.refresh() }
+        onCanceled: { if (grab) timeline.endGesture(); grab = null; graph.frozen = false; graph.refresh() }
     }
 }

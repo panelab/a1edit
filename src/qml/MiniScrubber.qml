@@ -42,7 +42,20 @@ Item {
             viewStart = start
         }
     }
-    onTotalChanged: { viewStart = 0; viewEnd = 1 }
+    // An edit that changes the length keeps the zoomed stretch where it
+    // is (the fractions rescaled); another clip or sequence shows it all.
+    property real lastTotal: total
+    onTotalChanged: {
+        const k = lastTotal / total
+        lastTotal = total
+        if (viewStart === 0 && viewEnd === 1)
+            return
+        const span = Math.min(1, (viewEnd - viewStart) * k)
+        const start = Math.max(0, Math.min(1 - span, viewStart * k))
+        viewStart = start
+        viewEnd = start + span
+    }
+    onPlayerChanged: { viewStart = 0; viewEnd = 1 }
 
     implicitHeight: 40 + (showNumbers ? 12 : 0)
     readonly property int rulerHeight: 22 + (showNumbers ? 12 : 0)
@@ -187,7 +200,21 @@ Item {
             function seekTo(x) { if (bar.player) bar.player.scrub(bar.frameAt(x)) }
             onPressed: (event) => { bar.scrubbed(); seekTo(event.x) }
             onPositionChanged: (event) => seekTo(event.x)
-            onWheel: (wheel) => bar.zoomAround(wheel.x / width, (wheel.angleDelta.y || wheel.angleDelta.x) > 0 ? 0.8 : 1.25)
+            // Zoom by how far the wheel went (a trackpad sends many small
+            // steps); a sideways swipe pans.
+            onWheel: (wheel) => {
+                const dx = wheel.pixelDelta.x !== 0 ? wheel.pixelDelta.x : wheel.angleDelta.x / 8
+                const dy = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y : wheel.angleDelta.y / 8
+                if (Math.abs(dx) > Math.abs(dy)) {
+                    const span = bar.viewEnd - bar.viewStart
+                    const start = Math.max(0, Math.min(1 - span, bar.viewStart - dx / Math.max(1, width) * span))
+                    bar.viewStart = start
+                    bar.viewEnd = start + span
+                    return
+                }
+                if (dy !== 0)
+                    bar.zoomAround(wheel.x / width, Math.pow(0.8, dy / 15))
+            }
         }
         ReviewNoteMarks {
             anchors.fill: parent
@@ -222,7 +249,8 @@ Item {
         Rectangle {
             id: thumb
             x: bar.viewStart * zoomBar.room
-            width: (bar.viewEnd - bar.viewStart) * zoomBar.room + zoomBar.knob
+            // Never narrower than its two knobs and a grip between them.
+            width: Math.max(3 * zoomBar.knob, (bar.viewEnd - bar.viewStart) * zoomBar.room + zoomBar.knob)
             anchors.verticalCenter: parent.verticalCenter
             height: 12
             radius: 6

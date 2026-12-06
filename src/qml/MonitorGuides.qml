@@ -259,6 +259,7 @@ Item {
                     const value = guide.vertical ? root.toFrameX(p.x) : root.toFrameY(p.y)
                     root.pending = { o: guide.modelData.o, pos: root.snapValue(guide.modelData.o, value), color: guide.modelData.color, index: guide.index }
                 }
+                onCanceled: root.pending = null // no phantom guide left behind
                 onReleased: (event) => {
                     const p = mapToItem(root, event.x, event.y)
                     const moved = root.pending
@@ -434,6 +435,7 @@ Item {
                 const value = ruler.vertical ? root.toFrameX(p.x) : root.toFrameY(p.y)
                 root.pending = { o: o, pos: root.snapValue(o, value), color: "#36c5f0", index: -1 }
             }
+            onCanceled: root.pending = null
             onReleased: (event) => {
                 const p = mapToItem(root, event.x, event.y)
                 const made = root.pending

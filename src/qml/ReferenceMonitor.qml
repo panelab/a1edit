@@ -26,7 +26,12 @@ Rectangle {
                 anchors.margins: 6
                 fillMode: Image.PreserveAspectFit
                 cache: false
-                source: Ui.referenceFrame !== "" ? "file://" + Ui.referenceFrame + "?" + Ui.referenceAt : ""
+                // Decoded off the GUI thread at the size shown (each stop of a
+                // ganged playhead loaded a full-resolution file here).
+                asynchronous: true
+                retainWhileLoading: true
+                sourceSize: Qt.size(Math.max(1, width * Ui.devicePixelRatio), Math.max(1, height * Ui.devicePixelRatio))
+                source: Ui.referenceFrame !== "" ? (Ui.referenceFrame.startsWith("/") ? "file://" : "file:///") + Ui.referenceFrame + "?" + Ui.referenceAt : ""
             }
             Text {
                 anchors.centerIn: parent

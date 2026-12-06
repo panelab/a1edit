@@ -37,7 +37,10 @@ Window {
         function onDismissed() { output.dismiss() }
     }
     readonly property bool quickTransmit: transmitting && !hdrTransmit
-    screen: quickTransmit ? transmitScreen : Qt.application.screens[0]
+    // Maximize Video Output fills the screen the editor is on, not always
+    // the first one (with the editor on a second display it covered a
+    // screen nobody was looking at).
+    screen: quickTransmit ? transmitScreen : (monitor && monitor.Window.window ? monitor.Window.window.screen : Qt.application.screens[0])
     visibility: shown ? Window.FullScreen : quickTransmit ? (prefs.transmitFullScreen ? Window.FullScreen : Window.Windowed) : Window.Hidden
     onClosing: dismiss()
     // Escape, a double-click or closing: back to the monitor, and Transmit

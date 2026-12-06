@@ -42,6 +42,9 @@ QtObject {
     // (UNC), file:///home/x -> /home/x; anything else as it is.
     // A command's first key as the system writes it (⌘ on macOS), following
     // Keyboard Shortcuts: for tooltips and menu hints, never a literal.
+    // The HotNumber being scrubbed, so Escape (the app-wide shortcut) can
+    // take the value back and end the drag.
+    property var scrubbing: null
     function keyText(id) {
         if (typeof keymap === "undefined" || !keymap)
             return ""
