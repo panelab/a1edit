@@ -1930,6 +1930,31 @@ bool TimelineState::setMarker(qint64 frame, const Marker &marker)
     return true;
 }
 
+void TimelineState::applyRove(const TimelineState &before)
+{
+    for (int i = 0; i < clips.size(); ++i) {
+        const Clip &c = clips.at(i);
+        // Untouched clips still share their effects with `before`.
+        if (i < before.clips.size() && before.clips.at(i).id == c.id && before.clips.at(i).effects.constData() == c.effects.constData())
+            continue;
+        bool any = false;
+        for (const Effect &e : c.effects) {
+            for (const Param &p : e.params)
+                if (std::any_of(p.keys.begin(), p.keys.end(), [](const Keyframe &k) { return k.rove; })) {
+                    any = true;
+                    break;
+                }
+            if (any)
+                break;
+        }
+        if (!any)
+            continue;
+        Clip &clip = clips[i];
+        for (Effect &e : clip.effects)
+            effects::applyRove(e);
+    }
+}
+
 void TimelineState::assignMarkerIds()
 {
     int top = 0;

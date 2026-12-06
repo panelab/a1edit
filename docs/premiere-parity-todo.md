@@ -96,7 +96,7 @@ Effect Controls
 - [x] A54 Cmd / Shift-click selects several effects (Delete and Copy take them all)
 - [x] A55 Stopwatch off asks before deleting keyframes
 - [x] A56 Spatial Interpolation: Bezier
-- [ ] A57 Rove Across Time
+- [x] A57 Rove Across Time
 - [x] A58 Motion: Anti-flicker Filter
 - [x] A59 Commands: Next / Previous Keyframe, Add / Remove Keyframe
 - [x] A60 Keyframe drag snaps to keys, In / Out, clip edges

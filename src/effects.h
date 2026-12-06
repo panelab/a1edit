@@ -35,6 +35,10 @@ struct Keyframe {
     int spatial = 0;
     double spatialIn = 0;
     double spatialOut = 0;
+    // Rove Across Time: the key's time follows from the keys around it, so
+    // the value (a motion path) moves at one speed from the key before that
+    // doesn't rove to the one after (effects::applyRove()).
+    bool rove = false;
     bool operator==(const Keyframe &) const = default;
 };
 
@@ -51,6 +55,7 @@ struct Param {
     // Setting an interpolation drops any handles I dragged on that key.
     bool setInterpolation(double time, int interpolation);
     bool setSpatial(double time, int spatial);
+    bool setRove(double time, bool rove);
     // A Bezier key's path handles (offsets from its value); the key becomes
     // Bezier if it wasn't.
     bool setSpatialHandles(double time, double in, double out);
@@ -73,6 +78,15 @@ struct Param {
 // files without them read the same as before.
 QJsonArray keyframeToJson(const Keyframe &key);
 bool keyframeFromJson(const QJsonArray &array, Keyframe &key);
+
+struct Effect;
+namespace effects {
+// Times the effect's roving keys so each run between two fixed keys moves
+// at an even speed: by the distance between key values, over every
+// parameter keyed at the same times (Position's x and y together). The
+// first and last keys never rove. True when a key moved.
+bool applyRove(Effect &effect);
+}
 
 struct Effect {
     QString type;

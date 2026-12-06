@@ -785,6 +785,9 @@ public:
     // `outHandle`) to (x, y) in sequence pixels: the key turns Bezier, its
     // other handle in line unless `broken`.
     Q_INVOKABLE bool moveMotionHandle(int id, double frame, bool outHandle, double x, double y, bool broken);
+    // Rove Across Time on the key at `frame` of each of `keys` (a pair's
+    // halves together), as one step; the first and last keys can't rove.
+    Q_INVOKABLE bool setKeyRove(int id, int index, const QStringList &keys, double frame, bool rove);
     // Ctrl-click on a keyframe: Linear becomes Auto Bezier, anything else Linear.
     Q_INVOKABLE bool toggleKeyLinear(int id, int index, const QVariantList &keys, double frame);
     // Remove Effects: every effect that isn't intrinsic, from each clip.

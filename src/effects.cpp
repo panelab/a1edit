@@ -238,6 +238,9 @@ bool Param::moveKey(double from, double to, double v)
     keys.removeAt(best);
     // Landing on another key replaces it.
     keys.removeIf([to](const Keyframe &k) { return std::abs(k.time - to) < 0.5; });
+    // A roving key moved in time is placed there by hand: it stops roving.
+    if (std::abs(to - from) >= 0.5)
+        key.rove = false;
     key.time = to;
     key.value = v;
     keys.append(key);
@@ -282,6 +285,88 @@ double Param::autoSpatialOut(int i) const
     return (next - prev) / 6;
 }
 
+bool Param::setRove(double time, bool rove)
+{
+    for (int i = 0; i < keys.size(); ++i)
+        if (std::abs(keys[i].time - time) < 0.5) {
+            // The first and last keys hold the run: they can't rove.
+            const bool can = i > 0 && i + 1 < keys.size();
+            keys[i].rove = rove && can;
+            return can || !rove;
+        }
+    return false;
+}
+
+namespace effects {
+bool applyRove(Effect &effect)
+{
+    // The parameters with a roving key, grouped by their key times.
+    QVector<QVector<Param *>> groups;
+    for (auto it = effect.params.begin(); it != effect.params.end(); ++it) {
+        const QVector<Keyframe> &keys = it->keys;
+        if (keys.size() < 3 || std::none_of(keys.begin(), keys.end(), [](const Keyframe &k) { return k.rove; }))
+            continue;
+        Param *param = &it.value();
+        bool placed = false;
+        for (QVector<Param *> &group : groups) {
+            const QVector<Keyframe> &other = group.first()->keys;
+            if (other.size() != keys.size())
+                continue;
+            bool same = true;
+            for (int i = 0; i < keys.size() && same; ++i)
+                same = std::abs(other[i].time - keys[i].time) < 1e-6;
+            if (same) {
+                group.append(param);
+                placed = true;
+                break;
+            }
+        }
+        if (!placed)
+            groups.append({param});
+    }
+    bool moved = false;
+    for (const QVector<Param *> &group : groups) {
+        const int n = int(group.first()->keys.size());
+        const auto roves = [&](int i) {
+            if (i == 0 || i == n - 1)
+                return false;
+            return std::any_of(group.begin(), group.end(), [i](const Param *p) { return p->keys[i].rove; });
+        };
+        int a = 0;
+        while (a < n - 1) {
+            int b = a + 1;
+            while (b < n - 1 && roves(b))
+                ++b;
+            if (b > a + 1) {
+                // Distance along the run, key to key, over the whole group.
+                QVector<double> along(b - a + 1, 0.0);
+                for (int i = a + 1; i <= b; ++i) {
+                    double d2 = 0;
+                    for (const Param *p : group) {
+                        const double d = p->keys[i].value - p->keys[i - 1].value;
+                        d2 += d * d;
+                    }
+                    along[i - a] = along[i - a - 1] + std::sqrt(d2);
+                }
+                const double total = along.last();
+                const double ta = group.first()->keys[a].time, tb = group.first()->keys[b].time;
+                for (int i = a + 1; i < b; ++i) {
+                    const double share = total > 1e-9 ? along[i - a] / total : double(i - a) / (b - a);
+                    const double t = ta + (tb - ta) * share;
+                    for (Param *p : group)
+                        if (std::abs(p->keys[i].time - t) > 1e-6) {
+                            p->keys[i].time = t;
+                            moved = true;
+                        }
+                }
+            }
+            a = b;
+        }
+    }
+    return moved;
+}
+}
+
 bool Param::setSpatialHandles(double time, double in, double out)
 {
     if (!std::isfinite(in) || !std::isfinite(out))
@@ -318,10 +403,12 @@ bool Param::setHandles(double time, double inSpeed, double inInfluence, double o
 QJsonArray keyframeToJson(const Keyframe &key)
 {
     QJsonArray array{key.time, key.value, key.interpolation};
-    if (key.inInfluence > 0 || key.outInfluence > 0 || key.spatial != 0)
+    if (key.inInfluence > 0 || key.outInfluence > 0 || key.spatial != 0 || key.rove)
         array << key.inSpeed << key.inInfluence << key.outSpeed << key.outInfluence << key.spatial;
-    if (key.spatial == 3)
+    if (key.spatial == 3 || key.rove)
         array << key.spatialIn << key.spatialOut;
+    if (key.rove)
+        array << 1;
     return array;
 }
 
@@ -343,6 +430,7 @@ bool keyframeFromJson(const QJsonArray &k, Keyframe &key)
             key.spatialIn = k.at(8).toDouble();
             key.spatialOut = k.at(9).toDouble();
         }
+        key.rove = k.size() >= 11 && k.at(10).toInt() == 1;
     }
     return true;
 }

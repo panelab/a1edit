@@ -2358,7 +2358,7 @@ Item {
                 if (p)
                     for (const k of p.keys)
                         if (!frames.some(f => Math.abs(f.frame - k.frame) < 0.5))
-                            frames.push({ frame: k.frame, interpolation: k.interpolation })
+                            frames.push({ frame: k.frame, interpolation: k.interpolation, rove: k.rove === true })
             return frames
         }
         readonly property bool onKey: keyFrames.some(k => Math.abs(k.frame - program.position) < 0.5)
@@ -2924,7 +2924,7 @@ Item {
                     // Premiere's shapes: a diamond for Linear, an hourglass for
                     // Bezier, Continuous Bezier and the eases, a circle for Auto
                     // Bezier, a half diamond and block for Hold. Blue when picked.
-                    readonly property string shape: ["kfLinear", "kfHold", "kfBezier", "kfBezier", "kfBezier", "kfAuto", "kfBezier"][keyItem.modelData.interpolation] || "kfLinear"
+                    readonly property string shape: keyItem.modelData.rove ? "kfRove" : ["kfLinear", "kfHold", "kfBezier", "kfBezier", "kfBezier", "kfAuto", "kfBezier"][keyItem.modelData.interpolation] || "kfLinear"
                     Icon {
                         anchors.centerIn: parent
                         name: keyItem.shape + "Edge"
@@ -3008,7 +3008,7 @@ Item {
                     readonly property var current: {
                         const p = propertyRow.params[0]
                         const k = p ? p.keys.find(k => Math.abs(k.frame - menu.frame) < 0.5) : null
-                        return k || ({ interpolation: -1, spatial: -1 })
+                        return k || ({ interpolation: -1, spatial: -1, rove: false })
                     }
                     // Both halves of the pair (and every picked key) as one step.
                     function setSpatial(kind) {
@@ -3045,6 +3045,22 @@ Item {
                         PMenuSeparator {}
                         PMenuItem { text: qsTr("Ease In"); checkable: true; checked: menu.current.interpolation === 3; onTriggered: menu.set(3) }
                         PMenuItem { text: qsTr("Ease Out"); checkable: true; checked: menu.current.interpolation === 4; onTriggered: menu.set(4) }
+                    }
+                    // Rove Across Time: the key's time follows from the keys
+                    // around it, for an even speed (not the first or last key).
+                    PMenuItem {
+                        objectName: "roveAcrossTime"
+                        text: qsTr("Rove Across Time")
+                        checkable: true
+                        checked: menu.current.rove === true
+                        enabled: {
+                            const p = propertyRow.params[0]
+                            if (!p || p.keys.length < 3)
+                                return false
+                            const i = p.keys.findIndex(k => Math.abs(k.frame - menu.frame) < 0.5)
+                            return i > 0 && i < p.keys.length - 1
+                        }
+                        onTriggered: timeline.setKeyRove(propertyRow.clipId, propertyRow.effectIndex, propertyRow.params.filter(p => !!p).map(p => p.key), menu.frame, !(menu.current.rove === true))
                     }
                     // Spatial interpolation: the shape of the motion path, for
                     // Position-like pairs.
