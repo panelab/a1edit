@@ -9,7 +9,7 @@ import A1Edit
 // when the playhead is inside them); click a note to jump there.
 Item {
     id: panel
-    readonly property color noteColor: "#f5a524"
+    readonly property color noteColor: Style.reviewNote
     readonly property var notes: reviewNotes.current
 
     function addFromField() {
@@ -119,7 +119,8 @@ Item {
                         }
                         Rectangle { width: 8; height: 8; radius: 4; color: row.modelData.resolved ? Style.textFaint : panel.noteColor }
                         Text {
-                            text: reviewNotes.timecode(row.modelData.frame) + (row.modelData.end >= 0 ? " to " + reviewNotes.timecode(row.modelData.end) : "")
+                            text: row.modelData.end >= 0 ? qsTr("%1 to %2").arg(reviewNotes.timecode(row.modelData.frame)).arg(reviewNotes.timecode(row.modelData.end))
+                                                      : reviewNotes.timecode(row.modelData.frame)
                             color: row.here ? Style.accent : Style.textDim
                             font.family: Style.font
                             font.pixelSize: Style.small

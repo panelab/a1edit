@@ -56,6 +56,7 @@ Rectangle {
         return v <= -range + 0.01 ? -96 : Math.round(v * 10) / 10
     }
 
+    readonly property bool wideLoudness: width >= 98
     readonly property var loudnessRows: [{ key: "M", name: "meterMomentary", unit: "LUFS" }, { key: "S", name: "meterShortTerm", unit: "LUFS" },
                                          { key: "I", name: "meterIntegrated", unit: "LUFS" }, { key: "TP", name: "meterTruePeak", unit: "dBTP" }]
     function db(level) { return level <= 0.000001 ? -999 : 20 * Math.log10(level) }
@@ -114,7 +115,7 @@ Rectangle {
 
     Item {
         id: area
-        anchors { fill: parent; topMargin: 12; bottomMargin: (meters.soloButtons ? 38 : 22) + (meters.showLoudness ? (meters.width >= 90 ? 48 : 26) : 0); leftMargin: 6 + meters.faderWidth + 3; rightMargin: 6 }
+        anchors { fill: parent; topMargin: 12; bottomMargin: (meters.soloButtons ? 38 : 22) + (meters.showLoudness ? (meters.wideLoudness ? 48 : 26) : 0); leftMargin: 6 + meters.faderWidth + 3; rightMargin: 6 }
 
         Repeater {
             model: {
@@ -158,7 +159,16 @@ Rectangle {
                         width: parent.width
                         height: 6
                         color: meters.clipped[bar.index] ? "#e5534b" : "#3a2222"
-                        MouseArea { anchors.fill: parent; anchors.margins: -2; onClicked: meters.resetIndicators() }
+                        // A 14 px target, and it says what a click does.
+                        MouseArea {
+                            id: clipMouse
+                            anchors.fill: parent
+                            anchors.topMargin: -4; anchors.bottomMargin: -4; anchors.leftMargin: -2; anchors.rightMargin: -2
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: meters.resetIndicators()
+                        }
+                        PTip { visible: clipMouse.containsMouse; text: qsTr("Click to reset peaks and clip indicators") }
                     }
                     Item {
                         anchors.bottom: parent.bottom
@@ -243,6 +253,11 @@ Rectangle {
             cursorShape: Qt.SizeVerCursor
             property real dragDb: 0
             property real grab: 0
+            // Shift: a tenth of the travel, for fine changes (the whole range
+            // was about half a dB per pixel).
+            property real fineFromY: 0
+            property real fineFromDb: 0
+            property bool jumped: false
             function apply(dbValue) {
                 dragDb = dbValue
                 if (Math.abs(dbValue - meters.masterDb) > 0.05)
@@ -254,12 +269,34 @@ Rectangle {
                 grab = Math.abs(event.y - 3 - thumbY) <= 6 ? event.y - 3 - thumbY : 0
                 dragDb = meters.masterDb
                 timeline.beginGesture()
+                jumped = grab === 0 && Math.abs(meters.faderDb(event.y - 3, fader.height) - meters.masterDb) > 0.05
                 apply(meters.faderDb(event.y - 3 - grab, fader.height))
+                fineFromY = event.y
+                fineFromDb = dragDb
             }
-            onPositionChanged: (event) => { if (pressed) apply(meters.faderDb(event.y - 3 - grab, fader.height)) }
+            onPositionChanged: (event) => {
+                if (!pressed)
+                    return
+                if (event.modifiers & Qt.ShiftModifier) {
+                    const full = meters.faderDb(event.y - 3 - grab, fader.height) - meters.faderDb(fineFromY - 3 - grab, fader.height)
+                    apply(fineFromDb + full / 10)
+                } else {
+                    fineFromY = event.y
+                    apply(meters.faderDb(event.y - 3 - grab, fader.height))
+                    fineFromDb = dragDb
+                }
+            }
             onReleased: timeline.endGesture()
             onCanceled: timeline.endGesture()
-            onDoubleClicked: timeline.setMasterVolume(0)
+            // A double-click off the thumb: the first press's jump is taken
+            // back, so 0 dB is one undo step and the thumb doesn't flash there.
+            onDoubleClicked: {
+                if (jumped)
+                    timeline.undo()
+                jumped = false
+                dragDb = 0
+                timeline.setMasterVolume(0)
+            }
             // Half a dB per wheel notch, scaled by how far it went; a sideways
             // swipe isn't a volume change.
             property real wheelRest: 0
@@ -289,7 +326,9 @@ Rectangle {
         visible: meters.showLoudness
         anchors { bottom: parent.bottom; bottomMargin: meters.soloButtons ? 36 : 18; left: parent.left; leftMargin: 4; right: parent.right; rightMargin: 4 }
         spacing: 0
-        readonly property bool wide: width >= 90
+        // The same test the space above is reserved by (they differed by
+        // the margins, so between 90 and 98 px the rows overlapped the bars).
+        readonly property bool wide: meters.wideLoudness
         // The rows are fixed and read their values themselves, so a new
         // reading updates two texts instead of rebuilding the rows.
         Repeater {
@@ -321,8 +360,11 @@ Rectangle {
     MouseArea {
         visible: meters.showLoudness
         anchors { bottom: parent.bottom; bottomMargin: meters.soloButtons ? 36 : 18; left: parent.left; right: parent.right }
-        height: meters.width >= 90 ? 46 : 24
+        height: meters.wideLoudness ? 46 : 24
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
         onClicked: program.resetLoudness()
+        PTip { visible: parent.containsMouse; text: qsTr("Click to reset the loudness readings") }
     }
     // A 5.1 Mix names its six bars where the solo buttons go (those solo
     // the stereo monitor feed, so they stand down).

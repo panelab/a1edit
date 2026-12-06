@@ -99,6 +99,7 @@ QtObject {
     readonly property color marker: "#57c46a"
     // Premiere's eight marker colors, in its order.
     readonly property var markerColors: ["#4fb54e", "#e0453b", "#b25cd6", "#f08a2c", "#e9d23a", "#f2f2f2", "#3e8ee0", "#3cc7d3"]
+    readonly property var markerColorNames: [qsTr("Green"), qsTr("Red"), qsTr("Purple"), qsTr("Orange"), qsTr("Yellow"), qsTr("White"), qsTr("Blue"), qsTr("Cyan")]
     function markerColor(index) { return markerColors[Math.max(0, Math.min(7, index || 0))] }
     readonly property color transition: "#d9b7e3"
     readonly property color danger: "#ef5a52"

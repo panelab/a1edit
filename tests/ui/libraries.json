@@ -72,7 +72,7 @@
   "note": "a library graphic goes onto the timeline"
  },
  {
-  "eval": "const row = Ui.transitionClipboard.all(win.contentItem, 'libraryList')[0]; const items = assetLibrary.items; Ui.transitionClipboard.dragFrom = (it => it.mapToItem(null, 120, it.height / 2))(row.itemAtIndex(row.model.findIndex(i => i.type === 'graphic'))); Ui.transitionClipboard.dragTo = timelinePanel.mapToItem(null, timelinePanel.width * 0.75, timelinePanel.height * 0.42); Ui.transitionClipboard.titleCount = () => { let n = 0; for (let id = 1; id < 500; ++id) { const c = timeline.clip(id); if (c && c.kind === 'title') ++n } return n }; Ui.transitionClipboard.n0 = Ui.transitionClipboard.titleCount()"
+  "eval": "const row = Ui.transitionClipboard.all(win.contentItem, 'libraryList')[0]; const items = assetLibrary.items; Ui.transitionClipboard.dragFrom = (it => it.mapToItem(null, 120, it.height / 2))(row.itemAtIndex(row.model.values.findIndex(i => i.type === 'graphic'))); Ui.transitionClipboard.dragTo = timelinePanel.mapToItem(null, timelinePanel.width * 0.75, timelinePanel.height * 0.42); Ui.transitionClipboard.titleCount = () => { let n = 0; for (let id = 1; id < 500; ++id) { const c = timeline.clip(id); if (c && c.kind === 'title') ++n } return n }; Ui.transitionClipboard.n0 = Ui.transitionClipboard.titleCount()"
  },
  {
   "press": "[Ui.transitionClipboard.dragFrom.x, Ui.transitionClipboard.dragFrom.y]",

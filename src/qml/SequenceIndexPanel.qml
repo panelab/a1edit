@@ -77,7 +77,10 @@ Rectangle {
         indexModel.refresh(query())
     }
     onVisibleChanged: if (visible && stale) refresh()
-    onSearchChanged: refresh()
+    // Typing searches once it pauses (each letter rebuilt, filtered and
+    // sorted every row in C++).
+    onSearchChanged: { if (search === "") { searchDelay.stop(); refresh() } else searchDelay.restart() } // cleared: at once
+    Timer { id: searchDelay; interval: 200; onTriggered: panel.refresh() }
     onFilterOfflineChanged: refresh()
     onFilterFlashChanged: refresh()
     onFilterTransitionsChanged: refresh()
@@ -369,8 +372,22 @@ Rectangle {
             boundsBehavior: Flickable.StopAtBounds
             flickableDirection: Flickable.AutoFlickIfNeeded
             contentWidth: panel.columns.reduce((sum, k) => sum + panel.columnDefs[k].width, 0)
-            // A C++ model: only the rows in view are made into text.
+            // A C++ model: only the rows in view are made into text, and the
+            // row items are reused as they scroll past.
             model: indexModel
+            reuseItems: true
+            // Up and Down walk the clips (the selected row), as Premiere's
+            // index does; Enter goes to it.
+            function stepSelection(by) {
+                const at = indexModel.indexOfId(panel.selectedId)
+                const next = Math.max(0, Math.min(indexModel.count - 1, at < 0 ? 0 : at + by))
+                if (next < 0 || next >= indexModel.count)
+                    return
+                panel.selectedId = indexModel.get(next).clipId
+                list.positionViewAtIndex(next, ListView.Contain)
+            }
+            Keys.onUpPressed: stepSelection(-1)
+            Keys.onDownPressed: stepSelection(1)
             ScrollBar.vertical: PScrollBar {}
             ScrollBar.horizontal: PScrollBar {}
             Keys.onReturnPressed: { const i = indexModel.indexOfId(panel.selectedId); if (i >= 0) panel.goTo(indexModel.get(i)) }

@@ -1,4 +1,5 @@
 import QtQuick
+import A1Edit
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
@@ -19,7 +20,9 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            model: Ui.events
+            // Keyed: a new message adds a row instead of rebuilding the list
+            // (it jumped back to the top while an older entry was read).
+            model: KeyedListModel { keyProperty: "id"; values: Ui.events }
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: PScrollBar {}
             delegate: Rectangle {
@@ -29,7 +32,8 @@ Item {
                 height: Math.max(24, message.implicitHeight + 8)
                 color: index % 2 ? Style.panelAlt : "transparent"
                 Text { id: stamp; x: 8; y: 4; text: modelData.time; color: Style.textFaint; font.pixelSize: Style.small; font.features: { "tnum": 1 } }
-                Text {
+                // Selectable, so a message can be copied.
+                TextEdit {
                     id: message
                     x: 70; y: 4
                     width: parent.width - 78
@@ -37,6 +41,10 @@ Item {
                     color: Style.text
                     font.pixelSize: Style.small
                     wrapMode: Text.WordWrap
+                    readOnly: true
+                    selectByMouse: true
+                    selectionColor: Style.selection
+                    textFormat: TextEdit.PlainText
                 }
             }
             Text {

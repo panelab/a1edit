@@ -41,7 +41,8 @@ ListView {
         height: 26
         color: index === timeline.historyIndex ? Qt.alpha(Style.accent, 0.25) : mouse.containsMouse ? Style.hover : "transparent"
         Text {
-            anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
+            anchors { left: parent.left; leftMargin: 12; right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+            elide: Text.ElideRight
             text: modelData.text
             color: index > timeline.historyIndex ? Style.textFaint : Style.text
             font.pixelSize: Style.body

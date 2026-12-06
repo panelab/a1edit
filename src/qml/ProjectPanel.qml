@@ -395,7 +395,7 @@ Item {
         if (keys.length === 0)
             return
         const extend = name.startsWith("extend")
-        const dir = extend ? name.substring(6).toLowerCase() : name
+        let dir = extend ? name.substring(6).toLowerCase() : name
         const cols = gridColumns()
         let at = keys.indexOf(cursorKey !== "" && keys.includes(cursorKey) ? cursorKey : (selected.length > 0 ? selected[selected.length - 1] : ""))
         if (listMode && (dir === "left" || dir === "right")) {
@@ -414,6 +414,29 @@ Item {
         if (at < 0)
             at = dir === "up" || dir === "left" || dir === "end" || dir === "pageup" ? keys.length : -1
         let next = at
+        // Freeform: the arrows go to the nearest tile that way on the
+        // canvas (by where tiles sit, not the sort order behind them).
+        if (freeformMode && at >= 0 && at < keys.length && ["up", "down", "left", "right"].includes(dir)) {
+            const from = canvas.placed[keys[at]]
+            if (from) {
+                let best = -1, bestScore = Infinity
+                for (let i = 0; i < keys.length; ++i) {
+                    const p = canvas.placed[keys[i]]
+                    if (!p || i === at)
+                        continue
+                    const dx = p.x - from.x, dy = p.y - from.y
+                    const ahead = dir === "right" ? dx : dir === "left" ? -dx : dir === "down" ? dy : -dy
+                    const side = dir === "left" || dir === "right" ? Math.abs(dy) : Math.abs(dx)
+                    if (ahead <= 0)
+                        continue
+                    const score = ahead + side * 2
+                    if (score < bestScore) { bestScore = score; best = i }
+                }
+                if (best >= 0)
+                    next = best
+                dir = "done"
+            }
+        }
         switch (dir) {
         case "up": next = at - cols; break
         case "down": next = at + cols; break
