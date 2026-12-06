@@ -79,13 +79,14 @@ Rectangle {
             visible: false
             y: 3
             height: parent.height - 6
-            color: Qt.rgba(1, 1, 1, 0.15)
-            border.color: Qt.rgba(1, 1, 1, 0.5)
+            color: Qt.alpha(Style.accent, 0.15)
+            border.color: Qt.alpha(Style.accent, 0.6)
         }
         Repeater {
             model: labelModel
             Rectangle {
                 id: label
+                HoverHandler { id: labelBodyHover }
                 function rename() { editor.text = label.modelData.name; editor.visible = true; editor.forceActiveFocus(); editor.selectAll() }
                 required property var modelData
                 objectName: "label_" + modelData.name
@@ -159,16 +160,24 @@ Rectangle {
                         const frames = Math.round(label.dragDx / track.ppf)
                         label.dragDx = 0
                         const m = label.modelData
-                        if (frames !== 0 && timeline.markerIndexAt(Math.max(0, m.frame + frames)) < 0)
-                            timeline.editMarker(m.frame, Math.max(0, m.frame + frames), m.duration, m.name, m.comment, m.color)
+                        const to = Math.max(0, m.frame + frames)
+                        if (frames !== 0 && timeline.markerIndexAt(to) < 0)
+                            timeline.editMarker(m.frame, to, m.duration, m.name, m.comment, m.color)
+                        else if (frames !== 0)
+                            Ui.toast(qsTr("A label is already at %1").arg(timeline.timecode(to))) // it snapped back: say why
                     }
                     onCanceled: label.dragDx = 0 // nothing left shifted to add to the next drag
                     onDoubleClicked: label.rename()
                 }
-                // The right edge: the label's length.
+                // The right edge: the label's length. 8 px, just outside the
+                // body (a point label's 8 px was mostly edge), there for a
+                // range label or once the label is hovered.
                 MouseArea {
-                    anchors.right: parent.right
-                    width: 5
+                    anchors.left: parent.right
+                    anchors.leftMargin: -2
+                    width: 8
+                    visible: label.modelData.duration > 0 || labelBodyHover.hovered || edgeHover.hovered
+                    HoverHandler { id: edgeHover }
                     height: parent.height
                     cursorShape: Qt.SizeHorCursor
                     property real pressX: 0

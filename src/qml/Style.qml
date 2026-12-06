@@ -139,6 +139,7 @@ QtObject {
     readonly property color waveTrace: light ? "#1d7a4c" : "#3fbf73"
     readonly property color waveText: light ? "#20402c" : "#cfe8d8"
     // Guides and rulers.
+    readonly property color reviewNote: "#f5a524"
     readonly property color guide: "#36c5f0"
     readonly property color guideAlign: "#4fd6f5"
     readonly property color rulerBack: light ? "#e0f0f0f0" : "#e01a1a1a"
