@@ -1,0 +1,16 @@
+[
+ {"wait": 1500},
+ {"eval": "timeline.selectAll(); const nest = timeline.nestSelection(); timeline.openSequence(nest); Ui.transitionClipboard = { nest: nest }; true"},
+ {"wait": 500},
+ {"eval": "Ui.selectionFollowsPlayhead = true; program.seek(40); true"},
+ {"wait": 300},
+ {"check": "timeline.activeSequence === Ui.transitionClipboard.nest && timeline.selection.includes(timeline.clipAt(0, 40))", "note": "inside a nested sequence the selection follows the playhead"},
+ {"eval": "Ui.transitionClipboard = { title: timeline.addTitle(500, 'up top', 60) }; timeline.clearSelection(); program.seek(520); true"},
+ {"wait": 300},
+ {"check": "timeline.clip(Ui.transitionClipboard.title).track !== timeline.videoTarget && timeline.selection.length === 1 && timeline.selection[0] === Ui.transitionClipboard.title", "note": "a clip on a track that isn't targeted is picked when no targeted track has one under the playhead"},
+ {"eval": "program.seek(700); true"},
+ {"wait": 300},
+ {"check": "timeline.selection.length === 0", "note": "and nothing stays picked in a gap"},
+ {"eval": "Ui.selectionFollowsPlayhead = false; true"},
+ {"quit": 0}
+]

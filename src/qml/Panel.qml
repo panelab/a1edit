@@ -29,10 +29,11 @@ Rectangle {
     Accessible.role: Accessible.Pane
     Accessible.name: titles[current] !== undefined ? String(titles[current]) : panelId
     color: Style.panel
-    radius: Style.radius
+    radius: Style.frameRadius
     border.width: 1
     border.color: Ui.activePanel === panelId ? Style.accent : Style.border
     clip: true
+    RoundCorners { borderColor: panel.border.color }
 
     HoverHandler {
         onHoveredChanged: if (hovered) Ui.hoveredPanel = panel.panelId
@@ -52,7 +53,7 @@ Rectangle {
                 id: tabs
                 model: panel.titles
                 Item {
-                    width: tabLabel.implicitWidth + 22 + (closeButton.visible ? 16 : 0)
+                    width: tabLabel.implicitWidth + 22 + (closeButton.visible ? 20 : 0)
                     height: parent.height
                     Text {
                         id: tabLabel
@@ -121,8 +122,12 @@ Rectangle {
                         anchors.right: parent.right
                         anchors.rightMargin: 4
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 16; height: 16
-                        icon: "close"; iconSize: 8
+                        // Big and bright enough to find and hit: the cross of the
+                        // tab in front in the text's color, the others dimmer
+                        // until the pointer is on them.
+                        width: 18; height: 18
+                        icon: "close"; iconSize: 11
+                        tint: index === panel.current ? Style.text : Style.textDim
                         onClicked: panel.tabClosed(index)
                     }
                 }

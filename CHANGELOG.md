@@ -8,6 +8,25 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Interface
 
+- GIFs (KLIPY) is a docked panel now, beside Stock Images and Stock
+  Audio (Window > GIFs, or File > Search GIFs), instead of a window of
+  its own; its search and choices stack when the panel is narrow.
+- A photo or GIF dragged out of Stock Images or GIFs is carried as a
+  small picture of its tile held by the middle; it used to be the
+  thumbnail at full size, covering what it was being dropped on.
+- Corners follow the system: on macOS panel frames are rounded to sit
+  inside the window's own curve (their contents no longer run into the
+  corner), and buttons and fields are a little rounder; Windows a
+  little; elsewhere the window manager's rounding as before.
+- The close cross on sequence tabs is larger and brighter.
+- Select All (Cmd/Ctrl+A) in Effect Controls picks every keyframe of the
+  clip shown; on the timeline with a band keyframe picked, every
+  keyframe of that band.
+- Selection Follows Playhead picks the topmost clip under the playhead
+  when no targeted track has one there (titles on V2/V3 of a nested
+  sequence were never picked).
+- A clip edge dragged well past the clip's other end trims nothing;
+  it used to leave a one-frame sliver a couple of pixels wide.
 - macOS: the row under the title bar is gone. With the menus in the
   system's menu bar it held only the mode tabs and a few buttons; those
   are now in the header of the rightmost top panel group with room for

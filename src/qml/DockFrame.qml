@@ -111,10 +111,11 @@ Item {
     width: frame.splitAcross ? frame.width - frame.splitExtent : frame.width
     height: frame.split && !frame.splitAcross ? frame.height - frame.splitExtent : frame.height
     color: Style.panel
-    radius: Style.radius
+    radius: Style.frameRadius
     border.width: 1
     border.color: Ui.activePanel === frame.currentId && frame.currentId !== "" ? Style.accent : Style.border
     clip: true
+    RoundCorners { borderColor: own.border.color }
 
     HoverHandler {
         onHoveredChanged: if (hovered && frame.currentId !== "") Ui.hoveredPanel = frame.currentId

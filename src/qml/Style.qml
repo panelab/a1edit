@@ -198,7 +198,14 @@ QtObject {
     readonly property int small: body - 1
     readonly property int body: Math.round((typeof prefs !== "undefined" ? prefs.appearanceFontSize : 11) * textScale)
     readonly property int title: body + 1
-    readonly property int radius: Math.min(3, theme.radius)
+    // Corners as the system draws them: macOS rounds its controls and (a
+    // lot more) its windows, Windows 11 a little; elsewhere the window
+    // manager's own rounding (Hyprland's) decides.
+    readonly property int radius: Qt.platform.os === "osx" || Qt.platform.os === "windows" ? 4 : Math.min(3, theme.radius)
+    // The frames panels sit in. On macOS they follow the window's own
+    // curve from 4 px inside it, so a frame in the window's corner isn't
+    // cut by it.
+    readonly property int frameRadius: Qt.platform.os === "osx" ? 10 : Qt.platform.os === "windows" ? 5 : radius
 
     // Premiere Pro 25's label colors, in its order.
     readonly property var builtInLabels: [

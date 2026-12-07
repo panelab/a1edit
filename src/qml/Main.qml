@@ -880,7 +880,7 @@ ApplicationWindow {
                   const to = Math.max(...clips.map(c => c.start + c.length))
                   timeline.duplicateClips(timeline.selection, to - from, 0)
               } },
-            { id: "edit.selectAll", label: qsTr("Select All"), category: qsTr("Edit"), keys: ["Ctrl+A"], run: () => timeline.selectAll() },
+            { id: "edit.selectAll", label: qsTr("Select All"), category: qsTr("Edit"), keys: ["Ctrl+A"], run: () => win.selectAllHere() },
             { id: "edit.selectMatching", label: qsTr("Select All Matching"), category: qsTr("Edit"), keys: [], enabled: () => timeline.selection.length > 0, run: () => timeline.selectAllMatching() },
             { id: "edit.deselectAll", label: qsTr("Deselect All"), category: qsTr("Edit"), keys: ["Ctrl+Shift+A"], run: () => timeline.clearSelection() },
             // ---- Menus, project panel and workspaces (see EditorOps.qml) ----
@@ -1730,6 +1730,7 @@ ApplicationWindow {
             { id: "window.audioMixer", label: qsTr("Audio Track Mixer"), category: qsTr("Window"), keys: ["Shift+6"], run: () => { Ui.showPanel("mixer"); Ui.focusPanelSearch("mixer") } },
             { id: "window.audioAnalysis", label: qsTr("Audio Analysis"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("audioAnalysis"); Ui.focusPanelSearch("audioAnalysis") } },
             { id: "window.stockAudio", label: qsTr("Stock Audio"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("stockAudio"); Ui.focusPanelSearch("stockAudio") } },
+            { id: "window.gifs", label: qsTr("GIFs"), category: qsTr("Window"), keys: [], run: () => gifSearch.open() },
             { id: "window.stockImages", label: qsTr("Stock Images"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("stockImages"); Ui.focusPanelSearch("stockImages") } },
             { id: "window.effects", label: qsTr("Effects"), category: qsTr("Window"), keys: ["Shift+7"], run: () => { Ui.showPanel("effects"); Ui.focusPanelSearch("effects") } },
             { id: "window.essentialGraphics", label: qsTr("Essential Graphics"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("graphics"); Ui.focusPanelSearch("graphics") } },
@@ -2292,6 +2293,41 @@ ApplicationWindow {
         enabled: Ui.selectionFollowsPlayhead
         // In a gap nothing is under the playhead, so nothing stays picked.
         function onPositionChanged() { if (!timeline.selectAtPlayhead(program.position)) timeline.clearSelection() }
+    }
+    // Select All where the work is, as in Premiere: every keyframe of the
+    // clip Effect Controls shows; on the timeline, with keyframes of a
+    // clip's band picked, every keyframe of those bands; else every clip.
+    function selectAllHere() {
+        if (Ui.activePanel === "effectControls") {
+            const ids = [effectControlsPanel.videoId, effectControlsPanel.audioId].filter((id, i, all) => id > 0 && all.indexOf(id) === i)
+            if (ids.length > 0) {
+                let keys = []
+                for (const id of ids)
+                    keys = keys.concat(effectControlsPanel.allKeyEntries(id))
+                Ui.selectedKeys = keys
+                return
+            }
+        }
+        const picked = Ui.selectedKeys.filter(k => k.band)
+        if (Ui.activePanel === "timeline" && picked.length > 0) {
+            const keys = [], seen = {}
+            for (const k of picked) {
+                const band = k.clipId + ":" + k.index + ":" + k.key
+                if (seen[band])
+                    continue
+                seen[band] = true
+                const fx = (timeline.clip(k.clipId).effects || []).find(e => e.index === k.index)
+                const param = fx ? (fx.params || []).find(p => p.key === k.key) : null
+                const all = param && param.keys ? param.keys : []
+                if (all.length === 0)
+                    keys.push(...picked.filter(o => o.clipId === k.clipId && o.index === k.index && o.key === k.key))
+                for (const one of all)
+                    keys.push({ clipId: k.clipId, index: k.index, key: k.key, frame: one.frame, band: true })
+            }
+            Ui.selectedKeys = keys
+            return
+        }
+        timeline.selectAll()
     }
     Connections {
         target: timeline
@@ -3219,6 +3255,7 @@ ApplicationWindow {
             Cmd { command: "window.audioAnalysis" }
             Cmd { command: "window.stockAudio" }
             Cmd { command: "window.stockImages" }
+            Cmd { command: "window.gifs" }
             Cmd { command: "window.audioClipEffectEditor" }
             Cmd { command: "window.clipMixer" }
             Cmd { command: "window.program" }
@@ -3485,6 +3522,7 @@ ApplicationWindow {
         AudioAnalysisPanel { id: audioAnalysisPanel }
         StockAudioPanel { id: stockAudioPanel }
         StockImagesPanel { id: stockImagesPanel }
+        GifsPanel { id: gifSearch }
         Component {
             id: binPanelComponent
             ProjectPanel {}
@@ -3500,7 +3538,7 @@ ApplicationWindow {
                               timecode: timecodePanel, properties: propertiesPanel, templates: templatesPanel, colorManagement: colorManagementPanel, motion: motionPanel,
                               imageEditor: imageEditorPanel, production: productionPanel, teamProject: teamPanel, review: reviewPanel,
                               libraries: librariesPanel, audioAnalysis: audioAnalysisPanel, search: searchPanel,
-                              stockAudio: stockAudioPanel, stockImages: stockImagesPanel,
+                              stockAudio: stockAudioPanel, stockImages: stockImagesPanel, gifs: gifSearch,
                               sequenceIndex: sequenceIndexPanel, clipGrid: clipGridPanel }
             // Bin tabs and windows saved in the layout come back with it.
             win.restoreBinPanels()
@@ -4260,7 +4298,6 @@ ApplicationWindow {
     OfflineFileDialog { id: offlineFileDialog }
     VideoOutputWindow { id: videoOutput; monitor: programPanel }
     TrackFxEditor { id: trackFxEditor; transientParent: win }
-    GifSearchWindow { id: gifSearch; transientParent: win }
     Connections {
         target: session
         function onSourceChanged() {
