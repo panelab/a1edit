@@ -339,7 +339,10 @@ void Player::setScene(const SequenceSet &scene)
         m_trackLevelsStale = true;
         emit levelsChanged(); // the Audio Meters show six bars or two
     }
-    if (m_position > m_state.duration())
+    // Running on (a take recording past the end), the playhead stays where
+    // it is when a line lands: pulled back to the end, the next line began
+    // there and the clock stalled.
+    if (!m_runOn && m_position > m_state.duration())
         seek(m_state.duration());
     if (m_playing && m_feed && m_audioLive) {
         armLoop();
