@@ -198,11 +198,38 @@ QImage frameToWorking(const VideoFrame &frame, QSize maxSize, int working, const
     return premultiplied(std::move(image), frame.format != VideoFrame::RGBA);
 }
 
-QImage sdrToWorking(const QImage &sdr, int working)
+QImage sdrToWorking(const QImage &sdr, int working, bool keep)
 {
+    // Titles, captions and graphics are the same cached QImage frame after
+    // frame: the lifted copy is kept (per thread, the last few, by cache
+    // key, working space and graphics white) instead of converting the
+    // whole picture to 16 bits and lifting it every frame.
+    struct Entry { qint64 key; int working; float white; QImage lifted; };
+    thread_local QList<Entry> recent;
+    const float white = graphicsWhite();
+    const qint64 key = sdr.cacheKey();
+    for (qsizetype i = 0; keep && i < recent.size(); ++i)
+        if (recent[i].key == key && recent[i].working == working && recent[i].white == white) {
+            if (i > 0)
+                recent.move(i, 0);
+            return recent.first().lifted;
+        }
     QImage image = sdr.convertToFormat(QImage::Format_RGBA64);
-    hdr::sdrImageToHdr(image.bits(), qsizetype(image.width()) * image.height(), working, graphicsWhite());
-    return premultiplied(std::move(image));
+    hdr::sdrImageToHdr(image.bits(), qsizetype(image.width()) * image.height(), working, white);
+    QImage lifted = premultiplied(std::move(image));
+    if (!keep)
+        return lifted;
+    // Up to 64 MB a thread (four 1080p pictures at 16 bits).
+    recent.prepend({key, working, white, lifted});
+    qint64 bytes = 0;
+    for (qsizetype i = 0; i < recent.size(); ++i) {
+        bytes += recent[i].lifted.sizeInBytes();
+        if (i > 0 && bytes > (64LL << 20)) {
+            recent.resize(i);
+            break;
+        }
+    }
+    return lifted;
 }
 
 QColor colorToWorking(const QColor &sdr, int working)

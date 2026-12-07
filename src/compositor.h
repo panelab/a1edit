@@ -406,7 +406,7 @@ private:
     // Auto Align asks (`boxed`).
     // `effects` (shared data) and `timeKey` let a graphic whose layers are
     // the same objects skip building `key` (JSON of every layer) per frame.
-    struct TitleCache { QString key; QImage image; QSizeF size; QRectF box; bool boxed = false; QVector<Effect> effects; double scale = 0; QString timeKey; };
+    struct TitleCache { QString key; QImage image; QSizeF size; QRectF box; bool boxed = false; QVector<Effect> effects; double scale = 0; QString timeKey; quint64 used = 0; };
     std::unordered_map<qint64, TitleCache> m_titles;
     // The Sequence Style's styled copy of a set, reused while the set is the
     // very same (it copied and detached the clip list on every frame).

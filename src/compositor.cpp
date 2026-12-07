@@ -424,21 +424,25 @@ AudioDecoder *Compositor::audio(qint64 key, const QString &path, int channels, b
 
 void Compositor::trim(quint64 keepAfter)
 {
+    // The least recently used first, in one sorted pass (a scan per
+    // eviction before), and only what wasn't used since keepAfter.
     auto prune = [keepAfter](auto &map, size_t limit) {
-        while (map.size() > limit) {
-            auto oldest = map.end();
-            for (auto it = map.begin(); it != map.end(); ++it)
-                if (it->second.used < keepAfter && (oldest == map.end() || it->second.used < oldest->second.used))
-                    oldest = it;
-            if (oldest == map.end())
-                break;
-            map.erase(oldest);
-        }
+        if (map.size() <= limit)
+            return;
+        std::vector<std::pair<quint64, qint64>> idle;
+        for (const auto &[key, entry] : map)
+            if (entry.used < keepAfter)
+                idle.push_back({entry.used, key});
+        const size_t excess = std::min(idle.size(), map.size() - limit);
+        std::partial_sort(idle.begin(), idle.begin() + excess, idle.end());
+        for (size_t i = 0; i < excess; ++i)
+            map.erase(idle[i].second);
     };
     prune(m_video, size_t(qMax(2, m_options.maxDecoders)));
     prune(m_audio, size_t(qMax(4, m_options.maxDecoders * 2)));
-    while (m_titles.size() > 64)
-        m_titles.erase(m_titles.begin());
+    // Titles too: the oldest drawn go, not whichever hashes first (a long
+    // title-heavy sequence re-rendered graphics still on screen).
+    prune(m_titles, 64);
     // Echo frames of clips that weren't drawn lately.
     for (auto it = m_echoFrames.begin(); it != m_echoFrames.end();)
         it = it->second.used < keepAfter ? m_echoFrames.erase(it) : std::next(it);
@@ -2395,6 +2399,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                     }
                 }
                 graphic = &m_titles[key];
+                graphic->used = m_tick;
                 layer.kind = Layer::Image;
                 layer.size = QSizeF(W, H) * motionScale;
                 layer.center += rollOffset(clip, frame - clip.start, time, QSizeF(W, H)) * motionScale;
@@ -4732,7 +4737,7 @@ QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
         if (layer.kind == Layer::Frame && layer.frame)
             source = hdrsoft::frameToWorking(*layer.frame, pixels, working, layer.toneMap);
         else if (layer.kind == Layer::Image && !layer.image.isNull())
-            source = hdrsoft::sdrToWorking(layer.image, working);
+            source = hdrsoft::sdrToWorking(layer.image, working, true);
         else if (layer.kind == Layer::Nested && layer.nested) {
             FrameLayers nested = *layer.nested;
             nested.working = working;

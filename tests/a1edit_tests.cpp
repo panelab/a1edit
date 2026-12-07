@@ -1294,6 +1294,81 @@ private slots:
         QCOMPARE(timeline.clipParts(987654, 5, all).value("count").toInt(), 0);
     }
 
+    // Graded clips across frames (audit A, compositor.cpp:2586/2603/2640,
+    // re-checked): a still grade hands out the very same baked table every
+    // frame, an edit or a keyframe gets a new one. A1EDIT_GPU_BENCH=1
+    // prints layers()' time per frame, with and without input LUTs.
+    void gradedClipsAcrossFrames()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        for (int t = 0; t < 8; ++t)
+            state.addTrack(true);
+        QList<int> ids;
+        for (int t = 0; t < state.tracks.size() && ids.size() < 8; ++t) {
+            if (!state.tracks[t].video)
+                continue;
+            const int id = state.placeSynthetic("bars", 0, t, -1, 30).value(0);
+            QVERIFY(id > 0);
+            QVERIFY(state.addEffect(id, "lumetri"));
+            Effect &e = state.find(id)->effects.last();
+            e.params["exposure"] = Param{0.4, {}};
+            e.params["fadedFilm"] = Param{20.0 + ids.size(), {}};
+            e.params["vibrance"] = Param{15, {}};
+            ids << id;
+        }
+        Compositor compositor(RenderOptions{false});
+        auto lutsAt = [&](qint64 frame) {
+            QVector<const ColorLut *> luts;
+            for (const Layer &l : compositor.layers(state, frame, 0.5).layers)
+                if (l.color.lut)
+                    luts << l.color.lut.get();
+            return luts;
+        };
+        const QVector<const ColorLut *> first = lutsAt(2);
+        QVERIFY2(first.size() == 8, qPrintable(QString::number(first.size())));
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < 200; ++i)
+            QCOMPARE(lutsAt(2 + i % 6), first); // a static grade: the same tables at any frame
+        const double perFrameMs = timer.nsecsElapsed() / 200e6;
+        if (qEnvironmentVariableIsSet("A1EDIT_GPU_BENCH"))
+            qInfo("layers() with 8 graded clips (Lumetri): %.3f ms a frame", perFrameMs);
+        // With an input LUT (a .cube file each clip's grade reads).
+        {
+            const QString cube = m_media.filePath("memo-input.cube");
+            QFile file(cube);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+            file.write("LUT_3D_SIZE 2\n");
+            for (int b = 0; b < 2; ++b)
+                for (int g = 0; g < 2; ++g)
+                    for (int r = 0; r < 2; ++r)
+                        file.write(QByteArray::number(r * 0.9) + " " + QByteArray::number(g * 0.95) + " " + QByteArray::number(b) + "\n");
+            file.close();
+            TimelineState withLut = state;
+            for (const int id : ids)
+                withLut.find(id)->effects.last().strings["inputLut"] = cube;
+            const auto lutLayers = [&](qint64 frame) { return compositor.layers(withLut, frame, 0.5).layers.size(); };
+            QCOMPARE(lutLayers(2), qsizetype(8));
+            timer.restart();
+            for (int i = 0; i < 200; ++i)
+                lutLayers(2 + i % 6);
+            if (qEnvironmentVariableIsSet("A1EDIT_GPU_BENCH"))
+                qInfo("layers() with 8 graded clips, each with an input LUT: %.3f ms a frame", timer.nsecsElapsed() / 200e6);
+        }
+        // An edit grades again (the clip's effects are new data); the
+        // other clips keep theirs.
+        state.find(ids[0])->effects.last().params["fadedFilm"] = Param{60, {}};
+        const QVector<const ColorLut *> edited = lutsAt(2);
+        QCOMPARE(edited.size(), 8);
+        QVERIFY(edited.count(first[0]) == 0 && edited.count(first[2]) == 1);
+        // A keyframed grade follows the time.
+        Param moving;
+        moving.keys = {Keyframe{0, 0}, Keyframe{20, 60}};
+        moving.value = 0;
+        state.find(ids[1])->effects.last().params["fadedFilm"] = moving;
+        QVERIFY(lutsAt(1) != lutsAt(10));
+    }
+
     void fitAndFillFrame()
     {
         if (m_colors.isEmpty())
@@ -14103,6 +14178,44 @@ private slots:
         qInfo("software 1080p graded frame: SDR %.1f ms, HDR (16-bit working space, tone-mapped) %.1f ms", sdrMs, hdrMs);
     }
 
+    // Software HDR (audit A, hdrsoft.cpp:188): a title shown frame after
+    // frame in an HDR sequence is lifted into the working space once, not
+    // converted to 16 bits and lifted every frame; a changed picture or
+    // graphics white lifts again. A1EDIT_GPU_BENCH=1 prints the times.
+    void hdrOverlayLiftKept()
+    {
+        QImage title(1920, 1080, QImage::Format_ARGB32_Premultiplied);
+        title.fill(Qt::transparent);
+        {
+            QPainter p(&title);
+            p.fillRect(QRect(200, 800, 1520, 160), QColor(255, 255, 255, 220));
+        }
+        const QImage plain = hdrsoft::sdrToWorking(title, VideoFrame::Pq);
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < 20; ++i)
+            hdrsoft::sdrToWorking(title, VideoFrame::Pq);
+        const double everyMs = timer.nsecsElapsed() / 20e6;
+        const QImage first = hdrsoft::sdrToWorking(title, VideoFrame::Pq, true);
+        QCOMPARE(first, plain);
+        timer.restart();
+        for (int i = 0; i < 20; ++i)
+            QCOMPARE(hdrsoft::sdrToWorking(title, VideoFrame::Pq, true).cacheKey(), first.cacheKey());
+        const double keptMs = timer.nsecsElapsed() / 20e6;
+        if (qEnvironmentVariableIsSet("A1EDIT_GPU_BENCH"))
+            qInfo("1080p title lifted to PQ: %.2f ms each time, %.4f ms kept", everyMs, keptMs);
+        // Another space, another picture, another graphics white: lifted anew.
+        QVERIFY(hdrsoft::sdrToWorking(title, VideoFrame::Hlg, true).cacheKey() != first.cacheKey());
+        QImage edited = title;
+        edited.setPixel(0, 0, qRgba(255, 0, 0, 255));
+        QVERIFY(hdrsoft::sdrToWorking(edited, VideoFrame::Pq, true).pixel(0, 0) != first.pixel(0, 0));
+        const float white = colorpipe::options().hdrWhite;
+        colorpipe::options().hdrWhite = white + 100;
+        const QImage brighter = hdrsoft::sdrToWorking(title, VideoFrame::Pq, true);
+        colorpipe::options().hdrWhite = white;
+        QVERIFY(brighter.pixelColor(400, 850).rgba64() != first.pixelColor(400, 850).rgba64());
+    }
+
     void hdrOutputWindow()
     {
         // A1 146: Transmit's HDR window. HDR10 is PQ: an SDR sequence
@@ -23559,6 +23672,51 @@ private slots:
         QVERIFY(white > 200 && dark > 100);
     }
 
+    // Image editor on a big still (audit A, imageedit.cpp:586/651/405):
+    // open() decodes on a worker, the live preview renders from a proxy,
+    // and a step after heal strokes doesn't heal again; export is still
+    // full size. A1EDIT_GPU_BENCH=1 prints the times.
+    void imageEditBigStill()
+    {
+        const QString still = m_media.filePath("big-still.png");
+        if (!QFileInfo::exists(still)) {
+            QImage picture(6000, 4000, QImage::Format_RGB32);
+            for (int y = 0; y < picture.height(); ++y) {
+                QRgb *line = reinterpret_cast<QRgb *>(picture.scanLine(y));
+                for (int x = 0; x < picture.width(); ++x)
+                    line[x] = qRgb((x * 255) / 6000, (y * 255) / 4000, ((x ^ y) & 63) * 3);
+            }
+            QVERIFY(picture.save(still, "PNG", 10));
+        }
+        MediaPool pool;
+        pool.load({still}, {});
+        Player program;
+        imageedit::Editor editor(&pool, &program);
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(editor.open(still));
+        const double openMs = timer.nsecsElapsed() / 1e6;
+        editor.finish();
+        QCOMPARE(editor.sourceSize(), QSize(6000, 4000));
+        editor.addStroke("heal", {QVariantMap{{"x", 0.5}, {"y", 0.5}}, QVariantMap{{"x", 0.52}, {"y", 0.51}}}, 0.02);
+        editor.finish();
+        timer.restart();
+        for (int i = 1; i <= 3; ++i) {
+            editor.setAdjust("exposure", i * 10);
+            editor.finish();
+        }
+        const double stepMs = timer.nsecsElapsed() / 3e6;
+        QCOMPARE(editor.resultSize(), QSize(6000, 4000));
+        const QString out = m_media.filePath("big-still-out.png");
+        timer.restart();
+        QVERIFY2(editor.exportTo(out, "png", 80), qPrintable(editor.status()));
+        const double exportMs = timer.nsecsElapsed() / 1e6;
+        QCOMPARE(QImageReader(out).size(), QSize(6000, 4000));
+        if (qEnvironmentVariableIsSet("A1EDIT_GPU_BENCH"))
+            qInfo("24 MP still: open() on the GUI thread %.1f ms; an adjustment after a heal %.1f ms; export %.0f ms", openMs, stepMs,
+                  exportMs);
+    }
+
     void imageEditOnTheTimeline()
     {
         Compositor::setCacheDirectory(m_media.filePath("imageeditcache"));
@@ -24635,6 +24793,54 @@ private slots:
         QVERIFY(state.addEffect(id, "behaviorSlide"));
         state.find(id)->item.insert(motionblur::switchKey(), true);
         QVERIFY(!compositor.layers(state, 3, 1.0).layers.first().motionSamples.isEmpty());
+    }
+
+    // Expressions (audit A, expressions.cpp:367/405): a plain expression is
+    // compiled once and gives what eval gave; scripts with statements keep
+    // eval's last-statement value and their own scope; params without a
+    // modifier skip the expression machinery. A1EDIT_GPU_BENCH=1 prints
+    // the per-evaluation times.
+    void expressionsCompiledOnce()
+    {
+        QString error;
+        QCOMPARE(expressions::evaluate("value + 10 // a note", 5, 0, 10, 1, &error), 15.0);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(expressions::evaluate("var k = 3; value * k", 5, 0, 10, 1, &error), 15.0);
+        QCOMPARE(expressions::evaluate("{ 7 }", 5, 0, 10, 1, &error), 7.0); // a block to eval, not an object
+        QCOMPARE(expressions::evaluate("if (value > 2) { 1 } else { 2 }", 5, 0, 10, 1, &error), 1.0);
+        // A script's var stays inside it.
+        expressions::evaluate("var leaked = 4; leaked", 5, 0, 10, 1, &error);
+        error.clear();
+        expressions::evaluate("leaked + 1", 5, 0, 10, 1, &error);
+        QVERIFY(!error.isEmpty());
+        // The same compiled expression sees each call's value and time.
+        const QString moving = QStringLiteral("value + time * 10");
+        QCOMPARE(expressions::evaluate(moving, 1, 0, 10, 1, &error), 1.0);
+        QCOMPARE(expressions::evaluate(moving, 2, 20, 10, 1, &error), 22.0); // frame 20 at 10 fps: two seconds
+        error.clear();
+        QCOMPARE(expressions::evaluate("value +", 5, 0, 10, 1, &error), 5.0); // a syntax error says so
+        QVERIFY(!error.isEmpty());
+        QElapsedTimer timer;
+        timer.start();
+        double sum = 0;
+        for (int i = 0; i < 2000; ++i)
+            sum += expressions::evaluate("value + Math.sin(time * 3) * 20", 1, i, 30, 1);
+        const double perEvalUs = timer.nsecsElapsed() / 2000e3;
+        QVERIFY(std::isfinite(sum));
+        // An effect with an expression on one param: the others return
+        // their own value.
+        Effect motion = effects::make("motion");
+        motion.strings[expressions::expressionKey("x")] = QStringLiteral("value + 1");
+        motion.strings[expressions::fpsKey()] = 30.0;
+        QCOMPARE(expressions::apply(motion, "x", nullptr, 4, 0), 5.0);
+        timer.restart();
+        double other = 0;
+        for (int i = 0; i < 20000; ++i)
+            other += expressions::apply(motion, "rotation", nullptr, 2, i);
+        const double perPlainNs = timer.nsecsElapsed() / 20000.0;
+        QCOMPARE(other, 40000.0);
+        if (qEnvironmentVariableIsSet("A1EDIT_GPU_BENCH"))
+            qInfo("expression evaluation %.2f us; a param without one on an effect with one %.1f ns", perEvalUs, perPlainNs);
     }
 
     void loopWiggleAndExpressionsOnAnyProperty()
