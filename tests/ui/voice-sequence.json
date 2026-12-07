@@ -1,0 +1,112 @@
+[
+ {
+  "wait": 800
+ },
+ {
+  "eval": "win.showHome = false; voiceOver.fakeInput = true; prefs.set('voiceOverPrerollOn', false); prefs.set('voiceOverPostrollOn', false); prefs.set('voiceOverCountdown', false); Ui.run('window.voiceEditor'); true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "Ui.voiceActive && timeline.tracks.filter(t => !t.video).length === 3 && voiceOver.armedTrack >= 0 && program.runOn",
+  "note": "Window > Voice Editor opens an audio-only Voice sequence, first track armed, playback running on"
+ },
+ {
+  "eval": "Ui.transitionClipboard = { a: voiceOver.armedTrack }; program.seek(0); win.runShortcut('voiceOver.recordLine', 'Alt+R')"
+ },
+ {
+  "wait": 1000
+ },
+ {
+  "check": "voiceOver.recording && program.playing && voiceOver.fileFrame === 0",
+  "note": "Alt+R records at the playhead and plays on, though the sequence is empty"
+ },
+ {
+  "eval": "Ui.transitionClipboard.line2 = Math.round(program.position); win.runShortcut('voiceOver.recordLine', 'Alt+R')"
+ },
+ {
+  "check": "voiceOver.recording && Math.abs(voiceOver.fileFrame - Ui.transitionClipboard.line2) <= 1",
+  "note": "Alt+R again keeps line 1 and goes straight into line 2"
+ },
+ {
+  "wait": 1000
+ },
+ {
+  "check": "program.playing && program.position > Ui.transitionClipboard.line2 + 10",
+  "note": "the playhead keeps moving after line 1 lands (it was pulled back to the end and stalled)"
+ },
+ {
+  "eval": "Ui.transitionClipboard.redoAt = voiceOver.fileFrame; win.runShortcut('edit.clear', 'Backspace')"
+ },
+ {
+  "check": "voiceOver.recording && voiceOver.fileFrame === Ui.transitionClipboard.redoAt && Math.abs(program.position - Ui.transitionClipboard.redoAt) <= 2",
+  "note": "Backspace records line 2 again from its start"
+ },
+ {
+  "wait": 700
+ },
+ {
+  "eval": "win.runShortcut('edit.clear', 'Return')"
+ },
+ {
+  "wait": 1500
+ },
+ {
+  "check": "!voiceOver.recording && !program.playing",
+  "note": "Return stops, keeping the line"
+ },
+ {
+  "check": "(t => { const ia = timeline.clipAt(t.a, 1), ib = timeline.clipAt(t.a, t.redoAt + 1); const a = timeline.clip(ia), b = timeline.clip(ib); t.ids = [ia, ib]; return a.start === 0 && b.start === t.redoAt && ia !== ib && Math.abs(a.start + a.length - b.start) <= 1 })(Ui.transitionClipboard)",
+  "note": "two lines, two clips end to end"
+ },
+ {
+  "eval": "Ui.transitionClipboard.end = Math.round(program.position); win.runShortcut('voiceOver.recordLine', 'Alt+R')"
+ },
+ {
+  "wait": 800
+ },
+ {
+  "eval": "Ui.transitionClipboard.from = voiceOver.fileFrame; win.runShortcut('edit.clear', 'Escape')"
+ },
+ {
+  "wait": 1200
+ },
+ {
+  "check": "(t => !voiceOver.recording && !program.playing && timeline.clipAt(t.a, t.from + 5) === 0 && program.position === t.from)(Ui.transitionClipboard)",
+  "note": "Escape stops and throws the line away"
+ },
+ {
+  "eval": "timeline.clearSelection(); Ui.transitionClipboard.ids.forEach(id => timeline.select(id, true)); Ui.commandEnabled('clip.mergeClips') && (Ui.run('clip.mergeClips'), true)"
+ },
+ {
+  "wait": 2000
+ },
+ {
+  "check": "(t => { const id = timeline.clipAt(t.a, 5); return t.ids.indexOf(id) < 0 && timeline.clip(id).path.indexOf('Merged') >= 0 && timeline.clipAt(t.a, t.redoAt + 5) === id })(Ui.transitionClipboard)",
+  "note": "Merge Clips joins the two lines into one clip"
+ },
+ {
+  "eval": "timeline.clearSelection(); timeline.select(timeline.clipAt(Ui.transitionClipboard.a, 5), false); Ui.run('edit.clear')"
+ },
+ {
+  "check": "timeline.clipAt(Ui.transitionClipboard.a, 5) === 0",
+  "note": "Delete removes the selected clip"
+ },
+ {
+  "eval": "program.seek(0); program.play(); true"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "program.playing && program.position > 0",
+  "note": "Play works on the empty Voice sequence"
+ },
+ {
+  "eval": "program.pause(); voiceOver.armedTrack = -1; voiceOver.fakeInput = false"
+ },
+ {
+  "quit": 0
+ }
+]

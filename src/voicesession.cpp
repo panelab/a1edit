@@ -10,85 +10,31 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QJsonDocument>
-#include <QSaveFile>
 #include <QThreadPool>
 #include <algorithm>
 #include <cmath>
 #include <memory>
 
-VoiceSession::VoiceSession(Timeline *voice, Timeline *sequence, MediaPool *pool, QObject *parent)
-    : QObject(parent), m_voice(voice), m_sequence(sequence), m_pool(pool)
+VoiceSession::VoiceSession(Timeline *timeline, MediaPool *pool, QObject *parent)
+    : QObject(parent), m_timeline(timeline), m_pool(pool)
 {
-    // Saved a moment after the last edit, not on every step of a drag.
-    m_saveSoon.setSingleShot(true);
-    m_saveSoon.setInterval(400);
-    connect(&m_saveSoon, &QTimer::timeout, this, &VoiceSession::save);
-    connect(voice, &Timeline::stateChanged, this, [this] {
-        if (!m_loading && !m_file.isEmpty())
-            m_saveSoon.start();
-    });
 }
 
-VoiceSession::~VoiceSession()
+int VoiceSession::bin()
 {
-    if (m_saveSoon.isActive())
-        save();
-}
-
-void VoiceSession::open(const QString &file)
-{
-    if (file == m_file)
-        return;
-    if (m_saveSoon.isActive()) {
-        m_saveSoon.stop();
-        save();
+    const QString name = tr("Voice");
+    for (const QVariant &b : m_pool->bins()) {
+        const QVariantMap m = b.toMap();
+        if (m.value("parent").toInt() == 0 && m.value("name").toString() == name)
+            return m.value("id").toInt();
     }
-    TimelineState state;
-    bool loaded = false;
-    QFile in(file);
-    if (in.open(QIODevice::ReadOnly)) {
-        const QJsonDocument doc = QJsonDocument::fromJson(in.readAll());
-        QString error;
-        if (doc.isObject()) {
-            state = TimelineState::fromJson(doc.object(), &error);
-            loaded = error.isEmpty();
-        }
-    }
-    if (!loaded) {
-        state = TimelineState::makeDefault(0, 3);
-    }
-    state.fpsNum = Fps;
-    state.fpsDen = 1;
-    state.settings.audioRate = Rate;
-    m_loading = true;
-    m_voice->reset(state);
-    m_loading = false;
-    m_file = file;
-    emit fileChanged();
-}
-
-void VoiceSession::save()
-{
-    if (m_file.isEmpty() || !m_voice)
-        return;
-    const QByteArray json = QJsonDocument(m_voice->state().toJson()).toJson(QJsonDocument::Compact);
-    const QString path = m_file;
-    // A few kilobytes; written off the GUI thread all the same.
-    QThreadPool::globalInstance()->start([json, path] {
-        QDir().mkpath(QFileInfo(path).absolutePath());
-        QSaveFile out(path);
-        if (out.open(QIODevice::WriteOnly)) {
-            out.write(json);
-            out.commit();
-        }
-    });
+    return qMax(0, m_pool->newBin(name, 0));
 }
 
 bool VoiceSession::collect(const QVariantList &ids, QVector<Part> &parts, qint64 &length, qint64 &first, int &track,
                            int &channels) const
 {
-    const TimelineState &state = m_voice->state();
+    const TimelineState &state = m_timeline->state();
     const double samplesPerFrame = double(Rate) * state.fpsDen / state.fpsNum;
     QVector<const Clip *> clips;
     for (const QVariant &id : ids)
@@ -100,8 +46,10 @@ bool VoiceSession::collect(const QVariantList &ids, QVector<Part> &parts, qint64
     track = clips.front()->track;
     qint64 end = 0;
     for (const Clip *c : clips) {
-        first = std::min(first, c->start);
-        track = std::min(track, c->track);
+        if (c->start < first) {
+            first = c->start;
+            track = c->track; // the earliest clip's track
+        }
         end = std::max(end, c->start + c->duration);
     }
     channels = 1;
@@ -199,7 +147,7 @@ bool VoiceSession::render(const QVector<Part> &parts, qint64 length, int channel
 bool VoiceSession::renderLater(const QVariantList &ids, const QString &folder, const QString &name,
                                std::function<void(const QString &, qint64, int)> done)
 {
-    if (m_busy || !m_voice)
+    if (m_busy || !m_timeline)
         return false;
     QVector<Part> parts;
     qint64 length = 0, first = 0;
@@ -240,31 +188,21 @@ bool VoiceSession::mergeClips(const QVariantList &ids, const QString &folder)
     if (ids.size() < 2)
         return false;
     return renderLater(ids, folder, tr("Merged"), [this, ids](const QString &path, qint64 first, int track) {
-        m_pool->addLater(path, 0, [this, ids, path, first, track](bool ok) {
-            if (!ok || !m_voice)
+        m_pool->addLater(path, bin(), [this, ids, path, first, track](bool ok) {
+            if (!ok || !m_timeline)
                 return;
             // Still there (an edit during the render can have removed some).
             QVariantList present;
             for (const QVariant &id : ids)
-                if (m_voice->state().find(id.toInt()))
+                if (m_timeline->state().find(id.toInt()))
                     present.append(id);
-            m_voice->beginGesture();
-            m_voice->clearSelection();
+            m_timeline->beginGesture();
+            m_timeline->clearSelection();
             for (const QVariant &id : present)
-                m_voice->select(id.toInt(), true);
-            m_voice->deleteSelection(false);
-            m_voice->placeMedia(path, first, track, false);
-            m_voice->endGesture();
-        });
-    });
-}
-
-bool VoiceSession::sendToSequence(const QVariantList &ids, const QString &folder, int track, qint64 frame)
-{
-    return renderLater(ids, folder, tr("Voice"), [this, track, frame](const QString &path, qint64, int) {
-        m_pool->addLater(path, 0, [this, path, track, frame](bool ok) {
-            if (ok && m_sequence)
-                m_sequence->placeMedia(path, frame, track, false);
+                m_timeline->select(id.toInt(), true);
+            m_timeline->deleteSelection(false);
+            m_timeline->placeMedia(path, first, track, false);
+            m_timeline->endGesture();
         });
     });
 }

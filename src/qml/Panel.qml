@@ -9,7 +9,7 @@ Rectangle {
     property var titles: []
     property int current: 0
     // The page shown: the current tab's, unless every tab shares one page
-    // (the timeline's sequences and Voice tab all show its one page).
+    // (the timeline's sequence tabs all show its one page).
     property int page: current
     property string panelId
     property alias extras: extraRow.data
