@@ -112,6 +112,7 @@
 #include "watchfolders.h"
 #include "captionanim.h"
 #include "commandregistry.h"
+#include "mcpserver.h"
 #include "silence.h"
 #include "transcriptedit.h"
 #include "session.h"
@@ -26634,6 +26635,78 @@ private slots:
             names.insert(name);
             QVERIFY(QRegularExpression("^[A-Za-z0-9_-]{1,64}$").match(name).hasMatch());
         }
+    }
+
+    // Async command execution: a command that waits (here on a timer)
+    // completes through the callback without any nested loop, keeps its one
+    // undo step, and the MCP server sends each response when its command
+    // completes, in request order, with a ping answered meanwhile.
+    void agentCommandsCompleteAsync()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        speechTimeline(timeline, "/nowhere/talk.wav", 300);
+        agent::Context context;
+        context.timeline = &timeline;
+        context.pool = &pool;
+        auto &registry = agent::Registry::instance();
+        if (!registry.find("test.waitThenSplit"))
+            registry.add({"test.waitThenSplit", "Wait then split", "Test: waits 50 ms, then splits.",
+                          {agent::arg("frame", "integer", "Frame")}, agent::Edits | agent::Hidden, [](agent::Call &call) -> QJsonValue {
+                              return call.await([](const agent::Wake &wake) { QTimer::singleShot(50, qApp, wake); }, [] {},
+                                                [](agent::Call &call) -> QJsonValue {
+                                                    agent::Context &c = call.context;
+                                                    const agent::Outcome o = agent::Registry::instance().call(
+                                                        c, "clip_split", {{"frame", call.integer("frame")}});
+                                                    if (!o.ok)
+                                                        call.fail(o.error);
+                                                    return o.value;
+                                                });
+                          }});
+        const int clipsBefore = int(timeline.state().clips.size());
+        const int stepBefore = timeline.undoStack()->index();
+        bool done = false;
+        agent::Outcome outcome;
+        registry.callAsync(context, "test.waitThenSplit", {{"frame", 100}}, {}, {}, [&](const agent::Outcome &o) {
+            outcome = o;
+            done = true;
+        });
+        QVERIFY(!done); // returned while the command waits
+        QTRY_VERIFY_WITH_TIMEOUT(done, 5'000);
+        QVERIFY2(outcome.ok, qPrintable(outcome.error));
+        QVERIFY(outcome.changed);
+        QVERIFY(int(timeline.state().clips.size()) > clipsBefore);
+        QCOMPARE(timeline.undoStack()->index(), stepBefore + 1); // one step, no empty one left over
+        // Synchronous callers still finish in place.
+        const agent::Outcome sync = registry.call(context, "test.waitThenSplit", {{"frame", 150}});
+        QVERIFY2(sync.ok, qPrintable(sync.error));
+        QCOMPARE(timeline.undoStack()->index(), stepBefore + 2);
+
+        McpServer server(&context);
+        QList<QJsonObject> sent;
+        const McpServer::Send send = [&](const QJsonObject &o) { sent.append(o); };
+        auto toolCall = [](int id, const QString &name, const QJsonObject &args) {
+            return QJsonObject{{"jsonrpc", "2.0"}, {"id", id}, {"method", "tools/call"},
+                               {"params", QJsonObject{{"name", name}, {"arguments", args}}}};
+        };
+        server.handle(toolCall(1, "test_waitThenSplit", {{"frame", 200}}), send);
+        server.handle(toolCall(2, "sequence_get", {}), send);
+        server.handle({{"jsonrpc", "2.0"}, {"id", 3}, {"method", "ping"}}, send);
+        QCOMPARE(sent.size(), 1); // only the ping: 1 still runs, 2 waits its turn
+        QCOMPARE(sent.first().value("id").toInt(), 3);
+        QTRY_VERIFY_WITH_TIMEOUT(sent.size() == 3, 5'000);
+        QCOMPARE(sent.at(1).value("id").toInt(), 1);
+        QCOMPARE(sent.at(2).value("id").toInt(), 2);
+        QVERIFY(!sent.at(1).value("result").toObject().value("isError").toBool());
+        QVERIFY(sent.at(1).value("result").toObject().value("structuredContent").toObject().value("changed").toBool());
+        // Cancelled while it waited its turn: answered with the cancel error.
+        sent.clear();
+        server.handle(toolCall(4, "test_waitThenSplit", {{"frame", 250}}), send);
+        server.handle(toolCall(5, "sequence_get", {}), send);
+        server.handle({{"jsonrpc", "2.0"}, {"method", "notifications/cancelled"}, {"params", QJsonObject{{"requestId", 5}}}}, send);
+        QTRY_VERIFY_WITH_TIMEOUT(sent.size() == 2, 5'000);
+        QCOMPARE(sent.at(0).value("id").toInt(), 4);
+        QCOMPARE(sent.at(1).value("error").toObject().value("code").toInt(), -32800);
     }
 
     // Audit B: a command's diff comes from comparing states and serialising

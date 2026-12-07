@@ -289,11 +289,27 @@ int run(QStringList args, bool json)
     agent::Command storage;
     if (!agent::Registry::instance().findFor(session.context(), name, &storage))
         return fail("no command named " + name + " (a1edit run list, or commands_list for the app's own methods)", json);
-    const agent::Outcome o = agent::Registry::instance().call(session.context(), name, callArgs, {}, [&](double p, const QString &) {
+    // Run on the app's own event loop: a command that waits (a worker, a
+    // job) finishes there and the loop ends with it.
+    agent::Outcome o;
+    bool finished = false, looping = false;
+    agent::Registry::instance().callAsync(session.context(), name, callArgs, {}, [json](double p, const QString &) {
         if (!json)
             std::fprintf(stderr, "\r%3d%%", int(p * 100));
         return true;
+    }, [&](const agent::Outcome &out) {
+        o = out;
+        finished = true;
+        if (looping)
+            QCoreApplication::exit(0);
     });
+    if (!finished) {
+        looping = true;
+        QCoreApplication::exec();
+        looping = false;
+    }
+    if (!finished)
+        return fail("stopped before the command finished", json);
     if (!o.ok)
         return fail(o.error, json);
     if (o.changed && !dryRun && !session.saveIfChanged(&error))
