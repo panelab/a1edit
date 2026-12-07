@@ -1,4 +1,5 @@
 #include "scriptdriver.h"
+#include <QDateTime>
 
 #include <QJSValue>
 
@@ -217,6 +218,13 @@ void ScriptDriver::next()
         }
     } else if (step.contains("wait")) {
         delay = step.value("wait").toInt();
+        // {"wait": 5000, "until": "expr"}: work finishing on a worker (an
+        // import's probe) ends the wait as soon as the expression holds, at
+        // most that long, so a busy machine doesn't fail a check made early.
+        if (step.contains("until")) {
+            pollUntil(step.value("until").toString(), QDateTime::currentMSecsSinceEpoch() + delay);
+            return;
+        }
     } else if (step.contains("shot")) {
         m_window->grabWindow().save(step.value("shot").toString());
     } else if (step.contains("run") || step.contains("check") || step.contains("eval")) {
@@ -246,4 +254,18 @@ void ScriptDriver::next()
     }
     out.flush();
     QTimer::singleShot(delay, this, &ScriptDriver::next);
+}
+
+void ScriptDriver::pollUntil(const QString &code, qint64 deadline)
+{
+    if (!m_window)
+        return;
+    QQmlContext *context = m_engine->contextForObject(m_window) ? m_engine->contextForObject(m_window) : m_engine->rootContext();
+    QQmlExpression expression(context, m_window, code);
+    const bool done = expression.evaluate().toBool() && !expression.hasError();
+    if (done || QDateTime::currentMSecsSinceEpoch() >= deadline) {
+        QTimer::singleShot(16, this, &ScriptDriver::next);
+        return;
+    }
+    QTimer::singleShot(30, this, [this, code, deadline] { pollUntil(code, deadline); });
 }

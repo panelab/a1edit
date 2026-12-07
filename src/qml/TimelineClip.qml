@@ -446,8 +446,12 @@ Item {
                 // Display Settings toggle: proxy, Essential Sound type, fx.
                 Row {
                     id: badges
-                    visible: clipItem.showHeader && clipItem.visRight - clipItem.visLeft > 34
-                    x: clipItem.visRight - width - 5
+                    visible: clipItem.showHeader && Math.min(clipItem.visRight, clipItem.width - tailBox) - clipItem.visLeft > 34
+                    // Left of an outgoing transition's box, which is drawn
+                    // over the clip's tail and would hide (and take clicks
+                    // meant for) the fx badge.
+                    readonly property real tailBox: clipItem.transOut > 0 ? (clipItem.hasNext ? clipItem.transOutLead : clipItem.transOut) * panel.ppf : 0
+                    x: Math.min(clipItem.visRight, clipItem.width - tailBox) - width - 5
                     y: 2
                     height: 11
                     spacing: 4
@@ -2086,7 +2090,11 @@ Item {
             }
         }
         MouseArea {
-            anchors.fill: parent
+            // The strip at the clip's own edge stays the clip's: its trim
+            // handle (and drawn trim cursor) sits under the box there.
+            // (The Edge's grab width, up to a third of the box.)
+            readonly property real edgeStrip: Math.min(9, box.width / 3)
+            anchors { fill: parent; leftMargin: box.head ? edgeStrip : 0; rightMargin: box.head ? 0 : edgeStrip }
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             // Dragging the box of a transition between two clips moves the
             // cut and the transition with it (a rolling edit), as in
