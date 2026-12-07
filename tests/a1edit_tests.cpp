@@ -57,6 +57,7 @@
 #include "scopes.h"
 #include "colormatch.h"
 #include "facefind.h"
+#include "asyncimageresponse.h"
 #include "compositor.h"
 #include "mediaviews.h"
 #include "spectrogram.h"
@@ -367,6 +368,44 @@ private:
     std::unique_ptr<GpuRenderer> m_gpu;
 
 private slots:
+
+    // Async image responses (thumbnails) finish on the reader's thread, never
+    // the worker's: QQuickPixmapReader connects to finished() and then checks
+    // whether the response already finished, so a quick job finishing in
+    // between was delivered twice and the second deleteLater() hit a deleted
+    // response (SIGSEGV in asyncResponseFinished while playing across a
+    // transition, the timeline scrolling and asking for cached tiles).
+    void asyncImageResponseFinishesOnItsOwnThread()
+    {
+        struct Response : AsyncImageResponse {
+            explicit Response(QThreadPool *pool) { start(pool, [] { return QImage(4, 4, QImage::Format_RGB32); }); }
+        };
+        QThreadPool pool;
+        auto *response = new Response(&pool);
+        int finishes = 0;
+        QThread *emittedOn = nullptr;
+        connect(response, &QQuickImageResponse::finished, response, [&] {
+            ++finishes;
+            emittedOn = QThread::currentThread();
+        }, Qt::DirectConnection);
+        QVERIFY(pool.waitForDone(5000));
+        QCOMPARE(finishes, 0); // the job is done, but nothing was emitted on its thread
+        QTRY_COMPARE(finishes, 1);
+        QCOMPARE(emittedOn, response->thread());
+        QVERIFY(response->textureFactory());
+        QCoreApplication::processEvents();
+        QCOMPARE(finishes, 1);
+        delete response;
+
+        // Deleted before the finish arrives: it's dropped, nothing touches it.
+        auto *gone = new Response(&pool);
+        bool touched = false;
+        connect(gone, &QQuickImageResponse::finished, &pool, [&] { touched = true; }, Qt::DirectConnection);
+        QVERIFY(pool.waitForDone(5000));
+        delete gone;
+        QCoreApplication::processEvents();
+        QVERIFY(!touched);
+    }
     void initTestCase()
     {
         ff::quietLogs();
