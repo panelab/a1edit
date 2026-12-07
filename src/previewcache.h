@@ -111,6 +111,14 @@ private:
     QTimer *m_revalidateTimer = nullptr;
     QElapsedTimer m_pendingSince;
     QVariantList m_bar;
+    // updateBar()'s intervals and costs, and the root they were made for.
+    QVector<qint64> m_barPoints;
+    QVector<int> m_barLevels;
+    // previewFor()'s segments already re-signed against a scene (m_mutex).
+    struct Verified { SequenceSet scene; QString path; QByteArray signature; qint64 at = 0; };
+    mutable QVector<Verified> m_verified;
+    SequenceSet m_barScene;
+    bool m_barSceneValid = false;
     // The bar is rebuilt at most every 120 ms, not on each edit: rebuilding
     // it was 1.2 ms of every drag step at 500 clips. Read early, it's made
     // then.

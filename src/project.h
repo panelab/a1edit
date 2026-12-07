@@ -159,6 +159,9 @@ public:
     Q_INVOKABLE void markChanged();
     static bool readFile(const QString &path, Document *document, QString *error);
     Document document() const;
+    // Puts a document read (and its media probed) elsewhere in place, as
+    // open() does after reading (the team project's merge reads on a worker).
+    bool openDocument(const QString &path, const Document &doc, const QList<MediaInfo> *probed) { return applyOpened(path, doc, probed); }
     // Whether playback or another long action is running, for auto-save.
     void setBusyCheck(std::function<bool()> busy) { m_busy = std::move(busy); }
     // Auto-save versions: true while one is waiting for a quiet moment.

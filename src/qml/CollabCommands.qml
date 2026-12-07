@@ -77,7 +77,7 @@ Item {
         }))
     }
     function shareChanges() {
-        ask(qsTr("Share My Changes: what did I change?"), "", (comment) => teamProject.shareChanges(comment))
+        ask(qsTr("Share My Changes: what did I change?"), "", (comment) => teamProject.shareChangesLater(comment))
     }
     function addNote() {
         ask(qsTr("Review note at %1").arg(timeline.timecode(Math.round(program.position))), "", (text) => {
@@ -129,7 +129,7 @@ Item {
         { id: "team.shareChanges", label: qsTr("Share My Changes..."), category: qsTr("Team Project"), keys: [],
           enabled: () => teamProject.shared, run: () => collab.shareChanges() },
         { id: "team.getLatest", label: qsTr("Get Latest Changes"), category: qsTr("Team Project"), keys: [],
-          enabled: () => teamProject.shared, run: () => teamProject.getLatest() },
+          enabled: () => teamProject.shared, run: () => teamProject.getLatestLater() },
         { id: "team.lockSequence", label: qsTr("Lock Sequence for Me"), category: qsTr("Team Project"), keys: [],
           enabled: () => teamProject.shared && teamProject.lockedBy(timeline.activeSequence) === "",
           run: () => teamProject.lockSequence(timeline.activeSequence) },
@@ -270,7 +270,7 @@ Item {
         ]
         buttons: [
             PButton { text: qsTr("Cancel"); onClicked: { teamProject.cancelResolve(); conflictDialog.close() } },
-            PButton { text: qsTr("Merge"); primary: true; onClicked: { conflictDialog.merged = true; conflictDialog.close(); teamProject.resolve(conflictDialog.choices) } }
+            PButton { text: qsTr("Merge"); primary: true; onClicked: { conflictDialog.merged = true; conflictDialog.close(); teamProject.resolveLater(conflictDialog.choices) } }
         ]
     }
 }
