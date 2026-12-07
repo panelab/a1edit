@@ -3,8 +3,6 @@
 
 #include "mcpserver.h"
 
-#include <QDeadlineTimer>
-#include <QEventLoop>
 #include <QJSValue>
 #include <QJsonArray>
 #include <QTimer>
@@ -13,7 +11,20 @@
 AgentBridge::AgentBridge(const agent::Context &context, QObject *parent) : QObject(parent), m_context(context)
 {
     m_context.headless = false;
-    m_context.confirm = [this](const QString &question) { return confirm(question); };
+    // Destructive tools ask in the dialog without waiting: the request
+    // finishes (and its response goes out) when I answer.
+    m_context.ask = [this](const QString &question, const std::function<void(bool)> &answered) { ask(question, answered); };
+    m_expiry = new QTimer(this);
+    m_expiry->setSingleShot(true);
+    connect(m_expiry, &QTimer::timeout, this, [this] {
+        // Unanswered in time counts as no: the dialog is told, so it closes
+        // instead of taking an Allow that no longer reaches anything.
+        const auto pending = std::exchange(m_pending, nullptr);
+        if (!pending)
+            return;
+        emit confirmExpired();
+        pending(false);
+    });
     m_context.runUiCommand = [this](const QString &id) {
         if (!m_registry)
             return false;
@@ -74,31 +85,23 @@ void AgentBridge::setUiRegistry(QObject *registry)
 
 void AgentBridge::answer(bool yes)
 {
-    m_answer = yes ? 1 : 0;
+    m_expiry->stop();
+    const auto pending = std::exchange(m_pending, nullptr);
     emit answered();
+    if (pending)
+        pending(yes);
 }
 
-bool AgentBridge::confirm(const QString &question)
+void AgentBridge::ask(const QString &question, const std::function<void(bool)> &answered)
 {
-    // The tool call waits here, the window keeps running, until I answer
-    // (or two minutes pass, which counts as no).
-    m_answer = -1;
+    // One question at a time (the server runs one tool at a time); a new
+    // one replaces an open one, which counts as no.
+    if (const auto previous = std::exchange(m_pending, nullptr))
+        previous(false);
+    m_pending = answered;
+    // Two minutes unanswered counts as no.
+    m_expiry->start(120000);
     emit confirmRequested(question);
-    // Woken by the answer itself or by the two-minute timer (it polled
-    // every 50 ms before).
-    QEventLoop loop;
-    QTimer timeout;
-    timeout.setSingleShot(true);
-    connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
-    connect(this, &AgentBridge::answered, &loop, &QEventLoop::quit);
-    timeout.start(120000);
-    if (m_answer < 0)
-        loop.exec();
-    // Unanswered in time counts as no: the dialog is told, so it closes
-    // instead of taking an Allow that no longer reaches anything.
-    if (m_answer < 0)
-        emit confirmExpired();
-    return m_answer == 1;
 }
 
 int AgentBridge::startJob(const QString &kind, const QVariantMap &args)
@@ -128,6 +131,7 @@ QVariantMap AgentBridge::run(const QString &id, const QVariantMap &args)
     agent::Context context = m_context;
     context.readOnly = false;
     context.confirm = [](const QString &) { return true; };
+    context.ask = nullptr;
     const agent::Command *command = agent::Registry::instance().find(id);
     agent::Options options;
     if (command)
