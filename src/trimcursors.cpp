@@ -106,15 +106,15 @@ void addHead(QPainterPath &heads, qreal tipX, qreal y, int dir, qreal length, qr
     heads.closeSubpath();
 }
 
-// The trim cursor: a bracket whose bar is at `edge`, feet toward `feet`, a
+// The trim cursor: a bracket whose bar is at `edge`, feet toward `dir`, a
 // stem from its middle out along `dir`, and an arrowhead at the stem's end.
-void stemBracket(QPainter &p, qreal edge, int feet, int dir, const QColor &color)
+void stemBracket(QPainter &p, qreal edge, int dir, const QColor &color)
 {
     QPainterPath lines, heads;
-    lines.moveTo(edge + 3.5 * feet, 3.5);
+    lines.moveTo(edge + 3.5 * dir, 3.5);
     lines.lineTo(edge, 3.5);
     lines.lineTo(edge, 20.5);
-    lines.lineTo(edge + 3.5 * feet, 20.5);
+    lines.lineTo(edge + 3.5 * dir, 20.5);
     lines.moveTo(edge, 12);
     lines.lineTo(edge + 8.5 * dir, 12);
     addHead(heads, edge + 14 * dir, 12, dir, 6, 4);
@@ -258,15 +258,11 @@ QCursor make(const QString &kind, bool head)
     } else {
         // Premiere's trim cursors: a thin bracket at the edit point, a stem
         // from its middle and an arrowhead pointing into the clip; red for a
-        // regular trim, yellow for a ripple. The "-out" kinds (an edge being
-        // dragged outward, the clip growing) point the arrow away from the
-        // clip, on the bracket's outer side; the feet still face the clip.
-        const bool out = kind.endsWith(QLatin1String("-out"));
-        const QColor color = kind.startsWith(QLatin1String("ripple")) ? yellow : red;
-        const int in = head ? 1 : -1;                     // toward the clip
-        const int dir = out ? -in : in;                   // the way the arrow points
-        const qreal edge = (head != out) ? 8 : 16;        // the bracket's bar
-        stemBracket(p, edge, in, dir, color);
+        // regular trim, yellow for a ripple.
+        const QColor color = kind == "ripple" ? yellow : red;
+        const int dir = head ? 1 : -1;          // the way the arrow points
+        const qreal edge = head ? 8 : 16;       // the bracket's bar
+        stemBracket(p, edge, dir, color);
         hot = QPoint(int(edge), 12);
     }
     p.end();
