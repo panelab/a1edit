@@ -1431,6 +1431,19 @@ QList<int> TimelineState::placeSynthetic(const QString &kind, qint64 at, int vid
     return ids;
 }
 
+bool TimelineState::slideLimits(int id, qint64 *low, qint64 *high) const
+{
+    const Clip *clip = find(id);
+    if (!clip || !editable(clip->track))
+        return false;
+    const Clip *before = adjacentBefore(*clip), *after = adjacentAfter(*clip);
+    if (!before || !after)
+        return false;
+    *low = std::max({1 - before->duration, -roomBefore(*after)});
+    *high = std::min({roomAfter(*before), after->duration - 1});
+    return *low <= *high;
+}
+
 bool TimelineState::slide(int id, qint64 delta)
 {
     const Clip *clip = find(id);

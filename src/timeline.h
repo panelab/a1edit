@@ -132,6 +132,9 @@ public:
 
     const TimelineState &state() const { return m_state; }
     bool hasSequence(int id) const { return entryIndex(id) >= 0; }
+    void keepLockedClips(TimelineState &next) const;
+    // Applies `fix` to every state the undo history holds.
+    void patchHistory(const std::function<void(TimelineState &)> &fix);
     SequenceSet scene() const;
     QVector<SequenceEntry> library() const;
     int activeSequence() const { return m_active; }
@@ -1692,6 +1695,7 @@ private:
     std::shared_ptr<std::atomic<bool>> m_maskCancel = std::make_shared<std::atomic<bool>>(false);
     // Copy on a mask's heading: its values and strings by suffix ("Shape", "X"...).
     QMap<QString, Param> m_maskClipParams;
+    Clip m_maskClipSource; // the clip the mask was copied from: its keys are in its media time
     QString m_maskClipType; // the effect the copied mask came from
     QVariantMap m_maskClipStrings;
 };
