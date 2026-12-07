@@ -20,6 +20,7 @@
 #include "gpuguard.h"
 
 #include <memory>
+#include <optional>
 #include <variant>
 #if QT_CONFIG(vulkan)
 #include <QVulkanInstance>
@@ -397,6 +398,13 @@ Exporter::Exporter(QObject *parent)
 Exporter::~Exporter()
 {
     m_cancel = true;
+    // A preview still rendering sees it's stale and stops; the pool waits.
+    m_previewLatest->store(-1);
+    if (m_previewPool) {
+        m_previewPool->clear();
+        m_previewPool->waitForDone();
+        delete m_previewPool;
+    }
     if (m_thread) {
         m_thread->wait();
         delete m_thread;
@@ -1638,6 +1646,21 @@ QString Exporter::loudnessFilter(const QString &rawAudio, const Settings &s, dou
              json.value("input_thresh").toString(), json.value("target_offset").toString());
 }
 
+QString Exporter::loudnormFilter(const Settings &s, double integrated, double truePeak, double range)
+{
+    // Silence (or a meter that saw nothing) measures below the gate; leave it.
+    if (!(integrated > -70) || std::abs(integrated - s.loudnessTarget) <= s.loudnessTolerance)
+        return {};
+    const QString target = QString("I=%1:TP=%2:LRA=11").arg(s.loudnessTarget).arg(s.truePeak);
+    const auto num = [](double v, double lo, double hi) { return QString::number(std::clamp(v, lo, hi), 'f', 2); };
+    // measured_thresh is the BS.1770 relative gate, 10 LU under the gated
+    // loudness; the offset only fine-tunes loudnorm's dynamic fallback, and
+    // linear mode works its gain out from measured_I itself.
+    return QString("loudnorm=%1:measured_I=%2:measured_TP=%3:measured_LRA=%4:measured_thresh=%5:offset=0:linear=true")
+        .arg(target, num(integrated, -99, 0), num(std::isfinite(truePeak) ? truePeak : -99, -99, 99), num(range, 0, 99),
+             num(integrated - 10, -99, 0));
+}
+
 bool Exporter::injectSpherical(const QString &path, const Settings &s, QSize size, QString *error)
 {
     QFile file(path);
@@ -2544,6 +2567,10 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     if (describe && !describedAudio.open())
         return fail(tr("Can't write the temporary audio file: %1").arg(describedAudio.errorString()));
 
+    const bool audioOnly = preset->kind == "audio";
+    const bool imageSequence = preset->kind == "image";
+    const bool hasAudio = !imageSequence && presetId != "gif";
+    std::optional<dsp::LoudnessMeter> mixMeter;
     // Audio first, mixed to a temporary file the encoder reads alongside the
     // piped video.
     QTemporaryFile audio(QDir::tempPath() + "/a1edit-audio-XXXXXX.raw");
@@ -2560,6 +2587,12 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         const int rawChannels = settings.channels > 2 ? settings.channels : 2;
         std::vector<float> mix(size_t(kChunk) * rawChannels);
         std::vector<qint16> pcm(size_t(kChunk) * rawChannels);
+        // Loudness normalisation measures the program mix as it's made
+        // (BS.1770, as loudnorm's first pass does), rather than a second
+        // full ffmpeg pass over the temp file. The meter knows up to 5.1.
+        const bool normalise = !imageSequence && presetId != "gif" && settings.effects && settings.loudness;
+        if (normalise && rawChannels <= 6)
+            mixMeter.emplace().setup(state.sampleRate());
         for (qint64 at = first; at < last; at += kChunk) {
             const int count = int(qMin<qint64>(kChunk, last - at));
             const qint64 bytes = qint64(count) * rawChannels * 2;
@@ -2572,6 +2605,8 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                     return fail(tr("Can't write the temporary audio file: %1").arg(describedAudio.errorString()));
             }
             compositor.mixAudio(describe ? mainScene : scene, at, count, mix.data(), nullptr, rawChannels);
+            if (mixMeter)
+                mixMeter->run(mix.data(), count, rawChannels);
             for (int i = 0; i < count * rawChannels; ++i)
                 pcm[i] = qint16(std::lround(std::clamp(mix[i], -1.0f, 1.0f) * 32767));
             if (audio.write(reinterpret_cast<const char *>(pcm.data()), bytes) != bytes)
@@ -2583,11 +2618,10 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         if (describe)
             describedAudio.flush();
     }
-    const bool audioOnly = preset->kind == "audio";
-    const bool imageSequence = preset->kind == "image";
-    const bool hasAudio = !imageSequence && presetId != "gif";
     QString loudness;
-    if (hasAudio && settings.effects && settings.loudness)
+    if (hasAudio && settings.effects && settings.loudness && mixMeter)
+        loudness = loudnormFilter(settings, mixMeter->integrated(), mixMeter->truePeakDb(), mixMeter->range());
+    else if (hasAudio && settings.effects && settings.loudness)
         loudness = loudnessFilter(audio.fileName(), settings, nullptr, state.sampleRate(), [&] { return progress(0.1); });
     if (!progress(0.1))
         return fail(tr("Export canceled."));
@@ -3756,9 +3790,23 @@ void Exporter::renderPreview(qint64 frame, const QVariantMap &map)
     }
     s.outputNameHint = map.value("outputPath").toString();
     const int serial = ++m_previewSerial;
+    m_previewLatest->store(serial);
     const RenderOptions options = m_options;
     QPointer<Exporter> self(this);
-    QThreadPool::globalInstance()->start([self, scene, frame, s, serial, options] {
+    // One preview worker of its own: settings tweaks queue behind the render
+    // in progress instead of piling up on the global pool beside playback,
+    // a queued request that a newer one replaced never starts, and the one
+    // rendering stops at its next progress check.
+    if (!m_previewPool) {
+        m_previewPool = new QThreadPool;
+        m_previewPool->setMaxThreadCount(1);
+    }
+    m_previewPool->clear();
+    const std::shared_ptr<std::atomic<int>> latest = m_previewLatest;
+    m_previewPool->start([self, scene, frame, s, serial, options, latest] {
+        const auto current = [latest, serial] { return latest->load() == serial; };
+        if (!current())
+            return;
         const QString folder = previewFolder();
         QDir().mkpath(folder);
         const QString name = QString("preview-%1").arg(serial);
@@ -3768,8 +3816,8 @@ void Exporter::renderPreview(qint64 frame, const QVariantMap &map)
             if (bool ok = false; old.mid(8).toInt(&ok) <= serial - 4 && ok)
                 QDir(folder + "/" + old).removeRecursively();
         QString error;
-        if (!run(scene, frame, frame + 1, folder + "/" + name + ".png", "png", [](double) { return true; }, &error, false, options,
-                 nullptr, s))
+        if (!run(scene, frame, frame + 1, folder + "/" + name + ".png", "png", [current](double) { return current(); }, &error, false,
+                 options, nullptr, s))
             return;
         const QString file = folder + "/" + name + "/" + name + "_00001.png";
         QMetaObject::invokeMethod(qApp, [self, file, serial] {
