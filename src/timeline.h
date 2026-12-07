@@ -131,6 +131,7 @@ public:
     };
 
     const TimelineState &state() const { return m_state; }
+    bool hasSequence(int id) const { return entryIndex(id) >= 0; }
     SequenceSet scene() const;
     QVector<SequenceEntry> library() const;
     int activeSequence() const { return m_active; }
@@ -1596,6 +1597,8 @@ private:
     mutable QStringList m_effectFilter;
     // Each sequence's selection while another tab is shown.
     QHash<int, QSet<int>> m_selections;
+    // Sequences whose ducking was measured while another was open.
+    QSet<int> m_duckPending;
     mutable QVariantList m_selectionList; // selection(), in clip order
     // Bumped by any signal that may change what the panels show.
     quint64 m_revision = 0;
