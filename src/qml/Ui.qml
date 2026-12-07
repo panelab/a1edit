@@ -456,6 +456,14 @@ QtObject {
     property Item panelPool: null   // where panels wait while no frame shows them
     property bool colorLatched: false
     property string colorHudKey: ""    // Color Mode's HUD: the control being adjusted
+    // Color Mode's HUD: the control's name and number, shown in its corner,
+    // and what it marks on the scope: {kind: "level", level, label} (a line
+    // on waveforms: the Pivot, the Black floor) or {kind: "hue", hue,
+    // amount} (a marker on vectorscopes: the Color Shift swatch, the
+    // Temperature, Tint or Balance push), or {} for nothing.
+    property string colorHudName: ""
+    property real colorHudValue: 0
+    property var colorHudMark: ({})
     property real colorScopeStamp: 0 // a Color Controls dial is latched and owns the keys
     property var mainWindow: null  // the app's window, for dialogs whose panel waits in the pool
     property string dragPanel: ""   // the tab being dragged to another frame

@@ -111,7 +111,8 @@ public:
         TransInTypeRole, TransOutTypeRole, SpeedRole, ReverseRole, LabelRole, EnabledRole, EffectCountRole,
         VolumeRole, KeyframedRole, SequenceIdRole, BandRole, ThroughRole, SyncOffsetRole, DuplicatesRole,
         ClipMarkersRole, SourceNameRole, LayoutRole, ChannelModeRole, SoundTypeRole, FxStateRole, HoldRole, InViewRole, TransInLeadRole, TransOutLeadRole, TransInEaseRole, TransOutEaseRole, ShortfallInRole, ShortfallOutRole,
-        OfflineRole // the media is missing or made offline (red, "Media Offline")
+        OfflineRole, // the media is missing or made offline (red, "Media Offline")
+        GapBeforeRole, GapAfterRole // frames of empty track before and after the clip, -1 for none
     };
 
     explicit Timeline(MediaPool *pool = nullptr, QObject *parent = nullptr);
@@ -1657,6 +1658,9 @@ private:
     struct Derived {
         bool prev = false, next = false, through = false;
         qint64 syncOffset = 0;
+        // Frames of empty track to the nearest clip before and after (0 at a
+        // cut, -1 with none): how far a trim edge may reach out into the gap.
+        qint64 gapBefore = -1, gapAfter = -1;
         // Stretches of this clip's source another clip also shows: plain
         // values, made into the QML list only when a clip item asks
         // (DuplicatesRole). As QVariantMaps, every edit built, compared and
@@ -1673,7 +1677,8 @@ private:
         qint64 inStart = 0, inEnd = 0, outStart = 0, outEnd = 0;
         bool operator==(const Derived &o) const
         {
-            return prev == o.prev && next == o.next && through == o.through && syncOffset == o.syncOffset && duplicates == o.duplicates
+            return prev == o.prev && next == o.next && through == o.through && syncOffset == o.syncOffset && gapBefore == o.gapBefore
+                   && gapAfter == o.gapAfter && duplicates == o.duplicates
                    && inStart == o.inStart && inEnd == o.inEnd && outStart == o.outStart && outEnd == o.outEnd;
         }
     };

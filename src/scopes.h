@@ -175,6 +175,14 @@ public:
 
     void paint(QPainter *painter) override;
 
+    // Where the plot puts things, in item coordinates, for marks drawn over
+    // it (the Color Mode HUD's Pivot and Black lines, its hue markers): the
+    // height of a level (0 black .. 1 white) on waveforms and parades (-1 on
+    // other graphs), and the point at an HSV hue (degrees, 0 red) and a
+    // fraction of the radius on vectorscopes.
+    Q_INVOKABLE double levelY(double level) const;
+    Q_INVOKABLE QPointF huePoint(double hueDegrees, double fraction) const;
+
     struct Options {
         QString colorspace = "rec709";
         bool clamp = true;
