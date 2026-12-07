@@ -202,7 +202,12 @@ void VoiceOver::livePeaks(const char *data, qint64 bytes)
     // Handed over ten times a second, not on every buffer.
     if (!m_livePushed.isValid() || m_livePushed.elapsed() >= 100) {
         m_livePushed.restart();
-        WaveformStore::instance()->setLive(m_path, m_live);
+        // Only what's new: handing the whole growing list over made each
+        // next append here copy it all (it was shared with the store).
+        WaveformStore *store = WaveformStore::instance();
+        if (m_liveSent == 0 || !store->appendLive(m_path, m_liveSent, m_live.constData() + m_liveSent, m_live.size() - m_liveSent))
+            store->setLive(m_path, QVector<float>(m_live.cbegin(), m_live.cend())); // a copy of its own
+        m_liveSent = m_live.size();
     }
 }
 
@@ -553,6 +558,7 @@ bool VoiceOver::begin(int track, qint64 frame, const QString &folder)
         m_file = std::move(file);
         m_dataBytes = 0;
         m_live.clear();
+        m_liveSent = 0;
         m_bucketPeak = 0;
         m_bucketFill = 0;
         m_livePushed.invalidate();
@@ -611,6 +617,7 @@ void VoiceOver::finishFile()
     // The landed clip reads its peaks from the finished file.
     WaveformStore::instance()->forget(m_path);
     m_live.clear();
+    m_liveSent = 0;
 }
 
 void VoiceOver::stop()

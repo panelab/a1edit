@@ -119,6 +119,13 @@ public:
     Q_INVOKABLE void redo();
     // Writes the edited picture out; false with a toast-ready status otherwise.
     Q_INVOKABLE bool exportTo(const QString &path, const QString &format, int quality);
+    // The same with the render and the encode on a worker; exported(ok,
+    // path, status) when written.
+    Q_INVOKABLE bool exportToLater(const QString &path, const QString &format, int quality);
+    // A scrub (a HotNumber drag): the picture follows every step, but the
+    // recipe is saved and one undo entry made only at the end.
+    Q_INVOKABLE void beginGesture();
+    Q_INVOKABLE void endGesture();
     // The open still's recipe onto each of `paths`; how many took it.
     Q_INVOKABLE int applyTo(const QStringList &paths);
     Q_INVOKABLE QStringList exportFormats() const;
@@ -135,8 +142,11 @@ signals:
     void busyChanged();
     // A recipe changed: the monitors render again.
     void changed();
+    void exported(bool ok, const QString &path, const QString &status);
 
 private:
+    bool m_gesture = false;
+    QJsonObject m_gestureStart;
     void commit(const QJsonObject &next, const QString &undoText);
     void refresh();
     MediaPool *m_pool;

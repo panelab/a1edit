@@ -605,6 +605,28 @@ void WaveformStore::setLive(const QString &path, const QVector<float> &peaks)
     announce(path);
 }
 
+bool WaveformStore::appendLive(const QString &path, qsizetype from, const float *peaks, qsizetype count)
+{
+    if (path.isEmpty())
+        return false;
+    {
+        QMutexLocker lock(&m_mutex);
+        auto mono = m_peaks.find(path);
+        if (mono == m_peaks.end() || mono->size() != from)
+            return false;
+        // Three lists of their own (shared, each append copied all three).
+        for (QHash<QString, QVector<float>> *list : {&m_peaks, &m_left, &m_right}) {
+            QVector<float> &v = (*list)[path];
+            if (v.size() != from)
+                v = m_peaks.value(path).first(std::min(from, m_peaks.value(path).size()));
+            v.append(QVector<float>(peaks, peaks + count));
+        }
+        touch(path);
+    }
+    announce(path);
+    return true;
+}
+
 QVector<float> WaveformStore::compute(const QString &path)
 {
     constexpr int kRate = 12000;

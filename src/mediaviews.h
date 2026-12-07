@@ -80,6 +80,10 @@ public:
     // A file still being written (a voice-over take): its peaks so far, as
     // the recorder measured them; forget() it once the file is finished.
     void setLive(const QString &path, const QVector<float> &peaks);
+    // The next `count` buckets of a live take, which has `from` so far (the
+    // store keeps its own copies, so the recorder's list never detaches);
+    // false when the store has a different count, and setLive is needed.
+    bool appendLive(const QString &path, qsizetype from, const float *peaks, qsizetype count);
 
     // Items showing `path` (GUI thread): told when its peaks are ready,
     // instead of every item hearing about every file.
