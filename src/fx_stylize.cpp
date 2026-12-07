@@ -5,6 +5,7 @@
 #include "fx_auto.h"
 #include "effects.h"
 
+#include <QColorSpace>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFileInfo>
@@ -1618,15 +1619,30 @@ void apply(QImage &image, const QVector<StyleOp> &ops)
         return;
     image = image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
     const int w = image.width(), h = image.height();
+    // Each op reads the picture as it came in and writes every pixel of a
+    // second one, then the two swap: no full-frame copy per op (a detach of
+    // `image` copied it before), and the spare buffer stays for the next op
+    // and the next frame while nobody else holds it.
+    thread_local QImage spare;
     for (const StyleOp &op : ops) {
         QImage mapImage;
         if (op.map)
             mapImage = Compositor::flatten(*op.map, image.size()).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
-        const QImage source = image;
+        QImage target = std::move(spare);
+        spare = QImage();
+        if (target.size() != image.size() || target.format() != image.format() || !target.isDetached())
+            target = QImage(image.size(), image.format());
+        // Carry what a detached copy would have kept.
+        target.setDevicePixelRatio(image.devicePixelRatio());
+        target.setDotsPerMeterX(image.dotsPerMeterX());
+        target.setDotsPerMeterY(image.dotsPerMeterY());
+        if (target.colorSpace() != image.colorSpace())
+            target.setColorSpace(image.colorSpace());
+        const QImage &source = image;
         const Sampler S(source);
         const Sampler M(mapImage.isNull() ? source : mapImage);
-        uchar *const bits = image.bits(); // detached from `source` here, before the threads
-        const qsizetype stride = image.bytesPerLine();
+        uchar *const bits = target.bits();
+        const qsizetype stride = target.bytesPerLine();
         auto rows = [&](int from, int to) {
             for (int y = from; y < to; ++y) {
                 uchar *out = bits + y * stride;
@@ -1659,6 +1675,10 @@ void apply(QImage &image, const QVector<StyleOp> &ops)
                 }
             });
         }
+        // The picture that came in becomes the spare (kept only while it is
+        // not shared: a caller's frame is dropped here, not held).
+        std::swap(image, target);
+        spare = target.isDetached() ? std::move(target) : QImage();
     }
 }
 
