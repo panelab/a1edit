@@ -76,7 +76,13 @@ VideoDecoder::VideoDecoder(const QString &path, bool hardware)
 
     const AVStream *stream = m_format->streams[m_stream];
     m_timeBase = stream->time_base;
-    m_startPts = stream->start_time != AV_NOPTS_VALUE ? stream->start_time : 0;
+    // Time zero is the file's start, as AudioDecoder counts it: a picture
+    // that starts after the sound (or before it) keeps that offset, so the
+    // two line up instead of both being pulled to their own first packet.
+    if (m_format->start_time != AV_NOPTS_VALUE)
+        m_startPts = av_rescale_q(m_format->start_time, AV_TIME_BASE_Q, m_timeBase);
+    else
+        m_startPts = stream->start_time != AV_NOPTS_VALUE ? stream->start_time : 0;
     m_rotation = ff::displayRotation(stream);
     m_alphaMode = MediaInfo::interpretedAlpha(m_path);
     if (stream->avg_frame_rate.num > 0 && stream->avg_frame_rate.den > 0)

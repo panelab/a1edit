@@ -188,6 +188,7 @@ private:
     // Live peaks of the take (WaveformStore's 100 a second).
     void livePeaks(const char *data, qint64 bytes);
     QVector<float> m_live;
+    qsizetype m_liveSent = 0; // buckets of m_live the waveform store has
     float m_bucketPeak = 0;
     qint64 m_bucketFill = 0;
     QElapsedTimer m_livePushed;

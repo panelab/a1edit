@@ -68,6 +68,9 @@ Item {
             decimals: row.decimals
             step: (row.to - row.from) / 400
             onEdited: (v) => imageEditor.setAdjust(row.key, v)
+            // A drag is one undo step, saved once at the end.
+            onScrubStarted: imageEditor.beginGesture()
+            onScrubEnded: imageEditor.endGesture()
         }
     }
     // Letter keys pick the tools once the panel has the keyboard (they
@@ -98,6 +101,7 @@ Item {
     Connections {
         target: imageEditor
         function onOpened() { exportPath.text = panel.defaultExportPath() }
+        function onExported(ok, path, status) { Ui.toast(status) }
     }
     function defaultExportPath() {
         const path = imageEditor.path
@@ -428,6 +432,8 @@ Item {
                             value: panel.recipe.straighten || 0
                             from: -45; to: 45; step: 0.1; suffix: "°"
                             onEdited: (v) => imageEditor.set("straighten", Math.abs(v) < 0.05 ? null : v, qsTr("Straighten"))
+                            onScrubStarted: imageEditor.beginGesture()
+                            onScrubEnded: imageEditor.endGesture()
                         }
                     }
 
@@ -471,6 +477,8 @@ Item {
                             value: imageEditor.resultSize.width
                             from: 1; to: 16384; decimals: 0; suffix: " px"
                             onEdited: (v) => imageEditor.set("resize", [Math.round(v), 0], qsTr("Resize"))
+                            onScrubStarted: imageEditor.beginGesture()
+                            onScrubEnded: imageEditor.endGesture()
                         }
                         Text { text: "x"; color: Style.textDim; font.pixelSize: Style.small }
                         HotNumber {
@@ -478,6 +486,8 @@ Item {
                             value: imageEditor.resultSize.height
                             from: 1; to: 16384; decimals: 0; suffix: " px"
                             onEdited: (v) => imageEditor.set("resize", [0, Math.round(v)], qsTr("Resize"))
+                            onScrubStarted: imageEditor.beginGesture()
+                            onScrubEnded: imageEditor.endGesture()
                         }
                     }
                     RowLayout {
@@ -514,8 +524,9 @@ Item {
                             primary: true
                             text: qsTr("Export")
                             onClicked: {
-                                imageEditor.exportTo(exportPath.text, formatBox.currentText, quality.value)
-                                Ui.toast(imageEditor.status())
+                                // Rendered and encoded on a worker; the toast comes with exported.
+                                if (!imageEditor.exportToLater(exportPath.text, formatBox.currentText, quality.value))
+                                    Ui.toast(imageEditor.status())
                             }
                         }
                         PButton {

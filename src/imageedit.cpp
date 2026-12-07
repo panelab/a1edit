@@ -14,6 +14,8 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QPointer>
+#include <QThreadPool>
 #include <QImageReader>
 #include <QImageWriter>
 #include <QJsonArray>
@@ -667,6 +669,13 @@ void Editor::commit(const QJsonObject &next, const QString &)
 {
     if (m_path.isEmpty() || next == m_recipe)
         return;
+    if (m_gesture) {
+        // Mid-scrub: show it; endGesture saves it and makes the undo step.
+        m_recipe = next;
+        emit recipeChanged();
+        refresh();
+        return;
+    }
     m_undo.append(m_recipe);
     if (m_undo.size() > 100)
         m_undo.removeFirst();
@@ -677,6 +686,31 @@ void Editor::commit(const QJsonObject &next, const QString &)
     emit m_pool->edited();
     emit changed();
     refresh();
+}
+
+void Editor::beginGesture()
+{
+    if (m_gesture)
+        return;
+    m_gesture = true;
+    m_gestureStart = m_recipe;
+}
+
+void Editor::endGesture()
+{
+    if (!m_gesture)
+        return;
+    m_gesture = false;
+    if (m_path.isEmpty() || m_recipe == m_gestureStart)
+        return;
+    m_undo.append(m_gestureStart);
+    if (m_undo.size() > 100)
+        m_undo.removeFirst();
+    m_redo.clear();
+    setRecipe(m_path, m_recipe);
+    emit recipeChanged();
+    emit m_pool->edited();
+    emit changed();
 }
 
 void Editor::refresh()
@@ -903,6 +937,28 @@ bool Editor::exportTo(const QString &path, const QString &format, int quality)
         return false;
     }
     m_status = tr("Saved %1").arg(QFileInfo(path).fileName());
+    return true;
+}
+
+bool Editor::exportToLater(const QString &path, const QString &format, int quality)
+{
+    if (m_source.isNull()) {
+        m_status = tr("Open a picture first.");
+        emit exported(false, path, m_status);
+        return false;
+    }
+    // From the recipe as it stands, on a worker (finish() waited for the
+    // preview render and then encoded on the GUI thread).
+    QPointer<Editor> self(this);
+    QThreadPool::globalInstance()->start([self, source = m_source, recipe = m_recipe, path, format, quality] {
+        const bool ok = save(render(source, recipe), path, format, quality);
+        QMetaObject::invokeMethod(qApp, [self, ok, path] {
+            if (!self)
+                return;
+            self->m_status = ok ? tr("Saved %1").arg(QFileInfo(path).fileName()) : tr("Couldn't write %1.").arg(QFileInfo(path).fileName());
+            emit self->exported(ok, path, self->m_status);
+        }, Qt::QueuedConnection);
+    });
     return true;
 }
 
