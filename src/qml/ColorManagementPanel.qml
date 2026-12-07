@@ -26,7 +26,7 @@ Item {
         timeline.historyIndex
         if (clipId <= 0)
             return noClip
-        const c = timeline.clip(clipId)
+        const c = timeline.clipColorInfo(clipId)
         const key = JSON.stringify([c.path, c.kind, c.name, c.colorClip || null])
         if (key === clipKey && clipMemo)
             return clipMemo
@@ -49,7 +49,7 @@ Item {
     Connections { target: mediaPool; function onSourceSettingsChanged() { panel.revision++ } function onOrganizationChanged() { panel.revision++ } }
     readonly property var source: { revision; return sourcePath !== "" ? mediaPool.get(sourcePath) : ({}) }
     readonly property int override: { revision; return sourcePath !== "" ? mediaPool.colorOverride(sourcePath) : -1 }
-    readonly property int detected: sourcePath !== "" ? mediaPool.detectedLog(sourcePath) : 0
+    readonly property int detected: sourcePath !== "" ? (mediaPool.logRevision, mediaPool.detectedLog(sourcePath)) : 0
     // HDR as the file says (probed once per file shown).
     // The pool's cached info when it carries it; else a probe, once per file
     // (each Project click re-probed the file behind the panel).

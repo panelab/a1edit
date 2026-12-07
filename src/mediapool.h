@@ -44,7 +44,10 @@ class MediaPool : public QAbstractListModel {
     // red Media Offline clips (isOffline()).
     Q_PROPERTY(int offlineRevision READ offlineRevision NOTIFY offlineChanged)
     // Tile width in the Project panel's Freeform view, saved with the project.
-    Q_PROPERTY(double freeformTileSize READ freeformTileSize WRITE setFreeformTileSize NOTIFY organizationChanged)
+    Q_PROPERTY(double freeformTileSize READ freeformTileSize WRITE setFreeformTileSize NOTIFY viewStateRevisionChanged)
+    // Bumped by setViewState and the freeform tile size, which no longer
+    // say organizationChanged (that rebuilt every bin list and cell).
+    Q_PROPERTY(int viewStateRevision READ viewStateRevision NOTIFY viewStateRevisionChanged)
 
 public:
     enum Role {
@@ -178,6 +181,9 @@ public:
     Q_INVOKABLE double masterSpeed(const QString &path) const { return m_masterSpeeds.value(path, {1.0, false}).first; }
     Q_INVOKABLE bool masterReverse(const QString &path) const { return m_masterSpeeds.value(path, {1.0, false}).second; }
     Q_INVOKABLE int detectedLog(const QString &path) const;
+    // Bumped when a detectedLog() asked on a worker comes in.
+    Q_PROPERTY(int logRevision READ logRevision NOTIFY logRevisionChanged)
+    int logRevision() const { return m_logRevision; }
     Q_INVOKABLE QString logName(int transfer) const;
     // Every Color Space Override choice in menu order (0 is Rec. 709).
     Q_INVOKABLE QVariantList colorSpaceChoices() const;
@@ -227,6 +233,7 @@ public:
     Q_INVOKABLE QVariant viewState(const QString &key) const { return m_viewState.value(key).toVariant(); }
     Q_INVOKABLE void setViewState(const QString &key, const QVariant &value);
     double freeformTileSize() const { return m_freeformTileSize; }
+    int viewStateRevision() const { return m_viewStateRevision; }
     void setFreeformTileSize(double size);
     QJsonObject organization() const;
     void setOrganization(const QJsonObject &json);
@@ -247,6 +254,11 @@ signals:
     void edited(); // anything a save should keep
     void message(const QString &text);
     void organizationChanged();
+    // `key` is the view state's key ("freeformTileSize" for the tile
+    // size, "" when all of it came in at once with a project).
+    void viewStateChanged(const QString &key);
+    void viewStateRevisionChanged();
+    void logRevisionChanged();
     void revisionChanged();
     void offlineChanged();
     void grown(const QString &path, qint64 durationUs);
@@ -304,6 +316,10 @@ private:
     QHash<QString, QPointF> m_freeform;
     double m_freeformTileSize = 150;
     QJsonObject m_viewState;
+    int m_viewStateRevision = 0;
+    mutable QSet<QString> m_logPending; // detectedLog() reads on a worker
+    int m_logRevision = 0;
+    void viewStateMoved(const QString &key);
     QHash<QString, QJsonObject> m_offlineFiles; // New > Offline File: path -> spec
     static MediaInfo offlineInfo(const QString &path, const QJsonObject &spec);
     QJsonObject offlineFilesJson() const;

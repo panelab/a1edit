@@ -20,7 +20,7 @@ Item {
     // Show/Hide Tracks hides strips (not sound) in the track mixer.
     readonly property var hiddenKeys: clipMixer ? [] : Array.from(prefs.audioMixerHidden || [])
     function shown(label) { return !hiddenKeys.includes(timeline.activeSequence + ":" + label) }
-    readonly property var audioTracks: timeline.tracks.filter(t => !t.video && shown(t.name))
+    readonly property var audioTracks: timeline.tracks.filter(t => !t.video && shown("track" + t.uid))
     readonly property var submixStrips: clipMixer ? [] : timeline.submixes.filter(s => shown(s.label))
     // Meter Input(s) Only: the track meters show the recording input.
     readonly property bool meterInputs: !clipMixer && prefs.audioMeterInputs === true

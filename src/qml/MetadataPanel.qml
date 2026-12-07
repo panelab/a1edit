@@ -49,9 +49,10 @@ Item {
     // Preferences > Media: the XMP sidecar (with metadata linking), iXML
     // channel names and Content Credentials, when they're turned on.
     readonly property var xmp: { mediaMeta.revision; return path !== "" && visible && prefs.mediaXmpLinking ? mediaMeta.xmp(path) : ({}) }
-    readonly property var channelNames: { mediaMeta.revision; return path !== "" && prefs.mediaShowIxml ? mediaMeta.channelNames(path) : [] }
+    readonly property var channelNames: { mediaMeta.revision; mediaMeta.readsRevision; return path !== "" && prefs.mediaShowIxml ? mediaMeta.channelNames(path) : [] }
     readonly property var credentials: { mediaMeta.revision; return path !== "" && prefs.mediaContentCredentials ? mediaMeta.credentials(path) : ({}) }
     readonly property var extraRows: {
+        mediaMeta.readsRevision // the log profile and channel names arrive from workers
         const rows = []
         if (xmp.sidecar)
             rows.push([qsTr("XMP"), [[qsTr("Title"), xmp.title], [qsTr("Description"), xmp.description], [qsTr("Log Comment"), xmp.logComment],

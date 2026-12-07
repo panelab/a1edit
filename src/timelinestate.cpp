@@ -343,6 +343,7 @@ TimelineState TimelineState::makeDefault(int videoTracks, int audioTracks)
         track.video = false;
         state.tracks.append(track);
     }
+    state.assignTrackIds();
     return state;
 }
 
@@ -1367,6 +1368,7 @@ bool TimelineState::addTracks(bool video, int count, int after, const QString &k
             track.kind = kind == "mono" || kind == "5.1" || kind == "adaptive" ? kind : QString();
         tracks.insert(at, track);
     }
+    assignTrackIds();
     return true;
 }
 
@@ -2334,6 +2336,7 @@ bool TimelineState::addTrack(bool video)
     Track track;
     track.video = video;
     tracks.append(track);
+    assignTrackIds();
     return true;
 }
 
@@ -2526,6 +2529,28 @@ void TimelineState::assignMarkerIds()
         if (m.id <= 0 || seen.contains(m.id))
             m.id = ++top;
         seen.insert(m.id);
+    }
+}
+
+void TimelineState::assignTrackIds()
+{
+    int top = 0;
+    bool needed = false;
+    QSet<int> seen;
+    for (const Track &t : std::as_const(tracks)) {
+        if (t.uid <= 0 || seen.contains(t.uid))
+            needed = true;
+        else
+            seen.insert(t.uid);
+        top = qMax(top, t.uid);
+    }
+    if (!needed)
+        return;
+    seen.clear();
+    for (Track &t : tracks) {
+        if (t.uid <= 0 || seen.contains(t.uid))
+            t.uid = ++top;
+        seen.insert(t.uid);
     }
 }
 
@@ -2999,7 +3024,7 @@ static Marker markerFromJson(const QJsonObject &object)
 QJsonObject TimelineState::toJson() const
 {
     auto trackJson = [](const Track &track) {
-        return QJsonObject{{"video", track.video}, {"hidden", track.hidden}, {"muted", track.muted},
+        return QJsonObject{{"uid", track.uid}, {"video", track.video}, {"hidden", track.hidden}, {"muted", track.muted},
                                       {"solo", track.solo}, {"locked", track.locked}, {"syncLock", track.syncLock}, {"styleOmit", track.styleOmit},
                                       {"keyframes", track.keyframes}, {"volume", track.volume},
                                       {"pan", track.pan}, {"name", track.name}, {"height", track.height},
@@ -3213,6 +3238,7 @@ TimelineState TimelineState::fromJson(const QJsonObject &json, QString *error)
     }
     auto readTrack = [](const QJsonObject &object) {
         Track track;
+        track.uid = object.value("uid").toInt();
         track.video = object.value("video").toBool(true);
         track.hidden = object.value("hidden").toBool();
         track.muted = object.value("muted").toBool();
@@ -3411,6 +3437,7 @@ void TimelineState::sanitize()
     }
     while (tracks.size() > 64)
         tracks.removeLast();
+    assignTrackIds();
 
     QSet<int> ids;
     int maxId = 0, maxLink = 0;

@@ -107,7 +107,7 @@ Item {
     // Preferences > Media > Show iXML metadata: the recorder's channel
     // names (BOOM, LAV 1...) beside an audio clip's name.
     readonly property string ixmlName: !isVideo && kind === "media" && typeof prefs !== "undefined" && prefs.mediaShowIxml
-                                       ? Ui.ixmlChannels(clipId, path, channelMode) : ""
+                                       ? (mediaMeta.readsRevision, Ui.ixmlChannels(clipId, path, channelMode)) : ""
     readonly property string labelKind: kind === "title" ? "title" : kind === "sequence" ? "sequence" : kind === "adjustment" ? "adjustment"
                                         : kind !== "media" ? "video" : sourceUs < 0 ? "still" : !isVideo ? "audio" : link !== 0 ? "movie" : "video"
     // Show Sequence Label Color: a nest takes its sequence's label from the

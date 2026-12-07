@@ -23,7 +23,7 @@ QtObject {
     function project() { return Ui.panelItems.project }
     // Its view settings, saved with the project: thumbnails, hoverScrub,
     // previewArea, fontSize, columns, iconSort, refreshed sort.
-    function projectView() { mediaPool.bins; return mediaPool.viewState("projectPanel") || ({}) }
+    function projectView() { mediaPool.viewStateRevision; return mediaPool.viewState("projectPanel") || ({}) }
     // A command the panel carries out (panel.project.*). Their keys only
     // work while the panel has the keyboard, so they can share keys with
     // the rest of the app, as Premiere's panel shortcuts do.
@@ -43,7 +43,7 @@ QtObject {
     // ---- Markers ----
     // Mark Split: separate picture and sound In/Out on the Source clip,
     // {path: {videoIn, videoOut, audioIn, audioOut}} in microseconds.
-    function splitMarks() { mediaPool.bins; return mediaPool.viewState("splitMarks") || ({}) }
+    function splitMarks() { mediaPool.viewStateRevision; return mediaPool.viewState("splitMarks") || ({}) }
     function markSplit(which) {
         const path = session.sourcePath
         if (path === "") {
@@ -103,7 +103,7 @@ QtObject {
         return true
     }
     // Copy Paste including Sequence Markers (Markers menu, per project).
-    function markerOptions() { mediaPool.bins; return mediaPool.viewState("markerOptions") || ({}) }
+    function markerOptions() { mediaPool.viewStateRevision; return mediaPool.viewState("markerOptions") || ({}) }
     function setMarkerOption(key, on) {
         const next = Object.assign({}, markerOptions())
         next[key] = on

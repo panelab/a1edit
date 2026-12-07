@@ -52,7 +52,7 @@ Item {
     }
     Component.onCompleted: refresh()
     onKeyChanged: refresh()
-    Connections { target: mediaPool; function onOrganizationChanged() { root.refresh() } }
+    Connections { target: mediaPool; function onViewStateChanged(changed) { if (changed === "" || changed === root.key) root.refresh() } }
 
     function save(list) { mediaPool.setViewState(key, list.length > 0 ? list : null) }
     function addGuide(orientation, pos, color) {

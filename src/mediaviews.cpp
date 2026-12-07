@@ -238,7 +238,11 @@ public:
         if (size.width() <= 0)
             size = QSize(id.section('/', 4, 4).toInt(), 0);
         QPointer<SequenceThumbResponse> self(this);
-        backgroundPool()->start([self, sequenceId, us, mode, size] {
+        std::shared_ptr<std::atomic_bool> cancelled = m_cancelled;
+        backgroundPool()->start([self, sequenceId, us, mode, size, cancelled] {
+            // A tile scrolled away (or its URL replaced) before its turn.
+            if (cancelled->load())
+                return;
             becomeBackgroundThread();
             const QImage image = SequenceThumbProvider::render(sequenceId, us, mode, size);
             QMetaObject::invokeMethod(qApp, [self, image] {
@@ -250,9 +254,15 @@ public:
         });
     }
     QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
+    void cancel() override
+    {
+        m_cancelled->store(true);
+        emit finished();
+    }
 
 private:
     QImage m_image;
+    std::shared_ptr<std::atomic_bool> m_cancelled = std::make_shared<std::atomic_bool>(false);
 };
 }
 

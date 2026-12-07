@@ -44,7 +44,7 @@ Item {
     property var editCell: null
 
     // ---- View settings, saved with the project (EditorOps.projectView) ----
-    readonly property var view: { mediaPool.bins; return mediaPool.viewState("projectPanel") || ({}) }
+    readonly property var view: { mediaPool.viewStateRevision; return mediaPool.viewState("projectPanel") || ({}) }
     function setView(key, value) {
         const next = Object.assign({}, mediaPool.viewState("projectPanel") || ({}))
         next[key] = value
@@ -108,7 +108,7 @@ Item {
     readonly property var shownColumns: columns.filter(id => id !== "name").map(id => columnDefs.find(c => c.id === id)).filter(c => c !== undefined)
     readonly property real columnsWidth: shownColumns.reduce((w, c) => w + c.width, 0)
     // Typed-in fields per item ({key: {field: text}}), saved with the project.
-    readonly property var metadata: { mediaPool.bins; return mediaPool.viewState("metadata") || ({}) }
+    readonly property var metadata: { mediaPool.viewStateRevision; return mediaPool.viewState("metadata") || ({}) }
     // What the sort sees of them: edits only re-sort on Refresh Sort, so a
     // row doesn't jump away while I type down a column.
     property var sortedMetadata: ({})
@@ -128,7 +128,7 @@ Item {
         mediaPool.setViewState("metadata", all)
     }
     // Poster frames: {key: microseconds into the media}.
-    readonly property var posters: { mediaPool.bins; return mediaPool.viewState("posterFrames") || ({}) }
+    readonly property var posters: { mediaPool.viewStateRevision; return mediaPool.viewState("posterFrames") || ({}) }
     function setPosterFor(key, us) {
         const all = Object.assign({}, mediaPool.viewState("posterFrames") || ({}))
         if (us === null)
@@ -138,9 +138,9 @@ Item {
         mediaPool.setViewState("posterFrames", all)
     }
     // Icon view's User Order per bin: {bin: [keys]}.
-    readonly property var userOrder: { mediaPool.bins; return mediaPool.viewState("projectOrder") || ({}) }
+    readonly property var userOrder: { mediaPool.viewStateRevision; return mediaPool.viewState("projectOrder") || ({}) }
     // Search bins: [{id, name, query, parent}].
-    readonly property var searchBins: { mediaPool.bins; return mediaPool.viewState("searchBins") || [] }
+    readonly property var searchBins: { mediaPool.viewStateRevision; return mediaPool.viewState("searchBins") || [] }
     // Video/Audio Usage over every sequence, refreshed shortly after edits.
     property var usage: ({})
     // Counting walks every clip of every sequence: only while the panel
@@ -578,7 +578,7 @@ Item {
         return [a, b]
     }
     function cellValue(item, id) {
-        mediaPool.bins
+        mediaPool.viewStateRevision
         const meta = metadata[item.path] || ({})
         const timed = !item.isBin && !item.isSearchBin && item.durationUs > 0
         switch (id) {
@@ -614,7 +614,7 @@ Item {
             if (item.isBin || item.isSearchBin || item.isSequence || !item.hasVideo)
                 return ""
             const forced = mediaPool.colorOverride(item.mediaPath || item.path)
-            const log = forced >= 0 ? forced : mediaPool.detectedLog(item.mediaPath || item.path)
+            const log = forced >= 0 ? forced : (mediaPool.logRevision, mediaPool.detectedLog(item.mediaPath || item.path))
             return mediaPool.logName(Math.max(0, log))
         }
         // Media brought in from a file is never captured from tape; an
@@ -767,7 +767,7 @@ Item {
     Connections { target: timeline; function onStateChanged() { sequenceThumbTimer.restart() } }
     function thumbSource(item, scrubbed) {
         if (item.isSequence)
-            return "image://seqthumb/" + item.sequenceId + "/" + bin.thumbUs(item, scrubbed) + "/" + (prefs.projectMulticamThumbs || "grid") + "/" + sequenceRevision
+            return "image://seqthumb/" + item.sequenceId + "/" + bin.thumbUs(item, scrubbed) + "/" + (prefs.projectMulticamThumbs || "grid") + "/" + (sequenceRevision, timeline.sequenceRevision(item.sequenceId))
         // Source clip (master clip) effects on the tile, when the panel
         // menu's Show Source Clip Effects is on and the media has some.
         const path = item.mediaPath || item.path

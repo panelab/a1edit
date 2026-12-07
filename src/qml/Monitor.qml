@@ -1071,7 +1071,7 @@ Item {
                     objectName: "sourceIxml"
                     x: 6
                     y: 4
-                    readonly property var names: sourceWave.visible && prefs.mediaShowIxml ? mediaMeta.channelNames(session.sourcePath) : []
+                    readonly property var names: sourceWave.visible && prefs.mediaShowIxml ? (mediaMeta.readsRevision, mediaMeta.channelNames(session.sourcePath)) : []
                     visible: names.length > 0
                     text: names.map((n, i) => (i + 1) + ": " + n).join("   ")
                     color: Style.waveText

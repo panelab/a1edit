@@ -31,6 +31,10 @@ struct Send {
 };
 
 struct Track {
+    // Stays with the track as others are added or removed around it (the
+    // mixer's hidden strips are keyed by it; display names shift). 0 until
+    // TimelineState::assignTrackIds gives it one.
+    int uid = 0;
     bool video = true;
     bool hidden = false; // video: output off
     bool muted = false;  // audio
@@ -593,6 +597,8 @@ struct TimelineState {
     int markerAt(qint64 frame) const;
     // Gives every sequence marker without an id (or with a duplicate) a new one.
     void assignMarkerIds();
+    // Gives every track without a uid (or with a repeated one) a new one.
+    void assignTrackIds();
     // Re-times roving keys (effects::applyRove) in the clips whose effects
     // differ from `before`'s: an edit elsewhere costs a pointer compare a clip.
     void applyRove(const TimelineState &before);

@@ -71,6 +71,9 @@ QString captionsFor(const QString &path, bool *closed = nullptr);
 class MediaMetaService : public QObject {
     Q_OBJECT
     Q_PROPERTY(int revision READ revision NOTIFY changed)
+    // Bumped when a file's iXML channel names or log profile arrive from
+    // their worker (channelNamesReady / logProfileReady).
+    Q_PROPERTY(int readsRevision READ readsRevision NOTIFY readsRevisionChanged)
 
 public:
     explicit MediaMetaService(QObject *parent = nullptr);
@@ -88,17 +91,24 @@ public:
 
     // XMP sidecar fields for the Metadata panel (metadata linking).
     Q_INVOKABLE QVariantMap xmp(const QString &path);
-    // iXML channel names, cached.
+    // iXML channel names: read on a worker the first time ({} until then;
+    // channelNamesReady when they're in), then cached.
     Q_INVOKABLE QStringList channelNames(const QString &path);
+    int readsRevision() const { return m_readsRevision; }
     // Content Credentials, read in the background; {} until known.
     Q_INVOKABLE QVariantMap credentials(const QString &path);
-    // The camera log encoding found in the file ("S-Log3 / S-Gamut3.Cine"), or empty.
-    Q_INVOKABLE QString logProfile(const QString &path) const;
+    // The camera log encoding found in the file ("S-Log3 / S-Gamut3.Cine"),
+    // or empty. The file is read on a worker the first time ("" until
+    // then; logProfileReady when known), never on the GUI thread.
+    Q_INVOKABLE QString logProfile(const QString &path);
     Q_INVOKABLE bool hasCaptions(const QString &path) const { return !captions(path).isEmpty(); }
 
 signals:
     void changed();
     void captionsFound(const QString &path, int count);
+    void channelNamesReady(const QString &path);
+    void logProfileReady(const QString &path, const QString &profile);
+    void readsRevisionChanged();
 
 private:
     void bump();
@@ -108,6 +118,9 @@ private:
     QHash<QString, QVariantMap> m_credentials;
     QSet<QString> m_credentialsPending;
     QHash<QString, QStringList> m_channelNames;
+    QSet<QString> m_channelNamesPending, m_logPending;
+    int m_readsRevision = 0;
+    void readArrived();
     QHash<QString, QVector<mediameta::XmpMarker>> m_writtenMarkers;
     int m_revision = 0;
     QHash<QString, QPair<QString, QVariantMap>> m_xmpCache; // xmp(): path -> {what it was read from, result}

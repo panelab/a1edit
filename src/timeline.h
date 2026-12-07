@@ -1294,6 +1294,13 @@ public:
 
     // Queries
     Q_INVOKABLE QVariantMap clip(int id, qint64 frame = -1) const;
+    // Just what Color Management shows: {clipId, path, kind, name, colorClip}
+    // (clip() converts every effect, per undo step).
+    Q_INVOKABLE QVariantMap clipColorInfo(int id) const;
+    // Changes when sequence `id`'s picture may have (an edit in it or in a
+    // sequence nested in it): Project panel tiles put it in their URL, so
+    // one edit doesn't reload every sequence's thumbnail.
+    Q_INVOKABLE int sequenceRevision(int id) const;
     Q_INVOKABLE int sampleRate() const { return m_state.sampleRate(); }
     // clip() as JSON texts: the clip's own values, then one per effect.
     // Panels that refresh on every edit compare the texts and parse only
@@ -1513,6 +1520,8 @@ private:
 
     MediaPool *m_pool;
     QVector<SequenceEntry> m_sequences; // the active one's state lives in m_state
+    QHash<int, quint64> m_sequenceRevisions; // sequenceRevision()
+    quint64 m_allSequencesRevision = 0;
     QList<int> m_open;
     int m_active = 1;
     QVector<Clip> m_rangeClipboard; // copied transcript text's clips, from 0

@@ -1,5 +1,7 @@
 [
  { "wait": 800 },
+ { "eval": "mediaMeta.logProfile('$SCRIPT_DIR/fixtures/slog3-grey.mp4'); mediaMeta.logProfile(timeline.clip(timeline.clipAt(0, 30)).path)" },
+ { "wait": 800 },
  { "check": "mediaMeta.logProfile('$SCRIPT_DIR/fixtures/slog3-grey.mp4').indexOf('S-Log3') === 0", "note": "S-Log3 is found in the camera's metadata" },
  { "check": "mediaMeta.logProfile(timeline.clip(timeline.clipAt(0, 30)).path) === ''", "note": "ordinary footage has no log profile" },
  { "eval": "mediaPool.addNow('$SCRIPT_DIR/fixtures/slog3-grey.mp4'); timeline.selectAll(); timeline.deleteSelection(false); timeline.placeMedia('$SCRIPT_DIR/fixtures/slog3-grey.mp4', 0, 0, false).length" },

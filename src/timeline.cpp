@@ -747,6 +747,7 @@ void Timeline::loadActive(const TimelineState &state)
     beginResetModel();
     m_state = state;
     m_state.assignMarkerIds();
+    m_state.assignTrackIds();
     m_derivedValid = false;
     m_selectionListValid = false;
     m_selection.clear();
@@ -922,6 +923,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
         if (index < 0)
             return;
         m_sequences[index].state = next;
+        ++m_sequenceRevisions[sequenceId];
         switchTo(sequenceId);
         return;
     }
@@ -1109,6 +1111,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
     static const bool timing = qEnvironmentVariableIntValue("A1EDIT_PERF") > 1;
     QElapsedTimer clock;
     clock.start();
+    ++m_sequenceRevisions[m_active];
     emit changed();
     const qint64 a = clock.nsecsElapsed();
     emit stateChanged();
@@ -1219,6 +1222,27 @@ bool Timeline::editAllWith(const QString &label, const std::function<void(QVecto
     for (int i = 0; i < next.size() && !changed; ++i)
         changed = next[i].id != before[i].id || next[i].name != before[i].name || !(next[i].state == before[i].state);
     return changed && editLibrary(label, next, m_active);
+}
+
+int Timeline::sequenceRevision(int id) const
+{
+    // Its own edits, those of every sequence nested in it (their copies
+    // render inside it) and the changes that reach all of them.
+    quint64 sum = m_allSequencesRevision;
+    QSet<int> seen;
+    QVector<int> todo{id};
+    while (!todo.isEmpty()) {
+        const int at = todo.takeLast();
+        if (seen.contains(at))
+            continue;
+        seen.insert(at);
+        sum += m_sequenceRevisions.value(at);
+        if (const TimelineState *state = sequenceState(at))
+            for (const Clip &clip : state->clips)
+                if (clip.kind == QLatin1String("sequence") && clip.sequenceId > 0)
+                    todo.append(clip.sequenceId);
+    }
+    return int(sum & 0x7fffffff);
 }
 
 const TimelineState *Timeline::sequenceState(int id) const
@@ -1635,7 +1659,7 @@ void Timeline::updateSourceLength(const QString &path, qint64 durationUs)
             rows.append(row);
     if (rows.isEmpty()) {
         if (elsewhere)
-            emit stateChanged(); // nested copies of it render longer too
+            { ++m_allSequencesRevision; emit stateChanged(); } // nested copies of it render longer too
         return;
     }
     for (const int row : rows)
@@ -2165,7 +2189,7 @@ QVariantList Timeline::tracks() const
     list.reserve(m_state.tracks.size());
     for (const int track : m_state.displayOrder()) {
         const Track &t = m_state.tracks[track];
-        list.append(QVariantMap{{"index", track}, {"kind", m_state.tracks[track].kind}, {"name", m_state.trackName(track)}, {"label", m_state.trackLabel(track)},
+        list.append(QVariantMap{{"index", track}, {"uid", t.uid}, {"kind", m_state.tracks[track].kind}, {"name", m_state.trackName(track)}, {"label", m_state.trackLabel(track)},
                                 {"video", t.video}, {"hidden", t.hidden}, {"muted", t.muted}, {"solo", t.solo},
                                 {"locked", t.locked}, {"volume", t.volume}, {"pan", t.pan}, {"height", t.height},
                                 {"surroundY", t.surroundY}, {"center", t.center}, {"lfe", t.lfe},
@@ -7507,6 +7531,7 @@ void Timeline::applyMasterEffects(const QHash<QString, QVector<Effect>> &map)
             emit dataChanged(index(row), index(row), {FxStateRole});
     }
     emit changed();
+    ++m_allSequencesRevision;
     emit stateChanged();
 }
 
@@ -10665,6 +10690,14 @@ QVariantList Timeline::dragGroup(int id) const
 
 // ---- Queries ----------------------------------------------------------------------
 
+QVariantMap Timeline::clipColorInfo(int id) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return {};
+    return {{"clipId", clip->id}, {"path", clip->path}, {"kind", clip->kind}, {"name", clip->name}, {"colorClip", clip->colorClip}};
+}
+
 QVariantMap Timeline::clip(int id, qint64 frame) const
 {
     const Clip *clip = m_state.find(id);
@@ -11120,6 +11153,7 @@ void Timeline::setDisplayOptions(const QString &video, int frameStart, const QSt
     options.frameStart = start;
     options.audio = units;
     emit displayFormatChanged();
+    ++m_allSequencesRevision;
     emit stateChanged(); // lists and labels made from the state show times
 }
 
