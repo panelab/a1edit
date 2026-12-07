@@ -172,6 +172,38 @@ private:
     QElapsedTimer m_clock;
 };
 
+// A project view setting kept in the media pool (a monitor's guides):
+// undoable with the edits; steps with the same merge key within 1.5 s
+// (a guide dragged) are one step.
+class ViewStateCommand : public QUndoCommand {
+public:
+    ViewStateCommand(MediaPool *pool, const QString &key, QVariant before, QVariant after, const QString &text, const QString &mergeKey)
+        : m_pool(pool), m_key(key), m_before(std::move(before)), m_after(std::move(after)), m_mergeKey(mergeKey)
+    {
+        setText(text);
+        m_clock.start();
+    }
+    void undo() override { if (m_pool) m_pool->setViewState(m_key, m_before); }
+    void redo() override { if (m_pool) m_pool->setViewState(m_key, m_after); }
+    int id() const override { return m_mergeKey.isEmpty() ? -1 : 3; }
+    bool mergeWith(const QUndoCommand *other) override
+    {
+        const auto *command = dynamic_cast<const ViewStateCommand *>(other);
+        if (!command || command->m_key != m_key || command->m_mergeKey != m_mergeKey || m_clock.elapsed() > 1500)
+            return false;
+        m_after = command->m_after;
+        m_clock.restart();
+        return true;
+    }
+
+private:
+    QPointer<MediaPool> m_pool;
+    QString m_key;
+    QVariant m_before, m_after;
+    QString m_mergeKey;
+    QElapsedTimer m_clock;
+};
+
 // Adding, removing or nesting sequences: the whole set before and after.
 class LibraryCommand : public QUndoCommand {
 public:
@@ -1239,6 +1271,23 @@ bool Timeline::editAllWith(const QString &label, const std::function<void(QVecto
     for (int i = 0; i < next.size() && !changed; ++i)
         changed = next[i].id != before[i].id || next[i].name != before[i].name || !(next[i].state == before[i].state);
     return changed && editLibrary(label, next, m_active);
+}
+
+bool Timeline::setViewStateUndoable(const QString &key, const QVariant &input, const QString &label, const QString &mergeKey)
+{
+    if (!m_pool)
+        return false;
+    const QVariant value = input.metaType() == QMetaType::fromType<QJSValue>() ? input.value<QJSValue>().toVariant() : input;
+    const QVariant before = m_pool->viewState(key);
+    if (QJsonValue::fromVariant(before) == QJsonValue::fromVariant(value))
+        return false;
+    if (m_readOnly) {
+        // A read-only project still takes view settings, not undo steps.
+        m_pool->setViewState(key, value);
+        return true;
+    }
+    m_undo.push(new ViewStateCommand(m_pool, key, before, value, label, mergeKey)); // redo() sets it
+    return true;
 }
 
 int Timeline::clipRevision(int id) const

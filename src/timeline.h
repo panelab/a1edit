@@ -1333,6 +1333,9 @@ public:
     // Changes only when clip `id` itself changed (an edit anywhere else
     // leaves it): Essential Graphics refetches its graphic on that.
     Q_INVOKABLE int clipRevision(int id) const;
+    // mediaPool.setViewState as an undo step on this stack (a monitor's
+    // guides); `mergeKey` joins a drag's steps into one.
+    Q_INVOKABLE bool setViewStateUndoable(const QString &key, const QVariant &value, const QString &label, const QString &mergeKey = {});
     Q_INVOKABLE int sampleRate() const { return m_state.sampleRate(); }
     // clip() as JSON texts: the clip's own values, then one per effect.
     // Panels that refresh on every edit compare the texts and parse only

@@ -28378,6 +28378,22 @@ private slots:
         QCOMPARE(low, qint64(-30));
         QVERIFY(!state.rollLimits(a.first(), true, &low, &high)); // nothing before a
     }
+    // Guides (view state) undo with the edits; a drag is one step.
+    void auditA_viewStateUndoable()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        timeline.reset(TimelineState::makeDefault());
+        const QVariantList one{QVariantMap{{"o", "h"}, {"pos", 10.0}}};
+        QVERIFY(timeline.setViewStateUndoable("guides:program", one, "Guides"));
+        QVERIFY(timeline.setViewStateUndoable("guides:program", QVariantList{QVariantMap{{"o", "h"}, {"pos", 20.0}}}, "Move Guide", "guide0"));
+        QVERIFY(timeline.setViewStateUndoable("guides:program", QVariantList{QVariantMap{{"o", "h"}, {"pos", 30.0}}}, "Move Guide", "guide0"));
+        QCOMPARE(timeline.undoStack()->count(), 2); // the drag merged
+        timeline.undoStack()->undo();
+        QCOMPARE(pool.viewState("guides:program").toList().first().toMap().value("pos").toDouble(), 10.0);
+        timeline.undoStack()->undo();
+        QVERIFY(!pool.viewState("guides:program").isValid() || pool.viewState("guides:program").toList().isEmpty());
+    }
     // ---- end Audit A block ----
 
 private:

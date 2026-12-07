@@ -54,14 +54,19 @@ Item {
     onKeyChanged: refresh()
     Connections { target: mediaPool; function onViewStateChanged(changed) { if (changed === "" || changed === root.key) root.refresh() } }
 
-    function save(list) { mediaPool.setViewState(key, list.length > 0 ? list : null) }
+    // On the timeline's undo stack (Cmd+Z puts a dragged-off guide back);
+    // a guide's drag is one step.
+    function save(list, label, mergeKey) {
+        if (!timeline.setViewStateUndoable(key, list.length > 0 ? list : null, label || qsTr("Guides"), mergeKey || ""))
+            refresh()
+    }
     function addGuide(orientation, pos, color) {
         save(guides.concat([{ o: orientation, pos: Math.round(pos * 100) / 100, color: color || Style.guide }]))
     }
     function moveGuide(index, pos) {
         const next = guides.slice()
         next[index] = Object.assign({}, next[index], { pos: Math.round(pos * 100) / 100 })
-        save(next)
+        save(next, qsTr("Move Guide"), "guide" + index)
     }
     function removeGuide(index) { save(guides.filter((g, i) => i !== index)) }
     function clearGuides() { save([]) }
