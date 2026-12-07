@@ -4,6 +4,7 @@
 #include "effects.h"
 #include "facefind.h"
 #include "mediainfo.h"
+#include "pixelblur.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -89,6 +90,19 @@ MediaJob MediaJob::opticalFlow(const QString &source, double factor, int fpsNum,
     job.fpsNum = fpsNum;
     job.fpsDen = qMax(1, fpsDen);
     job.output = cacheName("opticalflow", source, QString("%1 %2/%3").arg(factor, 0, 'g', 10).arg(fpsNum).arg(fpsDen), ".mp4");
+    return job;
+}
+
+MediaJob MediaJob::pixelBlur(const QString &source, double exposure, int quality, int detail)
+{
+    MediaJob job;
+    job.kind = PixelBlur;
+    job.source = source;
+    job.exposure = exposure;
+    job.quality = qBound(0, quality, 1);
+    job.detail = qBound(0, detail, 2);
+    job.output = cacheName("pixelblur", source,
+                           QString("v1 %1 %2 %3").arg(exposure, 0, 'f', 3).arg(job.quality).arg(job.detail), ".mp4");
     return job;
 }
 
@@ -236,6 +250,8 @@ QString MediaJob::label() const
     const QString name = QFileInfo(source).fileName();
     if (kind == MorphCut)
         return QCoreApplication::translate("MediaJobs", "Morph Cut: %1 to %2").arg(name, QFileInfo(incoming).fileName());
+    if (kind == PixelBlur)
+        return QCoreApplication::translate("MediaJobs", "Pixel Motion Blur: %1").arg(name);
     return kind == Stabilize ? QCoreApplication::translate("MediaJobs", "Warp Stabilizer: %1").arg(name)
                              : QCoreApplication::translate("MediaJobs", "Optical Flow: %1").arg(name);
 }
@@ -295,6 +311,23 @@ bool MediaJobs::runNow(const MediaJob &request, const std::function<bool(double)
         return true;
     const QString folder = QFileInfo(job.output).absolutePath();
     QDir().mkpath(folder);
+    if (job.kind == MediaJob::PixelBlur) {
+        // Its own frame pipeline (pixelblur.cpp), into a partial file
+        // renamed into place like the others.
+        const QString partial = job.output + "." + QUuid::createUuid().toString(QUuid::Id128).left(12) + ".partial.mp4";
+        QString why;
+        if (!pixelblur::render(job.source, partial, job.exposure, job.quality, job.detail, progress, &why)) {
+            QFile::remove(partial);
+            return fail(why);
+        }
+        QFile::remove(job.output);
+        if (!QFile::rename(partial, job.output)) {
+            QFile::remove(partial);
+            if (!QFileInfo::exists(job.output))
+                return fail(QCoreApplication::translate("MediaJobs", "Couldn't move %1 into the cache.").arg(QFileInfo(job.output).fileName()));
+        }
+        return true;
+    }
     const MediaInfo info = MediaInfo::probe(job.source);
     const qint64 sourceUs = info.durationUs;
     job.deep = info.bitDepth > 8;
@@ -392,6 +425,7 @@ void MediaJobs::shutdown()
             return;
         m_quit = true;
         m_queue.clear();
+        m_notBefore.clear();
     }
     m_cancel = true;
     m_wake.notify_all();
@@ -404,21 +438,84 @@ void MediaJobs::notify()
     QMetaObject::invokeMethod(this, [this] { emit changed(); }, Qt::QueuedConnection);
 }
 
-void MediaJobs::request(const MediaJob &job)
+void MediaJobs::request(const MediaJob &job, bool now)
 {
     if (job.output.isEmpty() || QFileInfo::exists(job.output))
         return;
     {
         std::lock_guard lock(m_mutex);
-        if (m_quit || m_skip.contains(job.output) || (m_hasRunning && m_running.output == job.output))
+        if (now)
+            m_skip.remove(job.output);
+        if (m_quit || m_skip.contains(job.output))
             return;
-        for (const MediaJob &queued : std::as_const(m_queue))
-            if (queued.output == job.output)
+        if (m_hasRunning && m_running.output == job.output)
+            return;
+        for (qsizetype i = 0; i < m_queue.size(); ++i)
+            if (m_queue[i].output == job.output) {
+                if (now)
+                    m_notBefore.remove(job.output);
                 return;
-        m_queue.append(job);
+            }
+        if (job.owner.isEmpty()) {
+            m_queue.append(job);
+        } else {
+            // The newest setting wins: what was queued or running for it
+            // before is dropped, and this one goes first in line once the
+            // setting has rested.
+            for (qsizetype i = m_queue.size() - 1; i >= 0; --i)
+                if (m_queue[i].owner == job.owner) {
+                    m_notBefore.remove(m_queue[i].output);
+                    m_queue.removeAt(i);
+                }
+            if (m_hasRunning && m_running.owner == job.owner) {
+                m_superseded = true;
+                m_cancel = true;
+            }
+            m_queue.prepend(job);
+            if (!now)
+                m_notBefore.insert(job.output, std::chrono::steady_clock::now() + std::chrono::milliseconds(kSettleMs));
+        }
     }
     m_wake.notify_all();
     notify();
+}
+
+void MediaJobs::retainOwners(const QString &prefix, const QSet<QString> &owners)
+{
+    bool dropped = false;
+    {
+        std::lock_guard lock(m_mutex);
+        auto gone = [&](const MediaJob &job) {
+            return !job.owner.isEmpty() && job.owner.startsWith(prefix) && !owners.contains(job.owner);
+        };
+        for (qsizetype i = m_queue.size() - 1; i >= 0; --i)
+            if (gone(m_queue[i])) {
+                m_notBefore.remove(m_queue[i].output);
+                m_queue.removeAt(i);
+                dropped = true;
+            }
+        if (m_hasRunning && gone(m_running)) {
+            m_superseded = true;
+            m_cancel = true;
+            dropped = true;
+        }
+    }
+    if (dropped)
+        notify();
+}
+
+bool MediaJobs::hasOwned() const
+{
+    std::lock_guard lock(m_mutex);
+    if (m_hasRunning && !m_running.owner.isEmpty())
+        return true;
+    return std::any_of(m_queue.begin(), m_queue.end(), [](const MediaJob &job) { return !job.owner.isEmpty(); });
+}
+
+bool MediaJobs::failed(const QString &output) const
+{
+    std::lock_guard lock(m_mutex);
+    return m_skip.contains(output);
 }
 
 int MediaJobs::state(const QString &output, double *progress) const
@@ -475,6 +572,7 @@ void MediaJobs::cancelAll()
         if (m_hasRunning)
             m_skip.insert(m_running.output);
         m_queue.clear();
+        m_notBefore.clear();
     }
     m_cancel = true;
     notify();
@@ -487,11 +585,31 @@ void MediaJobs::work()
         m_wake.wait(lock, [this] { return m_quit || !m_queue.isEmpty(); });
         if (m_quit)
             return;
-        m_running = m_queue.takeFirst();
+        // The first job in line that may start; when every one is still
+        // waiting for its setting to rest, sleep until the soonest can (or
+        // a new request comes in).
+        const auto now = std::chrono::steady_clock::now();
+        qsizetype ready = -1;
+        auto soonest = std::chrono::steady_clock::time_point::max();
+        for (qsizetype i = 0; i < m_queue.size(); ++i) {
+            const auto it = m_notBefore.constFind(m_queue[i].output);
+            if (it == m_notBefore.cend() || *it <= now) {
+                ready = i;
+                break;
+            }
+            soonest = std::min(soonest, *it);
+        }
+        if (ready < 0) {
+            m_wake.wait_until(lock, soonest);
+            continue;
+        }
+        m_running = m_queue.takeAt(ready);
+        m_notBefore.remove(m_running.output);
         m_hasRunning = true;
         m_step = 1;
         m_progress = 0;
         m_cancel = false;
+        m_superseded = false;
         const MediaJob job = m_running;
         lock.unlock();
         notify();
@@ -515,8 +633,10 @@ void MediaJobs::work()
         m_progress = 0;
         const QString output = job.output;
         const bool canceled = m_cancel.load();
-        if (!ok)
-            m_skip.insert(output); // a failure would only fail again
+        // A failure would only fail again; a render replaced by a newer
+        // setting may be wanted again when the setting comes back.
+        if (!ok && !m_superseded.load())
+            m_skip.insert(output);
         lock.unlock();
         QMetaObject::invokeMethod(this, [this, ok, canceled, output, error, label = job.label()] {
             emit changed();

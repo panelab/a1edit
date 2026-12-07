@@ -491,6 +491,8 @@ static QVariantMap buildDefaults(const QString &cache)
         {"mediaXmpLinking", false},
         {"mediaShowIxml", false},
         {"mediaProxyPrompt", true}, // offer proxies on importing long-GOP files
+        {"mediaProxyPromptCost", 150}, // MediaPool::seekCost above which to offer them
+        {"mediaProxyPromptSeconds", 15}, // and only for files at least this long
         {"mediaIncludeCaptions", true},
         {"mediaEnableProxies", false},
         {"mediaAllowDuplicates", false},
@@ -774,7 +776,7 @@ bool Settings::clearCache(bool includeProxies)
     // GUI thread. A folder that can't be renamed is deleted in place.
     bool ok = true;
     QStringList aside;
-    for (const QString &sub : QStringList{"waveforms", "thumbnails", "conformed"} + (includeProxies ? QStringList{"proxies"} : QStringList{})) {
+    for (const QString &sub : QStringList{"waveforms", "thumbnails", "conformed", "pixelblur"} + (includeProxies ? QStringList{"proxies"} : QStringList{})) {
         const QString folder = cacheDirectory() + "/" + sub;
         if (!QFileInfo(folder).isDir())
             continue;
@@ -805,10 +807,15 @@ int Settings::prune(const QString &directory, const QString &mode, int maxDays, 
     if (mode == "never")
         return 0;
     QFileInfoList files;
-    for (const QString &sub : {QStringLiteral("waveforms"), QStringLiteral("thumbnails"), QStringLiteral("conformed")}) {
+    // Pixel Motion Blur renders are full-length near-lossless copies of
+    // their footage, made again on demand, so they go with the rest; a
+    // half-written one (".partial") is never touched.
+    for (const QString &sub : {QStringLiteral("waveforms"), QStringLiteral("thumbnails"), QStringLiteral("conformed"),
+                               QStringLiteral("pixelblur")}) {
         QDirIterator it(directory + "/" + sub, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext())
-            files.append(it.nextFileInfo());
+            if (const QFileInfo file = it.nextFileInfo(); !file.fileName().contains(QLatin1String(".partial")))
+                files.append(file);
     }
     // Each file's time read once (a QFileInfo caches it), not per comparison.
     for (QFileInfo &file : files)

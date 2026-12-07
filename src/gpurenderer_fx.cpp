@@ -2,6 +2,7 @@
 
 #include "colorlut.h"
 #include "fx_modern.h"
+#include "fx_puppet.h"
 #include "layerfx.h"
 
 #include <QFile>
@@ -111,15 +112,24 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
             updates->release();
             continue;
         }
+        // Puppet draws the layer through its deformed mesh: the same
+        // fragment shader, fed each vertex's rest uv.
+        const puppet::Warp *warp = pass.kind == layerfx::kPuppetKind ? pass.warp.get() : nullptr;
+        if (warp && !m_puppetVertex.isValid())
+            m_puppetVertex = loadFxShader("puppet.vert");
+        if (warp && (!m_puppetVertex.isValid() || warp->indices.empty())) {
+            updates->release();
+            continue;
+        }
         // The pipeline for this render pass format and shader (found once a
         // render per pooled target).
-        const int kind = modern ? 1001 : 1000;
+        const int kind = warp ? 1002 : modern ? 1001 : 1000;
         QRhiGraphicsPipeline *pipeline = framePipeline(target->pass, kind);
         QByteArray key;
         if (!pipeline) {
             const QVector<quint32> format = target->pass->serializedFormat();
             key = QByteArray(reinterpret_cast<const char *>(format.constData()), format.size() * sizeof(quint32));
-            key.append(modern ? 'm' : 'l');
+            key.append(warp ? 'p' : modern ? 'm' : 'l');
             pipeline = m_fxPipelines.value(key);
         }
         if (!pipeline) {
@@ -127,11 +137,17 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
             QRhiGraphicsPipeline::TargetBlend blend;
             blend.enable = false;
             pipeline->setTargetBlends({blend});
-            pipeline->setTopology(QRhiGraphicsPipeline::TriangleStrip);
-            pipeline->setShaderStages({{QRhiShaderStage::Vertex, m_fxVertex}, {QRhiShaderStage::Fragment, modern ? m_fxModernFragment : m_fxFragment}});
+            pipeline->setTopology(warp ? QRhiGraphicsPipeline::Triangles : QRhiGraphicsPipeline::TriangleStrip);
+            pipeline->setShaderStages({{QRhiShaderStage::Vertex, warp ? m_puppetVertex : m_fxVertex},
+                                       {QRhiShaderStage::Fragment, modern ? m_fxModernFragment : m_fxFragment}});
             QRhiVertexInputLayout input;
-            input.setBindings({{2 * sizeof(float)}});
-            input.setAttributes({{0, 0, QRhiVertexInputAttribute::Float2, 0}});
+            if (warp) {
+                input.setBindings({{4 * sizeof(float)}});
+                input.setAttributes({{0, 0, QRhiVertexInputAttribute::Float2, 0}, {0, 1, QRhiVertexInputAttribute::Float2, 2 * sizeof(float)}});
+            } else {
+                input.setBindings({{2 * sizeof(float)}});
+                input.setAttributes({{0, 0, QRhiVertexInputAttribute::Float2, 0}});
+            }
             pipeline->setVertexInputLayout(input);
             pipeline->setShaderResourceBindings(m_layout);
             pipeline->setRenderPassDescriptor(target->pass);
@@ -152,7 +168,7 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
         u.info2[0] = flip ? 1 : 0;
         u.info2[1] = layer.silhouette && !pass.intermediate ? 1 : 0;
         u.info2[2] = pictureFlipped ? 1 : 0;
-        u.info2[3] = maskTexture && !ownMasks ? 1 : 0;
+        u.info2[3] = maskTexture && !ownMasks && !warp ? 1 : 0;
         u.sil[0] = float(layer.silhouetteColor.redF());
         u.sil[1] = float(layer.silhouetteColor.greenF());
         u.sil[2] = float(layer.silhouetteColor.blueF());
@@ -160,15 +176,45 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
         std::memcpy(u.p, pass.p, sizeof(u.p));
         Draw *draw = nextDraw();
         updates->updateDynamicBuffer(draw->uniforms, 0, sizeof(FxUniforms), &u);
+        if (warp) {
+            // The draw's own mesh buffers, host-visible and kept between
+            // frames: each frame writes its pose in, nothing is created.
+            const quint32 vertexBytes = quint32(warp->vertices.size() * sizeof(float));
+            const quint32 indexBytes = quint32(warp->indices.size() * sizeof(quint32));
+            auto fit = [&](QRhiBuffer *&buffer, QRhiBuffer::UsageFlags usage, quint32 bytes) {
+                if (buffer && quint32(buffer->size()) >= bytes)
+                    return true;
+                if (buffer)
+                    buffer->deleteLater(); // an earlier frame may still draw from it
+                buffer = m_rhi->newBuffer(QRhiBuffer::Dynamic, usage, bytes + bytes / 2);
+                if (buffer->create())
+                    return true;
+                delete buffer;
+                buffer = nullptr;
+                return false;
+            };
+            if (!fit(draw->meshVertices, QRhiBuffer::VertexBuffer, vertexBytes) || !fit(draw->meshIndices, QRhiBuffer::IndexBuffer, indexBytes)) {
+                updates->release();
+                continue;
+            }
+            updates->updateDynamicBuffer(draw->meshVertices, 0, vertexBytes, warp->vertices.data());
+            updates->updateDynamicBuffer(draw->meshIndices, 0, indexBytes, warp->indices.data());
+        }
         bind(draw, current->texture, picture, maskTexture, lutTexture, pass.original && previous ? previous->texture : nullptr);
 
         cb->beginPass(target->target, Qt::transparent, {1.0f, 0}, updates);
         cb->setGraphicsPipeline(pipeline);
         cb->setViewport(QRhiViewport(0, 0, size.width(), size.height()));
         cb->setShaderResources(draw->bindings);
-        const QRhiCommandBuffer::VertexInput vertices(m_quad, 0);
-        cb->setVertexInput(0, 1, &vertices);
-        cb->draw(4);
+        if (warp) {
+            const QRhiCommandBuffer::VertexInput vertices(draw->meshVertices, 0);
+            cb->setVertexInput(0, 1, &vertices, draw->meshIndices, 0, QRhiCommandBuffer::IndexUInt32);
+            cb->drawIndexed(quint32(warp->indices.size()));
+        } else {
+            const QRhiCommandBuffer::VertexInput vertices(m_quad, 0);
+            cb->setVertexInput(0, 1, &vertices);
+            cb->draw(4);
+        }
         cb->endPass();
         previous = current;
         current = target;

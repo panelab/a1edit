@@ -110,6 +110,11 @@ public:
     Q_INVOKABLE static QVariantMap probe(const QString &path);
     // A pooled file's longest keyframe gap in seconds (MediaInfo), 0 if unknown.
     Q_INVOKABLE double keyframeGap(const QString &path) const;
+    // What a jump into the file costs to decode, roughly: keyframe gap (s) x
+    // frame rate x megapixels (a phone's 8 s GOP at 1080p30 is ~500, a
+    // small GIF clip ~10), and its length; for offering proxies.
+    Q_INVOKABLE double seekCost(const QString &path) const;
+    Q_INVOKABLE double durationSeconds(const QString &path) const;
     Q_INVOKABLE void setMarks(const QString &path, qint64 inUs, qint64 outUs);
     // A file's In and Out (-1 for none) and its row (-1 when not in the
     // pool), without building get()'s map of every role.

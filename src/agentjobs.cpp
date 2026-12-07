@@ -7,6 +7,7 @@
 #include "compositor.h"
 #include "facefind.h"
 #include "exporter.h"
+#include "mediajobs.h"
 #include "formattemplates.h"
 #include "motiontools.h"
 #include "screentools.h"
@@ -20,6 +21,7 @@
 #include <QDeadlineTimer>
 #include <QFileInfo>
 #include <QHash>
+#include <QJsonArray>
 #include <QMap>
 #include <QPointer>
 #include <QThread>
@@ -254,6 +256,44 @@ void builtIns()
             }
             j.result = QJsonObject{{"moved", moved}, {"checked", int(places.size())}};
         };
+        return true;
+    });
+
+    // The background renders a range plays from (Warp Stabilizer, Pixel
+    // Motion Blur, Optical Flow, Morph Cut), made now rather than when the
+    // monitors reach them; export makes them too, so this is for previews.
+    addKind("renders", [](agent::Context &context, const QJsonObject &args, Job &job, QString *error) {
+        if (!context.timeline) {
+            *error = "no timeline here";
+            return false;
+        }
+        qint64 from = 0, to = 0;
+        Exporter::range(context.timeline->state(), args.value("inOut").toBool(), {}, &from, &to);
+        const SequenceSet scene = context.timeline->scene();
+        runThreaded(job, [=](std::atomic<double> &progress, std::atomic<bool> &cancel, QString *err) -> QJsonValue {
+            QJsonArray made, failed;
+            // Each kind reads the one before it, so a later round finds
+            // what the earlier one made possible.
+            for (int round = 0; round < 3; ++round) {
+                const QVector<MediaJob> missing = Compositor::missingJobs(scene, from, to);
+                if (missing.isEmpty())
+                    break;
+                for (qsizetype i = 0; i < missing.size(); ++i) {
+                    QString why;
+                    const bool ok = MediaJobs::runNow(missing[i], [&](double p) {
+                        progress = std::min(0.99, (round + (i + std::max(0.0, p)) / missing.size()) / 3.0);
+                        return !cancel.load();
+                    }, &why);
+                    if (cancel.load())
+                        return QJsonObject{{"made", made}, {"failed", failed}};
+                    (ok ? made : failed).append(QJsonObject{{"label", missing[i].label()}, {"file", missing[i].output},
+                                                            {"error", why}});
+                }
+            }
+            if (!failed.isEmpty())
+                *err = QStringLiteral("%1 render(s) failed").arg(failed.size());
+            return QJsonObject{{"made", made}, {"failed", failed}};
+        });
         return true;
     });
 

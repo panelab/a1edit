@@ -141,6 +141,14 @@ public:
     // Applies `fix` to every state the undo history holds.
     void patchHistory(const std::function<void(TimelineState &)> &fix);
     SequenceSet scene() const;
+    // Pixel Motion Blur's status line in Effect Controls for clip `id`:
+    // {state, progress}, state one of off, idle (not asked for yet: the
+    // clip hasn't been shown), stabilizing (waits for Warp Stabilizer),
+    // waiting (queued, or letting a setting rest), rendering, ready, failed.
+    Q_INVOKABLE QVariantMap pixelBlurStatus(int id) const;
+    // Render Now: starts clip `id`'s render (or what it waits for) without
+    // waiting, retrying one that failed or was stopped.
+    Q_INVOKABLE bool renderPixelBlur(int id);
     QVector<SequenceEntry> library() const;
     int activeSequence() const { return m_active; }
     QString activeName() const;
@@ -497,7 +505,12 @@ public:
     // clips: {start, end}, or an empty map over a clip or past the last one.
     Q_INVOKABLE QVariantMap gapAt(int track, qint64 frame) const;
     Q_INVOKABLE bool liftInOut(bool extract);
-    Q_INVOKABLE bool addTransition(qint64 frame, bool video, bool audio, const QString &type = {}, qint64 frames = -1);
+    // At the cut nearest `frame` on the targeted tracks; with `useSelection`
+    // and clips selected, at every cut of those instead (Apply Default
+    // Transitions to Selection). Apply Video/Audio Transition (Cmd+D) and a
+    // double-click in Effects go by the playhead, as in Premiere.
+    Q_INVOKABLE bool addTransition(qint64 frame, bool video, bool audio, const QString &type = {}, qint64 frames = -1,
+                                   bool useSelection = true);
     Q_INVOKABLE bool applyTransitionToClip(int id, qint64 frame, const QString &type, qint64 frames = -1);
     Q_INVOKABLE bool removeTransitions();
     Q_INVOKABLE bool setClipTransition(int id, bool head, qint64 frames, const QString &type);
@@ -532,6 +545,11 @@ public:
     // The same as an image://fxpreview/clip/… URL rendered on the provider's
     // worker (the Transition dialog's preview).
     Q_INVOKABLE QString transitionPreviewUrl(int id, bool head, double at, bool actual, const QString &type = {}, int alignment = -1) const;
+    // The same off the GUI thread: renders on a worker that keeps its
+    // decoders open (the call above opened both clips' files and decoded
+    // from a keyframe on every slider step, freezing the window on long-GOP
+    // media), newest request first; transitionPreviewReady() brings it back.
+    Q_INVOKABLE void requestTransitionPreview(int id, bool head, double at);
     // The Effects panel's hover preview (Premiere 27): an effect or
     // transition `at` 0..1 through its animation, 192 x 108 as a PNG data
     // URL, on built-in pictures or, with `clipId`, on that clip at `frame`
@@ -856,6 +874,15 @@ public:
     Q_INVOKABLE bool setParam(int id, int index, const QString &key, double value, qint64 frame);
     // Several of one effect's values in one undo step.
     Q_INVOKABLE bool setParams(int id, int index, const QVariantMap &values, qint64 frame, const QString &undoText = QString());
+    // Puppet's pins (fx_puppet.h), each one undo step: a pin put at x, y
+    // (the clip's frame pixels) in the first free slot, keyed at the
+    // playhead so moving it later keys it there (the slot, or 0 when all
+    // are taken); a pin taken off; and the mesh's edges as Show Mesh draws
+    // them, x1, y1, x2, y2 each, in frame pixels (an opaque frame of that
+    // size until the clip has been drawn).
+    Q_INVOKABLE int addPuppetPin(int id, int index, double x, double y, qint64 frame);
+    Q_INVOKABLE bool removePuppetPin(int id, int index, int slot);
+    Q_INVOKABLE QList<qreal> puppetMesh(int id, int index, qint64 frame, double frameWidth = 0, double frameHeight = 0) const;
     // Properties panel: the properties of the clips in `ids` (Motion,
     // Opacity, Volume, Panner, and graphic layers' own), each over the clips
     // that have it, with its value or `mixed` where they differ, as
@@ -1485,6 +1512,7 @@ signals:
     void captionsChanged();
     void durationChanged();
     void duplicateMarkersChanged();
+    void transitionPreviewReady(int id, bool head, double at, const QString &url);
     void inOutChanged();
     void markersChanged();
     void masterVolumeChanged();
@@ -1738,11 +1766,8 @@ private:
     int rowOfTrack(int track) const; // m_state.displayRow, cached
     mutable QVector<Track> m_rowOfTrackKey;
     mutable QVector<int> m_rowOfTrack;
-    // transitionPreview's renderer and the sides it drew, per frame, for
-    // this revision.
+    // transitionPreview's renderer (its decoders kept open between calls).
     mutable std::shared_ptr<Compositor> m_previewCompositor;
-    mutable QHash<QString, QPair<QImage, QImage>> m_transitionSides;
-    mutable quint64 m_transitionSidesRevision = 0;
     int applyLoudnessMatch(const QHash<int, double> &measured, double target);
     QStringList clipPartTexts(int id, qint64 frame) const;
     struct PropertiesMemo {

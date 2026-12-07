@@ -96,8 +96,12 @@ void MacFilePicker::openFiles(const QString &purpose, const QString &title, bool
     if (!m_directory.isEmpty())
         panel.directoryURL = [NSURL fileURLWithPath:m_directory.toNSString() isDirectory:YES];
     m_directories = false; // per open
+    // A block captures a C++ reference as a reference, and `purpose` would
+    // dangle by the time the panel ends: capture a copy.
+    const QString purposeCopy = purpose;
     QPointer<MacFilePicker> self(this);
     present(panel, ^(NSModalResponse response) {
+        const QString &purpose = purposeCopy;
         if (!self)
             return;
         if (response != NSModalResponseOK) {
@@ -128,8 +132,10 @@ void MacFilePicker::saveFile(const QString &purpose, const QString &title, const
             panel.allowedContentTypes = typesFor(extensions, false);
         panel.allowsOtherFileTypes = YES;
     }
+    const QString purposeCopy = purpose; // see openFiles
     QPointer<MacFilePicker> self(this);
     present(panel, ^(NSModalResponse response) {
+        const QString &purpose = purposeCopy;
         if (!self)
             return;
         if (response != NSModalResponseOK || !panel.URL) {

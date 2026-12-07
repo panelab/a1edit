@@ -58,16 +58,21 @@ PDialog {
             radius: 4
             color: "#0d0d0d"
             border.color: Style.line
+            // Rendered off the GUI thread (the fxpreview provider's worker).
+            // It used to render in this binding on every slider step.
             Image {
                 id: previewImage
+                objectName: "transitionPreviewImage"
                 anchors.fill: parent
                 anchors.margins: 1
                 fillMode: Image.PreserveAspectFit
-                asynchronous: true
                 cache: false
-                // Each preview composes both clips' frames on the GUI thread:
-                // while the slider moves it renders once the hand pauses (or
-                // lets go), not at every step.
+                // The last picture stays up, with a spinner, until the newest
+                // one is in; while the slider is held it asks once the hand
+                // pauses (or lets go), not at every step. The type and
+                // alignment shown are the dialog's, not yet applied.
+                retainWhileLoading: true
+                readonly property bool waiting: status === Image.Loading
                 property real shownAt: 0.5
                 source: dialog.visible && dialog.video && dialog.clipId > 0 ? timeline.transitionPreviewUrl(dialog.clipId, dialog.head, shownAt, true, dialog.types[typeBox.currentIndex] || "", alignBox.currentIndex) : ""
                 Timer { id: previewSettle; interval: 120; onTriggered: previewImage.shownAt = previewAt.value }
@@ -77,6 +82,7 @@ PDialog {
                     function onPressedChanged() { if (!previewAt.pressed) { previewSettle.stop(); previewImage.shownAt = previewAt.value } }
                 }
             }
+            Spinner { anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 8; size: 16; color: "white"; visible: previewImage.waiting }
         }
         RowLayout {
             visible: dialog.video

@@ -93,6 +93,10 @@ private:
         // then: the same textures again skip setBindings() + create().
         std::array<QRhiTexture *, 5> bound{};
         quint64 generation = 0;
+        // Puppet's mesh for this draw (gpurenderer_fx.cpp), made on first
+        // use and kept, grown when a mesh needs more.
+        QRhiBuffer *meshVertices = nullptr;
+        QRhiBuffer *meshIndices = nullptr;
     };
     // Source pictures kept on the GPU across frames: a title, still or
     // caption image (by QImage::cacheKey()), a decoded frame's planes (by
@@ -238,6 +242,7 @@ private:
     QShader m_fxVertex;
     QShader m_fxFragment;
     QShader m_fxModernFragment; // modernfx.frag, for pass kinds 100 and up (fx_modern.h)
+    QShader m_puppetVertex;     // puppet.vert: Puppet's mesh, with layerfx.frag
     QHash<QByteArray, QRhiGraphicsPipeline *> m_fxPipelines;
 
     QRhi *m_rhi;

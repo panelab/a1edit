@@ -375,7 +375,8 @@ Item {
             return
         }
         if (item.transition) {
-            if (!timeline.addTransition(program.position, item.video, !item.video, item.type, Ui.transitionFrames(item.video)))
+            if (!timeline.addTransition(program.position, item.video, !item.video, item.type,
+                                        Ui.transitionFrames(item.video), false)) // the playhead's cut
                 Ui.toast(qsTr("Move the playhead to an edit point to add a transition."))
         } else if (timeline.selection.length > 0) {
             timeline.addEffect(timeline.selection, item.type)

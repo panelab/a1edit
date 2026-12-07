@@ -56,6 +56,19 @@ Item {
         { id: "screen.autoZoomMotion", label: qsTr("Auto Zoom from Motion"), category: qsTr("Clip"), keys: [],
           enabled: () => screen.target() > 0 && !screenTools.analyzing,
           run: () => { if (screenTools.autoZoomFromMotion(screen.target())) screen.toast.show(qsTr("Looking for activity in the recording")) } },
+        { id: "screen.addClickSounds", label: qsTr("Add Click Sounds"), category: qsTr("Clip"), keys: [],
+          enabled: () => screen.target() > 0 && screenTools.hasSidecar(screen.target()),
+          run: () => {
+              const n = screenTools.addClickSounds(screen.target())
+              screen.toast.show(n > 0 ? qsTr("Added a click sound for %n click(s)", "", n) : qsTr("No clicks recorded for this clip"))
+          } },
+        { id: "screen.removeClickSounds", label: qsTr("Remove Click Sounds"), category: qsTr("Clip"), keys: [],
+          enabled: () => screen.target() > 0 && screenTools.hasClickSounds(screen.target()),
+          run: () => screenTools.removeClickSounds(screen.target()) },
+        // Off unless asked for: a voice-over recording rarely wants clicks.
+        { id: "screen.lookClickSounds", label: qsTr("Screen Recording Look Adds Click Sounds"), category: qsTr("Clip"), keys: [],
+          checked: () => prefs.screenLookClickSounds === true,
+          run: () => prefs.set("screenLookClickSounds", prefs.screenLookClickSounds !== true) },
         { id: "screen.recordingLook", label: qsTr("Apply Screen Recording Look"), category: qsTr("Clip"), keys: [],
           enabled: () => screen.target() > 0,
           run: () => {
@@ -65,6 +78,8 @@ Item {
               if (screenTools.hasSidecar(id)) {
                   timeline.addEffect([id], "cursorFx")
                   screenTools.autoZoomFromClicks(id)
+                  if (prefs.screenLookClickSounds === true)
+                      screenTools.addClickSounds(id)
               }
               timeline.endGesture()
               if (!screenTools.hasSidecar(id))

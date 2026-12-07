@@ -1,0 +1,18 @@
+[
+ {"wait": 1500},
+ {"eval": "const v1 = timeline.clipAt(timeline.videoTarget, 30); const c1 = timeline.clip(v1); const cut = c1.start + c1.length; const v2 = timeline.clipAt(timeline.videoTarget, cut + 5); Ui.transitionClipboard = { v1: v1, v2: v2, cut: cut }; if (c1.transOut > 0) timeline.setClipTransition(v1, false, 0, c1.transOutType); timeline.select(v2, false); program.seek(cut); 'cut ' + cut + ' v1 ' + v1 + ' v2 ' + v2"},
+ {"check": "Ui.transitionClipboard.v2 > 0 && Ui.transitionClipboard.v2 !== Ui.transitionClipboard.v1", "note": "two clips meet at a cut on V1"},
+ {"check": "timeline.clip(Ui.transitionClipboard.v1).transOut === 0", "note": "the cut starts bare (the test project seeds a transition on it)"},
+ {"key": "Ctrl+D"},
+ {"wait": 300},
+ {"check": "timeline.clip(Ui.transitionClipboard.v1).transOut > 0 && timeline.clip(Ui.transitionClipboard.v2).transIn > 0", "note": "Cmd+D puts the transition on the playhead's cut, though another clip is selected"},
+ {"check": "timeline.clip(Ui.transitionClipboard.v2).transOut === 0", "note": "and not on the selected clip's other end"},
+ {"eval": "Ui.run('edit.undo'); ''"},
+ {"wait": 200},
+ {"check": "timeline.clip(Ui.transitionClipboard.v1).transOut === 0", "note": "one undo step"},
+ {"eval": "const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const item = all(timelinePanel, o => o.clipId === Ui.transitionClipboard.v1 && o.applyCutTransitions !== undefined, [])[0]; item.applyCutTransitions(false); ''"},
+ {"wait": 300},
+ {"check": "timeline.clip(Ui.transitionClipboard.v1).transOut > 0 && timeline.clip(Ui.transitionClipboard.v1).transOutType === prefs.transitionVideoDefault", "note": "the cut's Apply Default Transitions puts the default video transition there"},
+ {"check": "(() => { const a = timeline.dragGroup(Ui.transitionClipboard.v1).map(id => timeline.clip(id)).filter(c => !c.isVideo); return a.length === 0 || a.every(c => c.transOut > 0) })()", "note": "and its linked audio gets the default crossfade"},
+ {"quit": 0}
+]

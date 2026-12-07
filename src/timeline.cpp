@@ -1,9 +1,11 @@
 #include "timeline.h"
+#include <QCoreApplication>
 #include <QScopeGuard>
 #include "audiosync.h"
 #include "mediaviews.h"
 #include "transitions.h"
 #include "fx_modern.h"
+#include "fx_puppet.h"
 #include "ofxhost.h"
 
 #include <QRandomGenerator>
@@ -42,6 +44,7 @@
 #include "remix.h"
 #include "sequenceindex.h"
 #include "compositor.h"
+#include "mediajobs.h"
 #include "parallel.h"
 #include <QtConcurrent>
 #include "audiorack.h"
@@ -764,6 +767,41 @@ SequenceSet Timeline::scene() const
     for (const SequenceEntry &entry : m_sequences)
         set.sequences.insert(entry.id, entry.id == m_active ? m_state : entry.state);
     return set;
+}
+
+QVariantMap Timeline::pixelBlurStatus(int id) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return {{"state", "off"}};
+    const Compositor::MediaSource source = Compositor::mediaSource(m_state, *clip);
+    if (source.blurred)
+        return {{"state", "ready"}, {"progress", 1.0}};
+    if (const Effect *blur = clip->effect("pixelMotionBlur"); !source.stabilizing.isEmpty() && blur && blur->enabled)
+        return {{"state", "stabilizing"}};
+    if (source.blurring.isEmpty())
+        return {{"state", "off"}};
+    double progress = 0;
+    const int step = MediaJobs::instance()->state(source.blurring, &progress);
+    if (step >= 1)
+        return {{"state", "rendering"}, {"progress", progress}};
+    if (step == 0)
+        return {{"state", "waiting"}};
+    return {{"state", MediaJobs::instance()->failed(source.blurring) ? "failed" : "idle"}};
+}
+
+bool Timeline::renderPixelBlur(int id)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return false;
+    QVector<MediaJob> missing;
+    Compositor::mediaSource(m_state, *clip, &missing);
+    if (missing.isEmpty())
+        return false;
+    // The first missing render is the one the rest wait for.
+    MediaJobs::instance()->request(missing.first(), true);
+    return true;
 }
 
 QString Timeline::activeName() const
@@ -4293,11 +4331,11 @@ bool Timeline::liftInOut(bool extract)
     return done;
 }
 
-bool Timeline::addTransition(qint64 frame, bool video, bool audio, const QString &type, qint64 frames)
+bool Timeline::addTransition(qint64 frame, bool video, bool audio, const QString &type, qint64 frames, bool useSelection)
 {
     const qint64 length = frames > 0 ? frames : qMax<qint64>(2, std::llround(m_state.fps()));
     QList<int> candidates;
-    if (!m_selection.isEmpty()) {
+    if (useSelection && !m_selection.isEmpty()) {
         candidates = QList<int>(m_selection.begin(), m_selection.end());
     } else {
         QList<int> tracks;
@@ -4320,7 +4358,7 @@ bool Timeline::addTransition(qint64 frame, bool video, bool audio, const QString
                 candidates.append(best);
         }
     }
-    const bool picked = !m_selection.isEmpty();
+    const bool picked = useSelection && !m_selection.isEmpty();
     const bool done = edit(tr("Add Transition"), [&](TimelineState &state) {
         for (const int id : candidates) {
             const Clip *clip = state.find(id);
@@ -4434,22 +4472,25 @@ QVariantList Timeline::transitionSettings(const QString &type) const
     return transitions::settingsFor(type);
 }
 
-QString Timeline::transitionPreview(int id, bool head, double at, bool actual, const QString &typeChoice, int alignment) const
+namespace {
+// One transition preview frame as a PNG data URL, from `scene` (a copy),
+// with `compositor` (whose decoders may stay open between calls). `typeChoice`
+// / `alignment` preview a choice not made yet; empty / -1 use the clip's own.
+QString renderTransitionPreview(Compositor *compositor, SequenceSet scene, int id, bool head, double at, const QString &typeChoice = {}, int alignment = -1)
 {
-    const Clip *clip = m_state.find(id);
+    TimelineState &state = scene.sequences[scene.root];
+    const Clip *clip = state.find(id);
     if (!clip || !clip->video)
         return {};
     const QString own = head ? clip->transInType : clip->transOutType;
     const QString type = typeChoice.isEmpty() ? own : typeChoice;
     // Another type's options aren't this one's: its defaults then.
     const QVariantMap settings = type == own ? (head ? clip->transInSettings : clip->transOutSettings) : QVariantMap();
-    const QSize size(160, qMax(1, int(std::lround(160.0 * m_state.height / qMax(1, m_state.width)))));
+    const QSize size(160, qMax(1, int(std::lround(160.0 * state.height / qMax(1, state.width)))));
     QImage from, to;
-    if (actual) {
+    if (compositor) {
         // The clips' own pictures: the transition made a two-sided one for
         // the moment, so the compositor hands both sides over separately.
-        SequenceSet scene = this->scene();
-        TimelineState &state = scene.sequences[scene.root];
         if (Clip *copy = state.find(id)) {
             (head ? copy->transInType : copy->transOutType) = "nonAdditive";
             if (alignment >= 0)
@@ -4461,30 +4502,12 @@ QString Timeline::transitionPreview(int id, bool head, double at, bool actual, c
             const qint64 lead = neighbor ? ::transitionLead(*copy, head) : head ? 0 : length;
             const qint64 start = head ? copy->start - lead : copy->end() - lead;
             const qint64 frame = start + qBound<qint64>(0, std::llround(at * (length - 1)), length - 1);
-            // Bound to a slider: the two sides are kept per frame until the
-            // sequence changes, and one compositor (its decoders open) serves
-            // every step instead of a new one per value.
-            if (m_transitionSidesRevision != m_revision) {
-                m_transitionSides.clear();
-                m_transitionSidesRevision = m_revision;
-            }
-            const QString key = QStringLiteral("%1|%2|%3|%4|%5").arg(id).arg(head).arg(frame).arg(size.width()).arg(alignment);
-            if (const auto it = m_transitionSides.constFind(key); it != m_transitionSides.constEnd()) {
-                from = it->first;
-                to = it->second;
-            } else {
-                if (!m_previewCompositor)
-                    m_previewCompositor = std::make_shared<Compositor>(RenderOptions{false});
-                const FrameLayers layers = m_previewCompositor->layers(scene, frame, double(size.width()) / qMax(1, state.width));
-                for (const Layer &layer : layers.layers)
-                    if (layer.kind == Layer::Transition && layer.from && layer.to) {
-                        from = Compositor::flatten(*layer.from, size);
-                        to = Compositor::flatten(*layer.to, size);
-                    }
-                if (m_transitionSides.size() >= 64)
-                    m_transitionSides.clear();
-                m_transitionSides.insert(key, {from, to});
-            }
+            const FrameLayers layers = compositor->layers(scene, frame, double(size.width()) / qMax(1, state.width));
+            for (const Layer &layer : layers.layers)
+                if (layer.kind == Layer::Transition && layer.from && layer.to) {
+                    from = Compositor::flatten(*layer.from, size);
+                    to = Compositor::flatten(*layer.to, size);
+                }
         }
     }
     if (from.isNull() || to.isNull()) {
@@ -4499,11 +4522,39 @@ QString Timeline::transitionPreview(int id, bool head, double at, bool actual, c
     return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64());
 }
 
-namespace {
 // effectPreviewUrl's jobs, for the fxpreview provider's worker to render.
 QMutex previewJobsMutex;
 QHash<QString, std::function<QImage()>> previewJobs;
 QStringList previewJobOrder;
+
+// The worker behind requestTransitionPreview(): one thread, one compositor
+// that keeps its decoders, and only the newest requests waiting (the last
+// few distinct ones: Effect Controls asks for its A and B pictures at once).
+struct PreviewRequest {
+    SequenceSet scene;
+    int id = 0;
+    bool head = false;
+    double at = 0;
+};
+struct PreviewWorker {
+    QMutex mutex;
+    bool running = false;
+    QList<PreviewRequest> pending;
+    std::unique_ptr<Compositor> compositor;
+};
+PreviewWorker &previewWorker()
+{
+    static PreviewWorker worker;
+    return worker;
+}
+} // namespace
+
+QString Timeline::transitionPreview(int id, bool head, double at, bool actual, const QString &typeChoice, int alignment) const
+{
+    // One compositor (its decoders open) serves every call.
+    if (actual && !m_previewCompositor)
+        m_previewCompositor = std::make_shared<Compositor>(RenderOptions{false});
+    return renderTransitionPreview(actual ? m_previewCompositor.get() : nullptr, scene(), id, head, at, typeChoice, alignment);
 }
 
 QString Timeline::transitionPreviewUrl(int id, bool head, double at, bool actual, const QString &typeChoice, int alignment) const
@@ -4582,6 +4633,52 @@ QString Timeline::transitionPreviewUrl(int id, bool head, double at, bool actual
             previewJobs.remove(previewJobOrder.takeFirst());
     }
     return QStringLiteral("image://fxpreview/clip/") + token;
+}
+
+void Timeline::requestTransitionPreview(int id, bool head, double at)
+{
+    PreviewWorker &worker = previewWorker();
+    {
+        QMutexLocker lock(&worker.mutex);
+        // A newer ask for the same picture replaces the older one; at most
+        // four wait.
+        for (int i = int(worker.pending.size()) - 1; i >= 0; --i)
+            if (worker.pending[i].id == id && worker.pending[i].head == head
+                && (std::abs(worker.pending[i].at - at) < 1e-9 || (at > 0 && at < 1 && worker.pending[i].at > 0 && worker.pending[i].at < 1)))
+                worker.pending.removeAt(i);
+        worker.pending.append({scene(), id, head, at});
+        while (worker.pending.size() > 4)
+            worker.pending.removeFirst();
+        if (worker.running)
+            return; // the running one picks these up when it's done
+        worker.running = true;
+    }
+    QPointer<Timeline> self(this);
+    QThread *thread = QThread::create([self, &worker] {
+        for (;;) {
+            PreviewRequest request;
+            {
+                QMutexLocker lock(&worker.mutex);
+                if (worker.pending.isEmpty()) {
+                    worker.running = false;
+                    return;
+                }
+                request = worker.pending.takeFirst();
+            }
+            if (!worker.compositor)
+                worker.compositor = std::make_unique<Compositor>(RenderOptions{false});
+            const QString url = renderTransitionPreview(worker.compositor.get(), request.scene, request.id, request.head, request.at);
+            const int id = request.id;
+            const bool head = request.head;
+            const double at = request.at;
+            QMetaObject::invokeMethod(qApp, [self, id, head, at, url] {
+                if (self)
+                    emit self->transitionPreviewReady(id, head, at, url);
+            }, Qt::QueuedConnection);
+        }
+    });
+    QObject::connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    thread->start(QThread::LowPriority);
 }
 
 QImage Timeline::builtInPreview(const QString &type, bool transition, double at, QSize size)
@@ -8078,6 +8175,63 @@ bool Timeline::setParams(int id, int index, const QVariantMap &values, qint64 fr
     });
 }
 
+int Timeline::addPuppetPin(int id, int index, double x, double y, qint64 frame)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || index < 0 || index >= clip->effects.size() || !puppet::handles(clip->effects[index].type))
+        return 0;
+    const Effect &fx = clip->effects[index];
+    int slot = 0;
+    for (int k = 1; k <= puppet::kMaxPins && !slot; ++k)
+        if (fx.param(puppet::pinKey(k, "On"), 0) < 0.5)
+            slot = k;
+    if (!slot) {
+        emit message(tr("Puppet holds %1 pins at the most.").arg(puppet::kMaxPins));
+        return 0;
+    }
+    const double time = keyTime(*clip, frame);
+    const bool added = edit(tr("Add Puppet Pin"), [&](TimelineState &state) {
+        Effect &e = state.find(id)->effects[index];
+        // A slot used before may still hold that pin's keys.
+        for (const char *suffix : {"X", "Y"})
+            e.params[puppet::pinKey(slot, suffix)].keys.clear();
+        state.setParam(id, index, puppet::pinKey(slot, "On"), 1, time);
+        state.setParam(id, index, puppet::pinKey(slot, "RestX"), x, time);
+        state.setParam(id, index, puppet::pinKey(slot, "RestY"), y, time);
+        state.setParam(id, index, puppet::pinKey(slot, "X"), x, time);
+        state.setParam(id, index, puppet::pinKey(slot, "Y"), y, time);
+        state.setAnimated(id, index, puppet::pinKey(slot, "X"), true, time);
+        state.setAnimated(id, index, puppet::pinKey(slot, "Y"), true, time);
+    });
+    return added ? slot : 0;
+}
+
+bool Timeline::removePuppetPin(int id, int index, int slot)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || index < 0 || index >= clip->effects.size() || !puppet::handles(clip->effects[index].type) || slot < 1
+        || slot > puppet::kMaxPins)
+        return false;
+    return edit(tr("Delete Puppet Pin"), [&](TimelineState &state) {
+        Effect &e = state.find(id)->effects[index];
+        for (const char *suffix : {"X", "Y", "RestX", "RestY", "On"})
+            e.params[puppet::pinKey(slot, suffix)] = Param();
+    });
+}
+
+QList<qreal> Timeline::puppetMesh(int id, int index, qint64 frame, double frameWidth, double frameHeight) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || index < 0 || index >= clip->effects.size() || !puppet::handles(clip->effects[index].type))
+        return {};
+    QList<qreal> out;
+    const QVector<QLineF> lines = puppet::wireframe(id, index, clip->effects[index], keyTime(*clip, frame), QSizeF(frameWidth, frameHeight));
+    out.reserve(lines.size() * 4);
+    for (const QLineF &line : lines)
+        out << line.x1() << line.y1() << line.x2() << line.y2();
+    return out;
+}
+
 bool Timeline::offsetParams(int id, int index, const QVariantMap &values, qint64 frame, const QString &undoText)
 {
     const Clip *clip = m_state.find(id);
@@ -11179,7 +11333,10 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
         }
         QVariantList params;
         const Param missing;
+        const bool puppet = puppet::handles(effect.type);
         for (const ParamDef &p : def->params) {
+            if (puppet && puppet::unusedPinParam(effect, p.key))
+                continue;
             // By reference: a copy per param copied its keyframes too.
             const auto found = effect.params.constFind(p.key);
             const bool has = found != effect.params.constEnd();

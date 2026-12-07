@@ -1,5 +1,6 @@
 #include <QFileInfo>
 #include "timelinestate.h"
+#include "clicksound.h"
 
 #include <limits>
 
@@ -2776,7 +2777,11 @@ bool TimelineState::removeEffect(int id, int index)
     if (!clip || index < 0 || index >= clip->effects.size() || intrinsic(clip->effects[index].type)
         || !editable(clip->track))
         return false;
+    // Removing Cursor and Clicks takes its click sounds with it.
+    const bool sounding = clip->effects[index].type == QLatin1String("cursorFx") && clip->effects[index].param("clickSound", 0) >= 0.5;
     clip->effects.removeAt(index);
+    if (sounding)
+        clicksound::place(*this, id, false, 0, 0);
     return true;
 }
 
@@ -2830,6 +2835,10 @@ bool TimelineState::setParam(int id, int index, const QString &key, double value
         param.setKey(keyTime, value, isSwitch(*def) ? 1 : -1);
     else
         param.value = value;
+    // Cursor and Clicks' Click Sound settings place, change or remove the
+    // linked Click Sounds clip in the same edit, so it is one undo step.
+    if (effect.type == QLatin1String("cursorFx") && clicksound::isSoundKey(key))
+        clicksound::sync(*this, id);
     return true;
 }
 
@@ -3633,11 +3642,11 @@ void TimelineState::sanitize()
     int maxId = 0, maxLink = 0;
     for (int i = clips.size() - 1; i >= 0; --i) {
         Clip &clip = clips[i];
-        static const QStringList synthetic{"title", "matte", "black", "transparent", "bars", "hdBars", "adjustment", "leader"};
+        static const QStringList synthetic{"title", "matte", "black", "transparent", "bars", "hdBars", "adjustment", "leader", "clicks"};
         const bool hasSource = synthetic.contains(clip.kind) || (clip.kind == "sequence" && clip.sequenceId > 0)
                                || (clip.kind == "media" && !clip.path.isEmpty());
         if (!validTrack(clip.track) || tracks[clip.track].video != clip.video || clip.duration <= 0 || clip.start < 0
-            || !hasSource || (clip.kind == "title" && !clip.video)) {
+            || !hasSource || (clip.kind == "title" && !clip.video) || (clip.kind == "clicks" && clip.video)) {
             clips.removeAt(i);
             continue;
         }

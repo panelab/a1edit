@@ -45,7 +45,7 @@ PDialog {
             return
         if (item.transition) {
             // Said only when it was added: no edit at the playhead adds nothing.
-            if (timeline.addTransition(program.position, true, false, item.type, Ui.transitionFrames(true)))
+            if (timeline.addTransition(program.position, true, false, item.type, Ui.transitionFrames(true), false))
                 Ui.toast(qsTr("%1 added at the playhead's edit.").arg(item.name))
             else
                 Ui.toast(qsTr("Move the playhead to an edit point to add a transition."))

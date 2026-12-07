@@ -71,6 +71,7 @@
 #include "recorder.h"
 #include "project.h"
 #include "proxymanager.h"
+#include "compositor.h"
 #include "mediajobs.h"
 #include "settings.h"
 #include "scriptdriver.h"
@@ -876,6 +877,12 @@ int main(int argc, char *argv[])
             syncSoon.start();
     };
     QObject::connect(MediaJobs::instance(), &MediaJobs::finished, &program, resync);
+    // A Pixel Motion Blur removed or switched off stops its render; the scan
+    // runs only while such a render is queued or running.
+    QObject::connect(&timeline, &Timeline::stateChanged, &app, [&] {
+        if (MediaJobs::instance()->hasOwned())
+            MediaJobs::instance()->retainOwners(kPixelBlurOwner, pixelBlurOwners(timeline.scene()));
+    });
     // So does a finished Auto Reframe analysis, which until then left the
     // clip centered.
     reframe::onAnalyzed([&program, resync] { QMetaObject::invokeMethod(&program, resync, Qt::QueuedConnection); });
