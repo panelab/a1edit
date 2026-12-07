@@ -657,6 +657,13 @@ bool ClipOps::renderAndReplace(const QVariantList &ids, const QString &folder, b
             ++queued;
             continue;
         }
+        // Time Remapping plays a different stretch of the file than
+        // in..in+duration*speed: the render would end short or show the
+        // wrong frames (refused, as the effects bake does).
+        if (clip->remap()) {
+            emit message(tr("%1 has Time Remapping: render it with its effects instead.").arg(clip->name));
+            continue;
+        }
         // A second of handles each side, inside the file.
         const qint64 handle = 1'000'000;
         const qint64 firstUs = qMax<qint64>(0, state.framesToUs(clip->in) - handle);
@@ -678,7 +685,8 @@ bool ClipOps::renderAndReplace(const QVariantList &ids, const QString &folder, b
                 return;
             }
             QVariantMap rendered = m_pool->viewState("renderedFrom").toMap();
-            rendered.insert(out, QVariantMap{{"path", original}, {"offsetUs", firstUs}});
+            rendered.insert(out, QVariantMap{{"path", original}, {"offsetUs", firstUs},
+                                             {"offsetFrames", m_timeline->state().usToFrames(firstUs)}});
             m_pool->setViewState("renderedFrom", rendered);
             const MediaInfo *made = m_pool->info(out);
             m_timeline->editWith(tr("Render and Replace"), [&](TimelineState &next) {
@@ -687,7 +695,9 @@ bool ClipOps::renderAndReplace(const QVariantList &ids, const QString &folder, b
                     return;
                 c->path = out;
                 c->name = made ? made->name : QFileInfo(out).fileName();
+                const qint64 oldIn = c->in;
                 c->in = qMax<qint64>(0, c->in - next.usToFrames(firstUs));
+                TimelineState::moveSourceTime(*c, double(oldIn - c->in));
                 c->sourceUs = made ? made->durationUs : c->sourceUs;
             });
             emit message(tr("Rendered and replaced %1").arg(QFileInfo(original).fileName()));
@@ -786,7 +796,15 @@ bool ClipOps::bakeEffects(const Clip &stored, const QString &folder)
                 return;
             }
             QVariantMap rendered = self->m_pool->viewState("renderedFrom").toMap();
-            rendered.insert(output, QVariantMap{{"path", original}, {"offsetUs", offsetUs}, {"effects", effectJson.toVariantList()}});
+            // The Color Mode groups it was in: their grading is in the file
+            // now, so it leaves them (kept for Restore Unrendered).
+            QVariantList groups;
+            for (const TimelineState::ColorGroup &group : self->m_timeline->state().colorGroups)
+                if (group.members.contains(clipId))
+                    groups.append(group.op.id);
+            rendered.insert(output, QVariantMap{{"path", original}, {"offsetUs", offsetUs},
+                                                {"offsetFrames", self->m_timeline->state().usToFrames(offsetUs)},
+                                                {"effects", effectJson.toVariantList()}, {"groups", groups}});
             self->m_pool->setViewState("renderedFrom", rendered);
             const MediaInfo *made = self->m_pool->info(output);
             self->m_timeline->editWith(tr("Render and Replace"), [&](TimelineState &next) {
@@ -795,8 +813,12 @@ bool ClipOps::bakeEffects(const Clip &stored, const QString &folder)
                     return;
                 c->path = output;
                 c->name = made ? made->name : QFileInfo(output).fileName();
+                const qint64 oldIn = c->in;
                 c->in = qMax<qint64>(0, c->in - next.usToFrames(offsetUs));
+                TimelineState::moveSourceTime(*c, double(oldIn - c->in));
                 c->sourceUs = made ? made->durationUs : c->sourceUs;
+                for (TimelineState::ColorGroup &group : next.colorGroups)
+                    group.members.removeAll(clipId);
                 c->effects.removeIf([](const Effect &e) {
                     const EffectDef *def = effects::find(e.type);
                     return def && !def->intrinsic;
@@ -933,7 +955,9 @@ bool ClipOps::editInAudioEditor(int id, const QString &folder, const QString &co
                 return;
             c->path = out;
             c->name = made ? made->name : QFileInfo(out).fileName();
+            const qint64 oldIn = c->in;
             c->in = qMax<qint64>(0, c->in - next.usToFrames(firstUs));
+            TimelineState::moveSourceTime(*c, double(oldIn - c->in));
             c->sourceUs = made ? made->durationUs : c->sourceUs;
         });
         open(out);
@@ -956,7 +980,19 @@ int ClipOps::restoreUnrendered(const QVariantList &ids)
             const MediaInfo *media = m_pool->info(original);
             clip->path = original;
             clip->name = media ? media->name : QFileInfo(original).fileName();
-            clip->in += state.usToFrames(from.value("offsetUs").toLongLong());
+            // The offset in frames as stored (from µs it came back a frame
+            // short at 29.97), and the keys, markers and hold moved back.
+            const qint64 offset = from.contains("offsetFrames") ? from.value("offsetFrames").toLongLong()
+                                                                 : qint64(std::llround(state.usToFramesF(double(from.value("offsetUs").toLongLong()))));
+            clip->in += offset;
+            TimelineState::moveSourceTime(*clip, -double(offset));
+            if (from.contains("channels")) // a channel pick processed into a stereo file
+                clip->channels = from.value("channels").toInt();
+            if (from.contains("sourceChannels"))
+                clip->sourceChannels = from.value("sourceChannels").toInt();
+            for (const QVariant &group : from.value("groups").toList())
+                if (TimelineState::ColorGroup *g = state.colorGroup(group.toInt()); g && !g->members.contains(clip->id))
+                    g->members.append(clip->id);
             clip->item.remove("compositorLink"); // unlinked from its comp
             if (media)
                 clip->sourceUs = media->durationUs;
@@ -1135,7 +1171,10 @@ double ClipOps::peakOf(SequenceSet scene)
     auto it = scene.sequences.find(scene.root);
     if (it == scene.sequences.end())
         return -96;
+    // The master flat: no fader and no Mix automation (masterAt ignores the
+    // fader while automation plays, so the peak measured the automation).
     it.value().masterVolume = 0;
+    it.value().masterAutomation = QStringLiteral("off");
     const TimelineState &root = it.value();
     const qint64 total = root.framesToSamples(root.duration());
     if (total <= 0)
@@ -1289,6 +1328,10 @@ bool ClipOps::normalizeMaster(double targetDb)
             return;
         }
         m_timeline->setMasterVolume(qBound(-96.0, targetDb - peak, 15.0));
+        // The fader only counts while the Mix track's automation is off.
+        const TimelineState &now = m_timeline->state();
+        if (now.masterAutomation != QLatin1String("off") && now.masterAuto.animated())
+            emit message(tr("The Mix track has volume automation, which plays instead of its fader: turn it off for the new level to count."));
         emit message(tr("Master track set to %1 dB (the mix peaked at %2 dB)").arg(targetDb - peak, 0, 'f', 1).arg(peak, 0, 'f', 1));
         emit finished(tr("Normalize Master Track"));
     });
@@ -1437,6 +1480,18 @@ QVariantList ClipOps::splitEdit(const QString &path, qint64 at, bool insert, qin
     const int videoTrack = m_timeline->videoTarget(), audioTrack = m_timeline->audioTarget();
     QList<int> made;
     m_timeline->editWith(insert ? tr("Insert %1").arg(info->name) : tr("Overwrite %1").arg(info->name), [&](TimelineState &state) {
+        if (!insert) {
+            // Overwrite: each side over its own span only (the union span
+            // cleared the picture under the sound's L/J extension, with
+            // nothing put back there), then the two linked.
+            const qint64 base = state.usToFrames(from);
+            const qint64 videoAt = at + state.usToFrames(videoInUs) - base, audioAt = at + state.usToFrames(audioInUs) - base;
+            made = state.place(*info, videoInUs, videoOutUs, videoAt, videoTrack, -1, false, true, false);
+            made += state.place(*info, audioInUs, audioOutUs, audioAt, -1, audioTrack, false, false, true);
+            if (made.size() > 1)
+                state.link(made, true);
+            return;
+        }
         // The whole span goes in, then each side gives back what's outside its own marks.
         made = state.place(*info, from, to, at, videoTrack, audioTrack, insert);
         for (const int id : made) {

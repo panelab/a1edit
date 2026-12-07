@@ -526,6 +526,10 @@ struct TimelineState {
     // a removal (delta < 0) drops those in the removed span.
     void rippleMarkers(qint64 from, qint64 delta); // and rippleTime()
     void rippleTime(qint64 from, qint64 delta);
+    // A clip now cut from another file whose frame 0 lies `delta` source frames
+    // later (in -= delta): its keys, clip markers and frame hold, kept in the
+    // old file's frames, move with it so they stay on the same pictures.
+    static void moveSourceTime(Clip &clip, double delta);
     // A cut whose two sides play on from each other: same media, speed
     // and direction, source time continuing and no transition between.
     bool isThroughEdit(const Clip &left, const Clip &right) const;

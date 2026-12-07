@@ -52,8 +52,18 @@ std::vector<float> readClip(const TimelineState &state, const Clip &clip, int64_
     else
         decoder.setPick(clip.channels >= Clip::PickChannel ? clip.channels - Clip::PickChannel : -1);
     decoder.setSurround(clip.channels == Clip::Surround51);
+    // A reversed clip's sound runs backwards against its frames: the
+    // analyses here map samples forward, so it's left out (as processing
+    // leaves out sped-up clips) rather than measured mirrored.
+    if (clip.reverse)
+        return {};
+    // The handle a whole number of frames, so the processed file's In lands
+    // on a frame (48000 samples is 29.97 frames: 1.6 ms off its picture).
+    if (handle > 0)
+        handle = state.framesToSamples(qint64(std::ceil(state.samplesToFrames(double(handle)))));
     const int64_t start = state.framesToSamples(clip.in);
-    const int64_t length = state.framesToSamples(clip.duration);
+    // The source the clip plays: its length times its speed.
+    const int64_t length = state.framesToSamples(qint64(std::ceil(double(clip.duration) * clip.speed)));
     const int64_t total = clip.sourceUs > 0 ? int64_t(double(clip.sourceUs) * rate / 1e6) : start + length + handle;
     const int64_t first = std::max<int64_t>(0, start - handle);
     const int64_t last = std::min(total, start + length + handle);
@@ -329,10 +339,16 @@ bool ClipOps::processAudioLater(const QVariantList &ids, const QString &op, cons
     emit busyChanged();
     emit progressChanged();
     auto *watcher = new QFutureWatcher<ProcessedBatch>(this);
-    connect(watcher, &QFutureWatcher<ProcessedBatch>::finished, this, [this, watcher, op, name] {
+    const int sequence = m_timeline->activeSequence();
+    connect(watcher, &QFutureWatcher<ProcessedBatch>::finished, this, [this, watcher, op, name, sequence] {
         ProcessedBatch batch = watcher->result();
         watcher->deleteLater();
-        const bool cancelled = m_cancel && *m_cancel;
+        // Clip ids are per sequence: another tab open now gets nothing
+        // (a same-id clip of the same file there would have been replaced).
+        const bool moved = m_timeline->activeSequence() != sequence;
+        if (moved)
+            emit message(tr("The sequence changed while processing; open it and process again."));
+        const bool cancelled = (m_cancel && *m_cancel) || moved;
         m_measuring = false;
         m_task.clear();
         m_progress = -1;
@@ -603,9 +619,15 @@ int ClipOps::applyProcessed(const QString &op, ProcessedBatch batch)
     QVariantMap rendered = m_pool->viewState("renderedFrom").toMap();
     for (const ProcessedAudio &d : done) {
         // Restore Unrendered adds the offset back and puts back what changed.
-        QVariantMap from{{"path", d.original}, {"offsetUs", state.framesToUs(d.oldIn - d.newIn)}, {"effects", d.effects}};
+        QVariantMap from{{"path", d.original}, {"offsetUs", state.framesToUs(d.oldIn - d.newIn)}, {"offsetFrames", d.oldIn - d.newIn},
+                         {"effects", d.effects}};
         if (d.newDuration != d.oldDuration)
             from.insert("duration", d.oldDuration);
+        // What the stereo file changes about the clip's channels, for Restore.
+        if (const Clip *c = state.find(d.id)) {
+            from.insert("channels", c->channels);
+            from.insert("sourceChannels", c->sourceChannels);
+        }
         rendered.insert(d.made, from);
     }
     m_pool->setViewState("renderedFrom", rendered);
@@ -626,11 +648,39 @@ int ClipOps::applyProcessed(const QString &op, ProcessedBatch batch)
             const MediaInfo *made = m_pool->info(d.made);
             c->path = d.made;
             c->name = made ? made->name : QFileInfo(d.made).fileName();
+            // Keys, clip markers and the hold stay on the same sound (they're
+            // in the old file's frames); a reversed file plays them mirrored.
+            if (op == QLatin1String("reverse")) {
+                for (Effect &effect : c->effects)
+                    for (Param &param : effect.params)
+                        for (Keyframe &key : param.keys)
+                            key.time = double(d.oldIn) + double(d.oldIn + d.oldDuration) - key.time;
+            }
+            TimelineState::moveSourceTime(*c, double(d.oldIn - d.newIn));
             c->in = d.newIn;
-            c->duration = d.newDuration;
+            c->headSec = c->tailSec = -1; // sample edges were in the old file's time
+            // A longer result (Paulstretch, slower tempo): no further than
+            // the next clip on the track, and linked partners keep the length.
+            qint64 room = d.newDuration;
+            for (const Clip &other : std::as_const(next.clips))
+                if (other.track == c->track && other.id != c->id && other.start >= c->start + c->duration)
+                    room = std::min(room, other.start - c->start);
+            const bool grew = d.newDuration > d.oldDuration;
+            c->duration = grew ? std::max<qint64>(c->duration, room) : d.newDuration;
+            if (c->duration != d.oldDuration && c->link) {
+                // The picture can't follow a changed sound: unlinked rather
+                // than left at another length as if in sync.
+                const int link = c->link;
+                for (Clip &other : next.clips)
+                    if (other.link == link && other.id != c->id)
+                        other.link = 0;
+                c->link = 0;
+            }
             c->sourceUs = made ? made->durationUs : c->sourceUs;
-            if (c->channels >= Clip::PickChannel)
-                c->channels = 0; // the new file is that channel already
+            // The new file is stereo: whatever channel pick or layout the clip
+            // had is in it already.
+            c->channels = 0;
+            c->sourceChannels = made && made->channels > 0 ? made->channels : 2;
             if (!d.effects.isEmpty())
                 c->effects.erase(std::remove_if(c->effects.begin(), c->effects.end(), [](const Effect &e) {
                                      const EffectDef *def = effects::find(e.type);
@@ -847,12 +897,19 @@ bool ClipOps::markAudioLater(const QVariantList &ids, const QString &op, const Q
     m_task = name;
     emit busyChanged();
     auto *watcher = new QFutureWatcher<QVector<Marker>>(this);
-    connect(watcher, &QFutureWatcher<QVector<Marker>>::finished, this, [this, watcher, name] {
+    const int sequence = m_timeline->activeSequence();
+    connect(watcher, &QFutureWatcher<QVector<Marker>>::finished, this, [this, watcher, name, sequence] {
         const QVector<Marker> found = watcher->result();
         watcher->deleteLater();
         m_measuring = false;
         m_task.clear();
         emit busyChanged();
+        // Markers found in one sequence don't go on another opened meanwhile.
+        if (m_timeline->activeSequence() != sequence) {
+            emit message(tr("The sequence changed while listening; open it and mark again."));
+            emit audioMarked(name, 0);
+            return;
+        }
         emit audioMarked(name, addAudioMarkers(found));
     });
     watcher->setFuture(QtConcurrent::run([state = m_timeline->state(), ids, op, o] { return findAudioMarkers(state, ids, op, o); }));
@@ -1221,6 +1278,8 @@ std::vector<float> ClipOps::synthesize(const TimelineState &state, const QString
         // Room tone from a clip's own quietest second.
         int64_t before = 0, body = 0;
         const std::vector<float> all = readClip(state, *source, rate, &before, &body);
+        if (all.empty() || body <= 0) // its In past the (shorter, relinked) file's end
+            return {};
         const audioprocess::Buffer part(all.begin() + ptrdiff_t(before) * 2, all.begin() + ptrdiff_t(before + body) * 2);
         const double seconds = std::clamp(options.value("seconds", 30.0).toDouble(), 0.01, 3600.0);
         sound = audioprocess::roomTone(part, rate, int64_t(seconds * rate), options.value("matchLevel", true).toBool(),
@@ -1333,8 +1392,10 @@ int ClipOps::alignClips(const QVariantList &ids, const QString &mode, qint64 cur
         return 0;
     int moved = 0;
     m_timeline->editWith(tr("Align Tracks"), [&](TimelineState &st) {
+        // Linked pictures move with their sound (aligning a camera's audio
+        // left its video behind, out of sync).
         for (const auto &m : std::as_const(moves))
-            moved += st.move(m.first, m.second, 0) ? 1 : 0;
+            moved += st.move(st.withLinked(m.first), m.second, 0) ? 1 : 0;
     });
     return moved;
 }
@@ -1489,7 +1550,9 @@ QString renderFrozen(SequenceSet scene, int track, const QString &folder, const 
     solo.masterAutomation = "off";
     const int rate = solo.sampleRate();
     const qint64 last = solo.framesToSamples(end) + 3 * qint64(rate);
-    if (end <= 0 || last > qint64(rate) * 3 * 3600)
+    // A WAV's sizes are 32-bit: the float stereo data (and its 36-byte
+    // header) must fit 4 GiB (3 h at 96 kHz wrapped and read back truncated).
+    if (end <= 0 || last > qint64(rate) * 3 * 3600 || last * 2 * qint64(sizeof(float)) + 36 > qint64(UINT32_MAX))
         return {};
     // The pan law's center loss comes back out: playback pans again.
     const QString &law = solo.settings.panLaw;

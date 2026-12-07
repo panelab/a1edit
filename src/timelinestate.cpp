@@ -1189,6 +1189,23 @@ void TimelineState::rippleTime(qint64 from, qint64 delta)
     }
 }
 
+void TimelineState::moveSourceTime(Clip &clip, double delta)
+{
+    if (delta == 0)
+        return;
+    for (Effect &effect : clip.effects) {
+        if (effect.type == QLatin1String("timeRemap"))
+            continue;
+        for (Param &param : effect.params)
+            for (Keyframe &key : param.keys)
+                key.time -= delta;
+    }
+    for (Marker &marker : clip.markers)
+        marker.frame = qMax<qint64>(0, marker.frame - std::llround(delta));
+    if (clip.holdAt >= 0)
+        clip.holdAt = qMax(0.0, clip.holdAt - delta);
+}
+
 void TimelineState::rippleMarkers(qint64 from, qint64 delta)
 {
     rippleTime(from, delta);
