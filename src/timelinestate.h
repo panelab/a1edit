@@ -399,7 +399,10 @@ struct TimelineState {
     // track, so rendering needs nothing else to draw it.
     TimelineState styled() const;
     // The style a caption burns in with: its own, its track's, or the default.
-    CaptionStyle captionStyleFor(const Caption &caption) const;
+    // A reference into captionStyles (or a static default): no copy of the
+    // strings and keyword lists per caption per frame. Valid while the
+    // state's styles don't change.
+    const CaptionStyle &captionStyleFor(const Caption &caption) const;
     const CaptionStyle *findCaptionStyle(int id) const;
     void ensureCaptionTrack();
     int addCaption(qint64 start, qint64 duration, const QString &text);

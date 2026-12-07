@@ -126,6 +126,8 @@ public:
     bool useProxies() const { return m_options.useProxies; }
     void setUseProxies(bool on);
     QVariantList trackLevels() const;
+    // One track's level, for a meter that needs just its own.
+    Q_INVOKABLE double trackLevel(int index) const;
     // Audio output: an empty id is the system default.
     void setAudioOutput(const AudioOutputOptions &options);
     AudioOutputOptions audioOutput() const { return m_audioOptions; }
@@ -401,6 +403,8 @@ private:
     SequenceSet m_scene;
     RenderOptions m_options;
     QVector<float> m_trackLevels;
+    mutable QVariantList m_trackLevelList; // trackLevels(), rebuilt when stale
+    mutable bool m_trackLevelsStale = true;
     AudioOutputOptions m_audioOptions;
     bool m_audioLive = false; // the sink is playing the feed (not a scrub)
     qint64 m_position = 0;

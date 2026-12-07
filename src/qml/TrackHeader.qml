@@ -900,7 +900,7 @@ Rectangle {
         Item {
             implicitWidth: 34
             implicitHeight: 8
-            readonly property real level: voiceOver.armedTrack === header.track.index ? voiceOver.level : program.trackLevels[header.track.index] || 0
+            readonly property real level: voiceOver.armedTrack === header.track.index ? voiceOver.level : (program.trackLevels, program.trackLevel(header.track.index))
             readonly property real fraction: level <= 0 ? 0 : Math.max(0, Math.min(1, 1 + 20 * Math.log10(level) / prefs.audioMeterRange))
             Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 6; color: Style.gray(0.078); border.color: Style.edge(0.165) }
             Rectangle {

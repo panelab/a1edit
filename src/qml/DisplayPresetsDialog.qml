@@ -28,9 +28,11 @@ PDialog {
         const preset = presets[index]
         if (!preset)
             return
+        const values = {}
         for (const key in preset.values)
             if (keys.indexOf(key) >= 0)
-                prefs.set(key, preset.values[key])
+                values[key] = preset.values[key]
+        prefs.setMany(values)
         toast.show(qsTr("Timeline display preset “%1” applied.").arg(preset.name))
     }
     function remove(index) {

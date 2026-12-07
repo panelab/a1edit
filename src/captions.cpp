@@ -29,14 +29,15 @@ const CaptionStyle *TimelineState::findCaptionStyle(int id) const
     return nullptr;
 }
 
-CaptionStyle TimelineState::captionStyleFor(const Caption &caption) const
+const CaptionStyle &TimelineState::captionStyleFor(const Caption &caption) const
 {
     if (const CaptionStyle *own = findCaptionStyle(caption.style))
         return *own;
     if (caption.track >= 0 && caption.track < captionTracks.size())
         if (const CaptionStyle *track = findCaptionStyle(captionTracks[caption.track].style))
             return *track;
-    return CaptionStyle();
+    static const CaptionStyle fallback;
+    return fallback;
 }
 
 QJsonObject captionToJson(const Caption &c)
@@ -463,7 +464,7 @@ QVariantList Timeline::upgradeCaptionsToGraphics(const QVariantList &ids)
                 continue;
             // The text layer looks as the caption did: its style's font,
             // colors and box, at the same place in the frame.
-            const CaptionStyle style = state.captionStyleFor(c);
+            const CaptionStyle &style = state.captionStyleFor(c);
             for (Effect &e : clip->effects) {
                 if (e.type != "text")
                     continue;
