@@ -76,6 +76,14 @@ follow [Semantic Versioning](https://semver.org/).
   at the playhead. With clips selected they now go on every cut of the
   selection, video or audio alone, as one undo step; with nothing
   selected, on the playhead's cut as before.
+- Playback held the first time it reached a transition: the graphics
+  driver compiled the transition shader right then (2.3 s on Metal the
+  first time after an install). It is compiled on the second frame
+  drawn instead, before anything plays.
+- A clip's tooltip opened over the track headers once the clip's start
+  had scrolled out of view. Tooltips on anything wide (clips, bars along
+  a ruler) now open beside the pointer, and every tooltip stays inside
+  the window.
 - With In and Out marked, dragging in the lower half of the timeline
   ruler moved the In/Out range instead of the playhead. The ruler now
   always moves the playhead; the range moves from the grip in its

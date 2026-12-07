@@ -258,6 +258,7 @@ private:
     QRhiBuffer *m_layoutBuffer = nullptr;
     QRhiShaderResourceBindings *m_layout = nullptr;
     QHash<QByteArray, QRhiGraphicsPipeline *> m_pipelines;
+    bool m_transitionWarm = false; // the transition pipelines were made ahead of their first use
     std::vector<Texture *> m_textures;
     // A deque, so pointers handed out by nextDraw() stay valid while a
     // frame keeps adding draws (a vector would move them on growth).

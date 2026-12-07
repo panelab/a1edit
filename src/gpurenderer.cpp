@@ -1,5 +1,7 @@
 #include "gpurenderer.h"
 
+#include <QElapsedTimer>
+
 #include "colorlut.h"
 #include "maskshape.h"
 
@@ -1118,6 +1120,28 @@ void GpuRenderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const 
     m_outputMap = frame.toneMap;
     m_finalTarget = target;
     m_workingCopy = nullptr;
+
+    // A transition's shader is by far the largest here, and its pipeline
+    // (with the one that draws each side into its own picture) was made
+    // the first time playback reached a transition: the picture held while
+    // the driver compiled it. Made on the second frame drawn instead,
+    // before anything plays through one.
+    if (!m_transitionWarm && m_frameSerial >= 2) {
+        m_transitionWarm = true;
+        QElapsedTimer timer;
+        timer.start();
+        pipeline(target->renderPassDescriptor(), kBlendTransition);
+        if (Texture *side = acquire(QSize(16, 16), QRhiTexture::RGBA8, true)) {
+            pipeline(side->pass, kBlendReplace);
+            pipeline(side->pass, 0);
+            pipeline(side->pass, kBlendTransition); // a transition inside a nest
+            side->used = false;
+        }
+        // Worth a line when the driver had to compile (about 2.3 s on Metal
+        // the first time after an install; its own cache serves it after).
+        if (timer.elapsed() >= 50)
+            qInfo("Transition pipelines compiled in %lld ms", static_cast<long long>(timer.elapsed()));
+    }
 
     composite(cb, target, target->renderPassDescriptor(), frame, viewport, background, true, overlays,
               target->pixelSize());

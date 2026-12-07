@@ -331,6 +331,11 @@ int TrimCursors::cursorSize()
     return sizePixels;
 }
 
+QPointF TrimCursors::pointerIn(QQuickItem *item) const
+{
+    return item ? item->mapFromGlobal(QPointF(QCursor::pos())) : QPointF();
+}
+
 bool TrimCursors::save(const QString &kind, bool head, const QString &path) const
 {
     return make(kind, head).pixmap().save(path);
