@@ -53,5 +53,6 @@
  { "check": "timeline.setClipTransitionSetting(timeline.clipAt(0, 200), true, 'start', 40)", "note": "Start moves where the transition begins" },
  { "check": "timeline.clip(timeline.clipAt(0, 100)).transOutSettings.start === 40", "note": "shared across the cut" },
  { "eval": "program.seek(185)" },
- { "wait": 500 }
+ { "wait": 500 },
+ { "check": "(() => { const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const names = all(timelinePanel, o => o.objectName === 'transitionName' && o.visible, []); return names.length > 0 && names.every(t => { const box = t.parent.parent.parent; const clip = box.parent.parent; return t.text.length > 0 && box.y >= clip.headerHeight && box.y + box.height <= clip.height }) })()", "note": "a video transition is Premiere's box: below the clip's name and fx badge, its name inside" }
 ]

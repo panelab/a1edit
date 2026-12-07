@@ -42,6 +42,12 @@ Item {
     readonly property real headerHeight: showHeader ? 14 : 1
     required property bool hasPrev
     required property bool hasNext
+    // Frames of empty track to the nearest clip before and after (-1: none).
+    required property real gapBefore
+    required property real gapAfter
+    // Trim edges under the pointer (or dragged): the clip draws above its
+    // neighbours meanwhile, so a roll's bar on their side of the cut shows.
+    property int hotEdges: 0
     required property real speed
     required property bool reverse
     required property int label
@@ -140,7 +146,7 @@ Item {
     y: toNewTrack ? panel.newTrackRect(panel.dragZone).y : panel.rowY(shownRow) + 1
     width: near ? Math.max(2, shownLength * panel.ppf) : 2
     height: toNewTrack ? panel.newTrackRect(panel.dragZone).height : panel.heightOf(shownRow) - 2
-    z: moving || trimming ? 20 : selected ? 2 : 1
+    z: moving || trimming ? 20 : hotEdges > 0 ? 3 : selected ? 2 : 1
     visible: near
     // The clip marker right-clicked, for its menu (built on first use).
     property real markerMenuFrame: 0
@@ -205,8 +211,11 @@ Item {
         }
         timeline.endGesture()
     }
-    readonly property real headCover: transIn > 0 ? Math.min(width, (hasPrev ? transIn - transInLead : transIn) * panel.ppf) : 0
-    readonly property real tailCover: transOut > 0 ? Math.min(width, (hasNext ? transOutLead : transOut) * panel.ppf) : 0
+    // The header a transition box covers, for the name and fx badge to
+    // clear: an audio box takes the clip's height; a video one sits below
+    // the header, as in Premiere, and covers none of it.
+    readonly property real headCover: transIn > 0 && !isVideo ? Math.min(width, (hasPrev ? transIn - transInLead : transIn) * panel.ppf) : 0
+    readonly property real tailCover: transOut > 0 && !isVideo ? Math.min(width, (hasNext ? transOutLead : transOut) * panel.ppf) : 0
     readonly property real visRight: visible ? Math.max(visLeft, Math.min(width, panel.viewRight - x)) : 0
 
     Rectangle {
@@ -1673,8 +1682,17 @@ Item {
         // At least 6 px to grab: on a narrow clip the edge reaches out past
         // it (into the gap or the neighbour), leaving the middle third to the
         // body, as Premiere's do.
-        width: Math.max(6, Math.min(9, clipItem.width / 3))
-        readonly property real overhang: Math.max(0, width - clipItem.width / 3)
+        readonly property real grab: Math.max(6, Math.min(9, clipItem.width / 3))
+        readonly property real inner: Math.min(grab, clipItem.width / 3)
+        // Magnetic, as Premiere's: the edge also reaches out into empty track
+        // beyond the clip, so the trim cursor shows and the edge grabs a few
+        // pixels past it. Never more than half the gap, so a clip just
+        // beyond keeps its own edge and body; none at a cut (the neighbour's
+        // edge is right there).
+        readonly property real gap: head ? clipItem.gapBefore : clipItem.gapAfter
+        readonly property real reach: gap < 0 ? 8 : Math.min(8, gap * panel.ppf / 2) // within the Loader's 10
+        readonly property real overhang: Math.max(grab - inner, reach)
+        width: inner + overhang
         height: parent.height
         enabled: Ui.tool === "select" || Ui.tool === "ripple" || Ui.tool === "roll" || Ui.tool === "rateStretch"
         hoverEnabled: true
@@ -1700,6 +1718,9 @@ Item {
         onCursorKindChanged: applyCursor()
         Component.onCompleted: applyCursor()
         property real pressX
+        readonly property bool hot: containsMouse || pressed
+        onHotChanged: clipItem.hotEdges += hot ? 1 : -1
+        Component.onDestruction: if (hot) clipItem.hotEdges -= 1
         onEntered: Ui.statusHint = Ui.tool === "select" ? qsTr("To trim, drag edge. Use Ctrl to ripple trim, Alt to trim one side of a linked clip.") : ""
         onExited: if (!pressed) Ui.statusHint = ""
 
@@ -1854,17 +1875,35 @@ Item {
             }
         }
 
+        // Premiere marks the edit point under the pointer: a solid bar the
+        // clip's height on its edge, red to trim, yellow to ripple; a roll
+        // marks both clips' sides of the cut.
+        readonly property color barColor: cursorKind === "ripple" ? "#f2c230" : cursorKind === "stretch" ? Style.accent : "#e5372c"
         Rectangle {
-            visible: edge.containsMouse || edge.pressed
-            anchors.fill: parent
-            color: Qt.alpha(Style.accent, 0.6)
-            radius: 1
+            objectName: "trimEdgeBar"
+            visible: edge.hot
+            x: edge.head ? edge.overhang : edge.width - edge.overhang - width
+            width: Math.max(1, Math.min(3, clipItem.width / 2))
+            height: parent.height
+            color: edge.barColor
+        }
+        Rectangle {
+            visible: edge.hot && edge.cursorKind === "roll" && (edge.head ? clipItem.hasPrev : clipItem.hasNext)
+            x: edge.head ? edge.overhang - width : edge.width - edge.overhang
+            width: 3
+            height: parent.height
+            color: edge.barColor
         }
     }
     // The trim edges, brackets and fade handles are made only for clips
     // near the view, like the body's content: six mouse areas a clip.
     Loader {
-        anchors.fill: parent
+        // Wider than the clip by the most an edge reaches out (its overhang),
+        // always: Qt skips a subtree for points outside it once it has seen
+        // every child inside its parent, and doesn't look again when an edge
+        // later grows past the clip (zoom, a neighbour moving away).
+        readonly property real outside: 10
+        anchors { fill: parent; leftMargin: -outside; rightMargin: -outside }
         active: clipItem.contentActive
         // Over the keyframe band (z 5): at a clip's edge the trim wins, as in
         // Premiere; a key on the edge showed the move cross there instead,
@@ -1872,8 +1911,8 @@ Item {
         z: 6
         sourceComponent: Component {
             Item {
-                Edge { id: headEdge; head: true; anchors.left: parent.left; anchors.leftMargin: -headEdge.overhang }
-                Edge { id: tailEdge; head: false; anchors.right: parent.right; anchors.rightMargin: -tailEdge.overhang }
+                Edge { id: headEdge; head: true; anchors.left: parent.left; anchors.leftMargin: 10 - headEdge.overhang }
+                Edge { id: tailEdge; head: false; anchors.right: parent.right; anchors.rightMargin: 10 - tailEdge.overhang }
             }
         }
     }
@@ -1939,7 +1978,8 @@ Item {
             id: area
             anchors.fill: parent
             hoverEnabled: true
-            cursorShape: Qt.SizeHorCursor
+            // Premiere's pointing hand over a fade handle.
+            cursorShape: Qt.PointingHandCursor
             preventStealing: true
             property real pressX
             property string type
@@ -2026,9 +2066,11 @@ Item {
         function pick() { Ui.selectedTransition = { clipId: clipItem.clipId, head: box.head, track: clipItem.track, cut: box.cut } }
         visible: frames > 0
         z: 30
-        y: 1
-        // The clip's full height, as Premiere draws it.
-        height: Math.max(8, clipItem.height - 2)
+        // Premiere's box: a video transition fills the lower part of the
+        // clip, below its name and fx badge; an audio one the clip's height.
+        readonly property real boxTop: clipItem.isVideo ? Math.max(1, Math.min(clipItem.height - 9, Math.max(clipItem.headerHeight + 1, Math.round(clipItem.height * 0.42)))) : 1
+        y: boxTop
+        height: Math.max(8, clipItem.height - boxTop - 1)
         // This clip's side of the cut; the other clip draws the rest.
         width: Math.max(2, Math.min(clipItem.width, (paired ? (head ? frames - lead : lead) : frames) * panel.ppf))
         x: 0 // the Loader places it
@@ -2047,7 +2089,55 @@ Item {
             // lightens) to its middle. Picked, it takes the accent outline.
             readonly property bool dip: box.type.indexOf("dip") === 0
             readonly property color dipTo: box.type === "dipWhite" ? Qt.rgba(1, 1, 1, 0.42) : Qt.rgba(0, 0, 0, 0.55)
+            // Video, as Premiere draws it: a dark box with a light diagonal
+            // gradient the way the transition runs (up from the bottom-left
+            // at a clip's start, down to the bottom-right at a cut or its
+            // end), a thin dark border, the name in its corner. Plain
+            // Rectangles: a gradient strip turned 45 degrees and clipped,
+            // nothing painted.
+            Item {
+                visible: clipItem.isVideo
+                anchors.fill: parent
+                clip: true
+                readonly property bool fromStart: box.head && !box.paired
+                Rectangle {
+                    // Long enough along the diagonal to span the box corner to
+                    // corner, and wide enough to cover it turned.
+                    readonly property real span: (whole.width + whole.height) / Math.SQRT2
+                    width: span
+                    height: span
+                    anchors.centerIn: parent
+                    // Its light end at the bottom-right, or at a clip's start
+                    // the bottom-left.
+                    rotation: parent.fromStart ? 135 : 45
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0; color: "#0b0b0b" }
+                        GradientStop { position: 0.45; color: "#161616" }
+                        GradientStop { position: 0.72; color: "#5c5c5c" }
+                        GradientStop { position: 1; color: "#b8b8b8" }
+                    }
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    color: "transparent"
+                    border.color: box.lit ? Style.accent : Qt.rgba(0, 0, 0, 0.9)
+                    border.width: box.lit ? 2 : 1
+                }
+                Text {
+                    objectName: "transitionName"
+                    x: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.max(0, whole.width - 8)
+                    visible: whole.width > 24 && whole.height >= 10
+                    text: Ui.transitionName(box.type)
+                    color: "white"
+                    font.pixelSize: Math.min(11, Math.max(8, whole.height - 4))
+                    elide: Text.ElideRight
+                }
+            }
             Rectangle {
+                visible: !clipItem.isVideo
                 anchors.fill: parent
                 radius: 4
                 gradient: Gradient {
@@ -2058,6 +2148,7 @@ Item {
                 }
             }
             Rectangle {
+                visible: !clipItem.isVideo
                 anchors.fill: parent
                 radius: 4
                 color: box.lit ? Qt.alpha(Style.accent, 0.18) : Qt.rgba(0, 0, 0, clipItem.isVideo ? 0.18 : 0.26)
@@ -2138,39 +2229,6 @@ Item {
                     PTip { visible: warningHover.hovered; text: qsTr("Insufficient media: %n frame(s) repeat here", "", warning.modelData ? box.shortfall.start : box.shortfall.end) }
                 }
             }
-            Row {
-                anchors.centerIn: parent
-                spacing: 3
-                // Premiere names video transitions on the box; an audio
-                // crossfade shows only its curves.
-                visible: whole.width > 22 && clipItem.isVideo
-                // A pill with the name where there's room, just the mark where
-                // there isn't.
-                Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: (label.visible ? label.width + 5 : 0) + iconMark.width + 10
-                    height: 16
-                    radius: 8
-                    color: box.lit ? Style.accent : Qt.rgba(0.08, 0.08, 0.11, 0.78)
-                    border.color: Qt.rgba(1, 1, 1, box.lit ? 0 : 0.18)
-                    Row {
-                        anchors.centerIn: parent
-                        spacing: 5
-                        Icon { id: iconMark; anchors.verticalCenter: parent.verticalCenter; name: "transition"; size: 10; color: "white" }
-                        Text {
-                            id: label
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: whole.width > 64
-                            text: Ui.transitionName(box.type)
-                            color: "white"
-                            font.pixelSize: 10
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                            width: Math.min(implicitWidth, whole.width - iconMark.width - 26)
-                        }
-                    }
-                }
-            }
         }
         MouseArea {
             // The strip at the clip's own edge stays the clip's: its trim
@@ -2179,6 +2237,9 @@ Item {
             readonly property real edgeStrip: Math.min(9, box.width / 3)
             anchors { fill: parent; leftMargin: box.head ? edgeStrip : 0; rightMargin: box.head ? 0 : edgeStrip }
             acceptedButtons: Qt.LeftButton | Qt.RightButton
+            // Premiere's pointing hand over a transition (its far edge keeps
+            // the resize arrow).
+            cursorShape: Qt.PointingHandCursor
             // Dragging the box of a transition between two clips moves the
             // cut and the transition with it (a rolling edit), as in
             // Premiere 26; screen x, since the clip moves under the pointer.

@@ -1,6 +1,8 @@
 #include "player.h"
 #include <QPointer>
 #include <QThreadPool>
+#include <set>
+#include <climits>
 
 #include <limits>
 #include "audiofeed.h"
@@ -90,6 +92,7 @@ Player::Player(QObject *parent)
         requestRender();
     });
     connect(this, &Player::frameReady, this, &Player::countShown);
+    m_prerollPool.setMaxThreadCount(2);
     m_thread = std::thread([this] { renderLoop(); });
 }
 
@@ -168,6 +171,9 @@ Player::~Player()
     }
     m_wake.notify_all();
     m_thread.join();
+    m_prerollPool.clear();
+    m_preroll->setGeneration(0); // jobs still running drop what they make
+    m_prerollPool.waitForDone();
     delete m_sink;
     delete m_feed;
 }
@@ -735,6 +741,12 @@ void Player::requestRender(qint64 frame)
 void Player::renderLoop()
 {
     Compositor compositor(m_renderOptions);
+    compositor.setPreroll(m_preroll);
+    // Where each root video clip first shows (its span's start, transitions
+    // included), sorted, for the pre-roll; built once per generation.
+    std::vector<std::pair<qint64, int>> starts;
+    std::set<int> prerolled;
+    quint64 startsGeneration = 0;
     // Compare view's pinned "before" frame: made once per (frame, scene
     // generation, scale) instead of a second full render per frame.
     struct Pinned {
@@ -811,6 +823,9 @@ void Player::renderLoop()
         }
 
         const SequenceSet scene = m_renderScene;
+        const bool playing = m_prefetch;
+        const qint64 playLimit = m_prefetchLimit;
+        const RenderOptions playOptions = m_renderOptions;
         const bool compare = m_renderCompare;
         const SequenceSet before = compare ? m_beforeScene : SequenceSet();
         const qint64 beforeFrame = compare ? m_renderCompareFrame : -1;
@@ -826,6 +841,39 @@ void Player::renderLoop()
             m_drawnDraft = m_draft;
         }
         lock.unlock();
+        // Playing forward: ready the decoders of clips that start within the
+        // next 1.5 s, on the pre-roll pool.
+        if (playing) {
+            if (startsGeneration != generation) {
+                startsGeneration = generation;
+                starts.clear();
+                prerolled.clear();
+                m_preroll->setGeneration(generation);
+                if (const TimelineState *root = scene.find(scene.root)) {
+                    for (const Clip &clip : root->clips)
+                        if (clip.enabled && (clip.kind == "media" || clip.kind == "sequence") && root->validTrack(clip.track)
+                            && root->tracks[clip.track].video && !root->tracks[clip.track].hidden)
+                            starts.push_back({clipSpan(*root, clip).from, clip.id});
+                    std::sort(starts.begin(), starts.end());
+                }
+            }
+            if (const TimelineState *root = scene.find(scene.root); root && !starts.empty()) {
+                const qint64 window = qint64(std::ceil(root->fps() * 1.5));
+                const qint64 last = std::min(frame + window, playLimit - 1);
+                for (auto it = std::upper_bound(starts.begin(), starts.end(), std::pair<qint64, int>(frame, INT_MAX));
+                     it != starts.end() && it->first <= last; ++it) {
+                    if (!prerolled.insert(it->second).second)
+                        continue;
+                    m_prerollPool.start([scene, clipId = it->second, from = it->first, scale,
+                                         options = playOptions, inbox = m_preroll, generation] {
+                        Compositor::preroll(scene, clipId, from, scale, options, *inbox, generation);
+                    });
+                }
+            }
+        } else if (startsGeneration != generation) {
+            m_preroll->setGeneration(generation);
+            startsGeneration = 0;
+        }
         FrameLayers result;
         bool ok = true;
         const auto started = std::chrono::steady_clock::now();
