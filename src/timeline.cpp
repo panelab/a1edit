@@ -3477,6 +3477,11 @@ QVariantList Timeline::placePunchIn(const QString &path, int track, qint64 takeF
         emit message(tr("The punch-in stopped before the In point; nothing was recorded."));
         return {};
     }
+    // A take that began after In (In at the sequence's start leaves no room
+    // for the preroll, so the file starts a few frames in) goes down from
+    // where it began rather than not at all.
+    if (takeFrame > in && takeFrame < out)
+        in = takeFrame;
     // Said, not silent: the take is kept on disk either way.
     if (takeFrame > in || !m_state.validTrack(track) || m_state.tracks[track].video) {
         emit message(tr("The punch-in take %1 was kept but not placed: the record track or In point changed while recording.")
