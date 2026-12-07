@@ -14,6 +14,24 @@
 #include <QVulkanInstance>
 #endif
 
+namespace {
+// A platform whose windows have a native surface a swapchain can draw to.
+// Offscreen, minimal and VNC have none: Qt's Metal swapchain would message
+// a layer that isn't there (a crash), and the others can't present either.
+bool nativeSurfaces()
+{
+    const QString platform = QGuiApplication::platformName();
+#if defined(Q_OS_MACOS)
+    return platform == QLatin1String("cocoa");
+#elif defined(Q_OS_WIN)
+    return platform == QLatin1String("windows");
+#else
+    return !platform.isEmpty() && platform != QLatin1String("offscreen") && platform != QLatin1String("minimal")
+           && platform != QLatin1String("vnc") && platform != QLatin1String("linuxfb");
+#endif
+}
+}
+
 HdrOutputWindow::HdrOutputWindow(QScreen *screen) : QWindow(screen)
 {
     // The surface the graphics API wants, set before the window exists.
@@ -96,6 +114,10 @@ bool HdrOutputWindow::init()
     if (m_tried)
         return m_rhi != nullptr;
     m_tried = true;
+    if (!nativeSurfaces()) {
+        m_reason = tr("The %1 platform has no display surface for the HDR window").arg(QGuiApplication::platformName());
+        return false;
+    }
 #if defined(Q_OS_WIN)
     QRhiD3D11InitParams params;
     m_rhi.reset(QRhi::create(QRhi::D3D11, &params));
@@ -220,6 +242,8 @@ void HdrOutputWindow::mouseDoubleClickEvent(QMouseEvent *e)
 
 bool HdrOutput::supported()
 {
+    if (!nativeSurfaces())
+        return false;
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     return true;
 #else
@@ -229,7 +253,11 @@ bool HdrOutput::supported()
 
 QString HdrOutput::unsupportedReason()
 {
-    return supported() ? QString() : tr("X11 has no HDR output; under Wayland the HDR window is used where the display offers HDR");
+    if (supported())
+        return QString();
+    if (!nativeSurfaces())
+        return tr("The %1 platform has no display to send HDR to").arg(QGuiApplication::platformName());
+    return tr("X11 has no HDR output; under Wayland the HDR window is used where the display offers HDR");
 }
 
 HdrOutput::HdrOutput(Player *player, QObject *parent) : QObject(parent), m_player(player) {}
