@@ -206,6 +206,15 @@ QtObject {
     property bool maskClipLevel: false
     // The Program Monitor's Pen has points down (it owns Enter and Escape).
     property bool penDrawing: false
+    // A path being drawn in the Program Monitor (a mask's or the Pen's):
+    // the points down so far and the ones taken back. Undo and Redo step
+    // through these before the timeline's history: the path isn't an edit
+    // until it is finished, so Undo used to reach past it and take back
+    // whatever was done before the drawing began.
+    property int drawnPoints: 0
+    property int drawnUndone: 0
+    signal drawUndo()
+    signal drawRedo()
     function maskKey(slot, suffix) { return slot > 1 ? "mask" + slot + suffix : "mask" + suffix }
     readonly property int maxMasks: 4 // effects::kMaxMasks
     // The first mask number not in `used` (Timeline.masksOf), 0 when full.

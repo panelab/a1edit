@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QPointF>
 
 class QQuickItem;
 
@@ -14,8 +15,9 @@ class TrimCursors : public QObject {
     Q_OBJECT
 public:
     using QObject::QObject;
-    // kind: "trim", "ripple", "roll", "slip" or "slide"; head: the clip's
-    // start edge (slip and slide ignore it).
+    // kind: "trim", "ripple", "roll", "slip", "slide" or "fade" (a fade
+    // handle's arrow); head: the clip's start edge (slip, slide and fade
+    // ignore it).
     Q_INVOKABLE void apply(QQuickItem *item, const QString &kind, bool head) const;
     // The drawn cursor as an image file, to look at one (tests, docs).
     Q_INVOKABLE bool save(const QString &kind, bool head, const QString &path) const;
@@ -28,4 +30,8 @@ public:
     // Qt::BitmapCursor for a drawn one, -1 for none or when unknown. For
     // tests: an overlay's default arrow once hid every drawn cursor.
     Q_INVOKABLE int cursorShapeAt(QQuickItem *anyItem, double sceneX, double sceneY) const;
+    // Where the pointer is now, in `item`'s coordinates: a tooltip on
+    // something wide (a clip, a bar along a ruler) opens beside the pointer
+    // rather than at the item's middle or its scrolled-away start.
+    Q_INVOKABLE QPointF pointerIn(QQuickItem *item) const;
 };

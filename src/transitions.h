@@ -64,9 +64,23 @@ struct Params {
 };
 Params paramsFor(const QString &type, const QVariantMap &settings, double progress);
 
-// Effect Controls' Start and End sliders: how far along the transition is
-// at `t` of its duration, every video transition.
-double shapedProgress(const QVariantMap &settings, double t);
+// The type that draws it: a Cross Dissolve with a Focus Amount is mixed
+// pixel by pixel from both pictures (spreading from its Focus Position)
+// rather than by fading the incoming clip.
+QString drawnType(const QString &type, const QVariantMap &settings);
+
+// Effect Controls' Ease In and Ease Out (the Visual Curve Editor) and its
+// Start and End: how far along the transition is at `t` of its duration.
+// The classic video transitions ease; the modern ones have their own
+// Easing, and audio fades their own curves.
+double shapedProgress(const QString &type, const QVariantMap &settings, double t);
+bool eases(const QString &type);
+// Ease In's and Ease Out's value when not set, in percent: Premiere's 34
+// for Cross Dissolve, none for the rest.
+double easeDefault(const QString &type);
+// The curve itself: t through a Bezier whose handles reach `in` and `out`
+// percent of the way across, flat at both ends.
+double easeCurve(double in, double out, double t);
 // An audio transition's gain on one side at progress t (0..1): the incoming
 // clip rises, the outgoing one falls along the mirrored curve.
 double audioFadeGain(const QString &type, double t, bool incoming);

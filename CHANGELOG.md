@@ -6,6 +6,90 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Transitions
+
+- On the timeline a transition is a bar under the clip's name, as in
+  Premiere: dark with a light ramp that follows its curve, its name at
+  the left, light with a white outline when picked. Audio transitions
+  are named too. The fade handle rides the bar's inner corner; dragging
+  it or the bar's edge shows how far it moved and the duration, and
+  dragged back to nothing, "Transition will be cleared."
+- Effect Controls for a transition is laid out as Premiere's: a preview
+  that plays, Duration as timecode, Alignment, Show Actual Sources and
+  the cut's A / fx / B timeline (drag the transition's ends or slide it
+  across the cut), then Transition Timing, Surprise Me, the Visual Curve
+  Editor, Type and the transition's own settings, each with a reset.
+- Ease In and Ease Out for the classic video transitions, drawn and
+  dragged on the Curve Graph. Cross Dissolve eases by 34 on each side
+  unless set, as Premiere's does, so dissolves in older projects now
+  start and end more gently; set both to 0 for the straight line.
+- Cross Dissolve has Focus Amount, Focus Position and Invert Focus: the
+  dissolve spreads out from a point, or in towards it.
+- An audio transition's panel shows its fade curves.
+- Cursors: the red trim bracket on a transition's edge, and the arrow
+  with a small two-way arrow on a fade handle.
+
+### Audio
+
+- Dynamics has Premiere's ten presets (All Dynamics Active, AutoGate,
+  Expand, Hard Compression, Hard Limiting, Limiting, Medium Compression,
+  Noise Gate, Soft Clip, Soft Compression).
+- Dynamics' Clip Fx Editor is laid out as Premiere's: AutoGate,
+  Compressor and Expander side by side with the Limiter and SoftClip
+  under the Expander, each with its switch, knobs and a meter that
+  shows what that section is doing while it plays. Knobs turn by
+  dragging up or down (Shift for fine), by the wheel, or by typing the
+  value; double-click for the default.
+- An effect editor's Presets box shows the preset the values match,
+  and "(Custom)" once one is changed. It used to stay on the last one
+  clicked.
+
+### Color
+
+- The Style Browser has 51 style presets (was 12) in eight categories,
+  a search across all of them, an All list, counts per category, and
+  Up, Down and Enter to try and keep presets from the keyboard. It is
+  larger, and says which preset is on show.
+
+### Performance
+
+- Zooming a long timeline no longer slows with its length. Every clip,
+  on or off screen, worked out a hidden drop hint's width again on each
+  zoom step. On 2,004 clips a zoom step went from 96 to 31 ms zoomed
+  out and from 68 to 8 ms zoomed in (off-screen software renderer);
+  4,002 clips now cost the same as 600.
+
+### Fixes
+
+- Presets saved from an audio effect's editor were gone after a
+  restart: they were written to the preferences file and never read
+  back. The same held for about twenty other remembered choices (audio
+  macros, the Clip Mixer's write mode, effect editor sizes, the Source
+  Monitor's rulers and guides, the last import folder); all of them now
+  come back.
+- While a mask path (or a Pen shape) was being drawn, Undo reached past
+  it and took back whatever was done before. Undo now gives back the
+  path's last point and Redo puts it down again; with no points left it
+  puts the pen down.
+- Apply Video Transition (Cmd+D) and Apply Audio Transition
+  (Cmd+Shift+D) ignored the selection and put one transition on the cut
+  at the playhead. With clips selected they now go on every cut of the
+  selection, video or audio alone, as one undo step; with nothing
+  selected, on the playhead's cut as before.
+- Playback held the first time it reached a transition: the graphics
+  driver compiled the transition shader right then (2.3 s on Metal the
+  first time after an install). It is compiled on the second frame
+  drawn instead, before anything plays.
+- A clip's tooltip opened over the track headers once the clip's start
+  had scrolled out of view. Tooltips on anything wide (clips, bars along
+  a ruler) now open beside the pointer, and every tooltip stays inside
+  the window.
+- With In and Out marked, dragging in the lower half of the timeline
+  ruler moved the In/Out range instead of the playhead. The ruler now
+  always moves the playhead; the range moves from the grip in its
+  middle, and In or Out from its ends. The range is shaded over the
+  ruler's height instead of sharing the render bar's line.
+
 ## [0.2.0]
 
 ### Fixes

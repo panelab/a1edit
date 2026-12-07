@@ -10,6 +10,7 @@
  { "check": "trackFxEditor.value('ratio') === 4", "note": "and one Undo takes it back" },
  { "eval": "trackFxEditor.close(); const id = timeline.clipAt(timeline.audioTarget, 30); timeline.selectIds([id]); timeline.addEffect([id], 'multiband'); Ui.transitionClipboard.clip = id" },
  { "wait": 400 },
+ { "check": "audioTap.presets('dynamics').map(p => p.name).join(',') === 'All Dynamics Active,AutoGate,Expand,Hard Compression,Hard Limiting,Limiting,Medium Compression,Noise Gate,Soft Clip,Soft Compression' && (v => v.limOn === 1 && v.compOn === 0 && v.gateOn === 0)(audioTap.presets('dynamics')[4].values)", "note": "Dynamics has Premiere's ten presets, each turning on its own sections" },
  { "check": "audioTap.presets('multiband').length === 12 && audioTap.presets('multiband')[0].name === 'Broadcast'", "note": "Multiband has Premiere's twelve presets" },
  { "eval": "const t = timeline.tracks.find(t => !t.video); timeline.setTrackEffect(t.index, 0, 'multiband'); trackFxEditor.show(t.index, 0)" },
  { "wait": 400 },
