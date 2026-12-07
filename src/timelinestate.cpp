@@ -37,7 +37,12 @@ int mapLink(TimelineState &state, int link, QHash<int, int> *links)
 void applyRange(Clip &clip, qint64 from, qint64 to)
 {
     const double shift = clip.reverse ? double(clip.end() - to) : double(from - clip.start);
-    clip.in = qMax<qint64>(0, std::llround(clip.in + shift * clip.speed));
+    // Time Remapping: the new start's source frame comes from the curve (a
+    // constant speed put a razored half at the wrong frame, jumping).
+    if (clip.remap() && from != clip.start)
+        clip.in = qMax<qint64>(0, std::llround(clip.sourceAt(double(from))));
+    else
+        clip.in = qMax<qint64>(0, std::llround(clip.in + shift * clip.speed));
     clip.start = from;
     clip.duration = qMax<qint64>(1, to - from);
     clip.transIn = qMin(clip.transIn, clip.duration);
@@ -370,6 +375,9 @@ qint64 TimelineState::roomBefore(const Clip &clip) const
     if (clip.sourceUs < 0)
         return kHuge;
     const double source = sourceFrames(clip);
+    // Time Remapping: how far the curve can run back to the media's start.
+    if (clip.remap())
+        return qMax<qint64>(0, qint64(std::floor(double(clip.start) - clip.frameAt(0) + 1e-6)));
     const double room = clip.reverse ? (source - clip.in) / clip.speed - clip.duration : clip.in / clip.speed;
     return qMax<qint64>(0, qint64(std::floor(room + 1e-6)));
 }
@@ -382,6 +390,10 @@ qint64 TimelineState::roomAfter(const Clip &clip) const
     if (clip.sourceUs < 0 || (clip.video && clip.holdAt >= 0))
         return kHuge;
     const double source = sourceFrames(clip);
+    // Time Remapping: how far the curve can run on before the media's end
+    // (the constant speed let a 300% remap run far past it).
+    if (clip.remap())
+        return qMax<qint64>(0, qint64(std::floor(clip.frameAt(source) - double(clip.end()) + 1e-6)));
     const double room = clip.reverse ? clip.in / clip.speed : (source - clip.in) / clip.speed - clip.duration;
     return qMax<qint64>(0, qint64(std::floor(room + 1e-6)));
 }
@@ -795,9 +807,25 @@ TimelineState TimelineState::styled() const
         for (const Effect &e : style.effects)
             if (e.enabled)
                 look.append(e);
+        // The style's keys are in sequence frames; on each clip they're read
+        // in the clip's source time, so they're moved there (an animated look
+        // played at the wrong times on every clip).
+        const bool animated = std::any_of(look.cbegin(), look.cend(), [](const Effect &e) {
+            return std::any_of(e.params.cbegin(), e.params.cend(), [](const Param &p) { return p.animated(); });
+        });
         for (Clip &clip : out.clips)
-            if (clip.video && clip.kind != "adjustment" && !out.tracks.value(clip.track).styleOmit)
-                clip.effects += look;
+            if (clip.video && clip.kind != "adjustment" && !out.tracks.value(clip.track).styleOmit) {
+                if (!animated) {
+                    clip.effects += look;
+                    continue;
+                }
+                for (Effect effect : look) {
+                    for (Param &param : effect.params)
+                        for (Keyframe &key : param.keys)
+                            key.time = clip.sourceAt(key.time);
+                    clip.effects.append(effect);
+                }
+            }
         out.style.effects.clear();
         return out;
     }
@@ -988,7 +1016,42 @@ void TimelineState::setFormat(int w, int h, int num, int den)
                     key.inSpeed /= factor;
                     key.outSpeed /= factor;
                 }
+        // Clip markers and a frame hold are source frames at the sequence rate.
+        for (Marker &marker : clip.markers) {
+            marker.frame = scale(marker.frame);
+            marker.duration = scale(marker.duration);
+        }
+        if (clip.holdAt >= 0)
+            clip.holdAt *= factor;
     }
+    // Everything else counted in sequence frames: automation, the Sequence
+    // Style's and the color groups' keys, the work area, the start timecode
+    // and the captions' word timings (they stayed at the old frame numbers).
+    auto scaleKeys = [factor](Param &param) {
+        for (Keyframe &key : param.keys) {
+            key.time *= factor;
+            key.inSpeed /= factor;
+            key.outSpeed /= factor;
+        }
+    };
+    for (Track &track : tracks) {
+        scaleKeys(track.volumeAuto);
+        scaleKeys(track.panAuto);
+        for (Effect &effect : track.effects)
+            for (Param &param : effect.params)
+                scaleKeys(param);
+    }
+    scaleKeys(masterAuto);
+    for (Effect &effect : style.effects)
+        for (Param &param : effect.params)
+            scaleKeys(param);
+    for (ColorGroup &group : colorGroups)
+        for (Effect &effect : group.op.effects)
+            for (Param &param : effect.params)
+                scaleKeys(param);
+    workIn = scale(workIn);
+    workOut = scale(workOut);
+    startTimecode = scale(startTimecode);
     for (Marker &marker : markers) {
         marker.frame = scale(marker.frame);
         marker.duration = scale(marker.duration);
@@ -996,6 +1059,13 @@ void TimelineState::setFormat(int w, int h, int num, int den)
     for (Caption &caption : captions) {
         caption.start = scale(caption.start);
         caption.duration = qMax<qint64>(1, scale(caption.duration));
+        for (int i = 0; i < caption.words.size(); ++i) {
+            QJsonObject word = caption.words[i].toObject();
+            for (const char *key : {"start", "end"})
+                if (word.contains(QLatin1String(key)))
+                    word.insert(QLatin1String(key), double(std::llround(word.value(QLatin1String(key)).toDouble() * factor)));
+            caption.words[i] = word;
+        }
     }
     inPoint = scale(inPoint);
     outPoint = scale(outPoint);
@@ -1072,8 +1142,56 @@ void TimelineState::openGap(qint64 at, qint64 length, const QSet<int> &receivers
     rippleMarkers(at, length);
 }
 
+void TimelineState::rippleTime(qint64 from, qint64 delta)
+{
+    // What else lives in sequence frames and follows a ripple: captions
+    // (they were left behind: 5 s late after a 5 s ripple delete), the
+    // sync-locked audio tracks' and the master's automation, and the inserts'
+    // keys on those tracks. A removal ([from + delta, from)) drops what lay
+    // inside it.
+    if (delta == 0)
+        return;
+    const qint64 cut = delta < 0 ? from + delta : from;
+    auto shiftKeys = [&](Param &param) {
+        for (int i = int(param.keys.size()) - 1; i >= 0; --i) {
+            Keyframe &key = param.keys[i];
+            if (delta < 0 && key.time >= cut && key.time < from)
+                param.keys.removeAt(i);
+            else if (key.time >= from)
+                key.time += delta;
+        }
+    };
+    for (Track &track : tracks) {
+        if (track.video || !track.syncLock || !track.frozen.isEmpty() || track.locked)
+            continue;
+        shiftKeys(track.volumeAuto);
+        shiftKeys(track.panAuto);
+        for (Effect &effect : track.effects)
+            for (Param &param : effect.params)
+                shiftKeys(param);
+    }
+    shiftKeys(masterAuto);
+    for (int i = int(captions.size()) - 1; i >= 0; --i) {
+        Caption &c = captions[i];
+        if (delta > 0) {
+            if (c.start >= from)
+                c.start += delta;
+            continue;
+        }
+        const qint64 start = c.start < cut ? c.start : c.start < from ? cut : c.start + delta;
+        const qint64 end = c.end() <= cut ? c.end() : c.end() <= from ? cut : c.end() + delta;
+        if (end <= start) {
+            captions.removeAt(i);
+        } else {
+            c.start = start;
+            c.duration = end - start;
+        }
+    }
+}
+
 void TimelineState::rippleMarkers(qint64 from, qint64 delta)
 {
+    rippleTime(from, delta);
     if (!editOptions().rippleMarkers || delta == 0)
         return;
     for (int i = markers.size() - 1; i >= 0; --i) {
@@ -1097,6 +1215,15 @@ bool TimelineState::isThroughEdit(const Clip &left, const Clip &right) const
         return false;
     if (left.transOut > 0 || right.transIn > 0)
         return false;
+    // Different effects or keys (a Lumetri on one half, another remap
+    // curve) make two clips, not one cut through a clip: joining them threw
+    // the right half's away.
+    if (left.effects != right.effects)
+        return false;
+    // Reversed halves: the left one plays the later source, ending where the
+    // right one's range ends (sourceAt clamps at `in` there).
+    if (left.reverse)
+        return std::abs(double(left.in) - (double(right.in) + double(right.duration) * right.speed)) < 0.5;
     return std::abs(left.sourceAt(double(left.end())) - right.sourceAt(double(right.start))) < 0.5;
 }
 
@@ -1125,6 +1252,10 @@ bool TimelineState::joinThroughEdits(const QList<int> &ids)
             const Clip &right = clips.at(next);
             if ((currentChosen || want.contains(right.id)) && isThroughEdit(clips.at(current), right)) {
                 Clip &keep = clips[current];
+                // Reversed: the joined clip starts in the source where the
+                // right half did (the earliest source frame of both).
+                if (keep.reverse)
+                    keep.in = right.in;
                 keep.duration += right.duration;
                 keep.transOut = right.transOut;
                 keep.transOutType = right.transOutType;
@@ -1475,10 +1606,19 @@ bool TimelineState::rateStretch(int id, bool head, qint64 delta)
         return false;
     for (const int member : group) {
         const Clip &clip = *find(member);
-        if (!editable(clip.track) || clip.kind == "title")
+        // A time-remapped clip's speed comes from its curve: a stretch would
+        // change its length but not how it plays (refused, as Premiere does).
+        if (!editable(clip.track) || clip.kind == "title" || clip.remap())
             return false;
         const qint64 length = clip.duration + (head ? -delta : delta);
         if (length < 1)
+            return false;
+        // Past the speed limits (1% to 10000%) or the media's end, the length
+        // the speed allows is all there is: refused rather than running on.
+        const double speed = clip.speed * clip.duration / double(length);
+        if (speed < 0.01 || speed > 100)
+            return false;
+        if (clip.sourceUs >= 0 && double(clip.in) + length * speed > double(sourceFrames(clip)) + 0.5)
             return false;
         // Neighbors stay put: the stretched clip can't run into them.
         for (const Clip &other : clips)
@@ -1881,8 +2021,10 @@ bool TimelineState::setSpeed(const QList<int> &ids, double speed, bool reverse, 
         return false;
     speed = qBound(0.01, speed, 100.0);
     const QSet<int> members(ids.begin(), ids.end());
-    // One new length for the whole group so linked picture and sound stay in sync.
-    qint64 length = kHuge;
+    // Each clip's own new length (an L/J cut's longer sound keeps its extra,
+    // in proportion; one shortest length for all cut it off), heads staying
+    // where they are so linked clips start together.
+    QHash<int, qint64> lengths;
     for (const int id : ids) {
         const Clip *clip = find(id);
         if (!clip || !editable(clip->track) || clip->kind == "title")
@@ -1897,21 +2039,84 @@ bool TimelineState::setSpeed(const QList<int> &ids, double speed, bool reverse, 
                     nextStart = qMin(nextStart, other.start);
             wanted = qMin(wanted, nextStart - clip->start);
         }
-        length = qMin(length, wanted);
+        lengths.insert(id, wanted);
     }
-    for (const int id : ids) {
-        Clip &clip = *find(id);
-        const qint64 oldEnd = clip.end();
-        clip.speed = speed;
-        clip.reverse = reverse;
-        clip.duration = length;
-        clip.transIn = qMin(clip.transIn, length);
-        clip.transOut = qMin(clip.transOut, length);
-        const qint64 shift = clip.end() - oldEnd;
-        if (ripple && shift)
-            for (Clip &other : clips)
-                if (other.track == clip.track && !members.contains(other.id) && other.start >= oldEnd)
-                    other.start += shift;
+    // Per track, left to right: with ripple each member also moves by what
+    // the members before it on its track gained or lost (two adjacent
+    // selected clips stayed apart with a gap between them).
+    QHash<int, QVector<int>> byTrack;
+    for (const int id : ids)
+        byTrack[find(id)->track].append(id);
+    QHash<int, qint64> trackShift; // each member track's total change
+    qint64 lastEnd = 0;
+    for (auto it = byTrack.begin(); it != byTrack.end(); ++it) {
+        QVector<int> &list = *it;
+        std::sort(list.begin(), list.end(), [this](int a, int b) { return find(a)->start < find(b)->start; });
+        // Where each member ended before anything moved, and its change.
+        QVector<QPair<qint64, qint64>> changes;
+        for (const int id : std::as_const(list)) {
+            const Clip &clip = *find(id);
+            changes.append({clip.end(), lengths.value(id) - clip.duration});
+            lastEnd = std::max(lastEnd, clip.end());
+        }
+        qint64 carried = 0;
+        for (int k = 0; k < list.size(); ++k) {
+            Clip &clip = *find(list[k]);
+            if (ripple)
+                clip.start += carried;
+            clip.speed = speed;
+            clip.reverse = reverse;
+            clip.duration = lengths.value(list[k]);
+            clip.transIn = qMin(clip.transIn, clip.duration);
+            clip.transOut = qMin(clip.transOut, clip.duration);
+            carried += changes[k].second;
+        }
+        if (ripple) {
+            // Other clips on the track after each member move by what the
+            // members up to there changed.
+            for (Clip &other : clips) {
+                if (other.track != it.key() || members.contains(other.id))
+                    continue;
+                qint64 shift = 0;
+                for (const auto &[oldEnd, change] : std::as_const(changes))
+                    if (other.start >= oldEnd)
+                        shift += change;
+                other.start += shift;
+            }
+            trackShift.insert(it.key(), carried);
+        }
+    }
+    // Sync-locked tracks without a member follow, when every member track
+    // moved by the same amount (as trim and ripple delete keep them in step).
+    if (ripple && !trackShift.isEmpty()) {
+        const qint64 shift = trackShift.cbegin().value();
+        const bool common = std::all_of(trackShift.cbegin(), trackShift.cend(), [shift](qint64 v) { return v == shift; });
+        if (common && shift != 0) {
+            for (int t = 0; t < tracks.size(); ++t) {
+                if (trackShift.contains(t) || !editable(t) || !tracks[t].syncLock)
+                    continue;
+                if (shift > 0) {
+                    QHash<int, int> links;
+                    for (int i = clips.size() - 1; i >= 0; --i)
+                        if (clips[i].track == t && clips[i].start < lastEnd && lastEnd < clips[i].end())
+                            splitClip(*this, i, lastEnd, &links);
+                    for (Clip &other : clips)
+                        if (other.track == t && other.start >= lastEnd)
+                            other.start += shift;
+                } else {
+                    // Closed only where that stretch is empty on the track.
+                    const qint64 from = lastEnd + shift;
+                    const bool free = std::none_of(clips.cbegin(), clips.cend(), [&](const Clip &c) {
+                        return c.track == t && c.start < lastEnd && c.end() > from;
+                    });
+                    if (free)
+                        for (Clip &other : clips)
+                            if (other.track == t && other.start >= lastEnd)
+                                other.start += shift;
+                }
+            }
+            rippleMarkers(lastEnd, shift);
+        }
     }
     return true;
 }
@@ -2069,9 +2274,17 @@ bool TimelineState::closeGaps(qint64 from, qint64 to)
         for (Clip &clip : clips)
             if (clip.start >= end)
                 clip.start -= end - start;
-        for (Marker &marker : markers)
-            if (marker.frame >= end)
-                marker.frame -= end - start;
+        // Markers move with the closed gap (Close Gap has always taken them
+        // along); one inside the gap goes rather than landing on the frame
+        // of one at its end (sanitize then dropped one of the two). Captions
+        // and automation follow too.
+        for (int m = int(markers.size()) - 1; m >= 0; --m) {
+            if (markers[m].frame >= start && markers[m].frame < end)
+                markers.removeAt(m);
+            else if (markers[m].frame >= end)
+                markers[m].frame -= end - start;
+        }
+        rippleTime(end, start - end);
         changed = true;
     }
     return changed;
@@ -2330,10 +2543,26 @@ QList<int> TimelineState::paste(const QVector<Clip> &source, qint64 at, bool ins
     for (const Clip &clip : source)
         span = qMax(span, clip.end());
     at = qMax<qint64>(0, at);
+    // Each clip's destination track, settled before the gap opens: an audio
+    // clip sent to a compatible track (another layout) gets its gap there
+    // too, rather than overwriting that track's material.
+    QVector<int> destination(source.size(), -1);
+    for (int i = 0; i < source.size(); ++i) {
+        const Clip &clip = source[i];
+        int track = validTrack(clip.track) && tracks[clip.track].video == clip.video ? clip.track : trackOfKind(clip.video, 999);
+        if (!clip.video && validTrack(track)) {
+            Clip probe = clip;
+            probe.track = track;
+            if (!accepts(track, probe))
+                track = compatibleAudioTrack(track, clip.layout(), clip.start + at, clip.end() + at);
+        }
+        destination[i] = track;
+    }
     if (insert) {
         QSet<int> receivers;
-        for (const Clip &clip : source)
-            receivers.insert(validTrack(clip.track) && tracks[clip.track].video == clip.video ? clip.track : trackOfKind(clip.video, 999));
+        for (const int track : std::as_const(destination))
+            if (track >= 0)
+                receivers.insert(track);
         openGap(at, span, receivers);
     }
     QHash<int, int> links, groups;
@@ -2342,23 +2571,18 @@ QList<int> TimelineState::paste(const QVector<Clip> &source, qint64 at, bool ins
     int nextGroup = 1;
     for (const Clip &clip : std::as_const(clips))
         nextGroup = qMax(nextGroup, clip.group + 1);
-    for (Clip clip : source) {
+    for (int index = 0; index < source.size(); ++index) {
+        Clip clip = source[index];
         if (clip.group) {
             auto it = groups.find(clip.group);
             if (it == groups.end())
                 it = groups.insert(clip.group, nextGroup++);
             clip.group = it.value();
         }
-        // Tracks beyond this sequence fall back to its last track of the kind.
-        if (!validTrack(clip.track) || tracks[clip.track].video != clip.video)
-            clip.track = trackOfKind(clip.video, 999);
-        if (!clip.video && !accepts(clip.track, clip)) {
-            const int other = compatibleAudioTrack(clip.track, clip.layout(), clip.start + at, clip.end() + at);
-            if (other < 0)
-                continue;
-            clip.track = other;
-        }
-        if (!editable(clip.track))
+        // Tracks beyond this sequence fall back to its last track of the
+        // kind; sound another layout's track can't take, to a compatible one.
+        clip.track = destination[index];
+        if (clip.track < 0 || !editable(clip.track))
             continue;
         clip.id = nextId++;
         clip.link = mapLink(*this, clip.link, &links);

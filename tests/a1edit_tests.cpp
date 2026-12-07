@@ -27980,6 +27980,22 @@ private slots:
         const int made = mixed.first().first().toInt();
         QVERIFY(made > 0 && timeline.state().find(made));
     }
+    // A ripple delete takes the captions and the master automation after
+    // it along, and drops the caption inside the removed span.
+    void auditA_rippleMovesCaptionsAndAutomation()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        const int a = state.place(fakeMedia("/media/a.mp4", 4, true, false), -1, -1, 0, 0, -1, false).first();
+        state.place(fakeMedia("/media/b.mp4", 4, true, false), -1, -1, 100, 0, -1, false);
+        Caption inside{1, 20, 30, "gone", 0, 0}, after{2, 300, 40, "moves", 0, 0};
+        state.captions = {inside, after};
+        state.masterAuto.setKey(250, -6, 0);
+        const qint64 length = state.find(a)->duration;
+        QVERIFY(state.remove({a}, true));
+        QCOMPARE(state.captions.size(), 1);
+        QCOMPARE(state.captions.first().start, 300 - length);
+        QCOMPARE(state.masterAuto.keys.first().time, 250.0 - length);
+    }
     // Ctrl+S on a worker: the file lands and the project turns clean.
     void auditA_saveInBackground()
     {
