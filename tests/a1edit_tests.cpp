@@ -12759,6 +12759,17 @@ private slots:
         QVERIFY(cursors.save("ripple", true, dir.filePath("normal.png")));
         const QImage big(dir.filePath("big.png")), normal(dir.filePath("normal.png"));
         QCOMPARE(big.width(), normal.width() * 2);
+        // Dragged outward the arrow points away from the clip: a different
+        // picture, for each edge and for ripple as well as trim.
+        for (const bool head : {true, false})
+            for (const QString kind : {QStringLiteral("trim"), QStringLiteral("ripple")}) {
+                const QString in = dir.filePath(kind + "-in.png"), out = dir.filePath(kind + "-out.png");
+                QVERIFY(cursors.save(kind, head, in));
+                QVERIFY(cursors.save(kind + "-out", head, out));
+                const QImage inImage(in), outImage(out);
+                QCOMPARE(outImage.size(), inImage.size());
+                QVERIFY2(outImage != inImage, qPrintable(kind));
+            }
     }
 
     void transitionInsufficientMedia()
