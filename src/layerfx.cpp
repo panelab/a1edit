@@ -105,12 +105,12 @@ struct Img {
     }
 };
 
-Img toImg(const QImage &image)
+// Into `img`, reusing its buffer (every pixel is written).
+void toImg(const QImage &image, Img &img)
 {
     // ARGB32 premultiplied (what the layers mostly are) reads as it is.
     const bool argb = image.format() == QImage::Format_ARGB32_Premultiplied;
     const QImage in = argb ? image : image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
-    Img img;
     img.w = in.width();
     img.h = in.height();
     img.px.resize(size_t(img.w) * img.h);
@@ -127,7 +127,39 @@ Img toImg(const QImage &image)
                 img.px[size_t(y) * img.w + x] = {s[0] / 255.0f, s[1] / 255.0f, s[2] / 255.0f, s[3] / 255.0f};
         }
     });
+}
+
+Img toImg(const QImage &image)
+{
+    Img img;
+    toImg(image, img);
     return img;
+}
+
+// Float frames kept per thread between passes and frames (a new zeroed
+// 16-bytes-a-pixel buffer per pass, plus a copy for a pass reading the
+// original, before). Taken out while in use, so a nested apply (through a
+// flattened input) gets its own; only buffers up to about 1080p are kept.
+struct ImgPool {
+    std::vector<Img> free;
+    Img take()
+    {
+        if (free.empty())
+            return {};
+        Img img = std::move(free.back());
+        free.pop_back();
+        return img;
+    }
+    void give(Img &&img)
+    {
+        if (free.size() < 3 && !img.px.empty() && img.px.size() <= size_t(1920) * 1088)
+            free.push_back(std::move(img));
+    }
+};
+ImgPool &imgPool()
+{
+    thread_local ImgPool pool;
+    return pool;
 }
 
 QImage fromImg(const Img &img)
@@ -1788,12 +1820,17 @@ void apply(QImage &image, const QVector<Pass> &passes)
 {
     if (passes.isEmpty() || image.isNull())
         return;
-    Img current = toImg(image);
-    Img before; // what came into the pass before, for a pass that reads it
+    ImgPool &pool = imgPool();
+    Img current = pool.take(), next = pool.take();
+    Img before = pool.take(); // what came into the pass before, for a pass that reads it
+    bool haveBefore = false;
+    toImg(image, current);
     for (int index = 0; index < passes.size(); ++index) {
         const Pass &pass = passes[index];
-        if (index + 1 < passes.size() && passes[index + 1].original)
-            before = current;
+        // The next pass reads what comes into this one: kept by swapping the
+        // buffers after this pass (it was copied here).
+        const bool keepBefore = index + 1 < passes.size() && passes[index + 1].original;
+        const Img *const original = keepBefore ? &current : haveBefore ? &before : nullptr;
         Img overlay;
         QImage picture = pass.image;
         if (pass.input)
@@ -1817,10 +1854,9 @@ void apply(QImage &image, const QVector<Pass> &passes)
         } else if (!picture.isNull()) {
             overlay = toImg(picture.scaled(current.w, current.h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
         }
-        Img next;
         next.w = current.w;
         next.h = current.h;
-        next.px.resize(current.px.size());
+        next.px.resize(current.px.size()); // every pixel is written below
         static_assert(sizeof(V4) == 4 * sizeof(float), "an Img is RGBA floats");
         if (modernfx::isModernKind(pass.kind))
             modernfx::run(pass, &current.px[0].x, current.w, current.h, picture.isNull() ? nullptr : &overlay.px[0].x, &next.px[0].x);
@@ -1829,7 +1865,7 @@ void apply(QImage &image, const QVector<Pass> &passes)
                                  : channelCoverage(pass, QSize(current.w, current.h));
         const Runner runner{pass, current, picture.isNull() ? nullptr : &overlay, pass.p,
                             float(current.w) / std::max(1, current.h), {1.0f / current.w, 1.0f / current.h},
-                            pass.original && !before.px.empty() ? &before : nullptr, &cover};
+                            pass.original ? original : nullptr, &cover};
         if (!modernfx::isModernKind(pass.kind))
             parallelFor(current.h, qint64(current.w) * current.h, [&](int first, int last) {
                 for (int y = first; y < last; ++y)
@@ -1849,7 +1885,7 @@ void apply(QImage &image, const QVector<Pass> &passes)
         } else if (pass.mask.shape > 0) {
             // Only inside the mask: the pass mixed over what came in (or,
             // for a second pass, over what came into the first).
-            const Img &under = pass.original && !before.px.empty() ? before : current;
+            const Img &under = pass.original && original ? *original : current;
             const QImage cover = maskCoverage(pass.mask, QSize(current.w, current.h));
             parallelFor(current.h, qint64(current.w) * current.h, [&](int first, int last) {
                 for (int y = first; y < last; ++y) {
@@ -1863,9 +1899,16 @@ void apply(QImage &image, const QVector<Pass> &passes)
                 }
             });
         }
-        current = std::move(next);
+        if (keepBefore) {
+            std::swap(before, current);
+            haveBefore = true;
+        }
+        std::swap(current, next);
     }
     image = fromImg(current);
+    pool.give(std::move(current));
+    pool.give(std::move(next));
+    pool.give(std::move(before));
 }
 
 Pass viewPass(double pan, double tilt, double fov, double aspect, int layout)
