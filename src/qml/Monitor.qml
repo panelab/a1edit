@@ -71,6 +71,22 @@ Item {
                           closed ? {} : { pathOpen: 1, fillOn: 0, strokeOn: 1 })
     }
     Connections { target: Ui; function onToolChanged() { if (Ui.tool !== "pen") monitor.cancelPen() } }
+    // The transport's chooser. Crop puts a Crop effect on the picked video
+    // clip (else the top one under the playhead) when it has none, so its
+    // edges are there to drag at once.
+    function chooseManipulation(mode) {
+        Ui.directManipulation = mode
+        if (mode !== "crop" || isSource)
+            return
+        const picked = timeline.selection.filter(id => timeline.clipIsVideo(id))
+        const id = picked.length > 0 ? picked[0] : timeline.topVideoClipAt(program.position)
+        if (!id)
+            return
+        const c = timeline.clip(id)
+        if (!(c.effects || []).some(e => e.type === "crop"))
+            timeline.addEffect([id], "crop")
+        timeline.selectIds([id])
+    }
     Shortcut { sequences: ["Return", "Enter"]; enabled: monitor.penPoints.length > 1; onActivated: monitor.finishPen(false) }
     Shortcut { sequence: "Escape"; enabled: monitor.penPoints.length > 0; onActivated: monitor.cancelPen() }
     function frameRectForTest() { return view.frameRect }
@@ -3570,14 +3586,21 @@ Item {
                     anchors.fill: parent
                     // The picked effect, read from the timeline (once an edit),
                     // so it holds even while Effect Controls is out of sight.
+                    // With Crop chosen as the direct manipulation, the clip's
+                    // (first) Crop shows its handles without being picked.
                     readonly property var fx: {
                         timeline.historyIndex
                         const pick = effectControlsPanel.selectedEffect
-                        if (!pick || pick.clipId !== overlay.clipId)
+                        if (pick && pick.clipId === overlay.clipId) {
+                            const c = timeline.clip(pick.clipId)
+                            const e = c ? c.effects.find(e => e.index === pick.index) : null
+                            if (e && e.type === "crop")
+                                return e
+                        }
+                        if (Ui.directManipulation !== "crop" || overlay.clipId <= 0)
                             return null
-                        const c = timeline.clip(pick.clipId)
-                        const e = c ? c.effects.find(e => e.index === pick.index) : null
-                        return e && e.type === "crop" ? e : null
+                        const own = timeline.clip(overlay.clipId)
+                        return (own && own.effects ? own.effects.find(e => e.type === "crop") : null) || null
                     }
                     visible: fx !== null
                     function val(k) {

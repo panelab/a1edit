@@ -367,7 +367,9 @@ QtObject {
         save: { s: "M4.5 3.5 H16.5 L20.5 7.5 V20.5 H3.5 V3.5 Z M7.5 3.5 V8.5 H15.5 V3.5 M7 20.5 V13.5 H17 V20.5", w: 1.6 },
         trashOutline: { s: "M4 6.5 H20 M9.5 6.5 V4 H14.5 V6.5 M6 6.5 L7 20.5 H17 L18 6.5 M10 10.5 V16.5 M14 10.5 V16.5", w: 1.7 },
         pencil: { f: "M3 21 L4.3 15.3 L15.6 4 A1.4 1.4 0 0 1 17.6 4 L20 6.4 A1.4 1.4 0 0 1 20 8.4 L8.7 19.7 Z" },
-        resetArrow: { c: [0, 0.5], s: "M3.5 19.5 H20.5 M7 5.5 L4 8.5 L7 11.5 M4 8.5 H14.5 A4.5 4.5 0 0 1 14.5 17.5", w: 2 },
+        // Reset: an arrow turning back on itself, counter-clockwise.
+        resetArrow: { s: "M4 12 A8 8 0 1 0 12 4 A8.6 8.6 0 0 0 6 6.5 L4 8.5 M4 3.5 V8.5 H9", w: 2 },
+        crop: { s: "M7 2.5 V17 H21.5 M2.5 7 H17 V21.5", w: 2 },
         stopwatchOn: { c: [0.62, 0], f: "M12 7.5 A6.8 6.8 0 1 1 11.99 7.5 Z M12 14.3 L14.6 11.7 L15.3 12.4 L12.7 15 Z", s: "M10 3.2 H14 M12 3.2 V7.5 M18 7 L19.4 5.6", w: 1.7 },
         keyframeOutline: { s: "M12 4 L20 12 L12 20 L4 12 Z", w: 1.6 },
         colorControls: { s: "M12 3 A9 9 0 1 1 11.99 3 Z", f: "M12 3 A9 9 0 0 1 12 21 Z", w: 1.5 },

@@ -17,6 +17,13 @@ follow [Semantic Versioning](https://semver.org/).
 - The status bar along the bottom is off by default (View > Status
   Bar turns it on). Without it, what is running in the background
   (exporting, rendering previews, importing) shows beside the buttons.
+- Program Monitor: "Choose direct manipulation" at the left of the
+  transport, as Premiere's: Transform, or Crop, which puts a Crop effect
+  on the picked clip when it has none and shows its edges on the picture
+  to drag. The default button row is Premiere's: Add Marker, In, Out,
+  the transport, Lift, Extract, Export Frame, Comparison View and mute.
+- Effect Controls: a hairline under every property and a rule above
+  and below each effect's heading; the reset button is a turning arrow.
 - Audio Meters: the bars fill the panel beside a ticked scale down
   their right side, numbered every 6 dB with "dB" at its foot, as
   Premiere's. The master volume fader and the loudness readouts stay,

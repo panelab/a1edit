@@ -1,0 +1,18 @@
+[
+ { "wait": 600 },
+ { "eval": "const id = timeline.clipAt(0, 60); timeline.selectIds([id]); program.seek(60); Ui.transitionClipboard = { id: id, all: (root, pred) => { const out = []; (function f(o, d) { if (!o || d > 40) return; if (pred(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, d + 1) })(root, 0); return out } }; Ui.transitionClipboard.monitor = Ui.transitionClipboard.all(win.contentItem, o => o.chooseManipulation !== undefined && o.isSource === false)[0]" },
+ { "wait": 400 },
+ { "check": "Ui.directManipulation === 'transform' && Ui.transitionClipboard.all(win.contentItem, o => o.objectName === 'directManipulation' && o.visible).length === 1", "note": "the Program Monitor's transport starts with the direct manipulation chooser, on Transform" },
+ { "check": "Ui.transitionClipboard.all(win.contentItem, o => o.objectName === 'cropHandles' && o.visible).length === 0", "note": "no crop edges while it is on Transform" },
+ { "check": "(d => d[0] === 'addMarker' && d.indexOf('comparison') > d.indexOf('exportFrame') && d.indexOf('audioMute') > 0)(prefs.defaultValue('monitorProgramButtons'))", "note": "the default row is Premiere's: marker first, Comparison View and mute after Export Frame" },
+ { "eval": "Ui.transitionClipboard.monitor.chooseManipulation('crop')" },
+ { "wait": 500 },
+ { "check": "Ui.directManipulation === 'crop' && timeline.clip(Ui.transitionClipboard.id).effects.filter(e => e.type === 'crop').length === 1 && timeline.undoText.length > 0", "note": "choosing Crop puts a Crop effect on the picked clip" },
+ { "check": "Ui.transitionClipboard.all(win.contentItem, o => o.objectName === 'cropHandles' && o.visible).length === 1", "note": "and shows its edges on the picture, without picking the effect" },
+ { "eval": "Ui.transitionClipboard.monitor.chooseManipulation('crop')" },
+ { "wait": 300 },
+ { "check": "timeline.clip(Ui.transitionClipboard.id).effects.filter(e => e.type === 'crop').length === 1", "note": "choosing it again adds no second Crop" },
+ { "eval": "Ui.transitionClipboard.monitor.chooseManipulation('transform')" },
+ { "wait": 300 },
+ { "check": "Ui.transitionClipboard.all(win.contentItem, o => o.objectName === 'cropHandles' && o.visible).length === 0 && timeline.clip(Ui.transitionClipboard.id).effects.some(e => e.type === 'crop')", "note": "back on Transform the edges go; the effect stays" }
+]

@@ -354,8 +354,10 @@ static QVariantMap buildDefaults(const QString &cache)
         // Monitor transport buttons (Button Editor), in order; "spacer" is a gap.
         {"monitorSourceButtons", QStringList{"markIn", "markOut", "spacer", "goIn", "stepBack", "play", "stepForward", "goOut",
                                              "spacer", "insert", "overwrite", "loop", "proxy"}},
-        {"monitorProgramButtons", QStringList{"markIn", "markOut", "spacer", "goIn", "stepBack", "play", "stepForward", "goOut",
-                                              "spacer", "lift", "extract", "exportFrame", "loop", "safe", "proxy"}},
+        // Premiere's row: marker, In and Out, the transport, Lift and Extract,
+        // Export Frame, Comparison View and mute; then the extras.
+        {"monitorProgramButtons", QStringList{"addMarker", "markIn", "markOut", "spacer", "goIn", "stepBack", "play", "stepForward", "goOut",
+                                              "spacer", "lift", "extract", "exportFrame", "comparison", "audioMute", "loop", "safe", "proxy"}},
         // Program Monitor rulers and guides (View menu).
         {"programRulers", false},
         {"monitorAspectCorrection", true},
