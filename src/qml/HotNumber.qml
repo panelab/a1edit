@@ -22,6 +22,16 @@ Item {
     signal edited(real value)
     signal scrubStarted()
     signal scrubEnded()
+    // A value shown and typed as something other than a number (a duration
+    // as timecode): format(value) gives the text, parse(text) the value
+    // (NaN leaves it as it was).
+    property var format: null
+    property var parse: null
+    function textToValue(text) {
+        if (text.trim() === "")
+            return NaN
+        return parse ? parse(text) : Number(text.replace(',', '.'))
+    }
     property real dragValue: NaN
     readonly property real shownValue: isNaN(dragValue) ? value : dragValue
     // Escape during a drag: the value goes back to where it started and the
@@ -63,7 +73,8 @@ Item {
         id: label
         visible: !hot.editing
         anchors.verticalCenter: parent.verticalCenter
-        text: hot.mixed && isNaN(hot.dragValue) ? "\u2014" : hot.shownValue.toLocaleString(Qt.locale(), 'f', hot.decimals) + hot.suffix
+        text: hot.mixed && isNaN(hot.dragValue) ? "\u2014" : hot.format ? hot.format(hot.shownValue)
+                                                      : hot.shownValue.toLocaleString(Qt.locale(), 'f', hot.decimals) + hot.suffix
         color: hot.enabled ? Style.accent : Style.textFaint
         font.family: Style.font
         font.pixelSize: Style.body
@@ -112,7 +123,7 @@ Item {
                 return
             if (!dragged) {
                 hot.editing = true
-                field.text = hot.mixed ? "" : hot.value.toFixed(hot.decimals)
+                field.text = hot.mixed ? "" : hot.format ? hot.format(hot.value) : hot.value.toFixed(hot.decimals)
                 field.forceActiveFocus()
                 field.selectAll()
             }
@@ -124,14 +135,14 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         width: 76
         height: 22
-        onAccepted: { hot.commit(text.trim() === "" ? NaN : Number(text.replace(',', '.'))); hot.editing = false }
+        onAccepted: { hot.commit(hot.textToValue(text)); hot.editing = false }
         // Up and Down step the value as it's typed (Shift ten steps), as in
         // Premiere; each step lands at once.
         function stepBy(n) {
             // A blank (mixed) field steps from the value, not from 0.
-            const now = text.trim() === "" ? NaN : Number(text.replace(',', '.'))
+            const now = hot.textToValue(text)
             const v = Math.min(hot.to, Math.max(hot.from, (isNaN(now) ? hot.value : now) + n * hot.step))
-            text = v.toFixed(hot.decimals)
+            text = hot.format ? hot.format(v) : v.toFixed(hot.decimals)
             hot.commit(v)
             selectAll()
         }
@@ -141,7 +152,7 @@ Item {
         onEscaped: hot.editing = false
         onActiveFocusChanged: {
             if (!activeFocus && hot.editing) {
-                hot.commit(text.trim() === "" ? NaN : Number(text.replace(',', '.')))
+                hot.commit(hot.textToValue(text))
                 hot.editing = false
             }
         }

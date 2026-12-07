@@ -14,9 +14,44 @@ Item {
     // The Pen tool's points so far, in the picture area's coordinates:
     // { x, y, hx, hy }, hx and hy the out handle a drag pulls.
     property var penPoints: []
-    onPenPointsChanged: if (!isSource) Ui.penDrawing = penPoints.length > 0
+    // Points Undo took back off the path, for Redo; a new point drops them.
+    property var penUndone: []
+    onPenPointsChanged: if (!isSource) { Ui.penDrawing = penPoints.length > 0; monitor.syncDrawn() }
+    onPenUndoneChanged: syncDrawn()
     property bool penDragging: false
-    function cancelPen() { penPoints = []; penDragging = false }
+    function cancelPen() { penPoints = []; penUndone = []; penDragging = false }
+    // What Undo and Redo step through while a path is being drawn here.
+    function syncDrawn() {
+        if (isSource)
+            return
+        const masking = maskOverlay.drawing
+        Ui.drawnPoints = masking ? maskOverlay.drawn.length : penPoints.length
+        Ui.drawnUndone = masking ? maskOverlay.undone.length : penPoints.length > 0 ? penUndone.length : 0
+    }
+    Connections {
+        target: Ui
+        enabled: !monitor.isSource
+        function onDrawUndo() {
+            if (maskOverlay.drawing && maskOverlay.drawn.length > 0) {
+                maskOverlay.undone = maskOverlay.undone.concat([maskOverlay.drawn[maskOverlay.drawn.length - 1]])
+                maskOverlay.drawn = maskOverlay.drawn.slice(0, -1)
+            } else if (monitor.penPoints.length > 0) {
+                monitor.penUndone = monitor.penUndone.concat([monitor.penPoints[monitor.penPoints.length - 1]])
+                monitor.penPoints = monitor.penPoints.slice(0, -1)
+            }
+        }
+        function onDrawRedo() {
+            if (maskOverlay.drawing && maskOverlay.undone.length > 0) {
+                const back = maskOverlay.undone[maskOverlay.undone.length - 1]
+                maskOverlay.undone = maskOverlay.undone.slice(0, -1)
+                maskOverlay.drawn = maskOverlay.drawn.concat([back])
+            } else if (monitor.penUndone.length > 0) {
+                const back = monitor.penUndone[monitor.penUndone.length - 1]
+                monitor.penUndone = monitor.penUndone.slice(0, -1)
+                monitor.penPoints = monitor.penPoints.concat([back])
+            }
+        }
+    }
     // The Pen's outline as a shape layer of the graphic (Path): closed when
     // the first point was clicked again (`closed`), else an open path,
     // stroked and unfilled (Enter or a double-click end it; two points
@@ -711,6 +746,7 @@ Item {
                             px = last.x + Math.cos(ang) * len
                             py = last.y + Math.sin(ang) * len
                         }
+                        monitor.penUndone = []
                         monitor.penPoints = pts.concat([{ x: px, y: py, hx: 0, hy: 0 }])
                         monitor.penDragging = true
                         return
@@ -2174,6 +2210,10 @@ Item {
                 property var geo: ({})
                 property var info: ({ shape: 0 })
                 property var drawn: []
+                // Points Undo took back while drawing, for Redo.
+                property var undone: []
+                onDrawnChanged: { monitor.syncDrawn(); canvas.requestPaint() }
+                onUndoneChanged: monitor.syncDrawn()
                 property int dragPoint: -1
                 property point dragAt
                 // The vertex last pressed: its handles (and the facing ones of
@@ -2406,7 +2446,7 @@ Item {
                     canvas.requestPaint()
                 }
                 onClipIdChanged: { boxToggled = false; refresh() }
-                onDrawingChanged: { drawn = []; refresh() }
+                onDrawingChanged: { drawn = []; undone = []; monitor.syncDrawn(); refresh() }
                 Connections { target: timeline; function onChanged() { maskOverlay.refresh() } function onSelectionChanged() { maskOverlay.refresh() } }
                 Connections {
                     target: program
@@ -2637,6 +2677,7 @@ Item {
                             at = Qt.point(prev.x + Math.cos(angle) * l, prev.y + Math.sin(angle) * l)
                         }
                         const p = maskOverlay.toLayer(at.x, at.y)
+                        maskOverlay.undone = []
                         maskOverlay.drawn = maskOverlay.drawn.concat([{ x: p.x, y: p.y, hx: 0, hy: 0, ix: 0, iy: 0 }])
                         pressAt = at
                         maskOverlay.penPulling = true

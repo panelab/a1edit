@@ -389,6 +389,7 @@ QHash<int, QByteArray> Timeline::roleNames() const
             {LayoutRole, "layout"}, {ChannelModeRole, "channelMode"}, {SoundTypeRole, "soundType"},
             {FxStateRole, "fxState"}, {HoldRole, "holdAt"}, {InViewRole, "inView"},
             {TransInLeadRole, "transInLead"}, {TransOutLeadRole, "transOutLead"},
+            {TransInEaseRole, "transInEase"}, {TransOutEaseRole, "transOutEase"},
             {ShortfallInRole, "shortfallIn"}, {ShortfallOutRole, "shortfallOut"}, {OfflineRole, "offline"}};
 }
 
@@ -566,6 +567,21 @@ QHash<int, Timeline::Derived> Timeline::computeDerived(const QSet<int> *only) co
     return out;
 }
 
+// Ease In and Ease Out of a clip's transition for the timeline's box, as
+// in * 1000 + out in whole percents; -1 where they don't apply (audio
+// fades have their own curves, the modern transitions their Easing).
+static int transitionEase(const Clip &clip, bool head)
+{
+    const QString &type = head ? clip.transInType : clip.transOutType;
+    if ((head ? clip.transIn : clip.transOut) <= 0 || !clip.video || !transitions::eases(type))
+        return -1;
+    const QVariantMap &settings = head ? clip.transInSettings : clip.transOutSettings;
+    const double fallback = transitions::easeDefault(type);
+    const QVariant in = settings.value("easeIn"), out = settings.value("easeOut");
+    return qBound(0, qRound(in.isValid() ? in.toDouble() : fallback), 100) * 1000
+           + qBound(0, qRound(out.isValid() ? out.toDouble() : fallback), 100);
+}
+
 QVariant Timeline::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid() || index.row() >= m_state.clips.size())
@@ -584,6 +600,8 @@ QVariant Timeline::data(const QModelIndex &index, int role) const
     // only the edited clip's boxes follow an edit.
     case TransInLeadRole: return ::transitionLead(clip, true);
     case TransOutLeadRole: return ::transitionLead(clip, false);
+    case TransInEaseRole: return transitionEase(clip, true);
+    case TransOutEaseRole: return transitionEase(clip, false);
     case DurationRole: return clip.duration;
     case InRole: return clip.in;
     case VideoRole: return clip.video;
@@ -4335,9 +4353,14 @@ bool Timeline::addTransition(qint64 frame, bool video, bool audio, const QString
 {
     const qint64 length = frames > 0 ? frames : qMax<qint64>(2, std::llround(m_state.fps()));
     QList<int> candidates;
-    if (useSelection && !m_selection.isEmpty()) {
-        candidates = QList<int>(m_selection.begin(), m_selection.end());
-    } else {
+    // Selected clips of the kind asked for (Apply Audio Transition leaves a
+    // selected clip's picture alone); with none, the cut at the playhead.
+    if (useSelection)
+        for (const int id : std::as_const(m_selection))
+            if (const Clip *clip = m_state.find(id); clip && (clip->video ? video : audio))
+                candidates.append(id);
+    const bool picked = !candidates.isEmpty();
+    if (!picked) {
         QList<int> tracks;
         for (const int track : targetedTracks())
             if (m_state.tracks[track].video ? video : audio)
@@ -4358,7 +4381,6 @@ bool Timeline::addTransition(qint64 frame, bool video, bool audio, const QString
                 candidates.append(best);
         }
     }
-    const bool picked = useSelection && !m_selection.isEmpty();
     const bool done = edit(tr("Add Transition"), [&](TimelineState &state) {
         for (const int id : candidates) {
             const Clip *clip = state.find(id);
@@ -4471,6 +4493,24 @@ QVariantList Timeline::transitionSettings(const QString &type) const
 {
     return transitions::settingsFor(type);
 }
+
+QVariantList Timeline::transitionCurve(const QString &type, double easeIn, double easeOut, int points) const
+{
+    const transitions::Info *info = transitions::find(type);
+    const bool audio = info && !info->video;
+    const bool eased = transitions::eases(type);
+    points = qBound(1, points, 256);
+    QVariantList curve;
+    curve.reserve(points + 1);
+    for (int i = 0; i <= points; ++i) {
+        const double t = double(i) / points;
+        curve.append(audio ? transitions::audioFadeGain(type, t, true) : eased ? transitions::easeCurve(easeIn, easeOut, t) : t);
+    }
+    return curve;
+}
+
+bool Timeline::transitionEases(const QString &type) const { return transitions::eases(type); }
+double Timeline::transitionEaseDefault(const QString &type) const { return transitions::easeDefault(type); }
 
 namespace {
 // One transition preview frame as a PNG data URL, from `scene` (a copy),
@@ -10144,7 +10184,10 @@ bool Timeline::addLayer(int id, const QString &type)
                 [&](TimelineState &state) { state.addEffect(id, type); });
 }
 
-bool Timeline::canSurprise(const QString &type) const { return modernfx::handles(type) || transitions::isModern(type); }
+bool Timeline::canSurprise(const QString &type) const
+{
+    return modernfx::handles(type) || transitions::isModern(type) || type == QLatin1String("dissolve");
+}
 
 bool Timeline::surpriseEffect(int id, int index, qint64 frame)
 {
@@ -10826,7 +10869,7 @@ QVariantList Timeline::transitionCatalog() const
     QVariantList list;
     for (const transitions::Info &info : transitions::all())
         list.append(QVariantMap{{"type", info.type}, {"name", effects::transitionName(info.type)}, {"video", info.video},
-                                {"category", info.category}, {"listed", info.listed}});
+                                {"category", info.category}, {"listed", info.listed}, {"modern", transitions::isModern(info.type)}});
     return list;
 }
 

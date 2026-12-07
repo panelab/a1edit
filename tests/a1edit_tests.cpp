@@ -18608,9 +18608,56 @@ private slots:
             QVERIFY2(c.red() <= 200 && c.green() <= 180 && c.blue() <= 120, qPrintable(c.name()));
         }
         // Start and End: a transition can begin part done and end early.
-        QCOMPARE(transitions::shapedProgress({{"start", 40}}, 0), 0.4);
-        QCOMPARE(transitions::shapedProgress({{"start", 40}, {"end", 60}}, 0.5), 0.5);
+        QCOMPARE(transitions::shapedProgress("wipe", {{"start", 40}}, 0), 0.4);
+        QCOMPARE(transitions::shapedProgress("wipe", {{"start", 40}, {"end", 60}}, 0.5), 0.5);
         QCOMPARE(transitions::paramsFor("wipe", {{"end", 50}}, 1).progress, 0.5);
+        // Ease In and Ease Out (the Visual Curve Editor): Cross Dissolve
+        // eases by Premiere's 34 unless set, the other classic ones only
+        // when asked. The ends flatten, the middle stays put, and it never
+        // runs backwards.
+        QCOMPARE(transitions::shapedProgress("wipe", {}, 0.25), 0.25);
+        QCOMPARE(transitions::shapedProgress("dissolve", {{"easeIn", 0}, {"easeOut", 0}}, 0.25), 0.25);
+        QVERIFY(transitions::shapedProgress("dissolve", {}, 0.1) < 0.08);
+        QVERIFY(transitions::shapedProgress("dissolve", {}, 0.9) > 0.92);
+        QVERIFY(std::abs(transitions::shapedProgress("dissolve", {}, 0.5) - 0.5) < 1e-4);
+        QCOMPARE(transitions::shapedProgress("dissolve", {}, 0), 0.0);
+        QVERIFY(std::abs(transitions::shapedProgress("dissolve", {}, 1) - 1) < 1e-6);
+        QVERIFY(transitions::shapedProgress("wipe", {{"easeIn", 80}}, 0.2) < 0.1);
+        QVERIFY(transitions::shapedProgress("wipe", {{"easeOut", 80}}, 0.2) > 0.2);
+        for (const auto &[in, out] : {std::pair{0.0, 100.0}, std::pair{100.0, 0.0}, std::pair{100.0, 100.0}, std::pair{34.0, 34.0}}) {
+            double last = 0;
+            for (int i = 0; i <= 100; ++i) {
+                const double y = transitions::easeCurve(in, out, i / 100.0);
+                QVERIFY2(y >= last - 1e-9 && y <= 1 + 1e-9, qPrintable(QString("%1/%2 at %3").arg(in).arg(out).arg(i)));
+                last = y;
+            }
+        }
+        // The modern transitions keep their own Easing; audio fades their curves.
+        QVERIFY(transitions::eases("dissolve") && transitions::eases("wipe") && !transitions::eases("crossfade"));
+        QCOMPARE(transitions::shapedProgress("crossfade", {{"easeIn", 80}}, 0.2), 0.2);
+        // Cross Dissolve's Focus Amount: the mix runs ahead at the Focus
+        // Position and behind far from it; Invert Focus the other way.
+        QCOMPARE(transitions::drawnType("dissolve", {}), QString("dissolve"));
+        QCOMPARE(transitions::drawnType("dissolve", {{"focus", 40}}), QString("focusDissolve"));
+        QCOMPARE(transitions::drawnType("wipe", {{"focus", 40}}), QString("wipe"));
+        QVERIFY(transitions::twoSided("focusDissolve") && !transitions::twoSided("dissolve"));
+        {
+            auto green = [&](const QVariantMap &settings, int x, int y) {
+                return QColor(transitions::render(a, b, transitions::paramsFor("focusDissolve", settings, 0.5), QSizeF(8, 8)).pixel(x, y)).green();
+            };
+            const QVariantMap focused{{"focus", 100}};
+            QVERIFY2(green(focused, 4, 4) > 150 && green(focused, 0, 0) < 70, qPrintable(QString("%1 %2").arg(green(focused, 4, 4)).arg(green(focused, 0, 0))));
+            const QVariantMap inverted{{"focus", 100}, {"invertFocus", true}};
+            QVERIFY(green(inverted, 4, 4) < 70 && green(inverted, 0, 0) > 150);
+            // Off to one side, that side leads.
+            const QVariantMap left{{"focus", 100}, {"centerX", 0}, {"centerY", 50}};
+            QVERIFY(green(left, 0, 4) > green(left, 7, 4) + 60);
+            // No focus is the plain mix everywhere.
+            const QVariantMap plain{{"focus", 0}};
+            QVERIFY(std::abs(green(plain, 4, 4) - green(plain, 0, 0)) <= 1 && std::abs(green(plain, 4, 4) - 110) <= 2);
+        }
+        // Surprise Me gives Cross Dissolve a new curve and focus.
+        QVERIFY(transitions::surprise("dissolve", 7).contains("easeIn") && transitions::surprise("dissolve", 7) == transitions::surprise("dissolve", 7));
         // The previews draw the per-clip dissolves too.
         const QColor mixed(transitions::preview("dissolve", {}, 0.5, solid(Qt::black), solid(Qt::white)).pixel(4, 4));
         QVERIFY(std::abs(mixed.red() - 128) <= 2);
@@ -23910,6 +23957,32 @@ private slots:
         QVERIFY(!translator.translate("Main", "Save").isEmpty());
         // A string no catalog has falls back to English (Qt shows the source).
         QVERIFY(translator.translate("Main", "A sentence nobody translated").isNull());
+    }
+
+    // What the interface saves under a key with no default comes back in
+    // the next session: an audio effect's user presets (and a dozen panel
+    // toggles) were written to the file and never read again.
+    void settingsKeepKeysWithoutDefaults()
+    {
+        QTemporaryDir dir;
+        const QString file = dir.path() + "/preferences.json";
+        {
+            Settings prefs(file);
+            prefs.set("audioUserPresets", QVariantMap{{"dynamics", QVariantList{QVariantMap{{"name", "Mine"}, {"values", QVariantMap{{"limOn", 1}}}}}}});
+            prefs.set("fxEditorSizes", QVariantMap{{"dynamics", 420}});
+        }
+        Settings again(file);
+        const QVariantList mine = again.value("audioUserPresets").toMap().value("dynamics").toList();
+        QCOMPARE(mine.size(), 1);
+        QCOMPARE(mine.first().toMap().value("name").toString(), QString("Mine"));
+        QCOMPARE(mine.first().toMap().value("values").toMap().value("limOn").toInt(), 1);
+        QCOMPARE(again.value("fxEditorSizes").toMap().value("dynamics").toInt(), 420);
+        // Deleting the last one takes the key out again.
+        {
+            Settings edit(file);
+            edit.set("audioUserPresets", QVariantMap());
+        }
+        QVERIFY(Settings(file).value("audioUserPresets").toMap().isEmpty());
     }
 
     void settingsHaveMonitorButtonsAndLanguage()

@@ -110,7 +110,7 @@ public:
         VideoRole, LinkRole, SelectedRole, SourceUsRole, InUsRole, PrevRole, NextRole, TransInRole, TransOutRole,
         TransInTypeRole, TransOutTypeRole, SpeedRole, ReverseRole, LabelRole, EnabledRole, EffectCountRole,
         VolumeRole, KeyframedRole, SequenceIdRole, BandRole, ThroughRole, SyncOffsetRole, DuplicatesRole,
-        ClipMarkersRole, SourceNameRole, LayoutRole, ChannelModeRole, SoundTypeRole, FxStateRole, HoldRole, InViewRole, TransInLeadRole, TransOutLeadRole, ShortfallInRole, ShortfallOutRole,
+        ClipMarkersRole, SourceNameRole, LayoutRole, ChannelModeRole, SoundTypeRole, FxStateRole, HoldRole, InViewRole, TransInLeadRole, TransOutLeadRole, TransInEaseRole, TransOutEaseRole, ShortfallInRole, ShortfallOutRole,
         OfflineRole // the media is missing or made offline (red, "Media Offline")
     };
 
@@ -505,10 +505,10 @@ public:
     // clips: {start, end}, or an empty map over a clip or past the last one.
     Q_INVOKABLE QVariantMap gapAt(int track, qint64 frame) const;
     Q_INVOKABLE bool liftInOut(bool extract);
-    // At the cut nearest `frame` on the targeted tracks; with `useSelection`
-    // and clips selected, at every cut of those instead (Apply Default
-    // Transitions to Selection). Apply Video/Audio Transition (Cmd+D) and a
-    // double-click in Effects go by the playhead, as in Premiere.
+    // With `useSelection` and clips of that kind selected, at every cut of
+    // those (Apply Default Transitions to Selection, and Apply Video or
+    // Audio Transition on its kind alone); otherwise at the cut nearest
+    // `frame` on the targeted tracks, as a double-click in Effects.
     Q_INVOKABLE bool addTransition(qint64 frame, bool video, bool audio, const QString &type = {}, qint64 frames = -1,
                                    bool useSelection = true);
     Q_INVOKABLE bool applyTransitionToClip(int id, qint64 frame, const QString &type, qint64 frames = -1);
@@ -524,6 +524,14 @@ public:
     // Center X and Y together (the handle on the A and B preview), one undo step.
     Q_INVOKABLE bool setClipTransitionCenter(int id, bool head, double x, double y);
     Q_INVOKABLE QVariantList transitionSettings(const QString &type) const;
+    // The curve a transition runs along, as `points` + 1 heights from 0 to
+    // 1: a video transition's progress through Ease In and Ease Out (in
+    // percent), an audio one's incoming gain (the outgoing side mirrors
+    // it). Effect Controls' Curve Graph and the timeline's box draw it.
+    Q_INVOKABLE QVariantList transitionCurve(const QString &type, double easeIn, double easeOut, int points) const;
+    // Whether Ease In and Ease Out apply to it, and their value when not set.
+    Q_INVOKABLE bool transitionEases(const QString &type) const;
+    Q_INVOKABLE double transitionEaseDefault(const QString &type) const;
     // Frames of a clip's transition before its cut (see transitionLead()).
     Q_INVOKABLE qint64 transitionLead(int id, bool head) const;
     // The media a transition between two clips needs past each clip's edge
