@@ -1470,40 +1470,71 @@ QString Timeline::audioTimecode(double frame) const
         .arg(part, ms ? 3 : 5, 10, QChar('0'));
 }
 
+namespace {
+// Sequence Settings' change to one state (format, settings, Premiere's
+// "Scale motion effects proportionally").
+void applyFormat(TimelineState &state, int width, int height, int fpsNum, int fpsDen, const QVariantMap &settings, bool scaleMotion)
+{
+    const int oldWidth = state.width, oldHeight = state.height;
+    state.setFormat(width, height, fpsNum, fpsDen);
+    state.settings = SequenceSettings::fromMap(settings, state.settings);
+    if (!scaleMotion || (oldWidth == state.width && oldHeight == state.height))
+        return;
+    // Positions follow the frame's width and height, scale the smaller change.
+    const double fx = double(state.width) / qMax(1, oldWidth), fy = double(state.height) / qMax(1, oldHeight);
+    const double fs = std::min(fx, fy);
+    auto scaleParam = [](Param &param, double factor) {
+        param.value *= factor;
+        for (Keyframe &key : param.keys)
+            key.value *= factor;
+    };
+    for (Clip &clip : state.clips) {
+        if (!clip.video)
+            continue;
+        if (!clip.effect("motion"))
+            state.addEffect(clip.id, "motion");
+        Effect *motion = clip.effect("motion");
+        if (!motion)
+            continue;
+        for (const auto &[key, factor] : {std::pair<QString, double>{"x", fx}, {"y", fy}, {"anchorX", fx}, {"anchorY", fy}})
+            if (motion->params.contains(key))
+                scaleParam(motion->params[key], factor);
+        if (motion->params.contains("scale"))
+            scaleParam(motion->params["scale"], fs);
+        else
+            motion->params["scale"].value = 100 * fs;
+    }
+}
+}
+
 bool Timeline::applySequenceSettings(int width, int height, int fpsNum, int fpsDen, const QVariantMap &settings, bool scaleMotion)
 {
     const bool changed = edit(tr("Sequence Settings"), [&](TimelineState &state) {
-        const int oldWidth = state.width, oldHeight = state.height;
-        state.setFormat(width, height, fpsNum, fpsDen);
-        state.settings = SequenceSettings::fromMap(settings, state.settings);
-        if (!scaleMotion || (oldWidth == state.width && oldHeight == state.height))
-            return;
-        // Premiere's "Scale motion effects proportionally": positions follow
-        // the frame's width and height, scale the smaller change.
-        const double fx = double(state.width) / qMax(1, oldWidth), fy = double(state.height) / qMax(1, oldHeight);
-        const double fs = std::min(fx, fy);
-        auto scaleParam = [](Param &param, double factor) {
-            param.value *= factor;
-            for (Keyframe &key : param.keys)
-                key.value *= factor;
-        };
-        for (Clip &clip : state.clips) {
-            if (!clip.video)
-                continue;
-            if (!clip.effect("motion"))
-                state.addEffect(clip.id, "motion");
-            Effect *motion = clip.effect("motion");
-            if (!motion)
-                continue;
-            for (const auto &[key, factor] : {std::pair<QString, double>{"x", fx}, {"y", fy}, {"anchorX", fx}, {"anchorY", fy}})
-                if (motion->params.contains(key))
-                    scaleParam(motion->params[key], factor);
-            if (motion->params.contains("scale"))
-                scaleParam(motion->params["scale"], fs);
-            else
-                motion->params["scale"].value = 100 * fs;
-        }
+        applyFormat(state, width, height, fpsNum, fpsDen, settings, scaleMotion);
     });
+    emit formatChanged();
+    return changed;
+}
+
+bool Timeline::applySequenceDialog(int width, int height, int fpsNum, int fpsDen, const QVariantMap &settings, bool scaleMotion,
+                                   bool dropFrame, const QString &name)
+{
+    auto change = [&](TimelineState &state) {
+        applyFormat(state, width, height, fpsNum, fpsDen, settings, scaleMotion);
+        state.dropFrame = dropFrame;
+    };
+    const QString trimmed = name.trimmed().left(80);
+    const int index = entryIndex(m_active);
+    bool changed;
+    if (trimmed.isEmpty() || index < 0 || m_sequences[index].name == trimmed) {
+        changed = edit(tr("Sequence Settings"), change);
+    } else {
+        // The name lives in the library: one library step carries both.
+        QVector<SequenceEntry> next = library();
+        change(next[index].state);
+        next[index].name = trimmed;
+        changed = editLibrary(tr("Sequence Settings"), next, m_active);
+    }
     emit formatChanged();
     return changed;
 }
@@ -2743,6 +2774,23 @@ QStringList Timeline::history() const
     QStringList list{tr("Open")};
     for (int i = 0; i < m_undo.count(); ++i)
         list.append(m_undo.text(i));
+    return list;
+}
+
+QVariantList Timeline::historyEntries() const
+{
+    QVariantList list{QVariantMap{{"serial", 0}, {"text", tr("Open")}}};
+    QHash<const QUndoCommand *, quint64> live;
+    live.reserve(m_undo.count());
+    for (int i = 0; i < m_undo.count(); ++i) {
+        const QUndoCommand *command = m_undo.command(i);
+        quint64 serial = m_historySerials.value(command);
+        if (!serial)
+            serial = ++m_historySerial;
+        live.insert(command, serial);
+        list.append(QVariantMap{{"serial", serial}, {"text", command->text()}});
+    }
+    m_historySerials = std::move(live); // steps gone (the cap, a new branch) drop out
     return list;
 }
 
@@ -4239,13 +4287,15 @@ QVariantList Timeline::transitionSettings(const QString &type) const
     return transitions::settingsFor(type);
 }
 
-QString Timeline::transitionPreview(int id, bool head, double at, bool actual) const
+QString Timeline::transitionPreview(int id, bool head, double at, bool actual, const QString &typeChoice, int alignment) const
 {
     const Clip *clip = m_state.find(id);
     if (!clip || !clip->video)
         return {};
-    const QString type = head ? clip->transInType : clip->transOutType;
-    const QVariantMap settings = head ? clip->transInSettings : clip->transOutSettings;
+    const QString own = head ? clip->transInType : clip->transOutType;
+    const QString type = typeChoice.isEmpty() ? own : typeChoice;
+    // Another type's options aren't this one's: its defaults then.
+    const QVariantMap settings = type == own ? (head ? clip->transInSettings : clip->transOutSettings) : QVariantMap();
     const QSize size(160, qMax(1, int(std::lround(160.0 * m_state.height / qMax(1, m_state.width)))));
     QImage from, to;
     if (actual) {
@@ -4255,6 +4305,8 @@ QString Timeline::transitionPreview(int id, bool head, double at, bool actual) c
         TimelineState &state = scene.sequences[scene.root];
         if (Clip *copy = state.find(id)) {
             (head ? copy->transInType : copy->transOutType) = "nonAdditive";
+            if (alignment >= 0)
+                (head ? copy->transInSettings : copy->transOutSettings)["alignment"] = alignment;
             const Clip *neighbor = head ? state.adjacentBefore(*copy) : state.adjacentAfter(*copy);
             if (Clip *other = neighbor ? state.find(neighbor->id) : nullptr)
                 (head ? other->transOutType : other->transInType) = "nonAdditive";
@@ -4269,7 +4321,7 @@ QString Timeline::transitionPreview(int id, bool head, double at, bool actual) c
                 m_transitionSides.clear();
                 m_transitionSidesRevision = m_revision;
             }
-            const QString key = QStringLiteral("%1|%2|%3|%4").arg(id).arg(head).arg(frame).arg(size.width());
+            const QString key = QStringLiteral("%1|%2|%3|%4|%5").arg(id).arg(head).arg(frame).arg(size.width()).arg(alignment);
             if (const auto it = m_transitionSides.constFind(key); it != m_transitionSides.constEnd()) {
                 from = it->first;
                 to = it->second;

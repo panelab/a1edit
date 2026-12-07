@@ -78,6 +78,11 @@ public:
     // cache entries).
     Q_INVOKABLE bool importMedia(const QString &projectPath, const QString &mediaPath);
     Q_INVOKABLE QVariantList mediaOf(const QString &projectPath) const;
+    // The same read and statted on a worker: the list once it's in, null
+    // until then (the read starts on the first ask); mediaRead says so.
+    Q_INVOKABLE QVariant mediaListed(const QString &projectPath);
+    Q_PROPERTY(int mediaRevision READ mediaRevision NOTIFY mediaRead)
+    int mediaRevision() const { return m_mediaRevision; }
     Q_INVOKABLE void refresh();
     // Production-wide search (the Search panel): sequences and media of the
     // production's other projects whose names hold `needle`, at most
@@ -95,6 +100,7 @@ public:
 signals:
     void changed();
     void message(const QString &text);
+    void mediaRead();
 
 private:
     void activate(const QString &folder);
@@ -121,6 +127,9 @@ private:
         QStringList paths;
     };
     mutable QHash<QString, MediaList> m_mediaLists; // search(): project file -> its media
+    QHash<QString, QVariantList> m_mediaListed; // mediaListed(): project file -> rows
+    QSet<QString> m_mediaReading;
+    int m_mediaRevision = 0;
     // What refresh() lists of each project file, kept while its size and
     // modification time hold.
     struct Summary {

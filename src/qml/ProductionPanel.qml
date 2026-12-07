@@ -190,6 +190,7 @@ Item {
 
                 // Its sequences and media.
                 Column {
+                    id: entryBody
                     visible: entry.open
                     width: parent.width
                     Repeater {
@@ -216,8 +217,17 @@ Item {
                             }
                         }
                     }
+                    // Read and statted on a worker: "Reading…" until it lands.
+                    readonly property var mediaRows: entry.open && !entry.modelData.current
+                                                     ? (production.mediaRevision, production.mediaListed(entry.modelData.path)) : []
+                    Label {
+                        visible: entry.open && !entry.modelData.current && entryBody.mediaRows === null
+                        leftPadding: 32
+                        text: qsTr("Reading…")
+                        color: Style.textFaint
+                    }
                     Repeater {
-                        model: entry.open && !entry.modelData.current ? production.mediaOf(entry.modelData.path) : []
+                        model: entryBody.mediaRows || []
                         Rectangle {
                             required property var modelData
                             width: entry.width

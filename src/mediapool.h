@@ -90,6 +90,9 @@ public:
     // and transparent around it. Returns {paths (bottom to top), bin, width,
     // height} or {error}.
     Q_INVOKABLE QVariantMap importLayered(const QString &path, const QString &mode, const QVariantList &layers, int bin = 0);
+    // The same with the PSD read, merges and PNG writes on a worker;
+    // layeredImported(result) with importLayered's map when it's in.
+    Q_INVOKABLE bool importLayeredLater(const QString &path, const QString &mode, const QVariantList &layers, int bin = 0);
     Q_INVOKABLE void remove(const QString &path);
     // Probes and adds one file right away (recordings), into `bin`.
     Q_INVOKABLE bool addNow(const QString &path, int bin = 0);
@@ -259,6 +262,7 @@ signals:
     void viewStateChanged(const QString &key);
     void viewStateRevisionChanged();
     void logRevisionChanged();
+    void layeredImported(const QVariantMap &result);
     void revisionChanged();
     void offlineChanged();
     void grown(const QString &path, qint64 durationUs);
@@ -318,6 +322,7 @@ private:
     QJsonObject m_viewState;
     int m_viewStateRevision = 0;
     mutable QSet<QString> m_logPending; // detectedLog() reads on a worker
+    QVariantMap placeLayered(const QString &source, const struct LayeredWrite &written, int bin);
     int m_logRevision = 0;
     void viewStateMoved(const QString &key);
     QHash<QString, QJsonObject> m_offlineFiles; // New > Offline File: path -> spec

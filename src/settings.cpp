@@ -903,6 +903,24 @@ QVariantMap Settings::fileDetails(const QString &path)
     return details;
 }
 
+void Settings::refreshRecentDetails()
+{
+    const QStringList paths = value("recentProjects").toStringList();
+    const int run = ++m_recentRefresh;
+    QPointer<Settings> self(this);
+    ioPool()->start([self, paths, run] {
+        QVariantMap details;
+        for (const QString &path : paths)
+            details.insert(path, fileDetailsNow(path));
+        QMetaObject::invokeMethod(qApp, [self, details, run] {
+            if (!self || run != self->m_recentRefresh)
+                return; // a newer list is being statted
+            self->m_recentDetails = details;
+            emit self->recentDetailsChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
 QVariantMap Settings::fileDetailsNow(const QString &path)
 {
     const QFileInfo info(path);
