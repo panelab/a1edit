@@ -3494,7 +3494,7 @@ ApplicationWindow {
                     ColorPanel { id: colorPanel; objectName: "colorPanel"; visible: win.colorWorkspace; SplitView.fillWidth: visible; SplitView.minimumWidth: 500 }
                     // Drag the divider to widen the meters (and their fader).
                     AudioMeters {
-                        id: metersFrame; visible: !win.colorWorkspace; SplitView.preferredWidth: 48; SplitView.minimumWidth: 48; SplitView.maximumWidth: 220
+                        id: metersFrame; visible: !win.colorWorkspace; SplitView.preferredWidth: 96; SplitView.minimumWidth: 48; SplitView.maximumWidth: 260
                         onWidthChanged: if (bottomRow.resizing) sizeSaver.restart()
                     }
                 }
