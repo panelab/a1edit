@@ -211,8 +211,11 @@ Item {
         }
         timeline.endGesture()
     }
-    readonly property real headCover: transIn > 0 ? Math.min(width, (hasPrev ? transIn - transInLead : transIn) * panel.ppf) : 0
-    readonly property real tailCover: transOut > 0 ? Math.min(width, (hasNext ? transOutLead : transOut) * panel.ppf) : 0
+    // The header a transition box covers, for the name and fx badge to
+    // clear: an audio box takes the clip's height; a video one sits below
+    // the header, as in Premiere, and covers none of it.
+    readonly property real headCover: transIn > 0 && !isVideo ? Math.min(width, (hasPrev ? transIn - transInLead : transIn) * panel.ppf) : 0
+    readonly property real tailCover: transOut > 0 && !isVideo ? Math.min(width, (hasNext ? transOutLead : transOut) * panel.ppf) : 0
     readonly property real visRight: visible ? Math.max(visLeft, Math.min(width, panel.viewRight - x)) : 0
 
     Rectangle {
@@ -2063,9 +2066,11 @@ Item {
         function pick() { Ui.selectedTransition = { clipId: clipItem.clipId, head: box.head, track: clipItem.track, cut: box.cut } }
         visible: frames > 0
         z: 30
-        y: 1
-        // The clip's full height, as Premiere draws it.
-        height: Math.max(8, clipItem.height - 2)
+        // Premiere's box: a video transition fills the lower part of the
+        // clip, below its name and fx badge; an audio one the clip's height.
+        readonly property real boxTop: clipItem.isVideo ? Math.max(1, Math.min(clipItem.height - 9, Math.max(clipItem.headerHeight + 1, Math.round(clipItem.height * 0.42)))) : 1
+        y: boxTop
+        height: Math.max(8, clipItem.height - boxTop - 1)
         // This clip's side of the cut; the other clip draws the rest.
         width: Math.max(2, Math.min(clipItem.width, (paired ? (head ? frames - lead : lead) : frames) * panel.ppf))
         x: 0 // the Loader places it
@@ -2084,7 +2089,55 @@ Item {
             // lightens) to its middle. Picked, it takes the accent outline.
             readonly property bool dip: box.type.indexOf("dip") === 0
             readonly property color dipTo: box.type === "dipWhite" ? Qt.rgba(1, 1, 1, 0.42) : Qt.rgba(0, 0, 0, 0.55)
+            // Video, as Premiere draws it: a dark box with a light diagonal
+            // gradient the way the transition runs (up from the bottom-left
+            // at a clip's start, down to the bottom-right at a cut or its
+            // end), a thin dark border, the name in its corner. Plain
+            // Rectangles: a gradient strip turned 45 degrees and clipped,
+            // nothing painted.
+            Item {
+                visible: clipItem.isVideo
+                anchors.fill: parent
+                clip: true
+                readonly property bool fromStart: box.head && !box.paired
+                Rectangle {
+                    // Long enough along the diagonal to span the box corner to
+                    // corner, and wide enough to cover it turned.
+                    readonly property real span: (whole.width + whole.height) / Math.SQRT2
+                    width: span
+                    height: span
+                    anchors.centerIn: parent
+                    // Its light end at the bottom-right, or at a clip's start
+                    // the bottom-left.
+                    rotation: parent.fromStart ? 135 : 45
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0; color: "#0b0b0b" }
+                        GradientStop { position: 0.45; color: "#161616" }
+                        GradientStop { position: 0.72; color: "#5c5c5c" }
+                        GradientStop { position: 1; color: "#b8b8b8" }
+                    }
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    color: "transparent"
+                    border.color: box.lit ? Style.accent : Qt.rgba(0, 0, 0, 0.9)
+                    border.width: box.lit ? 2 : 1
+                }
+                Text {
+                    objectName: "transitionName"
+                    x: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.max(0, whole.width - 8)
+                    visible: whole.width > 24 && whole.height >= 10
+                    text: Ui.transitionName(box.type)
+                    color: "white"
+                    font.pixelSize: Math.min(11, Math.max(8, whole.height - 4))
+                    elide: Text.ElideRight
+                }
+            }
             Rectangle {
+                visible: !clipItem.isVideo
                 anchors.fill: parent
                 radius: 4
                 gradient: Gradient {
@@ -2095,6 +2148,7 @@ Item {
                 }
             }
             Rectangle {
+                visible: !clipItem.isVideo
                 anchors.fill: parent
                 radius: 4
                 color: box.lit ? Qt.alpha(Style.accent, 0.18) : Qt.rgba(0, 0, 0, clipItem.isVideo ? 0.18 : 0.26)
@@ -2173,39 +2227,6 @@ Item {
                     }
                     HoverHandler { id: warningHover }
                     PTip { visible: warningHover.hovered; text: qsTr("Insufficient media: %n frame(s) repeat here", "", warning.modelData ? box.shortfall.start : box.shortfall.end) }
-                }
-            }
-            Row {
-                anchors.centerIn: parent
-                spacing: 3
-                // Premiere names video transitions on the box; an audio
-                // crossfade shows only its curves.
-                visible: whole.width > 22 && clipItem.isVideo
-                // A pill with the name where there's room, just the mark where
-                // there isn't.
-                Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: (label.visible ? label.width + 5 : 0) + iconMark.width + 10
-                    height: 16
-                    radius: 8
-                    color: box.lit ? Style.accent : Qt.rgba(0.08, 0.08, 0.11, 0.78)
-                    border.color: Qt.rgba(1, 1, 1, box.lit ? 0 : 0.18)
-                    Row {
-                        anchors.centerIn: parent
-                        spacing: 5
-                        Icon { id: iconMark; anchors.verticalCenter: parent.verticalCenter; name: "transition"; size: 10; color: "white" }
-                        Text {
-                            id: label
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: whole.width > 64
-                            text: Ui.transitionName(box.type)
-                            color: "white"
-                            font.pixelSize: 10
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                            width: Math.min(implicitWidth, whole.width - iconMark.width - 26)
-                        }
-                    }
                 }
             }
         }
