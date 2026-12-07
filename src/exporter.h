@@ -7,9 +7,11 @@
 #include <QObject>
 #include <QVariantList>
 #include <atomic>
+#include <memory>
 #include <functional>
 
 class QThread;
+class QThreadPool;
 
 // Renders the sequence (or its In to Out range) and hands the frames and the
 // mixed sound to the ffmpeg binary for encoding, writing to a hidden partial
@@ -338,6 +340,9 @@ public:
     // The exported file's loudness ("-23.0 LUFS, LRA 6.1 LU, -1.9 dBTP"),
     // empty when it has no sound.
     static QString loudnessReport(const QString &path);
+    // The two-pass loudnorm filter for a mix measured in-process (empty when
+    // it's silent or already within tolerance of the target).
+    static QString loudnormFilter(const Settings &settings, double integrated, double truePeak, double range);
     static QString loudnessFilter(const QString &rawAudio, const Settings &settings, double *measured = nullptr,
                                   int rate = 48000, const std::function<bool()> &keepGoing = {});
     // Marks an MP4/MOV's video track as 360° video (Spherical Video V1).
@@ -388,6 +393,10 @@ private:
     std::atomic<bool> m_queueRunning{false};
     int m_current = -1;
     int m_previewSerial = 0;
+    // The newest preview serial, read by the preview worker so a stale
+    // render stops at its next progress check.
+    std::shared_ptr<std::atomic<int>> m_previewLatest = std::make_shared<std::atomic<int>>(0);
+    QThreadPool *m_previewPool = nullptr; // one preview render at a time
     QString m_afterQueue = "none";
     QString m_afterQueueFolder;
     QStringList m_queueOutputs; // written by this run of the queue
