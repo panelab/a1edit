@@ -338,27 +338,30 @@ const Polyphase &polyphase()
 void LoudnessMeter::setup(double rate)
 {
     m_rate = rate;
+    Biquad shelf, highpass;
     // The K-weighting pair as BS.1770 gives it (Raiden's derivation, which
     // lands on the standard's 48 kHz coefficients exactly).
     {
         const double k = std::tan(M_PI * 1681.974450955533 / rate), q = 0.7071752369554196;
         const double vh = std::pow(10.0, 3.999843853973347 / 20), vb = std::pow(vh, 0.4996667741545416);
         const double a0 = 1 + k / q + k * k;
-        m_shelf.b0 = (vh + vb * k / q + k * k) / a0;
-        m_shelf.b1 = 2 * (k * k - vh) / a0;
-        m_shelf.b2 = (vh - vb * k / q + k * k) / a0;
-        m_shelf.a1 = 2 * (k * k - 1) / a0;
-        m_shelf.a2 = (1 - k / q + k * k) / a0;
+        shelf.b0 = (vh + vb * k / q + k * k) / a0;
+        shelf.b1 = 2 * (k * k - vh) / a0;
+        shelf.b2 = (vh - vb * k / q + k * k) / a0;
+        shelf.a1 = 2 * (k * k - 1) / a0;
+        shelf.a2 = (1 - k / q + k * k) / a0;
     }
     {
         const double k = std::tan(M_PI * 38.13547087602444 / rate), q = 0.5003270373238773;
         const double a0 = 1 + k / q + k * k;
-        m_highpass.b0 = 1;
-        m_highpass.b1 = -2;
-        m_highpass.b2 = 1;
-        m_highpass.a1 = 2 * (k * k - 1) / a0;
-        m_highpass.a2 = (1 - k / q + k * k) / a0;
+        highpass.b0 = 1;
+        highpass.b1 = -2;
+        highpass.b2 = 1;
+        highpass.a1 = 2 * (k * k - 1) / a0;
+        highpass.a2 = (1 - k / q + k * k) / a0;
     }
+    m_shelf.fill(shelf);
+    m_highpass.fill(highpass);
     m_blockLength = int(rate / 10);
     polyphase();
     reset();
@@ -366,8 +369,10 @@ void LoudnessMeter::setup(double rate)
 
 void LoudnessMeter::reset()
 {
-    m_shelf.clear();
-    m_highpass.clear();
+    for (Biquad &b : m_shelf)
+        b.clear();
+    for (Biquad &b : m_highpass)
+        b.clear();
     m_blocks = {};
     m_blockCount = m_blockSamples = 0;
     m_blockSum = 0;
@@ -381,16 +386,25 @@ void LoudnessMeter::reset()
     m_historyIndex = 0;
 }
 
-void LoudnessMeter::run(const float *samples, int frames)
+void LoudnessMeter::run(const float *samples, int frames, int channels)
 {
     const Polyphase &pp = polyphase();
     auto loudness = [](double power) { return power > 0 ? -0.691 + 10 * std::log10(power) : -120.0; };
     auto bin = [](double lufs) { return std::clamp(int((lufs + 70) * 10), 0, kBins - 1); };
+    const int stride = std::max(1, channels);
+    const int measured = std::clamp(channels, 1, 6);
+    double weight[6] = {1, 1, 1, 1, 1, 1};
+    if (measured == 6) {
+        weight[3] = 0;               // LFE
+        weight[4] = weight[5] = 1.41; // surrounds
+    }
     for (int i = 0; i < frames; ++i) {
-        for (int c = 0; c < 2; ++c) {
-            const float x = samples[i * 2 + c];
-            const float k = m_highpass.run(m_shelf.run(x, c), c);
-            m_blockSum += double(k) * k;
+        for (int c = 0; c < measured; ++c) {
+            const float x = samples[i * stride + c];
+            if (weight[c] > 0) {
+                const float k = m_highpass[c / 2].run(m_shelf[c / 2].run(x, c % 2), c % 2);
+                m_blockSum += weight[c] * double(k) * k;
+            }
             // True peak: the oversampled signal's largest magnitude.
             auto &h = m_history[c];
             h[m_historyIndex] = x;

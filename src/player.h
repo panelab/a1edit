@@ -477,6 +477,7 @@ private:
     QAudioSink *m_sink = nullptr;
     std::unique_ptr<AudioOut> m_native; // ALSA or JACK, in place of m_sink
     AudioFeed *m_feed = nullptr;
+    AudioFeed::Meters m_meters; // reused per meter tick (GUI thread)
     void countShown();
     double m_measuredFps = 0;
     int m_droppedFrames = 0;

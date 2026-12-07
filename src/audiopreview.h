@@ -28,6 +28,9 @@ public:
     bool enabled() const { return m_enabled; }
     // The current scene, from the main thread on every edit.
     void setScene(const SequenceSet &scene);
+    // An edit is in but setScene (re-signing) waits for the edits to pause:
+    // until then no stretch plays, so a stale mix is never heard.
+    void invalidate();
     // Renders frames [from, to) of the root into `folder`; false when it
     // stopped (`progress` returned false) or couldn't write.
     bool render(const SequenceSet &scene, qint64 from, qint64 to, const QString &folder,

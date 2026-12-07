@@ -1053,7 +1053,15 @@ void Player::startPlayback()
         ++m_generation;
         m_ahead.clear();
     }
-    stopAudio();
+    if (was && m_audioLive && m_sink && !m_native) {
+        // A seek, shuttle step or loop while playing: the device stream
+        // stays open (closing and reopening it stalled the GUI thread on
+        // every step); the feed plays silence until tick() restarts it.
+        m_feed->stop();
+        m_audioLive = false;
+    } else {
+        stopAudio();
+    }
     // The clock and the sound start once the first frame is there (see
     // tick()): started at once, a slow first frame (a seek far from a
     // keyframe) would cost a burst of dropped frames instead of a pause.
@@ -1169,15 +1177,15 @@ void Player::advance()
     if (m_feed && (!m_levelsClock.isValid() || m_levelsClock.elapsed() >= 16)) {
         const double seconds = m_levelsClock.isValid() ? std::min<qint64>(m_levelsClock.elapsed(), 250) / 1000.0 : 0.016;
         m_levelsClock.restart();
-        double meanSquares[2];
-        m_feed->takeMeanSquares(meanSquares);
+        AudioFeed::Meters &meters = m_meters;
+        m_feed->takeMeters(&meters);
+        const double *meanSquares = meters.meanSquares;
         const double rmsK = std::exp(-seconds / 0.3);
         for (int channel = 0; channel < 2; ++channel) {
-            m_levels[channel] = m_ballistics[channel].feed(m_feed->takePeak(channel), meanSquares[channel], seconds);
+            m_levels[channel] = m_ballistics[channel].feed(meters.peak[channel], meanSquares[channel], seconds);
             m_rmsPower[channel] = m_rmsPower[channel] * rmsK + meanSquares[channel] * (1 - rmsK);
         }
-        double sums[3];
-        m_feed->takeCorrelationSums(sums);
+        const double *sums = meters.correlationSums;
         if (sums[1] + sums[2] > 1e-9) {
             const double k = std::exp(-seconds / 0.3);
             m_correlation = m_correlation * k + AudioFeed::correlation(sums) * (1 - k);
@@ -1198,11 +1206,10 @@ void Player::advance()
             }
         }
         // A 5.1 Mix's six channels fall back as the track meters do.
-        float mixPeaks[8];
-        m_feed->takeMixPeaks(mixPeaks);
+        const float *mixPeaks = meters.mixPeaks;
         for (int c = 0; c < 8; ++c)
             m_channelLevels[c] = std::max(mixPeaks[c], m_channelLevels[c] * 0.92f);
-        const QVector<float> peaks = m_feed->takeTrackPeaks();
+        const QVector<float> &peaks = meters.trackPeaks;
         if (m_trackLevels.size() != peaks.size())
             m_trackLevels = QVector<float>(peaks.size(), 0.0f);
         for (int i = 0; i < peaks.size(); ++i)
@@ -1501,8 +1508,8 @@ void Player::startAudio()
     }
     if (m_sink->state() == QAudio::SuspendedState)
         m_sink->resume(); // the scrub's stream, already open
-    else
-        m_sink->start(m_feed);
+    else if (m_sink->state() != QAudio::ActiveState && m_sink->state() != QAudio::IdleState)
+        m_sink->start(m_feed); // (still open from before a seek: the feed restarted above)
     if (m_sink->error() != QAudio::NoError) {
         setAudioError(tr("The audio device refused to start; playing without sound."));
         m_sink->stop();
