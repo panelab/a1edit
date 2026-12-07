@@ -205,7 +205,10 @@ QtObject {
     // The frames panels sit in. On macOS they follow the window's own
     // curve from 4 px inside it, so a frame in the window's corner isn't
     // cut by it.
-    readonly property int frameRadius: Qt.platform.os === "osx" ? 10 : Qt.platform.os === "windows" ? 5 : radius
+    // How round is the user's choice (Preferences > Appearance > Panel
+    // corner radius, 0 for square).
+    readonly property int panelRadiusPref: typeof prefs !== "undefined" && prefs.appearancePanelRadius !== undefined ? Math.max(0, Math.min(16, prefs.appearancePanelRadius)) : 3
+    readonly property int frameRadius: Qt.platform.os === "osx" || Qt.platform.os === "windows" || panelRadiusPref !== 3 ? panelRadiusPref : radius
 
     // Premiere Pro 25's label colors, in its order.
     readonly property var builtInLabels: [

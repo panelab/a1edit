@@ -14,10 +14,11 @@ follow [Semantic Versioning](https://semver.org/).
 - A photo or GIF dragged out of Stock Images or GIFs is carried as a
   small picture of its tile held by the middle; it used to be the
   thumbnail at full size, covering what it was being dropped on.
-- Corners follow the system: on macOS panel frames are rounded to sit
-  inside the window's own curve (their contents no longer run into the
-  corner), and buttons and fields are a little rounder; Windows a
-  little; elsewhere the window manager's rounding as before.
+- Panel corners are yours to set: Preferences > Appearance > Panel
+  corner radius, 0 (square) to 16 px. The default is a gentle 6 px on
+  macOS and 4 on Windows; elsewhere the window manager's rounding until
+  it is changed. Buttons and fields are a little rounder on macOS and
+  Windows.
 - The close cross on sequence tabs is larger and brighter.
 - Select All (Cmd/Ctrl+A) in Effect Controls picks every keyframe of the
   clip shown; on the timeline with a band keyframe picked, every

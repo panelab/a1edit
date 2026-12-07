@@ -426,6 +426,21 @@ PDialog {
                     Note { text: qsTr("Raises the contrast of text, lines and field borders against the panels.") }
                     Row2 { label: qsTr("Contrast:"); Choice { key: "appearanceContrast"; values: ["low", "normal", "high"]; labels: [qsTr("Low Contrast"), qsTr("Normal"), qsTr("High Contrast")] } }
                     Row2 { label: qsTr("Interface font size:"); NumberField { key: "appearanceFontSize"; from: 10; to: 18; suffix: qsTr("px") } }
+                    Row2 {
+                        label: qsTr("Panel corner radius:")
+                        RowLayout {
+                            spacing: 8
+                            PSlider {
+                                objectName: "prefPanelRadius"
+                                Layout.preferredWidth: 160
+                                from: 0; to: 16; stepSize: 1
+                                value: prefs.appearancePanelRadius
+                                onMoved: prefs.set("appearancePanelRadius", Math.round(value))
+                            }
+                            NumberField { key: "appearancePanelRadius"; from: 0; to: 16; suffix: qsTr("px") }
+                        }
+                    }
+                    Note { text: qsTr("How round the panels' corners are: 0 is square.") }
                     Row2 { label: ""; Check { objectName: "prefFollowDesktop"; key: "appearanceFollowDesktop"; text: qsTr("Follow the desktop's high contrast, text size and cursor size") } }
                     Row2 { label: ""; Check { objectName: "prefReduceMotion"; key: "appearanceReduceMotion"; text: qsTr("Reduce motion (also on when the desktop asks for it)") } }
                 }
