@@ -3822,6 +3822,7 @@ Item {
         id: noiseProfileEditor
         RowLayout {
             id: profileRoot
+            property bool capturing: false
             property var entry
             property int clipId
             property int effectIndex
@@ -3840,10 +3841,21 @@ Item {
                 objectName: "captureNoiseProfile"
                 implicitHeight: 20
                 text: qsTr("Get Noise Profile")
+                // Rendered and analysed on a worker; noiseProfileCaptured lands it.
+                enabled: !profileRoot.capturing
                 onClicked: {
-                    const seconds = timeline.captureNoiseProfile(profileRoot.clipId, profileRoot.effectIndex)
-                    profileRoot.note = seconds > 0 ? qsTr("Captured from %1 s").arg(seconds.toFixed(1))
-                                                   : qsTr("Nothing to learn from: set In/Out over noise alone")
+                    profileRoot.capturing = timeline.captureNoiseProfileLater(profileRoot.clipId, profileRoot.effectIndex)
+                    profileRoot.note = profileRoot.capturing ? qsTr("Listening…") : qsTr("Nothing to learn from: set In/Out over noise alone")
+                }
+                Connections {
+                    target: timeline
+                    function onNoiseProfileCaptured(id, index, seconds) {
+                        if (!profileRoot.capturing || id !== profileRoot.clipId || index !== profileRoot.effectIndex)
+                            return
+                        profileRoot.capturing = false
+                        profileRoot.note = seconds > 0 ? qsTr("Captured from %1 s").arg(seconds.toFixed(1))
+                                                       : qsTr("Nothing to learn from: set In/Out over noise alone")
+                    }
                 }
             }
             PButton {

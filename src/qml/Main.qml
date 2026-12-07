@@ -244,11 +244,11 @@ ApplicationWindow {
         else if (purpose.startsWith("sequence:"))
             win.dlg(sequenceLoader).picked(purpose.slice(9), paths)
         else if (purpose === "relink")
-            project.relinkFromFolder(paths[0])
+            project.relinkFromFolderLater(paths[0])
         else if (purpose === "locate")
             project.relinkFile(win.pendingLocate, paths[0])
         else if (purpose === "collect")
-            project.collectFiles(paths[0])
+            project.collectFilesLater(paths[0])
         else if (purpose === "presets")
             for (const p of paths) library.importPremierePresets(p)
         else if (purpose === "look") {
@@ -300,7 +300,7 @@ ApplicationWindow {
             programPanel.guides.exportGuides(paths[0].endsWith(".guides") ? paths[0] : paths[0] + ".guides")
                 ? toast.show(qsTr("Exported the guides.")) : toast.show(qsTr("Couldn't write %1.").arg(paths[0]))
         else if (purpose === "frame")
-            program.saveFrame(paths[0]) ? toast.show(qsTr("Saved %1").arg(paths[0].split("/").pop())) : toast.show(qsTr("Couldn't save the frame."))
+            program.saveFrameLater(paths[0])   // the toast comes with program.frameSaved
     }
     FileDialog {
         id: nativeOpen
@@ -399,7 +399,44 @@ ApplicationWindow {
         if (project.open(path))
             showHome = false
     }
-    function saveProject(as) {
+    // `wait`: the file must be on disk when this returns (quitting);
+    // otherwise Ctrl+S writes on a pool thread (project.saveFinished).
+    // Async results of the commands above (workers report back here).
+    property bool crosstalkPending: false
+    property var referencePending: null
+    Connections {
+        target: program
+        function onFrameSaved(ok, path) {
+            if (win.referencePending && path === win.referencePending.path) {
+                if (ok) {
+                    Ui.referenceFrame = path
+                    Ui.referenceAt = win.referencePending.at
+                }
+                win.referencePending = null
+                return
+            }
+            toast.show(ok ? qsTr("Saved %1").arg(path.split("/").pop()) : qsTr("Couldn't save the frame."))
+        }
+    }
+    Connections {
+        target: clipOps
+        function onAutoEqDone(done) {
+            if (done > 0)
+                toast.show(qsTr("Auto EQ for Speech: %n clip(s) equalized.", "", done))
+        }
+        function onMixRendered(clipId) {
+            toast.show(clipId >= 0 ? qsTr("Mixed to a new track.") : qsTr("Couldn't mix the tracks."))
+        }
+    }
+    Connections {
+        target: timeline
+        function onLevelEditDone(changed) {
+            if (win.crosstalkPending && changed > 0)
+                toast.show(qsTr("Separated crosstalk on %n clip(s)", "", changed))
+            win.crosstalkPending = false
+        }
+    }
+    function saveProject(as, wait) {
         // A read-only project (the Project panel's lock) saves only as a new file.
         if (!as && project.path !== "" && (ops.projectView().readOnly === true || projectLock.readOnly)) {
             toast.show(qsTr("The project is read-only. Use Save As to keep your changes in a new file."))
@@ -407,7 +444,10 @@ ApplicationWindow {
         }
         if (!as && project.path !== "") {
             mediaPool.setViewState("workspace", Ui.projectWorkspace())
-            return project.save()
+            if (wait || win.quitting)
+                return project.save()
+            project.saveInBackground()
+            return true
         }
         saveFile("save", qsTr("Save Project"), project.title + ".a1edit", qsTr("A1Edit project"), ["*.a1edit"])
         return false
@@ -1021,7 +1061,7 @@ ApplicationWindow {
                   }
               } },
             { id: "edit.removeUnused", label: qsTr("Remove Unused"), category: qsTr("Edit"), keys: [], run: () => win.removeUnused() },
-            { id: "edit.consolidateDuplicates", label: qsTr("Consolidate Duplicates"), category: qsTr("Edit"), keys: [], run: () => project.consolidateDuplicates() },
+            { id: "edit.consolidateDuplicates", label: qsTr("Consolidate Duplicates"), category: qsTr("Edit"), keys: [], run: () => project.consolidateDuplicatesLater() },
             { id: "edit.editOriginal", label: qsTr("Edit Original"), category: qsTr("Edit"), keys: ["Ctrl+E"],
               enabled: () => timeline.selection.some(id => timeline.clipPath(id) !== "") || win.pickedMedia().length > 0,
               run: () => {
@@ -1056,16 +1096,15 @@ ApplicationWindow {
             { id: "clip.autoEqSpeech", label: qsTr("Auto EQ for Speech"), category: qsTr("Clip"), keys: [],
               enabled: () => timeline.selection.some(id => !timeline.clipIsVideo(id)),
               run: () => {
-                  const done = clipOps.autoEqSpeech(timeline.selection)
-                  if (done > 0)
-                      toast.show(qsTr("Auto EQ for Speech: %n clip(s) equalized.", "", done))
+                  // Measured on a worker; the toast comes with clipOps.autoEqDone.
+                  clipOps.autoEqSpeechLater(timeline.selection)
               } },
             { id: "clip.duckUnderTopClip", label: qsTr("Envelope Follower: Duck Under Top Clip"), category: qsTr("Clip"), keys: [],
               enabled: () => timeline.selection.filter(id => !timeline.clipIsVideo(id)).length >= 2,
-              run: () => timeline.followEnvelope(timeline.selection, 12, false) },
+              run: () => timeline.followEnvelopeLater(timeline.selection, 12, false) },
             { id: "clip.followTopClip", label: qsTr("Envelope Follower: Volume Follows Top Clip"), category: qsTr("Clip"), keys: [],
               enabled: () => timeline.selection.filter(id => !timeline.clipIsVideo(id)).length >= 2,
-              run: () => timeline.followEnvelope(timeline.selection, 24, true) },
+              run: () => timeline.followEnvelopeLater(timeline.selection, 24, true) },
             { id: "clip.trimAudioToRange", label: qsTr("Trim Audio to In/Out"), category: qsTr("Clip"), keys: [],
               enabled: () => timeline.selection.some(id => !timeline.clipIsVideo(id)),
               run: () => clipOps.trimToRange(timeline.selection) },
@@ -1078,8 +1117,9 @@ ApplicationWindow {
             { id: "clip.mixAndRender", label: qsTr("Mix and Render to New Track"), category: qsTr("Clip"), keys: [],
               enabled: () => timeline.selection.some(id => !timeline.clipIsVideo(id)),
               run: () => {
-                  if (clipOps.mixAndRender(timeline.selection, audioProcessDialog.folder()) > 0)
-                      toast.show(qsTr("Mixed to a new track."))
+                  // Mixed on a worker; the toast comes with clipOps.mixRendered.
+                  if (!clipOps.mixAndRenderLater(timeline.selection, audioProcessDialog.folder()))
+                      toast.show(qsTr("Nothing to mix."))
               } },
             // Audacity's Align Tracks: each track's selected audio moves as one block.
             { id: "clip.align.startToZero", label: qsTr("Align Start to Zero"), category: qsTr("Clip"), keys: [],
@@ -1693,8 +1733,7 @@ ApplicationWindow {
             // is the one speaking.
             { id: "clip.separateCrosstalk", label: qsTr("Separate Crosstalk"), category: qsTr("Clip"), keys: [],
               enabled: () => timeline.selection.filter(id => !timeline.clipIsVideo(id)).length >= 2,
-              run: () => { const n = timeline.separateCrosstalk(timeline.selection.filter(id => !timeline.clipIsVideo(id)))
-                           if (n > 0) toast.show(qsTr("Separated crosstalk on %n clip(s)", "", n)) } },
+              run: () => { win.crosstalkPending = timeline.separateCrosstalkLater(timeline.selection.filter(id => !timeline.clipIsVideo(id))) } },
             { id: "clip.interpret", label: qsTr("Interpret Footage…"), category: qsTr("Clip"), keys: [],
               enabled: () => Ui.selectedMedia !== "" && !Ui.selectedMedia.startsWith("sequence://") && !Ui.selectedMedia.startsWith("subclip://"),
               run: () => interpretDialog.openFor(Ui.projectSelection.filter(k => !k.startsWith("bin:") && !k.startsWith("sequence://") && !k.startsWith("subclip://")).length
@@ -1710,7 +1749,10 @@ ApplicationWindow {
             { id: "view.setReference", label: qsTr("Set Reference Frame"), category: qsTr("View"), keys: [],
               run: () => {
                   const path = prefs.cacheDirectory + "/reference-" + Date.now() + ".png"
-                  if (program.saveFrame(path)) { Ui.referenceFrame = path; Ui.referenceAt = program.position }
+                  // Rendered and written on a worker; program.frameSaved sets it.
+                  win.referencePending = { path: path, at: program.position }
+                  if (!program.saveFrameLater(path))
+                      win.referencePending = null
               } },
             { id: "multicam.view", label: qsTr("Multi-Camera View"), category: qsTr("View"), keys: ["Shift+0"], run: () => { Ui.multicamView = !Ui.multicamView; if (Ui.multicamView) Ui.showPanel("program") } },
             { id: "multicam.angle1", label: qsTr("Camera 1"), category: qsTr("Multi-Camera"), keys: ["1"], run: () => win.cutToAngle(0) },
@@ -2152,7 +2194,7 @@ ApplicationWindow {
         if (project.dirty && !win.quitting) {
             close.accepted = false
             confirm.ask(qsTr("Save changes to %1?").arg(project.title), qsTr("Your edits will be lost if you quit without saving."),
-                        qsTr("Save"), () => { win.quitting = true; if (win.saveProject(false)) Qt.quit() },
+                        qsTr("Save"), () => { win.quitting = true; if (win.saveProject(false, true)) Qt.quit() },
                         qsTr("Don't Save"), () => { win.quitting = true; Qt.quit() })
         }
     }

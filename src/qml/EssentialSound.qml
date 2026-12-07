@@ -26,6 +26,8 @@ Item {
         first = ids.length ? timeline.clip(ids[0], program.position) : ({})
     }
     onIdsChanged: { refresh(); measureTimer.restart() }
+    // Auto-Match measures on a worker; the meters re-read once it's applied.
+    Connections { target: timeline; function onLoudnessMatched(count) { measureTimer.restart() } }
     // Measuring mixes the whole clip: only for the panel on screen, and off
     // the GUI thread, so selecting a long clip doesn't freeze the timeline.
     onVisibleChanged: if (visible) { if (stale) refresh(); measureTimer.restart() }
@@ -404,7 +406,7 @@ Item {
                     x: 12
                     width: parent.width - 24
                     spacing: 8
-                    PButton { text: qsTr("Auto-Match"); onClicked: { timeline.matchLoudness(panel.ids, panel.targets[panel.type]); measureTimer.restart() } }
+                    PButton { text: qsTr("Auto-Match"); onClicked: timeline.matchLoudnessLater(panel.ids, panel.targets[panel.type]) }
                     Text {
                         Layout.fillWidth: true
                         text: qsTr("Target %1 LUFS · now %2 LUFS").arg(panel.targets[panel.type] || -23)

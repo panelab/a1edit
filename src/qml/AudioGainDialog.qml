@@ -102,7 +102,7 @@ PDialog {
                 else if (dialog.mode === 1)
                     dialog.apply(dialog.num(adjustField.text), true)
                 else if (dialog.mode === 3)
-                    timeline.matchLoudness(dialog.ids, dialog.num(lufsField.text))
+                    timeline.matchLoudnessLater(dialog.ids, dialog.num(lufsField.text))   // measured on a worker
                 else {
                     if (isNaN(dialog.peak))
                         dialog.measure()

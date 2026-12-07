@@ -1051,12 +1051,20 @@ PDialog {
                 ColumnLayout { // Media Cache
                     id: cachePage
                     spacing: 10
-                    function refresh() { usedText.text = (prefs.cacheSize() / 1e9).toFixed(2) + " GB" }
+                    // Walked on a worker; prefs.cacheBytes is -1 until it lands.
+                    function refresh() { prefs.measureCacheSize() }
                     // Sizing the cache walks every file in it: only when this
                     // page shows (it ran when the dialog was built at launch),
                     // just after the page has drawn.
                     onVisibleChanged: if (visible) cacheSizeTimer.restart()
                     Timer { id: cacheSizeTimer; interval: 30; onTriggered: if (cachePage.visible) cachePage.refresh() }
+                    Connections {
+                        target: prefs
+                        function onCacheFilesDeleted(n) {
+                            toast.show(qsTr("Deleted %n media cache file(s)", "", n))
+                            cachePage.refresh()
+                        }
+                    }
                     Heading { text: qsTr("Media Cache Files") }
                     Row2 {
                         label: qsTr("Location:")
@@ -1074,7 +1082,7 @@ PDialog {
                     Heading { text: qsTr("Media Cache Management") }
                     Row2 {
                         label: qsTr("In use:")
-                        Value { id: usedText; objectName: "cacheUsedText"; text: "…" }
+                        Value { id: usedText; objectName: "cacheUsedText"; text: prefs.cacheBytes < 0 ? qsTr("Calculating…") : (prefs.cacheBytes / 1e9).toFixed(2) + " GB" }
                         PButton { objectName: "deleteCacheButton"; text: qsTr("Delete…"); onClicked: deleteCacheDialog.open() }
                     }
                     Row2 { label: qsTr("Automatic deletion:"); Choice { key: "mediaCacheManage"; values: ["never", "age", "size"]; labels: [qsTr("Do not automatically delete cache files"), qsTr("Delete cache files older than…"), qsTr("Delete oldest files when cache exceeds…")]; Layout.preferredWidth: 320 } }
@@ -1103,11 +1111,11 @@ PDialog {
                                 text: qsTr("OK")
                                 primary: true
                                 onClicked: {
-                                    const n = prefs.deleteCacheFiles(deleteCacheDialog.unused, mediaPool.paths())
+                                    // The walk and the deletes run on a worker; the
+                                    // count comes with prefs.cacheFilesDeleted.
+                                    prefs.deleteCacheFilesLater(deleteCacheDialog.unused, mediaPool.paths())
                                     if (!deleteCacheDialog.unused && alsoProxies.checked)
                                         prefs.clearCache(true)
-                                    toast.show(qsTr("Deleted %n media cache file(s)", "", n))
-                                    cachePage.refresh()
                                     deleteCacheDialog.close()
                                 }
                             }
