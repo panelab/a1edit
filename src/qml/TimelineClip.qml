@@ -1695,13 +1695,8 @@ Item {
             else if (typeof trimCursors === "undefined")
                 cursorShape = Qt.SizeHorCursor
             else
-                trimCursors.apply(edge, dragOut && (cursorKind === "trim" || cursorKind === "ripple") ? cursorKind + "-out" : cursorKind, head)
+                trimCursors.apply(edge, cursorKind, head)
         }
-        // While a trim or ripple drags the edge outward (the clip grows, and
-        // there's media left to grow into), the bracket's arrow points away
-        // from the clip; inward, or at the end of the media, into it.
-        property bool dragOut: false
-        onDragOutChanged: applyCursor()
         onCursorKindChanged: applyCursor()
         Component.onCompleted: applyCursor()
         property real pressX
@@ -1769,10 +1764,8 @@ Item {
         }
         onPositionChanged: (event) => move(event)
         function move(event) {
-            if (!pressed || panel.dragCancelled || (pressedButtons & Qt.RightButton)) {
-                dragOut = false
+            if (!pressed || panel.dragCancelled || (pressedButtons & Qt.RightButton))
                 return
-            }
             const x = mapToItem(clipItem.parent, event.x, 0).x
             if (moved)
                 panel.noteDragPointer(edge, event.x, event.y, edge.redrag)
@@ -1794,13 +1787,6 @@ Item {
                 d = head ? Math.max(-clipItem.inPoint, Math.min(clipItem.length - 1, d))
                          : Math.max(1 - clipItem.length, clipItem.isVideo && clipItem.holdAt >= 0 ? d
                                     : Math.min(clipItem.sourceFrames - clipItem.inPoint - clipItem.length, d))
-            if (panel.dragMode === "trim" || panel.dragMode === "ripple") {
-                // The edge's furthest reach outward: the media's start, or its
-                // end (a frame hold's tail has none).
-                const limit = head ? -clipItem.inPoint
-                                   : clipItem.isVideo && clipItem.holdAt >= 0 ? Infinity : clipItem.sourceFrames - clipItem.inPoint - clipItem.length
-                dragOut = (head ? x < pressX : x > pressX) && (head ? d > limit : d < limit)
-            }
             panel.dragFrames = d
             panel.trimPreview(clipItem, head, d)
             const label = panel.dragMode === "ripple" ? qsTr("Ripple") + " " : panel.dragMode === "roll" ? qsTr("Roll") + " "
@@ -1812,7 +1798,6 @@ Item {
         onReleased: (event) => {
             if (event.button === Qt.RightButton)
                 return
-            dragOut = false
             if (panel.dragCancelled) { // Escape cancelled this trim
                 panel.dragCancelled = false
                 return
@@ -1839,7 +1824,7 @@ Item {
             else
                 timeline.trimClip(clipItem.clipId, head, d, mode === "ripple", alone)
         }
-        onCanceled: { dragOut = false; panel.resetDrag(); panel.endTrimPreview() }
+        onCanceled: { panel.resetDrag(); panel.endTrimPreview() }
         // A click on the edge picks the edit point, as Premiere's Selection
         // tool does: a red bracket to trim, yellow with Ctrl to ripple (the
         // Ripple and Rolling tools pick theirs). Shift adds or removes one;
