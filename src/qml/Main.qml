@@ -3108,6 +3108,45 @@ ApplicationWindow {
             Cmd { command: "help.about" }
         }
         }
+        // The modes (the Import / Edit / Color / Export tabs) and the
+        // workspaces as a menu of the menu bar, where the menus are the
+        // system's (macOS): there the tabs have no row of their own. Added
+        // only there; in a window's own menu bar it would take the room the
+        // tabs sit in.
+        Component {
+            id: workspacesMenu
+            AppMenu {
+                title: qsTr("W&orkspaces")
+                Repeater {
+                    model: [{ id: "import", label: qsTr("Import") }, { id: "edit", label: qsTr("Edit") }, { id: "color", label: qsTr("Color") },
+                            { id: "export", label: qsTr("Export") }]
+                    PMenuItem {
+                        required property var modelData
+                        objectName: "modeMenu_" + modelData.id
+                        text: modelData.label
+                        checkable: true
+                        checked: modeTabs.mode === modelData.id
+                        enabled: !win.showHome
+                        onTriggered: win.setMode(modelData.id)
+                    }
+                }
+                PMenuSeparator {}
+                Repeater {
+                    model: Ui.menuWorkspaces
+                    PMenuItem {
+                        required property var modelData
+                        text: modelData.name
+                        checkable: true
+                        checked: Ui.workspace === modelData.id
+                        onTriggered: win.switchWorkspace(modelData.id)
+                    }
+                }
+                PMenuSeparator {}
+                Cmd { command: "workspace.reset" }
+                Cmd { command: "workspace.edit" }
+            }
+        }
+        Component.onCompleted: if (win.nativeMenus) appMenuBar.insertMenu(Math.max(0, appMenuBar.count - 2), workspacesMenu.createObject(appMenuBar))
         // The Import / Edit / Export mode tabs and the project name in the
         // middle, history, preferences and export on the right: the row the
         // old top bar used to take for itself.
@@ -3119,10 +3158,9 @@ ApplicationWindow {
             x: win.toolsHost ? 0 : Math.round((parent.width - width) / 2)
             y: Math.round((parent.height - height) / 2)
             spacing: 2
-            // No project on Home: nothing to switch, undo or export. In a
-            // panel's header they need the room its own tabs leave.
-            visible: !win.showHome && (win.toolsHost ? win.toolsHost.width >= 640
-                                                     : x > (win.nativeMenus ? 0 : appMenuBar.width) + 12)
+            // No project on Home: nothing to switch, undo or export.
+            // In a panel's header they are left out: the Workspaces menu has them.
+            visible: !win.showHome && !win.toolsHost && x > (win.nativeMenus ? 0 : appMenuBar.width) + 12
             readonly property string mode: win.importMode ? "import" : exportDialog && exportDialog.opened ? "export" : Ui.workspaceMode === "color" ? "color" : "edit"
             Repeater {
                 model: [{ id: "import", label: qsTr("Import") }, { id: "edit", label: qsTr("Edit") }, { id: "color", label: qsTr("Color") },
@@ -3504,6 +3542,65 @@ ApplicationWindow {
                     AudioMeters {
                         id: metersFrame; visible: !win.colorWorkspace; SplitView.preferredWidth: 96; SplitView.minimumWidth: 48; SplitView.maximumWidth: 260
                         onWidthChanged: if (bottomRow.resizing) sizeSaver.restart()
+                    }
+                }
+            }
+
+            // Where an upright divider meets the one between the top and bottom
+            // rows: a drag there moves both at once, under the four-way
+            // cursor, as Premiere's panel corners do. One joint per divider
+            // that ends on that line.
+            Item {
+                id: joints
+                objectName: "splitJoints"
+                anchors.fill: layoutSplit
+                visible: layoutSplit.visible
+                z: 5
+                // {item, side}: the panel the divider sizes, and which of its
+                // edges the divider is on (1 right, -1 left).
+                readonly property var list: [{ item: frameA, side: 1 }, { item: frameC, side: -1 },
+                                             { item: frameD, side: 1 }, { item: metersFrame, side: -1 }].filter(j => j.item.visible)
+                readonly property real lineY: topRow.height + 2
+                Repeater {
+                    model: joints.list.length
+                    MouseArea {
+                        id: joint
+                        required property int index
+                        readonly property var entry: joints.list[index] || ({ item: null, side: 1 })
+                        objectName: "splitJoint" + index
+                        readonly property real edgeX: entry.item ? entry.item.x + (entry.side > 0 ? entry.item.width + 2 : -2) : 0
+                        x: edgeX - 7
+                        y: joints.lineY - 7
+                        width: 14
+                        height: 14
+                        hoverEnabled: true
+                        preventStealing: true
+                        cursorShape: Qt.SizeAllCursor
+                        property point pressAt
+                        property real startWidth: 0
+                        property real startHeight: 0
+                        onPressed: (event) => {
+                            pressAt = mapToItem(joints, event.x, event.y)
+                            startWidth = entry.item.width
+                            startHeight = topRow.height
+                        }
+                        onPositionChanged: (event) => {
+                            if (!pressed || !entry.item)
+                                return
+                            const at = mapToItem(joints, event.x, event.y)
+                            // The split views keep their own minimums.
+                            entry.item.SplitView.preferredWidth = Math.max(40, startWidth + entry.side * (at.x - pressAt.x))
+                            topRow.SplitView.preferredHeight = Math.max(240, Math.min(joints.height - 224, startHeight + at.y - pressAt.y))
+                        }
+                        onReleased: sizeSaver.restart()
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 8
+                            height: 8
+                            radius: 1
+                            visible: joint.containsMouse || joint.pressed
+                            color: joint.pressed ? Style.accent : "#5a5a5a"
+                        }
                     }
                 }
             }
