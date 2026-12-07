@@ -721,10 +721,30 @@ QVariant Timeline::data(const QModelIndex &index, int role) const
 
 int Timeline::entryIndex(int id) const
 {
+    // By id, checked on every hit (the list is replaced and reordered in
+    // many places): a miss or a moved entry rebuilds it, so it never lies.
+    // SourceNameRole asked it per nested clip per read, linearly.
+    if (const auto it = m_entryIndex.constFind(id); it != m_entryIndex.constEnd() && *it < m_sequences.size()
+                                                     && m_sequences[*it].id == id)
+        return *it;
+    if (m_entryIndex.size() == m_sequences.size() && !m_entryIndex.contains(id)) {
+        // Every entry indexed and still in place: not there at all.
+        bool current = true;
+        for (auto it = m_entryIndex.cbegin(); it != m_entryIndex.cend() && current; ++it)
+            current = *it < m_sequences.size() && m_sequences[*it].id == it.key();
+        if (current)
+            return -1;
+    }
+    m_entryIndex.clear();
+    m_entryIndex.reserve(m_sequences.size());
     for (int i = 0; i < m_sequences.size(); ++i)
-        if (m_sequences[i].id == id)
-            return i;
-    return -1;
+        m_entryIndex.insert(m_sequences[i].id, i);
+    return m_entryIndex.value(id, -1);
+}
+
+const TimelineState &Timeline::stateOf(const SequenceEntry &entry) const
+{
+    return entry.id == m_active ? m_state : entry.state;
 }
 
 QVector<SequenceEntry> Timeline::library() const
@@ -754,7 +774,8 @@ QString Timeline::activeName() const
 QVariantList Timeline::sequences() const
 {
     QVariantList list;
-    for (const SequenceEntry &entry : library())
+    list.reserve(m_sequences.size());
+    for (const SequenceEntry &entry : m_sequences) // ids only: no library() copy
         list.append(sequenceInfo(entry.id));
     return list;
 }
@@ -1260,16 +1281,16 @@ bool Timeline::editWith(const QString &label, const std::function<void(TimelineS
 
 bool Timeline::editAllWith(const QString &label, const std::function<void(QVector<SequenceEntry> &)> &apply)
 {
-    const QVector<SequenceEntry> before = library();
-    QVector<SequenceEntry> next = before;
+    QVector<SequenceEntry> next = library();
     apply(next);
     for (SequenceEntry &entry : next)
         entry.state.assignMarkerIds();
-    // A different count or order, a renamed sequence, or a changed state
-    // (indexes past `before` were read when a sequence was added).
-    bool changed = next.size() != before.size();
+    // A different count or order, a renamed sequence, or a changed state,
+    // against the live entries (no second library() copy to compare with;
+    // an untouched state compares by its shared data).
+    bool changed = next.size() != m_sequences.size();
     for (int i = 0; i < next.size() && !changed; ++i)
-        changed = next[i].id != before[i].id || next[i].name != before[i].name || !(next[i].state == before[i].state);
+        changed = next[i].id != m_sequences[i].id || next[i].name != m_sequences[i].name || !(next[i].state == stateOf(m_sequences[i]));
     return changed && editLibrary(label, next, m_active);
 }
 
@@ -1454,8 +1475,8 @@ bool Timeline::deleteSequence(int id)
     const int index = entryIndex(id);
     if (index < 0 || m_sequences.size() <= 1)
         return false;
-    for (const SequenceEntry &entry : library())
-        for (const Clip &clip : entry.state.clips)
+    for (const SequenceEntry &entry : m_sequences)
+        for (const Clip &clip : stateOf(entry).clips)
             if (clip.kind == "sequence" && clip.sequenceId == id && entry.id != id) {
                 emit message(tr("%1 is nested in %2; remove it there first.").arg(m_sequences[index].name, entry.name));
                 return false;
@@ -1705,8 +1726,8 @@ bool Timeline::lacksChannels(const Clip &clip, int channels)
 int Timeline::orphanedAudioClips(const QString &path, int channels) const
 {
     int count = 0;
-    for (const SequenceEntry &entry : library())
-        for (const Clip &clip : entry.state.clips)
+    for (const SequenceEntry &entry : m_sequences)
+        for (const Clip &clip : stateOf(entry).clips)
             count += clip.path == path && lacksChannels(clip, channels) ? 1 : 0;
     return count;
 }
@@ -7716,8 +7737,8 @@ void Timeline::selectLabelGroup()
 QStringList Timeline::usedMedia() const
 {
     QSet<QString> used;
-    for (const SequenceEntry &entry : library())
-        for (const Clip &clip : entry.state.clips)
+    for (const SequenceEntry &entry : m_sequences)
+        for (const Clip &clip : stateOf(entry).clips)
             if (!clip.path.isEmpty())
                 used.insert(clip.path);
     return QStringList(used.begin(), used.end());

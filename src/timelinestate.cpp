@@ -893,8 +893,69 @@ QVector<int> TimelineState::clipsOnTrack(int track) const
     return result;
 }
 
+std::shared_ptr<const TimelineState::SpanIndex> TimelineState::spans() const
+{
+    QMutexLocker lock(&m_spans.mutex);
+    if (m_spans.index && m_spans.index->clips.isSharedWith(clips))
+        return m_spans.index;
+    m_spans.index.reset();
+    // A few lookups scan (a state edited between each costs no index);
+    // repeated ones on the same array build it once for the rest.
+    if (m_spans.seenData != clips.constData() || m_spans.seenSize != clips.size()) {
+        m_spans.seenData = clips.constData();
+        m_spans.seenSize = clips.size();
+        m_spans.scans = 0;
+    }
+    if (++m_spans.scans <= 4 || clips.size() < 32)
+        return nullptr;
+    auto index = std::make_shared<SpanIndex>();
+    index->clips = clips;
+    index->edges.reserve(clips.size() * 2);
+    index->edgeRows.reserve(clips.size() * 2);
+    for (int row = 0; row < clips.size(); ++row) {
+        const Clip &c = clips[row];
+        const SpanIndex::Span span{c.start, c.end(), row};
+        index->byStart[c.track].append(span);
+        index->byEnd[c.track].append(span);
+        qint64 &longest = index->longest[c.track];
+        longest = std::max(longest, c.duration);
+        index->edges << c.start << c.end();
+        index->edgeRows.append({c.start, row});
+        index->edgeRows.append({c.end(), row});
+    }
+    for (auto &list : index->byStart)
+        std::sort(list.begin(), list.end(), [](const auto &a, const auto &b) { return a.start < b.start || (a.start == b.start && a.row < b.row); });
+    for (auto &list : index->byEnd)
+        std::sort(list.begin(), list.end(), [](const auto &a, const auto &b) { return a.end < b.end || (a.end == b.end && a.row < b.row); });
+    std::sort(index->edges.begin(), index->edges.end());
+    index->edges.erase(std::unique(index->edges.begin(), index->edges.end()), index->edges.end());
+    std::sort(index->edgeRows.begin(), index->edgeRows.end());
+    m_spans.index = index;
+    return index;
+}
+
 const Clip *TimelineState::clipAt(int track, qint64 frame) const
 {
+    if (const auto index = spans()) {
+        const auto it = index->byStart.constFind(track);
+        if (it == index->byStart.constEnd())
+            return nullptr;
+        const QVector<SpanIndex::Span> &list = *it;
+        // Spans starting at or before the frame, back as far as the
+        // track's longest clip reaches; the first in clip order wins, as
+        // the scan did.
+        auto end = std::upper_bound(list.begin(), list.end(), frame, [](qint64 f, const auto &s) { return f < s.start; });
+        const qint64 reach = frame - index->longest.value(track);
+        int best = -1;
+        for (auto i = end; i != list.begin();) {
+            --i;
+            if (i->start < reach)
+                break;
+            if (frame < i->end && (best < 0 || i->row < best))
+                best = i->row;
+        }
+        return best < 0 ? nullptr : &clips[best];
+    }
     for (const Clip &clip : clips)
         if (clip.track == track && clip.start <= frame && frame < clip.end())
             return &clip;
@@ -903,6 +964,16 @@ const Clip *TimelineState::clipAt(int track, qint64 frame) const
 
 const Clip *TimelineState::adjacentBefore(const Clip &clip) const
 {
+    if (const auto index = spans()) {
+        const auto it = index->byEnd.constFind(clip.track);
+        if (it == index->byEnd.constEnd())
+            return nullptr;
+        auto i = std::lower_bound(it->begin(), it->end(), clip.start, [](const auto &s, qint64 f) { return s.end < f; });
+        for (; i != it->end() && i->end == clip.start; ++i)
+            if (clips[i->row].id != clip.id)
+                return &clips[i->row];
+        return nullptr;
+    }
     for (const Clip &other : clips)
         if (other.track == clip.track && other.id != clip.id && other.end() == clip.start)
             return &other;
@@ -911,6 +982,17 @@ const Clip *TimelineState::adjacentBefore(const Clip &clip) const
 
 const Clip *TimelineState::adjacentAfter(const Clip &clip) const
 {
+    if (const auto index = spans()) {
+        const auto it = index->byStart.constFind(clip.track);
+        if (it == index->byStart.constEnd())
+            return nullptr;
+        const qint64 end = clip.end();
+        auto i = std::lower_bound(it->begin(), it->end(), end, [](const auto &s, qint64 f) { return s.start < f; });
+        for (; i != it->end() && i->start == end; ++i)
+            if (clips[i->row].id != clip.id)
+                return &clips[i->row];
+        return nullptr;
+    }
     for (const Clip &other : clips)
         if (other.track == clip.track && other.id != clip.id && other.start == clip.end())
             return &other;
@@ -2918,11 +3000,27 @@ qint64 TimelineState::snap(qint64 frame, qint64 threshold, const QSet<int> &excl
         consider(inPoint);
     if (outPoint >= 0)
         consider(outPoint);
-    for (const Clip &clip : clips)
-        if (!exclude.contains(clip.id)) {
-            consider(clip.start);
-            consider(clip.end());
+    if (const auto index = spans()) {
+        // Only the edges within reach of the frame, outward from it.
+        const auto &edges = index->edgeRows;
+        auto mid = std::lower_bound(edges.begin(), edges.end(), std::pair<qint64, int>{frame, -1});
+        for (auto i = mid; i != edges.end() && i->first - frame < bestDistance; ++i)
+            if (!exclude.contains(clips[i->second].id))
+                consider(i->first);
+        for (auto i = mid; i != edges.begin();) {
+            --i;
+            if (frame - i->first >= bestDistance)
+                break;
+            if (!exclude.contains(clips[i->second].id))
+                consider(i->first);
         }
+    } else {
+        for (const Clip &clip : clips)
+            if (!exclude.contains(clip.id)) {
+                consider(clip.start);
+                consider(clip.end());
+            }
+    }
     if (snapped)
         *snapped = bestDistance <= threshold;
     return bestDistance <= threshold ? best : frame;
@@ -2930,6 +3028,10 @@ qint64 TimelineState::snap(qint64 frame, qint64 threshold, const QSet<int> &excl
 
 qint64 TimelineState::nextEdit(qint64 frame) const
 {
+    if (const auto index = spans()) {
+        const auto i = std::upper_bound(index->edges.begin(), index->edges.end(), frame);
+        return i == index->edges.end() ? frame : *i;
+    }
     qint64 best = kHuge;
     for (const Clip &clip : clips) {
         if (clip.start > frame)
@@ -2942,6 +3044,10 @@ qint64 TimelineState::nextEdit(qint64 frame) const
 
 qint64 TimelineState::previousEdit(qint64 frame) const
 {
+    if (const auto index = spans()) {
+        const auto i = std::lower_bound(index->edges.begin(), index->edges.end(), frame);
+        return i == index->edges.begin() ? 0 : std::max<qint64>(0, *(i - 1));
+    }
     qint64 best = -1;
     for (const Clip &clip : clips) {
         if (clip.start < frame)

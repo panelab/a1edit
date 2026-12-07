@@ -28396,6 +28396,108 @@ private slots:
         timeline.undoStack()->undo();
         QVERIFY(!pool.viewState("guides:program").isValid() || pool.viewState("guides:program").toList().isEmpty());
     }
+    // The span index answers as the scans did, and an edit in place makes
+    // it stale (never wrong).
+    void auditA_spanIndexMatchesScans()
+    {
+        TimelineState state = TimelineState::makeDefault(3, 3);
+        std::mt19937 rng(7);
+        int nextId = 1;
+        for (int track = 0; track < 6; ++track) {
+            qint64 at = 0;
+            for (int i = 0; i < 60; ++i) {
+                Clip c;
+                c.id = nextId++;
+                c.track = track;
+                c.video = track < 3;
+                at += qint64(rng() % 3 == 0 ? rng() % 20 : 0); // gaps now and then
+                c.start = at;
+                c.duration = 5 + qint64(rng() % 40);
+                at += c.duration;
+                state.clips.append(c);
+            }
+        }
+        auto scanAt = [&](int track, qint64 f) -> const Clip * {
+            for (const Clip &c : std::as_const(state.clips))
+                if (c.track == track && c.start <= f && f < c.end())
+                    return &c;
+            return nullptr;
+        };
+        auto check = [&] {
+            for (int round = 0; round < 3; ++round)
+                for (qint64 f = -5; f < 2200; f += 7)
+                    for (int t = 0; t < 6; ++t) {
+                        const Clip *a = std::as_const(state).clipAt(t, f), *b = scanAt(t, f);
+                        QCOMPARE(a ? a->id : 0, b ? b->id : 0);
+                    }
+            for (const Clip &c : std::as_const(state.clips)) {
+                const Clip *before = std::as_const(state).adjacentBefore(c);
+                const Clip *after = std::as_const(state).adjacentAfter(c);
+                int wantBefore = 0, wantAfter = 0;
+                for (const Clip &o : std::as_const(state.clips)) {
+                    if (!wantBefore && o.track == c.track && o.id != c.id && o.end() == c.start)
+                        wantBefore = o.id;
+                    if (!wantAfter && o.track == c.track && o.id != c.id && o.start == c.end())
+                        wantAfter = o.id;
+                }
+                QCOMPARE(before ? before->id : 0, wantBefore);
+                QCOMPARE(after ? after->id : 0, wantAfter);
+            }
+            for (qint64 f = 0; f < 2200; f += 13) {
+                qint64 next = std::numeric_limits<qint64>::max(), prev = -1;
+                for (const Clip &c : std::as_const(state.clips)) {
+                    for (const qint64 e : {c.start, c.end()}) {
+                        if (e > f) next = std::min(next, e);
+                        if (e < f) prev = std::max(prev, e);
+                    }
+                }
+                QCOMPARE(state.nextEdit(f), next == std::numeric_limits<qint64>::max() ? f : next);
+                QCOMPARE(state.previousEdit(f), prev < 0 ? 0 : prev);
+                bool snapped = false;
+                const qint64 got = state.snap(f, 3, {}, -1, &snapped);
+                qint64 best = 3 + 1;
+                for (const Clip &c : std::as_const(state.clips))
+                    for (const qint64 e : {c.start, c.end()})
+                        best = std::min(best, std::abs(e - f));
+                best = std::min(best, std::abs(f)); // 0 is a snap point too
+                QCOMPARE(snapped, best <= 3);
+                if (snapped)
+                    QCOMPARE(std::abs(got - f), best);
+            }
+        };
+        check();
+        // In place, as edits do: the index must notice.
+        state.find(5)->start += 3;
+        state.find(70)->duration += 11;
+        check();
+        // Before/after at 2,000 clips: the scan these lookups did, and the index.
+        TimelineState big = TimelineState::makeDefault(4, 4);
+        for (int i = 0; i < 2000; ++i) {
+            Clip c;
+            c.id = 100000 + i;
+            c.track = i % 8;
+            c.video = c.track < 4;
+            c.start = qint64(i / 8) * 50;
+            c.duration = 50;
+            big.clips.append(c);
+        }
+        QElapsedTimer clock;
+        clock.start();
+        qint64 sink = 0;
+        for (int i = 0; i < 20000; ++i)
+            for (const Clip &c : std::as_const(big.clips))
+                if (c.track == i % 8 && c.start <= i && i < c.end()) {
+                    sink += c.id;
+                    break;
+                }
+        const double scanUs = clock.nsecsElapsed() / 20000.0 / 1000.0;
+        clock.restart();
+        for (int i = 0; i < 20000; ++i)
+            if (const Clip *c = std::as_const(big).clipAt(i % 8, i))
+                sink += c->id;
+        const double indexUs = clock.nsecsElapsed() / 20000.0 / 1000.0;
+        qInfo("clipAt at 2,000 clips: scan %.2f us, index %.3f us per lookup (%lld)", scanUs, indexUs, sink);
+    }
     // ---- end Audit A block ----
 
 private:

@@ -203,12 +203,25 @@ QtObject {
                 clipOps.normalizeMaster(Math.max(-60, Math.min(0, db)))
         })
     }
+    property string replacePending: ""
+    // (A QtObject holds no children: the Connections sits in a property.)
+    property Connections relinkWatch: Connections {
+        target: project
+        function onFileRelinked(from, to, ok) {
+            if (from !== ops.replacePending)
+                return
+            ops.replacePending = ""
+            if (ok)
+                Ui.toast(qsTr("Replaced %1 with %2").arg(from.split("/").pop()).arg(to.split("/").pop()))
+        }
+    }
     // File > Replace Footage and the like hand their picked files back here.
     function picked(purpose, paths) {
         if (purpose.startsWith("ops:replaceFootage:")) {
             const from = purpose.substring("ops:replaceFootage:".length)
-            if (project.relinkFile(from, paths[0]))
-                Ui.toast(qsTr("Replaced %1 with %2").arg(from.split("/").pop()).arg(paths[0].split("/").pop()))
+            // Probed on a worker; the toast comes with project.fileRelinked.
+            ops.replacePending = from
+            project.relinkFileLater(from, paths[0])
         }
     }
 }

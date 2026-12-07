@@ -5,6 +5,7 @@
 #include "cards.h"
 
 #include <QAbstractListModel>
+#include <functional>
 #include <QJsonObject>
 #include <QPointF>
 #include <QSet>
@@ -70,7 +71,13 @@ public:
 
     // Used when opening a project: probes synchronously so the timeline can
     // be placed right after.
-    void load(const QStringList &paths, const QHash<QString, QPair<qint64, qint64>> &marks);
+    // `probed`: the files' probes made already (on a worker, by
+    // Project::openLater); otherwise they're made here.
+    void load(const QStringList &paths, const QHash<QString, QPair<qint64, qint64>> &marks, const QList<MediaInfo> *probed = nullptr);
+    static QList<MediaInfo> probeAll(const QStringList &paths);
+    // addNow with the probe on a worker; `done(ok)` on the GUI thread once
+    // the row is in (a voice-over take, so the stop doesn't wait on it).
+    void addLater(const QString &path, int bin, const std::function<void(bool)> &done);
     void clear();
 
     // `sequence`: -1 follows importImageSequence, 0 imports numbered stills
@@ -240,7 +247,9 @@ public:
     int viewStateRevision() const { return m_viewStateRevision; }
     void setFreeformTileSize(double size);
     QJsonObject organization() const;
-    void setOrganization(const QJsonObject &json);
+    // `later`: the files it re-probes (interpreted ones) and the PSD layer
+    // stills it makes again go to workers (Project::openLater).
+    void setOrganization(const QJsonObject &json, bool later = false);
     // Rewrites keys after files move (Link Media, Project Manager).
     static QJsonObject remapOrganization(const QJsonObject &json, const QHash<QString, QString> &paths);
     // Growing files (Preferences > Media): files still being written are
@@ -250,6 +259,9 @@ public:
     Q_INVOKABLE int refreshGrowing();
     // A file changed on disk (an audio editor saved it): read it again.
     Q_INVOKABLE bool reprobe(const QString &path);
+    // The same with the probe on a worker; the row updates when it's in.
+    Q_INVOKABLE void reprobeLater(const QString &path);
+    bool applyReprobe(const QString &path, const MediaInfo &info);
 
 signals:
     void countChanged();
@@ -295,6 +307,8 @@ private:
         int parent = 0;
     };
     QVector<Bin> m_bins;
+    mutable QHash<int, int> m_binIndex; // findBin(): id -> row, checked on use
+    const Bin *findBin(int id) const;
     QHash<QString, int> m_binOf;
     QHash<QString, int> m_labelOf;
     int m_revision = 0;

@@ -74,6 +74,13 @@ private:
         QVariantMap settings;
         bool enabled = true;
     };
+    struct FileStat {
+        bool exists = false;
+        qint64 size = -1;
+        QDateTime modified;
+    };
+    void applyStats(const QHash<QString, FileStat> &stats);
+    bool m_statting = false;
     struct Seen {
         qint64 size = -1;
         QDateTime modified;

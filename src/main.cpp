@@ -388,8 +388,12 @@ int main(int argc, char *argv[])
     Openverse openverse; // the Stock Audio and Stock Images panels
     QObject::connect(&voiceOver, &VoiceOver::recorded, &app, [&](const QString &path, int track, qint64 frame) {
         program.pause();
-        if (pool.addNow(path))
-            timeline.placeMedia(path, frame, track, false);
+        // Probed on a worker: the stop doesn't wait for it; the take lands
+        // on its track once it's in the pool.
+        pool.addLater(path, 0, [&timeline, path, frame, track](bool ok) {
+            if (ok)
+                timeline.placeMedia(path, frame, track, false);
+        });
     });
     // Punch-in takes cover exactly In to Out; the preroll and postroll they
     // also recorded stay in the file as handles.

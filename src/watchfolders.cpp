@@ -351,25 +351,57 @@ int WatchFolders::scan(const Folder &folder, bool queueOld)
 
 void WatchFolders::check()
 {
+    // The stats on a worker (a watched network share stalled the GUI
+    // thread once a second per waiting file); the answers come back here.
+    if (m_statting || m_waiting.isEmpty()) {
+        if (m_waiting.isEmpty())
+            m_settle.stop();
+        return;
+    }
+    m_statting = true;
+    const QStringList paths = m_waiting.keys();
+    QPointer<WatchFolders> self(this);
+    ioPool()->start([self, paths] {
+        QHash<QString, FileStat> stats;
+        for (const QString &path : paths) {
+            const QFileInfo info(path);
+            stats.insert(path, info.exists() ? FileStat{true, info.size(), info.lastModified()} : FileStat{});
+        }
+        QMetaObject::invokeMethod(qApp, [self, stats] {
+            if (!self)
+                return;
+            self->m_statting = false;
+            self->applyStats(stats);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void WatchFolders::applyStats(const QHash<QString, FileStat> &stats)
+{
     QStringList ready;
     for (auto it = m_waiting.begin(); it != m_waiting.end();) {
-        const QFileInfo info(it.key());
-        if (!info.exists()) {
+        const auto found = stats.constFind(it.key());
+        if (found == stats.constEnd()) { // came in since: next time
+            ++it;
+            continue;
+        }
+        const FileStat &info = *found;
+        if (!info.exists) {
             it = m_waiting.erase(it);
             continue;
         }
-        if (info.size() == it->size && info.lastModified() == it->modified && info.size() > 0) {
+        if (info.size == it->size && info.modified == it->modified && info.size > 0) {
             if (++it->steady >= 2)
                 ready.append(it.key());
-        } else if (info.size() == 0 && it->size == 0 && ++it->steady >= 30) {
+        } else if (info.size == 0 && it->size == 0 && ++it->steady >= 30) {
             // Still empty after half a minute: not coming (it kept the settle
             // timer running for the life of the app). A later write is seen
             // as a change of the folder again.
             it = m_waiting.erase(it);
             continue;
         } else {
-            it->size = info.size();
-            it->modified = info.lastModified();
+            it->size = info.size;
+            it->modified = info.modified;
             it->steady = 0;
         }
         ++it;

@@ -50,6 +50,11 @@ public:
     Q_INVOKABLE void saveInBackground(const QString &path = {});
     Q_INVOKABLE bool saveCopy(const QString &path);
     Q_INVOKABLE bool open(const QString &path);
+    // Open with the parse and the media probes on a worker: opening is true
+    // meanwhile, then openFinished(ok, path). False while one is opening.
+    Q_INVOKABLE bool openLater(const QString &path);
+    Q_PROPERTY(bool opening READ opening NOTIFY openingChanged)
+    bool opening() const { return m_opening; }
     Q_INVOKABLE void newProject();
     Q_INVOKABLE bool restoreRecovery();
     Q_INVOKABLE void discardRecovery();
@@ -71,6 +76,8 @@ public:
     // use the missing ones: with `orphans` empty that stops the relink and
     // asks (fewerAudioChannels); "remove" or "disable" goes ahead.
     Q_INVOKABLE bool relinkFile(const QString &from, const QString &to, const QString &orphans = {});
+    // The same with the new file probed on a worker; fileRelinked(from, to, ok).
+    Q_INVOKABLE bool relinkFileLater(const QString &from, const QString &to, const QString &orphans = {});
     // A file's earlier paths, newest first (at most two), kept as it is
     // relinked so a project opened again finds media at any of them.
     Q_INVOKABLE QStringList pathHistory(const QString &path) const { return m_history.value(path); }
@@ -192,8 +199,14 @@ signals:
     // relinkFile stopped: `to` has fewer audio channels than `from`, and
     // `orphaned` clips use the ones it lacks.
     void fewerAudioChannels(const QString &from, const QString &to, int had, int has, int orphaned);
+    void openingChanged();
+    void openFinished(bool ok, const QString &path);
+    void fileRelinked(const QString &from, const QString &to, bool ok);
 
 private:
+    bool applyOpened(const QString &path, const Document &doc, const QList<MediaInfo> *probed);
+    bool relinkFileWith(const QString &from, const QString &to, const QString &orphans, const MediaInfo &probed);
+    bool m_opening = false;
     int applyRelinks(const QHash<QString, MediaInfo> &found, int total);
     int consolidateWith(const QHash<QString, QString> &canonical);
     static QString collectInto(const QString &folder, Document doc, const QString &name);
