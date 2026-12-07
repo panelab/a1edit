@@ -92,6 +92,10 @@ class Timeline : public QAbstractListModel {
     Q_PROPERTY(QString undoText READ undoText NOTIFY historyChanged)
     Q_PROPERTY(QString redoText READ redoText NOTIFY historyChanged)
     Q_PROPERTY(QStringList history READ history NOTIFY historyChanged)
+    // The same as [{serial, text}]: a step keeps its serial while it lives
+    // ("Open" is 0), so the History panel's rows stay keyed to their steps
+    // when the 500-step cap drops the oldest.
+    Q_PROPERTY(QVariantList historyEntries READ historyEntries NOTIFY historyChanged)
     Q_PROPERTY(int historyIndex READ historyIndex NOTIFY historyChanged)
     Q_PROPERTY(QVariantList sequences READ sequences NOTIFY sequencesChanged)
     Q_PROPERTY(QVariantList openSequences READ openSequences NOTIFY sequencesChanged)
@@ -289,6 +293,7 @@ public:
     QString undoText() const { return m_undo.undoText(); }
     QString redoText() const { return m_undo.redoText(); }
     QStringList history() const;
+    QVariantList historyEntries() const;
     int historyIndex() const { return m_undo.index(); }
     QVariantList sequences() const;
     QVariantList openSequences() const;
@@ -312,6 +317,10 @@ public:
     // step; `scaleMotion` scales Motion's position and scale with the frame.
     Q_PROPERTY(QVariantMap sequenceSettings READ sequenceSettings NOTIFY formatChanged)
     QVariantMap sequenceSettings() const { return m_state.settings.toMap(); }
+    // Sequence Settings' OK: format, settings, drop-frame and the name in
+    // one undo step (they were three: the rename is a library edit).
+    Q_INVOKABLE bool applySequenceDialog(int width, int height, int fpsNum, int fpsDen, const QVariantMap &settings,
+                                         bool scaleMotion, bool dropFrame, const QString &name);
     Q_INVOKABLE bool applySequenceSettings(int width, int height, int fpsNum, int fpsDen, const QVariantMap &settings,
                                            bool scaleMotion = false);
     // A sequence from the New Sequence dialog: name, width, height, fpsNum,
@@ -509,7 +518,9 @@ public:
     // Effect Controls' A or B preview of a clip's transition `at` (0..1) of
     // its way, from the clips' own pictures when `actual`, else A and B
     // stand-ins: a PNG data URL.
-    Q_INVOKABLE QString transitionPreview(int id, bool head, double at, bool actual) const;
+    // `type` / `alignment` (0 center, 1 start, 2 end) preview a choice not
+    // made yet (the Transition dialog's); empty / -1 use the clip's own.
+    Q_INVOKABLE QString transitionPreview(int id, bool head, double at, bool actual, const QString &type = {}, int alignment = -1) const;
     // The Effects panel's hover preview (Premiere 27): an effect or
     // transition `at` 0..1 through its animation, 192 x 108 as a PNG data
     // URL, on built-in pictures or, with `clipId`, on that clip at `frame`
@@ -1520,6 +1531,8 @@ private:
 
     MediaPool *m_pool;
     QVector<SequenceEntry> m_sequences; // the active one's state lives in m_state
+    mutable QHash<const QUndoCommand *, quint64> m_historySerials; // historyEntries()
+    mutable quint64 m_historySerial = 0;
     QHash<int, quint64> m_sequenceRevisions; // sequenceRevision()
     quint64 m_allSequencesRevision = 0;
     QList<int> m_open;

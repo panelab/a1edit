@@ -754,13 +754,8 @@ PDialog {
             onClicked: {
                 const f = dialog.form
                 if (dialog.settingsMode) {
-                    // The rename is its own (library) step, so it goes first;
-                    // the format and drop-frame then undo together, as one.
-                    timeline.renameSequence(timeline.activeSequence, nameField.text)
-                    timeline.beginGesture()
-                    timeline.applySequenceSettings(f.width, f.height, f.fpsNum, f.fpsDen, f.settings, f.scaleMotion)
-                    timeline.dropFrame = f.dropFrame
-                    timeline.endGesture()
+                    // Name, format and drop-frame: one undo step.
+                    timeline.applySequenceDialog(f.width, f.height, f.fpsNum, f.fpsDen, f.settings, f.scaleMotion, f.dropFrame, nameField.text)
                 } else {
                     timeline.newSequenceFrom({ name: nameField.text, width: f.width, height: f.height, fpsNum: f.fpsNum, fpsDen: f.fpsDen,
                                                dropFrame: f.dropFrame, settings: f.settings, videoTracks: f.videoTracks, audioTracks: f.audioTracks })

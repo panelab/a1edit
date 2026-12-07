@@ -14,6 +14,12 @@ Rectangle {
 
     readonly property string homeFolder: StandardPaths.writableLocation(StandardPaths.HomeLocation).toString().replace(/^file:\/\//, "")
     readonly property var recents: prefs.recentProjects
+    // Statted on a worker (a recent project on an unmounted volume blocked
+    // each row's stat); a path not statted yet shows as present.
+    onRecentsChanged: prefs.refreshRecentDetails()
+    onVisibleChanged: if (visible) prefs.refreshRecentDetails()
+    Component.onCompleted: prefs.refreshRecentDetails()
+    function present(path) { const d = prefs.recentDetails[path]; return d === undefined || d.name !== undefined }
     property string filter: ""
     readonly property var shown: filter === "" ? recents
                                                : recents.filter(p => p.toLowerCase().includes(filter.toLowerCase()))
@@ -161,8 +167,8 @@ Rectangle {
                         delegate: Rectangle {
                             id: row
                             required property string modelData
-                            readonly property bool present: prefs.fileExists(modelData)
-                            readonly property var details: present ? prefs.fileDetails(modelData) : ({})
+                            readonly property bool present: home.present(modelData)
+                            readonly property var details: prefs.recentDetails[modelData] || ({})
                             width: ListView.view.width
                             height: 54
                             radius: 6
@@ -289,10 +295,10 @@ Rectangle {
 
     PMenu {
         id: recentMenu
-        PMenuItem { text: qsTr("Open"); enabled: prefs.fileExists(home.menuPath); onTriggered: home.openRecent(home.menuPath, 0) }
+        PMenuItem { text: qsTr("Open"); enabled: home.present(home.menuPath); onTriggered: home.openRecent(home.menuPath, 0) }
         PMenuItem {
             text: Qt.platform.os === "osx" ? qsTr("Reveal in Finder") : Qt.platform.os === "windows" ? qsTr("Reveal in Explorer") : qsTr("Reveal in File Manager")
-            enabled: prefs.fileExists(home.menuPath)
+            enabled: home.present(home.menuPath)
             // The file itself, selected in the file manager (a "#" in a folder
             // name broke the file:// URL that was built here).
             onTriggered: theme.revealInFileManager(home.menuPath)

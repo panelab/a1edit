@@ -71,9 +71,30 @@ PDialog {
                 return r
         return [Math.round(fps * 1000), 1000]
     }
+    // The PSD decode, merges and PNG writes run on a worker; the stills (and
+    // a sequence of them) come in with mediaPool.layeredImported.
+    property var pendingModes: ({}) // source path -> mode, while its worker runs
     function accept() {
         const mode = modes[modeBox.currentIndex]
-        const result = mediaPool.importLayered(path, mode, chosen(), bin)
+        const next = Object.assign({}, pendingModes)
+        next[path] = mode
+        pendingModes = next
+        mediaPool.importLayeredLater(path, mode, chosen(), bin)
+        close()
+    }
+    Connections {
+        target: mediaPool
+        function onLayeredImported(result) {
+            const mode = dialog.pendingModes[result.source]
+            if (mode === undefined)
+                return
+            const next = Object.assign({}, dialog.pendingModes)
+            delete next[result.source]
+            dialog.pendingModes = next
+            dialog.placeImported(result, mode)
+        }
+    }
+    function placeImported(result, mode) {
         if (result.error) {
             Ui.toast(result.error)
             return
@@ -89,7 +110,6 @@ PDialog {
                 timeline.placeMedia(paths[i], 0, video[i], false, -1, -1, 0, 1)
             timeline.endGesture()
         }
-        close()
     }
     // However it closes (OK, Cancel, Escape, the title bar), the next
     // queued file comes up.

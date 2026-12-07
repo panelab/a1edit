@@ -6,10 +6,10 @@ ListView {
     WheelScroller {}
     id: list
     clip: true
-    // Keyed on the step's position: a new undo step adds its row only, and
-    // an undo or a merged step (a drag's) updates its row in place, instead
-    // of the string list rebuilding every visible row on each edit.
-    model: KeyedListModel { keyProperty: "index"; values: timeline.history.map((text, index) => ({ index: index, text: text })) }
+    // Keyed on each step's serial: a new undo step adds its row only, a
+    // merged step (a drag's) updates its row in place, and the 500-step cap
+    // dropping the oldest removes one row instead of changing every text.
+    model: KeyedListModel { keyProperty: "serial"; values: timeline.historyEntries }
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: PScrollBar {}
     onCountChanged: positionViewAtEnd()

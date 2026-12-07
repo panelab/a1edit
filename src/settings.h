@@ -14,6 +14,9 @@ class Settings : public QQmlPropertyMap {
     Q_OBJECT
     Q_PROPERTY(QString cacheDirectory READ cacheDirectory NOTIFY cacheDirectoryChanged)
     Q_PROPERTY(qint64 cacheBytes READ cacheBytes NOTIFY cacheBytesChanged)
+    // Home's recent projects as statted on a worker: path -> fileDetails
+    // ({} when the file is gone); a path not in it isn't known yet.
+    Q_PROPERTY(QVariantMap recentDetails READ recentDetails NOTIFY recentDetailsChanged)
 
 public:
     explicit Settings(const QString &file = {}, QObject *parent = nullptr);
@@ -87,6 +90,10 @@ public:
     Q_INVOKABLE static bool fileExists(const QString &path);
     // Size, dates and folder of a file, for the Metadata panel.
     Q_INVOKABLE static QVariantMap fileDetails(const QString &path);
+    QVariantMap recentDetails() const { return m_recentDetails; }
+    // Stats every recent project on a worker (an unmounted network volume
+    // blocks a stat), then recentDetailsChanged.
+    Q_INVOKABLE void refreshRecentDetails();
     static QVariantMap fileDetailsNow(const QString &path);
     // Label color presets (Preferences > Labels): the label names, colors
     // and defaults saved as a JSON file in the presets folder, listed by
@@ -146,6 +153,7 @@ signals:
     void compatibilityChecked(const QVariantList &issues, bool always, const QVariantMap &summary);
     void cacheDirectoryChanged();
     void cacheBytesChanged();
+    void recentDetailsChanged();
     void cachePruned(int removed);
     void cacheFilesDeleted(int count);
 
@@ -162,6 +170,8 @@ private:
     // over what's on disk, so two windows don't revert each other's changes.
     QSet<QString> m_changedKeys;
     qint64 m_cacheBytes = -1;
+    QVariantMap m_recentDetails;
+    int m_recentRefresh = 0; // the latest refreshRecentDetails run
     bool m_pruning = false, m_measuring = false;
     // pruneCache's work, any thread.
     static int prune(const QString &directory, const QString &mode, int maxDays, double maxGb);

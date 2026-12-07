@@ -2189,30 +2189,39 @@ bool MediaPool::renderLayered(const QString &still, const QJsonObject &spec)
     return !image.isNull() && image.save(still, "PNG");
 }
 
-QVariantMap MediaPool::importLayered(const QString &path, const QString &mode, const QVariantList &layers, int bin)
+// The heavy half of a layered import, safe on a worker: the PSD read, the
+// merges and the PNG writes. Every still with how to make it again.
+struct LayeredWrite {
+    QString error;
+    QList<QPair<QString, QJsonObject>> stills; // path, layer spec
+    QSize size;
+    QString name;
+    bool separate = false; // individual / sequence: a bin of their own
+};
+
+namespace {
+LayeredWrite writeLayered(const QString &source, const QString &mode, const QVariantList &layers, const QString &cacheFolder)
 {
-    const QString source = QFileInfo(path).absoluteFilePath();
-    if (mode == "document") {
-        if (!addNow(source, bin))
-            return {{"error", tr("%1 can't be read.").arg(QFileInfo(source).fileName())}};
-        return {{"paths", QStringList{source}}, {"bin", bin}};
-    }
+    LayeredWrite out;
     const psd::Document doc = psd::read(source);
-    if (!doc.valid)
-        return {{"error", doc.error}};
+    if (!doc.valid) {
+        out.error = doc.error;
+        return out;
+    }
     QList<int> chosen;
     for (const QVariant &value : layers)
         if (const int i = value.toInt(); i >= 0 && i < doc.layers.size() && !chosen.contains(i))
             chosen.append(i);
     std::sort(chosen.begin(), chosen.end());
-    if (chosen.isEmpty())
-        return {{"error", tr("Pick at least one layer.")}};
-
+    if (chosen.isEmpty()) {
+        out.error = MediaPool::tr("Pick at least one layer.");
+        return out;
+    }
     // The stills live in the cache folder, one folder per PSD; the project
     // keeps how to make them again.
     const QFileInfo info(source);
     const QString hash = QString::fromLatin1(QCryptographicHash::hash(source.toUtf8(), QCryptographicHash::Sha1).toHex().left(8));
-    QDir folder(Compositor::cacheDirectoryPath() + "/Layered Files/" + info.completeBaseName() + "-" + hash);
+    QDir folder(cacheFolder + "/Layered Files/" + info.completeBaseName() + "-" + hash);
     folder.mkpath(".");
     auto safe = [](QString name) {
         static const QRegularExpression bad(QStringLiteral("[/\\\\:*?\"<>|\\x00-\\x1f]"));
@@ -2226,36 +2235,80 @@ QVariantMap MediaPool::importLayered(const QString &path, const QString &mode, c
             array.append(QJsonObject{{"index", i}, {"name", doc.layers[i].name}});
         return QJsonObject{{"psd", source}, {"layers", array}};
     };
-    auto make = [&](const QString &name, const QList<int> &list) -> QString {
+    auto make = [&](const QString &name, const QList<int> &list) {
         const QString still = folder.filePath(name + ".png");
         const QImage image = psd::merge(doc, list);
-        if (image.isNull() || !image.save(still, "PNG"))
-            return {};
-        m_layered.insert(still, layerSpec(list));
-        return still;
+        if (!image.isNull() && image.save(still, "PNG"))
+            out.stills.append({still, layerSpec(list)});
     };
-
-    QStringList made;
-    int target = bin;
     if (mode == "merged") {
-        if (const QString still = make(info.completeBaseName() + " Merged", chosen); !still.isEmpty())
-            made.append(still);
+        make(info.completeBaseName() + " Merged", chosen);
     } else if (mode == "individual" || mode == "sequence") {
-        target = newBin(info.completeBaseName(), bin);
+        out.separate = true;
         QSet<QString> used;
         for (const int i : chosen) {
             QString name = safe(doc.layers[i].name);
             for (int n = 2; used.contains(name.toLower()); ++n)
                 name = safe(doc.layers[i].name) + QString(" %1").arg(n);
             used.insert(name.toLower());
-            if (const QString still = make(name, {i}); !still.isEmpty())
-                made.append(still);
+            make(name, {i});
         }
     } else {
-        return {{"error", tr("Unknown import mode %1.").arg(mode)}};
+        out.error = MediaPool::tr("Unknown import mode %1.").arg(mode);
+        return out;
     }
+    out.size = doc.size;
+    out.name = info.completeBaseName();
+    return out;
+}
+}
+
+QVariantMap MediaPool::importLayered(const QString &path, const QString &mode, const QVariantList &layers, int bin)
+{
+    const QString source = QFileInfo(path).absoluteFilePath();
+    if (mode == "document") {
+        if (!addNow(source, bin))
+            return {{"error", tr("%1 can't be read.").arg(QFileInfo(source).fileName())}};
+        return {{"paths", QStringList{source}}, {"bin", bin}};
+    }
+    return placeLayered(source, writeLayered(source, mode, layers, Compositor::cacheDirectoryPath()), bin);
+}
+
+bool MediaPool::importLayeredLater(const QString &path, const QString &mode, const QVariantList &layers, int bin)
+{
+    const QString source = QFileInfo(path).absoluteFilePath();
+    if (mode == "document") {
+        QVariantMap result = importLayered(source, mode, layers, bin);
+        result.insert("source", source);
+        emit layeredImported(result);
+        return true;
+    }
+    ++m_pending;
+    emit pendingChanged();
+    QPointer<MediaPool> self(this);
+    const QString cache = Compositor::cacheDirectoryPath();
+    ioPool()->start([self, source, mode, layers, bin, cache] {
+        const LayeredWrite written = writeLayered(source, mode, layers, cache);
+        QMetaObject::invokeMethod(qApp, [self, source, written, bin] {
+            if (!self)
+                return;
+            --self->m_pending;
+            emit self->pendingChanged();
+            emit self->layeredImported(self->placeLayered(source, written, bin));
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+QVariantMap MediaPool::placeLayered(const QString &source, const LayeredWrite &written, int bin)
+{
+    if (!written.error.isEmpty())
+        return {{"error", written.error}, {"source", source}};
+    const QFileInfo info(source);
+    const int target = written.separate ? newBin(info.completeBaseName(), bin) : bin;
     QStringList imported;
-    for (const QString &still : made) {
+    for (const auto &[still, spec] : written.stills) {
+        m_layered.insert(still, spec);
         // A layer brought in again replaces its earlier still.
         if (rowOf(still) >= 0) {
             reprobe(still);
@@ -2266,11 +2319,11 @@ QVariantMap MediaPool::importLayered(const QString &path, const QString &mode, c
         }
     }
     if (imported.isEmpty())
-        return {{"error", tr("The layers of %1 can't be written to the cache folder.").arg(info.fileName())}};
+        return {{"error", tr("The layers of %1 can't be written to the cache folder.").arg(info.fileName())}, {"source", source}};
     emit organizationChanged();
     emit edited();
-    return {{"paths", imported}, {"bin", target}, {"width", doc.size.width()}, {"height", doc.size.height()},
-            {"name", info.completeBaseName()}};
+    return {{"paths", imported}, {"bin", target}, {"width", written.size.width()}, {"height", written.size.height()},
+            {"name", written.name}, {"source", source}};
 }
 
 QString MediaPool::imageSequenceOf(const QString &file)

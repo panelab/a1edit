@@ -4,8 +4,10 @@
 #include "project.h"
 #include "settings.h"
 #include "timeline.h"
+#include "parallel.h"
 
 #include <QCoreApplication>
+#include <QPointer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -266,6 +268,7 @@ void Production::refresh()
 {
     if (!active())
         return;
+    m_mediaListed.clear(); // read again on the next expand
     const QString current = QFileInfo(m_project->path()).absoluteFilePath();
     QVariantList list;
     for (const QFileInfo &file : QDir(m_folder).entryInfoList({"*.a1edit"}, QDir::Files, QDir::Name)) {
@@ -405,6 +408,32 @@ QVariantList Production::mediaOf(const QString &projectPath) const
         list.append(QVariantMap{{"path", path}, {"name", QFileInfo(path).fileName()}, {"online", QFileInfo::exists(path)}});
     }
     return list;
+}
+
+QVariant Production::mediaListed(const QString &projectPath)
+{
+    if (const auto it = m_mediaListed.constFind(projectPath); it != m_mediaListed.constEnd())
+        return *it;
+    if (!m_mediaReading.contains(projectPath)) {
+        m_mediaReading.insert(projectPath);
+        QPointer<Production> self(this);
+        ioPool()->start([self, projectPath] {
+            QVariantList list;
+            for (const QJsonValue v : readJson(projectPath).value("media").toArray()) {
+                const QString path = v.toObject().value("path").toString();
+                list.append(QVariantMap{{"path", path}, {"name", QFileInfo(path).fileName()}, {"online", QFileInfo::exists(path)}});
+            }
+            QMetaObject::invokeMethod(qApp, [self, projectPath, list] {
+                if (!self)
+                    return;
+                self->m_mediaReading.remove(projectPath);
+                self->m_mediaListed.insert(projectPath, list);
+                ++self->m_mediaRevision;
+                emit self->mediaRead();
+            }, Qt::QueuedConnection);
+        });
+    }
+    return {};
 }
 
 QVariantList Production::search(const QString &needle, int limit) const
