@@ -1,3 +1,4 @@
+#include <QJSValue>
 #include "imageedit.h"
 #include <atomic>
 
@@ -707,10 +708,20 @@ void Editor::finish()
     }
 }
 
+// A value from QML: arrays and objects written in JavaScript arrive as a
+// QJSValue inside the QVariant, which QJsonValue::fromVariant() turns into
+// null (so set("crop", [x, y, w, h]) removed the crop instead).
+static QJsonValue jsonOf(const QVariant &value)
+{
+    if (value.metaType() == QMetaType::fromType<QJSValue>())
+        return QJsonValue::fromVariant(value.value<QJSValue>().toVariant(QJSValue::ConvertJSObjects));
+    return QJsonValue::fromVariant(value);
+}
+
 void Editor::set(const QString &key, const QVariant &value, const QString &undoText)
 {
     QJsonObject next = m_recipe;
-    const QJsonValue v = QJsonValue::fromVariant(value);
+    const QJsonValue v = jsonOf(value);
     if (v.isNull() || v.isUndefined())
         next.remove(key);
     else
@@ -722,7 +733,7 @@ void Editor::setValues(const QVariantMap &values, const QString &undoText)
 {
     QJsonObject next = m_recipe;
     for (auto it = values.begin(); it != values.end(); ++it) {
-        const QJsonValue v = QJsonValue::fromVariant(it.value());
+        const QJsonValue v = jsonOf(it.value());
         if (v.isNull() || v.isUndefined())
             next.remove(it.key());
         else
