@@ -1,4 +1,6 @@
 #include "motiontools.h"
+#include <QCoreApplication>
+#include <QDateTime>
 
 #include "apppaths.h"
 #include "behaviors.h"
@@ -618,18 +620,25 @@ bool MotionTools::runTrack(int id, double frame, int step,
         const QImage first = decoder.isOpen() ? decoder.frameAt(qint64(times[0] * usPerFrame), size) : QImage();
         if (!first.isNull()) {
             const Pictures next = [&](int i) { return decoder.frameAt(qint64(times[i + 1] * usPerFrame), size); };
-            const Progress progress = [self, cancel](double value) {
-                QMetaObject::invokeMethod(self, [self, value] {
-                    if (self) {
-                        self->m_trackProgress = value;
-                        emit self->trackingChanged();
-                    }
-                }, Qt::QueuedConnection);
+            // Progress about ten times a second (each tracked frame posted an
+            // update that re-ran every binding on the tracking state).
+            auto lastPost = std::make_shared<qint64>(0);
+            const Progress progress = [self, cancel, lastPost](double value) {
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                if (now - *lastPost >= 100 || value >= 1) {
+                    *lastPost = now;
+                    QMetaObject::invokeMethod(qApp, [self, value] {
+                        if (self) {
+                            self->m_trackProgress = value;
+                            emit self->trackingChanged();
+                        }
+                    }, Qt::QueuedConnection);
+                }
                 return !cancel->load();
             };
             result = work(first, next, int(times.size()) - 1, progress);
         }
-        QMetaObject::invokeMethod(self, [self, frames, result, done] {
+        QMetaObject::invokeMethod(qApp, [self, frames, result, done] {
             if (!self)
                 return;
             self->m_tracking = false;

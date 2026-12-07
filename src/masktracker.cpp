@@ -75,9 +75,20 @@ Patch sample(const Gray &g, const Mask &m)
 // scaled and turned: the mean-removed squared difference.
 double cost(const Gray &g, const Patch &patch, double cx, double cy, double scale, double turn)
 {
-    const double c = std::cos(turn) * scale, s = std::sin(turn) * scale;
+    // The rotation's terms remembered while it stays (the search tries many
+    // positions per angle), and one sample buffer per thread reused (a new
+    // vector, and a cos and sin, per evaluation before).
+    thread_local double lastTurn = 0, lastScale = 1, lastC = 1, lastS = 0;
+    if (turn != lastTurn || scale != lastScale) {
+        lastTurn = turn;
+        lastScale = scale;
+        lastC = std::cos(turn) * scale;
+        lastS = std::sin(turn) * scale;
+    }
+    const double c = lastC, s = lastS;
     const size_t n = patch.values.size();
-    std::vector<float> values(n);
+    thread_local std::vector<float> values;
+    values.resize(n);
     double mean = 0;
     for (size_t k = 0; k < n; ++k) {
         values[k] = g.at(cx + c * patch.dx[k] - s * patch.dy[k], cy + s * patch.dx[k] + c * patch.dy[k]);

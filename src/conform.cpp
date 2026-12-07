@@ -112,7 +112,49 @@ QString fileFor(const QString &path, int rate)
          + QString::number(rate) + ".cfa";
 }
 
+static QString readyNow(const QString &path, int rate);
+
+// ready()'s answers, kept two seconds per file, rate and options; a conform
+// just made forgets them.
+struct Known { QString file; qint64 at = 0; };
+static QMutex knownMutex;
+static QHash<QString, Known> known;
+
+static void forgetReady()
+{
+    QMutexLocker lock(&knownMutex);
+    known.clear();
+}
+
 QString ready(const QString &path, int rate)
+{
+    // Asked by every audio decoder made: a hash, a folder stat, an open and
+    // a read of the header each time.
+    // The original's own size and time are part of the key (one stat): a
+    // changed original is conformed again at once, not after the cache ages.
+    const QFileInfo original(path);
+    QString key;
+    {
+        QMutexLocker lock(&mutex);
+        key = path + QLatin1Char('|') + QString::number(rate) + QLatin1Char('|') + (nextTo ? QStringLiteral("next") : folder)
+              + QLatin1Char('|') + QString::number(original.size()) + QLatin1Char('|')
+              + QString::number(original.lastModified().toMSecsSinceEpoch());
+    }
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    {
+        QMutexLocker lock(&knownMutex);
+        if (const auto it = known.constFind(key); it != known.constEnd() && now - it->at < 2000)
+            return it->file;
+    }
+    const QString file = readyNow(path, rate);
+    QMutexLocker lock(&knownMutex);
+    if (known.size() > 512)
+        known.clear();
+    known.insert(key, {file, now});
+    return file;
+}
+
+static QString readyNow(const QString &path, int rate)
 {
     const QString file = fileFor(path, rate);
     if (file.isEmpty())
@@ -166,7 +208,8 @@ bool make(const QString &path, int rate, const QString &out)
             break;
         quint64 mask = codec->ch_layout.order == AV_CHANNEL_ORDER_NATIVE ? codec->ch_layout.u.mask : 0;
         const QByteArray mark = stamp(QFileInfo(path));
-        file.write(header(channels, rate, mask, mark, 0));
+        if (file.write(header(channels, rate, mask, mark, 0)) <= 0)
+            break;
 
         qint64 written = 0;    // frames written
         qint64 skip = 0;       // frames to drop (audio before the media's start)
@@ -214,7 +257,9 @@ bool make(const QString &path, int rate, const QString &out)
                     const qint64 offset = av_rescale(us, rate, 1'000'000);
                     if (offset > 0) {
                         const std::vector<float> silence(size_t(offset) * size_t(channels), 0.f);
-                        file.write(reinterpret_cast<const char *>(silence.data()), qint64(silence.size()) * 4);
+                        const qint64 bytes = qint64(silence.size()) * 4;
+                        if (file.write(reinterpret_cast<const char *>(silence.data()), bytes) != bytes)
+                            failed = true;
                         written += offset;
                     } else {
                         skip = -offset;
@@ -237,9 +282,9 @@ bool make(const QString &path, int rate, const QString &out)
             if (result == AVERROR_EOF)
                 break;
             if (result != AVERROR(EAGAIN) || inputDone) {
-                if (inputDone)
-                    break;
-                continue;
+                // A real decoder error (not "send more") ends it: retrying
+                // without feeding another packet spun forever.
+                break;
             }
             if (av_read_frame(format, packet) < 0) {
                 avcodec_send_packet(codec, nullptr);
@@ -256,9 +301,14 @@ bool make(const QString &path, int rate, const QString &out)
         const qint64 dataBytes = written * channels * 4;
         if (failed || dataBytes <= 0 || dataBytes > 0xFFFFFF00LL)
             break;
-        file.seek(0);
-        file.write(header(channels, rate, mask, mark, quint32(dataBytes)));
+        // The header with the real size, everything flushed, before it's
+        // taken as ready (a full disk lost the tail and kept the header).
+        const QByteArray finalHeader = header(channels, rate, mask, mark, quint32(dataBytes));
+        if (!file.seek(0) || file.write(finalHeader) != finalHeader.size() || !file.flush())
+            break;
         file.close();
+        if (file.error() != QFileDevice::NoError || file.size() < dataBytes)
+            break;
         QFile::remove(out);
         ok = file.rename(out);
     } while (false);
@@ -271,6 +321,8 @@ bool make(const QString &path, int rate, const QString &out)
     if (codec)
         avcodec_free_context(&codec);
     avformat_close_input(&format);
+    if (ok)
+        forgetReady();
     return ok;
 }
 

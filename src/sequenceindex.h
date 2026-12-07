@@ -38,6 +38,7 @@ struct Row {
     // Timecode text, filled once per row by withText() (the costly part).
     QString startText, endText, durationText, sourceInText;
     QString status() const { return offline ? QStringLiteral("offline") : disabled ? QStringLiteral("disabled") : QStringLiteral("enabled"); }
+    bool operator==(const Row &) const = default;
 };
 
 struct Query {
@@ -115,6 +116,7 @@ signals:
 private:
     QPointer<Timeline> m_timeline;
     mutable QVector<seqindex::Row> m_rows; // text filled in as rows are shown
+    QHash<int, int> m_rowOfId; // row id -> index, made in refresh()
     seqindex::Query m_query;
     int m_total = 0, m_flash = 0, m_offline = 0;
 };

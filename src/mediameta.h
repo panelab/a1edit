@@ -110,4 +110,5 @@ private:
     QHash<QString, QStringList> m_channelNames;
     QHash<QString, QVector<mediameta::XmpMarker>> m_writtenMarkers;
     int m_revision = 0;
+    QHash<QString, QPair<QString, QVariantMap>> m_xmpCache; // xmp(): path -> {what it was read from, result}
 };

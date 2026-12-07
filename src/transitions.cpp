@@ -1,4 +1,6 @@
 #include "transitions.h"
+#include "parallel.h"
+#include <QFileInfo>
 
 #include <QRandomGenerator>
 
@@ -657,15 +659,20 @@ QImage gradientImage(const QString &path)
     static QHash<QString, QImage> cache;
     if (path.isEmpty())
         return {};
+    // By path and modification time: a replaced gradient file shows, and a
+    // file that didn't exist (or failed to load) is looked at again once it
+    // changes.
+    const QFileInfo info(path);
+    const QString key = path + QLatin1Char('|') + QString::number(info.exists() ? info.lastModified().toMSecsSinceEpoch() : -1);
     QMutexLocker lock(&mutex);
-    auto it = cache.find(path);
+    auto it = cache.find(key);
     if (it == cache.end()) {
         QImage image(path);
         if (!image.isNull())
             image = image.convertToFormat(QImage::Format_Grayscale8).convertToFormat(QImage::Format_RGBA8888);
         if (cache.size() > 16)
             cache.clear();
-        it = cache.insert(path, image);
+        it = cache.insert(key, image);
     }
     return *it;
 }
@@ -1491,20 +1498,32 @@ QImage render(const QImage &from, const QImage &to, const Params &params, QSizeF
     const QSize size = from.size();
     const QImage a = from.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     const QImage b = to.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    const QImage g = params.gradient.isNull() ? QImage() : params.gradient.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    // The gradient picture converted once per picture (every frame of the
+    // transition converted it again).
+    thread_local qint64 gradientKey = 0;
+    thread_local QImage gradientConverted;
+    if (!params.gradient.isNull() && params.gradient.cacheKey() != gradientKey) {
+        gradientKey = params.gradient.cacheKey();
+        gradientConverted = params.gradient.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    }
+    const QImage g = params.gradient.isNull() ? QImage() : gradientConverted;
     const Packed packed = pack(params, sequence, QSizeF(size));
     const Shader shader(packed, a, b, g);
     QImage out(size, QImage::Format_ARGB32_Premultiplied);
-    QVector<int> rows(size.height());
-    std::iota(rows.begin(), rows.end(), 0);
     const float w = float(size.width()), h = float(size.height());
-    QtConcurrent::blockingMap(rows, [&](int y) {
-        QRgb *line = reinterpret_cast<QRgb *>(out.scanLine(y));
-        for (int x = 0; x < size.width(); ++x) {
-            vec4 c = shader.main(vec2((x + 0.5f) / w, (y + 0.5f) / h));
-            const float alpha = clamp(c.w, 0.0f, 1.0f);
-            auto channel = [&](float v) { return int(std::lround(clamp(std::min(v, alpha), 0.0f, 1.0f) * 255)); };
-            line[x] = qRgba(channel(c.x), channel(c.y), channel(c.z), int(std::lround(alpha * 255)));
+    uchar *const bits = out.bits();
+    const qsizetype stride = out.bytesPerLine();
+    // Bands of rows on the pixel pool (one task per row over a fresh index
+    // list before), rounding by adding a half (lround is a call per channel).
+    parallelFor(size.height(), qint64(size.width()) * size.height() * 4, [&](int first, int last) {
+        for (int y = first; y < last; ++y) {
+            QRgb *line = reinterpret_cast<QRgb *>(bits + y * stride);
+            for (int x = 0; x < size.width(); ++x) {
+                vec4 c = shader.main(vec2((x + 0.5f) / w, (y + 0.5f) / h));
+                const float alpha = clamp(c.w, 0.0f, 1.0f);
+                auto channel = [&](float v) { return int(clamp(std::min(v, alpha), 0.0f, 1.0f) * 255 + 0.5f); };
+                line[x] = qRgba(channel(c.x), channel(c.y), channel(c.z), int(alpha * 255 + 0.5f));
+            }
         }
     });
     return out;

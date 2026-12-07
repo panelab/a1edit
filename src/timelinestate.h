@@ -403,6 +403,7 @@ struct TimelineState {
     const CaptionStyle *findCaptionStyle(int id) const;
     void ensureCaptionTrack();
     int addCaption(qint64 start, qint64 duration, const QString &text);
+    void placeCaption(int id, qint64 start, qint64 duration, const QString &text);
     bool setCaption(int id, qint64 start, qint64 duration, const QString &text);
     bool removeCaption(int id);
     const Caption *captionAt(qint64 frame) const;
@@ -496,6 +497,9 @@ struct TimelineState {
     Clip *find(int id);
     const Clip *find(int id) const;
     QList<int> withLinked(const QList<int> &ids) const;
+    // A find() to call `lookups` times: indexes the clips first when that's
+    // many (it points into `clips`, so only until they change).
+    std::function<const Clip *(int)> finder(qsizetype lookups) const;
     QVector<int> clipsOnTrack(int track) const;
     const Clip *clipAt(int track, qint64 frame) const;
     const Clip *adjacentBefore(const Clip &clip) const;
@@ -520,7 +524,12 @@ struct TimelineState {
     void openGap(qint64 at, qint64 length, const QSet<int> &receivers = {});
     // Markers from `from` on move by `delta` (Ripple Sequence Markers);
     // a removal (delta < 0) drops those in the removed span.
-    void rippleMarkers(qint64 from, qint64 delta);
+    void rippleMarkers(qint64 from, qint64 delta); // and rippleTime()
+    void rippleTime(qint64 from, qint64 delta);
+    // A clip now cut from another file whose frame 0 lies `delta` source frames
+    // later (in -= delta): its keys, clip markers and frame hold, kept in the
+    // old file's frames, move with it so they stay on the same pictures.
+    static void moveSourceTime(Clip &clip, double delta);
     // A cut whose two sides play on from each other: same media, speed
     // and direction, source time continuing and no transition between.
     bool isThroughEdit(const Clip &left, const Clip &right) const;
@@ -548,6 +557,8 @@ struct TimelineState {
     // Adjustment Layer ("adjustment").
     QList<int> placeSynthetic(const QString &kind, qint64 at, int videoTrack, int audioTrack, qint64 length,
                               const QVariantMap &item = {});
+    // How far `id` can slide: [*low, *high]; false when it can't at all.
+    bool slideLimits(int id, qint64 *low, qint64 *high) const;
     bool slide(int id, qint64 delta);
     bool rateStretch(int id, bool head, qint64 delta);
     bool setLevel(const QList<int> &ids, double db, bool relative);
@@ -610,6 +621,36 @@ struct TimelineState {
     void sanitize();
 
     bool operator==(const TimelineState &) const = default;
+
+private:
+    // id -> row for find() on a state being edited (GUI thread): edits look
+    // clips up by id many times over, and a scan per lookup made a drag of
+    // a large selection O(selected x clips). Keyed on the clip array it was
+    // built for and checked on every hit, so any change to `clips` (which is
+    // edited directly everywhere) can only make it miss, never lie. Not part
+    // of the state: it never compares unequal.
+    struct RowIndex {
+        const Clip *data = nullptr;
+        qsizetype size = -1;
+        QHash<int, int> rows;
+        int scans = 0; // lookups by scan since the array last changed
+        bool operator==(const RowIndex &) const { return true; }
+        // Copies start empty: states kept for undo mustn't each hold one.
+        RowIndex() = default;
+        RowIndex(const RowIndex &) {}
+        RowIndex &operator=(const RowIndex &other)
+        {
+            if (this != &other) {
+                data = nullptr;
+                size = -1;
+                rows.clear();
+                scans = 0;
+            }
+            return *this;
+        }
+    };
+    RowIndex m_rowIndex;
+    int rowOf(int id);
 };
 
 // Clips that sit inside other sequences need those sequences to render; the

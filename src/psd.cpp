@@ -631,8 +631,17 @@ void blendColor(Mode mode, const float b[3], const float s[3], float out[3])
 // result = (1 - as) * backdrop + as * ((1 - ab) * source + ab * B(backdrop, source)).
 void blendLayer(QImage &canvas, const Layer &layer)
 {
-    const QImage source = layer.image.convertToFormat(QImage::Format_RGBA64);
     const Mode mode = modeOf(layer.blendMode);
+    // Normal (most layers): plain source-over at the layer's opacity, which
+    // QPainter does in 16 bits on the premultiplied canvas (per-pixel float
+    // divides and a mode switch before).
+    if (mode == Mode::Normal) {
+        QPainter painter(&canvas);
+        painter.setOpacity(layer.opacity / 255.0);
+        painter.drawImage(layer.rect.topLeft(), layer.image.convertToFormat(QImage::Format_RGBA64_Premultiplied));
+        return;
+    }
+    const QImage source = layer.image.convertToFormat(QImage::Format_RGBA64);
     const QRect area = layer.rect.intersected(canvas.rect());
     const float opacity = layer.opacity / 255.0f;
     quint32 seed = 0x9e3779b9u;

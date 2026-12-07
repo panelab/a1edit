@@ -1,4 +1,6 @@
 #pragma once
+#include <memory>
+#include <atomic>
 
 #include <QObject>
 #include <QProcess>
@@ -53,4 +55,6 @@ private:
     double m_progress = 0;
     qint64 m_durationUs = 0;
     QProcess m_process;
+    std::shared_ptr<std::atomic<bool>> m_copyCancel; // the running copy's
+    static bool sameEnds(const QString &a, const QString &b); // first and last MB equal
 };

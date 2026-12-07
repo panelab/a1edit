@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMap>
+#include <QHash>
 #include <QString>
 #include <QStringList>
 
@@ -40,6 +41,9 @@ std::shared_ptr<const Run> scan(const QString &pattern);
 // Folder import with Image Sequence on: each run of two or more numbered
 // stills becomes its pattern, everything else passes through, in order.
 QStringList group(const QStringList &files);
+// patternFor() of each of `files` (empty for a still alone), with each
+// folder listed once.
+QHash<QString, QString> patternsFor(const QStringList &files);
 // The rate a sequence was probed at, which frame numbers count in.
 void rememberRate(const QString &pattern, int num, int den);
 double rate(const QString &pattern, double fallback);

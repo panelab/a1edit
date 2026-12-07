@@ -1,4 +1,6 @@
 #include "videodecoder.h"
+#include <array>
+#include <atomic>
 
 #include <QElapsedTimer>
 #include "mediainfo.h"
@@ -112,6 +114,7 @@ VideoDecoder::VideoDecoder(const QString &path, bool hardware)
 
 VideoDecoder::~VideoDecoder()
 {
+    dropBehind();
     closeCodec();
     sws_freeContext(m_sws);
     sws_freeContext(m_normalizeSws);
@@ -360,7 +363,10 @@ bool VideoDecoder::position(qint64 us)
             m_hasNext = true;
             m_nextUs = at;
         }
-        if (m_nextUs <= us) {
+        // Containers that store times in milliseconds (MKV, WebM, FLV) put
+        // 29.97 fps frames up to half a millisecond after the requested
+        // frame time: a small tolerance keeps them from showing a frame late.
+        if (m_nextUs <= us + qMin<qint64>(1000, qMax<qint64>(0, m_framePeriodUs / 4))) {
             if (m_refill && m_hasCur && m_codec->skip_frame == AVDISCARD_DEFAULT)
                 keepBehind(m_curUs, m_nextUs);
             av_frame_unref(m_cur);
@@ -390,16 +396,38 @@ bool VideoDecoder::position(qint64 us)
 
 VideoDecoder *VideoDecoder::sequenceStill(qint64 us)
 {
-    const QString file = m_sequence->fileFor(qint64(std::floor(qMax<qint64>(0, us) * m_sequenceFps / 1e6 + 1e-3)));
+    const qint64 index = qint64(std::floor(qMax<qint64>(0, us) * m_sequenceFps / 1e6 + 1e-3));
+    const QString file = m_sequence->fileFor(index);
     if (file.isEmpty())
         return nullptr;
     if (file != m_sequenceFile || !m_sequenceStill) {
-        auto still = std::make_unique<VideoDecoder>(file, false);
+        std::unique_ptr<VideoDecoder> still;
+        if (m_sequenceNext.valid() && m_sequenceNextFile == file) {
+            still = m_sequenceNext.get().decoder; // usually ready by now
+            m_sequenceNextFile.clear();
+        }
+        if (!still)
+            still = std::make_unique<VideoDecoder>(file, false);
         // A still that won't decode keeps the frame before it on screen.
         if (!still->isOpen() && m_sequenceStill)
             return m_sequenceStill.get();
         m_sequenceStill = std::move(still);
         m_sequenceFile = file;
+    }
+    // Start on the next still once the last prefetch is done (a future in
+    // flight is never replaced: dropping it would wait for it here).
+    const qint64 step = index >= m_sequenceIndex ? 1 : -1;
+    m_sequenceIndex = index;
+    const QString next = index + step >= 0 ? m_sequence->fileFor(index + step) : QString();
+    const bool idle = !m_sequenceNext.valid() || m_sequenceNext.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    if (!next.isEmpty() && next != m_sequenceFile && next != m_sequenceNextFile && idle) {
+        m_sequenceNextFile = next;
+        m_sequenceNext = std::async(std::launch::async, [next] {
+            PrefetchedStill fetched{next, std::make_unique<VideoDecoder>(next, false)};
+            if (fetched.decoder->isOpen())
+                fetched.decoder->frame(0);
+            return fetched;
+        });
     }
     return m_sequenceStill.get();
 }
@@ -576,6 +604,20 @@ VideoFramePtr VideoDecoder::frame(qint64 us)
     return m_frame;
 }
 
+namespace {
+// Every decoder's scrub cache together: one decoder may keep up to 384 MB,
+// all of them up to 1 GB (N clips each filling 384 MB grew without bound).
+std::atomic<qint64> g_scrubBytes{0};
+constexpr qint64 kScrubBudgetAll = 1024ll << 20;
+}
+
+void VideoDecoder::dropBehind()
+{
+    g_scrubBytes -= m_backBytes;
+    m_back.clear();
+    m_backBytes = 0;
+}
+
 void VideoDecoder::keepBehind(qint64 from, qint64 until)
 {
     constexpr qint64 kBudget = 384ll << 20;
@@ -587,13 +629,15 @@ void VideoDecoder::keepBehind(qint64 from, qint64 until)
     const qint64 bytes = qint64(frame->width) * frame->height * (frame->format == VideoFrame::RGBA ? 4 : frame->deep() ? 3 : 2) * 3 / 4;
     m_back.emplace(from, Cached{frame, until, bytes});
     m_backBytes += bytes;
+    g_scrubBytes += bytes;
     // Keep the frames nearest the one just decoded: drop from whichever end
-    // lies farther from it.
-    while (m_backBytes > kBudget && m_back.size() > 1) {
+    // lies farther from it, past this decoder's budget or everyone's.
+    while ((m_backBytes > kBudget || g_scrubBytes.load() > kScrubBudgetAll) && m_back.size() > 1) {
         auto first = m_back.begin();
         auto last = std::prev(m_back.end());
         auto drop = (from - first->first) >= (last->first - from) ? first : last;
         m_backBytes -= drop->second.bytes;
+        g_scrubBytes -= drop->second.bytes;
         m_back.erase(drop);
     }
 }
@@ -636,7 +680,8 @@ VideoFramePtr VideoDecoder::normalize()
         result->colorspace = src->height >= 720 ? 709 : 601;
     }
     const AVPixelFormat format = AVPixelFormat(src->format);
-    result->fullRange = src->color_range == AVCOL_RANGE_JPEG || format == AV_PIX_FMT_YUVJ420P;
+    result->fullRange = src->color_range == AVCOL_RANGE_JPEG || format == AV_PIX_FMT_YUVJ420P || format == AV_PIX_FMT_YUVJ422P
+                        || format == AV_PIX_FMT_YUVJ444P || format == AV_PIX_FMT_YUVJ440P || format == AV_PIX_FMT_YUVJ411P;
     // The frame's own tag, or the stream's where a decoder leaves the frame
     // untagged (some builds' ProRes decoder does), so HDR isn't read as SDR.
     AVColorTransferCharacteristic trc = src->color_trc;
@@ -710,6 +755,15 @@ VideoFramePtr VideoDecoder::normalize()
                                           target, SWS_BILINEAR, nullptr, nullptr, nullptr);
     if (!m_normalizeSws)
         return nullptr;
+    // The file's matrix and range: YUV to YUV keeps the range it came in
+    // (a full-range yuvj422p stays full, as `fullRange` says), YUV to RGBA
+    // decodes with the right matrix and range.
+    if (!(descriptor && (descriptor->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL)))) {
+        const int *coefficients = sws_getCoefficients(result->colorspace == 601 ? SWS_CS_ITU601 : result->colorspace == 2020 ? SWS_CS_BT2020
+                                                                                                                            : SWS_CS_ITU709);
+        const int range = result->fullRange ? 1 : 0;
+        sws_setColorspaceDetails(m_normalizeSws, coefficients, range, coefficients, rgba ? 1 : range, 0, 1 << 16, 1 << 16);
+    }
     AVFrame *out = av_frame_alloc();
     if (!out)
         return nullptr;
@@ -724,26 +778,46 @@ VideoFramePtr VideoDecoder::normalize()
     if (rgba && !m_alphaMode.isEmpty() && (descriptor->flags & AV_PIX_FMT_FLAG_ALPHA)) {
         // Interpret Footage > Alpha Channel: opaque, inverted, or colors
         // that were stored multiplied by alpha, divided back out.
+        // The mode chosen once, rows side by side, and premultiplied colors
+        // divided out by a table (an integer divide per channel before).
         const int mode = m_alphaMode == "ignore" ? 0 : m_alphaMode == "invert" ? 1 : 2;
-        for (int y = 0; y < out->height; ++y) {
-            uint8_t *row = out->data[0] + size_t(y) * size_t(out->linesize[0]);
-            for (int x = 0; x < out->width; ++x) {
-                uint8_t *px = row + x * 4;
+        static const std::array<uint8_t, 256 * 256> unpremultiply = [] {
+            std::array<uint8_t, 256 * 256> table{};
+            for (int a = 1; a < 256; ++a)
+                for (int c = 0; c < 256; ++c)
+                    table[size_t(a) * 256 + c] = uint8_t(std::min(255, (c * 255 + a / 2) / a));
+            return table;
+        }();
+        uint8_t *const base = out->data[0];
+        const size_t stride = size_t(out->linesize[0]);
+        const int width = out->width;
+        parallelFor(out->height, qint64(width) * out->height, [&](int first, int last) {
+            for (int y = first; y < last; ++y) {
+                uint8_t *px = base + size_t(y) * stride;
                 if (mode == 0) {
-                    px[3] = 255;
+                    for (int x = 0; x < width; ++x, px += 4)
+                        px[3] = 255;
                 } else if (mode == 1) {
-                    px[3] = uint8_t(255 - px[3]);
-                } else if (px[3] > 0 && px[3] < 255) {
-                    for (int c = 0; c < 3; ++c)
-                        px[c] = uint8_t(std::min(255, (px[c] * 255 + px[3] / 2) / px[3]));
+                    for (int x = 0; x < width; ++x, px += 4)
+                        px[3] = uint8_t(255 - px[3]);
+                } else {
+                    for (int x = 0; x < width; ++x, px += 4)
+                        if (px[3] > 0 && px[3] < 255) {
+                            const uint8_t *row = unpremultiply.data() + size_t(px[3]) * 256;
+                            px[0] = row[px[0]];
+                            px[1] = row[px[1]];
+                            px[2] = row[px[2]];
+                        }
                 }
             }
-        }
+        });
     }
     result->format = rgba ? VideoFrame::RGBA : target == AV_PIX_FMT_YUV420P ? VideoFrame::YUV420P : VideoFrame::YUV420P16;
     result->bits = target == AV_PIX_FMT_YUV420P12LE ? 12 : target == AV_PIX_FMT_YUV420P10LE ? 10 : 8;
     result->fullRange = rgba ? true : result->fullRange;
-    if (rgba)
+    // RGB stills aren't guessed to be camera log (the auto detection reads
+    // video files), but their HDR tags and a Source Settings override stand.
+    if (rgba && m_logOverride < 0 && trc != AVCOL_TRC_SMPTE2084 && trc != AVCOL_TRC_ARIB_STD_B67)
         result->transfer = VideoFrame::Sdr;
     result->frame = shared(out);
     return result;
@@ -1053,8 +1127,13 @@ QImage VideoFrame::convertImage(QSize maxSize, const hdr::ToneMap &map, bool sig
     // precision, then down to 8 bits after it.
     const bool toneMap = !signal && transfer != Sdr && format != RGBA;
     const bool deepOut = toneMap || signal;
-    SwsContext *sws = sws_getContext(width, height, source, scaled.width(), scaled.height(),
-                                     deepOut ? AV_PIX_FMT_RGBA64LE : AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+    // One scaler per thread, reused while the sizes and formats stay
+    // (making one builds its filter tables, about a millisecond, per frame).
+    struct SwsFree { void operator()(SwsContext *c) const { sws_freeContext(c); } };
+    thread_local std::unique_ptr<SwsContext, SwsFree> cached;
+    SwsContext *sws = sws_getCachedContext(cached.release(), width, height, source, scaled.width(), scaled.height(),
+                                           deepOut ? AV_PIX_FMT_RGBA64LE : AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+    cached.reset(sws);
     if (!sws)
         return {};
     if (format != RGBA) {
@@ -1064,22 +1143,29 @@ QImage VideoFrame::convertImage(QSize maxSize, const hdr::ToneMap &map, bool sig
     QImage image(scaled, deepOut ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
     uint8_t *planes[4] = {image.bits(), nullptr, nullptr, nullptr};
     int strides[4] = {int(image.bytesPerLine()), 0, 0, 0};
-    sws_scale(sws, frame->data, frame->linesize, 0, height, planes, strides);
-    sws_freeContext(sws);
+    if (image.isNull() || sws_scale(sws, frame->data, frame->linesize, 0, height, planes, strides) <= 0)
+        return {};
     if (toneMap) {
+        // Rows side by side: several pow/exp per pixel made a 4K frame
+        // tens of milliseconds on one core.
         QImage sdr(image.size(), QImage::Format_RGBA8888);
-        for (int y = 0; y < image.height(); ++y) {
-            const quint16 *in = reinterpret_cast<const quint16 *>(image.constScanLine(y));
-            uchar *out = sdr.scanLine(y);
-            for (int x = 0; x < image.width(); ++x, in += 4, out += 4) {
-                float rgb[3] = {in[0] / 65535.0f, in[1] / 65535.0f, in[2] / 65535.0f};
-                hdr::toSdr(rgb, transfer, map);
-                out[0] = uchar(std::lround(rgb[0] * 255));
-                out[1] = uchar(std::lround(rgb[1] * 255));
-                out[2] = uchar(std::lround(rgb[2] * 255));
-                out[3] = 255;
+        const QImage &deep = image;
+        uchar *const outBase = sdr.bits(); // detached once, here, not per row on many threads
+        const qsizetype outStride = sdr.bytesPerLine();
+        parallelFor(image.height(), qint64(image.width()) * image.height(), [&](int from, int to) {
+            for (int y = from; y < to; ++y) {
+                const quint16 *in = reinterpret_cast<const quint16 *>(deep.constScanLine(y));
+                uchar *out = outBase + y * outStride;
+                for (int x = 0; x < deep.width(); ++x, in += 4, out += 4) {
+                    float rgb[3] = {in[0] / 65535.0f, in[1] / 65535.0f, in[2] / 65535.0f};
+                    hdr::toSdr(rgb, transfer, map);
+                    out[0] = uchar(std::lround(rgb[0] * 255));
+                    out[1] = uchar(std::lround(rgb[1] * 255));
+                    out[2] = uchar(std::lround(rgb[2] * 255));
+                    out[3] = 255;
+                }
             }
-        }
+        });
         image = sdr;
     }
     if (rotation)
@@ -1121,6 +1207,31 @@ QImage VideoDecoder::convert(const AVFrame *frame, qint64 us, QSize maxSize)
                                  scaled.height(), outFormat, SWS_BILINEAR, nullptr, nullptr, nullptr);
     if (!m_sws)
         return m_image;
+    // The file's own matrix and range (swscale assumes BT.601, limited):
+    // HD Rec. 709 and full-range sources look as they do elsewhere.
+    if (const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(AVPixelFormat(frame->format));
+        d && !(d->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL))) {
+        const AVPixelFormat f = AVPixelFormat(frame->format);
+        const bool full = frame->color_range == AVCOL_RANGE_JPEG || f == AV_PIX_FMT_YUVJ420P || f == AV_PIX_FMT_YUVJ422P
+                          || f == AV_PIX_FMT_YUVJ444P || f == AV_PIX_FMT_YUVJ440P || f == AV_PIX_FMT_YUVJ411P;
+        int space = SWS_CS_ITU709;
+        switch (frame->colorspace) {
+        case AVCOL_SPC_BT470BG:
+        case AVCOL_SPC_SMPTE170M:
+            space = SWS_CS_ITU601;
+            break;
+        case AVCOL_SPC_BT2020_NCL:
+        case AVCOL_SPC_BT2020_CL:
+            space = SWS_CS_BT2020;
+            break;
+        case AVCOL_SPC_BT709:
+            break;
+        default:
+            space = frame->height >= 720 ? SWS_CS_ITU709 : SWS_CS_ITU601;
+        }
+        const int *coefficients = sws_getCoefficients(space);
+        sws_setColorspaceDetails(m_sws, coefficients, full ? 1 : 0, coefficients, 1, 0, 1 << 16, 1 << 16);
+    }
     QImage image(scaled, QImage::Format_ARGB32);
     if (image.isNull())
         return m_image;

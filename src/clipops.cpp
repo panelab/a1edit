@@ -1,4 +1,8 @@
 #include "clipops.h"
+#include <QScopeGuard>
+#include "audiosync.h"
+#include "parallel.h"
+#include <QSet>
 #include "psd.h"
 #include "mediaviews.h"
 #include <QUrl>
@@ -34,33 +38,31 @@ namespace {
 QList<int> toIds(const QVariantList &ids)
 {
     QList<int> out;
+    QSet<int> seen;
     for (const QVariant &v : ids)
-        if (const int id = v.toInt(); id > 0 && !out.contains(id))
+        if (const int id = v.toInt(); id > 0 && !seen.contains(id)) {
+            seen.insert(id);
             out.append(id);
+        }
     return out;
 }
 
-// A loudness envelope at 100 per second over two minutes from `startUs`,
-// rises only so a clap stands out, as the multicam sync uses.
+// The loudness envelope the syncs compare (audiosync.cpp).
+// The reference's envelopes, decoded once per Correct Drift run (each job
+// decoded the same two minutes of the reference again), per thread.
+thread_local QHash<QString, QVector<float>> *t_envelopes = nullptr;
+
 QVector<float> envelope(const QString &path, qint64 startUs, int hops = 12000)
 {
-    AudioDecoder decoder(path, 48000);
-    QVector<float> out;
-    if (!decoder.isOpen())
-        return out;
-    constexpr int hop = 480;
-    std::vector<float> buffer(hop * 2);
-    const qint64 first = qMax<qint64>(0, startUs) * 48 / 1000;
-    for (int i = 0; i < hops; ++i) {
-        decoder.read(first + qint64(i) * hop, hop, buffer.data());
-        double sum = 0;
-        for (float v : buffer)
-            sum += double(v) * v;
-        out.append(float(std::sqrt(sum / buffer.size())));
+    if (t_envelopes) {
+        const QString key = QStringLiteral("%1|%2|%3").arg(path).arg(startUs).arg(hops);
+        if (const auto it = t_envelopes->constFind(key); it != t_envelopes->constEnd())
+            return *it;
+        const QVector<float> made = audiosync::envelope(path, startUs, hops);
+        t_envelopes->insert(key, made);
+        return made;
     }
-    for (int i = out.size() - 1; i > 0; --i)
-        out[i] = std::max(0.0f, out[i] - out[i - 1]);
-    return out;
+    return audiosync::envelope(path, startUs, hops);
 }
 
 // Where a clip's sound or picture is read from: its source time at its
@@ -139,6 +141,12 @@ bool ClipOps::replaceWithClip(const QVariantList &ids, const QString &path, qint
             clip->in = in;
             clip->sourceUs = media->isStill ? -1 : media->durationUs;
             clip->holdAt = -1;
+            // What belonged to the old media goes with it: its markers, its
+            // channel count, and the sound's sample-accurate edges in it.
+            clip->markers.clear();
+            clip->sourceChannels = media->channels;
+            clip->headSec = -1;
+            clip->tailSec = -1;
         }
     });
     if (!problem.isEmpty())
@@ -154,21 +162,7 @@ int ClipOps::audioLag(const QString &a, qint64 aStartUs, const QString &b, qint6
     const QVector<float> second = envelope(b, bStartUs);
     if (first.isEmpty() || second.isEmpty())
         return 0;
-    int best = 0;
-    double bestScore = -1;
-    for (int lag = -6000; lag <= 6000; ++lag) {
-        double score = 0;
-        for (int i = 0; i < first.size(); i += 2) {
-            const int j = i + lag;
-            if (j >= 0 && j < second.size())
-                score += double(first[i]) * second[j];
-        }
-        if (score > bestScore) {
-            bestScore = score;
-            best = lag;
-        }
-    }
-    return best;
+    return audiosync::bestLag(first, second, -6000, 6000);
 }
 
 double ClipOps::audioDrift(const QString &a, qint64 aStartUs, const QString &b, qint64 bStartUs, qint64 spanUs)
@@ -258,13 +252,20 @@ int ClipOps::correctDrift(const QVariantList &ids)
     m_task = tr("Correct Drift");
     emit busyChanged();
     struct Result { QHash<int, double> speeds; QStringList tooShort; };
+    // The sequence it measured: ids are per sequence, so a tab switch
+    // meanwhile must not change a same-id clip elsewhere.
+    const int sequence = m_timeline->activeSequence();
     auto *watcher = new QFutureWatcher<Result>(this);
-    connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher, ids] {
+    connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher, ids, sequence] {
         const Result result = watcher->result();
         watcher->deleteLater();
         m_measuring = false;
         m_task.clear();
         emit busyChanged();
+        if (m_timeline->activeSequence() != sequence) {
+            emit message(tr("The sequence changed while measuring drift; open it and correct again."));
+            return;
+        }
         for (const QString &name : result.tooShort)
             emit message(tr("%1 is too short to measure drift (it takes over two and a half minutes).").arg(name));
         if (result.speeds.isEmpty())
@@ -273,7 +274,9 @@ int ClipOps::correctDrift(const QVariantList &ids)
         m_timeline->editWith(tr("Correct Drift"), [&](TimelineState &state) {
             for (auto it = result.speeds.cbegin(); it != result.speeds.cend(); ++it)
                 if (state.find(it.key()))
-                    state.setSpeed({it.key()}, it.value(), false, false);
+                    // Its own direction kept (false cleared a reversed clip's).
+                    if (const Clip *clip = state.find(it.key()))
+                        state.setSpeed({it.key()}, it.value(), clip->reverse, false);
         });
         synchronize(ids, "audio");
         emit message(tr("Corrected the drift of %n clip(s).", "", int(result.speeds.size())));
@@ -281,6 +284,10 @@ int ClipOps::correctDrift(const QVariantList &ids)
     });
     watcher->setFuture(QtConcurrent::run([jobs, refPath = refSound->path, refStart = clipStartUs(now, *refSound)] {
         Result result;
+        // Envelopes kept for this run: the reference's are shared by every job.
+        QHash<QString, QVector<float>> envelopes;
+        t_envelopes = &envelopes;
+        const auto done = qScopeGuard([] { t_envelopes = nullptr; });
         const MediaInfo refInfo = MediaInfo::probe(refPath);
         for (const Job &job : jobs) {
             const MediaInfo info = MediaInfo::probe(job.path);
@@ -394,14 +401,25 @@ bool ClipOps::synchronize(const QVariantList &ids, const QString &mode, const QV
     if (moves.isEmpty())
         return false;
     return m_timeline->editWith(tr("Synchronize"), [&](TimelineState &state) {
-        for (auto it = moves.cbegin(); it != moves.cend(); ++it) {
-            Clip *clip = state.find(it.key());
-            if (!clip || it.value() == 0)
-                continue;
-            const qint64 to = qMax<qint64>(0, clip->start + it.value());
-            state.clearRange(clip->track, to, to + clip->duration, {clip->id});
-            clip->start = to;
+        // Every clip moves first, then each landing spot is cleared of
+        // whatever else is there, none of the moving clips included (one at
+        // a time, the first one's landing trimmed or deleted a second clip
+        // on its track before that one had moved).
+        QSet<int> moving;
+        for (auto it = moves.cbegin(); it != moves.cend(); ++it)
+            if (it.value() != 0 && state.find(it.key()))
+                moving.insert(it.key());
+        for (const int id : std::as_const(moving)) {
+            Clip *clip = state.find(id);
+            clip->start = qMax<qint64>(0, clip->start + moves.value(id));
         }
+        for (const int id : std::as_const(moving))
+            if (const Clip *clip = state.find(id)) {
+                // clearRange removes and appends clips: copy what it needs.
+                const int track = clip->track;
+                const qint64 from = clip->start, to = clip->end();
+                state.clearRange(track, from, to, moving);
+            }
     });
 }
 
@@ -639,6 +657,13 @@ bool ClipOps::renderAndReplace(const QVariantList &ids, const QString &folder, b
             ++queued;
             continue;
         }
+        // Time Remapping plays a different stretch of the file than
+        // in..in+duration*speed: the render would end short or show the
+        // wrong frames (refused, as the effects bake does).
+        if (clip->remap()) {
+            emit message(tr("%1 has Time Remapping: render it with its effects instead.").arg(clip->name));
+            continue;
+        }
         // A second of handles each side, inside the file.
         const qint64 handle = 1'000'000;
         const qint64 firstUs = qMax<qint64>(0, state.framesToUs(clip->in) - handle);
@@ -660,7 +685,8 @@ bool ClipOps::renderAndReplace(const QVariantList &ids, const QString &folder, b
                 return;
             }
             QVariantMap rendered = m_pool->viewState("renderedFrom").toMap();
-            rendered.insert(out, QVariantMap{{"path", original}, {"offsetUs", firstUs}});
+            rendered.insert(out, QVariantMap{{"path", original}, {"offsetUs", firstUs},
+                                             {"offsetFrames", m_timeline->state().usToFrames(firstUs)}});
             m_pool->setViewState("renderedFrom", rendered);
             const MediaInfo *made = m_pool->info(out);
             m_timeline->editWith(tr("Render and Replace"), [&](TimelineState &next) {
@@ -669,7 +695,9 @@ bool ClipOps::renderAndReplace(const QVariantList &ids, const QString &folder, b
                     return;
                 c->path = out;
                 c->name = made ? made->name : QFileInfo(out).fileName();
+                const qint64 oldIn = c->in;
                 c->in = qMax<qint64>(0, c->in - next.usToFrames(firstUs));
+                TimelineState::moveSourceTime(*c, double(oldIn - c->in));
                 c->sourceUs = made ? made->durationUs : c->sourceUs;
             });
             emit message(tr("Rendered and replaced %1").arg(QFileInfo(original).fileName()));
@@ -725,9 +753,25 @@ bool ClipOps::bakeEffects(const Clip &stored, const QString &folder)
     SequenceSet scene;
     scene.root = 1;
     scene.sequences.insert(1, solo);
-    for (const SequenceEntry &entry : m_timeline->library())
-        if (!scene.sequences.contains(entry.id) && entry.id != 1)
-            scene.sequences.insert(entry.id, entry.state);
+    // Only the sequences the clip nests (and those they nest), not every one.
+    {
+        const QVector<SequenceEntry> library = m_timeline->library();
+        QList<int> wanted;
+        if (only.kind == QLatin1String("sequence"))
+            wanted.append(only.sequenceId);
+        while (!wanted.isEmpty()) {
+            const int id = wanted.takeFirst();
+            if (id == 1 || scene.sequences.contains(id))
+                continue;
+            for (const SequenceEntry &entry : library)
+                if (entry.id == id) {
+                    scene.sequences.insert(id, entry.state);
+                    for (const Clip &inner : entry.state.clips)
+                        if (inner.kind == QLatin1String("sequence"))
+                            wanted.append(inner.sequenceId);
+                }
+        }
+    }
 
     const QString output = uniquePath(folder, QFileInfo(clip.path).completeBaseName() + tr(" Rendered"), "mov");
     const QString original = clip.path;
@@ -739,7 +783,9 @@ bool ClipOps::bakeEffects(const Clip &stored, const QString &folder)
             effectJson.append(effectToJson(e));
     emit message(tr("Rendering %1 with its effects…").arg(QFileInfo(original).fileName()));
     QPointer<ClipOps> self(this);
-    QThread *thread = QThread::create([self, scene, last, first, output, original, clipId, offsetUs, effectJson] {
+    // Two renders at a time on the pool for long jobs (a thread each, all
+    // at once, competed with playback when many clips were picked).
+    processPool()->start([self, scene, last, first, output, original, clipId, offsetUs, effectJson] {
         QString error;
         const bool ok = Exporter::run(scene, 0, last - first, output, "prores", [](double) { return true; }, &error, false);
         QMetaObject::invokeMethod(qApp, [self, ok, error, output, original, clipId, offsetUs, effectJson] {
@@ -750,7 +796,15 @@ bool ClipOps::bakeEffects(const Clip &stored, const QString &folder)
                 return;
             }
             QVariantMap rendered = self->m_pool->viewState("renderedFrom").toMap();
-            rendered.insert(output, QVariantMap{{"path", original}, {"offsetUs", offsetUs}, {"effects", effectJson.toVariantList()}});
+            // The Color Mode groups it was in: their grading is in the file
+            // now, so it leaves them (kept for Restore Unrendered).
+            QVariantList groups;
+            for (const TimelineState::ColorGroup &group : self->m_timeline->state().colorGroups)
+                if (group.members.contains(clipId))
+                    groups.append(group.op.id);
+            rendered.insert(output, QVariantMap{{"path", original}, {"offsetUs", offsetUs},
+                                                {"offsetFrames", self->m_timeline->state().usToFrames(offsetUs)},
+                                                {"effects", effectJson.toVariantList()}, {"groups", groups}});
             self->m_pool->setViewState("renderedFrom", rendered);
             const MediaInfo *made = self->m_pool->info(output);
             self->m_timeline->editWith(tr("Render and Replace"), [&](TimelineState &next) {
@@ -759,8 +813,12 @@ bool ClipOps::bakeEffects(const Clip &stored, const QString &folder)
                     return;
                 c->path = output;
                 c->name = made ? made->name : QFileInfo(output).fileName();
+                const qint64 oldIn = c->in;
                 c->in = qMax<qint64>(0, c->in - next.usToFrames(offsetUs));
+                TimelineState::moveSourceTime(*c, double(oldIn - c->in));
                 c->sourceUs = made ? made->durationUs : c->sourceUs;
+                for (TimelineState::ColorGroup &group : next.colorGroups)
+                    group.members.removeAll(clipId);
                 c->effects.removeIf([](const Effect &e) {
                     const EffectDef *def = effects::find(e.type);
                     return def && !def->intrinsic;
@@ -769,8 +827,6 @@ bool ClipOps::bakeEffects(const Clip &stored, const QString &folder)
             emit self->message(tr("Rendered and replaced %1").arg(QFileInfo(original).fileName()));
         }, Qt::QueuedConnection);
     });
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-    thread->start();
     return true;
 }
 
@@ -899,7 +955,9 @@ bool ClipOps::editInAudioEditor(int id, const QString &folder, const QString &co
                 return;
             c->path = out;
             c->name = made ? made->name : QFileInfo(out).fileName();
+            const qint64 oldIn = c->in;
             c->in = qMax<qint64>(0, c->in - next.usToFrames(firstUs));
+            TimelineState::moveSourceTime(*c, double(oldIn - c->in));
             c->sourceUs = made ? made->durationUs : c->sourceUs;
         });
         open(out);
@@ -922,7 +980,19 @@ int ClipOps::restoreUnrendered(const QVariantList &ids)
             const MediaInfo *media = m_pool->info(original);
             clip->path = original;
             clip->name = media ? media->name : QFileInfo(original).fileName();
-            clip->in += state.usToFrames(from.value("offsetUs").toLongLong());
+            // The offset in frames as stored (from µs it came back a frame
+            // short at 29.97), and the keys, markers and hold moved back.
+            const qint64 offset = from.contains("offsetFrames") ? from.value("offsetFrames").toLongLong()
+                                                                 : qint64(std::llround(state.usToFramesF(double(from.value("offsetUs").toLongLong()))));
+            clip->in += offset;
+            TimelineState::moveSourceTime(*clip, -double(offset));
+            if (from.contains("channels")) // a channel pick processed into a stereo file
+                clip->channels = from.value("channels").toInt();
+            if (from.contains("sourceChannels"))
+                clip->sourceChannels = from.value("sourceChannels").toInt();
+            for (const QVariant &group : from.value("groups").toList())
+                if (TimelineState::ColorGroup *g = state.colorGroup(group.toInt()); g && !g->members.contains(clip->id))
+                    g->members.append(clip->id);
             clip->item.remove("compositorLink"); // unlinked from its comp
             if (media)
                 clip->sourceUs = media->durationUs;
@@ -1101,20 +1171,38 @@ double ClipOps::peakOf(SequenceSet scene)
     auto it = scene.sequences.find(scene.root);
     if (it == scene.sequences.end())
         return -96;
+    // The master flat: no fader and no Mix automation (masterAt ignores the
+    // fader while automation plays, so the peak measured the automation).
     it.value().masterVolume = 0;
+    it.value().masterAutomation = QStringLiteral("off");
     const TimelineState &root = it.value();
     const qint64 total = root.framesToSamples(root.duration());
-    Compositor compositor;
-    constexpr int block = 4800;
-    std::vector<float> buffer(block * 2);
+    if (total <= 0)
+        return -96;
+    // Ten-second parts side by side, as loudnessOf does, each with two
+    // seconds of warm-up so effects with memory sound as they do in a run.
+    const qint64 rate = root.sampleRate(), segment = rate * 10, preroll = rate * 2;
+    QVector<QPair<qint64, qint64>> parts;
+    for (qint64 from = 0; from < total; from += segment)
+        parts.append({from, std::min(total, from + segment)});
+    const QList<float> peaks = QtConcurrent::blockingMapped<QList<float>>(parts, [&scene, preroll](const QPair<qint64, qint64> &part) {
+        Compositor compositor;
+        constexpr int block = 4800;
+        std::vector<float> buffer(block * 2);
+        float peak = 0;
+        for (qint64 at = std::max<qint64>(0, part.first - preroll); at < part.second; at += block) {
+            const int n = int(qMin<qint64>(block, part.second - at));
+            std::fill(buffer.begin(), buffer.end(), 0.0f);
+            compositor.mixAudio(scene, at, n, buffer.data());
+            for (int i = 0; i < n; ++i)
+                if (at + i >= part.first)
+                    peak = qMax(peak, qMax(std::abs(buffer[size_t(i) * 2]), std::abs(buffer[size_t(i) * 2 + 1])));
+        }
+        return peak;
+    });
     float peak = 0;
-    for (qint64 at = 0; at < total; at += block) {
-        const int n = int(qMin<qint64>(block, total - at));
-        std::fill(buffer.begin(), buffer.end(), 0.0f);
-        compositor.mixAudio(scene, at, n, buffer.data());
-        for (int i = 0; i < n * 2; ++i)
-            peak = qMax(peak, std::abs(buffer[i]));
-    }
+    for (const float p : peaks)
+        peak = qMax(peak, p);
     return peak <= 1e-6f ? -96 : 20 * std::log10(peak);
 }
 
@@ -1240,6 +1328,10 @@ bool ClipOps::normalizeMaster(double targetDb)
             return;
         }
         m_timeline->setMasterVolume(qBound(-96.0, targetDb - peak, 15.0));
+        // The fader only counts while the Mix track's automation is off.
+        const TimelineState &now = m_timeline->state();
+        if (now.masterAutomation != QLatin1String("off") && now.masterAuto.animated())
+            emit message(tr("The Mix track has volume automation, which plays instead of its fader: turn it off for the new level to count."));
         emit message(tr("Master track set to %1 dB (the mix peaked at %2 dB)").arg(targetDb - peak, 0, 'f', 1).arg(peak, 0, 'f', 1));
         emit finished(tr("Normalize Master Track"));
     });
@@ -1334,10 +1426,11 @@ int ClipOps::autoReframe(int width, int height, const QString &name, int motionP
 QVariantMap ClipOps::usageCounts() const
 {
     QHash<QString, QPair<int, int>> counts;
-    for (const QVariant &v : m_timeline->sequences()) {
-        const TimelineState *state = m_timeline->sequenceState(v.toMap().value("id").toInt());
-        if (!state)
-            continue;
+    // The sequences themselves (sequences() made a map with timecode text
+    // per sequence, after every edit, only for its ids).
+    const QVector<SequenceEntry> library = m_timeline->library();
+    for (const SequenceEntry &entry : library) {
+        const TimelineState *state = &entry.state;
         for (const Clip &clip : state->clips) {
             const QString key = clip.kind == "sequence" ? QString("sequence://%1").arg(clip.sequenceId)
                               : clip.kind == "media" ? clip.path : QString();
@@ -1358,11 +1451,10 @@ QVariantList ClipOps::usesOf(const QString &key) const
     QVariantList out;
     const bool nested = key.startsWith("sequence://");
     const int nestedId = nested ? key.mid(11).toInt() : 0;
-    for (const QVariant &v : m_timeline->sequences()) {
-        const QVariantMap info = v.toMap();
-        const TimelineState *state = m_timeline->sequenceState(info.value("id").toInt());
-        if (!state)
-            continue;
+    const QVector<SequenceEntry> library = m_timeline->library();
+    for (const SequenceEntry &entry : library) {
+        const QVariantMap info{{"id", entry.id}, {"name", entry.name}};
+        const TimelineState *state = &entry.state;
         QList<const Clip *> found;
         for (const Clip &clip : state->clips)
             if (nested ? (clip.kind == "sequence" && clip.sequenceId == nestedId) : (clip.kind == "media" && clip.path == key))
@@ -1388,6 +1480,18 @@ QVariantList ClipOps::splitEdit(const QString &path, qint64 at, bool insert, qin
     const int videoTrack = m_timeline->videoTarget(), audioTrack = m_timeline->audioTarget();
     QList<int> made;
     m_timeline->editWith(insert ? tr("Insert %1").arg(info->name) : tr("Overwrite %1").arg(info->name), [&](TimelineState &state) {
+        if (!insert) {
+            // Overwrite: each side over its own span only (the union span
+            // cleared the picture under the sound's L/J extension, with
+            // nothing put back there), then the two linked.
+            const qint64 base = state.usToFrames(from);
+            const qint64 videoAt = at + state.usToFrames(videoInUs) - base, audioAt = at + state.usToFrames(audioInUs) - base;
+            made = state.place(*info, videoInUs, videoOutUs, videoAt, videoTrack, -1, false, true, false);
+            made += state.place(*info, audioInUs, audioOutUs, audioAt, -1, audioTrack, false, false, true);
+            if (made.size() > 1)
+                state.link(made, true);
+            return;
+        }
         // The whole span goes in, then each side gives back what's outside its own marks.
         made = state.place(*info, from, to, at, videoTrack, audioTrack, insert);
         for (const int id : made) {
@@ -1451,20 +1555,39 @@ bool ClipOps::deleteHistory(int index)
 
 int ClipOps::removeUses(const QStringList &keys)
 {
-    int removed = 0;
+    int removed = 0, skipped = 0;
     m_timeline->editAllWith(tr("Remove Clips"), [&](QVector<SequenceEntry> &entries) {
         for (SequenceEntry &entry : entries) {
-            QSet<int> gone;
+            // Not from locked or frozen tracks (every other edit respects
+            // them); partners left behind lose their link to the removed.
+            QSet<int> gone, goneLinks;
             for (const Clip &clip : entry.state.clips)
-                if ((clip.kind == "media" && keys.contains(clip.path))
-                    || (clip.kind == "sequence" && keys.contains(QString("sequence://%1").arg(clip.sequenceId))))
+                if (((clip.kind == "media" && keys.contains(clip.path))
+                     || (clip.kind == "sequence" && keys.contains(QString("sequence://%1").arg(clip.sequenceId))))
+                    && entry.state.editable(clip.track)) {
                     gone.insert(clip.id);
+                    if (clip.link)
+                        goneLinks.insert(clip.link);
+                }
+            if (gone.isEmpty() && skipped == 0)
+                for (const Clip &clip : entry.state.clips)
+                    skipped += ((clip.kind == "media" && keys.contains(clip.path)) && !entry.state.editable(clip.track)) ? 1 : 0;
             removed += gone.size();
             entry.state.clips.erase(std::remove_if(entry.state.clips.begin(), entry.state.clips.end(),
                                                    [&](const Clip &clip) { return gone.contains(clip.id); }),
                                     entry.state.clips.end());
+            for (Clip &clip : entry.state.clips)
+                if (clip.link && goneLinks.contains(clip.link)) {
+                    bool partnerLeft = false;
+                    for (const Clip &other : std::as_const(entry.state.clips))
+                        partnerLeft = partnerLeft || (other.id != clip.id && other.link == clip.link);
+                    if (!partnerLeft)
+                        clip.link = 0;
+                }
         }
     });
+    if (skipped)
+        emit message(tr("Uses on locked tracks were left in place."));
     return removed;
 }
 

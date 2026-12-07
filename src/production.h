@@ -121,4 +121,16 @@ private:
         QStringList paths;
     };
     mutable QHash<QString, MediaList> m_mediaLists; // search(): project file -> its media
+    // What refresh() lists of each project file, kept while its size and
+    // modification time hold.
+    struct Summary {
+        qint64 size = -1;
+        qint64 modified = 0;
+        QVariantList sequences, bins;
+        int media = 0;
+    };
+    QHash<QString, Summary> m_summaries;
+    mutable QJsonObject m_manifest; // manifest(), while the file holds
+    mutable QString m_manifestPath;
+    mutable qint64 m_manifestModified = -2;
 };

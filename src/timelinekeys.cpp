@@ -38,7 +38,12 @@ QVariantMap Timeline::paramGraph(int id, int index, const QString &key, int samp
     const double rate = keyRate(*clip);
     const double fps = m_state.fps();
     samples = std::clamp(samples, 2, 2000);
-    QVariantList frames, values, velocities;
+    // Plain lists of doubles: they reach the script as arrays without a
+    // QVariant boxed per sample (up to 2,000 x 3 per drag step).
+    QList<double> frames, values, velocities;
+    frames.reserve(samples);
+    values.reserve(samples);
+    velocities.reserve(samples);
     double lo = std::numeric_limits<double>::max(), hi = -lo, vlo = 0, vhi = 0;
     for (int i = 0; i < samples; ++i) {
         const double frame = clip->start + double(i) / (samples - 1) * std::max<qint64>(0, clip->duration - 1);
@@ -65,7 +70,7 @@ QVariantMap Timeline::paramGraph(int id, int index, const QString &key, int samp
         lo = std::min(lo, k.value);
         hi = std::max(hi, k.value);
     }
-    return {{"frames", frames}, {"values", values}, {"velocities", velocities}, {"keys", keys},
+    return {{"frames", QVariant::fromValue(frames)}, {"values", QVariant::fromValue(values)}, {"velocities", QVariant::fromValue(velocities)}, {"keys", keys},
             {"min", lo}, {"max", hi}, {"vmin", vlo}, {"vmax", vhi}, {"rate", rate}};
 }
 

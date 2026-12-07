@@ -385,7 +385,7 @@ private slots:
         // Broadcast WAV time reference: 4 hours at 48 kHz is 04:00:00:00.
         QCOMPARE(MediaInfo::timecodeFromSamples(qint64(4) * 3600 * 48000, 48000, 25), QString("04:00:00:00"));
         QCOMPARE(MediaInfo::timecodeFromSamples(48000 + 24000, 48000, 30), QString("00:00:01:15"));
-        QCOMPARE(MediaInfo::timecodeFromSamples(48000, 48000, 29.97), QString("00:00:01:00"));
+        QCOMPARE(MediaInfo::timecodeFromSamples(48000, 48000, 29.97), QString("00:00:01;00")); // drop frame at 29.97
         if (m_colors.isEmpty())
             QSKIP("ffmpeg isn't installed");
         QTemporaryDir dir;
@@ -526,8 +526,10 @@ private slots:
             QCOMPARE(reopenedPool.info(pattern)->durationUs, qint64(160000));
             // Project Manager collects every still of the run.
             project.collectFiles(dir.filePath("collected"));
-            QVERIFY(QFileInfo::exists(dir.filePath("collected/Media/shot_0001.png")));
-            QVERIFY(QFileInfo::exists(dir.filePath("collected/Media/shot_0004.png")));
+            // ...into a folder of its own (named after the run's folder).
+            const QString runFolder = "collected/Media/" + QFileInfo(QFileInfo(pattern).absolutePath()).fileName() + "/";
+            QVERIFY(QFileInfo::exists(dir.filePath(runFolder + "shot_0001.png")));
+            QVERIFY(QFileInfo::exists(dir.filePath(runFolder + "shot_0004.png")));
         }
 
         // Relinking to a still of a moved run takes the run.
@@ -19468,14 +19470,17 @@ private slots:
 
     void graphicsPreferences()
     {
-        effects::GraphicsOptions &options = effects::graphicsOptions();
+        effects::GraphicsOptions options = effects::graphicsOptions();
         const effects::GraphicsOptions saved = options;
         options.smartQuotes = true;
         options.hindiDigits = true;
+        effects::setGraphicsOptions(options); // a copy now: set it back
         QCOMPARE(effects::shapeText("\"Hi\" it's 42"), QString::fromUtf8("“Hi” it’s ٤٢"));
         options.smartQuotes = options.hindiDigits = false;
+        effects::setGraphicsOptions(options); // a copy now: set it back
         QCOMPARE(effects::shapeText("\"7\""), QString("\"7\""));
         options.defaultFont = "DejaVu Sans";
+        effects::setGraphicsOptions(options); // a copy now: set it back
         QCOMPARE(effects::make("text").strings.value("font").toString(), QString("DejaVu Sans"));
 
         // Per-line backgrounds leave the corner beside a short line empty.
@@ -19496,10 +19501,13 @@ private slots:
             return qAlpha(image.pixel(box.left() + 1, box.bottom() - 1));
         };
         options.backgroundPerLine = false;
+        effects::setGraphicsOptions(options); // a copy now: set it back
         QVERIFY(corner() > 200);
         options.backgroundPerLine = true;
+        effects::setGraphicsOptions(options); // a copy now: set it back
         QCOMPARE(corner(), 0);
         options = saved;
+        effects::setGraphicsOptions(options); // a copy now: set it back
 
         // Growing files: a longer file is probed again and reported.
         if (!m_tone.isEmpty()) {
@@ -20588,7 +20596,16 @@ private slots:
         // Thumbnails: drawn once per look, cached on disk in the isolated home.
         QElapsedTimer timer;
         timer.start();
-        const QString thumb = libB.textStyleThumbnail(used);
+        QString thumb = libB.textStyleThumbnail(used);
+        // Not drawn yet: an image:// URL whose provider draws it on a worker
+        // and keeps the file; after that the file itself is handed out.
+        if (thumb.startsWith("image://stylethumb/")) {
+            StyleThumbProvider provider;
+            std::unique_ptr<QQuickImageResponse> response(provider.requestImageResponse(thumb.mid(QStringLiteral("image://stylethumb/").size()), {}));
+            QSignalSpy drawn(response.get(), &QQuickImageResponse::finished);
+            QVERIFY(drawn.wait(20000));
+            thumb = libB.textStyleThumbnail(used);
+        }
         const double first = timer.nsecsElapsed() / 1e6;
         QVERIFY(!thumb.isEmpty());
         QVERIFY(QUrl(thumb).toLocalFile().startsWith(home.path()));
@@ -28062,6 +28079,232 @@ private slots:
         timeline.undo();
         QCOMPARE(timeline.clipPitch({audio}), 5.0);
     }
+
+    // ---- Audit A: data loss and caches (core engine) ----
+private slots:
+    // A malformed sequence entry skips only itself, not the good ones after it.
+    void auditA_projectKeepsSequencesAfterABadOne()
+    {
+        QTemporaryDir dir;
+        Project::Document doc;
+        for (int i = 1; i <= 3; ++i) {
+            TimelineState state = TimelineState::makeDefault();
+            state.place(fakeMedia("/media/a.mp4", 3, true, false), -1, -1, 0, 0, -1, false);
+            doc.sequences.append({i, QString("S%1").arg(i), state});
+        }
+        doc.active = 1;
+        doc.open = {1};
+        const QString path = dir.filePath("p.a1edit");
+        QString error;
+        QVERIFY2(Project::writeFile(path, doc, &error), qPrintable(error));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        QJsonArray sequences = root.value("sequences").toArray();
+        QCOMPARE(sequences.size(), 3);
+        QJsonObject second = sequences[1].toObject();
+        QJsonObject body = second.value("sequence").toObject();
+        body.remove("tracks");
+        second.insert("sequence", body);
+        sequences[1] = second;
+        root.insert("sequences", sequences);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(QJsonDocument(root).toJson());
+        file.close();
+        Project::Document read;
+        QVERIFY2(Project::readFile(path, &read, &error), qPrintable(error));
+        QList<int> ids;
+        for (const SequenceEntry &entry : read.sequences)
+            ids.append(entry.id);
+        QCOMPARE(ids, (QList<int>{1, 3}));
+    }
+
+    // A recovery file that can't be read is kept aside, never deleted.
+    void auditA_unreadableRecoveryIsKept()
+    {
+        QTemporaryDir dir;
+        const QString file = dir.filePath("autosave-999999999.a1edit");
+        write(file, "{\"app\": \"something else\"}");
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.path());
+        QVERIFY(project.recoveryAvailable());
+        QVERIFY(!project.restoreRecovery());
+        QVERIFY(QFileInfo::exists(file + ".unreadable"));
+    }
+
+    // Moving clips onto a locked track neither drops them nor edits anything.
+    void auditA_moveOntoLockedTrackKeepsClips()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        const QList<int> placed = state.place(fakeMedia("/media/a.mp4", 3, true, false), -1, -1, 0, 0, -1, false);
+        QCOMPARE(placed.size(), 1);
+        const int id = placed.first();
+        const int source = state.find(id)->track;
+        const QVector<int> order = state.displayOrder();
+        const int row = order.indexOf(source);
+        // Toward another video track, whichever side has one.
+        const int rows = row > 0 && state.tracks[order[row - 1]].video ? -1 : 1;
+        QVERIFY(state.tracks[order[row + rows]].video);
+        for (int t = 0; t < state.tracks.size(); ++t)
+            if (t != source)
+                state.tracks[t].locked = true;
+        Timeline timeline;
+        timeline.reset(state);
+        const TimelineState before = timeline.state();
+        timeline.insertMoveClips({id}, 0, rows, false);
+        QVERIFY(timeline.state().find(id));
+        QCOMPARE(timeline.state().clips.size(), before.clips.size());
+        timeline.rearrangeClips({id}, 0, rows);
+        QVERIFY(timeline.state().find(id));
+        QCOMPARE(timeline.state().clips.size(), before.clips.size());
+        QCOMPARE(timeline.state().find(id)->track, source);
+    }
+
+    // selection() is cached, but follows selection changes and deletes.
+    void auditA_selectionAndTracksFollowEdits()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        const int a = state.place(fakeMedia("/media/a.mp4", 3, true, false), -1, -1, 0, 0, -1, false).first();
+        const int b = state.place(fakeMedia("/media/b.mp4", 3, true, false), -1, -1, 200, 0, -1, false).first();
+        Timeline timeline;
+        timeline.reset(state);
+        QCOMPARE(timeline.selection(), QVariantList{});
+        timeline.select(b, false);
+        QCOMPARE(timeline.selection(), QVariantList{b});
+        timeline.select(a, true);
+        QCOMPARE(timeline.selection(), (QVariantList{a, b}));
+        const QVariantList tracks = timeline.tracks();
+        int emptyCount = 0;
+        for (const QVariant &t : tracks)
+            emptyCount += t.toMap().value("empty").toBool();
+        QCOMPARE(emptyCount, int(tracks.size()) - 1);
+        timeline.select(a, false);
+        QVERIFY(timeline.deleteSelection(false));
+        QCOMPARE(timeline.selection(), QVariantList{});
+        timeline.select(b, false);
+        QVERIFY(timeline.deleteSelection(false));
+        int emptyAfter = 0;
+        for (const QVariant &t : timeline.tracks())
+            emptyAfter += t.toMap().value("empty").toBool();
+        QCOMPARE(emptyAfter, int(tracks.size()));
+        timeline.undo();
+        QCOMPARE(timeline.tracks(), tracks);
+    }
+    // Neighbour/link/duplicate roles worked out only for the clips an edit
+    // can reach match a full recompute (a fresh model of the same state).
+    void auditA_derivedRolesAfterPartialRecompute()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        QList<int> ids;
+        for (int i = 0; i < 24; ++i)
+            ids += state.place(fakeMedia(QString("/media/f%1.mp4").arg(i % 3), 4, true, true), state.trackOfKind(true, 1 + i % 3),
+                               state.trackOfKind(false, 1 + i % 3), qint64(i / 3) * 90, 0, -1, false);
+        Timeline timeline;
+        timeline.reset(state);
+        const QList<int> roles{Timeline::PrevRole, Timeline::NextRole, Timeline::ThroughRole, Timeline::SyncOffsetRole, Timeline::DuplicatesRole,
+                               Timeline::ShortfallInRole, Timeline::ShortfallOutRole};
+        auto rolesOf = [&](const Timeline &t) {
+            QMap<int, QVariantList> out;
+            for (int row = 0; row < t.rowCount(); ++row) {
+                const QModelIndex index = t.index(row);
+                QVariantList values;
+                for (const int role : roles)
+                    values.append(t.data(index, role));
+                out.insert(t.data(index, Timeline::IdRole).toInt(), values);
+            }
+            return out;
+        };
+        for (int step = 0; step < 12; ++step) {
+            const int id = ids.at((step * 7) % ids.size());
+            if (step % 3 == 0)
+                timeline.moveClips({id}, (step % 2 ? 1 : -1) * 37, 0);
+            else
+                timeline.trimClip(id, step % 2 == 0, (step % 4 ? -1 : 1) * 11);
+            Timeline fresh;
+            fresh.reset(timeline.state());
+            QCOMPARE(rolesOf(timeline), rolesOf(fresh));
+        }
+    }
+    // The worker variants of the clip audio analyses give what the
+    // synchronous ones do, and the generated and mixed files arrive.
+    void auditA_audioAnalysesOnWorkers()
+    {
+        if (m_tone.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        MediaPool pool;
+        pool.load({m_tone}, {});
+        Timeline timeline(&pool);
+        ClipOps ops(&timeline, &pool);
+        int clip = -1;
+        for (const QVariant &id : timeline.placeMedia(m_tone, 0))
+            if (!timeline.state().tracks[timeline.state().find(id.toInt())->track].video)
+                clip = id.toInt();
+        QVERIFY(clip >= 0);
+        QSignalSpy analyzed(&ops, &ClipOps::audioAnalyzed);
+        for (const QString kind : {QStringLiteral("stats"), QStringLiteral("spectrum"), QStringLiteral("contrast")}) {
+            analyzed.clear();
+            QVERIFY(ops.analyzeAudioLater(kind, clip, {{"size", 2048}, {"window", 1}}));
+            QVERIFY(analyzed.wait(20000));
+            const QVariantMap later = analyzed.first().at(2).toMap();
+            const QVariantMap now = kind == "stats" ? ops.audioStats(clip) : kind == "spectrum" ? ops.audioSpectrum(clip, 2048, 1) : ops.audioContrast(clip);
+            QCOMPARE(later, now);
+        }
+        QSignalSpy generated(&ops, &ClipOps::audioGenerated);
+        QVERIFY(ops.generateAudioLater("tone", {{"seconds", 1.0}}, m_media.filePath("generated-later"), 0));
+        QVERIFY(generated.wait(20000));
+        const QString path = generated.first().first().toString();
+        QVERIFY(QFileInfo(path).size() > 1000);
+        QTRY_VERIFY_WITH_TIMEOUT(pool.info(path) && pool.info(path)->valid, 20000);
+        QSignalSpy mixed(&ops, &ClipOps::mixRendered);
+        QVERIFY(ops.mixAndRenderLater({clip}, m_media.filePath("mixed-later")));
+        QVERIFY(mixed.wait(30000));
+        const int made = mixed.first().first().toInt();
+        QVERIFY(made > 0 && timeline.state().find(made));
+    }
+    // A ripple delete takes the captions and the master automation after
+    // it along, and drops the caption inside the removed span.
+    void auditA_rippleMovesCaptionsAndAutomation()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        const int a = state.place(fakeMedia("/media/a.mp4", 4, true, false), -1, -1, 0, 0, -1, false).first();
+        state.place(fakeMedia("/media/b.mp4", 4, true, false), -1, -1, 100, 0, -1, false);
+        Caption inside{1, 20, 30, "gone", 0, 0}, after{2, 300, 40, "moves", 0, 0};
+        state.captions = {inside, after};
+        state.masterAuto.setKey(250, -6, 0);
+        const qint64 length = state.find(a)->duration;
+        QVERIFY(state.remove({a}, true));
+        QCOMPARE(state.captions.size(), 1);
+        QCOMPARE(state.captions.first().start, 300 - length);
+        QCOMPARE(state.masterAuto.keys.first().time, 250.0 - length);
+    }
+    // Ctrl+S on a worker: the file lands and the project turns clean.
+    void auditA_saveInBackground()
+    {
+        QTemporaryDir dir;
+        TimelineState state = TimelineState::makeDefault();
+        state.place(fakeMedia("/media/a.mp4", 3, true, false), -1, -1, 0, 0, -1, false);
+        MediaPool pool;
+        Timeline timeline(&pool);
+        timeline.reset(state);
+        Project project(&pool, &timeline, dir.path());
+        project.markChanged();
+        QVERIFY(project.dirty());
+        bool finished = false, ok = false;
+        connect(&project, &Project::saveFinished, &project, [&](bool success, const QString &) { finished = true; ok = success; });
+        const QString path = dir.filePath("bg.a1edit");
+        project.saveInBackground(path);
+        QTRY_VERIFY(finished);
+        QVERIFY(ok);
+        QVERIFY(!project.dirty());
+        QCOMPARE(project.path(), path);
+        Project::Document doc;
+        QString error;
+        QVERIFY2(Project::readFile(path, &doc, &error), qPrintable(error));
+        QCOMPARE(doc.sequences.size(), 1);
+    }
+    // ---- end Audit A block ----
 
 private:
     static void write(const QString &path, const QByteArray &contents)
