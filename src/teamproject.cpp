@@ -2,7 +2,9 @@
 
 #include "project.h"
 #include "teammerge.h"
+#include "parallel.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -11,7 +13,9 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QPointer>
 #include <QSet>
+#include <QUuid>
 
 namespace {
 
@@ -34,17 +38,26 @@ bool writeJson(const QString &path, const QJsonObject &json)
 
 // Creates `path` only if nobody else has: two people sharing at once both
 // try for the same version number, and one of them has to go again.
+// Written whole under a temporary name first (a full or dropped share then
+// leaves no truncated version, and a teammate polling mid-write sees none),
+// then renamed into place: QFile::rename never replaces an existing file.
 bool writeNew(const QString &path, const QJsonObject &json)
 {
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+    if (QFileInfo::exists(path))
+        return false;
+    const QString temporary = QStringLiteral("%1.part-%2").arg(path).arg(QCoreApplication::applicationPid());
+    QFile file(temporary);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return false;
     const QByteArray data = QJsonDocument(json).toJson(QJsonDocument::Indented);
-    const bool ok = file.write(data) == data.size();
+    bool ok = file.write(data) == data.size() && file.flush();
     file.close();
-    if (!ok)
-        file.remove();
-    return ok;
+    ok = ok && file.error() == QFileDevice::NoError;
+    if (!ok || !QFile::rename(temporary, path)) {
+        QFile::remove(temporary);
+        return false;
+    }
+    return true;
 }
 
 // What's only about this copy: the team link, the production link, open
@@ -149,20 +162,25 @@ QString safeName(QString name)
 
 TeamProject::TeamProject(Project *project, QObject *parent) : QObject(parent), m_project(project)
 {
+    m_member = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_project->addSection(
         "team",
         [this]() -> QJsonValue {
             if (!shared())
                 return QJsonValue::Undefined;
-            return QJsonObject{{"folder", m_folder}, {"base", m_base}};
+            return QJsonObject{{"folder", m_folder}, {"base", m_base}, {"member", m_member}};
         },
         [this](const QJsonValue &value) { loadSection(value); });
     m_poll.setInterval(4000);
-    connect(&m_poll, &QTimer::timeout, this, &TeamProject::refresh);
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &TeamProject::refresh);
+    connect(&m_poll, &QTimer::timeout, this, &TeamProject::refreshLater);
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &TeamProject::refreshLater);
     m_liveTimer.setSingleShot(true);
     connect(&m_liveTimer, &QTimer::timeout, this, &TeamProject::liveSave);
+    // outgoing() is worked out once per change, not on every read.
+    connect(m_project, &Project::opened, this, [this] { m_outgoingKnown = false; });
+    connect(m_project, &Project::pathChanged, this, [this] { m_outgoingKnown = false; });
     connect(m_project, &Project::dirtyChanged, this, [this] {
+        m_outgoingKnown = false;
         if (shared() && m_autoSaveSeconds > 0 && m_project->dirty() && !m_applying)
             m_liveTimer.start(m_autoSaveSeconds * 1000);
         emit stateChanged();
@@ -178,8 +196,13 @@ QString TeamProject::name() const
 {
     if (!shared())
         return {};
-    const QString saved = readJson(QDir(m_folder).filePath("team.json")).value("name").toString();
-    return saved.isEmpty() ? QFileInfo(m_folder).completeBaseName() : saved;
+    // team.json on the share, read once per folder (it was parsed on every
+    // read of the property).
+    if (m_nameFolder != m_folder) {
+        m_name = readJson(QDir(m_folder).filePath("team.json")).value("name").toString();
+        m_nameFolder = m_folder;
+    }
+    return m_name.isEmpty() ? QFileInfo(m_folder).completeBaseName() : m_name;
 }
 
 QString TeamProject::author() const
@@ -209,16 +232,18 @@ void TeamProject::setAutoSaveSeconds(int seconds)
 QStringList TeamProject::collaborators() const
 {
     QStringList list;
-    for (const QVariant &v : m_versions) {
+    QSet<QString> seen;
+    const auto add = [&](const QVariant &v) {
         const QString who = v.toMap().value("author").toString();
-        if (!who.isEmpty() && !list.contains(who))
+        if (!who.isEmpty() && !seen.contains(who)) {
+            seen.insert(who);
             list.append(who);
-    }
-    for (const QVariant &v : m_locks) {
-        const QString who = v.toMap().value("author").toString();
-        if (!who.isEmpty() && !list.contains(who))
-            list.append(who);
-    }
+        }
+    };
+    for (const QVariant &v : m_versions)
+        add(v);
+    for (const QVariant &v : m_locks)
+        add(v);
     return list;
 }
 
@@ -232,8 +257,17 @@ QJsonObject TeamProject::versionJson(int n) const
 {
     if (!shared() || n <= 0)
         return {};
+    // A published version never changes: the last one read is kept (the
+    // base is read again and again, often from a network share).
     const QString file = versionFile(m_folder, n);
-    return localize(readJson(file), QFileInfo(file).absolutePath());
+    if (file == m_versionJsonFile && !m_versionJson.isEmpty())
+        return m_versionJson;
+    const QJsonObject json = localize(readJson(file), QFileInfo(file).absolutePath());
+    if (!json.isEmpty()) {
+        m_versionJsonFile = file;
+        m_versionJson = json;
+    }
+    return json;
 }
 
 bool TeamProject::outgoing() const
@@ -242,12 +276,24 @@ bool TeamProject::outgoing() const
         return false;
     if (m_project->dirty())
         return true;
-    return comparable(currentJson()) != comparable(versionJson(m_base));
+    // A clean project only differs from its base after a save, an open or a
+    // new base: worked out then, not on each of QML's reads.
+    if (m_outgoingKnown && m_outgoingBase == m_base && m_outgoingFolder == m_folder)
+        return m_outgoing;
+    m_outgoing = comparable(currentJson()) != comparable(versionJson(m_base));
+    m_outgoingKnown = true;
+    m_outgoingBase = m_base;
+    m_outgoingFolder = m_folder;
+    return m_outgoing;
 }
 
 QString TeamProject::lockedBy(int id) const
 {
-    return m_locks.value(QString::number(id)).toMap().value("author").toString();
+    const QVariantMap lock = m_locks.value(QString::number(id)).toMap();
+    // My own lock reads as my current name, whatever name it was taken under.
+    if (!lock.value("owner").toString().isEmpty() && lock.value("owner").toString() == m_member)
+        return author();
+    return lock.value("author").toString();
 }
 
 void TeamProject::loadSection(const QJsonValue &value)
@@ -257,6 +303,8 @@ void TeamProject::loadSection(const QJsonValue &value)
     const QJsonObject o = value.toObject();
     m_folder = o.value("folder").toString();
     m_base = o.value("base").toInt();
+    if (const QString member = o.value("member").toString(); !member.isEmpty())
+        m_member = member;
     m_latest = m_base;
     m_conflicts.clear();
     emit conflictsChanged();
@@ -280,29 +328,101 @@ void TeamProject::watch()
     m_poll.start();
 }
 
+// What the team folder holds now: the newest version, the sequence locks,
+// and the notes of versions not read before (any thread).
+TeamProject::Scan TeamProject::scanFolder(const QString &folder, const QSet<int> &known)
+{
+    Scan scan;
+    scan.folder = folder;
+    const QDir versionsDir(QDir(folder).filePath("versions"));
+    for (const QString &file : versionsDir.entryList({"*.a1edit"}, QDir::Files)) {
+        const int n = QFileInfo(file).completeBaseName().toInt();
+        scan.latest = std::max(scan.latest, n);
+        scan.present.insert(n);
+    }
+    for (const QFileInfo &file : QDir(QDir(folder).filePath("locks")).entryInfoList({"seq-*.json"}, QDir::Files)) {
+        QVariantMap o = readJson(file.absoluteFilePath()).toVariantMap();
+        // Being written or unreadable: still a lock (it was read as none,
+        // so a teammate's locked sequence could be shared over).
+        if (o.value("author").toString().isEmpty())
+            o.insert("author", tr("someone"));
+        scan.locks.insert(file.completeBaseName().mid(4), o);
+    }
+    for (const int n : std::as_const(scan.present))
+        if (!known.contains(n))
+            scan.metas.insert(n, readJson(versionsDir.filePath(QString("%1.json").arg(n, 6, 10, QChar('0')))).toVariantMap());
+    return scan;
+}
+
 void TeamProject::refresh()
 {
     if (!shared())
         return;
-    const QDir versionsDir(QDir(m_folder).filePath("versions"));
-    int latest = 0;
-    for (const QString &file : versionsDir.entryList({"*.a1edit"}, QDir::Files))
-        latest = std::max(latest, QFileInfo(file).completeBaseName().toInt());
-    QVariantMap locks;
-    for (const QFileInfo &file : QDir(QDir(m_folder).filePath("locks")).entryInfoList({"seq-*.json"}, QDir::Files)) {
-        const QJsonObject o = readJson(file.absoluteFilePath());
-        locks.insert(file.completeBaseName().mid(4), o.toVariantMap());
+    QSet<int> known;
+    if (m_versionMetaFolder == m_folder)
+        for (auto it = m_versionMeta.cbegin(); it != m_versionMeta.cend(); ++it)
+            known.insert(it.key());
+    applyScan(scanFolder(m_folder, known));
+}
+
+void TeamProject::refreshLater()
+{
+    // The poll and the folder watch: the listing and lock reads on a worker
+    // (a slow network or synced folder stalled the window every 4 s).
+    if (!shared())
+        return;
+    if (m_scanning) {
+        m_rescan = true;
+        return;
     }
-    const bool newVersions = latest != m_latest || m_versions.isEmpty();
+    m_scanning = true;
+    QSet<int> known;
+    if (m_versionMetaFolder == m_folder)
+        for (auto it = m_versionMeta.cbegin(); it != m_versionMeta.cend(); ++it)
+            known.insert(it.key());
+    QPointer<TeamProject> self(this);
+    ioPool()->start([self, folder = m_folder, known] {
+        const Scan scan = scanFolder(folder, known);
+        QMetaObject::invokeMethod(qApp, [self, scan] {
+            if (!self)
+                return;
+            self->m_scanning = false;
+            if (scan.folder == self->m_folder && self->shared())
+                self->applyScan(scan);
+            if (std::exchange(self->m_rescan, false))
+                self->refreshLater();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void TeamProject::applyScan(const Scan &scan)
+{
+    const int latest = scan.latest;
+    const QVariantMap &locks = scan.locks;
+    // Also when a listed version's notes were missing (a peer writes them
+    // just after the version): they're read again until they arrive.
+    const bool newVersions = latest != m_latest || m_versions.isEmpty() || m_versionMetaMissing;
+    if (newVersions)
+        m_versionMetaMissing = false;
     const bool changed = newVersions || locks != m_locks;
     m_latest = latest;
     m_locks = locks;
+    if (m_versionMetaFolder != m_folder) {
+        m_versionMeta.clear();
+        m_versionMetaFolder = m_folder;
+    }
+    // Published versions never change: each one's notes are read once.
+    for (auto it = scan.metas.cbegin(); it != scan.metas.cend(); ++it)
+        if (!it.value().isEmpty()) // written just after the version: maybe not there yet
+            m_versionMeta.insert(it.key(), it.value());
+        else
+            m_versionMetaMissing = true;
     if (newVersions) {
         QVariantList list;
         for (int n = latest; n >= 1; --n) {
-            if (!QFileInfo::exists(versionFile(m_folder, n)))
+            if (!scan.present.contains(n))
                 continue;
-            QVariantMap meta = readJson(versionsDir.filePath(QString("%1.json").arg(n, 6, 10, QChar('0')))).toVariantMap();
+            QVariantMap meta = m_versionMeta.value(n);
             meta.insert("version", n);
             if (!meta.contains("author"))
                 meta.insert("author", tr("Unknown"));
@@ -333,10 +453,15 @@ QString TeamProject::shareProject(const QString &parentFolder)
         emit message(tr("Couldn't make %1").arg(folder));
         return {};
     }
-    writeJson(QDir(folder).filePath("team.json"),
-              {{"app", "a1edit-team"}, {"name", m_project->title()}, {"created", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
-               {"createdBy", author()}});
+    if (!writeJson(QDir(folder).filePath("team.json"),
+                   {{"app", "a1edit-team"}, {"name", m_project->title()}, {"created", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+                    {"createdBy", author()}})) {
+        QDir(folder).removeRecursively();
+        emit message(tr("Couldn't write the team project file in %1").arg(folder));
+        return {};
+    }
     m_folder = QFileInfo(folder).absoluteFilePath();
+    m_nameFolder.clear(); // team.json was just written
     m_base = 0;
     m_latest = 0;
     m_versions.clear();
@@ -366,9 +491,16 @@ bool TeamProject::join(const QString &teamFolder, const QString &localPath)
     }
     const QString file = versionFile(folder, latest);
     QJsonObject json = localize(readJson(file), QFileInfo(file).absolutePath());
+    // A version that doesn't read as a project (partial, corrupt) must not
+    // be written over whatever is at the local path.
+    if (json.value("app").toString() != QLatin1String("a1edit") || !json.contains("sequences")) {
+        emit message(tr("Version %1 of the team project can't be read; nothing was written.").arg(latest));
+        return false;
+    }
     const QString target = Project::isProjectFile(localPath) ? localPath : localPath + ".a1edit";
     QDir().mkpath(QFileInfo(target).absolutePath());
-    json.insert("team", QJsonObject{{"folder", QFileInfo(folder).absoluteFilePath()}, {"base", latest}});
+    json.insert("team", QJsonObject{{"folder", QFileInfo(folder).absoluteFilePath()}, {"base", latest},
+                                    {"member", QUuid::createUuid().toString(QUuid::WithoutBraces)}});
     if (!writeJson(target, rebase(json, QFileInfo(target).absolutePath()))) {
         emit message(tr("Couldn't write %1").arg(target));
         return false;
@@ -390,20 +522,45 @@ void TeamProject::leave()
     emit stateChanged();
 }
 
-bool TeamProject::apply(const QJsonObject &json)
+bool TeamProject::apply(const QJsonObject &json, int base)
 {
     const QString path = m_project->path();
     if (path.isEmpty())
         return false;
     QJsonObject out = json;
-    out.insert("team", QJsonObject{{"folder", m_folder}, {"base", m_base}});
-    if (!writeJson(path, rebase(out, QFileInfo(path).absolutePath()))) {
+    out.insert("team", QJsonObject{{"folder", m_folder}, {"base", base}, {"member", m_member}});
+    out = rebase(out, QFileInfo(path).absolutePath());
+    // Checked before it replaces the project on disk: a merge that doesn't
+    // load must leave the file (and the document on screen) as they were.
+    const QString candidate = path + ".merge";
+    QString error;
+    Project::Document check;
+    if (!writeJson(candidate, out) || !Project::readFile(candidate, &check, &error)) {
+        QFile::remove(candidate);
+        emit message(error.isEmpty() ? tr("Couldn't write %1").arg(candidate) : tr("The merged project doesn't open: %1").arg(error));
+        return false;
+    }
+    // The file it replaces stays beside it until the new one has opened.
+    const QString backup = path + ".before-merge";
+    QFile::remove(backup);
+    const bool backedUp = QFile::copy(path, backup);
+    QFile::remove(path);
+    if (!QFile::rename(candidate, path)) {
+        if (backedUp)
+            QFile::copy(backup, path);
+        QFile::remove(candidate);
         emit message(tr("Couldn't write %1").arg(path));
         return false;
     }
     m_applying = true;
     const bool ok = m_project->open(path);
     m_applying = false;
+    if (!ok && backedUp) {
+        QFile::remove(path);
+        QFile::copy(backup, path);
+    }
+    if (ok)
+        QFile::remove(backup);
     return ok;
 }
 
@@ -444,12 +601,6 @@ bool TeamProject::mergeLatest(const QHash<QString, QString> &choices)
         return false;
     }
     const QStringList changes = teammerge::describeChanges(comparable(base), comparable(theirs));
-    m_base = latest;
-    m_pendingLatest = 0;
-    if (!m_conflicts.isEmpty()) {
-        m_conflicts.clear();
-        emit conflictsChanged();
-    }
     // Unchanged on my side: theirs as it is.
     const bool fastForward = comparable(mine) == comparable(base);
     QJsonObject merged = fastForward ? theirs : result.merged;
@@ -458,8 +609,16 @@ bool TeamProject::mergeLatest(const QHash<QString, QString> &choices)
     if (mine.contains("production"))
         merged.insert("production", mine.value("production"));
     const bool keepDirty = !fastForward;
-    if (!apply(merged))
+    // My copy is based on `latest` only once the merge is really in it: a
+    // failed apply must not let the next share skip their changes.
+    if (!apply(merged, latest))
         return false;
+    m_base = latest;
+    m_pendingLatest = 0;
+    if (!m_conflicts.isEmpty()) {
+        m_conflicts.clear();
+        emit conflictsChanged();
+    }
     if (keepDirty)
         m_project->markChanged();
     refresh();
@@ -565,9 +724,10 @@ bool TeamProject::publish(const QJsonObject &json, const QString &comment, const
     }
     const QStringList changes = previous.isEmpty() ? QStringList{tr("Created the team project")}
                                                    : teammerge::describeChanges(comparable(previous), comparable(json));
-    writeJson(QDir(versions).filePath(QString("%1.json").arg(n, 6, 10, QChar('0'))),
-              {{"version", n}, {"author", author()}, {"time", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
-               {"comment", comment}, {"changes", QJsonArray::fromStringList(changes)}});
+    if (!writeJson(QDir(versions).filePath(QString("%1.json").arg(n, 6, 10, QChar('0'))),
+                   {{"version", n}, {"author", author()}, {"time", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+                    {"comment", comment}, {"changes", QJsonArray::fromStringList(changes)}}))
+        emit message(tr("Version %1 was shared, but its author and comment couldn't be written.").arg(n));
     m_base = n;
     m_latest = n;
     m_versions.clear(); // re-read
@@ -582,16 +742,18 @@ bool TeamProject::restoreVersion(int n)
         return false;
     }
     refresh();
-    // Restored on top of the newest version, so sharing makes it the next.
-    m_base = std::max(m_base, m_latest);
+    // Restored on top of the newest version, so sharing makes it the next
+    // (once the restore has really happened).
+    const int base = std::max(m_base, m_latest);
     QJsonObject restored = json;
     const QJsonObject mine = currentJson();
     restored.insert("activeSequence", mine.value("activeSequence"));
     restored.insert("openSequences", mine.value("openSequences"));
     if (mine.contains("production"))
         restored.insert("production", mine.value("production"));
-    if (!apply(restored))
+    if (!apply(restored, base))
         return false;
+    m_base = base;
     m_project->markChanged();
     emit message(tr("Restored version %1. Share My Changes to make it the newest version.").arg(n));
     emit stateChanged();
@@ -610,7 +772,7 @@ bool TeamProject::lockSequence(int id)
     }
     QDir(m_folder).mkpath("locks");
     const QString file = QDir(m_folder).filePath(QString("locks/seq-%1.json").arg(id));
-    if (!writeNew(file, {{"author", author()}, {"time", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}})) {
+    if (!writeNew(file, {{"author", author()}, {"owner", m_member}, {"time", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}})) {
         refresh();
         return false;
     }
@@ -637,8 +799,19 @@ void TeamProject::liveSave()
         return;
     // A copy of my work in progress beside the versions, so it survives
     // this machine; others see it in the history only once I share.
+    // Both files are serialized and written on workers (from one copy of
+    // the document for the shared one), not on the GUI thread.
     const QString dir = QDir(m_folder).filePath("autosave");
-    QDir().mkpath(dir);
-    writeJson(QDir(dir).filePath(safeName(author()) + ".a1edit"), rebase(forSharing(currentJson()), dir));
-    m_project->save();
+    const QString file = QDir(dir).filePath(safeName(author()) + ".a1edit");
+    const QString path = m_project->path();
+    QPointer<TeamProject> self(this);
+    ioPool()->start([self, doc = m_project->document(), dir, file, path] {
+        QDir().mkpath(dir);
+        if (!writeJson(file, rebase(forSharing(Project::toJson(path, doc)), dir)))
+            QMetaObject::invokeMethod(qApp, [self, file] {
+                if (self)
+                    emit self->message(tr("Couldn't save the team copy of my work to %1").arg(file));
+            }, Qt::QueuedConnection);
+    });
+    m_project->saveInBackground();
 }

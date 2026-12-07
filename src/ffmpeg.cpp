@@ -141,6 +141,15 @@ static bool proresHardwareWorks()
 
 bool proresHardwareActive() { return g_proresHardware && proresHardwareWorks(); }
 
+void warmCapabilities()
+{
+    // The encoder list and the ProRes test encode (seconds, the first time)
+    // asked here on a worker at start-up, so the GUI-thread callers (Ingest,
+    // render presets, transcodes) find them answered.
+    cliHasEncoder(QStringLiteral("libx264"));
+    proresHardwareWorks();
+}
+
 QStringList proresArguments(const QString &profile, const QString &pixelFormat, bool allowHardware)
 {
     static const QHash<QString, QString> numbers{{"proxy", "0"}, {"lt", "1"}, {"standard", "2"}, {"hq", "3"}, {"4444", "4"}, {"4444xq", "5"}};

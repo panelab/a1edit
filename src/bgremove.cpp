@@ -7,6 +7,8 @@
 #include "timelinestate.h"
 #include "videodecoder.h"
 
+#include <QScopeGuard>
+#include <QSemaphore>
 #include <QCache>
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -143,6 +145,16 @@ void queue(const Request &request)
     Q_UNUSED(hooked);
     QThread *worker = QThread::create([request, signature, stop] {
         becomeBackgroundThread();
+        // Two analyses at a time (each decodes and mattes a whole clip):
+        // more wait here, and give up if stopped while waiting.
+        static QSemaphore gate(2);
+        bool admitted = false;
+        while (!(admitted = gate.tryAcquire(1, 100)) && !stop->load()) {
+        }
+        const auto leave = qScopeGuard([&] {
+            if (admitted)
+                gate.release();
+        });
         int step = 0;
         analyze(request, [signature, stop, &step](double value) {
             {

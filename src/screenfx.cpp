@@ -99,19 +99,42 @@ QHash<QString, QImage> &imageCache()
     static QHash<QString, QImage> cache;
     return cache;
 }
+// Bounded by bytes (128 MB) with the least recently used going first: an
+// animated zoom makes a new shadow key every frame, and 48 full frames, all
+// dropped at once on the 49th, made the wallpaper redraw with them.
+QHash<QString, qint64> &imageUsed()
+{
+    static QHash<QString, qint64> used;
+    return used;
+}
+
 QImage cached(const QString &key, const std::function<QImage()> &make)
 {
+    static qint64 clock = 0;
     {
         QMutexLocker lock(&cacheMutex());
         const auto it = imageCache().constFind(key);
-        if (it != imageCache().constEnd())
+        if (it != imageCache().constEnd()) {
+            imageUsed().insert(key, ++clock);
             return *it;
+        }
     }
     const QImage image = make();
     QMutexLocker lock(&cacheMutex());
-    if (imageCache().size() > 48)
-        imageCache().clear();
     imageCache().insert(key, image);
+    imageUsed().insert(key, ++clock);
+    qint64 bytes = 0;
+    for (const QImage &kept : std::as_const(imageCache()))
+        bytes += kept.sizeInBytes();
+    while (bytes > (128ll << 20) && imageCache().size() > 1) {
+        auto oldest = imageUsed().begin();
+        for (auto it = imageUsed().begin(); it != imageUsed().end(); ++it)
+            if (it.value() < oldest.value())
+                oldest = it;
+        bytes -= imageCache().value(oldest.key()).sizeInBytes();
+        imageCache().remove(oldest.key());
+        imageUsed().erase(oldest);
+    }
     return image;
 }
 

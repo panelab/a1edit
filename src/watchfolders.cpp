@@ -1,4 +1,7 @@
 #include "watchfolders.h"
+#include "parallel.h"
+#include <QCoreApplication>
+#include <QPointer>
 
 #include "apppaths.h"
 #include "exporter.h"
@@ -48,6 +51,14 @@ WatchFolders::WatchFolders(Exporter *exporter, QObject *parent)
 {
     m_settle.setInterval(1000);
     connect(&m_settle, &QTimer::timeout, this, &WatchFolders::check);
+    // Handled files are written to the ledger a moment later, together (a
+    // whole rewrite per file made 1,000 arrivals O(n^2) bytes).
+    m_rescanTimer.setSingleShot(true);
+    m_rescanTimer.setInterval(300);
+    connect(&m_rescanTimer, &QTimer::timeout, this, &WatchFolders::rescanChanged);
+    m_ledgerTimer.setSingleShot(true);
+    m_ledgerTimer.setInterval(2000);
+    connect(&m_ledgerTimer, &QTimer::timeout, this, &WatchFolders::saveDirtyLedgers);
     connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, &WatchFolders::folderChanged);
     if (m_exporter)
         connect(m_exporter, &Exporter::finished, this, &WatchFolders::finished);
@@ -59,7 +70,18 @@ WatchFolders::WatchFolders(Exporter *exporter, QObject *parent)
             scan(f, false);
 }
 
-WatchFolders::~WatchFolders() = default;
+WatchFolders::~WatchFolders()
+{
+    saveDirtyLedgers();
+}
+
+void WatchFolders::saveDirtyLedgers()
+{
+    m_ledgerTimer.stop();
+    for (const QString &folder : std::as_const(m_dirtyLedgers))
+        saveLedger(folder);
+    m_dirtyLedgers.clear();
+}
 
 QString WatchFolders::configFile()
 {
@@ -261,7 +283,9 @@ void WatchFolders::markHandled(const QString &file)
     const QString folder = QDir::cleanPath(info.absolutePath());
     m_ledger[folder].remove("skip:" + keyOf(info));
     m_ledger[folder].insert(keyOf(info));
-    saveLedger(folder);
+    m_dirtyLedgers.insert(folder);
+    if (!m_ledgerTimer.isActive())
+        m_ledgerTimer.start();
 }
 
 void WatchFolders::watchAll()
@@ -278,17 +302,31 @@ void WatchFolders::watchAll()
 
 void WatchFolders::folderChanged(const QString &folder)
 {
-    if (const Folder *f = find(folder); f && f->enabled)
-        scan(*f, false);
+    // A copy of many files notifies once per file: one scan after they
+    // settle a moment, not a whole-folder scan per notification.
+    m_changedFolders.insert(folder);
+    if (!m_rescanTimer.isActive())
+        m_rescanTimer.start();
+}
+
+void WatchFolders::rescanChanged()
+{
+    const QSet<QString> folders = std::exchange(m_changedFolders, {});
+    for (const QString &folder : folders)
+        if (const Folder *f = find(folder); f && f->enabled)
+            scan(*f, false);
 }
 
 int WatchFolders::scan(const Folder &folder, bool queueOld)
 {
     int found = 0;
+    // Sources already queued, as a set (a search of the queue per file).
+    const QList<QString> queuedList = m_queued.values();
+    const QSet<QString> queuedSources(queuedList.begin(), queuedList.end());
     // The folder's top level only: Output (and anything else in it) is left alone.
     for (const QFileInfo &info : QDir(folder.folder).entryInfoList(QDir::Files)) {
         const QString path = info.absoluteFilePath();
-        if (!isMedia(path) || m_waiting.contains(path) || std::find(m_queued.cbegin(), m_queued.cend(), path) != m_queued.cend())
+        if (!isMedia(path) || m_waiting.contains(path) || queuedSources.contains(path))
             continue;
         if (handled(path)) {
             // Encode Existing: the files skipped when the folder was added,
@@ -323,6 +361,12 @@ void WatchFolders::check()
         if (info.size() == it->size && info.lastModified() == it->modified && info.size() > 0) {
             if (++it->steady >= 2)
                 ready.append(it.key());
+        } else if (info.size() == 0 && it->size == 0 && ++it->steady >= 30) {
+            // Still empty after half a minute: not coming (it kept the settle
+            // timer running for the life of the app). A later write is seen
+            // as a change of the folder again.
+            it = m_waiting.erase(it);
+            continue;
         } else {
             it->size = info.size();
             it->modified = info.lastModified();
@@ -333,7 +377,7 @@ void WatchFolders::check()
     for (const QString &file : ready) {
         const Seen seen = m_waiting.take(file);
         if (const Folder *f = find(seen.folder); f && f->enabled)
-            queue(*f, file);
+            probeAndQueue(f->folder, file);
     }
     if (m_waiting.isEmpty())
         m_settle.stop();
@@ -341,12 +385,41 @@ void WatchFolders::check()
         emit activityChanged();
 }
 
+void WatchFolders::probeAndQueue(const QString &folderPath, const QString &file)
+{
+    markHandled(file);
+    // Probing reads the file (a network share, a big MXF): on a worker; the
+    // folder is looked up again when it's done (it may have been removed).
+    QPointer<WatchFolders> self(this);
+    ioPool()->start([self, folderPath, file] {
+        const MediaInfo info = MediaInfo::probe(file);
+        QMetaObject::invokeMethod(qApp, [self, folderPath, file, info] {
+            if (!self)
+                return;
+            if (const Folder *f = self->find(folderPath); f && f->enabled)
+                self->queueProbed(*f, file, info);
+        }, Qt::QueuedConnection);
+    });
+}
+
 bool WatchFolders::queue(const Folder &folder, const QString &file)
 {
     markHandled(file);
-    const MediaInfo info = MediaInfo::probe(file);
+    return queueProbed(folder, file, MediaInfo::probe(file));
+}
+
+bool WatchFolders::queueProbed(const Folder &folder, const QString &file, const MediaInfo &info)
+{
+    markHandled(file);
     const Exporter::Preset preset = Exporter::presetById(folder.presetId);
     auto fail = [&](const QString &message) {
+        // Not handled after all: a file still locked by the app copying it
+        // (or a probe that failed for now) is tried again on Rescan.
+        const QFileInfo info(file);
+        m_ledger[QDir::cleanPath(info.absolutePath())].remove(keyOf(info));
+        m_dirtyLedgers.insert(QDir::cleanPath(info.absolutePath()));
+        if (!m_ledgerTimer.isActive())
+            m_ledgerTimer.start();
         m_recent.prepend(QVariantMap{{"file", file}, {"output", QString()}, {"status", "failed"}, {"message", message}});
         while (m_recent.size() > 20)
             m_recent.removeLast();
@@ -370,7 +443,11 @@ bool WatchFolders::queue(const Folder &folder, const QString &file)
     scene.root = 0;
     scene.sequences.insert(0, state);
     QDir().mkpath(folder.output);
-    const QString out = outputPath(file, folder.output, preset.extension);
+    // A name already promised to an encode still running counts as taken
+    // (clip.mov and clip.mxf arriving together both got Output/clip.mp4).
+    QString out = outputPath(file, folder.output, preset.extension);
+    for (int n = 1; m_queued.contains(out); ++n)
+        out = QDir(folder.output).filePath(QStringLiteral("%1_q%2.%3").arg(QFileInfo(file).completeBaseName()).arg(n).arg(preset.extension));
     m_exporter->enqueueScene(scene, 0, state.duration(), out, folder.presetId, folder.settings,
                              tr("%1 (Watch Folder)").arg(QFileInfo(file).fileName()));
     m_queued.insert(out, file);
@@ -385,6 +462,15 @@ void WatchFolders::finished(bool ok, const QString &path, const QString &message
         return;
     const QString file = it.value();
     m_queued.erase(it);
+    if (!ok) {
+        // A failed encode is tried again on Rescan, not marked done.
+        const QFileInfo info(file);
+        const QString folder = QDir::cleanPath(info.absolutePath());
+        m_ledger[folder].remove(keyOf(info));
+        m_dirtyLedgers.insert(folder);
+        if (!m_ledgerTimer.isActive())
+            m_ledgerTimer.start();
+    }
     m_recent.prepend(QVariantMap{{"file", file}, {"output", path}, {"status", ok ? "done" : "failed"}, {"message", message}});
     while (m_recent.size() > 20)
         m_recent.removeLast();

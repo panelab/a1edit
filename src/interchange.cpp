@@ -63,6 +63,25 @@ QString edl(const QString &title, const TimelineState &state, int videoTrack)
     const bool drop = state.usesDropFrame();
     // Drop-frame sequences write HH:MM:SS;FF, as their timecode reads.
     auto tc = [&](qint64 frame) { return state.timecode(qMax<qint64>(0, frame)); };
+    // Record times count from the sequence's Start Time, source times from
+    // the media's own start timecode (both were written from 00:00:00:00,
+    // so a conform landed an hour early, or off the camera's timecode).
+    auto recordTc = [&](qint64 frame) { return tc(frame + state.startTimecode); };
+    QHash<QString, qint64> mediaStarts;
+    auto mediaStart = [&](const Clip &clip) -> qint64 {
+        if (clip.kind != QLatin1String("media") || clip.path.isEmpty())
+            return 0;
+        auto it = mediaStarts.constFind(clip.path);
+        if (it == mediaStarts.constEnd()) {
+            qint64 start = 0;
+            static const QRegularExpression separators("[:;.]");
+            const QStringList parts = MediaInfo::probe(clip.path).startTimecode.split(separators);
+            if (parts.size() == 4)
+                start = state.framesFromTimecode(parts[0].toLongLong(), parts[1].toLongLong(), parts[2].toLongLong(), parts[3].toLongLong());
+            it = mediaStarts.insert(clip.path, qMax<qint64>(0, start));
+        }
+        return *it;
+    };
     if (!state.validTrack(videoTrack) || !state.tracks[videoTrack].video)
         videoTrack = state.trackOfKind(true, 1);
     const int audio1 = state.trackOfKind(false, 1), audio2 = state.trackOfKind(false, 2);
@@ -90,9 +109,14 @@ QString edl(const QString &title, const TimelineState &state, int videoTrack)
             // ends there.
             const Clip *before = i > 0 ? list[i - 1] : nullptr;
             const qint64 length = dissolves && before && before->end() == clip->start ? qMin(clip->transIn, clip->duration) : 0;
-            if (length > 0 && clip->transInType != "dipBlack" && clip->transInType != "dipWhite") {
-                const qint64 half = length / 2;
-                event.dissolve = length;
+            qint64 half = length / 2;
+            // The incoming clip has only so many head frames: a longer half
+            // would be clamped at the media's start and slip the whole event,
+            // so the dissolve shortens to what the head allows.
+            if (half > 0 && event.sourceIn - qint64(std::llround(half * clip->speed)) < 0)
+                half = qMax<qint64>(0, qint64(std::floor(double(event.sourceIn) / qMax(1e-9, clip->speed))));
+            if (half > 0 && clip->transInType != "dipBlack" && clip->transInType != "dipWhite") {
+                event.dissolve = half * 2;
                 event.previous = before;
                 event.recordIn -= half;
                 event.sourceIn -= qint64(std::llround(half * clip->speed));
@@ -124,20 +148,21 @@ QString edl(const QString &title, const TimelineState &state, int videoTrack)
         out += "\n";
         // CMX 3600 columns: event, reel (8), channel (5), transition (4)
         // and its length (3), then source and record in and out.
-        auto line = [&](const QString &kind, const QString &length, qint64 a, qint64 b, qint64 c, qint64 d) {
+        const qint64 sourceStart = mediaStart(*e.clip);
+        auto line = [&](const QString &kind, const QString &length, qint64 a, qint64 b, qint64 c, qint64 d, qint64 start) {
             return QString("%1  %2 %3 %4 %5 %6 %7 %8 %9\n")
                 .arg(num, reel.leftJustified(8), e.channel.leftJustified(5), kind.leftJustified(4), length.leftJustified(3),
-                     tc(a), tc(b), tc(c), tc(d));
+                     tc(a + start), tc(b + start), recordTc(c), recordTc(d));
         };
         if (e.dissolve > 0 && e.previous) {
             // Two lines: a zero-length cut on the outgoing source, then the
             // dissolve to the incoming one over its length.
-            out += line("C", "", e.previousSourceOut, e.previousSourceOut, e.recordIn, e.recordIn);
-            out += line("D", QString("%1").arg(e.dissolve, 3, 10, QChar('0')), e.sourceIn, e.sourceOut, e.recordIn, e.recordOut);
+            out += line("C", "", e.previousSourceOut, e.previousSourceOut, e.recordIn, e.recordIn, mediaStart(*e.previous));
+            out += line("D", QString("%1").arg(e.dissolve, 3, 10, QChar('0')), e.sourceIn, e.sourceOut, e.recordIn, e.recordOut, sourceStart);
             out += "* FROM CLIP NAME: " + clipName(*e.previous) + "\n";
             out += "* TO CLIP NAME: " + clipName(*e.clip) + "\n";
         } else {
-            out += line("C", "", e.sourceIn, e.sourceOut, e.recordIn, e.recordOut);
+            out += line("C", "", e.sourceIn, e.sourceOut, e.recordIn, e.recordOut, sourceStart);
             out += "* FROM CLIP NAME: " + clipName(*e.clip) + "\n";
         }
         if (!e.clip->path.isEmpty())
@@ -146,7 +171,7 @@ QString edl(const QString &title, const TimelineState &state, int videoTrack)
             // M2: reel, speed in source frames per second (negative reverses), first source frame.
             const double rate = (e.clip->reverse ? -1 : 1) * e.clip->speed * std::llround(state.fps());
             out += QString("M2   %1       %2                %3\n")
-                       .arg(reel.leftJustified(8), QString::number(rate, 'f', 1).rightJustified(5), tc(e.sourceIn));
+                       .arg(reel.leftJustified(8), QString::number(rate, 'f', 1).rightJustified(5), tc(e.sourceIn + sourceStart));
         }
     }
     return out;
@@ -299,8 +324,9 @@ struct XmlWriter {
         rate(*state);
         xml.writeStartElement("timecode");
         rate(*state);
-        xml.writeTextElement("string", state->timecode(0));
-        xml.writeTextElement("frame", "0");
+        // The sequence's Start Time, so importers place it as it reads here.
+        xml.writeTextElement("string", state->timecode(state->startTimecode));
+        xml.writeTextElement("frame", QString::number(state->startTimecode));
         xml.writeTextElement("displayformat", state->usesDropFrame() ? "DF" : "NDF");
         xml.writeEndElement();
 
@@ -481,7 +507,7 @@ QString markersHtml(const QString &title, const TimelineState &state)
 
 // ---- Import ------------------------------------------------------------------
 
-qint64 timecodeFrames(const QString &timecode, double fps)
+qint64 timecodeFrames(const QString &timecode, double fps, bool dropFrame)
 {
     const QStringList parts = timecode.trimmed().split(QRegularExpression("[:;.]"));
     if (parts.size() != 4)
@@ -491,7 +517,8 @@ qint64 timecodeFrames(const QString &timecode, double fps)
     qint64 frames = ((h * 60 + m) * 60 + sec) * base + f;
     // Drop frame: two frame numbers (four at 59.94) skipped each minute
     // but every tenth.
-    if (timecode.contains(';') && (base == 30 || base == 60)) {
+    // (';' says so, and so does an EDL's FCM: DROP FRAME header with ':'.)
+    if ((timecode.contains(';') || dropFrame) && (base == 30 || base == 60)) {
         const qint64 drop = base == 30 ? 2 : 4;
         const qint64 minutes = h * 60 + m;
         frames -= drop * (minutes - minutes / 10);
@@ -506,10 +533,17 @@ Imported parseEdl(const QString &text, double fps)
         R"(^\s*(\d{1,6})\s+(\S+)\s+(\S+)\s+(C|D|W\d+|K\S*)\s+(\d{1,3}\s+)?(\d\d[:;.]\d\d[:;.]\d\d[:;.]\d\d)\s+(\d\d[:;.]\d\d[:;.]\d\d[:;.]\d\d)\s+(\d\d[:;.]\d\d[:;.]\d\d[:;.]\d\d)\s+(\d\d[:;.]\d\d[:;.]\d\d[:;.]\d\d))");
     static const QRegularExpression m2(R"(^\s*M2\s+(\S+)\s+(-?[\d.]+)\s+)");
     QVector<int> lastEvent; // the placements the newest event line made
+    bool dropFrame = false; // FCM: DROP FRAME (Avid and CMX write DF times with ':' under it)
+    QString firstRecord;    // the earliest record-in timecode, as written
+    qint64 firstRecordFrames = -1;
     for (const QString &raw : text.split('\n')) {
         const QString line = raw.trimmed();
         if (line.startsWith("TITLE:")) {
             out.title = line.mid(6).trimmed();
+            continue;
+        }
+        if (line.startsWith("FCM:", Qt::CaseInsensitive)) {
+            dropFrame = line.mid(4).trimmed().startsWith("DROP", Qt::CaseInsensitive);
             continue;
         }
         if (line.startsWith('*')) {
@@ -529,8 +563,10 @@ Imported parseEdl(const QString &text, double fps)
         if (const auto match = m2.match(line); match.hasMatch()) {
             const double rate = match.captured(2).toDouble();
             for (const int i : std::as_const(lastEvent))
-                if (out.clips[i].reel == match.captured(1) && fps > 0 && rate != 0)
+                if (out.clips[i].reel == match.captured(1) && fps > 0 && rate != 0) {
                     out.clips[i].speed = std::abs(rate) / std::llround(fps);
+                    out.clips[i].reverse = rate < 0; // played backwards, as the sign says
+                }
             continue;
         }
         const auto match = event.match(line);
@@ -540,10 +576,14 @@ Imported parseEdl(const QString &text, double fps)
         const QString kind = match.captured(4).toUpper();
         Placement p;
         p.reel = match.captured(2);
-        p.sourceIn = timecodeFrames(match.captured(6), fps);
-        p.sourceOut = timecodeFrames(match.captured(7), fps);
-        p.recordIn = timecodeFrames(match.captured(8), fps);
-        p.recordOut = timecodeFrames(match.captured(9), fps);
+        p.sourceIn = timecodeFrames(match.captured(6), fps, dropFrame);
+        p.sourceOut = timecodeFrames(match.captured(7), fps, dropFrame);
+        p.recordIn = timecodeFrames(match.captured(8), fps, dropFrame);
+        p.recordOut = timecodeFrames(match.captured(9), fps, dropFrame);
+        if (firstRecordFrames < 0 || p.recordIn < firstRecordFrames) {
+            firstRecordFrames = p.recordIn;
+            firstRecord = match.captured(8);
+        }
         // A zero-length cut is the outgoing side of the dissolve that follows.
         if (p.recordOut <= p.recordIn) {
             lastEvent.clear();
@@ -587,8 +627,18 @@ Imported parseEdl(const QString &text, double fps)
     qint64 first = out.clips.first().recordIn;
     for (const Placement &p : std::as_const(out.clips))
         first = qMin(first, p.recordIn);
-    const qint64 hour = qint64(std::llround(fps > 0 ? fps : 30)) * 3600;
-    const qint64 origin = first / hour * hour;
+    // The hour as a timecode in the same counting (at 29.97 DF, 01:00:00;00
+    // is frame 107892, which a plain frames-per-hour division put at 0).
+    qint64 origin = 0;
+    if (!firstRecord.isEmpty()) {
+        const QString hourText = firstRecord.left(2) + QStringLiteral(":00:00:00");
+        origin = timecodeFrames(hourText, fps, dropFrame || firstRecord.contains(';'));
+        if (origin > first)
+            origin = 0;
+    } else {
+        const qint64 hour = qint64(std::llround(fps > 0 ? fps : 30)) * 3600;
+        origin = first / hour * hour;
+    }
     for (Placement &p : out.clips) {
         p.recordIn -= origin;
         p.recordOut -= origin;
@@ -616,6 +666,7 @@ Imported parseFcpXml(const QByteArray &bytes)
     QHash<QString, QString> files; // file id -> path
     QHash<QString, QString> fileNames;
     bool inSequence = false, done = false;
+    bool ntsc = false, rateSet = false; // <ntsc>TRUE: the timebase is x1000/1001
     int depth = 0, sequenceDepth = -1;
     bool video = true;
     int track = 0;
@@ -660,6 +711,17 @@ Imported parseFcpXml(const QByteArray &bytes)
                 item.fileId = id;
             } else if (name == "timebase" && out.fps <= 0) {
                 out.fps = xml.readElementText().toDouble();
+                if (ntsc && !rateSet && out.fps > 0)
+                    out.fps = out.fps * 1000.0 / 1001.0;
+                --depth;
+                path.removeLast();
+            } else if (name == "ntsc" && !rateSet) {
+                // 29.97 and 23.976 say <timebase>30/24</timebase> with this flag.
+                ntsc = xml.readElementText().trimmed().compare(QLatin1String("TRUE"), Qt::CaseInsensitive) == 0;
+                if (ntsc && out.fps > 0 && std::abs(out.fps - std::round(out.fps)) < 1e-9)
+                    out.fps = out.fps * 1000.0 / 1001.0;
+                if (out.fps > 0)
+                    rateSet = true; // the first rate block decides
                 --depth;
                 path.removeLast();
             } else if ((item.open && (depth == item.depth + 1 || depth == item.depth + 2)) || (transitionDepth > 0 && depth == transitionDepth + 1)) {
@@ -679,10 +741,16 @@ Imported parseFcpXml(const QByteArray &bytes)
                         else if (name == "start") item.start = text.toLongLong();
                         else if (name == "end") item.end = text.toLongLong();
                         else if (name == "in") item.p.sourceIn = text.toLongLong();
+                        else if (name == "enabled") item.p.enabled = text.trimmed().compare(QLatin1String("FALSE"), Qt::CaseInsensitive) != 0;
                         else if (name == "out") item.p.sourceOut = text.toLongLong();
                     } else if (parent == "file" && item.open) {
                         if (name == "pathurl") {
-                            QString local = QUrl(text).toLocalFile();
+                            // file://localhost/... (Premiere, FCP7, our own
+                            // exporter): Qt reads a host as an SMB share.
+                            QUrl url(text);
+                            if (url.host().compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0)
+                                url.setHost(QString());
+                            QString local = url.toLocalFile();
                             if (local.isEmpty())
                                 local = QUrl::fromPercentEncoding(text.toUtf8()).replace("file://localhost", "");
                             files.insert(item.fileId, local);

@@ -7,12 +7,14 @@
 #include <QColor>
 #include <QJsonArray>
 #include <QElapsedTimer>
+#include <QImage>
 #include <QUndoStack>
 #include <atomic>
 #include <functional>
 #include <memory>
 
 class MediaPool;
+class Compositor;
 
 struct SequenceEntry {
     int id = 0;
@@ -57,7 +59,7 @@ class Timeline : public QAbstractListModel {
     // key and mask calls take it like a clip's.
     Q_PROPERTY(int styleClipId READ styleClipId CONSTANT)
     Q_PROPERTY(QString formatText READ formatText NOTIFY formatChanged)
-    Q_PROPERTY(qint64 duration READ duration NOTIFY durationChanged)
+    Q_PROPERTY(qint64 duration READ shownDuration NOTIFY durationChanged)
     // Whether clips carry their duplicate-frame stretches (DuplicatesRole):
     // the app follows Show Duplicate Frame Markers (off by default), so an
     // edit skips comparing every clip with the others from its file.
@@ -84,7 +86,7 @@ class Timeline : public QAbstractListModel {
     // Every lit target cell: the primary target of each kind plus any
     // extra tracks lit with Ctrl-click or Ctrl-drag.
     Q_PROPERTY(QVariantList targetedTracks READ targetedTracksVariant NOTIFY targetsChanged)
-    Q_PROPERTY(bool linkedSelection READ linkedSelection WRITE setLinkedSelection NOTIFY selectionChanged)
+    Q_PROPERTY(bool linkedSelection READ linkedSelection WRITE setLinkedSelection NOTIFY linkedSelectionChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
     Q_PROPERTY(QString undoText READ undoText NOTIFY historyChanged)
@@ -129,6 +131,10 @@ public:
     };
 
     const TimelineState &state() const { return m_state; }
+    bool hasSequence(int id) const { return entryIndex(id) >= 0; }
+    void keepLockedClips(TimelineState &next) const;
+    // Applies `fix` to every state the undo history holds.
+    void patchHistory(const std::function<void(TimelineState &)> &fix);
     SequenceSet scene() const;
     QVector<SequenceEntry> library() const;
     int activeSequence() const { return m_active; }
@@ -139,7 +145,9 @@ public:
     void reset(const QVector<SequenceEntry> &sequences, int active, const QList<int> &open = {});
     void reset(const TimelineState &state);
     QUndoStack *undoStack() { return &m_undo; }
-    void applyState(int sequenceId, const TimelineState &state);
+    // keepView: the tracks keep the heights and keyframe lines I've set
+    // since (undo/redo of the open sequence); off when showing another one.
+    void applyState(int sequenceId, const TimelineState &state, bool keepView = true);
     void applyLibrary(const QVector<SequenceEntry> &sequences, int active);
     // One undoable edit of the open sequence made outside this class (the
     // Clip and Sequence menu commands in ClipOps, code in other files);
@@ -160,6 +168,16 @@ public:
     int frameHeight() const { return m_state.height; }
     QString formatText() const;
     qint64 duration() const { return m_state.duration(); }
+    // The duration property: QML reads it in dozens of bindings, so it's
+    // worked out once per change of the sequence (m_revision), not per read.
+    qint64 shownDuration() const
+    {
+        if (m_durationRevision != m_revision) {
+            m_shownDuration = m_state.duration();
+            m_durationRevision = m_revision;
+        }
+        return m_shownDuration;
+    }
     QVariantList tracks() const;
     QVariantList markers() const;
     // Every clip of the open sequence in brief, for the Search panel:
@@ -576,8 +594,14 @@ public:
     // 0 when there was nothing to learn from. On a DeHummer it learns the
     // hum instead: 50 or 60 Hz and how many harmonics stand out.
     Q_INVOKABLE double captureNoiseProfile(int id, int index);
+    // The same with the render and analysis on a worker; the edit lands on
+    // the GUI thread, then noiseProfileCaptured(id, index, seconds heard;
+    // 0 when nothing was captured).
+    Q_INVOKABLE bool captureNoiseProfileLater(int id, int index);
     // Sets each clip's volume so it plays at `target` LUFS; returns how many.
     Q_INVOKABLE int matchLoudness(const QVariantList &ids, double target);
+    // The same, measured on a worker; loudnessMatched(count) when applied.
+    Q_INVOKABLE void matchLoudnessLater(const QVariantList &ids, double target);
     // Music and ambience dip under dialogue: volume keyframes `reduceDb`
     // down wherever a dialogue clip plays, fading over `fadeFrames`.
     // Essential Sound's Duration > Remix: makes a music clip `frames` long
@@ -619,6 +643,11 @@ public:
     // one's volume dips `reduceDb`, with `fadeFrames` fades, as volume
     // keyframes (replacing any it had). Returns how many clips it changed.
     Q_INVOKABLE int separateCrosstalk(const QVariantList &ids, double reduceDb = 18, double marginDb = 6, int fadeFrames = 2);
+    // separateCrosstalk() and followEnvelope() with the level analysis (a
+    // decode of every clip) on a worker; the edit lands on the GUI thread,
+    // then levelEditDone(count).
+    Q_INVOKABLE bool separateCrosstalkLater(const QVariantList &ids, double reduceDb = 18, double marginDb = 6, int fadeFrames = 2);
+    Q_INVOKABLE bool followEnvelopeLater(const QVariantList &ids, double amountDb, bool invert, int releaseFrames = 6);
     // The frames (indexes into the level lists, which line up) where mic
     // `index` hears crosstalk: another mic is `marginDb` louder and above
     // `floorDb`. Runs shorter than `minFrames` are dropped and gaps
@@ -806,6 +835,11 @@ public:
     // rectangle fitted to it and turned to match, as one undo step. Returns
     // the mask set ({maskShape, maskX, ...}), empty when nothing stood out.
     Q_INVOKABLE QVariantMap objectMask(int id, qint64 frame, double fx, double fy);
+    // objectMask() and matchColor() with the render, segmentation or face
+    // detection on a worker: objectMaskReady(id, values; {} when nothing
+    // was masked) after the edit, colorMatched(id, wheel values).
+    Q_INVOKABLE bool objectMaskLater(int id, qint64 frame, double fx, double fy);
+    Q_INVOKABLE bool matchColorLater(int id, qint64 frame, const QString &referencePath, bool faces);
     // Program Monitor mask editing. Where clip `id`'s picture sits at
     // `frame`, in sequence pixels: {cx, cy, w, h, rotation, ax, ay}.
     Q_INVOKABLE QVariantMap layerGeometry(int id, qint64 frame) const;
@@ -1265,7 +1299,9 @@ public:
     // Panels that refresh on every edit compare the texts and parse only
     // the parts that changed (Ui.shareParts), far cheaper than turning the
     // whole map into script objects each time.
-    Q_INVOKABLE QStringList clipJson(int id, qint64 frame = -1) const;
+    // `types`: only effects of those types are made and sent (EffectPoints
+    // parses only effects with on-screen points).
+    Q_INVOKABLE QStringList clipJson(int id, qint64 frame = -1, const QStringList &types = {}) const;
     // clipJson() cut finer, for panels that refresh on every step of a
     // drag. The parts are the clip's own values, then for each effect its
     // own values (with paramCount and stringCount) followed by one text per
@@ -1325,6 +1361,9 @@ public:
     // LADSPA plug-ins and adds new ones to the catalog; returns how many
     // were new. audioPlugins lists every one found: {type, name, maker, file, channels}.
     Q_INVOKABLE int scanAudioPlugins(const QStringList &extra);
+    // The same on a worker (start-up: dlopen and instantiate every plug-in
+    // off the GUI thread); pluginsChanged when they're in.
+    void scanAudioPluginsLater(const QStringList &extra);
     Q_INVOKABLE QVariantList audioPlugins() const;
     Q_INVOKABLE QStringList audioPluginFolders(const QStringList &extra) const;
     // Video Plug-in Manager (OpenFX): every plug-in binary found, {file,
@@ -1401,6 +1440,8 @@ signals:
     void readOnlyChanged();
     void maskTracked(int id, int frames);
     void loudnessMeasured(int id, double lufs);
+    void loudnessMatched(int count);
+    void linkedSelectionChanged();
     // The first clip in an empty sequence differs from its settings (and
     // Preferences asks to be told): QML offers to change the sequence.
     void clipMismatch(const QString &name, int width, int height, int fpsNum, int fpsDen);
@@ -1417,6 +1458,10 @@ signals:
     void sequencesChanged();
     void viewEdited(); // something to save that isn't an edit (track heights)
     void message(const QString &text);
+    void levelEditDone(int changed);
+    void noiseProfileCaptured(int id, int index, double seconds);
+    void objectMaskReady(int id, const QVariantMap &values);
+    void colorMatched(int id, const QVariantMap &values);
 
 private:
     // markers() as last built: QML reads the property again on every element
@@ -1430,7 +1475,8 @@ private:
     // Auto Ducking: the ducked clips' dips drawn again on `next` (inside
     // edit()); loudness a sensitivity needs that isn't measured yet is
     // measured on a worker, then an "Update Ducking" edit draws it.
-    void updateAutoDuck(TimelineState &next);
+    // False when no clip ducks (nothing could have changed).
+    bool updateAutoDuck(TimelineState &next);
     void measureForDuck(const QVector<Clip> &clips, double thresholdDb);
     bool m_measuringDuck = false;
     bool m_forceDuck = false;    // the next edit draws ducking even if nothing else changed
@@ -1496,7 +1542,25 @@ private:
                    && inStart == o.inStart && inEnd == o.inEnd && outStart == o.outStart && outEnd == o.outEnd;
         }
     };
-    QHash<int, Derived> computeDerived() const;
+    // `only`: just these clips' entries (the rest are unchanged by the edit).
+    QHash<int, Derived> computeDerived(const QSet<int> *only = nullptr) const;
+    // The clips' levels already measured (on a worker) for that range, or
+    // null to measure now.
+    struct MeasuredLevels {
+        qint64 from = 0, to = 0;
+        QVector<QVector<float>> levels;
+    };
+    // A noise capture's result, opaque here (timeline.cpp's NoiseCapture).
+    struct NoiseCaptureResult {
+        std::shared_ptr<const void> data;
+    };
+    static QVariantMap outlineIn(SequenceSet set, int id, qint64 frame, double fx, double fy, QString *problem);
+    QVariantMap applyObjectMask(int id, qint64 frame, QVariantMap values);
+    static QVariantMap matchColorIn(SequenceSet set, int id, qint64 frame, const QString &referencePath, bool faces);
+    bool noiseCaptureScene(int id, int index, SequenceSet *set, qint64 *from, qint64 *frames, int *rate, bool *hum) const;
+    double applyNoiseCapture(int id, int index, const NoiseCaptureResult &result);
+    int separateCrosstalkWith(const QVariantList &ids, double reduceDb, double marginDb, int fadeFrames, const MeasuredLevels *measured);
+    int followEnvelopeWith(const QVariantList &ids, double amountDb, bool invert, int releaseFrames, const MeasuredLevels *measured);
     // parseTimecode's work; `relative` for the +/- forms, which don't count
     // from the sequence's Start Time.
     qint64 parseTimecodeIn(const QString &text, qint64 fallback, bool relative) const;
@@ -1514,17 +1578,94 @@ private:
         bool showCaptions = false, audioUnits = false;
         int activeCaptionTrack = -2;
         QVariantList markers, captions, textStyles, captionTracks, captionStyles;
+        // What the caption lists were built from.
+        QVector<Caption> captionsKey;
+        QVector<CaptionTrack> captionTracksKey;
+        QVector<CaptionStyle> captionStylesKey;
+        int captionTrackKey = -2;
+        QString formatKey;
         bool valid = false;
     } m_announced;
     QVariantList m_announcedSequences;
     void checkProperties();
     QUndoStack m_undo;
-    std::atomic<int> m_loudnessRequest{0}; // measureLoudnessLater's latest
+    std::atomic<int> m_loudnessRequest{0};
+    std::shared_ptr<std::atomic<int>> m_loudnessLatest = std::make_shared<std::atomic<int>>(0); // measureLoudnessLater's latest
     int m_pluginRevision = 0;
     int m_gesture = 0;        // the press in progress, 0 outside one
     int m_gestureDepth = 0;
     int m_gestureSerial = 0;
     QSet<int> m_selection;
+    // clip() leaves out effects not of these types, while set (clipJson).
+    mutable QStringList m_effectFilter;
+    // Each sequence's selection while another tab is shown.
+    QHash<int, QSet<int>> m_selections;
+    // Sequences whose ducking was measured while another was open.
+    QSet<int> m_duckPending;
+    mutable QVariantList m_selectionList; // selection(), in clip order
+    // Bumped by any signal that may change what the panels show.
+    quint64 m_revision = 0;
+    // Answers QML bindings ask again on every graphic change (roll distance,
+    // style matches, template fields), kept until the next change.
+    mutable QHash<QString, QVariant> m_memo;
+    mutable quint64 m_memoRevision = ~0ull;
+    template <typename F>
+    QVariant memo(const QString &key, F make) const
+    {
+        if (m_memoRevision != m_revision) {
+            m_memo.clear();
+            m_memoRevision = m_revision;
+        }
+        if (const auto it = m_memo.constFind(key); it != m_memo.constEnd())
+            return *it;
+        const QVariant value = make();
+        m_memo.insert(key, value);
+        return value;
+    }
+    double rollDistanceOf(const Clip &clip) const;
+    bool textStyleMatchesNow(int id, int index) const;
+    QVariantList templateFieldsNow(int id) const;
+    static QVariantMap readDataTableNow(const QString &path);
+    // textStyles() rebuilt only when the styles or their use changed.
+    mutable QVariantList m_textStylesList;
+    mutable size_t m_textStylesPrint = 0;
+    mutable bool m_textStylesKnown = false;
+    mutable qint64 m_shownDuration = 0;
+    mutable quint64 m_durationRevision = ~quint64(0);
+    bool anyAnimated(const QVariantList &ids) const;
+    bool refuseReadOnly(); // true (and says so) when the project is read-only
+    bool sequenceContains(int outer, int target) const;
+    int rowOfTrack(int track) const; // m_state.displayRow, cached
+    mutable QVector<Track> m_rowOfTrackKey;
+    mutable QVector<int> m_rowOfTrack;
+    // transitionPreview's renderer and the sides it drew, per frame, for
+    // this revision.
+    mutable std::shared_ptr<Compositor> m_previewCompositor;
+    mutable QHash<QString, QPair<QImage, QImage>> m_transitionSides;
+    mutable quint64 m_transitionSidesRevision = 0;
+    int applyLoudnessMatch(const QHash<int, double> &measured, double target);
+    QStringList clipPartTexts(int id, qint64 frame) const;
+    struct PropertiesMemo {
+        quint64 revision = ~quint64(0);
+        qint64 frame = 0;
+        QVariantList ids;
+        QString key;
+    };
+    mutable PropertiesMemo m_propertiesMemo;
+    struct PartsMemo {
+        quint64 revision;
+        int id;
+        qint64 frame;
+        QStringList texts;
+    };
+    mutable QVector<PartsMemo> m_partsMemo;
+    // tracks(), and what it was made from.
+    mutable QVariantList m_tracksCache;
+    mutable QVector<Track> m_tracksKey;
+    mutable QVector<bool> m_tracksUsed;
+    mutable int m_tracksRate = 0;
+    mutable bool m_tracksCacheValid = false;
+    mutable bool m_selectionListValid = false;
     QVector<QSet<int>> m_selectionUndo, m_selectionRedo;
     QElapsedTimer m_selectionPushed;
     bool m_restoringSelection = false;
@@ -1554,6 +1695,7 @@ private:
     std::shared_ptr<std::atomic<bool>> m_maskCancel = std::make_shared<std::atomic<bool>>(false);
     // Copy on a mask's heading: its values and strings by suffix ("Shape", "X"...).
     QMap<QString, Param> m_maskClipParams;
+    Clip m_maskClipSource; // the clip the mask was copied from: its keys are in its media time
     QString m_maskClipType; // the effect the copied mask came from
     QVariantMap m_maskClipStrings;
 };

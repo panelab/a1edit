@@ -101,7 +101,17 @@ bool Production::isProduction(const QString &folder)
 
 QJsonObject Production::manifest() const
 {
-    return readJson(manifestPath(m_folder));
+    // name and cacheFolder are properties read by bindings: the manifest is
+    // parsed again only when the file changed (a stat, not a read and parse).
+    const QString path = manifestPath(m_folder);
+    const QFileInfo file(path);
+    const qint64 modified = file.exists() ? file.lastModified().toMSecsSinceEpoch() : -1;
+    if (path != m_manifestPath || modified != m_manifestModified) {
+        m_manifest = readJson(path);
+        m_manifestPath = path;
+        m_manifestModified = modified;
+    }
+    return m_manifest;
 }
 
 QString Production::name() const
@@ -150,6 +160,7 @@ QString Production::create(const QString &parentFolder, const QString &name)
         return {};
     }
     QDir(folder).mkpath("Media Cache");
+    m_manifestModified = -2; // written: read it afresh
     writeJson(manifestPath(folder), {{"app", "a1edit-production"}, {"version", 1}, {"name", clean},
                                      {"mediaCache", "Media Cache"}, {"createdBy", author()}});
     const QString first = uniquePath(folder, tr("Project 01"));
@@ -259,16 +270,24 @@ void Production::refresh()
     QVariantList list;
     for (const QFileInfo &file : QDir(m_folder).entryInfoList({"*.a1edit"}, QDir::Files, QDir::Name)) {
         const QString path = file.absoluteFilePath();
-        const QJsonObject json = readJson(path);
-        QVariantList sequences, bins;
-        const QJsonObject refs = json.value("production").toObject().value("references").toObject();
-        for (const QJsonValue v : json.value("sequences").toArray()) {
-            const QJsonObject o = v.toObject();
-            sequences.append(QVariantMap{{"id", o.value("id").toInt()}, {"name", o.value("name").toString()},
-                                         {"referenced", refs.contains(QString::number(o.value("id").toInt()))}});
+        // Each project is read and parsed again only when it changed on
+        // disk: this runs every 5 s, and a production's projects can be
+        // megabytes each.
+        Summary &summary = m_summaries[path];
+        const qint64 modified = file.lastModified().toMSecsSinceEpoch();
+        if (summary.size != file.size() || summary.modified != modified) {
+            const QJsonObject json = readJson(path);
+            summary = Summary{file.size(), modified, {}, {}, int(json.value("media").toArray().size())};
+            const QJsonObject refs = json.value("production").toObject().value("references").toObject();
+            for (const QJsonValue v : json.value("sequences").toArray()) {
+                const QJsonObject o = v.toObject();
+                summary.sequences.append(QVariantMap{{"id", o.value("id").toInt()}, {"name", o.value("name").toString()},
+                                                     {"referenced", refs.contains(QString::number(o.value("id").toInt()))}});
+            }
+            for (const QJsonValue v : json.value("organization").toObject().value("bins").toArray())
+                summary.bins.append(QVariantMap{{"id", v.toObject().value("id").toInt()}, {"name", v.toObject().value("name").toString()}});
         }
-        for (const QJsonValue v : json.value("organization").toObject().value("bins").toArray())
-            bins.append(QVariantMap{{"id", v.toObject().value("id").toInt()}, {"name", v.toObject().value("name").toString()}});
+        const QVariantList &sequences = summary.sequences, &bins = summary.bins;
         const QJsonObject use = readJson(QDir(m_folder).filePath(".inuse/" + file.fileName() + ".json"));
         QString inUseBy;
         if (!use.isEmpty() && path != current) {
@@ -285,7 +304,7 @@ void Production::refresh()
                                 {"modified", file.lastModified()},
                                 {"sequences", sequences},
                                 {"bins", bins},
-                                {"media", json.value("media").toArray().size()}});
+                                {"media", summary.media}});
     }
     if (list != m_projects) {
         m_projects = list;
@@ -450,6 +469,7 @@ QString Production::convertProject(const QString &parentFolder, const QString &n
         return {};
     }
     QDir(folder).mkpath("Media Cache");
+    m_manifestModified = -2; // written: read it afresh
     writeJson(manifestPath(folder), {{"app", "a1edit-production"}, {"version", 1}, {"name", clean},
                                      {"mediaCache", "Media Cache"}, {"createdBy", author()}});
     // Written again rather than copied, so its media paths relative to the
@@ -772,8 +792,8 @@ void Production::updateReferences()
                     entry.state = state;
                     changedAny = true;
                     for (const Clip &clip : state.clips)
-                        if (clip.kind == "media" && !clip.path.isEmpty() && !m_pool->paths().contains(clip.path))
-                            m_pool->addNow(clip.path);
+                        if (clip.kind == "media" && !clip.path.isEmpty() && !m_pool->info(clip.path))
+                            m_pool->addNow(clip.path); // the pool's index, not a copy of its list per clip
                 }
         }
         m_seen.insert(path, info.lastModified());

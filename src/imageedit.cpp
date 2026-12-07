@@ -1,4 +1,5 @@
 #include "imageedit.h"
+#include <atomic>
 
 #include "compositor.h"
 #include "inpaint.h"
@@ -7,6 +8,8 @@
 #include "parallel.h"
 #include "player.h"
 
+#include <QHash>
+#include <QElapsedTimer>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -441,8 +444,14 @@ QImage render(const QImage &sourceIn, const QJsonObject &recipe, const std::func
     return out;
 }
 
+// How many stills have a recipe: with none (most projects), the per-clip,
+// per-frame questions are answered without taking the registry's lock.
+static std::atomic<int> g_recipeCount{0};
+
 QJsonObject recipe(const QString &path)
 {
+    if (g_recipeCount.load(std::memory_order_acquire) == 0)
+        return {};
     QMutexLocker lock(&registry().mutex);
     return registry().recipes.value(path).toObject();
 }
@@ -454,6 +463,7 @@ void setRecipe(const QString &path, const QJsonObject &recipe)
         registry().recipes.remove(path);
     else
         registry().recipes.insert(path, recipe);
+    g_recipeCount = int(registry().recipes.size());
 }
 
 QJsonObject recipes()
@@ -466,13 +476,48 @@ void setRecipes(const QJsonObject &all)
 {
     QMutexLocker lock(&registry().mutex);
     registry().recipes = all;
+    g_recipeCount = int(registry().recipes.size());
 }
+
+static QString renderedForNow(const QString &path, const QJsonObject &r, QSize *size);
 
 QString renderedFor(const QString &path, QSize *size)
 {
     const QJsonObject r = recipe(path);
     if (r.isEmpty())
         return {};
+    // Asked for every edited still on every frame: the answer for the same
+    // recipe is kept a second (a stat, the recipe's JSON and a SHA-1 per
+    // call before).
+    struct Known { QJsonObject recipe; qint64 at; QString out; QSize size; };
+    static QMutex knownMutex;
+    static QHash<QString, Known> known;
+    static QElapsedTimer clock;
+    {
+        QMutexLocker lock(&knownMutex);
+        if (!clock.isValid())
+            clock.start();
+        if (const auto it = known.constFind(path); it != known.constEnd() && clock.elapsed() - it->at < 1000 && it->recipe == r) {
+            if (size)
+                *size = it->size;
+            return it->out;
+        }
+    }
+    QSize madeSize;
+    const QString made = renderedForNow(path, r, &madeSize);
+    if (size)
+        *size = madeSize;
+    if (!made.isEmpty()) {
+        QMutexLocker lock(&knownMutex);
+        if (known.size() > 1024)
+            known.clear();
+        known.insert(path, {r, clock.elapsed(), made, madeSize});
+    }
+    return made;
+}
+
+static QString renderedForNow(const QString &path, const QJsonObject &r, QSize *size)
+{
     const QFileInfo file(path);
     QCryptographicHash hash(QCryptographicHash::Sha1);
     hash.addData(path.toUtf8());
@@ -573,11 +618,11 @@ Editor::~Editor()
 QVariantList Editor::stills() const
 {
     QVariantList out;
-    for (const QString &path : m_pool->paths()) {
-        const QVariantMap item = m_pool->get(path);
-        if (item.value("isStill").toBool())
-            out.append(QVariantMap{{"path", path}, {"name", QFileInfo(path).fileName()}});
-    }
+    // The still flag read straight from the media info (a whole item map
+    // was built for every file in the pool each time the picker loaded).
+    for (const QString &path : m_pool->paths())
+        if (const MediaInfo *info = m_pool->info(path); info && info->isStill)
+            out.append(QVariantMap{{"path", path}, {"name", info->name.isEmpty() ? QFileInfo(path).fileName() : info->name}});
     return out;
 }
 
@@ -653,10 +698,12 @@ void Editor::refresh()
 
 void Editor::finish()
 {
+    // Only the watcher's own events (its finished, which may start the
+    // pending render): processing every event here re-entered the app's
+    // handlers in the middle of an export.
     while (m_watcher->isRunning() || m_pending) {
         m_watcher->waitForFinished();
         QCoreApplication::sendPostedEvents(m_watcher);
-        QCoreApplication::processEvents();
     }
 }
 

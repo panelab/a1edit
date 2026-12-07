@@ -36,6 +36,9 @@ public:
 
     // A logo, still or other media file, copied into the library.
     Q_INVOKABLE QString addFile(const QString &path, const QString &name = {});
+    // The same with the copy on a worker; fileAdded(id) when the item is in
+    // (empty when it failed).
+    Q_INVOKABLE bool addFileLater(const QString &path, const QString &name = {});
     Q_INVOKABLE QString addPalette(const QString &name, const QStringList &colors);
     Q_INVOKABLE bool setPaletteColors(const QString &id, const QStringList &colors);
     // A graphic clip (its layers and keyframes) or a media clip's file.
@@ -63,8 +66,21 @@ signals:
     void folderChanged();
     void itemsChanged();
     void message(const QString &text);
+    void fileAdded(const QString &id);
 
 private:
+    struct Scan {
+        QHash<QString, qint64> stamps;
+        QHash<QString, QVariantMap> items;
+        bool unchanged = false;
+    };
+    static Scan scan(const QString &itemsDir, const QString &assetsDir, const QHash<QString, qint64> &known,
+                     const QHash<QString, QVariantMap> &cached);
+    void applyScan(const Scan &found);
+    void refreshLater();
+    QHash<QString, QVariantMap> m_byId;
+    QHash<QString, int> m_index;
+    bool m_scanning = false;
     QString saveItem(QVariantMap item);
     QString itemsDir() const;
     QString assetsDir() const;

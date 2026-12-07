@@ -12,6 +12,8 @@
 #include <functional>
 #include <memory>
 
+struct MediaInfo;
+
 class MediaPool;
 class Timeline;
 
@@ -40,6 +42,12 @@ public:
     QString recoveryTime() const;
 
     Q_INVOKABLE bool save(const QString &path = {});
+    // Ctrl+S without the wait: the copy of the project is serialized and
+    // written on a pool thread; saveFinished says how it went (save()'s
+    // messages, opened and the clean state follow then). Falls back to
+    // save() while another write is still running. Use save() where the
+    // next step needs the file on disk (quitting).
+    Q_INVOKABLE void saveInBackground(const QString &path = {});
     Q_INVOKABLE bool saveCopy(const QString &path);
     Q_INVOKABLE bool open(const QString &path);
     Q_INVOKABLE void newProject();
@@ -57,6 +65,8 @@ public:
     // Link Media: looks through `folder` (and below) for offline files by
     // name, preferring the same size; returns how many were relinked.
     Q_INVOKABLE int relinkFromFolder(const QString &folder);
+    // The same with the walk and the probes on a worker; relinkedFromFolder(count).
+    Q_INVOKABLE bool relinkFromFolderLater(const QString &folder);
     // A file with fewer audio channels than `from` orphans the clips that
     // use the missing ones: with `orphans` empty that stops the relink and
     // asks (fewerAudioChannels); "remove" or "disable" goes ahead.
@@ -87,9 +97,13 @@ public:
     // real path) become one, clips moving onto the one kept; full-length
     // and identical subclips of a file go. Returns how many items went.
     Q_INVOKABLE int consolidateDuplicates();
+    // The same with the paths resolved on a worker; duplicatesConsolidated(count).
+    Q_INVOKABLE bool consolidateDuplicatesLater();
     // Project Manager: copies the project and every file it uses into
     // `folder`, pointing the copy at the copied media. Returns a report.
     Q_INVOKABLE QString collectFiles(const QString &folder);
+    // The same with the copies on a worker; filesCollected(report).
+    Q_INVOKABLE bool collectFilesLater(const QString &folder);
     // Where voice-over takes go: "Audio Recordings" beside the project, or
     // in the Music folder before the project is saved.
     Q_INVOKABLE QString recordingsFolder() const;
@@ -126,7 +140,8 @@ public:
         // The active sequence, for callers that only care about one.
         TimelineState state() const;
     };
-    static bool writeFile(const QString &path, const Document &document, QString *error);
+    // `compact`: no indentation (auto-save and versions, which nobody reads).
+    static bool writeFile(const QString &path, const Document &document, QString *error, bool compact = false);
     // The file's JSON, with media also stored relative to `path`'s folder.
     static QJsonObject toJson(const QString &path, const Document &document);
     // A part of the file another object owns: `save` gives its value for
@@ -159,11 +174,15 @@ public:
                           QString *error);
 
 signals:
+    void relinkedFromFolder(int linked);
+    void duplicatesConsolidated(int removed);
+    void filesCollected(const QString &report);
     void pathChanged();
     void dirtyChanged();
     void recoveryChanged();
     void message(const QString &text);
     void opened(const QString &path);
+    void saveFinished(bool ok, const QString &path);
     // Opening hit trouble: the file didn't read, or media is offline.
     // QML shows the Project Load Error dialog when Preferences asks for it.
     void loadProblems(const QString &heading, const QStringList &details, bool offline);
@@ -175,6 +194,9 @@ signals:
     void fewerAudioChannels(const QString &from, const QString &to, int had, int has, int orphaned);
 
 private:
+    int applyRelinks(const QHash<QString, MediaInfo> &found, int total);
+    int consolidateWith(const QHash<QString, QString> &canonical);
+    static QString collectInto(const QString &folder, Document doc, const QString &name);
     void autosave();
     void markClean();
 
@@ -188,6 +210,9 @@ private:
     QTimer m_autosaveTimer;
     std::unique_ptr<QLockFile> m_lock;
     QTimer m_versionTimer;
+    quint64 m_mediaEdits = 0; // counts changes outside the undo stack
+    bool m_autosavePending = false; // an auto-save waits for the write in flight
+    QJsonObject m_unknownExtra; // top-level keys no section reads, kept for saving
     // Versions wait while I'm working (typing, dragging, playing) and are
     // written once things go quiet, or anyway when a whole further interval
     // has passed waiting.

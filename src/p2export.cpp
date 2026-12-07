@@ -63,6 +63,10 @@ Range essenceRange(const QString &mxf)
                 length = (length << 8) | quint8(b);
             header += bytes;
         }
+        // A corrupt or still-growing file's length can't move the walk
+        // backwards (or past the end): stop rather than loop forever.
+        if (length < 0 || length > file.size() - at - header)
+            break;
         if (key.startsWith(essence)) {
             if (range.offset < 0)
                 range.offset = at;
@@ -157,6 +161,12 @@ QByteArray clipXml(const QString &root, const Clip &clip, int audioChannels)
 
 bool finish(const QString &root, const Clip &clip, int audioChannels, QString *error)
 {
+    // No essence found in the video MXF: the card wouldn't mount, so say so
+    // rather than index it as offset 0, size 0.
+    if (essenceRange(videoPath(root, clip.name)).offset < 0) {
+        *error = QCoreApplication::translate("Exporter", "The P2 video file has no picture essence to index.");
+        return false;
+    }
     QSaveFile file(root + "/CONTENTS/CLIP/" + clip.name + ".XML");
     if (!file.open(QIODevice::WriteOnly) || file.write(clipXml(root, clip, audioChannels)) < 0 || !file.commit()) {
         *error = QCoreApplication::translate("Exporter", "Couldn't write the P2 clip file.");
@@ -166,7 +176,11 @@ bool finish(const QString &root, const Clip &clip, int audioChannels, QString *e
     QProcess ffmpeg;
     ffmpeg.start("ffmpeg", {"-hide_banner", "-loglevel", "error", "-y", "-i", videoPath(root, clip.name), "-frames:v", "1", "-vf",
                             "scale=80:60", "-pix_fmt", "bgr24", root + "/CONTENTS/ICON/" + clip.name + ".BMP"});
-    ffmpeg.waitForFinished(60'000);
+    // The thumbnail is part of a valid card: a failed one is an error.
+    if (!ffmpeg.waitForFinished(60'000) || ffmpeg.exitStatus() != QProcess::NormalExit || ffmpeg.exitCode() != 0) {
+        *error = QCoreApplication::translate("Exporter", "Couldn't make the P2 card's thumbnail (ffmpeg).");
+        return false;
+    }
     return true;
 }
 

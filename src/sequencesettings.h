@@ -92,4 +92,9 @@ public:
 
 signals:
     void customChanged();
+
+private:
+    mutable QVariantList m_custom;
+    mutable qint64 m_customStamp = -1;
+    mutable bool m_customValid = false;
 };

@@ -59,6 +59,9 @@ public:
     struct Entry {
         QJSEngine *engine = nullptr;
         std::atomic<qint64> since{0}; // ms on the steady clock, 0 idle
+        // Held while the watchdog interrupts and while an evaluation starts
+        // or ends, so a late interrupt never lands on the next expression.
+        std::mutex mutex;
     };
     Entry *add(QJSEngine *engine)
     {
@@ -80,13 +83,39 @@ public:
     }
 
 private:
+public:
+    // An evaluation started: the watchdog wakes to watch it.
+    void armed()
+    {
+        m_armed.fetch_add(1, std::memory_order_release);
+        {
+            // Taken and let go so the wake can't fall between the watchdog's
+            // check and its wait.
+            std::lock_guard lock(m_mutex);
+        }
+        m_wake.notify_one();
+    }
+
+private:
     void run()
     {
         for (;;) {
+            {
+                // Asleep while nothing evaluates (it woke every 50 ms for
+                // the life of the process before).
+                std::unique_lock lock(m_mutex);
+                m_wake.wait(lock, [this] {
+                    for (const auto &e : m_entries)
+                        if (e->since.load() > 0)
+                            return true;
+                    return false;
+                });
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             std::lock_guard lock(m_mutex);
             const qint64 t = now();
             for (const auto &e : m_entries) {
+                std::lock_guard entryLock(e->mutex);
                 const qint64 since = e->since.load();
                 if (since > 0 && t - since > kTimeLimitMs)
                     e->engine->setInterrupted(true);
@@ -94,6 +123,8 @@ private:
         }
     }
     std::mutex m_mutex;
+    std::condition_variable m_wake;
+    std::atomic<quint64> m_armed{0};
     std::vector<std::unique_ptr<Entry>> m_entries;
     std::thread m_thread;
 };
@@ -113,6 +144,9 @@ function __layer(id) {
         }
     };
 }
+// Each expression runs in a function of its own: its var and function
+// declarations stay inside it rather than changing later expressions.
+function __run(__source) { return eval(__source) }
 var thisLayer = __layer(-1);
 var thisComp = { layer: function (name) { return __layer(__a1.layerId(String(name))) } };
 function effect(n) { return thisLayer.effect(n) }
@@ -358,17 +392,43 @@ double evaluate(const QString &source, double value, double time, double fps, qu
     Engine &e = engine();
     QJSValue global = e.js->globalObject();
     const double seconds = clipSeconds(t_context.clip, time, fps);
+    // A nested evaluation (thisComp.layer(...).effect(...) of a parameter
+    // with its own expression) runs on this same engine: the outer one's
+    // globals come back afterwards, and only the outermost arms and disarms
+    // the watchdog (a nested one disarmed it for the rest of the outer).
+    static const char *const names[] = {"value", "time", "frame", "fps", "__seed"};
+    const bool outermost = e.watch->since.load() == 0;
+    QJSValue saved[5];
+    if (!outermost)
+        for (int i = 0; i < 5; ++i)
+            saved[i] = global.property(QString::fromLatin1(names[i]));
     global.setProperty("value", value);
     global.setProperty("time", seconds);
     global.setProperty("frame", std::round(seconds * fps));
     global.setProperty("fps", fps);
     global.setProperty("__seed", double(seed));
-    e.watch->since = Watchdog::now();
-    const QJSValue result = e.js->evaluate(source, "expression", 1);
-    e.watch->since = 0;
-    const bool interrupted = e.js->isInterrupted();
-    if (interrupted)
+    if (outermost) {
+        std::lock_guard lock(e.watch->mutex);
         e.js->setInterrupted(false);
+        e.watch->since = Watchdog::now();
+    }
+    if (outermost)
+        Watchdog::instance().armed(); // outside the entry lock (the watchdog takes its own lock first)
+    static thread_local QJSValue run;
+    if (run.isUndefined())
+        run = global.property("__run");
+    QJSValue result = run.isCallable() ? run.call({QJSValue(source)}) : e.js->evaluate(source, "expression", 1);
+    bool interrupted = false;
+    if (outermost) {
+        std::lock_guard lock(e.watch->mutex);
+        e.watch->since = 0;
+        interrupted = e.js->isInterrupted();
+        e.js->setInterrupted(false);
+    } else {
+        interrupted = e.js->isInterrupted();
+        for (int i = 0; i < 5; ++i)
+            global.setProperty(QString::fromLatin1(names[i]), saved[i]);
+    }
     QString problem;
     if (interrupted) {
         problem = QObject::tr("The expression took too long and was stopped");
@@ -405,7 +465,9 @@ double apply(const Effect &effect, const QString &key, const Param *param, doubl
         if (const int mode = loopMode(strings.value(loopKey(key)).toString()))
             v = loopedValue(*param, time, mode);
     }
-    const quint32 seed = qHash(effect.type + '.' + key);
+    // Per clip too: two clips wiggling the same property shake each their
+    // own way, not in lockstep.
+    const quint32 seed = qHash(effect.type + '.' + key) ^ (t_context.clip ? quint32(t_context.clip->id) * 2654435761u : 0u);
     if (const QString wiggle = strings.value(wiggleKey(key)).toString(); !wiggle.isEmpty()) {
         const QStringList parts = wiggle.split(';');
         const double frequency = parts.value(0).toDouble(), amount = parts.value(1).toDouble();
@@ -449,7 +511,7 @@ QString check(const TimelineState &state, const Clip &clip, const Effect &effect
     t_context.value = base;
     ++t_context.depth;
     QString error;
-    evaluate(source, base, time, fps, qHash(effect.type + '.' + key), &error);
+    evaluate(source, base, time, fps, qHash(effect.type + '.' + key) ^ quint32(clip.id) * 2654435761u, &error);
     t_context = saved;
     return error;
 }

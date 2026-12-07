@@ -77,5 +77,6 @@ private:
     QString m_lockedBy;
     qint64 m_openedModified = 0; // the project file's mtime (ms) when opened
     QFileSystemWatcher m_watcher;
+    QString m_lockStamp; // the lock file's time and size when last read
     QTimer m_settle;
 };

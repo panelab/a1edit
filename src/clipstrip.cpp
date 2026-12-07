@@ -103,11 +103,32 @@ void ClipStrip::refresh()
     if (m_timeline && m_ppf > 0 && isVisible()) {
         const TimelineState &state = m_timeline->state();
         const double left = x(), right = x() + width();
-        QSet<int> hidden;
-        for (const QVariant &id : std::as_const(m_hidden))
-            hidden.insert(id.toInt());
-        for (const Clip &clip : state.clips) {
-            if (clip.video != m_video || clip.duration * m_ppf >= m_minWidth || hidden.contains(clip.id))
+        if (m_hiddenFor != m_hidden) {
+            m_hiddenSet.clear();
+            for (const QVariant &id : std::as_const(m_hidden))
+                m_hiddenSet.insert(id.toInt());
+            m_hiddenFor = m_hidden;
+        }
+        if (!m_shortFor.isSharedWith(state.clips) || m_shortPpf != m_ppf || m_shortMin != m_minWidth) {
+            m_short.clear();
+            for (int i = 0; i < state.clips.size(); ++i)
+                if (state.clips.at(i).duration * m_ppf < m_minWidth)
+                    m_short.append(i);
+            std::sort(m_short.begin(), m_short.end(), [&](int a, int b) { return state.clips.at(a).start < state.clips.at(b).start; });
+            m_shortFor = state.clips;
+            m_shortPpf = m_ppf;
+            m_shortMin = m_minWidth;
+        }
+        // Short clips last under minWidth pixels: only those starting from
+        // that far left of the view can reach it.
+        const double firstStart = (left - std::max(1.0, m_minWidth)) / m_ppf;
+        auto from = std::lower_bound(m_short.cbegin(), m_short.cend(), firstStart,
+                                     [&](int i, double v) { return double(state.clips.at(i).start) < v; });
+        for (auto at = from; at != m_short.cend(); ++at) {
+            const Clip &clip = state.clips.at(*at);
+            if (clip.start * m_ppf > right)
+                break;
+            if (clip.video != m_video || m_hiddenSet.contains(clip.id))
                 continue;
             const double x0 = clip.start * m_ppf;
             const double x1 = x0 + std::max(1.0, clip.duration * m_ppf);
@@ -141,7 +162,7 @@ void ClipStrip::refresh()
             bars.append({QRectF(px0, y, px1 - px0, h), color, clip.id});
         }
     }
-    const bool changed = bars.size() != before || bars.size() > 0;
+    const bool changed = bars != m_bars; // the same bars (a scroll among none, an edit elsewhere): no repaint
     m_bars = std::move(bars);
     // Empty, it has no node at all: a transparent image the size of the
     // timeline was still blended on every frame (the software renderer

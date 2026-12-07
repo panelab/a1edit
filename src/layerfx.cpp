@@ -1585,13 +1585,6 @@ void add(QVector<Pass> &passes, const Effect &e, const Context &c)
 }
 
 namespace {
-void maskKey(QDataStream &out, const Pass::Mask &mask)
-{
-    out << mask.shape << mask.rect << mask.rotation << mask.expansion << mask.feather << mask.opacity << mask.invert << mask.points
-        << mask.handles << mask.layerSize << mask.roundness << mask.blend << quint32(mask.more.size());
-    for (const Pass::Mask &other : mask.more)
-        maskKey(out, other);
-}
 QImage drawCoverage(const Pass::Mask &mask, QSize size);
 }
 
@@ -1599,22 +1592,20 @@ QImage drawCoverage(const Pass::Mask &mask, QSize size);
 // thread (a feathered mask at 1024 pixels costs about 3 ms to draw).
 QImage maskCoverage(const Pass::Mask &mask, QSize size)
 {
-    QByteArray key;
-    {
-        QDataStream out(&key, QIODevice::WriteOnly);
-        out << size;
-        maskKey(out, mask);
-    }
-    thread_local QList<std::pair<QByteArray, QImage>> recent;
+    // Found by comparing the masks themselves (each call serialized the whole
+    // mask, every point and handle, into a key before), among the last 16
+    // (6 thrashed once a frame held more masked layers than that).
+    struct Entry { Pass::Mask mask; QSize size; QImage cover; };
+    thread_local QList<Entry> recent;
     for (qsizetype i = 0; i < recent.size(); ++i)
-        if (recent[i].first == key) {
+        if (recent[i].size == size && recent[i].mask == mask) {
             if (i > 0)
                 recent.move(i, 0);
-            return recent.first().second;
+            return recent.first().cover;
         }
     QImage cover = drawCoverage(mask, size);
-    recent.prepend({key, cover});
-    if (recent.size() > 6)
+    recent.prepend({mask, size, cover});
+    if (recent.size() > 16)
         recent.removeLast();
     return cover;
 }
@@ -1758,8 +1749,20 @@ void readSlot(const Effect &effect, int slot, double time, QSizeF layerSize, Pas
     mask->layerSize = layerSize;
     if (mask->shape >= maskshape::Polygon) {
         const QString text = effect.strings.value(key("Points")).toString();
-        mask->points = maskshape::parsePoints(text);
-        mask->handles = maskshape::parseHandles(text);
+        // Parsed once per text (each masked effect parsed it every frame);
+        // the last few kept per thread, found by the text (a shared string
+        // compares by pointer first).
+        struct Parsed { QString text; QVector<QPointF> points, handles; };
+        thread_local QList<Parsed> recent;
+        auto hit = std::find_if(recent.begin(), recent.end(), [&](const Parsed &p) { return p.text == text; });
+        if (hit == recent.end()) {
+            recent.prepend({text, maskshape::parsePoints(text), maskshape::parseHandles(text)});
+            if (recent.size() > 16)
+                recent.removeLast();
+            hit = recent.begin();
+        }
+        mask->points = hit->points;
+        mask->handles = hit->handles;
     }
 }
 }
@@ -1795,8 +1798,25 @@ void apply(QImage &image, const QVector<Pass> &passes)
         QImage picture = pass.image;
         if (pass.input)
             picture = Compositor::flatten(*pass.input, QSize(current.w, current.h));
-        if (!picture.isNull())
+        // A pass's own picture (not a flattened input) is the same every
+        // frame: scaled and made float once per picture and size.
+        if (!picture.isNull() && !pass.input) {
+            struct Scaled { qint64 key; int w, h; Img img; };
+            thread_local QList<Scaled> scaled;
+            auto hit = std::find_if(scaled.begin(), scaled.end(), [&](const Scaled &e) {
+                return e.key == picture.cacheKey() && e.w == current.w && e.h == current.h;
+            });
+            if (hit == scaled.end()) {
+                scaled.prepend({picture.cacheKey(), current.w, current.h,
+                                toImg(picture.scaled(current.w, current.h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation))});
+                if (scaled.size() > 4)
+                    scaled.removeLast();
+                hit = scaled.begin();
+            }
+            overlay = hit->img;
+        } else if (!picture.isNull()) {
             overlay = toImg(picture.scaled(current.w, current.h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+        }
         Img next;
         next.w = current.w;
         next.h = current.h;
@@ -1817,24 +1837,31 @@ void apply(QImage &image, const QVector<Pass> &passes)
                         next.px[size_t(y) * current.w + x] = runner.run({(x + 0.5f) / current.w, (y + 0.5f) / current.h});
             });
         if (pass.intermediate) {
-            // The GPU keeps what passes between the two passes in 8 bits.
-            for (V4 &c : next.px)
-                c = {std::round(clampf(c.x, 0, 1) * 255) / 255, std::round(clampf(c.y, 0, 1) * 255) / 255,
-                     std::round(clampf(c.z, 0, 1) * 255) / 255, std::round(clampf(c.w, 0, 1) * 255) / 255};
+            // The GPU keeps what passes between the two passes in 8 bits
+            // (rows side by side, as the pass itself runs).
+            parallelFor(current.h, qint64(current.w) * current.h, [&](int first, int last) {
+                for (size_t i = size_t(first) * current.w; i < size_t(last) * current.w; ++i) {
+                    V4 &c = next.px[i];
+                    c = {std::round(clampf(c.x, 0, 1) * 255) / 255, std::round(clampf(c.y, 0, 1) * 255) / 255,
+                         std::round(clampf(c.z, 0, 1) * 255) / 255, std::round(clampf(c.w, 0, 1) * 255) / 255};
+                }
+            });
         } else if (pass.mask.shape > 0) {
             // Only inside the mask: the pass mixed over what came in (or,
             // for a second pass, over what came into the first).
             const Img &under = pass.original && !before.px.empty() ? before : current;
             const QImage cover = maskCoverage(pass.mask, QSize(current.w, current.h));
-            for (int y = 0; y < current.h; ++y) {
-                const uchar *c = cover.constScanLine(y);
-                for (int x = 0; x < current.w; ++x) {
-                    const float t = c[x] / 255.0f;
-                    V4 &out = next.px[size_t(y) * current.w + x];
-                    const V4 &in = under.px[size_t(y) * current.w + x];
-                    out = {in.x + (out.x - in.x) * t, in.y + (out.y - in.y) * t, in.z + (out.z - in.z) * t, in.w + (out.w - in.w) * t};
+            parallelFor(current.h, qint64(current.w) * current.h, [&](int first, int last) {
+                for (int y = first; y < last; ++y) {
+                    const uchar *c = cover.constScanLine(y);
+                    for (int x = 0; x < current.w; ++x) {
+                        const float t = c[x] / 255.0f;
+                        V4 &out = next.px[size_t(y) * current.w + x];
+                        const V4 &in = under.px[size_t(y) * current.w + x];
+                        out = {in.x + (out.x - in.x) * t, in.y + (out.y - in.y) * t, in.z + (out.z - in.z) * t, in.w + (out.w - in.w) * t};
+                    }
                 }
-            }
+            });
         }
         current = std::move(next);
     }

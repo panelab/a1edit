@@ -7,6 +7,7 @@
 #include <QImage>
 #include <QSize>
 #include <QString>
+#include <future>
 #include <memory>
 
 namespace rawsdk { class Clip; }
@@ -110,7 +111,12 @@ public:
     // Stepping back keeps the frames decoded on the way (up to 384 MB) for
     // the monitors' frame-by-frame scrubbing. Thumbnail decoders turn it
     // off: they jump about a file and never read those frames back.
-    void setScrubCache(bool on) { m_scrubCache = on; if (!on) { m_back.clear(); m_backBytes = 0; } }
+    void setScrubCache(bool on)
+    {
+        m_scrubCache = on;
+        if (!on)
+            dropBehind();
+    }
     ~VideoDecoder();
 
     VideoDecoder(const VideoDecoder &) = delete;
@@ -174,6 +180,16 @@ private:
     QString m_sequenceFile;
     std::unique_ptr<VideoDecoder> m_sequenceStill;
     VideoDecoder *sequenceStill(qint64 us);
+    // The neighbouring still (in the direction it's played), opened and
+    // decoded on a worker while this one shows: opening a container and a
+    // codec per still on the render thread kept sequences from playing.
+    struct PrefetchedStill {
+        QString file;
+        std::unique_ptr<VideoDecoder> decoder;
+    };
+    std::future<PrefetchedStill> m_sequenceNext;
+    QString m_sequenceNextFile;
+    qint64 m_sequenceIndex = -1;
     int m_logTransfer = -1; // the file's camera log encoding, once looked up
     int m_logOverride = -1; // Source Settings' choice, -1 for none
     int m_logGeneration = -1;
@@ -225,6 +241,7 @@ private:
     struct Cached { VideoFramePtr frame; qint64 until; qint64 bytes; };
     std::map<qint64, Cached> m_back;
     qint64 m_backBytes = 0;
+    void dropBehind(); // empties m_back, giving its bytes back to the shared budget
     bool m_refill = false;
     bool m_scrubCache = true;
     bool m_draft = false;

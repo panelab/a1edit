@@ -3,11 +3,14 @@
 #include <QTimer>
 
 #include "audiopreview.h"
+#include "colorlut.h"
+#include "parallel.h"
 #include "compositor.h"
 #include "exporter.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -38,6 +41,10 @@ PreviewCache::PreviewCache(QObject *parent)
     m_barTimer->setSingleShot(true);
     m_barTimer->setInterval(120);
     connect(m_barTimer, &QTimer::timeout, this, [this] { updateBar(true); });
+    m_revalidateTimer = new QTimer(this);
+    m_revalidateTimer->setSingleShot(true);
+    m_revalidateTimer->setInterval(150);
+    connect(m_revalidateTimer, &QTimer::timeout, this, &PreviewCache::revalidate);
 }
 
 PreviewCache::~PreviewCache()
@@ -75,7 +82,6 @@ void PreviewCache::setFolders(const QString &video, const QString &audio)
     m_all.clear();
     loadIndex();
     revalidate();
-    AudioPreviews::instance()->setScene(m_scene);
 }
 
 // ---- What a stretch of the sequence depends on -------------------------------------
@@ -118,8 +124,16 @@ QVector<qint64> boundaries(const TimelineState &state, qint64 from, qint64 to)
 
 }
 
-QByteArray PreviewCache::signature(const SequenceSet &scene, qint64 from, qint64 to)
+QByteArray PreviewCache::signature(const SequenceSet &scene, qint64 from, qint64 to, QHash<QString, qint64> *mtimes)
 {
+    auto modified = [mtimes](const QString &path) -> qint64 {
+        if (!mtimes)
+            return QFileInfo(path).lastModified().toMSecsSinceEpoch();
+        auto it = mtimes->constFind(path);
+        if (it == mtimes->constEnd())
+            it = mtimes->insert(path, QFileInfo(path).lastModified().toMSecsSinceEpoch());
+        return *it;
+    };
     const TimelineState *state = scene.find(scene.root);
     if (!state)
         return {};
@@ -133,6 +147,38 @@ QByteArray PreviewCache::signature(const SequenceSet &scene, qint64 from, qint64
     for (const Track &track : state->tracks)
         tracks.append(track.video && !track.hidden);
     parts.append(tracks);
+    // What draws over every clip: the Sequence Style, Color Mode's custom
+    // groups, burned-in captions, the sequence's settings (working color
+    // space, tone mapping) and the app's color management.
+    {
+        QJsonArray style;
+        for (const Effect &effect : state->style.effects)
+            style.append(effectToJson(effect));
+        parts.append(QJsonObject{{"style", style}, {"styleEnabled", state->style.enabled}});
+        QJsonArray groups;
+        for (const TimelineState::ColorGroup &group : state->colorGroups) {
+            QJsonArray ops, members;
+            for (const Effect &effect : group.op.effects)
+                ops.append(effectToJson(effect));
+            for (const int member : group.members)
+                members.append(member);
+            groups.append(QJsonObject{{"ops", ops}, {"members", members}, {"enabled", group.op.enabled}});
+        }
+        parts.append(groups);
+        QJsonArray captions;
+        if (state->showCaptions) {
+            for (const Caption &caption : state->captions)
+                if (caption.end() > from && caption.start < to)
+                    captions.append(captionToJson(caption));
+            parts.append(captionStylesToJson(*state));
+            parts.append(captionTracksToJson(*state));
+        }
+        parts.append(QJsonObject{{"showCaptions", state->showCaptions}, {"captions", captions}});
+        parts.append(look.toJson());
+        const colorpipe::Options &color = colorpipe::options();
+        parts.append(QJsonArray{color.tetrahedral.load(), double(color.hdrWhite.load()), color.manageLog.load(), color.linearEffects.load(),
+                                color.passthrough.load()});
+    }
     QSet<int> nested;
     for (const Clip &clip : state->clips) {
         if (!visibleVideo(*state, clip))
@@ -151,7 +197,7 @@ QByteArray PreviewCache::signature(const SequenceSet &scene, qint64 from, qint64
                                  {"transInType", clip.transInType}, {"transOutType", clip.transOutType},
                                  {"transInSettings", QJsonObject::fromVariantMap(clip.transInSettings)},
                                  {"transOutSettings", QJsonObject::fromVariantMap(clip.transOutSettings)},
-                                 {"modified", QFileInfo(clip.path).lastModified().toMSecsSinceEpoch()}});
+                                 {"modified", modified(clip.path)}});
         if (clip.kind == "sequence")
             collectNested(scene, clip.sequenceId, &nested);
     }
@@ -287,9 +333,32 @@ void PreviewCache::setScene(const SequenceSet &scene)
 {
     if (!m_indexLoaded)
         loadIndex();
-    m_scene = scene;
-    revalidate();
-    AudioPreviews::instance()->setScene(scene);
+    {
+        // Under the lock: render threads read the scene in lookup().
+        QMutexLocker lock(&m_mutex);
+        m_scene = scene;
+        m_validFresh = false;
+    }
+    // Re-signed once the edits pause, or every half second through a long
+    // stream of them (automation written while playing).
+    if (!m_revalidateTimer->isActive())
+        m_pendingSince.start();
+    if (m_pendingSince.elapsed() >= 500) {
+        revalidate();
+    } else {
+        m_revalidateTimer->start();
+        // The bar's red and yellow follow the edit now; its green follows
+        // once the previews are re-signed.
+        m_barDirty = true;
+        if (!m_barTimer->isActive())
+            m_barTimer->start();
+    }
+}
+
+void PreviewCache::flushPending()
+{
+    if (m_revalidateTimer->isActive())
+        revalidate();
 }
 
 // The previews on disk are listed in an index beside them, so they're used
@@ -324,14 +393,27 @@ void PreviewCache::saveIndex() const
 
 void PreviewCache::revalidate()
 {
+    m_revalidateTimer->stop();
+    // The audio previews re-sign on the same schedule (that was a hash of
+    // the whole mix per preview on every drag step too).
+    AudioPreviews::instance()->setScene(m_scene);
     QVector<Segment> valid;
+    QHash<QString, qint64> mtimes;
+    // Each preview file checked once per pass; one gone from disk leaves the
+    // index for good (the list only grew, and every file was statted again
+    // on every edit).
+    const qsizetype before = m_all.size();
+    m_all.removeIf([](const Segment &segment) { return !QFileInfo::exists(segment.path); });
+    if (m_all.size() != before)
+        saveIndex();
     for (const Segment &segment : std::as_const(m_all))
-        if (QFileInfo::exists(segment.path) && signature(m_scene, segment.from, segment.to) == segment.signature)
+        if (signature(m_scene, segment.from, segment.to, &mtimes) == segment.signature)
             valid.append(segment);
     {
         QMutexLocker lock(&m_mutex);
         m_valid = valid;
         m_validRoot = m_scene.root;
+        m_validFresh = true;
     }
     m_barDirty = true;
     // Started by the first edit of a burst and not restarted by the rest:
@@ -414,7 +496,7 @@ QVariantList PreviewCache::renderBar() const
 bool PreviewCache::lookup(int root, qint64 frame, QString *path, qint64 *us) const
 {
     QMutexLocker lock(&m_mutex);
-    if (root != m_validRoot)
+    if (root != m_validRoot || !m_validFresh)
         return false;
     for (const Segment &segment : m_valid)
         if (frame >= segment.from && frame < segment.to) {
@@ -456,6 +538,7 @@ void PreviewCache::render(qint64 from, qint64 to, int minCost)
 {
     if (m_busy)
         return;
+    flushPending();
     const TimelineState *state = m_scene.find(m_scene.root);
     if (!state)
         return;
@@ -558,10 +641,6 @@ void PreviewCache::render(qint64 from, qint64 to, int minCost)
             }
             if (!ok)
                 break;
-            // Render audio when rendering video: the stretch's mix as well.
-            if (AudioPreviews::instance()->enabled()
-                && !AudioPreviews::instance()->render(scene, run.from, run.to, audioFolder, [this](double) { return !m_cancel.load(); }))
-                break;
             done += run.to - run.from;
             ++rendered;
             QMetaObject::invokeMethod(self, [self, run, key, path] {
@@ -569,8 +648,27 @@ void PreviewCache::render(qint64 from, qint64 to, int minCost)
                     return;
                 self->m_all.append({run.from, run.to, key, path});
                 self->saveIndex();
-                self->revalidate();
+                // Only the new preview is signed against the scene (each run
+                // re-signed every preview before); an edit pending re-signs
+                // everything anyway.
+                if (self->m_revalidateTimer->isActive() || PreviewCache::signature(self->m_scene, run.from, run.to) != key) {
+                    self->flushPending();
+                } else {
+                    {
+                        QMutexLocker lock(&self->m_mutex);
+                        self->m_valid.append({run.from, run.to, key, path});
+                    }
+                    self->m_barDirty = true;
+                    if (!self->m_barTimer->isActive())
+                        self->m_barTimer->start();
+                }
             }, Qt::QueuedConnection);
+            // Render audio when rendering video: the stretch's mix as well
+            // (after the video is indexed, so a failed or canceled audio
+            // render doesn't orphan a finished video preview).
+            if (AudioPreviews::instance()->enabled()
+                && !AudioPreviews::instance()->render(scene, run.from, run.to, audioFolder, [this](double) { return !m_cancel.load(); }))
+                break;
         }
         QMetaObject::invokeMethod(self, [self, rendered, error] {
             if (!self)
@@ -665,10 +763,15 @@ void PreviewCache::deleteAll()
 {
     m_cancel = true;
     AudioPreviews::instance()->removeAll();
-    for (const Segment &segment : std::as_const(m_all))
-        QFile::remove(segment.path);
     m_all.clear();
-    QDir(directory()).removeRecursively();
+    // The folder renamed aside at once and deleted on a worker (gigabytes
+    // of render files took seconds on the GUI thread).
+    const QString folder = directory();
+    const QString aside = folder + QStringLiteral(".deleting-%1").arg(QDateTime::currentMSecsSinceEpoch());
+    if (QFileInfo(folder).isDir() && QDir().rename(folder, aside))
+        ioPool()->start([aside] { QDir(aside).removeRecursively(); });
+    else
+        QDir(folder).removeRecursively();
     saveIndex();
     revalidate();
     emit message(tr("Deleted the render files."));

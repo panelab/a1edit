@@ -3,6 +3,7 @@
 #include <QFileSystemWatcher>
 #include <QJsonObject>
 #include <QObject>
+#include <QSet>
 #include <QTimer>
 #include <QVariantList>
 
@@ -99,8 +100,34 @@ signals:
 
 private:
     QJsonObject currentJson() const;
-    // Writes `json` over the open project's file and reopens it.
-    bool apply(const QJsonObject &json);
+    mutable bool m_outgoingKnown = false, m_outgoing = false;
+    mutable int m_outgoingBase = -1;
+    mutable QString m_outgoingFolder;
+    mutable QString m_versionJsonFile; // versionJson's last read
+    mutable QString m_name, m_nameFolder; // name(), from team.json
+    QHash<int, QVariantMap> m_versionMeta; // each version's notes, read once
+    QString m_versionMetaFolder;
+    // Who I am to sequence locks: an id kept in my own copy of the project
+    // (never shared), so a renamed author keeps their locks and two people
+    // with one name or login don't share them.
+    QString m_member;
+    bool m_versionMetaMissing = false;
+    // A scan of the team folder, made on a worker by the poll and the watch.
+    struct Scan {
+        QString folder;
+        int latest = 0;
+        QSet<int> present;
+        QVariantMap locks;
+        QHash<int, QVariantMap> metas;
+    };
+    static Scan scanFolder(const QString &folder, const QSet<int> &known);
+    void applyScan(const Scan &scan);
+    void refreshLater();
+    bool m_scanning = false, m_rescan = false; // a version's notes weren't written yet: read again
+    mutable QJsonObject m_versionJson;
+    // Writes `json`, based on team version `base`, over the open project's
+    // file and reopens it; checks it loads first and keeps the old file if not.
+    bool apply(const QJsonObject &json, int base);
     bool publish(const QJsonObject &json, const QString &comment, const QJsonObject &previous);
     bool mergeLatest(const QHash<QString, QString> &choices);
     void loadSection(const QJsonValue &value);

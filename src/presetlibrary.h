@@ -1,7 +1,11 @@
 #pragma once
 
 #include <QJsonArray>
+#include <QElapsedTimer>
+#include <QHash>
 #include <QObject>
+#include <functional>
+#include <QQuickAsyncImageProvider>
 #include <QVariantList>
 
 class Timeline;
@@ -133,6 +137,8 @@ signals:
     void message(const QString &text);
 
 private:
+    void announceChanged();
+    void announceLocalStyles();
     QString presetDir() const;
     QString templateDir() const;
     QString lookDir() const;
@@ -148,4 +154,41 @@ private:
 
     Timeline *m_timeline;
     QString m_directory;
+    // templates(): the last list and when it was made, and each file's
+    // entry while its size and time hold (empty: not a template).
+    QVariantList presetsNow() const;
+    QVariantList stylePresetsNow() const;
+    QVariantList looksNow() const;
+    QVariantList customBinsNow() const;
+    QVariantList localStylesNow() const;
+    QVariantList cachedList(const char *key, const std::function<QVariantList()> &make) const;
+    struct Cached {
+        QVariantList list;
+        quint64 epoch = 0;
+        QElapsedTimer read;
+    };
+    mutable QHash<QString, Cached> m_lists;
+    quint64 m_epoch = 0; // bumped by every change made here
+    mutable QVariantList m_templates;
+    mutable QElapsedTimer m_templatesRead;
+    struct TemplateEntry {
+        qint64 size = -1;
+        qint64 modified = 0;
+        QVariantMap entry;
+    };
+    mutable QHash<QString, TemplateEntry> m_templateEntries;
+};
+
+// image://templthumb/…: a graphics template's thumbnail drawn on a worker
+// (PresetLibrary::templateThumbnail hands these out until it's saved).
+class TemplateThumbProvider : public QQuickAsyncImageProvider {
+public:
+    QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override;
+};
+
+// image://stylethumb/: a text style's swatch, drawn on a worker and kept as
+// a PNG in the cache (PresetLibrary::textStyleThumbnail hands these out).
+class StyleThumbProvider : public QQuickAsyncImageProvider {
+public:
+    QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override;
 };

@@ -7,6 +7,7 @@
 #include <QDateTime>
 #include <QFileInfo>
 #include <QMap>
+#include <QRegularExpression>
 #include <QSysInfo>
 #include <QUrl>
 #include <QUuid>
@@ -14,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 
 namespace avidexport {
 
@@ -45,6 +47,42 @@ QString rate(double fps)
         text.chop(1);
     return text;
 }
+
+// Timecode at a media file's own rate, drop-frame at 29.97/59.94 when its
+// start timecode says so (a ';').
+struct MediaClock {
+    int nominal = 30;
+    bool drop = false;
+    qint64 start = 0;
+
+    MediaClock(const QString &startTimecode, double fps)
+    {
+        nominal = qMax(1, int(std::lround(fps > 0 ? fps : 30)));
+        drop = startTimecode.contains(';') && std::abs(fps - std::round(fps)) > 0.01 && (nominal == 30 || nominal == 60);
+        const QStringList parts = startTimecode.split(QRegularExpression("[:;.]"));
+        if (parts.size() == 4) {
+            const qint64 h = parts[0].toLongLong(), m = parts[1].toLongLong();
+            start = ((h * 60 + m) * 60 + parts[2].toLongLong()) * nominal + parts[3].toLongLong();
+            if (drop)
+                start -= (nominal / 15) * ((h * 60 + m) - (h * 60 + m) / 10);
+        }
+    }
+
+    QString text(qint64 frame) const
+    {
+        frame = qMax<qint64>(0, frame);
+        if (drop) {
+            const int d = nominal / 15;
+            const qint64 perMinute = qint64(nominal) * 60 - d, perTen = perMinute * 10 + d;
+            const qint64 tens = frame / perTen, rest = frame % perTen;
+            frame += qint64(9) * d * tens + (rest > d ? d * ((rest - d) / perMinute) : 0);
+        }
+        const qint64 total = frame / nominal;
+        return QString("%1:%2:%3").arg(total / 3600 % 24, 2, 10, QChar('0')).arg(total / 60 % 60, 2, 10, QChar('0'))
+                   .arg(total % 60, 2, 10, QChar('0'))
+               + QChar(drop ? ';' : ':') + QString("%1").arg(frame % nominal, 2, 10, QChar('0'));
+    }
+};
 
 QString clean(QString text)
 {
@@ -84,7 +122,6 @@ QString ale(const TimelineState &state)
             source.comment = clip.name;
     }
 
-    auto tc = [&](qint64 frame) { return state.timecode(qMax<qint64>(0, frame)); };
     QStringList lines{"Heading", "FIELD_DELIM\tTABS", "VIDEO_FORMAT\t" + videoFormat(state.width, state.height, state.fps()),
                       "AUDIO_FORMAT\t48khz", "FPS\t" + rate(state.fps()), "", "Column",
                       "Name\tTracks\tStart\tEnd\tDuration\tMark IN\tMark OUT\tTape\tSource File\tSource Path\tVideo\tFrame Rate\tAudio SR\tComments",
@@ -104,7 +141,15 @@ QString ale(const TimelineState &state)
         for (int i = 1; i <= source.audio; ++i)
             tracks += "A" + QString::number(i);
         const QString video = info.width > 0 ? QString("%1x%2 %3").arg(info.width).arg(info.height).arg(info.videoCodec) : QString();
-        lines.append(QStringList{clean(source.name), tracks, tc(0), tc(length), tc(length), tc(source.markIn), tc(source.markOut),
+        // Start, End and the marks in the file's own timecode at its own
+        // rate, so Avid's merge with the media matches the camera file.
+        // Positions above are in source frames at the sequence's rate.
+        const double mediaFps = info.fps() > 0 ? info.fps() : state.fps();
+        const MediaClock clock(info.startTimecode, mediaFps);
+        auto media = [&](qint64 sequenceFrames) { return qint64(std::llround(double(qMax<qint64>(0, sequenceFrames)) * mediaFps / state.fps())); };
+        auto at = [&](qint64 sequenceFrames) { return clock.text(clock.start + media(sequenceFrames)); };
+        lines.append(QStringList{clean(source.name), tracks, at(0), at(length), MediaClock(QString(), mediaFps).text(media(length)),
+                                 at(source.markIn), at(source.markOut),
                                  clean(source.name), clean(QFileInfo(source.path).fileName()), clean(source.path), clean(video),
                                  info.width > 0 ? rate(info.fps()) : QString(),
                                  info.sampleRate > 0 ? QString::number(info.sampleRate) : QString(), clean(source.comment)}
@@ -235,7 +280,17 @@ void writeObject(CompoundFile &file, int storage, const Object &object)
 {
     QByteArray header = u8(0x4c) + u8(0x20) + u16(object.properties.size()), values;
     for (const Object::Property &p : object.properties) {
-        const QByteArray data = p.form == Object::Data || p.form == Object::Weak ? p.data : text(p.name);
+        QByteArray data = p.form == Object::Data || p.form == Object::Weak ? p.data : text(p.name);
+        // Sizes are 16-bit: a longer value (a long marker comment or path)
+        // is cut to fit, ending in a terminator, rather than wrapping the
+        // size and corrupting every property after it.
+        if (data.size() > 0xFFFF) {
+            data.truncate(0xFFFE);
+            if (p.form != Object::Data && p.form != Object::Weak) {
+                data.chop(2);
+                data += QByteArray(2, '\0');
+            }
+        }
         header += u16(p.pid) + u16(p.form) + u16(data.size());
         values += data;
         if (p.form == Object::Strong) {
@@ -418,7 +473,8 @@ QByteArray aaf(const QString &title, const TimelineState &state)
     // channel of each audio track.
     QVector<Object> mobSlots;
     Object timecode = component(kTimecode, kTimecodeKind, duration);
-    timecode.set(0x1501, i64(0)).set(0x1502, u16(qRound(state.fps()))).set(0x1503, u8(state.usesDropFrame() ? 1 : 0));
+    // The sequence's Start Time (a 01:00:00:00 sequence opened at zero).
+    timecode.set(0x1501, i64(state.startTimecode)).set(0x1502, u16(qRound(state.fps()))).set(0x1503, u8(state.usesDropFrame() ? 1 : 0));
     mobSlots.append(slot(1, "TC1", 1, state, timecode));
     // channel: 0 picture, 1 or 2 the left or right of a stereo track.
     auto track = [&](int index, int channel) {
@@ -644,8 +700,8 @@ public:
 
     const Stored &object(int entry)
     {
-        if (auto it = m_objects.constFind(entry); it != m_objects.constEnd())
-            return *it;
+        if (auto it = m_objects.find(entry); it != m_objects.end())
+            return it->second;
         Stored stored;
         stored.entry = entry;
         stored.classId = m_file.classId(entry);
@@ -663,7 +719,7 @@ public:
                 at += size;
             }
         }
-        return *m_objects.insert(entry, stored);
+        return m_objects.emplace(entry, std::move(stored)).first->second;
     }
     // A strong reference's object, or -1.
     int strong(const Stored &object, quint16 pid)
@@ -703,7 +759,9 @@ public:
 
 private:
     const CompoundReader &m_file;
-    QHash<int, Stored> m_objects;
+    // Node-based: a reference object() handed out stays valid while later
+    // calls add objects (a QHash rehash moved them under callers that recurse).
+    std::unordered_map<int, Stored> m_objects;
 };
 
 bool isKind(const QByteArray &key, std::initializer_list<const char *> ids)
@@ -786,7 +844,11 @@ public:
                     const QString url = r.object(locator).text(0x4001);
                     if (url.isEmpty())
                         continue;
-                    const QUrl parsed(url);
+                    QUrl parsed(url);
+                    // file://localhost/Volumes/... from Avid and Premiere:
+                    // without the host, not as an SMB share.
+                    if (parsed.host().compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0)
+                        parsed.setHost(QString());
                     cut.path = parsed.isLocalFile() ? parsed.toLocalFile() : url;
                     return;
                 }

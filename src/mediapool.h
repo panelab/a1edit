@@ -90,12 +90,22 @@ public:
     Q_INVOKABLE void remove(const QString &path);
     // Probes and adds one file right away (recordings), into `bin`.
     Q_INVOKABLE bool addNow(const QString &path, int bin = 0);
+    // addNow() with a probe already made (on a worker).
+    bool addProbed(const MediaInfo &info, int bin = 0);
     Q_INVOKABLE QVariantMap get(const QString &path) const;
     // Everything a probe of the file says, imported or not (Properties).
     Q_INVOKABLE static QVariantMap probe(const QString &path);
     // A pooled file's longest keyframe gap in seconds (MediaInfo), 0 if unknown.
     Q_INVOKABLE double keyframeGap(const QString &path) const;
     Q_INVOKABLE void setMarks(const QString &path, qint64 inUs, qint64 outUs);
+    // A file's In and Out (-1 for none) and its row (-1 when not in the
+    // pool), without building get()'s map of every role.
+    QPair<qint64, qint64> marksOf(const QString &path) const
+    {
+        const int row = rowOf(path);
+        return row < 0 ? QPair<qint64, qint64>{-1, -1} : QPair<qint64, qint64>{m_items[row].inUs, m_items[row].outUs};
+    }
+    int rowOfPath(const QString &path) const { return rowOf(path); }
     // Markers on the media itself: the Source Monitor's, as Premiere's
     // master clip markers. Each {us, name, comment, color}, in time order.
     // A clip edited in from the media takes them as its clip markers.
@@ -177,6 +187,8 @@ public:
     Q_INVOKABLE bool renameSubclip(const QString &key, const QString &name);
     // Clip > Edit Subclip: new start and end inside the file.
     Q_INVOKABLE bool setSubclipRange(const QString &key, qint64 inUs, qint64 outUs);
+    // Subclips of `from` now cut from `to` (Consolidate Duplicates).
+    int repointSubclips(const QString &from, const QString &to);
     // Make Offline: the file is left alone but the project stops using it
     // until it's linked again.
     Q_INVOKABLE void makeOffline(const QStringList &paths);
@@ -251,6 +263,10 @@ private:
         MediaInfo info;
         qint64 inUs = -1;
         qint64 outUs = -1;
+        // The display strings, made once per change of what they show
+        // (they were rebuilt with arg() chains on every data() read).
+        mutable size_t textsFor = 0;
+        mutable QString durationText, videoText, audioText, codecText;
     };
     void add(const MediaInfo &info);
     int rowOf(const QString &path) const;
@@ -271,6 +287,8 @@ private:
     QSet<QString> m_offlineSet;
     int m_offlineRevision = 0;
     void updateOffline();
+    void updateOfflineRows(int first, int last);
+    void movePathState(const QString &from, const QString &to);
     QSet<QString> m_hidden;
     QHash<QString, int> m_colorOverrides;
     QHash<QString, QString> m_inputLuts;
@@ -303,14 +321,34 @@ private:
     QHash<QString, QJsonObject> m_layered;
     static bool renderLayered(const QString &still, const QJsonObject &spec);
     QHash<QString, int> m_arrivingBin; // files on their way in, and the bin they go to
-    void collectFolder(const QString &folder, int bin, QStringList *files, int depth);
+    // A folder's media files and subfolders, as walked on a worker.
+    struct FolderWalk {
+        QString name;
+        QStringList files;
+        QVector<FolderWalk> subfolders;
+    };
+    static FolderWalk walkFolder(const QString &folder, int depth);
+    // On the GUI thread: bins for the walk's folders, its files headed for them.
+    void placeWalk(const FolderWalk &walk, int bin, QStringList *files);
+    void importWalked(const QString &path, const FolderWalk &walk, int bin, bool asSequence);
+    void startProbes(const QStringList &paths);
     QVector<Item> m_items;
-    mutable QHash<QString, int> m_rowCache; // path -> row, verified on use (rowOf)
+    mutable QHash<QString, int> m_rowCache; // path -> row of every item, verified on use (rowOf)
+    mutable bool m_rowsIndexed = true;      // m_rowCache holds every row
     bool m_findingFaces = false;
     double m_findFacesDone = 0;
     std::shared_ptr<std::atomic<bool>> m_findFacesCancel;
     QSet<QString> m_inFlight;
     int m_pending = 0;
+    int m_quietBins = 0;
+    int m_growTick = 0;               // refreshGrowing's ticks
+    QSet<QString> m_growCandidates;   // files written lately, looked at every tick       // newBin holds its signals while above 0
+    bool m_binsPending = false; // ...and one is owed
+    // Probed files waiting to be added together (arrive, flushArrived).
+    QVector<MediaInfo> m_arrived;
+    QTimer *m_arriveTimer = nullptr;
+    void arrive(const MediaInfo &info);
+    void flushArrived();
     double m_stillSeconds = 5;
     QTimer *m_growTimer = nullptr;
     QHash<QString, qint64> m_seenSize; // file sizes at the last growing-files pass
