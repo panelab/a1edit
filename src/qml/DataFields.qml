@@ -77,6 +77,18 @@ ColumnLayout {
             currentIndex: sheet.item.dataRow || 0
             onActivated: (index) => timeline.linkDataTable(sheet.graphicId, sheet.dataPath, index, sheet.dataMap)
         }
+        // Read the sheet again after it was edited elsewhere (it is read only
+        // when the link changes), and re-apply the row to the graphic.
+        IconButton {
+            objectName: "dataReload"
+            visible: sheet.dataPath !== ""
+            icon: "undo"; iconSize: 12
+            tip: qsTr("Reload the spreadsheet")
+            onClicked: {
+                sheet.table = timeline.readDataTable(sheet.dataPath)
+                timeline.linkDataTable(sheet.graphicId, sheet.dataPath, sheet.item.dataRow || 0, sheet.dataMap)
+            }
+        }
         IconButton {
             objectName: "dataUnlink"
             visible: sheet.dataPath !== ""
@@ -133,7 +145,13 @@ ColumnLayout {
                 visible: !fieldRow.mapped && fieldRow.modelData.kind === "number"
                 Layout.fillWidth: true
                 value: fieldRow.modelData.kind === "number" ? fieldRow.modelData.value : 0
-                from: 0; to: 20000; decimals: 0
+                // The field's own range and decimals when it has them; a
+                // fractional value keeps two places (it rounded, and nothing
+                // below 0 could be entered).
+                from: fieldRow.modelData.min !== undefined ? fieldRow.modelData.min : -1e9
+                to: fieldRow.modelData.max !== undefined ? fieldRow.modelData.max : 1e9
+                decimals: fieldRow.modelData.decimals !== undefined ? fieldRow.modelData.decimals
+                          : Number.isInteger(Number(fieldRow.modelData.value)) ? 0 : 2
                 onEdited: (v) => timeline.setTemplateField(sheet.graphicId, fieldRow.modelData.name, String(v))
             }
             PTextField {

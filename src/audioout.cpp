@@ -1,4 +1,5 @@
 #include "audioout.h"
+#include <chrono>
 
 #include <QCoreApplication>
 #include <QLibrary>
@@ -107,7 +108,13 @@ private:
         const int period = qMax(64, m_rate / 100); // 10 ms writes
         std::vector<float> buffer(size_t(period) * m_channels);
         const qint64 bytes = qint64(buffer.size() * sizeof(float));
+        bool failing = false;
         while (m_run) {
+            // The device gone (unplugged USB: recover fails with -ENODEV):
+            // wait a little before the next try instead of spinning.
+            if (failing)
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            failing = false;
             qint64 got = m_feed->read(reinterpret_cast<char *>(buffer.data()), bytes);
             if (got < bytes)
                 std::memset(reinterpret_cast<char *>(buffer.data()) + qMax<qint64>(0, got), 0, size_t(bytes - qMax<qint64>(0, got)));
@@ -116,8 +123,10 @@ private:
             while (left > 0 && m_run) {
                 snd_pcm_sframes_t written = alsa.writei(m_pcm, at, left);
                 if (written < 0) {
-                    if (alsa.recover(m_pcm, int(written), 1) < 0)
+                    if (alsa.recover(m_pcm, int(written), 1) < 0) {
+                        failing = true;
                         break;
+                    }
                     continue;
                 }
                 left -= snd_pcm_uframes_t(written);
@@ -212,6 +221,9 @@ public:
         m_rate = int(jack.sampleRate(client));
         m_channels = int(m_ports.size());
         m_period = int(jack.bufferSize(client));
+        // Room for JACK's largest usual period up front: the process
+        // callback runs in real time and must not allocate.
+        m_interleaved.reserve(size_t(std::max(m_period.load(), 8192)) * size_t(std::max(1, m_channels)));
         jack.setProcess(client, &JackOut::process, this);
     }
     ~JackOut() override
@@ -258,6 +270,9 @@ private:
         auto *out = static_cast<JackOut *>(self);
         const Jack &jack = Jack::get();
         const int channels = out->m_channels;
+        // Within the reserved room this never allocates; the period is
+        // whatever JACK hands over now (it can change without a callback).
+        out->m_period = int(frames);
         out->m_interleaved.resize(size_t(frames) * channels);
         qint64 got = 0;
         {
@@ -280,7 +295,7 @@ private:
     jack_client_t *m_client;
     std::vector<jack_port_t *> m_ports;
     QStringList m_targets;
-    int m_period = 1024;
+    std::atomic<int> m_period{1024}; // set again by each process callback
     std::vector<float> m_interleaved;
     std::mutex m_mutex;
     QIODevice *m_feed = nullptr;

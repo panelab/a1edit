@@ -75,6 +75,11 @@ public:
     // Every file under the active sequence's audio that has no transcript.
     Q_INVOKABLE int transcribeSequence();
     Q_INVOKABLE void cancelAll();
+    // Drops just these files: queued ones leave the queue, the one being
+    // transcribed stops and the next starts (others' work goes on).
+    void cancelPaths(const QStringList &paths);
+    // The file being transcribed and those waiting, in order.
+    QStringList pending() const { return m_current.isEmpty() ? m_queue : QStringList{m_current} + m_queue; }
     // Preferences > Automatically transcribe: "all" queues every import,
     // "sequence" only the media the active sequence uses (checked two
     // seconds after the edits stop), "" is off. Needs an engine.
@@ -97,6 +102,9 @@ public:
     // where the clip sits, in order: [{start, end (frames), text, speaker,
     // clipId, path}].
     Q_INVOKABLE QVariantList sequenceTranscript() const;
+    // Bumps only when what the sequence transcript is made from changed
+    // (the audible clips or the transcripts), not on every edit.
+    Q_INVOKABLE int sequenceTranscriptRevision() const;
     // Text-based editing. Filler words ("um", "uh"...) in the sequence
     // transcript: [{start, end (frames), text, clipId}].
     Q_INVOKABLE QVariantList fillerWords() const;
@@ -137,6 +145,13 @@ private:
     void next();
     void startEngine();
     void finish(bool ok, const QString &error);
+    void finished(const QString &path, bool ok, const QVariantList &segments, const QString &error);
+    void launchEngine();
+    static QString findVadModel(const QString &engine, const QString &model);
+    static QVector<silence::Range> gateFile(const QString &wav);
+    static void writeStoreFile(const QString &store, const QString &path, const QString &engineName, const QVariantList &segments);
+    bool m_cancelling = false; // cancelAll() is killing the process
+    quint64 m_jobSerial = 0; // bumps per job and on cancel; late worker results check it
     bool loadStore(const QString &path) const;
     QString storePath(const QString &path) const;
     bool isCpp() const;
@@ -144,7 +159,6 @@ private:
     void writeStore(const QString &path, const QVariantList &segments) const;
     QString promptText() const;
     QString vadModel() const;
-    void gateSilence(const QString &wav);
 
     Timeline *m_timeline;
     Options m_options;
@@ -154,6 +168,16 @@ private:
     QVariantMap m_job;                        // the current file's
     double m_progress = 0;
     int m_revision = 0;
+    mutable QString m_engine, m_model; // found once per set of options
+    mutable bool m_engineKnown = false, m_modelKnown = false;
+    // sequenceTranscript(), built once per change: the Text panel and the
+    // transcript tools read it many times per edit.
+    mutable QVariantList m_sequenceTranscript;
+    mutable QByteArray m_sequenceTranscriptFor;      // the fingerprint it was built for
+    mutable QByteArray m_fingerprintSeen;
+    mutable int m_fingerprintRevision = 0;
+    QByteArray sequenceFingerprint() const;
+    mutable bool m_sequenceTranscriptValid = false;
     QString m_lastError;
     qint64 m_durationUs = 0;
     QProcess m_process;

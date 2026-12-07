@@ -25,7 +25,9 @@ PDialog {
     function frameSize() {
         const a = aspects[aspectBox.currentIndex]
         if (a[1] === 0)
-            return [Math.max(16, parseInt(widthField.text) || 0), Math.max(16, parseInt(heightField.text) || 0)]
+            // Even (odd sizes break 4:2:0 encoders), within 16..16384.
+            return [Math.max(16, Math.min(16384, Math.round((parseInt(widthField.text) || 0) / 2) * 2)),
+                    Math.max(16, Math.min(16384, Math.round((parseInt(heightField.text) || 0) / 2) * 2))]
         const side = Math.min(timeline.frameWidth, timeline.frameHeight)
         const even = v => Math.round(v / 2) * 2
         return a[1] <= a[2] ? [even(side), even(side * a[2] / a[1])] : [even(side * a[1] / a[2]), even(side)]
@@ -62,9 +64,9 @@ PDialog {
         Text { visible: dialog.kind === "reframe" && aspectBox.currentIndex === dialog.aspects.length - 1; text: qsTr("Frame Size:"); color: Style.text; font.pixelSize: Style.body }
         RowLayout {
             visible: dialog.kind === "reframe" && aspectBox.currentIndex === dialog.aspects.length - 1
-            PTextField { id: widthField; Layout.preferredWidth: 70; text: "1080" }
+            PTextField { id: widthField; Layout.preferredWidth: 70; text: "1080"; validator: IntValidator { bottom: 16; top: 16384 } }
             Text { text: "x"; color: Style.textDim }
-            PTextField { id: heightField; Layout.preferredWidth: 70; text: "1920" }
+            PTextField { id: heightField; Layout.preferredWidth: 70; text: "1920"; validator: IntValidator { bottom: 16; top: 16384 } }
         }
         Text { visible: dialog.kind === "reframe"; text: qsTr("Motion Tracking:"); color: Style.text; font.pixelSize: Style.body }
         PComboBox {
@@ -90,6 +92,11 @@ PDialog {
     }
     buttons: [
         PButton { text: qsTr("Cancel"); onClicked: dialog.close() },
-        PButton { text: dialog.kind === "simplify" ? qsTr("Simplify") : qsTr("Create"); primary: true; onClicked: dialog.apply() }
+        PButton {
+            text: dialog.kind === "simplify" ? qsTr("Simplify") : qsTr("Create"); primary: true
+            // A custom size that isn't a number in range waits to be put right.
+            enabled: dialog.kind !== "reframe" || aspectBox.currentIndex !== dialog.aspects.length - 1 || (widthField.acceptableInput && heightField.acceptableInput)
+            onClicked: dialog.apply()
+        }
     ]
 }

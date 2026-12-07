@@ -10,6 +10,8 @@
  { "eval": "project.setSettings({ colorManageLogRaw: true }); mediaPool.setColorOverride(['$SCRIPT_DIR/fixtures/slog3-grey.mp4'], 0); program.seek(7)" },
  { "wait": 800 },
  { "check": "Math.abs(ScopeSource.colorAt(0.5, 0.5).r - Ui.transitionClipboard.raw) < 0.03", "note": "a Rec. 709 override leaves detected log footage unconverted" },
+ { "eval": "mediaPool.detectedLog('$SCRIPT_DIR/fixtures/slog3-grey.mp4')", "note": "read on a worker the first time" },
+ { "wait": 800 },
  { "check": "mediaPool.detectedLog('$SCRIPT_DIR/fixtures/slog3-grey.mp4') === 3 && mediaPool.colorOverride('$SCRIPT_DIR/fixtures/slog3-grey.mp4') === 0", "note": "the dialog sees what was detected and what was chosen" },
  { "eval": "timeline.selectAll(); Ui.activePanel = 'timeline'; commands.run('clip.sourceSettings'); sourceSettingsDialog.visible" },
  { "check": "sourceSettingsDialog.visible && sourceSettingsDialog.paths.length === 1", "note": "Clip > Source Settings opens for the selected clip's file" },

@@ -282,14 +282,48 @@ struct ByteSampler {
     }
 };
 
-// A w x h float picture, its pixels unset.
+// Float buffers kept per thread between passes and frames, so a pass chain
+// doesn't allocate (and the OS fault in) a new 16-bytes-a-pixel buffer per
+// pass each frame. A buffer is taken out while in use, so a nested apply
+// (through a flattened input) gets its own; only up to about 1080p are kept.
+struct FloatPool {
+    std::vector<std::vector<V4, Unset<V4>>> free;
+    std::vector<V4, Unset<V4>> take()
+    {
+        if (free.empty())
+            return {};
+        auto px = std::move(free.back());
+        free.pop_back();
+        return px;
+    }
+    void give(std::vector<V4, Unset<V4>> &&px)
+    {
+        if (free.size() < 3 && !px.empty() && px.capacity() <= size_t(1920) * 1088)
+            free.push_back(std::move(px));
+    }
+};
+FloatPool &floatPool()
+{
+    thread_local FloatPool pool;
+    return pool;
+}
+
+// A w x h float picture, its pixels unset (a pooled buffer when there is one).
 Img floats(int w, int h)
 {
     Img img;
     img.w = w;
     img.h = h;
+    img.px = floatPool().take();
     img.px.resize(size_t(w) * h);
     return img;
+}
+
+// An Img's float buffer back to the pool.
+void recycle(Img &img)
+{
+    floatPool().give(std::move(img.px));
+    img.px = {};
 }
 
 // An 8-bit premultiplied picture read as floats without copying it.
@@ -1899,13 +1933,6 @@ void add(QVector<Pass> &passes, const Effect &e, const Context &c)
 }
 
 namespace {
-void maskKey(QDataStream &out, const Pass::Mask &mask)
-{
-    out << mask.shape << mask.rect << mask.rotation << mask.expansion << mask.feather << mask.opacity << mask.invert << mask.points
-        << mask.handles << mask.layerSize << mask.roundness << mask.blend << quint32(mask.more.size());
-    for (const Pass::Mask &other : mask.more)
-        maskKey(out, other);
-}
 QImage drawCoverage(const Pass::Mask &mask, QSize size);
 }
 
@@ -1913,22 +1940,20 @@ QImage drawCoverage(const Pass::Mask &mask, QSize size);
 // thread (a feathered mask at 1024 pixels costs about 3 ms to draw).
 QImage maskCoverage(const Pass::Mask &mask, QSize size)
 {
-    QByteArray key;
-    {
-        QDataStream out(&key, QIODevice::WriteOnly);
-        out << size;
-        maskKey(out, mask);
-    }
-    thread_local QList<std::pair<QByteArray, QImage>> recent;
+    // Found by comparing the masks themselves (each call serialized the whole
+    // mask, every point and handle, into a key before), among the last 16
+    // (6 thrashed once a frame held more masked layers than that).
+    struct Entry { Pass::Mask mask; QSize size; QImage cover; };
+    thread_local QList<Entry> recent;
     for (qsizetype i = 0; i < recent.size(); ++i)
-        if (recent[i].first == key) {
+        if (recent[i].size == size && recent[i].mask == mask) {
             if (i > 0)
                 recent.move(i, 0);
-            return recent.first().second;
+            return recent.first().cover;
         }
     QImage cover = drawCoverage(mask, size);
-    recent.prepend({key, cover});
-    if (recent.size() > 6)
+    recent.prepend({mask, size, cover});
+    if (recent.size() > 16)
         recent.removeLast();
     return cover;
 }
@@ -2072,8 +2097,20 @@ void readSlot(const Effect &effect, int slot, double time, QSizeF layerSize, Pas
     mask->layerSize = layerSize;
     if (mask->shape >= maskshape::Polygon) {
         const QString text = effect.strings.value(key("Points")).toString();
-        mask->points = maskshape::parsePoints(text);
-        mask->handles = maskshape::parseHandles(text);
+        // Parsed once per text (each masked effect parsed it every frame);
+        // the last few kept per thread, found by the text (a shared string
+        // compares by pointer first).
+        struct Parsed { QString text; QVector<QPointF> points, handles; };
+        thread_local QList<Parsed> recent;
+        auto hit = std::find_if(recent.begin(), recent.end(), [&](const Parsed &p) { return p.text == text; });
+        if (hit == recent.end()) {
+            recent.prepend({text, maskshape::parsePoints(text), maskshape::parseHandles(text)});
+            if (recent.size() > 16)
+                recent.removeLast();
+            hit = recent.begin();
+        }
+        mask->points = hit->points;
+        mask->handles = hit->handles;
     }
 }
 }
@@ -2116,20 +2153,42 @@ void run(QImage &image, const QVector<Pass> &passes, bool plain)
     Img before; // what came into the pass before, for a pass that reads it
     for (int index = 0; index < passes.size(); ++index) {
         const Pass &pass = passes[index];
-        Img overlay;
         QImage picture = pass.image;
         if (pass.input)
             picture = Compositor::flatten(*pass.input, QSize(w, h));
+        // A pass's own picture (not a flattened input) is the same every
+        // frame: scaled and made float once per picture and size, the last
+        // few kept per thread.
+        std::shared_ptr<const Img> overlayHeld;
         if (!picture.isNull()) {
-            overlay = toImg(picture.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
-            overlay.reference = plain;
+            struct Scaled { qint64 key; int w, h; bool plain; std::shared_ptr<const Img> img; };
+            thread_local QList<Scaled> scaled;
+            auto hit = pass.input ? scaled.end() : std::find_if(scaled.begin(), scaled.end(), [&](const Scaled &e) {
+                return e.key == picture.cacheKey() && e.w == w && e.h == h && e.plain == plain;
+            });
+            if (hit != scaled.end()) {
+                overlayHeld = hit->img;
+            } else {
+                auto made = std::make_shared<Img>(toImg(picture.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)));
+                made->reference = plain;
+                overlayHeld = made;
+                if (!pass.input) {
+                    scaled.prepend({picture.cacheKey(), w, h, plain, overlayHeld});
+                    if (scaled.size() > 4)
+                        scaled.removeLast();
+                }
+            }
         }
+        const Img *overlay = overlayHeld.get();
         const bool modern = modernfx::isModernKind(pass.kind);
-        if (modern && current.bits)
-            current = toFloats(current); // it reads an array of floats
+        if (modern && current.bits) {
+            Img floated = toFloats(current); // it reads an array of floats
+            recycle(current);
+            current = std::move(floated);
+        }
         const bool meshed = pass.kind == Puppet && pass.warp;
         const QImage cover = pass.channels.isEmpty() || modern ? QImage() : channelCoverage(pass, QSize(w, h));
-        const Runner runner{pass, current, picture.isNull() ? nullptr : &overlay, pass.p,
+        const Runner runner{pass, current, overlay, pass.p,
                             float(w) / std::max(1, h), {1.0f / w, 1.0f / h},
                             pass.original && !before.empty() ? &before : nullptr, &cover};
         const V2 size{float(w), float(h)};
@@ -2206,13 +2265,15 @@ void run(QImage &image, const QVector<Pass> &passes, bool plain)
                 });
             }
             image = out;
+            recycle(current);
+            recycle(before);
             return;
         }
         Img next = floats(w, h);
         next.reference = plain;
         static_assert(sizeof(V4) == 4 * sizeof(float), "an Img is RGBA floats");
         if (modern) {
-            modernfx::run(pass, &current.px[0].x, w, h, picture.isNull() ? nullptr : &overlay.px[0].x, &next.px[0].x);
+            modernfx::run(pass, &current.px[0].x, w, h, overlay ? &overlay->px[0].x : nullptr, &next.px[0].x);
         } else if (meshed) {
             parallelFor(h, qint64(w) * h, [&](int first, int last) {
                 std::fill(next.px.begin() + ptrdiff_t(first) * w, next.px.begin() + ptrdiff_t(last) * w, V4{});
@@ -2257,11 +2318,18 @@ void run(QImage &image, const QVector<Pass> &passes, bool plain)
         }
         // The pass after reads what came into this one too: it's kept
         // (moved, not copied: 133 MB of floats at 4K).
-        if (index + 1 < passes.size() && passes[index + 1].original)
+        // Buffers no longer read go back to the pool.
+        if (index + 1 < passes.size() && passes[index + 1].original) {
+            recycle(before);
             before = std::move(current);
+        } else {
+            recycle(current);
+        }
         current = std::move(next);
     }
     image = fromImg(current, argb);
+    recycle(current);
+    recycle(before);
 }
 
 }

@@ -38,7 +38,13 @@ AudioDecoder::AudioDecoder(const QString &path, int sampleRate, int channels, bo
 
     const AVStream *stream = m_format->streams[m_stream];
     m_timeBase = stream->time_base;
-    m_startPts = stream->start_time != AV_NOPTS_VALUE ? stream->start_time : 0;
+    // Time zero is the file's start, not this stream's: audio that starts
+    // after the picture (MTS, OBS, edited phone clips) keeps that offset,
+    // instead of being pulled to the front and playing early.
+    if (m_format->start_time != AV_NOPTS_VALUE)
+        m_startPts = av_rescale_q(m_format->start_time, AV_TIME_BASE_Q, m_timeBase);
+    else
+        m_startPts = stream->start_time != AV_NOPTS_VALUE ? stream->start_time : 0;
 
     m_codec = avcodec_alloc_context3(decoder);
     if (!m_codec || avcodec_parameters_to_context(m_codec, stream->codecpar) < 0)
@@ -69,6 +75,7 @@ AudioDecoder::~AudioDecoder()
 
 void AudioDecoder::seek(qint64 sample)
 {
+    m_failures = 0;
     const qint64 us = av_rescale(qMax<qint64>(0, sample), 1'000'000, m_rate);
     const qint64 target = av_rescale_q(us, AV_TIME_BASE_Q, m_timeBase) + m_startPts;
     if (av_seek_frame(m_format, m_stream, target, AVSEEK_FLAG_BACKWARD) < 0)
@@ -84,6 +91,7 @@ void AudioDecoder::seek(qint64 sample)
     m_floor = sample;
     m_positioned = false;
     m_inputDone = m_eof = false;
+    m_readErrors = 0;
 }
 
 bool AudioDecoder::setUpResampler(const AVFrame *frame)
@@ -104,6 +112,10 @@ bool AudioDecoder::setUpResampler(const AVFrame *frame)
         return true;
     }
 
+    // The old resampler's delayed samples go out first (a splice point
+    // or an SBR switch dropped them: a few ms gap and a click).
+    if (m_swr && m_positioned)
+        append(nullptr);
     swr_free(&m_swr);
     AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
     std::vector<double> matrix;
@@ -271,10 +283,28 @@ bool AudioDecoder::decodeMore()
                         m_fifoStart = av_rescale(us, m_rate, 1'000'000);
                     }
                     m_positioned = true;
+                } else {
+                    // A gap in the timestamps (dropped packets, a stream
+                    // with discontinuities): silence fills it, or the rest
+                    // would play early by the gap until the next seek.
+                    qint64 pts = m_frame->best_effort_timestamp;
+                    if (pts == AV_NOPTS_VALUE)
+                        pts = m_frame->pts;
+                    if (pts != AV_NOPTS_VALUE) {
+                        const qint64 us = av_rescale_q(pts - m_startPts, m_timeBase, AV_TIME_BASE_Q);
+                        const qint64 at = av_rescale(us, m_rate, 1'000'000);
+                        const qint64 end = m_fifoStart + available() + (m_swr ? swr_get_delay(m_swr, m_rate) : 0);
+                        const qint64 gap = at - end;
+                        if (gap > m_rate / 50 && gap < qint64(m_rate) * 10)
+                            m_fifo.resize(m_fifo.size() + size_t(gap) * m_out, 0.0f);
+                    }
                 }
                 append(m_frame);
             }
             av_frame_unref(m_frame);
+            // Sporadic bad packets count only until the next good frame:
+            // they used to add up over a session until the clip went silent.
+            m_failures = 0;
             return true;
         }
         if (result == AVERROR_EOF) {
@@ -295,11 +325,20 @@ bool AudioDecoder::decodeMore()
             return false;
         }
         result = av_read_frame(m_format, m_packet);
+        // Only the real end ends the input: EAGAIN (a growing or network
+        // file) and a passing I/O error leave it for the next read, which
+        // tries again (a few times, for errors), instead of silence to the
+        // end of the clip until a seek.
+        if (result == AVERROR(EAGAIN))
+            return false;
+        if (result < 0 && result != AVERROR_EOF && ++m_readErrors <= 16)
+            return false;
         if (result < 0) {
             avcodec_send_packet(m_codec, nullptr);
             m_inputDone = true;
             continue;
         }
+        m_readErrors = 0;
         if (m_packet->stream_index == m_stream)
             avcodec_send_packet(m_codec, m_packet);
         av_packet_unref(m_packet);
@@ -330,10 +369,13 @@ void AudioDecoder::read(qint64 sample, int frames, float *out)
     if (to > from)
         std::memcpy(out + (from - sample) * m_out, data + (from - m_fifoStart) * m_out, sizeof(float) * size_t(to - from) * m_out);
 
-    // Drop what is behind the read position so the buffer stays small during
-    // playback, and remember that it's gone.
-    if (m_positioned && sample > m_fifoStart) {
-        const qint64 drop = qMin(sample - m_fifoStart, have);
+    // Drop what is more than a second behind the read position, so the
+    // buffer stays small during playback but a scrub that steps back or a
+    // reverse shuttle reads from memory instead of seeking and decoding
+    // again from the last keyframe; remember what's gone.
+    const qint64 keepFrom = sample - qMax<qint64>(1, m_rate);
+    if (m_positioned && keepFrom > m_fifoStart) {
+        const qint64 drop = qMin(keepFrom - m_fifoStart, have);
         m_head += drop;
         m_fifoStart += drop;
         m_floor = qMax(m_floor, m_fifoStart);

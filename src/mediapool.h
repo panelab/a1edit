@@ -5,6 +5,7 @@
 #include "cards.h"
 
 #include <QAbstractListModel>
+#include <functional>
 #include <QJsonObject>
 #include <QPointF>
 #include <QSet>
@@ -44,7 +45,10 @@ class MediaPool : public QAbstractListModel {
     // red Media Offline clips (isOffline()).
     Q_PROPERTY(int offlineRevision READ offlineRevision NOTIFY offlineChanged)
     // Tile width in the Project panel's Freeform view, saved with the project.
-    Q_PROPERTY(double freeformTileSize READ freeformTileSize WRITE setFreeformTileSize NOTIFY organizationChanged)
+    Q_PROPERTY(double freeformTileSize READ freeformTileSize WRITE setFreeformTileSize NOTIFY viewStateRevisionChanged)
+    // Bumped by setViewState and the freeform tile size, which no longer
+    // say organizationChanged (that rebuilt every bin list and cell).
+    Q_PROPERTY(int viewStateRevision READ viewStateRevision NOTIFY viewStateRevisionChanged)
 
 public:
     enum Role {
@@ -67,7 +71,13 @@ public:
 
     // Used when opening a project: probes synchronously so the timeline can
     // be placed right after.
-    void load(const QStringList &paths, const QHash<QString, QPair<qint64, qint64>> &marks);
+    // `probed`: the files' probes made already (on a worker, by
+    // Project::openLater); otherwise they're made here.
+    void load(const QStringList &paths, const QHash<QString, QPair<qint64, qint64>> &marks, const QList<MediaInfo> *probed = nullptr);
+    static QList<MediaInfo> probeAll(const QStringList &paths);
+    // addNow with the probe on a worker; `done(ok)` on the GUI thread once
+    // the row is in (a voice-over take, so the stop doesn't wait on it).
+    void addLater(const QString &path, int bin, const std::function<void(bool)> &done);
     void clear();
 
     // `sequence`: -1 follows importImageSequence, 0 imports numbered stills
@@ -87,9 +97,14 @@ public:
     // and transparent around it. Returns {paths (bottom to top), bin, width,
     // height} or {error}.
     Q_INVOKABLE QVariantMap importLayered(const QString &path, const QString &mode, const QVariantList &layers, int bin = 0);
+    // The same with the PSD read, merges and PNG writes on a worker;
+    // layeredImported(result) with importLayered's map when it's in.
+    Q_INVOKABLE bool importLayeredLater(const QString &path, const QString &mode, const QVariantList &layers, int bin = 0);
     Q_INVOKABLE void remove(const QString &path);
     // Probes and adds one file right away (recordings), into `bin`.
     Q_INVOKABLE bool addNow(const QString &path, int bin = 0);
+    // addNow() with a probe already made (on a worker).
+    bool addProbed(const MediaInfo &info, int bin = 0);
     Q_INVOKABLE QVariantMap get(const QString &path) const;
     // Everything a probe of the file says, imported or not (Properties).
     Q_INVOKABLE static QVariantMap probe(const QString &path);
@@ -101,6 +116,14 @@ public:
     Q_INVOKABLE double seekCost(const QString &path) const;
     Q_INVOKABLE double durationSeconds(const QString &path) const;
     Q_INVOKABLE void setMarks(const QString &path, qint64 inUs, qint64 outUs);
+    // A file's In and Out (-1 for none) and its row (-1 when not in the
+    // pool), without building get()'s map of every role.
+    QPair<qint64, qint64> marksOf(const QString &path) const
+    {
+        const int row = rowOf(path);
+        return row < 0 ? QPair<qint64, qint64>{-1, -1} : QPair<qint64, qint64>{m_items[row].inUs, m_items[row].outUs};
+    }
+    int rowOfPath(const QString &path) const { return rowOf(path); }
     // Markers on the media itself: the Source Monitor's, as Premiere's
     // master clip markers. Each {us, name, comment, color}, in time order.
     // A clip edited in from the media takes them as its clip markers.
@@ -114,6 +137,7 @@ public:
     Q_INVOKABLE QStringList offlinePaths() const;
     Q_INVOKABLE bool isOffline(const QString &path) const { return m_offlineSet.contains(path); }
     int offlineRevision() const { return m_offlineRevision; }
+    const QSet<QString> &offlineSet() const { return m_offlineSet; }
     // Replaces an item's file with another (Link Media), re-probing it.
     bool relink(const QString &from, const QString &to);
     // The file name patterns a folder import looks at (lower case).
@@ -173,6 +197,9 @@ public:
     Q_INVOKABLE double masterSpeed(const QString &path) const { return m_masterSpeeds.value(path, {1.0, false}).first; }
     Q_INVOKABLE bool masterReverse(const QString &path) const { return m_masterSpeeds.value(path, {1.0, false}).second; }
     Q_INVOKABLE int detectedLog(const QString &path) const;
+    // Bumped when a detectedLog() asked on a worker comes in.
+    Q_PROPERTY(int logRevision READ logRevision NOTIFY logRevisionChanged)
+    int logRevision() const { return m_logRevision; }
     Q_INVOKABLE QString logName(int transfer) const;
     // Every Color Space Override choice in menu order (0 is Rec. 709).
     Q_INVOKABLE QVariantList colorSpaceChoices() const;
@@ -182,6 +209,8 @@ public:
     Q_INVOKABLE bool renameSubclip(const QString &key, const QString &name);
     // Clip > Edit Subclip: new start and end inside the file.
     Q_INVOKABLE bool setSubclipRange(const QString &key, qint64 inUs, qint64 outUs);
+    // Subclips of `from` now cut from `to` (Consolidate Duplicates).
+    int repointSubclips(const QString &from, const QString &to);
     // Make Offline: the file is left alone but the project stops using it
     // until it's linked again.
     Q_INVOKABLE void makeOffline(const QStringList &paths);
@@ -220,9 +249,12 @@ public:
     Q_INVOKABLE QVariant viewState(const QString &key) const { return m_viewState.value(key).toVariant(); }
     Q_INVOKABLE void setViewState(const QString &key, const QVariant &value);
     double freeformTileSize() const { return m_freeformTileSize; }
+    int viewStateRevision() const { return m_viewStateRevision; }
     void setFreeformTileSize(double size);
     QJsonObject organization() const;
-    void setOrganization(const QJsonObject &json);
+    // `later`: the files it re-probes (interpreted ones) and the PSD layer
+    // stills it makes again go to workers (Project::openLater).
+    void setOrganization(const QJsonObject &json, bool later = false);
     // Rewrites keys after files move (Link Media, Project Manager).
     static QJsonObject remapOrganization(const QJsonObject &json, const QHash<QString, QString> &paths);
     // Growing files (Preferences > Media): files still being written are
@@ -232,6 +264,9 @@ public:
     Q_INVOKABLE int refreshGrowing();
     // A file changed on disk (an audio editor saved it): read it again.
     Q_INVOKABLE bool reprobe(const QString &path);
+    // The same with the probe on a worker; the row updates when it's in.
+    Q_INVOKABLE void reprobeLater(const QString &path);
+    bool applyReprobe(const QString &path, const MediaInfo &info);
 
 signals:
     void countChanged();
@@ -240,6 +275,12 @@ signals:
     void edited(); // anything a save should keep
     void message(const QString &text);
     void organizationChanged();
+    // `key` is the view state's key ("freeformTileSize" for the tile
+    // size, "" when all of it came in at once with a project).
+    void viewStateChanged(const QString &key);
+    void viewStateRevisionChanged();
+    void logRevisionChanged();
+    void layeredImported(const QVariantMap &result);
     void revisionChanged();
     void offlineChanged();
     void grown(const QString &path, qint64 durationUs);
@@ -256,6 +297,10 @@ private:
         MediaInfo info;
         qint64 inUs = -1;
         qint64 outUs = -1;
+        // The display strings, made once per change of what they show
+        // (they were rebuilt with arg() chains on every data() read).
+        mutable size_t textsFor = 0;
+        mutable QString durationText, videoText, audioText, codecText;
     };
     void add(const MediaInfo &info);
     int rowOf(const QString &path) const;
@@ -267,6 +312,8 @@ private:
         int parent = 0;
     };
     QVector<Bin> m_bins;
+    mutable QHash<int, int> m_binIndex; // findBin(): id -> row, checked on use
+    const Bin *findBin(int id) const;
     QHash<QString, int> m_binOf;
     QHash<QString, int> m_labelOf;
     int m_revision = 0;
@@ -276,6 +323,8 @@ private:
     QSet<QString> m_offlineSet;
     int m_offlineRevision = 0;
     void updateOffline();
+    void updateOfflineRows(int first, int last);
+    void movePathState(const QString &from, const QString &to);
     QSet<QString> m_hidden;
     QHash<QString, int> m_colorOverrides;
     QHash<QString, QString> m_inputLuts;
@@ -291,6 +340,11 @@ private:
     QHash<QString, QPointF> m_freeform;
     double m_freeformTileSize = 150;
     QJsonObject m_viewState;
+    int m_viewStateRevision = 0;
+    mutable QSet<QString> m_logPending; // detectedLog() reads on a worker
+    QVariantMap placeLayered(const QString &source, const struct LayeredWrite &written, int bin);
+    int m_logRevision = 0;
+    void viewStateMoved(const QString &key);
     QHash<QString, QJsonObject> m_offlineFiles; // New > Offline File: path -> spec
     static MediaInfo offlineInfo(const QString &path, const QJsonObject &spec);
     QJsonObject offlineFilesJson() const;
@@ -308,14 +362,34 @@ private:
     QHash<QString, QJsonObject> m_layered;
     static bool renderLayered(const QString &still, const QJsonObject &spec);
     QHash<QString, int> m_arrivingBin; // files on their way in, and the bin they go to
-    void collectFolder(const QString &folder, int bin, QStringList *files, int depth);
+    // A folder's media files and subfolders, as walked on a worker.
+    struct FolderWalk {
+        QString name;
+        QStringList files;
+        QVector<FolderWalk> subfolders;
+    };
+    static FolderWalk walkFolder(const QString &folder, int depth);
+    // On the GUI thread: bins for the walk's folders, its files headed for them.
+    void placeWalk(const FolderWalk &walk, int bin, QStringList *files);
+    void importWalked(const QString &path, const FolderWalk &walk, int bin, bool asSequence);
+    void startProbes(const QStringList &paths);
     QVector<Item> m_items;
-    mutable QHash<QString, int> m_rowCache; // path -> row, verified on use (rowOf)
+    mutable QHash<QString, int> m_rowCache; // path -> row of every item, verified on use (rowOf)
+    mutable bool m_rowsIndexed = true;      // m_rowCache holds every row
     bool m_findingFaces = false;
     double m_findFacesDone = 0;
     std::shared_ptr<std::atomic<bool>> m_findFacesCancel;
     QSet<QString> m_inFlight;
     int m_pending = 0;
+    int m_quietBins = 0;
+    int m_growTick = 0;               // refreshGrowing's ticks
+    QSet<QString> m_growCandidates;   // files written lately, looked at every tick       // newBin holds its signals while above 0
+    bool m_binsPending = false; // ...and one is owed
+    // Probed files waiting to be added together (arrive, flushArrived).
+    QVector<MediaInfo> m_arrived;
+    QTimer *m_arriveTimer = nullptr;
+    void arrive(const MediaInfo &info);
+    void flushArrived();
     double m_stillSeconds = 5;
     QTimer *m_growTimer = nullptr;
     QHash<QString, qint64> m_seenSize; // file sizes at the last growing-files pass

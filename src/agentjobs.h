@@ -26,6 +26,9 @@ struct Job {
     // Polled on the main thread while running: may finish the job.
     std::function<void(Job &)> poll;
     std::function<void()> onCancel;
+    // False for work that can't be stopped once started (motion auto zoom):
+    // cancel() then refuses instead of reporting a cancel that won't happen.
+    bool cancellable = true;
 };
 
 // Starts a job of `kind`; fills it or returns false with an error. Runs
@@ -42,7 +45,13 @@ int start(agent::Context &context, const QString &kind, const QJsonObject &args,
 QJsonObject status(int id);
 QJsonArray all();
 bool cancel(int id);
-// Keeps events flowing until the job ends or `timeoutSeconds` pass.
+// Keeps events flowing until the job ends or `timeoutSeconds` pass (for
+// synchronous callers: tests, Registry::call).
 QJsonObject wait(int id, double timeoutSeconds, const std::function<bool(double, const QString &)> &progress);
+// The same without waiting: polls on a timer and hands the status to `done`
+// (on the main thread) when the job ends, `timeoutSeconds` pass or
+// `progress` returns false.
+void waitAsync(int id, double timeoutSeconds, const std::function<bool(double, const QString &)> &progress,
+               const std::function<void(const QJsonObject &)> &done);
 
 } // namespace jobs

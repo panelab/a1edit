@@ -4,6 +4,11 @@ import QtQuick.Controls.Basic
 // A radio button in Premiere's style: a ring that fills with a dot when on.
 RadioButton {
     id: radio
+    // As PCheckBox's: a function giving the value, bound to again after a
+    // click (which sets `checked` and breaks a binding on it).
+    property var source: null
+    checked: source ? source() : false
+    onToggled: if (source) Qt.callLater(() => { if (radio.source) radio.checked = Qt.binding(() => radio.source()) })
     font.family: Style.font
     font.pixelSize: Style.body
     spacing: 8

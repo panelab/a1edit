@@ -175,12 +175,16 @@ Item {
                     required property int index
                     readonly property bool isCollapsed: view.collapsed[modelData] === true
                     objectName: "styleModule_" + modelData
+                    // Follows the pointer while its title is dragged.
+                    property real dragDx: 0
+                    transform: Translate { x: card.dragDx }
+                    z: dragDx !== 0 ? 2 : 0
                     width: isCollapsed ? 34 : 180
                     height: row.height
                     radius: 4
                     color: Style.gray(0.16)
                     border.color: Style.line
-                    opacity: view.muted(modelData) ? 0.55 : 1
+                    opacity: (view.muted(modelData) ? 0.55 : 1) * (dragDx !== 0 ? 0.85 : 1)
                     Row {
                         id: head
                         x: 4; y: 3
@@ -198,17 +202,32 @@ Item {
                             color: Style.text
                             font.pixelSize: Style.small
                             elide: Text.ElideRight
-                            // Drag the title to move the module.
+                            // Drag the title to move the module: the card follows
+                            // the pointer, and where it lands is counted over the
+                            // cards' real widths (a collapsed one is 34 px).
                             MouseArea {
+                                id: titleDrag
                                 anchors.fill: parent
-                                cursorShape: Qt.SizeHorCursor
+                                cursorShape: pressed ? Qt.ClosedHandCursor : Qt.SizeHorCursor
                                 property real startX
-                                onPressed: (e) => startX = e.x
-                                onReleased: (e) => {
-                                    const steps = Math.round((e.x - startX) / 190)
-                                    if (steps !== 0)
-                                        view.moveModule(card.index, card.index + steps)
+                                property real dx: 0
+                                onDxChanged: card.dragDx = dx
+                                onPressed: (e) => { startX = mapToItem(row, e.x, 0).x; dx = 0 }
+                                onPositionChanged: (e) => { if (pressed) dx = mapToItem(row, e.x, 0).x - startX }
+                                function target() {
+                                    const widthOf = (j) => (view.collapsed[view.modules[j]] === true ? 34 : 180) + row.spacing
+                                    let i = card.index, rest = dx
+                                    while (rest > 0 && i + 1 < view.modules.length && rest > widthOf(i + 1) / 2) { rest -= widthOf(i + 1); ++i }
+                                    while (rest < 0 && i > 0 && -rest > widthOf(i - 1) / 2) { rest += widthOf(i - 1); --i }
+                                    return i
                                 }
+                                onReleased: {
+                                    const to = target()
+                                    dx = 0
+                                    if (to !== card.index)
+                                        view.moveModule(card.index, to)
+                                }
+                                onCanceled: dx = 0
                             }
                         }
                         IconButton {
@@ -222,6 +241,7 @@ Item {
                             id: moreButton
                             visible: !card.isCollapsed
                             width: 20; height: 20; icon: "more"; iconSize: 11
+                            tip: qsTr("Module Options")
                             onClicked: { view.menuModule = card.modelData; moduleMenu.popup(moreButton, 0, moreButton.height) }
                         }
                     }
@@ -335,11 +355,17 @@ Item {
                 width: parent.width - 44
                 MouseArea { anchors.fill: parent; onClicked: view.togglePin(control.key) }
             }
-            Text {
+            // Scrub it or click to type an exact value (it was text only).
+            HotNumber {
                 anchors.right: parent.right
-                text: control.param ? Number(control.param.value).toFixed(control.param.decimals) + (control.param.suffix || "") : ""
-                color: Style.text
-                font.pixelSize: Style.small
+                anchors.verticalCenter: parent.verticalCenter
+                value: control.param ? control.param.value : 0
+                from: control.param ? control.param.min : 0
+                to: control.param ? control.param.max : 1
+                decimals: control.param ? control.param.decimals : 1
+                step: control.param ? Math.pow(10, -control.param.decimals) : 1
+                suffix: control.param ? (control.param.suffix || "") : ""
+                onEdited: (v) => view.setValue(control.key, Math.round(v * 1000) / 1000)
             }
         }
         PSlider {

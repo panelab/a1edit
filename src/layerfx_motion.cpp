@@ -1,3 +1,4 @@
+#include <QDateTime>
 #include "layerfx.h"
 
 #include "compositor.h"
@@ -41,11 +42,31 @@ QMutex &motionMutex() { static QMutex mutex; return mutex; }
 QHash<QString, std::shared_ptr<const Motion>> &motionCache() { static QHash<QString, std::shared_ptr<const Motion>> cache; return cache; }
 QSet<QString> &motionRunning() { static QSet<QString> running; return running; }
 
+// A file's size and modification time, looked at again at most once a
+// second (asked per clip per frame: two stats each before).
+QString fileStampOf(const QString &path)
+{
+    struct Seen { QString stamp; qint64 at = 0; };
+    static QMutex mutex;
+    static QHash<QString, Seen> seen;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    {
+        QMutexLocker lock(&mutex);
+        if (const auto it = seen.constFind(path); it != seen.constEnd() && now - it->at < 1000)
+            return it->stamp;
+    }
+    const QFileInfo info(path);
+    const QString stamp = QString::number(info.size()) + QLatin1Char('|') + QString::number(info.lastModified().toMSecsSinceEpoch());
+    QMutexLocker lock(&mutex);
+    if (seen.size() > 1024)
+        seen.clear();
+    seen.insert(path, {stamp, now});
+    return stamp;
+}
+
 QString motionKey(const QString &path, double fps, bool detailed)
 {
-    const QFileInfo info(path);
-    return path + '|' + QString::number(fps, 'f', 4) + '|' + QString::number(info.size()) + '|'
-           + QString::number(info.lastModified().toMSecsSinceEpoch()) + (detailed ? "|detailed" : "");
+    return path + '|' + QString::number(fps, 'f', 4) + '|' + fileStampOf(path) + (detailed ? "|detailed" : "");
 }
 
 QString motionFile(const QString &key)
@@ -234,6 +255,13 @@ bool rollingMotion(const QString &path, double fps, double time, bool detailed, 
         motion = motionCache().value(key);
     }
     if (!motion) {
+        // While the analysis runs, each frame doesn't try the (not yet
+        // written) file again: the running set says it's coming.
+        if (background) {
+            QMutexLocker lock(&motionMutex());
+            if (motionRunning().contains(key))
+                return false;
+        }
         const QString file = motionFile(key);
         motion = load(file);
         if (!motion) {

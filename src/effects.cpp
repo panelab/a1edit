@@ -17,6 +17,9 @@
 #include "ofxhost.h"
 
 #include <QCoreApplication>
+#include <QHash>
+#include <QMutex>
+#include <atomic>
 #include <algorithm>
 #include <cmath>
 
@@ -133,7 +136,12 @@ double Param::at(double time) const
         return keys.first().value;
     if (time >= keys.last().time)
         return keys.last().value;
-    for (int i = 0; i + 1 < keys.size(); ++i) {
+    // The segment by binary search (tracked masks and positions have a key
+    // per frame, so a scan from the first key per lookup added up): the
+    // first key at or after `time` ends it.
+    const int after = int(std::lower_bound(keys.cbegin(), keys.cend(), time, [](const Keyframe &k, double t) { return k.time < t; })
+                          - keys.cbegin());
+    for (int i = std::max(0, after - 1); i + 1 < keys.size(); ++i) {
         const Keyframe &a = keys[i], &b = keys[i + 1];
         if (time < a.time || time > b.time)
             continue;
@@ -170,6 +178,8 @@ double Param::at(double time) const
                 ma = b.value - a.value;
             if (b.spatial == 3)
                 mb = -3 * b.spatialIn;
+            else if (b.spatial == 0)
+                mb = b.value - a.value; // arriving at a linear key straight on too
             return (2 * u3 - 3 * u2 + 1) * a.value + (u3 - 2 * u2 + u) * ma + (-2 * u3 + 3 * u2) * b.value + (u3 - u2) * mb;
         }
         // Everything else is one cubic Bezier per segment from the two
@@ -508,11 +518,18 @@ double Effect::param(const QString &key, double time) const
     if (it != params.end()) {
         base = it->at(time);
     } else if (const EffectDef *def = effects::find(type)) {
-        for (const ParamDef &p : def->params)
-            if (p.key == key) {
-                base = p.defaultValue;
-                break;
-            }
+        // The default from a per-thread index of (type, key) (Lumetri has
+        // 100+ defs, scanned per missing param per frame before).
+        thread_local QHash<const EffectDef *, QHash<QString, double>> defaults;
+        auto known = defaults.find(def);
+        if (known == defaults.end()) {
+            QHash<QString, double> map;
+            for (const ParamDef &p : def->params)
+                if (!map.contains(p.key))
+                    map.insert(p.key, p.defaultValue);
+            known = defaults.insert(def, map);
+        }
+        base = known->value(key, 0.0);
     }
     // Loop keyframes, wiggle and expressions (expressions.cpp) sit in the
     // strings; most effects have none, so this costs one look.
@@ -576,6 +593,33 @@ const QVector<EffectDef> &catalog()
     return mutableCatalog();
 }
 
+// type -> definition, for find(): asked per effect per clip on every model
+// read and render, it was a scan of a catalog of hundreds of QStrings. A
+// snapshot rebuilt when plug-ins join (the catalog's capacity is reserved,
+// so the definitions never move); old snapshots are kept, readers may hold
+// them.
+namespace {
+std::atomic<const QHash<QString, const EffectDef *> *> g_findIndex{nullptr};
+QMutex g_findIndexMutex;
+
+const QHash<QString, const EffectDef *> *findIndex()
+{
+    if (const auto *index = g_findIndex.load(std::memory_order_acquire))
+        return index;
+    const QVector<EffectDef> &list = catalog(); // made first, outside the lock
+    QMutexLocker lock(&g_findIndexMutex);
+    if (const auto *index = g_findIndex.load(std::memory_order_acquire))
+        return index;
+    auto *index = new QHash<QString, const EffectDef *>;
+    for (const EffectDef &def : list)
+        if (!index->contains(def.type))
+            index->insert(def.type, &def);
+    g_findIndex.store(index, std::memory_order_release);
+    return index;
+}
+}
+
+
 int addPlugins(const QVector<EffectDef> &defs)
 {
     QVector<EffectDef> &list = mutableCatalog();
@@ -588,6 +632,18 @@ int addPlugins(const QVector<EffectDef> &defs)
         list.append(def);
         addAudioRouting(list.last());
         ++added;
+    }
+    if (added) {
+        // find() sees them from now on: a complete new index replaces the
+        // old in one store (clearing it let a render thread rebuild one
+        // while plug-ins were still being appended). Old ones stay alive,
+        // a reader may hold them.
+        QMutexLocker lock(&g_findIndexMutex);
+        auto *index = new QHash<QString, const EffectDef *>;
+        for (const EffectDef &def : list)
+            if (!index->contains(def.type))
+                index->insert(def.type, &def);
+        g_findIndex.store(index, std::memory_order_release);
     }
     return added;
 }
@@ -2894,12 +2950,19 @@ QString maskKey(int slot, QLatin1StringView suffix)
 
 bool hasMask(const Effect &effect, double time)
 {
-    if (effect.param(QStringLiteral("maskShape"), time) >= 1)
+    // The keys made once (this runs per effect per frame).
+    static const QVector<QString> shapeKeys = [] {
+        QVector<QString> keys;
+        for (int slot = 1; slot <= kMaxMasks; ++slot)
+            keys.append(maskKey(slot, QLatin1String("Shape")));
+        return keys;
+    }();
+    if (effect.param(shapeKeys[0], time) >= 1)
         return true;
     // The other masks are stored only once made, so most effects skip the
     // definition's defaults here.
     for (int slot = 2; slot <= kMaxMasks; ++slot)
-        if (const QString key = maskKey(slot, QLatin1String("Shape")); effect.params.contains(key) && effect.param(key, time) >= 1)
+        if (const QString &key = shapeKeys[slot - 1]; effect.params.contains(key) && effect.param(key, time) >= 1)
             return true;
     return false;
 }
@@ -2947,10 +3010,7 @@ QVector<int> adjustmentMasks(const QVector<Effect> &list, int index)
 
 const EffectDef *find(const QString &type)
 {
-    for (const EffectDef &def : catalog())
-        if (def.type == type)
-            return &def;
-    return nullptr;
+    return findIndex()->value(type, nullptr);
 }
 
 Effect make(const QString &type)
@@ -2969,11 +3029,36 @@ Effect make(const QString &type)
     return effect;
 }
 
-GraphicsOptions &graphicsOptions()
+namespace {
+QMutex &graphicsMutex()
+{
+    static QMutex mutex;
+    return mutex;
+}
+GraphicsOptions &graphicsStorage()
 {
     static GraphicsOptions options;
     return options;
 }
+std::atomic<int> g_graphicsGeneration{0};
+}
+
+GraphicsOptions graphicsOptions()
+{
+    QMutexLocker lock(&graphicsMutex());
+    return graphicsStorage();
+}
+
+void setGraphicsOptions(const GraphicsOptions &options)
+{
+    {
+        QMutexLocker lock(&graphicsMutex());
+        graphicsStorage() = options;
+    }
+    ++g_graphicsGeneration;
+}
+
+int graphicsGeneration() { return g_graphicsGeneration.load(); }
 
 QString shapeText(const QString &text)
 {
@@ -3117,7 +3202,8 @@ bool accelerated(const QString &type)
 {
     static const QSet<QString> cpuDrawn{"fractalNoise", "audiogram", "progressBar", "lightning", "particles"};
     const EffectDef *def = find(type);
-    return def && def->video && !def->intrinsic && !cpuDrawn.contains(type) && !bgremove::handles(type);
+    // OpenFX plug-ins render on the CPU (applyOpenFx), as the badges say.
+    return def && def->video && !def->intrinsic && !cpuDrawn.contains(type) && !bgremove::handles(type) && !type.startsWith(u"ofx:");
 }
 
 QVariantMap defForQml(const QString &type)
@@ -3215,6 +3301,21 @@ QStringList transitionTypes(bool video)
         if (info.video == video)
             types.append(info.type);
     return types;
+}
+
+bool isTransitionType(const QString &type, bool video)
+{
+    // Both lists made once (the transitions don't change while running);
+    // project load asked for a fresh QStringList twice per clip.
+    static const QSet<QString> videoTypes = [] {
+        const QStringList list = transitionTypes(true);
+        return QSet<QString>(list.cbegin(), list.cend());
+    }();
+    static const QSet<QString> audioTypes = [] {
+        const QStringList list = transitionTypes(false);
+        return QSet<QString>(list.cbegin(), list.cend());
+    }();
+    return (video ? videoTypes : audioTypes).contains(type);
 }
 
 QString transitionCategory(const QString &type)

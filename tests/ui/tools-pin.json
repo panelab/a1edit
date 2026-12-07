@@ -4,7 +4,7 @@
  {"wait": 300},
  {"eval": "const hand = Ui.transitionClipboard.find(win.contentItem, o => o.objectName === 'tool-hand'); hand.rightClicked(); true"},
  {"wait": 300},
- {"eval": "const C = Ui.transitionClipboard; const hand = C.find(win.contentItem, o => o.objectName === 'tool-hand'); const menu = Array.from(hand.data).find(o => o.itemAt !== undefined && o.count > 1); let row = null; for (let i = 0; i < menu.count; ++i) if (menu.itemAt(i).toolId === 'zoom') row = menu.itemAt(i); const p = row.mapToItem(null, 40, row.height / 2); C.from = [p.x, p.y]; const panel = C.find(win.contentItem, o => o.objectName === 'tool-select').parent.parent; const q = panel.mapToItem(null, panel.width / 2, panel.height - 20); C.to = [q.x, q.y]; console.log('FROM', C.from, 'TO', C.to); true"},
+ {"eval": "const C = Ui.transitionClipboard; const hand = C.find(win.contentItem, o => o.objectName === 'tool-hand'); hand.openGroup(); const menu = Array.from(hand.data).find(o => o.item && o.item.menu && o.item.menu.count > 1).item.menu; let row = null; for (let i = 0; i < menu.count; ++i) if (menu.itemAt(i).toolId === 'zoom') row = menu.itemAt(i); const p = row.mapToItem(null, 40, row.height / 2); C.from = [p.x, p.y]; const panel = C.find(win.contentItem, o => o.objectName === 'tool-select').parent.parent; const q = panel.mapToItem(null, panel.width / 2, panel.height - 20); C.to = [q.x, q.y]; console.log('FROM', C.from, 'TO', C.to); true"},
  {"press": "Ui.transitionClipboard.from"},
  {"move": "[Ui.transitionClipboard.from[0] + 10, Ui.transitionClipboard.from[1] + 4]"},
  {"move": "[Ui.transitionClipboard.from[0] - 40, Ui.transitionClipboard.from[1] + 30]"},
@@ -27,7 +27,7 @@
  {"check": "Ui.transitionClipboard.find(win.contentItem, o => o.objectName === 'tool-zoom') !== null", "note": "kept where it was put"},
  {"eval": "const z = Ui.transitionClipboard.find(win.contentItem, o => o.objectName === 'tool-zoom'); z.rightClicked(); true"},
  {"wait": 300},
- {"eval": "const z = Ui.transitionClipboard.find(win.contentItem, o => o.objectName === 'tool-zoom'); const menu = Array.from(z.data).find(o => o.itemAt !== undefined && o.count === 1 && o.itemAt(0).objectName === 'toolReturn'); menu.itemAt(0).triggered(); menu.dismiss(); true"},
+ {"eval": "const z = Ui.transitionClipboard.find(win.contentItem, o => o.objectName === 'tool-zoom'); z.openPin(); const menu = Array.from(z.data).find(o => o.item && o.item.menu && o.item.menu.count === 1 && o.item.menu.itemAt(0).objectName === 'toolReturn').item.menu; menu.itemAt(0).triggered(); menu.dismiss(); true"},
  {"wait": 300},
  {"check": "!(prefs.toolsPinned || []).some(p => p.id === 'zoom') && Ui.transitionClipboard.find(win.contentItem, o => o.objectName === 'tool-zoom') === null", "note": "Return to Group puts it back"},
  {"quit": 0}

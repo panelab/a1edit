@@ -3,6 +3,8 @@
 #include "timelinestate.h"
 
 #include <QByteArray>
+#include <QElapsedTimer>
+#include <QHash>
 #include <QMutex>
 #include <QObject>
 #include <QVariantList>
@@ -56,7 +58,9 @@ public:
     // older or newer state gets none), with where in it `from` starts.
     bool previewFor(const SequenceSet &scene, qint64 from, qint64 to, QString *path, double *startSeconds) const;
 
-    static QByteArray signature(const SequenceSet &scene, qint64 from, qint64 to);
+    // `mtimes` (optional) remembers each media file's modification time
+    // across calls, so checking many previews stats each file once.
+    static QByteArray signature(const SequenceSet &scene, qint64 from, qint64 to, QHash<QString, qint64> *mtimes = nullptr);
     // 2 heavy, 1 live effects, 0 plain media, for one frame of the root.
     static int cost(const SequenceSet &scene, qint64 frame);
     // cost() at each of a sorted list of frames, in one pass.
@@ -83,6 +87,8 @@ private:
     };
     explicit PreviewCache(QObject *parent = nullptr);
     void revalidate();
+    // Runs a revalidate the last setScene put off, now.
+    void flushPending();
     // The render bar from the scene and valid previews; emits changed()
     // when `announce` and it moved.
     void updateBar(bool announce);
@@ -98,7 +104,21 @@ private:
     mutable QMutex m_mutex;
     QVector<Segment> m_valid;          // the ones the current scene can use
     int m_validRoot = -1;
+    // setScene re-signs the previews a moment after the edits stop (it
+    // was a stat and a hash of every clip per preview, on every drag step);
+    // until then none is used, so a stale one never plays.
+    bool m_validFresh = true;
+    QTimer *m_revalidateTimer = nullptr;
+    QElapsedTimer m_pendingSince;
     QVariantList m_bar;
+    // updateBar()'s intervals and costs, and the root they were made for.
+    QVector<qint64> m_barPoints;
+    QVector<int> m_barLevels;
+    // previewFor()'s segments already re-signed against a scene (m_mutex).
+    struct Verified { SequenceSet scene; QString path; QByteArray signature; qint64 at = 0; };
+    mutable QVector<Verified> m_verified;
+    SequenceSet m_barScene;
+    bool m_barSceneValid = false;
     // The bar is rebuilt at most every 120 ms, not on each edit: rebuilding
     // it was 1.2 ms of every drag step at 500 clips. Read early, it's made
     // then.

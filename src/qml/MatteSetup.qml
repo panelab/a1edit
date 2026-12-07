@@ -20,17 +20,22 @@ Column {
     readonly property bool hasPlate: ((fx.strings || []).find(s => s.key === "plate") || {}).value ? true : false
     // The baked ProRes 4444 cut-out: none, baking, ready, stale or failed;
     // read again whenever the effect or the bake changes.
+    // (Not on every progress tick: it looks at the disk.)
     readonly property string bakeState: {
         setup.fx
-        matteTool.baking
-        matteTool.bakeProgress
+        matteTool.bakeRevision // a bake started, ended or failed (not its progress ticks)
         return matteTool.bakeState(clipId)
     }
-    // Strokes on the frame under the playhead, refreshed as the effect changes.
+    // Strokes on the frame under the playhead, refreshed as the effect
+    // changes; held while playing (it parses every keyed frame's strokes).
     readonly property int frameStrokes: {
         setup.fx
+        if (program.playing)
+            return heldStrokes
         return matteTool.strokeCount(clipId, program.position)
     }
+    property int heldStrokes: 0
+    onFrameStrokesChanged: heldStrokes = frameStrokes
     width: leftWidth
     spacing: 2
     topPadding: 2
@@ -146,6 +151,7 @@ Column {
             text: qsTr("Export Alpha")
             // ProRes 4444 with its alpha channel, the background left clear.
             onClicked: {
+                const exportDialog = win.exportDlg()
                 exportDialog.open()
                 exportDialog.presetId = "prores_4444"
                 exportDialog.set("alpha", true)
@@ -157,10 +163,15 @@ Column {
         }
         IconButton {
             visible: setup.method === 0 && setup.hasSubject
-            icon: "trashOutline"
+            icon: "trash"
             iconSize: 12
             tip: qsTr("Clear the subject on every frame")
-            onClicked: matteTool.clearStrokes(setup.clipId, program.position, true)
+            // Every stroke on every frame: asked first.
+            onClicked: {
+                const id = setup.clipId
+                confirm.ask(qsTr("Clear the subject on every frame?"), qsTr("Every brush stroke on every frame goes (Undo brings them back)."), qsTr("Clear"),
+                            () => matteTool.clearStrokes(id, program.position, true))
+            }
         }
     }
 }

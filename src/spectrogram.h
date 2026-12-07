@@ -4,9 +4,11 @@
 #include <QHash>
 #include <QMutex>
 #include <QObject>
+#include <QImage>
 #include <QQuickPaintedItem>
 #include <algorithm>
 #include <QSet>
+#include <QStringList>
 #include <QThreadPool>
 #include <QVector>
 
@@ -48,6 +50,9 @@ signals:
 private:
     QMutex m_mutex;
     QHash<QString, Data> m_data; // by path and size
+    QStringList m_lru; // keys, least recently used first
+    qint64 m_bytes = 0;
+    static constexpr qint64 kCacheBytes = 256LL << 20;
     QSet<QString> m_running;
     QThreadPool *m_pool = nullptr;
 };
@@ -106,4 +111,9 @@ private:
     double m_minHz = 50, m_maxHz = 16000, m_gainDb = 20, m_rangeDb = 80;
     int m_fftSize = 2048;
     SpectrogramStore::Data m_data;
+    // The last picture painted: a repaint with nothing changed (a scroll of
+    // the panel around it) draws it again instead of rendering anew.
+    quint64 m_revision = 0;
+    QImage m_painted;
+    quint64 m_paintedRevision = ~quint64(0);
 };

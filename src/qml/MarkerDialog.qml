@@ -151,7 +151,7 @@ PDialog {
                         radius: 5
                         color: "transparent"
                         border.width: 2
-                        border.color: swatchItem.chosen ? Style.text : swatch.containsMouse ? "#5e5e5e" : "transparent"
+                        border.color: swatchItem.chosen ? Style.text : swatch.containsMouse || swatchItem.activeFocus ? Style.textFaint : "transparent"
                     }
                     Rectangle {
                         anchors.centerIn: parent
@@ -162,6 +162,16 @@ PDialog {
                     }
                     PTip { text: Ui.markerNames()[swatchItem.index]; visible: swatch.containsMouse }
                     MouseArea { id: swatch; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: dialog.color = swatchItem.index }
+                    // Tab to it, Left/Right through the colours, named for
+                    // screen readers.
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.name: Ui.markerNames()[swatchItem.index]
+                    Accessible.checked: swatchItem.chosen
+                    Accessible.onPressAction: dialog.color = swatchItem.index
+                    Keys.onSpacePressed: dialog.color = swatchItem.index
+                    Keys.onLeftPressed: dialog.color = Math.max(0, dialog.color - 1)
+                    Keys.onRightPressed: dialog.color = Math.min(7, dialog.color + 1)
                 }
             }
         }

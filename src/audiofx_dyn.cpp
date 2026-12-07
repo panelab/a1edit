@@ -608,7 +608,10 @@ public:
         set.detAttack = detAttack > 0 ? coefficient(detAttack, rate) : -1;
         const bool spline = e.param(u"spline"_s, time) >= 0.5;
         const QString curveText = e.strings.value(u"curve"_s).toString();
-        if (curveText != m_curveText || spline != m_curve.spline) {
+        // Pointers first: the same shared string as last block, usually.
+        const bool sameCurve = curveText.size() == m_curveText.size()
+                               && (curveText.constData() == m_curveText.constData() || curveText == m_curveText);
+        if (!sameCurve || spline != m_curve.spline) {
             m_curveText = curveText;
             audiorack::parseCurve(curveText, spline, m_curve);
         }
@@ -788,8 +791,9 @@ public:
         const double splitHz = e.param(u"above"_s, time) * 1000;
         const bool split = splitHz >= 20;
         const bool link = e.param(u"link"_s, time) >= 0.5;
-        if (split && splitHz != m_splitHz) {
+        if (split && (splitHz != m_splitHz || rate != m_splitRate)) {
             m_splitHz = splitHz;
+            m_splitRate = rate; // a new rate moves the crossover too
             m_split.design(splitHz, rate);
         }
         const int look = int(std::min(attackMs, 100.0) * 0.001 * rate);
@@ -855,6 +859,7 @@ public:
 private:
     Lr4Split m_split;
     double m_splitHz = -1;
+    int m_splitRate = 0;
     DelayLine m_delay, m_lowDelay;
     int m_look = -1;
     Detector m_det[2];

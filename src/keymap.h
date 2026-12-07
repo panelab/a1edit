@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QHash>
 #include <QObject>
+#include <QTimer>
 #include <QStringList>
 #include <QVariantList>
 #include <QJsonObject>
@@ -12,6 +14,9 @@ class Keymap : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList bindings READ bindings NOTIFY changed)
     Q_PROPERTY(QVariantList commands READ commands NOTIFY changed)
+    // Bumps on every change. QML that only needs to re-run when keys change
+    // depends on this instead of reading (and copying) the whole `bindings`.
+    Q_PROPERTY(int revision READ revision NOTIFY changed)
     // Keyboard layout presets: the built-in default first, then the ones I
     // saved, and the one in use ("" once I've changed a key since loading one).
     Q_PROPERTY(QStringList presets READ presets NOTIFY presetsChanged)
@@ -26,6 +31,8 @@ public:
 
     QVariantList bindings() const; // [{id, sequence}] for every active key
     QVariantList commands() const; // [{id, label, category, keys, defaults, modified}]
+    int revision() const { return m_revision; }
+    ~Keymap() override;
 
     Q_INVOKABLE void define(const QString &id, const QString &label, const QString &category,
                             const QStringList &defaults);
@@ -41,6 +48,9 @@ public:
     Q_INVOKABLE void addKey(const QString &id, const QString &sequence);
     Q_INVOKABLE void removeKey(const QString &id, const QString &sequence);
     Q_INVOKABLE QString commandFor(const QString &sequence) const;
+    // {sequence: id} for the active keys of commands whose id starts with
+    // `prefix` (a panel's panel.<name>. commands), for PanelKeys.
+    Q_INVOKABLE QVariantMap prefixMap(const QString &prefix) const;
     // Panel commands (panel.<name>.*) only work while their panel has the
     // keyboard, so a key clashes only within the same scope: the panel's
     // name, or "" for the application. conflictFor gives the other command
@@ -118,6 +128,21 @@ private:
     QString legacyPresetFile(const QString &name) const;
     QJsonObject presetKeys(const QString &name) const;
     int indexOf(const QString &id) const;
+    void invalidate();
+    void ensureCache() const;
+    void scheduleSave();
+
+    // Built on first read after a change: QML reads `bindings` from many
+    // places (every menu item) and mouse presses look sequences up here.
+    mutable bool m_cacheValid = false;
+    mutable QVariantList m_bindingsCache;
+    mutable QVariantList m_commandsCache;
+    mutable QHash<QString, QString> m_bySequence; // first command per sequence
+    QHash<QString, int> m_index;                  // id -> m_commands index, kept as commands are defined
+    int m_revision = 0;
+    QTimer m_saveTimer; // keyboard.json writes are batched
+    mutable QStringList m_presetsCache;
+    mutable bool m_presetsValid = false;
 
     QString m_file;
     bool m_profile = false; // presets in Documents, as Premiere keeps them

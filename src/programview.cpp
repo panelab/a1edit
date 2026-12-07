@@ -1,3 +1,4 @@
+#include <cstring>
 #include <algorithm>
 #include "programview.h"
 
@@ -102,32 +103,56 @@ public:
             QRhiTexture *working = m_renderer ? m_renderer->workingCopy() : nullptr;
             const int transfer = working ? m_renderer->workingTransfer() : 0;
             // The working-space copy is the signal itself: no Viewer Gamma.
-            const float gamma = working ? 1.0f : m_displayGamma;
-            result->completed = [result, viewport, covered, flip, gamma, transfer] {
+            float gamma = working ? 1.0f : m_displayGamma;
+            QRhiTexture *source = working ? working : colorTexture();
+            QRect crop = viewport;
+            // The scopes draw at a few hundred pixels: the part on screen is
+            // shrunk on the GPU to at most 512 wide, Viewer Gamma undone in
+            // the same pass, and only that small copy comes back (the whole
+            // 4K monitor was read back ten times a second, then gamma'd per
+            // pixel on the CPU).
+            if (m_renderer && m_renderer->isValid() && !viewport.isEmpty()) {
+                const QSize full = source->pixelSize();
+                const QSize small = viewport.width() > 512 ? QSize(512, std::max(1, int(std::lround(512.0 * viewport.height() / viewport.width()))))
+                                                           : viewport.size();
+                const QRectF part(double(viewport.x()) / full.width(), double(viewport.y()) / full.height(),
+                                  double(viewport.width()) / full.width(), double(viewport.height()) / full.height());
+                if (QRhiTexture *scaled = m_renderer->scopeCopy(cb, source, part, small, gamma)) {
+                    source = scaled;
+                    crop = QRect(QPoint(), small);
+                    gamma = 1.0f;
+                }
+            }
+            result->completed = [result, crop, covered, flip, gamma, transfer] {
                 // The render thread only hands the bytes on (shared, not
-                // copied): flipping, cropping and shrinking them for the
-                // scopes runs on the scopes' worker. Deleting `result` ends
-                // this lambda too, so what it needs is copied out first.
+                // copied): flipping and cropping them for the scopes runs on
+                // the scopes' worker. Deleting `result` ends this lambda too,
+                // so what it needs is copied out first.
                 const QByteArray data = result->data;
                 const QSize size = result->pixelSize;
-                const QRect crop = viewport;
+                const QRect area = crop;
                 const QRectF part = covered;
                 const bool upsideDown = flip;
                 const float viewerGamma = gamma;
                 const int signal = transfer;
                 delete result;
-                if (crop.isEmpty())
+                if (area.isEmpty())
                     return;
-                ScopeSource::instance()->deliverLater([data, size, crop, part, upsideDown, viewerGamma, signal] {
+                ScopeSource::instance()->deliverLater([data, size, area, part, upsideDown, viewerGamma, signal] {
                     QImage image(reinterpret_cast<const uchar *>(data.constData()), size.width(), size.height(),
                                  QImage::Format_RGBA8888);
-                    if (upsideDown)
-                        image = image.flipped(Qt::Vertical);
-                    ProgramView::feedScopes(image.copy(crop), viewerGamma, part, signal);
+                    // Crop first, then flip only the crop (one small copy,
+                    // not two of the whole read-back texture).
+                    if (!upsideDown) {
+                        ProgramView::feedScopes(image.copy(area), viewerGamma, part, signal);
+                        return;
+                    }
+                    const QRect from(area.x(), size.height() - area.y() - area.height(), area.width(), area.height());
+                    ProgramView::feedScopes(image.copy(from).flipped(Qt::Vertical), viewerGamma, part, signal);
                 });
             };
             QRhiResourceUpdateBatch *batch = rhi()->nextResourceUpdateBatch();
-            batch->readBackTexture(QRhiReadbackDescription(working ? working : colorTexture()), result);
+            batch->readBackTexture(QRhiReadbackDescription(source), result);
             cb->resourceUpdate(batch);
         }
     }
@@ -291,14 +316,19 @@ FrameLayers ProgramView::layersForDisplay(const FrameLayers &frame, const QStrin
     const QSize size = gridSize.expandedTo(QSize(16, 16));
     if (checker.size() != size) {
         checker = QImage(size, QImage::Format_RGBA8888_Premultiplied);
-        for (int y = 0; y < size.height(); ++y) {
-            uchar *line = checker.scanLine(y);
+        // Two rows (the bands start light or dark) built once, then copied.
+        const qsizetype rowBytes = qsizetype(size.width()) * 4;
+        QByteArray rows[2] = {QByteArray(rowBytes, Qt::Uninitialized), QByteArray(rowBytes, Qt::Uninitialized)};
+        for (int band = 0; band < 2; ++band) {
+            uchar *line = reinterpret_cast<uchar *>(rows[band].data());
             for (int x = 0; x < size.width(); ++x) {
-                const uchar v = ((x / 8) + (y / 8)) % 2 == 0 ? 0xcc : 0x99;
+                const uchar v = ((x / 8) + band) % 2 == 0 ? 0xcc : 0x99;
                 line[4 * x] = line[4 * x + 1] = line[4 * x + 2] = v;
                 line[4 * x + 3] = 0xff;
             }
         }
+        for (int y = 0; y < size.height(); ++y)
+            std::memcpy(checker.scanLine(y), rows[(y / 8) % 2].constData(), size_t(rowBytes));
     }
     Layer board;
     board.kind = Layer::Image;
@@ -369,7 +399,18 @@ ProgramView::ProgramView(QQuickItem *parent)
             }
         }
     });
-    m_scopeTick.start();
+    // Ticking only while some scope (or Auto, an eyedropper) wants frames:
+    // every monitor ran it 9 times a second for the app's whole life.
+    auto followScopes = [this] {
+        if (ScopeSource::instance()->wanted())
+            m_scopeTick.start();
+        else {
+            m_scopeTick.stop();
+            m_scopesWanted = false; // so the next open asks for this frame again
+        }
+    };
+    connect(ScopeSource::instance(), &ScopeSource::wantedChanged, this, followScopes);
+    followScopes();
 }
 
 ProgramView::~ProgramView()
@@ -553,10 +594,12 @@ void ProgramView::setZoom(double zoom)
     if (qFuzzyCompare(zoom, m_zoom))
         return;
     m_zoom = zoom;
-    pushViewSize();
+    // As a panel resize: the GPU scales the frame it has while the wheel or
+    // pinch keeps going, and the player decodes at the new size once it
+    // settles (each step re-rendered and dropped the prefetched frames).
+    m_resize.start();
     emit frameRectChanged();
     refresh();
-    flattenLater();
 }
 
 void ProgramView::setPixelAspect(double aspect)

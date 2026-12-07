@@ -83,8 +83,11 @@ PDialog {
         PCheckBox { id: rangeBox; objectName: "captionsPickedOnly"; text: qsTr("Only the words picked in the transcript"); enabled: dialog.pickedRange !== null; Layout.columnSpan: 2 }
     }
     function apply() {
-        const options = { maxChars: parseInt(maxField.text) || 42, minSeconds: parseFloat(minField.text) || 0,
-                          gapFrames: parseInt(gapField.text) || 0, lines: linesBox.currentIndex === 1 ? 1 : 2,
+        // Kept in the fields' ranges (an out-of-range value went straight in
+        // and became the saved default).
+        const num = (t, d) => { const v = Number(String(t).trim().replace(",", ".")); return String(t).trim() === "" || isNaN(v) ? d : v }
+        const options = { maxChars: Math.round(Math.max(16, Math.min(200, num(maxField.text, 42)))), minSeconds: Math.max(0, Math.min(10, num(minField.text, 0))),
+                          gapFrames: Math.round(Math.max(0, Math.min(60, num(gapField.text, 0)))), lines: linesBox.currentIndex === 1 ? 1 : 2,
                           singleWord: wordBox.checked, replace: replaceBox.checked && format === "",
                           format: format, stream: streamBox.visible ? streamBox.currentText : "",
                           style: styleBox.currentIndex > 0 ? (styleBox.styles[styleBox.currentIndex - 1] || {}).id || 0 : 0 }

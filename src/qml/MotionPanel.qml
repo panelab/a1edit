@@ -16,7 +16,15 @@ Item {
     // Re-read on every edit so undo and redo show up here, but only while
     // shown: hidden, this read the whole clip on every slider tick elsewhere.
     readonly property bool live: visible && clipId > 0
-    readonly property var clipData: (timeline.historyIndex, live ? timeline.clip(clipId) : noClip)
+    // Only the name is shown: the clip's own JSON part (without its effects
+    // and their keyframes) is read for it, not the whole clip.
+    readonly property var clipData: {
+        timeline.historyIndex
+        if (!live)
+            return noClip
+        const parts = timeline.clipJson(clipId)
+        return parts.length > 0 ? JSON.parse(parts[0]) : noClip
+    }
     readonly property var noClip: ({})
     readonly property var choices: (timeline.historyIndex, live ? motionTools.parentChoices(clipId) : [])
     readonly property int parentId: (timeline.historyIndex, live ? motionTools.parentOf(clipId) : 0)
@@ -71,8 +79,12 @@ Item {
             PCheckBox {
                 objectName: "motionPanelBlur"
                 enabled: panel.clipId > 0
-                text: qsTr("Motion Blur")
-                checked: (timeline.historyIndex, panel.clipId > 0 && motionTools.motionBlur(panel.clipId))
+                // A mixed selection shows as such (one clip's state read for all
+                // looked uniform); a click turns it on for every one.
+                readonly property var states: (timeline.historyIndex, panel.live ? panel.ids.map(id => motionTools.motionBlur(id)) : [])
+                readonly property bool mixed: states.length > 1 && states.some(v => v !== states[0])
+                source: () => states.length > 0 && states[0] && !mixed
+                text: mixed ? qsTr("Motion Blur (mixed)") : qsTr("Motion Blur")
                 onToggled: motionTools.setMotionBlur(panel.ids, checked)
             }
             RowLayout {

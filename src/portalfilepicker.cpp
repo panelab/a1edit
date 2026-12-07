@@ -1,6 +1,8 @@
 #ifdef A1EDIT_PORTAL
 #include "portalfilepicker.h"
 
+#include <QSet>
+
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -93,9 +95,21 @@ void PortalFilePicker::request(const QString &method, const QString &purpose, co
     const QString handle = QString("/org/freedesktop/portal/desktop/request/%1/%2").arg(sender, token);
     options.insert("handle_token", token);
     if (!patterns.isEmpty()) {
+        // One case-blind rule per extension ("*.[mM][oO][vV]"), not one per
+        // spelling: the chooser matches every entry against every rule, and
+        // the list came with each extension twice (lower and UPPER case).
         PortalFilter filter{filterName, {}};
-        for (const QString &pattern : patterns)
-            filter.rules.append({0, pattern});
+        QSet<QString> seen;
+        for (const QString &pattern : patterns) {
+            const QString lower = pattern.toLower();
+            if (seen.contains(lower))
+                continue;
+            seen.insert(lower);
+            QString rule;
+            for (const QChar c : lower)
+                rule += c.isLetter() && c.toUpper() != c ? QStringLiteral("[%1%2]").arg(QString(c), QString(c.toUpper())) : QString(c);
+            filter.rules.append({0, rule});
+        }
         options.insert("filters", QVariant::fromValue(QList<PortalFilter>{filter}));
     }
     bus.connect("org.freedesktop.portal.Desktop", handle, "org.freedesktop.portal.Request", "Response", this,

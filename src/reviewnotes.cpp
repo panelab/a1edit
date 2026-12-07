@@ -97,8 +97,15 @@ ReviewNotes::ReviewNotes(Project *project, Timeline *timeline, QObject *parent)
                 emit selectedChanged();
                 emit changed();
             });
+    // The notes shown follow the open sequence: announced when it changes,
+    // not on every sequence-list update (a rename, a length, each edit's).
     if (m_timeline)
-        connect(m_timeline, &Timeline::sequencesChanged, this, &ReviewNotes::changed);
+        connect(m_timeline, &Timeline::sequencesChanged, this, [this] {
+            if (m_timeline->activeSequence() != m_announcedSequence) {
+                m_announcedSequence = m_timeline->activeSequence();
+                emit changed();
+            }
+        });
 }
 
 QString ReviewNotes::author() const
@@ -136,6 +143,10 @@ void ReviewNotes::setSelected(const QString &id)
 QVariantList ReviewNotes::current() const
 {
     const int sequence = m_timeline ? m_timeline->activeSequence() : 1;
+    // Made once per change of the notes, the sequence or the filter (every
+    // read filtered and sorted all notes again).
+    if (m_currentValid && m_currentFor.isSharedWith(m_notes) && m_currentSequence == sequence && m_currentResolved == m_showResolved)
+        return m_current;
     QVariantList list;
     for (const QVariant &v : m_notes) {
         const QVariantMap n = v.toMap();
@@ -145,6 +156,11 @@ QVariantList ReviewNotes::current() const
     std::stable_sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
         return a.toMap().value("frame").toLongLong() < b.toMap().value("frame").toLongLong();
     });
+    m_current = list;
+    m_currentFor = m_notes;
+    m_currentSequence = sequence;
+    m_currentResolved = m_showResolved;
+    m_currentValid = true;
     return list;
 }
 
@@ -261,7 +277,8 @@ bool ReviewNotes::reply(const QString &id, const QString &text)
 qint64 ReviewNotes::nextNote(qint64 frame, bool forward) const
 {
     qint64 best = -1;
-    for (const QVariant &v : current()) {
+    const QVariantList &shown = current(); // cached: no filter and copy per jump
+    for (const QVariant &v : shown) {
         const qint64 f = v.toMap().value("frame").toLongLong();
         if (forward ? (f > frame && (best < 0 || f < best)) : (f < frame && (best < 0 || f > best)))
             best = f;
@@ -405,6 +422,8 @@ int ReviewNotes::merge(const QVariantList &incoming)
 {
     const int sequence = m_timeline ? m_timeline->activeSequence() : 1;
     int count = 0;
+    QHash<QString, int> positions;
+    bool indexed = false;
     for (const QVariant &v : incoming) {
         QVariantMap n = v.toMap();
         if (n.value("text").toString().isEmpty())
@@ -418,11 +437,20 @@ int ReviewNotes::merge(const QVariantList &incoming)
             n.insert("end", -1);
         if (!n.contains("replies"))
             n.insert("replies", QVariantList());
-        const int i = indexOf(n.value("id").toString());
-        if (i >= 0)
-            m_notes[i] = n;
-        else
+        // An id -> position index made once for the whole merge (a scan of
+        // every note per incoming one before).
+        if (!indexed) {
+            for (int k = 0; k < m_notes.size(); ++k)
+                positions.insert(m_notes[k].toMap().value("id").toString(), k);
+            indexed = true;
+        }
+        const QString id = n.value("id").toString();
+        if (const auto at = positions.constFind(id); at != positions.constEnd()) {
+            m_notes[*at] = n;
+        } else {
+            positions.insert(id, int(m_notes.size()));
             m_notes.append(n);
+        }
         ++count;
     }
     if (count)

@@ -1,6 +1,13 @@
 #include "mediameta.h"
+#include "ffmpeg.h"
+#include "parallel.h"
+#include <QElapsedTimer>
+#include <atomic>
+#include "compositor.h"
+#include <QCryptographicHash>
 #include "colorlut.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -394,11 +401,27 @@ QString vttToSrt(const QString &vtt)
     return out.join("\n\n") + "\n";
 }
 
+// Set as the app quits: running extractions stop rather than hold the
+// exit for up to their 30 s.
+std::atomic<bool> g_stopping{false};
+
+// waitForFinished in short steps, giving up when the app quits.
+bool finished(QProcess &process, int ms)
+{
+    QElapsedTimer clock;
+    clock.start();
+    while (!process.waitForFinished(200)) {
+        if (g_stopping || clock.elapsed() >= ms || process.state() == QProcess::NotRunning)
+            return process.state() == QProcess::NotRunning;
+    }
+    return true;
+}
+
 QString runFfmpeg(const QStringList &args)
 {
     QProcess process;
     process.start("ffmpeg", args);
-    if (!process.waitForFinished(30000)) {
+    if (!finished(process, 30000)) {
         process.kill();
         process.waitForFinished(1000);
         return {};
@@ -408,7 +431,45 @@ QString runFfmpeg(const QStringList &args)
 
 } // namespace
 
+static QString findCaptions(const QString &path, bool *closed);
+
 QString captionsFor(const QString &path, bool *closed)
+{
+    // What a file carries is kept in the media cache per (path, size, time),
+    // "none" included: the extraction can cost 30 s of ffmpeg, and it ran
+    // again on every import and open of the same file.
+    const QFileInfo info(path);
+    // A sidecar beside the file wins and is read fresh (it can change alone).
+    for (const QString &suffix : {QStringLiteral("srt"), QStringLiteral("SRT"), QStringLiteral("vtt"), QStringLiteral("VTT")})
+        if (QFileInfo::exists(info.dir().filePath(info.completeBaseName() + "." + suffix)))
+            return findCaptions(path, closed);
+    const QByteArray key = QCryptographicHash::hash(QStringLiteral("%1|%2|%3").arg(path).arg(info.size())
+                                                        .arg(info.lastModified().toMSecsSinceEpoch()).toUtf8(),
+                                                    QCryptographicHash::Sha1).toHex();
+    const QString folder = Compositor::cacheDirectoryPath() + "/captions";
+    const QString base = folder + "/" + QString::fromLatin1(key);
+    for (const char *kind : {".srt", ".cc.srt", ".none"}) {
+        QFile cached(base + QLatin1String(kind));
+        if (!cached.open(QIODevice::ReadOnly))
+            continue;
+        if (closed)
+            *closed = QLatin1String(kind) == QLatin1String(".cc.srt");
+        return QLatin1String(kind) == QLatin1String(".none") ? QString() : QString::fromUtf8(cached.readAll());
+    }
+    bool isClosed = false;
+    const QString text = findCaptions(path, &isClosed);
+    if (closed)
+        *closed = isClosed;
+    if (info.exists()) {
+        QDir().mkpath(folder);
+        QFile out(base + (text.isEmpty() ? ".none" : isClosed ? ".cc.srt" : ".srt"));
+        if (out.open(QIODevice::WriteOnly))
+            out.write(text.toUtf8());
+    }
+    return text;
+}
+
+static QString findCaptions(const QString &path, bool *closed)
 {
     if (closed)
         *closed = false;
@@ -420,25 +481,54 @@ QString captionsFor(const QString &path, bool *closed)
         const QString text = QString::fromUtf8(file.readAll());
         return suffix.compare("vtt", Qt::CaseInsensitive) == 0 ? vttToSrt(text) : text;
     }
-    // Ask ffprobe first what the file carries: the CEA-608 pass below
-    // decodes every frame of the video, minutes of CPU for a long 4K clip,
-    // so it runs only when the video stream says it has captions.
+    // What the file carries, read in-process (an ffprobe run per import
+    // before): the CEA-608 pass below decodes every frame of the video,
+    // minutes of CPU for a long 4K clip, so it runs only when the first
+    // frames carry caption data.
     bool hasSubtitles = false, hasClosedCaptions = false;
     {
-        QProcess probe;
-        probe.start("ffprobe", {"-v", "error", "-show_entries", "stream=codec_type,closed_captions", "-of", "csv=p=0", path});
-        if (!probe.waitForFinished(15000)) {
-            probe.kill();
-            probe.waitForFinished(1000);
+        AVFormatContext *format = nullptr;
+        if (avformat_open_input(&format, path.toUtf8().constData(), nullptr, nullptr) < 0)
+            return {};
+        if (avformat_find_stream_info(format, nullptr) < 0) {
+            avformat_close_input(&format);
             return {};
         }
-        for (const QString &line : QString::fromUtf8(probe.readAllStandardOutput()).split('\n', Qt::SkipEmptyParts)) {
-            const QStringList fields = line.trimmed().split(',');
-            if (fields.value(0) == "subtitle")
+        int video = -1;
+        for (unsigned i = 0; i < format->nb_streams; ++i) {
+            const AVMediaType type = format->streams[i]->codecpar->codec_type;
+            if (type == AVMEDIA_TYPE_SUBTITLE)
                 hasSubtitles = true;
-            else if (fields.value(0) == "video" && fields.value(1) == "1")
-                hasClosedCaptions = true;
+            else if (type == AVMEDIA_TYPE_VIDEO && video < 0 && !(format->streams[i]->disposition & AV_DISPOSITION_ATTACHED_PIC))
+                video = int(i);
         }
+        // Closed captions ride in the video's frames (A53 side data): the
+        // first few dozen frames say whether there are any.
+        if (video >= 0) {
+            const AVCodecParameters *par = format->streams[video]->codecpar;
+            if (const AVCodec *codec = avcodec_find_decoder(par->codec_id)) {
+                AVCodecContext *context = avcodec_alloc_context3(codec);
+                if (context && avcodec_parameters_to_context(context, par) >= 0 && avcodec_open2(context, codec, nullptr) >= 0) {
+                    AVPacket *packet = av_packet_alloc();
+                    AVFrame *frame = av_frame_alloc();
+                    int frames = 0;
+                    while (!hasClosedCaptions && frames < 60 && av_read_frame(format, packet) >= 0) {
+                        if (packet->stream_index == video && avcodec_send_packet(context, packet) >= 0)
+                            while (avcodec_receive_frame(context, frame) >= 0) {
+                                ++frames;
+                                if (av_frame_get_side_data(frame, AV_FRAME_DATA_A53_CC))
+                                    hasClosedCaptions = true;
+                                av_frame_unref(frame);
+                            }
+                        av_packet_unref(packet);
+                    }
+                    av_frame_free(&frame);
+                    av_packet_free(&packet);
+                }
+                avcodec_free_context(&context);
+            }
+        }
+        avformat_close_input(&format);
     }
     QString text;
     // A text subtitle stream (mov_text, SubRip, WebVTT, ASS) in the file.
@@ -472,7 +562,10 @@ MediaMetaService::MediaMetaService(QObject *parent)
 
 MediaMetaService::~MediaMetaService()
 {
-    QThreadPool::globalInstance()->waitForDone(3000);
+    // Its own jobs stop (the extraction's ffmpeg is killed), then a short wait.
+    mediameta::g_stopping = true;
+    processPool()->waitForDone(3000);
+    ioPool()->waitForDone(3000);
 }
 
 void MediaMetaService::bump()
@@ -483,11 +576,28 @@ void MediaMetaService::bump()
 
 void MediaMetaService::imported(const QStringList &paths, bool writeId, bool includeCaptions)
 {
+    QPointer<MediaMetaService> self(this);
+    // WAV channel names (iXML) read now on a worker, not on the GUI thread
+    // the first time the Audio Channels dialog or the mixer asks.
+    for (const QString &path : paths) {
+        const QString suffix = QFileInfo(path).suffix().toLower();
+        if (suffix != "wav" && suffix != "bwf")
+            continue;
+        ioPool()->start([self, path] {
+            const QStringList names = mediameta::ixmlTrackNames(path);
+            QMetaObject::invokeMethod(qApp, [self, path, names] {
+                if (!self)
+                    return;
+                QMutexLocker lock(&self->m_mutex);
+                self->m_channelNames.insert(path, names);
+            }, Qt::QueuedConnection);
+        });
+    }
     if (!writeId && !includeCaptions)
         return;
-    QPointer<MediaMetaService> self(this);
     for (const QString &path : paths) {
-        QThreadPool::globalInstance()->start([self, path, writeId, includeCaptions] {
+        // ffprobe and ffmpeg runs: two at a time, on the pool for programs.
+        processPool()->start([self, path, writeId, includeCaptions] {
             if (writeId)
                 mediameta::ensureXmpId(path);
             if (!includeCaptions)
@@ -496,7 +606,7 @@ void MediaMetaService::imported(const QStringList &paths, bool writeId, bool inc
             const QString srt = mediameta::captionsFor(path, &closed);
             if (srt.isEmpty())
                 return;
-            QMetaObject::invokeMethod(self, [self, path, srt, closed] {
+            QMetaObject::invokeMethod(qApp, [self, path, srt, closed] {
                 if (!self)
                     return;
                 {
@@ -545,7 +655,7 @@ void MediaMetaService::syncMarkers(const QHash<QString, QVector<mediameta::XmpMa
         m_writtenMarkers.insert(it.key(), it.value());
     if (work.isEmpty())
         return;
-    QThreadPool::globalInstance()->start([work] {
+    ioPool()->start([work] {
         for (auto it = work.begin(); it != work.end(); ++it)
             if (QFileInfo::exists(it.key()))
                 mediameta::writeMarkers(it.key(), it.value());
@@ -554,16 +664,29 @@ void MediaMetaService::syncMarkers(const QHash<QString, QVector<mediameta::XmpMa
 
 QVariantMap MediaMetaService::xmp(const QString &path)
 {
+    // Bound to every pool revision by the Metadata panel: read again only
+    // when the file or its sidecar changed.
+    const QFileInfo media(path), sidecar(mediameta::sidecarPath(path));
+    const QString key = QStringLiteral("%1|%2|%3|%4").arg(path).arg(media.lastModified().toMSecsSinceEpoch())
+                            .arg(sidecar.exists() ? sidecar.lastModified().toMSecsSinceEpoch() : -1).arg(m_revision);
+    if (const auto it = m_xmpCache.constFind(path); it != m_xmpCache.constEnd() && it->first == key)
+        return it->second;
     bool found = false;
     const mediameta::Xmp x = mediameta::readXmp(path, &found);
-    if (!found)
+    if (!found) {
+        m_xmpCache.insert(path, {key, {}});
         return {};
+    }
     QVariantList markers;
     for (const auto &m : x.markers)
         markers.append(QVariantMap{{"start", m.startSeconds}, {"duration", m.durationSeconds}, {"name", m.name}, {"comment", m.comment}});
-    return {{"sidecar", mediameta::sidecarPath(path)}, {"instanceId", x.instanceId}, {"documentId", x.documentId},
-            {"title", x.title}, {"description", x.description}, {"logComment", x.logComment},
-            {"keywords", x.keywords}, {"rating", x.rating}, {"markers", markers}};
+    const QVariantMap result{{"sidecar", mediameta::sidecarPath(path)}, {"instanceId", x.instanceId}, {"documentId", x.documentId},
+                             {"title", x.title}, {"description", x.description}, {"logComment", x.logComment},
+                             {"keywords", x.keywords}, {"rating", x.rating}, {"markers", markers}};
+    if (m_xmpCache.size() > 512)
+        m_xmpCache.clear();
+    m_xmpCache.insert(path, {key, result});
+    return result;
 }
 
 QStringList MediaMetaService::channelNames(const QString &path)
@@ -572,11 +695,40 @@ QStringList MediaMetaService::channelNames(const QString &path)
     auto it = m_channelNames.constFind(path);
     if (it != m_channelNames.constEnd())
         return *it;
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (path.isEmpty() || (suffix != "wav" && suffix != "bwf")) {
+        m_channelNames.insert(path, {}); // only WAV carries iXML
+        return {};
+    }
+    if (m_channelNamesPending.contains(path))
+        return {};
+    m_channelNamesPending.insert(path);
     lock.unlock();
-    const QStringList names = mediameta::ixmlTrackNames(path); // reads chunk headers only
-    lock.relock();
-    m_channelNames.insert(path, names);
-    return names;
+    // The chunk walk can stall on a network volume: on a worker.
+    QPointer<MediaMetaService> self(this);
+    ioPool()->start([self, path] {
+        const QStringList names = mediameta::ixmlTrackNames(path);
+        QMetaObject::invokeMethod(qApp, [self, path, names] {
+            if (!self)
+                return;
+            {
+                QMutexLocker lock(&self->m_mutex);
+                self->m_channelNames.insert(path, names);
+                self->m_channelNamesPending.remove(path);
+            }
+            if (!names.isEmpty()) {
+                emit self->channelNamesReady(path);
+                self->readArrived();
+            }
+        }, Qt::QueuedConnection);
+    });
+    return {};
+}
+
+void MediaMetaService::readArrived()
+{
+    ++m_readsRevision;
+    emit readsRevisionChanged();
 }
 
 QVariantMap MediaMetaService::credentials(const QString &path)
@@ -589,7 +741,7 @@ QVariantMap MediaMetaService::credentials(const QString &path)
     m_credentialsPending.insert(path);
     lock.unlock();
     QPointer<MediaMetaService> self(this);
-    QThreadPool::globalInstance()->start([self, path] {
+    ioPool()->start([self, path] {
         const QVariantMap result = mediameta::contentCredentials(path);
         QMetaObject::invokeMethod(self, [self, path, result] {
             if (!self)
@@ -605,7 +757,35 @@ QVariantMap MediaMetaService::credentials(const QString &path)
     return {};
 }
 
-QString MediaMetaService::logProfile(const QString &path) const
+QString MediaMetaService::logProfile(const QString &path)
 {
-    return colorpipe::logTransferName(colorpipe::logTransferFor(path));
+    if (path.isEmpty())
+        return {};
+    const int known = colorpipe::cachedLogTransferFor(path);
+    if (known >= 0)
+        return known > 0 ? colorpipe::logTransferName(known) : QString();
+    {
+        QMutexLocker lock(&m_mutex);
+        if (m_logPending.contains(path))
+            return {};
+        m_logPending.insert(path);
+    }
+    // Up to 8 MB from the head and 4 MB from the tail: on a worker.
+    QPointer<MediaMetaService> self(this);
+    ioPool()->start([self, path] {
+        const int transfer = colorpipe::logTransferFor(path);
+        QMetaObject::invokeMethod(qApp, [self, path, transfer] {
+            if (!self)
+                return;
+            {
+                QMutexLocker lock(&self->m_mutex);
+                self->m_logPending.remove(path);
+            }
+            const QString profile = transfer > 0 ? colorpipe::logTransferName(transfer) : QString();
+            emit self->logProfileReady(path, profile);
+            if (!profile.isEmpty())
+                self->readArrived();
+        }, Qt::QueuedConnection);
+    });
+    return {};
 }

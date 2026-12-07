@@ -1,4 +1,5 @@
 #include "colorlut.h"
+#include "parallel.h"
 
 #include "effects.h"
 
@@ -43,8 +44,11 @@ void ColorLut::apply(float &r, float &g, float &b) const
     const int r0 = int(fr), g0 = int(fg), b0 = int(fb);
     const int r1 = std::min(r0 + 1, n - 1), g1 = std::min(g0 + 1, n - 1), b1 = std::min(b0 + 1, n - 1);
     const float dr = fr - r0, dg = fg - g0, db = fb - b0;
+    // The image's bytes once (constScanLine was an out-of-line call per texel).
+    const uchar *const bits = image.constBits();
+    const qsizetype stride = image.bytesPerLine();
     auto texel = [&](int ri, int gi, int bi, int channel) {
-        return image.constScanLine(gi)[(bi * n + ri) * 4 + channel] / 255.0f;
+        return bits[gi * stride + (bi * n + ri) * 4 + channel] / 255.0f;
     };
     float out[3];
     for (int c = 0; c < 3; ++c) {
@@ -72,8 +76,10 @@ void ColorLut::applyTetrahedral(float &r, float &g, float &b) const
                 fb = std::clamp(b, 0.0f, 1.0f) * scale;
     const int r0 = std::min(int(fr), n - 2), g0 = std::min(int(fg), n - 2), b0 = std::min(int(fb), n - 2);
     const float x = fr - r0, y = fg - g0, z = fb - b0;
+    const uchar *const bits = image.constBits();
+    const qsizetype stride = image.bytesPerLine();
     auto at = [&](int dr, int dg, int db, int channel) {
-        return image.constScanLine(g0 + dg)[((b0 + db) * n + r0 + dr) * 4 + channel] / 255.0f;
+        return bits[(g0 + dg) * stride + ((b0 + db) * n + r0 + dr) * 4 + channel] / 255.0f;
     };
     float out[3];
     for (int c = 0; c < 3; ++c) {
@@ -432,24 +438,33 @@ public:
     Value get(const QString &key)
     {
         QMutexLocker lock(&m_mutex);
-        for (auto it = m_entries.begin(); it != m_entries.end(); ++it)
-            if (it->first == key) {
-                m_entries.splice(m_entries.begin(), m_entries, it);
-                return it->second;
-            }
-        return {};
+        // A hash to the entry (a linear search compared long keys).
+        const auto found = m_index.constFind(key);
+        if (found == m_index.constEnd())
+            return {};
+        m_entries.splice(m_entries.begin(), m_entries, *found);
+        return m_entries.front().second;
     }
     void put(const QString &key, const Value &value)
     {
         QMutexLocker lock(&m_mutex);
+        if (const auto found = m_index.constFind(key); found != m_index.constEnd()) {
+            (*found)->second = value;
+            m_entries.splice(m_entries.begin(), m_entries, *found);
+            return;
+        }
         m_entries.emplace_front(key, value);
-        while (m_entries.size() > m_capacity)
+        m_index.insert(key, m_entries.begin());
+        while (m_entries.size() > m_capacity) {
+            m_index.remove(m_entries.back().first);
             m_entries.pop_back();
+        }
     }
 
 private:
     QMutex m_mutex;
     std::list<std::pair<QString, Value>> m_entries;
+    QHash<QString, typename std::list<std::pair<QString, Value>>::iterator> m_index;
     size_t m_capacity;
 };
 
@@ -571,18 +586,43 @@ std::shared_ptr<const ColorLut> lumetri::loadCube(const QString &path, QString *
             *error = QCoreApplication::translate("Lumetri", "%1 isn't a complete 3D .cube LUT.").arg(info.fileName());
         return {};
     }
+    const bool identityDomain = domainMin[0] == 0 && domainMin[1] == 0 && domainMin[2] == 0 && domainMax[0] == 1 && domainMax[1] == 1
+                                && domainMax[2] == 1;
     auto lut = std::make_shared<ColorLut>();
     lut->size = size;
     lut->image = QImage(size * size, size, QImage::Format_RGBA8888);
     for (int bi = 0; bi < size; ++bi)
         for (int gi = 0; gi < size; ++gi)
             for (int ri = 0; ri < size; ++ri) {
-                const float *v = values.constData() + ((bi * size + gi) * size + ri) * 3;
                 uchar *px = lut->image.scanLine(gi) + (bi * size + ri) * 4;
-                for (int c = 0; c < 3; ++c) {
-                    const float normalized = (v[c] - domainMin[c]) / std::max(1e-6f, domainMax[c] - domainMin[c]);
-                    px[c] = uchar(std::lround(std::clamp(normalized, 0.0f, 1.0f) * 255));
+                // DOMAIN_MIN/MAX are the lattice's *input* range: the table
+                // here spans input 0..1, so each of its points samples the
+                // file's lattice where that input falls (outputs as written).
+                float v[3];
+                if (identityDomain) {
+                    const float *at = values.constData() + ((bi * size + gi) * size + ri) * 3;
+                    v[0] = at[0], v[1] = at[1], v[2] = at[2];
+                } else {
+                    const float in[3] = {float(ri) / (size - 1), float(gi) / (size - 1), float(bi) / (size - 1)};
+                    float t[3];
+                    int i0[3], i1[3];
+                    for (int c = 0; c < 3; ++c) {
+                        const float pos = std::clamp((in[c] - domainMin[c]) / std::max(1e-6f, domainMax[c] - domainMin[c]), 0.0f, 1.0f) * (size - 1);
+                        i0[c] = std::min(int(pos), size - 1);
+                        i1[c] = std::min(i0[c] + 1, size - 1);
+                        t[c] = pos - i0[c];
+                    }
+                    auto sample = [&](int r, int g, int b, int c) { return values[((b * size + g) * size + r) * 3 + c]; };
+                    for (int c = 0; c < 3; ++c) {
+                        const float c00 = sample(i0[0], i0[1], i0[2], c) * (1 - t[0]) + sample(i1[0], i0[1], i0[2], c) * t[0];
+                        const float c10 = sample(i0[0], i1[1], i0[2], c) * (1 - t[0]) + sample(i1[0], i1[1], i0[2], c) * t[0];
+                        const float c01 = sample(i0[0], i0[1], i1[2], c) * (1 - t[0]) + sample(i1[0], i0[1], i1[2], c) * t[0];
+                        const float c11 = sample(i0[0], i1[1], i1[2], c) * (1 - t[0]) + sample(i1[0], i1[1], i1[2], c) * t[0];
+                        v[c] = (c00 * (1 - t[1]) + c10 * t[1]) * (1 - t[2]) + (c01 * (1 - t[1]) + c11 * t[1]) * t[2];
+                    }
                 }
+                for (int c = 0; c < 3; ++c)
+                    px[c] = uchar(std::lround(std::clamp(v[c], 0.0f, 1.0f) * 255));
                 px[3] = 255;
             }
     cubeCache().put(key, lut);
@@ -693,23 +733,38 @@ static bool lookOf(const Effect &e, double time, Look &look, QString &key)
     if (!any)
         return false;
 
-    // The cache key is everything that went into the table.
-    QTextStream keyStream(&key);
-    keyStream << lookPath << '|' << look.intensity << '|' << look.faded << '|' << look.vibrance << '|' << look.saturation
-              << '|' << look.balance;
+    // The cache key is everything that went into the table: the numbers as
+    // raw bytes and the curves as their stored text (formatting ~60 fields
+    // and printing nine curves through a QTextStream per frame before),
+    // hashed to 128 bits.
+    QByteArray bytes;
+    bytes.reserve(512);
+    auto put = [&bytes](auto value) { bytes.append(reinterpret_cast<const char *>(&value), sizeof(value)); };
+    auto text = [&bytes, &e](const char *name) {
+        const QByteArray utf = e.strings.value(QLatin1String(name)).toString().toUtf8();
+        bytes.append(utf);
+        bytes.append('\0');
+    };
+    bytes.append(lookPath.toUtf8());
+    bytes.append('\0');
+    put(lookPath.isEmpty() ? qint64(0) : QFileInfo(lookPath).lastModified().toMSecsSinceEpoch());
+    for (const float v : {look.intensity, look.faded, look.vibrance, look.saturation, look.balance, look.wheelRange, look.hslHue,
+                          look.hslRange, look.hslSoftness, look.hslSatMin, look.hslLumMin, look.hslLumMax, look.hslShift,
+                          look.hslSaturation, look.hslLuminance, look.hslTemperature, look.hslTint, look.hslContrast})
+        put(v);
     for (int c = 0; c < 3; ++c)
-        keyStream << '|' << look.shadowTint[c] << '|' << look.highlightTint[c] << '|' << look.lift[c] << '|'
-                  << look.gamma[c] << '|' << look.gain[c];
-    keyStream << '|' << look.master.toString() << '|' << look.red.toString() << '|' << look.green.toString() << '|'
-              << look.blue.toString() << '|' << look.wheelRange << '|' << look.hueSat.toString() << '|' << look.hueHue.toString() << '|'
-              << look.hueLuma.toString() << '|' << look.lumaSat.toString() << '|' << look.satSat.toString() << '|' << look.hsl << '|' << look.hslHue << '|'
-              << look.hslRange << '|' << look.hslSoftness << '|' << look.hslSatMin << '|' << look.hslLumMin << '|'
-              << look.hslLumMax << '|' << look.hslShift << '|' << look.hslSaturation << '|' << look.hslLuminance
-              << '|' << look.hslTemperature << '|' << look.hslTint << '|' << look.hslContrast << '|' << look.hslInvert << '|'
-              << look.hslPreview << '|' << look.hslForce;
-    for (int c = 0; c < 3; ++c)
-        keyStream << '|' << look.hslLow[c] << '|' << look.hslMid[c] << '|' << look.hslHigh[c];
-    keyStream.flush();
+        for (const float v : {look.shadowTint[c], look.highlightTint[c], look.lift[c], look.gamma[c], look.gain[c], look.hslLow[c],
+                              look.hslMid[c], look.hslHigh[c]})
+            put(v);
+    put(look.hsl);
+    put(look.hslInvert);
+    put(look.hslPreview);
+    put(look.hslForce);
+    for (const char *curve : {"curveMaster", "curveRed", "curveGreen", "curveBlue", "curveHueSat", "curveHueHue", "curveHueLuma",
+                              "curveLumaSat", "curveSatSat"})
+        text(curve);
+    key = QStringLiteral("look:%1%2").arg(qHashBits(bytes.constData(), size_t(bytes.size()), 0x9E3779B9u), 16, 16, QChar('0'))
+              .arg(qHashBits(bytes.constData(), size_t(bytes.size()), 0x85EBCA77u), 16, 16, QChar('0'));
     return true;
 }
 
@@ -801,9 +856,13 @@ void saturate(float &r, float &g, float &b, float amount)
 }
 
 // Input black, gray (gamma) and white, then output black and white, 0..1.
+// The input span of Levels, kept away from zero but with its sign: Input
+// White below Input Black is an inverted ramp, not a hard threshold.
+inline float signedSpan(float span) { return span < 0 ? std::min(-1e-4f, span) : std::max(1e-4f, span); }
+
 float levels(float c, float inBlack, float inGray, float inWhite, float outBlack, float outWhite)
 {
-    c = std::clamp((c - inBlack) / std::max(1e-4f, inWhite - inBlack), 0.0f, 1.0f);
+    c = std::clamp((c - inBlack) / signedSpan(inWhite - inBlack), 0.0f, 1.0f);
     c = std::pow(c, 1.0f / std::max(0.01f, inGray));
     return outBlack + c * (outWhite - outBlack);
 }
@@ -891,7 +950,7 @@ void ColorOp::apply(float &r, float &g, float &b) const
         // Input black/white, gamma, output black/white, as Premiere's Levels.
         float rgb[3] = {r, g, b};
         for (float &c : rgb) {
-            c = std::clamp((c - v[0]) / std::max(1e-4f, v[1] - v[0]), 0.0f, 1.0f);
+            c = std::clamp((c - v[0]) / signedSpan(v[1] - v[0]), 0.0f, 1.0f);
             c = std::pow(c, 1.0f / std::max(0.01f, v[2]));
             c = v[3] + c * (v[4] - v[3]);
         }
@@ -1090,7 +1149,7 @@ void ColorOp::apply(float &r, float &g, float &b) const
                     lin = softLimit(lin, 1.0f, v[6] * 0.5f);
                 c = ib + lin * (iw - ib);
             } else if (v[0] < 1.5f) {
-                const float lin = std::clamp((c - ib) / std::max(1e-4f, iw - ib), 0.0f, 1.0f);
+                const float lin = std::clamp((c - ib) / signedSpan(iw - ib), 0.0f, 1.0f);
                 const float display = std::pow(lin, gamma / 1.7f);
                 const float code = white + 0.6f / 0.002f * std::log10(std::max(1e-6f, display * (1 - floor) + floor));
                 c = code / 1023;
@@ -1514,20 +1573,26 @@ std::shared_ptr<const ColorLut> bakeOps(const QVector<ColorOp> &ops)
     lut->size = kLutSize;
     lut->image = QImage(kLutSize * kLutSize, kLutSize, QImage::Format_RGBA8888);
     const float step = 1.0f / (kLutSize - 1);
-    for (int gi = 0; gi < kLutSize; ++gi) {
-        uchar *line = lut->image.scanLine(gi);
-        for (int bi = 0; bi < kLutSize; ++bi)
-            for (int ri = 0; ri < kLutSize; ++ri) {
-                float r = ri * step, g = gi * step, b = bi * step;
-                for (const ColorOp &op : ops)
-                    op.apply(r, g, b);
-                uchar *px = line + (bi * kLutSize + ri) * 4;
-                px[0] = uchar(std::lround(std::clamp(r, 0.0f, 1.0f) * 255));
-                px[1] = uchar(std::lround(std::clamp(g, 0.0f, 1.0f) * 255));
-                px[2] = uchar(std::lround(std::clamp(b, 0.0f, 1.0f) * 255));
-                px[3] = 255;
-            }
-    }
+    // The 33 green slices side by side (a keyframed grade bakes a new LUT
+    // every frame, on the render thread).
+    uchar *const bits = lut->image.bits();
+    const qsizetype stride = lut->image.bytesPerLine();
+    parallelFor(kLutSize, qint64(kLutSize) * kLutSize * kLutSize * qMax<qsizetype>(1, ops.size()) * 8, [&](int from, int to) {
+        for (int gi = from; gi < to; ++gi) {
+            uchar *line = bits + gi * stride;
+            for (int bi = 0; bi < kLutSize; ++bi)
+                for (int ri = 0; ri < kLutSize; ++ri) {
+                    float r = ri * step, g = gi * step, b = bi * step;
+                    for (const ColorOp &op : ops)
+                        op.apply(r, g, b);
+                    uchar *px = line + (bi * kLutSize + ri) * 4;
+                    px[0] = uchar(std::lround(std::clamp(r, 0.0f, 1.0f) * 255));
+                    px[1] = uchar(std::lround(std::clamp(g, 0.0f, 1.0f) * 255));
+                    px[2] = uchar(std::lround(std::clamp(b, 0.0f, 1.0f) * 255));
+                    px[3] = 255;
+                }
+        }
+    });
     return lut;
 }
 
@@ -1923,12 +1988,19 @@ static QVector<ColorOp> opsOf(const QVector<const Effect *> &effects, double tim
         if (e->type == "colorStyle")
             part += e->strings.value("lookPath").toString() + "|";
         if (part.isEmpty() || e->type == "colorStyle") {
-            for (float x : op.v)
-                part += QString::number(x, 'g', 6) + ",";
+            // The values as raw bytes into a hash (two numbers per value
+            // formatted per op per frame before; 6 digits also merged
+            // values that differ in the seventh).
+            QByteArray bytes(reinterpret_cast<const char *>(op.v), int(sizeof(op.v)));
             for (float x : op.more)
-                part += QString::number(x, 'g', 6) + ",";
+                bytes.append(reinterpret_cast<const char *>(&x), sizeof(x));
             for (const ToneCurve &curve : op.curves)
-                part += curve.toString() + ",";
+                for (const QPointF &point : curve.points) {
+                    const double xy[2] = {point.x(), point.y()};
+                    bytes.append(reinterpret_cast<const char *>(xy), sizeof(xy));
+                }
+            part += QString::number(qHashBits(bytes.constData(), size_t(bytes.size()), 0x9E3779B9u), 16)
+                    + QString::number(qHashBits(bytes.constData(), size_t(bytes.size()), 0x85EBCA77u), 16);
         }
         key += QString("%1:%2|").arg(int(op.kind)).arg(part);
         ops.append(op);
@@ -1955,17 +2027,26 @@ std::shared_ptr<const ColorLut> lumetri::bakeWithInput(const QString &inputPath,
     const std::shared_ptr<const ColorLut> input = loadCube(inputPath);
     if (!input)
         return after;
-    const QString key = QString("input:%1|%2|%3|%4").arg(inputPath).arg(QFileInfo(inputPath).lastModified().toMSecsSinceEpoch())
-                            .arg(middleKey).arg(quintptr(after.get()));
+    // The `after` table by its serial (never reused, unlike its address)
+    // and the interpolation the bake samples with.
+    const bool tetra = colorpipe::options().tetrahedral;
+    // The input cube by its serial: loadCube hands out the same table while
+    // the file is unchanged and a new one (new serial) when it's edited, so
+    // no second stat of the file here.
+    const QString key = QString("input:%1|%2|%3|%4|%5").arg(inputPath).arg(input->serial)
+                            .arg(middleKey).arg(after ? after->serial : 0).arg(tetra ? 't' : 'l');
     if (auto cached = bakedCache().get(key))
         return cached;
-    const bool tetra = colorpipe::options().tetrahedral;
     auto lut = std::make_shared<ColorLut>();
     lut->size = kLutSize;
     lut->image = QImage(kLutSize * kLutSize, kLutSize, QImage::Format_RGBA8888);
     const float step = 1.0f / (kLutSize - 1);
-    for (int gi = 0; gi < kLutSize; ++gi) {
-        uchar *line = lut->image.scanLine(gi);
+    // Green slices side by side, as bakeOps does.
+    uchar *const bits = lut->image.bits();
+    const qsizetype stride = lut->image.bytesPerLine();
+    parallelFor(kLutSize, qint64(kLutSize) * kLutSize * kLutSize * 16, [&](int from, int to) {
+    for (int gi = from; gi < to; ++gi) {
+        uchar *line = bits + gi * stride;
         for (int bi = 0; bi < kLutSize; ++bi)
             for (int ri = 0; ri < kLutSize; ++ri) {
                 float r = ri * step, g = gi * step, b = bi * step;
@@ -1984,6 +2065,7 @@ std::shared_ptr<const ColorLut> lumetri::bakeWithInput(const QString &inputPath,
                 px[3] = 255;
             }
     }
+    });
     std::shared_ptr<const ColorLut> done = lut;
     bakedCache().put(key, done);
     return done;
@@ -2091,14 +2173,36 @@ bool lumetri::writeCube(const QString &path, const QVector<const Effect *> &effe
 
 namespace colorpipe {
 
+namespace {
+// The last answer per path, for the GUI's no-stat lookup.
+QMutex lastMutex;
+QHash<QString, int> lastByPath;
+}
+
+int cachedLogTransferFor(const QString &path)
+{
+    QMutexLocker lock(&lastMutex);
+    return lastByPath.value(path, -1);
+}
+
 int logTransferFor(const QString &path)
 {
     static QMutex mutex;
     static QHash<QString, int> cache;
+    // By path, size and modification time: a file replaced at the same path
+    // (re-encoded media) is looked at again.
+    const QFileInfo info(path);
+    const QString cacheKey = path + QLatin1Char('|') + QString::number(info.size()) + QLatin1Char('|')
+                             + QString::number(info.lastModified().toMSecsSinceEpoch());
     {
         QMutexLocker lock(&mutex);
-        if (auto it = cache.constFind(path); it != cache.constEnd())
-            return *it;
+        if (auto it = cache.constFind(cacheKey); it != cache.constEnd()) {
+            const int known = *it;
+            lock.unlock();
+            QMutexLocker last(&lastMutex);
+            lastByPath.insert(path, known);
+            return known;
+        }
     }
     // Cameras write it in different places: Sony's NRT XML
     // (CaptureGammaEquation "s-log3-cine"), Panasonic's and Fujifilm's
@@ -2134,8 +2238,27 @@ int logTransferFor(const QString &path)
             {"acescct", AcesCct},
             {"s-log", SLog1}, {"slog", SLog1},
         };
+        // A name counts only inside readable text (metadata: XML, atoms'
+        // strings), never in compressed picture data, where a 4-letter
+        // name like "vlog" turns up by chance in a few percent of files.
+        auto inText = [&lower](const char *text) {
+            const qsizetype length = qsizetype(qstrlen(text));
+            auto printable = [](char c) { return (uchar(c) >= 0x20 && uchar(c) < 0x7f) || c == '\t' || c == '\n' || c == '\r'; };
+            // Readable on at least one side (a metadata value often ends in
+            // a NUL and the next atom's size, or starts after one).
+            for (qsizetype at = lower.indexOf(text); at >= 0; at = lower.indexOf(text, at + 1)) {
+                bool before = at >= 6, after = at + length + 6 <= lower.size();
+                for (qsizetype i = qMax<qsizetype>(0, at - 6); before && i < at; ++i)
+                    before = printable(lower[i]);
+                for (qsizetype i = at + length; after && i < at + length + 6; ++i)
+                    after = printable(lower[i]);
+                if (before || after)
+                    return true;
+            }
+            return false;
+        };
         for (const Mark &m : marks)
-            if (lower.contains(m.text)) {
+            if (inText(m.text)) {
                 found = m.transfer;
                 break;
             }
@@ -2145,7 +2268,15 @@ int logTransferFor(const QString &path)
             found = SLog3Gamut3;
     }
     QMutexLocker lock(&mutex);
-    cache.insert(path, found);
+    if (cache.size() > 20000)
+        cache.clear();
+    cache.insert(cacheKey, found);
+    {
+        QMutexLocker last(&lastMutex);
+        if (lastByPath.size() > 20000)
+            lastByPath.clear();
+        lastByPath.insert(path, found);
+    }
     return found;
 }
 
@@ -2176,6 +2307,8 @@ int logGeneration()
 
 static QHash<QString, QString> inputLuts;
 
+static std::atomic<quint64> inputLutGeneration{1};
+
 void setInputLut(const QString &path, const QString &lut)
 {
     QMutexLocker lock(&overrideMutex);
@@ -2183,12 +2316,21 @@ void setInputLut(const QString &path, const QString &lut)
         inputLuts.remove(path);
     else
         inputLuts.insert(path, lut);
+    ++inputLutGeneration;
 }
 
 QString inputLut(const QString &path)
 {
-    QMutexLocker lock(&overrideMutex);
-    return inputLuts.value(path);
+    // A per-thread copy of the table, refreshed after a change: asked per
+    // clip per frame, each a lock of the global mutex before.
+    thread_local QHash<QString, QString> mine;
+    thread_local quint64 seen = 0;
+    if (const quint64 now = inputLutGeneration.load(std::memory_order_acquire); now != seen) {
+        QMutexLocker lock(&overrideMutex);
+        mine = inputLuts;
+        seen = inputLutGeneration.load();
+    }
+    return mine.isEmpty() ? QString() : mine.value(path);
 }
 
 QList<int> inputSpaces()
@@ -2421,13 +2563,28 @@ Effect lumetri::withSections(const Effect &e)
         const auto it = e.params.constFind(key);
         return it != e.params.constEnd() && !it->animated() && it->value < 0.5;
     };
-    auto neutral = [&](const QStringList &keys) {
+    // Lumetri's defaults by key, made once (each section searched the whole
+    // parameter list against a fresh key list per call, per frame).
+    static const QHash<QString, double> paramDefaults = [def] {
+        QHash<QString, double> map;
         for (const ParamDef &p : def->params)
-            if (keys.contains(p.key))
-                out.params[p.key] = Param{p.defaultValue, {}};
+            map.insert(p.key, p.defaultValue);
+        return map;
+    }();
+    static const QHash<QString, QVariant> stringDefaults = [def] {
+        QHash<QString, QVariant> map;
         for (const auto &s : def->strings)
-            if (keys.contains(s.key))
-                out.strings[s.key] = s.defaultValue;
+            map.insert(s.key, s.defaultValue);
+        return map;
+    }();
+    auto neutral = [&](std::initializer_list<const char *> keys) {
+        for (const char *name : keys) {
+            const QString key = QString::fromLatin1(name);
+            if (const auto p = paramDefaults.constFind(key); p != paramDefaults.constEnd())
+                out.params[key] = Param{*p, {}};
+            if (const auto str = stringDefaults.constFind(key); str != stringDefaults.constEnd())
+                out.strings[key] = *str;
+        }
     };
     if (off("basicOn"))
         neutral({"exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temperature", "tint", "saturation", "vibrance", "hdrWhite", "hdrSpecular", "hdrPeak"});

@@ -20,7 +20,8 @@ Rectangle {
     border.color: Style.border
     property int clipId: -1
     property var clip: ({})
-    readonly property int rate: timeline.sampleRate()
+    // sequenceSettings notifies on a format change, sampleRate() doesn't.
+    readonly property int rate: (timeline.sequenceSettings, timeline.sampleRate())
     readonly property real samplesPerFrame: rate / Math.max(1, timeline.fps)
     // Where the clip's media sits: sequence sample = media sample + offset.
     readonly property real offset: clipId >= 0 ? (clip.start - clip.inPoint) * samplesPerFrame : 0
@@ -76,6 +77,8 @@ Rectangle {
         followPlayhead()
         return true
     }
+    // Escape closes the lens once it has the keyboard (a click in it).
+    Keys.onEscapePressed: (event) => { close(); event.accepted = true }
     function close() {
         clipId = -1
         clip = ({})
@@ -164,9 +167,18 @@ Rectangle {
                 radius: 3
                 opacity: active ? 1 : 0.4
                 color: on ? Style.gray(0.3) : buttonMouse.containsMouse && active ? Style.gray(0.2) : "transparent"
-                border.color: Style.gray(0.32)
+                border.color: activeFocus ? Style.accent : Style.gray(0.32)
                 Text { id: text; anchors.centerIn: parent; text: button.label; color: button.on ? Style.strong : Style.text; font.pixelSize: Style.small }
                 MouseArea { id: buttonMouse; anchors.fill: parent; hoverEnabled: true; enabled: button.active; onClicked: button.clicked() }
+                // Keyboard and screen readers too.
+                property string accessibleName: label
+                activeFocusOnTab: true
+                Accessible.role: Accessible.Button
+                Accessible.name: accessibleName
+                Accessible.onPressAction: if (active) clicked()
+                Keys.onSpacePressed: if (active) clicked()
+                Keys.onReturnPressed: if (active) clicked()
+                border.width: activeFocus ? 2 : 1
             }
             LensButton { objectName: "lensDraw"; label: qsTr("Draw"); on: lens.drawing; onClicked: lens.drawing = !lens.drawing }
             LensButton { objectName: "lensZero"; label: qsTr("At Zero Crossings"); on: lens.zeroCrossings; onClicked: lens.zeroCrossings = !lens.zeroCrossings }
@@ -176,7 +188,7 @@ Rectangle {
             LensButton { objectName: "lensRepair"; label: qsTr("Repair"); active: lens.hasSelection && view.selectionTo - view.selectionFrom <= lens.rate / 2; onClicked: lens.apply("repair", lens.selectionOptions(), qsTr("Repair")) }
             LensButton { objectName: "lensApply"; label: qsTr("Apply Drawing (%1)").arg(view.editCount); visible: view.editCount > 0; onClicked: lens.applyDrawing() }
             LensButton { objectName: "lensDiscard"; label: qsTr("Discard"); visible: view.editCount > 0; onClicked: view.clearEdits() }
-            LensButton { objectName: "lensClose"; label: "✕"; onClicked: lens.close() }
+            LensButton { objectName: "lensClose"; label: "✕"; accessibleName: qsTr("Close"); onClicked: lens.close() }
         }
         SampleView {
             id: view
@@ -242,6 +254,7 @@ Rectangle {
                         const s = view.sampleAt(Math.max(0, Math.min(view.width, mapToItem(view, event.x, 0).x + grab)))
                         handle.dragSample = lens.zeroCrossings ? view.nearestZeroCrossing(s, 2048) : Math.round(s)
                     }
+                    onCanceled: handle.dragSample = -1
                     onReleased: {
                         const s = handle.dragSample
                         handle.dragSample = -1

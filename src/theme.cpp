@@ -1,7 +1,10 @@
 // Theme watching follows Omacut (MIT, David Heinemeier Hansson).
 #include "theme.h"
+#include <QUrl>
+#include <QDesktopServices>
 
 #include <QColor>
+#include <QGuiApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -40,10 +43,16 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
             emit changed();
         }
     });
+    // The corner radius is asked of Hyprland when the theme changes (reload)
+    // and whenever the app comes back to the front, not polled every second
+    // (a fork and exec of hyprctl per second, for the app's whole life).
     m_roundingPoll.setInterval(1000);
     connect(&m_roundingPoll, &QTimer::timeout, this, &Theme::refreshRounding);
-    if (!m_hyprctl.isEmpty())
-        m_roundingPoll.start();
+    if (!m_hyprctl.isEmpty() && qGuiApp)
+        connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+            if (state == Qt::ApplicationActive)
+                refreshRounding();
+        });
     reload();
 }
 
@@ -64,7 +73,7 @@ void Theme::refreshRounding() {
 QString Theme::readAccent(const QString &path) {
     QFile file(path);
     if (file.open(QIODevice::ReadOnly)) {
-        const QRegularExpression expression(R"re(^\s*accent\s*=\s*["'](#[0-9a-fA-F]{6})["'])re",
+        static const QRegularExpression expression(R"re(^\s*accent\s*=\s*["'](#[0-9a-fA-F]{6})["'])re",
                                             QRegularExpression::MultilineOption);
         const auto match = expression.match(QString::fromUtf8(file.readAll()));
         if (match.hasMatch())
@@ -105,4 +114,19 @@ void Theme::reload() {
         m_accent = accent;
         emit changed();
     }
+}
+
+void Theme::revealInFileManager(const QString &path)
+{
+    if (path.isEmpty())
+        return;
+    const QFileInfo info(path);
+#if defined(Q_OS_MACOS)
+    if (info.exists() && QProcess::startDetached("open", {"-R", info.absoluteFilePath()}))
+        return;
+#elif defined(Q_OS_WIN)
+    if (info.exists() && QProcess::startDetached("explorer", {"/select," + QDir::toNativeSeparators(info.absoluteFilePath())}))
+        return;
+#endif
+    QDesktopServices::openUrl(QUrl::fromLocalFile(info.isDir() ? info.absoluteFilePath() : info.absolutePath()));
 }

@@ -1,4 +1,5 @@
 #include "klipy.h"
+#include <memory>
 #include "apppaths.h"
 
 #include <QDir>
@@ -193,15 +194,34 @@ void Klipy::fetch(const QString &slug, const QString &url, const QString &folder
     request.setTransferTimeout(30000);
     QNetworkReply *reply = network()->get(request);
     m_fetches.insert(path, reply);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, slug, path] {
+    // Written as it arrives (the whole GIF or MP4 sat in memory and went to
+    // disk in one write at the end); committed only when it all came.
+    auto file = std::make_shared<QSaveFile>(path);
+    auto written = std::make_shared<qint64>(0);
+    auto ok = std::make_shared<bool>(file->open(QIODevice::WriteOnly));
+    connect(reply, &QNetworkReply::readyRead, this, [reply, file, written, ok] {
+        if (!*ok)
+            return;
+        const QByteArray chunk = reply->readAll();
+        if (file->write(chunk) != chunk.size())
+            *ok = false;
+        *written += chunk.size();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, slug, path, file, written, ok] {
         reply->deleteLater();
         m_fetches.remove(path);
         if (reply->error() != QNetworkReply::NoError) {
+            file->cancelWriting();
             emit fetchFailed(slug, tr("Download failed: %1").arg(reply->errorString()));
             return;
         }
-        QSaveFile file(path);
-        if (!file.open(QIODevice::WriteOnly) || file.write(reply->readAll()) <= 0 || !file.commit()) {
+        if (*ok) {
+            const QByteArray rest = reply->readAll();
+            *ok = file->write(rest) == rest.size();
+            *written += rest.size();
+        }
+        if (!*ok || *written <= 0 || !file->commit()) {
+            file->cancelWriting();
             emit fetchFailed(slug, tr("Couldn't save %1.").arg(path));
             return;
         }

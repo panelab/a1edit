@@ -71,9 +71,12 @@ PDialog {
             }
             if (point === "marker" && markerBox.currentIndex >= 0 && markerNames.length > 0)
                 codes.marker = markerNames[markerBox.currentIndex]
-            clipOps.synchronize(ids, point, codes)
-            if (point === "audio" && driftBox.checked)
-                clipOps.correctDrift(ids)
+            // By sound the measuring runs on a worker (progress and Cancel
+            // in the status bar); Correct Drift lines the clips up after.
+            if (point === "audio" && driftBox.checked && clipOps.correctDrift(ids) > 0)
+                ;
+            else if (!clipOps.synchronizeLater(ids, point, codes))
+                Ui.toast(qsTr("Wait for %1 to finish.").arg(clipOps.task))
         }
         close()
     }
@@ -99,6 +102,13 @@ PDialog {
             visible: !dialog.merging && dialog.points[pointBox.currentIndex] && dialog.points[pointBox.currentIndex][0] === "marker"
             Layout.fillWidth: true
             model: dialog.markerNames.map(n => n || qsTr("(unnamed)"))
+        }
+        Text {
+            Layout.columnSpan: 2
+            visible: markerBox.visible && dialog.markerNames.length === 0
+            text: qsTr("The selected clips share no marker names.")
+            color: Style.warning
+            font.pixelSize: Style.small
         }
         PCheckBox { id: removeBox; visible: dialog.merging; text: qsTr("Remove Audio from AV Clip"); Layout.columnSpan: 2 }
         // The merged clip's timecode: the camera's, or the sound recorder's.
@@ -128,6 +138,11 @@ PDialog {
     }
     buttons: [
         PButton { text: qsTr("Cancel"); onClicked: dialog.close() },
-        PButton { text: qsTr("OK"); primary: true; onClicked: dialog.apply() }
+        // Synchronizing by marker needs a marker name the clips share.
+        PButton {
+            text: qsTr("OK"); primary: true
+            enabled: !markerBox.visible || dialog.markerNames.length > 0
+            onClicked: dialog.apply()
+        }
     ]
 }

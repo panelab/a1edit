@@ -26,11 +26,21 @@ Item {
     property var collapsed: ({})
     // "clip" or "source"; and the tab Clip mode shows.
     property string mode: "clip"
+    // A title, graphic or sequence clip has no master clip to edit: back to
+    // the clip's own settings (the panel said changes went to the master).
+    onSourcePathChanged: if (sourcePath === "" && mode === "source") mode = "clip"
+    function stepTab(from, by) {
+        const order = ["video", "audio", "effects", "captions", "templates", "info"]
+        for (let i = order.indexOf(from) + by; i >= 0 && i < order.length; i += by)
+            if (tabEnabled(order[i])) { tab = order[i]; return }
+    }
     property string tab: "video"
     property int poolRevision: 0
 
     readonly property bool hasVideo: ids.some(id => timeline.clipIsVideo(id))
-    readonly property bool hasAudio: ids.some(id => { const c = timeline.clip(id); return c.clipId !== undefined && !c.isVideo })
+    // The selection's ids are clips that exist; clipIsVideo is cheap where
+    // timeline.clip() converted every effect of every selected clip.
+    readonly property bool hasAudio: ids.some(id => !timeline.clipIsVideo(id))
     // A tab with nothing for the selection reads dim and can't be picked.
     function tabEnabled(t) {
         if (t === "video")
@@ -69,7 +79,10 @@ Item {
     onIdsChanged: if (visible) refresh(); else stale = true
     // Hidden, it catches up when shown (onVisibleChanged) rather than on every edit.
     Connections { target: timeline; function onChanged() { if (panel.visible || !panel.ids.length) panel.refresh(); else panel.stale = true } }
-    Connections { target: program; function onPositionChanged() { if (panel.visible) panel.refresh() } }
+    // Values follow the playhead no faster than needed (working out the key
+    // serialises the whole selection): 40 ms parked, 120 ms playing.
+    Connections { target: program; function onPositionChanged() { if (panel.visible && !positionTimer.running) positionTimer.start() } }
+    Timer { id: positionTimer; interval: program.playing ? 120 : 40; onTriggered: if (panel.visible) panel.refresh() }
     Connections { target: mediaPool; function onOrganizationChanged() { panel.poolRevision++ } function onRevisionChanged() { panel.poolRevision++ } }
     Connections {
         target: ScopeSource
@@ -145,10 +158,13 @@ Item {
         else
             Ui.run("clip.speed")
     }
+    // Every section as one undo step.
     function resetAll() {
+        timeline.beginGesture()
         for (const g of groups)
             if (shownTab === "video" ? g.video : shownTab === "audio" ? !g.video : true)
                 timeline.resetSharedProperties(ids, g.type)
+        timeline.endGesture()
     }
 
     Text {
@@ -268,6 +284,18 @@ Item {
                         color: Style.text
                     }
                     MouseArea { anchors.fill: parent; enabled: tabItem.on; onClicked: panel.tab = tabItem.modelData.id }
+                    // A page tab to screen readers and the keyboard: Tab to it,
+                    // Left/Right to the next enabled one, Space to show it.
+                    activeFocusOnTab: tabItem.on
+                    Accessible.role: Accessible.PageTab
+                    Accessible.name: tabItem.modelData.label || tabItem.modelData.id
+                    Accessible.selected: tabItem.current
+                    Accessible.onPressAction: if (tabItem.on) panel.tab = tabItem.modelData.id
+                    Keys.onSpacePressed: if (tabItem.on) panel.tab = tabItem.modelData.id
+                    Keys.onReturnPressed: if (tabItem.on) panel.tab = tabItem.modelData.id
+                    Keys.onLeftPressed: panel.stepTab(tabItem.modelData.id, -1)
+                    Keys.onRightPressed: panel.stepTab(tabItem.modelData.id, 1)
+                    Rectangle { anchors.fill: parent; anchors.margins: 1; color: "transparent"; border.color: Style.accent; visible: tabItem.activeFocus; radius: 3 }
                 }
             }
         }
@@ -379,7 +407,8 @@ Item {
                             model: families
                             currentIndex: families.indexOf(fontName)
                             displayText: currentIndex >= 0 ? currentText : qsTr("%1 (not installed)").arg(fontName)
-                            onActivated: (index) => graphicProps.setStr("font", families[index])
+                            // Typing to search assigns currentIndex: bind it again.
+                            onActivated: (index) => { graphicProps.setStr("font", families[index]); currentIndex = Qt.binding(() => families.indexOf(fontName)) }
                         }
                         PTextField {
                             objectName: "propertiesFontSize"
@@ -548,8 +577,10 @@ Item {
                                     const owner = panel, type = group.modelData.type, params = group.modelData.params, todo = []
                                     for (let i = params.findIndex(p => p.key === prop.modelData.key) + 1; i < params.length && !/On$/.test(params[i].key); ++i)
                                         todo.push([params[i].key, params[i].defaultValue])
+                                    timeline.beginGesture() // one undo step for the section
                                     for (const [key, value] of todo)
                                         owner.set(type, key, value)
+                                    timeline.endGesture()
                                 }
                                 // Premiere 25.2's keyframe button beside each value:
                                 // the stopwatch, on for every selected clip at once.
@@ -756,7 +787,7 @@ Item {
                     visible: panel.mode === "clip" && panel.speedInfo.any && (panel.shownTab === "video" || (panel.shownTab === "audio" && !panel.hasVideo))
                     color: Style.panelAlt
                     radius: 3
-                    Text { x: 6; anchors.verticalCenter: parent.verticalCenter; text: "▾ " + qsTr("Speed"); color: Style.text; font.pixelSize: Style.small; font.weight: Font.DemiBold }
+                    Text { x: 6; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Speed"); color: Style.text; font.pixelSize: Style.small; font.weight: Font.DemiBold }
                 }
                 RowLayout {
                     width: parent.width
@@ -773,6 +804,9 @@ Item {
                         to: 10000
                         decimals: 0
                         suffix: " %"
+                        // Applied once, on release: each step re-lays out the
+                        // clips (and at the media's end only repeats a warning).
+                        live: false
                         onEdited: (v) => panel.setSpeed(v)
                     }
                 }
@@ -825,7 +859,9 @@ Item {
                     width: parent.width
                     spacing: 4
                     visible: panel.mode === "clip" && panel.shownTab === "captions"
-                    readonly property var over: panel.clipData.start === undefined ? []
+                    // Only while the Captions tab shows (it filtered on every
+                    // refresh, each playback step included).
+                    readonly property var over: panel.clipData.start === undefined || panel.shownTab !== "captions" ? []
                         : timeline.captions.filter(c => c.start < panel.clipData.start + panel.clipData.length && c.start + c.duration > panel.clipData.start)
                     Text {
                         width: parent.width
@@ -929,7 +965,7 @@ Item {
                     width: parent.width
                     spacing: 6
                     visible: panel.mode === "source"
-                    readonly property var masters: (panel.groupsKey, panel.sourcePath !== "" ? timeline.masterEffects(panel.sourcePath) : [])
+                    readonly property var masters: (timeline.historyIndex, panel.sourcePath !== "" ? timeline.masterEffects(panel.sourcePath) : [])
                     Text {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
@@ -965,7 +1001,7 @@ Item {
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             text: qsTr("On")
-                            checked: (panel.groupsKey, panel.sourcePath !== "" && timeline.masterEffectsEnabled(panel.sourcePath))
+                            checked: (timeline.historyIndex, panel.sourcePath !== "" && timeline.masterEffectsEnabled(panel.sourcePath))
                             onToggled: timeline.setMasterEffectsEnabled([panel.sourcePath], checked)
                         }
                     }
@@ -1031,12 +1067,14 @@ Item {
         SectionTitle { text: section.title }
         Repeater {
             id: cardRepeater
-            model: section.list
+            // Keyed by count, as the shared-property groups: a scrub on a card
+            // replaces the list every step, which rebuilt every card (and
+            // dropped the HotNumber being dragged after one step).
+            model: section.list.length
             EffectCard {
-                required property var modelData
                 required property int index
                 clipId: section.clipId
-                fx: modelData
+                fx: section.list[index] || ({})
                 position: index
                 owner: section
             }
@@ -1146,7 +1184,7 @@ Item {
                             card.owner.dropAt = -1
                             card.owner.drop(from, slot)
                         } else {
-                            panel.toggle(card.key)
+                            panel.toggle(card.key, card.open)
                         }
                         dragging = false
                     }
@@ -1189,8 +1227,8 @@ Item {
                 font.pixelSize: Style.small
             }
             Repeater {
-                model: card.rows
-                CardValue { required property var modelData; clipId: card.clipId; effectIndex: card.fx.index; param: modelData; width: card.width }
+                model: card.rows.length
+                CardValue { required property int index; clipId: card.clipId; effectIndex: card.fx.index; param: card.rows[index] || ({}); width: card.width }
             }
             Repeater {
                 model: card.maskSlots
@@ -1284,7 +1322,7 @@ Item {
                     anchors.leftMargin: 6
                     anchors.right: maskRemove.left
                     anchors.verticalCenter: parent.verticalCenter
-                    text: timeline.maskName(maskCard.clipId, maskCard.effectIndex, maskCard.slot)
+                    text: (timeline.historyIndex, timeline.maskName(maskCard.clipId, maskCard.effectIndex, maskCard.slot))
                     elide: Text.ElideRight
                     color: Style.text
                     font.pixelSize: Style.small

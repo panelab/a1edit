@@ -1,4 +1,6 @@
 #include "audiofeed.h"
+#include "audiorack.h"
+#include "audiodsp.h"
 #include "audiotap.h"
 #include "srtstream.h"
 
@@ -78,7 +80,7 @@ AudioFeed::~AudioFeed()
 
 void AudioFeed::start(const SequenceSet &scene, qint64 sample, double speed)
 {
-    std::unique_lock lock(m_mutex);
+    std::lock_guard lock(m_mutex);
     m_scene = scene;
     m_next = sample;
     m_speed = speed == 0 ? 1 : speed;
@@ -87,9 +89,12 @@ void AudioFeed::start(const SequenceSet &scene, qint64 sample, double speed)
     m_active = true;
     m_limit = -1;
     ++m_generation;
+    m_opening = true;
+    m_openingSkip = 0;
     m_wake.notify_all();
-    // A short prebuffer so playback doesn't open on a gap.
-    m_ready.wait_for(lock, std::chrono::milliseconds(250), [this] { return available() >= 4096 || m_quit; });
+    // No waiting for a prebuffer here: this runs on the GUI thread, and
+    // mixing the first chunk can take a quarter second while clips open.
+    // readData() keeps the opening in sync instead (m_opening).
 }
 
 void AudioFeed::update(const SequenceSet &scene)
@@ -193,6 +198,31 @@ int AudioFeed::takeMixPeaks(float out[8])
     return m_mixChannels;
 }
 
+void AudioFeed::takeMeters(Meters *out)
+{
+    std::lock_guard lock(m_mutex);
+    for (int c = 0; c < 2; ++c) {
+        out->peak[c] = m_peak[c];
+        m_peak[c] = 0;
+        out->meanSquares[c] = m_squaredFrames > 0 ? m_sumSquares[c] / double(m_squaredFrames) : 0.0;
+        m_sumSquares[c] = 0;
+    }
+    m_squaredFrames = 0;
+    out->correlationSums[0] = m_sumLR;
+    out->correlationSums[1] = m_corrLL;
+    out->correlationSums[2] = m_corrRR;
+    m_sumLR = m_corrLL = m_corrRR = 0;
+    for (int c = 0; c < 8; ++c) {
+        out->mixPeaks[c] = m_mixPeaks[c];
+        m_mixPeaks[c] = 0;
+    }
+    out->mixChannels = m_mixChannels;
+    // The caller's vector is reused: no allocation once sized.
+    out->trackPeaks.resize(m_trackPeaks.size());
+    std::copy(m_trackPeaks.cbegin(), m_trackPeaks.cend(), out->trackPeaks.begin());
+    m_trackPeaks.fill(0.0f);
+}
+
 QVector<float> AudioFeed::takeTrackPeaks()
 {
     std::lock_guard lock(m_mutex);
@@ -238,10 +268,27 @@ qint64 AudioFeed::readData(char *data, qint64 maxSize)
     const qint64 frames = maxSize / bytesPerFrame;
     if (frames <= 0)
         return 0;
-    std::vector<float> out(size_t(frames) * 2, 0.0f);
+    qint64 take = 0;
+    // Kept between callbacks: no allocation on the device's thread once
+    // the period size has been seen.
+    std::vector<float> &out = m_deviceOut;
+    out.assign(size_t(frames) * 2, 0.0f);
     {
         std::lock_guard lock(m_mutex);
-        const qint64 take = qMin(frames, available());
+        if (m_opening) {
+            // Silence went out while the first mix was being made: drop as
+            // much sound as that silence lasted, so it plays in sync.
+            if (available() == 0) {
+                m_openingSkip += frames;
+            } else {
+                const qint64 drop = qMin(m_openingSkip, available());
+                m_read += drop;
+                m_openingSkip -= drop;
+                if (m_openingSkip == 0)
+                    m_opening = false;
+            }
+        }
+        take = qMin(frames, available());
         if (take > 0) {
             std::memcpy(out.data(), m_buffer.data() + m_read * 2, size_t(take) * 2 * sizeof(float));
             m_read += take;
@@ -250,14 +297,23 @@ qint64 AudioFeed::readData(char *data, qint64 maxSize)
                 m_read = 0;
             }
         }
-        double squares[2] = {0, 0}, cross = 0;
-        for (qint64 i = 0; i < take; ++i) {
-            m_peak[0] = qMax(m_peak[0], std::abs(out[i * 2]));
-            m_peak[1] = qMax(m_peak[1], std::abs(out[i * 2 + 1]));
-            squares[0] += double(out[i * 2]) * out[i * 2];
-            squares[1] += double(out[i * 2 + 1]) * out[i * 2 + 1];
-            cross += double(out[i * 2]) * out[i * 2 + 1];
-        }
+    }
+    // The meters' sums are made without the lock the producer waits on,
+    // then added under it.
+    float peaks[2] = {0, 0};
+    double squares[2] = {0, 0}, cross = 0;
+    for (qint64 i = 0; i < take; ++i) {
+        const float l = out[i * 2], r = out[i * 2 + 1];
+        peaks[0] = qMax(peaks[0], std::abs(l));
+        peaks[1] = qMax(peaks[1], std::abs(r));
+        squares[0] += double(l) * l;
+        squares[1] += double(r) * r;
+        cross += double(l) * r;
+    }
+    {
+        std::lock_guard lock(m_mutex);
+        m_peak[0] = qMax(m_peak[0], peaks[0]);
+        m_peak[1] = qMax(m_peak[1], peaks[1]);
         m_sumSquares[0] += squares[0];
         m_sumSquares[1] += squares[1];
         m_sumLR += cross;
@@ -283,7 +339,7 @@ qint64 AudioFeed::readData(char *data, qint64 maxSize)
     if (const float gain = m_muted.load(std::memory_order_relaxed) ? 0.0f : monitorGain.load(std::memory_order_relaxed); gain != 1.0f)
         for (float &sample : out)
             sample *= gain;
-    std::vector<float> mapped;
+    std::vector<float> &mapped = m_deviceMapped;
     const float *device = out.data();
     if (channels != 2 || m_options.mapLeft != 0 || m_options.mapRight != 1) {
         mapped.resize(size_t(frames) * channels);
@@ -330,6 +386,10 @@ void AudioFeed::resample(std::vector<float> &chunk, int mixRate)
 
 void AudioFeed::produce()
 {
+    tl_realtimeAudio = true;
+    // Flush-to-zero for the thread's life, so each effect slot's own scope
+    // finds it set and writes nothing.
+    const dsp::ScopedFlushDenormals flush;
     RenderOptions renderOptions;
     renderOptions.usePreviews = m_options.usePreviews;
     Compositor compositor(renderOptions);
@@ -346,7 +406,13 @@ void AudioFeed::produce()
     qint64 cacheStart = 0, cacheFrames = 0;
     std::unique_lock lock(m_mutex);
     while (!m_quit) {
-        if (!m_active || m_limit == 0 || available() >= ahead) {
+        if (!m_active || m_limit == 0) {
+            // Nothing to play: sleep until start/burst/quit wakes it (it
+            // polled 50 times a second for the app's whole life).
+            m_wake.wait(lock);
+            continue;
+        }
+        if (available() >= ahead) {
             m_wake.wait_for(lock, std::chrono::milliseconds(20));
             continue;
         }

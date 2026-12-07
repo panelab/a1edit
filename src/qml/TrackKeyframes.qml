@@ -1,4 +1,5 @@
 import QtQuick
+import A1Edit
 
 // Track keyframes in an audio lane: the track's volume automation as a line
 // with its points, drawn when the header's keyframe button says "Track
@@ -14,7 +15,11 @@ Item {
     property string key: "volume"
     readonly property real low: key === "pan" ? -100 : -60
     readonly property real high: key === "pan" ? 100 : 15
-    function valueText(v) { return key === "pan" ? (Math.abs(v) < 0.5 ? qsTr("Center") : (v < 0 ? "L " : "R ") + Math.round(Math.abs(v))) : v.toFixed(1) + " dB" }
+    function valueText(v) {
+        if (key !== "pan")
+            return qsTr("%1 dB").arg(v.toFixed(1))
+        return Math.abs(v) < 0.5 ? qsTr("Center") : v < 0 ? qsTr("L %1").arg(Math.round(-v)) : qsTr("R %1").arg(Math.round(v))
+    }
     // A point being dragged: drawn where it's going and moved on release
     // (an edit mid-drag would rebuild the points under the mouse).
     property real dragFrom: -1
@@ -30,10 +35,15 @@ Item {
     // Only a real change repaints: every edit calls this, and the line is
     // drawn point by point across the whole view.
     property string keysSignature: ""
+    // Once per burst of changes (each step of any drag anywhere sent one),
+    // and nothing at all for a lane with no keys before or after.
+    function refreshLater() { Qt.callLater(refresh) }
     function refresh() {
         const next = visible ? timeline.trackAutomationKeys(track.index, lane.key) : []
+        if (next.length === 0 && keys.length === 0)
+            return
         const signature = JSON.stringify(next)
-        if (signature === keysSignature)
+        if (next.length === keys.length && signature === keysSignature)
             return
         keysSignature = signature
         keys = next
@@ -59,7 +69,7 @@ Item {
     function repaint() { if (keys.length > 0) line.requestPaint() }
     onKeysChanged: repaint()
     onHeightChanged: repaint()
-    Connections { target: timeline; function onChanged() { lane.refresh() } }
+    Connections { target: timeline; function onChanged() { lane.refreshLater() } }
     Connections { target: lanes; function onContentXChanged() { lane.repaint() } }
     Connections { target: lane.panel; function onPpfChanged() { lane.repaint() } }
 
@@ -68,7 +78,7 @@ Item {
         width: parent.width
         height: 1
         y: Math.round(lane.yOf(lane.volume))
-        color: Qt.rgba(240 / 255, 210 / 255, 90 / 255, 0.95)
+        color: Style.automation
     }
     // Only the visible stretch is drawn; the lane can be very wide. The
     // level is linear between keys, so the line is exact through them.
@@ -81,7 +91,7 @@ Item {
         onPaint: {
             const ctx = getContext("2d")
             ctx.reset()
-            ctx.strokeStyle = "rgba(240, 210, 90, 0.95)"
+            ctx.strokeStyle = Style.automation
             ctx.lineWidth = 1
             ctx.beginPath()
             const ppf = lane.panel.ppf
@@ -111,8 +121,19 @@ Item {
             timeline.writeTrackAutomation(lane.track.index, lane.key, lane.valueAt(frame), frame)
         }
     }
+    // Only the keys in view (with a margin, in 256 px steps): a Write pass
+    // makes a key every 66 ms, thousands of points re-placed per zoom step.
+    readonly property real cullLeft: lane.panel ? Math.floor(lane.panel.viewLeft / 256) * 256 - 512 : 0
+    readonly property real cullRight: lane.panel ? cullLeft + Math.ceil((lane.panel.viewRight - lane.panel.viewLeft) / 256) * 256 + 1024 : 0
+    readonly property var shownKeys: {
+        if (!lane.panel)
+            return lane.keys
+        const from = cullLeft / lane.panel.ppf, to = cullRight / lane.panel.ppf
+        return lane.keys.filter(k => k.frame >= from && k.frame <= to || (lane.dragFrom >= 0 && Math.abs(k.frame - lane.dragFrom) < 0.5))
+    }
+    KeyedListModel { id: keyModel; keyProperty: "frame"; values: lane.shownKeys }
     Repeater {
-        model: lane.keys
+        model: keyModel
         Rectangle {
             id: point
             objectName: "trackKey"
@@ -123,8 +144,8 @@ Item {
             width: 8
             height: 8
             rotation: 45
-            color: pointMouse.pressed ? Style.accent : "white"
-            border.color: "#202020"
+            color: pointMouse.pressed ? Style.accent : Style.strong
+            border.color: Style.keyEdge
             MouseArea {
                 id: pointMouse
                 anchors.fill: parent
@@ -152,6 +173,12 @@ Item {
                     lane.panel.hint = ""
                     if (lane.dragFrom >= 0)
                         lane.finishDrag()
+                }
+                // The grab taken away (focus lost, a popup): the point goes
+                // back and the hint away, nothing moved.
+                onCanceled: {
+                    lane.panel.hint = ""
+                    lane.dragFrom = -1
                 }
             }
         }

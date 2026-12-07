@@ -74,6 +74,12 @@ PDialog {
                     clip: true
                     model: dialog.draft
                     boundsBehavior: Flickable.StopAtBounds
+                    // Up/Down pick a workspace, Alt+Up/Down move it, Space shows
+                    // or hides it.
+                    activeFocusOnTab: true
+                    Keys.onUpPressed: (e) => { if (e.modifiers & Qt.AltModifier) { if (dialog.picked > 0) dialog.move(-1) } else dialog.picked = Math.max(0, dialog.picked - 1) }
+                    Keys.onDownPressed: (e) => { if (e.modifiers & Qt.AltModifier) { if (dialog.picked >= 0 && dialog.picked < dialog.draft.length - 1) dialog.move(1) } else dialog.picked = Math.min(dialog.draft.length - 1, dialog.picked + 1) }
+                    Keys.onSpacePressed: if (dialog.picked >= 0) dialog.setShown(dialog.picked, !dialog.draft[dialog.picked].shown)
                     delegate: Rectangle {
                         id: row
                         required property var modelData
@@ -106,7 +112,9 @@ PDialog {
                             Text {
                                 // Where the shortcut lands: the nth shown one.
                                 readonly property int slot: row.modelData.shown ? dialog.draft.slice(0, row.index + 1).filter(w => w.shown).length : 0
-                                text: slot > 0 && slot <= 9 ? "Alt+Shift+" + slot : ""
+                                // The command's own key, as the keymap has it now (native text,
+                // rebinding followed).
+                text: slot > 0 && slot <= 9 ? Ui.keyText("workspace.slot" + slot) : ""
                                 color: Style.textDim
                                 font.pixelSize: Style.small
                             }

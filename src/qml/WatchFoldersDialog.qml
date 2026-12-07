@@ -12,6 +12,7 @@ PDialog {
     function openNow() { open() }
     function addFolder() {
         win.chooseFolder(qsTr("Folder to watch"), (folder) => {
+            const exportDialog = win.exportDlg()
             const name = exportDialog.presetName !== "" ? exportDialog.presetName : exporter.presets.find(p => p.id === exportDialog.presetId)?.label || ""
             if (!watchFolders.add(folder, exportDialog.presetId, exportDialog.settings(), name))
                 toast.show(qsTr("%1 is watched already, or isn't a folder.").arg(folder))
@@ -60,7 +61,7 @@ PDialog {
                         id: buttons
                         anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
                         spacing: 4
-                        PButton { text: qsTr("Use Export Preset"); onClicked: watchFolders.setPreset(modelData.folder, exportDialog.presetId, exportDialog.settings(), exportDialog.presetName) }
+                        PButton { text: qsTr("Use Export Preset"); onClicked: { const d = win.exportDlg(); watchFolders.setPreset(modelData.folder, d.presetId, d.settings(), d.presetName) } }
                         PButton { text: qsTr("Encode Existing"); onClicked: { const n = watchFolders.encodeExisting(modelData.folder); toast.show(n > 0 ? qsTr("%1 files to encode").arg(n) : qsTr("Nothing new to encode")) } }
                         IconButton { icon: "close"; iconSize: 8; tip: qsTr("Stop Watching"); onClicked: watchFolders.remove(modelData.folder) }
                     }
@@ -90,7 +91,8 @@ PDialog {
             PButton { objectName: "watchFolderAdd"; text: qsTr("Add Folder…"); onClicked: dialog.addFolder() }
             PButton { text: qsTr("Check Now"); onClicked: watchFolders.rescan() }
             Item { Layout.fillWidth: true }
-            PButton { text: qsTr("Close"); onClicked: dialog.close() }
         }
     }
+    // In the footer, as every dialog's, and the default (Enter closes it).
+    buttons: [ PButton { text: qsTr("Close"); primary: true; onClicked: dialog.close() } ]
 }

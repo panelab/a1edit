@@ -1,5 +1,6 @@
 #include "compoundfile.h"
 
+#include <QSet>
 #include <QtEndian>
 
 #include <algorithm>
@@ -268,14 +269,20 @@ bool CompoundReader::open(const QByteArray &bytes)
         return false;
     m_sector = 1 << shift;
     m_miniCutoff = get32(56);
-    const quint32 fatSectors = get32(44);
+    // No more FAT sectors than the file has sectors (a crafted header's
+    // count, with a DIFAT pointing at itself, allocated gigabytes).
+    const quint32 fatSectors = quint32(std::min<qint64>(get32(44), m_bytes.size() / qMax(1, m_sector)));
     // The FAT's sectors: 109 in the header, then DIFAT sectors.
     QVector<quint32> fatIds;
     for (int i = 0; i < 109 && quint32(fatIds.size()) < fatSectors; ++i)
         fatIds.append(get32(76 + i * 4));
     const int perSector = m_sector / 4;
     quint32 difat = get32(68);
+    QSet<quint32> seenDifat; // a loop in the DIFAT chain ends it
     for (int guard = 0; difat < 0xFFFFFFF0 && quint32(fatIds.size()) < fatSectors && guard < 1 << 20; ++guard) {
+        if (seenDifat.contains(difat))
+            break;
+        seenDifat.insert(difat);
         const qint64 base = (qint64(difat) + 1) * m_sector;
         if (base + m_sector > m_bytes.size())
             break;

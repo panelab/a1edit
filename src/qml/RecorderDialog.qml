@@ -246,7 +246,20 @@ PDialog {
     }
 
     buttons: [
-        PButton { text: dialog.busy ? qsTr("Cancel") : qsTr("Close"); onClicked: { if (dialog.busy) screenRecorder.cancel(); else dialog.close() } },
+        // Cancel during a take throws the recording away: asked first.
+        PButton {
+            text: dialog.busy ? qsTr("Cancel") : qsTr("Close")
+            onClicked: {
+                if (!dialog.busy) {
+                    dialog.close()
+                } else if (dialog.phase === "recording" || dialog.phase === "paused") {
+                    confirm.ask(qsTr("Discard the recording?"), qsTr("What has been recorded so far will be deleted."),
+                                qsTr("Discard"), () => screenRecorder.cancel())
+                } else {
+                    screenRecorder.cancel()
+                }
+            }
+        },
         PButton {
             visible: dialog.phase === "recording" || dialog.phase === "paused"
             text: dialog.phase === "paused" ? qsTr("Resume") : qsTr("Pause")
@@ -269,5 +282,6 @@ PDialog {
             dialog.close()
         }
         function onFailed(message) { Ui.toast(message) }
+        function onWarning(message) { Ui.toast(message) }
     }
 }

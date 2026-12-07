@@ -52,6 +52,9 @@ constexpr int PreserveRgb = 99;
 // The log encoding a file says it was shot in (its metadata, or the camera
 // XML some put inside), 0 for none. Read once per file and remembered.
 int logTransferFor(const QString &path);
+// What logTransferFor last answered for `path`, without touching the file
+// (no stat): -1 when it hasn't been asked yet. For the GUI thread.
+int cachedLogTransferFor(const QString &path);
 QString logTransferName(int transfer);
 // Source Settings > Color Space Override: what a file is taken to be,
 // whatever its metadata says: 0 Rec. 709, a LogTransfer, or -1 to go back
@@ -78,6 +81,14 @@ float inputToLinear(float decoded, int transfer);
 struct ColorLut {
     int size = 0;
     QImage image; // (size * size) x size, Format_RGBA8888
+    // A number no other table ever gets, for cache keys (an address can be
+    // reused once a table is freed, and a stale bake would come back).
+    quint64 serial = nextSerial();
+    static quint64 nextSerial()
+    {
+        static std::atomic<quint64> counter{0};
+        return ++counter;
+    }
 
     bool isNull() const { return size < 2 || image.isNull(); }
     void apply(float &r, float &g, float &b) const;

@@ -46,9 +46,9 @@ Rectangle {
                 id: badge
                 anchors.centerIn: parent
                 text: chip.count
-                color: "white"
+                color: Style.accentText
                 font.family: Style.font
-                font.pixelSize: 9
+                font.pixelSize: Math.max(8, Style.small - 2)
                 font.bold: true
             }
         }

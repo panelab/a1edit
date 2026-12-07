@@ -9,7 +9,8 @@ import QtQuick.Layouts
 // List view columns, saved with the project.
 Item {
     id: panel
-    readonly property string path: Ui.selectedMedia !== "" && !Ui.selectedMedia.startsWith("sequence://") ? Ui.selectedMedia : ""
+    // A subclip shows its media's file (mediaPool.get gave {} for its key).
+    readonly property string path: Ui.mediaPathOf(Ui.selectedMedia)
     readonly property string key: Ui.selectedMedia
     readonly property var sequence: {
         if (!key.startsWith("sequence://"))
@@ -22,7 +23,9 @@ Item {
     readonly property var values: (projectPanel.metadata || ({}))[key] || ({})
     readonly property bool shown: media !== null || sequence !== null
     readonly property var media: { mediaPool.revision; return path !== "" ? mediaPool.get(path) : null }
-    readonly property var file: { mediaPool.revision; return path !== "" ? prefs.fileDetails(path) : ({}) }
+    // The disk is asked when the file shown changes or goes on/offline, not
+    // on every probe of any file in the project (mediaPool.revision).
+    readonly property var file: { mediaPool.offlineRevision; return path !== "" && visible ? prefs.fileDetails(path) : ({}) }
     function size(bytes) {
         if (!bytes) return ""
         const units = ["B", "KB", "MB", "GB", "TB"]
@@ -45,10 +48,11 @@ Item {
     ].concat(extraRows) : []
     // Preferences > Media: the XMP sidecar (with metadata linking), iXML
     // channel names and Content Credentials, when they're turned on.
-    readonly property var xmp: { mediaPool.revision; mediaMeta.revision; return path !== "" && prefs.mediaXmpLinking ? mediaMeta.xmp(path) : ({}) }
-    readonly property var channelNames: { mediaMeta.revision; return path !== "" && prefs.mediaShowIxml ? mediaMeta.channelNames(path) : [] }
+    readonly property var xmp: { mediaMeta.revision; return path !== "" && visible && prefs.mediaXmpLinking ? mediaMeta.xmp(path) : ({}) }
+    readonly property var channelNames: { mediaMeta.revision; mediaMeta.readsRevision; return path !== "" && prefs.mediaShowIxml ? mediaMeta.channelNames(path) : [] }
     readonly property var credentials: { mediaMeta.revision; return path !== "" && prefs.mediaContentCredentials ? mediaMeta.credentials(path) : ({}) }
     readonly property var extraRows: {
+        mediaMeta.readsRevision // the log profile and channel names arrive from workers
         const rows = []
         if (xmp.sidecar)
             rows.push([qsTr("XMP"), [[qsTr("Title"), xmp.title], [qsTr("Description"), xmp.description], [qsTr("Log Comment"), xmp.logComment],

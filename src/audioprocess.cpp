@@ -11,6 +11,7 @@
 #include <complex>
 #include <random>
 #include <cstring>
+#include <utility>
 
 namespace audioprocess {
 
@@ -147,30 +148,10 @@ std::vector<double> windowLevels(const Buffer &b, int rate, int64_t &window)
 
 Stats stats(const Buffer &b, int rate)
 {
-    Stats s;
-    const int64_t n = frames(b);
-    if (n == 0)
-        return s;
-    double peak = 0, sum = 0, dl = 0, dr = 0;
-    for (int64_t i = 0; i < n; ++i) {
-        const float l = b[size_t(i) * 2], r = b[size_t(i) * 2 + 1];
-        peak = std::max({peak, double(std::abs(l)), double(std::abs(r))});
-        sum += double(l) * l + double(r) * r;
-        dl += l;
-        dr += r;
-        s.clipped += (std::abs(l) >= 0.99999f) + (std::abs(r) >= 0.99999f);
-    }
-    s.peakDb = dsp::gainToDb(peak);
-    s.rmsDb = dsp::gainToDb(std::sqrt(sum / double(n * 2)));
-    s.dcLeft = dl / double(n);
-    s.dcRight = dr / double(n);
-    dsp::LoudnessMeter meter;
-    meter.setup(rate);
-    meter.run(b.data(), int(std::min<int64_t>(n, INT32_MAX)));
-    s.lufs = meter.integrated();
-    s.truePeakDb = meter.truePeakDb();
-    s.lra = meter.range();
-    return s;
+    StatsMeter meter(rate);
+    for (int64_t at = 0, n = frames(b); at < n; at += BlockFrames)
+        meter.add(b.data() + size_t(at) * 2, int(std::min<int64_t>(BlockFrames, n - at)));
+    return meter.result();
 }
 
 double contrastDb(const Buffer &foreground, const Buffer &background)
@@ -180,17 +161,8 @@ double contrastDb(const Buffer &foreground, const Buffer &background)
 
 void removeDc(Buffer &b)
 {
-    const int64_t n = frames(b);
-    if (n == 0)
-        return;
-    for (int c = 0; c < 2; ++c) {
-        double sum = 0;
-        for (int64_t i = 0; i < n; ++i)
-            sum += b[size_t(i) * 2 + size_t(c)];
-        const float mean = float(sum / double(n));
-        for (int64_t i = 0; i < n; ++i)
-            b[size_t(i) * 2 + size_t(c)] -= mean;
-    }
+    BlockProcess p = BlockProcess::removeDc();
+    runBlocks(p, b);
 }
 
 double removeWowFlutter(Buffer &b, int rate, double amount)
@@ -320,48 +292,20 @@ double removeWowFlutter(Buffer &b, int rate, double amount)
 
 void normalize(Buffer &b, double peakDb, bool removeDcOffset, bool independent)
 {
-    if (removeDcOffset)
-        removeDc(b);
-    const double target = dsp::dbToGain(peakDb);
-    float peak[2] = {0, 0};
-    for (size_t i = 0; i < b.size(); ++i)
-        peak[i % 2] = std::max(peak[i % 2], std::abs(b[i]));
-    if (!independent)
-        peak[0] = peak[1] = std::max(peak[0], peak[1]);
-    for (int c = 0; c < 2; ++c) {
-        if (peak[c] <= 0)
-            continue;
-        const float g = float(target / peak[c]);
-        for (size_t i = size_t(c); i < b.size(); i += 2)
-            b[i] *= g;
-    }
+    BlockProcess p = BlockProcess::normalize(peakDb, removeDcOffset, independent);
+    runBlocks(p, b);
 }
 
 bool normalizeLoudness(Buffer &b, int rate, double target, bool rms)
 {
-    double now;
-    if (rms) {
-        const double level = rmsOf(b);
-        if (level <= 1e-9)
-            return false;
-        now = dsp::gainToDb(level);
-    } else {
-        dsp::LoudnessMeter meter;
-        meter.setup(rate);
-        meter.run(b.data(), int(frames(b)));
-        now = meter.integrated();
-        if (now <= -69.9)
-            return false;
-    }
-    amplify(b, target - now);
-    return true;
+    BlockProcess p = BlockProcess::loudness(rate, target, rms);
+    return runBlocks(p, b);
 }
 
 void amplify(Buffer &b, double db)
 {
-    const float g = float(dsp::dbToGain(db));
-    for (float &v : b)
-        v *= g;
+    BlockProcess p = BlockProcess::amplify(db);
+    runBlocks(p, b);
 }
 
 // ---- Editing ----
@@ -377,6 +321,27 @@ void reverse(Buffer &b)
 
 namespace {
 
+// A Hann window of n points, made once per size (the analyses below worked
+// out the cosine for every sample of every frame).
+const std::vector<double> &hannTable(int n, bool centred)
+{
+    thread_local std::vector<double> table;
+    thread_local int size = 0;
+    thread_local bool half = false;
+    if (size != n || half != centred) {
+        table.resize(size_t(n));
+        for (int k = 0; k < n; ++k)
+            table[size_t(k)] = 0.5 - 0.5 * std::cos(2 * M_PI * (k + (centred ? 0.5 : 0.0)) / n);
+        size = n;
+        half = centred;
+    }
+    return table;
+}
+
+} // namespace
+
+namespace {
+
 // Average power per bin (size/2 + 1) of a stereo buffer's mid, over frames
 // louder than -60 dBFS RMS (Hann, half overlap); empty when none are.
 std::vector<double> averageSpectrum(const Buffer &b, int size)
@@ -387,12 +352,13 @@ std::vector<double> averageSpectrum(const Buffer &b, int size)
     std::vector<std::complex<float>> data(static_cast<size_t>(size));
     std::vector<double> power(size_t(size / 2 + 1), 0.0);
     int used = 0;
+    const std::vector<double> &hann = hannTable(size, true);
     for (int64_t at = 0; at + size <= n; at += size / 2) {
         double energy = 0;
         for (int i = 0; i < size; ++i) {
             const float m = 0.5f * (b[size_t(at + i) * 2] + b[size_t(at + i) * 2 + 1]);
             energy += double(m) * m;
-            data[size_t(i)] = {m * float(0.5 - 0.5 * std::cos(2 * M_PI * (i + 0.5) / size)), 0.0f};
+            data[size_t(i)] = {m * float(hann[size_t(i)]), 0.0f};
         }
         if (energy / size < 1e-6) // under -60 dBFS RMS: silence, not tone
             continue;
@@ -887,53 +853,20 @@ double fadeGain(Curve curve, double x)
 
 void fade(Buffer &b, int64_t from, int64_t to, bool in, Curve curve)
 {
-    from = std::clamp<int64_t>(from, 0, frames(b));
-    to = std::clamp<int64_t>(to, from, frames(b));
-    const double length = double(std::max<int64_t>(1, to - from));
-    for (int64_t i = from; i < to; ++i) {
-        const double x = double(i - from) / length;
-        const float g = float(fadeGain(curve, in ? x : 1 - x));
-        b[size_t(i) * 2] *= g;
-        b[size_t(i) * 2 + 1] *= g;
-    }
-    if (!in) // after a fade out comes silence
-        for (int64_t i = to; i < frames(b); ++i)
-            b[size_t(i) * 2] = b[size_t(i) * 2 + 1] = 0;
+    BlockProcess p = BlockProcess::fade(from, to, in, curve);
+    runBlocks(p, b);
 }
 
 void adjustableFade(Buffer &b, int64_t from, int64_t to, double startPercent, double endPercent, Curve curve)
 {
-    from = std::clamp<int64_t>(from, 0, frames(b));
-    to = std::clamp<int64_t>(to, from, frames(b));
-    const double a = startPercent / 100, e = endPercent / 100, length = double(std::max<int64_t>(1, to - from));
-    for (int64_t i = from; i < to; ++i) {
-        const double x = double(i - from) / length;
-        // The curve shapes the move whichever way it goes.
-        const double shaped = a <= e ? fadeGain(curve, x) : 1 - fadeGain(curve, 1 - x);
-        const float g = float(a + (e - a) * shaped);
-        b[size_t(i) * 2] *= g;
-        b[size_t(i) * 2 + 1] *= g;
-    }
+    BlockProcess p = BlockProcess::adjustableFade(from, to, startPercent, endPercent, curve);
+    runBlocks(p, b);
 }
 
 void studioFadeOut(Buffer &b, int64_t from, int64_t to, int rate)
 {
-    from = std::clamp<int64_t>(from, 0, frames(b));
-    to = std::clamp<int64_t>(to, from, frames(b));
-    dsp::Biquad lp;
-    const double length = double(std::max<int64_t>(1, to - from));
-    for (int64_t i = from; i < to; ++i) {
-        const double x = double(i - from) / length;
-        if ((i - from) % 64 == 0) {
-            const double hz = std::min(20000.0, rate * 0.45) * std::pow(200.0 / 20000.0, x);
-            lp.design(dsp::LowPass, std::max(100.0, hz), 0, M_SQRT1_2, rate);
-        }
-        const float g = float(fadeGain(SCurve, 1 - x));
-        for (int c = 0; c < 2; ++c)
-            b[size_t(i) * 2 + size_t(c)] = lp.run(b[size_t(i) * 2 + size_t(c)], c) * g;
-    }
-    for (int64_t i = to; i < frames(b); ++i)
-        b[size_t(i) * 2] = b[size_t(i) * 2 + 1] = 0;
+    BlockProcess p = BlockProcess::studioFadeOut(from, to, rate);
+    runBlocks(p, b);
 }
 
 void silence(Buffer &b, int64_t from, int64_t to)
@@ -1074,23 +1007,10 @@ QVector<Span> findSounds(const Buffer &b, int rate, double thresholdDb, double m
 
 QVector<Span> findSilences(const Buffer &b, int rate, double thresholdDb, double minDuration)
 {
-    int64_t window = 1;
-    const std::vector<double> levels = windowLevels(b, rate, window);
-    QVector<Span> out;
-    for (size_t w = 0; w < levels.size();) {
-        if (levels[w] >= thresholdDb) {
-            ++w;
-            continue;
-        }
-        size_t e = w;
-        while (e < levels.size() && levels[e] < thresholdDb)
-            ++e;
-        const Span s{int64_t(w) * window, std::min(frames(b), int64_t(e) * window)};
-        if (double(s.to - s.from) >= minDuration * rate)
-            out.append(s);
-        w = e;
-    }
-    return out;
+    SilenceFinder finder(rate, thresholdDb, minDuration);
+    for (int64_t at = 0, n = frames(b); at < n; at += BlockFrames)
+        finder.add(b.data() + size_t(at) * 2, int(std::min<int64_t>(BlockFrames, n - at)));
+    return finder.finish();
 }
 
 Buffer truncateSilence(const Buffer &b, int rate, double thresholdDb, double minDuration, int mode, double truncateTo,
@@ -1152,51 +1072,24 @@ QVector<int64_t> findBeats(const Buffer &b, int rate, double thresholdPercent)
 
 double spectralCentroid(const Buffer &b, int rate)
 {
-    const int n = 4096;
-    dsp::Fft fft;
-    fft.setup(n);
-    std::vector<std::complex<float>> frame(static_cast<size_t>(n));
-    double weighted = 0, total = 0;
-    for (int64_t at = 0; at + n <= frames(b); at += n) {
-        for (int k = 0; k < n; ++k) {
-            const double w = 0.5 - 0.5 * std::cos(2 * M_PI * k / n);
-            frame[size_t(k)] = {float(0.5 * (b[size_t(at + k) * 2] + b[size_t(at + k) * 2 + 1]) * w), 0.0f};
-        }
-        fft.forward(frame.data());
-        for (int k = 1; k <= n / 2; ++k) {
-            const double p = std::norm(frame[size_t(k)]);
-            weighted += p * k * double(rate) / n;
-            total += p;
-        }
-    }
-    return total > 1e-12 ? weighted / total : 0.0;
+    CentroidMeter meter(rate);
+    for (int64_t at = 0, n = frames(b); at < n; at += BlockFrames)
+        meter.add(b.data() + size_t(at) * 2, int(std::min<int64_t>(BlockFrames, n - at)));
+    return meter.result();
 }
 
 double estimateBpm(const Buffer &b, int rate)
 {
-    const int n = 1024, hop = 512;
-    if (frames(b) < int64_t(rate) * 3)
-        return 0; // too short to hear a tempo
-    dsp::Fft fft;
-    fft.setup(n);
-    std::vector<std::complex<float>> frame(static_cast<size_t>(n));
-    std::vector<float> last(static_cast<size_t>(n / 2 + 1), 0.0f);
-    std::vector<double> flux;
-    for (int64_t at = 0; at + n <= frames(b); at += hop) {
-        for (int k = 0; k < n; ++k) {
-            const double w = 0.5 - 0.5 * std::cos(2 * M_PI * k / n);
-            frame[size_t(k)] = {float(0.5 * (b[size_t(at + k) * 2] + b[size_t(at + k) * 2 + 1]) * w), 0.0f};
-        }
-        fft.forward(frame.data());
-        double f = 0;
-        for (int k = 1; k <= n / 2; ++k) {
-            // Log magnitude, so quiet and loud passages count alike.
-            const float m = float(std::log1p(1000 * std::abs(frame[size_t(k)])));
-            f += std::max(0.0f, m - last[size_t(k)]);
-            last[size_t(k)] = m;
-        }
-        flux.push_back(at == 0 ? 0.0 : f); // the very start is no onset
-    }
+    TempoMeter meter(rate);
+    for (int64_t at = 0, n = frames(b); at < n; at += BlockFrames)
+        meter.add(b.data() + size_t(at) * 2, int(std::min<int64_t>(BlockFrames, n - at)));
+    return meter.result();
+}
+
+namespace {
+// The tempo from the spectral flux, one value per `hop` frames.
+double bpmFromFlux(const std::vector<double> &flux, int rate, int hop)
+{
     // Take the slow trend off so only the pulses remain.
     std::vector<double> novelty(flux.size());
     const int span = 8;
@@ -1251,6 +1144,7 @@ double estimateBpm(const Buffer &b, int rate)
     const double denom = a - 2 * c0 + d;
     const double shift = std::abs(denom) > 1e-12 ? std::clamp(0.5 * (a - d) / denom, -0.5, 0.5) : 0.0;
     return 60 * perSecond / (best + shift);
+}
 }
 
 int64_t quietest(const Buffer &b, int rate, double seconds)
@@ -1426,6 +1320,9 @@ Buffer paulstretch(const Buffer &b, int rate, double factor, double resolution)
     while (size < resolution * rate && size < (1 << 20))
         size *= 2;
     const int64_t in = frames(b);
+    // The result is held in memory: at most an hour (a minute stretched
+    // 10000 times asked for 3e10 floats and aborted the app).
+    factor = std::min(factor, std::max(1.0, 3600.0 * rate / double(std::max<int64_t>(1, in))));
     const int hopOut = size / 4;
     const double hopIn = hopOut / factor;
     const int bins = size / 2;
@@ -1490,8 +1387,12 @@ double waveAt(Wave wave, double phase, double hz, int rate)
     case TriangleNoAlias: return 0; // made by the PolyBLEP oscillator
     case SquareNoAlias: {
         // The odd harmonics up to Nyquist (Audacity's "Square, no alias").
+        // Silence at or below 0 Hz (a chirp from 0, say): the loop never
+        // ended there. At most 4096 harmonics.
+        if (!(hz > 0))
+            return 0;
         double v = 0;
-        for (int h = 1; h * hz < rate / 2.0; h += 2)
+        for (int h = 1; h * hz < rate / 2.0 && h < 8192; h += 2)
             v += std::sin(2 * M_PI * phase * h) / h;
         return v * 4 / M_PI;
     }
@@ -1782,9 +1683,10 @@ Buffer roomTone(const Buffer &source, int rate, int64_t count, bool matchLevel, 
                 if (matchLevel)
                     rms[c] = std::sqrt(sum / double(second));
                 int frames = 0;
+                const std::vector<double> &hann = hannTable(int(n), false);
                 for (int64_t at = best; at + n <= best + second; at += half, ++frames) {
                     for (int k = 0; k < n; ++k) {
-                        const double w = 0.5 - 0.5 * std::cos(2 * M_PI * k / n);
+                        const double w = hann[size_t(k)];
                         frame[size_t(k)] = {float(source[size_t(at + k) * 2 + size_t(c)] * w), 0.0f};
                     }
                     fft.forward(frame.data());
@@ -1861,15 +1763,420 @@ Buffer countdown(int rate, double seconds, int beeps, double fps, double hz, dou
 
 bool writeWav(const QString &path, const Buffer &b, int rate)
 {
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
+    WavWriter out(path, rate, frames(b));
+    for (int64_t at = 0, n = frames(b); at < n; at += BlockFrames)
+        if (!out.write(b.data() + size_t(at) * 2, int(std::min<int64_t>(BlockFrames, n - at))))
+            return false;
+    return out.commit();
+}
+
+
+// ---- Streaming ----
+
+StatsMeter::StatsMeter(int rate)
+{
+    m_meter.setup(rate);
+}
+
+void StatsMeter::add(const float *b, int n)
+{
+    for (int i = 0; i < n; ++i) {
+        const float l = b[size_t(i) * 2], r = b[size_t(i) * 2 + 1];
+        m_peak = std::max({m_peak, double(std::abs(l)), double(std::abs(r))});
+        m_sum += double(l) * l + double(r) * r;
+        m_dc[0] += l;
+        m_dc[1] += r;
+        m_clipped += (std::abs(l) >= 0.99999f) + (std::abs(r) >= 0.99999f);
+    }
+    m_frames += n;
+    m_meter.run(b, n);
+}
+
+Stats StatsMeter::result() const
+{
+    Stats s;
+    if (m_frames == 0)
+        return s;
+    s.clipped = m_clipped;
+    s.peakDb = dsp::gainToDb(m_peak);
+    s.rmsDb = dsp::gainToDb(std::sqrt(m_sum / double(m_frames * 2)));
+    s.dcLeft = m_dc[0] / double(m_frames);
+    s.dcRight = m_dc[1] / double(m_frames);
+    s.lufs = m_meter.integrated();
+    s.truePeakDb = m_meter.truePeakDb();
+    s.lra = m_meter.range();
+    return s;
+}
+
+void MidFrames::add(const float *b, int n, const std::function<void(const float *, int64_t)> &frame)
+{
+    m_pending.reserve(size_t(m_size) + size_t(BlockFrames));
+    for (int i = 0; i < n; ++i) {
+        m_pending.push_back(b[size_t(i) * 2] + b[size_t(i) * 2 + 1]);
+        if (int(m_pending.size()) == m_size) {
+            frame(m_pending.data(), m_start);
+            m_pending.erase(m_pending.begin(), m_pending.begin() + std::min(m_hop, m_size));
+            m_start += m_hop;
+        }
+    }
+}
+
+CentroidMeter::CentroidMeter(int rate)
+    : m_rate(rate), m_frames(4096, 4096), m_frame(4096)
+{
+    m_fft.setup(4096);
+}
+
+void CentroidMeter::add(const float *samples, int frames)
+{
+    const int n = 4096;
+    const std::vector<double> &hann = hannTable(n, false);
+    m_frames.add(samples, frames, [&](const float *mid, int64_t) {
+        for (int k = 0; k < n; ++k)
+            m_frame[size_t(k)] = {float(0.5 * mid[k] * hann[size_t(k)]), 0.0f};
+        m_fft.forward(m_frame.data());
+        for (int k = 1; k <= n / 2; ++k) {
+            const double p = std::norm(m_frame[size_t(k)]);
+            m_weighted += p * k * double(m_rate) / n;
+            m_total += p;
+        }
+    });
+}
+
+TempoMeter::TempoMeter(int rate)
+    : m_rate(rate), m_frames(1024, 512), m_frame(1024), m_last(1024 / 2 + 1, 0.0f)
+{
+    m_fft.setup(1024);
+}
+
+void TempoMeter::add(const float *samples, int frames)
+{
+    const int n = 1024;
+    const std::vector<double> &hann = hannTable(n, false);
+    m_count += frames;
+    m_frames.add(samples, frames, [&](const float *mid, int64_t at) {
+        for (int k = 0; k < n; ++k)
+            m_frame[size_t(k)] = {float(0.5 * mid[k] * hann[size_t(k)]), 0.0f};
+        m_fft.forward(m_frame.data());
+        double f = 0;
+        for (int k = 1; k <= n / 2; ++k) {
+            // Log magnitude, so quiet and loud passages count alike.
+            const float m = float(std::log1p(1000 * std::abs(m_frame[size_t(k)])));
+            f += std::max(0.0f, m - m_last[size_t(k)]);
+            m_last[size_t(k)] = m;
+        }
+        m_flux.push_back(at == 0 ? 0.0 : f); // the very start is no onset
+    });
+}
+
+double TempoMeter::result() const
+{
+    if (m_count < int64_t(m_rate) * 3)
+        return 0; // too short to hear a tempo
+    return bpmFromFlux(m_flux, m_rate, 512);
+}
+
+SilenceFinder::SilenceFinder(int rate, double thresholdDb, double minDuration)
+    : m_rate(rate), m_threshold(thresholdDb), m_minDuration(minDuration), m_window(std::max<int64_t>(1, rate / 100))
+{
+}
+
+void SilenceFinder::add(const float *b, int n)
+{
+    for (int i = 0; i < n; ++i) {
+        m_l += double(b[size_t(i) * 2]) * b[size_t(i) * 2];
+        m_r += double(b[size_t(i) * 2 + 1]) * b[size_t(i) * 2 + 1];
+        ++m_frames;
+        if (++m_inWindow == m_window)
+            window();
+    }
+}
+
+void SilenceFinder::window()
+{
+    // RMS level in dB over 10 ms (the louder channel).
+    const double level = 10 * std::log10(std::max(std::max(m_l, m_r) / double(std::max<int64_t>(1, m_inWindow)), 1e-20));
+    if (level < m_threshold) {
+        if (m_runStart < 0)
+            m_runStart = m_windows;
+    } else {
+        close(m_windows);
+    }
+    ++m_windows;
+    m_l = m_r = 0;
+    m_inWindow = 0;
+}
+
+void SilenceFinder::close(int64_t end)
+{
+    if (m_runStart < 0)
+        return;
+    const Span s{m_runStart * m_window, std::min(m_frames, end * m_window)};
+    if (double(s.to - s.from) >= m_minDuration * m_rate)
+        m_out.append(s);
+    m_runStart = -1;
+}
+
+QVector<Span> SilenceFinder::finish()
+{
+    if (m_inWindow > 0)
+        window();
+    close(m_windows);
+    return std::exchange(m_out, {});
+}
+
+BlockProcess BlockProcess::normalize(double peakDb, bool removeDcOffset, bool independent)
+{
+    BlockProcess p(Normalize);
+    p.m_db = peakDb;
+    p.m_removeDc = removeDcOffset;
+    p.m_independent = independent;
+    return p;
+}
+
+BlockProcess BlockProcess::loudness(int rate, double target, bool rms)
+{
+    BlockProcess p(rms ? Rms : Loudness);
+    p.m_db = target;
+    p.m_rate = rate;
+    p.m_meter.setup(rate);
+    return p;
+}
+
+BlockProcess BlockProcess::amplify(double db)
+{
+    BlockProcess p(Amplify);
+    p.m_db = db;
+    return p;
+}
+
+BlockProcess BlockProcess::removeDc()
+{
+    BlockProcess p(RemoveDc);
+    p.m_removeDc = true;
+    return p;
+}
+
+BlockProcess BlockProcess::fade(int64_t from, int64_t to, bool in, Curve curve)
+{
+    BlockProcess p(Fade);
+    p.m_from = from;
+    p.m_to = to;
+    p.m_in = in;
+    p.m_curve = curve;
+    return p;
+}
+
+BlockProcess BlockProcess::adjustableFade(int64_t from, int64_t to, double startPercent, double endPercent, Curve curve)
+{
+    BlockProcess p(AdjustableFade);
+    p.m_from = from;
+    p.m_to = to;
+    p.m_a = startPercent / 100;
+    p.m_e = endPercent / 100;
+    p.m_curve = curve;
+    return p;
+}
+
+BlockProcess BlockProcess::studioFadeOut(int64_t from, int64_t to, int rate)
+{
+    BlockProcess p(StudioFade);
+    p.m_from = from;
+    p.m_to = to;
+    p.m_rate = rate;
+    return p;
+}
+
+BlockProcess BlockProcess::silence(int64_t from, int64_t to)
+{
+    BlockProcess p(Silence);
+    p.m_from = from;
+    p.m_to = to;
+    return p;
+}
+
+BlockProcess BlockProcess::mono()
+{
+    return BlockProcess(Mono);
+}
+
+bool BlockProcess::needsAnalysis() const
+{
+    return m_kind == Normalize || m_kind == Loudness || m_kind == Rms || m_kind == RemoveDc;
+}
+
+void BlockProcess::analyse(const float *b, int n)
+{
+    m_count += n;
+    switch (m_kind) {
+    case Loudness:
+        m_meter.run(b, n);
+        break;
+    case Rms:
+        for (int i = 0; i < n * 2; ++i)
+            m_sumSq += double(b[i]) * b[i];
+        break;
+    case Normalize:
+    case RemoveDc:
+        for (int i = 0; i < n; ++i)
+            for (int c = 0; c < 2; ++c) {
+                const float v = b[size_t(i) * 2 + size_t(c)];
+                m_sum[c] += v;
+                m_min[c] = std::min(m_min[c], v);
+                m_max[c] = std::max(m_max[c], v);
+                m_abs[c] = std::max(m_abs[c], std::abs(v));
+            }
+        break;
+    default:
+        break;
+    }
+}
+
+bool BlockProcess::prepare(int64_t total)
+{
+    m_at = 0;
+    m_from = std::clamp<int64_t>(m_from, 0, total);
+    m_to = std::clamp<int64_t>(m_to, m_from, total);
+    if (m_removeDc && m_count > 0)
+        for (int c = 0; c < 2; ++c)
+            m_mean[c] = float(m_sum[c] / double(m_count));
+    switch (m_kind) {
+    case Normalize: {
+        // The peak after the offset comes off: rounding is monotonic, so it
+        // is at the lowest or highest sample, exactly as one pass would find.
+        float peak[2];
+        for (int c = 0; c < 2; ++c) {
+            peak[c] = m_count == 0 ? 0.0f : m_removeDc ? std::max({0.0f, m_max[c] - m_mean[c], m_mean[c] - m_min[c]}) : m_abs[c];
+        }
+        if (!m_independent)
+            peak[0] = peak[1] = std::max(peak[0], peak[1]);
+        const double target = dsp::dbToGain(m_db);
+        for (int c = 0; c < 2; ++c) {
+            m_scale[c] = peak[c] > 0;
+            m_gain[c] = m_scale[c] ? float(target / peak[c]) : 1.0f;
+        }
+        return true;
+    }
+    case Rms: {
+        const double level = m_count > 0 ? std::sqrt(m_sumSq / double(m_count * 2)) : 0.0;
+        if (level <= 1e-9)
+            return false;
+        m_gain[0] = m_gain[1] = float(dsp::dbToGain(m_db - dsp::gainToDb(level)));
+        m_scale[0] = m_scale[1] = true;
+        return true;
+    }
+    case Loudness: {
+        const double now = m_meter.integrated();
+        if (now <= -69.9)
+            return false;
+        m_gain[0] = m_gain[1] = float(dsp::dbToGain(m_db - now));
+        m_scale[0] = m_scale[1] = true;
+        return true;
+    }
+    case Amplify:
+        m_gain[0] = m_gain[1] = float(dsp::dbToGain(m_db));
+        m_scale[0] = m_scale[1] = true;
+        return true;
+    default:
+        return true;
+    }
+}
+
+void BlockProcess::apply(float *b, int n)
+{
+    const int64_t at = m_at;
+    m_at += n;
+    switch (m_kind) {
+    case Normalize:
+    case Loudness:
+    case Rms:
+    case Amplify:
+    case RemoveDc:
+        for (int i = 0; i < n; ++i)
+            for (int c = 0; c < 2; ++c) {
+                float &v = b[size_t(i) * 2 + size_t(c)];
+                if (m_removeDc)
+                    v -= m_mean[c];
+                if (m_scale[c])
+                    v *= m_gain[c];
+            }
+        return;
+    case Fade:
+    case AdjustableFade:
+    case StudioFade: {
+        const double length = double(std::max<int64_t>(1, m_to - m_from));
+        for (int i = 0; i < n; ++i) {
+            const int64_t f = at + i;
+            float *v = b + size_t(i) * 2;
+            if (f < m_from)
+                continue;
+            if (f >= m_to) {
+                if (m_kind == StudioFade || (m_kind == Fade && !m_in)) // after a fade out comes silence
+                    v[0] = v[1] = 0;
+                continue;
+            }
+            const double x = double(f - m_from) / length;
+            if (m_kind == Fade) {
+                const float g = float(fadeGain(m_curve, m_in ? x : 1 - x));
+                v[0] *= g;
+                v[1] *= g;
+            } else if (m_kind == AdjustableFade) {
+                // The curve shapes the move whichever way it goes.
+                const double shaped = m_a <= m_e ? fadeGain(m_curve, x) : 1 - fadeGain(m_curve, 1 - x);
+                const float g = float(m_a + (m_e - m_a) * shaped);
+                v[0] *= g;
+                v[1] *= g;
+            } else {
+                if ((f - m_from) % 64 == 0) {
+                    const double hz = std::min(20000.0, m_rate * 0.45) * std::pow(200.0 / 20000.0, x);
+                    m_lp.design(dsp::LowPass, std::max(100.0, hz), 0, M_SQRT1_2, m_rate);
+                }
+                const float g = float(fadeGain(SCurve, 1 - x));
+                for (int c = 0; c < 2; ++c)
+                    v[c] = m_lp.run(v[c], c) * g;
+            }
+        }
+        return;
+    }
+    case Silence: {
+        const int64_t a = std::clamp<int64_t>(m_from - at, 0, n), e = std::clamp<int64_t>(m_to - at, 0, n);
+        if (e > a)
+            std::fill(b + size_t(a) * 2, b + size_t(e) * 2, 0.0f);
+        return;
+    }
+    case Mono:
+        for (int i = 0; i < n; ++i)
+            b[size_t(i) * 2] = b[size_t(i) * 2 + 1] = 0.5f * (b[size_t(i) * 2] + b[size_t(i) * 2 + 1]);
+        return;
+    }
+}
+
+bool runBlocks(BlockProcess &p, Buffer &b)
+{
+    const int64_t n = frames(b);
+    if (p.needsAnalysis())
+        for (int64_t at = 0; at < n; at += BlockFrames)
+            p.analyse(b.data() + size_t(at) * 2, int(std::min<int64_t>(BlockFrames, n - at)));
+    if (!p.prepare(n))
         return false;
-    const uint32_t dataBytes = uint32_t(b.size() * sizeof(float));
-    auto u32 = [&](uint32_t v) { file.write(reinterpret_cast<const char *>(&v), 4); };
-    auto u16 = [&](uint16_t v) { file.write(reinterpret_cast<const char *>(&v), 2); };
-    file.write("RIFF", 4);
+    for (int64_t at = 0; at < n; at += BlockFrames)
+        p.apply(b.data() + size_t(at) * 2, int(std::min<int64_t>(BlockFrames, n - at)));
+    return true;
+}
+
+WavWriter::WavWriter(const QString &path, int rate, int64_t frames)
+    : m_file(path), m_left(frames)
+{
+    // A RIFF data chunk holds under 4 GiB (about 3 hours of stereo float
+    // at 48 kHz): longer would wrap the size and truncate silently.
+    if (frames < 0 || uint64_t(frames) * 8 > uint64_t(UINT32_MAX) - 36 || !m_file.open(QIODevice::WriteOnly))
+        return;
+    const uint32_t dataBytes = uint32_t(frames * 8);
+    auto u32 = [&](uint32_t v) { m_file.write(reinterpret_cast<const char *>(&v), 4); };
+    auto u16 = [&](uint16_t v) { m_file.write(reinterpret_cast<const char *>(&v), 2); };
+    m_file.write("RIFF", 4);
     u32(36 + dataBytes);
-    file.write("WAVEfmt ", 8);
+    m_file.write("WAVEfmt ", 8);
     u32(16);
     u16(3); // IEEE float
     u16(2);
@@ -1877,10 +2184,30 @@ bool writeWav(const QString &path, const Buffer &b, int rate)
     u32(uint32_t(rate) * 8);
     u16(8);
     u16(32);
-    file.write("data", 4);
+    m_file.write("data", 4);
     u32(dataBytes);
-    file.write(reinterpret_cast<const char *>(b.data()), qint64(dataBytes));
-    return file.commit();
+    m_ok = true;
+}
+
+bool WavWriter::write(const float *samples, int frames)
+{
+    if (!m_ok || frames < 0 || frames > m_left)
+        return m_ok = false;
+    m_left -= frames;
+    const qint64 bytes = qint64(frames) * 8;
+    if (m_file.write(reinterpret_cast<const char *>(samples), bytes) != bytes)
+        m_ok = false;
+    return m_ok;
+}
+
+bool WavWriter::commit()
+{
+    if (!m_ok || m_left != 0) {
+        if (m_file.isOpen())
+            m_file.cancelWriting();
+        return false;
+    }
+    return m_file.commit();
 }
 
 }

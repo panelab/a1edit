@@ -68,10 +68,28 @@ Item {
             decimals: row.decimals
             step: (row.to - row.from) / 400
             onEdited: (v) => imageEditor.setAdjust(row.key, v)
+            // A drag is one undo step, saved once at the end.
+            onScrubStarted: imageEditor.beginGesture()
+            onScrubEnded: imageEditor.endGesture()
         }
+    }
+    // Letter keys pick the tools once the panel has the keyboard (they
+    // had no shortcuts): V, C, E, J, S, R, A, B, T, H; shown in each tip.
+    readonly property var toolKeys: ({ select: "V", crop: "C", erase: "E", heal: "J", clone: "S", redact: "R", arrow: "A", box: "B", text: "T", highlight: "H" })
+    Keys.onPressed: (event) => {
+        if (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier))
+            return
+        const letter = event.text.toUpperCase()
+        for (const name in toolKeys)
+            if (toolKeys[name] === letter) {
+                tool = name
+                event.accepted = true
+                return
+            }
     }
     component Tool: IconButton {
         property string name
+        shortcut: panel.toolKeys[name] || ""
         Layout.preferredWidth: 28
         Layout.preferredHeight: 28
         objectName: "imageTool_" + name
@@ -83,6 +101,7 @@ Item {
     Connections {
         target: imageEditor
         function onOpened() { exportPath.text = panel.defaultExportPath() }
+        function onExported(ok, path, status) { Ui.toast(status) }
     }
     function defaultExportPath() {
         const path = imageEditor.path
@@ -196,7 +215,11 @@ Item {
                     visible: panel.hasPicture
                     fillMode: Image.PreserveAspectFit
                     cache: false
-                    asynchronous: false
+                    // Off the GUI thread, at the size shown (a 24 MP result was
+                    // handed back and uploaded at full size on every change).
+                    asynchronous: true
+                    retainWhileLoading: true
+                    sourceSize: Qt.size(Math.max(1, width * Ui.devicePixelRatio), Math.max(1, height * Ui.devicePixelRatio))
                     source: panel.hasPicture ? "image://imageedit/" + imageEditor.revision : ""
                     // Where the picture sits inside the Image item.
                     readonly property rect frame: Qt.rect((width - paintedWidth) / 2, (height - paintedHeight) / 2, paintedWidth, paintedHeight)
@@ -232,7 +255,9 @@ Item {
                             if (w > 0.01 && h > 0.01)
                                 imageEditor.set("crop", [c[0] + x0 * c[2], c[1] + y0 * c[3], w * c[2], h * c[3]], qsTr("Crop"))
                         } else if (panel.tool === "text") {
-                            if (annotationText.text.trim() !== "")
+                            if (annotationText.text.trim() === "")
+                                Ui.toast(qsTr("Type the text first (in the Text field), then click where it goes."))
+                            else
                                 imageEditor.addAnnotation({ kind: "text", from: [start.x, start.y], to: [start.x, start.y], text: annotationText.text,
                                                             color: panel.annotationColor, size: 0.07 })
                         } else {
@@ -268,12 +293,19 @@ Item {
                         const f = fraction(mouse.x, mouse.y)
                         end = Qt.point(f.x, f.y)
                         if (painting)
-                            points = points.concat([f])
+                            points.push(f) // in place: concat copied the whole stroke on every move
                         stroke.requestPaint()
                     }
                     onReleased: {
                         if (dragging)
                             finish()
+                    }
+                    // The grab lost mid-drag (a toast, a popup, a window
+                    // switch): nothing is added, the preview goes.
+                    onCanceled: {
+                        points = []
+                        dragging = false
+                        stroke.requestPaint()
                     }
 
                     Canvas {
@@ -366,8 +398,8 @@ Item {
                     Heading { text: qsTr("Crop and Rotate") }
                     RowLayout {
                         spacing: 2
-                        IconButton { objectName: "imageRotateLeft"; icon: "undo"; tip: qsTr("Rotate 90° Counterclockwise"); onClicked: imageEditor.rotate(-1) }
-                        IconButton { objectName: "imageRotateRight"; icon: "redo"; tip: qsTr("Rotate 90° Clockwise"); onClicked: imageEditor.rotate(1) }
+                        IconButton { objectName: "imageRotateLeft"; icon: "rotateLeft"; tip: qsTr("Rotate 90° Counterclockwise"); onClicked: imageEditor.rotate(-1) }
+                        IconButton { objectName: "imageRotateRight"; icon: "rotateRight"; tip: qsTr("Rotate 90° Clockwise"); onClicked: imageEditor.rotate(1) }
                         PButton { objectName: "imageFlipH"; text: qsTr("Flip Horizontal"); compact: true; onClicked: imageEditor.flip(true) }
                         PButton { objectName: "imageFlipV"; text: qsTr("Flip Vertical"); compact: true; onClicked: imageEditor.flip(false) }
                     }
@@ -400,6 +432,8 @@ Item {
                             value: panel.recipe.straighten || 0
                             from: -45; to: 45; step: 0.1; suffix: "°"
                             onEdited: (v) => imageEditor.set("straighten", Math.abs(v) < 0.05 ? null : v, qsTr("Straighten"))
+                            onScrubStarted: imageEditor.beginGesture()
+                            onScrubEnded: imageEditor.endGesture()
                         }
                     }
 
@@ -443,6 +477,8 @@ Item {
                             value: imageEditor.resultSize.width
                             from: 1; to: 16384; decimals: 0; suffix: " px"
                             onEdited: (v) => imageEditor.set("resize", [Math.round(v), 0], qsTr("Resize"))
+                            onScrubStarted: imageEditor.beginGesture()
+                            onScrubEnded: imageEditor.endGesture()
                         }
                         Text { text: "x"; color: Style.textDim; font.pixelSize: Style.small }
                         HotNumber {
@@ -450,6 +486,8 @@ Item {
                             value: imageEditor.resultSize.height
                             from: 1; to: 16384; decimals: 0; suffix: " px"
                             onEdited: (v) => imageEditor.set("resize", [0, Math.round(v)], qsTr("Resize"))
+                            onScrubStarted: imageEditor.beginGesture()
+                            onScrubEnded: imageEditor.endGesture()
                         }
                     }
                     RowLayout {
@@ -486,8 +524,9 @@ Item {
                             primary: true
                             text: qsTr("Export")
                             onClicked: {
-                                imageEditor.exportTo(exportPath.text, formatBox.currentText, quality.value)
-                                Ui.toast(imageEditor.status())
+                                // Rendered and encoded on a worker; the toast comes with exported.
+                                if (!imageEditor.exportToLater(exportPath.text, formatBox.currentText, quality.value))
+                                    Ui.toast(imageEditor.status())
                             }
                         }
                         PButton {

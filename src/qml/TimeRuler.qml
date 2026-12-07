@@ -59,15 +59,17 @@ Item {
             y: ruler.height - height - 3
             width: 1
             height: isMajor ? 10 : 4
-            color: "#5a5a5a"
+            color: Style.textFaint
             Text {
                 // Sequence menu > Time Ruler Numbers hides them.
                 visible: parent.isMajor && parent.visible && prefs.timelineRulerNumbers !== false
                 x: 4
                 y: -12
-                text: !visible ? "" : timeline.audioUnits ? timeline.audioTimecode(parent.frame) : timeline.timecode(Math.round(parent.frame))
+                // displayFormat: a format switch relabels at once.
+                text: !visible ? "" : (timeline.displayFormat, timeline.audioDisplayFormat,
+                                       timeline.audioUnits ? timeline.audioTimecode(parent.frame) : timeline.timecode(Math.round(parent.frame)))
                 color: Style.textDim
-                font.pixelSize: 10
+                font.pixelSize: Math.max(8, Style.small - 1)
                 font.features: { "tnum": 1 }
             }
         }
@@ -99,7 +101,7 @@ Item {
             anchors.bottom: parent.bottom
             width: Math.max(1, (entry.to - entry.from) * ruler.ppf)
             height: 3
-            color: entry.state === "rendered" ? "#3fbf5f" : entry.state === "heavy" ? "#d9443b" : "#e6d24a"
+            color: entry.state === "rendered" ? Style.rendered : entry.state === "heavy" ? Style.renderHeavy : Style.renderRealtime
             z: 4
             // Over the bar: double-click renders this stretch; right-click
             // for render and delete.
@@ -146,7 +148,7 @@ Item {
         anchors.bottom: parent.bottom
         width: Math.max(0, ruler.duration * ruler.ppf) * previews.progress
         height: 1
-        color: "white"
+        color: Style.strong
         opacity: 0.6
     }
     Item {
@@ -294,10 +296,10 @@ Item {
         visible: ruler.inPoint >= 0 || ruler.outPoint >= 0
         readonly property real barLeft: Math.max(0, ruler.inPoint) * ruler.ppf - ruler.offset
         readonly property real barRight: (ruler.outPoint >= 0 ? ruler.outPoint : ruler.duration) * ruler.ppf - ruler.offset
-        x: barLeft - 4
-        width: Math.max(8, barRight - barLeft + 8)
+        x: barLeft - 5
+        width: Math.max(10, barRight - barLeft + 10)
         anchors.bottom: parent.bottom
-        height: 8
+        height: 11
         z: 1
         hoverEnabled: true
         preventStealing: true
@@ -306,7 +308,8 @@ Item {
         property real startIn: 0
         property real startOut: 0
         property bool moved: false
-        function modeAt(x) { return x < 7 ? "in" : x > width - 7 ? "out" : "move" }
+        readonly property real endZone: Math.min(10, width / 3)
+        function modeAt(x) { return x < endZone ? "in" : x > width - endZone ? "out" : "move" }
         cursorShape: (pressed ? mode : modeAt(mouseX)) === "move" ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.SizeHorCursor
         onPressed: (event) => {
             Ui.activePanel = "timeline"
@@ -344,6 +347,8 @@ Item {
             ruler.dragIn = ruler.dragOut = -1
             moved = false
         }
+        // A drag that loses its grab leaves no phantom range to commit later.
+        onCanceled: { ruler.dragIn = ruler.dragOut = -1; moved = false }
     }
     // Markers: a colored tag per marker, a band for its duration and its
     // name beside it when there's room. Click jumps to it, drag moves it,
@@ -380,8 +385,8 @@ Item {
             }
             readonly property bool picked: Ui.pickedMarkers.indexOf(tag.modelData.frame) >= 0
             // Picked: a white rim around the tag.
-            Rectangle { visible: tag.picked; x: -6; y: -1.5; width: 12; height: 9.5; radius: 1; color: "white" }
-            Rectangle { visible: tag.picked; x: -4.6; y: 2.6; width: 9.2; height: 9.2; rotation: 45; color: "white" }
+            Rectangle { visible: tag.picked; x: -6; y: -1.5; width: 12; height: 9.5; radius: 1; color: Style.strong }
+            Rectangle { visible: tag.picked; x: -4.6; y: 2.6; width: 9.2; height: 9.2; rotation: 45; color: Style.strong }
             Rectangle { x: -4.5; width: 9; height: 7; color: tag.tint }
             Rectangle { x: -3.2; y: 3.6; width: 6.4; height: 6.4; rotation: 45; color: tag.tint }
             Text {
@@ -394,8 +399,8 @@ Item {
                 text: tag.modelData.name
                 color: Style.text
                 style: Text.Outline
-                styleColor: "#000000"
-                font.pixelSize: 9
+                styleColor: "black"
+                font.pixelSize: Math.max(8, Style.small - 2)
                 renderType: Text.NativeRendering
             }
             MouseArea {
@@ -458,12 +463,13 @@ Item {
                     tag.dragFrames = 0
                     tag.dragDuration = -1
                 }
+                onCanceled: { tag.dragFrames = 0; tag.dragDuration = -1; moved = false }
                 onDoubleClicked: Ui.editMarker(tag.modelData.frame)
                 Loader {
                     active: grip.containsMouse
                     sourceComponent: PTip {
                     visible: grip.containsMouse && !grip.pressed
-                    text: (tag.modelData.name || qsTr("Marker")) + "  " + timeline.timecode(tag.modelData.frame)
+                    text: (tag.modelData.name || qsTr("Marker")) + "  " + (timeline.displayFormat, timeline.timecode(tag.modelData.frame))
                           + (tag.modelData.comment ? "\n" + tag.modelData.comment : "")
                     }
                 }

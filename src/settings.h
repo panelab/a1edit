@@ -1,6 +1,9 @@
 #pragma once
 
+#include <memory>
+
 #include <QQmlPropertyMap>
+#include <QSet>
 #include <QTimer>
 #include <QVariantMap>
 
@@ -10,16 +13,50 @@
 class Settings : public QQmlPropertyMap {
     Q_OBJECT
     Q_PROPERTY(QString cacheDirectory READ cacheDirectory NOTIFY cacheDirectoryChanged)
+    Q_PROPERTY(qint64 cacheBytes READ cacheBytes NOTIFY cacheBytesChanged)
+    // Home's recent projects as statted on a worker: path -> fileDetails
+    // ({} when the file is gone); a path not in it isn't known yet.
+    Q_PROPERTY(QVariantMap recentDetails READ recentDetails NOTIFY recentDetailsChanged)
 
 public:
     explicit Settings(const QString &file = {}, QObject *parent = nullptr);
     ~Settings() override;
 
     static QVariantMap defaults();
-    QVariant get(const QString &key) const { return value(key); }
+    QVariant get(const QString &key) const
+    {
+        if (m_reads)
+            m_reads->insert(key);
+        return value(key);
+    }
+    // Runs `fn`, adding every key it reads through get() (and the getters
+    // below) to `keys`, so a handler of `changed` can skip keys it doesn't
+    // read. GUI thread only.
+    template <typename F> void recordReads(QSet<QString> *keys, F &&fn)
+    {
+        QSet<QString> *outer = m_reads;
+        m_reads = keys;
+        fn();
+        m_reads = outer;
+        if (outer && outer != keys)
+            outer->unite(*keys);
+    }
+    // `fn` now, then again on each change of a key it read (the keys it
+    // reads are recorded on every run, so a branch taken later counts).
+    template <typename F> void watch(QObject *context, F fn)
+    {
+        auto keys = std::make_shared<QSet<QString>>();
+        recordReads(keys.get(), fn);
+        connect(this, &Settings::changed, context, [this, keys, fn](const QString &key) {
+            if (keys->contains(key))
+                recordReads(keys.get(), fn);
+        });
+    }
     QString cacheDirectory() const;
 
     Q_INVOKABLE void set(const QString &key, const QVariant &value);
+    // Many keys in one go: one insert, one save (Display Presets).
+    Q_INVOKABLE void setMany(const QVariantMap &values);
     Q_INVOKABLE void resetAll();
     Q_INVOKABLE void resetKeys(const QStringList &keys);
     // A key's built-in value, for "Reset" buttons that work on a draft.
@@ -36,8 +73,19 @@ public:
     // than the day limit, or the oldest past the size limit, as
     // Preferences says. Returns how many files went.
     Q_INVOKABLE int pruneCache();
+    // The same on a worker (the walk and deletes can take seconds on a big
+    // cache); cachePruned says how many went. One at a time.
+    Q_INVOKABLE void pruneCacheLater();
+    // The cache's size measured on a worker: cacheBytes is -1 until the
+    // first measure, then the last one; cacheBytesChanged when it lands.
+    Q_INVOKABLE void measureCacheSize();
+    qint64 cacheBytes() const { return m_cacheBytes; }
     Q_INVOKABLE QVariantList audioOutputs() const;
     Q_INVOKABLE QVariantList audioInputs() const;
+    // Bumps when the system's audio devices change (the lists above are
+    // kept until then).
+    Q_PROPERTY(int audioDevicesRevision READ audioDevicesRevision NOTIFY audioDevicesChanged)
+    int audioDevicesRevision() const { return m_audioDevicesRevision; }
     // An output's channel count and sample rate range, for Audio Hardware.
     Q_INVOKABLE QVariantMap audioOutputInfo(const QString &id) const;
     // The sound server Qt Multimedia talks to: "PulseAudio" or "PipeWire
@@ -46,6 +94,13 @@ public:
     Q_INVOKABLE static bool fileExists(const QString &path);
     // Size, dates and folder of a file, for the Metadata panel.
     Q_INVOKABLE static QVariantMap fileDetails(const QString &path);
+    QVariantMap recentDetails() const { return m_recentDetails; }
+    // Stats every recent project on a worker (an unmounted network volume
+    // blocks a stat), then recentDetailsChanged.
+    Q_INVOKABLE void refreshRecentDetails();
+    // A text bundled with the app (":/help/README.md" for F1's help).
+    Q_INVOKABLE static QString bundledText(const QString &resource);
+    static QVariantMap fileDetailsNow(const QString &path);
     // Label color presets (Preferences > Labels): the label names, colors
     // and defaults saved as a JSON file in the presets folder, listed by
     // name, applied by name or imported from any file.
@@ -79,6 +134,7 @@ public:
     // system doesn't say (integrated or virtual GPUs, macOS's unified memory).
     // Linux reads `drmRoot` (amdgpu, Intel discrete) then asks nvidia-smi.
     static qint64 gpuMemoryMb(const QString &drmRoot = QStringLiteral("/sys/class/drm"), bool askNvidia = true);
+    static qint64 gpuMemoryMbNow(const QString &drmRoot, bool askNvidia);
     // The issue for `mb` of GPU memory, or an empty map when it's enough
     // (or unknown): under 2 GB is below the minimum, under 4 GB short for 4K.
     static QVariantMap gpuMemoryIssue(qint64 mb);
@@ -91,6 +147,8 @@ public:
     // Media Cache > Delete…: cache files for media not in `keep` (unused),
     // or all of them. Returns how many went.
     Q_INVOKABLE int deleteCacheFiles(bool unusedOnly, const QStringList &keep);
+    // The same on a worker; cacheFilesDeleted(count) when done.
+    Q_INVOKABLE bool deleteCacheFilesLater(bool unusedOnly, const QStringList &keep);
     // A program beside the A1Edit binary or on PATH, or empty.
     Q_INVOKABLE static QString findProgram(const QStringList &names);
     // General > Projects > Open in new window: a second A1Edit with
@@ -101,6 +159,11 @@ signals:
     void changed(const QString &key);
     void compatibilityChecked(const QVariantList &issues, bool always, const QVariantMap &summary);
     void cacheDirectoryChanged();
+    void cacheBytesChanged();
+    void audioDevicesChanged();
+    void recentDetailsChanged();
+    void cachePruned(int removed);
+    void cacheFilesDeleted(int count);
 
 protected:
     QVariant updateValue(const QString &key, const QVariant &input) override;
@@ -111,4 +174,21 @@ private:
 
     QString m_file;
     QTimer m_saveTimer;
+    // Keys this window changed since its last save: only those are written
+    // over what's on disk, so two windows don't revert each other's changes.
+    QSet<QString> m_changedKeys;
+    qint64 m_cacheBytes = -1;
+    void watchAudioDevices() const;
+    mutable class QMediaDevices *m_devices = nullptr;
+    mutable QVariantList m_outputsList, m_inputsList;
+    int m_audioDevicesRevision = 0;
+    QVariantMap m_recentDetails;
+    int m_recentRefresh = 0; // the latest refreshRecentDetails run
+    bool m_pruning = false, m_measuring = false;
+    // pruneCache's work, any thread.
+    static int prune(const QString &directory, const QString &mode, int maxDays, double maxGb);
+    static qint64 folderSize(const QString &directory);
+    static int deleteCacheFilesIn(const QString &directory, bool unusedOnly, const QStringList &keep);
+    // Per thread, so a worker reading a preference never touches the set.
+    static inline thread_local QSet<QString> *m_reads = nullptr;
 };

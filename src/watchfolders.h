@@ -22,6 +22,8 @@ class QFileSystemWatcher;
 // one-second timer looks at the new files until each has stopped growing
 // for two looks (a copy still running isn't encoded half written). Files in
 // a folder when it is added count as handled, unless encodeExisting() asks.
+struct MediaInfo;
+
 class WatchFolders : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList folders READ folders NOTIFY foldersChanged)
@@ -72,6 +74,13 @@ private:
         QVariantMap settings;
         bool enabled = true;
     };
+    struct FileStat {
+        bool exists = false;
+        qint64 size = -1;
+        QDateTime modified;
+    };
+    void applyStats(const QHash<QString, FileStat> &stats);
+    bool m_statting = false;
     struct Seen {
         qint64 size = -1;
         QDateTime modified;
@@ -88,7 +97,16 @@ private:
     void markHandled(const QString &file);
     void loadLedger(const QString &folder);
     void saveLedger(const QString &folder) const;
+    void saveDirtyLedgers();
+    void rescanChanged();
+    QTimer m_rescanTimer;
+    QSet<QString> m_changedFolders;
+    QTimer m_ledgerTimer;
+    QSet<QString> m_dirtyLedgers;
     bool queue(const Folder &folder, const QString &file);
+    // The probe on a worker, then queue() with what it found.
+    void probeAndQueue(const QString &folderPath, const QString &file);
+    bool queueProbed(const Folder &folder, const QString &file, const MediaInfo &info);
     void finished(bool ok, const QString &path, const QString &message);
     const Folder *find(const QString &folder) const;
 

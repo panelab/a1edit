@@ -28,8 +28,10 @@ public:
 
     explicit McpServer(agent::Context *context, QObject *parent = nullptr);
 
-    // One JSON-RPC message in; responses and notifications go to `send`.
-    // A request that arrives while a long tool runs waits its turn.
+    // One JSON-RPC message in; responses and notifications go to `send`,
+    // each response when its request completes (a long tool's after this
+    // returns). A request that arrives while a tool runs waits its turn, so
+    // responses keep the order requests came in.
     void handle(const QJsonObject &message, const Send &send);
     // A raw line or body: a message or a batch of them.
     void handleText(const QByteArray &text, const Send &send);
@@ -45,11 +47,15 @@ signals:
     void toolCalled(const QString &name, bool ok, const QString &undoText);
 
 private:
-    void dispatch(const QJsonObject &message, const Send &send);
-    QJsonObject callTool(const QJsonObject &params, const QJsonValue &id, const Send &send);
+    // `done` is called once the message is answered (maybe later).
+    void dispatch(const QJsonObject &message, const Send &send, const std::function<void()> &done);
+    void callTool(const QJsonObject &params, const QJsonValue &id, const Send &send,
+                  const std::function<void(const QJsonObject &result)> &done);
+    void pump();
 
     agent::Context *m_context;
     bool m_busy = false;
+    bool m_pumping = false;
     QList<QPair<QJsonObject, Send>> m_waiting;
     QHash<QString, bool> m_cancelled; // request ids asked to stop
 };

@@ -11,9 +11,17 @@ Rectangle {
     opacity: 0
     visible: opacity > 0
 
+    // A burst stacks (the last three, newest at the bottom) instead of each
+    // replacing the one before within its 3 s; long text stays longer.
+    property var lines: []
+    Accessible.role: Accessible.AlertMessage
+    Accessible.name: message
     function show(message) {
         Ui.logEvent(message)
-        toast.message = message
+        const keep = toast.opacity > 0 ? lines.filter(l => l !== message).slice(-2) : []
+        lines = keep.concat([message])
+        toast.message = lines.join("\n")
+        hold.duration = Math.min(8000, 2400 + 40 * toast.message.length)
         fade.restart()
     }
 
@@ -29,7 +37,7 @@ Rectangle {
     SequentialAnimation {
         id: fade
         NumberAnimation { target: toast; property: "opacity"; to: 1; duration: Style.motion(120) }
-        PauseAnimation { duration: 3200 }
+        PauseAnimation { id: hold; duration: 3200 }
         NumberAnimation { target: toast; property: "opacity"; to: 0; duration: Style.motion(300) }
     }
 }

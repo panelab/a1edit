@@ -36,6 +36,8 @@ PDialog {
             doomed = doomed.concat(picked(videoTracks, videoChoice.currentIndex, timeline.videoTarget))
         if (audioBox.checked)
             doomed = doomed.concat(picked(audioTracks, audioChoice.currentIndex, timeline.audioTarget))
+        // Tracks and submixes as one undo step (each submix was its own).
+        timeline.beginGesture()
         if (doomed.length > 0)
             timeline.deleteTracks(doomed)
         if (submixBox.checked && timeline.submixes.length > 0) {
@@ -46,6 +48,7 @@ PDialog {
                 timeline.removeSubmix(submixChoice.currentIndex - 1)
             }
         }
+        timeline.endGesture()
         close()
     }
 

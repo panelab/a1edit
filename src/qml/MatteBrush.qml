@@ -16,11 +16,12 @@ MouseArea {
     readonly property bool excluding: Ui.tool === "matteExclude"
     property var points: []
     property bool altHeld: false
-    readonly property color ink: (excluding !== altHeld) ? Style.danger : "#57c46a"
+    readonly property color ink: (excluding !== altHeld) ? Style.danger : Style.ok
 
     function finish(include) {
         const list = points
         points = []
+        canvas.painted = 0
         canvas.requestPaint()
         if (list.length === 0)
             return
@@ -43,6 +44,7 @@ MouseArea {
         }
         altHeld = (event.modifiers & Qt.AltModifier) !== 0
         points = [{ x: event.x / width, y: event.y / height }]
+        canvas.painted = 0
         canvas.requestPaint()
     }
     onPositionChanged: (event) => {
@@ -61,35 +63,53 @@ MouseArea {
         if (event.button === Qt.LeftButton)
             finish(excluding === altHeld)
     }
+    // The grab taken away mid-stroke (a popup, the window deactivated): the
+    // half stroke goes, nothing is painted into the matte.
+    onCanceled: {
+        points = []
+        canvas.painted = 0
+        canvas.requestPaint()
+    }
 
     Rectangle { anchors.fill: parent; color: "transparent"; border.color: Style.accent; border.width: 1 }
 
+    // Only the new segments are drawn on each move (the whole polyline over
+    // a monitor-sized canvas was re-stroked every 4 px). Opaque ink in a
+    // translucent canvas, so overlapping segments don't darken.
     Canvas {
         id: canvas
         anchors.fill: parent
+        opacity: 0.55
+        property int painted: 0 // points already on the canvas
         onPaint: {
             const ctx = getContext("2d")
-            ctx.reset()
             const p = brush.points
+            if (p.length === 0 || painted === 0 || painted > p.length) {
+                ctx.reset()
+                painted = 0
+            }
             if (p.length === 0)
                 return
-            ctx.strokeStyle = Qt.alpha(brush.ink, 0.55)
-            ctx.fillStyle = Qt.alpha(brush.ink, 0.55)
+            ctx.strokeStyle = brush.ink
+            ctx.fillStyle = brush.ink
             ctx.lineCap = "round"
             ctx.lineJoin = "round"
             const r = brush.size / 100 * height
             ctx.lineWidth = 2 * r
-            if (p.length === 1) {
+            if (painted === 0) {
                 ctx.beginPath()
                 ctx.arc(p[0].x * width, p[0].y * height, r, 0, 2 * Math.PI)
                 ctx.fill()
-                return
+                painted = 1
             }
-            ctx.beginPath()
-            ctx.moveTo(p[0].x * width, p[0].y * height)
-            for (let i = 1; i < p.length; ++i)
-                ctx.lineTo(p[i].x * width, p[i].y * height)
-            ctx.stroke()
+            if (p.length > painted) {
+                ctx.beginPath()
+                ctx.moveTo(p[painted - 1].x * width, p[painted - 1].y * height)
+                for (let i = painted; i < p.length; ++i)
+                    ctx.lineTo(p[i].x * width, p[i].y * height)
+                ctx.stroke()
+                painted = p.length
+            }
         }
     }
 

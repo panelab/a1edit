@@ -40,6 +40,10 @@ Window {
             screenRecorder.setArea(Qt.rect(r.x + selection.x, r.y + selection.y, selection.width, selection.height))
     }
 
+    // Escape and Enter for the whole window: the bar's buttons took the
+    // keyboard from `keys` once clicked or tabbed to.
+    Shortcut { sequence: "Escape"; context: Qt.WindowShortcut; onActivated: screenRecorder.cancel() }
+    Shortcut { sequences: ["Return", "Enter"]; context: Qt.WindowShortcut; onActivated: if (picker.picked) picker.confirm(false) }
     Item {
         id: keys
         anchors.fill: parent
@@ -86,12 +90,36 @@ Window {
 
         MouseArea {
             anchors.fill: parent
-            cursorShape: Qt.CrossCursor
             property point from
-            onPressed: (mouse) => { from = Qt.point(mouse.x, mouse.y); picker.selection = Qt.rect(mouse.x, mouse.y, 0, 0) }
+            // A press inside the drawn region moves it; outside, a new one
+            // starts; a click that barely moves keeps what was there.
+            property bool moving: false
+            property rect before
+            property rect startRect
+            cursorShape: moving ? Qt.ClosedHandCursor : Qt.CrossCursor
+            onPressed: (mouse) => {
+                from = Qt.point(mouse.x, mouse.y)
+                before = picker.selection
+                const s = picker.selection
+                moving = picker.picked && mouse.x >= s.x && mouse.x <= s.x + s.width && mouse.y >= s.y && mouse.y <= s.y + s.height
+                startRect = s
+                if (!moving)
+                    picker.selection = Qt.rect(mouse.x, mouse.y, 0, 0)
+            }
             onPositionChanged: (mouse) => {
+                if (moving) {
+                    const nx = Math.max(0, Math.min(width - startRect.width, startRect.x + mouse.x - from.x))
+                    const ny = Math.max(0, Math.min(height - startRect.height, startRect.y + mouse.y - from.y))
+                    picker.selection = Qt.rect(nx, ny, startRect.width, startRect.height)
+                    return
+                }
                 const x = Math.max(0, Math.min(mouse.x, width)), y = Math.max(0, Math.min(mouse.y, height))
                 picker.selection = Qt.rect(Math.min(from.x, x), Math.min(from.y, y), Math.abs(x - from.x), Math.abs(y - from.y))
+            }
+            onReleased: (mouse) => {
+                if (!moving && Math.hypot(mouse.x - from.x, mouse.y - from.y) < 4 && before.width > 0)
+                    picker.selection = before
+                moving = false
             }
             onDoubleClicked: if (picker.picked) picker.confirm(false)
         }

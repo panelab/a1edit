@@ -1,4 +1,5 @@
 #include "ofxhost.h"
+#include "parallel.h"
 
 #include "effects.h"
 #include "apppaths.h"
@@ -76,10 +77,13 @@ struct PropSet {
         auto it = props.find(name);
         return it == props.end() ? nullptr : &it->second;
     }
-    void setInt(const char *name, std::initializer_list<int> v) { Property &p = at(name, 'i'); p.type = 'i'; p.ints = v; }
-    void setDouble(const char *name, std::initializer_list<double> v) { Property &p = at(name, 'd'); p.type = 'd'; p.doubles = v; }
-    void setString(const char *name, std::initializer_list<std::string> v) { Property &p = at(name, 's'); p.type = 's'; p.strings = v; }
-    void setPointer(const char *name, void *v) { Property &p = at(name, 'p'); p.type = 'p'; p.pointers = {v}; }
+    // What the host set last, per property: propReset puts it back after a
+    // plug-in changed it.
+    std::map<std::string, Property> defaults;
+    void setInt(const char *name, std::initializer_list<int> v) { Property &p = at(name, 'i'); p.type = 'i'; p.ints = v; defaults.insert_or_assign(name, p); }
+    void setDouble(const char *name, std::initializer_list<double> v) { Property &p = at(name, 'd'); p.type = 'd'; p.doubles = v; defaults.insert_or_assign(name, p); }
+    void setString(const char *name, std::initializer_list<std::string> v) { Property &p = at(name, 's'); p.type = 's'; p.strings = v; defaults.insert_or_assign(name, p); }
+    void setPointer(const char *name, void *v) { Property &p = at(name, 'p'); p.type = 'p'; p.pointers = {v}; defaults.insert_or_assign(name, p); }
     std::string string(const char *name, int index = 0) const
     {
         const Property *p = find(name);
@@ -259,7 +263,12 @@ OfxStatus propReset(OfxPropertySetHandle h, const char *n)
 {
     if (!h || !n)
         return kOfxStatErrBadHandle;
-    return props(h)->props.count(n) ? kOfxStatOK : kOfxStatErrUnknown;
+    PropSet *set = props(h);
+    if (!set->props.count(n))
+        return kOfxStatErrUnknown;
+    if (const auto it = set->defaults.find(n); it != set->defaults.end())
+        set->props[n] = it->second;
+    return kOfxStatOK;
 }
 OfxStatus propGetDimension(OfxPropertySetHandle h, const char *n, int *count)
 {
@@ -343,6 +352,11 @@ struct Instance {
     void *source = nullptr, *output = nullptr;
     int width = 0, height = 0, rowBytes = 0;
     bool floats = false;
+    // The values the plug-in last rendered with: a change is announced with
+    // kOfxActionInstanceChanged first (plug-ins rebuild cached state there).
+    QHash<QString, double> lastValues;
+    QVariantMap lastStrings;
+    bool rendered = false;
     ClipHandle *clip(const char *name)
     {
         for (auto &c : clips)
@@ -658,6 +672,24 @@ OfxStatus readValue(Param *p, double time, va_list args)
         return kOfxStatErrBadHandle;
     const ::Effect *effect = t_rendering ? t_rendering->current : nullptr;
     const std::string &t = p->type;
+    // OFX 1.4 spatial doubles whose default is in normalised coordinates
+    // (kOfxParamPropDefaultCoordinateSystem): kept 0..1 like the default,
+    // handed to the plug-in in canonical pixels (a Center of 0.5, 0.5 is
+    // the middle of the frame, not half a pixel).
+    double spatial[3] = {1, 1, 1};
+    if (p->props.string(kOfxParamPropDefaultCoordinateSystem) == kOfxParamCoordinatesNormalised) {
+        const std::string kind = p->props.string(kOfxParamPropDoubleType);
+        const double width = t_rendering ? t_rendering->props.number(kOfxImageEffectPropProjectSize, 0, 1920) : 1920;
+        const double height = t_rendering ? t_rendering->props.number(kOfxImageEffectPropProjectSize, 1, 1080) : 1080;
+        if (kind == kOfxParamDoubleTypeXY || kind == kOfxParamDoubleTypeXYAbsolute) {
+            spatial[0] = width;
+            spatial[1] = height;
+        } else if (kind == kOfxParamDoubleTypeX || kind == kOfxParamDoubleTypeXAbsolute) {
+            spatial[0] = width;
+        } else if (kind == kOfxParamDoubleTypeY || kind == kOfxParamDoubleTypeYAbsolute) {
+            spatial[0] = height;
+        }
+    }
     auto number = [&](int d) {
         const double def = p->props.number(kOfxParamPropDefault, d, 0);
         if (!effect)
@@ -667,11 +699,27 @@ OfxStatus readValue(Param *p, double time, va_list args)
     };
     if (t == kOfxParamTypeDouble || t == kOfxParamTypeDouble2D || t == kOfxParamTypeDouble3D) {
         for (int d = 0; d < dimensionsOf(t); ++d)
-            *va_arg(args, double *) = number(d);
+            *va_arg(args, double *) = number(d) * spatial[std::min(d, 2)];
+    } else if (t == kOfxParamTypeChoice) {
+        // A saved index past this plug-in version's options (or an edited
+        // value) is clamped: plug-ins index their option arrays with it.
+        const Property *options = p->props.find(kOfxParamPropChoiceOption);
+        const int count = options ? int(options->strings.size()) : 0;
+        *va_arg(args, int *) = std::clamp(int(std::lround(number(0))), 0, std::max(0, count - 1));
     } else if (t == kOfxParamTypeInteger || t == kOfxParamTypeInteger2D || t == kOfxParamTypeInteger3D || t == kOfxParamTypeBoolean
                || t == kOfxParamTypeChoice) {
-        for (int d = 0; d < dimensionsOf(t); ++d)
-            *va_arg(args, int *) = int(std::lround(number(d)));
+        // Clamped to the parameter's range.
+        for (int d = 0; d < dimensionsOf(t); ++d) {
+            const Property *low = p->props.find(kOfxParamPropMin), *high = p->props.find(kOfxParamPropMax);
+            int v = int(std::clamp(std::lround(number(d)), long(INT_MIN), long(INT_MAX)));
+            if (low && size_t(d) < low->ints.size())
+                v = std::max(v, low->ints[size_t(d)]);
+            if (high && size_t(d) < high->ints.size())
+                v = std::min(v, high->ints[size_t(d)]);
+            if (t == kOfxParamTypeBoolean)
+                v = v ? 1 : 0;
+            *va_arg(args, int *) = v;
+        }
     } else if (t == kOfxParamTypeRGB || t == kOfxParamTypeRGBA) {
         const int n = t == kOfxParamTypeRGB ? 3 : 4;
         double rgba[4] = {p->props.number(kOfxParamPropDefault, 0, 0), p->props.number(kOfxParamPropDefault, 1, 0),
@@ -788,15 +836,22 @@ OfxStatus multiThread(OfxThreadFunctionV1 func, unsigned int n, void *arg)
             func(i, n, arg);
         return kOfxStatOK;
     }
-    std::vector<std::thread> threads;
-    threads.reserve(n);
-    for (unsigned int i = 0; i < n; ++i)
-        threads.emplace_back([=] {
-            t_threadIndex = int(i);
-            func(i, n, arg);
-        });
-    for (std::thread &t : threads)
-        t.join();
+    // On the shared pixel pool (plug-ins call this per render, often per
+    // frame: n new threads each time before). Each index runs once.
+    // The instance being rendered goes with the work: a plug-in reading its
+    // parameters from a worker gets the clip's values, not the defaults.
+    Instance *const rendering = t_rendering;
+    parallelFor(int(n), qint64(1) << 40, [&](int from, int to) {
+        Instance *const before = t_rendering;
+        t_rendering = rendering;
+        for (int i = from; i < to; ++i) {
+            const int outer = t_threadIndex;
+            t_threadIndex = i;
+            func(unsigned(i), n, arg);
+            t_threadIndex = outer;
+        }
+        t_rendering = before;
+    });
     return kOfxStatOK;
 }
 OfxStatus multiThreadNumCPUs(unsigned int *n)
@@ -1222,7 +1277,10 @@ void loadBinary(const QString &file, QVector<EffectDef> *defs)
     const int n = count();
     for (int i = 0; i < n && i < 1024; ++i) {
         OfxPlugin *plugin = get(i);
-        if (!plugin || !plugin->pluginApi || std::strcmp(plugin->pluginApi, kOfxImageEffectPluginApi) != 0 || plugin->apiVersion != 1)
+        // No identifier: nothing to name or find it by (and a null string
+        // would crash the label below).
+        if (!plugin || !plugin->pluginApi || !plugin->pluginIdentifier || std::strcmp(plugin->pluginApi, kOfxImageEffectPluginApi) != 0
+            || plugin->apiVersion != 1)
             continue;
         auto e = std::make_unique<Entry>();
         e->file = file;
@@ -1315,9 +1373,14 @@ static QStringList binaryFiles(const QStringList &folders)
 static void loadGuarded(const QString &file, QVector<EffectDef> *defs)
 {
     const QString canonical = QFileInfo(file).canonicalFilePath();
-    if (scannedFiles().contains(canonical) || disabledFiles().contains(canonical))
-        return;
-    scannedFiles().insert(canonical);
+    {
+        // The first catalog build (any thread) and Enable (GUI) both scan.
+        static QMutex scannedLock;
+        QMutexLocker locker(&scannedLock);
+        if (scannedFiles().contains(canonical) || disabledFiles().contains(canonical))
+            return;
+        scannedFiles().insert(canonical);
+    }
     mark(canonical);
     loadBinary(file, defs);
     mark({});
@@ -1471,6 +1534,12 @@ bool render(const Effect &effect, QImage &image, double time, double fps)
     in->props.setDouble(kOfxImageEffectPropProjectSize, {double(w), double(h)});
     in->props.setDouble(kOfxImageEffectPropProjectExtent, {double(w), double(h)});
     in->props.setDouble(kOfxImageEffectPropFrameRate, {fps});
+    // The clips run at the sequence's rate too (strobe, echo and grain speed
+    // read it from the source clip).
+    for (auto &clip : in->clips) {
+        clip->props.setDouble(kOfxImageEffectPropFrameRate, {fps});
+        clip->props.setDouble(kOfxImageEffectPropUnmappedFrameRate, {fps});
+    }
     QImage output(w, h, QImage::Format_RGBA8888_Premultiplied);
     output.fill(Qt::transparent);
     std::vector<float> floatIn, floatOut;
@@ -1510,6 +1579,41 @@ bool render(const Effect &effect, QImage &image, double time, double fps)
     args.setInt(kOfxImageEffectPropRenderQualityDraft, {0});
     const auto handle = reinterpret_cast<OfxImageEffectHandle>(in);
     t_rendering = in;
+    // One instance serves every clip with this effect: what differs from
+    // the last render is announced as changed, as a host does when a value
+    // is edited, so plug-ins that derive state from a parameter refresh it.
+    {
+        QHash<QString, double> values;
+        for (auto it = effect.params.cbegin(); it != effect.params.cend(); ++it)
+            values.insert(it.key(), effect.param(it.key(), time));
+        if (in->rendered && (values != in->lastValues || effect.strings != in->lastStrings)) {
+            PropSet change;
+            change.setString(kOfxPropChangeReason, {kOfxChangeUserEdited});
+            change.setDouble(kOfxPropTime, {time});
+            change.setDouble(kOfxImageEffectPropRenderScale, {1.0, 1.0});
+            call(e, kOfxActionBeginInstanceChanged, handle, &change);
+            for (const auto &param : in->params.params) {
+                bool changed = false;
+                for (int d = -1; d < 3 && !changed; ++d) {
+                    const QString key = keyOf(*param, d);
+                    changed = values.value(key) != in->lastValues.value(key) || effect.strings.value(key) != in->lastStrings.value(key);
+                }
+                if (!changed)
+                    continue;
+                PropSet args;
+                args.setString(kOfxPropType, {kOfxTypeParameter});
+                args.setString(kOfxPropName, {param->name});
+                args.setString(kOfxPropChangeReason, {kOfxChangeUserEdited});
+                args.setDouble(kOfxPropTime, {time});
+                args.setDouble(kOfxImageEffectPropRenderScale, {1.0, 1.0});
+                call(e, kOfxActionInstanceChanged, handle, &args);
+            }
+            call(e, kOfxActionEndInstanceChanged, handle, &change);
+        }
+        in->lastValues = values;
+        in->lastStrings = effect.strings;
+        in->rendered = true;
+    }
     call(e, kOfxImageEffectActionBeginSequenceRender, handle, &range);
     const OfxStatus status = call(e, kOfxImageEffectActionRender, handle, &args);
     call(e, kOfxImageEffectActionEndSequenceRender, handle, &range);

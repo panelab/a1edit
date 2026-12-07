@@ -29,7 +29,8 @@ Item {
     onClipIdChanged: refresh()
     onVisibleChanged: if (visible && stale) refresh()
     Connections { target: timeline; function onChanged() { if (panel.visible || !panel.clipId) panel.refresh(); else panel.stale = true } }
-    readonly property var media: Ui.selectedMedia !== "" && !Ui.selectedMedia.startsWith("sequence://") ? mediaPool.get(Ui.selectedMedia) : null
+    // Re-read as probing finishes (revision); a subclip shows its media.
+    readonly property var media: { mediaPool.revision; const p = Ui.mediaPathOf(Ui.selectedMedia); return p !== "" ? (mediaPool.get(p) || null) : null }
 
     component Row2: RowLayout {
         property string label
@@ -62,13 +63,14 @@ Item {
             Row2 { visible: panel.clipId !== 0; label: qsTr("Selected:"); value: qsTr("%n clip(s)", "", timeline.selection.length) }
 
             Heading { visible: panel.clipId === 0 && panel.media !== null; text: panel.media ? panel.media.name : "" }
-            Row2 { visible: panel.clipId === 0 && panel.media !== null; label: qsTr("Duration:"); value: panel.media ? panel.media.durationText : "" }
+            Row2 { visible: panel.clipId === 0 && panel.media !== null; label: qsTr("Duration:"); value: panel.media ? panel.media.durationText || "" : "" }
             Row2 { visible: panel.clipId === 0 && panel.media !== null; label: qsTr("Video:"); value: panel.media ? panel.media.videoInfo || "" : "" }
             Row2 { visible: panel.clipId === 0 && panel.media !== null; label: qsTr("Audio:"); value: panel.media ? panel.media.audioInfo || "" : "" }
 
             Heading { text: timeline.activeName }
             Row2 { label: qsTr("Format:"); value: timeline.formatText }
-            Row2 { label: qsTr("Playhead:"); value: timeline.timecode(program.position) }
+            // Not while hidden in a tab: it ran on every playback frame.
+            Row2 { label: qsTr("Playhead:"); value: panel.visible ? (timeline.displayFormat, timeline.timecode(program.position)) : "" }
             Row2 { label: qsTr("Duration:"); value: timeline.timecode(timeline.duration) }
             Row2 { label: qsTr("In:"); value: timeline.inPoint >= 0 ? timeline.timecode(timeline.inPoint) : qsTr("Not Set") }
             Row2 { label: qsTr("Out:"); value: timeline.outPoint >= 0 ? timeline.timecode(timeline.outPoint) : qsTr("Not Set") }

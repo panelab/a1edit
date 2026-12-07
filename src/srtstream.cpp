@@ -1,4 +1,6 @@
 #include "srtstream.h"
+#include <QPointer>
+#include <cstring>
 
 #include "compositor.h"
 #include "player.h"
@@ -148,8 +150,11 @@ SrtStream::SrtStream(QObject *parent)
         // A listener whose receiver left listens again, as Premiere's does:
         // the whole pipeline anew, so pictures start on a frame boundary.
         if (m_settings.mode == "listener") {
-            QTimer::singleShot(300, this, [this] {
-                if (!running())
+            // A stop (and maybe a new stream) in the meantime wins: the
+            // restart must not reuse this stream's settings over it.
+            const quint64 serial = m_streamSerial;
+            QTimer::singleShot(300, this, [this, serial] {
+                if (!running() || serial != m_streamSerial)
                     return;
                 Player *player = m_player;
                 const Settings settings = m_settings;
@@ -175,6 +180,8 @@ SrtStream::SrtStream(QObject *parent)
 SrtStream::~SrtStream()
 {
     stop();
+    if (m_ffmpeg.state() != QProcess::NotRunning)
+        m_ffmpeg.waitForFinished(300);
 }
 
 QString SrtStream::url(const Settings &s, QString *error)
@@ -219,6 +226,18 @@ int SrtStream::videoKbps(const QString &quality)
     return quality == "low" ? 2500 : quality == "high" ? 12000 : 6000;
 }
 
+// The picture goes down the pipe as the compositor makes it: Qt's
+// premultiplied ARGB32, which is BGRA in memory on little-endian machines
+// (ARGB on big-endian). Each frame was converted to RGBA8888 before.
+namespace {
+#if Q_BYTE_ORDER == Q_LITTLE_ENDIAN
+const char *const kPipeFormat = "bgra";
+#else
+const char *const kPipeFormat = "argb";
+#endif
+constexpr QImage::Format kPipeImage = QImage::Format_ARGB32_Premultiplied;
+}
+
 QStringList SrtStream::arguments(const Settings &s, QSize size, double fps, const QString &videoInput, const QString &audioInput)
 {
     const QString rate = QString::number(fps, 'f', 3);
@@ -228,7 +247,7 @@ QStringList SrtStream::arguments(const Settings &s, QSize size, double fps, cons
     QStringList args{"-hide_banner", "-loglevel", "info", "-nostdin"};
     if (video)
         args << "-thread_queue_size" << "64" << "-use_wallclock_as_timestamps" << "1" << "-f" << "rawvideo" << "-pix_fmt"
-         << "rgba" << "-s" << QString("%1x%2").arg(size.width()).arg(size.height()) << "-framerate" << rate << "-i"
+         << kPipeFormat << "-s" << QString("%1x%2").arg(size.width()).arg(size.height()) << "-framerate" << rate << "-i"
          << videoInput;
     if (audio)
         args << "-thread_queue_size" << "512" << "-use_wallclock_as_timestamps" << "1" << "-f" << "f32le" << "-ar"
@@ -305,7 +324,7 @@ bool SrtStream::startWithFrames(QSize sequence, double fps, const Settings &s)
     m_written = 0;
     {
         std::lock_guard lock(m_mutex);
-        m_latest = QImage(m_size, QImage::Format_RGBA8888);
+        m_latest = QImage(m_size, kPipeImage);
         m_latest.fill(Qt::black);
         m_pending.reset();
     }
@@ -320,7 +339,7 @@ bool SrtStream::startWithFrames(QSize sequence, double fps, const Settings &s)
         return ::mkfifo(QFile::encodeName(path).constData(), 0600) == 0 ? path : QString();
     };
     if (m_video)
-        m_videoFifo = makeFifo("rgba");
+        m_videoFifo = makeFifo("video");
     if (m_audio)
         m_fifo = makeFifo("pcm");
 #endif
@@ -330,6 +349,8 @@ bool SrtStream::startWithFrames(QSize sequence, double fps, const Settings &s)
     }
     ring().clear();
     ring().on = m_audio && !m_fifo.isEmpty();
+    if (m_ffmpeg.state() != QProcess::NotRunning)
+        m_ffmpeg.waitForFinished(1000); // the last stream's kill, landing
     m_ffmpeg.start("ffmpeg", arguments(s, m_size, m_fps, m_videoFifo, m_fifo));
     if (!m_ffmpeg.waitForStarted(5000)) {
         setState("error", tr("ffmpeg didn't start."));
@@ -345,7 +366,15 @@ bool SrtStream::startWithFrames(QSize sequence, double fps, const Settings &s)
 
 void SrtStream::stopThreads()
 {
-    m_stop = true;
+    // Set under each wait's mutex, so a thread between testing the flag and
+    // waiting can't miss the wake-up and sleep forever (hanging join()).
+    {
+        std::lock_guard lock(m_mutex);
+        m_stop = true;
+    }
+    {
+        std::lock_guard lock(m_tickMutex);
+    }
     m_wake.notify_all();
     m_tick.notify_all();
     if (m_flattener.joinable())
@@ -356,6 +385,7 @@ void SrtStream::stopThreads()
 
 void SrtStream::stop()
 {
+    ++m_streamSerial;
     if (m_frameConnection)
         disconnect(m_frameConnection);
     m_frameConnection = {};
@@ -363,9 +393,10 @@ void SrtStream::stop()
     ring().on = false;
     stopThreads();
     if (m_ffmpeg.state() != QProcess::NotRunning) {
+        // Killed without waiting on the GUI thread (up to 2 s before); the
+        // finished handler sees the stop. A start right after waits for it.
         m_ffmpeg.closeWriteChannel();
         m_ffmpeg.kill();
-        m_ffmpeg.waitForFinished(2000);
     }
     for (QString *fifo : {&m_fifo, &m_videoFifo})
         if (!fifo->isEmpty()) {
@@ -387,7 +418,7 @@ void SrtStream::pushImage(const QImage &image)
 {
     QImage scaled = image.size() == m_size ? image : image.scaled(m_size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     if (scaled.size() != m_size) {
-        QImage canvas(m_size, QImage::Format_RGBA8888);
+        QImage canvas(m_size, kPipeImage);
         canvas.fill(Qt::black);
         QPainter painter(&canvas);
         painter.drawImage((m_size.width() - scaled.width()) / 2, (m_size.height() - scaled.height()) / 2, scaled);
@@ -395,7 +426,9 @@ void SrtStream::pushImage(const QImage &image)
         scaled = canvas;
     }
     std::lock_guard lock(m_mutex);
-    m_latest = scaled.convertToFormat(QImage::Format_RGBA8888);
+    // Compositor::flatten already makes m_size in this format: nothing to
+    // scale or convert per frame then.
+    m_latest = scaled.format() == kPipeImage ? scaled : scaled.convertToFormat(kPipeImage);
 }
 
 void SrtStream::frameReady()
@@ -436,6 +469,23 @@ void SrtStream::clockLoop()
     // and a write never outlasts a stop.
     const int videoFd = m_video ? ::open(QFile::encodeName(m_videoFifo).constData(), O_RDWR | O_NONBLOCK) : -1;
     const int audioFd = m_audio && !m_fifo.isEmpty() ? ::open(QFile::encodeName(m_fifo).constData(), O_RDWR | O_NONBLOCK) : -1;
+    // A pipe ffmpeg reads that couldn't be opened would leave it waiting on
+    // that input for ever, the state stuck on "waiting": an error instead.
+    if ((m_video && videoFd < 0) || (m_audio && !m_fifo.isEmpty() && audioFd < 0)) {
+        const QString why = QString::fromLocal8Bit(std::strerror(errno));
+        if (videoFd >= 0)
+            ::close(videoFd);
+        if (audioFd >= 0)
+            ::close(audioFd);
+        QPointer<SrtStream> self(this);
+        QMetaObject::invokeMethod(this, [self, why] {
+            if (!self)
+                return;
+            self->stop();
+            self->setState("error", tr("Couldn't open the stream's pipe: %1").arg(why));
+        }, Qt::QueuedConnection);
+        return;
+    }
     using Clock = std::chrono::steady_clock;
     const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / m_fps));
     const auto start = Clock::now();

@@ -20,7 +20,7 @@ Item {
     // Show/Hide Tracks hides strips (not sound) in the track mixer.
     readonly property var hiddenKeys: clipMixer ? [] : Array.from(prefs.audioMixerHidden || [])
     function shown(label) { return !hiddenKeys.includes(timeline.activeSequence + ":" + label) }
-    readonly property var audioTracks: timeline.tracks.filter(t => !t.video && shown(t.name))
+    readonly property var audioTracks: timeline.tracks.filter(t => !t.video && shown("track" + t.uid))
     readonly property var submixStrips: clipMixer ? [] : timeline.submixes.filter(s => shown(s.label))
     // Meter Input(s) Only: the track meters show the recording input.
     readonly property bool meterInputs: !clipMixer && prefs.audioMeterInputs === true
@@ -63,14 +63,27 @@ Item {
                      safe: timeline.trackSafe(-2, "volume") ? ["volume"] : [] }
         values = next
         if (clipMixer) {
+            // While only the playhead moves, a track whose clip is the same
+            // keeps its map (and its strip's bindings don't re-run); after
+            // an edit, or a different clip, it's fetched again.
             const clips = {}
+            let changed = edited
             for (const t of audioTracks) {
                 const id = timeline.clipAt(t.index, program.position)
+                const old = clipsHere[t.index]
+                if (!edited && (old ? old.clipId === id : !id)) {
+                    clips[t.index] = old || null
+                    continue
+                }
                 clips[t.index] = id ? timeline.clip(id, program.position) : null
+                changed = true
             }
-            clipsHere = clips
+            if (changed || Object.keys(clips).length !== Object.keys(clipsHere).length)
+                clipsHere = clips
         }
+        edited = false
     }
+    property bool edited: true
     function paramOf(clip, type, key, fallback) {
         const fx = clip && clip.effects ? clip.effects.find(e => e.type === type) : null
         const p = fx ? fx.params.find(q => q.key === key) : null
@@ -110,7 +123,13 @@ Item {
         Text { id: fxDragText; x: 8; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 12; color: Style.strong; font.pixelSize: Style.small; elide: Text.ElideRight }
     }
     onClipMixerChanged: refresh()
-    Connections { target: timeline; function onChanged() { mixer.refresh() } function onTracksChanged() { mixer.refresh() } }
+    // Edits come once per pointer move during a fader drag or Write
+    // playback: refresh once per timer tick, not once per edit.
+    Connections {
+        target: timeline
+        function onChanged() { mixer.edited = true; if (!refreshTimer.running) refreshTimer.start() }
+        function onTracksChanged() { mixer.edited = true; mixer.refresh() }
+    }
     Connections {
         target: program
         function onPositionChanged() { if (mixer.visible && !refreshTimer.running) refreshTimer.start() }
@@ -119,7 +138,7 @@ Item {
 
     // The audio effects, grouped by Premiere's categories, for the slot menus.
     // Less the ones turned off in the Audio Plug-in Manager.
-    readonly property var catalog: { const off = Array.from(prefs.audioDisabledEffects || []); return timeline.audioEffectCatalog().filter(e => !off.includes(e.type)) }
+    readonly property var catalog: { timeline.pluginRevision; const off = Array.from(prefs.audioDisabledEffects || []); return timeline.audioEffectCatalog().filter(e => !off.includes(e.type)) }
     readonly property var categories: {
         const order = ["Amplitude and Compression", "Delay and Echo", "Filter and EQ", "Modulation",
                        "Noise Reduction/Restoration", "Reverb", "Special", "Stereo Imagery", "Time and Pitch"]
@@ -160,7 +179,7 @@ Item {
         property real held: -90
         readonly property real dbLevel: level <= 0.000001 ? -90 : 20 * Math.log10(level)
         width: 6
-        color: "#0b0b0b"
+        color: Style.meterWell
         onDbLevelChanged: if (dbLevel > held || !holdTimer.running) { held = dbLevel; holdTimer.restart() }
         Timer { id: holdTimer; interval: 1200 }
         Item {
@@ -173,10 +192,10 @@ Item {
                 width: parent.width
                 height: meterBar.height
                 gradient: Gradient {
-                    GradientStop { position: 0.0; color: "#e0362d" }
-                    GradientStop { position: 0.05; color: "#e8c341" }
-                    GradientStop { position: 0.2; color: "#4cbf5c" }
-                    GradientStop { position: 1.0; color: "#2d8a3f" }
+                    GradientStop { position: 0.0; color: Style.meterHot }
+                    GradientStop { position: 0.05; color: Style.meterWarm }
+                    GradientStop { position: 0.2; color: Style.meterOk }
+                    GradientStop { position: 1.0; color: Style.meterLow }
                 }
             }
         }
@@ -195,7 +214,7 @@ Item {
             y: parent.height * mixer.meterPosition(meterBar.held)
             width: parent.width
             height: 1
-            color: meterBar.held > -1 ? "#ff5a4f" : "#e8c341"
+            color: meterBar.held > -1 ? Style.meterHot : Style.meterWarm
         }
     }
 
@@ -264,14 +283,14 @@ Item {
             x: 48
             y: 0
             spacing: 2
-            Text { text: qsTr("C"); color: Style.textDim; font.pixelSize: 9 }
+            Text { text: qsTr("C"); color: Style.textDim; font.pixelSize: Math.max(9, Style.small - 2) }
             HotNumber {
                 objectName: "surroundCenter"
                 width: 32
                 value: pad.center; from: 0; to: 100; decimals: 0; suffix: "%"
                 onEdited: (v) => pad.centerEdited(v)
             }
-            Text { text: qsTr("LFE"); color: Style.textDim; font.pixelSize: 9 }
+            Text { text: qsTr("LFE"); color: Style.textDim; font.pixelSize: Math.max(9, Style.small - 2) }
             HotNumber {
                 objectName: "surroundLfe"
                 width: 32
@@ -298,6 +317,9 @@ Item {
             onVChanged: requestPaint()
             property bool safe: knob.safe
             onSafeChanged: requestPaint()
+            // A theme switch repaints it in the new colours.
+            property color themeInk: Style.strong
+            onThemeInkChanged: requestPaint()
             onPaint: {
                 const ctx = getContext("2d")
                 ctx.reset()
@@ -331,13 +353,31 @@ Item {
                 property real startY
                 property real startValue
                 onPressed: (e) => { if (e.button === Qt.RightButton) { knob.contextMenu(); return } startY = e.y; startValue = knob.value }
-                onPositionChanged: (e) => { if (pressedButtons & Qt.LeftButton) knob.edited(Math.max(-100, Math.min(100, Math.round(startValue + (startY - e.y))))) }
+                // Shift: a tenth of the travel (re-anchored when it changes).
+                property bool fine: false
+                onPositionChanged: (e) => {
+                    if (!(pressedButtons & Qt.LeftButton))
+                        return
+                    const nowFine = (e.modifiers & Qt.ShiftModifier) !== 0
+                    if (nowFine !== fine) { startY = e.y; startValue = knob.value; fine = nowFine }
+                    knob.edited(Math.max(-100, Math.min(100, Math.round((startValue + (startY - e.y) * (fine ? 0.1 : 1)) * 10) / 10)))
+                }
                 onDoubleClicked: (e) => { if (e.button === Qt.LeftButton) knob.edited(0) }
-                onWheel: (w) => knob.edited(Math.max(-100, Math.min(100, knob.value + (w.angleDelta.y > 0 ? 5 : -5))))
+                // Scaled by the wheel's travel; a sideways swipe goes on to the strips.
+                property real wheelRest: 0
+                onWheel: (w) => {
+                    if (Math.abs(w.angleDelta.x) > Math.abs(w.angleDelta.y) || w.angleDelta.y === 0) { w.accepted = false; return }
+                    wheelRest += w.angleDelta.y
+                    const steps = wheelRest > 0 ? Math.floor(wheelRest / 120) : Math.ceil(wheelRest / 120)
+                    if (steps !== 0) {
+                        wheelRest -= steps * 120
+                        knob.edited(Math.max(-100, Math.min(100, knob.value + steps * 5)))
+                    }
+                }
             }
         }
-        Text { x: 0; y: 26; text: qsTr("L"); color: Style.textDim; font.pixelSize: 9 }
-        Text { x: knob.width - 6; y: 26; text: qsTr("R"); color: Style.textDim; font.pixelSize: 9 }
+        Text { x: 0; y: 26; text: qsTr("L"); color: Style.textDim; font.pixelSize: Math.max(9, Style.small - 2) }
+        Text { x: knob.width - 6; y: 26; text: qsTr("R"); color: Style.textDim; font.pixelSize: Math.max(9, Style.small - 2) }
         HotNumber {
             anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
             value: knob.value
@@ -364,7 +404,7 @@ Item {
         signal held(bool down)
         signal contextMenu()
         implicitWidth: 78
-        Text { x: 2; y: 0; text: "dB"; color: Style.textFaint; font.pixelSize: 8 }
+        Text { x: 2; y: 0; text: "dB"; color: Style.textFaint; font.pixelSize: Math.max(8, Style.small - 3) }
         Repeater {
             // Premiere's full scale when there's room, its main marks when not.
             model: faderItem.height > 330 ? [15, 11, 8, 6, 4, 2, 0, -2, -4, -7, -10, -13, -16, -19, -22, -28, -37]
@@ -375,7 +415,7 @@ Item {
                 y: faderTrack.y + faderTrack.height * mixer.faderPosition(modelData) - 5
                 text: modelData
                 color: Style.textFaint
-                font.pixelSize: 8
+                font.pixelSize: Math.max(8, Style.small - 3)
             }
         }
         Rectangle {
@@ -384,7 +424,7 @@ Item {
             y: 18
             width: 3
             height: faderItem.height - 24
-            color: "#2b2b2b"
+            color: Style.gray(0.17)
             Rectangle { x: -4; y: parent.height * mixer.faderPosition(0); width: 11; height: 1; color: Style.textDim }
         }
         Rectangle {
@@ -406,16 +446,49 @@ Item {
             preventStealing: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             onPressedChanged: faderItem.held(pressed && (pressedButtons & Qt.LeftButton))
-            function at(y) { return mixer.faderValue(Math.max(0, Math.min(1, (y - 6) / faderTrack.height))) }
+            function at(y) { return mixer.faderValue(Math.max(0, Math.min(1, (y - 6 - grab) / faderTrack.height))) }
+            // Grabbing the cap keeps the value (the cap stays under the
+            // pointer by its offset); a click on the track jumps there.
+            property real grab: 0
             onPressed: (e) => {
-                if (e.button === Qt.RightButton)
+                if (e.button === Qt.RightButton) {
                     faderItem.contextMenu()
-                else
+                    return
+                }
+                const capY = 6 + faderTrack.height * mixer.faderPosition(faderItem.value)
+                grab = Math.abs(e.y - capY) <= 7 ? e.y - capY : 0
+                if (grab === 0)
                     faderItem.moved(Math.round(at(e.y) * 10) / 10)
+                fineY = e.y
+                fineDb = faderItem.value
             }
-            onPositionChanged: (e) => { if (pressedButtons & Qt.LeftButton) faderItem.moved(Math.round(at(e.y) * 10) / 10) }
+            // Shift: a tenth of the travel, from where it was when Shift went
+            // down, for fine changes.
+            property real fineY: 0
+            property real fineDb: 0
+            onPositionChanged: (e) => {
+                if (!(pressedButtons & Qt.LeftButton))
+                    return
+                if (e.modifiers & Qt.ShiftModifier) {
+                    const full = at(e.y) - at(fineY)
+                    faderItem.moved(Math.round(Math.max(-96, Math.min(15, fineDb + full / 10)) * 100) / 100)
+                } else {
+                    fineY = e.y
+                    faderItem.moved(Math.round(at(e.y) * 10) / 10)
+                    fineDb = faderItem.value
+                }
+            }
             onDoubleClicked: (e) => { if (e.button === Qt.LeftButton) faderItem.moved(0) }
-            onWheel: (w) => faderItem.moved(Math.max(-96, Math.min(15, faderItem.value + (w.angleDelta.y > 0 ? 0.5 : -0.5))))
+            property real wheelRest: 0
+            onWheel: (w) => {
+                if (Math.abs(w.angleDelta.x) > Math.abs(w.angleDelta.y) || w.angleDelta.y === 0) { w.accepted = false; return }
+                wheelRest += w.angleDelta.y
+                const steps = wheelRest > 0 ? Math.floor(wheelRest / 120) : Math.ceil(wheelRest / 120)
+                if (steps !== 0) {
+                    wheelRest -= steps * 120
+                    faderItem.moved(Math.max(-96, Math.min(15, faderItem.value + steps * 0.5)))
+                }
+            }
         }
         Row {
             x: 44
@@ -438,10 +511,10 @@ Item {
                 y: faderTrack.y + faderTrack.height * mixer.meterPosition(modelData) - 5
                 text: modelData
                 color: Style.textFaint
-                font.pixelSize: 8
+                font.pixelSize: Math.max(8, Style.small - 3)
             }
         }
-        Text { x: 61; y: faderTrack.y + faderTrack.height + 1; text: "dB"; color: Style.textFaint; font.pixelSize: 8 }
+        Text { x: 61; y: faderTrack.y + faderTrack.height + 1; text: "dB"; color: Style.textFaint; font.pixelSize: Math.max(8, Style.small - 3) }
     }
 
     // Premiere's small strip controls: a flat dropdown with a tiny arrow,
@@ -456,6 +529,8 @@ Item {
         property var statusColors: []  // per option; "" keeps the chevron
         readonly property color status: statusColors[current] || "transparent"
         readonly property bool hasStatus: !!statusColors[current]
+        Accessible.role: Accessible.ComboBox
+        Accessible.name: options[current] || ""
         signal picked(int index)
         implicitHeight: 20
         radius: height / 2 > 8 ? 6 : 4
@@ -516,9 +591,17 @@ Item {
         radius: 4
         color: on ? onColor : toggleMouse.containsMouse ? Style.hover : Style.gray(0.115)
         border.color: on ? onColor : Style.gray(0.38)
-        Text { anchors.centerIn: parent; text: toggle.label; color: toggle.on ? "white" : Style.text; font.family: Style.font; font.pixelSize: 10; font.weight: Font.DemiBold }
+        Text { anchors.centerIn: parent; text: toggle.label; color: toggle.on ? "#151515" : Style.text; font.family: Style.font; font.pixelSize: Math.max(8, Style.small - 1); font.weight: Font.DemiBold }
         MouseArea { id: toggleMouse; anchors.fill: parent; hoverEnabled: true; onClicked: toggle.clicked() }
         PTip { text: toggle.tip; visible: toggleMouse.containsMouse && toggle.tip !== "" }
+        opacity: enabled ? 1 : 0.45
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: toggle.tip !== "" ? toggle.tip : toggle.label
+        Accessible.checkable: true
+        Accessible.checked: toggle.on
+        Accessible.onPressAction: if (toggle.enabled) toggle.clicked()
+        Keys.onSpacePressed: if (toggle.enabled) toggle.clicked()
     }
 
     component Strip: Rectangle {
@@ -837,7 +920,7 @@ Item {
                     anchors { right: parent.right; rightMargin: 18; top: parent.top; topMargin: 4 * slotBox.row + 2 + (slotBox.row - height) / 2 }
                     text: qsTr("%1 ms").arg(Number(strip.trackInfo.fxLatencyMs || 0).toFixed(1))
                     color: Style.textDim
-                    font.pixelSize: 9
+                    font.pixelSize: Math.max(9, Style.small - 2)
                     PTip { text: qsTr("Delay through this track's effects (compensated in playback)"); visible: latencyMouse.containsMouse }
                     MouseArea { id: latencyMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
                 }
@@ -898,10 +981,20 @@ Item {
                                     timeline.setTrackSend(strip.trackIndex, sendRow.index, sendRow.send.target,
                                                           Math.max(-96, Math.min(15, Math.round((startLevel + (startY - e.y) * 0.25) * 10) / 10)), sendRow.send.pre)
                                 }
-                                onClicked: if (!dragged) { sendMenu.row = sendRow.index; sendMenu.popup() }
-                                onDoubleClicked: if (sendRow.targetName !== "") timeline.setTrackSend(strip.trackIndex, sendRow.index, sendRow.send.target, 0, sendRow.send.pre)
+                                // Alt-click resets the level to 0 dB: a double-click
+                                // never arrived (the first click opens the menu).
+                                onClicked: (e) => {
+                                    if (dragged)
+                                        return
+                                    if ((e.modifiers & Qt.AltModifier) && sendRow.targetName !== "") {
+                                        timeline.setTrackSend(strip.trackIndex, sendRow.index, sendRow.send.target, 0, sendRow.send.pre)
+                                        return
+                                    }
+                                    sendMenu.row = sendRow.index
+                                    sendMenu.popup()
+                                }
                             }
-                            PTip { text: qsTr("Send: click to pick a submix, drag up or down for its level"); visible: sendMouse.containsMouse }
+                            PTip { text: qsTr("Send: click to pick a submix, drag up or down for its level, Alt-click for 0 dB"); visible: sendMouse.containsMouse }
                         }
                     }
                 }
@@ -968,7 +1061,9 @@ Item {
                     PMenuSeparator {}
                     PMenuItem {
                         text: qsTr("Copy Effect Chain")
-                        enabled: timeline.trackEffectsJson(strip.trackIndex).length > 0
+                        // Reactive (the JSON was read once, at creation); it's
+                        // serialised only when picked.
+                        enabled: (strip.trackInfo.effectCount || 0) > 0
                         onTriggered: Ui.effectChainClipboard = timeline.trackEffectsJson(strip.trackIndex)
                     }
                     PMenuItem {
@@ -1040,12 +1135,13 @@ Item {
                 visible: strip.master && !mixer.clipMixer
                 Layout.preferredHeight: 16
                 Layout.fillWidth: true
-                readonly property real value: program.correlation
+                // Only the visible Mix strip follows it (every strip had one).
+                readonly property real value: visible && mixer.visible ? program.correlation : 0
                 Rectangle {
                     anchors.fill: parent
                     anchors.topMargin: 4
                     anchors.bottomMargin: 4
-                    color: "#0b0b0b"
+                    color: Style.meterWell
                     border.color: Style.line
                     Rectangle { x: parent.width / 2; width: 1; height: parent.height; color: Style.textFaint }
                     Rectangle {
@@ -1056,7 +1152,7 @@ Item {
                         color: parent.parent.value < 0 ? Style.danger : "#4cbf5c"
                     }
                 }
-                PTip { visible: corrHover.hovered; text: qsTr("Phase correlation %1 (+1 mono, 0 wide, below 0 cancels in mono)").arg(parent.value.toFixed(2)) }
+                PTip { visible: corrHover.hovered; text: visible ? qsTr("Phase correlation %1 (+1 mono, 0 wide, below 0 cancels in mono)").arg(parent.value.toFixed(2)) : "" }
                 HoverHandler { id: corrHover }
             }
 
@@ -1153,7 +1249,7 @@ Item {
                 MiniToggle {
                     visible: !strip.master
                     label: "M"
-                    onColor: "#c9a227"
+                    onColor: Style.mute
                     // A clip's Mute is its Volume Mute, keyframable as Premiere's
                     // (keyed at the playhead with Write Keyframes on).
                     on: mixer.clipMixer ? (strip.clip ? mixer.paramOf(strip.clip, "volume", "mute", 0) >= 0.5 : false) : strip.trackInfo.muted === true
@@ -1164,7 +1260,7 @@ Item {
                 MiniToggle {
                     visible: !mixer.clipMixer && !strip.submix && !strip.master
                     label: "S"
-                    onColor: "#3f9a4e"
+                    onColor: Style.solo
                     on: strip.trackInfo.solo === true
                     tip: qsTr("Solo Track")
                     onClicked: timeline.setTrackFlag(strip.trackIndex, "solo", !strip.trackInfo.solo)
@@ -1173,6 +1269,8 @@ Item {
                     visible: !mixer.clipMixer
                     label: "A"
                     on: strip.v.automated === true
+                    // Nothing to clear: no click, no empty undo step.
+                    enabled: strip.v.automated === true
                     tip: strip.v.automated ? qsTr("Clear this track's volume and pan automation") : qsTr("No automation recorded yet")
                     onClicked: timeline.clearTrackAutomation(strip.trackIndex, program.position)
                 }
@@ -1193,11 +1291,12 @@ Item {
                 Layout.alignment: Qt.AlignHCenter
                 Layout.minimumHeight: 120
                 value: strip.volume
-                levelLeft: strip.master ? program.levelLeft : strip.level
-                levelRight: strip.master ? program.levelRight : strip.level
-                rmsLeft: strip.master ? program.rmsLeft : -1
-                rmsRight: strip.master ? program.rmsRight : -1
-                channelLevels: strip.master && program.meterChannels === 6 ? program.channelLevels : []
+                // The Mix meters stop following the levels while the mixer is hidden, as the tracks' do.
+                levelLeft: strip.master ? (mixer.visible ? program.levelLeft : 0) : strip.level
+                levelRight: strip.master ? (mixer.visible ? program.levelRight : 0) : strip.level
+                rmsLeft: strip.master && mixer.visible ? program.rmsLeft : -1
+                rmsRight: strip.master && mixer.visible ? program.rmsRight : -1
+                channelLevels: strip.master && mixer.visible && program.meterChannels === 6 ? program.channelLevels : []
                 safe: strip.safeVolume
                 onMoved: (dbValue) => strip.writeVolume(dbValue)
                 onHeld: (down) => strip.touching = down
@@ -1267,8 +1366,12 @@ Item {
                     onClicked: mixer.showEffects = !mixer.showEffects
                 }
                 // Brackets beside the inserts and the sends, as in Premiere.
-                Bracket { visible: mixer.showEffects; y: 22; height: 5 * 16 - 16; glyph: "fx" }
-                Bracket { visible: mixer.showEffects; y: 22 + 5 * 16 - 12; height: 2 * 16 + 6; glyph: "sends" }
+                // From the slot box's own measures (18 px rows, 4 px under the
+                // effects, 3 px gap): with 16 px rows the sends bracket began
+                // about 10 px above the sends.
+                readonly property int slotRow: 18
+                Bracket { visible: mixer.showEffects; y: 22; height: 5 * parent.slotRow; glyph: "fx" }
+                Bracket { visible: mixer.showEffects; y: 22 + 5 * parent.slotRow + 4 + 3; height: 2 * parent.slotRow; glyph: "sends" }
             }
             Flickable {
                 WheelScroller {}
@@ -1285,8 +1388,9 @@ Item {
                     objectName: "mixerMenu"
                     PMenuItem { command: "sequence.addSubmix" }
                     PMenuItem { text: mixer.showEffects ? qsTr("Hide Effects and Sends") : qsTr("Show Effects and Sends"); onTriggered: mixer.showEffects = !mixer.showEffects }
-                    PMenuSeparator { visible: !mixer.clipMixer }
-                    PMenuItem { visible: !mixer.clipMixer; command: "mixer.showHideTracks" }
+                    // Hidden rows take no height (a blank row each in the clip mixer).
+                    PMenuSeparator { visible: !mixer.clipMixer; height: visible ? implicitHeight : 0 }
+                    PMenuItem { visible: !mixer.clipMixer; height: visible ? implicitHeight : 0; command: "mixer.showHideTracks" }
                     PMenuItem { objectName: "clipMixerWriteKeys"; visible: mixer.clipMixer; height: visible ? implicitHeight : 0; text: qsTr("Write Keyframes"); checkable: true
                                 checked: prefs.clipMixerWriteKeys === true; onTriggered: prefs.set("clipMixerWriteKeys", checked) }
                     // How a fader move keys the clip while playing: Touch
@@ -1301,18 +1405,20 @@ Item {
                     // Show Audio Time Units: the mixer's times in seconds and samples (or ms).
                     PMenuItem { objectName: "mixerAudioUnits"; text: qsTr("Show Audio Time Units"); checkable: true; checked: mixer.audioUnits
                                 onTriggered: prefs.set(mixer.clipMixer ? "clipMixerAudioUnits" : "mixerAudioUnits", checked) }
-                    PMenuItem { visible: !mixer.clipMixer; text: qsTr("Loop"); shortcut: "Ctrl+L"; checkable: true; checked: program.loop
+                    PMenuItem { visible: !mixer.clipMixer; height: visible ? implicitHeight : 0; text: qsTr("Loop"); shortcut: Ui.keyText("mixer.loop"); checkable: true; checked: program.loop
                                  onTriggered: { Ui.run("mixer.loop"); checked = Qt.binding(() => program.loop) } }
                     PMenuItem {
                         visible: !mixer.clipMixer
+                        height: visible ? implicitHeight : 0
                         text: qsTr("Meter Input(s) Only")
-                        shortcut: "Ctrl+Shift+I"
+                        shortcut: Ui.keyText("mixer.meterInputs")
                         checkable: true
                         checked: mixer.meterInputs
                         onTriggered: { Ui.run("mixer.meterInputs"); checked = Qt.binding(() => mixer.meterInputs) }
                     }
                     PMenuItem {
                         visible: !mixer.clipMixer
+                        height: visible ? implicitHeight : 0
                         objectName: "touchAfterWrite"
                         text: qsTr("Switch to Touch after Write")
                         checkable: true
@@ -1383,8 +1489,8 @@ Item {
                 anchors.fill: parent
                 anchors.leftMargin: 8
                 anchors.rightMargin: 8
-                Text { objectName: "mixerTimecode"; text: mixer.timeText(program.position); color: Style.accent; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
-                Text { visible: mixer.meterInputs; text: qsTr("Metering inputs"); color: "#e8c341"; font.pixelSize: Style.small }
+                Text { objectName: "mixerTimecode"; text: mixer.visible ? mixer.timeText(program.position) : ""; color: Style.accent; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
+                Text { visible: mixer.meterInputs; text: qsTr("Metering inputs"); color: Style.meterWarm; font.pixelSize: Style.small }
                 Item { Layout.fillWidth: true }
                 IconButton { icon: "goIn"; tip: qsTr("Go to In"); onClicked: Ui.run("markers.goIn") }
                 IconButton { icon: "goOut"; tip: qsTr("Go to Out"); onClicked: Ui.run("markers.goOut") }

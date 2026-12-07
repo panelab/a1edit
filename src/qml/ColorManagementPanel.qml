@@ -20,7 +20,22 @@ Item {
     // behind a hidden panel, and reading the whole clip on every slider tick
     // in the Color workspace cost each drag a frame.
     readonly property int clipId: visible && timeline.selection.length > 0 ? timeline.selection[0] : 0
-    readonly property var clipData: { timeline.historyIndex; return clipId > 0 ? timeline.clip(clipId) : noClip }
+    // Handed on only when what the panel shows (file, kind, name, colour
+    // settings) changed, so its own bindings don't all re-run per undo step.
+    readonly property var clipData: {
+        timeline.historyIndex
+        if (clipId <= 0)
+            return noClip
+        const c = timeline.clipColorInfo(clipId)
+        const key = JSON.stringify([c.path, c.kind, c.name, c.colorClip || null])
+        if (key === clipKey && clipMemo)
+            return clipMemo
+        clipKey = key
+        clipMemo = c
+        return c
+    }
+    property string clipKey: ""
+    property var clipMemo: null
     readonly property var noClip: ({})
     readonly property string sourcePath: {
         const picked = (Ui.projectSelection || []).filter(p => p && !p.startsWith("bin:") && !p.startsWith("sequence://") && !p.startsWith("search:"))
@@ -34,9 +49,20 @@ Item {
     Connections { target: mediaPool; function onSourceSettingsChanged() { panel.revision++ } function onOrganizationChanged() { panel.revision++ } }
     readonly property var source: { revision; return sourcePath !== "" ? mediaPool.get(sourcePath) : ({}) }
     readonly property int override: { revision; return sourcePath !== "" ? mediaPool.colorOverride(sourcePath) : -1 }
-    readonly property int detected: sourcePath !== "" ? mediaPool.detectedLog(sourcePath) : 0
+    readonly property int detected: sourcePath !== "" ? (mediaPool.logRevision, mediaPool.detectedLog(sourcePath)) : 0
     // HDR as the file says (probed once per file shown).
-    readonly property string hdr: sourcePath !== "" && !sourcePath.startsWith("sequence://") ? (mediaPool.probe(sourcePath).hdr || "") : ""
+    // The pool's cached info when it carries it; else a probe, once per file
+    // (each Project click re-probed the file behind the panel).
+    property var hdrSeen: ({})
+    readonly property string hdr: {
+        if (sourcePath === "" || sourcePath.startsWith("sequence://"))
+            return ""
+        if (source.hdr !== undefined)
+            return source.hdr || ""
+        if (hdrSeen[sourcePath] === undefined)
+            hdrSeen[sourcePath] = mediaPool.probe(sourcePath).hdr || ""
+        return hdrSeen[sourcePath]
+    }
     readonly property string mediaSpace: hdr === "PQ" ? "Rec. 2100 PQ" : hdr === "HLG" ? "Rec. 2100 HLG"
                                        : detected > 0 ? mediaPool.logName(detected) : "Rec. 709"
     readonly property var overrideChoices: mediaPool.colorSpaceChoices()
@@ -91,11 +117,22 @@ Item {
         Row {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 6
-            Text { text: panel.collapsed[head.name] ? "▸" : "▾"; color: Style.text; font.pixelSize: Style.body }
+            Icon { anchors.verticalCenter: parent.verticalCenter; name: panel.collapsed[head.name] ? "chevronRight" : "chevronDown"; size: 11; color: Style.text }
             Text { text: head.title; color: Style.strong; font.pixelSize: Style.body; font.weight: Font.DemiBold }
             Text { text: head.detail; color: Style.text; font.pixelSize: Style.body; elide: Text.ElideMiddle; width: Math.max(0, head.width - 160) }
         }
         MouseArea { anchors.fill: parent; onClicked: panel.toggle(head.name) }
+        // A fold button to screen readers and the keyboard.
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: head.title
+        Accessible.checkable: true
+        Accessible.checked: !panel.collapsed[head.name]
+        Accessible.onPressAction: panel.toggle(head.name)
+        Keys.onSpacePressed: panel.toggle(head.name)
+        Keys.onReturnPressed: panel.toggle(head.name)
+        border.width: activeFocus ? 1 : 0
+        border.color: Style.accent
     }
     component Row2: RowLayout {
         property string label
@@ -273,8 +310,8 @@ Item {
                     Layout.fillWidth: true
                     implicitHeight: fromClipColumn.implicitHeight + 12
                     radius: 4
-                    color: Qt.rgba(0.85, 0.6, 0.1, 0.16)
-                    border.color: Qt.rgba(0.85, 0.6, 0.1, 0.6)
+                    color: Qt.alpha(Style.warning, 0.16)
+                    border.color: Qt.alpha(Style.warning, 0.6)
                     ColumnLayout {
                         id: fromClipColumn
                         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 6 }
@@ -306,12 +343,15 @@ Item {
                 }
                 Row2 {
                     label: qsTr("Output Color Space:")
+                    // The output follows the Color Setup here: shown, not a
+                    // second control that silently changed the working space.
+                    enabled: false
                     PComboBox {
                         width: parent.width
                         readonly property var values: ["rec709", "rec2100pq", "rec2100hlg"]
                         model: ["Rec. 709", "Rec. 2100 PQ", "Rec. 2100 HLG"]
                         currentIndex: Math.max(0, values.indexOf(panel.working))
-                        onActivated: (i) => panel.setSeq("workingColorSpace", values[i])
+                        PTip { visible: parent.hovered; text: qsTr("Follows the Color Setup above") }
                     }
                 }
                 Row2 {

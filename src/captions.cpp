@@ -29,14 +29,15 @@ const CaptionStyle *TimelineState::findCaptionStyle(int id) const
     return nullptr;
 }
 
-CaptionStyle TimelineState::captionStyleFor(const Caption &caption) const
+const CaptionStyle &TimelineState::captionStyleFor(const Caption &caption) const
 {
     if (const CaptionStyle *own = findCaptionStyle(caption.style))
         return *own;
     if (caption.track >= 0 && caption.track < captionTracks.size())
         if (const CaptionStyle *track = findCaptionStyle(captionTracks[caption.track].style))
             return *track;
-    return CaptionStyle();
+    static const CaptionStyle fallback;
+    return fallback;
 }
 
 QJsonObject captionToJson(const Caption &c)
@@ -202,9 +203,14 @@ void captionsFromJson(TimelineState &state, const QJsonObject &json)
 QVariantList Timeline::captionTracks() const
 {
     QVariantList list;
+    // Captions per track in one pass (not one pass per track).
+    QVector<int> counts(m_state.captionTracks.size(), 0);
+    for (const Caption &c : m_state.captions)
+        if (c.track >= 0 && c.track < counts.size())
+            ++counts[c.track];
     for (int i = 0; i < m_state.captionTracks.size(); ++i) {
         const CaptionTrack &t = m_state.captionTracks[i];
-        const int count = int(std::count_if(m_state.captions.begin(), m_state.captions.end(), [i](const Caption &c) { return c.track == i; }));
+        const int count = counts[i];
         const CaptionFormat f = captionFormat(t.format);
         list.append(QVariantMap{{"index", i}, {"name", t.name}, {"style", t.style}, {"count", count}, {"format", t.format},
                                 {"stream", t.stream}, {"shown", t.shown || i == m_state.activeCaptionTrack}, {"maxChars", f.maxChars}, {"maxLines", f.maxLines}, {"sidecar", f.sidecar}});
@@ -458,7 +464,7 @@ QVariantList Timeline::upgradeCaptionsToGraphics(const QVariantList &ids)
                 continue;
             // The text layer looks as the caption did: its style's font,
             // colors and box, at the same place in the frame.
-            const CaptionStyle style = state.captionStyleFor(c);
+            const CaptionStyle &style = state.captionStyleFor(c);
             for (Effect &e : clip->effects) {
                 if (e.type != "text")
                     continue;
@@ -521,10 +527,16 @@ QVariantList Timeline::restoreCaptionsFromGraphics(const QVariantList &ids)
             const int keepTrack = state.activeCaptionTrack;
             if (from.contains("track") && from.value("track").toInt() < state.captionTracks.size())
                 state.activeCaptionTrack = from.value("track").toInt();
-            const int id = state.addCaption(clip.start, clip.duration, text);
-            for (Caption &c : state.captions)
-                if (c.id == id)
-                    c.style = from.value("style").toInt();
+            // Put in as it was, beside what is there: addCaption trims the
+            // captions it overlaps and deletes those starting inside it.
+            state.ensureCaptionTrack();
+            int id = 1;
+            for (const Caption &c : state.captions)
+                id = qMax(id, c.id + 1);
+            Caption caption{id, qMax<qint64>(0, clip.start), qMax<qint64>(1, clip.duration), text.left(2000), state.activeCaptionTrack};
+            caption.style = from.value("style").toInt();
+            state.captions.append(caption);
+            std::sort(state.captions.begin(), state.captions.end(), [](const Caption &a, const Caption &b) { return a.start < b.start; });
             state.activeCaptionTrack = keepTrack;
             made.append(id);
             gone.append(clip.id);
@@ -620,7 +632,11 @@ int Timeline::mergeCaptions(const QVariantList &ids)
     for (const Caption &c : picked)
         if (!c.text.trimmed().isEmpty())
             texts.append(c.text.trimmed());
-    const qint64 start = picked.first().start, end = picked.last().end();
+    // The latest end among them: a long caption can outlast the next one.
+    const qint64 start = picked.first().start;
+    qint64 end = start;
+    for (const Caption &c : picked)
+        end = std::max(end, c.end());
     QSet<int> gone;
     for (const Caption &c : picked)
         if (c.id != keep)
@@ -721,17 +737,19 @@ int Timeline::replaceInCaptions(const QString &find, const QString &replace, boo
 
 QVariantList Timeline::graphicTexts() const
 {
-    struct Row { qint64 start; int track; int id; int index; };
+    // The clip goes in the row, so building the list doesn't look every
+    // row's clip up again by id (a linear search each).
+    struct Row { qint64 start; int track; int id; int index; const Clip *clip; };
     std::vector<Row> rows;
     for (const Clip &clip : m_state.clips)
         for (int i = 0; i < clip.effects.size(); ++i)
             if (clip.effects[i].type == QLatin1String("text"))
-                rows.push_back({clip.start, clip.track, clip.id, i});
+                rows.push_back({clip.start, clip.track, clip.id, i, &clip});
     std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) { return a.start != b.start ? a.start < b.start : a.track != b.track ? a.track < b.track : a.index < b.index; });
     QVariantList out;
     out.reserve(int(rows.size()));
     for (const Row &r : rows) {
-        const Clip *clip = m_state.find(r.id);
+        const Clip *clip = r.clip;
         const Effect &e = clip->effects[r.index];
         out.append(QVariantMap{{"key", QStringLiteral("%1:%2").arg(r.id).arg(r.index)}, {"id", r.id}, {"index", r.index},
                                {"start", r.start}, {"timecode", m_state.displayTime(r.start)}, {"track", r.track},

@@ -5,7 +5,10 @@
 #include "timeline.h"
 #include "transcriber.h"
 
+#include <QCoreApplication>
 #include <QFile>
+#include <QPointer>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
@@ -747,6 +750,47 @@ QVariantList TranscriptTools::silences(double thresholdDb, double minSeconds, do
                                                          std::llround(padSeconds * fps)))
         out.append(QVariantMap{{"start", r.start}, {"end", r.end}});
     return out;
+}
+
+void TranscriptTools::findSilences(double thresholdDb, double minSeconds, double padSeconds)
+{
+    if (m_silenceBusy)
+        return;
+    m_silenceBusy = true;
+    m_silenceProgress = 0;
+    m_silenceCancel = std::make_shared<std::atomic<bool>>(false);
+    emit silenceProgressChanged();
+    const SequenceSet scene = m_timeline->scene();
+    const TimelineState &state = m_timeline->state();
+    const double fps = std::max(1.0, state.fps());
+    const qint64 duration = state.duration();
+    const auto cancel = m_silenceCancel;
+    QPointer<TranscriptTools> self(this);
+    (void)QtConcurrent::run([self, cancel, scene, duration, fps, thresholdDb, minSeconds, padSeconds] {
+        const silence::Levels levels = silence::measure(scene, 0, duration, [self, cancel](double p) {
+            QMetaObject::invokeMethod(qApp, [self, p] {
+                if (self && self->m_silenceBusy) {
+                    self->m_silenceProgress = p;
+                    emit self->silenceProgressChanged();
+                }
+            }, Qt::QueuedConnection);
+            return !cancel->load();
+        });
+        QVariantList out;
+        if (!cancel->load())
+            for (const silence::Range &r : silence::silentRanges(levels.rmsDb, 0, thresholdDb, std::llround(minSeconds * fps),
+                                                                 std::llround(padSeconds * fps)))
+                out.append(QVariantMap{{"start", r.start}, {"end", r.end}});
+        QMetaObject::invokeMethod(qApp, [self, cancel, out] {
+            if (!self)
+                return;
+            self->m_silenceBusy = false;
+            self->m_silenceProgress = 0;
+            emit self->silenceProgressChanged();
+            if (!cancel->load())
+                emit self->silencesFound(out);
+        }, Qt::QueuedConnection);
+    });
 }
 
 int TranscriptTools::alignScript(const QString &script, int maxChars, bool replaceExisting)

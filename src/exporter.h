@@ -7,9 +7,11 @@
 #include <QObject>
 #include <QVariantList>
 #include <atomic>
+#include <memory>
 #include <functional>
 
 class QThread;
+class QThreadPool;
 
 // Renders the sequence (or its In to Out range) and hands the frames and the
 // mixed sound to the ffmpeg binary for encoding, writing to a hidden partial
@@ -19,7 +21,7 @@ class Exporter : public QObject {
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(double progress READ progress NOTIFY progressChanged)
     Q_PROPERTY(QString status READ status NOTIFY progressChanged)
-    Q_PROPERTY(QVariantList presets READ presets CONSTANT)
+    Q_PROPERTY(QVariantList presets READ presets NOTIFY presetsChanged)
     Q_PROPERTY(QVariantList queue READ queue NOTIFY queueChanged)
     Q_PROPERTY(QVariantList userPresets READ userPresets NOTIFY userPresetsChanged)
     Q_PROPERTY(bool c2paAvailable READ c2paAvailable CONSTANT) // c2patool found at start
@@ -241,6 +243,15 @@ public:
     // Export Frame: sequence frame `frame` as one still in an image
     // sequence's format (png, jpeg, tiff, targa, bmp, dpx, exr) at `path`.
     Q_INVOKABLE bool exportFrame(qint64 frame, const QString &path, const QString &presetId);
+    // The same on a worker: frameExported(ok, path, error) when it's done.
+    // This process's folder for preview stills and audio previews
+    // (a1edit-preview-<pid> under the temp folder: each instance its own,
+    // so one never deletes another's), removed on a clean quit; a crashed
+    // instance's is swept by the next start.
+    static QString previewFolder();
+    static void removePreviewFolder();
+    static void sweepStalePreviewFolders();
+    Q_INVOKABLE void exportFrameLater(qint64 frame, const QString &path, const QString &presetId);
     Q_INVOKABLE QString extensionFor(const QString &presetId) const;
     // The most channels `codec` can carry (MP3 and MPEG-1 audio 2, AC-3 5.1,
     // AAC 7.1, PCM and the rest 32): more in the mix are downmixed to that.
@@ -329,6 +340,9 @@ public:
     // The exported file's loudness ("-23.0 LUFS, LRA 6.1 LU, -1.9 dBTP"),
     // empty when it has no sound.
     static QString loudnessReport(const QString &path);
+    // The two-pass loudnorm filter for a mix measured in-process (empty when
+    // it's silent or already within tolerance of the target).
+    static QString loudnormFilter(const Settings &settings, double integrated, double truePeak, double range);
     static QString loudnessFilter(const QString &rawAudio, const Settings &settings, double *measured = nullptr,
                                   int rate = 48000, const std::function<bool()> &keepGoing = {});
     // Marks an MP4/MOV's video track as 360° video (Spherical Video V1).
@@ -343,6 +357,8 @@ signals:
     // An export asked to land in the Project panel when done.
     void importRequested(const QString &path);
     void previewReady(const QString &url);
+    void presetsChanged();
+    void frameExported(bool ok, const QString &path, const QString &error);
     void afterQueueChanged();
     // The queue ended and its end action wants a folder shown.
     void revealRequested(const QString &folder);
@@ -363,6 +379,8 @@ private:
     void logJob(const Job &job);
 
     SequenceSet m_scene;
+    mutable QVariantList m_presetList; // presets(), per language
+    mutable QString m_presetListLanguage;
     RenderOptions m_options;
     bool m_preferGpu = true;
     QThread *m_thread = nullptr;
@@ -375,6 +393,10 @@ private:
     std::atomic<bool> m_queueRunning{false};
     int m_current = -1;
     int m_previewSerial = 0;
+    // The newest preview serial, read by the preview worker so a stale
+    // render stops at its next progress check.
+    std::shared_ptr<std::atomic<int>> m_previewLatest = std::make_shared<std::atomic<int>>(0);
+    QThreadPool *m_previewPool = nullptr; // one preview render at a time
     QString m_afterQueue = "none";
     QString m_afterQueueFolder;
     QStringList m_queueOutputs; // written by this run of the queue

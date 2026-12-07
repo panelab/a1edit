@@ -3,6 +3,8 @@
 #include <QColor>
 #include <QPointer>
 #include <QQuickPaintedItem>
+#include <QSet>
+#include "timelinestate.h"
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -69,7 +71,16 @@ private:
         QRectF rect;
         QColor color;
         int id = 0;
+        bool operator==(const Bar &) const = default;
     };
+    // The clips short enough to show as bars, by start, made again only when
+    // the clip list, the zoom or the kind changes (every scroll step walked
+    // every clip), and the hidden ids as a set.
+    QVector<Clip> m_shortFor;
+    QVector<int> m_short;
+    double m_shortPpf = -1, m_shortMin = -1;
+    QSet<int> m_hiddenSet;
+    QVariantList m_hiddenFor;
     void refresh();
     QColor colorOf(int label, const QString &kind, bool video, bool still, bool linked) const;
 

@@ -121,6 +121,7 @@ public:
     double elapsed() const;
     int countdown() const { return m_countdown; }
     bool available() const;
+    mutable bool m_availableKnown = false, m_available = false;
     QString lastError() const { return m_error; }
     bool inputEvents() const;
     bool webcamPresent() const;
@@ -205,6 +206,8 @@ signals:
     // The recording is on its sequence.
     void finished(int sequenceId, const QString &screenFile);
     void failed(const QString &message);
+    // Placed, but with something missing (a track that couldn't be joined).
+    void warning(const QString &message);
     // The area picker should show (state "area").
     void areaRequested();
 
@@ -227,6 +230,7 @@ private:
     void startSegment();
     void endSegment(const std::function<void()> &then);
     void finish();
+    void finishJoined(const Files &joined, const QStringList &lost = {}); // back on the GUI thread
     void pollCursor();
     void startInput();
     void stopInput();

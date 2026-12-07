@@ -93,6 +93,9 @@ class MatteTool : public QObject {
     Q_PROPERTY(double progress READ progressValue NOTIFY changed)
     Q_PROPERTY(bool baking READ baking NOTIFY changed)
     Q_PROPERTY(double bakeProgress READ bakeProgress NOTIFY changed)
+    // Bumps when a bake starts, ends or fails (not on its progress ticks):
+    // what bakeState() answers can only change then, or with the effect.
+    Q_PROPERTY(int bakeRevision READ bakeRevision NOTIFY bakeStateChanged)
 
 public:
     explicit MatteTool(Timeline *timeline, QObject *parent = nullptr);
@@ -126,6 +129,7 @@ public:
     // (baked, but the matte changed since) or "failed".
     Q_INVOKABLE bool bakeClip(int id);
     Q_INVOKABLE QString bakeState(int id) const;
+    int bakeRevision() const { return m_bakeRevision; }
     Q_INVOKABLE QString bakedPath(int id) const;
     // A point in sequence-frame fractions to the clip's own picture
     // fractions at `frame` (through Motion), {x, y}; empty if off the clip.
@@ -135,10 +139,16 @@ signals:
     void changed();
     void analyzed();
     void baked(bool ok, const QString &error);
+    void bakeStateChanged();
 
 private:
     QPointer<Timeline> m_timeline;
     QString m_bakingFile, m_failedFile;
+    int m_bakeRevision = 0;
+    mutable QHash<QString, QString> m_bakeStates; // bakeState() per file, until the next bake event
+    // strokeCount(): the last strokes text and its keys' times and counts.
+    mutable QString m_strokesText;
+    mutable QVector<QPair<double, int>> m_strokeKeys;
     std::shared_ptr<std::atomic<double>> m_bakeProgress = std::make_shared<std::atomic<double>>(0);
 };
 

@@ -1,0 +1,14 @@
+[
+ { "eval": "prefs.set('timelineThumbnails', true); preferencesDialog.open(14)" },
+ { "wait": 300 },
+ { "check": "Object.keys(preferencesDialog.snapshot).length > 50", "note": "opening Preferences keeps the values as they were" },
+ { "eval": "prefs.set('timelineThumbnails', false)" },
+ { "eval": "preferencesDialog.revert(); preferencesDialog.close()" },
+ { "wait": 100 },
+ { "check": "prefs.timelineThumbnails === true", "note": "Cancel puts a changed preference back" },
+ { "eval": "preferencesDialog.open(14)" },
+ { "wait": 200 },
+ { "eval": "prefs.set('timelineThumbnails', false); preferencesDialog.close()" },
+ { "check": "prefs.timelineThumbnails === false", "note": "OK keeps it" },
+ { "eval": "prefs.set('timelineThumbnails', true)" }
+]

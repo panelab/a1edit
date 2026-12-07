@@ -37,6 +37,48 @@ QtObject {
     // so a drag on one value updates the controls of that value, not every
     // control of the clip. timeline.clipParts() sends only the texts that
     // changed: a drag step parses one param, not the clip.
+    // A file URL as a local path, as QUrl::toLocalFile gives it:
+    // file:///C:/x -> C:/x on Windows, file://host/share/x -> //host/share/x
+    // (UNC), file:///home/x -> /home/x; anything else as it is.
+    // A command's first key as the system writes it (⌘ on macOS), following
+    // Keyboard Shortcuts: for tooltips and menu hints, never a literal.
+    // The HotNumber being scrubbed, so Escape (the app-wide shortcut) can
+    // take the value back and end the drag.
+    property var scrubbing: null
+    function keyText(id) {
+        if (typeof keymap === "undefined" || !keymap)
+            return ""
+        keymap.revision
+        return keymap.shortcutText(id)
+    }
+    // A local path as a file URL (each part percent-encoded, so "#" and "%"
+    // in folder names survive; a Windows drive keeps its colon).
+    function fileUrl(path) {
+        const p = String(path).replace(/\\/g, "/")
+        const parts = p.split("/").map((part, i) => i <= 1 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part))
+        return (p.startsWith("/") ? "file://" : "file:///") + parts.join("/")
+    }
+    // A picked Project item's file: a subclip (subclip://...) is its
+    // media's path, a sequence none; anything else as it is.
+    function mediaPathOf(key) {
+        if (!key || key.startsWith("sequence://"))
+            return ""
+        if (key.startsWith("subclip://")) {
+            const s = (mediaPool.subclips || []).find(x => x.key === key)
+            return s ? s.path : ""
+        }
+        return key
+    }
+    function localPath(url) {
+        const t = String(url)
+        if (!t.startsWith("file:"))
+            return t
+        let rest = t.replace(/^file:/, "").replace(/^\/\/localhost\//i, "///")
+        if (rest.startsWith("///"))
+            rest = rest.slice(2)            // "/C:/x" or "/home/x"; "//host/share/x" stays
+        rest = decodeURIComponent(rest)
+        return /^\/[A-Za-z]:/.test(rest) ? rest.slice(1) : rest
+    }
     function shareClip(id, frame, previous) {
         const was = previous && previous.__parts
         const got = timeline.clipParts(id || 0, frame, was || [])
@@ -410,7 +452,16 @@ QtObject {
     property string dragPanel: ""   // the tab being dragged to another frame
     // Keyframes picked in Effect Controls: [{clipId, index, type, key, frame, value, interpolation}],
     // and the last ones copied: [{type, index, key, offset, value, interpolation}].
+    property var dialogSizes: ({}) // resizable dialogs' last sizes, by title (PDialog)
     property var selectedKeys: []
+    // The same as a lookup ("clip:index:key:frame"), made once per change:
+    // every key dot asks isKeySelected, which scanned the whole list.
+    readonly property var selectedKeySet: {
+        const set = {}
+        for (const k of selectedKeys)
+            set[k.clipId + ":" + k.index + ":" + k.key + ":" + Math.round(k.frame)] = true
+        return set
+    }
     property var keyClipboard: []
     // Whether the key clipboard came from the Timeline's bands (Paste there).
     property bool keyClipboardBand: false
@@ -624,7 +675,7 @@ QtObject {
     signal clipFxRequested(int clipId, int index) // an audio clip effect's Custom Setup
     function openClipFx(clipId, index) { clipFxRequested(clipId, index) }
     function isKeySelected(clipId, index, key, frame) {
-        return selectedKeys.some(k => k.clipId === clipId && k.index === index && k.key === key && Math.abs(k.frame - frame) < 0.5)
+        return selectedKeySet[clipId + ":" + index + ":" + key + ":" + Math.round(frame)] === true
     }
     signal layoutApplied()
     // A menu row right-clicked: open Keyboard Shortcuts on its command.
@@ -744,14 +795,31 @@ QtObject {
     function undockGroup(slot, geometry) { return floatPanels((layout.frames[slot] || []).slice(), geometry) }
     // Docks a floating panel back in the frame it normally lives in.
     function dockPanel(id) { movePanel(id, defaultSlot(id), -1) }
+    // A window's place changes nothing about the docked frames: the layout
+    // is copied shallowly (no deep clone) and saved a moment later, not on
+    // every pause in a drag.
     function setFloatingGeometry(slot, geometry) {
         const old = (layout.floating || {})[slot]
         if (!layout.frames[slot] || (old && old.x === geometry.x && old.y === geometry.y && old.width === geometry.width && old.height === geometry.height))
             return
-        const next = copyLayout()
-        next.floating = next.floating || {}
+        const next = Object.assign({}, layout)
+        next.floating = Object.assign({}, layout.floating || {})
         next.floating[slot] = geometry
-        commit(next)
+        layout = next
+        persistLater()
+    }
+    property Timer persistTimer: Timer {
+        interval: 800
+        onTriggered: Ui.persistLayout()
+    }
+    function persistLater() { persistTimer.restart() }
+    function persistLayout() {
+        if (typeof prefs === "undefined")
+            return
+        let saved = {}
+        try { saved = JSON.parse(prefs.workspaceLayouts || "{}") } catch (e) {}
+        saved[workspace] = layout
+        prefs.set("workspaceLayouts", JSON.stringify(saved))
     }
     // Closing a floating window closes its panels, as in Premiere.
     function closeFloating(slot) {
@@ -888,13 +956,17 @@ QtObject {
         const wanted = (layout.current || {})[slot]
         return list.includes(wanted) ? wanted : (list[0] || "")
     }
+    // A tab click: a shallow copy with the new current tab, saved a moment
+    // later (it deep-copied the whole layout and wrote the settings on
+    // every click and every Shift+number).
     function setCurrent(slot, id) {
         if (currentOf(slot) === id)
             return
-        const next = copyLayout()
-        next.current = next.current || {}
+        const next = Object.assign({}, layout)
+        next.current = Object.assign({}, layout.current || {})
         next.current[slot] = id
-        commit(next)
+        layout = next
+        persistLater()
     }
     // A panel opened from its shortcut (Window > Effects, Shift+7...): its
     // search field takes the keyboard, text selected, so typing searches
@@ -1096,19 +1168,23 @@ QtObject {
 
     // Events panel: what the app has told me, newest first.
     property var events: []
+    property int eventSerial: 0
     function logEvent(text) {
-        events = [{ time: new Date().toLocaleTimeString(Qt.locale(), "HH:mm:ss"), text: text }].concat(events).slice(0, 500)
+        // Each with its own number, so the Events list can keep its rows.
+        events = [{ id: ++eventSerial, time: new Date().toLocaleTimeString(Qt.locale(), "HH:mm:ss"), text: text }].concat(events).slice(0, 500)
     }
 
     signal toast(string text)
     signal sourceTabRequested()
     // The iXML track names an audio clip plays: the one it picks, a pair,
     // or all of them for the whole file ("" when the file names none).
-    function ixmlChannels(clipId, path) {
+    // `channels` from the clip's model (its channel mode), so a binding on
+    // this follows a Channels change; read from the clip when not given.
+    function ixmlChannels(clipId, path, channels) {
         const names = mediaMeta.channelNames(path)
         if (!names || names.length === 0)
             return ""
-        const c = timeline.clip(clipId).channels || 0
+        const c = channels !== undefined ? channels : (timeline.clip(clipId).channels || 0)
         if (c >= 64)
             return [names[2 * (c - 64)], names[2 * (c - 64) + 1]].filter(n => !!n).join(" + ")
         if (c >= 16)

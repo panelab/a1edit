@@ -929,8 +929,10 @@ public:
             m_bestTotal = -1;
             m_learnCount = 0;
         }
+        // Shared with the copy kept last block in the usual case: compare the
+        // data pointers before the (long, base64) content.
         const QString text = e.strings.value(u"profile"_s).toString();
-        if (text != m_text) {
+        if (text.size() != m_text.size() || (text.constData() != m_text.constData() && text != m_text)) {
             m_text = text;
             m_profile = noiseprofile::decode(text, size, rate);
         }

@@ -26,6 +26,8 @@ Item {
         first = ids.length ? timeline.clip(ids[0], program.position) : ({})
     }
     onIdsChanged: { refresh(); measureTimer.restart() }
+    // Auto-Match measures on a worker; the meters re-read once it's applied.
+    Connections { target: timeline; function onLoudnessMatched(count) { measureTimer.restart() } }
     // Measuring mixes the whole clip: only for the panel on screen, and off
     // the GUI thread, so selecting a long clip doesn't freeze the timeline.
     onVisibleChanged: if (visible) { if (stale) refresh(); measureTimer.restart() }
@@ -73,8 +75,11 @@ Item {
             const i = fxIndex(clip, type)
             if (i < 0)
                 continue
+            // At the playhead, where the controls read it: on a keyframed
+            // parameter, writing at the clip's start changed another key.
+            const at = Math.max(clip.start, Math.min(clip.start + clip.length - 1, program.position))
             for (const key in values)
-                timeline.setParam(id, i, key, values[key], clip.start)
+                timeline.setParam(id, i, key, values[key], at)
         }
     }
     function toggle(type, on, values) { if (on) set(type, values); else remove(type) }
@@ -168,12 +173,15 @@ Item {
         enhanceMix = mix
         enhanceReverb = r
         enhanceVolume = v
+        // Five effects, one undo step.
+        timeline.beginGesture()
         set("denoise", { amount: Math.round(20 + 60 * m) })
         set("dereverb", { amount: Math.round(r * 10) })
         set("highpass", { cutoff: Math.round(60 + 40 * m) })
         set("compressor", { threshold: Math.round(-14 - 12 * m), ratio: Math.round((2 + 2 * m) * 10) / 10, makeup: Math.round(2 + 4 * m) + v })
         set("eq", { low: -Math.round(2 * m * 10) / 10, lowFrequency: 150, mid: Math.round(3 * m * 10) / 10, midFrequency: 3000, midQ: 1,
                     high: Math.round(1.5 * m * 10) / 10, highFrequency: 8000 })
+        timeline.endGesture()
     }
     // One Enhance Speech slider: label, slider, value.
     component EnhanceRow: RowLayout {
@@ -280,7 +288,7 @@ Item {
         width: parent ? parent.width - 24 : 0
         height: 26
         spacing: 8
-        PCheckBox { text: amount.label; checked: amount.on; Layout.preferredWidth: 130; onToggled: amount.toggled(checked) }
+        PCheckBox { text: amount.label; source: () => amount.on; Layout.preferredWidth: 130; onToggled: amount.toggled(checked) }
         PSlider {
             Layout.fillWidth: true
             enabled: amount.on
@@ -398,7 +406,7 @@ Item {
                     x: 12
                     width: parent.width - 24
                     spacing: 8
-                    PButton { text: qsTr("Auto-Match"); onClicked: { timeline.matchLoudness(panel.ids, panel.targets[panel.type]); measureTimer.restart() } }
+                    PButton { text: qsTr("Auto-Match"); onClicked: timeline.matchLoudnessLater(panel.ids, panel.targets[panel.type]) }
                     Text {
                         Layout.fillWidth: true
                         text: qsTr("Target %1 LUFS · now %2 LUFS").arg(panel.targets[panel.type] || -23)
@@ -469,7 +477,7 @@ Item {
                     PCheckBox {
                         text: qsTr("DeHum")
                         Layout.preferredWidth: 130
-                        checked: panel.has("dehummer")
+                        source: () => panel.has("dehummer")
                         onToggled: panel.toggle("dehummer", checked, { frequency: 1 })
                     }
                     PComboBox {
@@ -497,7 +505,7 @@ Item {
                     x: 12
                     width: parent.width - 24
                     height: 26
-                    PCheckBox { text: qsTr("EQ"); Layout.preferredWidth: 130; checked: panel.has("eq"); onToggled: panel.toggle("eq", checked, panel.eqValues(panel.eqPreset, panel.eqAmount)) }
+                    PCheckBox { text: qsTr("EQ"); Layout.preferredWidth: 130; source: () => panel.has("eq"); onToggled: panel.toggle("eq", checked, panel.eqValues(panel.eqPreset, panel.eqAmount)) }
                     PComboBox {
                         enabled: panel.has("eq")
                         Layout.fillWidth: true
@@ -531,7 +539,7 @@ Item {
                         id: enhance
                         text: qsTr("Enhance Speech")
                         Layout.preferredWidth: 130
-                        checked: panel.has("eq") && panel.value("eq", "mid", 0) >= 2.5 && panel.value("eq", "midFrequency", 0) >= 2400
+                        source: () => panel.has("eq") && panel.value("eq", "mid", 0) >= 2.5 && panel.value("eq", "midFrequency", 0) >= 2400
                         onToggled: panel.set("eq", checked ? { mid: 3.5, midFrequency: voice.currentIndex === 0 ? 3200 : 2600, midQ: 1.2 } : { mid: 0 })
                     }
                     PComboBox {
@@ -573,6 +581,9 @@ Item {
                         objectName: "durationTarget"
                         Layout.fillWidth: true
                         text: panel.first.length ? timeline.timecode(panel.first.length) : ""
+                        // Typing breaks the binding: another clip picked brings
+                        // the target back to that clip's length.
+                        Connections { target: panel; function onFirstChanged() { targetDuration.text = Qt.binding(() => panel.first.length ? timeline.timecode(panel.first.length) : "") } }
                     }
                     PButton {
                         objectName: "durationApply"
@@ -694,7 +705,7 @@ Item {
                     objectName: "duckAutoUpdate"
                     x: 12
                     text: qsTr("Auto-update keyframes")
-                    checked: panel.first.clipId ? (timeline.historyIndex, timeline.autoDucked(panel.first.clipId)) : true
+                    source: () => panel.first.clipId ? (timeline.historyIndex, timeline.autoDucked(panel.first.clipId)) : true
                     onToggled: if (!checked && panel.ids.some(id => timeline.autoDucked(id))) timeline.clearAutoDuck(panel.ids)
                 }
                 PButton {
@@ -770,7 +781,7 @@ Item {
                 PCheckBox {
                     x: 12
                     text: qsTr("Mute")
-                    checked: panel.first.enabled === false
+                    source: () => panel.first.enabled === false
                     onToggled: timeline.setClipValue(panel.ids, "enabled", !checked)
                 }
             }

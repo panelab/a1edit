@@ -7,6 +7,8 @@
 #include "timelinestate.h"
 #include "videodecoder.h"
 
+#include <QScopeGuard>
+#include <QSemaphore>
 #include <QCache>
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -143,6 +145,16 @@ void queue(const Request &request)
     Q_UNUSED(hooked);
     QThread *worker = QThread::create([request, signature, stop] {
         becomeBackgroundThread();
+        // Two analyses at a time (each decodes and mattes a whole clip):
+        // more wait here, and give up if stopped while waiting.
+        static QSemaphore gate(2);
+        bool admitted = false;
+        while (!(admitted = gate.tryAcquire(1, 100)) && !stop->load()) {
+        }
+        const auto leave = qScopeGuard([&] {
+            if (admitted)
+                gate.release();
+        });
         int step = 0;
         analyze(request, [signature, stop, &step](double value) {
             {
@@ -958,9 +970,18 @@ int MatteTool::strokeCount(int id, qint64 frame) const
         return 0;
     const Clip *clip = m_timeline->state().find(id);
     const double time = clip->sourceAt(double(std::clamp(frame, clip->start, clip->end() - 1)));
-    for (const matte::KeyStrokes &k : matte::strokesFromJson(clip->effects[index].strings.value("strokes").toString()))
-        if (std::abs(k.time - time) < 0.5)
-            return int(k.strokes.size());
+    // Parsed once per change of the strokes (every keyed frame's strokes
+    // were parsed on each scrub step).
+    const QString text = clip->effects[index].strings.value("strokes").toString();
+    if (!text.isSharedWith(m_strokesText) && text != m_strokesText) {
+        m_strokesText = text;
+        m_strokeKeys.clear();
+        for (const matte::KeyStrokes &k : matte::strokesFromJson(text))
+            m_strokeKeys.append({k.time, int(k.strokes.size())});
+    }
+    for (const auto &[keyTime, count] : std::as_const(m_strokeKeys))
+        if (std::abs(keyTime - time) < 0.5)
+            return count;
     return 0;
 }
 
@@ -1063,13 +1084,22 @@ QString MatteTool::bakeState(int id) const
         return "none";
     if (file == m_bakingFile)
         return "baking";
-    if (QFileInfo::exists(file))
-        return "ready";
     if (file == m_failedFile)
-        return "failed";
-    // Baked once for another matte: any baked file in this clip's folders.
-    const QDir folder = QFileInfo(file).dir();
-    return !folder.entryList({"baked-*.mov"}, QDir::Files).isEmpty() ? "stale" : "none";
+        return QFileInfo::exists(file) ? "ready" : "failed";
+    // The disk looked at once per file between bake events (a stat and a
+    // folder listing ran on every progress tick and edit).
+    if (const auto it = m_bakeStates.constFind(file); it != m_bakeStates.constEnd())
+        return *it;
+    QString state = "ready";
+    if (!QFileInfo::exists(file)) {
+        // Baked once for another matte: any baked file in this clip's folders.
+        const QDir folder = QFileInfo(file).dir();
+        state = !folder.entryList({"baked-*.mov"}, QDir::Files).isEmpty() ? "stale" : "none";
+    }
+    if (m_bakeStates.size() > 64)
+        m_bakeStates.clear();
+    m_bakeStates.insert(file, state);
+    return state;
 }
 
 bool MatteTool::bakeClip(int id)
@@ -1086,7 +1116,10 @@ bool MatteTool::bakeClip(int id)
     m_bakingFile = bakedFile(r, effect, pixels);
     m_failedFile.clear();
     m_bakeProgress->store(0);
+    m_bakeStates.clear();
+    ++m_bakeRevision;
     emit changed();
+    emit bakeStateChanged();
     QPointer<MatteTool> self(this);
     const auto progress = m_bakeProgress;
     QThreadPool::globalInstance()->start([self, r, effect, pixels, progress]() {
@@ -1107,7 +1140,10 @@ bool MatteTool::bakeClip(int id)
             if (!ok)
                 self->m_failedFile = self->m_bakingFile;
             self->m_bakingFile.clear();
+            self->m_bakeStates.clear();
+            ++self->m_bakeRevision;
             emit self->changed();
+            emit self->bakeStateChanged();
             emit self->baked(ok, error);
         }, Qt::QueuedConnection);
     });

@@ -65,9 +65,13 @@ GpuRenderer::Texture *GpuRenderer::stylize(QRhiCommandBuffer *cb, Texture *layer
         if (!out)
             break;
         // One pipeline per render pass format, like the main shader's.
-        const QVector<quint32> format = out->pass->serializedFormat();
-        const QByteArray key(reinterpret_cast<const char *>(format.constData()), format.size() * sizeof(quint32));
-        QRhiGraphicsPipeline *ps = m_stylePipelines.value(key);
+        QRhiGraphicsPipeline *ps = framePipeline(out->pass, 2000);
+        QByteArray key;
+        if (!ps) {
+            const QVector<quint32> format = out->pass->serializedFormat();
+            key = QByteArray(reinterpret_cast<const char *>(format.constData()), format.size() * sizeof(quint32));
+            ps = m_stylePipelines.value(key);
+        }
         if (!ps) {
             ps = m_rhi->newGraphicsPipeline();
             QRhiGraphicsPipeline::TargetBlend blend;
@@ -87,6 +91,7 @@ GpuRenderer::Texture *GpuRenderer::stylize(QRhiCommandBuffer *cb, Texture *layer
             }
             m_stylePipelines.insert(key, ps);
         }
+        rememberPipeline(out->pass, 2000, ps);
         StyleUniforms u{};
         std::memcpy(u.mvp, mvp.constData(), sizeof(u.mvp));
         u.info[0] = float(op.kind);
@@ -113,21 +118,8 @@ GpuRenderer::Texture *GpuRenderer::stylize(QRhiCommandBuffer *cb, Texture *layer
         QRhiResourceUpdateBatch *updates = m_rhi->nextResourceUpdateBatch();
         // The effect's mask, its coverage in red, as a layer pass's.
         QRhiTexture *maskTexture = nullptr;
-        if (op.mask.shape > 0) {
-            const QImage cover = layerfx::maskCoverage(op.mask, size);
-            QImage red(size, QImage::Format_RGBA8888);
-            red.fill(Qt::black);
-            for (int y = 0; y < size.height(); ++y) {
-                const uchar *c = cover.constScanLine(y);
-                uchar *line = red.scanLine(y);
-                for (int x = 0; x < size.width(); ++x)
-                    line[x * 4] = c[x];
-            }
-            if (Texture *uploaded = acquire(size, QRhiTexture::RGBA8, false)) {
-                updates->uploadTexture(uploaded->texture, red);
-                maskTexture = uploaded->texture;
-            }
-        }
+        if (op.mask.shape > 0) // kept on the GPU with the layer passes' masks
+            maskTexture = GpuRenderer::maskTexture(updates, layerfx::maskCoverage(op.mask, size), QImage());
         u.pad[3] = maskTexture ? 1 : 0;
         updates->updateDynamicBuffer(draw->uniforms, 0, sizeof(StyleUniforms), &u);
         bind(draw, current->texture, map ? map->texture : nullptr, maskTexture);

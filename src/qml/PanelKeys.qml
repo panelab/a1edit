@@ -7,13 +7,7 @@ import QtQuick
 QtObject {
     property string panel
     readonly property string prefix: "panel." + panel + "."
-    readonly property var map: {
-        const m = {}
-        for (const b of keymap.bindings)
-            if (b.id.startsWith(prefix))
-                m[b.sequence] = b.id
-        return m
-    }
+    readonly property var map: { keymap.revision; return keymap.prefixMap(prefix) }
     function commandFor(event) {
         if (Ui.activePanel !== panel)
             return ""

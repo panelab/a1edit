@@ -172,16 +172,22 @@ Item {
         if (!clip)
             return false
         const effects = selectedEffect ? clip.effects.filter(e => e.index === selectedEffect.index) : clip.effects
-        let any = false
-        timeline.beginGesture()
+        // Premiere's rule: if any keyframed property has no key here, add
+        // keys to those; only when they all have one, remove them all
+        // (toggling each on its own added some and removed others).
+        const targets = []
         for (const fx of effects)
             for (const p of fx.params)
-                if (p.animated) {
-                    timeline.toggleKey(id, fx.index, p.key, program.position)
-                    any = true
-                }
+                if (p.animated)
+                    targets.push({ index: fx.index, key: p.key, here: (p.keys || []).some(k => Math.abs(k.frame - program.position) < 0.5) })
+        if (targets.length === 0)
+            return false
+        const missing = targets.filter(t => !t.here)
+        timeline.beginGesture()
+        for (const t of (missing.length > 0 ? missing : targets))
+            timeline.toggleKey(id, t.index, t.key, program.position)
         timeline.endGesture()
-        return any
+        return true
     }
     readonly property real clipStart: pinned ? (anyClip.start || 0) : 0
     readonly property real clipLength: pinned ? Math.max(1, anyClip.length || 1) : Math.max(1, timeline.duration, (anyClip.start || 0) + (anyClip.length || 1))
@@ -287,7 +293,11 @@ Item {
     ExpressionDialog { id: expressionDialog }
     // Values follow the playhead (for keyframes), no faster than needed.
     Connections { target: program; function onPositionChanged() { if ((controls.videoId || controls.audioId) && !refreshTimer.running) refreshTimer.start() } }
-    Timer { id: refreshTimer; interval: program.playing ? 100 : 33; onTriggered: controls.refresh() }
+    Timer { id: refreshTimer; interval: program.playing ? 100 : 33; onTriggered: { controls.playhead = program.position; controls.refresh() } }
+    // The playhead as the panel's values follow it (no faster than the
+    // refresh): the rows' on-key and previous/next checks read this, not
+    // the 60 Hz position, and only rows with keys read it at all.
+    property real playhead: program.position
 
     // The part of the clip the lanes show, as fractions of it: the zoom
     // bar under the lanes narrows it, as in Premiere.
@@ -846,12 +856,23 @@ Item {
             function onChanged() {
                 if (controls.transitionPick) {
                     controls.transitionClip = timeline.clip(controls.transitionPick.clipId)
-                    transitionPanel.revision++
+                    transitionPanel.editRevision++
+                    // The A/B previews compose frames on the GUI thread: only
+                    // when this clip changed (not every edit in the sequence),
+                    // and once a drag of its duration pauses.
+                    const signature = JSON.stringify(controls.transitionClip)
+                    if (signature !== transitionPanel.signature) {
+                        transitionPanel.signature = signature
+                        previewSettle.restart()
+                    }
                 }
             }
         }
-        // Bumped on every edit, so the A and B previews redraw.
+        // Bumped when the picked clip changes, so the A and B previews redraw.
         property int revision: 0
+        property string signature: ""
+        property int editRevision: 0 // every edit (the handles depend on the neighbours too)
+        Timer { id: previewSettle; interval: 150; onTriggered: transitionPanel.revision++ }
         property bool actualSources: false
         // The A and B pictures. Stand-ins are drawn on the spot; with Show
         // Actual Sources the clips' own frames are rendered off the GUI
@@ -909,7 +930,7 @@ Item {
                 spacing: 10
                 Row {
                     spacing: 8
-                    Text { text: Ui.transitionName(transitionPanel.type); color: "white"; font.pixelSize: Style.title; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                    Text { text: Ui.transitionName(transitionPanel.type); color: Style.strong; font.pixelSize: Style.title; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
                     PButton {
                         objectName: "ecTransitionSurprise"
                         visible: timeline.canSurprise(transitionPanel.type)
@@ -1059,7 +1080,7 @@ Item {
                 Column {
                     id: handleDiagram
                     objectName: "transitionHandleDiagram"
-                    readonly property var handles: transitionPanel.revision >= 0 && controls.transitionPick
+                    readonly property var handles: transitionPanel.editRevision >= 0 && controls.transitionPick
                                                    ? timeline.transitionHandles(controls.transitionPick.clipId, transitionPanel.head) : ({})
                     readonly property int repeated: handles.frames ? handles.outgoing.repeated + handles.incoming.repeated : 0
                     visible: !!handles.frames
@@ -1244,7 +1265,7 @@ Item {
                     color: current ? (chipMouse.containsMouse ? Style.strong : Style.gray(0.84)) : chipMouse.containsMouse ? Style.hover : Style.gray(0.115)
                     border.width: current ? 0 : 1
                     border.color: Style.gray(0.38)
-                    readonly property color ink: current ? (Style.light ? "white" : "#1b1b1b") : Style.text
+                    readonly property color ink: current ? Style.onStrong : Style.text
                     Row {
                         id: chipRow
                         x: 9
@@ -1335,7 +1356,7 @@ Item {
                         text: visible ? (controls.audioUnits ? controls.timeText(frame) : timeline.timecode(Math.round(frame))) : ""
                         color: Style.textDim
                         font.family: Style.font
-                        font.pixelSize: 10
+                        font.pixelSize: Math.max(8, Style.small - 1)
                         font.features: { "tnum": 1 }
                     }
                 }
@@ -1363,7 +1384,7 @@ Item {
                         height: 8
                         z: 2
                         Rectangle { width: Math.max(0, parent.width - 8); x: 4; y: 2; height: 4; visible: modelData.duration > 0; color: Qt.alpha(Style.markerColor(modelData.color), 0.6) }
-                        Rectangle { width: 7; height: 7; rotation: 45; color: Style.markerColor(modelData.color); border.color: "#111" }
+                        Rectangle { width: 7; height: 7; rotation: 45; color: Style.markerColor(modelData.color); border.color: Style.markerRim }
                         PTip { visible: markerHover.containsMouse && text !== ""; text: modelData.name || modelData.comment || "" }
                         MouseArea { id: markerHover; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
                     }
@@ -1380,7 +1401,7 @@ Item {
                         width: 8
                         height: 10
                         z: 2
-                        Rectangle { x: 0; y: 0; width: 8; height: 6; color: Style.markerColor(0); border.color: "#111" }
+                        Rectangle { x: 0; y: 0; width: 8; height: 6; color: Style.markerColor(0); border.color: Style.markerRim }
                         Rectangle { x: 3.5; y: 6; width: 1; height: 4; color: Style.markerColor(0) }
                         PTip { visible: clipMarkerHover.containsMouse; text: modelData.name || qsTr("Clip marker") }
                         MouseArea { id: clipMarkerHover; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
@@ -1713,7 +1734,8 @@ Item {
                     icon: "speaker"
                     iconSize: 12
                     enabled: controls.audioId > 0
-                    checked: program.playing && program.auditioning() === controls.audioId && controls.audioId > 0
+                    // position: auditioning() doesn't notify; a switch to another clip shows within a frame.
+                    checked: program.playing && (program.position, program.auditioning()) === controls.audioId && controls.audioId > 0
                     tip: qsTr("Play Only the Audio for This Clip")
                     onClicked: controls.playAudio()
                 }
@@ -1753,8 +1775,8 @@ Item {
         width: keyHintText.implicitWidth + 14
         height: keyHintText.implicitHeight + 8
         radius: Math.min(4, theme.radius)
-        color: "#e6111111"
-        border.color: "#444"
+        color: Style.hintBack
+        border.color: Style.hintBorder
         z: 21
         Text {
             id: keyHintText
@@ -1823,12 +1845,6 @@ Item {
         clip: true
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.gray(0.1) }
         MarqueeArea { anchors.fill: parent }
-        Rectangle {
-            visible: program.position >= controls.viewFirst && program.position <= controls.viewFirst + controls.viewFrames
-            x: controls.laneX(program.position)
-            width: 1; height: parent.height
-            color: Style.accent
-        }
         Repeater {
             model: colorLane.keys.length
             Item {
@@ -1856,13 +1872,13 @@ Item {
                     anchors.centerIn: parent
                     name: colorKey.shape + "Edge"
                     size: colorKeyMouse.containsMouse || colorKeyMouse.pressed ? 20 : 19
-                    color: Style.light ? "#5a5a5a" : "#161616"
+                    color: Style.keyEdge
                 }
                 Icon {
                     anchors.centerIn: parent
                     name: colorKey.shape
                     size: colorKeyMouse.containsMouse || colorKeyMouse.pressed ? 20 : 19
-                    color: colorKey.picked ? Style.accent : colorKeyMouse.containsMouse ? "#ffffff" : Style.gray(0.86)
+                    color: colorKey.picked ? Style.accent : colorKeyMouse.containsMouse ? Style.keyHover : Style.gray(0.86)
                 }
                 MouseArea {
                     id: colorKeyMouse
@@ -1911,9 +1927,12 @@ Item {
                 onClosed: destroy()
                 property real frame
                 readonly property var targets: Ui.selectedKeys.length > 0 ? Ui.selectedKeys : colorLane.entriesAt(frame, 0)
+                // Every picked key (three channels each) as one undo step.
                 function set(kind) {
+                    timeline.beginGesture()
                     for (const k of targets)
                         timeline.setKeyInterpolation(k.clipId, k.index, k.key, k.frame, kind)
+                    timeline.endGesture()
                 }
                 PMenuItem { text: qsTr("Go to Keyframe"); onTriggered: program.seek(Math.round(keyMenuPopup.frame)) }
                 PMenuSeparator {}
@@ -1971,7 +1990,7 @@ Item {
                 width: Math.max(2, Math.min(parent.width, to) - x)
                 y: 2
                 height: parent.height - 5
-                color: section.audio ? "#1d6a45" : "#1c5b7a"
+                color: section.audio ? Style.audioClip : Qt.darker(Style.videoClip, 1.9)
                 Text {
                     x: 5
                     anchors.verticalCenter: parent.verticalCenter
@@ -1983,14 +2002,6 @@ Item {
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
-            }
-            Rectangle {
-                visible: program.position >= controls.viewFirst && program.position <= controls.viewFirst + controls.viewFrames
-                x: controls.laneX(program.position)
-                width: 1
-                height: parent.height
-                color: Style.accent
-                z: 2
             }
         }
     }
@@ -2124,6 +2135,7 @@ Item {
                 width: 24
                 icon: controls.collapsed[blockHeader.clipId + ":" + blockHeader.blockKey] ? "chevronRight" : "chevronDown"
                 iconSize: 14
+                tip: qsTr("Collapse or Expand Effect")
                 onClicked: {
                     const next = Object.assign({}, controls.collapsed)
                     const key = blockHeader.clipId + ":" + blockHeader.blockKey
@@ -2153,13 +2165,6 @@ Item {
         // heading's lane, so a collapsed effect still shows its timing.
         // Click picks all the keys there, drag moves them together,
         // double-click goes there.
-        Rectangle {
-            visible: controls.lanesShown && program.position >= controls.viewFirst && program.position <= controls.viewFirst + controls.viewFrames
-            x: controls.leftWidth + controls.laneX(program.position)
-            width: 1
-            height: parent.height
-            color: Style.accent
-        }
         // A Behavior's block (BehaviorBlock.qml): drag to move or trim it.
         Loader {
             x: controls.leftWidth
@@ -2201,7 +2206,7 @@ Item {
                         radius: width / 2
                         color: summaryKey.picked ? Style.accent : summaryMouse.containsMouse ? Style.strong : Style.gray(0.62)
                         border.width: 1
-                        border.color: Style.light ? "#5a5a5a" : "#111111"
+                        border.color: Style.keyEdge
                     }
                     MouseArea {
                         id: summaryMouse
@@ -2772,7 +2777,7 @@ Item {
                             frames.push({ frame: k.frame, interpolation: k.interpolation, rove: k.rove === true })
             return frames
         }
-        readonly property bool onKey: keyFrames.some(k => Math.abs(k.frame - program.position) < 0.5)
+        readonly property bool onKey: animated && keyFrames.some(k => Math.abs(k.frame - controls.playhead) < 0.5)
         readonly property string expandKey: clipId + ":" + effectIndex + ":" + params.map(p => p ? p.key : "").join(",")
         // Twirled open: the graphs when keyframed, otherwise a slider (one value).
         readonly property bool twirls: row.kind === "param" && params.length === 1 && !!params[0] && isFinite(params[0].min) && isFinite(params[0].max) && params[0].max > params[0].min
@@ -2793,18 +2798,31 @@ Item {
             onClicked: controls.toggleExpanded(propertyRow.expandKey)
         }
 
+        // A pair (Position, Anchor Point, mask centre and size) is one undo
+        // step, never X done and Y not.
         function setAll(animated) {
+            timeline.beginGesture()
             for (const p of params)
                 timeline.setAnimated(clipId, effectIndex, p.key, animated, program.position)
+            timeline.endGesture()
         }
+        // As Premiere: when any of them has no key here, add keys to those;
+        // only when all have one, remove them all.
         function toggleKeyAll() {
-            for (const p of params)
+            const here = p => (p.keys || []).some(k => Math.abs(k.frame - program.position) < 0.5)
+            const present = params.filter(p => p)
+            const missing = present.filter(p => !here(p))
+            timeline.beginGesture()
+            for (const p of (missing.length > 0 ? missing : present))
                 timeline.toggleKey(clipId, effectIndex, p.key, program.position)
+            timeline.endGesture()
         }
         function signedFrames(frames) { return (frames < 0 ? "-" : "+") + timeline.timecode(Math.abs(Math.round(frames))) }
         function resetAll() {
+            timeline.beginGesture()
             for (const p of params)
                 timeline.setParam(clipId, effectIndex, p.key, p.defaultValue, program.position)
+            timeline.endGesture()
         }
 
         // Fixed columns: stopwatch, label, values, then the keyframe
@@ -2834,8 +2852,14 @@ Item {
         // Expression, loop or wiggle on the property: "=" before the label
         // as in After Effects, red with the error in place of the values
         // when the expression fails.
-        readonly property bool modded: (timeline.historyIndex, (row.kind === "param" || row.kind === "pair")
-                                        && params.some(p => p && motionTools.modified(clipId, effectIndex, p.key)))
+        readonly property bool modded: {
+            timeline.historyIndex
+            if (row.kind !== "param" && row.kind !== "pair")
+                return false
+            // One memoised list per effect, not a call per property.
+            const keys = motionTools.modifiedKeys(clipId, effectIndex)
+            return keys.length > 0 && params.some(p => p && keys.includes(p.key))
+        }
         readonly property string modError: {
             if (!modded)
                 return ""
@@ -2932,125 +2956,129 @@ Item {
         }
         // A mask's heading: twirl, name on a bar lit while it's picked, the
         // Inverted switch; right-click for its menu, double-click to rename.
-        Rectangle {
-            id: maskHeading
-            objectName: "maskHeader"
-            visible: propertyRow.row.kind === "maskHeader"
-            readonly property int slot: propertyRow.row.slot || 1
-            readonly property string key: controls.maskGroupKey(propertyRow.clipId, propertyRow.effectIndex, slot)
-            readonly property bool shut: controls.collapsed[key] === true
-            readonly property bool picked: Ui.maskClip === propertyRow.clipId && Ui.maskEffect === propertyRow.effectIndex && Ui.maskSlot === slot
-            readonly property bool renaming: visible && controls.renameMaskClip === propertyRow.clipId
-                                             && controls.renameMaskEffect === propertyRow.effectIndex && controls.renameMaskSlot === slot
-            readonly property bool inverted: !!propertyRow.row.invert && propertyRow.row.invert.value >= 0.5
+        // Made only on mask heading rows.
+        Loader {
+            active: propertyRow.row.kind === "maskHeader"
+            visible: active
             x: 22
-            width: Math.max(80, controls.leftWidth - 64)
-            height: 20
             anchors.verticalCenter: parent.verticalCenter
-            radius: 4
-            color: picked ? Style.gray(0.3) : headerHover.containsMouse ? Style.hover : Style.gray(0.2)
-            Icon {
-                id: maskTwirl
-                x: 4
-                anchors.verticalCenter: parent.verticalCenter
-                name: parent.shut ? "chevronRight" : "chevronDown"
-                size: 12
-                color: Style.textDim
-            }
-            Text {
-                x: 22
-                width: parent.width - 48
-                visible: !maskHeading.renaming
-                anchors.verticalCenter: parent.verticalCenter
-                text: propertyRow.row.label || ""
-                color: parent.picked ? Style.strong : Style.text
-                font.family: Style.font
-                font.pixelSize: Style.body + 1
-                elide: Text.ElideRight
-            }
-            MouseArea {
-                id: headerHover
-                objectName: "maskHeadingDrag"
-                anchors.fill: parent
-                hoverEnabled: true
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                // Dragged onto another effect's heading, the mask moves there.
-                preventStealing: true
-                drag.target: Ui.dragProxy
-                drag.threshold: 6
-                onPressed: (event) => { if (event.button === Qt.LeftButton) Ui.placeDragProxy(this, event.x, event.y) }
-                onPositionChanged: (event) => { if (pressed) Ui.followPointer(this, event.x, event.y) }
-                drag.onActiveChanged: {
-                    if (drag.active) {
-                        Ui.beginMediaDrag({ name: propertyRow.row.label || qsTr("Mask"), mask: true, fromClip: propertyRow.clipId,
-                                            fromIndex: propertyRow.effectIndex, slot: maskHeading.slot }, ["a1edit/mask"])
-                        Ui.followPointer(headerHover, headerHover.mouseX, headerHover.mouseY)
-                    } else {
-                        Ui.endMediaDrag()
-                    }
+            sourceComponent: Rectangle {
+                id: maskHeading
+                objectName: "maskHeader"
+                readonly property int slot: propertyRow.row.slot || 1
+                readonly property string key: controls.maskGroupKey(propertyRow.clipId, propertyRow.effectIndex, slot)
+                readonly property bool shut: controls.collapsed[key] === true
+                readonly property bool picked: Ui.maskClip === propertyRow.clipId && Ui.maskEffect === propertyRow.effectIndex && Ui.maskSlot === slot
+                readonly property bool renaming: controls.renameMaskClip === propertyRow.clipId
+                                                 && controls.renameMaskEffect === propertyRow.effectIndex && controls.renameMaskSlot === slot
+                readonly property bool inverted: !!propertyRow.row.invert && propertyRow.row.invert.value >= 0.5
+                width: Math.max(80, controls.leftWidth - 64)
+                height: 20
+                radius: 4
+                color: picked ? Style.gray(0.3) : headerHover.containsMouse ? Style.hover : Style.gray(0.2)
+                Icon {
+                    id: maskTwirl
+                    x: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: parent.shut ? "chevronRight" : "chevronDown"
+                    size: 12
+                    color: Style.textDim
                 }
-                onClicked: (event) => {
-                    const header = parent
-                    if (event.button === Qt.RightButton) {
-                        controls.openMaskMenu(propertyRow.clipId, propertyRow.effectIndex, header.slot, header, event.x, event.y)
-                        return
-                    }
-                    if (event.x < 20) {
-                        const next = Object.assign({}, controls.collapsed)
-                        next[header.key] = !header.shut
-                        controls.collapsed = next
-                        return
-                    }
-                    // Picks the mask: its outline and handles show in the
-                    // Program Monitor; click again to let it go.
-                    if (header.picked)
-                        Ui.pickMask(0, -1)
-                    else
-                        Ui.pickMask(propertyRow.clipId, propertyRow.effectIndex, header.slot)
-                }
-                onDoubleClicked: (event) => {
-                    if (event.x >= 20)
-                        controls.renameMaskAt(propertyRow.clipId, propertyRow.effectIndex, parent.slot)
-                }
-            }
-            // Inverted, as the switch on Premiere's mask heading.
-            IconButton {
-                objectName: "maskInvertToggle"
-                anchors.right: parent.right
-                anchors.rightMargin: 2
-                anchors.verticalCenter: parent.verticalCenter
-                width: 18; height: 18
-                icon: "invert"
-                iconSize: 12
-                checked: maskHeading.inverted
-                tip: maskHeading.inverted ? qsTr("Inverted: the mask keeps what's outside it") : qsTr("Invert the mask")
-                onClicked: timeline.setParam(propertyRow.clipId, propertyRow.effectIndex, Ui.maskKey(maskHeading.slot, "Invert"),
-                                             maskHeading.inverted ? 0 : 1, program.position)
-            }
-            Loader {
-                active: maskHeading.renaming
-                x: 20
-                width: parent.width - 44
-                height: parent.height
-                sourceComponent: TextField {
-                    objectName: "maskRenameField"
+                Text {
+                    x: 22
+                    width: parent.width - 48
+                    visible: !maskHeading.renaming
+                    anchors.verticalCenter: parent.verticalCenter
                     text: propertyRow.row.label || ""
+                    color: parent.picked ? Style.strong : Style.text
                     font.family: Style.font
-                    font.pixelSize: Style.body
-                    color: Style.strong
-                    padding: 2
-                    selectByMouse: true
-                    background: Rectangle { color: Style.field; border.color: Style.accent; radius: 3 }
-                    Component.onCompleted: { forceActiveFocus(); selectAll() }
-                    function finish(save) {
-                        if (save)
-                            timeline.renameMask(propertyRow.clipId, propertyRow.effectIndex, maskHeading.slot, text)
-                        controls.renameMaskClip = 0
-                        controls.renameMaskSlot = 0
+                    font.pixelSize: Style.body + 1
+                    elide: Text.ElideRight
+                }
+                MouseArea {
+                    id: headerHover
+                    objectName: "maskHeadingDrag"
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    // Dragged onto another effect's heading, the mask moves there.
+                    preventStealing: true
+                    drag.target: Ui.dragProxy
+                    drag.threshold: 6
+                    onPressed: (event) => { if (event.button === Qt.LeftButton) Ui.placeDragProxy(this, event.x, event.y) }
+                    onPositionChanged: (event) => { if (pressed) Ui.followPointer(this, event.x, event.y) }
+                    drag.onActiveChanged: {
+                        if (drag.active) {
+                            Ui.beginMediaDrag({ name: propertyRow.row.label || qsTr("Mask"), mask: true, fromClip: propertyRow.clipId,
+                                                fromIndex: propertyRow.effectIndex, slot: maskHeading.slot }, ["a1edit/mask"])
+                            Ui.followPointer(headerHover, headerHover.mouseX, headerHover.mouseY)
+                        } else {
+                            Ui.endMediaDrag()
+                        }
                     }
-                    onAccepted: finish(true)
-                    onActiveFocusChanged: if (!activeFocus && maskHeading.renaming) finish(true)
-                    Keys.onEscapePressed: finish(false)
+                    onClicked: (event) => {
+                        const header = parent
+                        if (event.button === Qt.RightButton) {
+                            controls.openMaskMenu(propertyRow.clipId, propertyRow.effectIndex, header.slot, header, event.x, event.y)
+                            return
+                        }
+                        if (event.x < 20) {
+                            const next = Object.assign({}, controls.collapsed)
+                            next[header.key] = !header.shut
+                            controls.collapsed = next
+                            return
+                        }
+                        // Picks the mask: its outline and handles show in the
+                        // Program Monitor; click again to let it go.
+                        if (header.picked)
+                            Ui.pickMask(0, -1)
+                        else
+                            Ui.pickMask(propertyRow.clipId, propertyRow.effectIndex, header.slot)
+                    }
+                    onDoubleClicked: (event) => {
+                        if (event.x >= 20)
+                            controls.renameMaskAt(propertyRow.clipId, propertyRow.effectIndex, parent.slot)
+                    }
+                }
+                // Inverted, as the switch on Premiere's mask heading.
+                IconButton {
+                    objectName: "maskInvertToggle"
+                    anchors.right: parent.right
+                    anchors.rightMargin: 2
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 18; height: 18
+                    icon: "invert"
+                    iconSize: 12
+                    checked: maskHeading.inverted
+                    tip: maskHeading.inverted ? qsTr("Inverted: the mask keeps what's outside it") : qsTr("Invert the mask")
+                    onClicked: timeline.setParam(propertyRow.clipId, propertyRow.effectIndex, Ui.maskKey(maskHeading.slot, "Invert"),
+                                                 maskHeading.inverted ? 0 : 1, program.position)
+                }
+                Loader {
+                    active: maskHeading.renaming
+                    x: 20
+                    width: parent.width - 44
+                    height: parent.height
+                    sourceComponent: TextField {
+                        objectName: "maskRenameField"
+                        text: propertyRow.row.label || ""
+                        font.family: Style.font
+                        font.pixelSize: Style.body
+                        color: Style.strong
+                        padding: 2
+                        selectByMouse: true
+                        background: Rectangle { color: Style.field; border.color: Style.accent; radius: 3 }
+                        Component.onCompleted: { forceActiveFocus(); selectAll() }
+                        function finish(save) {
+                            if (save)
+                                timeline.renameMask(propertyRow.clipId, propertyRow.effectIndex, maskHeading.slot, text)
+                            controls.renameMaskClip = 0
+                            controls.renameMaskSlot = 0
+                        }
+                        onAccepted: finish(true)
+                        onActiveFocusChanged: if (!activeFocus && maskHeading.renaming) finish(true)
+                        Keys.onEscapePressed: finish(false)
+                    }
                 }
             }
         }
@@ -3088,173 +3116,181 @@ Item {
                     onEdited: (v) => timeline.setParam(propertyRow.clipId, propertyRow.effectIndex, p.key, v - offset, program.position)
                 }
             }
-            Row {
-                visible: propertyRow.row.kind === "maskTools"
-                spacing: 2
-                IconButton {
-                    objectName: "maskEllipse"
-                    icon: "ellipse"
-                    iconSize: 14
-                    tip: qsTr("Create ellipse mask")
-                    onClicked: controls.addMask(propertyRow.clipId, propertyRow.effectIndex, 1)
-                }
-                IconButton {
-                    objectName: "maskRectangle"
-                    icon: "rectangle"
-                    iconSize: 14
-                    tip: qsTr("Create rectangle mask")
-                    onClicked: controls.addMask(propertyRow.clipId, propertyRow.effectIndex, 2)
-                }
-                IconButton {
-                    objectName: "maskPolygon"
-                    icon: "polygon"
-                    iconSize: 14
-                    tip: qsTr("Create 4-point polygon mask (drag its points in the Program Monitor)")
-                    onClicked: controls.addMask(propertyRow.clipId, propertyRow.effectIndex, 3)
-                }
-                IconButton {
-                    objectName: "maskPen"
-                    icon: "pen"
-                    iconSize: 14
-                    checked: Ui.maskDrawClip === propertyRow.clipId && Ui.maskEffect === propertyRow.effectIndex
-                    tip: qsTr("Free draw Bezier: click points in the Program Monitor, then click the first one to close")
-                    onClicked: {
-                        if (Ui.maskDrawClip === propertyRow.clipId) {
-                            Ui.maskDrawClip = 0
-                            return
-                        }
-                        // The path goes into a new mask.
-                        const slot = Ui.freeMaskSlot(timeline.masksOf(propertyRow.clipId, propertyRow.effectIndex))
-                        if (slot === 0) {
-                            Ui.toast(qsTr("This effect has %1 masks already.").arg(Ui.maxMasks))
-                            return
-                        }
-                        Ui.pickMask(propertyRow.clipId, propertyRow.effectIndex, slot)
-                        Ui.maskDrawClip = propertyRow.clipId
+            // Made only on mask tool rows: every property row had them hidden.
+            Loader {
+                active: propertyRow.row.kind === "maskTools"
+                visible: active
+                sourceComponent: Row {
+                    spacing: 2
+                    IconButton {
+                        objectName: "maskEllipse"
+                        icon: "ellipse"
+                        iconSize: 14
+                        tip: qsTr("Create ellipse mask")
+                        onClicked: controls.addMask(propertyRow.clipId, propertyRow.effectIndex, 1)
                     }
-                }
-                IconButton {
-                    objectName: "maskRemove"
-                    readonly property var used: propertyRow.row.kind === "maskTools"
-                                                ? (timeline.historyIndex, timeline.masksOf(propertyRow.clipId, propertyRow.effectIndex)) : []
-                    visible: used.length > 0
-                    icon: "trash"
-                    iconSize: 12
-                    tip: qsTr("Remove mask")
-                    // The picked mask, else the last one.
-                    onClicked: {
-                        const picked = Ui.maskClip === propertyRow.clipId && Ui.maskEffect === propertyRow.effectIndex && used.indexOf(Ui.maskSlot) >= 0
-                        controls.deleteMask(propertyRow.clipId, propertyRow.effectIndex, picked ? Ui.maskSlot : used[used.length - 1])
+                    IconButton {
+                        objectName: "maskRectangle"
+                        icon: "rectangle"
+                        iconSize: 14
+                        tip: qsTr("Create rectangle mask")
+                        onClicked: controls.addMask(propertyRow.clipId, propertyRow.effectIndex, 2)
+                    }
+                    IconButton {
+                        objectName: "maskPolygon"
+                        icon: "polygon"
+                        iconSize: 14
+                        tip: qsTr("Create 4-point polygon mask (drag its points in the Program Monitor)")
+                        onClicked: controls.addMask(propertyRow.clipId, propertyRow.effectIndex, 3)
+                    }
+                    IconButton {
+                        objectName: "maskPen"
+                        icon: "pen"
+                        iconSize: 14
+                        checked: Ui.maskDrawClip === propertyRow.clipId && Ui.maskEffect === propertyRow.effectIndex
+                        tip: qsTr("Free draw Bezier: click points in the Program Monitor, then click the first one to close")
+                        onClicked: {
+                            if (Ui.maskDrawClip === propertyRow.clipId) {
+                                Ui.maskDrawClip = 0
+                                return
+                            }
+                            // The path goes into a new mask.
+                            const slot = Ui.freeMaskSlot(timeline.masksOf(propertyRow.clipId, propertyRow.effectIndex))
+                            if (slot === 0) {
+                                Ui.toast(qsTr("This effect has %1 masks already.").arg(Ui.maxMasks))
+                                return
+                            }
+                            Ui.pickMask(propertyRow.clipId, propertyRow.effectIndex, slot)
+                            Ui.maskDrawClip = propertyRow.clipId
+                        }
+                    }
+                    IconButton {
+                        objectName: "maskRemove"
+                        readonly property var used: propertyRow.row.kind === "maskTools"
+                                                    ? (timeline.historyIndex, timeline.masksOf(propertyRow.clipId, propertyRow.effectIndex)) : []
+                        visible: used.length > 0
+                        icon: "trash"
+                        iconSize: 12
+                        tip: qsTr("Remove mask")
+                        // The picked mask, else the last one.
+                        onClicked: {
+                            const picked = Ui.maskClip === propertyRow.clipId && Ui.maskEffect === propertyRow.effectIndex && used.indexOf(Ui.maskSlot) >= 0
+                            controls.deleteMask(propertyRow.clipId, propertyRow.effectIndex, picked ? Ui.maskSlot : used[used.length - 1])
+                        }
                     }
                 }
             }
             // Mask Path: track the mask back or forward a frame, or on to the
             // clip's edge, by the tracking method.
-            Row {
-                visible: propertyRow.row.kind === "maskPath"
-                spacing: 2
-                IconButton {
-                    icon: "stepBack"; iconSize: 12; enabled: !timeline.maskTracking
-                    tip: qsTr("Track selected mask backward one frame")
-                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, -1, false, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
-                }
-                IconButton {
-                    icon: "playBack"; iconSize: 12; enabled: !timeline.maskTracking
-                    tip: qsTr("Track selected mask backward")
-                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, -1, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
-                }
-                IconButton {
-                    objectName: "maskTrackBoth"
-                    icon: "playAround"; iconSize: 12; enabled: !timeline.maskTracking
-                    tip: qsTr("Track selected mask bi-directionally")
-                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, 0, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
-                }
-                IconButton {
-                    icon: "play"; iconSize: 12; enabled: !timeline.maskTracking
-                    tip: qsTr("Track selected mask forward")
-                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
-                }
-                IconButton {
-                    icon: "stepForward"; iconSize: 12; enabled: !timeline.maskTracking
-                    tip: qsTr("Track selected mask forward one frame")
-                    onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, false, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
-                }
-                // Frame or Clip: what moving the tracked mask in the Program
-                // Monitor changes (this frame's key, or all of them).
-                IconButton {
-                    objectName: "maskClipLevel"
-                    icon: "film"; iconSize: 12
-                    checked: Ui.maskClipLevel
-                    tip: Ui.maskClipLevel ? qsTr("Clip-level adjustments: moving, scaling or turning the mask shifts every tracked key")
-                                          : qsTr("Frame-level adjustments: moving the mask keys this frame only (click for clip-level)")
-                    onClicked: Ui.maskClipLevel = !Ui.maskClipLevel
-                }
-                IconButton {
-                    visible: timeline.maskTracking
-                    icon: "close"; iconSize: 10
-                    tip: qsTr("Stop tracking (%1%)").arg(Math.round(timeline.maskTrackProgress * 100))
-                    onClicked: timeline.cancelMaskTracking()
-                }
-                // The tracking method and Preview, in a wrench menu as
-                // Premiere has them: the row stays as narrow as its buttons,
-                // where a dropdown and a check box ran into the lanes.
-                IconButton {
-                    id: trackOptions
-                    objectName: "maskTrackOptions"
-                    icon: "wrench"; iconSize: 12
-                    tip: qsTr("Tracking method")
-                    // This mask's own method, else the last one picked.
-                    readonly property int method: {
-                        timeline.historyIndex
-                        const own = timeline.maskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1)
-                        return own >= 0 ? own : (prefs.maskTrackMethod || 0)
+            // Made only on Mask Path rows (8 buttons, a menu and a C++ call per edit each).
+            Loader {
+                active: propertyRow.row.kind === "maskPath"
+                visible: active
+                sourceComponent: Row {
+                    spacing: 2
+                    IconButton {
+                        icon: "stepBack"; iconSize: 12; enabled: !timeline.maskTracking
+                        tip: qsTr("Track selected mask backward one frame")
+                        onClicked: timeline.trackMask(propertyRow.clipId, program.position, -1, false, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                     }
-                    // The method as Position (1), Scale (2), Rotation (4) bits;
-                    // masktrack::flagsOf / methodOf in C++.
-                    readonly property int flags: method >= 8 ? (method & 7) : method === 2 ? 7 : method === 1 ? 3 : 1
-                    function setFlags(f) {
-                        if ((f & 7) === 0)
-                            return
-                        const m = f === 1 ? 0 : f === 3 ? 1 : f === 7 ? 2 : (8 | f)
-                        timeline.setMaskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1, m)
-                        prefs.set("maskTrackMethod", m)
+                    IconButton {
+                        icon: "playBack"; iconSize: 12; enabled: !timeline.maskTracking
+                        tip: qsTr("Track selected mask backward")
+                        onClicked: timeline.trackMask(propertyRow.clipId, program.position, -1, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                     }
-                    onClicked: trackMenu.popup(trackOptions, 0, trackOptions.height)
-                    PMenu {
-                        id: trackMenu
-                        objectName: "maskTrackMenu"
-                        // Premiere 26: Position, Scale and Rotation tracked in
-                        // any mix (at least one stays on).
-                        Repeater {
-                            model: [qsTr("Position"), qsTr("Scale"), qsTr("Rotation")]
+                    IconButton {
+                        objectName: "maskTrackBoth"
+                        icon: "playAround"; iconSize: 12; enabled: !timeline.maskTracking
+                        tip: qsTr("Track selected mask bi-directionally")
+                        onClicked: timeline.trackMask(propertyRow.clipId, program.position, 0, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                    }
+                    IconButton {
+                        icon: "play"; iconSize: 12; enabled: !timeline.maskTracking
+                        tip: qsTr("Track selected mask forward")
+                        onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                    }
+                    IconButton {
+                        icon: "stepForward"; iconSize: 12; enabled: !timeline.maskTracking
+                        tip: qsTr("Track selected mask forward one frame")
+                        onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, false, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                    }
+                    // Frame or Clip: what moving the tracked mask in the Program
+                    // Monitor changes (this frame's key, or all of them).
+                    IconButton {
+                        objectName: "maskClipLevel"
+                        icon: "film"; iconSize: 12
+                        checked: Ui.maskClipLevel
+                        tip: Ui.maskClipLevel ? qsTr("Clip-level adjustments: moving, scaling or turning the mask shifts every tracked key")
+                                              : qsTr("Frame-level adjustments: moving the mask keys this frame only (click for clip-level)")
+                        onClicked: Ui.maskClipLevel = !Ui.maskClipLevel
+                    }
+                    IconButton {
+                        visible: timeline.maskTracking
+                        icon: "close"; iconSize: 10
+                        tip: qsTr("Stop tracking (%1%)").arg(Math.round(timeline.maskTrackProgress * 100))
+                        onClicked: timeline.cancelMaskTracking()
+                    }
+                    // The tracking method and Preview, in a wrench menu as
+                    // Premiere has them: the row stays as narrow as its buttons,
+                    // where a dropdown and a check box ran into the lanes.
+                    IconButton {
+                        id: trackOptions
+                        objectName: "maskTrackOptions"
+                        icon: "wrench"; iconSize: 12
+                        tip: qsTr("Tracking method")
+                        // This mask's own method, else the last one picked.
+                        readonly property int method: {
+                            timeline.historyIndex
+                            const own = timeline.maskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1)
+                            return own >= 0 ? own : (prefs.maskTrackMethod || 0)
+                        }
+                        // The method as Position (1), Scale (2), Rotation (4) bits;
+                        // masktrack::flagsOf / methodOf in C++.
+                        readonly property int flags: method >= 8 ? (method & 7) : method === 2 ? 7 : method === 1 ? 3 : 1
+                        function setFlags(f) {
+                            if ((f & 7) === 0)
+                                return
+                            const m = f === 1 ? 0 : f === 3 ? 1 : f === 7 ? 2 : (8 | f)
+                            timeline.setMaskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1, m)
+                            prefs.set("maskTrackMethod", m)
+                        }
+                        onClicked: trackMenu.popup(trackOptions, 0, trackOptions.height)
+                        PMenu {
+                            id: trackMenu
+                            objectName: "maskTrackMenu"
+                            // Premiere 26: Position, Scale and Rotation tracked in
+                            // any mix (at least one stays on).
+                            Repeater {
+                                model: [qsTr("Position"), qsTr("Scale"), qsTr("Rotation")]
+                                PMenuItem {
+                                    required property int index
+                                    required property string modelData
+                                    objectName: "maskTrack_" + modelData
+                                    readonly property int bit: 1 << index
+                                    text: modelData
+                                    checkable: true
+                                    checked: (trackOptions.flags & bit) !== 0
+                                    enabled: !checked || trackOptions.flags !== bit
+                                    onTriggered: trackOptions.setFlags(trackOptions.flags ^ bit)
+                                }
+                            }
+                            PMenuSeparator {}
+                            // Preview: the Program Monitor follows the mask as it tracks.
                             PMenuItem {
-                                required property int index
-                                required property string modelData
-                                objectName: "maskTrack_" + modelData
-                                readonly property int bit: 1 << index
-                                text: modelData
+                                objectName: "maskTrackPreview"
+                                text: qsTr("Preview")
                                 checkable: true
-                                checked: (trackOptions.flags & bit) !== 0
-                                enabled: !checked || trackOptions.flags !== bit
-                                onTriggered: trackOptions.setFlags(trackOptions.flags ^ bit)
+                                checked: !!prefs.maskTrackPreview
+                                onTriggered: prefs.set("maskTrackPreview", !prefs.maskTrackPreview)
                             }
                         }
-                        PMenuSeparator {}
-                        // Preview: the Program Monitor follows the mask as it tracks.
-                        PMenuItem {
-                            objectName: "maskTrackPreview"
-                            text: qsTr("Preview")
-                            checkable: true
-                            checked: !!prefs.maskTrackPreview
-                            onTriggered: prefs.set("maskTrackPreview", !prefs.maskTrackPreview)
-                        }
                     }
-                }
-                Connections {
-                    target: propertyRow.row.kind === "maskPath" ? timeline : null
-                    function onMaskTrackingChanged() {
-                        if (prefs.maskTrackPreview && timeline.maskTrackFrame >= 0 && timeline.maskTrackProgress > 0)
-                            program.seek(timeline.maskTrackFrame)
+                    Connections {
+                        target: propertyRow.row.kind === "maskPath" ? timeline : null
+                        function onMaskTrackingChanged() {
+                            if (prefs.maskTrackPreview && timeline.maskTrackFrame >= 0 && timeline.maskTrackProgress > 0)
+                                program.seek(timeline.maskTrackFrame)
+                        }
                     }
                 }
             }
@@ -3283,15 +3319,17 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             visible: propertyRow.animated
             spacing: 0
-            readonly property bool hasPrev: propertyRow.keyFrames.some(k => k.frame < program.position - 0.5)
-            readonly property bool hasNext: propertyRow.keyFrames.some(k => k.frame > program.position + 0.5)
+            readonly property bool hasPrev: propertyRow.animated && propertyRow.keyFrames.some(k => k.frame < controls.playhead - 0.5)
+            readonly property bool hasNext: propertyRow.animated && propertyRow.keyFrames.some(k => k.frame > controls.playhead + 0.5)
             NavButton {
                 iconSize: 17
                 icon: "kfPrev"
                 enabled: parent.hasPrev
                 ink: enabled ? Style.gray(0.62) : Style.gray(0.3)
                 tip: qsTr("Go to Previous Keyframe")
-                onClicked: program.seek(timeline.nextKey(propertyRow.clipId, program.position, false))
+                // This property's own keys (timeline.nextKey looked at every
+                // property of the clip, so the arrow landed on others').
+                onClicked: { const f = propertyRow.keyFrames.map(k => k.frame).filter(f => f < program.position - 0.5); if (f.length) program.seek(Math.max(...f)) }
             }
             NavButton {
                 objectName: "ecAddKey"
@@ -3308,7 +3346,7 @@ Item {
                 enabled: parent.hasNext
                 ink: enabled ? Style.gray(0.62) : Style.gray(0.3)
                 tip: qsTr("Go to Next Keyframe")
-                onClicked: program.seek(timeline.nextKey(propertyRow.clipId, program.position, true))
+                onClicked: { const f = propertyRow.keyFrames.map(k => k.frame).filter(f => f > program.position + 0.5); if (f.length) program.seek(Math.min(...f)) }
             }
         }
         IconButton {
@@ -3338,19 +3376,12 @@ Item {
             // Empty lane: click deselects keyframes, drag draws a marquee
             // that can span rows; Shift or Ctrl adds to the selection.
             MarqueeArea { anchors.fill: parent }
-            Rectangle {
-                visible: program.position >= controls.viewFirst && program.position <= controls.viewFirst + controls.viewFrames
-                x: controls.laneX(program.position)
-                width: 1; height: parent.height
-                color: Style.accent
-            }
             Repeater {
                 model: propertyRow.keyFrames
                 Item {
                     id: keyItem
                     objectName: "ecKey"
                     required property var modelData
-                    readonly property bool current: Math.abs(modelData.frame - program.position) < 0.5
                     readonly property bool picked: { Ui.selectedKeys; return propertyRow.params.some(p => p && Ui.isKeySelected(propertyRow.clipId, propertyRow.effectIndex, p.key, modelData.frame)) }
                     // This keyframe as selection entries, one per parameter keyed here.
                     function entries() {
@@ -3384,13 +3415,13 @@ Item {
                         anchors.centerIn: parent
                         name: keyItem.shape + "Edge"
                         size: keyMouse.containsMouse || keyMouse.pressed ? 20 : 19
-                        color: Style.light ? "#5a5a5a" : "#161616"
+                        color: Style.keyEdge
                     }
                     Icon {
                         anchors.centerIn: parent
                         name: keyItem.shape
                         size: keyMouse.containsMouse || keyMouse.pressed ? 20 : 19
-                        color: keyItem.picked ? Style.accent : keyMouse.containsMouse ? "#ffffff" : Style.gray(0.86)
+                        color: keyItem.picked ? Style.accent : keyMouse.containsMouse ? Style.keyHover : Style.gray(0.86)
                     }
                     MouseArea {
                         id: keyMouse
@@ -3456,9 +3487,12 @@ Item {
                     // (the clicked one is always among them).
                     readonly property var targets: Ui.selectedKeys.length > 0 ? Ui.selectedKeys
                         : propertyRow.params.map(p => ({ clipId: propertyRow.clipId, index: propertyRow.effectIndex, key: p.key, frame: menu.frame }))
+                    // Every picked key as one undo step, as setSpatial is.
                     function set(kind) {
+                        timeline.beginGesture()
                         for (const k of targets)
                             timeline.setKeyInterpolation(k.clipId, k.index, k.key, k.frame, kind)
+                        timeline.endGesture()
                     }
                     readonly property var current: {
                         const p = propertyRow.params[0]
@@ -3642,7 +3676,10 @@ Item {
             property int effectIndex
             spacing: 4
             // The layer's Fill and Gradient End colors start it off.
-            readonly property var fx: (timeline.clip(clipId).effects || [])[effectIndex] || ({})
+            // Through the panel's refreshed clip, so a Fill change shows
+            // (timeline.clip() alone is read once).
+            readonly property var fx: ((controls.videoClip && controls.videoClip.id === clipId ? controls.videoClip
+                                        : (timeline.historyIndex, timeline.clip(clipId))).effects || [])[effectIndex] || ({})
             function str(key, fallback) { const s = (fx.strings || []).find(s => s.key === key); return s ? s.value : fallback }
             function argb(c) {
                 const q = Qt.color(c), h = (v) => ("0" + Math.round(v * 255).toString(16)).slice(-2)
@@ -3717,16 +3754,25 @@ Item {
                         required property int index
                         objectName: "ecGradientStop" + index
                         readonly property var stop: gradRoot.stops[index] || ({ at: 0, color: "#ffffffff" })
-                        x: stop.at * bar.width - width / 2
+                        // While dragged it follows dragAt; the binding to the
+                        // stop's place stays, so edits, undo and resizes show.
+                        property real dragAt: -1
+                        x: (dragAt >= 0 ? dragAt : stop.at) * bar.width - width / 2
                         y: 14
                         width: 10
                         height: 12
                         radius: 2
                         color: Qt.color(stop.color)
                         border.width: gradRoot.picked === index ? 2 : 1
-                        border.color: gradRoot.picked === index ? Style.accent : "#7a7a7a"
+                        border.color: gradRoot.picked === index ? Style.accent : Style.textFaint
                         MouseArea {
+                            // 16 px to grab round the 10x12 mark; Delete removes the picked stop.
                             anchors.fill: parent
+                            anchors.margins: -3
+                            focus: gradRoot.picked === stopMark.index
+                            Keys.onDeletePressed: if (gradRoot.stops.length > 2) { const list = gradRoot.stops.filter((s, i) => i !== stopMark.index); gradRoot.picked = 0; gradRoot.commit(list) }
+                            Keys.onLeftPressed: gradRoot.change(stopMark.index, { at: Math.max(0, stopMark.stop.at - 0.01) })
+                            Keys.onRightPressed: gradRoot.change(stopMark.index, { at: Math.min(1, stopMark.stop.at + 0.01) })
                             property real pressX: 0
                             property real startAt: 0
                             property bool moved: false
@@ -3734,13 +3780,16 @@ Item {
                             // The mark follows the pointer; the stop changes once, on release.
                             onPositionChanged: (mouse) => {
                                 const at = Math.max(0, Math.min(1, startAt + (mapToItem(bar, mouse.x, 0).x - pressX) / Math.max(1, bar.width)))
-                                stopMark.x = at * bar.width - stopMark.width / 2
+                                stopMark.dragAt = at
                                 moved = true
                             }
                             onReleased: (mouse) => {
-                                if (moved)
-                                    gradRoot.change(stopMark.index, { at: Math.max(0, Math.min(1, (stopMark.x + stopMark.width / 2) / Math.max(1, bar.width))) })
+                                const at = stopMark.dragAt
+                                stopMark.dragAt = -1
+                                if (moved && at >= 0)
+                                    gradRoot.change(stopMark.index, { at: at })
                             }
+                            onCanceled: stopMark.dragAt = -1
                         }
                     }
                 }
@@ -3793,7 +3842,7 @@ Item {
             // eyedropper or typed, keys the color at the playhead.
             readonly property bool animated: !!entry && entry.animated === true
             readonly property var keys: animated ? entry.keys : []
-            readonly property bool onKey: keys.some(f => Math.abs(f - program.position) < 0.5)
+            readonly property bool onKey: animated && keys.some(f => Math.abs(f - controls.playhead) < 0.5)
             ColorSwatch {
                 value: colorRoot.entry ? colorRoot.entry.value : "#ffffff"
                 dropperPurpose: colorRoot.entry ? "swatch:ec:" + colorRoot.clipId + ":" + colorRoot.effectIndex + ":" + colorRoot.entry.key : ""
@@ -3804,8 +3853,8 @@ Item {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 visible: colorRoot.animated
-                readonly property bool hasPrev: colorRoot.keys.some(f => f < program.position - 0.5)
-                readonly property bool hasNext: colorRoot.keys.some(f => f > program.position + 0.5)
+                readonly property bool hasPrev: colorRoot.animated && colorRoot.keys.some(f => f < controls.playhead - 0.5)
+                readonly property bool hasNext: colorRoot.animated && colorRoot.keys.some(f => f > controls.playhead + 0.5)
                 NavButton {
                     iconSize: 17
                     icon: "kfPrev"
@@ -3851,7 +3900,7 @@ Item {
                 // Filter Curve EQ's curve is flat (0 dB) at the middle.
                 flat: curveKey === "curve"
                 value: curveRoot.entry ? curveRoot.entry.value || "" : ""
-                lineColor: curveKey === "curveRed" ? "#e5534b" : curveKey === "curveGreen" ? "#57c46a" : curveKey === "curveBlue" ? "#4a8ff0" : "#f0f0f0"
+                lineColor: curveKey === "curveRed" ? Style.curveRed : curveKey === "curveGreen" ? Style.curveGreen : curveKey === "curveBlue" ? Style.curveBlue : Style.strong
                 onEdited: (v) => timeline.setString(curveRoot.clipId, curveRoot.effectIndex, curveKey, v)
             }
         }
@@ -3928,6 +3977,7 @@ Item {
         id: noiseProfileEditor
         RowLayout {
             id: profileRoot
+            property bool capturing: false
             property var entry
             property int clipId
             property int effectIndex
@@ -3946,10 +3996,21 @@ Item {
                 objectName: "captureNoiseProfile"
                 implicitHeight: 20
                 text: qsTr("Get Noise Profile")
+                // Rendered and analysed on a worker; noiseProfileCaptured lands it.
+                enabled: !profileRoot.capturing
                 onClicked: {
-                    const seconds = timeline.captureNoiseProfile(profileRoot.clipId, profileRoot.effectIndex)
-                    profileRoot.note = seconds > 0 ? qsTr("Captured from %1 s").arg(seconds.toFixed(1))
-                                                   : qsTr("Nothing to learn from: set In/Out over noise alone")
+                    profileRoot.capturing = timeline.captureNoiseProfileLater(profileRoot.clipId, profileRoot.effectIndex)
+                    profileRoot.note = profileRoot.capturing ? qsTr("Listening…") : qsTr("Nothing to learn from: set In/Out over noise alone")
+                }
+                Connections {
+                    target: timeline
+                    function onNoiseProfileCaptured(id, index, seconds) {
+                        if (!profileRoot.capturing || id !== profileRoot.clipId || index !== profileRoot.effectIndex)
+                            return
+                        profileRoot.capturing = false
+                        profileRoot.note = seconds > 0 ? qsTr("Captured from %1 s").arg(seconds.toFixed(1))
+                                                       : qsTr("Nothing to learn from: set In/Out over noise alone")
+                    }
                 }
             }
             PButton {

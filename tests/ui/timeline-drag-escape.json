@@ -1,0 +1,16 @@
+[
+ { "eval": "Ui.showPanel('timeline'); Ui.tool = 'select'; const t = Ui.transitionClipboard = { find: (pred) => { let hit = null; (function f(o) { if (!o || hit) return; if (pred(o)) { hit = o; return } for (const c of Array.from(o.children || [])) f(c) })(win.contentItem); return hit } }; t.id = timeline.clipAt(timeline.videoTarget, 30); t.start = timeline.clip(t.id).start; t.id" },
+ { "wait": 400 },
+ { "eval": "const t = Ui.transitionClipboard; const c = t.find(o => o.clipId === t.id && o.splitChannels !== undefined && o.visible); const p = c.mapToItem(null, Math.min(40, c.width / 2), c.height / 2); t.x = Math.round(p.x); t.y = Math.round(p.y); JSON.stringify([t.x, t.y])" },
+ { "press": "[Ui.transitionClipboard.x, Ui.transitionClipboard.y]" },
+ { "move": "[Ui.transitionClipboard.x + 20, Ui.transitionClipboard.y]" },
+ { "move": "[Ui.transitionClipboard.x + 60, Ui.transitionClipboard.y]" },
+ { "check": "timelinePanel.dragMode === 'move' && timelinePanel.dragFrames !== 0", "note": "a clip drag is under way" },
+ { "key": "Escape" },
+ { "check": "timelinePanel.dragMode === ''", "note": "Escape cancels it" },
+ { "move": "[Ui.transitionClipboard.x + 80, Ui.transitionClipboard.y]" },
+ { "release": "[Ui.transitionClipboard.x + 80, Ui.transitionClipboard.y]" },
+ { "wait": 200 },
+ { "check": "timeline.clip(Ui.transitionClipboard.id).start === Ui.transitionClipboard.start", "note": "and the release that follows moves nothing" },
+ { "quit": 0 }
+]

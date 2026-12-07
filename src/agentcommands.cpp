@@ -23,7 +23,7 @@
 
 #include <QBuffer>
 #include <QDir>
-#include <QEventLoop>
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QPainter>
@@ -144,37 +144,66 @@ QString pngBase64(const QImage &image)
     return QString::fromLatin1(bytes.toBase64());
 }
 
-QImage renderFrame(Timeline *timeline, qint64 frame, int width)
+using Work = std::function<bool(std::atomic<double> &progress, std::atomic<bool> &cancel)>;
+using After = std::function<QJsonValue(Call &, bool ok)>;
+
+// Runs `work` on a worker thread, reporting its progress (0..1, written by
+// the worker) every 250 ms, and finishes the command with `after` once it
+// is done: nothing waits, the app keeps running (and taking input) and the
+// response goes out when the worker ends. `work` owns what it touches (it
+// is copied to the thread). A synchronous call runs it in place.
+QJsonValue inThread(Call &call, const Work &work, const QString &label, const After &after)
 {
-    const SequenceSet scene = timeline->scene();
-    const TimelineState &state = timeline->state();
-    const double scale = width > 0 ? std::min(1.0, double(width) / std::max(1, state.width)) : 1.0;
-    const QSize size = (QSizeF(state.width, state.height) * scale).toSize().expandedTo(QSize(16, 9));
-    Compositor compositor;
-    return Compositor::flatten(compositor.layers(scene, frame, scale), size);
+    auto progress = std::make_shared<std::atomic<double>>(0.0);
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    auto ok = std::make_shared<bool>(false);
+    Call *running = &call; // alive while the registry waits on it
+    return call.await(
+        [=](const Wake &wake) {
+            QThread *thread = QThread::create([=] { *ok = work(*progress, *cancel); });
+            auto *tick = new QTimer(thread);
+            QObject::connect(tick, &QTimer::timeout, thread, [=] {
+                if (!running->progress(progress->load(), label))
+                    *cancel = true;
+            });
+            // The app quitting (stdin closed, the window shut) tells the
+            // work to stop rather than waiting it out.
+            QObject::connect(qApp, &QCoreApplication::aboutToQuit, thread, [=] {
+                *cancel = true;
+                thread->wait();
+            });
+            QObject::connect(thread, &QThread::finished, thread, [=] {
+                tick->stop();
+                // Where it ended, also for work quicker than one tick.
+                running->progress(progress->load(), label);
+                thread->deleteLater();
+                wake();
+            });
+            tick->start(250);
+            thread->start();
+        },
+        [=] { *ok = work(*progress, *cancel); }, [=](Call &c) { return after(c, *ok); });
 }
 
-// Runs `work` on a worker thread while this one keeps serving events and
-// reports `progress` (0..1, written by the worker).
-bool runInThread(Call &call, const std::function<bool(std::atomic<double> &, std::atomic<bool> &)> &work, const QString &label)
+// The app's question (or the context's synchronous confirm) before
+// `after` goes on with the answer; no confirm at all counts as yes.
+QJsonValue askFirst(Call &call, const QString &question, const std::function<QJsonValue(Call &, bool yes)> &after)
 {
-    std::atomic<double> progress{0};
-    std::atomic<bool> cancel{false};
-    bool ok = false;
-    QThread *thread = QThread::create([&] { ok = work(progress, cancel); });
-    QEventLoop loop;
-    QObject::connect(thread, &QThread::finished, &loop, &QEventLoop::quit);
-    QTimer tick;
-    QObject::connect(&tick, &QTimer::timeout, &loop, [&] {
-        if (!call.progress(progress.load(), label))
-            cancel = true;
-    });
-    tick.start(250);
-    thread->start();
-    loop.exec();
-    thread->wait();
-    delete thread;
-    return ok;
+    auto yes = std::make_shared<bool>(true);
+    Context *context = &call.context;
+    return call.await(
+        [=](const Wake &wake) {
+            if (context->ask) {
+                context->ask(question, [=](bool answer) {
+                    *yes = answer;
+                    wake();
+                });
+                return;
+            }
+            *yes = !context->confirm || context->confirm(question);
+            wake();
+        },
+        [=] { *yes = !context->confirm || context->confirm(question); }, [=](Call &c) { return after(c, *yes); });
 }
 
 QVariantList transcriptWords(Call &call)
@@ -428,16 +457,20 @@ void registerReads(Registry &r)
                const qint64 from = std::max<qint64>(0, call.integer("start"));
                const qint64 to = call.integer("end") > from ? call.integer("end") : state.duration();
                const SequenceSet scene = timeline->scene();
-               silence::Levels levels;
-               runInThread(call, [&](std::atomic<double> &progress, std::atomic<bool> &cancel) {
-                   levels = silence::measure(scene, from, to, [&](double p) {
+               auto levels = std::make_shared<silence::Levels>();
+               return inThread(call, [scene, from, to, levels](std::atomic<double> &progress, std::atomic<bool> &cancel) {
+                   *levels = silence::measure(scene, from, to, [&](double p) {
                        progress = p;
                        return !cancel.load();
                    });
-                   return true;
-               }, "Measuring audio");
-               return silence::summary(levels, call.number("threshold"), std::llround(call.number("minSeconds") * fps),
-                                       std::llround(call.number("padSeconds") * fps), int(call.integer("buckets")));
+                   return !cancel.load();
+               }, "Measuring audio", [levels, fps](Call &call, bool measured) -> QJsonValue {
+                   // Cancelled part way: an error, not a measurement of the first part.
+                   if (!measured)
+                       return failed(call, "cancelled");
+                   return silence::summary(*levels, call.number("threshold"), std::llround(call.number("minSeconds") * fps),
+                                           std::llround(call.number("padSeconds") * fps), int(call.integer("buckets")));
+               });
            }});
 
     r.add({"audio.silences", "Find silences",
@@ -452,22 +485,26 @@ void registerReads(Registry &r)
                const double fps = std::max(1.0, timeline->state().fps());
                const SequenceSet scene = timeline->scene();
                const qint64 to = timeline->state().duration();
-               silence::Levels levels;
-               runInThread(call, [&](std::atomic<double> &progress, std::atomic<bool> &cancel) {
-                   levels = silence::measure(scene, 0, to, [&](double p) {
+               auto levels = std::make_shared<silence::Levels>();
+               return inThread(call, [scene, to, levels](std::atomic<double> &progress, std::atomic<bool> &cancel) {
+                   *levels = silence::measure(scene, 0, to, [&](double p) {
                        progress = p;
                        return !cancel.load();
                    });
-                   return true;
-               }, "Measuring audio");
-               QVariantList ranges;
-               for (const silence::Range &range : silence::silentRanges(levels.rmsDb, 0, call.number("threshold"),
-                                                                        std::llround(call.number("minSeconds") * fps),
-                                                                        std::llround(call.number("padSeconds") * fps)))
-                   ranges.append(QVariantMap{{"start", range.start}, {"end", range.end}});
-               if (auto *tools = call.context.objects.value("transcriptTools").data())
-                   QMetaObject::invokeMethod(tools, "setPreview", Q_ARG(QVariantList, ranges), Q_ARG(QString, QStringLiteral("silence")));
-               return rangesJson(ranges, fps);
+                   return !cancel.load();
+               }, "Measuring audio", [levels, fps](Call &call, bool measured) -> QJsonValue {
+                   // Cancelled part way: an error, not a measurement of the first part.
+                   if (!measured)
+                       return failed(call, "cancelled");
+                   QVariantList ranges;
+                   for (const silence::Range &range : silence::silentRanges(levels->rmsDb, 0, call.number("threshold"),
+                                                                            std::llround(call.number("minSeconds") * fps),
+                                                                            std::llround(call.number("padSeconds") * fps)))
+                       ranges.append(QVariantMap{{"start", range.start}, {"end", range.end}});
+                   if (auto *tools = call.context.objects.value("transcriptTools").data())
+                       QMetaObject::invokeMethod(tools, "setPreview", Q_ARG(QVariantList, ranges), Q_ARG(QString, QStringLiteral("silence")));
+                   return rangesJson(ranges, fps);
+               });
            }});
 
     r.add({"frame.render", "Render a frame",
@@ -478,16 +515,32 @@ void registerReads(Registry &r)
                Timeline *timeline = tl(call);
                if (!timeline)
                    return {};
-               const QImage image = renderFrame(timeline, call.integer("frame"), int(call.integer("width")));
-               QJsonObject o{{"frame", double(call.integer("frame"))}, {"width", image.width()}, {"height", image.height()},
-                             {"timecode", timeline->state().timecode(call.integer("frame"))}};
-               if (!call.string("path").isEmpty()) {
-                   if (!image.save(call.string("path")))
-                       return failed(call, "couldn't write " + call.string("path"));
-                   o.insert("path", QFileInfo(call.string("path")).absoluteFilePath());
-               }
-               call.content.append(QJsonObject{{"type", "image"}, {"data", pngBase64(image)}, {"mimeType", "image/png"}});
-               return o;
+               // Composed on a worker: the app keeps drawing meanwhile.
+               const SequenceSet scene = timeline->scene();
+               const TimelineState &st = timeline->state();
+               const int width = int(call.integer("width"));
+               const qint64 at = call.integer("frame");
+               const double scale = width > 0 ? std::min(1.0, double(width) / std::max(1, st.width)) : 1.0;
+               const QSize size = (QSizeF(st.width, st.height) * scale).toSize().expandedTo(QSize(16, 9));
+               auto image = std::make_shared<QImage>();
+               return inThread(call, [scene, at, scale, size, image](std::atomic<double> &, std::atomic<bool> &) {
+                   Compositor compositor;
+                   *image = Compositor::flatten(compositor.layers(scene, at, scale), size);
+                   return true;
+               }, "Rendering", [image](Call &call, bool) -> QJsonValue {
+                   Timeline *timeline = tl(call);
+                   if (!timeline)
+                       return {};
+                   QJsonObject o{{"frame", double(call.integer("frame"))}, {"width", image->width()}, {"height", image->height()},
+                                 {"timecode", timeline->state().timecode(call.integer("frame"))}};
+                   if (!call.string("path").isEmpty()) {
+                       if (!image->save(call.string("path")))
+                           return failed(call, "couldn't write " + call.string("path"));
+                       o.insert("path", QFileInfo(call.string("path")).absoluteFilePath());
+                   }
+                   call.content.append(QJsonObject{{"type", "image"}, {"data", pngBase64(*image)}, {"mimeType", "image/png"}});
+                   return o;
+               });
            }});
 
     r.add({"frame.contactSheet", "Contact sheet",
@@ -507,34 +560,59 @@ void registerReads(Registry &r)
                const int cell = int(std::clamp<qint64>(call.integer("width"), 64, 960));
                const int cellH = int(std::round(cell * double(state.height) / std::max(1, state.width)));
                const int label = 18, rows = (count + columns - 1) / columns;
-               QImage sheet(columns * cell, rows * (cellH + label), QImage::Format_RGB32);
-               sheet.fill(QColor("#1e1e1e"));
-               QPainter painter(&sheet);
-               QFont font = painter.font();
-               font.setPixelSize(12);
-               painter.setFont(font);
-               QJsonArray frames;
-               for (int i = 0; i < count; ++i) {
-                   const qint64 frame = from + (to - from) * (2 * i + 1) / (2 * count);
-                   const QImage image = renderFrame(timeline, frame, cell);
-                   const int x = (i % columns) * cell, y = (i / columns) * (cellH + label);
-                   painter.drawImage(QRect(x, y, cell, cellH), image);
-                   painter.setPen(QColor("#d0d0d0"));
-                   painter.drawText(QRect(x + 4, y + cellH, cell - 8, label), Qt::AlignVCenter | Qt::AlignLeft,
-                                    QStringLiteral("%1  #%2").arg(state.timecode(frame)).arg(frame));
-                   frames.append(double(frame));
-                   if (!call.progress(double(i + 1) / count, "Rendering frames"))
-                       break;
-               }
-               painter.end();
-               QJsonObject o{{"frames", frames}, {"width", sheet.width()}, {"height", sheet.height()}};
-               if (!call.string("path").isEmpty()) {
-                   if (!sheet.save(call.string("path")))
-                       return failed(call, "couldn't write " + call.string("path"));
-                   o.insert("path", QFileInfo(call.string("path")).absoluteFilePath());
-               }
-               call.content.append(QJsonObject{{"type", "image"}, {"data", pngBase64(sheet)}, {"mimeType", "image/png"}});
-               return o;
+               // Every cell composed on one worker with one compositor and one
+               // copy of the scene (warm decoders), the app drawing meanwhile.
+               const SequenceSet scene = timeline->scene();
+               const double scale = std::min(1.0, double(cell) / std::max(1, state.width));
+               const QSize size = (QSizeF(state.width, state.height) * scale).toSize().expandedTo(QSize(16, 9));
+               QVector<qint64> at;
+               for (int i = 0; i < count; ++i)
+                   at.append(from + (to - from) * (2 * i + 1) / (2 * count));
+               struct Cells {
+                   QVector<QImage> images;
+                   int made = 0;
+               };
+               auto cells = std::make_shared<Cells>();
+               cells->images.resize(count);
+               return inThread(call, [scene, at, scale, size, count, cells](std::atomic<double> &progress, std::atomic<bool> &cancel) {
+                   Compositor compositor;
+                   for (int i = 0; i < count && !cancel.load(); ++i) {
+                       cells->images[i] = Compositor::flatten(compositor.layers(scene, at[i], scale), size);
+                       cells->made = i + 1;
+                       progress = double(i + 1) / count;
+                   }
+                   return true;
+               }, "Rendering frames", [cells, at, columns, rows, cell, cellH, label](Call &call, bool) -> QJsonValue {
+                   Timeline *timeline = tl(call);
+                   if (!timeline)
+                       return {};
+                   const TimelineState &state = timeline->state();
+                   QImage sheet(columns * cell, rows * (cellH + label), QImage::Format_RGB32);
+                   sheet.fill(QColor("#1e1e1e"));
+                   QPainter painter(&sheet);
+                   QFont font = painter.font();
+                   font.setPixelSize(12);
+                   painter.setFont(font);
+                   QJsonArray frames;
+                   for (int i = 0; i < cells->made; ++i) {
+                       const qint64 frame = at[i];
+                       const int x = (i % columns) * cell, y = (i / columns) * (cellH + label);
+                       painter.drawImage(QRect(x, y, cell, cellH), cells->images[i]);
+                       painter.setPen(QColor("#d0d0d0"));
+                       painter.drawText(QRect(x + 4, y + cellH, cell - 8, label), Qt::AlignVCenter | Qt::AlignLeft,
+                                        QStringLiteral("%1  #%2").arg(state.timecode(frame)).arg(frame));
+                       frames.append(double(frame));
+                   }
+                   painter.end();
+                   QJsonObject o{{"frames", frames}, {"width", sheet.width()}, {"height", sheet.height()}};
+                   if (!call.string("path").isEmpty()) {
+                       if (!sheet.save(call.string("path")))
+                           return failed(call, "couldn't write " + call.string("path"));
+                       o.insert("path", QFileInfo(call.string("path")).absoluteFilePath());
+                   }
+                   call.content.append(QJsonObject{{"type", "image"}, {"data", pngBase64(sheet)}, {"mimeType", "image/png"}});
+                   return o;
+               });
            }});
 
     r.add({"export.presets", "Export presets", "The export presets this machine's ffmpeg can encode (ids for export_run).", {},
@@ -595,9 +673,16 @@ void registerEdits(Registry &r)
                if (!timeline)
                    return {};
                const QString path = QFileInfo(call.string("path")).absoluteFilePath();
+               const qint64 frame = call.integer("frame") >= 0 ? call.integer("frame") : timeline->duration();
+               // A dry run imports nothing (the import is not on the undo
+               // stack, so it would stay behind).
+               if (call.dryRun && call.context.pool && !call.context.pool->paths().contains(path)) {
+                   if (!QFileInfo::exists(path))
+                       return failed(call, "no such file: " + path);
+                   return QJsonObject{{"wouldImport", path}, {"frame", frame}};
+               }
                if (call.context.pool && !call.context.pool->paths().contains(path) && !call.context.pool->addNow(path))
                    return failed(call, "couldn't import " + path);
-               const qint64 frame = call.integer("frame") >= 0 ? call.integer("frame") : timeline->duration();
                const qint64 inUs = call.number("inSeconds") >= 0 ? qint64(call.number("inSeconds") * 1e6) : -1;
                const qint64 outUs = call.number("outSeconds") >= 0 ? qint64(call.number("outSeconds") * 1e6) : -1;
                const QVariantList placed = timeline->placeMedia(path, frame, int(call.integer("track")), call.boolean("insert"), inUs, outUs);
@@ -862,6 +947,10 @@ void registerEdits(Registry &r)
                if (!timeline)
                    return {};
                const qint64 frame = call.integer("frame");
+               // An existing marker there keeps its name and comment: it
+               // was overwritten with the call's (empty) defaults.
+               if (timeline->markerIndexAt(frame) >= 0)
+                   return failed(call, QStringLiteral("there's a marker at frame %1 already").arg(frame));
                timeline->addMarker(frame);
                timeline->editMarker(frame, frame, call.integer("duration"), call.string("name"), call.string("comment"), int(call.integer("color")));
                return QJsonObject{{"frame", double(frame)}};
@@ -954,16 +1043,32 @@ void registerEdits(Registry &r)
                const double fps = std::max(1.0, timeline->state().fps());
                const SequenceSet scene = timeline->scene();
                const qint64 to = timeline->state().duration();
-               silence::Levels levels;
-               runInThread(call, [&](std::atomic<double> &progress, std::atomic<bool> &cancel) {
-                   levels = silence::measure(scene, 0, to, [&](double p) {
+               auto levels = std::make_shared<silence::Levels>();
+               // The window takes edits while the mix is measured: ranges from
+               // a sequence that changed meanwhile would cut the wrong frames.
+               const int sequence = timeline->activeSequence();
+               const int stepAtStart = timeline->undoStack()->index();
+               const QUndoCommand *lastAtStart = stepAtStart > 0 ? timeline->undoStack()->command(stepAtStart - 1) : nullptr;
+               return inThread(call, [scene, to, levels](std::atomic<double> &progress, std::atomic<bool> &cancel) {
+                   *levels = silence::measure(scene, 0, to, [&](double p) {
                        progress = p;
                        return !cancel.load();
                    });
-                   return true;
-               }, "Measuring audio");
+                   return !cancel.load();
+               }, "Measuring audio", [=](Call &call, bool measured) -> QJsonValue {
+               // Cancelled part way: the levels so far would delete a partial
+               // set and clip the word at the cut-off. No edit.
+               if (!measured)
+                   return failed(call, "cancelled");
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const int stepNow = timeline->undoStack()->index();
+               if (timeline->activeSequence() != sequence || stepNow != stepAtStart
+                   || (stepNow > 0 ? timeline->undoStack()->command(stepNow - 1) : nullptr) != lastAtStart)
+                   return failed(call, "the sequence changed while its audio was measured: run it again");
                QVariantList ranges;
-               for (const silence::Range &range : silence::silentRanges(levels.rmsDb, 0, call.number("threshold"),
+               for (const silence::Range &range : silence::silentRanges(levels->rmsDb, 0, call.number("threshold"),
                                                                         std::llround(call.number("minSeconds") * fps),
                                                                         std::llround(call.number("padSeconds") * fps)))
                    ranges.append(QVariantMap{{"start", range.start}, {"end", range.end}});
@@ -978,6 +1083,7 @@ void registerEdits(Registry &r)
                            ++n;
                });
                return QJsonObject{{"removed", n}, {"ranges", rangesJson(ranges, fps)}};
+               });
            }});
 
     r.add({"transcript.fixWord", "Fix a word",
@@ -1060,23 +1166,28 @@ void registerEdits(Registry &r)
                const QSize frameSize(state.width, state.height);
                QHash<int, QString> places;
                int moved = 0, i = 0;
-               for (const Caption &c : state.captions) {
-                   if (c.track != state.activeCaptionTrack)
+               // Faces from the picture without its captions: the bare
+               // sequence and the compositor made once, not per caption.
+               TimelineState bare = state;
+               bare.showCaptions = false;
+               SequenceSet scene = timeline->scene();
+               scene.sequences[scene.root] = bare;
+               Compositor compositor;
+               const double scale = std::min(1.0, 480.0 / std::max(1, state.width));
+               // A copy: progress() pumps events, and an edit meanwhile would
+               // reallocate the live list under the loop.
+               const QVector<Caption> captions = state.captions;
+               const int activeTrack = state.activeCaptionTrack;
+               for (const Caption &c : captions) {
+                   if (c.track != activeTrack)
                        continue;
-                   // Faces from the picture without its captions.
-                   TimelineState bare = state;
-                   bare.showCaptions = false;
-                   SequenceSet scene = timeline->scene();
-                   scene.sequences[scene.root] = bare;
-                   Compositor compositor;
-                   const double scale = std::min(1.0, 480.0 / std::max(1, state.width));
                    const QImage picture = Compositor::flatten(compositor.layers(scene, c.start + c.duration / 2, scale),
                                                               (QSizeF(frameSize) * scale).toSize());
                    const QString place = captionanim::dodge(c, state.captionStyleFor(c), frameSize, facefind::faces(picture));
                    places.insert(c.id, place);
                    if (!place.isEmpty())
                        ++moved;
-                   if (!call.progress(double(++i) / std::max<qsizetype>(1, state.captions.size()), "Finding faces"))
+                   if (!call.progress(double(++i) / std::max<qsizetype>(1, captions.size()), "Finding faces"))
                        break;
                }
                timeline->editWith(QObject::tr("Move Captions off Faces"), [&](TimelineState &next) {
@@ -1100,8 +1211,10 @@ void registerEdits(Registry &r)
                const QString output = QFileInfo(call.string("output")).absoluteFilePath();
                if (QFileInfo::exists(output) && !call.boolean("overwrite"))
                    return failed(call, output + " exists: pass \"overwrite\": true to replace it");
-               if (QFileInfo::exists(output) && call.context.confirm && !call.context.confirm("An agent wants to overwrite " + output + "."))
-                   return failed(call, "declined in the app");
+               const auto exportTo = [output](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
                if (call.context.readOnly)
                    return failed(call, "read-only mode: export writes a file");
                QString preset = call.string("preset");
@@ -1120,16 +1233,30 @@ void registerEdits(Registry &r)
                qint64 from = 0, to = 0;
                Exporter::range(timeline->state(), call.boolean("inOut"), overrides, &from, &to);
                const SequenceSet scene = timeline->scene();
-               QString error, renderer;
-               const bool ok = runInThread(call, [&](std::atomic<double> &progress, std::atomic<bool> &cancel) {
+               struct Result {
+                   QString error, renderer;
+               };
+               auto result = std::make_shared<Result>();
+               return inThread(call, [=](std::atomic<double> &progress, std::atomic<bool> &cancel) {
                    return Exporter::run(scene, from, to, output, preset, [&](double p) {
                        progress = p;
                        return !cancel.load();
-                   }, &error, true, {}, &renderer, Exporter::Settings::fromMap(overrides));
-               }, "Exporting");
-               if (!ok)
-                   return failed(call, error.isEmpty() ? QStringLiteral("the export stopped") : error);
-               return QJsonObject{{"output", output}, {"preset", preset}, {"frames", double(to - from)}, {"renderer", renderer}};
+                   }, &result->error, true, {}, &result->renderer, Exporter::Settings::fromMap(overrides));
+               }, "Exporting", [=](Call &call, bool ok) -> QJsonValue {
+                   if (!ok)
+                       return failed(call, result->error.isEmpty() ? QStringLiteral("the export stopped") : result->error);
+                   return QJsonObject{{"output", output}, {"preset", preset}, {"frames", double(to - from)}, {"renderer", result->renderer}};
+               });
+               };
+               // Asked in the app before replacing a file; the export goes on
+               // when I answer.
+               if (QFileInfo::exists(output) && (call.context.ask || call.context.confirm))
+                   return askFirst(call, "An agent wants to overwrite " + output + ".", [exportTo](Call &call, bool yes) -> QJsonValue {
+                       if (!yes)
+                           return failed(call, "declined in the app");
+                       return exportTo(call);
+                   });
+               return exportTo(call);
            }});
 }
 
@@ -1181,13 +1308,33 @@ void registerApp(Registry &r)
            {arg("id", "string", "Command id"), opt("args", "object", "Arguments", QJsonObject())}, Edits, [](Call &call) -> QJsonValue {
                if (call.string("id") == "command.run" || call.string("id") == "command_run")
                    return failed(call, "command_run can't run itself");
-               // Already inside this request's undo step: no second one.
-               Outcome o = Registry::instance().call(call.context, call.string("id"), call.args.value("args").toObject(), {}, call.progress);
-               if (!o.ok)
-                   return failed(call, o.error);
-               for (const QJsonValue v : o.content)
-                   call.content.append(v);
-               return o.value;
+               // Inside this request's undo step, undo and redo can't move
+               // the stack (QUndoStack refuses mid-macro): say so, not "undid".
+               static const QStringList stepping{"edit.undo", "edit_undo", "edit.redo", "edit_redo"};
+               if (stepping.contains(call.string("id")))
+                   return failed(call, "call " + QString(call.string("id")).replace('.', '_') + " directly, not through command_run");
+               // Already inside this request's undo step: no second one. An
+               // inner command that waits finishes this one when it's done.
+               auto o = std::make_shared<Outcome>();
+               Context *context = &call.context;
+               const QString id = call.string("id");
+               const QJsonObject args = call.args.value("args").toObject();
+               const auto progress = call.progress;
+               return call.await(
+                   [=](const Wake &wake) {
+                       Registry::instance().callAsync(*context, id, args, {}, progress, [o, wake](const Outcome &out) {
+                           *o = out;
+                           wake();
+                       });
+                   },
+                   [=] { *o = Registry::instance().call(*context, id, args, {}, progress); },
+                   [o](Call &call) -> QJsonValue {
+                       if (!o->ok)
+                           return failed(call, o->error);
+                       for (const QJsonValue v : o->content)
+                           call.content.append(v);
+                       return o->value;
+                   });
            }});
 
     r.add({"ui.run", "Run a menu command",
@@ -1215,11 +1362,31 @@ void registerApp(Registry &r)
            "track (clip, target, frame, x, y in sequence pixels; or face: true for the auto face blur).",
            {arg("kind", "string", "What to run", jobs::kinds()), opt("args", "object", "Arguments for it", QJsonObject())}, Reads,
            [](Call &call) -> QJsonValue {
-               QString error;
-               const int id = jobs::start(call.context, call.string("kind"), call.args.value("args").toObject(), &error);
-               if (id <= 0)
-                   return failed(call, error);
-               return jobs::status(id);
+               const auto startJob = [](Call &call, bool asked) -> QJsonValue {
+                   QString error;
+                   // Already asked (and allowed): the job doesn't ask again.
+                   Context context = call.context;
+                   if (asked) {
+                       context.confirm = nullptr;
+                       context.ask = nullptr;
+                   }
+                   const int id = jobs::start(asked ? context : call.context, call.string("kind"), call.args.value("args").toObject(), &error);
+                   if (id <= 0)
+                       return failed(call, error);
+                   return jobs::status(id);
+               };
+               // An export over an existing file is asked in the app first,
+               // without waiting (the job itself would ask synchronously).
+               const QJsonObject jobArgs = call.args.value("args").toObject();
+               const QString output = QFileInfo(jobArgs.value("output").toString()).absoluteFilePath();
+               if (call.string("kind") == "export" && call.context.ask && !jobArgs.value("output").toString().isEmpty()
+                   && jobArgs.value("overwrite").toBool() && QFileInfo::exists(output))
+                   return askFirst(call, "An agent wants to overwrite " + output + ".", [startJob](Call &call, bool yes) -> QJsonValue {
+                       if (!yes)
+                           return failed(call, "declined in the app");
+                       return startJob(call, true);
+                   });
+               return startJob(call, false);
            }});
 
     r.add({"job.status", "Job status", "A job's state (running, done, failed, cancelled), progress 0..1 and, when done, its result.",
@@ -1236,10 +1403,23 @@ void registerApp(Registry &r)
     r.add({"job.wait", "Wait for a job", "Waits (up to timeoutSeconds) for a job to finish, reporting its progress, and returns its status.",
            {arg("id", "integer", "Job id"), opt("timeoutSeconds", "number", "Longest wait", 600.0)}, Reads | LongRunning,
            [](Call &call) -> QJsonValue {
-               const QJsonObject o = jobs::wait(int(call.integer("id")), call.number("timeoutSeconds"), call.progress);
-               if (o.isEmpty())
-                   return failed(call, "no such job");
-               return o;
+               auto o = std::make_shared<QJsonObject>();
+               const int id = int(call.integer("id"));
+               const double timeout = call.number("timeoutSeconds");
+               const auto progress = call.progress;
+               return call.await(
+                   [=](const Wake &wake) {
+                       jobs::waitAsync(id, timeout, progress, [o, wake](const QJsonObject &status) {
+                           *o = status;
+                           wake();
+                       });
+                   },
+                   [=] { *o = jobs::wait(id, timeout, progress); },
+                   [o](Call &call) -> QJsonValue {
+                       if (o->isEmpty())
+                           return failed(call, "no such job");
+                       return *o;
+                   });
            }});
 
     r.add({"job.cancel", "Cancel a job", "Stops a running job.", {arg("id", "integer", "Job id")}, Reads, [](Call &call) -> QJsonValue {

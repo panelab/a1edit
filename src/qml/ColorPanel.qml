@@ -39,19 +39,31 @@ Rectangle {
     // The level the operations area edits: "clip", "group" (a Custom
     // Group's operations, shared by its clips) or "sequence".
     property string scope: "clip"
+    // Only while the panel shows (it ran on every playback frame hidden),
+    // and again after edits that add or remove the clip under the playhead.
     readonly property int clipTargetId: {
+        if (!visible)
+            return lastClipTarget
+        timeline.historyIndex
         program.position
         for (const id of timeline.selection)
             if (timeline.clipIsVideo(id))
                 return id
         return timeline.topVideoClipAt(program.position)
     }
+    property int lastClipTarget: 0
     // The Custom Group shown: picked from its menu, else the first one the
     // current clip belongs to.
     property int groupId: 0
-    readonly property var clipGroups: { timeline.historyIndex; return clipTargetId > 0 ? timeline.colorGroupsOf(clipTargetId) : [] }
+    readonly property var clipGroups: { if (!visible) return lastClipGroups; timeline.historyIndex; return clipTargetId > 0 ? timeline.colorGroupsOf(clipTargetId) : [] }
+    property var lastClipGroups: []
+    onClipGroupsChanged: lastClipGroups = clipGroups
     readonly property int shownGroup: groupId > 0 && allGroups.some(g => g.id === groupId) ? groupId : (clipGroups.length ? clipGroups[0] : 0)
-    readonly property var allGroups: { timeline.historyIndex; return visible ? timeline.colorGroups() : [] }
+    // Hidden, the last list stays, so the picked Custom Group operation
+    // isn't lost when the panel goes away and comes back.
+    readonly property var allGroups: { if (!visible) return lastGroups; timeline.historyIndex; return timeline.colorGroups() }
+    property var lastGroups: []
+    onAllGroupsChanged: lastGroups = allGroups
     readonly property string groupName: { const g = allGroups.find(g => g.id === shownGroup); return g ? g.name : "" }
     function idOf(which) { return which === "sequence" ? timeline.styleClipId : which === "group" ? shownGroup : clipTargetId }
     readonly property int targetId: idOf(scope)
@@ -67,11 +79,14 @@ Rectangle {
         styleData = Ui.shareClip(timeline.styleClipId, program.position, styleData)
         groupData = shownGroup > 0 ? Ui.shareClip(shownGroup, program.position, groupData) : ({})
     }
-    onClipTargetIdChanged: { clipPick = 0; picked = []; refresh() }
+    onClipTargetIdChanged: { lastClipTarget = clipTargetId; clipPick = 0; picked = []; refresh() }
     onShownGroupChanged: { groupPick = 0; refresh() }
     Connections { target: timeline; function onChanged() { panel.refresh() } }
     Connections {
         target: program
+        // Hidden, nothing to refresh: it started the timer 8 times a second
+        // during playback for refresh() to return at once.
+        enabled: panel.visible
         function onPositionChanged() { if (!refreshTimer.running) refreshTimer.start() }
     }
     Timer { id: refreshTimer; interval: program.playing ? 120 : 40; onTriggered: panel.refresh() }
@@ -95,6 +110,7 @@ Rectangle {
     property var picked: []
     function pickedOrCurrent() { return picked.length ? picked : current ? [current.index] : [] }
     readonly property var masks: Ui.stable("color.masks", current ? (targetData.effects || []).filter(e => e.type === "colorMask" && e.adjustment === current.index) : [])
+    property var hudLabels: ({}) // param key -> its dial's label
     readonly property var values: {
         const map = {}
         if (current)
@@ -162,9 +178,14 @@ Rectangle {
     }
     function removeAdjustment(which, fx) {
         const indexes = which === scope && picked.length ? picked : [fx.index]
+        // The pick moves back only when what went was at or before it.
+        const list = listOf(which), at = pickOf(which)
+        const shown = list.length ? list[Math.min(at, list.length - 1)] : null
+        const before = shown ? indexes.some(i => i <= shown.index) : false
         timeline.removeColorOperations(idOf(which), indexes)
         picked = []
-        setPick(which, Math.max(0, pickOf(which) - 1))
+        if (before)
+            setPick(which, Math.max(0, at - 1))
     }
     function hud(key, v) {
         if (typeof prefs === "undefined" || (!prefs.colorHud && !prefs.colorModeHud) || typeof v !== "number")
@@ -174,7 +195,9 @@ Rectangle {
             base = "balance"
         else if (base === "shiftWidth")
             base = "hueShift"
-        const name = key.replace(/[SMH]$|[0-9]$/, "").replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase())
+        // The dial's own (translated) label; the key spelled out only for a
+        // control without one.
+        const name = panel.hudLabels[key] || panel.hudLabels[base] || key.replace(/[SMH]$|[0-9]$/, "").replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase())
         Ui.colorHud = name + "  " + (Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(1))
         if (prefs.colorHud)
             Ui.colorHudStamp = Date.now()
@@ -412,6 +435,16 @@ Rectangle {
                 fy = p.y
             }
         }
+        // The object, HSL and luminance picks render the frame: on a worker,
+        // and the mask is picked when it lands (onColorMaskAdded).
+        if (kind >= 5) {
+            pendingMask = { id: targetId, kind: kind, select: scope === "clip" }
+            if (!timeline.addColorMaskLater(targetId, index, kind, program.position, fx, fy, layerBox)) {
+                pendingMask = null
+                return false
+            }
+            return true
+        }
         const at = timeline.addColorMask(targetId, index, kind, program.position, fx, fy, layerBox)
         if (at < 0)
             return false
@@ -425,6 +458,21 @@ Rectangle {
         }
         return true
     }
+    property var pendingMask: null
+    Connections {
+        target: timeline
+        function onColorMaskAdded(id, kind, at) {
+            const pending = panel.pendingMask
+            if (!pending || pending.id !== id || pending.kind !== kind)
+                return
+            panel.pendingMask = null
+            if (at < 0)
+                return
+            if (pending.select)
+                timeline.selectIds([id])
+            Ui.pickMask(id, at)
+        }
+    }
     // A Pen mask given up on before its path closed goes away again.
     Connections {
         target: Ui
@@ -434,7 +482,9 @@ Rectangle {
                 return
             panel.pendingPen = null
             const fx = (timeline.clip(pen.id).effects || [])[pen.index]
-            if (fx && fx.type === "colorMask" && fx.params.find(p => p.key === "maskShape").value < 1) {
+            // Guarded: the operation at that index may have changed meanwhile.
+            const shapeParam = fx && fx.type === "colorMask" ? (fx.params || []).find(p => p.key === "maskShape") : null
+            if (shapeParam && shapeParam.value < 1) {
                 timeline.removeEffect(pen.id, pen.index)
                 Ui.pickMask(0, -1)
             }
@@ -1027,7 +1077,8 @@ Rectangle {
                 groupId: "shift"
                 on: panel.value("shiftOn", 1) >= 0.5
                 onToggled: panel.set("shiftOn", on ? 0 : 1)
-                onReset: panel.resetKeys(panel.shiftKeys, qsTr("Reset Color Shift"))
+                onReset: panel.resetKeys(panel.shiftKeys.concat([1, 2, 3, 4, 5, 6, 7, 8].map(n => "shiftWidth" + n),
+                                                                 [1, 2, 3, 4, 5, 6, 7, 8].map(n => "shiftHue" + n), ["shiftCount"]), qsTr("Reset Color Shift"))
                 Row {
                     spacing: 8
                     ColorDial { label: qsTr("Sat Shift"); baseKey: "satShift"; key: "satShift" + panel.slot; from: -1; to: 1; neutral: 0; ring: "swatch"; glyph: "more"
@@ -1090,7 +1141,7 @@ Rectangle {
                 groupId: "detail"
                 on: panel.value("detailOn", 1) >= 0.5
                 onToggled: panel.set("detailOn", on ? 0 : 1)
-                onReset: panel.resetKeys(panel.detailKeys, qsTr("Reset Detail"))
+                onReset: panel.resetKeys(panel.detailKeys.concat(["textureRadius", "textureThreshold", "sharpRadius", "sharpThreshold"]), qsTr("Reset Detail"))
                 Row {
                     spacing: 8
                     visible: !prefs.colorDetailSliders
@@ -1213,6 +1264,17 @@ Rectangle {
             d.adjust(e.x - panel.latchStart.x, e.y - panel.latchStart.y, e.modifiers, panel.latchValue, panel.latchSecond)
         }
         onClicked: panel.acceptLatch()
+        // The second click of a double-click on a dial lands here (its first
+        // click latched it): the dial resets, as double-clicking it says.
+        onDoubleClicked: (e) => {
+            const d = panel.latched
+            if (!d)
+                return
+            const p = d.mapFromItem(latchArea, e.x, e.y)
+            panel.acceptLatch()
+            if (p.x >= 0 && p.y >= 0 && p.x <= d.width && p.y <= d.height && typeof d.reset === "function")
+                d.reset()
+        }
     }
     Item {
         id: latchKeys
@@ -1244,111 +1306,124 @@ Rectangle {
         background: Rectangle { color: Style.menu; radius: Style.menuRadius; border.color: Style.menuRim }
         x: Math.max(0, panel.width - width - 40)
         y: 10
-        Column {
-            spacing: 8
+        margins: 8
+        // About twenty rows: under the Program Monitor the panel is short,
+        // so the popup keeps inside the window and scrolls.
+        Flickable {
             width: parent.width
-            Text { text: qsTr("Color Controls"); color: Style.strong; font.pixelSize: Style.body; font.bold: true }
-            PCheckBox { objectName: "colorOptLabels"; text: qsTr("Show Labels"); checked: prefs.colorShowLabels; onToggled: prefs.set("colorShowLabels", checked) }
-            Row {
+            implicitHeight: optionsColumn.implicitHeight
+            height: Math.min(optionsColumn.implicitHeight, Math.max(120, (panel.Window.height || 800) - 140))
+            contentHeight: optionsColumn.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: PScrollBar {}
+            Column {
+                id: optionsColumn
                 spacing: 8
-                Text { width: 90; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Layout"); color: Style.text; font.pixelSize: Style.body }
-                PComboBox {
-                    objectName: "colorOptLayout"
-                    width: 170
-                    textRole: "text"
-                    model: [{ text: qsTr("Automatically Choose"), value: "auto" }, { text: qsTr("Wrapping (tall)"), value: "wrap" }, { text: qsTr("Centered (wide)"), value: "center" }]
-                    currentIndex: Math.max(0, ["auto", "wrap", "center"].indexOf(prefs.colorControlsLayout))
-                    onActivated: (i) => prefs.set("colorControlsLayout", ["auto", "wrap", "center"][i])
-                }
-            }
-            Text { text: qsTr("Color Control Options"); color: Style.strong; font.pixelSize: Style.body; font.bold: true }
-            PCheckBox { objectName: "colorOptLink"; text: qsTr("Link Horizontal and Vertical Sensitivity"); checked: prefs.colorLinkSensitivity; onToggled: prefs.set("colorLinkSensitivity", checked) }
-            Repeater {
-                model: [{ key: "colorSensitivity", label: qsTr("Sensitivity"), from: 25, to: 400 },
-                        { key: "colorSensitivityH", label: qsTr("Horizontal"), from: 25, to: 400 },
-                        { key: "colorStability", label: qsTr("Directional Stability"), from: 0, to: 20 },
-                        { key: "colorFineMultiplier", label: qsTr("Modifier Slows By"), from: 2, to: 20 },
-                        { key: "colorNudge", label: qsTr("Nudge (%)"), from: 0.1, to: 10 },
-                        { key: "colorShiftNudge", label: qsTr("Shift Nudge (%)"), from: 1, to: 50 }]
+                width: parent.width
+                Text { text: qsTr("Color Controls"); color: Style.strong; font.pixelSize: Style.body; font.bold: true }
+                PCheckBox { objectName: "colorOptLabels"; text: qsTr("Show Labels"); checked: prefs.colorShowLabels; onToggled: prefs.set("colorShowLabels", checked) }
                 Row {
-                    required property var modelData
                     spacing: 8
-                    enabled: modelData.key !== "colorSensitivityH" || !prefs.colorLinkSensitivity
-                    opacity: enabled ? 1 : 0.4
-                    Text { width: 120; anchors.verticalCenter: parent.verticalCenter; text: parent.modelData.label; color: Style.text; font.pixelSize: Style.small }
-                    PSlider {
-                        objectName: "colorOpt_" + parent.modelData.key
-                        width: 110
-                        from: parent.modelData.from; to: parent.modelData.to
-                        value: prefs[parent.modelData.key]
-                        onMoved: prefs.set(parent.modelData.key, Math.round(value * 10) / 10)
-                    }
-                    Text { anchors.verticalCenter: parent.verticalCenter; text: Number(prefs[parent.modelData.key]).toFixed(parent.modelData.to <= 20 ? 1 : 0); color: Style.textDim; font.pixelSize: Style.small }
-                }
-            }
-            PCheckBox { objectName: "colorOptLock"; text: qsTr("Lock to Angle or Axis"); checked: prefs.colorLockAxis; onToggled: prefs.set("colorLockAxis", checked) }
-            Row {
-                spacing: 8
-                Text { width: 120; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Slow-down Key"); color: Style.text; font.pixelSize: Style.small }
-                PComboBox {
-                    objectName: "colorOptFineKey"
-                    width: 120
-                    model: [qsTr("Alt / Option"), qsTr("Ctrl / Cmd")]
-                    currentIndex: prefs.colorFineKey === "ctrl" ? 1 : 0
-                    onActivated: (i) => prefs.set("colorFineKey", i === 1 ? "ctrl" : "alt")
-                }
-            }
-            Text { text: qsTr("Heads-Up Displays"); color: Style.strong; font.pixelSize: Style.body; font.bold: true }
-            PCheckBox { objectName: "colorOptHud"; text: qsTr("Show HUDs when using Color Controls"); checked: prefs.colorModeHud; onToggled: prefs.set("colorModeHud", checked) }
-            Row {
-                spacing: 8
-                Text { width: 120; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Position"); color: Style.text; font.pixelSize: Style.small }
-                PComboBox {
-                    objectName: "colorOptHudAnchor"
-                    width: 150
-                    model: [qsTr("Anchor to Program Monitor"), qsTr("Freeform"), qsTr("Anchor to Tools Tray")]
-                    currentIndex: Math.max(0, ["monitor", "free", "tray"].indexOf(prefs.colorHudAnchor))
-                    onActivated: (i) => prefs.set("colorHudAnchor", ["monitor", "free", "tray"][i])
-                }
-            }
-            Row {
-                spacing: 8
-                Text { width: 120; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Size and Placement"); color: Style.text; font.pixelSize: Style.small }
-                PComboBox {
-                    objectName: "colorOptHudSize"
-                    width: 70
-                    model: [qsTr("Small"), qsTr("Medium"), qsTr("Large")]
-                    currentIndex: Math.max(0, ["small", "medium", "large"].indexOf(prefs.colorHudSize))
-                    onActivated: (i) => prefs.set("colorHudSize", ["small", "medium", "large"][i])
-                }
-                PComboBox {
-                    objectName: "colorOptHudCorner"
-                    width: 80
-                    model: [qsTr("Top Left"), qsTr("Top Right"), qsTr("Bottom Left"), qsTr("Bottom Right")]
-                    currentIndex: Math.max(0, ["topLeft", "topRight", "bottomLeft", "bottomRight"].indexOf(prefs.colorHudScopeCorner))
-                    onActivated: (i) => prefs.set("colorHudScopeCorner", ["topLeft", "topRight", "bottomLeft", "bottomRight"][i])
-                }
-            }
-            Repeater {
-                model: [{ key: "colorHudScopeOpacity", label: qsTr("Scope Opacity") }, { key: "colorHudOverlay", label: qsTr("Overlay Opacity") },
-                        { key: "colorHudSaturation", label: qsTr("Saturation") }]
-                Row {
-                    required property var modelData
-                    spacing: 8
-                    Text { width: 120; anchors.verticalCenter: parent.verticalCenter; text: parent.modelData.label; color: Style.text; font.pixelSize: Style.small }
-                    PSlider {
-                        objectName: "colorOpt_" + parent.modelData.key
-                        width: 110
-                        from: 0; to: 1
-                        value: prefs[parent.modelData.key]
-                        onMoved: prefs.set(parent.modelData.key, Math.round(value * 100) / 100)
+                    Text { width: 90; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Layout"); color: Style.text; font.pixelSize: Style.body }
+                    PComboBox {
+                        objectName: "colorOptLayout"
+                        width: 170
+                        textRole: "text"
+                        model: [{ text: qsTr("Automatically Choose"), value: "auto" }, { text: qsTr("Wrapping (tall)"), value: "wrap" }, { text: qsTr("Centered (wide)"), value: "center" }]
+                        currentIndex: Math.max(0, ["auto", "wrap", "center"].indexOf(prefs.colorControlsLayout))
+                        onActivated: (i) => prefs.set("colorControlsLayout", ["auto", "wrap", "center"][i])
                     }
                 }
+                Text { text: qsTr("Color Control Options"); color: Style.strong; font.pixelSize: Style.body; font.bold: true }
+                PCheckBox { objectName: "colorOptLink"; text: qsTr("Link Horizontal and Vertical Sensitivity"); checked: prefs.colorLinkSensitivity; onToggled: prefs.set("colorLinkSensitivity", checked) }
+                Repeater {
+                    model: [{ key: "colorSensitivity", label: qsTr("Sensitivity"), from: 25, to: 400 },
+                            { key: "colorSensitivityH", label: qsTr("Horizontal"), from: 25, to: 400 },
+                            { key: "colorStability", label: qsTr("Directional Stability"), from: 0, to: 20 },
+                            { key: "colorFineMultiplier", label: qsTr("Modifier Slows By"), from: 2, to: 20 },
+                            { key: "colorNudge", label: qsTr("Nudge (%)"), from: 0.1, to: 10 },
+                            { key: "colorShiftNudge", label: qsTr("Shift Nudge (%)"), from: 1, to: 50 }]
+                    Row {
+                        required property var modelData
+                        spacing: 8
+                        enabled: modelData.key !== "colorSensitivityH" || !prefs.colorLinkSensitivity
+                        opacity: enabled ? 1 : 0.4
+                        Text { width: 120; anchors.verticalCenter: parent.verticalCenter; text: parent.modelData.label; color: Style.text; font.pixelSize: Style.small }
+                        PSlider {
+                            objectName: "colorOpt_" + parent.modelData.key
+                            width: 110
+                            from: parent.modelData.from; to: parent.modelData.to
+                            value: prefs[parent.modelData.key]
+                            onMoved: prefs.set(parent.modelData.key, Math.round(value * 10) / 10)
+                        }
+                        Text { anchors.verticalCenter: parent.verticalCenter; text: Number(prefs[parent.modelData.key]).toFixed(parent.modelData.to <= 20 ? 1 : 0); color: Style.textDim; font.pixelSize: Style.small }
+                    }
+                }
+                PCheckBox { objectName: "colorOptLock"; text: qsTr("Lock to Angle or Axis"); checked: prefs.colorLockAxis; onToggled: prefs.set("colorLockAxis", checked) }
+                Row {
+                    spacing: 8
+                    Text { width: 120; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Slow-down Key"); color: Style.text; font.pixelSize: Style.small }
+                    PComboBox {
+                        objectName: "colorOptFineKey"
+                        width: 120
+                        model: [qsTr("Alt / Option"), qsTr("Ctrl / Cmd")]
+                        currentIndex: prefs.colorFineKey === "ctrl" ? 1 : 0
+                        onActivated: (i) => prefs.set("colorFineKey", i === 1 ? "ctrl" : "alt")
+                    }
+                }
+                Text { text: qsTr("Heads-Up Displays"); color: Style.strong; font.pixelSize: Style.body; font.bold: true }
+                PCheckBox { objectName: "colorOptHud"; text: qsTr("Show HUDs when using Color Controls"); checked: prefs.colorModeHud; onToggled: prefs.set("colorModeHud", checked) }
+                Row {
+                    spacing: 8
+                    Text { width: 120; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Position"); color: Style.text; font.pixelSize: Style.small }
+                    PComboBox {
+                        objectName: "colorOptHudAnchor"
+                        width: 150
+                        model: [qsTr("Anchor to Program Monitor"), qsTr("Freeform"), qsTr("Anchor to Tools Tray")]
+                        currentIndex: Math.max(0, ["monitor", "free", "tray"].indexOf(prefs.colorHudAnchor))
+                        onActivated: (i) => prefs.set("colorHudAnchor", ["monitor", "free", "tray"][i])
+                    }
+                }
+                Row {
+                    spacing: 8
+                    Text { width: 120; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Size and Placement"); color: Style.text; font.pixelSize: Style.small }
+                    PComboBox {
+                        objectName: "colorOptHudSize"
+                        width: 92 // "Medium" whole, not elided
+                        model: [qsTr("Small"), qsTr("Medium"), qsTr("Large")]
+                        currentIndex: Math.max(0, ["small", "medium", "large"].indexOf(prefs.colorHudSize))
+                        onActivated: (i) => prefs.set("colorHudSize", ["small", "medium", "large"][i])
+                    }
+                    PComboBox {
+                        objectName: "colorOptHudCorner"
+                        width: 112 // "Bottom Right" whole
+                        model: [qsTr("Top Left"), qsTr("Top Right"), qsTr("Bottom Left"), qsTr("Bottom Right")]
+                        currentIndex: Math.max(0, ["topLeft", "topRight", "bottomLeft", "bottomRight"].indexOf(prefs.colorHudScopeCorner))
+                        onActivated: (i) => prefs.set("colorHudScopeCorner", ["topLeft", "topRight", "bottomLeft", "bottomRight"][i])
+                    }
+                }
+                Repeater {
+                    model: [{ key: "colorHudScopeOpacity", label: qsTr("Scope Opacity") }, { key: "colorHudOverlay", label: qsTr("Overlay Opacity") },
+                            { key: "colorHudSaturation", label: qsTr("Saturation") }]
+                    Row {
+                        required property var modelData
+                        spacing: 8
+                        Text { width: 120; anchors.verticalCenter: parent.verticalCenter; text: parent.modelData.label; color: Style.text; font.pixelSize: Style.small }
+                        PSlider {
+                            objectName: "colorOpt_" + parent.modelData.key
+                            width: 110
+                            from: 0; to: 1
+                            value: prefs[parent.modelData.key]
+                            onMoved: prefs.set(parent.modelData.key, Math.round(value * 100) / 100)
+                        }
+                    }
+                }
+                PCheckBox { objectName: "colorOptHudNumbers"; text: qsTr("Show number values"); checked: prefs.colorHudNumbers; onToggled: prefs.set("colorHudNumbers", checked) }
+                PCheckBox { text: qsTr("Min and Max lines (Waveform, Parade)"); checked: prefs.colorHudMinMax; onToggled: prefs.set("colorHudMinMax", checked) }
+                PCheckBox { text: qsTr("Reference White line (HDR)"); checked: prefs.colorHudReferenceWhite; onToggled: prefs.set("colorHudReferenceWhite", checked) }
+                PCheckBox { text: qsTr("Hue Angles (Vectorscope)"); checked: prefs.colorHudHueAngles; onToggled: prefs.set("colorHudHueAngles", checked) }
             }
-            PCheckBox { objectName: "colorOptHudNumbers"; text: qsTr("Show number values"); checked: prefs.colorHudNumbers; onToggled: prefs.set("colorHudNumbers", checked) }
-            PCheckBox { text: qsTr("Min and Max lines (Waveform, Parade)"); checked: prefs.colorHudMinMax; onToggled: prefs.set("colorHudMinMax", checked) }
-            PCheckBox { text: qsTr("Reference White line (HDR)"); checked: prefs.colorHudReferenceWhite; onToggled: prefs.set("colorHudReferenceWhite", checked) }
-            PCheckBox { text: qsTr("Hue Angles (Vectorscope)"); checked: prefs.colorHudHueAngles; onToggled: prefs.set("colorHudHueAngles", checked) }
         }
     }
 
@@ -1422,6 +1497,18 @@ Rectangle {
         readonly property real value: panel.value(key, neutral)
         readonly property real fraction: Math.max(0, Math.min(1, (value - from) / Math.max(1e-6, to - from)))
         objectName: "colorDial_" + baseKey
+        Component.onCompleted: { if (key !== "" && label !== "") panel.hudLabels[key] = label; if (secondKey !== "" && secondLabel !== "") panel.hudLabels[secondKey] = secondLabel }
+        // A dial to screen readers; Tab reaches it, Up/Down turn it a
+        // hundredth of its range (Shift a thousandth), Left/Right the second
+        // value.
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Dial
+        Accessible.name: label
+        Accessible.description: value.toFixed(2)
+        Keys.onUpPressed: (e) => turn(value + (to - from) / ((e.modifiers & Qt.ShiftModifier) ? 1000 : 100))
+        Keys.onDownPressed: (e) => turn(value - (to - from) / ((e.modifiers & Qt.ShiftModifier) ? 1000 : 100))
+        Keys.onRightPressed: (e) => { if (secondKey) panel.set(secondKey, clampSecond(secondValue + (secondTo - secondFrom) / ((e.modifiers & Qt.ShiftModifier) ? 1000 : 100))) }
+        Keys.onLeftPressed: (e) => { if (secondKey) panel.set(secondKey, clampSecond(secondValue - (secondTo - secondFrom) / ((e.modifiers & Qt.ShiftModifier) ? 1000 : 100))) }
         width: 66
         height: 74
         function turn(v) { panel.set(key, Math.round(Math.max(from, Math.min(to, v)) * 1000) / 1000) }
@@ -1467,8 +1554,9 @@ Rectangle {
             y: 4
             Shape {
                 anchors.fill: parent
-                layer.enabled: true
-                layer.samples: 4
+                // Smooth edges from the curve renderer, not a 4x multisampled
+                // offscreen layer per 46 px disc.
+                preferredRendererType: Shape.CurveRenderer
                 visible: dial.ring !== "gray"
                 ShapePath {
                     strokeColor: "transparent"
@@ -1503,7 +1591,7 @@ Rectangle {
                 readonly property real angle: (-135 + 270 * dial.fraction) * Math.PI / 180
                 width: 5; height: 5; radius: 2.5
                 color: "white"
-                border.color: "#202020"
+                border.color: Style.keyEdge
                 x: 23 + 20.5 * Math.sin(angle) - 2.5
                 y: 23 - 20.5 * Math.cos(angle) - 2.5
             }
@@ -1561,7 +1649,22 @@ Rectangle {
                         panel.latch(dial)
                 }
                 onDoubleClicked: { panel.acceptLatch(); dial.reset() }
-                onWheel: (w) => dial.turn(dial.value + (w.angleDelta.y > 0 ? 1 : -1) * (dial.to - dial.from) / 100)
+                // One percent of the range per wheel notch (120 units), however
+                // finely a trackpad slices it; a sideways scroll goes on to
+                // the groups row behind.
+                property real wheelRest: 0
+                onWheel: (w) => {
+                    if (Math.abs(w.angleDelta.x) > Math.abs(w.angleDelta.y)) {
+                        w.accepted = false
+                        return
+                    }
+                    wheelRest += w.angleDelta.y
+                    const steps = wheelRest > 0 ? Math.floor(wheelRest / 120) : Math.ceil(wheelRest / 120)
+                    if (steps !== 0) {
+                        wheelRest -= steps * 120
+                        dial.turn(dial.value + steps * (dial.to - dial.from) / 100)
+                    }
+                }
             }
         }
         Text {
@@ -1595,14 +1698,33 @@ Rectangle {
             map[keyY] = Math.round(y * 1000) / 1000
             panel.setMany(map, qsTr("Balance"))
         }
+        // The dial interface (as ColorDial's), so the puck follows Color
+        // Control Options (fine key, sensitivity, stability, lock to axis),
+        // latches on a click, and nudges with the arrows.
+        readonly property real value: bx
+        readonly property real secondValue: by
+        readonly property string key: keyX
+        readonly property bool latched: panel.latched === balance
+        function adjust(dx, dy, modifiers, startValue, startSecond) {
+            // dragDelta gives a range per 240 px; the puck keeps its own
+            // 60 px to the rim at the default sensitivity.
+            const d = panel.dragDelta(dx, dy, modifiers, true)
+            move(startValue + d.x * 4, startSecond - d.y * 4)
+        }
+        function nudge(dx, dy, big) {
+            const step = (big ? prefs.colorShiftNudge : prefs.colorNudge) / 100 * 2
+            move(bx + dx * step, by + dy * step)
+        }
+        function reset() { move(0, 0) }
         Item {
             width: 46; height: 46
             anchors.horizontalCenter: parent.horizontalCenter
             y: 4
             Shape {
                 anchors.fill: parent
-                layer.enabled: true
-                layer.samples: 4
+                // Smooth edges from the curve renderer, not a 4x multisampled
+                // offscreen layer per 46 px disc.
+                preferredRendererType: Shape.CurveRenderer
                 ShapePath {
                     strokeColor: "transparent"
                     // Red to the right, going counterclockwise as the sums do.
@@ -1629,7 +1751,7 @@ Rectangle {
             Rectangle {
                 width: 7; height: 7; radius: 3.5
                 color: balance.bx !== 0 || balance.by !== 0 ? "white" : Style.textDim
-                border.color: "#202020"
+                border.color: Style.keyEdge
                 x: 23 + 15 * balance.bx - 3.5
                 y: 23 - 15 * balance.by - 3.5
             }
@@ -1647,13 +1769,40 @@ Rectangle {
                         panel.openValueMenu(qsTr("Balance"), [balance.keyX, balance.keyY], balance)
                         return
                     }
-                    start = Qt.point(e.x, e.y); startValue = Qt.point(balance.bx, balance.by)
+                    wasLatched = balance.latched
+                    if (wasLatched)
+                        panel.acceptLatch()
+                    start = Qt.point(e.x, e.y); startValue = Qt.point(balance.bx, balance.by); moved = false
+                    // One drag, one undo step (as ColorDial).
+                    if (!inGesture) {
+                        inGesture = true
+                        timeline.beginGesture()
+                    }
                 }
+                property bool inGesture: false
+                property bool moved: false
+                property bool wasLatched: false
+                function endDrag() {
+                    if (inGesture) {
+                        inGesture = false
+                        timeline.endGesture()
+                    }
+                }
+                onReleased: (e) => {
+                    endDrag()
+                    // A click without moving latches it, as the other dials.
+                    if (e.button === Qt.LeftButton && !moved && !wasLatched)
+                        panel.latch(balance)
+                }
+                onCanceled: endDrag()
+                Component.onDestruction: endDrag()
                 onPositionChanged: (e) => {
                     if (!pressed || (pressedButtons & Qt.RightButton))
                         return
-                    const k = (e.modifiers & Qt.ShiftModifier) ? 300 : 60
-                    balance.move(startValue.x + (e.x - start.x) / k, startValue.y - (e.y - start.y) / k)
+                    if (!moved && Math.hypot(e.x - start.x, e.y - start.y) < 3)
+                        return
+                    moved = true
+                    balance.adjust(e.x - start.x, e.y - start.y, e.modifiers, startValue.x, startValue.y)
                 }
                 onDoubleClicked: balance.move(0, 0)
             }

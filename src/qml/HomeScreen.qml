@@ -14,6 +14,12 @@ Rectangle {
 
     readonly property string homeFolder: StandardPaths.writableLocation(StandardPaths.HomeLocation).toString().replace(/^file:\/\//, "")
     readonly property var recents: prefs.recentProjects
+    // Statted on a worker (a recent project on an unmounted volume blocked
+    // each row's stat); a path not statted yet shows as present.
+    onRecentsChanged: prefs.refreshRecentDetails()
+    onVisibleChanged: if (visible) prefs.refreshRecentDetails()
+    Component.onCompleted: prefs.refreshRecentDetails()
+    function present(path) { const d = prefs.recentDetails[path]; return d === undefined || d.name !== undefined }
     property string filter: ""
     readonly property var shown: filter === "" ? recents
                                                : recents.filter(p => p.toLowerCase().includes(filter.toLowerCase()))
@@ -45,7 +51,7 @@ Rectangle {
             return qsTr("%n day(s) ago", "", days)
         return Qt.formatDate(then, "d MMM yyyy")
     }
-    function shortcut(command) { if (typeof keymap === "undefined") return ""; keymap.bindings; return keymap.shortcutText(command) }
+    function shortcut(command) { if (typeof keymap === "undefined") return ""; keymap.revision; return keymap.shortcutText(command) }
 
     Item {
         anchors.fill: parent
@@ -85,8 +91,8 @@ Rectangle {
                         spacing: 2
                         Row {
                             spacing: 6
-                            Text { text: "A1"; color: Style.strong; font.pixelSize: 24; font.weight: Font.Bold }
-                            Text { text: "Edit"; color: Style.strong; opacity: 0.72; font.pixelSize: 24; font.weight: Font.Medium }
+                            Text { text: "A1"; color: Style.strong; font.pixelSize: Style.body * 2 + 2; font.weight: Font.Bold }
+                            Text { text: "Edit"; color: Style.strong; opacity: 0.72; font.pixelSize: Style.body * 2 + 2; font.weight: Font.Medium }
                         }
                         Text { text: qsTr("Version %1").arg(Qt.application.version); color: Style.textFaint; font.pixelSize: Style.small }
                     }
@@ -131,7 +137,7 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 28
                     spacing: 8
-                    Text { text: qsTr("Recent Projects"); color: Style.strong; font.pixelSize: 15; font.weight: Font.DemiBold }
+                    Text { text: qsTr("Recent Projects"); color: Style.strong; font.pixelSize: Style.title + 3; font.weight: Font.DemiBold }
                     Text { visible: home.recents.length > 0; text: home.recents.length; color: Style.textFaint; font.pixelSize: Style.body }
                     Item { Layout.fillWidth: true }
                     PTextField {
@@ -161,11 +167,19 @@ Rectangle {
                         delegate: Rectangle {
                             id: row
                             required property string modelData
-                            readonly property bool present: prefs.fileExists(modelData)
-                            readonly property var details: present ? prefs.fileDetails(modelData) : ({})
+                            readonly property bool present: home.present(modelData)
+                            readonly property var details: prefs.recentDetails[modelData] || ({})
                             width: ListView.view.width
                             height: 54
                             radius: 6
+                            activeFocusOnTab: true
+                            Accessible.role: Accessible.Button
+                            Accessible.name: row.modelData.split("/").pop()
+                            Accessible.onPressAction: home.openRecent(row.modelData, 0)
+                            Keys.onReturnPressed: home.openRecent(row.modelData, 0)
+                            Keys.onSpacePressed: home.openRecent(row.modelData, 0)
+                            border.width: activeFocus ? 1 : 0
+                            border.color: Style.accent
                             color: rowMouse.pressed ? Style.pressed : rowMouse.containsMouse ? Style.hover : "transparent"
                             // The project's badge: a film frame, faint when the file has gone.
                             Rectangle {
@@ -281,11 +295,13 @@ Rectangle {
 
     PMenu {
         id: recentMenu
-        PMenuItem { text: qsTr("Open"); enabled: prefs.fileExists(home.menuPath); onTriggered: home.openRecent(home.menuPath, 0) }
+        PMenuItem { text: qsTr("Open"); enabled: home.present(home.menuPath); onTriggered: home.openRecent(home.menuPath, 0) }
         PMenuItem {
             text: Qt.platform.os === "osx" ? qsTr("Reveal in Finder") : Qt.platform.os === "windows" ? qsTr("Reveal in Explorer") : qsTr("Reveal in File Manager")
-            enabled: prefs.fileExists(home.menuPath)
-            onTriggered: Qt.openUrlExternally(Qt.url("file://" + encodeURI(home.menuPath.substring(0, home.menuPath.lastIndexOf("/")))))
+            enabled: home.present(home.menuPath)
+            // The file itself, selected in the file manager (a "#" in a folder
+            // name broke the file:// URL that was built here).
+            onTriggered: theme.revealInFileManager(home.menuPath)
         }
         PMenuSeparator {}
         PMenuItem { text: qsTr("Remove from Recent"); onTriggered: prefs.removeRecent(home.menuPath) }
@@ -325,6 +341,14 @@ Rectangle {
             font.pixelSize: Style.small
         }
         MouseArea { id: actionMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: action.clicked() }
+        // From the keyboard and screen readers too.
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: action.label
+        Accessible.onPressAction: action.clicked()
+        Keys.onSpacePressed: action.clicked()
+        Keys.onReturnPressed: action.clicked()
+        Rectangle { anchors.fill: parent; anchors.margins: -2; radius: 10; color: "transparent"; border.color: Style.accent; visible: action.activeFocus }
     }
 
     // A quiet text link with an icon.
@@ -346,5 +370,12 @@ Rectangle {
             font.pixelSize: Style.body
         }
         MouseArea { id: linkMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: link.clicked() }
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Link
+        Accessible.name: link.label
+        Accessible.onPressAction: link.clicked()
+        Keys.onSpacePressed: link.clicked()
+        Keys.onReturnPressed: link.clicked()
+        Rectangle { anchors.fill: parent; radius: 6; color: "transparent"; border.color: Style.accent; visible: link.activeFocus }
     }
 }

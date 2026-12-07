@@ -388,7 +388,7 @@ ColumnLayout {
             PCheckBox {
                 objectName: "dpSpline"
                 text: qsTr("Spline Curves")
-                checked: panel.host && panel.host.value("spline") >= 0.5
+                source: () => panel.host && panel.host.value("spline") >= 0.5
                 onToggled: panel.host.set("spline", checked ? 1 : 0)
             }
             Text { text: qsTr("Make-Up Gain:"); color: Style.text; font.family: Style.font; font.pixelSize: Style.body; Layout.leftMargin: 10 }
@@ -499,13 +499,13 @@ ColumnLayout {
                 PRadio {
                     objectName: "dpPeakMode"
                     text: qsTr("Peak Mode")
-                    checked: panel.host && panel.host.value("detect") >= 0.5
+                    source: () => panel.host && panel.host.value("detect") >= 0.5
                     onToggled: if (checked) panel.host.set("detect", 1)
                 }
                 PRadio {
                     objectName: "dpRmsMode"
                     text: qsTr("RMS Mode")
-                    checked: panel.host && panel.host.value("detect") < 0.5
+                    source: () => panel.host && panel.host.value("detect") < 0.5
                     onToggled: if (checked) panel.host.set("detect", 0)
                 }
             }
@@ -515,7 +515,7 @@ ColumnLayout {
             PCheckBox {
                 objectName: "dpAutoRelease"
                 text: qsTr("Auto Release")
-                checked: panel.host && panel.host.value("autoRelease") >= 0.5
+                source: () => panel.host && panel.host.value("autoRelease") >= 0.5
                 onToggled: panel.host.set("autoRelease", checked ? 1 : 0)
             }
             Setting { key: "link"; label: qsTr("Link Channels") }
@@ -541,7 +541,7 @@ ColumnLayout {
             PCheckBox {
                 objectName: "dpAutoMakeup"
                 text: qsTr("Auto Make-Up Gain")
-                checked: panel.host && panel.host.value("autoMakeup") >= 0.5
+                source: () => panel.host && panel.host.value("autoMakeup") >= 0.5
                 onToggled: panel.host.set("autoMakeup", checked ? 1 : 0)
             }
             Text {

@@ -42,10 +42,16 @@ PDialog {
         nameField.forceActiveFocus()
         nameField.selectAll()
     }
-    function apply() {
+    function apply(replace) {
         const name = nameField.text.trim()
         if (name === "")
             return
+        // A new preset with a name already taken asks before replacing it
+        // (the file was overwritten without a word).
+        if (editPath === "" && !replace && library.presets.some(p => p.name === name)) {
+            confirm.ask(qsTr("Replace the preset “%1”?").arg(name), qsTr("A preset with this name exists."), qsTr("Replace"), () => dialog.apply(true))
+            return
+        }
         if (editPath !== "" ? library.setPresetProperties(editPath, name, type, descriptionField.text)
                             : library.savePreset(name, clipId, indexes, type, descriptionField.text))
             close()
@@ -71,14 +77,15 @@ PDialog {
                 { key: "in", label: qsTr("Anchor to In Point"), tip: qsTr("Keyframes keep their distance from the clip's first frame.") },
                 { key: "out", label: qsTr("Anchor to Out Point"), tip: qsTr("Keyframes keep their distance from the clip's last frame.") }
             ]
-            PCheckBox {
+            // Radio buttons: one of the three (check boxes faked it, and a click
+            // on the ticked one unticked it).
+            PRadio {
                 required property var modelData
                 objectName: "presetType_" + modelData.key
                 Layout.leftMargin: 8
                 text: modelData.label
-                checked: dialog.type === modelData.key
-                // These act as radio buttons: picking one unpicks the others.
-                onClicked: { dialog.type = modelData.key; checked = Qt.binding(() => dialog.type === modelData.key) }
+                source: () => dialog.type === modelData.key
+                onClicked: dialog.type = modelData.key
                 PTip { visible: parent.hovered; text: parent.modelData.tip }
             }
         }

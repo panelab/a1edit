@@ -18,7 +18,15 @@ PDialog {
     function open(index) {
         tab = index === undefined ? 0 : index
         draft = Object.assign({}, project.settings)
+        proxyDraft = { mediaProxyCodec: prefs.mediaProxyCodec, mediaProxyHeight: prefs.mediaProxyHeight }
         visible = true
+    }
+    // The proxy preset is an app preference; held here too until OK.
+    property var proxyDraft: ({})
+    function setProxy(key, value) {
+        const next = Object.assign({}, proxyDraft)
+        next[key] = value
+        proxyDraft = next
     }
     function set(key, value) {
         const next = Object.assign({}, draft)
@@ -27,6 +35,8 @@ PDialog {
     }
     function apply() {
         project.setSettings(draft)
+        for (const k in proxyDraft)
+            prefs.set(k, proxyDraft[k])
         close()
     }
 
@@ -69,11 +79,14 @@ PDialog {
         Layout.preferredWidth: 56
         horizontalAlignment: Text.AlignHCenter
         text: String(Math.round(Number(dialog.draft[key]) * 10) / 10)
-        validator: DoubleValidator { bottom: 0; top: 50 }
+        // Any number, kept to 0..50 (the ranged validator held 60 or -1 back,
+        // so the clamp never ran and the field kept showing it).
+        validator: DoubleValidator {}
         onEditingFinished: {
-            const v = Number(text)
+            const v = Number(text.replace(",", "."))
             if (!isNaN(v))
                 dialog.set(key, Math.max(0, Math.min(50, v)))
+            text = Qt.binding(() => String(Math.round(Number(dialog.draft[key]) * 10) / 10))
         }
     }
     component DraftCheck: PCheckBox {
@@ -114,10 +127,13 @@ PDialog {
                                           : [qsTr("Same as Project"), qsTr("Documents"), scratch.custom ? scratch.choice : qsTr("Custom…")]
                 currentIndex: scratch.custom ? values.length - 1 : Math.max(0, values.indexOf(scratch.choice))
                 onActivated: (index) => {
-                    if (values[index] === "custom")
+                    if (values[index] === "custom") {
+                        // Cancelled, the combo goes back to what the draft says.
+                        currentIndex = Qt.binding(() => scratch.custom ? values.length - 1 : Math.max(0, values.indexOf(scratch.choice)))
                         win.chooseFolder(qsTr("Choose a folder for %1").arg(scratch.label.replace(":", "")), (path) => dialog.set(scratch.key, path))
-                    else
+                    } else {
                         dialog.set(scratch.key, values[index])
+                    }
                 }
             }
             PButton {
@@ -128,7 +144,12 @@ PDialog {
         Text {
             Layout.leftMargin: 160
             Layout.fillWidth: true
-            readonly property double free: project.freeSpace(scratch.custom ? scratch.choice : scratch.choice === "cache" ? prefs.cacheDirectory : scratch.resolved)
+            // Asks the disk (can stall on a sleeping drive): only on the
+            // Scratch Disks and Ingest tabs while the window is up.
+            // An unsaved project's "same as project" is a sentence, not a
+            // path: the media cache it means is measured instead.
+            readonly property double free: dialog.visible && dialog.tab >= 2
+                ? project.freeSpace(scratch.custom ? scratch.choice : scratch.choice === "cache" || (scratch.choice === "project" && project.path === "") ? prefs.cacheDirectory : scratch.resolved) : -1
             text: scratch.resolved + (free >= 0 ? "   ·   " + qsTr("%1 GB free").arg((free / 1e9).toFixed(1)) : "")
             color: Style.textDim
             elide: Text.ElideMiddle
@@ -277,7 +298,7 @@ PDialog {
                     Hint {
                         text: qsTr("HDR Graphics White sets where sequence white sits when HDR media is converted to the Rec. 709 sequence. Viewer Gamma applies to the monitors while Preferences > Color > Display Color Management is on. Log media (detected from the file's transfer or camera tags) is converted from log to Rec. 709 when its option is on; Color Space Aware Effects apply exposure in linear light.")
                     }
-                    PButton { text: qsTr("Open Preferences > Color…"); onClicked: { dialog.close(); win.dlg(preferencesLoader).openNamed("Color") } }
+                    PButton { text: qsTr("Open Preferences > Color…"); onClicked: { dialog.apply(); win.dlg(preferencesLoader).openNamed("Color") } }
                 }
 
                 ColumnLayout { // Scratch Disks
@@ -332,15 +353,15 @@ PDialog {
                                 Layout.preferredWidth: 300
                                 readonly property var codecs: ["h264", "prores"]
                                 model: [qsTr("H.264 (small files)"), qsTr("Apple ProRes 422 Proxy")]
-                                currentIndex: Math.max(0, codecs.indexOf(prefs.mediaProxyCodec))
-                                onActivated: (index) => prefs.set("mediaProxyCodec", codecs[index])
+                                currentIndex: Math.max(0, codecs.indexOf(dialog.proxyDraft.mediaProxyCodec))
+                                onActivated: (index) => dialog.setProxy("mediaProxyCodec", codecs[index])
                             }
                             PComboBox {
                                 Layout.preferredWidth: 140
                                 readonly property var heights: [360, 540, 720, 1080]
                                 model: ["640 × 360", "960 × 540", "1280 × 720", "1920 × 1080"]
-                                currentIndex: Math.max(0, heights.indexOf(prefs.mediaProxyHeight))
-                                onActivated: (index) => prefs.set("mediaProxyHeight", heights[index])
+                                currentIndex: Math.max(0, heights.indexOf(Number(dialog.proxyDraft.mediaProxyHeight)))
+                                onActivated: (index) => dialog.setProxy("mediaProxyHeight", heights[index])
                             }
                         }
                     }

@@ -205,7 +205,7 @@ Rectangle {
         width: frozenText.implicitWidth + 8
         height: 13
         radius: 3
-        color: Qt.rgba(0.2, 0.42, 0.75, 0.85)
+        color: Qt.alpha(Style.accent, 0.85)
         Text { id: frozenText; anchors.centerIn: parent; text: qsTr("Frozen"); color: "white"; font.pixelSize: Style.small - 2 }
     }
     PMenu {
@@ -217,7 +217,7 @@ Rectangle {
         PMenuItem { text: qsTr("Delete Track"); onTriggered: timeline.deleteTracks([header.track.index]) }
         PMenuItem { command: "sequence.deleteTracks" }
         PMenuItem { command: "sequence.deleteEmptyTracks" }
-        PMenuItem { command: "sequence.addSubmix"; visible: header.track.video === false }
+        PMenuItem { command: "sequence.addSubmix"; visible: header.track.video === false; height: visible ? implicitHeight : 0 }
         PMenuSeparator {}
         // As Premiere's track menu: on every targeted track of this kind,
         // in one undo step.
@@ -237,6 +237,7 @@ Rectangle {
         PMenuItem {
             objectName: "freezeTrackItem"
             visible: header.track.video === false
+            height: visible ? implicitHeight : 0
             enabled: header.track.frozen === true || (!clipOps.busy && header.track.kind !== "5.1" && header.track.kind !== "adaptive" && header.track.empty === false)
             text: header.track.frozen === true ? qsTr("Unfreeze Track") : qsTr("Freeze Track")
             onTriggered: {
@@ -307,6 +308,7 @@ Rectangle {
         }
         PMenuItem {
             visible: header.track.video === false
+            height: visible ? implicitHeight : 0
             text: qsTr("Track Keyframes (Volume)")
             checkable: true
             checked: header.keyframeMode === "track"
@@ -314,6 +316,7 @@ Rectangle {
         }
         PMenuItem {
             visible: header.track.video === false
+            height: visible ? implicitHeight : 0
             text: qsTr("Track Keyframes (Panner: Balance)")
             checkable: true
             checked: header.keyframeMode === "trackPan"
@@ -332,7 +335,11 @@ Rectangle {
     // lock between them, then the track target.
     readonly property color cellBlue: Style.light ? Qt.lighter(Style.accent, 1.05) : "#2f68d8"
     readonly property real cellHeight: Math.min(20, Math.max(16, height - 6))
-    readonly property bool lockFirst: buttons.indexOf("lock") >= 0
+    // Lock at the top of the Header Editor's list (where it starts, after
+    // Sync Lock): between the patch and target cells, as Premiere draws it;
+    // moved further down, it takes its place among the buttons (moving it
+    // did nothing before).
+    readonly property bool lockFirst: { const i = buttons.indexOf("lock"); return i >= 0 && i <= 1 }
     Row {
         id: cells
         x: 4
@@ -344,6 +351,8 @@ Rectangle {
         Rectangle {
             id: patchCell
             objectName: "patch"
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Source Patch")
             width: 24
             height: header.cellHeight
             radius: 4
@@ -432,6 +441,8 @@ Rectangle {
             height: header.cellHeight
             radius: 4
             objectName: "target"
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Target Track %1").arg(header.track.name || "")
             color: header.targeted ? header.cellBlue : targetCellMouse.containsMouse ? Style.hover : "transparent"
             Text {
                 anchors.centerIn: parent
@@ -496,7 +507,7 @@ Rectangle {
                 Layout.preferredHeight: 24
                 visible: item !== null
                 sourceComponent: ({
-                    syncLock: syncLockButton, lock: null, output: outputButton, mute: muteButton, solo: soloButton,
+                    syncLock: syncLockButton, lock: header.lockFirst ? null : lockButton, output: outputButton, mute: muteButton, solo: soloButton,
                     // The keyframe controls show on an expanded track, as in Premiere.
                     voiceOver: voiceOverButton, keyframes: header.expanded ? keyframesButton : null,
                     prevKey: header.expanded ? prevKeyButton : null, addKey: header.expanded ? addKeyButton : null,
@@ -555,18 +566,46 @@ Rectangle {
             font.pixelSize: Style.body + 1
             selectByMouse: true
             readOnly: !activeFocus
+            // A collapsed track grows first; the row can only take focus once
+            // it shows (the height animates), so focus waits for it.
+            property bool editWanted: false
             function edit() {
-                if (!header.nameRowFits)
+                if (!header.nameRowFits) {
+                    editWanted = true
                     timeline.setTrackHeight(header.track.index, Math.round(header.baseHeight * 2.4))
+                    return
+                }
                 forceActiveFocus()
                 selectAll()
             }
+            onVisibleChanged: if (visible && editWanted) { editWanted = false; forceActiveFocus(); selectAll() }
+            // Enter or a click away keeps the typed name, as every other field
+            // does; only Escape takes it back.
+            property bool cancelled: false
+            // Trimmed; an empty or unchanged name changes nothing (it pushed
+            // an undo step, or blanked the label).
+            function commit() {
+                const name = text.trim()
+                if (name !== "" && name !== (header.track.label || ""))
+                    timeline.setTrackFlag(header.track.index, "name", name)
+                else
+                    text = Qt.binding(() => header.track.label || "")
+            }
             onAccepted: {
-                timeline.setTrackFlag(header.track.index, "name", text)
+                cancelled = true // committed here; the focus loss after needn't again
+                commit()
                 if (header.panel) header.panel.forceActiveFocus()
             }
-            Keys.onEscapePressed: { text = Qt.binding(() => header.track.label || ""); if (header.panel) header.panel.forceActiveFocus() }
-            onActiveFocusChanged: if (!activeFocus) text = Qt.binding(() => header.track.label || "")
+            Keys.onEscapePressed: { cancelled = true; text = Qt.binding(() => header.track.label || ""); if (header.panel) header.panel.forceActiveFocus() }
+            onActiveFocusChanged: {
+                if (activeFocus) {
+                    cancelled = false
+                    return
+                }
+                if (!cancelled)
+                    commit()
+                text = Qt.binding(() => header.track.label || "")
+            }
             MouseArea { anchors.fill: parent; enabled: !nameField.activeFocus; onDoubleClicked: nameField.edit() }
         }
         // An audio description track: exported as its own described stream.
@@ -590,7 +629,11 @@ Rectangle {
             Layout.preferredWidth: 26
             Layout.preferredHeight: 24
             radius: 5
-            color: armed ? (armMouse.containsMouse ? "#f0705f" : "#e45a49") : armMouse.containsMouse ? Style.hover : Style.raised
+            color: armed ? (armMouse.containsMouse ? Qt.lighter(Style.danger, 1.1) : Style.danger) : armMouse.containsMouse ? Style.hover : Style.raised
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Arm for Voice-over Recording")
+            Accessible.checkable: true
+            Accessible.checked: armed
             Text {
                 anchors.centerIn: parent
                 text: "R"
@@ -610,9 +653,11 @@ Rectangle {
         RowLayout {
             visible: header.track.video === false && header.knobRowFits
             spacing: 8
-            Loader { active: header.buttons.indexOf("volume") >= 0; sourceComponent: volumeKnob }
-            Loader { active: header.buttons.indexOf("pan") >= 0; sourceComponent: panKnob }
-            Loader { Layout.fillWidth: true; active: header.buttons.indexOf("meter") >= 0; sourceComponent: meterBar }
+            // Made only while the row shows: a collapsed track's hidden meter
+            // still followed the levels at the meter rate.
+            Loader { active: parent.visible && header.buttons.indexOf("volume") >= 0; sourceComponent: volumeKnob }
+            Loader { active: parent.visible && header.buttons.indexOf("pan") >= 0; sourceComponent: panKnob }
+            Loader { Layout.fillWidth: true; active: parent.visible && header.buttons.indexOf("meter") >= 0; sourceComponent: meterBar }
         }
     }
 
@@ -640,7 +685,8 @@ Rectangle {
                 anchors.centerIn: parent
                 text: chip.letter
                 color: chip.on ? "#151515" : chipMouse.containsMouse ? Style.strong : Style.textDim
-                font.pixelSize: 11
+                font.family: Style.font
+                font.pixelSize: Style.small
                 font.bold: true
             }
         }
@@ -651,6 +697,15 @@ Rectangle {
             onClicked: (event) => { chip.clickModifiers = event.modifiers; chip.clicked() }
         }
         PTip { visible: chipMouse.containsMouse && chip.tip !== ""; text: chip.tip }
+        // A toggle button to screen readers and the keyboard.
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: chip.tip !== "" ? chip.tip : chip.letter
+        Accessible.checkable: true
+        Accessible.checked: chip.on
+        Accessible.onPressAction: { chip.clickModifiers = 0; chip.clicked() }
+        Keys.onSpacePressed: { chip.clickModifiers = 0; chip.clicked() }
+        Rectangle { anchors.centerIn: parent; width: 20; height: 19; radius: 4; color: "transparent"; border.color: Style.accent; visible: chip.activeFocus }
     }
     Component {
         id: syncLockButton
@@ -708,7 +763,7 @@ Rectangle {
             objectName: "muteButton"
             letter: "M"
             on: header.track.muted === true
-            onColor: "#3fbf6f"
+            onColor: Style.mute
             tip: qsTr("Mute Track (Shift-click: every audio track)")
             onClicked: {
                 if (clickModifiers & Qt.ShiftModifier)
@@ -724,7 +779,7 @@ Rectangle {
             objectName: "soloButton"
             letter: "S"
             on: header.track.solo === true
-            onColor: "#e9c63b"
+            onColor: Style.solo
             tip: qsTr("Solo Track (Shift-click: every audio track)")
             onClicked: {
                 if (clickModifiers & Qt.ShiftModifier)
@@ -811,7 +866,9 @@ Rectangle {
                 font.pixelSize: Style.small
                 elide: Text.ElideRight
             }
-            MouseArea { anchors.fill: parent; onDoubleClicked: nameField.edit() }
+            // Rename from here only on a collapsed track (its name isn't
+            // shown); expanded, the name field is where it's renamed.
+            MouseArea { anchors.fill: parent; onDoubleClicked: if (!header.nameRowFits) nameField.edit() }
         }
     }
     Component {
@@ -834,7 +891,7 @@ Rectangle {
             to: 100
             neutral: 0
             value: header.track.pan || 0
-            text: value === 0 ? qsTr("C") : (value < 0 ? "L" : "R") + Math.abs(Math.round(value))
+            text: value === 0 ? qsTr("C") : value < 0 ? qsTr("L%1").arg(Math.abs(Math.round(value))) : qsTr("R%1").arg(Math.abs(Math.round(value)))
             onEdited: (v) => timeline.setTrackFlag(header.track.index, "pan", Math.round(v))
         }
     }
@@ -843,7 +900,7 @@ Rectangle {
         Item {
             implicitWidth: 34
             implicitHeight: 8
-            readonly property real level: voiceOver.armedTrack === header.track.index ? voiceOver.level : program.trackLevels[header.track.index] || 0
+            readonly property real level: voiceOver.armedTrack === header.track.index ? voiceOver.level : (program.trackLevels, program.trackLevel(header.track.index))
             readonly property real fraction: level <= 0 ? 0 : Math.max(0, Math.min(1, 1 + 20 * Math.log10(level) / prefs.audioMeterRange))
             Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 6; color: Style.gray(0.078); border.color: Style.edge(0.165) }
             Rectangle {

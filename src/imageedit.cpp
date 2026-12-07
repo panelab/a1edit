@@ -1,4 +1,6 @@
+#include <QJSValue>
 #include "imageedit.h"
+#include <atomic>
 
 #include "compositor.h"
 #include "inpaint.h"
@@ -7,10 +9,14 @@
 #include "parallel.h"
 #include "player.h"
 
+#include <QHash>
+#include <QElapsedTimer>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QPointer>
+#include <QThreadPool>
 #include <QImageReader>
 #include <QImageWriter>
 #include <QJsonArray>
@@ -396,7 +402,26 @@ QImage render(const QImage &sourceIn, const QJsonObject &recipe, const std::func
     QImage picture = sourceIn.convertToFormat(QImage::Format_ARGB32);
     const int w = picture.width(), h = picture.height();
     const QJsonArray retouch = recipe.value("retouch").toArray();
-    for (int i = 0; i < retouch.size(); ++i) {
+    // The retouched picture (every heal re-run by inpainting) is kept for
+    // the source and stroke list it came from: an adjustment, a crop or a
+    // turn after the strokes starts from it instead of healing again. Two
+    // kept, for the panel's preview and the full-size render.
+    struct Retouched { qint64 source; QByteArray strokes; QImage picture; };
+    static QMutex retouchedMutex;
+    static QList<Retouched> retouched;
+    const QByteArray strokes = retouch.isEmpty() ? QByteArray() : QJsonDocument(retouch).toJson(QJsonDocument::Compact);
+    bool reused = false;
+    if (!retouch.isEmpty()) {
+        QMutexLocker lock(&retouchedMutex);
+        for (qsizetype i = 0; i < retouched.size(); ++i)
+            if (retouched[i].source == sourceIn.cacheKey() && retouched[i].strokes == strokes) {
+                picture = retouched[i].picture;
+                retouched.move(i, 0);
+                reused = true;
+                break;
+            }
+    }
+    for (int i = 0; !reused && i < retouch.size(); ++i) {
         const QJsonObject op = retouch[i].toObject();
         const QString kind = op.value("kind").toString();
         const QImage mask = strokeMask(op, w, h);
@@ -410,6 +435,12 @@ QImage render(const QImage &sourceIn, const QJsonObject &recipe, const std::func
         }
         if (progress && !progress((i + 1.0) / retouch.size() * 0.7))
             return {};
+    }
+    if (!retouch.isEmpty() && !reused) {
+        QMutexLocker lock(&retouchedMutex);
+        retouched.prepend({sourceIn.cacheKey(), strokes, picture});
+        if (retouched.size() > 2)
+            retouched.removeLast();
     }
     if (recipe.value("removeBackground").toBool() || recipe.contains("thumbnail"))
         picture = cutOut(picture, recipe);
@@ -441,8 +472,14 @@ QImage render(const QImage &sourceIn, const QJsonObject &recipe, const std::func
     return out;
 }
 
+// How many stills have a recipe: with none (most projects), the per-clip,
+// per-frame questions are answered without taking the registry's lock.
+static std::atomic<int> g_recipeCount{0};
+
 QJsonObject recipe(const QString &path)
 {
+    if (g_recipeCount.load(std::memory_order_acquire) == 0)
+        return {};
     QMutexLocker lock(&registry().mutex);
     return registry().recipes.value(path).toObject();
 }
@@ -454,6 +491,7 @@ void setRecipe(const QString &path, const QJsonObject &recipe)
         registry().recipes.remove(path);
     else
         registry().recipes.insert(path, recipe);
+    g_recipeCount = int(registry().recipes.size());
 }
 
 QJsonObject recipes()
@@ -466,13 +504,48 @@ void setRecipes(const QJsonObject &all)
 {
     QMutexLocker lock(&registry().mutex);
     registry().recipes = all;
+    g_recipeCount = int(registry().recipes.size());
 }
+
+static QString renderedForNow(const QString &path, const QJsonObject &r, QSize *size);
 
 QString renderedFor(const QString &path, QSize *size)
 {
     const QJsonObject r = recipe(path);
     if (r.isEmpty())
         return {};
+    // Asked for every edited still on every frame: the answer for the same
+    // recipe is kept a second (a stat, the recipe's JSON and a SHA-1 per
+    // call before).
+    struct Known { QJsonObject recipe; qint64 at; QString out; QSize size; };
+    static QMutex knownMutex;
+    static QHash<QString, Known> known;
+    static QElapsedTimer clock;
+    {
+        QMutexLocker lock(&knownMutex);
+        if (!clock.isValid())
+            clock.start();
+        if (const auto it = known.constFind(path); it != known.constEnd() && clock.elapsed() - it->at < 1000 && it->recipe == r) {
+            if (size)
+                *size = it->size;
+            return it->out;
+        }
+    }
+    QSize madeSize;
+    const QString made = renderedForNow(path, r, &madeSize);
+    if (size)
+        *size = madeSize;
+    if (!made.isEmpty()) {
+        QMutexLocker lock(&knownMutex);
+        if (known.size() > 1024)
+            known.clear();
+        known.insert(path, {r, clock.elapsed(), made, madeSize});
+    }
+    return made;
+}
+
+static QString renderedForNow(const QString &path, const QJsonObject &r, QSize *size)
+{
     const QFileInfo file(path);
     QCryptographicHash hash(QCryptographicHash::Sha1);
     hash.addData(path.toUtf8());
@@ -543,11 +616,45 @@ QImage PreviewProvider::requestImage(const QString &, QSize *size, const QSize &
 
 // ---- Editor -------------------------------------------------------------------------
 
-Editor::Editor(MediaPool *pool, Player *program, QObject *parent)
-    : QObject(parent), m_pool(pool), m_program(program), m_watcher(new QFutureWatcher<QImage>(this))
+namespace {
+constexpr int kPreviewSide = 2048;
+// The full size the recipe makes from a `source`-sized picture.
+QSize resultSizeOf(const QJsonObject &recipe, QSize source)
 {
+    if (recipe.contains("thumbnail"))
+        return QSize(1280, 720);
+    QSize size;
+    geometry(recipe, source, &size);
+    return size;
+}
+bool sizedInPixels(const QJsonObject &recipe) { return recipe.contains("resize") || recipe.contains("canvas"); }
+}
+
+Editor::Editor(MediaPool *pool, Player *program, QObject *parent)
+    : QObject(parent), m_pool(pool), m_program(program), m_watcher(new QFutureWatcher<QImage>(this)),
+      m_loader(new QFutureWatcher<QPair<QImage, QImage>>(this))
+{
+    connect(m_loader, &QFutureWatcher<QPair<QImage, QImage>>::finished, this, [this] {
+        if (m_loader->property("opening").toInt() != m_opening)
+            return; // an earlier open's picture
+        const auto [source, preview] = m_loader->result();
+        if (source.isNull()) {
+            m_status = tr("Couldn't open %1 as a picture.").arg(QFileInfo(m_path).fileName());
+            m_path.clear();
+            m_recipe = {};
+            emit opened();
+            emit recipeChanged();
+            return;
+        }
+        m_source = source;
+        m_preview = preview;
+        emit opened();
+        refresh();
+    });
     connect(m_watcher, &QFutureWatcher<QImage>::finished, this, [this] {
         m_result = m_watcher->result();
+        m_resultFull = m_watcher->property("full").toBool();
+        m_resultSize = resultSizeOf(m_watcher->property("recipe").toJsonObject(), m_source.size());
         {
             QMutexLocker lock(&previewMutex);
             previewImage = m_result;
@@ -567,36 +674,53 @@ Editor::Editor(MediaPool *pool, Player *program, QObject *parent)
 Editor::~Editor()
 {
     m_pending = false;
+    m_loader->waitForFinished();
     m_watcher->waitForFinished();
 }
 
 QVariantList Editor::stills() const
 {
     QVariantList out;
-    for (const QString &path : m_pool->paths()) {
-        const QVariantMap item = m_pool->get(path);
-        if (item.value("isStill").toBool())
-            out.append(QVariantMap{{"path", path}, {"name", QFileInfo(path).fileName()}});
-    }
+    // The still flag read straight from the media info (a whole item map
+    // was built for every file in the pool each time the picker loaded).
+    for (const QString &path : m_pool->paths())
+        if (const MediaInfo *info = m_pool->info(path); info && info->isStill)
+            out.append(QVariantMap{{"path", path}, {"name", info->name.isEmpty() ? QFileInfo(path).fileName() : info->name}});
     return out;
 }
 
 bool Editor::open(const QString &path)
 {
-    const QImage source = readImage(path);
-    if (source.isNull()) {
+    // Only the header here; the decode (hundreds of ms for a big JPEG, TIFF
+    // or HEIC) runs on a worker.
+    if (!QImageReader(path).canRead()) {
         m_status = tr("Couldn't open %1 as a picture.").arg(QFileInfo(path).fileName());
         return false;
     }
     m_path = path;
-    m_source = source.convertToFormat(QImage::Format_ARGB32);
+    m_source = m_preview = m_result = QImage();
+    m_resultSize = {};
     m_recipe = recipe(path);
     m_undo.clear();
     m_redo.clear();
-    emit opened();
     emit recipeChanged();
-    refresh();
+    m_loader->setProperty("opening", ++m_opening);
+    m_loader->setFuture(QtConcurrent::run([path] {
+        const QImage source = readImage(path).convertToFormat(QImage::Format_ARGB32);
+        const QImage preview = std::max(source.width(), source.height()) > kPreviewSide
+                                   ? source.scaled(kPreviewSide, kPreviewSide, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                                   : source;
+        return qMakePair(source, preview);
+    }));
     return true;
+}
+
+void Editor::finishOpening()
+{
+    if (m_loader->isRunning() || m_loader->property("opening").toInt() == m_opening) {
+        m_loader->waitForFinished();
+        QCoreApplication::sendPostedEvents(m_loader);
+    }
 }
 
 bool Editor::grabProgramFrame(const QString &folder, int bin)
@@ -622,6 +746,13 @@ void Editor::commit(const QJsonObject &next, const QString &)
 {
     if (m_path.isEmpty() || next == m_recipe)
         return;
+    if (m_gesture) {
+        // Mid-scrub: show it; endGesture saves it and makes the undo step.
+        m_recipe = next;
+        emit recipeChanged();
+        refresh();
+        return;
+    }
     m_undo.append(m_recipe);
     if (m_undo.size() > 100)
         m_undo.removeFirst();
@@ -632,6 +763,31 @@ void Editor::commit(const QJsonObject &next, const QString &)
     emit m_pool->edited();
     emit changed();
     refresh();
+}
+
+void Editor::beginGesture()
+{
+    if (m_gesture)
+        return;
+    m_gesture = true;
+    m_gestureStart = m_recipe;
+}
+
+void Editor::endGesture()
+{
+    if (!m_gesture)
+        return;
+    m_gesture = false;
+    if (m_path.isEmpty() || m_recipe == m_gestureStart)
+        return;
+    m_undo.append(m_gestureStart);
+    if (m_undo.size() > 100)
+        m_undo.removeFirst();
+    m_redo.clear();
+    setRecipe(m_path, m_recipe);
+    emit recipeChanged();
+    emit m_pool->edited();
+    emit changed();
 }
 
 void Editor::refresh()
@@ -646,24 +802,41 @@ void Editor::refresh()
         m_busy = true;
         emit busyChanged();
     }
-    const QImage source = m_source;
+    // The preview proxy unless the recipe sizes things in pixels.
+    const bool full = sizedInPixels(m_recipe) || m_preview.isNull();
+    const QImage source = full ? m_source : m_preview;
     const QJsonObject r = m_recipe;
+    m_watcher->setProperty("full", full || source.size() == m_source.size());
+    m_watcher->setProperty("recipe", r);
     m_watcher->setFuture(QtConcurrent::run([source, r] { return render(source, r); }));
 }
 
 void Editor::finish()
 {
+    finishOpening();
+    // Only the watcher's own events (its finished, which may start the
+    // pending render): processing every event here re-entered the app's
+    // handlers in the middle of an export.
     while (m_watcher->isRunning() || m_pending) {
         m_watcher->waitForFinished();
         QCoreApplication::sendPostedEvents(m_watcher);
-        QCoreApplication::processEvents();
     }
+}
+
+// A value from QML: arrays and objects written in JavaScript arrive as a
+// QJSValue inside the QVariant, which QJsonValue::fromVariant() turns into
+// null (so set("crop", [x, y, w, h]) removed the crop instead).
+static QJsonValue jsonOf(const QVariant &value)
+{
+    if (value.metaType() == QMetaType::fromType<QJSValue>())
+        return QJsonValue::fromVariant(value.value<QJSValue>().toVariant(QJSValue::ConvertJSObjects));
+    return QJsonValue::fromVariant(value);
 }
 
 void Editor::set(const QString &key, const QVariant &value, const QString &undoText)
 {
     QJsonObject next = m_recipe;
-    const QJsonValue v = QJsonValue::fromVariant(value);
+    const QJsonValue v = jsonOf(value);
     if (v.isNull() || v.isUndefined())
         next.remove(key);
     else
@@ -675,7 +848,7 @@ void Editor::setValues(const QVariantMap &values, const QString &undoText)
 {
     QJsonObject next = m_recipe;
     for (auto it = values.begin(); it != values.end(); ++it) {
-        const QJsonValue v = QJsonValue::fromVariant(it.value());
+        const QJsonValue v = jsonOf(it.value());
         if (v.isNull() || v.isUndefined())
             next.remove(it.key());
         else
@@ -846,16 +1019,41 @@ void Editor::redo()
 
 bool Editor::exportTo(const QString &path, const QString &format, int quality)
 {
+    finishOpening();
     if (m_source.isNull()) {
         m_status = tr("Open a picture first.");
         return false;
     }
     finish();
-    if (!save(m_result, path, format, quality)) {
+    // The preview may be a proxy: export renders the source itself.
+    const QImage picture = m_resultFull ? m_result : render(m_source, m_recipe);
+    if (!save(picture, path, format, quality)) {
         m_status = tr("Couldn't write %1.").arg(QFileInfo(path).fileName());
         return false;
     }
     m_status = tr("Saved %1").arg(QFileInfo(path).fileName());
+    return true;
+}
+
+bool Editor::exportToLater(const QString &path, const QString &format, int quality)
+{
+    if (m_source.isNull()) {
+        m_status = tr("Open a picture first.");
+        emit exported(false, path, m_status);
+        return false;
+    }
+    // From the recipe as it stands, on a worker (finish() waited for the
+    // preview render and then encoded on the GUI thread).
+    QPointer<Editor> self(this);
+    QThreadPool::globalInstance()->start([self, source = m_source, recipe = m_recipe, path, format, quality] {
+        const bool ok = save(render(source, recipe), path, format, quality);
+        QMetaObject::invokeMethod(qApp, [self, ok, path] {
+            if (!self)
+                return;
+            self->m_status = ok ? tr("Saved %1").arg(QFileInfo(path).fileName()) : tr("Couldn't write %1.").arg(QFileInfo(path).fileName());
+            emit self->exported(ok, path, self->m_status);
+        }, Qt::QueuedConnection);
+    });
     return true;
 }
 

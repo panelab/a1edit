@@ -126,6 +126,8 @@ public:
     bool useProxies() const { return m_options.useProxies; }
     void setUseProxies(bool on);
     QVariantList trackLevels() const;
+    // One track's level, for a meter that needs just its own.
+    Q_INVOKABLE double trackLevel(int index) const;
     // Audio output: an empty id is the system default.
     void setAudioOutput(const AudioOutputOptions &options);
     AudioOutputOptions audioOutput() const { return m_audioOptions; }
@@ -307,6 +309,8 @@ public:
     qint64 timecodeStart() const { return m_timecodeStart; }
     // Export Frame: the current frame at full sequence size.
     Q_INVOKABLE bool saveFrame(const QString &path);
+    // The same on a worker; frameSaved(ok, path) when written.
+    Q_INVOKABLE bool saveFrameLater(const QString &path);
     double measuredFps() const { return m_measuredFps; }
     int droppedFrames() const { return m_droppedFrames; }
     Q_INVOKABLE void resetStats();
@@ -316,6 +320,7 @@ public:
     void resetPerf();
 
 signals:
+    void frameSaved(bool ok, const QString &path);
     void positionChanged();
     void playingChanged();
     void durationChanged();
@@ -339,6 +344,7 @@ signals:
 private:
     void startPlayback();
     void tick();
+    void advance(); // tick()'s work: the clock to a frame, the meters
     void requestRender(qint64 frame = -1);
     qint64 m_previewFrame = -1; // preview()'s frame while it shows, else -1
     void renderLoop();
@@ -370,7 +376,18 @@ private:
     bool m_prefetch = false;
     qint64 m_prefetchLimit = 0;
     FrameLayers m_frame;
+    // frame()'s Compare split of m_frame, kept while it and the split stay.
+    mutable FrameLayers m_split;
+    mutable QVector<Layer> m_splitFor;
+    mutable std::shared_ptr<FrameLayers> m_splitBefore;
+    mutable double m_splitAt = -1;
+    mutable bool m_splitVertical = false, m_splitSwap = false;
     std::map<qint64, FrameLayers> m_ahead;
+    // The last few frames shown or passed, for scrubbing back over them.
+    std::map<qint64, FrameLayers> m_behind;
+    // Fx Mute: each sequence as it came in and as muted, reused while its
+    // clips are the same list.
+    QHash<int, TimelineState> m_muteInput, m_muteOutput;
     int m_prefetchFrames = 6;
     double m_prefetchBudget = 1024.0 * 1024.0 * 1024.0;
     int m_renderWidth = 1920, m_renderHeight = 1080;
@@ -386,12 +403,15 @@ private:
     SequenceSet m_scene;
     RenderOptions m_options;
     QVector<float> m_trackLevels;
+    mutable QVariantList m_trackLevelList; // trackLevels(), rebuilt when stale
+    mutable bool m_trackLevelsStale = true;
     AudioOutputOptions m_audioOptions;
     bool m_audioLive = false; // the sink is playing the feed (not a scrub)
     qint64 m_position = 0;
     bool m_playing = false;
     double m_rate = 1;
     qint64 m_playFrom = 0;
+    qint64 m_loopFrom = 0; // where a playRange loop starts again (a seek inside it doesn't move it)
     qint64 m_stopAt = -1;
     bool m_loop = false;
     bool m_runOn = false;
@@ -427,6 +447,8 @@ private:
     QSizeF m_viewSize{960, 540};
     bool m_zoomed = false;
     QTimer m_timer;
+    double m_tickElapsed = 0; // the clock's seconds at the last tick
+    QElapsedTimer m_burstClock; // the last scrub burst
     QTimer m_scrubIdle;
     QTimer m_scrubRelease; // lets the suspended scrub stream go
     bool m_scrubAudio = true;
@@ -459,6 +481,7 @@ private:
     QAudioSink *m_sink = nullptr;
     std::unique_ptr<AudioOut> m_native; // ALSA or JACK, in place of m_sink
     AudioFeed *m_feed = nullptr;
+    AudioFeed::Meters m_meters; // reused per meter tick (GUI thread)
     void countShown();
     double m_measuredFps = 0;
     int m_droppedFrames = 0;

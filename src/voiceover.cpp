@@ -202,7 +202,12 @@ void VoiceOver::livePeaks(const char *data, qint64 bytes)
     // Handed over ten times a second, not on every buffer.
     if (!m_livePushed.isValid() || m_livePushed.elapsed() >= 100) {
         m_livePushed.restart();
-        WaveformStore::instance()->setLive(m_path, m_live);
+        // Only what's new: handing the whole growing list over made each
+        // next append here copy it all (it was shared with the store).
+        WaveformStore *store = WaveformStore::instance();
+        if (m_liveSent == 0 || !store->appendLive(m_path, m_liveSent, m_live.constData() + m_liveSent, m_live.size() - m_liveSent))
+            store->setLive(m_path, QVector<float>(m_live.cbegin(), m_live.cend())); // a copy of its own
+        m_liveSent = m_live.size();
     }
 }
 
@@ -211,7 +216,8 @@ void VoiceOver::playThrough(const QByteArray &data)
     // The mono input as floats.
     const int bytes = qMax(1, m_outFormat.bytesPerSample());
     const qsizetype count = data.size() / bytes;
-    std::vector<float> in(static_cast<size_t>(count));
+    std::vector<float> &in = m_playThroughIn; // kept between buffers
+    in.resize(static_cast<size_t>(count));
     for (qsizetype i = 0; i < count; ++i) {
         const char *p = data.constData() + i * bytes;
         switch (m_outFormat.sampleFormat()) {
@@ -225,7 +231,8 @@ void VoiceOver::playThrough(const QByteArray &data)
     const double step = double(m_outFormat.sampleRate()) / qMax(1, m_playThroughFormat.sampleRate());
     const int channels = qMax(1, m_playThroughFormat.channelCount());
     const bool isFloat = m_playThroughFormat.sampleFormat() == QAudioFormat::Float;
-    QByteArray out;
+    QByteArray &out = m_playThroughOut; // kept between buffers (capacity too)
+    out.resize(0);
     out.reserve(qsizetype(double(count) / step + 2) * channels * (isFloat ? 4 : 2));
     double pos = m_playThroughPos; // in input samples, -1 is m_playThroughLast
     while (pos < double(count) - 1) {
@@ -254,8 +261,10 @@ void VoiceOver::consume(const QByteArray &input)
 {
     if (input.isEmpty())
         return;
+    // Shared with the input, copied only when there is a gain to apply.
     QByteArray data = input;
-    applyGain(data, m_outFormat, m_gain);
+    if (m_gain != 1.0)
+        applyGain(data, m_outFormat, m_gain);
     // The take and the play-through get every sample as it comes.
     if (m_recording && m_file)
         writeTake(data);
@@ -278,7 +287,12 @@ void VoiceOver::consume(const QByteArray &input)
     }
     // Falls back about 20 dB a second, as the mixer's meters do.
     m_level = std::max(double(peak), m_level * 0.9);
-    emit levelChanged();
+    // The meter redraws at most 30 times a second (buffers come about 100
+    // times); the level keeps the peak in between.
+    if (!m_levelClock.isValid() || m_levelClock.elapsed() >= 33) {
+        m_levelClock.restart();
+        emit levelChanged();
+    }
 }
 
 VoiceOver::~VoiceOver()
@@ -544,6 +558,7 @@ bool VoiceOver::begin(int track, qint64 frame, const QString &folder)
         m_file = std::move(file);
         m_dataBytes = 0;
         m_live.clear();
+        m_liveSent = 0;
         m_bucketPeak = 0;
         m_bucketFill = 0;
         m_livePushed.invalidate();
@@ -602,6 +617,7 @@ void VoiceOver::finishFile()
     // The landed clip reads its peaks from the finished file.
     WaveformStore::instance()->forget(m_path);
     m_live.clear();
+    m_liveSent = 0;
 }
 
 void VoiceOver::stop()

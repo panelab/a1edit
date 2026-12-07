@@ -33,8 +33,12 @@ ComboBox {
         const i = searchPick >= 0 ? searchPick : firstMatch(0, 1)
         if (i < 0)
             return
-        currentIndex = i
+        // Activated first: a box whose currentIndex is bound to its value
+        // usually follows on its own, and then isn't assigned (assigning
+        // broke that binding, so the box later showed a stale choice).
         activated(i)
+        if (currentIndex !== i)
+            currentIndex = i
         popup.close()
     }
     // A tooltip on hover, as Premiere names its dropdowns ("Select Zoom
@@ -53,6 +57,9 @@ ComboBox {
     font.family: Style.font
     font.pixelSize: Style.body
     focusPolicy: Qt.TabFocus
+    // Escape in an editable box: its text goes back, and whoever owns the
+    // box can hand the keyboard back to its panel.
+    signal escaped()
     // Elided text normally; a TextInput when `editable` (Enter commits
     // through onAccepted, the list stays a click on the chevron away).
     contentItem: editItem ? editItem : labelItem
@@ -82,6 +89,13 @@ ComboBox {
             selectByMouse: true
             validator: box.validator
             inputMethodHints: box.inputMethodHints
+            // Typing in the box, Enter commits and Escape leaves it: ahead
+            // of the app-wide Return (Render) and Escape (Deselect).
+            Keys.onShortcutOverride: (event) => {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Escape)
+                    event.accepted = true
+            }
+            Keys.onEscapePressed: { text = box.editText; box.escaped() }
         }
     }
     indicator: Icon {

@@ -20,7 +20,9 @@ namespace hdrsoft {
 // lifted to graphics white).
 QImage frameToWorking(const VideoFrame &frame, QSize maxSize, int working, const hdr::ToneMap &map);
 // Any SDR picture (titles, stills, nests made in SDR) lifted into it.
-QImage sdrToWorking(const QImage &sdr, int working);
+// `keep`: the picture is shown again (a title, a caption): the lifted copy
+// is remembered by its cache key, so the next frames don't redo it.
+QImage sdrToWorking(const QImage &sdr, int working, bool keep = false);
 // An SDR color lifted into it (solids).
 QColor colorToWorking(const QColor &sdr, int working);
 // Lumetri and the other color effects on a picture in the working space:
