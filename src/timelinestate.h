@@ -552,6 +552,8 @@ struct TimelineState {
     // Adjustment Layer ("adjustment").
     QList<int> placeSynthetic(const QString &kind, qint64 at, int videoTrack, int audioTrack, qint64 length,
                               const QVariantMap &item = {});
+    // How far `id` can slide: [*low, *high]; false when it can't at all.
+    bool slideLimits(int id, qint64 *low, qint64 *high) const;
     bool slide(int id, qint64 delta);
     bool rateStretch(int id, bool head, qint64 delta);
     bool setLevel(const QList<int> &ids, double db, bool relative);
