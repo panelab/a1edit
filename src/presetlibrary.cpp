@@ -36,12 +36,22 @@ PresetLibrary::PresetLibrary(Timeline *timeline, const QString &directory, QObje
       m_directory(!directory.isEmpty() ? directory
                   : apppaths::writable(QStandardPaths::GenericDataLocation) + "/a1edit")
 {
-    // A change made here lists the templates afresh at the next read.
-    connect(this, &PresetLibrary::changed, this, [this] {
-        m_templatesRead.invalidate();
-        ++m_epoch;
-    });
-    connect(this, &PresetLibrary::localStylesChanged, this, [this] { ++m_epoch; });
+}
+
+// A change made here lists everything afresh at the next read. The caches
+// are dropped before the signal goes out: QML bindings are told before any
+// connected slot runs, so a slot doing this re-read the old lists.
+void PresetLibrary::announceChanged()
+{
+    m_templatesRead.invalidate();
+    ++m_epoch;
+    emit changed();
+}
+
+void PresetLibrary::announceLocalStyles()
+{
+    ++m_epoch;
+    emit localStylesChanged();
 }
 
 // The folder-backed lists (presets, looks, styles, bins) are bound by the
@@ -97,7 +107,7 @@ QString PresetLibrary::saveStylePreset(const QString &name, const QString &categ
     json.insert("category", category.trimmed().isEmpty() ? tr("My Styles") : category.trimmed());
     if (!writeJson(path, json))
         return {};
-    emit changed();
+    announceChanged();
     return path;
 }
 
@@ -105,7 +115,7 @@ bool PresetLibrary::deleteStylePreset(const QString &path)
 {
     if (!path.startsWith(stylePresetDir()) || !QFile::remove(path))
         return false;
-    emit changed();
+    announceChanged();
     return true;
 }
 
@@ -117,7 +127,7 @@ bool PresetLibrary::renameStylePreset(const QString &path, const QString &name)
     json.insert("name", name.trimmed());
     if (!writeJson(path, json))
         return false;
-    emit changed();
+    announceChanged();
     return true;
 }
 
@@ -202,7 +212,7 @@ QString PresetLibrary::importLook(const QString &source)
         emit message(tr("Couldn't copy %1 into the looks folder.").arg(QFileInfo(source).fileName()));
         return {};
     }
-    emit changed();
+    announceChanged();
     emit message(tr("Imported the look %1.").arg(QFileInfo(target).completeBaseName()));
     return target;
 }
@@ -515,7 +525,7 @@ bool PresetLibrary::saveLocalStyle(int styleId)
     list.append(QJsonObject{{"name", it->name}, {"look", effectToJson(it->look)}});
     if (!writeJson(localStylesFile(), QJsonObject{{"styles", list}}))
         return false;
-    emit localStylesChanged();
+    announceLocalStyles();
     emit message(tr("Saved %1 to Local Styles.").arg(it->name));
     return true;
 }
@@ -540,7 +550,7 @@ bool PresetLibrary::deleteLocalStyle(int index)
     list.removeAt(index);
     if (!writeJson(localStylesFile(), QJsonObject{{"styles", list}}))
         return false;
-    emit localStylesChanged();
+    announceLocalStyles();
     return true;
 }
 
@@ -642,7 +652,7 @@ bool PresetLibrary::addTemplateFolder(const QString &folder)
     folders.append(path);
     if (!writeJson(templateFoldersFile(), QJsonObject{{"folders", QJsonArray::fromStringList(folders)}}))
         return false;
-    emit changed();
+    announceChanged();
     return true;
 }
 
@@ -652,7 +662,7 @@ bool PresetLibrary::removeTemplateFolder(const QString &folder)
     if (!folders.removeOne(folder))
         return false;
     writeJson(templateFoldersFile(), QJsonObject{{"folders", QJsonArray::fromStringList(folders)}});
-    emit changed();
+    announceChanged();
     return true;
 }
 
@@ -671,7 +681,7 @@ bool PresetLibrary::savePreset(const QString &name, int clipId, const QVariantLi
         emit message(tr("Couldn't save the preset."));
         return false;
     }
-    emit changed();
+    announceChanged();
     emit message(tr("Saved preset %1").arg(name));
     return true;
 }
@@ -700,7 +710,7 @@ bool PresetLibrary::setPresetProperties(const QString &path, const QString &name
         emit message(tr("Couldn't save the preset."));
         return false;
     }
-    emit changed();
+    announceChanged();
     return true;
 }
 
@@ -731,7 +741,7 @@ bool PresetLibrary::applyLook(const QString &path, const QVariantList &clipIds)
 bool PresetLibrary::deletePreset(const QString &path)
 {
     const bool ok = QFileInfo(path).absolutePath() == QFileInfo(presetDir()).absoluteFilePath() && QFile::remove(path);
-    emit changed();
+    announceChanged();
     return ok;
 }
 
@@ -747,7 +757,7 @@ bool PresetLibrary::saveTemplate(const QString &name, int clipId)
                            {"layers", m_timeline->effectsJson(clipId, {})}};
     if (!writeJson(fileNameFor(templateDir(), name), json))
         return false;
-    emit changed();
+    announceChanged();
     emit message(tr("Saved template %1").arg(name));
     return true;
 }
@@ -902,7 +912,7 @@ bool PresetLibrary::setTemplateKeywords(const QString &path, const QStringList &
         return false;
     file.write(QJsonDocument(json).toJson());
     const bool ok = file.commit();
-    emit changed();
+    announceChanged();
     return ok;
 }
 
@@ -924,7 +934,7 @@ QString PresetLibrary::copyTemplate(const QString &path, const QString &folder, 
     QFile(dest).setPermissions(QFile(dest).permissions() | QFileDevice::WriteOwner);
     if (move && !path.startsWith(":"))
         QFile::remove(path);
-    emit changed();
+    announceChanged();
     return dest;
 }
 
@@ -932,7 +942,7 @@ bool PresetLibrary::deleteTemplate(const QString &path)
 {
     // Templates in local folders stay where they are: remove the folder instead.
     const bool ok = !path.startsWith(":") && QFileInfo(path).absolutePath() == QFileInfo(templateDir()).absoluteFilePath() && QFile::remove(path);
-    emit changed();
+    announceChanged();
     return ok;
 }
 
@@ -1029,7 +1039,7 @@ QString PresetLibrary::installTemplate(const QString &path)
     for (const QJsonValue font : json.value("fonts").toArray())
         if (!families.contains(font.toString()))
             missing.append(font.toString());
-    emit changed();
+    announceChanged();
     emit message(missing.isEmpty() ? tr("Installed template %1").arg(name)
                                    : tr("Installed template %1 (missing fonts: %2)").arg(name, missing.join(", ")));
     return target;
@@ -1055,7 +1065,7 @@ bool PresetLibrary::writeCustomBins(const QJsonArray &bins)
 {
     if (!writeJson(customBinsFile(), QJsonObject{{"bins", bins}}))
         return false;
-    emit changed();
+    announceChanged();
     return true;
 }
 
@@ -1362,7 +1372,7 @@ QString PresetLibrary::importPresetPack(const QString &path)
         if (writeJson(fileNameFor(presetDir(), name), preset))
             ++saved;
     }
-    emit changed();
+    announceChanged();
     const QString report = tr("Imported %n preset(s) from %1.", "", saved).arg(QFileInfo(path).fileName());
     emit message(report);
     return report;
@@ -1389,7 +1399,7 @@ QString PresetLibrary::importPremierePresets(const QString &path)
         skipped += item.skipped;
     }
     skipped.removeDuplicates();
-    emit changed();
+    announceChanged();
     QString report = tr("Imported %n preset(s) from %1.", "", saved).arg(QFileInfo(path).fileName());
     if (!skipped.isEmpty())
         report += " " + tr("Not supported yet: %1.").arg(skipped.join(", "));

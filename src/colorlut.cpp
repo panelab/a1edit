@@ -2227,13 +2227,15 @@ int logTransferFor(const QString &path)
         auto inText = [&lower](const char *text) {
             const qsizetype length = qsizetype(qstrlen(text));
             auto printable = [](char c) { return (uchar(c) >= 0x20 && uchar(c) < 0x7f) || c == '\t' || c == '\n' || c == '\r'; };
+            // Readable on at least one side (a metadata value often ends in
+            // a NUL and the next atom's size, or starts after one).
             for (qsizetype at = lower.indexOf(text); at >= 0; at = lower.indexOf(text, at + 1)) {
-                bool readable = true;
-                for (qsizetype i = qMax<qsizetype>(0, at - 6); readable && i < at; ++i)
-                    readable = printable(lower[i]);
-                for (qsizetype i = at + length; readable && i < qMin(lower.size(), at + length + 6); ++i)
-                    readable = printable(lower[i]);
-                if (readable)
+                bool before = at >= 6, after = at + length + 6 <= lower.size();
+                for (qsizetype i = qMax<qsizetype>(0, at - 6); before && i < at; ++i)
+                    before = printable(lower[i]);
+                for (qsizetype i = at + length; after && i < at + length + 6; ++i)
+                    after = printable(lower[i]);
+                if (before || after)
                     return true;
             }
             return false;

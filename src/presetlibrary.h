@@ -137,6 +137,8 @@ signals:
     void message(const QString &text);
 
 private:
+    void announceChanged();
+    void announceLocalStyles();
     QString presetDir() const;
     QString templateDir() const;
     QString lookDir() const;

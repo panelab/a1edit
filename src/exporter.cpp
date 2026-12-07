@@ -3749,7 +3749,7 @@ void Exporter::renderPreview(qint64 frame, const QVariantMap &map)
     const RenderOptions options = m_options;
     QPointer<Exporter> self(this);
     QThreadPool::globalInstance()->start([self, scene, frame, s, serial, options] {
-        const QString folder = QDir::tempPath() + "/a1edit-preview";
+        const QString folder = QDir::tempPath() + QStringLiteral("/a1edit-preview-%1").arg(QCoreApplication::applicationPid());
         QDir().mkpath(folder);
         const QString name = QString("preview-%1").arg(serial);
         // Every older preview folder, not just serial - 4 (a serial that
