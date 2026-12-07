@@ -59,6 +59,9 @@
 #include "collab.h"
 #include "keymap.h"
 #include "windowfilters.h"
+#ifdef Q_OS_MACOS
+#include "macfilepicker.h"
+#endif
 #include "klipy.h"
 #include "openverse.h"
 #include "presetlibrary.h"
@@ -407,6 +410,13 @@ int main(int argc, char *argv[])
 #ifdef A1EDIT_PORTAL
     PortalFilePicker portalPicker;
     FilePicker *picker = &portalPicker;
+#elif defined(Q_OS_MACOS)
+    // The panels straight from AppKit (macfilepicker.h), on a real screen
+    // only (off-screen test runs keep Qt's dialogs). A1EDIT_BENCH_QT keeps
+    // Qt's for the open-time measurement's "before".
+    MacFilePicker macPicker;
+    FilePicker *picker = QGuiApplication::platformName() == QLatin1String("cocoa") && qEnvironmentVariableIsEmpty("A1EDIT_BENCH_QT")
+                             ? static_cast<FilePicker *>(&macPicker) : nullptr;
 #else
     FilePicker *picker = nullptr;
 #endif
@@ -1052,6 +1062,45 @@ int main(int argc, char *argv[])
 #endif
     engine.load(QUrl("qrc:/qml/Main.qml"));
     windowFilters->installOnAll();
+#ifdef Q_OS_MACOS
+    // A1EDIT_BENCH_IMPORT=<folder>: opens Import on that folder and reports
+    // how long the panel took to show and how long the main thread was held
+    // in the first five seconds (Qt's per-file filter runs there), then
+    // quits. With A1EDIT_BENCH_QT=1 it measures Qt's FileDialog instead.
+    if (const QString bench = qEnvironmentVariable("A1EDIT_BENCH_IMPORT"); !bench.isEmpty() && !engine.rootObjects().isEmpty()) {
+        QObject *root = engine.rootObjects().first();
+        QTimer::singleShot(2500, &app, [&prefs, root, bench] {
+            prefs.set("lastImportFolder", bench);
+            struct Probe { QElapsedTimer clock; qint64 last = 0, worst = 0, held = 0, visible = -1; };
+            auto probe = std::make_shared<Probe>();
+            auto *poll = new QTimer(qApp);
+            poll->setTimerType(Qt::PreciseTimer);
+            poll->setInterval(1);
+            QObject::connect(poll, &QTimer::timeout, qApp, [probe, poll] {
+                const qint64 now = probe->clock.elapsed();
+                const qint64 gap = now - probe->last;
+                if (gap > 5) {
+                    probe->held += gap;
+                    probe->worst = std::max(probe->worst, gap);
+                }
+                probe->last = now;
+                if (probe->visible < 0 && macpanels::panelVisible())
+                    probe->visible = now;
+                if (now > 5000) {
+                    poll->stop();
+                    std::fprintf(stderr, "BENCH import panel: visible after %lld ms, main thread held %lld ms (longest %lld ms) in 5 s\n",
+                                 probe->visible, probe->held, probe->worst);
+                    macpanels::cancelPanels();
+                    QTimer::singleShot(800, qApp, &QCoreApplication::quit);
+                }
+            });
+            probe->clock.start();
+            QMetaObject::invokeMethod(root, "openFiles", Q_ARG(QVariant, QStringLiteral("import")), Q_ARG(QVariant, QStringLiteral("Import")),
+                                      Q_ARG(QVariant, true), Q_ARG(QVariant, QStringLiteral("Media")), Q_ARG(QVariant, root->property("mediaPatterns")));
+            poll->start();
+        });
+    }
+#endif
     if (engine.rootObjects().isEmpty()) {
         qCritical("The main window's QML didn't load; see the errors above.");
         gpuguard::end(uiStep);

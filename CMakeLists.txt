@@ -111,7 +111,8 @@ endif()
 if(APPLE)
     # ScreenCaptureKit is weak: it exists from macOS 12.3, its audio from 13.
     target_link_libraries(a1edit_core PUBLIC "-framework Carbon" "-framework CoreGraphics" "-framework ApplicationServices"
-                          "-framework CoreMedia" "-framework Foundation" "-weak_framework ScreenCaptureKit")
+                          "-framework CoreMedia" "-framework Foundation" "-framework AppKit"
+                          "-framework UniformTypeIdentifiers" "-weak_framework ScreenCaptureKit")
     set_source_files_properties(${A1EDIT_MM_SOURCES} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 endif()
 # Camera RAW SDKs (src/rawsdk.h), each built in when its folder is given.
