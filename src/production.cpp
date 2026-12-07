@@ -804,9 +804,9 @@ void Production::updateReferences()
     // and parse a whole project on the GUI thread); applied here after.
     struct Ref { QString key, path; int sourceId; };
     QVector<Ref> refs;
-    for (auto it = m_references.cbegin(); it != m_references.cend(); ++it) {
+    for (auto it = m_references.constBegin(); it != m_references.constEnd(); ++it) {
         const QJsonObject ref = it.value().toObject();
-        refs.append({it.key(), QDir(m_folder).filePath(ref.value("project").toString()), ref.value("id").toInt()});
+        refs.append(Ref{it.key(), QDir(m_folder).filePath(ref.value("project").toString()), ref.value("id").toInt()});
     }
     struct Found { QString key, path; QDateTime modified; bool parsed = false; TimelineState state; };
     m_referencesBusy = true;
