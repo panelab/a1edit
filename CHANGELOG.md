@@ -10,10 +10,14 @@ follow [Semantic Versioning](https://semver.org/).
 
 - macOS: the row under the title bar is gone. With the menus in the
   system's menu bar it held only the mode tabs and a few buttons; those
-  are now in the header of the top right panel group (Undo, Redo,
-  playback volume, Preferences and Export always; Search, Maximize,
-  Shortcuts, Quick Export and the mode tabs where the header has room).
-  The row comes back while no such header is on show (Home, Import).
+  are now in the header of the rightmost top panel group with room for
+  them (Undo, Redo, playback volume, Preferences and Export always;
+  Search, Maximize, Shortcuts and Quick Export where there is room), and
+  the Import / Edit / Color / Export modes are in a new Workspaces menu
+  with the workspaces. The row comes back while no such header is on
+  show (Home, Import).
+- Where a panel divider meets the divider between the top and bottom
+  rows, a drag moves both at once under the four-way cursor.
 - The status bar along the bottom is off by default (View > Status
   Bar turns it on). Without it, what is running in the background
   (exporting, rendering previews, importing) shows beside the buttons.
