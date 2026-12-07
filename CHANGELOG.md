@@ -6,6 +6,22 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Interface
+
+- macOS: the row under the title bar is gone. With the menus in the
+  system's menu bar it held only the mode tabs and a few buttons; those
+  are now in the header of the top right panel group (Undo, Redo,
+  playback volume, Preferences and Export always; Search, Maximize,
+  Shortcuts, Quick Export and the mode tabs where the header has room).
+  The row comes back while no such header is on show (Home, Import).
+- The status bar along the bottom is off by default (View > Status
+  Bar turns it on). Without it, what is running in the background
+  (exporting, rendering previews, importing) shows beside the buttons.
+- Audio Meters look like Premiere's: the bars fill the panel with a
+  ticked scale down their right side, numbered every 6 dB, and a plain
+  S under each bar. The master volume fader and the loudness readouts
+  are options in the meters' right-click menu, off by default.
+
 ### Transitions
 
 - On the timeline a transition is a bar under the clip's name, as in

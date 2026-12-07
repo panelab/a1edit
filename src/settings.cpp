@@ -242,6 +242,7 @@ static QVariantMap buildDefaults(const QString &cache)
         {"timelineVideoHeader", QStringList{"syncLock", "lock", "output", "keyframes", "name"}},
         {"timelineAudioHeader", QStringList{"syncLock", "lock", "mute", "solo", "voiceOver", "keyframes", "name", "volume", "meter"}},
         {"timelineWorkArea", false},
+        {"interfaceStatusBar", false}, // View > Status Bar: the tool hint row along the bottom
         {"timelineRulerNumbers", true},
 #ifdef Q_OS_MACOS
         {"timelineMouseScroll", "vertical"}, // Premiere's defaults: vertical on macOS, horizontal elsewhere
@@ -374,7 +375,8 @@ static QVariantMap buildDefaults(const QString &cache)
         {"meterRms", false},            // an RMS bar inside each peak bar
         {"meterBallistics", "digital"}, // digital, ppm, vu, k14, k20
         {"meterDecay", 45},             // dB/s, digital
-        {"meterLoudness", true},        // short-term LUFS and true peak under the meters
+        {"meterLoudness", false},       // short-term LUFS and true peak under the meters (the meters' menu)
+        {"meterFader", false},          // the master volume fader beside the meters
         {"meterGradient", true},
         {"meterSolo", true},
         {"monitorDroppedFrames", false},

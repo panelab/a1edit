@@ -1218,6 +1218,7 @@ ApplicationWindow {
             { id: "sequence.addTracks", label: qsTr("Add Tracks…"), category: qsTr("Sequence"), keys: [], run: () => timelinePanel.openAddTracks() },
             { id: "sequence.deleteTracks", label: qsTr("Delete Tracks…"), category: qsTr("Sequence"), keys: [], run: () => timelinePanel.openDeleteTracks() },
             { id: "sequence.deleteEmptyTracks", label: qsTr("Delete Empty Tracks"), category: qsTr("Sequence"), keys: [], run: () => timeline.deleteEmptyTracks() },
+            { id: "view.statusBar", label: qsTr("Status Bar"), category: qsTr("View"), keys: [], run: () => prefs.set("interfaceStatusBar", !prefs.interfaceStatusBar) },
             { id: "sequence.workAreaBar", label: qsTr("Work Area Bar"), category: qsTr("Sequence"), keys: [], run: () => prefs.set("timelineWorkArea", !prefs.timelineWorkArea) },
             { id: "sequence.workIn", label: qsTr("Set Work Area Bar In Point"), category: qsTr("Sequence"), keys: ["Alt+["], run: () => timelinePanel.setWorkPoint(true) },
             { id: "sequence.workOut", label: qsTr("Set Work Area Bar Out Point"), category: qsTr("Sequence"), keys: ["Alt+]"], run: () => timelinePanel.setWorkPoint(false) },
@@ -2286,10 +2287,39 @@ ApplicationWindow {
     component AppMenu: PMenu {}
     component Cmd: PMenuItem {}
 
+    // On macOS the menus are in the system's menu bar, which left this row
+    // holding the mode tabs and a few buttons beside 600 px of nothing.
+    // There they move into the header of the top right panel group (or the
+    // maximized one) and the row gives its height back; it returns while no
+    // such header is on show (Home, Import mode, a stacked group).
+    readonly property bool nativeMenus: Qt.platform.pluginName === "cocoa"
+    readonly property Item toolsHost: {
+        if (!nativeMenus || showHome)
+            return null
+        const frame = maxFrame.visible ? maxFrame : frameC.visible ? frameC : frameB.visible ? frameB : null
+        return frame && !frame.stacked && frame.width >= 300 ? frame : null
+    }
+    // In a narrow header only the buttons used all the time stay.
+    readonly property bool toolsRoomy: !toolsHost || toolsHost.width >= 520
+    Binding {
+        target: win.toolsHost
+        property: "headerExtraWidth"
+        value: (modeTabs.visible ? modeTabs.width + 12 : 0) + appTools.width
+        when: win.toolsHost !== null
+        restoreMode: Binding.RestoreBindingOrValue
+    }
+    // What is running in the background, for the status bar or, without
+    // one, beside the buttons.
+    readonly property string busyText: exporter.running ? qsTr("Exporting %1%").arg(Math.round(exporter.progress * 100))
+        : voiceOver.recording ? qsTr("● Recording voice-over")
+        : previews.busy ? qsTr("Rendering previews %1%").arg(Math.round(previews.progress * 100))
+        : proxies.busy ? qsTr("Building proxies %1%").arg(Math.round(proxies.progress * 100))
+        : mediaPool.pending > 0 ? qsTr("Importing…") : ""
     menuBar: Rectangle {
-        implicitHeight: 26
+        id: barRow
+        implicitHeight: win.toolsHost ? 0 : 26
         color: Style.header
-        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.border }
+        Rectangle { visible: !win.toolsHost; anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.border }
         MenuBar {
         id: appMenuBar
         anchors.left: parent.left
@@ -2874,6 +2904,8 @@ ApplicationWindow {
         }
         AppMenu {
             title: qsTr("&View")
+            Cmd { command: "view.statusBar"; checkable: true; checked: prefs.interfaceStatusBar === true }
+            PMenuSeparator {}
             AppMenu {
                 title: qsTr("Playback Resolution")
                 Cmd { command: "view.resolutionAuto"; text: qsTr("Auto"); checkable: true; checked: Ui.player().resolution === 0 }
@@ -3073,10 +3105,16 @@ ApplicationWindow {
         // old top bar used to take for itself.
         Row {
             id: modeTabs
-            anchors.centerIn: parent
+            parent: win.toolsHost ? win.toolsHost.headerSlot : barRow
+            // Placed by x and y, not anchors: an anchor outlives the move to
+            // another parent and left the row where the old one put it.
+            x: win.toolsHost ? 0 : Math.round((parent.width - width) / 2)
+            y: Math.round((parent.height - height) / 2)
             spacing: 2
-            // No project on Home: nothing to switch, undo or export.
-            visible: x > appMenuBar.width + 12 && !win.showHome
+            // No project on Home: nothing to switch, undo or export. In a
+            // panel's header they need the room its own tabs leave.
+            visible: !win.showHome && (win.toolsHost ? win.toolsHost.width >= 640
+                                                     : x > (win.nativeMenus ? 0 : appMenuBar.width) + 12)
             readonly property string mode: win.importMode ? "import" : exportDialog && exportDialog.opened ? "export" : Ui.workspaceMode === "color" ? "color" : "edit"
             Repeater {
                 model: [{ id: "import", label: qsTr("Import") }, { id: "edit", label: qsTr("Edit") }, { id: "color", label: qsTr("Color") },
@@ -3112,8 +3150,11 @@ ApplicationWindow {
                     }
                 }
             }
-            Item { width: 14; height: 1 }
+            Item { width: 14; height: 1; visible: titleText.visible }
             Text {
+                id: titleText
+                // The window's title has it too; in a header only with room.
+                visible: !win.toolsHost || win.toolsHost.width >= 900
                 anchors.verticalCenter: parent.verticalCenter
                 text: project.title + (project.dirty ? qsTr(" · Edited") : "")
                 color: Style.textDim
@@ -3121,14 +3162,25 @@ ApplicationWindow {
             }
         }
         Row {
-            anchors.right: parent.right
-            anchors.rightMargin: 6
-            anchors.verticalCenter: parent.verticalCenter
+            id: appTools
+            objectName: "appTools"
+            parent: win.toolsHost ? win.toolsHost.headerSlot : barRow
+            x: win.toolsHost ? (modeTabs.visible ? modeTabs.width + 12 : 0) : parent.width - width - 6
+            y: Math.round((parent.height - height) / 2)
             spacing: 2
             visible: !win.showHome
+            // With the status bar hidden, what is running shows here.
+            Text {
+                visible: !prefs.interfaceStatusBar && win.busyText !== ""
+                anchors.verticalCenter: parent.verticalCenter
+                rightPadding: 8
+                text: win.busyText
+                color: Style.accent
+                font.pixelSize: Style.small
+            }
             IconButton { icon: "undo"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Undo"); enabled: timeline.canUndo; onClicked: timeline.undo() }
             IconButton { icon: "redo"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Redo"); enabled: timeline.canRedo; onClicked: timeline.redo() }
-            IconButton { objectName: "searchButton"; icon: "search"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Search the open project"); onClicked: commands.run("window.search") }
+            IconButton { objectName: "searchButton"; visible: win.toolsRoomy; icon: "search"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Search the open project"); onClicked: commands.run("window.search") }
             // Playback volume: what I hear, not the mix or the export.
             IconButton {
                 id: volumeButton
@@ -3193,10 +3245,10 @@ ApplicationWindow {
                     }
                 }
             }
-            IconButton { icon: "maximize"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Maximize Video Output"); checked: videoOutput.shown; onClicked: commands.run("window.videoOutput") }
+            IconButton { visible: win.toolsRoomy; icon: "maximize"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Maximize Video Output"); checked: videoOutput.shown; onClicked: commands.run("window.videoOutput") }
             IconButton { icon: "settings"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Preferences"); onClicked: win.dlg(preferencesLoader).open(0) }
-            IconButton { icon: "help"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Keyboard Shortcuts"); onClicked: win.dlg(keyboardLoader).open() }
-            IconButton { icon: "exportArrow"; implicitHeight: 20; implicitWidth: 22; iconSize: 11; tip: qsTr("Quick Export"); enabled: timeline.duration > 0; onClicked: quickExportDialog.openNow() }
+            IconButton { visible: win.toolsRoomy; icon: "help"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Keyboard Shortcuts"); onClicked: win.dlg(keyboardLoader).open() }
+            IconButton { visible: win.toolsRoomy; icon: "exportArrow"; implicitHeight: 20; implicitWidth: 22; iconSize: 11; tip: qsTr("Quick Export"); enabled: timeline.duration > 0; onClicked: quickExportDialog.openNow() }
             IconButton { icon: "exportArrow"; implicitHeight: 20; iconSize: 11; text: qsTr("Export"); flat: false; tip: qsTr("Export Media (Ctrl+M)"); onClicked: win.exportDlg().open() }
         }
     }
@@ -3526,8 +3578,12 @@ ApplicationWindow {
         hand: qsTr("Drag to scroll the timeline, or pan the monitor when zoomed in."),
         type: qsTr("Click in the Program Monitor to add text.")
     })
+    // The status bar (View > Status Bar): the tool's hint and what is
+    // running. Off unless asked for; the hint is a row of the window.
     footer: Rectangle {
-        height: 22
+        objectName: "statusBar"
+        visible: prefs.interfaceStatusBar === true
+        height: visible ? 22 : 0
         color: Style.header
         Rectangle { width: parent.width; height: 1; color: Style.border }
         Text {
@@ -3543,11 +3599,7 @@ ApplicationWindow {
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
             anchors.rightMargin: 10
-            text: exporter.running ? qsTr("Exporting %1%").arg(Math.round(exporter.progress * 100))
-                : voiceOver.recording ? qsTr("● Recording voice-over")
-                : previews.busy ? qsTr("Rendering previews %1%").arg(Math.round(previews.progress * 100))
-                : proxies.busy ? qsTr("Building proxies %1%").arg(Math.round(proxies.progress * 100))
-                : mediaPool.pending > 0 ? qsTr("Importing…") : ""
+            text: win.busyText
             color: Style.accent
             font.pixelSize: Style.small
         }
