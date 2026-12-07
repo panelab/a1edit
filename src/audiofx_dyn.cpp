@@ -100,6 +100,9 @@ public:
         const double expandRelease = coefficient(80, rate);
         m_makeup.set(comp ? dbToGain(makeup) : 1.0);
         const double k = std::exp(-1.0 / (0.01 * rate));
+        // The most each section turned the sound down in this block, in dB,
+        // for the editor's meters: compressor, expander, gate, limiter.
+        float worstComp = 0, worstExpand = 0, worstGate = 0, worstLimit = 0;
         for (int i = 0; i < frames; ++i) {
             const double peak = std::max(std::abs(samples[i * 2]), std::abs(samples[i * 2 + 1]));
             const double levelDb = gainToDb(m_detector.run(peak, detectAttack, detectRelease));
@@ -115,25 +118,37 @@ public:
                     --m_holdLeft;
                 m_gate = target + (m_gate - target) * (target > m_gate ? gateAttack : gateRelease);
                 gain *= gateFloor + (1 - gateFloor) * m_gate;
+                worstGate = std::max(worstGate, float(1 - m_gate));
             }
-            if (comp)
-                gain *= dbToGain(-m_comp.run(compressDb(levelDb, compThreshold, compRatio), compAttack, compRelease));
-            if (expand)
-                gain *= dbToGain(-m_expand.run(expansionDb(levelDb, expThreshold, expRatio, expKnee, expRange), detectAttack, expandRelease));
+            if (comp) {
+                const double down = m_comp.run(compressDb(levelDb, compThreshold, compRatio), compAttack, compRelease);
+                worstComp = std::max(worstComp, float(down));
+                gain *= dbToGain(-down);
+            }
+            if (expand) {
+                const double down = m_expand.run(expansionDb(levelDb, expThreshold, expRatio, expKnee, expRange), detectAttack, expandRelease);
+                worstExpand = std::max(worstExpand, float(down));
+                gain *= dbToGain(-down);
+            }
             gain *= m_makeup.next(k);
             double l = samples[i * 2] * gain, r = samples[i * 2 + 1] * gain;
             if (limit && limLook > 0) {
                 // Looking ahead: down before the peak, never past the threshold.
                 float fl = float(l), fr = float(r);
                 m_lookahead.run(fl, fr, limCeiling, limRelease);
+                const double before = std::max(std::abs(l), std::abs(r));
                 l = std::clamp(double(fl), -limCeiling, limCeiling);
                 r = std::clamp(double(fr), -limCeiling, limCeiling);
+                if (before > limCeiling)
+                    worstLimit = std::max(worstLimit, float(gainToDb(before / limCeiling)));
             } else if (limit) {
                 const double peakOut = std::max(std::abs(l), std::abs(r));
                 const double wanted = peakOut > limCeiling ? limCeiling / peakOut : 1.0;
                 m_limit = wanted < m_limit ? wanted : wanted + (m_limit - wanted) * limRelease;
                 l *= m_limit;
                 r *= m_limit;
+                if (m_limit < 0.9999)
+                    worstLimit = std::max(worstLimit, float(-gainToDb(m_limit)));
             }
             if (softClip) {
                 // At 4x, so the curve's harmonics above Nyquist are filtered
@@ -152,9 +167,14 @@ public:
             samples[i * 2] = float(l);
             samples[i * 2 + 1] = float(r);
         }
+        // The gate's as how closed it is (0 open to 1 shut), the rest in dB.
+        meter = {worstComp, worstExpand, worstGate, worstLimit};
     }
+    const std::array<float, 4> *bandMeter() const override { return &meter; }
+    std::array<float, 4> meter{};
     void reset() override
     {
+        meter = {};
         m_detector = {};
         m_comp = m_expand = {};
         m_gate = 1;

@@ -535,6 +535,16 @@ vec4 dissolve(int kind, vec2 p, float t)
         return max(a * wa, b * wb);
     if (kind == 41)
         return min(a * wa + b * wb, vec4(1.0));
+    // Cross Dissolve with a Focus Amount: the mix runs ahead at the Focus
+    // Position and behind at the far corner (Invert Focus the other way).
+    if (kind == 43) {
+        vec2 aspect = vec2(frame.x / max(frame.y, 1.0), 1.0);
+        vec2 c = center.xy;
+        float reach = length(max(c, vec2(1.0, 1.0) - c) * aspect);
+        float d = clamp(length((p - c) * aspect) / max(reach, 1e-4), 0.0, 1.0);
+        if (timing.z > 0.5) d = 1.0 - d;
+        return mix(a, b, clamp(t * (1.0 + shape.x) - d * shape.x, 0.0, 1.0));
+    }
     // Film Dissolve: mixed in linear light, gamma 2.2 undone first (already
     // done when the whole sequence composites in linear light).
     if (view.w > 0.5)

@@ -1,0 +1,218 @@
+[
+ {
+  "eval": "win.switchWorkspace('editing'); program.seek(45); const id = timeline.topVideoClipAt(45); timeline.clearSelection(); Ui.transitionClipboard = { id: id, find: function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible !== false) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], Array.from(o.children || [])); for (const c of kids) { const r = f(c, n); if (r) return r } return null }, at: function (o) { const p = o.mapToItem(null, o.width / 2, o.height / 2); return [p.x, p.y] }, ops: function (cid) { return timeline.clip(cid || Ui.transitionClipboard.id).effects.filter(e => e.type === 'colorMode' || e.type === 'colorStyle') } }; id > 0"
+ },
+ {
+  "eval": "win.setMode('color'); true"
+ },
+ {
+  "wait": 800
+ },
+ {
+  "check": "Ui.transitionClipboard.find(colorPanel, 'colorChipPlaceholder_clip') !== null && Ui.transitionClipboard.find(colorPanel, 'colorChipPlaceholder_sequence') !== null && Ui.transitionClipboard.find(colorPanel, 'colorLevel_group') !== null",
+  "note": "Clip, Custom Group and Sequence levels; Adjust 1 and Sequence Style wait as placeholders"
+ },
+ {
+  "drag": "(() => { const p = Ui.transitionClipboard.at(Ui.transitionClipboard.find(colorPanel, 'colorDial_exposure')); return [p[0], p[1] - 10, p[0], p[1] - 60] })()"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "Ui.transitionClipboard.ops().map(e => e.instance).join() === 'Adjust 1' && Ui.transitionClipboard.find(colorPanel, 'colorChipPlaceholder_clip') === null",
+  "note": "the first edit makes Adjust 1"
+ },
+ {
+  "click": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(colorPanel, 'colorAdd_clip'))"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "colorPanel.addMenu.opened && colorPanel.addMenu.count === 2",
+  "note": "+ opens Add Operation: Adjust or Style"
+ },
+ {
+  "click": "Ui.transitionClipboard.at(colorPanel.addMenu.itemAt(0))"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "Ui.transitionClipboard.ops().map(e => e.instance).join() === 'Adjust 1,Adjust 2'",
+  "note": "Adjust 2 added"
+ },
+ {
+  "click": "(() => { const p = Ui.transitionClipboard.at(Ui.transitionClipboard.find(colorPanel, 'colorChip_Adjust 1')); return [p[0], p[1], 'right'] })()"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "(() => { const menu = colorPanel.chipMenu; if (!menu.opened) return false; for (let i = 0; i < menu.count; ++i) if (menu.itemAt(i).objectName === 'colorChipDuplicate') { menu.itemAt(i).triggered(); return true } return false })()"
+ },
+ {
+  "key": "Escape"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "Ui.transitionClipboard.ops().map(e => e.instance).join() === 'Adjust 1,Adjust 3,Adjust 2' && Ui.transitionClipboard.ops()[1].params.find(p => p.key === 'exposure').value > 0.3",
+  "note": "Duplicate puts a copy after it, values and all"
+ },
+ {
+  "drag": "(() => { const a = Ui.transitionClipboard.at(Ui.transitionClipboard.find(colorPanel, 'colorChip_Adjust 2')); const b = Ui.transitionClipboard.at(Ui.transitionClipboard.find(colorPanel, 'colorChip_Adjust 1')); return [a[0], a[1], b[0] - 30, b[1]] })()"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "Ui.transitionClipboard.ops().map(e => e.instance).join() === 'Adjust 2,Adjust 1,Adjust 3' && timeline.undoText === 'Move Operation'",
+  "note": "dragging a chip reorders the operations"
+ },
+ {
+  "click": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(colorPanel, 'colorChip_Adjust 1'))"
+ },
+ {
+  "click": "(() => { const p = Ui.transitionClipboard.at(Ui.transitionClipboard.find(colorPanel, 'colorChip_Adjust 3')); return [p[0], p[1], 'left', 'ctrl'] })()"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "colorPanel.picked.length === 1",
+  "note": "Ctrl-click picks more operations"
+ },
+ {
+  "eval": "colorPanel.picked = colorPanel.picked.concat([colorPanel.current.index]); true"
+ },
+ {
+  "click": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(colorPanel, 'colorAdjustmentOn'))"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "Ui.transitionClipboard.ops().filter(e => !e.enabled).map(e => e.instance).sort().join() === 'Adjust 1,Adjust 3'",
+  "note": "the eye turns the picked operations off together"
+ },
+ {
+  "click": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(colorPanel, 'colorAdjustmentReset'))"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "Ui.transitionClipboard.ops().find(e => e.instance === 'Adjust 1').params.find(p => p.key === 'exposure').value === 0 && Ui.transitionClipboard.ops().find(e => e.instance === 'Adjust 3').params.find(p => p.key === 'exposure').value === 0",
+  "note": "and reset resets them together"
+ },
+ {
+  "eval": "timeline.removeColorOperations(Ui.transitionClipboard.id, colorPanel.picked); colorPanel.picked = []; true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "Ui.transitionClipboard.ops().map(e => e.instance).join() === 'Adjust 2'",
+  "note": "deleting several"
+ },
+ {
+  "eval": "timeline.moveColorOperationTo(Ui.transitionClipboard.id, Ui.transitionClipboard.ops()[0].index, timeline.styleClipId); true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "Ui.transitionClipboard.ops().length === 0 && timeline.clip(timeline.styleClipId).effects.some(e => e.instance === 'Sequence Style 1')",
+  "note": "Move To > Sequence takes it to the Sequence level"
+ },
+ {
+  "eval": "colorPanel.openStyleBrowser('add', 'clip'); true"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "colorPanel.styleBrowser.opened && colorPanel.styleBrowser.width >= 680 && colorPanel.styleBrowser.presets.length >= 50",
+  "note": "the Style Browser opens roomy, with fifty-odd presets"
+ },
+ {
+  "check": "colorPanel.styleBrowser.categories.length >= 7 && colorPanel.styleBrowser.categories.every(c => colorPanel.styleBrowser.countIn(c) >= 5) && colorPanel.styleBrowser.countIn('*') === colorPanel.styleBrowser.presets.length",
+  "note": "every category has at least five; All counts them all"
+ },
+ {
+  "check": "colorPanel.styleBrowser.builtIn.every(p => (p.modules || '').split(',').every(m => colorPanel.styleBrowser.moduleIds.includes(m)))",
+  "note": "each names only modules that exist"
+ },
+ {
+  "eval": "colorPanel.addStyle('clip', {}); true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "(() => { const s = Ui.transitionClipboard.ops().find(e => e.type === 'colorStyle'); const by = {}; for (const p of s.params) by[p.key] = p; const bad = []; for (const p of colorPanel.styleBrowser.builtIn) for (const k in p.values) { const d = by[k]; if (!d || p.values[k] < d.min || p.values[k] > d.max) bad.push(p.name + ':' + k) } if (bad.length) console.log('BAD', bad.join(' ')); return bad.length === 0 })()",
+  "note": "and only values the Style has, inside their ranges"
+ },
+ {
+  "eval": "timeline.undo(); true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "(() => { const op = {}; const keys = new Set(timeline.effectCatalog().find(e => e.type === 'colorStyle') ? [] : []); const fx = timeline.clip(timeline.selection[0] || 0); return colorPanel.styleBrowser.builtIn.every(p => (p.modules || '').split(',').every(m => colorPanel.styleBrowser.moduleIds.includes(m))) })()",
+  "note": "each names only modules that exist"
+ },
+ {
+  "eval": "colorPanel.styleBrowser.query = 'noir'"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "colorPanel.styleBrowser.shownPresets.length === 1 && colorPanel.styleBrowser.shownPresets[0].name === 'Noir'",
+  "note": "a search looks through every category"
+ },
+ {
+  "eval": "colorPanel.styleBrowser.step(1)"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "colorPanel.styleBrowser.previewName === 'Noir' && (() => { const s = Ui.transitionClipboard.ops().find(e => e.type === 'colorStyle'); return s && s.params.find(p => p.key === 'ccSaturation').value === 0 && s.strings.find(x => x.key === 'modules').value === 'cc,kit,vig' })()",
+  "note": "Down tries the first match on the picture"
+ },
+ {
+  "eval": "colorPanel.styleBrowser.query = ''; colorPanel.styleBrowser.category = '*'"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "colorPanel.styleBrowser.shownPresets.length === colorPanel.styleBrowser.presets.length",
+  "note": "All lists every preset"
+ },
+ {
+  "eval": "colorPanel.styleBrowser.step(1); colorPanel.styleBrowser.step(1)"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "colorPanel.styleBrowser.previewName !== 'Noir' && Ui.transitionClipboard.ops().filter(e => e.type === 'colorStyle').length === 1",
+  "note": "stepping on replaces the preview rather than stacking styles"
+ },
+ {
+  "click": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(colorPanel.styleBrowser.contentItem, 'styleBrowserCancel'))"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "!Ui.transitionClipboard.ops().some(e => e.type === 'colorStyle')",
+  "note": "Cancel takes it all back"
+ }
+]

@@ -1,0 +1,21 @@
+[
+ { "wait": 500 },
+ { "eval": "const id = timeline.clipAt(timeline.audioTarget, 30); timeline.selectIds([id]); timeline.addEffect([id], 'dynamics'); Ui.transitionClipboard = { id: id, all: (root, pred) => { const out = []; (function f(o, d) { if (!o || d > 60) return; if (pred(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, d + 1) })(root, 0); return out } }" },
+ { "wait": 300 },
+ { "eval": "const C = Ui.transitionClipboard; trackFxEditor.showClip(C.id, timeline.clip(C.id).effects.findIndex(e => e.type === 'dynamics')); C.box = () => C.all(trackFxEditor.contentItem, o => o.objectName === 'fxPresetBox')[0]; C.knob = (key) => C.all(trackFxEditor.contentItem, o => o.key === key && o.turnTo !== undefined)[0]" },
+ { "wait": 600 },
+ { "check": "trackFxEditor.visible && Ui.transitionClipboard.all(trackFxEditor.contentItem, o => o.objectName === 'fxKnobDial').length === 14", "note": "Dynamics' editor is Premiere's: knobs for the gate, compressor, expander and limiter" },
+ { "check": "['gateOn', 'compOn', 'expOn', 'limOn', 'softClip'].every(k => Ui.transitionClipboard.all(trackFxEditor.contentItem, o => o.objectName === 'dynamicsSwitch_' + k).length === 1)", "note": "each section has its switch" },
+ { "check": "Ui.transitionClipboard.box().displayText === Ui.transitionClipboard.box().textAt(0)", "note": "a new effect shows (Default) in Presets" },
+ { "eval": "trackFxEditor.applyPreset(trackFxEditor.presetList('dynamics').find(p => p.name === 'Soft Compression').values)" },
+ { "wait": 300 },
+ { "check": "Ui.transitionClipboard.box().displayText === 'Soft Compression' && Ui.transitionClipboard.knob('compRatio').value === 2 && Ui.transitionClipboard.knob('compThreshold').live && !Ui.transitionClipboard.knob('gateThreshold').live", "note": "a preset shows by name, its values on the knobs, the sections it leaves off dimmed" },
+ { "eval": "const k = Ui.transitionClipboard.knob('compThreshold'); Ui.transitionClipboard.was = k.value; k.turnTo(k.fraction + 0.1)" },
+ { "wait": 300 },
+ { "check": "Ui.transitionClipboard.knob('compThreshold').value > Ui.transitionClipboard.was + 3 && Ui.transitionClipboard.box().displayText === '(Custom)'", "note": "turning a knob changes the value; the preset no longer fits, so Presets says (Custom)" },
+ { "eval": "timeline.undo()" },
+ { "wait": 300 },
+ { "check": "Ui.transitionClipboard.knob('compThreshold').value === Ui.transitionClipboard.was && Ui.transitionClipboard.box().displayText === 'Soft Compression'", "note": "Undo turns it back, and the preset's name returns" },
+ { "check": "(k => k.sweepLog && k.valueAt(0) === k.from && Math.abs(k.valueAt(1) - k.to) < 1e-6 && k.valueAt(0.5) < (k.from + k.to) / 4)(Ui.transitionClipboard.knob('compAttack'))", "note": "times sweep logarithmically: half a turn is still a short attack" },
+ { "eval": "trackFxEditor.close()" }
+]

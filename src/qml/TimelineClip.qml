@@ -62,6 +62,9 @@ Item {
     required property bool inView
     required property int transInLead
     required property int transOutLead
+    // Ease In * 1000 + Ease Out of each transition, -1 where none applies.
+    required property int transInEase
+    required property int transOutEase
     required property var shortfallIn
     required property var shortfallOut
     // Typed, so its properties (ppf, viewLeft...) are looked up once, not by name on every zoom step.
@@ -205,8 +208,18 @@ Item {
         }
         timeline.endGesture()
     }
-    readonly property real headCover: transIn > 0 ? Math.min(width, (hasPrev ? transIn - transInLead : transIn) * panel.ppf) : 0
-    readonly property real tailCover: transOut > 0 ? Math.min(width, (hasNext ? transOutLead : transOut) * panel.ppf) : 0
+    // Where the transition boxes sit, as Premiere draws them: a bar under
+    // the clip's name on a row tall enough for both, else the clip's height.
+    readonly property bool transUnderName: showHeader && height >= 34
+    readonly property real transTop: transUnderName ? 16 : 1
+    readonly property real transHeight: Math.max(8, Math.min(22, height - transTop - 2))
+    // What the name row keeps clear of: nothing while the boxes are below it.
+    readonly property real nameHeadCover: transUnderName ? 0 : headCover
+    readonly property real nameTailCover: transUnderName ? 0 : tailCover
+    // Only for a clip in view: with a transition on every cut, each zoom
+    // step otherwise works these out again for every clip of the sequence.
+    readonly property real headCover: near && transIn > 0 ? Math.min(width, (hasPrev ? transIn - transInLead : transIn) * panel.ppf) : 0
+    readonly property real tailCover: near && transOut > 0 ? Math.min(width, (hasNext ? transOutLead : transOut) * panel.ppf) : 0
     readonly property real visRight: visible ? Math.max(visLeft, Math.min(width, panel.viewRight - x)) : 0
 
     Rectangle {
@@ -411,7 +424,7 @@ Item {
                 }
                 }
                 Row {
-                    x: Math.max(clipItem.visLeft, clipItem.headCover) + 5
+                    x: Math.max(clipItem.visLeft, clipItem.nameHeadCover) + 5
                     y: 1
                     spacing: 4
                     visible: clipItem.showHeader
@@ -458,7 +471,7 @@ Item {
                         font.weight: Font.Medium
                 // Linked clips have their names underlined, as in Premiere.
                 font.underline: clipItem.link !== 0
-                        width: Math.max(0, Math.min(clipItem.visRight, clipItem.width - clipItem.tailCover) - Math.max(clipItem.visLeft, clipItem.headCover) - 30 - (clipItem.syncOffset !== 0 ? 40 : 0))
+                        width: Math.max(0, Math.min(clipItem.visRight, clipItem.width - clipItem.nameTailCover) - Math.max(clipItem.visLeft, clipItem.nameHeadCover) - 30 - (clipItem.syncOffset !== 0 ? 40 : 0))
                         visible: !clipItem.hasPrefs || (clipItem.isVideo || clipItem.kind !== "media" ? prefs.timelineShowNames : prefs.timelineAudioNames)
                         elide: Text.ElideRight
                     }
@@ -468,11 +481,11 @@ Item {
                 // Display Settings toggle: proxy, Essential Sound type, fx.
                 Row {
                     id: badges
-                    visible: clipItem.showHeader && Math.min(clipItem.visRight, clipItem.width - clipItem.tailCover) - Math.max(clipItem.visLeft, clipItem.headCover) > 34
+                    visible: clipItem.showHeader && Math.min(clipItem.visRight, clipItem.width - clipItem.nameTailCover) - Math.max(clipItem.visLeft, clipItem.nameHeadCover) > 34
                     // Left of an outgoing transition's box, which is drawn
                     // over the clip's tail and would hide (and take clicks
                     // meant for) the fx badge.
-                    x: Math.min(clipItem.visRight, clipItem.width - clipItem.tailCover) - width - 5
+                    x: Math.min(clipItem.visRight, clipItem.width - clipItem.nameTailCover) - width - 5
                     y: 2
                     height: 11
                     spacing: 4
@@ -1602,7 +1615,11 @@ Item {
         objectName: "transitionDropHint"
         visible: clipItem.transitionDropSide !== 0
         z: 40
-        readonly property real span: Math.min(clipItem.width, Math.max(12, Ui.transitionFrames(clipItem.isVideo) * panel.ppf
+        // Only while a transition hangs over this clip: bound always, every
+        // clip worked the default length out of the preferences (four
+        // by-name lookups) again on each zoom step, half a zoom's cost on a
+        // 2,000-clip timeline.
+        readonly property real span: !visible ? 0 : Math.min(clipItem.width, Math.max(12, Ui.transitionFrames(clipItem.isVideo) * panel.ppf
                                                                           / ((clipItem.transitionDropSide === 1 ? clipItem.hasPrev : clipItem.hasNext) ? 2 : 1)))
         x: clipItem.transitionDropSide === 1 ? 0 : clipItem.width - span
         width: span
@@ -1895,10 +1912,11 @@ Item {
         Rectangle { y: parent.height - 3; width: parent.width; height: 3; color: parent.tint }
     }
 
-    // Fade handles, as Premiere 24.5 added them: a small square at the
-    // clip's top corners while the pointer is over it. Dragging one inward
+    // Fade handles, as Premiere draws them: a small square under the clip's
+    // name at each end while the pointer is over it. Dragging one inward
     // fades the clip in (or out) with the default transition, as long as
-    // the drag goes; a transition already there resizes from its own box.
+    // the drag goes; on a transition already there it rides the box's inner
+    // corner and changes its duration, down to none (the transition clears).
     HoverHandler { id: clipHover }
     readonly property bool fadeHandlesOn: hasPrefs && (isVideo ? prefs.timelineVideoFades : prefs.timelineAudioFades)
                                          && kind !== "leader" && height >= 16 && !moving && !trimming && trackInfo.locked !== true
@@ -1912,7 +1930,7 @@ Item {
         // The part that doesn't move with zoom is worked out once per clip
         // (fadeHandlesOn): a zoom step then re-checks only the width here,
         // for both handles of every clip.
-        visible: clipItem.fadeHandlesOn && (frames <= 0 || dragging) && clipItem.width >= 40
+        visible: clipItem.fadeHandlesOn && clipItem.width >= 40
         // Drawn while the pointer is over the clip; the corner grabs either way.
         readonly property bool shown: clipHover.hovered || area.containsMouse || dragging
         z: 31
@@ -1922,15 +1940,17 @@ Item {
         // corner it took the top of the edge, so a trim started there pulled a
         // fade instead. Rides the fade's inner edge while dragging.
         readonly property real edgeRoom: Math.max(3, Math.min(9, clipItem.width / 3))
+        readonly property real cover: head ? clipItem.headCover : clipItem.tailCover
         x: Math.max(edgeRoom, Math.min(clipItem.width - width - edgeRoom,
-                                       head ? edgeRoom + frames * panel.ppf : clipItem.width - width - edgeRoom - frames * panel.ppf))
-        y: 0
+                                       frames <= 0 ? (head ? edgeRoom : clipItem.width - width - edgeRoom)
+                                                   : head ? cover - width + 1 : clipItem.width - cover - 1))
+        y: clipItem.transUnderName ? clipItem.transTop - 5 : 0
         Rectangle {
             x: fade.head ? 2 : parent.width - width - 2
             y: 2
             width: 8
             height: 8
-            radius: 2
+            radius: 1
             opacity: fade.shown ? 1 : 0
             color: area.containsMouse || fade.dragging ? "white" : Qt.rgba(1, 1, 1, 0.8)
             border.color: Qt.rgba(0, 0, 0, 0.6)
@@ -1939,9 +1959,12 @@ Item {
             id: area
             anchors.fill: parent
             hoverEnabled: true
+            // Premiere's pointer here: the arrow with a small two-way arrow.
             cursorShape: Qt.SizeHorCursor
+            Component.onCompleted: if (typeof trimCursors !== "undefined") trimCursors.apply(area, "fade", false)
             preventStealing: true
             property real pressX
+            property real startFrames
             property string type
             onPressed: (event) => {
                 // The fx badge sits in the same corner: a press on it is the
@@ -1956,7 +1979,9 @@ Item {
                 }
                 pressX = mapToItem(clipItem, event.x, 0).x
                 fade.dragging = true
-                type = fade.defaultType
+                startFrames = fade.frames
+                const own = fade.head ? clipItem.transInType : clipItem.transOutType
+                type = fade.frames > 0 && own !== "" ? own : fade.defaultType
                 Ui.activePanel = "timeline"
             }
             onPositionChanged: (event) => {
@@ -1964,7 +1989,7 @@ Item {
                     return
                 const at = mapToItem(clipItem, event.x, 0).x
                 const dx = fade.head ? at - pressX : pressX - at
-                const frames = Math.max(0, Math.min(clipItem.length, Math.round(dx / panel.ppf)))
+                const frames = Math.max(0, Math.min(clipItem.length, Math.round(startFrames + dx / panel.ppf)))
                 const now = fade.head ? clipItem.transIn : clipItem.transOut
                 // On one of several selected clips, every selected clip
                 // fades the same (and selected neighbors cross-fade), as one
@@ -1975,15 +2000,26 @@ Item {
                     else
                         timeline.setClipTransition(clipItem.clipId, fade.head, frames, frames > 0 ? type : "")
                 }
-                panel.showHint((fade.head ? qsTr("Fade In %1") : qsTr("Fade Out %1")).arg(timeline.timecode(frames)), clipItem, at, 0)
+                panel.showHint(clipItem.transitionHint(startFrames, frames), clipItem, at, 0)
             }
             onReleased: { fade.dragging = false; panel.hint = "" }
             onCanceled: { fade.dragging = false; panel.hint = "" }
         }
         Loader {
             active: area.containsMouse
-            sourceComponent: PTip { visible: area.containsMouse && !area.pressed; text: fade.head ? qsTr("Drag to fade in") : qsTr("Drag to fade out") }
+            sourceComponent: PTip {
+                visible: area.containsMouse && !area.pressed
+                text: fade.frames > 0 ? qsTr("Drag to change the duration") : fade.head ? qsTr("Drag to fade in") : qsTr("Drag to fade out")
+            }
         }
+    }
+    // What a drag of a transition's length shows, as Premiere: how far it
+    // has moved and the duration now, or that letting go clears it.
+    function transitionHint(from, frames) {
+        if (frames <= 0)
+            return qsTr("Transition will be cleared.")
+        const delta = Math.round(frames - from)
+        return (delta < 0 ? "-" : "+") + timeline.timecode(Math.abs(delta)) + "   " + qsTr("Duration: %1").arg(timeline.timecode(frames))
     }
     // Above the transition boxes (30), as the brackets (32) and fade
     // handles (31) were on their own.
@@ -2026,80 +2062,106 @@ Item {
         function pick() { Ui.selectedTransition = { clipId: clipItem.clipId, head: box.head, track: clipItem.track, cut: box.cut } }
         visible: frames > 0
         z: 30
-        y: 1
-        // The clip's full height, as Premiere draws it.
-        height: Math.max(8, clipItem.height - 2)
+        // A bar under the clip's name, as Premiere draws it.
+        y: clipItem.transTop
+        height: clipItem.transHeight
         // This clip's side of the cut; the other clip draws the rest.
         width: Math.max(2, Math.min(clipItem.width, (paired ? (head ? frames - lead : lead) : frames) * panel.ppf))
         x: 0 // the Loader places it
         color: "transparent"
         clip: true
-        // Both halves draw the whole box (fill, outline, the corner-to-corner
-        // line and one centred name), each clipped to its side of the cut,
-        // so the two read as a single block across the cut, as in Premiere.
+        // The curve it runs along (Ease In and Ease Out, or an audio fade's
+        // gain), worked out when the transition changes, not per zoom step.
+        readonly property int ease: head ? clipItem.transInEase : clipItem.transOutEase
+        readonly property var curve: timeline.transitionCurve(type, ease < 0 ? 0 : Math.floor(ease / 1000), ease < 0 ? 0 : ease % 1000, 24)
+        // Both halves draw the whole box (fill, outline, the ramp and its
+        // name), each clipped to its side of the cut, so the two read as a
+        // single block across the cut, as in Premiere.
         Item {
             id: whole
             x: box.head && box.paired ? -box.lead * panel.ppf : 0
             width: Math.max(4, box.frames * panel.ppf)
             height: box.height
-            // A see-through box over the clip, its fill hinting at what the
-            // transition does: a dissolve brightens across, a dip darkens (or
-            // lightens) to its middle. Picked, it takes the accent outline.
-            readonly property bool dip: box.type.indexOf("dip") === 0
-            readonly property color dipTo: box.type === "dipWhite" ? Qt.rgba(1, 1, 1, 0.42) : Qt.rgba(0, 0, 0, 0.55)
+            // A dark bar with a light outline; picked, it turns light with a
+            // white outline.
             Rectangle {
                 anchors.fill: parent
-                radius: 4
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0; color: whole.dip ? Qt.rgba(0.06, 0.06, 0.09, 0.30) : Qt.rgba(1, 1, 1, 0.04) }
-                    GradientStop { position: 0.5; color: whole.dip ? whole.dipTo : Qt.rgba(1, 1, 1, 0.12) }
-                    GradientStop { position: 1; color: whole.dip ? Qt.rgba(0.06, 0.06, 0.09, 0.30) : Qt.rgba(1, 1, 1, 0.22) }
-                }
-            }
-            Rectangle {
-                anchors.fill: parent
-                radius: 4
-                color: box.lit ? Qt.alpha(Style.accent, 0.18) : Qt.rgba(0, 0, 0, clipItem.isVideo ? 0.18 : 0.26)
-                border.color: box.lit ? Style.accent : Qt.rgba(1, 1, 1, 0.38)
+                radius: 1
+                color: box.lit ? Qt.rgba(0.80, 0.80, 0.84, 0.50) : Qt.rgba(0.03, 0.03, 0.07, 0.66)
+                border.color: box.lit ? "white" : Qt.rgba(1, 1, 1, 0.62)
                 border.width: box.lit ? 2 : 1
             }
-            // An audio crossfade draws its two fades, out and in, crossing
-            // as its type shapes them (constant power bows out, constant gain
-            // is straight), as Premiere does. A Canvas: it repaints only on a
-            // new size or type.
+            // The ramp: how much of the incoming picture (or sound) there is
+            // across the transition, along its curve; at a clip's free end the
+            // clip itself, falling away. An audio crossfade also draws the
+            // outgoing side's line. Painted at one of a few widths and
+            // stretched to the box: a zoom step repaints it only when it
+            // passes one, and its picture stays small however wide the box.
             Canvas {
-                visible: !clipItem.isVideo
-                anchors.fill: parent
-                anchors.margins: 2
-                readonly property string kind: box.type
-                onKindChanged: if (visible) requestPaint()
-                onWidthChanged: if (visible) requestPaint()
-                onHeightChanged: if (visible) requestPaint()
+                id: ramp
+                x: 1
+                y: 1
+                readonly property real span: Math.max(1, whole.width - 2)
+                width: span <= 48 ? 48 : span <= 96 ? 96 : span <= 192 ? 192 : span <= 384 ? 384 : 768
+                height: Math.max(1, whole.height - 2)
+                transform: Scale { xScale: ramp.span / ramp.width }
+                readonly property bool falling: !box.paired && !box.head
+                readonly property var curve: box.curve
+                readonly property bool lit: box.lit
+                onCurveChanged: requestPaint()
+                onLitChanged: requestPaint()
+                onFallingChanged: requestPaint()
+                onWidthChanged: requestPaint()
+                onHeightChanged: requestPaint()
                 onPaint: {
                     const ctx = getContext("2d")
                     ctx.reset()
-                    const w = width, h = height
-                    // Gain of the incoming fade at t (0..1); the outgoing one mirrors it.
-                    const gain = (t) => kind === "crossfade" ? t
-                                      : kind === "exponential" ? t * t
-                                      : kind === "logarithmic" ? Math.sqrt(t)
-                                      : kind === "sCurve" ? t * t * (3 - 2 * t)
-                                      : kind === "powerSCurve" ? Math.sin(Math.PI / 2 * t * t * (3 - 2 * t))
-                                      : Math.sin(Math.PI / 2 * t) // constant power
-                    ctx.lineWidth = 1.4
-                    ctx.strokeStyle = "rgba(255, 255, 255, 0.8)"
-                    for (const incoming of [true, false]) {
-                        ctx.beginPath()
-                        for (let i = 0; i <= 24; ++i) {
-                            const t = i / 24
-                            const g = incoming ? gain(t) : gain(1 - t)
-                            const x = t * w, y = (1 - g) * h
-                            if (i === 0) ctx.moveTo(x, y)
-                            else ctx.lineTo(x, y)
+                    const w = width, h = height, c = curve, n = c.length - 1
+                    if (n < 1)
+                        return
+                    const trace = (mirror) => {
+                        for (let i = 0; i <= n; ++i) {
+                            const y = (1 - c[mirror ? n - i : i]) * h
+                            if (i === 0) ctx.moveTo(0, y)
+                            else ctx.lineTo(i / n * w, y)
                         }
+                    }
+                    ctx.beginPath()
+                    trace(falling)
+                    ctx.lineTo(w, h)
+                    ctx.lineTo(0, h)
+                    ctx.closePath()
+                    ctx.fillStyle = lit ? "rgba(255, 255, 255, 0.86)" : "rgba(255, 255, 255, 0.36)"
+                    ctx.fill()
+                    if (!clipItem.isVideo && box.paired) {
+                        ctx.beginPath()
+                        trace(true)
+                        ctx.lineWidth = 1.2
+                        ctx.strokeStyle = lit ? "rgba(20, 20, 24, 0.9)" : "rgba(255, 255, 255, 0.7)"
                         ctx.stroke()
                     }
+                }
+            }
+            // Its name at the left of the bar, on a dark tab so it reads over
+            // the ramp; audio transitions are named too.
+            Rectangle {
+                x: 2
+                y: 2
+                visible: whole.width > 30 && whole.height >= 12
+                width: Math.min(label.implicitWidth + 8, whole.width - 5)
+                height: Math.min(14, whole.height - 4)
+                radius: 2
+                color: box.lit ? Qt.rgba(0.03, 0.03, 0.07, 0.62) : Qt.rgba(0.03, 0.03, 0.07, 0.4)
+                Text {
+                    id: label
+                    x: 4
+                    width: parent.width - 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: Ui.transitionName(box.type)
+                    color: "white"
+                    font.family: Style.font
+                    font.pixelSize: 10
+                    elide: Text.ElideRight
                 }
             }
             // Insufficient media: red and white stripes over the frames that
@@ -2136,39 +2198,6 @@ Item {
                     }
                     HoverHandler { id: warningHover }
                     PTip { visible: warningHover.hovered; text: qsTr("Insufficient media: %n frame(s) repeat here", "", warning.modelData ? box.shortfall.start : box.shortfall.end) }
-                }
-            }
-            Row {
-                anchors.centerIn: parent
-                spacing: 3
-                // Premiere names video transitions on the box; an audio
-                // crossfade shows only its curves.
-                visible: whole.width > 22 && clipItem.isVideo
-                // A pill with the name where there's room, just the mark where
-                // there isn't.
-                Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: (label.visible ? label.width + 5 : 0) + iconMark.width + 10
-                    height: 16
-                    radius: 8
-                    color: box.lit ? Style.accent : Qt.rgba(0.08, 0.08, 0.11, 0.78)
-                    border.color: Qt.rgba(1, 1, 1, box.lit ? 0 : 0.18)
-                    Row {
-                        anchors.centerIn: parent
-                        spacing: 5
-                        Icon { id: iconMark; anchors.verticalCenter: parent.verticalCenter; name: "transition"; size: 10; color: "white" }
-                        Text {
-                            id: label
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: whole.width > 64
-                            text: Ui.transitionName(box.type)
-                            color: "white"
-                            font.pixelSize: 10
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                            width: Math.min(implicitWidth, whole.width - iconMark.width - 26)
-                        }
-                    }
                 }
             }
         }
@@ -2216,29 +2245,46 @@ Item {
                     Ui.transitionDialog.openFor(clipItem.clipId, box.head)
             }
         }
-        // The far edge changes the duration.
+        // The far edge changes the duration, under Premiere's red trim
+        // bracket; dragged all the way back, letting go clears the transition.
         MouseArea {
+            id: lengthEdge
             width: 6
             height: parent.height
             x: box.head ? parent.width - 3 : -3
             cursorShape: Qt.SizeHorCursor
+            Component.onCompleted: if (typeof trimCursors !== "undefined") trimCursors.apply(lengthEdge, "trim", !box.head)
             preventStealing: true
             property real pressX
             property real startFrames
+            property bool clears: false
             onPressed: (event) => {
                 pressX = mapToItem(clipItem, event.x, 0).x
                 startFrames = box.frames
+                clears = false
                 box.pick()
             }
             onPositionChanged: (event) => {
+                if (!pressed)
+                    return
                 const dx = mapToItem(clipItem, event.x, 0).x - pressX
                 // Centered, the duration grows on both sides of the cut.
                 const scale = box.paired && Math.abs(box.lead * 2 - box.frames) <= 1 ? 2 : 1
-                const frames = Math.max(1, Math.round(startFrames + (box.head ? dx : -dx) * scale / panel.ppf))
-                timeline.setClipTransition(clipItem.clipId, box.head, frames, box.type)
-                panel.showHint(qsTr("Duration %1").arg(timeline.timecode(frames)), clipItem, mapToItem(clipItem, event.x, 0).x, 0)
+                const wanted = Math.round(startFrames + (box.head ? dx : -dx) * scale / panel.ppf)
+                clears = wanted <= 0
+                const frames = Math.max(1, wanted)
+                if (frames !== box.frames)
+                    timeline.setClipTransition(clipItem.clipId, box.head, frames, box.type)
+                panel.showHint(clipItem.transitionHint(startFrames, clears ? 0 : frames), clipItem, mapToItem(clipItem, event.x, 0).x, 0)
             }
-            onReleased: panel.hint = ""
+            onReleased: {
+                panel.hint = ""
+                if (clears) {
+                    timeline.setClipTransition(clipItem.clipId, box.head, 0, "")
+                    Ui.selectedTransition = null
+                }
+            }
+            onCanceled: panel.hint = ""
         }
         // Built on the first right-click: a menu per transition up front
         // costs hundreds of items on a long timeline.

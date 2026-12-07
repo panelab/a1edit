@@ -54,6 +54,36 @@ QHash<QString, QVector<Preset>> build()
         {QT_TRANSLATE_NOOP("AudioPresets", "Heavy Squash"), {{"threshold", -36}, {"ratio", 10}, {"knee", 3}, {"attack", 1}, {"release", 80}, {"autoMakeup", 1}, {"mix", 100}}},
         {QT_TRANSLATE_NOOP("AudioPresets", "Parallel Punch"), {{"threshold", -40}, {"ratio", 8}, {"knee", 6}, {"attack", 5}, {"release", 120}, {"autoMakeup", 1}, {"mix", 40}}},
     };
+    // Premiere's Dynamics presets, by its names: each turns on the sections
+    // it is about and the others off. Adobe doesn't publish their numbers,
+    // so these are tuned to what the names say.
+    auto dyn = [](bool gate, bool comp, bool expand, bool limit, bool clip, Values more = {}) {
+        Values v{{"gateOn", gate ? 1 : 0}, {"compOn", comp ? 1 : 0}, {"expOn", expand ? 1 : 0}, {"limOn", limit ? 1 : 0}, {"softClip", clip ? 1 : 0}};
+        v.insert(more);
+        return v;
+    };
+    p["dynamics"] = {
+        {QT_TRANSLATE_NOOP("AudioPresets", "All Dynamics Active"),
+         dyn(true, true, true, true, true, {{"gateThreshold", -45}, {"gateRange", -30}, {"compThreshold", -20}, {"compRatio", 3}, {"compAuto", 1},
+                                             {"expThreshold", -40}, {"expRatio", 2}, {"limThreshold", -1}, {"limRelease", 50}})},
+        {QT_TRANSLATE_NOOP("AudioPresets", "AutoGate"),
+         dyn(true, false, false, false, false, {{"gateThreshold", -30}, {"gateAttack", 1}, {"gateRelease", 200}, {"gateHold", 50}, {"gateRange", -96}})},
+        {QT_TRANSLATE_NOOP("AudioPresets", "Expand"),
+         dyn(false, false, true, false, false, {{"expThreshold", -30}, {"expRatio", 2}, {"expKnee", 6}, {"expRange", 24}})},
+        {QT_TRANSLATE_NOOP("AudioPresets", "Hard Compression"),
+         dyn(false, true, false, false, false, {{"compThreshold", -28}, {"compRatio", 8}, {"compAttack", 1}, {"compRelease", 100}, {"compAuto", 1}})},
+        {QT_TRANSLATE_NOOP("AudioPresets", "Hard Limiting"),
+         dyn(false, false, false, true, false, {{"limThreshold", -6}, {"limRelease", 20}, {"limLookahead", 5}})},
+        {QT_TRANSLATE_NOOP("AudioPresets", "Limiting"),
+         dyn(false, false, false, true, false, {{"limThreshold", -1}, {"limRelease", 50}, {"limLookahead", 2}})},
+        {QT_TRANSLATE_NOOP("AudioPresets", "Medium Compression"),
+         dyn(false, true, false, false, false, {{"compThreshold", -20}, {"compRatio", 4}, {"compAttack", 5}, {"compRelease", 100}, {"compAuto", 1}})},
+        {QT_TRANSLATE_NOOP("AudioPresets", "Noise Gate"),
+         dyn(true, false, false, false, false, {{"gateThreshold", -45}, {"gateAttack", 0.5}, {"gateRelease", 100}, {"gateHold", 20}, {"gateRange", -96}})},
+        {QT_TRANSLATE_NOOP("AudioPresets", "Soft Clip"), dyn(false, false, false, false, true)},
+        {QT_TRANSLATE_NOOP("AudioPresets", "Soft Compression"),
+         dyn(false, true, false, false, false, {{"compThreshold", -15}, {"compRatio", 2}, {"compAttack", 10}, {"compRelease", 150}, {"compAuto", 1}})},
+    };
     // Premiere's Single-band Compressor presets. Voice Thickener carries
     // Premiere's values (read off its Clip Fx Editor); Adobe doesn't publish
     // the rest, so those are tuned to what their names say until I read them too.

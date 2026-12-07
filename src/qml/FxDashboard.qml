@@ -29,7 +29,7 @@ PDialog {
     function load() {
         effectItems = timeline.effectCatalog().filter(e => e.video && String(e.category).startsWith("Video Effects/") && timeline.canSurprise(e.type))
             .map(e => ({ type: e.type, name: e.name, category: e.category, transition: false }))
-        transitionItems = timeline.transitionCatalog().filter(t => t.video && timeline.canSurprise(t.type))
+        transitionItems = timeline.transitionCatalog().filter(t => t.video && t.modern)
             .map(t => ({ type: t.type, name: t.name, category: t.category, transition: true }))
     }
     function open() {

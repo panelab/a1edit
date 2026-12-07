@@ -117,10 +117,10 @@ EdgeState edgeState(const TimelineState &state, const Clip &clip, double frame, 
         const bool neighbor = state.adjacentBefore(clip);
         const double from = neighbor ? double(clip.start - transitionLead(clip, true)) : double(clip.start);
         if (frame >= from && frame < from + inLength) {
-            const QString &type = clip.transInType;
+            const QString type = audio ? clip.transInType : transitions::drawnType(clip.transInType, clip.transInSettings);
             double t = qBound(0.0, (frame - from + 0.5) / inLength, 1.0);
             if (!audio)
-                t = transitions::shapedProgress(clip.transInSettings, t);
+                t = transitions::shapedProgress(type, clip.transInSettings, t);
             if (audio) {
                 s.opacity *= transitions::audioFadeGain(type, t, true);
             } else if (transitions::twoSided(type)) {
@@ -163,10 +163,10 @@ EdgeState edgeState(const TimelineState &state, const Clip &clip, double frame, 
         const bool neighbor = state.adjacentAfter(clip);
         const double from = neighbor ? double(clip.end() - transitionLead(clip, false)) : double(clip.end() - outLength);
         if (frame >= from && frame < from + outLength) {
-            const QString &type = clip.transOutType;
+            const QString type = audio ? clip.transOutType : transitions::drawnType(clip.transOutType, clip.transOutSettings);
             double t = qBound(0.0, (frame - from + 0.5) / outLength, 1.0);
             if (!audio)
-                t = transitions::shapedProgress(clip.transOutSettings, t);
+                t = transitions::shapedProgress(type, clip.transOutSettings, t);
             if (audio) {
                 s.opacity *= transitions::audioFadeGain(type, t, false);
             } else if (dip(type)) {

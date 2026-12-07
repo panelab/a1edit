@@ -14,8 +14,9 @@ class TrimCursors : public QObject {
     Q_OBJECT
 public:
     using QObject::QObject;
-    // kind: "trim", "ripple", "roll", "slip" or "slide"; head: the clip's
-    // start edge (slip and slide ignore it).
+    // kind: "trim", "ripple", "roll", "slip", "slide" or "fade" (a fade
+    // handle's arrow); head: the clip's start edge (slip, slide and fade
+    // ignore it).
     Q_INVOKABLE void apply(QQuickItem *item, const QString &kind, bool head) const;
     // The drawn cursor as an image file, to look at one (tests, docs).
     Q_INVOKABLE bool save(const QString &kind, bool head, const QString &path) const;

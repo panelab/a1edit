@@ -1,0 +1,20 @@
+[
+ {"eval": "const v = [timeline.clipAt(0, 100), timeline.clipAt(0, 200), timeline.clipAt(0, 400)]; const a = [timeline.clipAt(3, 100), timeline.clipAt(3, 200), timeline.clipAt(3, 400)]; Ui.transitionClipboard = { v: v, a: a }; timeline.selectIds(v.concat(a)); program.seek(0)"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.a.every(id => id > 0 && !timeline.clipIsVideo(id)) && timeline.selection.length === 6", "note": "three clips and their linked audio are selected, the playhead away from every cut"},
+ {"key": "Ctrl+Shift+D"},
+ {"wait": 300},
+ {"check": "(c => c[0].transOut > 0 && c[1].transIn > 0 && c[1].transOut > 0 && c[2].transIn > 0 && c[1].transInType === prefs.transitionAudioDefault)(Ui.transitionClipboard.a.map(id => timeline.clip(id)))", "note": "Apply Audio Transition puts the default on every audio cut of the selection"},
+ {"check": "(c => c[0].transIn === 0 && c[2].transOut === 0)(Ui.transitionClipboard.a.map(id => timeline.clip(id)))", "note": "the outer ends, which meet no clip, stay clean"},
+ {"check": "(c => c[1].transOut === 0 && c[2].transIn === 0 && c[1].transIn === 30)(Ui.transitionClipboard.v.map(id => timeline.clip(id)))", "note": "and the picture is left alone"},
+ {"check": "timeline.undoText === 'Add Transition'", "note": "as one undo step"},
+ {"key": "Ctrl+D"},
+ {"wait": 300},
+ {"check": "(c => c[0].transOut > 0 && c[1].transIn > 0 && c[1].transOut > 0 && c[2].transIn > 0 && c[2].transInType === prefs.transitionVideoDefault)(Ui.transitionClipboard.v.map(id => timeline.clip(id)))", "note": "Apply Video Transition does the same for the video cuts"},
+ {"eval": "timeline.undo(); timeline.undo(); timeline.selectIds([]); program.seek(300)"},
+ {"wait": 200},
+ {"key": "Ctrl+Shift+D"},
+ {"wait": 300},
+ {"check": "(c => c[1].transOut > 0 && c[2].transIn > 0 && c[0].transOut === 0)(Ui.transitionClipboard.a.map(id => timeline.clip(id)))", "note": "with nothing selected it goes on the cut at the playhead only"},
+ {"eval": "timeline.undo()"}
+]

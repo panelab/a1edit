@@ -559,6 +559,8 @@ static QVariantMap buildDefaults(const QString &cache)
         {"recentProjects", QStringList()},
         {"recentImports", QStringList()},     // File > Import Recent File, newest first
         {"workspaceLayout", QVariantMap()},
+        // The presets saved from an audio effect's editor: {type: [{name, values}]}.
+        {"audioUserPresets", QVariantMap()},
     };
 }
 
@@ -588,6 +590,13 @@ void Settings::load()
             value = it.value();
         insert(it.key(), value);
     }
+    // Keys the interface saves that have no default here (an effect's user
+    // presets, a panel's own toggles) come back as saved. They were written
+    // to the file and then left there: a preset saved in one session was
+    // gone in the next.
+    for (auto it = saved.begin(); it != saved.end(); ++it)
+        if (!base.contains(it.key()) && it.value().isValid() && !it.value().isNull())
+            insert(it.key(), it.value());
 }
 
 void Settings::save()
