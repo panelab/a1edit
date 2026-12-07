@@ -106,21 +106,6 @@ void addHead(QPainterPath &heads, qreal tipX, qreal y, int dir, qreal length, qr
     heads.closeSubpath();
 }
 
-// The trim cursor: a bracket whose bar is at `edge`, feet toward `dir`, a
-// stem from its middle out along `dir`, and an arrowhead at the stem's end.
-void stemBracket(QPainter &p, qreal edge, int dir, const QColor &color)
-{
-    QPainterPath lines, heads;
-    lines.moveTo(edge + 3.5 * dir, 3.5);
-    lines.lineTo(edge, 3.5);
-    lines.lineTo(edge, 20.5);
-    lines.lineTo(edge + 3.5 * dir, 20.5);
-    lines.moveTo(edge, 12);
-    lines.lineTo(edge + 8.5 * dir, 12);
-    addHead(heads, edge + 14 * dir, 12, dir, 6, 4);
-    layered(p, lines, heads, color, 1.7);
-}
-
 std::atomic<int> sizePixels{24};
 int cacheGeneration = 0;
 
@@ -256,13 +241,37 @@ QCursor make(const QString &kind, bool head)
         }
         layered(p, lines, heads, red, 1.4);
     } else {
-        // Premiere's trim cursors: a thin bracket at the edit point, a stem
-        // from its middle and an arrowhead pointing into the clip; red for a
-        // regular trim, yellow for a ripple.
+        // The trim cursor: a compact bracket at the edit point, its feet
+        // facing away from the clip, with a slim two-way arrow through it
+        // (the edge moves either way); red for a regular trim, yellow for a
+        // ripple. Thin strokes and a hairline dark outline keep it small and
+        // legible on any clip colour.
         const QColor color = kind == "ripple" ? yellow : red;
-        const int dir = head ? 1 : -1;          // the way the arrow points
-        const qreal edge = head ? 8 : 16;       // the bracket's bar
-        stemBracket(p, edge, dir, color);
+        const int away = head ? -1 : 1;         // the bracket's feet
+        const qreal edge = 12;                  // the bracket's bar, the hot spot
+        QPainterPath lines, heads;
+        lines.moveTo(edge + 2.5 * away, 6.5);
+        lines.lineTo(edge, 6.5);
+        lines.lineTo(edge, 17.5);
+        lines.lineTo(edge + 2.5 * away, 17.5);
+        // The arrow's two halves stop short of the bar, so it reads as a
+        // bracket with arrows either side rather than a cross.
+        lines.moveTo(7.5, 12);
+        lines.lineTo(edge - 2.2, 12);
+        lines.moveTo(edge + 2.2, 12);
+        lines.lineTo(16.5, 12);
+        addHead(heads, 4, 12, -1, 4, 3);
+        addHead(heads, 20, 12, 1, 4, 3);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(0, 0, 0, 200), 3.2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.drawPath(lines);
+        p.setPen(QPen(QColor(0, 0, 0, 200), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPath(heads);
+        p.setPen(QPen(color, 1.4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.drawPath(lines);
+        p.setPen(Qt::NoPen);
+        p.setBrush(color);
+        p.drawPath(heads);
         hot = QPoint(int(edge), 12);
     }
     p.end();

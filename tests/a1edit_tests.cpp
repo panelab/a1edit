@@ -29339,9 +29339,9 @@ private slots:
             QVERIFY(!pixmap.isNull());
             // HiDPI: drawn at the screen's ratio, 24 logical pixels across.
             QCOMPARE(pixmap.deviceIndependentSize().toSize(), QSize(24, 24));
-            // Trim and ripple point with their bracket's bar (a tail edge's
-            // sits right of centre, as in Premiere); the others with their middle.
-            QCOMPARE(item.cursor().hotSpot(), kind == "trim" || kind == "ripple" ? QPoint(16, 12) : QPoint(12, 12));
+            // Every kind points with its middle: the trim and ripple brackets'
+            // bar sits there, with the two-way arrow either side.
+            QCOMPARE(item.cursor().hotSpot(), QPoint(12, 12));
             drawn.insert(kind, pixmap.toImage());
         }
         for (const QString kind : {"slip", "slide"})
