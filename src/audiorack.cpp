@@ -182,6 +182,8 @@ std::unique_ptr<AudioNode> make(const QString &type)
         return node;
     if (auto node = makePitchNode(type))
         return node;
+    if (auto node = makeMoreNode(type))
+        return node;
     if (auto node = makeRestoreNode(type))
         return node;
     if (auto node = makeCreativeNode(type))
@@ -195,6 +197,10 @@ int latency(const Effect &e, double time, int rate)
         return 0;
     if (e.type == QLatin1String("denoise"))
         return rate > 50000 ? 2048 : 1024;
+    if (e.type == QLatin1String("graphicPhase")) { // its STFT's frame
+        static const int sizes[3] = {1024, 2048, 4096};
+        return sizes[std::clamp(int(e.param(QStringLiteral("fftSize"), time)), 0, 2)];
+    }
     if (e.type == QLatin1String("adaptiveNoise")) // its STFT's frame
         return 512 << std::clamp(int(e.param(QStringLiteral("fftSize"), time)), 0, 3);
     if (const int restore = restoreLatency(e, time, rate))

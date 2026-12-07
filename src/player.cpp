@@ -914,7 +914,9 @@ void Player::renderLoop()
 void Player::seek(qint64 frame)
 {
     m_previewFrame = -1;
-    frame = qBound<qint64>(0, frame, qMax<qint64>(0, m_state.duration()));
+    // Running on, the playhead can be past the end (Redo Line goes back to
+    // where a line began, beyond what has landed so far).
+    frame = m_runOn ? qMax<qint64>(0, frame) : qBound<qint64>(0, frame, qMax<qint64>(0, m_state.duration()));
     if (m_playing) {
         m_position = frame;
         startPlayback();
@@ -960,7 +962,9 @@ void Player::setMonitorVolume(double level)
 
 void Player::play()
 {
-    if (m_state.duration() <= 0)
+    // Running on (a take recording) plays an empty sequence too: the Voice
+    // tab's first line starts on nothing.
+    if (m_state.duration() <= 0 && !m_runOn)
         return;
     if (m_playing && m_rate == 1)
         return;

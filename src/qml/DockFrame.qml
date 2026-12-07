@@ -9,6 +9,10 @@ import QtQuick.Layouts
 Item {
     id: frame
     property string slot
+    readonly property alias headerSlot: headerSlotItem
+    // How wide what the window put in the header is (it says; the slot
+    // sizing itself by its children looped with their own layout).
+    property real headerExtraWidth: 0
     // The maximized view shows another frame's panels without being in the
     // layout itself.
     property string showSlot: slot
@@ -129,7 +133,7 @@ Item {
         // its neighbours.
         Flickable {
             id: tabStrip
-            anchors { left: parent.left; leftMargin: 4; top: parent.top; bottom: parent.bottom; right: tabTools.left }
+            anchors { left: parent.left; leftMargin: 4; top: parent.top; bottom: parent.bottom; right: headerSlotItem.left }
             contentWidth: tabRow.width
             contentHeight: height
             flickableDirection: Flickable.HorizontalFlick
@@ -280,6 +284,14 @@ Item {
             anchors { right: tabStrip.right; top: tabStrip.top; bottom: tabStrip.bottom }
             width: 18
             gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: Qt.alpha(Style.header, 0) } GradientStop { position: 1; color: Style.header } }
+        }
+        // Room for what the window puts in this header (the mode tabs and the
+        // app's buttons where the menus are in the system's bar): as wide as
+        // what is in it, between the tabs and this frame's own buttons.
+        Item {
+            id: headerSlotItem
+            anchors { right: tabTools.left; rightMargin: frame.headerExtraWidth > 0 ? 4 : 0; top: parent.top; bottom: parent.bottom }
+            width: frame.headerExtraWidth
         }
         Row {
             id: tabTools

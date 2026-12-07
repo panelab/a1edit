@@ -7,6 +7,7 @@
 #include <QVector>
 #include <cstdint>
 #include <functional>
+#include <utility>
 #include <vector>
 
 // Offline sound editing on whole stretches of audio, the operations
@@ -101,6 +102,28 @@ void adjustableFade(Buffer &b, int64_t from, int64_t to, double startPercent, do
 // Studio Fade Out: an S-curve fade with a low-pass closing from 20 kHz,
 // the way a mixing engineer pulls a fader.
 void studioFadeOut(Buffer &b, int64_t from, int64_t to, int rate);
+// Gain Envelope (Audition's Gain and Fade Envelope): the gain runs through
+// `points` ({position 0..1 over [from, to), dB}; -120 dB and under is
+// silence), in straight lines or eased between them.
+void gainEnvelope(Buffer &b, int64_t from, int64_t to, const std::vector<std::pair<double, double>> &points, bool smooth);
+// Pitch Bender: the speed, and the pitch with it, glides from one number of
+// semitones to another across the sound (a tape slowing down or winding
+// up); the length changes with it.
+Buffer pitchBend(const Buffer &b, int rate, double fromSemitones, double toSemitones);
+// A pitch curve at the same length: `start` semitones gliding to `middle`
+// by halfway and on to `end`, as Manual Pitch Correction's drawn line.
+Buffer pitchCurve(const Buffer &b, int rate, double start, double middle, double end, bool keepFormants);
+// Speech (Audition's Generate > Speech): `text` read out by the system's
+// own voice (say on macOS, espeak-ng or espeak on Linux, the speech
+// synthesizer on Windows), at `rate`. `voice` names one of the system's
+// voices (empty: its default), `wordsPerMinute` the pace. Empty when the
+// system has no voice to ask, with why in `error`.
+Buffer speech(const QString &text, const QString &voice, int wordsPerMinute, int rate, QString *error = nullptr);
+// Sound Remover: the sound in [from, to) is learnt (its level per
+// frequency) and taken out of the whole buffer; `strength` scales the
+// learnt level (1 is as heard), `reduceDb` is the deepest cut. False when
+// the range is too short to learn from.
+bool soundRemover(Buffer &b, int rate, int64_t from, int64_t to, double strength, double reduceDb);
 void silence(Buffer &b, int64_t from, int64_t to);
 // Bleep: [from, to) replaced by a tone of `hz` at `db` dBFS, crossfaded
 // over 5 ms each end (censoring a word).

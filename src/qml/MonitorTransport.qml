@@ -121,6 +121,40 @@ RowLayout {
     }
     readonly property var overflow: shownIds.slice(fitCount).filter(id => id !== "spacer")
 
+    // Choose direct manipulation, as Premiere's Program Monitor has it at the
+    // left of the row: what dragging the picked clip's picture does.
+    IconButton {
+        id: manipulation
+        objectName: "directManipulation"
+        visible: !transport.host.isSource
+        icon: Ui.directManipulation === "crop" ? "crop" : "transformBox"
+        iconSize: 15
+        implicitWidth: 26
+        implicitHeight: 28
+        checked: manipulationMenu.opened
+        tip: qsTr("Choose direct manipulation: %1").arg(Ui.directManipulation === "crop" ? qsTr("Crop") : qsTr("Transform"))
+        onClicked: manipulationMenu.popup(this, 0, height)
+        PMenu {
+            id: manipulationMenu
+            PMenuItem { text: qsTr("Choose direct manipulation"); enabled: false }
+            PMenuItem {
+                objectName: "manipulateTransform"
+                iconName: "transformBox"
+                text: qsTr("Transform")
+                checkable: true
+                checked: Ui.directManipulation === "transform"
+                onTriggered: transport.host.chooseManipulation("transform")
+            }
+            PMenuItem {
+                objectName: "manipulateCrop"
+                iconName: "crop"
+                text: qsTr("Crop")
+                checkable: true
+                checked: Ui.directManipulation === "crop"
+                onTriggered: transport.host.chooseManipulation("crop")
+            }
+        }
+    }
     Item { Layout.fillWidth: true }
     Repeater {
         model: transport.shownIds

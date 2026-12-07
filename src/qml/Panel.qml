@@ -8,6 +8,9 @@ Rectangle {
     id: panel
     property var titles: []
     property int current: 0
+    // The page shown: the current tab's, unless every tab shares one page
+    // (the timeline's sequences and Voice tab all show its one page).
+    property int page: current
     property string panelId
     property alias extras: extraRow.data
     property var panelMenu: null
@@ -153,6 +156,6 @@ Rectangle {
     StackLayout {
         id: stack
         anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom; margins: 1 }
-        currentIndex: panel.current
+        currentIndex: panel.page
     }
 }

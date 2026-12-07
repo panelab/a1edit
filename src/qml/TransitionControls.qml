@@ -857,6 +857,7 @@ Rectangle {
                             objectName: easeLine.modelData.key === "easeIn" ? "ecEaseIn" : "ecEaseOut"
                             anchors.verticalCenter: parent.verticalCenter
                             value: easeLine.modelData.key === "easeIn" ? panel.easeIn : panel.easeOut
+                            resetValue: panel.easeFallback
                             from: 0; to: 100; step: 0.5; decimals: 1
                             onEdited: (v) => panel.set(easeLine.modelData.key, Math.round(v * 10) / 10)
                         }
@@ -913,6 +914,7 @@ Rectangle {
                             visible: settingLine.entry.kind === "number"
                             anchors.verticalCenter: parent.verticalCenter
                             value: visible ? Number(settingLine.current) : 0
+                            resetValue: settingLine.entry.defaultValue !== undefined && settingLine.entry.kind === "number" ? Number(settingLine.entry.defaultValue) : NaN
                             from: settingLine.entry.min !== undefined ? settingLine.entry.min : 0
                             to: settingLine.entry.max !== undefined ? settingLine.entry.max : 100
                             step: settingLine.entry.step || 1

@@ -152,6 +152,7 @@ Item {
                 anchors.margins: -3
                 preventStealing: true
                 cursorShape: Qt.SizeAllCursor
+                MoveCursor {}
                 property bool removing: false
                 onPressed: (event) => {
                     Ui.activePanel = "timeline"
