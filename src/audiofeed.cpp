@@ -198,6 +198,31 @@ int AudioFeed::takeMixPeaks(float out[8])
     return m_mixChannels;
 }
 
+void AudioFeed::takeMeters(Meters *out)
+{
+    std::lock_guard lock(m_mutex);
+    for (int c = 0; c < 2; ++c) {
+        out->peak[c] = m_peak[c];
+        m_peak[c] = 0;
+        out->meanSquares[c] = m_squaredFrames > 0 ? m_sumSquares[c] / double(m_squaredFrames) : 0.0;
+        m_sumSquares[c] = 0;
+    }
+    m_squaredFrames = 0;
+    out->correlationSums[0] = m_sumLR;
+    out->correlationSums[1] = m_corrLL;
+    out->correlationSums[2] = m_corrRR;
+    m_sumLR = m_corrLL = m_corrRR = 0;
+    for (int c = 0; c < 8; ++c) {
+        out->mixPeaks[c] = m_mixPeaks[c];
+        m_mixPeaks[c] = 0;
+    }
+    out->mixChannels = m_mixChannels;
+    // The caller's vector is reused: no allocation once sized.
+    out->trackPeaks.resize(m_trackPeaks.size());
+    std::copy(m_trackPeaks.cbegin(), m_trackPeaks.cend(), out->trackPeaks.begin());
+    m_trackPeaks.fill(0.0f);
+}
+
 QVector<float> AudioFeed::takeTrackPeaks()
 {
     std::lock_guard lock(m_mutex);

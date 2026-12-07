@@ -95,6 +95,17 @@ public:
     // The Mix's channel count (6 for 5.1) and each channel's peak since the
     // last take, before the fold to the device's stereo.
     int takeMixPeaks(float out[8]);
+    // Everything the meters read since the last take, under one lock (the
+    // takes above locked the mixer's mutex six times per meter tick).
+    struct Meters {
+        float peak[2] = {0, 0};
+        double meanSquares[2] = {0, 0};
+        double correlationSums[3] = {0, 0, 0};
+        float mixPeaks[8] = {};
+        int mixChannels = 2;
+        QVector<float> trackPeaks;
+    };
+    void takeMeters(Meters *out);
 
     bool isSequential() const override { return true; }
     qint64 bytesAvailable() const override { return 1 << 20; }

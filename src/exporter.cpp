@@ -1566,15 +1566,25 @@ void conform(const Exporter::Preset &preset, const TimelineState &state, Exporte
 QString Exporter::loudnessReport(const QString &path)
 {
     constexpr int rate = 48000, chunk = 48000;
-    AudioDecoder decoder(path, rate);
+    // A 5.1 deliverable is measured channel by channel (BS.1770 weights),
+    // not as its stereo fold.
+    int channels = 2;
+    {
+        AudioDecoder probe(path, rate);
+        if (!probe.isOpen())
+            return {};
+        if (probe.channelCount() >= 6)
+            channels = 6;
+    }
+    AudioDecoder decoder(path, rate, channels);
     if (!decoder.isOpen())
         return {};
     dsp::LoudnessMeter meter;
     meter.setup(rate);
-    std::vector<float> buffer(size_t(chunk) * 2);
+    std::vector<float> buffer(size_t(chunk) * channels);
     for (qint64 at = 0; at < qint64(rate) * 3 * 3600 && !decoder.atEnd(); at += chunk) {
         decoder.read(at, chunk, buffer.data());
-        meter.run(buffer.data(), chunk);
+        meter.run(buffer.data(), chunk, channels);
     }
     const double integrated = meter.integrated();
     if (!(integrated > -70))

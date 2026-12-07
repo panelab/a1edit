@@ -28304,6 +28304,26 @@ private slots:
         QVERIFY2(Project::readFile(path, &doc, &error), qPrintable(error));
         QCOMPARE(doc.sequences.size(), 1);
     }
+    // 5.1 loudness: LFE left out, surrounds +1.5 dB, front channels as stereo.
+    void auditA_surroundLoudnessWeights()
+    {
+        constexpr int rate = 48000, frames = rate * 4;
+        auto lufs = [&](int channels, int channel) {
+            std::vector<float> buffer(size_t(frames) * channels, 0.0f);
+            for (int i = 0; i < frames; ++i)
+                buffer[size_t(i) * channels + channel] = 0.1f * float(std::sin(2 * M_PI * 1000.0 * i / rate));
+            dsp::LoudnessMeter meter;
+            meter.setup(rate);
+            meter.run(buffer.data(), frames, channels);
+            return meter.integrated();
+        };
+        const double stereoLeft = lufs(2, 0);
+        QVERIFY(stereoLeft > -40);
+        QVERIFY(std::abs(lufs(6, 0) - stereoLeft) < 0.05);
+        QVERIFY(std::abs(lufs(6, 2) - stereoLeft) < 0.05);
+        QVERIFY(std::abs(lufs(6, 4) - stereoLeft - 10 * std::log10(1.41)) < 0.05);
+        QVERIFY(!(lufs(6, 3) > -70)); // LFE alone: nothing measured
+    }
     // ---- end Audit A block ----
 
 private:

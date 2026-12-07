@@ -184,6 +184,12 @@ void AudioPreviews::setScene(const SequenceSet &scene)
     revalidate();
 }
 
+void AudioPreviews::invalidate()
+{
+    QMutexLocker lock(&m_mutex);
+    m_validRoot = -1; // read() finds nothing until revalidate() sets it again
+}
+
 // Not under m_mutex: signing every stretch takes a while, and read() on
 // the audio thread waits on the lock.
 void AudioPreviews::revalidate()

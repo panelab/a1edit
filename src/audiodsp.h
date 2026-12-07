@@ -597,7 +597,10 @@ class LoudnessMeter {
 public:
     void setup(double rate);
     void reset();
-    void run(const float *samples, int frames);
+    void run(const float *samples, int frames) { run(samples, frames, 2); }
+    // Interleaved `channels` (1..6). Six are 5.1 in L R C LFE Ls Rs order,
+    // weighted as BS.1770 says: L, R, C 1.0, LFE left out, Ls, Rs 1.41.
+    void run(const float *samples, int frames, int channels);
     double momentary() const { return m_momentary; }
     double shortTerm() const { return m_shortTerm; }
     double integrated() const;
@@ -610,7 +613,7 @@ public:
 private:
     static constexpr int kBins = 1000; // -70 to +30 LUFS in 0.1 LU steps
     double m_rate = 48000;
-    Biquad m_shelf, m_highpass;
+    std::array<Biquad, 3> m_shelf, m_highpass; // each holds two channels' state
     std::array<double, 30> m_blocks{}; // the last 3 s of 100 ms block powers
     int m_blockCount = 0, m_blockSamples = 0, m_blockLength = 4800;
     double m_blockSum = 0;
@@ -619,7 +622,7 @@ private:
     std::array<int, kBins> m_gateCount{};      // momentary blocks per bin
     std::array<int, kBins> m_rangeCount{};     // short-term values per bin
     double m_truePeak = 0;
-    std::array<std::array<float, 12>, 2> m_history{};
+    std::array<std::array<float, 12>, 6> m_history{};
     int m_historyIndex = 0;
 };
 

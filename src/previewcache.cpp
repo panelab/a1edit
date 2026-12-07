@@ -339,6 +339,9 @@ void PreviewCache::setScene(const SequenceSet &scene)
         m_scene = scene;
         m_validFresh = false;
     }
+    // The audio previews are re-signed with the rest below; until then the
+    // live mix plays (cheap: no signing here).
+    AudioPreviews::instance()->invalidate();
     // Re-signed once the edits pause, or every half second through a long
     // stream of them (automation written while playing).
     if (!m_revalidateTimer->isActive())
