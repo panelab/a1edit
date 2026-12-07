@@ -125,6 +125,7 @@ public:
     Q_INVOKABLE QStringList offlinePaths() const;
     Q_INVOKABLE bool isOffline(const QString &path) const { return m_offlineSet.contains(path); }
     int offlineRevision() const { return m_offlineRevision; }
+    const QSet<QString> &offlineSet() const { return m_offlineSet; }
     // Replaces an item's file with another (Link Media), re-probing it.
     bool relink(const QString &from, const QString &to);
     // The file name patterns a folder import looks at (lower case).

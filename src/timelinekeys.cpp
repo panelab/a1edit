@@ -29,7 +29,7 @@ const Param *findParam(const Clip *clip, int index, const QString &key)
 }
 }
 
-QVariantMap Timeline::paramGraph(int id, int index, const QString &key, int samples) const
+QVariantMap Timeline::paramGraph(int id, int index, const QString &key, int samples, double from, double length) const
 {
     const Clip *clip = m_state.find(id);
     const Param *param = findParam(clip, index, key);
@@ -45,8 +45,15 @@ QVariantMap Timeline::paramGraph(int id, int index, const QString &key, int samp
     values.reserve(samples);
     velocities.reserve(samples);
     double lo = std::numeric_limits<double>::max(), hi = -lo, vlo = 0, vhi = 0;
+    // The span drawn: the whole clip, or the zoomed view within it (a curve
+    // sampled over the whole clip lost its detail zoomed in).
+    double first = double(clip->start), last = double(clip->start + std::max<qint64>(0, clip->duration - 1));
+    if (length > 0) {
+        first = std::clamp(from, first, last);
+        last = std::clamp(from + length - 1, first, last);
+    }
     for (int i = 0; i < samples; ++i) {
-        const double frame = clip->start + double(i) / (samples - 1) * std::max<qint64>(0, clip->duration - 1);
+        const double frame = first + double(i) / (samples - 1) * (last - first);
         const double t = clip->sourceAt(frame);
         const double v = param->at(t), velocity = param->velocityAt(t) * rate * fps;
         frames.append(frame);

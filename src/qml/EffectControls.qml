@@ -2716,8 +2716,14 @@ Item {
         // Expression, loop or wiggle on the property: "=" before the label
         // as in After Effects, red with the error in place of the values
         // when the expression fails.
-        readonly property bool modded: (timeline.historyIndex, (row.kind === "param" || row.kind === "pair")
-                                        && params.some(p => p && motionTools.modified(clipId, effectIndex, p.key)))
+        readonly property bool modded: {
+            timeline.historyIndex
+            if (row.kind !== "param" && row.kind !== "pair")
+                return false
+            // One memoised list per effect, not a call per property.
+            const keys = motionTools.modifiedKeys(clipId, effectIndex)
+            return keys.length > 0 && params.some(p => p && keys.includes(p.key))
+        }
         readonly property string modError: {
             if (!modded)
                 return ""

@@ -28362,6 +28362,22 @@ private slots:
         const TimelineState back = TimelineState::fromJson(state.toJson());
         QCOMPARE(back.tracks[3].uid, audio1);
     }
+    // A roll's reach comes from both clips' handles.
+    void auditA_rollLimitsFromBothHandles()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        const QList<int> a = state.place(fakeMedia("/m/a.mp4", 3, true, false), 0, 2'000'000, 0, 0, -1, false);
+        const QList<int> b = state.place(fakeMedia("/m/b.mp4", 3, true, false), 1'000'000, 3'000'000, 60, 0, -1, false);
+        QVERIFY(!a.isEmpty() && !b.isEmpty());
+        qint64 low = 0, high = 0;
+        QVERIFY(state.rollLimits(a.first(), false, &low, &high));
+        QCOMPARE(high, qint64(30)); // a has a second of media after its out
+        QCOMPARE(low, qint64(-30)); // b has a second before its in
+        QVERIFY(state.rollLimits(b.first(), true, &low, &high)); // the same cut from b's side
+        QCOMPARE(high, qint64(30));
+        QCOMPARE(low, qint64(-30));
+        QVERIFY(!state.rollLimits(a.first(), true, &low, &high)); // nothing before a
+    }
     // ---- end Audit A block ----
 
 private:

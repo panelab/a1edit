@@ -52,7 +52,7 @@ Item {
     // Commands run with the panel hidden (Align, Arrange, nudges) read the
     // graphic as it is now.
     function catchUp() { if (stale) refresh(true) }
-    onGraphicIdChanged: { refresh(); layerIndex = -1; picked = [] }
+    onGraphicIdChanged: { seenRevision = -1; refresh(); layerIndex = -1; picked = [] }
     function pickLayer(index, additive) {
         if (additive)
             picked = picked.includes(index) ? picked.filter(i => i !== index) : picked.concat([index])
@@ -230,7 +230,23 @@ Item {
         const at = order.indexOf(layerIndex)
         pickLayer(order[at < 0 ? (step > 0 ? 0 : order.length - 1) : (at + step + order.length) % order.length], false)
     }
-    Connections { target: timeline; function onChanged() { if (panel.visible || !panel.graphicId) panel.refresh(); else panel.stale = true } }
+    // Only when the graphic itself changed (or the playhead moved its keys):
+    // a drag of an unrelated clip refetched the whole graphic each step.
+    property int seenRevision: -1
+    property real seenAt: -1
+    Connections {
+        target: timeline
+        function onChanged() {
+            if (panel.graphicId) {
+                const revision = timeline.clipRevision(panel.graphicId)
+                if (revision === panel.seenRevision && program.position === panel.seenAt && !panel.stale)
+                    return
+                panel.seenRevision = revision
+                panel.seenAt = program.position
+            }
+            if (panel.visible || !panel.graphicId) panel.refresh(); else panel.stale = true
+        }
+    }
     readonly property var layers: (graphic.effects || []).filter(e => e.type === "text" || e.type === "shape" || e.type === "image").reverse()
     // Layer groups: a header row heads each run of a group's members, which
     // fold away when the group is collapsed.

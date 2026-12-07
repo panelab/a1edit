@@ -52,6 +52,10 @@ public:
     Q_INVOKABLE QVariantMap modifiers(int id, int index, const QString &key, double frame) const;
     // True when the property has any modifier.
     Q_INVOKABLE bool modified(int id, int index, const QString &key) const;
+    // Every property of the effect that has a modifier, worked out once per
+    // change of the effect's strings (Effect Controls asked modified() per
+    // property of every row on each edit anywhere).
+    Q_INVOKABLE QStringList modifiedKeys(int id, int index) const;
     Q_INVOKABLE bool setLoop(int id, int index, const QString &key, const QString &mode);
     // Wiggle: `frequency` wiggles a second, `amount` in the property's units;
     // a frequency or amount of 0 removes it.
@@ -127,6 +131,8 @@ signals:
 private:
     bool setModifier(int id, int index, const QString &stringKey, const QString &value, const QString &label);
     Timeline *m_timeline;
+    struct ModifiedMemo { QVariantMap strings; QStringList keys; };
+    mutable QHash<quint64, ModifiedMemo> m_modifiedMemo; // (id << 32 | index)
     int m_curvesRevision = 0;
     QString m_monitorMode;
     double m_sketchSmoothing = 4;
