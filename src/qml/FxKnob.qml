@@ -127,6 +127,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         y: 50
         value: knob.value
+        resetValue: knob.param.defaultValue !== undefined ? knob.param.defaultValue : NaN
         from: knob.from
         to: knob.to
         step: knob.param.step > 0 ? knob.param.step : (knob.to - knob.from) / 200

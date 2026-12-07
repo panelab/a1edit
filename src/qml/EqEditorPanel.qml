@@ -155,6 +155,7 @@ ColumnLayout {
                     hoverEnabled: true
                     preventStealing: true
                     cursorShape: Qt.SizeAllCursor
+                    MoveCursor {}
                     onPositionChanged: (e) => {
                         if (!pressed)
                             return

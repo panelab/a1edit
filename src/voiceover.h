@@ -107,6 +107,12 @@ public:
     // cover exactly `in` to `out`; the take ends with punchRecorded.
     Q_INVOKABLE bool startPunch(int track, qint64 frame, qint64 in, qint64 out, const QString &folder);
     Q_INVOKABLE void stop();
+    // Line by line: ends the take (it lands as `recorded`) and goes straight
+    // on into a new one placed at `frame`, the input open throughout.
+    Q_INVOKABLE bool nextTake(qint64 frame);
+    // Throws the take away and records it again from `frame` (its start,
+    // the playhead sent back there).
+    Q_INVOKABLE bool redoTake(qint64 frame);
 
     // A RIFF/WAVE header for samples in `format`, sized for `dataBytes`.
     static QByteArray wavHeader(const QAudioFormat &format, qint64 dataBytes);
@@ -149,6 +155,9 @@ private:
     // Input samples to the speakers, resampled to the output's rate.
     void playThrough(const QByteArray &data);
     bool begin(int track, qint64 frame, const QString &folder);
+    // A new take file at m_path, its header written.
+    bool openTake();
+    QString m_folder;
     bool sourceOpen() const { return m_source || m_fakeTimer; }
     std::unique_ptr<QAudioSource> m_source;
     QIODevice *m_sourceDevice = nullptr;

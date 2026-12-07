@@ -28,6 +28,16 @@ follow [Semantic Versioning](https://semver.org/).
   the transport, Lift, Extract, Export Frame, Comparison View and mute.
 - Effect Controls: a hairline under every property and a rule above
   and below each effect's heading; the reset button is a turning arrow.
+- A number field resets on a double-click where it has a default
+  (effect and transition settings, an audio effect editor's values and
+  knobs); a single click still opens it for typing. Sliders in Effect
+  Controls reset the same way. A field opened in the last column of a
+  narrow panel opens leftwards instead of being cut off at the edge.
+- The four-way move cursor is drawn by the app wherever it is used
+  (keyframes, panel joints, handles in the monitors): Qt's own is a
+  coarse bitmap on macOS.
+- Keyframes on a clip's rubber band are smaller, and the line has a
+  soft dark edge so it reads over a bright waveform.
 - Audio Meters: the bars fill the panel beside a ticked scale down
   their right side, numbered every 6 dB with "dB" at its foot, as
   Premiere's. The master volume fader and the loudness readouts stay,

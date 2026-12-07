@@ -244,6 +244,7 @@ ColumnLayout {
                             hoverEnabled: true
                             preventStealing: true
                             cursorShape: Qt.SizeAllCursor
+                            MoveCursor {}
                             // One drag is one undo step (frequency, Q and gain
                             // were two or three per pointer move).
                             onPressed: timeline.beginGesture()

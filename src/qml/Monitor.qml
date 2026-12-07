@@ -1795,6 +1795,7 @@ Item {
                                     anchors.fill: parent
                                     anchors.margins: -4
                                     cursorShape: Qt.SizeAllCursor
+                                    MoveCursor {}
                                     preventStealing: true
                                     property point start
                                     property point from
@@ -1850,6 +1851,7 @@ Item {
                             anchors.fill: parent
                             anchors.margins: -4
                             cursorShape: Qt.SizeAllCursor
+                            MoveCursor {}
                             preventStealing: true
                             property point start
                             property real startX
@@ -3094,6 +3096,7 @@ Item {
                             hoverEnabled: true
                             acceptedButtons: Qt.NoButton
                             cursorShape: Qt.SizeAllCursor
+                            MoveCursor {}
                         }
                     }
                 }
@@ -3380,6 +3383,7 @@ Item {
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.SizeAllCursor
+                    MoveCursor {}
                     preventStealing: true
                     property point start
                     property real startX

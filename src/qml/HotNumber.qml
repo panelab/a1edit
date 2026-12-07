@@ -32,6 +32,34 @@ Item {
             return NaN
         return parse ? parse(text) : Number(text.replace(',', '.'))
     }
+    // Its default, when it has one: a double-click puts the value back to it
+    // (a single click still opens it for typing, a moment later so the
+    // second click of a double can say otherwise).
+    property real resetValue: NaN
+    readonly property bool resettable: !isNaN(resetValue)
+    function startEditing() {
+        hot.editing = true
+        field.text = hot.mixed ? "" : hot.format ? hot.format(hot.value) : hot.value.toFixed(hot.decimals)
+        hot.placeField()
+        field.forceActiveFocus()
+        field.selectAll()
+    }
+    // The field is wider than most values: where it would run past the
+    // panel's edge (a value in the last column of a narrow panel) it opens
+    // leftwards instead of being cut off there.
+    function placeField() {
+        let edge = hot.parent
+        while (edge && edge.parent && edge.clip !== true)
+            edge = edge.parent
+        if (!edge) {
+            field.x = 0
+            return
+        }
+        const at = hot.mapToItem(edge, 0, 0)
+        const over = at.x + field.width - (edge.width - 4)
+        field.x = over > 0 ? -Math.min(over, Math.max(0, at.x - 4)) : 0
+    }
+    Timer { id: editSoon; interval: 230; onTriggered: hot.startEditing() }
     property real dragValue: NaN
     readonly property real shownValue: isNaN(dragValue) ? value : dragValue
     // Escape during a drag: the value goes back to where it started and the
@@ -122,11 +150,18 @@ Item {
             if (cancelled)
                 return
             if (!dragged) {
-                hot.editing = true
-                field.text = hot.mixed ? "" : hot.format ? hot.format(hot.value) : hot.value.toFixed(hot.decimals)
-                field.forceActiveFocus()
-                field.selectAll()
+                if (hot.resettable)
+                    editSoon.restart()
+                else
+                    hot.startEditing()
             }
+        }
+        onDoubleClicked: {
+            if (!hot.resettable)
+                return
+            editSoon.stop()
+            if (hot.resetValue !== hot.value)
+                hot.commit(hot.resetValue)
         }
     }
     PTextField {

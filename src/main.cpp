@@ -392,7 +392,9 @@ int main(int argc, char *argv[])
     Klipy klipy; // the GIF search window's KLIPY client
     Openverse openverse; // the Stock Audio and Stock Images panels
     QObject::connect(&voiceOver, &VoiceOver::recorded, &app, [&](const QString &path, int track, qint64 frame) {
-        program.pause();
+        // A line recorded line by line: the next one is already recording.
+        if (!voiceOver.recording())
+            program.pause();
         // Probed on a worker: the stop doesn't wait for it; the take lands
         // on its track once it's in the pool.
         pool.addLater(path, 0, [&timeline, path, frame, track](bool ok) {

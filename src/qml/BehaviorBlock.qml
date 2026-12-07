@@ -39,6 +39,7 @@ Item {
             anchors.leftMargin: 8
             anchors.rightMargin: 8
             cursorShape: Qt.SizeAllCursor
+            MoveCursor {}
             property real pressX
             onPressed: (e) => { pressX = mapToItem(block, e.x, 0).x; block.begin() }
             onPositionChanged: (e) => {

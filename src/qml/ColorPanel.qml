@@ -1283,6 +1283,7 @@ Rectangle {
         visible: panel.latched !== null
         hoverEnabled: true
         cursorShape: Qt.SizeAllCursor
+        MoveCursor {}
         onPositionChanged: (e) => {
             const d = panel.latched
             if (!d)
@@ -1794,6 +1795,7 @@ Rectangle {
                 hoverEnabled: true
                 preventStealing: true
                 cursorShape: Qt.SizeAllCursor
+                MoveCursor {}
                 property point start
                 property point startValue
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
