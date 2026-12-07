@@ -16,9 +16,16 @@
 //    cancel() when the request goes away first, never both;
 //  - the job never touches the response directly: it reaches it through a
 //    shared state whose pointer the destructor clears under the same lock
-//    the job holds while emitting, so a deleted response is never used.
-// Emitting from the worker thread is what Qt's own AsyncImageResponse example
-// does: the reader's connection is queued.
+//    the job holds while posting, so a deleted response is never used;
+//  - finished() is emitted on the response's own (reader) thread, never on
+//    the worker. QQuickPixmapReader connects to finished() and then checks
+//    whether the response already finished; a job emitting from the worker
+//    between those two steps (a quick one: a cached thumbnail while the
+//    timeline scrolls during playback) had its finish delivered twice, and
+//    the second delivery called deleteLater() on a deleted response
+//    (SIGSEGV in QQuickPixmapReader::asyncResponseFinished). Posted to the
+//    reader thread, the finish can only arrive after the reader has wired
+//    the response up, and is dropped if the response is gone by then.
 class AsyncImageResponse : public QQuickImageResponse {
 public:
     ~AsyncImageResponse() override
@@ -57,7 +64,8 @@ protected:
                 return;
             state->done = true;
             state->image = std::move(image);
-            emit state->response->finished();
+            AsyncImageResponse *response = state->response;
+            QMetaObject::invokeMethod(response, [response] { emit response->finished(); }, Qt::QueuedConnection);
         }, priority);
     }
 
