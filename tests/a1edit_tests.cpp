@@ -42,6 +42,7 @@
 #include "audiotap.h"
 #include "audiofx.h"
 #include "audiorack.h"
+#include <sys/resource.h>
 #include "audioprocess.h"
 #include "audiopresets.h"
 #include <array>
@@ -6510,6 +6511,145 @@ private slots:
             };
             QVERIFY(side(9600, 1) > side(9600, 0) * 100); // first half of the square: right
             QVERIFY(side(33600, 0) > side(33600, 1) * 100);
+        }
+    }
+
+    void audioProcessingStreamsInBlocks()
+    {
+        namespace ap = audioprocess;
+        const int rate = 48000;
+        // A sound with a tone, noise, an offset and silent gaps, the same
+        // samples whether made whole or a block at a time.
+        auto sampleAt = [](int64_t i, int c) {
+            if ((i / 48000) % 7 == 3)
+                return 0.0f; // a second of silence every seven
+            uint32_t h = uint32_t(i * 2 + c) * 2654435761u;
+            h ^= h >> 15;
+            return float(0.4 * std::sin(i * 0.0575 + c) + 0.05 * (double(h & 0xffff) / 65535.0 - 0.5) + 0.03 * (c ? -1 : 1));
+        };
+        auto fill = [&](float *out, int64_t at, int n) {
+            for (int i = 0; i < n; ++i)
+                for (int c = 0; c < 2; ++c)
+                    out[size_t(i) * 2 + size_t(c)] = sampleAt(at + i, c);
+        };
+        // Short: the block code against the one-pass code it replaced,
+        // with blocks of an odd size so the edges fall anywhere.
+        {
+            const int64_t n = int64_t(rate) * 30 + 123;
+            ap::Buffer whole(size_t(n) * 2);
+            fill(whole.data(), 0, int(n));
+            // Normalize with the offset taken out, as it was done before.
+            ap::Buffer old = whole;
+            for (int c = 0; c < 2; ++c) {
+                double sum = 0;
+                for (int64_t i = 0; i < n; ++i)
+                    sum += old[size_t(i) * 2 + size_t(c)];
+                const float mean = float(sum / double(n));
+                for (int64_t i = 0; i < n; ++i)
+                    old[size_t(i) * 2 + size_t(c)] -= mean;
+            }
+            float peak = 0;
+            for (float v : old)
+                peak = std::max(peak, std::abs(v));
+            const float g = float(dsp::dbToGain(-1.0) / peak);
+            for (float &v : old)
+                v *= g;
+            ap::Buffer now = whole;
+            ap::normalize(now, -1, true, false);
+            QVERIFY(now == old); // bit for bit
+            // The same through odd blocks.
+            ap::BlockProcess p = ap::BlockProcess::normalize(-1, true, false);
+            ap::Buffer odd = whole;
+            for (int64_t at = 0; at < n; at += 777)
+                p.analyse(odd.data() + at * 2, int(std::min<int64_t>(777, n - at)));
+            QVERIFY(p.prepare(n));
+            for (int64_t at = 0; at < n; at += 1001)
+                p.apply(odd.data() + at * 2, int(std::min<int64_t>(1001, n - at)));
+            QVERIFY(odd == old);
+            // Loudness and the statistics: blocks against one meter run.
+            dsp::LoudnessMeter one;
+            one.setup(rate);
+            one.run(whole.data(), int(n));
+            ap::StatsMeter meter(rate);
+            ap::SilenceFinder finder(rate, -40, 0.5);
+            ap::CentroidMeter centroid(rate);
+            ap::TempoMeter tempo(rate);
+            for (int64_t at = 0; at < n; at += 777) {
+                const int k = int(std::min<int64_t>(777, n - at));
+                meter.add(whole.data() + at * 2, k);
+                finder.add(whole.data() + at * 2, k);
+                centroid.add(whole.data() + at * 2, k);
+                tempo.add(whole.data() + at * 2, k);
+            }
+            const ap::Stats st = meter.result(), all = ap::stats(whole, rate);
+            QCOMPARE(st.lufs, one.integrated());
+            QCOMPARE(st.truePeakDb, one.truePeakDb());
+            QCOMPARE(st.peakDb, all.peakDb);
+            QCOMPARE(st.rmsDb, all.rmsDb);
+            QCOMPARE(st.clipped, all.clipped);
+            const QVector<ap::Span> gaps = finder.finish();
+            QCOMPARE(gaps, ap::findSilences(whole, rate, -40, 0.5));
+            QCOMPARE(gaps.size(), 4); // seconds 3, 10, 17, 24
+            QCOMPARE(gaps[0].from, int64_t(3 * rate));
+            QCOMPARE(gaps[0].to, int64_t(4 * rate));
+            QCOMPARE(centroid.result(), ap::spectralCentroid(whole, rate));
+            QCOMPARE(tempo.result(), ap::estimateBpm(whole, rate));
+            ap::Buffer loud = whole;
+            QVERIFY(ap::normalizeLoudness(loud, rate, -20, false));
+            ap::Buffer gained = whole;
+            const float lg = float(dsp::dbToGain(-20 - one.integrated()));
+            for (float &v : gained)
+                v *= lg;
+            QVERIFY(loud == gained);
+        }
+        // Long: 20 minutes (440 MB as one buffer) measured, normalized in
+        // two passes and written, while the process grows by far less than
+        // the sound: nothing holds more than a block.
+        {
+            auto maxRss = [] {
+                struct rusage u {};
+                getrusage(RUSAGE_SELF, &u);
+#ifdef Q_OS_MACOS
+                return int64_t(u.ru_maxrss); // bytes
+#else
+                return int64_t(u.ru_maxrss) * 1024;
+#endif
+            };
+            const int64_t n = int64_t(rate) * 60 * 20;
+            const int64_t rssBefore = maxRss();
+            std::vector<float> block(size_t(ap::BlockFrames) * 2);
+            ap::StatsMeter meter(rate);
+            ap::SilenceFinder finder(rate, -40, 0.5);
+            ap::BlockProcess p = ap::BlockProcess::normalize(-3, true, false);
+            for (int64_t at = 0; at < n; at += ap::BlockFrames) {
+                const int k = int(std::min<int64_t>(ap::BlockFrames, n - at));
+                fill(block.data(), at, k);
+                meter.add(block.data(), k);
+                finder.add(block.data(), k);
+                p.analyse(block.data(), k);
+            }
+            QVERIFY(p.prepare(n));
+            QTemporaryDir dir;
+            const QString path = dir.filePath("long.wav");
+            ap::WavWriter writer(path, rate, n);
+            float outPeak = 0;
+            for (int64_t at = 0; at < n; at += ap::BlockFrames) {
+                const int k = int(std::min<int64_t>(ap::BlockFrames, n - at));
+                fill(block.data(), at, k);
+                p.apply(block.data(), k);
+                for (int i = 0; i < k * 2; ++i)
+                    outPeak = std::max(outPeak, std::abs(block[size_t(i)]));
+                QVERIFY(writer.write(block.data(), k));
+            }
+            QVERIFY(writer.commit());
+            const int64_t grew = maxRss() - rssBefore;
+            QVERIFY(std::abs(20 * std::log10(outPeak) + 3) < 1e-4);
+            QCOMPARE(QFileInfo(path).size(), qint64(44 + n * 8));
+            const QVector<ap::Span> gaps = finder.finish();
+            QCOMPARE(gaps.size(), int(n / rate / 7)); // one every seven seconds
+            QVERIFY(meter.result().lufs > -20 && meter.result().lufs < -5);
+            qInfo("20 min streamed: max RSS grew %.1f MB (the whole sound is %.0f MB)", grew / 1048576.0, n * 8 / 1048576.0);
+            QVERIFY2(grew < 32 * 1048576, qPrintable(QString::number(grew)));
         }
     }
 
