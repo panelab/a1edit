@@ -1,5 +1,4 @@
 #include "mcpserver.h"
-#include <QElapsedTimer>
 #include <QUrl>
 
 #include "timeline.h"
@@ -11,6 +10,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSet>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -100,21 +100,40 @@ void McpServer::handle(const QJsonObject &message, const Send &send)
         send({{"jsonrpc", "2.0"}, {"id", message.value("id")}, {"result", QJsonObject()}});
         return;
     }
-    if (m_busy) {
-        m_waiting.append({message, send});
-        return;
-    }
-    m_busy = true;
-    dispatch(message, send);
-    while (!m_waiting.isEmpty()) {
-        const auto next = m_waiting.takeFirst();
-        dispatch(next.first, next.second);
-    }
-    m_busy = false;
+    m_waiting.append({message, send});
+    pump();
 }
 
-void McpServer::dispatch(const QJsonObject &message, const Send &send)
+void McpServer::pump()
 {
+    // A loop, not recursion: requests that finish at once are answered in
+    // turn here; one that waits picks the queue up again when it's done.
+    if (m_pumping)
+        return;
+    m_pumping = true;
+    while (!m_busy && !m_waiting.isEmpty()) {
+        const auto next = m_waiting.takeFirst();
+        m_busy = true;
+        QPointer<McpServer> self(this);
+        dispatch(next.first, next.second, [self] {
+            if (!self)
+                return;
+            self->m_busy = false;
+            self->pump();
+        });
+        if (!self)
+            return;
+    }
+    m_pumping = false;
+}
+
+void McpServer::dispatch(const QJsonObject &message, const Send &send, const std::function<void()> &done)
+{
+    bool later = false; // a tool call answers (and calls done) itself
+    const auto finish = qScopeGuard([&] {
+        if (!later)
+            done();
+    });
     const QJsonValue id = message.value("id");
     const bool request = message.contains("id") && message.contains("method");
     const QString method = message.value("method").toString();
@@ -152,13 +171,16 @@ void McpServer::dispatch(const QJsonObject &message, const Send &send)
         return;
     }
     if (method == "tools/call") {
-        const QJsonObject result = callTool(params, id, send);
-        if (result.contains("error") && result.value("error").isObject()) {
-            if (request)
-                send({{"jsonrpc", "2.0"}, {"id", id}, {"error", result.value("error")}});
-            return;
-        }
-        reply(result);
+        later = true;
+        callTool(params, id, send, [request, id, send, done](const QJsonObject &result) {
+            if (request) {
+                if (result.contains("error") && result.value("error").isObject())
+                    send({{"jsonrpc", "2.0"}, {"id", id}, {"error", result.value("error")}});
+                else
+                    send({{"jsonrpc", "2.0"}, {"id", id}, {"result", result}});
+            }
+            done();
+        });
         return;
     }
     if (method == "logging/setLevel") {
@@ -174,75 +196,77 @@ void McpServer::dispatch(const QJsonObject &message, const Send &send)
         send(error(id, -32601, "method not found: " + method));
 }
 
-QJsonObject McpServer::callTool(const QJsonObject &params, const QJsonValue &id, const Send &send)
+void McpServer::callTool(const QJsonObject &params, const QJsonValue &id, const Send &send,
+                         const std::function<void(const QJsonObject &result)> &done)
 {
     const QString name = params.value("name").toString();
     agent::Command storage;
     const agent::Command *command = agent::Registry::instance().findFor(*m_context, name, &storage);
     if (!command)
-        return {{"error", QJsonObject{{"code", -32602}, {"message", "unknown tool: " + name}}}};
+        return done({{"error", QJsonObject{{"code", -32602}, {"message", "unknown tool: " + name}}}});
     const QJsonObject meta = params.value("_meta").toObject();
     const QJsonValue token = meta.value("progressToken");
     const QString key = idKey(id);
     // Cancelled while it waited its turn: not run at all (the cancel was
     // erased here before, and the call went ahead).
     if (m_cancelled.take(key))
-        return {{"error", QJsonObject{{"code", -32800}, {"message", "request cancelled"}}}};
-    double lastSent = -1;
-    QElapsedTimer sincePump;
-    auto progress = [&](double value, const QString &text) {
-        // A cancel may be waiting: events are let through at most ten times
-        // a second (every frame of a long render re-entered the loop).
-        if (!sincePump.isValid() || sincePump.elapsed() >= 100) {
-            sincePump.restart();
-            QCoreApplication::processEvents();
-        }
-        if (!token.isUndefined() && !token.isNull() && std::abs(value - lastSent) >= 0.01) {
-            lastSent = value;
+        return done({{"error", QJsonObject{{"code", -32800}, {"message", "request cancelled"}}}});
+    QPointer<McpServer> self(this);
+    // Called from the command's progress ticks while it runs; a cancel
+    // arrives through handle() meanwhile (the event loop is never blocked).
+    auto lastSent = std::make_shared<double>(-1);
+    auto progress = [self, token, key, send, lastSent](double value, const QString &text) {
+        if (!token.isUndefined() && !token.isNull() && std::abs(value - *lastSent) >= 0.01) {
+            *lastSent = value;
             QJsonObject p{{"progressToken", token}, {"progress", std::round(value * 1000) / 10}, {"total", 100}};
             if (!text.isEmpty())
                 p.insert("message", text);
             send({{"jsonrpc", "2.0"}, {"method", "notifications/progress"}, {"params", p}});
         }
-        return !m_cancelled.value(key);
+        return self && !self->m_cancelled.value(key);
     };
     agent::Options options;
     options.undoLabel = meta.value("a1edit/undoLabel").toString();
-    const agent::Outcome o = agent::Registry::instance().call(*m_context, name, params.value("arguments").toObject(), options, progress);
-    m_cancelled.remove(key);
-    QJsonObject payload;
-    QJsonArray content;
     const bool edits = command->flags & (agent::Edits | agent::Destructive);
-    if (o.ok) {
-        payload.insert("result", o.value);
-        if (edits) {
-            payload.insert("changed", o.changed);
-            const bool dry = params.value("arguments").toObject().value("dryRun").toBool();
-            if (dry)
-                payload.insert("dryRun", true);
-            QJsonArray diff = o.diff;
-            if (diff.size() > 200) {
-                payload.insert("diffTruncated", int(diff.size()));
-                while (diff.size() > 200)
-                    diff.removeLast();
+    const bool dry = params.value("arguments").toObject().value("dryRun").toBool();
+    agent::Registry::instance().callAsync(*m_context, name, params.value("arguments").toObject(), options, progress,
+                                          [self, key, name, edits, dry, done](const agent::Outcome &o) {
+        if (!self)
+            return;
+        McpServer *server = self.data();
+        server->m_cancelled.remove(key);
+        QJsonObject payload;
+        QJsonArray content;
+        if (o.ok) {
+            payload.insert("result", o.value);
+            if (edits) {
+                payload.insert("changed", o.changed);
+                if (dry)
+                    payload.insert("dryRun", true);
+                QJsonArray diff = o.diff;
+                if (diff.size() > 200) {
+                    payload.insert("diffTruncated", int(diff.size()));
+                    while (diff.size() > 200)
+                        diff.removeLast();
+                }
+                payload.insert("diff", diff);
+                if (o.changed && !dry && server->m_context->timeline)
+                    payload.insert("undo", server->m_context->timeline->undoStack()->undoText());
             }
-            payload.insert("diff", diff);
-            if (o.changed && !dry && m_context->timeline)
-                payload.insert("undo", m_context->timeline->undoStack()->undoText());
+            content.append(QJsonObject{{"type", "text"}, {"text", QString::fromUtf8(compact(payload))}});
+            for (const QJsonValue v : o.content)
+                content.append(v);
+            if (o.changed && server->afterEdit)
+                server->afterEdit();
+        } else {
+            content.append(QJsonObject{{"type", "text"}, {"text", o.error}});
         }
-        content.append(QJsonObject{{"type", "text"}, {"text", QString::fromUtf8(compact(payload))}});
-        for (const QJsonValue v : o.content)
-            content.append(v);
-        if (o.changed && afterEdit)
-            afterEdit();
-    } else {
-        content.append(QJsonObject{{"type", "text"}, {"text", o.error}});
-    }
-    emit toolCalled(name, o.ok, m_context->timeline ? m_context->timeline->undoStack()->undoText() : QString());
-    QJsonObject result{{"content", content}, {"isError", !o.ok}};
-    if (o.ok)
-        result.insert("structuredContent", payload);
-    return result;
+        emit server->toolCalled(name, o.ok, server->m_context->timeline ? server->m_context->timeline->undoStack()->undoText() : QString());
+        QJsonObject result{{"content", content}, {"isError", !o.ok}};
+        if (o.ok)
+            result.insert("structuredContent", payload);
+        done(result);
+    });
 }
 
 namespace mcp {

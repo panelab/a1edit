@@ -10,6 +10,7 @@
 #include <QRegularExpression>
 #include <QMetaType>
 #include <QMutex>
+#include <QPointer>
 #include <QSet>
 #include <QUndoStack>
 #include <QUrl>
@@ -434,78 +435,213 @@ QJsonArray diff(const QJsonValue &before, const QJsonValue &after, const QString
     return out;
 }
 
+QJsonValue Call::await(const std::function<void(const Wake &)> &start, const std::function<void()> &block, const Then &then)
+{
+    if (synchronous) {
+        if (block)
+            block();
+        return then(*this);
+    }
+    auto p = std::make_shared<Pending>();
+    p->then = then;
+    std::weak_ptr<Pending> weak = p;
+    start([weak] {
+        const auto s = weak.lock();
+        if (!s || s->woken)
+            return;
+        s->woken = true;
+        if (s->resume)
+            s->resume();
+    });
+    // Over before start returned: no wait at all.
+    if (p->woken)
+        return then(*this);
+    pending = p;
+    return {};
+}
+
+namespace {
+
+// One call in flight: kept alive by its pending wake while a command waits.
+struct Running {
+    Running(Context &c, const Command &cmd, const QJsonObject &args) : command(cmd), call{c, args} {}
+    Command command;
+    Call call;
+    Options options;
+    Registry::Done done;
+    QPointer<QUndoStack> stack;
+    StateSnapshot before;
+    bool edits = false;
+    bool grouped = false;
+    bool resumed = false;
+    int stepBefore = 0;
+    QString label;
+    std::shared_ptr<Call::Pending> waiting; // held while the command waits
+};
+
+// The step closed just now: an empty one (or one asked to go) leaves no
+// trace: marked obsolete, undo takes it back and drops it from the stack.
+void dropStep(QUndoStack *stack, int stepBefore, bool drop)
+{
+    if (stack->index() != stepBefore + 1)
+        return;
+    auto *macro = const_cast<QUndoCommand *>(stack->command(stack->index() - 1));
+    if (!macro || !(drop || macro->childCount() == 0))
+        return;
+    // QUndoStack skips undo() on a command already obsolete and only
+    // deletes it, so it is undone by hand first.
+    macro->undo();
+    macro->setObsolete(true);
+    stack->undo();
+}
+
+void openStep(Running &r)
+{
+    if (!r.grouped || !r.stack)
+        return;
+    r.stepBefore = r.stack->index();
+    r.stack->beginMacro(r.label);
+}
+
+void finishRun(const std::shared_ptr<Running> &r, const QJsonValue &value)
+{
+    Outcome outcome;
+    Context &context = r->call.context;
+    if (r->grouped && r->stack) {
+        r->stack->endMacro();
+        outcome.diff = snapshotDiff(r->before, takeSnapshot(context));
+        outcome.changed = !outcome.diff.isEmpty();
+        // An empty step, a failure or a dry run leaves no trace; so does an
+        // empty step reopened after a wait.
+        const bool drop = r->call.dryRun || !outcome.changed || !r->call.error.isEmpty();
+        if (drop || r->resumed)
+            dropStep(r->stack, r->stepBefore, drop);
+    } else if (r->edits) {
+        outcome.diff = snapshotDiff(r->before, takeSnapshot(context));
+        outcome.changed = !outcome.diff.isEmpty();
+    }
+    if (!r->call.error.isEmpty()) {
+        outcome.error = r->call.error;
+    } else {
+        outcome.ok = true;
+        outcome.value = value;
+        outcome.content = r->call.content;
+    }
+    const Registry::Done done = r->done;
+    done(outcome);
+}
+
+void step(const std::shared_ptr<Running> &r, const Then &then)
+{
+    QJsonValue value;
+    try {
+        value = then(r->call);
+    } catch (const std::exception &e) {
+        r->call.error = QString::fromLocal8Bit(e.what());
+    }
+    if (!r->call.pending) {
+        finishRun(r, value);
+        return;
+    }
+    // The command waits. Its step closes meanwhile (dropped if still
+    // empty), so nothing I do in the window lands inside the agent's undo
+    // step, and reopens when it wakes.
+    r->waiting = std::move(r->call.pending);
+    r->call.pending.reset();
+    if (r->grouped && r->stack) {
+        r->stack->endMacro();
+        dropStep(r->stack, r->stepBefore, false);
+    }
+    const Then next = r->waiting->then;
+    // The pending wake holds the call alive; the call holds the pending.
+    auto keep = r; // released once woken
+    r->waiting->resume = [next, keep]() mutable {
+        const auto self = keep;
+        const Then then = next;
+        keep.reset();
+        if (!self)
+            return;
+        self->resumed = true;
+        openStep(*self);
+        step(self, then);
+    };
+}
+
+void begin(const std::shared_ptr<Running> &r)
+{
+    r->call.synchronous = r->options.synchronous;
+    Context &context = r->call.context;
+    r->stack = context.timeline ? context.timeline->undoStack() : nullptr;
+    if (r->edits)
+        r->before = takeSnapshot(context);
+    // Everything one request changes is one named step in Edit > Undo.
+    r->grouped = r->edits && r->stack;
+    r->label = r->options.undoLabel.isEmpty() ? QStringLiteral("Agent: %1").arg(r->command.title) : r->options.undoLabel;
+    openStep(*r);
+    const Run run = r->command.run;
+    step(r, [run](Call &call) { return run(call); });
+}
+
+} // namespace
+
 Outcome Registry::call(Context &context, const QString &idOrName, const QJsonObject &rawArgs, const Options &options,
                        const std::function<bool(double, const QString &)> &progress) const
+{
+    Options sync = options;
+    sync.synchronous = true;
+    Outcome out;
+    callAsync(context, idOrName, rawArgs, sync, progress, [&out](const Outcome &o) { out = o; });
+    return out;
+}
+
+void Registry::callAsync(Context &context, const QString &idOrName, const QJsonObject &rawArgs, const Options &options,
+                         const std::function<bool(double, const QString &)> &progress, const Done &done) const
 {
     Outcome outcome;
     Command storage;
     const Command *command = findFor(context, idOrName, &storage);
     if (!command) {
         outcome.error = QStringLiteral("no command named \"%1\"").arg(idOrName);
-        return outcome;
+        return done(outcome);
     }
     QJsonObject args = rawArgs;
     const bool dryRun = options.dryRun || args.take("dryRun").toBool();
     const bool confirmed = args.take("confirm").toBool();
     if (!validate(*command, &args, &outcome.error))
-        return outcome;
+        return done(outcome);
     const bool edits = command->flags & (Edits | Destructive);
     if (edits && context.readOnly) {
         outcome.error = QStringLiteral("read-only mode: \"%1\" would change the project").arg(toolName(command->id));
-        return outcome;
+        return done(outcome);
     }
+    auto r = std::make_shared<Running>(context, *command, args);
+    r->options = options;
+    r->done = done;
+    r->edits = edits;
+    r->call.progress = progress ? progress : [](double, const QString &) { return true; };
+    r->call.dryRun = dryRun;
     if ((command->flags & Destructive) && !dryRun) {
         const QString question = QStringLiteral("An agent wants to run \"%1\".").arg(command->title);
+        if (!options.synchronous && context.ask) {
+            // Asked in the app without waiting: the call goes on (or is
+            // declined) when I answer.
+            context.ask(question, [r](bool yes) {
+                if (yes)
+                    return begin(r);
+                Outcome declined;
+                declined.error = QStringLiteral("declined in the app");
+                r->done(declined);
+            });
+            return;
+        }
         const bool ok = context.confirm ? context.confirm(question) : confirmed;
         if (!ok) {
             outcome.error = context.confirm ? QStringLiteral("declined in the app")
                                              : QStringLiteral("destructive: call again with \"confirm\": true");
-            return outcome;
+            return done(outcome);
         }
     }
-
-    Call call{context, args, progress ? progress : [](double, const QString &) { return true; }};
-    call.dryRun = dryRun;
-    QUndoStack *stack = context.timeline ? context.timeline->undoStack() : nullptr;
-    const StateSnapshot before = edits ? takeSnapshot(context) : StateSnapshot();
-    // Everything one request changes is one named step in Edit > Undo.
-    const bool grouped = edits && stack;
-    const int stepBefore = stack ? stack->index() : 0;
-    if (grouped)
-        stack->beginMacro(options.undoLabel.isEmpty() ? QStringLiteral("Agent: %1").arg(command->title) : options.undoLabel);
-    QJsonValue value;
-    try {
-        value = command->run(call);
-    } catch (const std::exception &e) {
-        call.error = QString::fromLocal8Bit(e.what());
-    }
-    if (grouped) {
-        stack->endMacro();
-        outcome.diff = snapshotDiff(before, takeSnapshot(context));
-        outcome.changed = !outcome.diff.isEmpty();
-        // An empty step, a failure or a dry run leaves no trace: marked
-        // obsolete, undo takes the step back and drops it from the stack.
-        if (stack->index() == stepBefore + 1 && (dryRun || !outcome.changed || !call.error.isEmpty())) {
-            if (auto *macro = const_cast<QUndoCommand *>(stack->command(stack->index() - 1))) {
-                // QUndoStack skips undo() on a command already obsolete and
-                // only deletes it, so it is undone by hand first.
-                macro->undo();
-                macro->setObsolete(true);
-                stack->undo();
-            }
-        }
-    } else if (edits) {
-        outcome.diff = snapshotDiff(before, takeSnapshot(context));
-        outcome.changed = !outcome.diff.isEmpty();
-    }
-    if (!call.error.isEmpty()) {
-        outcome.error = call.error;
-        return outcome;
-    }
-    outcome.ok = true;
-    outcome.value = value;
-    outcome.content = call.content;
-    return outcome;
+    begin(r);
 }
 
 // ---- Reflection ------------------------------------------------------------------
