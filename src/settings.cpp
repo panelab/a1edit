@@ -837,16 +837,34 @@ int Settings::prune(const QString &directory, const QString &mode, int maxDays, 
     return removed;
 }
 
+void Settings::watchAudioDevices() const
+{
+    // The lists are kept until the system says its devices changed
+    // (Preferences bound them, enumerating CoreAudio/Pulse on every read).
+    if (m_devices)
+        return;
+    m_devices = new QMediaDevices(const_cast<Settings *>(this));
+    connect(m_devices, &QMediaDevices::audioOutputsChanged, this, [this] { m_outputsList.clear(); ++const_cast<Settings *>(this)->m_audioDevicesRevision; emit const_cast<Settings *>(this)->audioDevicesChanged(); });
+    connect(m_devices, &QMediaDevices::audioInputsChanged, this, [this] { m_inputsList.clear(); ++const_cast<Settings *>(this)->m_audioDevicesRevision; emit const_cast<Settings *>(this)->audioDevicesChanged(); });
+}
+
 QVariantList Settings::audioOutputs() const
 {
+    watchAudioDevices();
+    if (!m_outputsList.isEmpty())
+        return m_outputsList;
     QVariantList list{QVariantMap{{"id", ""}, {"name", tr("System Default")}}};
     for (const QAudioDevice &device : QMediaDevices::audioOutputs())
         list.append(QVariantMap{{"id", QString::fromUtf8(device.id())}, {"name", device.description()}});
+    m_outputsList = list;
     return list;
 }
 
 QVariantList Settings::audioInputs() const
 {
+    watchAudioDevices();
+    if (!m_inputsList.isEmpty())
+        return m_inputsList;
     QVariantList list{QVariantMap{{"id", ""}, {"name", tr("System Default")}}};
     for (const QAudioDevice &device : QMediaDevices::audioInputs())
         list.append(QVariantMap{{"id", QString::fromUtf8(device.id())}, {"name", device.description()},
@@ -854,6 +872,7 @@ QVariantList Settings::audioInputs() const
     // System Default: the default device's channels.
     list[0] = QVariantMap{{"id", ""}, {"name", tr("System Default")},
                           {"channels", qMax(1, QMediaDevices::defaultAudioInput().maximumChannelCount())}};
+    m_inputsList = list;
     return list;
 }
 
@@ -1106,6 +1125,27 @@ QString Settings::findProgram(const QStringList &names)
 }
 
 qint64 Settings::gpuMemoryMb(const QString &drmRoot, bool askNvidia)
+{
+    // The machine's answer (default arguments) is worked out once and kept:
+    // checkCompatibility() asks first, on the pool, at start, so About's
+    // system summary doesn't run nvidia-smi on the GUI thread.
+    const bool machine = drmRoot == QLatin1String("/sys/class/drm") && askNvidia;
+    static QMutex knownMutex;
+    static qint64 known = -2;
+    if (machine) {
+        QMutexLocker lock(&knownMutex);
+        if (known != -2)
+            return known;
+    }
+    const qint64 found = gpuMemoryMbNow(drmRoot, askNvidia);
+    if (machine) {
+        QMutexLocker lock(&knownMutex);
+        known = found;
+    }
+    return found;
+}
+
+qint64 Settings::gpuMemoryMbNow(const QString &drmRoot, bool askNvidia)
 {
     qint64 best = -1;
 #if defined(Q_OS_LINUX)

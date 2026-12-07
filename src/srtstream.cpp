@@ -180,6 +180,8 @@ SrtStream::SrtStream(QObject *parent)
 SrtStream::~SrtStream()
 {
     stop();
+    if (m_ffmpeg.state() != QProcess::NotRunning)
+        m_ffmpeg.waitForFinished(300);
 }
 
 QString SrtStream::url(const Settings &s, QString *error)
@@ -347,6 +349,8 @@ bool SrtStream::startWithFrames(QSize sequence, double fps, const Settings &s)
     }
     ring().clear();
     ring().on = m_audio && !m_fifo.isEmpty();
+    if (m_ffmpeg.state() != QProcess::NotRunning)
+        m_ffmpeg.waitForFinished(1000); // the last stream's kill, landing
     m_ffmpeg.start("ffmpeg", arguments(s, m_size, m_fps, m_videoFifo, m_fifo));
     if (!m_ffmpeg.waitForStarted(5000)) {
         setState("error", tr("ffmpeg didn't start."));
@@ -389,9 +393,10 @@ void SrtStream::stop()
     ring().on = false;
     stopThreads();
     if (m_ffmpeg.state() != QProcess::NotRunning) {
+        // Killed without waiting on the GUI thread (up to 2 s before); the
+        // finished handler sees the stop. A start right after waits for it.
         m_ffmpeg.closeWriteChannel();
         m_ffmpeg.kill();
-        m_ffmpeg.waitForFinished(2000);
     }
     for (QString *fifo : {&m_fifo, &m_videoFifo})
         if (!fifo->isEmpty()) {

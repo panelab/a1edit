@@ -532,7 +532,7 @@ PDialog {
                         PComboBox {
                             objectName: "inputChoice"
                             Layout.preferredWidth: 340
-                            readonly property var inputs: dialog.visible && hardware.visible ? prefs.audioInputs() : []
+                            readonly property var inputs: dialog.visible && hardware.visible ? (prefs.audioDevicesRevision, prefs.audioInputs()) : []
                             model: inputs.map(o => o.name)
                             currentIndex: Math.max(0, inputs.findIndex(o => o.id === prefs.audioInputDevice))
                             onActivated: (index) => prefs.set("audioInputDevice", inputs[index].id)
@@ -543,7 +543,7 @@ PDialog {
                         PComboBox {
                             objectName: "outputChoice"
                             Layout.preferredWidth: 340
-                            readonly property var outputs: !(dialog.visible && hardware.visible) ? [] : hardware.nativeClass ? program.audioDevices(hardware.deviceClass) : prefs.audioOutputs()
+                            readonly property var outputs: !(dialog.visible && hardware.visible) ? [] : hardware.nativeClass ? program.audioDevices(hardware.deviceClass) : (prefs.audioDevicesRevision, prefs.audioOutputs())
                             model: outputs.map(o => o.name)
                             currentIndex: Math.max(0, outputs.findIndex(o => o.id === prefs.audioDevice))
                             onActivated: (index) => prefs.set("audioDevice", outputs[index].id)

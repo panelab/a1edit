@@ -22137,6 +22137,7 @@ private slots:
         QStringList ran;
         connect(&keymap, &Keymap::mouseShortcut, this, [&](const QString &id, const QString &) { ran << id; });
         QWindow window;
+        window.installEventFilter(&keymap); // main puts it on each window (WindowFilters)
         auto press = [&](Qt::MouseButton button, Qt::KeyboardModifiers mods) {
             QMouseEvent event(QEvent::MouseButtonPress, QPointF(5, 5), QPointF(5, 5), QPointF(5, 5), button, button, mods);
             return QCoreApplication::sendEvent(&window, &event) && event.isAccepted();

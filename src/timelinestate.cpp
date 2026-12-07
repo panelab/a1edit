@@ -1703,6 +1703,7 @@ bool TimelineState::slide(int id, qint64 delta)
 bool TimelineState::rateStretch(int id, bool head, qint64 delta)
 {
     const QList<int> group = withLinked({id});
+    const QSet<int> inGroup(group.cbegin(), group.cend()); // looked up per clip below
     if (group.isEmpty() || delta == 0)
         return false;
     for (const int member : group) {
@@ -1723,7 +1724,7 @@ bool TimelineState::rateStretch(int id, bool head, qint64 delta)
             return false;
         // Neighbors stay put: the stretched clip can't run into them.
         for (const Clip &other : clips)
-            if (other.track == clip.track && !group.contains(other.id)) {
+            if (other.track == clip.track && !inGroup.contains(other.id)) {
                 if (!head && other.start >= clip.end() && clip.start + length > other.start)
                     return false;
                 if (head && other.end() <= clip.start && clip.end() - length < other.end())

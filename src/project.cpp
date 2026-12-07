@@ -85,6 +85,7 @@ Project::Project(MediaPool *pool, Timeline *timeline, const QString &stateDirect
         if (!newest.isValid() || file.lastModified() > newest) {
             newest = file.lastModified();
             m_recoveryFile = file.absoluteFilePath();
+            m_recoveryModified = newest;
         }
     }
     m_autosaveFile = directory.filePath(QString(locked ? "autosave-%1.a1edit" : "unlocked-session-%1.a1edit").arg(pid));
@@ -111,7 +112,12 @@ void Project::runInBackground(std::function<void()> work)
 
 QString Project::title() const
 {
-    return m_path.isEmpty() ? tr("Untitled") : QFileInfo(m_path).completeBaseName();
+    // Worked out once per path (the window title binds it).
+    if (m_titleFor != m_path || m_title.isEmpty()) {
+        m_titleFor = m_path;
+        m_title = m_path.isEmpty() ? tr("Untitled") : QFileInfo(m_path).completeBaseName();
+    }
+    return m_title;
 }
 
 bool Project::dirty() const
@@ -121,9 +127,10 @@ bool Project::dirty() const
 
 QString Project::recoveryTime() const
 {
+    // The time found when the recovery file was picked: no stat per read.
     if (m_recoveryFile.isEmpty())
         return {};
-    return QLocale().toString(QFileInfo(m_recoveryFile).lastModified(), QLocale::ShortFormat);
+    return QLocale().toString(m_recoveryModified, QLocale::ShortFormat);
 }
 
 bool Project::isProjectFile(const QString &path)
@@ -801,20 +808,21 @@ int Project::importProject(const QString &path, int bin, bool folder, bool dupli
     int count = 0;
     const int root = folder ? m_pool->newBin(QFileInfo(path).completeBaseName(), bin) : bin;
     // The project's bins, rebuilt under the root (parents before children).
+    // One pass down the tree from the top (a repeated scan of what was left
+    // was quadratic); a bin whose parent isn't there isn't made, as before.
     QHash<int, int> bins;
-    QList<QJsonObject> pending;
+    QHash<int, QList<QJsonObject>> children;
     for (const QJsonValue value : doc.organization.value("bins").toArray())
-        pending.append(value.toObject());
-    for (int guard = 0; !pending.isEmpty() && guard <= pending.size() + 1; ++guard) {
-        for (int i = 0; i < pending.size();) {
-            const QJsonObject b = pending[i];
-            const int parent = b.value("parent").toInt();
-            if (parent && !bins.contains(parent)) {
-                ++i;
-                continue;
-            }
-            bins.insert(b.value("id").toInt(), m_pool->newBin(b.value("name").toString(), parent ? bins.value(parent) : root));
-            pending.removeAt(i);
+        children[value.toObject().value("parent").toInt()].append(value.toObject());
+    QList<int> parents{0};
+    for (int at = 0; at < parents.size(); ++at) {
+        const int parent = parents[at];
+        for (const QJsonObject &b : children.value(parent)) {
+            const int id = b.value("id").toInt();
+            if (bins.contains(id) || id == 0)
+                continue; // a repeated id or a cycle
+            bins.insert(id, m_pool->newBin(b.value("name").toString(), parent ? bins.value(parent) : root));
+            parents.append(id);
         }
     }
     const QJsonObject placement = doc.organization.value("placement").toObject();
