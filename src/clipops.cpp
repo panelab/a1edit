@@ -278,9 +278,9 @@ int ClipOps::correctDrift(const QVariantList &ids)
                     if (const Clip *clip = state.find(it.key()))
                         state.setSpeed({it.key()}, it.value(), clip->reverse, false);
         });
-        synchronize(ids, "audio");
         emit message(tr("Corrected the drift of %n clip(s).", "", int(result.speeds.size())));
         emit finished(tr("Correct Drift"));
+        synchronizeLater(ids, "audio"); // lined up by sound, measured on a worker too
     });
     watcher->setFuture(QtConcurrent::run([jobs, refPath = refSound->path, refStart = clipStartUs(now, *refSound)] {
         Result result;
@@ -307,6 +307,97 @@ int ClipOps::correctDrift(const QVariantList &ids)
 }
 
 bool ClipOps::synchronize(const QVariantList &ids, const QString &mode, const QVariantMap &timecodes)
+{
+    return synchronizeWith(ids, mode, timecodes, nullptr);
+}
+
+bool ClipOps::synchronizeLater(const QVariantList &ids, const QString &mode, const QVariantMap &timecodes)
+{
+    if (mode != "audio") {
+        const bool ok = synchronize(ids, mode, timecodes);
+        emit synchronized(ok);
+        return true;
+    }
+    if (m_measuring)
+        return false;
+    // The reference's sound and each clip's, as synchronize picks them.
+    const TimelineState &now = m_timeline->state();
+    QList<const Clip *> clips;
+    for (const int id : toIds(ids))
+        if (const Clip *clip = now.find(id))
+            clips.append(clip);
+    const Clip *reference = nullptr;
+    for (const Clip *clip : clips)
+        if (clip->video && clip->track == m_timeline->videoTarget())
+            reference = clip;
+    if (!reference)
+        for (const Clip *clip : clips)
+            if (!reference || now.displayRow(clip->track) < now.displayRow(reference->track))
+                reference = clip;
+    const Clip *refSound = reference;
+    if (reference && reference->video)
+        for (const Clip &c : now.clips)
+            if (reference->link && c.link == reference->link && !c.video)
+                refSound = &c;
+    struct Job { int id; QString path; qint64 start; };
+    QVector<Job> jobs;
+    if (refSound && !refSound->video && refSound->kind == "media")
+        for (const Clip *clip : clips)
+            if (clip != reference && !clip->video && clip->kind == "media")
+                jobs.append({clip->id, clip->path, clipStartUs(now, *clip)});
+    if (jobs.isEmpty()) {
+        // Nothing to measure: synchronize says why.
+        emit synchronized(synchronize(ids, mode, timecodes));
+        return true;
+    }
+    m_measuring = true;
+    m_task = tr("Synchronize");
+    m_progress = 0;
+    m_cancel = std::make_shared<std::atomic_bool>(false);
+    emit busyChanged();
+    emit progressChanged();
+    const int sequence = m_timeline->activeSequence();
+    auto cancel = m_cancel;
+    QPointer<ClipOps> self(this);
+    auto *watcher = new QFutureWatcher<QHash<int, int>>(this);
+    connect(watcher, &QFutureWatcher<QHash<int, int>>::finished, this, [this, watcher, ids, mode, timecodes, sequence, cancel] {
+        const QHash<int, int> lags = watcher->result();
+        watcher->deleteLater();
+        m_measuring = false;
+        m_task.clear();
+        m_progress = -1;
+        emit busyChanged();
+        emit progressChanged();
+        if (cancel->load()) {
+            emit synchronized(false);
+            return;
+        }
+        if (m_timeline->activeSequence() != sequence) {
+            emit message(tr("The sequence changed while measuring; open it and synchronize again."));
+            emit synchronized(false);
+            return;
+        }
+        emit synchronized(synchronizeWith(ids, mode, timecodes, &lags));
+        emit finished(tr("Synchronize"));
+    });
+    watcher->setFuture(QtConcurrent::run([self, jobs, cancel, refPath = refSound->path, refStart = clipStartUs(now, *refSound)] {
+        QHash<int, int> lags;
+        for (int i = 0; i < jobs.size() && !cancel->load(); ++i) {
+            lags.insert(jobs[i].id, audioLag(refPath, refStart, jobs[i].path, jobs[i].start));
+            const double progress = double(i + 1) / jobs.size();
+            QMetaObject::invokeMethod(qApp, [self, progress] {
+                if (self && self->m_measuring) {
+                    self->m_progress = progress;
+                    emit self->progressChanged();
+                }
+            }, Qt::QueuedConnection);
+        }
+        return lags;
+    }));
+    return true;
+}
+
+bool ClipOps::synchronizeWith(const QVariantList &ids, const QString &mode, const QVariantMap &timecodes, const QHash<int, int> *lags)
 {
     const TimelineState &now = m_timeline->state();
     QList<const Clip *> clips;
@@ -376,7 +467,10 @@ bool ClipOps::synchronize(const QVariantList &ids, const QString &mode, const QV
                 problem = tr("The reference clip has no sound to sync by.");
                 continue;
             }
-            const int lag = audioLag(refSound->path, clipStartUs(now, *refSound), clip->path, clipStartUs(now, *clip));
+            if (lags && !lags->contains(clip->id))
+                continue; // came into the selection after the measuring
+            const int lag = lags ? lags->value(clip->id)
+                                 : audioLag(refSound->path, clipStartUs(now, *refSound), clip->path, clipStartUs(now, *clip));
             moves.insert(clip->id, std::llround(double(refSound->start) - lag * fps / 100.0) - clip->start);
             continue;
         }

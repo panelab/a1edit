@@ -3460,6 +3460,30 @@ double loudestDb(const QString &path, qint64 first, qint64 count, const std::fun
 }
 }
 
+namespace {
+// The loudest sample of `count` samples (at 16 kHz) from `first` of the
+// file (count < 0: all of it), in dB; safe on any thread.
+double rangePeakDb(const QString &path, qint64 first, qint64 count)
+{
+    return loudestDb(path, first, count, [&]() -> float {
+        constexpr int rate = 16000;
+        AudioDecoder decoder(path, rate);
+        if (!decoder.isOpen())
+            return 0;
+        const qint64 n = count >= 0 ? count : qint64(MediaInfo::probe(path).durationUs * rate / 1000000);
+        std::vector<float> buffer(8192 * 2);
+        float peak = 0;
+        for (qint64 at = first; at < first + n; at += 8192) {
+            const int chunk = int(qMin<qint64>(8192, first + n - at));
+            decoder.read(at, chunk, buffer.data());
+            for (int i = 0; i < chunk * 2; ++i)
+                peak = qMax(peak, std::abs(buffer[i]));
+        }
+        return peak;
+    });
+}
+}
+
 double Timeline::peakDb(int id) const
 {
     // Normalize needs the loudest sample the clip plays: decode its range
@@ -3470,20 +3494,33 @@ double Timeline::peakDb(int id) const
     constexpr int rate = 16000;
     const qint64 first = qint64(m_state.framesToUs(clip->in) * rate / 1e6);
     const qint64 count = qint64(m_state.framesToUs(qint64(std::ceil(clip->duration * clip->speed))) * rate / 1e6);
-    return loudestDb(clip->path, first, count, [&]() -> float {
-    AudioDecoder decoder(clip->path, rate);
-    if (!decoder.isOpen())
-        return 0;
-    std::vector<float> buffer(8192 * 2);
-    float peak = 0;
-    for (qint64 at = first; at < first + count; at += 8192) {
-        const int n = int(qMin<qint64>(8192, first + count - at));
-        decoder.read(at, n, buffer.data());
-        for (int i = 0; i < n * 2; ++i)
-            peak = qMax(peak, std::abs(buffer[i]));
-    }
-    return peak;
+    return rangePeakDb(clip->path, first, count);
+}
+
+int Timeline::measurePeakLater(const QVariantList &ids, const QStringList &paths)
+{
+    // What to decode, worked out here; the decoding on a worker.
+    struct Job { QString path; qint64 first = 0, count = -1; double gain = 0; };
+    QVector<Job> jobs;
+    constexpr int rate = 16000;
+    for (const QString &path : paths)
+        jobs.append({path, 0, -1, masterAudioGain(path)});
+    for (const QVariant &value : ids)
+        if (const Clip *clip = m_state.find(value.toInt()); clip && !clip->video && clip->kind == "media")
+            jobs.append({clip->path, qint64(m_state.framesToUs(clip->in) * rate / 1e6),
+                         qint64(m_state.framesToUs(qint64(std::ceil(clip->duration * clip->speed))) * rate / 1e6), 0});
+    const int token = ++m_peakToken;
+    QPointer<Timeline> self(this);
+    backgroundPool()->start([self, jobs, token] {
+        double loudest = -96;
+        for (const Job &job : jobs)
+            loudest = std::max(loudest, rangePeakDb(job.path, job.first, job.count) + job.gain);
+        QMetaObject::invokeMethod(qApp, [self, token, loudest] {
+            if (self)
+                emit self->peakMeasured(token, loudest);
+        }, Qt::QueuedConnection);
     });
+    return token;
 }
 
 namespace {
@@ -3545,22 +3582,7 @@ double Timeline::masterAudioGain(const QString &path) const
 
 double Timeline::mediaPeakDb(const QString &path) const
 {
-    return loudestDb(path, 0, -1, [&]() -> float {
-    constexpr int rate = 16000;
-    AudioDecoder decoder(path, rate);
-    if (!decoder.isOpen())
-        return 0;
-    const qint64 count = qint64(MediaInfo::probe(path).durationUs * rate / 1000000);
-    std::vector<float> buffer(8192 * 2);
-    float peak = 0;
-    for (qint64 at = 0; at < count; at += 8192) {
-        const int n = int(qMin<qint64>(8192, count - at));
-        decoder.read(at, n, buffer.data());
-        for (int i = 0; i < n * 2; ++i)
-            peak = qMax(peak, std::abs(buffer[i]));
-    }
-    return peak;
-    });
+    return rangePeakDb(path, 0, -1);
 }
 
 bool Timeline::moveClips(const QVariantList &ids, qint64 frames, int rows)
@@ -4421,6 +4443,68 @@ QImage Timeline::builtInPreview(const QString &type, bool transition, double at,
     return Compositor::flatten(compositor.layers(state, qRound(at * 59), 0.25), size);
 }
 
+QImage Timeline::clipEffectPreview(SequenceSet set, const QString &type, bool transition, int clipId, qint64 frame, double at, QSize size)
+{
+    TimelineState &state = set.sequences[set.root];
+    const Clip *source = state.find(clipId);
+    if (!source || !source->video)
+        return {};
+    frame = qBound(source->start, frame, source->end() - 1);
+    Compositor compositor(RenderOptions{false});
+    if (transition) {
+        if (!transitions::find(type))
+            return {};
+        const QImage from = Compositor::flatten(compositor.layers(set, frame, double(size.width()) / qMax(1, state.width)), size);
+        return transitions::preview(type, {}, at, from, transitions::letterPicture("B", QColor(170, 70, 60), size));
+    }
+    const EffectDef *def = effects::find(type);
+    if (!def || !def->video || !state.addEffect(clipId, type))
+        return {};
+    return Compositor::flatten(compositor.layers(set, frame, double(size.width()) / qMax(1, state.width)), size);
+}
+
+namespace {
+// effectPreviewUrl's jobs, for the fxpreview provider's worker to render.
+QMutex previewJobsMutex;
+QHash<QString, std::function<QImage()>> previewJobs;
+QStringList previewJobOrder;
+}
+
+QString Timeline::effectPreviewUrl(const QString &type, bool transition, int clipId, qint64 frame, double at) const
+{
+    const Clip *source = m_state.find(clipId);
+    if (!source || !source->video)
+        return {};
+    at = qBound(0.0, at, 1.0);
+    const qint64 shown = qBound(source->start, frame, source->end() - 1);
+    // One job per (clip, frame, type, step, edit): the URL stays the same
+    // while nothing changes, so the image cache keeps it.
+    const QString token = QString::number(qHash(QStringLiteral("%1:%2:%3:%4@%5:%6:%7").arg(transition).arg(type).arg(qRound(at * 100))
+                                                    .arg(clipId).arg(shown).arg(m_revision).arg(m_active)), 16);
+    {
+        QMutexLocker lock(&previewJobsMutex);
+        if (!previewJobs.contains(token)) {
+            previewJobs.insert(token, [set = scene(), type, transition, clipId, shown, at] {
+                return clipEffectPreview(set, type, transition, clipId, shown, at, QSize(192, 108));
+            });
+            previewJobOrder.append(token);
+            while (previewJobOrder.size() > 48)
+                previewJobs.remove(previewJobOrder.takeFirst());
+        }
+    }
+    return QStringLiteral("image://fxpreview/clip/") + token;
+}
+
+QImage Timeline::renderEffectPreviewJob(const QString &token)
+{
+    std::function<QImage()> job;
+    {
+        QMutexLocker lock(&previewJobsMutex);
+        job = previewJobs.value(token);
+    }
+    return job ? job() : QImage();
+}
+
 QString Timeline::effectPreview(const QString &type, bool transition, int clipId, qint64 frame, double at) const
 {
     const QSize size(192, 108);
@@ -4449,24 +4533,10 @@ QString Timeline::effectPreview(const QString &type, bool transition, int clipId
         image = builtInPreview(type, transition, at, size);
         if (image.isNull())
             return {};
-    } else if (transition) {
-        if (!transitions::find(type))
-            return {};
-        Compositor compositor(RenderOptions{false});
-        const QImage from = Compositor::flatten(compositor.layers(scene(), qBound(source->start, frame, source->end() - 1),
-                                                                  double(size.width()) / qMax(1, m_state.width)), size);
-        image = transitions::preview(type, {}, at, from, transitions::letterPicture("B", QColor(170, 70, 60), size));
     } else {
-        const EffectDef *def = effects::find(type);
-        if (!def || !def->video)
+        image = clipEffectPreview(scene(), type, transition, clipId, frame, at, size);
+        if (image.isNull())
             return {};
-        Compositor compositor(RenderOptions{false});
-        SequenceSet set = scene();
-        TimelineState &state = set.sequences[set.root];
-        if (!state.addEffect(clipId, type))
-            return {};
-        image = Compositor::flatten(compositor.layers(set, qBound(source->start, frame, source->end() - 1),
-                                                      double(size.width()) / qMax(1, state.width)), size);
     }
     const QString url = encode(image);
     cache.insert(key, new QString(url), int(url.size() * 2));
@@ -6349,36 +6419,77 @@ int lagBetween(const QVector<float> &a, const QVector<float> &b)
 
 }
 
-int Timeline::createMulticam(const QStringList &paths, const QString &name, bool syncByAudio)
+bool Timeline::multicamCameras(const QStringList &paths, QVector<MediaInfo> *cameras, QVector<qint64> *ins)
 {
     if (!m_pool) { // a timeline without a media pool (headless, tests)
         emit message(tr("Multi-camera needs the project's media."));
-        return 0;
+        return false;
     }
-    QVector<MediaInfo> cameras;
-    QVector<qint64> ins;
     for (const QString &path : paths)
         if (const MediaInfo *info = m_pool->info(path); info && info->valid && info->hasVideo) {
-            cameras.append(*info);
-            ins.append(std::max<qint64>(0, m_pool->get(path).value("inUs").toLongLong()));
+            cameras->append(*info);
+            ins->append(std::max<qint64>(0, m_pool->get(path).value("inUs").toLongLong()));
         }
-    if (cameras.size() < 2) {
+    if (cameras->size() < 2) {
         emit message(tr("Pick two or more video clips for a multi-camera source sequence."));
-        return 0;
+        return false;
     }
-    // Where each camera starts in the sequence, in microseconds.
+    return true;
+}
+
+namespace {
+// Where each camera starts (µs) so their sounds line up; any thread.
+QVector<qint64> multicamStarts(const QVector<MediaInfo> &cameras, const QVector<qint64> &ins)
+{
     QVector<qint64> starts(cameras.size(), 0);
-    if (syncByAudio) {
-        const QVector<float> reference = envelope(cameras[0].path, ins[0]);
-        for (int i = 1; i < cameras.size(); ++i)
-            if (cameras[i].hasAudio && cameras[0].hasAudio)
-                starts[i] = -qint64(lagBetween(reference, envelope(cameras[i].path, ins[i]))) * 10'000;
+    const QVector<float> reference = envelope(cameras[0].path, ins[0]);
+    for (int i = 1; i < cameras.size(); ++i)
+        if (cameras[i].hasAudio && cameras[0].hasAudio)
+            starts[i] = -qint64(lagBetween(reference, envelope(cameras[i].path, ins[i]))) * 10'000;
+    return starts;
+}
+}
+
+int Timeline::createMulticam(const QStringList &paths, const QString &name, bool syncByAudio)
+{
+    QVector<MediaInfo> cameras;
+    QVector<qint64> ins;
+    if (!multicamCameras(paths, &cameras, &ins))
+        return 0;
+    return buildMulticam(cameras, ins, syncByAudio ? multicamStarts(cameras, ins) : QVector<qint64>(cameras.size(), 0), name);
+}
+
+bool Timeline::createMulticamLater(const QStringList &paths, const QString &name, bool syncByAudio)
+{
+    QVector<MediaInfo> cameras;
+    QVector<qint64> ins;
+    if (!multicamCameras(paths, &cameras, &ins)) {
+        emit multicamReady(0);
+        return false;
     }
+    if (!syncByAudio) {
+        emit multicamReady(buildMulticam(cameras, ins, QVector<qint64>(cameras.size(), 0), name));
+        return true;
+    }
+    // Up to two minutes of each camera's sound decoded and compared: on a
+    // worker, the sequence made when it's done.
+    QPointer<Timeline> self(this);
+    backgroundPool()->start([self, cameras, ins, name] {
+        const QVector<qint64> starts = multicamStarts(cameras, ins);
+        QMetaObject::invokeMethod(qApp, [self, cameras, ins, starts, name] {
+            if (self)
+                emit self->multicamReady(self->buildMulticam(cameras, ins, starts, name));
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+int Timeline::buildMulticam(const QVector<MediaInfo> &cameras, const QVector<qint64> &ins, const QVector<qint64> &starts, const QString &name)
+{
     const qint64 earliest = *std::min_element(starts.begin(), starts.end());
     TimelineState state = TimelineState::makeDefault(int(cameras.size()), int(cameras.size()));
     state.setFormat(cameras[0].width, cameras[0].height, cameras[0].fpsNum, cameras[0].fpsDen);
     state.multicam = true;
-    const QVector<int> order = state.displayOrder();
     QVector<int> videoTracks, audioTracks;
     for (int t = 0; t < state.tracks.size(); ++t)
         (state.tracks[t].video ? videoTracks : audioTracks).append(t);
@@ -6390,14 +6501,14 @@ int Timeline::createMulticam(const QStringList &paths, const QString &name, bool
         if (i > 0)
             state.tracks[audioTracks[i]].muted = true;
     }
-    Q_UNUSED(order)
     SequenceEntry entry;
     entry.id = m_nextSequence++;
     entry.name = name.trimmed().isEmpty() ? QFileInfo(cameras[0].path).completeBaseName() + tr(" Multicam") : name.trimmed();
     entry.state = state;
     QVector<SequenceEntry> next = library();
     next.append(entry);
-    editLibrary(tr("Create Multi-Camera Source Sequence"), next, m_active);
+    if (!editLibrary(tr("Create Multi-Camera Source Sequence"), next, m_active))
+        return 0;
     return entry.id;
 }
 

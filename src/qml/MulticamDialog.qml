@@ -37,6 +37,17 @@ PDialog {
             font.pixelSize: Style.small
         }
     }
+    property string pendingName: ""
+    Connections {
+        target: timeline
+        function onMulticamReady(id) {
+            if (dialog.pendingName === "")
+                return
+            if (id)
+                Ui.toast(qsTr("Created %1. Drag it into a sequence, then cut between cameras with 1-9 in the multicam view.").arg(dialog.pendingName))
+            dialog.pendingName = ""
+        }
+    }
     buttons: [
         PButton { text: qsTr("Cancel"); onClicked: dialog.close() },
         PButton {
@@ -45,9 +56,11 @@ PDialog {
             enabled: nameField.text.trim() !== "" // a name is needed
             onClicked: {
                 dialog.close()
-                const id = timeline.createMulticam(dialog.paths, nameField.text, dialog.byAudio)
-                if (id)
-                    Ui.toast(qsTr("Created %1. Drag it into a sequence, then cut between cameras with 1-9 in the multicam view.").arg(nameField.text))
+                // By audio the sounds are compared on a worker; multicamReady says when it's made.
+                dialog.pendingName = nameField.text
+                if (dialog.byAudio)
+                    Ui.toast(qsTr("Lining up the cameras by sound…"))
+                timeline.createMulticamLater(dialog.paths, nameField.text, dialog.byAudio)
             }
         }
     ]

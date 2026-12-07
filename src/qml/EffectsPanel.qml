@@ -678,8 +678,8 @@ Item {
             cache: false
             source: !previewPopup.visible ? ""
                     : panel.previewClip > 0
-                      ? timeline.effectPreview(panel.hovered.type, panel.hovered.transition === true, panel.previewClip, panel.previewFrame,
-                                               panel.previewAnimates ? panel.previewAt : 0.5)
+                      ? timeline.effectPreviewUrl(panel.hovered.type, panel.hovered.transition === true, panel.previewClip, panel.previewFrame,
+                                                  panel.previewAnimates ? panel.previewAt : 0.5)
                       : panel.previewUrl(panel.hovered, panel.previewAnimates ? panel.previewAt : 0.5)
         }
         Text {

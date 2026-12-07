@@ -408,6 +408,9 @@ public:
     Q_INVOKABLE bool rateStretch(int id, bool head, qint64 delta);
     Q_INVOKABLE bool setAudioLevel(const QVariantList &ids, double db, bool relative);
     Q_INVOKABLE double peakDb(int id) const;
+    // Audio Gain's peak on a worker: the loudest of the clips `ids` and of
+    // the master clips `paths` (with their gain); peakMeasured(token, dB).
+    Q_INVOKABLE int measurePeakLater(const QVariantList &ids, const QStringList &paths);
     // A gesture (a mouse press to its release; main.cpp watches for them):
     // every edit made inside it is one undo step.
     Q_INVOKABLE void beginGesture();
@@ -531,6 +534,11 @@ public:
     // URL, on built-in pictures or, with `clipId`, on that clip at `frame`
     // (Preview from Source). The built-in ones are kept in a small cache.
     Q_INVOKABLE QString effectPreview(const QString &type, bool transition, int clipId, qint64 frame, double at) const;
+    // The same as an image://fxpreview/clip/… URL: the composite runs on the
+    // provider's worker, not here (EffectsPanel's Preview from Source).
+    Q_INVOKABLE QString effectPreviewUrl(const QString &type, bool transition, int clipId, qint64 frame, double at) const;
+    static QImage renderEffectPreviewJob(const QString &token);
+    static QImage clipEffectPreview(SequenceSet set, const QString &type, bool transition, int clipId, qint64 frame, double at, QSize size);
     // The built-in preview alone (bars for effects, letter A and B frames
     // for transitions) at `size`: thread-safe, for image://fxpreview.
     static QImage builtInPreview(const QString &type, bool transition, double at, QSize size);
@@ -678,6 +686,9 @@ public:
     // Multi-camera: a source sequence from media, one camera per video track,
     // lined up by their In points or by their sound. Returns its id.
     Q_INVOKABLE int createMulticam(const QStringList &paths, const QString &name, bool syncByAudio);
+    // The same with the sound compared on a worker; multicamReady(id, 0
+    // when it couldn't be made) once the sequence is in.
+    Q_INVOKABLE bool createMulticamLater(const QStringList &paths, const QString &name, bool syncByAudio);
     // The cameras of a multicam clip and where each is at `frame`:
     // [{angle, name, path, us}] (us < 0 where that camera has no picture).
     Q_INVOKABLE QVariantList multicamAngles(int id, qint64 frame) const;
@@ -1492,6 +1503,8 @@ signals:
     void viewEdited(); // something to save that isn't an edit (track heights)
     void message(const QString &text);
     void levelEditDone(int changed);
+    void peakMeasured(int token, double db);
+    void multicamReady(int id);
     void noiseProfileCaptured(int id, int index, double seconds);
     void objectMaskReady(int id, const QVariantMap &values);
     void colorMatched(int id, const QVariantMap &values);
@@ -1549,6 +1562,9 @@ private:
     struct ClipSeen { Clip clip; int revision = 0; };
     mutable QHash<int, ClipSeen> m_clipSeen; // clipRevision(): last copy per asked id
     mutable int m_clipRevisionCounter = 0;
+    int m_peakToken = 0;
+    bool multicamCameras(const QStringList &paths, QVector<MediaInfo> *cameras, QVector<qint64> *ins);
+    int buildMulticam(const QVector<MediaInfo> &cameras, const QVector<qint64> &ins, const QVector<qint64> &starts, const QString &name);
     QList<int> m_open;
     int m_active = 1;
     QVector<Clip> m_rangeClipboard; // copied transcript text's clips, from 0
