@@ -14119,8 +14119,22 @@ private slots:
         QCOMPARE(HdrOutputWindow::forOutput(hlg, false).working, int(VideoFrame::Hlg));
         QCOMPARE(HdrOutputWindow::forOutput(hlg, false).output, 0);
 
-        if (QGuiApplication::platformName() == "offscreen")
+        if (QGuiApplication::platformName() == "offscreen") {
+            // No native surface here: HDR output says it isn't available,
+            // and a window shown anyway gives up with a reason instead of
+            // letting the Metal swapchain message a layer that doesn't
+            // exist (it crashed every offscreen UI run).
+            QVERIFY(!HdrOutput::supported());
+            QVERIFY(!HdrOutput::unsupportedReason().isEmpty());
+            HdrOutputWindow window(QGuiApplication::primaryScreen());
+            window.resize(320, 180);
+            window.show();
+            window.requestUpdate();
+            QTest::qWait(200);
+            QCOMPARE(window.framesShown(), 0);
+            QVERIFY(window.reason().contains("offscreen"));
             QSKIP("the output window needs a window system");
+        }
         // Xvfb has no HDR display: the window opens, draws, and says why
         // it shows SDR.
         HdrOutput output(nullptr);
