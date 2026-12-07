@@ -40,24 +40,15 @@ audioprocess::Curve curveOf(const QVariantMap &o)
     return audioprocess::Curve(std::clamp(o.value("curve", 0).toInt(), 0, 4));
 }
 
-// The clip's sound from its media (folded or picked as it plays), with up
-// to `handle` frames either side; `before` gets how many came first.
-std::vector<float> readClip(const TimelineState &state, const Clip &clip, int64_t handle, int64_t *before, int64_t *body)
+// Where the clip's sound sits in its media (source samples at the
+// sequence rate): [first, last) with up to `handle` frames either side,
+// `before` of them ahead of the clip's own `body`. False when it has none
+// to read (a reversed clip: the analyses here map samples forward).
+bool clipWindow(const TimelineState &state, const Clip &clip, int64_t handle, int64_t *first, int64_t *last, int64_t *before, int64_t *body)
 {
-    const int rate = state.sampleRate();
-    AudioDecoder decoder(clip.path, rate);
-    if (!decoder.isOpen())
-        return {};
-    if (clip.channels >= Clip::PairChannel)
-        decoder.setPick(2 * (clip.channels - Clip::PairChannel), 2 * (clip.channels - Clip::PairChannel) + 1);
-    else
-        decoder.setPick(clip.channels >= Clip::PickChannel ? clip.channels - Clip::PickChannel : -1);
-    decoder.setSurround(clip.channels == Clip::Surround51);
-    // A reversed clip's sound runs backwards against its frames: the
-    // analyses here map samples forward, so it's left out (as processing
-    // leaves out sped-up clips) rather than measured mirrored.
     if (clip.reverse)
-        return {};
+        return false;
+    const int rate = state.sampleRate();
     // The handle a whole number of frames, so the processed file's In lands
     // on a frame (48000 samples is 29.97 frames: 1.6 ms off its picture).
     if (handle > 0)
@@ -66,17 +57,51 @@ std::vector<float> readClip(const TimelineState &state, const Clip &clip, int64_
     // The source the clip plays: its length times its speed.
     const int64_t length = state.framesToSamples(qint64(std::ceil(double(clip.duration) * clip.speed)));
     const int64_t total = clip.sourceUs > 0 ? int64_t(double(clip.sourceUs) * rate / 1e6) : start + length + handle;
-    const int64_t first = std::max<int64_t>(0, start - handle);
-    const int64_t last = std::min(total, start + length + handle);
-    if (last <= first)
-        return {};
-    std::vector<float> out(size_t(last - first) * 2);
-    for (int64_t at = first; at < last; at += 8192) {
-        const int n = int(std::min<int64_t>(8192, last - at));
-        decoder.read(at, n, out.data() + size_t(at - first) * 2);
+    *first = std::max<int64_t>(0, start - handle);
+    *last = std::min(total, start + length + handle);
+    if (*last <= *first)
+        return false;
+    *before = start - *first;
+    *body = std::min(length, *last - start);
+    return true;
+}
+
+// Samples [from, to) of the clip's media, folded or picked as it plays,
+// handed to `block` 8,192 frames at a time (interleaved stereo): nothing
+// the size of the clip is held.
+bool readClipBlocks(const TimelineState &state, const Clip &clip, int64_t from, int64_t to,
+                    const std::function<void(const float *, int)> &block)
+{
+    AudioDecoder decoder(clip.path, state.sampleRate());
+    if (!decoder.isOpen())
+        return false;
+    if (clip.channels >= Clip::PairChannel)
+        decoder.setPick(2 * (clip.channels - Clip::PairChannel), 2 * (clip.channels - Clip::PairChannel) + 1);
+    else
+        decoder.setPick(clip.channels >= Clip::PickChannel ? clip.channels - Clip::PickChannel : -1);
+    decoder.setSurround(clip.channels == Clip::Surround51);
+    std::vector<float> buffer(size_t(8192) * 2);
+    for (int64_t at = from; at < to; at += 8192) {
+        const int n = int(std::min<int64_t>(8192, to - at));
+        decoder.read(at, n, buffer.data());
+        block(buffer.data(), n);
     }
-    *before = start - first;
-    *body = std::min(length, last - start);
+    return true;
+}
+
+// The clip's sound from its media (folded or picked as it plays), with up
+// to `handle` frames either side; `before` gets how many came first. The
+// processors and the whole-signal statistics take this; measurements that
+// can run along the sound use readClipBlocks instead.
+std::vector<float> readClip(const TimelineState &state, const Clip &clip, int64_t handle, int64_t *before, int64_t *body)
+{
+    int64_t first = 0, last = 0;
+    if (!clipWindow(state, clip, handle, &first, &last, before, body))
+        return {};
+    std::vector<float> out;
+    out.reserve(size_t(last - first) * 2);
+    if (!readClipBlocks(state, clip, first, last, [&](const float *samples, int n) { out.insert(out.end(), samples, samples + size_t(n) * 2); }))
+        return {};
     return out;
 }
 
@@ -941,9 +966,13 @@ QVariantList ClipOps::levelHistogram(const QVariantList &ids)
     if (!missing.isEmpty()) {
         const QList<std::vector<qint64>> counted = QtConcurrent::blockingMapped<QList<std::vector<qint64>>>(missing, [state](const Clip &clip) {
             std::vector<qint64> counts(201, 0);
-            int64_t before = 0, body = 0;
-            for (float sample : readClip(state, clip, 0, &before, &body))
-                ++counts[size_t(std::min(200, int(std::abs(sample) * 200)))];
+            int64_t first = 0, last = 0, before = 0, body = 0;
+            // Counted along the sound: no buffer the size of the clip.
+            if (clipWindow(state, clip, 0, &first, &last, &before, &body))
+                readClipBlocks(state, clip, first, last, [&](const float *samples, int n) {
+                    for (int i = 0; i < n * 2; ++i)
+                        ++counts[size_t(std::min(200, int(std::abs(samples[i]) * 200)))];
+                });
             return counts;
         });
         if (m_histograms.size() > 256)
@@ -1002,12 +1031,15 @@ QVariantMap ClipOps::clipLoudness(int id)
         emit loudnessMeasured();
     });
     watcher->setFuture(QtConcurrent::run([state, copy = *clip]() -> QVariantMap {
-        int64_t before = 0, body = 0;
-        const std::vector<float> all = readClip(state, copy, 0, &before, &body);
-        if (all.empty())
+        // Metered along the sound (the same BS.1770 meter the statistics
+        // use), not from a buffer of the whole clip.
+        int64_t first = 0, last = 0, before = 0, body = 0;
+        dsp::LoudnessMeter meter;
+        meter.setup(state.sampleRate());
+        if (!clipWindow(state, copy, 0, &first, &last, &before, &body)
+            || !readClipBlocks(state, copy, first, last, [&](const float *samples, int n) { meter.run(samples, n); }))
             return {{"lufs", -120.0}, {"truePeakDb", -120.0}};
-        const audioprocess::Stats s = audioprocess::stats(all, state.sampleRate());
-        return {{"lufs", s.lufs}, {"truePeakDb", s.truePeakDb}};
+        return {{"lufs", meter.integrated()}, {"truePeakDb", meter.truePeakDb()}};
     }));
     return {};
 }
@@ -1016,9 +1048,12 @@ namespace {
 // The clip's sound over In/Out where they cover part of it, else all of it.
 audioprocess::Buffer rangeOf(const TimelineState &state, const Clip &clip, int rate)
 {
-    int64_t before = 0, body = 0;
-    const std::vector<float> all = readClip(state, clip, rate, &before, &body);
-    if (all.empty() || body <= 0)
+    // Only the part played between In and Out (or the clip), read straight
+    // from the media: the clip with a second either side was read whole
+    // before, to keep a slice of it.
+    Q_UNUSED(rate);
+    int64_t first = 0, last = 0, before = 0, body = 0;
+    if (!clipWindow(state, clip, 0, &first, &last, &before, &body) || body <= 0)
         return {};
     int64_t from = 0, to = body;
     if (state.inPoint >= 0 && state.outPoint > state.inPoint) {
@@ -1028,7 +1063,14 @@ audioprocess::Buffer rangeOf(const TimelineState &state, const Clip &clip, int r
             to = std::min(body, int64_t(state.framesToSamples(b - clip.start)));
         }
     }
-    return audioprocess::Buffer(all.begin() + ptrdiff_t(before + from) * 2, all.begin() + ptrdiff_t(before + to) * 2);
+    if (to <= from)
+        return {};
+    audioprocess::Buffer out;
+    out.reserve(size_t(to - from) * 2);
+    if (!readClipBlocks(state, clip, first + before + from, first + before + to,
+                        [&](const float *samples, int n) { out.insert(out.end(), samples, samples + size_t(n) * 2); }))
+        return {};
+    return out;
 }
 }
 

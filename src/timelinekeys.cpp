@@ -357,6 +357,24 @@ QVariantMap Timeline::bandCurve(int id, int samples) const
     const Clip *clip = m_state.find(id);
     if (!clip)
         return {};
+    // Kept per clip while the clip (and what the band shows of it) is the
+    // same: a redraw of a keyed clip sampled its curve up to 1,024 times.
+    // Clips compare cheaply when unchanged (their effect lists are shared).
+    // The track's Show Clip Keyframes choice decides what the band shows.
+    const QString trackMode = m_state.validTrack(clip->track) ? m_state.tracks.at(clip->track).keyframes : QString();
+    auto memo = m_bandMemo.find(id);
+    if (memo != m_bandMemo.end() && memo->samples == samples && memo->trackMode == trackMode && memo->clip == *clip)
+        return memo->curve;
+    const QVariantMap curve = bandCurveNow(*clip, samples);
+    if (m_bandMemo.size() > 512)
+        m_bandMemo.clear();
+    m_bandMemo.insert(id, {*clip, samples, trackMode, curve});
+    return curve;
+}
+
+QVariantMap Timeline::bandCurveNow(const Clip &clipRef, int samples) const
+{
+    const Clip *clip = &clipRef;
     const BandTarget target = bandTarget(*clip);
     const Param *found = findParam(clip, bandEffect(*clip, target), target.key);
     if (!found)

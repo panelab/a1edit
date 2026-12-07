@@ -3084,11 +3084,14 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         there.sequences.last().state.clips.first().label = 4;
         QVERIFY(Project::writeFile(two, there, &error));
         production.refresh();
-        bool followed = false;
-        for (const SequenceEntry &entry : timeline.library())
-            if (entry.id == local)
-                followed = entry.state.clips.first().label == 4;
-        QVERIFY(followed);
+        // Read and parsed on a worker, applied after.
+        auto followed = [&] {
+            for (const SequenceEntry &entry : timeline.library())
+                if (entry.id == local)
+                    return entry.state.clips.first().label == 4;
+            return false;
+        };
+        QTRY_VERIFY(followed());
         QVERIFY(production.breakReference(local));
         QVERIFY(production.references().isEmpty());
 

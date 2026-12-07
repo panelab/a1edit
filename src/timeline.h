@@ -529,6 +529,9 @@ public:
     // `type` / `alignment` (0 center, 1 start, 2 end) preview a choice not
     // made yet (the Transition dialog's); empty / -1 use the clip's own.
     Q_INVOKABLE QString transitionPreview(int id, bool head, double at, bool actual, const QString &type = {}, int alignment = -1) const;
+    // The same as an image://fxpreview/clip/… URL rendered on the provider's
+    // worker (the Transition dialog's preview).
+    Q_INVOKABLE QString transitionPreviewUrl(int id, bool head, double at, bool actual, const QString &type = {}, int alignment = -1) const;
     // The Effects panel's hover preview (Premiere 27): an effect or
     // transition `at` 0..1 through its animation, 192 x 108 as a PNG data
     // URL, on built-in pictures or, with `clipId`, on that clip at `frame`
@@ -966,6 +969,14 @@ public:
     // (an empty path for the Program Monitor to draw), 5 Object (the
     // object under fx, fy, fractions of the frame), 6 HSL and 7 Luminance
     // (keyed on the color under fx, fy, or a default range without one).
+    // The same with the picture rendered on a worker for the object, HSL
+    // and luminance picks; colorMaskAdded(id, kind, index; -1 when none).
+    Q_INVOKABLE bool addColorMaskLater(int id, int adjustment, int kind, qint64 frame, double fx = -1, double fy = -1,
+                                       const QVariantMap &box = {});
+    bool colorMaskCheck(int id, int adjustment, qint64 *frame);
+    static bool colorMaskFor(const SequenceSet &set, int id, int adjustment, int kind, qint64 frame, double fx, double fy,
+                             const QVariantMap &box, Effect &mask, QString &name, QString *problem);
+    int insertColorMask(int id, int adjustment, Effect mask, const QString &name);
     Q_INVOKABLE int addColorMask(int id, int adjustment, int kind, qint64 frame, double fx = -1, double fy = -1,
                                  const QVariantMap &box = {});
     int styleClipId() const { return TimelineState::kStyleClip; }
@@ -1254,6 +1265,7 @@ public:
     // line draws them: {ys, keys: [{frame, x, y, interpolation, handles,
     // inX, inY, outX, outY}]}.
     Q_INVOKABLE QVariantMap bandCurve(int id, int samples) const;
+    QVariantMap bandCurveNow(const Clip &clip, int samples) const;
     // A band key's Bezier handle (`outSide` or in) dragged to (handleFrame,
     // handleBand). Unbroken, the other side turns with it, as Premiere's.
     Q_INVOKABLE bool setBandHandle(int id, double keyFrame, bool outSide, double handleFrame, double handleBand, bool broken);
@@ -1511,6 +1523,7 @@ signals:
     void noiseProfileCaptured(int id, int index, double seconds);
     void objectMaskReady(int id, const QVariantMap &values);
     void colorMatched(int id, const QVariantMap &values);
+    void colorMaskAdded(int id, int kind, int index);
 
 private:
     // markers() as last built: QML reads the property again on every element
@@ -1565,6 +1578,25 @@ private:
     mutable quint64 m_historySerial = 0;
     QHash<int, quint64> m_sequenceRevisions; // sequenceRevision()
     mutable QHash<int, int> m_entryIndex;    // entryIndex(): id -> row, checked on use
+    struct GapCache {
+        QVector<Clip> clips;   // the clips it was made from (shared)
+        QVector<Track> tracks;
+        QVector<QPair<qint64, qint64>> gaps;
+        QHash<int, QVector<qint64>> trackStarts;
+        bool valid = false;
+    };
+    mutable GapCache m_gapCache;
+    struct TrackValuesMemo {
+        QVector<Track> tracks, submixes;
+        QVariantList list;
+        bool automated = false, valid = false;
+    };
+    mutable TrackValuesMemo m_trackValues; // trackValues() while nothing is automated
+    struct BandMemo { Clip clip; int samples = 0; QString trackMode; QVariantMap curve; };
+    mutable QHash<int, BandMemo> m_bandMemo; // bandCurve() per clip, while it's the same
+    const GapCache &gapCache() const;
+    mutable QVariantList m_snapExcludeList;
+    mutable QSet<int> m_snapExclude;
     mutable QVariantList m_targetsCache;     // targetedTracksVariant(), until targetsChanged
     mutable QVector<Track> m_targetsCacheTracks;
     mutable bool m_targetsCacheValid = false;
