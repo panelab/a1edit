@@ -233,10 +233,22 @@ if(UNIX AND NOT APPLE)
             RENAME application-x-a1edit-project.svg)
 endif()
 
+# Particles must draw the same bits as the old drawer kept in
+# particles_reference.cpp, and the layer passes' four-pixels-at-a-time path
+# the same bits as their one-pixel path (layerfx::applyPlain). GCC fuses
+# multiplies and adds into FMAs by default (-ffp-contract=fast) and fuses the
+# two shapes of loop differently, so these are compiled without fusing.
+if(NOT MSVC)
+    set_source_files_properties("${SRC}/layerfx_particles.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/particles_reference.cpp"
+                                "${SRC}/layerfx.cpp" "${SRC}/fx_puppet.cpp"
+                                PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
 # ---- Tests ----------------------------------------------------------------------
 if(A1EDIT_TESTS)
     enable_testing()
-    qt_add_executable(a1edit_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/a1edit_tests.cpp")
+    qt_add_executable(a1edit_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/a1edit_tests.cpp"
+                                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/particles_reference.cpp")
     target_link_libraries(a1edit_tests PRIVATE a1edit_core Qt6::Test)
     if(MSVC)
         # One very large test file: more sections than an object holds.

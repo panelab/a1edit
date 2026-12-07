@@ -596,7 +596,12 @@ void appendCatalog(QVector<EffectDef> &d)
                {"clicks", tr("Click Highlight"), 1, 0, 1, 1, 0, "", {}, false},
                {"clickStyle", tr("Click Style"), 0, 0, 2, 1, 0, "", {tr("Ring"), tr("Double Ring"), tr("Filled")}, false},
                {"clickSize", tr("Click Size"), 60, 10, 300, 1, 0, " px"},
-               {"clickDuration", tr("Click Duration"), 0.45, 0.1, 2, 0.05, 2, " s", {}, false}},
+               {"clickDuration", tr("Click Duration"), 0.45, 0.1, 2, 0.05, 2, " s", {}, false},
+               // Click Sound places a linked "Click Sounds" audio clip under
+               // the recording (see clicksound.h); these three only steer it.
+               {"clickSound", tr("Click Sound"), 0, 0, 1, 1, 0, "", {}, false},
+               {"clickSoundType", tr("Sound"), 0, 0, 2, 1, 0, "", {tr("Soft Tick"), tr("Mechanical"), tr("Trackpad Tap")}, false},
+               {"clickVolume", tr("Click Volume"), -10, -40, 6, 0.5, 1, " dB", {}, false}},
               {{"clickColor", tr("Click Color"), "#ffffff", "color"}}});
     d.append({"keystrokes", tr("Keystrokes"), category, true, false,
               {{"position", tr("Position"), 0, 0, 3, 1, 0, "", {tr("Bottom Center"), tr("Bottom Left"), tr("Bottom Right"), tr("Top Center")}, false},

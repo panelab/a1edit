@@ -14,6 +14,8 @@ struct Clip;
 struct ColorLut;
 struct FrameLayers;
 struct Effect;
+struct Layer;
+namespace puppet { struct Warp; }
 
 // Layer effects that work on the whole picture after its source pass:
 // Corner Pin, Magnify, Offset, Spherize, Turbulent Displace, Twirl, Wave
@@ -25,6 +27,9 @@ struct Effect;
 // clip's effect order by shaders/layerfx.frag on the GPU and by apply()
 // here on the CPU, with the same math.
 namespace layerfx {
+
+// Puppet's pass (fx_puppet.h): the layer drawn through a deformed mesh.
+constexpr int kPuppetKind = 37;
 
 struct Pass {
     int kind = 0;
@@ -61,6 +66,9 @@ struct Pass {
     // with its HSL and Luminance masks in order.
     std::shared_ptr<const ColorLut> lut;
     QVector<Mask> channels;
+    // Puppet: the mesh to draw the layer through, instead of a pass over
+    // every pixel.
+    std::shared_ptr<const puppet::Warp> warp;
 };
 
 // The mask's coverage at `size` pixels, 0..255 (Grayscale8), inverted and
@@ -95,6 +103,8 @@ struct Context {
     const Clip *clip = nullptr;
     double fps = 30;
     bool background = true; // analyses run in the background (monitors), or now (export)
+    // The layer as built so far (its picture, for Puppet's mesh), or null.
+    const Layer *layer = nullptr;
 };
 
 bool handles(const QString &type);
@@ -110,8 +120,18 @@ Pass viewPass(double pan, double tilt, double fov, double aspect, int layout);
 // and look come from a hash of the seed and its number, never from state
 // carried between frames.
 QImage drawParticles(const Effect &effect, const Context &context, QSize pixels);
-// Runs the passes over a premultiplied picture on the CPU.
+// How many sprite pictures Particles has read from disk (each file once
+// until it changes or drops out of the cache), for the tests.
+int particleSpriteDecodes();
+// Runs the passes over a premultiplied picture on the CPU. It comes back
+// ARGB32 premultiplied when it went in that way, RGBA8888 premultiplied
+// otherwise.
 void apply(QImage &image, const QVector<Pass> &passes);
+// The same passes the plain way: the picture copied to floats first, each
+// pass over every pixel into a float picture, and converted back at the
+// end (RGBA8888 premultiplied). Slower; kept as what apply() must match
+// byte for byte (tests).
+void applyPlain(QImage &image, const QVector<Pass> &passes);
 // The video track (counted from the bottom, 1 up) a pass wants drawn as
 // its input, or 0.
 int inputTrack(const Effect &effect, double time);

@@ -83,7 +83,15 @@ QMutex thumbnailMutex;
 QThreadPool *thumbnailPool()
 {
     static QThreadPool *pool = [] {
-        auto *p = new QThreadPool(qApp);
+        // First asked for on the QQuickPixmapReader thread: made without a
+        // parent (a child of qApp can't be made there), moved to the main
+        // thread and given to qApp there, so it still waits for its jobs
+        // when the app goes.
+        auto *p = new QThreadPool;
+        if (QCoreApplication *app = QCoreApplication::instance()) {
+            p->moveToThread(app->thread());
+            QMetaObject::invokeMethod(app, [p, app] { p->setParent(app); }, Qt::QueuedConnection);
+        }
         p->setMaxThreadCount(qBound(2, QThread::idealThreadCount() / 3, 6));
         p->setExpiryTimeout(30000);
         return p;

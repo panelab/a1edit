@@ -27,9 +27,30 @@ Item {
         lensFlare: [["centerX", "centerY"]],
         lightning: [["startX", "startY"], ["endX", "endY"]],
         lightingEffects: [["l1X", "l1Y"], ["l2X", "l2Y"], ["l3X", "l3Y"], ["l4X", "l4Y"], ["l5X", "l5Y"]],
+        particles: [["emitterX", "emitterY"]],
         vrChroma: [["centerX", "centerY"]],
-        vrGradients: [["p1X", "p1Y"], ["p2X", "p2Y"], ["p3X", "p3Y"], ["p4X", "p4Y"], ["p5X", "p5Y"]]
+        vrGradients: [["p1X", "p1Y"], ["p2X", "p2Y"], ["p3X", "p3Y"], ["p4X", "p4Y"], ["p5X", "p5Y"]],
+        // Puppet's pin slots (fx_puppet.h's kMaxPins); only those in use show.
+        puppet: Array.from({ length: 32 }, (_, k) => ["pin" + (k + 1) + "X", "pin" + (k + 1) + "Y"])
     })
+
+    // Puppet: the clip's Puppet effects ({index, showMesh}), and the one
+    // picked in Effect Controls, whose pins a click on the picture puts.
+    property var puppets: []
+    readonly property var pickedPuppet: {
+        const pick = Ui.pickedEffect
+        if (!pick || pick.clipId !== clipId)
+            return null
+        return puppets.find(p => p.index === pick.index) || null
+    }
+    // Show Mesh: the mesh's edges (x1, y1, x2, y2 in frame pixels) of the
+    // first Puppet with it on.
+    property var meshLines: []
+    function refreshMesh() {
+        const shown = puppets.find(p => p.showMesh)
+        meshLines = shown ? timeline.puppetMesh(clipId, shown.index, Math.round(position), frameW, frameH) : []
+    }
+    onMeshLinesChanged: mesh.requestPaint()
 
     // The clip's frame in sequence pixels, before Motion's scale: the
     // space effect points are in.
@@ -53,6 +74,7 @@ Item {
         // at all (a 64-point mask drag read and parsed it on every step).
         const parts = clipId && timeline.hasEffectOf(clipId, pointTypeList) ? timeline.clipJson(clipId, Math.round(position), pointTypeList) : []
         const fxs = []
+        const puppetList = []
         for (let i = 1; i < parts.length; ++i)
             if (pointTypes.test(parts[i]))
                 fxs.push(JSON.parse(parts[i]))
@@ -68,6 +90,8 @@ Item {
                 if (params[j].animated)
                     keyed = true
             }
+            if (fx.type === "puppet")
+                puppetList.push({ index: fx.index, showMesh: byKey.showMesh > 0 })
             // Lighting Effects shows only its lights that are on; VR Color
             // Gradients only the points in use.
             for (let k = 0; k < keys.length; ++k) {
@@ -75,12 +99,23 @@ Item {
                     continue
                 if (fx.type === "vrGradients" && k >= byKey.points)
                     continue
+                if (fx.type === "puppet" && !(byKey["pin" + (k + 1) + "On"] > 0))
+                    continue
+                // Particles' emitter shows only when it isn't the whole frame,
+                // with its line, box or ring drawn round it.
+                if (fx.type === "particles" && !(byKey.emitter > 0))
+                    continue
                 if (byKey[keys[k][0]] !== undefined)
                     list.push({ index: fx.index, type: fx.type, name: fx.name, xKey: keys[k][0], yKey: keys[k][1],
-                                x: byKey[keys[k][0]], y: byKey[keys[k][1]] })
+                                x: byKey[keys[k][0]], y: byKey[keys[k][1]],
+                                emitter: byKey.emitter, w: byKey.emitterWidth, h: byKey.emitterHeight, angle: byKey.emitterAngle })
             }
         }
         animated = keyed
+        if (JSON.stringify(puppetList) !== JSON.stringify(puppets))
+            puppets = puppetList
+        if (puppets.some(p => p.showMesh) || meshLines.length > 0)
+            refreshMesh()
         // Each new list repaints the outline canvas, as big as the monitor.
         const json = JSON.stringify(list)
         if (json === handlesJson)
@@ -103,6 +138,28 @@ Item {
         onPaint: {
             const ctx = getContext("2d")
             ctx.reset()
+            ctx.strokeStyle = "rgba(255,255,255,0.8)"
+            ctx.lineWidth = 1
+            for (const e of points.handles.filter(h => h.type === "particles" && h.emitter >= 2)) {
+                const sx = width / points.frameW, sy = height / points.frameH
+                ctx.save()
+                ctx.translate(e.x * sx, e.y * sy)
+                ctx.rotate((e.angle || 0) * Math.PI / 180)
+                ctx.beginPath()
+                if (e.emitter === 2) {
+                    ctx.moveTo(-e.w / 2 * sx, 0)
+                    ctx.lineTo(e.w / 2 * sx, 0)
+                } else if (e.emitter === 3) {
+                    ctx.rect(-e.w / 2 * sx, -e.h / 2 * sy, e.w * sx, e.h * sy)
+                } else {
+                    ctx.scale(Math.max(0.001, e.w / 2 * sx), Math.max(0.001, e.h / 2 * sy))
+                    ctx.arc(0, 0, 1, 0, 2 * Math.PI)
+                    ctx.restore()
+                    ctx.save()
+                }
+                ctx.stroke()
+                ctx.restore()
+            }
             const pin = points.handles.filter(h => h.type === "cornerPin")
             if (pin.length !== 4)
                 return
@@ -121,6 +178,50 @@ Item {
             ctx.closePath()
             ctx.stroke()
         }
+    }
+
+    // Show Mesh: Puppet's triangles as they bend, drawn over the picture
+    // only (never rendered).
+    Canvas {
+        id: mesh
+        anchors.fill: parent
+        visible: points.meshLines.length > 0
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.reset()
+            const l = points.meshLines
+            if (l.length === 0)
+                return
+            const sx = width / points.frameW, sy = height / points.frameH
+            ctx.strokeStyle = "rgba(255,230,80,0.55)"
+            ctx.lineWidth = 1
+            ctx.beginPath()
+            for (let i = 0; i + 3 < l.length; i += 4) {
+                ctx.moveTo(l[i] * sx, l[i + 1] * sy)
+                ctx.lineTo(l[i + 2] * sx, l[i + 3] * sy)
+            }
+            ctx.stroke()
+        }
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+    }
+
+    // With Puppet picked, a click on the picture puts a pin there, keyed
+    // at the playhead (the handles above take clicks on pins).
+    MouseArea {
+        objectName: "puppetPinArea"
+        anchors.fill: parent
+        enabled: points.pickedPuppet !== null
+        visible: enabled
+        cursorShape: Qt.CrossCursor
+        function put(event) {
+            timeline.addPuppetPin(points.clipId, points.pickedPuppet.index, event.x / Math.max(1, width) * points.frameW,
+                                  event.y / Math.max(1, height) * points.frameH, Math.round(points.position))
+        }
+        onClicked: (event) => put(event)
+        // Pins put in quick succession arrive as a double-click: the second
+        // is a pin too.
+        onDoubleClicked: (event) => put(event)
     }
 
     // A count, not the list, so a drag's own edits refresh the handles
@@ -169,6 +270,13 @@ Item {
                 }
                 id: pointMouse
                 onPressed: (event) => {
+                    // Alt-click takes a Puppet pin off, one undo step.
+                    if (handle.modelData.type === "puppet" && (event.modifiers & Qt.AltModifier)) {
+                        timeline.removePuppetPin(points.clipId, handle.modelData.index, parseInt(handle.modelData.xKey.slice(3)))
+                        event.accepted = true
+                        cancelled = true // nothing to drag or flush
+                        return
+                    }
                     start = mapToItem(points, event.x, event.y)
                     startX = handle.modelData.x
                     startY = handle.modelData.y
@@ -177,7 +285,7 @@ Item {
                 }
                 onCanceled: if (Ui.scrubbing === pointMouse) Ui.scrubbing = null
                 onPositionChanged: (event) => {
-                    if (!pressed || cancelled)
+                    if (!pressed || cancelled || (event.modifiers & Qt.AltModifier))
                         return
                     const p = mapToItem(points, event.x, event.y)
                     let dx = p.x - start.x, dy = p.y - start.y
@@ -201,7 +309,11 @@ Item {
                     if (!cancelled && points.editor)
                         points.editor.flush()
                 }
-                PTip { visible: parent.containsMouse && !parent.pressed; text: handle.modelData.name }
+                PTip {
+                    visible: parent.containsMouse && !parent.pressed
+                    text: handle.modelData.type === "puppet" ? qsTr("Pin %1 (Alt-click to delete)").arg(handle.modelData.xKey.slice(3, -1))
+                                                             : handle.modelData.name
+                }
             }
         }
     }
