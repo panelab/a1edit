@@ -29344,9 +29344,10 @@ private slots:
             QVERIFY(!pixmap.isNull());
             // HiDPI: drawn at the screen's ratio, 24 logical pixels across.
             QCOMPARE(pixmap.deviceIndependentSize().toSize(), QSize(24, 24));
-            // Every kind points with its middle: the trim and ripple brackets'
-            // bar sits there, with the two-way arrow either side.
-            QCOMPARE(item.cursor().hotSpot(), QPoint(12, 12));
+            // Trim and ripple point with their bracket's bar (a tail edge's
+            // sits right of centre, the arrow pointing left into the clip, as
+            // in Premiere); the others with their middle.
+            QCOMPARE(item.cursor().hotSpot(), kind == "trim" || kind == "ripple" ? QPoint(16, 12) : QPoint(12, 12));
             drawn.insert(kind, pixmap.toImage());
         }
         for (const QString kind : {"slip", "slide"})
@@ -30264,7 +30265,7 @@ private slots:
         Timeline timeline;
         timeline.reset(state);
         const QList<int> roles{Timeline::PrevRole, Timeline::NextRole, Timeline::ThroughRole, Timeline::SyncOffsetRole, Timeline::DuplicatesRole,
-                               Timeline::ShortfallInRole, Timeline::ShortfallOutRole};
+                               Timeline::ShortfallInRole, Timeline::ShortfallOutRole, Timeline::GapBeforeRole, Timeline::GapAfterRole};
         auto rolesOf = [&](const Timeline &t) {
             QMap<int, QVariantList> out;
             for (int row = 0; row < t.rowCount(); ++row) {
@@ -30287,6 +30288,39 @@ private slots:
             QCOMPARE(rolesOf(timeline), rolesOf(fresh));
         }
     }
+    // The empty track either side of a clip (how far its trim edge may reach
+    // out): 0 at a cut, the frames to the next clip across a gap, -1 with
+    // nothing there; kept current as clips move.
+    void clipGapRoles()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        const MediaInfo media = fakeMedia("/m/gap.mp4", 4, true, false);
+        const int v = state.trackOfKind(true, 1);
+        const qint64 a = state.place(media, v, -1, 0, 0, -1, false).value(0);
+        const qint64 aEnd = state.find(int(a))->end();
+        const qint64 b = state.place(media, v, -1, aEnd, 0, -1, false).value(0);
+        const qint64 bEnd = state.find(int(b))->end();
+        const qint64 c = state.place(media, v, -1, bEnd + 60, 0, -1, false).value(0);
+        QVERIFY(a > 0 && b > 0 && c > 0);
+        Timeline timeline;
+        timeline.reset(state);
+        auto gaps = [&](qint64 id) {
+            for (int row = 0; row < timeline.rowCount(); ++row) {
+                const QModelIndex index = timeline.index(row);
+                if (timeline.data(index, Timeline::IdRole).toLongLong() == id)
+                    return qMakePair(timeline.data(index, Timeline::GapBeforeRole).toLongLong(),
+                                     timeline.data(index, Timeline::GapAfterRole).toLongLong());
+            }
+            return qMakePair(qint64(-2), qint64(-2));
+        };
+        QCOMPARE(gaps(a), qMakePair(qint64(-1), qint64(0)));
+        QCOMPARE(gaps(b), qMakePair(qint64(0), qint64(60)));
+        QCOMPARE(gaps(c), qMakePair(qint64(60), qint64(-1)));
+        QVERIFY(timeline.moveClips({int(c)}, 20, 0));
+        QCOMPARE(gaps(b), qMakePair(qint64(0), qint64(80)));
+        QCOMPARE(gaps(c), qMakePair(qint64(80), qint64(-1)));
+    }
+
     // The worker variants of the clip audio analyses give what the
     // synchronous ones do, and the generated and mixed files arrive.
     void auditA_audioAnalysesOnWorkers()
@@ -30389,7 +30423,11 @@ private slots:
     void auditA_previewFoldersSwept()
     {
         QProcess gone;
+#ifdef Q_OS_WIN
+        gone.start("cmd.exe", {"/c", "exit 0"});
+#else
         gone.start("/bin/sh", {"-c", "exit 0"});
+#endif
         QVERIFY(gone.waitForStarted());
         const qint64 deadPid = gone.processId();
         QVERIFY(gone.waitForFinished());

@@ -20,7 +20,7 @@
   "wait": 200
  },
  {
-  "check": "(() => { const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const C = Ui.transitionClipboard; const fin = all(C.clip, o => o.objectName === 'fadeIn', [])[0], fout = all(C.clip, o => o.objectName === 'fadeOut', [])[0]; const e = C.edges[0].width; return fin && fout && fin.visible && fin.x >= e && fout.x + fout.width <= C.clip.width - e })()",
+  "check": "(() => { const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const C = Ui.transitionClipboard; const fin = all(C.clip, o => o.objectName === 'fadeIn', [])[0], fout = all(C.clip, o => o.objectName === 'fadeOut', [])[0]; const e = C.edges[0].inner; return fin && fout && fin.visible && fin.x >= e && fout.x + fout.width <= C.clip.width - e })()",
   "note": "fade handles sit inside the trim edges, so a trim started at the top of an edge trims"
  },
  {

@@ -42,6 +42,12 @@ Item {
     readonly property real headerHeight: showHeader ? 14 : 1
     required property bool hasPrev
     required property bool hasNext
+    // Frames of empty track to the nearest clip before and after (-1: none).
+    required property real gapBefore
+    required property real gapAfter
+    // Trim edges under the pointer (or dragged): the clip draws above its
+    // neighbours meanwhile, so a roll's bar on their side of the cut shows.
+    property int hotEdges: 0
     required property real speed
     required property bool reverse
     required property int label
@@ -140,7 +146,7 @@ Item {
     y: toNewTrack ? panel.newTrackRect(panel.dragZone).y : panel.rowY(shownRow) + 1
     width: near ? Math.max(2, shownLength * panel.ppf) : 2
     height: toNewTrack ? panel.newTrackRect(panel.dragZone).height : panel.heightOf(shownRow) - 2
-    z: moving || trimming ? 20 : selected ? 2 : 1
+    z: moving || trimming ? 20 : hotEdges > 0 ? 3 : selected ? 2 : 1
     visible: near
     // The clip marker right-clicked, for its menu (built on first use).
     property real markerMenuFrame: 0
@@ -1673,8 +1679,17 @@ Item {
         // At least 6 px to grab: on a narrow clip the edge reaches out past
         // it (into the gap or the neighbour), leaving the middle third to the
         // body, as Premiere's do.
-        width: Math.max(6, Math.min(9, clipItem.width / 3))
-        readonly property real overhang: Math.max(0, width - clipItem.width / 3)
+        readonly property real grab: Math.max(6, Math.min(9, clipItem.width / 3))
+        readonly property real inner: Math.min(grab, clipItem.width / 3)
+        // Magnetic, as Premiere's: the edge also reaches out into empty track
+        // beyond the clip, so the trim cursor shows and the edge grabs a few
+        // pixels past it. Never more than half the gap, so a clip just
+        // beyond keeps its own edge and body; none at a cut (the neighbour's
+        // edge is right there).
+        readonly property real gap: head ? clipItem.gapBefore : clipItem.gapAfter
+        readonly property real reach: gap < 0 ? 8 : Math.min(8, gap * panel.ppf / 2) // within the Loader's 10
+        readonly property real overhang: Math.max(grab - inner, reach)
+        width: inner + overhang
         height: parent.height
         enabled: Ui.tool === "select" || Ui.tool === "ripple" || Ui.tool === "roll" || Ui.tool === "rateStretch"
         hoverEnabled: true
@@ -1700,6 +1715,9 @@ Item {
         onCursorKindChanged: applyCursor()
         Component.onCompleted: applyCursor()
         property real pressX
+        readonly property bool hot: containsMouse || pressed
+        onHotChanged: clipItem.hotEdges += hot ? 1 : -1
+        Component.onDestruction: if (hot) clipItem.hotEdges -= 1
         onEntered: Ui.statusHint = Ui.tool === "select" ? qsTr("To trim, drag edge. Use Ctrl to ripple trim, Alt to trim one side of a linked clip.") : ""
         onExited: if (!pressed) Ui.statusHint = ""
 
@@ -1854,17 +1872,35 @@ Item {
             }
         }
 
+        // Premiere marks the edit point under the pointer: a solid bar the
+        // clip's height on its edge, red to trim, yellow to ripple; a roll
+        // marks both clips' sides of the cut.
+        readonly property color barColor: cursorKind === "ripple" ? "#f2c230" : cursorKind === "stretch" ? Style.accent : "#e5372c"
         Rectangle {
-            visible: edge.containsMouse || edge.pressed
-            anchors.fill: parent
-            color: Qt.alpha(Style.accent, 0.6)
-            radius: 1
+            objectName: "trimEdgeBar"
+            visible: edge.hot
+            x: edge.head ? edge.overhang : edge.width - edge.overhang - width
+            width: Math.max(1, Math.min(3, clipItem.width / 2))
+            height: parent.height
+            color: edge.barColor
+        }
+        Rectangle {
+            visible: edge.hot && edge.cursorKind === "roll" && (edge.head ? clipItem.hasPrev : clipItem.hasNext)
+            x: edge.head ? edge.overhang - width : edge.width - edge.overhang
+            width: 3
+            height: parent.height
+            color: edge.barColor
         }
     }
     // The trim edges, brackets and fade handles are made only for clips
     // near the view, like the body's content: six mouse areas a clip.
     Loader {
-        anchors.fill: parent
+        // Wider than the clip by the most an edge reaches out (its overhang),
+        // always: Qt skips a subtree for points outside it once it has seen
+        // every child inside its parent, and doesn't look again when an edge
+        // later grows past the clip (zoom, a neighbour moving away).
+        readonly property real outside: 10
+        anchors { fill: parent; leftMargin: -outside; rightMargin: -outside }
         active: clipItem.contentActive
         // Over the keyframe band (z 5): at a clip's edge the trim wins, as in
         // Premiere; a key on the edge showed the move cross there instead,
@@ -1872,8 +1908,8 @@ Item {
         z: 6
         sourceComponent: Component {
             Item {
-                Edge { id: headEdge; head: true; anchors.left: parent.left; anchors.leftMargin: -headEdge.overhang }
-                Edge { id: tailEdge; head: false; anchors.right: parent.right; anchors.rightMargin: -tailEdge.overhang }
+                Edge { id: headEdge; head: true; anchors.left: parent.left; anchors.leftMargin: 10 - headEdge.overhang }
+                Edge { id: tailEdge; head: false; anchors.right: parent.right; anchors.rightMargin: 10 - tailEdge.overhang }
             }
         }
     }
@@ -1939,7 +1975,8 @@ Item {
             id: area
             anchors.fill: parent
             hoverEnabled: true
-            cursorShape: Qt.SizeHorCursor
+            // Premiere's pointing hand over a fade handle.
+            cursorShape: Qt.PointingHandCursor
             preventStealing: true
             property real pressX
             property string type
@@ -2179,6 +2216,9 @@ Item {
             readonly property real edgeStrip: Math.min(9, box.width / 3)
             anchors { fill: parent; leftMargin: box.head ? edgeStrip : 0; rightMargin: box.head ? 0 : edgeStrip }
             acceptedButtons: Qt.LeftButton | Qt.RightButton
+            // Premiere's pointing hand over a transition (its far edge keeps
+            // the resize arrow).
+            cursorShape: Qt.PointingHandCursor
             // Dragging the box of a transition between two clips moves the
             // cut and the transition with it (a rolling edit), as in
             // Premiere 26; screen x, since the clip moves under the pointer.

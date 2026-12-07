@@ -75,26 +75,49 @@ void bar(QPainter &p, qreal x, const QColor &color)
     p.drawLine(QPointF(x, 4), QPointF(x, 20));
 }
 
-// Premiere's cursor look, drawn in layers so joins stay clean: a light
-// halo round everything, then the black outline, then the colour. `lines`
+void addHead(QPainterPath &heads, qreal tipX, qreal y, int dir, qreal length, qreal half);
+
+// The light grey halo round Premiere's trim cursors, so they read on dark
+// track backgrounds as well as on bright clips.
+const QColor kHalo(196, 196, 196, 235);
+
+// Premiere's cursor look, drawn in layers so joins stay clean: a light grey
+// halo round everything, then a thin black outline, then the colour. `lines`
 // are stroked, `heads` (arrowheads) filled.
 void layered(QPainter &p, const QPainterPath &lines, const QPainterPath &heads, const QColor &color, qreal width)
 {
-    const QColor halo(255, 255, 255, 170);
+    const QColor halo = kHalo;
     p.setBrush(Qt::NoBrush);
     p.setPen(QPen(halo, width + 3.6, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
     p.drawPath(lines);
-    p.setPen(QPen(halo, 3.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setPen(QPen(halo, 3.6, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
     p.drawPath(heads);
     p.setPen(QPen(Qt::black, width + 2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
     p.drawPath(lines);
-    p.setPen(QPen(Qt::black, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setPen(QPen(Qt::black, 2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
     p.drawPath(heads);
     p.setPen(QPen(color, width, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
     p.drawPath(lines);
     p.setPen(Qt::NoPen);
     p.setBrush(color);
     p.drawPath(heads);
+}
+
+// Premiere's trim cursor: a bracket whose bar is at `edge` (the hot spot)
+// with its feet toward `dir`, the clip being trimmed, and a short stem from
+// its middle to an arrowhead pointing into the clip: "[>" at a clip's start,
+// "<]" at its end.
+void stemBracket(QPainter &p, qreal edge, int dir, const QColor &color)
+{
+    QPainterPath lines, heads;
+    lines.moveTo(edge + 2.5 * dir, 4);
+    lines.lineTo(edge, 4);
+    lines.lineTo(edge, 20);
+    lines.lineTo(edge + 2.5 * dir, 20);
+    lines.moveTo(edge, 12);
+    lines.lineTo(edge + 6 * dir, 12);
+    addHead(heads, edge + 9 * dir, 12, dir, 3.6, 3);
+    layered(p, lines, heads, color, 1.4);
 }
 
 // An arrowhead with its tip at (tipX, y), pointing `dir`.
@@ -219,59 +242,55 @@ QCursor make(const QString &kind, bool head)
         p.drawRect(QRectF(9.5, 5.5, 5, 13));
         twoWay(p, 5.5, 18.5, Qt::white);
     } else if (kind == "roll") {
-        // Premiere's rolling edit: two white bars back to back with a red
-        // two-way arrow across them near the top and another near the
-        // bottom.
-        const QColor halo(255, 255, 255, 170);
-        for (const qreal x : {10.0, 14.0}) {
-            const QRectF bar(x - 1.6, 2.5, 3.2, 19);
-            p.setPen(QPen(halo, 2.4));
-            p.setBrush(Qt::NoBrush);
-            p.drawRect(bar.adjusted(-0.6, -0.6, 0.6, 0.6));
-            p.setPen(QPen(Qt::black, 1.1));
-            p.setBrush(Qt::white);
-            p.drawRect(bar);
+        // Premiere's rolling edit: two light brackets back to back, the
+        // edit point a red line between them, and a red two-way arrow across
+        // all three near the top and another near the bottom.
+        QPainterPath bars, centre, arrows, heads;
+        for (const qreal x : {9.6, 14.4}) {
+            bars.moveTo(x, 3.5);
+            bars.lineTo(x, 20.5);
         }
-        QPainterPath lines, heads;
-        for (const qreal y : {7.5, 16.5}) {
-            lines.moveTo(6.5, y);
-            lines.lineTo(17.5, y);
-            addHead(heads, 2, y, -1, 4.5, 3.2);
-            addHead(heads, 22, y, 1, 4.5, 3.2);
+        centre.moveTo(12, 3);
+        centre.lineTo(12, 21);
+        for (const qreal y : {8.5, 15.5}) {
+            arrows.moveTo(6, y);
+            arrows.lineTo(18, y);
+            addHead(heads, 3, y, -1, 3.6, 3);
+            addHead(heads, 21, y, 1, 3.6, 3);
         }
-        layered(p, lines, heads, red, 1.4);
-    } else {
-        // The trim cursor: a compact bracket at the edit point, its feet
-        // facing away from the clip, with a slim two-way arrow through it
-        // (the edge moves either way); red for a regular trim, yellow for a
-        // ripple. Thin strokes and a hairline dark outline keep it small and
-        // legible on any clip colour.
-        const QColor color = kind == "ripple" ? yellow : red;
-        const int away = head ? -1 : 1;         // the bracket's feet
-        const qreal edge = 12;                  // the bracket's bar, the hot spot
-        QPainterPath lines, heads;
-        lines.moveTo(edge + 2.5 * away, 6.5);
-        lines.lineTo(edge, 6.5);
-        lines.lineTo(edge, 17.5);
-        lines.lineTo(edge + 2.5 * away, 17.5);
-        // The arrow's two halves stop short of the bar, so it reads as a
-        // bracket with arrows either side rather than a cross.
-        lines.moveTo(7.5, 12);
-        lines.lineTo(edge - 2.2, 12);
-        lines.moveTo(edge + 2.2, 12);
-        lines.lineTo(16.5, 12);
-        addHead(heads, 4, 12, -1, 4, 3);
-        addHead(heads, 20, 12, 1, 4, 3);
+        QPainterPath all = bars;
+        all.addPath(centre);
+        all.addPath(arrows);
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(QColor(0, 0, 0, 200), 3.2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-        p.drawPath(lines);
-        p.setPen(QPen(QColor(0, 0, 0, 200), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setPen(QPen(kHalo, 1.4 + 3.6, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.drawPath(all);
+        p.setPen(QPen(kHalo, 3.6, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
         p.drawPath(heads);
-        p.setPen(QPen(color, 1.4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-        p.drawPath(lines);
+        const QPen outline(Qt::black, 3.4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
+        p.setPen(outline);
+        p.drawPath(all);
+        p.setPen(QPen(Qt::black, 2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.drawPath(heads);
+        p.setPen(QPen(kHalo, 1.4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.drawPath(bars);
+        // The arrows' outline cuts across the light bars, as in Premiere.
+        p.setPen(outline);
+        p.drawPath(arrows);
+        p.setPen(QPen(red, 1.4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.drawPath(centre);
+        p.drawPath(arrows);
         p.setPen(Qt::NoPen);
-        p.setBrush(color);
+        p.setBrush(red);
         p.drawPath(heads);
+        p.setBrush(Qt::NoBrush);
+    } else {
+        // The trim cursor, red for a regular trim, yellow for a ripple: the
+        // bracket's feet and arrow point into the clip, its bar (the hot
+        // spot) sits on the edit point.
+        const QColor color = kind == "ripple" ? yellow : red;
+        const int dir = head ? 1 : -1;          // into the clip
+        const qreal edge = head ? 8 : 16;       // the bracket's bar
+        stemBracket(p, edge, dir, color);
         hot = QPoint(int(edge), 12);
     }
     p.end();
