@@ -1,5 +1,8 @@
 #pragma once
 
+#include "audiodsp.h"
+
+#include <QSaveFile>
 #include <QString>
 #include <QVector>
 #include <cstdint>
@@ -182,6 +185,142 @@ Buffer roomTone(const Buffer &source, int rate, int64_t frames, bool matchLevel,
 // `db` dBFS at the start of each of the first `beeps` seconds; one beep
 // is the 2-pop that sits two seconds before the picture starts.
 Buffer countdown(int rate, double seconds, int beeps, double fps, double hz, double db);
+
+// ---- Streaming ----
+// The whole-clip operations above, run along the sound a block at a time so
+// nothing the size of the clip is held: an hour of 48 kHz stereo float is
+// 1.4 GB. The Buffer versions feed their buffer through these in blocks of
+// BlockFrames, so both give the same samples.
+constexpr int BlockFrames = 8192;
+
+// stats() along the sound.
+class StatsMeter {
+public:
+    explicit StatsMeter(int rate);
+    void add(const float *samples, int frames); // interleaved stereo
+    Stats result() const;
+private:
+    dsp::LoudnessMeter m_meter;
+    double m_peak = 0, m_sum = 0, m_dc[2] = {0, 0};
+    int64_t m_frames = 0, m_clipped = 0;
+};
+
+// The mid's frames of `size` every `hop` frames, from the start, as they fill.
+class MidFrames {
+public:
+    MidFrames(int size, int hop) : m_size(size), m_hop(hop) {}
+    // `frame` gets the frame's left + right sums (size of them) and its start.
+    void add(const float *samples, int frames, const std::function<void(const float *, int64_t)> &frame);
+private:
+    int m_size, m_hop;
+    int64_t m_start = 0; // frame index of m_pending[0]
+    std::vector<float> m_pending;
+};
+
+// spectralCentroid() along the sound.
+class CentroidMeter {
+public:
+    explicit CentroidMeter(int rate);
+    void add(const float *samples, int frames);
+    double result() const { return m_total > 1e-12 ? m_weighted / m_total : 0.0; }
+private:
+    int m_rate;
+    MidFrames m_frames;
+    dsp::Fft m_fft;
+    std::vector<std::complex<float>> m_frame;
+    double m_weighted = 0, m_total = 0;
+};
+
+// estimateBpm() along the sound; keeps one flux value per 512 frames.
+class TempoMeter {
+public:
+    explicit TempoMeter(int rate);
+    void add(const float *samples, int frames);
+    double result() const;
+private:
+    int m_rate;
+    int64_t m_count = 0;
+    MidFrames m_frames;
+    dsp::Fft m_fft;
+    std::vector<std::complex<float>> m_frame;
+    std::vector<float> m_last;
+    std::vector<double> m_flux;
+};
+
+// findSilences() along the sound.
+class SilenceFinder {
+public:
+    SilenceFinder(int rate, double thresholdDb, double minDuration);
+    void add(const float *samples, int frames);
+    QVector<Span> finish(); // closes the last window and the run it ends
+private:
+    void window();
+    void close(int64_t end);
+    int m_rate;
+    double m_threshold, m_minDuration;
+    int64_t m_window, m_frames = 0, m_inWindow = 0, m_runStart = -1, m_windows = 0;
+    double m_l = 0, m_r = 0;
+    QVector<Span> m_out;
+};
+
+// A level or gain change over the whole sound, in two passes where it
+// needs the whole signal first (a peak, the integrated loudness, the DC
+// offset): analyse() sees every block, prepare() works out the gain, then
+// apply() changes the blocks in order from the first frame.
+class BlockProcess {
+public:
+    static BlockProcess normalize(double peakDb, bool removeDcOffset, bool independent);
+    static BlockProcess loudness(int rate, double target, bool rms);
+    static BlockProcess amplify(double db);
+    static BlockProcess removeDc();
+    static BlockProcess fade(int64_t from, int64_t to, bool in, Curve curve);
+    static BlockProcess adjustableFade(int64_t from, int64_t to, double startPercent, double endPercent, Curve curve);
+    static BlockProcess studioFadeOut(int64_t from, int64_t to, int rate);
+    static BlockProcess silence(int64_t from, int64_t to);
+    static BlockProcess mono();
+
+    bool needsAnalysis() const;
+    void analyse(const float *samples, int frames);
+    // After the analysis, with the sound's length; false when there is
+    // nothing to do (a silent sound to bring to a loudness).
+    bool prepare(int64_t totalFrames);
+    void apply(float *samples, int frames);
+
+private:
+    enum Kind { Normalize, Loudness, Rms, Amplify, RemoveDc, Fade, AdjustableFade, StudioFade, Silence, Mono };
+    explicit BlockProcess(Kind kind) : m_kind(kind) {}
+    Kind m_kind;
+    // Settings.
+    double m_db = 0, m_a = 0, m_e = 0;
+    bool m_removeDc = false, m_independent = false, m_in = true;
+    int64_t m_from = 0, m_to = 0;
+    int m_rate = 48000;
+    Curve m_curve = Linear;
+    // Pass one.
+    dsp::LoudnessMeter m_meter;
+    double m_sum[2] = {0, 0}, m_sumSq = 0;
+    float m_min[2] = {1e30f, 1e30f}, m_max[2] = {-1e30f, -1e30f}, m_abs[2] = {0, 0};
+    int64_t m_count = 0;
+    // Pass two.
+    float m_mean[2] = {0, 0}, m_gain[2] = {1, 1};
+    bool m_scale[2] = {false, false};
+    int64_t m_at = 0;
+    dsp::Biquad m_lp;
+};
+// Both passes over `b`, a block at a time; false as prepare().
+bool runBlocks(BlockProcess &p, Buffer &b);
+
+// A 32-bit float stereo WAV written as it comes: `frames` long, known up front.
+class WavWriter {
+public:
+    WavWriter(const QString &path, int rate, int64_t frames);
+    bool write(const float *samples, int frames);
+    bool commit(); // false unless every frame came and the file is in place
+private:
+    QSaveFile m_file;
+    int64_t m_left = 0;
+    bool m_ok = false;
+};
 
 // 32-bit float WAV, stereo.
 bool writeWav(const QString &path, const Buffer &b, int rate);

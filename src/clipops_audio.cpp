@@ -24,6 +24,7 @@
 #include <QFileInfo>
 #include <QJsonObject>
 #include <cmath>
+#include <optional>
 
 namespace {
 
@@ -170,11 +171,9 @@ ProcessedBatch processClips(const TimelineState &state, const QVariantList &ids,
             skipped << clip->name;
             continue;
         }
-        int64_t before = 0, body = 0;
-        std::vector<float> all = readClip(state, *clip, rate, &before, &body);
-        if (all.empty() || body <= 0)
+        int64_t first = 0, last = 0, before = 0, body = 0;
+        if (!clipWindow(state, *clip, rate, &first, &last, &before, &body) || body <= 0)
             continue;
-        ap::Buffer part(all.begin() + ptrdiff_t(before) * 2, all.begin() + ptrdiff_t(before + body) * 2);
         // A range inside the clip: In/Out where they cover part of it.
         int64_t from = 0, to = body;
         if (state.inPoint >= 0 && state.outPoint > state.inPoint) {
@@ -191,6 +190,98 @@ ProcessedBatch processClips(const TimelineState &state, const QVariantList &ids,
             to = std::clamp<int64_t>(std::llround(o.value("toSec").toDouble() * rate), from, body);
         }
         const int64_t seconds = int64_t(o.value("seconds", 1.0).toDouble() * rate);
+        const QString name = QFileInfo(clip->path).completeBaseName() + QCoreApplication::translate("ClipOps", " Processed");
+        // The level and gain changes run along the sound: read in blocks
+        // (twice where the whole signal is measured first: peak, loudness,
+        // DC), processed and written as they go, so nothing the size of the
+        // clip is held.
+        std::optional<ap::BlockProcess> streamed;
+        if (op == "normalize")
+            streamed = ap::BlockProcess::normalize(o.value("peak", -1.0).toDouble(), o.value("removeDc", true).toBool(), o.value("independent", false).toBool());
+        else if (op == "loudness") {
+            // A standard, when chosen, sets the target: EBU R128, ATSC A/85,
+            // the streaming services, podcasts, Netflix dialogue.
+            static const double standards[] = {-23, -24, -14, -16, -27};
+            const int standard = o.value("standard", 0).toInt();
+            const double target = standard >= 1 && standard <= 5 && !o.value("rms", false).toBool() ? standards[standard - 1]
+                                                                                                   : o.value("target", -23.0).toDouble();
+            streamed = ap::BlockProcess::loudness(rate, target, o.value("rms", false).toBool());
+        } else if (op == "amplify")
+            streamed = ap::BlockProcess::amplify(o.value("gain", 0.0).toDouble());
+        else if (op == "removeDc")
+            streamed = ap::BlockProcess::removeDc();
+        else if (op == "fadeIn")
+            streamed = ap::BlockProcess::fade(0, std::min(body, seconds), true, curveOf(o));
+        else if (op == "fadeOut")
+            streamed = ap::BlockProcess::fade(std::max<int64_t>(0, body - seconds), body, false, curveOf(o));
+        else if (op == "studioFadeOut")
+            streamed = ap::BlockProcess::studioFadeOut(std::max<int64_t>(0, body - seconds), body, rate);
+        else if (op == "adjustableFade")
+            streamed = ap::BlockProcess::adjustableFade(from, to, o.value("start", 0.0).toDouble(), o.value("end", 100.0).toDouble(), curveOf(o));
+        else if (op == "silence" && !o.contains("frameRanges"))
+            streamed = ap::BlockProcess::silence(from, to);
+        else if (op == "mono")
+            streamed = ap::BlockProcess::mono();
+        if (streamed) {
+            ap::BlockProcess &p = *streamed;
+            // The body's part of each block read over the window [first, last).
+            auto bodyOf = [&](int64_t at, int n, int64_t *skip) {
+                const int64_t a = std::clamp<int64_t>(first + before - at, 0, n), e = std::clamp<int64_t>(first + before + body - at, 0, n);
+                *skip = a;
+                return int(e - a);
+            };
+            const double passes = p.needsAnalysis() ? 2 : 1;
+            bool stopped = false;
+            int64_t at = first;
+            if (p.needsAnalysis()) {
+                const bool read = readClipBlocks(state, *clip, first, last, [&](const float *samples, int n) {
+                    int64_t skip = 0;
+                    if (const int count = bodyOf(at, n, &skip); count > 0)
+                        p.analyse(samples + skip * 2, count);
+                    at += n;
+                    stopped = stopped || !within(0.5 * double(at - first) / double(last - first));
+                });
+                if (stopped)
+                    return {};
+                if (!read)
+                    continue;
+            }
+            if (!p.prepare(body))
+                continue;
+            const QString path = freePath(folder, name, "wav");
+            ap::WavWriter writer(path, rate, last - first);
+            bool wrote = true;
+            std::vector<float> block;
+            at = first;
+            const bool read = readClipBlocks(state, *clip, first, last, [&](const float *samples, int n) {
+                if (stopped)
+                    return;
+                // Each block the decoder hands over is copied once, changed
+                // in its body part and written.
+                block.assign(samples, samples + size_t(n) * 2);
+                int64_t skip = 0;
+                if (const int count = bodyOf(at, n, &skip); count > 0)
+                    p.apply(block.data() + skip * 2, count);
+                wrote = writer.write(block.data(), n) && wrote;
+                at += n;
+                stopped = !within((passes - 1 + double(at - first) / double(last - first)) / passes);
+            });
+            if (stopped)
+                return {};
+            if (!read)
+                continue; // the media went away: nothing written
+            if (!wrote || !writer.commit()) {
+                batch.failed << QFileInfo(path).fileName();
+                continue;
+            }
+            done.append({clip->id, clip->path, path, clip->in, qint64(std::llround(state.samplesToFrames(double(before)))), clip->duration,
+                         clip->duration, {}, qint64(double(last - first) * 1e6 / rate)});
+            continue;
+        }
+        std::vector<float> all = readClip(state, *clip, rate, &before, &body);
+        if (all.empty() || body <= 0)
+            continue;
+        ap::Buffer part(all.begin() + ptrdiff_t(before) * 2, all.begin() + ptrdiff_t(before + body) * 2);
         QVariantList baked;
         int64_t newIn = before;
         if (op == "normalize") {
@@ -331,7 +422,6 @@ ProcessedBatch processClips(const TimelineState &state, const QVariantList &ids,
         out.insert(out.end(), all.begin(), all.begin() + ptrdiff_t(newIn) * 2);
         out.insert(out.end(), part.begin(), part.end());
         out.insert(out.end(), all.begin() + ptrdiff_t(newIn + body) * 2, all.end());
-        const QString name = QFileInfo(clip->path).completeBaseName() + QCoreApplication::translate("ClipOps", " Processed");
         const QString path = freePath(folder, name, "wav");
         if (!ap::writeWav(path, out, rate)) {
             batch.failed << QFileInfo(path).fileName();
@@ -734,14 +824,16 @@ QVector<QPair<qint64, qint64>> silentSpans(const TimelineState &state, const QVa
         const Clip *clip = state.find(v.toInt());
         if (!clip || clip->video || clip->kind != "media")
             continue;
-        int64_t before = 0, body = 0;
-        const std::vector<float> all = readClip(state, *clip, 0, &before, &body);
-        if (all.empty())
+        int64_t first = 0, last = 0, before = 0, body = 0;
+        // Found along the sound: no buffer the size of the clip.
+        ap::SilenceFinder finder(rate, threshold, minDuration);
+        if (!clipWindow(state, *clip, 0, &first, &last, &before, &body)
+            || !readClipBlocks(state, *clip, first, last, [&](const float *samples, int n) { finder.add(samples, n); }))
             continue;
         const double speed = std::max(1e-6, clip->speed);
         auto frameOf = [&](int64_t sample) { return clip->start + qint64(std::llround(state.samplesToFrames(double(sample)) / speed)); };
         Cover c{clip->start, clip->end(), {}};
-        for (const ap::Span &span : ap::findSilences(all, rate, threshold, minDuration)) {
+        for (const ap::Span &span : finder.finish()) {
             // Padding keeps a breath of the silence; not past the clip's own ends.
             const qint64 from = frameOf(span.from), to = frameOf(span.to);
             const qint64 a = from <= c.from ? c.from : from + padding, b = to >= c.to ? c.to : to - padding;
@@ -997,14 +1089,23 @@ QVariantMap statsFor(const TimelineState &state, const Clip *clip)
 {
     if (!clip || clip->video || clip->kind != "media")
         return {};
-    int64_t before = 0, body = 0;
-    const std::vector<float> all = readClip(state, *clip, 0, &before, &body);
-    if (all.empty())
+    // Measured along the sound: no buffer the size of the clip.
+    const int rate = state.sampleRate();
+    int64_t first = 0, last = 0, before = 0, body = 0;
+    audioprocess::StatsMeter levels(rate);
+    audioprocess::CentroidMeter centroid(rate);
+    audioprocess::TempoMeter tempo(rate);
+    if (!clipWindow(state, *clip, 0, &first, &last, &before, &body)
+        || !readClipBlocks(state, *clip, first, last, [&](const float *samples, int n) {
+               levels.add(samples, n);
+               centroid.add(samples, n);
+               tempo.add(samples, n);
+           }))
         return {};
-    const audioprocess::Stats s = audioprocess::stats(all, state.sampleRate());
+    const audioprocess::Stats s = levels.result();
     return {{"peakDb", s.peakDb}, {"rmsDb", s.rmsDb}, {"dcLeft", s.dcLeft}, {"dcRight", s.dcRight}, {"lufs", s.lufs},
-            {"truePeakDb", s.truePeakDb}, {"lra", s.lra}, {"clipped", qint64(s.clipped)}, {"seconds", double(all.size() / 2) / state.sampleRate()},
-            {"centroidHz", audioprocess::spectralCentroid(all, state.sampleRate())}, {"bpm", audioprocess::estimateBpm(all, state.sampleRate())}};
+            {"truePeakDb", s.truePeakDb}, {"lra", s.lra}, {"clipped", qint64(s.clipped)}, {"seconds", double(last - first) / rate},
+            {"centroidHz", centroid.result()}, {"bpm", tempo.result()}};
 }
 }
 
