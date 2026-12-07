@@ -3,7 +3,9 @@
 // Every pass of the renderer in one shader, picked by misc.x:
 // 0 RGBA source, 1 YUV 4:2:0, 2 NV12 (8 or 16-bit planes): convert, crop and grade into a layer
 // 3 solid color, 4 one direction of a Gaussian blur, 5 composite a layer,
-// 6 blend a layer onto the backdrop with one of Premiere's blend modes.
+// 6 blend a layer onto the backdrop with one of Premiere's blend modes,
+// 7 the scopes' copy: crop.xy/zw (a part of t0, top-left origin) with
+// Viewer Gamma undone (raised to 1 / fx3.y).
 
 layout(location = 0) in vec2 vUv;
 layout(location = 1) in vec2 vPos;
@@ -588,6 +590,17 @@ void main()
             return;
         }
         fragColor = vec4(mix(cb, clamp(blendColor(m, cb, cs), 0.0, 1.0), src.a), 1.0);
+        return;
+    }
+    if (mode == 7) {
+        // The scopes' copy. Sampled at level 0 with no gradients, and placed
+        // after the blur loop: an implicit-gradient sample before that loop
+        // made Direct3D's compiler (fxc) fail to unroll it (X3511).
+        vec2 p = crop.xy + vUv * crop.zw;
+        if (misc.y > 0.5)
+            p.y = 1.0 - p.y;
+        vec4 c = textureLod(t0, p, 0.0);
+        fragColor = vec4(pow(clamp(c.rgb, 0.0, 1.0), vec3(1.0 / max(fx3.y, 0.001))), 1.0);
         return;
     }
     if (mode == 5) {

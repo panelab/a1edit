@@ -28,9 +28,11 @@ PDialog {
         const preset = presets[index]
         if (!preset)
             return
+        const values = {}
         for (const key in preset.values)
             if (keys.indexOf(key) >= 0)
-                prefs.set(key, preset.values[key])
+                values[key] = preset.values[key]
+        prefs.setMany(values)
         toast.show(qsTr("Timeline display preset “%1” applied.").arg(preset.name))
     }
     function remove(index) {
@@ -40,8 +42,14 @@ PDialog {
         picked = -1
     }
     function rename(index, name) {
+        name = String(name || "").trim()
         if (!name || index < 0)
             return
+        // Two presets of one name can't be told apart: refused.
+        if (presets.some((p, i) => i !== index && p.name === name)) {
+            Ui.toast(qsTr("A preset named “%1” exists already.").arg(name))
+            return
+        }
         const list = presets.slice()
         list[index] = { name: name, values: list[index].values }
         prefs.set("timelineDisplayPresets", JSON.stringify(list))
@@ -61,6 +69,11 @@ PDialog {
                 anchors.margins: 1
                 clip: true
                 model: dialog.presets
+                // Up/Down pick, Enter applies.
+                activeFocusOnTab: true
+                Keys.onUpPressed: dialog.picked = Math.max(0, dialog.picked - 1)
+                Keys.onDownPressed: dialog.picked = Math.min(dialog.presets.length - 1, dialog.picked + 1)
+                Keys.onReturnPressed: if (dialog.picked >= 0) dialog.apply(dialog.picked)
                 delegate: Rectangle {
                     required property var modelData
                     required property int index
@@ -94,7 +107,10 @@ PDialog {
                 enabled: dialog.picked >= 0
                 onClicked: { const i = dialog.picked; prompt.ask(qsTr("Rename Preset"), dialog.presets[i].name, (name) => dialog.rename(i, name)) }
             }
-            PButton { text: qsTr("Delete"); enabled: dialog.picked >= 0; onClicked: dialog.remove(dialog.picked) }
+            PButton {
+                text: qsTr("Delete"); enabled: dialog.picked >= 0
+                onClicked: { const i = dialog.picked; confirm.ask(qsTr("Delete preset “%1”?").arg(dialog.presets[i].name), qsTr("This can't be undone."), qsTr("Delete"), () => dialog.remove(i)) }
+            }
         }
     }
     buttons: PButton { text: qsTr("Close"); primary: true; onClicked: dialog.close() }

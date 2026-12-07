@@ -21,6 +21,8 @@ PDialog {
         standardBox.currentIndex = 0
         nameField.text = ""
         open()
+        // The one value it is for has the keyboard at once.
+        Qt.callLater(() => { nameField.forceActiveFocus(); nameField.selectAll() })
     }
     function create() {
         const label = standards[standardBox.currentIndex].label

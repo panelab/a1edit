@@ -16,7 +16,20 @@ Rectangle {
     property real viewLeft: 0
     property real headerWidth: 120
     readonly property real laneWidth: width - headerWidth
-    KeyedListModel { id: labelModel; keyProperty: "id"; values: track.visible ? timeline.markers : [] }
+    // Only the labels in view (with a margin, moved in 256 px steps): beat
+    // or auto markers run to thousands, each re-placed on every zoom step.
+    readonly property real cullLeft: Math.floor(viewLeft / 256) * 256 - 512
+    readonly property real cullRight: cullLeft + Math.ceil(laneWidth / 256) * 256 + 1024
+    KeyedListModel {
+        id: labelModel
+        keyProperty: "id"
+        values: {
+            if (!track.visible)
+                return []
+            const from = track.cullLeft / track.ppf, to = track.cullRight / track.ppf
+            return timeline.markers.filter(m => m.frame + (m.duration || 0) >= from && m.frame <= to)
+        }
+    }
 
     function frameAt(x) { return Math.max(0, Math.round((x - headerWidth + viewLeft) / ppf)) }
     function nextName() {
@@ -66,13 +79,15 @@ Rectangle {
             visible: false
             y: 3
             height: parent.height - 6
-            color: Qt.rgba(1, 1, 1, 0.15)
-            border.color: Qt.rgba(1, 1, 1, 0.5)
+            color: Qt.alpha(Style.accent, 0.15)
+            border.color: Qt.alpha(Style.accent, 0.6)
         }
         Repeater {
             model: labelModel
             Rectangle {
                 id: label
+                HoverHandler { id: labelBodyHover }
+                function rename() { editor.text = label.modelData.name; editor.visible = true; editor.forceActiveFocus(); editor.selectAll() }
                 required property var modelData
                 objectName: "label_" + modelData.name
                 property real dragDx: 0
@@ -108,9 +123,24 @@ Rectangle {
                     color: Style.strong
                     font.pixelSize: Style.small
                     selectByMouse: true
-                    onAccepted: { visible = false; const m = label.modelData; timeline.editMarker(m.frame, m.frame, m.duration, text, m.comment, m.color) }
-                    onActiveFocusChanged: if (!activeFocus) visible = false
-                    Keys.onEscapePressed: visible = false
+                    // Enter or a click away keeps the typed name (as every other
+                    // field does); only Escape throws it away.
+                    property bool discard: false
+                    function commit() {
+                        const m = label.modelData
+                        if (text !== m.name)
+                            timeline.editMarker(m.frame, m.frame, m.duration, text, m.comment, m.color)
+                    }
+                    onAccepted: { discard = true; visible = false; commit() }
+                    onVisibleChanged: if (visible) discard = false
+                    onActiveFocusChanged: if (!activeFocus && visible) { if (!discard) commit(); visible = false }
+                    // Enter commits and Escape cancels the rename, ahead of the
+                    // app-wide Return (Render) and Escape (Deselect) shortcuts.
+                    Keys.onShortcutOverride: (event) => {
+                        if (event.key === Qt.Key_Escape || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                            event.accepted = true
+                    }
+                    Keys.onEscapePressed: { discard = true; visible = false }
                 }
                 MouseArea {
                     anchors.fill: parent
@@ -120,22 +150,34 @@ Rectangle {
                     onPressed: (event) => { pressX = mapToItem(lane, event.x, 0).x }
                     onPositionChanged: (event) => { if (pressed && pressedButtons & Qt.LeftButton) label.dragDx = Math.round((mapToItem(lane, event.x, 0).x - pressX) / track.ppf) * track.ppf }
                     onReleased: (event) => {
+                        // Right-click opens Rename/Color/Delete, as the ruler's
+                        // markers do (it deleted the label at once).
                         if (event.button === Qt.RightButton) {
-                            timeline.removeMarker(label.modelData.frame)
+                            labelMenu.target = label
+                            labelMenu.popup()
                             return
                         }
                         const frames = Math.round(label.dragDx / track.ppf)
                         label.dragDx = 0
                         const m = label.modelData
-                        if (frames !== 0 && timeline.markerIndexAt(Math.max(0, m.frame + frames)) < 0)
-                            timeline.editMarker(m.frame, Math.max(0, m.frame + frames), m.duration, m.name, m.comment, m.color)
+                        const to = Math.max(0, m.frame + frames)
+                        if (frames !== 0 && timeline.markerIndexAt(to) < 0)
+                            timeline.editMarker(m.frame, to, m.duration, m.name, m.comment, m.color)
+                        else if (frames !== 0)
+                            Ui.toast(qsTr("A label is already at %1").arg(timeline.timecode(to))) // it snapped back: say why
                     }
-                    onDoubleClicked: { editor.text = label.modelData.name; editor.visible = true; editor.forceActiveFocus(); editor.selectAll() }
+                    onCanceled: label.dragDx = 0 // nothing left shifted to add to the next drag
+                    onDoubleClicked: label.rename()
                 }
-                // The right edge: the label's length.
+                // The right edge: the label's length. 8 px, just outside the
+                // body (a point label's 8 px was mostly edge), there for a
+                // range label or once the label is hovered.
                 MouseArea {
-                    anchors.right: parent.right
-                    width: 5
+                    anchors.left: parent.right
+                    anchors.leftMargin: -2
+                    width: 8
+                    visible: label.modelData.duration > 0 || labelBodyHover.hovered || edgeHover.hovered
+                    HoverHandler { id: edgeHover }
                     height: parent.height
                     cursorShape: Qt.SizeHorCursor
                     property real pressX: 0
@@ -148,8 +190,33 @@ Rectangle {
                         if (frames !== 0)
                             timeline.editMarker(m.frame, m.frame, Math.max(0, m.duration + frames), m.name, m.comment, m.color)
                     }
+                    onCanceled: label.dragDw = 0
                 }
             }
         }
+    }
+    PMenu {
+        id: labelMenu
+        property Item target: null
+        readonly property var marker: target ? target.modelData : ({})
+        PMenuItem { text: qsTr("Rename"); onTriggered: if (labelMenu.target) labelMenu.target.rename() }
+        PMenu {
+            title: qsTr("Color")
+            Repeater {
+                model: Style.markerColors.length
+                PMenuItem {
+                    required property int index
+                    text: [qsTr("Green"), qsTr("Red"), qsTr("Purple"), qsTr("Orange"), qsTr("Yellow"), qsTr("White"), qsTr("Blue"), qsTr("Cyan")][index]
+                    checkable: true
+                    checked: labelMenu.marker.color === index
+                    onTriggered: {
+                        const m = labelMenu.marker
+                        timeline.editMarker(m.frame, m.frame, m.duration, m.name, m.comment, index)
+                    }
+                }
+            }
+        }
+        PMenuSeparator {}
+        PMenuItem { text: qsTr("Delete Label"); onTriggered: timeline.removeMarker(labelMenu.marker.frame) }
     }
 }

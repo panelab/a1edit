@@ -11,7 +11,7 @@ Item {
     id: browser
     property url folder: StandardPaths.writableLocation(StandardPaths.MoviesLocation)
     property var picked: []
-    readonly property string folderPath: decodeURIComponent(folder.toString().replace(/^file:\/\//, ""))
+    readonly property string folderPath: Ui.localPath(folder)
     readonly property var places: [
         { name: qsTr("Home"), url: StandardPaths.writableLocation(StandardPaths.HomeLocation) },
         { name: qsTr("Movies"), url: StandardPaths.writableLocation(StandardPaths.MoviesLocation) },
@@ -20,7 +20,7 @@ Item {
         { name: qsTr("Desktop"), url: StandardPaths.writableLocation(StandardPaths.DesktopLocation) },
         { name: qsTr("Downloads"), url: StandardPaths.writableLocation(StandardPaths.DownloadLocation) }
     ].concat(project.path !== "" ? [{ name: qsTr("Project Folder"), url: "file://" + project.path.substring(0, project.path.lastIndexOf("/")) }] : [])
-    function pathOf(url) { return decodeURIComponent(url.toString().replace(/^file:\/\//, "")) }
+    function pathOf(url) { return Ui.localPath(url) }
     // Import mode hands the files to its own settings instead.
     property var importHandler: null
     function importFiles(paths) {
@@ -43,16 +43,40 @@ Item {
         Ui.activePanel = "browser"
         browser.forceActiveFocus()
     }
+    // Shift-click and Shift+Up/Down pick the run from the anchor (the last
+    // plain pick), as the Project panel does.
+    property int anchor: -1
+    function pickRange(index) {
+        if (index < 0 || index >= files.count)
+            return
+        if (anchor < 0)
+            anchor = cursor >= 0 ? cursor : index
+        const run = []
+        for (let i = Math.min(anchor, index); i <= Math.max(anchor, index); ++i)
+            run.push(pathOf(files.get(i, "fileUrl")))
+        cursor = index
+        picked = run
+        list.positionViewAtIndex(index, ListView.Contain)
+    }
     function pick(index) {
         if (index < 0 || index >= files.count)
             return
         cursor = index
+        anchor = index
         const path = pathOf(files.get(index, "fileUrl"))
         picked = [path]
         if (!files.get(index, "fileIsDir") && !/\.a1edit$/i.test(path))
-            session.previewFile(path)
+            previewLater(path)
         list.positionViewAtIndex(index, ListView.Contain)
     }
+    // The Source monitor opens the file once the cursor settles: holding
+    // Down through a folder opened a decoder for every file passed.
+    property string previewPath: ""
+    function previewLater(path) {
+        previewPath = path
+        previewTimer.restart()
+    }
+    Timer { id: previewTimer; interval: 200; onTriggered: if (browser.previewPath !== "") session.previewFile(browser.previewPath) }
     function command(name) {
         const placeIndex = places.findIndex(p => pathOf(p.url) === folderPath)
         switch (name) {
@@ -66,6 +90,8 @@ Item {
             const step = name === "down" ? 1 : -1
             if (focusList === "directory")
                 folder = places[Math.max(0, Math.min(places.length - 1, placeIndex < 0 ? 0 : placeIndex + step))].url
+            else if (keymap.keyboardModifiers() & Qt.ShiftModifier)
+                pickRange(Math.max(0, Math.min(files.count - 1, cursor < 0 ? 0 : cursor + step)))
             else
                 pick(Math.max(0, Math.min(files.count - 1, cursor < 0 ? 0 : cursor + step)))
             break
@@ -136,7 +162,7 @@ Item {
                         width: parent.width
                         height: 24
                         color: browser.pathOf(modelData.url) === browser.folderPath ? Style.selection : placeMouse.containsMouse ? Style.hover : "transparent"
-                        Icon { x: 8; anchors.verticalCenter: parent.verticalCenter; name: "folder"; size: 12; color: "#b9a46a" }
+                        Icon { x: 8; anchors.verticalCenter: parent.verticalCenter; name: "folder"; size: 12; color: Style.binColor }
                         Text { x: 26; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 30; text: modelData.name; color: Style.text; font.pixelSize: Style.body; elide: Text.ElideRight }
                         MouseArea { id: placeMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { browser.activate(); browser.focusList = "directory"; browser.folder = modelData.url } }
                     }
@@ -156,12 +182,12 @@ Item {
                     iconSize: 11
                     tip: qsTr("Up one folder")
                     enabled: browser.folderPath !== "/"
-                    onClicked: browser.folder = "file://" + (browser.folderPath.substring(0, browser.folderPath.lastIndexOf("/")) || "/")
+                    onClicked: browser.folder = Ui.fileUrl(browser.folderPath.substring(0, browser.folderPath.lastIndexOf("/")) || "/")
                 }
                 PTextField {
                     Layout.fillWidth: true
                     text: browser.folderPath
-                    onAccepted: browser.folder = "file://" + text
+                    onAccepted: browser.folder = Ui.fileUrl(text)
                 }
             }
             ListView {
@@ -189,7 +215,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         name: row.fileIsDir ? "folder" : /\.(wav|mp3|aac|m4a|flac|ogg|opus|aif|aiff)$/i.test(row.fileName) ? "wave" : "film"
                         size: 12
-                        color: row.fileIsDir ? "#b9a46a" : Style.textDim
+                        color: row.fileIsDir ? Style.binColor : Style.textDim
                     }
                     Text { x: 26; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 34; text: row.fileName; color: Style.text; font.pixelSize: Style.body; elide: Text.ElideMiddle }
                     MouseArea {
@@ -197,19 +223,30 @@ Item {
                         anchors.fill: parent
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        drag.target: row.fileIsDir ? null : dragProxy
                         onClicked: (event) => {
                             browser.activate()
                             browser.focusList = "media"
-                            browser.cursor = row.index
-                            if (event.modifiers & Qt.ControlModifier)
+                            if (event.modifiers & Qt.ShiftModifier) {
+                                browser.pickRange(row.index)
+                            } else if (event.modifiers & Qt.ControlModifier) {
+                                browser.cursor = row.index
+                                browser.anchor = row.index
                                 browser.picked = row.chosen ? browser.picked.filter(p => p !== row.path) : browser.picked.concat([row.path])
-                            else
+                            } else {
+                                browser.cursor = row.index
+                                browser.anchor = row.index
                                 browser.picked = [row.path]
+                            }
                             if (!row.fileIsDir && !/\.a1edit$/i.test(row.fileName))
-                                session.previewFile(row.path)
-                            if (event.button === Qt.RightButton)
+                                browser.previewLater(row.path)
+                            if (event.button === Qt.RightButton) {
+                                browser.menuPath = row.path
+                                browser.menuIsDir = row.fileIsDir
                                 rowMenu.popup()
+                            }
                         }
+                        onReleased: { dragProxy.x = 0; dragProxy.y = 0 }
                         onDoubleClicked: {
                             if (row.fileIsDir)
                                 browser.folder = row.fileUrl
@@ -219,17 +256,23 @@ Item {
                                 browser.importFiles([row.path])
                         }
                     }
-                    PMenu {
-                        id: rowMenu
-                        PMenuItem { text: qsTr("Import"); onTriggered: browser.importPicked() }
-                        PMenuItem { enabled: !row.fileIsDir; text: qsTr("Open in Source Monitor"); onTriggered: session.previewFile(row.path) }
-                        PMenuItem { text: qsTr("Reveal in File Manager"); onTriggered: Qt.openUrlExternally("file://" + browser.folderPath) }
+                    // Dragged out: the picked files as file URLs, which the
+                    // Project panel and the timeline take as an import.
+                    Item {
+                        id: dragProxy
+                        width: parent.width
+                        height: parent.height
+                        Drag.active: rowMouse.drag.active
+                        Drag.dragType: Drag.Automatic
+                        Drag.supportedActions: Qt.CopyAction
+                        Drag.mimeData: ({ "text/uri-list": (browser.picked.includes(row.path) ? browser.picked : [row.path]).map(p => Ui.fileUrl(p)).join("\r\n") })
                     }
                 }
                 Text {
                     anchors.centerIn: parent
                     visible: list.count === 0
-                    text: qsTr("No media here.")
+                    // A typo'd or unreadable folder says so (it looked empty).
+                    text: list.count === 0 && browser.folderPath !== "" && !prefs.fileExists(browser.folderPath) ? qsTr("Folder not found.") : qsTr("No media here.")
                     color: Style.textFaint
                     font.pixelSize: Style.body
                 }
@@ -247,5 +290,15 @@ Item {
                 }
             }
         }
+    }
+    // One menu for every row (each row had its own), for the row last
+    // right-clicked.
+    property string menuPath: ""
+    property bool menuIsDir: false
+    PMenu {
+        id: rowMenu
+        PMenuItem { text: qsTr("Import"); onTriggered: browser.importPicked() }
+        PMenuItem { enabled: !browser.menuIsDir; text: qsTr("Open in Source Monitor"); onTriggered: session.previewFile(browser.menuPath) }
+        PMenuItem { text: qsTr("Reveal in File Manager"); onTriggered: theme.revealInFileManager(browser.menuPath !== "" ? browser.menuPath : browser.folderPath) }
     }
 }

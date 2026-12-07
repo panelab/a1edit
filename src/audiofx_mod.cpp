@@ -185,7 +185,9 @@ public:
             const double dry = m_dry.next(k), wetGain = m_wet.next(k);
             double in[2];
             for (int c = 0; c < 2; ++c) {
-                const double repeat = m_line.read(c, m_delay[c].next(glide) + flutter);
+                // Never under a sample: near 0 ms the wow pulled the read
+                // ahead of what was written.
+                const double repeat = m_line.read(c, std::max(1.0, m_delay[c].next(glide) + flutter));
                 // Tone: a low pass on the repeats and a little bass cut.
                 m_tone[c] = repeat + (m_tone[c] - repeat) * toneK;
                 m_low[c] = m_tone[c] + (m_low[c] - m_tone[c]) * lowK;

@@ -155,7 +155,7 @@ PDialog {
             Layout.fillWidth: true
             visible: dialog.error !== ""
             text: dialog.error
-            color: "#e0a040"
+            color: Style.warning
             wrapMode: Text.Wrap
             font.pixelSize: Style.small
         }

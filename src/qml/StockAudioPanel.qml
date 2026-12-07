@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtMultimedia
+import A1Edit
 
 // Stock Audio: openly licensed sound effects and music from Openverse
 // (Freesound, Wikimedia Commons, Jamendo...), no account needed. Each row
@@ -29,12 +30,18 @@ Rectangle {
     property var waveforms: ({})
     readonly property string folder: project.path !== ""
         ? project.path.substring(0, project.path.lastIndexOf("/")) + "/Stock Media"
-        : decodeURIComponent(String(StandardPaths.writableLocation(StandardPaths.MoviesLocation)).replace(/^file:\/\//, "")) + "/A1Edit Stock Media"
+        : Ui.localPath(StandardPaths.writableLocation(StandardPaths.MoviesLocation)) + "/A1Edit Stock Media"
 
     function reload() { page = 0; hasNext = false; items = []; message = ""; more() }
     function more() { if (!openverse.audioBusy) openverse.search("audio", query, page + 1, licenseMode, category) }
     // Searches the first time the panel shows.
-    onVisibleChanged: if (visible && items.length === 0 && !openverse.audioBusy) reload()
+    // Hidden, a preview stops (it played on over the edit with no control).
+    onVisibleChanged: {
+        if (visible && items.length === 0 && !openverse.audioBusy)
+            reload()
+        if (!visible)
+            player.stop()
+    }
 
     function toggle(item) {
         if (playingId === item.id && player.playbackState === MediaPlayer.PlayingState) {
@@ -161,7 +168,9 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            model: panel.items.length
+            // Keyed by id: a new page appends rows instead of rebuilding them all
+            // (images went back to loading, the playing waveform repainted).
+            model: KeyedListModel { keyProperty: "id"; values: panel.items }
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: PScrollBar {}
             WheelScroller {}
@@ -197,7 +206,8 @@ Rectangle {
             delegate: Rectangle {
                 id: row
                 required property int index
-                readonly property var item: panel.items[index] || ({})
+                required property var modelData
+                readonly property var item: modelData || ({})
                 readonly property bool playing: panel.playingId === item.id && player.playbackState === MediaPlayer.PlayingState
                 readonly property bool loading: panel.pending[item.id] !== undefined
                 width: ListView.view.width
@@ -252,11 +262,31 @@ Rectangle {
                         const n = points.length
                         if (n === 0)
                             return
+                        // The bars as one path, filled twice: whole in the faint
+                        // colour, then the played part (clipped) in the accent;
+                        // not a fill and a colour change per column per tick.
+                        ctx.beginPath()
                         for (let x = 0; x < width; ++x) {
                             const p = points[Math.min(n - 1, Math.floor(x / width * n))]
                             const h = Math.max(1, p * height)
-                            ctx.fillStyle = x / width <= progress ? Style.accent : Style.textFaint
-                            ctx.fillRect(x, height - h, 1, h)
+                            ctx.rect(x, height - h, 1, h)
+                        }
+                        ctx.fillStyle = Style.textFaint
+                        ctx.fill()
+                        if (progress > 0) {
+                            ctx.save()
+                            ctx.beginPath()
+                            ctx.rect(0, 0, Math.ceil(progress * width), height)
+                            ctx.clip()
+                            ctx.beginPath()
+                            for (let x = 0; x < Math.ceil(progress * width); ++x) {
+                                const p = points[Math.min(n - 1, Math.floor(x / width * n))]
+                                const h = Math.max(1, p * height)
+                                ctx.rect(x, height - h, 1, h)
+                            }
+                            ctx.fillStyle = Style.accent
+                            ctx.fill()
+                            ctx.restore()
                         }
                     }
                 }
@@ -279,10 +309,14 @@ Rectangle {
                     anchors.rightMargin: actions.width + 6
                     property point start
                     property bool wantsDrag: false
-                    onPressed: (event) => { start = Qt.point(event.x, event.y); wantsDrag = false; panel.want(row.item, "drag") }
+                    // Fetched only once a drag really starts: a click to look or pick
+                        // wrote the full file into the project folder.
+                        onPressed: (event) => { start = Qt.point(event.x, event.y); wantsDrag = false }
                     onPositionChanged: (event) => {
                         if (!pressed || dragger.Drag.active || Math.abs(event.x - start.x) + Math.abs(event.y - start.y) < 6)
                             return
+                        if (!wantsDrag)
+                            panel.want(row.item, "drag")
                         wantsDrag = true
                         row.tryDrag()
                     }

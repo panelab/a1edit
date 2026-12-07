@@ -70,7 +70,10 @@ Item {
     function show(monitor, frames) {
         if (frames < 0)
             return qsTr("Not Set")
-        return settings.format === "frames" ? String(Math.round(frames)) : playerOf(monitor).timecode(frames)
+        // "Timecode" is SMPTE timecode for the Program side whatever the
+        // project's display format (with Frames set, it read frames anyway).
+        return settings.format === "frames" ? String(Math.round(frames))
+             : monitor === "source" ? playerOf(monitor).timecode(frames) : timeline.smpteTimecode(Math.round(frames))
     }
     // What a layer reads, as text; the bindings below re-run on any change.
     function value(layer) {
@@ -141,8 +144,13 @@ Item {
                         if (!panel.visible)
                             return ""
                         panel.edits
-                        program.position; source.position; program.duration; source.duration
-                        session.sourceIn; session.sourceOut; timeline.inPoint; timeline.outPoint; session.sourceName
+                        // Only the monitor this layer reads: a Program layer
+                        // doesn't re-run on Source's frames and back.
+                        if (layerItem.modelData.monitor === "source") {
+                            source.position; source.duration; session.sourceIn; session.sourceOut; session.sourceName
+                        } else {
+                            program.position; program.duration; timeline.inPoint; timeline.outPoint
+                        }
                         panel.settings
                         return panel.value(layerItem.modelData)
                     }
@@ -173,14 +181,14 @@ Item {
         PMenu {
             title: qsTr("Show")
             enabled: panel.menuIndex >= 0
-            PMenuItem { text: panel.kindName("position"); onTriggered: panel.setLayer(panel.menuIndex, "position", panel.settings.layers[panel.menuIndex].monitor) }
-            PMenuItem { text: panel.kindName("duration"); onTriggered: panel.setLayer(panel.menuIndex, "duration", panel.settings.layers[panel.menuIndex].monitor) }
-            PMenuItem { text: panel.kindName("inOut"); onTriggered: panel.setLayer(panel.menuIndex, "inOut", panel.settings.layers[panel.menuIndex].monitor) }
-            PMenuItem { text: panel.kindName("remaining"); onTriggered: panel.setLayer(panel.menuIndex, "remaining", panel.settings.layers[panel.menuIndex].monitor) }
-            PMenuItem { text: panel.kindName("in"); onTriggered: panel.setLayer(panel.menuIndex, "in", panel.settings.layers[panel.menuIndex].monitor) }
-            PMenuItem { text: panel.kindName("out"); onTriggered: panel.setLayer(panel.menuIndex, "out", panel.settings.layers[panel.menuIndex].monitor) }
-            PMenuItem { text: panel.kindName("clip"); onTriggered: panel.setLayer(panel.menuIndex, "clip", panel.settings.layers[panel.menuIndex].monitor) }
-            PMenuItem { text: panel.kindName("track"); onTriggered: panel.setLayer(panel.menuIndex, "track", panel.settings.layers[panel.menuIndex].monitor) }
+            PMenuItem { text: panel.kindName("position"); checkable: true; checked: panel.menuIndex >= 0 && (panel.settings.layers[panel.menuIndex] || {}).kind === "position"; onTriggered: panel.setLayer(panel.menuIndex, "position", panel.settings.layers[panel.menuIndex].monitor) }
+            PMenuItem { text: panel.kindName("duration"); checkable: true; checked: panel.menuIndex >= 0 && (panel.settings.layers[panel.menuIndex] || {}).kind === "duration"; onTriggered: panel.setLayer(panel.menuIndex, "duration", panel.settings.layers[panel.menuIndex].monitor) }
+            PMenuItem { text: panel.kindName("inOut"); checkable: true; checked: panel.menuIndex >= 0 && (panel.settings.layers[panel.menuIndex] || {}).kind === "inOut"; onTriggered: panel.setLayer(panel.menuIndex, "inOut", panel.settings.layers[panel.menuIndex].monitor) }
+            PMenuItem { text: panel.kindName("remaining"); checkable: true; checked: panel.menuIndex >= 0 && (panel.settings.layers[panel.menuIndex] || {}).kind === "remaining"; onTriggered: panel.setLayer(panel.menuIndex, "remaining", panel.settings.layers[panel.menuIndex].monitor) }
+            PMenuItem { text: panel.kindName("in"); checkable: true; checked: panel.menuIndex >= 0 && (panel.settings.layers[panel.menuIndex] || {}).kind === "in"; onTriggered: panel.setLayer(panel.menuIndex, "in", panel.settings.layers[panel.menuIndex].monitor) }
+            PMenuItem { text: panel.kindName("out"); checkable: true; checked: panel.menuIndex >= 0 && (panel.settings.layers[panel.menuIndex] || {}).kind === "out"; onTriggered: panel.setLayer(panel.menuIndex, "out", panel.settings.layers[panel.menuIndex].monitor) }
+            PMenuItem { text: panel.kindName("clip"); checkable: true; checked: panel.menuIndex >= 0 && (panel.settings.layers[panel.menuIndex] || {}).kind === "clip"; onTriggered: panel.setLayer(panel.menuIndex, "clip", panel.settings.layers[panel.menuIndex].monitor) }
+            PMenuItem { text: panel.kindName("track"); checkable: true; checked: panel.menuIndex >= 0 && (panel.settings.layers[panel.menuIndex] || {}).kind === "track"; onTriggered: panel.setLayer(panel.menuIndex, "track", panel.settings.layers[panel.menuIndex].monitor) }
         }
         PMenu {
             title: qsTr("Monitor")

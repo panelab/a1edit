@@ -219,7 +219,7 @@ ColumnLayout {
                 required property int index
                 spacing: 2
                 PCheckBox {
-                    checked: panel.host.value(modelData.on) >= 0.5
+                    source: () => panel.host.value(modelData.on) >= 0.5
                     onToggled: panel.host.set(modelData.on, checked ? 1 : 0)
                 }
                 Text { text: modelData.label; color: panel.bandColors[index]; font.pixelSize: Style.body; font.bold: true }
@@ -294,7 +294,12 @@ ColumnLayout {
                 checked: panel.host.value("listen") === index + 1
                 text: modelData.label
                 implicitWidth: 34
-                onClicked: panel.host.set("listen", checked ? index + 1 : 0)
+                // The click sets `checked`: bind it to the band's state again,
+                // so soloing another band (or an undo) unlights this one.
+                onClicked: {
+                    panel.host.set("listen", checked ? index + 1 : 0)
+                    checked = Qt.binding(() => panel.host.value("listen") === index + 1)
+                }
             }
         }
     }
@@ -407,7 +412,7 @@ ColumnLayout {
             objectName: "eqAutoGain"
             visible: panel.parametric
             text: qsTr("Auto Gain")
-            checked: panel.host && panel.host.value("autoGain") >= 0.5
+            source: () => panel.host && panel.host.value("autoGain") >= 0.5
             onToggled: panel.host.set("autoGain", checked ? 1 : 0)
         }
         Text { visible: panel.fft; text: qsTr("FFT Size:"); color: Style.textDim; font.pixelSize: Style.body }

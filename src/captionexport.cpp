@@ -1,4 +1,5 @@
 #include "captionexport.h"
+#include <QRegularExpression>
 
 #include <QColor>
 #include <QDateTime>
@@ -50,6 +51,12 @@ QVector<Cue> sorted(QVector<Cue> cues)
     std::stable_sort(cues.begin(), cues.end(), [](const Cue &a, const Cue &b) { return a.start < b.start; });
     cues.erase(std::remove_if(cues.begin(), cues.end(), [](const Cue &c) { return c.end <= c.start || c.text.trimmed().isEmpty(); }),
                cues.end());
+    // A blank line inside a cue ends it in SRT and WebVTT (the rest read as
+    // a broken next cue): runs of line breaks become one.
+    static const QRegularExpression blank("\\n\\s*\\n");
+    for (Cue &c : cues)
+        if (c.text.contains(blank))
+            c.text = c.text.trimmed().replace(blank, "\n");
     return cues;
 }
 
@@ -336,6 +343,10 @@ QVector<Word> textWords(const QString &line)
             pending.append(char(basicExceptions().value(ch)));
         } else if (specials().contains(ch)) {
             flush(true);
+            // Sent twice, as every 608 control pair is: a decoder drops the
+            // repeat once, so "♪♪" (four words) stays two notes; sent once,
+            // the second note read as the first one's repeat.
+            words.append(word(0x11, specials().value(ch)));
             words.append(word(0x11, specials().value(ch)));
         } else if (ch.unicode() >= 0x20 && ch.unicode() < 0x7f) {
             const char c = char(ch.unicode());
@@ -468,6 +479,9 @@ QByteArray mcc(const QVector<Cue> &cues, double fps, bool dropFrame)
     for (const RateCode &c : codes)
         if (std::abs(c.fps - fps) < 0.01)
             code = &c;
+    // A rate MCC has no code for (48, 120): the whole stream is made at the
+    // fallback's rate, so its time codes match the header it writes.
+    fps = code->fps;
     const bool drop = dropFrame && (code->code == 4 || code->code == 7);
     const std::map<qint64, Word> timeline = stream608(cues);
     const qint64 lastSlot = timeline.empty() ? 0 : timeline.rbegin()->first;
@@ -652,16 +666,24 @@ QByteArray stl(const QVector<Cue> &cues, double fps, const QString &title)
         tti[4] = 0;                        // not cumulative
         stamp(5, c.start);
         stamp(9, c.end);
-        const QStringList lines = wrap608(c.text).mid(0, 2);
-        tti[13] = char(22 - 2 * (lines.size() - 1)); // vertical position, rows from the top
+        // Every line that fits the TTI's 112 text bytes (it took the first
+        // two and dropped the rest), the block raised to make room.
+        const QStringList all = wrap608(c.text);
+        QStringList lines;
+        QByteArray text;
+        for (const QString &line : all) {
+            const QByteArray encoded = iso6937(line);
+            const qsizetype need = encoded.size() + (lines.isEmpty() ? 0 : 1);
+            if (text.size() + need > 112)
+                break;
+            if (!lines.isEmpty())
+                text += char(0x8a);
+            text += encoded;
+            lines.append(line);
+        }
+        tti[13] = char(22 - 2 * (qMax<qsizetype>(1, lines.size()) - 1)); // vertical position, rows from the top
         tti[14] = 2;                       // centered
         tti[15] = 0;                       // subtitle data
-        QByteArray text;
-        for (int i = 0; i < lines.size(); ++i) {
-            if (i > 0)
-                text += char(0x8a);
-            text += iso6937(lines[i]);
-        }
         tti.replace(16, qMin<qsizetype>(text.size(), 112), text.left(112));
         out += tti;
         ++number;
@@ -690,7 +712,9 @@ QByteArray sccBytes(const QString &text)
     return out;
 }
 
-QStringList wrap608(const QString &text)
+namespace {
+// Every 32-character row the text wraps to, at spaces (a longer word cut).
+QStringList wrapAll608(const QString &text)
 {
     QStringList lines;
     for (const QString &paragraph : text.trimmed().split('\n')) {
@@ -716,7 +740,48 @@ QStringList wrap608(const QString &text)
         if (!line.isEmpty())
             lines.append(line);
     }
-    // Four rows at most; the last ones win, as they're what's read last.
+    return lines;
+}
+
+// 608 shows four rows: a cue that wraps to more becomes several pop-ons in
+// turn, its time shared by their length (the start of a long caption was
+// dropped).
+QVector<Cue> splitFor608(const QVector<Cue> &cues)
+{
+    QVector<Cue> out;
+    for (const Cue &c : cues) {
+        const QStringList rows = wrapAll608(c.text);
+        if (rows.size() <= 4) {
+            out.append(c);
+            continue;
+        }
+        qsizetype total = 0;
+        for (const QString &r : rows)
+            total += r.size();
+        double at = c.start;
+        for (qsizetype i = 0; i < rows.size(); i += 4) {
+            const QStringList part = rows.mid(i, 4);
+            qsizetype size = 0;
+            for (const QString &r : part)
+                size += r.size();
+            Cue piece = c;
+            piece.text = part.join('\n');
+            piece.emphasis.clear();
+            piece.start = at;
+            piece.end = i + 4 >= rows.size() ? c.end : at + (c.end - c.start) * double(size) / double(std::max<qsizetype>(1, total));
+            at = piece.end;
+            out.append(piece);
+        }
+    }
+    return out;
+}
+} // namespace
+
+QStringList wrap608(const QString &text)
+{
+    // Four rows at most; the last ones win, as they're what's read last
+    // (write() splits longer cues first, so nothing is lost there).
+    const QStringList lines = wrapAll608(text);
     return lines.mid(qMax<qsizetype>(0, lines.size() - 4));
 }
 
@@ -728,9 +793,9 @@ QByteArray write(const QString &format, const QVector<Cue> &input, double fps, b
     if (format == "xml")
         return ttml(cues, title);
     if (format == "scc")
-        return scc(cues, dropFrame);
+        return scc(splitFor608(cues), dropFrame);
     if (format == "mcc")
-        return mcc(cues, fps, dropFrame);
+        return mcc(splitFor608(cues), fps, dropFrame);
     if (format == "stl")
         return stl(cues, fps, title);
     return srt(cues);

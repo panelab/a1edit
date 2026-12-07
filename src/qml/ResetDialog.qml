@@ -31,7 +31,7 @@ PDialog {
     buttons: [
         PButton { text: dialog.atLaunch ? qsTr("Quit") : qsTr("Cancel"); onClicked: { if (dialog.atLaunch) Qt.quit(); dialog.close() } },
         PButton {
-            text: dialog.atLaunch ? qsTr("Continue") : qsTr("OK")
+            text: dialog.atLaunch ? qsTr("Continue") : qsTr("Reset")
             primary: true
             enabled: dialog.atLaunch || prefsBox.checked || cacheBox.checked || proxyBox.checked || keysBox.checked || layoutBox.checked
             onClicked: {

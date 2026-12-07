@@ -50,8 +50,18 @@ public:
     void deliverLater(std::function<void()> job);
     // How many scopes are showing: the monitor reads back only when any are.
     bool wanted() const { return m_viewers.load() > 0; }
-    void addViewer() { ++m_viewers; }
-    void removeViewer() { --m_viewers; }
+    // wantedChanged() when the count crosses zero (monitors start and
+    // stop their scope tick on it).
+    void addViewer()
+    {
+        if (++m_viewers == 1)
+            emit wantedChanged();
+    }
+    void removeViewer()
+    {
+        if (--m_viewers == 0)
+            emit wantedChanged();
+    }
     // Keeps the copy coming without a scope open (Auto, eyedroppers).
     Q_INVOKABLE void watch(bool on) { on ? addViewer() : removeViewer(); }
 
@@ -93,6 +103,7 @@ public:
 signals:
     void frameChanged();
     void pickingChanged();
+    void wantedChanged();
     void picked(const QString &purpose, const QColor &color);
 
 private:

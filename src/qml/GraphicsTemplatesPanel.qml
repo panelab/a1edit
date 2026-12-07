@@ -1,10 +1,11 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtQuick.Window
 
 // Premiere 25's Graphics Templates panel: every motion graphics template,
 // built in and installed, as a still of how it looks, to search, add at
-// the playhead (double-click, or drag onto the Program Monitor) and manage.
+// the playhead (double-click, or Add at Playhead in the card menu) and manage.
 // Editing what's added happens in the Properties panel and Essential
 // Graphics.
 Item {
@@ -99,7 +100,7 @@ Item {
                     anchors.margins: 4
                     radius: Style.radius
                     color: mouse.containsMouse ? Style.hover : Style.panelAlt
-                    border.color: panel.selectedPath === card.modelData.path ? Style.accent : "#333"
+                    border.color: panel.selectedPath === card.modelData.path ? Style.accent : Style.border
                     Column {
                         anchors.fill: parent
                         anchors.margins: 6
@@ -109,7 +110,10 @@ Item {
                             height: width * 9 / 16
                             fillMode: Image.PreserveAspectFit
                             asynchronous: true
-                            cache: false
+                            // Decoded at the card's size and kept (each hover step
+                            // re-decoded a full-size PNG before).
+                            sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
+                            cache: true
                             // Hovered, it plays: six stills through the template,
                             // each drawn once and kept (the panel's thumbnail cache).
                             source: library.templateThumbnail(card.modelData.path, card.playing ? (card.step + 0.5) / 6 : -1)
@@ -161,7 +165,7 @@ Item {
                 PMenuItem { text: qsTr("My Templates"); enabled: !!cardMenu.t.builtIn || !!cardMenu.t.folder; onTriggered: library.copyTemplate(cardMenu.t.path, "", false) }
                 Repeater {
                     model: library.templateFolders
-                    PMenuItem { required property string modelData; text: modelData.split("/").pop(); enabled: cardMenu.t.folder !== modelData; onTriggered: library.copyTemplate(cardMenu.t.path, modelData, false) }
+                    PMenuItem { required property string modelData; text: modelData.split("/").filter(x => x !== "").slice(-2).join("/"); enabled: cardMenu.t.folder !== modelData; onTriggered: library.copyTemplate(cardMenu.t.path, modelData, false) }
                 }
             }
             PMenu {
@@ -170,10 +174,18 @@ Item {
                 PMenuItem { text: qsTr("My Templates"); enabled: !!cardMenu.t.folder; onTriggered: library.copyTemplate(cardMenu.t.path, "", true) }
                 Repeater {
                     model: library.templateFolders
-                    PMenuItem { required property string modelData; text: modelData.split("/").pop(); enabled: cardMenu.t.folder !== modelData; onTriggered: library.copyTemplate(cardMenu.t.path, modelData, true) }
+                    PMenuItem { required property string modelData; text: modelData.split("/").filter(x => x !== "").slice(-2).join("/"); enabled: cardMenu.t.folder !== modelData; onTriggered: library.copyTemplate(cardMenu.t.path, modelData, true) }
                 }
             }
-            PMenuItem { text: qsTr("Delete Template"); enabled: !cardMenu.t.builtIn && !cardMenu.t.folder; onTriggered: library.deleteTemplate(cardMenu.t.path) }
+            PMenuItem {
+                text: qsTr("Delete Template")
+                enabled: !cardMenu.t.builtIn && !cardMenu.t.folder
+                onTriggered: {
+                    const path = cardMenu.t.path
+                    confirm.ask(qsTr("Delete Template?"), qsTr("\"%1\" will be deleted. This can't be undone.").arg(cardMenu.t.name || path.split("/").pop()),
+                                qsTr("Delete"), () => library.deleteTemplate(path))
+                }
+            }
         }
         Text {
             Layout.fillWidth: true

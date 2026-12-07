@@ -95,6 +95,17 @@ public:
     // The Mix's channel count (6 for 5.1) and each channel's peak since the
     // last take, before the fold to the device's stereo.
     int takeMixPeaks(float out[8]);
+    // Everything the meters read since the last take, under one lock (the
+    // takes above locked the mixer's mutex six times per meter tick).
+    struct Meters {
+        float peak[2] = {0, 0};
+        double meanSquares[2] = {0, 0};
+        double correlationSums[3] = {0, 0, 0};
+        float mixPeaks[8] = {};
+        int mixChannels = 2;
+        QVector<float> trackPeaks;
+    };
+    void takeMeters(Meters *out);
 
     bool isSequential() const override { return true; }
     qint64 bytesAvailable() const override { return 1 << 20; }
@@ -143,7 +154,14 @@ private:
     qint64 m_loopFrom = 0, m_loopTo = -1;
     double m_speed = 1;
     std::vector<float> m_buffer; // stereo at the device's rate
+    // readData's own buffers (the device thread only), kept between calls.
+    std::vector<float> m_deviceOut, m_deviceMapped;
     qint64 m_read = 0;
+    // After start(): the device may ask before the first mix is ready. It
+    // gets silence, and the same span of sound is skipped once it arrives,
+    // so the sound opens in sync without start() waiting on the mixer.
+    bool m_opening = false;
+    qint64 m_openingSkip = 0;
     float m_peak[2] = {0, 0};
     double m_sumSquares[2] = {0, 0};
     double m_sumLR = 0, m_corrLL = 0, m_corrRR = 0;

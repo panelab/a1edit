@@ -1,0 +1,46 @@
+[
+ {
+  "eval": "Ui.showPanel('properties'); const a = timeline.clipAt(timeline.videoTarget, 30); timeline.selectIds([a]); program.seek(30); Ui.transitionClipboard = { find: function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], Array.from(o.children || [])); for (const c of kids) { const r = f(c, n); if (r) return r } return null } }; a"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "eval": "const t = Ui.transitionClipboard; const h = t.find(win.contentItem, 'property_motion_scale'); const p = h.mapToItem(null, 4, h.height / 2); t.before = timeline.historyIndex; t.x = Math.round(p.x); t.y = Math.round(p.y); JSON.stringify([t.x, t.y])"
+ },
+ {
+  "press": "[Ui.transitionClipboard.x, Ui.transitionClipboard.y]"
+ },
+ {
+  "move": "[Ui.transitionClipboard.x + 20, Ui.transitionClipboard.y]"
+ },
+ {
+  "wait": 1700
+ },
+ {
+  "move": "[Ui.transitionClipboard.x + 40, Ui.transitionClipboard.y]"
+ },
+ {
+  "wait": 1700
+ },
+ {
+  "move": "[Ui.transitionClipboard.x + 60, Ui.transitionClipboard.y]"
+ },
+ {
+  "release": "[Ui.transitionClipboard.x + 60, Ui.transitionClipboard.y]"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "timeline.historyIndex === Ui.transitionClipboard.before + 1",
+  "note": "one scrub of a HotNumber is one undo step, even with pauses longer than the 1.5 s merge window"
+ },
+ {
+  "check": "Ui.transitionClipboard.find(win.contentItem, 'property_motion_scale').value !== 100",
+  "note": "and the scrub changed the value"
+ },
+ {
+  "quit": 0
+ }
+]

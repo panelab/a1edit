@@ -59,13 +59,35 @@ Window {
 
     // Centred over the window it belongs to, a little above the middle as
     // the system's own sheets sit.
+    // Kept on the owner's screen: a tall dialog over a small or partly
+    // off-screen window had its buttons below the edge (and the body
+    // scrolls when it can't fit at all, see bodyCap).
+    // A resizable dialog the user enlarged opens at that size again (it went
+    // back to its default on every open); kept per title for the session.
+    readonly property string sizeKey: objectName !== "" ? objectName : title
     function place() {
-        height = layout.implicitHeight
+        const kept = resizable ? (Ui.dialogSizes || {})[sizeKey] : null
+        if (kept) {
+            width = kept.w
+            height = kept.h
+        } else {
+            height = layout.implicitHeight
+        }
         const owner = transientParent
         if (owner) {
             x = owner.x + Math.round((owner.width - width) / 2)
             y = owner.y + Math.max(0, Math.round((owner.height - height) / 2.4))
+            const sc = owner.screen
+            if (sc && sc.width > 0) {
+                x = Math.max(sc.virtualX, Math.min(x, sc.virtualX + sc.width - width))
+                y = Math.max(sc.virtualY + 24, Math.min(y, sc.virtualY + sc.height - height - 8))
+            }
         }
+    }
+    // The tallest body that leaves the title bar and the buttons on screen.
+    readonly property real bodyCap: {
+        const sc = transientParent ? transientParent.screen : screen
+        return sc && sc.height > 0 ? Math.max(160, sc.height - 150) : 100000
     }
     property bool announced: false
     function open() {
@@ -89,6 +111,11 @@ Window {
     function close() {
         if (!visible)
             return
+        if (resizable && sizeKey !== "") {
+            const sizes = Object.assign({}, Ui.dialogSizes || {})
+            sizes[sizeKey] = { w: width, h: height }
+            Ui.dialogSizes = sizes
+        }
         aboutToHide()
         announced = true
         visible = false
@@ -145,15 +172,27 @@ Window {
             anchors.fill: parent
             spacing: 0
 
-            Item {
-                id: body
+            Flickable {
+                id: bodyFlick
                 Layout.fillWidth: true
-                Layout.preferredHeight: dialog.resizable ? dialog.bodyHeight : childrenRect.height
+                Layout.preferredHeight: Math.min(dialog.resizable ? dialog.bodyHeight : body.childrenRect.height, dialog.bodyCap)
                 Layout.fillHeight: dialog.resizable
                 Layout.leftMargin: 18
                 Layout.rightMargin: 18
                 Layout.topMargin: 16
                 Layout.bottomMargin: 18
+                contentWidth: width
+                contentHeight: dialog.resizable ? height : body.childrenRect.height
+                // Scrolls only when the body can't fit on the screen.
+                interactive: contentHeight > height + 0.5
+                clip: interactive
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: PScrollBar { visible: bodyFlick.interactive }
+                Item {
+                    id: body
+                    width: bodyFlick.width
+                    height: dialog.resizable ? bodyFlick.height : childrenRect.height
+                }
             }
 
             Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Style.line; opacity: 0.6 }

@@ -18,7 +18,7 @@
  {"wait": 400},
  {"check": "(() => { const C = Ui.transitionClipboard; return timeline.clipSummaries().every(c => { const a = C.items(c.id); return a.length === 1 && a[0].visible && Math.abs(a[0].x - c.start * Ui.pxPerFrame) < 1 }) })()", "note": "zoomed to fit, every clip is drawn in its place"},
  {"check": "(() => { const f = (n) => { let hit = null; (function g(o) { if (!o || hit) return; if (o.objectName === n) { hit = o; return } for (const c of Array.from(o.children || [])) g(c) })(timelinePanel); return hit }; Ui.transitionClipboard.vs = f('videoClipStrip'); Ui.transitionClipboard.as = f('audioClipStrip'); return Ui.transitionClipboard.vs.count === 0 && Ui.transitionClipboard.as.count === 0 })()", "note": "wide clips leave the strips empty"},
- {"eval": "timelinePanel.zoomToRange(0, 200000); timeline.clearSelection(); true"},
+ {"eval": "Ui.pxPerFrame = 0.005; timeline.clearSelection(); true"},
  {"wait": 400},
  {"check": "(() => { const C = Ui.transitionClipboard; return Ui.pxPerFrame * 180 < 4 && timeline.clipSummaries().every(c => C.items(c.id).length === 0) })()", "note": "zoomed far out, clips under 4 px get no item"},
  {"check": "(() => { const C = Ui.transitionClipboard; const n = timeline.clipSummaries(); return C.vs.count === n.filter(c => c.video).length && C.as.count === n.filter(c => !c.video).length })()", "note": "the strips draw them all instead"},

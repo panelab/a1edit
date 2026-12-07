@@ -1,8 +1,12 @@
 #pragma once
 
+#include "teammerge.h"
+
 #include <QFileSystemWatcher>
+#include <functional>
 #include <QJsonObject>
 #include <QObject>
+#include <QSet>
 #include <QTimer>
 #include <QVariantList>
 
@@ -76,6 +80,14 @@ public:
     // the conflicts.
     Q_INVOKABLE bool resolve(const QVariantMap &choices);
     Q_INVOKABLE void cancelResolve();
+    // The same three with the reading, the merging, the comparing and the
+    // writing on workers (a network share made each a long wait on the GUI
+    // thread); busy meanwhile, then the messages and conflicts as above.
+    Q_INVOKABLE void getLatestLater();
+    Q_INVOKABLE void shareChangesLater(const QString &comment = {});
+    Q_INVOKABLE void resolveLater(const QVariantMap &choices);
+    Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    bool busy() const { return m_busy; }
     // Restore: version `n` becomes my working copy, to share as the next
     // version (nothing shared is lost; the history keeps every version).
     Q_INVOKABLE bool restoreVersion(int n);
@@ -96,11 +108,57 @@ signals:
     void versionsChanged();
     void conflictsChanged();
     void message(const QString &text);
+    void busyChanged();
 
 private:
+    bool m_busy = false;
+    void setBusy(bool on);
+    // mergeLatest's work that needs no GUI object (any thread).
+    struct MergeWork {
+        int latest = 0;
+        QJsonObject theirs, base, mine, merged;
+        QList<teammerge::Conflict> conflicts;
+        QStringList changes;
+        bool fastForward = false;
+    };
+    static MergeWork computeMerge(const QString &folder, int latest, int baseVersion, const QJsonObject &mine,
+                                  const QHash<QString, QString> &choices);
+    static QJsonObject readVersion(const QString &folder, int n);
+    // The conflicts as the dialog lists them; false.
+    bool showConflicts(const QList<teammerge::Conflict> &conflicts, int latest);
+    void afterMerge(int latest, bool keepDirty, const QStringList &changes);
+    void mergeLatestLater(const QHash<QString, QString> &choices, const std::function<void(bool)> &then);
+    void applyLater(const QJsonObject &json, int base, const std::function<void(bool)> &then);
+    void shareRestLater(const QString &comment);
     QJsonObject currentJson() const;
-    // Writes `json` over the open project's file and reopens it.
-    bool apply(const QJsonObject &json);
+    mutable bool m_outgoingKnown = false, m_outgoing = false;
+    mutable int m_outgoingBase = -1;
+    mutable QString m_outgoingFolder;
+    mutable QString m_versionJsonFile; // versionJson's last read
+    mutable QString m_name, m_nameFolder; // name(), from team.json
+    QHash<int, QVariantMap> m_versionMeta; // each version's notes, read once
+    QString m_versionMetaFolder;
+    // Who I am to sequence locks: an id kept in my own copy of the project
+    // (never shared), so a renamed author keeps their locks and two people
+    // with one name or login don't share them.
+    QString m_member;
+    bool m_versionMetaMissing = false;
+    // A scan of the team folder, made on a worker by the poll and the watch.
+    struct Scan {
+        QString folder;
+        int latest = 0;
+        QSet<int> present;
+        QVariantMap locks;
+        QHash<int, QVariantMap> metas;
+    };
+    static Scan scanFolder(const QString &folder, const QSet<int> &known);
+    void applyScan(const Scan &scan);
+    void refreshLater();
+    bool m_scanning = false, m_rescan = false; // a version's notes weren't written yet: read again
+    mutable QJsonObject m_versionJson;
+    // Writes `json`, based on team version `base`, over the open project's
+    // file and reopens it; checks it loads first and keeps the old file if not.
+    bool apply(const QJsonObject &json, int base);
     bool publish(const QJsonObject &json, const QString &comment, const QJsonObject &previous);
     bool mergeLatest(const QHash<QString, QString> &choices);
     void loadSection(const QJsonValue &value);

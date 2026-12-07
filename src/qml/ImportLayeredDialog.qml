@@ -71,9 +71,30 @@ PDialog {
                 return r
         return [Math.round(fps * 1000), 1000]
     }
+    // The PSD decode, merges and PNG writes run on a worker; the stills (and
+    // a sequence of them) come in with mediaPool.layeredImported.
+    property var pendingModes: ({}) // source path -> mode, while its worker runs
     function accept() {
         const mode = modes[modeBox.currentIndex]
-        const result = mediaPool.importLayered(path, mode, chosen(), bin)
+        const next = Object.assign({}, pendingModes)
+        next[path] = mode
+        pendingModes = next
+        mediaPool.importLayeredLater(path, mode, chosen(), bin)
+        close()
+    }
+    Connections {
+        target: mediaPool
+        function onLayeredImported(result) {
+            const mode = dialog.pendingModes[result.source]
+            if (mode === undefined)
+                return
+            const next = Object.assign({}, dialog.pendingModes)
+            delete next[result.source]
+            dialog.pendingModes = next
+            dialog.placeImported(result, mode)
+        }
+    }
+    function placeImported(result, mode) {
         if (result.error) {
             Ui.toast(result.error)
             return
@@ -83,12 +104,16 @@ PDialog {
             const r = rate()
             timeline.newSequence(result.name, result.width, result.height, r[0], r[1], Math.max(1, paths.length), 1)
             const video = timeline.tracks.filter(t => t.video).map(t => t.index).sort((a, b) => a - b)
+            // The layers go on as one undo step (one per layer before).
+            timeline.beginGesture()
             for (let i = 0; i < paths.length && i < video.length; ++i)
                 timeline.placeMedia(paths[i], 0, video[i], false, -1, -1, 0, 1)
+            timeline.endGesture()
         }
-        close()
-        Qt.callLater(next)
     }
+    // However it closes (OK, Cancel, Escape, the title bar), the next
+    // queued file comes up.
+    onClosed: Qt.callLater(next)
 
     ColumnLayout {
         width: parent.width
@@ -123,7 +148,7 @@ PDialog {
                 clip: true
                 model: dialog.layers
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar {}
+                ScrollBar.vertical: PScrollBar {}
                 delegate: PCheckBox {
                     required property var modelData
                     width: list.width
@@ -151,7 +176,7 @@ PDialog {
         }
     }
     buttons: [
-        PButton { text: qsTr("Cancel"); onClicked: { dialog.close(); Qt.callLater(dialog.next) } },
+        PButton { text: qsTr("Cancel"); onClicked: dialog.close() },
         PButton {
             objectName: "layeredImportOk"
             text: qsTr("OK")

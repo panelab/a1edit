@@ -28,14 +28,19 @@ PDialog {
         defaultBox.checked = type === (video ? prefs.transitionVideoDefault : prefs.transitionAudioDefault)
         previewAt.value = 0.5
         open()
+        // The one value it is for has the keyboard at once.
+        Qt.callLater(() => { durationField.forceActiveFocus(); durationField.selectAll() })
     }
     function apply() {
         const nextType = types[typeBox.currentIndex] || type
         const nextFrames = Math.max(1, timeline.parseTimecode(durationField.text, frames))
+        // One undo step for the type, length and alignment.
+        timeline.beginGesture()
         if (nextType !== type || nextFrames !== frames)
             timeline.setClipTransition(clipId, head, nextFrames, nextType)
         if (paired && alignBox.currentIndex !== Number(values.alignment || 0))
             timeline.setClipTransitionSetting(clipId, head, "alignment", alignBox.currentIndex)
+        timeline.endGesture()
         if (defaultBox.checked)
             prefs.set(video ? "transitionVideoDefault" : "transitionAudioDefault", nextType)
         close()
@@ -53,8 +58,7 @@ PDialog {
             radius: 4
             color: "#0d0d0d"
             border.color: Style.line
-            // Rendered off the GUI thread (requestTransitionPreview): the last
-            // picture stays up, with a spinner, until the newest one is in.
+            // Rendered off the GUI thread (the fxpreview provider's worker).
             // It used to render in this binding on every slider step.
             Image {
                 id: previewImage
@@ -63,32 +67,19 @@ PDialog {
                 anchors.margins: 1
                 fillMode: Image.PreserveAspectFit
                 cache: false
-                property string url: ""
-                property bool waiting: false
-                source: url
-                function ask() {
-                    if (!dialog.visible || !dialog.video || dialog.clipId <= 0)
-                        return
-                    waiting = true
-                    timeline.requestTransitionPreview(dialog.clipId, dialog.head, previewAt.value)
-                }
+                // The last picture stays up, with a spinner, until the newest
+                // one is in; while the slider is held it asks once the hand
+                // pauses (or lets go), not at every step. The type and
+                // alignment shown are the dialog's, not yet applied.
+                retainWhileLoading: true
+                readonly property bool waiting: status === Image.Loading
+                property real shownAt: 0.5
+                source: dialog.visible && dialog.video && dialog.clipId > 0 ? timeline.transitionPreviewUrl(dialog.clipId, dialog.head, shownAt, true, dialog.types[typeBox.currentIndex] || "", alignBox.currentIndex) : ""
+                Timer { id: previewSettle; interval: 120; onTriggered: previewImage.shownAt = previewAt.value }
                 Connections {
-                    target: timeline
-                    function onTransitionPreviewReady(id, head, at, url) {
-                        if (id !== dialog.clipId || head !== dialog.head)
-                            return
-                        previewImage.url = url
-                        previewImage.waiting = Math.abs(at - previewAt.value) > 1e-6
-                    }
-                    // The type, duration or alignment changed: a new picture.
-                    function onChanged() { if (dialog.visible) previewImage.ask() }
-                }
-                Connections { target: previewAt; function onValueChanged() { previewImage.ask() } }
-                Connections {
-                    target: dialog
-                    function onVisibleChanged() { if (dialog.visible) { previewImage.url = ""; previewImage.ask() } }
-                    function onClipIdChanged() { previewImage.ask() }
-                    function onHeadChanged() { previewImage.ask() }
+                    target: previewAt
+                    function onValueChanged() { if (previewAt.pressed) previewSettle.restart(); else { previewSettle.stop(); previewImage.shownAt = previewAt.value } }
+                    function onPressedChanged() { if (!previewAt.pressed) { previewSettle.stop(); previewImage.shownAt = previewAt.value } }
                 }
             }
             Spinner { anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 8; size: 16; color: "white"; visible: previewImage.waiting }
@@ -137,7 +128,8 @@ PDialog {
         PButton {
             text: qsTr("Effect Controls")
             compact: true
-            onClicked: { dialog.close(); Ui.selectedTransition = { clipId: dialog.clipId, head: dialog.head }; Ui.effectControlsRequested() }
+            // What was changed here is applied first (it was thrown away).
+            onClicked: { dialog.apply(); Ui.selectedTransition = { clipId: dialog.clipId, head: dialog.head }; Ui.effectControlsRequested() }
         }
     ]
     buttons: [

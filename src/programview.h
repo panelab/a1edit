@@ -87,6 +87,11 @@ public:
     // is the part of the frame it holds (0..1), less than all when zoomed in.
     static void feedScopes(QImage image, float gamma, const QRectF &covered = QRectF(0, 0, 1, 1), int transfer = 0);
 
+public:
+    // Tells the player this view's size again (the Video Output window,
+    // closing, hands the render size back without nudging the zoom).
+    Q_INVOKABLE void refreshSize() { pushViewSize(); }
+
 signals:
     void playerChanged();
     void frameRectChanged();

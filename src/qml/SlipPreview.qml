@@ -16,7 +16,7 @@ Rectangle {
     readonly property var nextClip: nextId > 0 ? timeline.clip(nextId) : ({})
     readonly property real frames: preview ? preview.frames : 0
     readonly property bool slide: preview ? preview.slide === true : false
-    color: "#0b0b0b"
+    color: Style.monitorBack
     visible: preview !== null && clip.start !== undefined
 
     // The source frame `offset` sequence frames into `c` once its in point
@@ -88,8 +88,11 @@ Rectangle {
 
     // Two small frames on top, two large below, as Premiere lays them out.
     readonly property real gap: 6
-    readonly property real topHeight: Math.min((height - gap * 3) * 0.36, (width - gap * 3) / 2 * 9 / 16)
-    readonly property real topWidth: topHeight * 16 / 9
+    // Shaped as the sequence (a vertical or square one had tiny slivers in
+    // 16:9 boxes).
+    readonly property real aspect: timeline.frameWidth > 0 && timeline.frameHeight > 0 ? timeline.frameWidth / timeline.frameHeight : 16 / 9
+    readonly property real topHeight: Math.min((height - gap * 3) * 0.36, (width - gap * 3) / 2 / aspect)
+    readonly property real topWidth: topHeight * aspect
     Pane { pane: four.panes[0]; x: four.width / 2 - four.gap / 2 - width; y: four.gap; width: four.topWidth; height: four.topHeight }
     Pane { pane: four.panes[1]; x: four.width / 2 + four.gap / 2; y: four.gap; width: four.topWidth; height: four.topHeight }
     Pane { pane: four.panes[2]; x: four.gap; y: four.topHeight + four.gap * 2; width: (four.width - four.gap * 3) / 2; height: four.height - y - four.gap }

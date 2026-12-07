@@ -31,7 +31,8 @@ PDialog {
         spacing: 8
         Text {
             Layout.fillWidth: true
-            text: transcriber.sequenceTranscript().length > 0
+            // Re-read as transcripts or the sequence change (cached, so cheap).
+            text: (transcriber.revision, timeline.historyIndex, dialog.visible, transcriber.sequenceTranscript().length > 0)
                   ? qsTr("Paste the script. Captions take its wording and the transcript's timing.")
                   : qsTr("Transcribe the sequence first: the script is timed by its transcript.")
             color: Style.textDim
@@ -65,7 +66,10 @@ PDialog {
             enabled: scriptField.text.trim() !== ""
             onClicked: {
                 const n = dialog.apply()
-                Ui.toast(n > 0 ? qsTr("Made %n caption(s) from the script", "", n) : qsTr("Nothing to align: transcribe the sequence first."))
+                // Transcribed but nothing matched says so (it said to transcribe).
+                Ui.toast(n > 0 ? qsTr("Made %n caption(s) from the script", "", n)
+                         : transcriber.sequenceTranscript().length > 0 ? qsTr("The script didn't line up with any of the transcript's words.")
+                         : qsTr("Nothing to align: transcribe the sequence first."))
                 if (n > 0)
                     dialog.close()
             }

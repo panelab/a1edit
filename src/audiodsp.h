@@ -87,7 +87,17 @@ struct Smoothed {
             primed = true;
         }
     }
-    inline double next(double k) { return value = target + (value - target) * k; }
+    // Lands on the target once within a millionth of it, so whatever
+    // watches value != target (SmoothFilter redesigning its biquad every 32
+    // samples) stops when the glide is over, not seconds later through the
+    // denormals.
+    inline double next(double k)
+    {
+        value = target + (value - target) * k;
+        if (std::abs(value - target) <= 1e-6 * (1 + std::abs(target)))
+            value = target;
+        return value;
+    }
     bool settled() const { return std::abs(value - target) <= 1e-6 * (1 + std::abs(target)); }
     void reset() { primed = false; }
 };
@@ -227,19 +237,30 @@ class ScopedFlushDenormals {
 public:
     ScopedFlushDenormals()
     {
+        // Already on (an outer scope, or the live audio thread holding it
+        // for its lifetime): nothing written, nothing to restore. The
+        // control-register write is the costly part, once per slot per block.
 #if defined(A1_DSP_MXCSR)
         m_saved = _mm_getcsr();
-        _mm_setcsr(m_saved | 0x8040); // FTZ (bit 15) and DAZ (bit 6)
+        if ((m_saved & 0x8040) != 0x8040) {
+            _mm_setcsr(unsigned(m_saved) | 0x8040); // FTZ (bit 15) and DAZ (bit 6)
+            m_changed = true;
+        }
 #elif defined(__aarch64__)
         uint64_t fpcr;
         __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
         m_saved = fpcr;
-        fpcr |= uint64_t(1) << 24;
-        __asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr));
+        if (!(fpcr & (uint64_t(1) << 24))) {
+            fpcr |= uint64_t(1) << 24;
+            __asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr));
+            m_changed = true;
+        }
 #endif
     }
     ~ScopedFlushDenormals()
     {
+        if (!m_changed)
+            return;
 #if defined(A1_DSP_MXCSR)
         _mm_setcsr(unsigned(m_saved));
 #elif defined(__aarch64__)
@@ -251,6 +272,7 @@ public:
 
 private:
     [[maybe_unused]] uint64_t m_saved = 0;
+    bool m_changed = false;
 };
 
 // DC blocker: subtracts a one-pole low-passed copy (corner `hz`), so a
@@ -426,7 +448,7 @@ public:
                 // again: half the transforms of one per channel.
                 const int n = m_size, half = n / 2;
                 for (int k = 0; k < n; ++k) {
-                    const int at = (m_fill + k) % n;
+                    const int at = (m_fill + k) & (n - 1); // n is a power of two
                     m_frame[k] = {m_in[0][at] * m_window[k], m_in[1][at] * m_window[k]};
                 }
                 m_fft.forward(m_frame.data());
@@ -449,7 +471,7 @@ public:
                     m_frame[n - k] = std::conj(m_left[k]) + i1 * std::conj(m_right[k]);
                 m_fft.inverse(m_frame.data());
                 for (int k = 0; k < n; ++k) {
-                    const int at = (m_fill + k) % n;
+                    const int at = (m_fill + k) & (n - 1); // n is a power of two
                     m_out[0][at] += m_frame[k].real() * m_window[k] * m_scale;
                     m_out[1][at] += m_frame[k].imag() * m_window[k] * m_scale;
                 }
@@ -475,7 +497,7 @@ public:
             if (++m_sinceHop == m_hop) {
                 m_sinceHop = 0;
                 for (int k = 0; k < n; ++k) {
-                    const int at = (m_fill + k) % n;
+                    const int at = (m_fill + k) & (n - 1); // n is a power of two
                     m_frame[k] = {m_in[0][at] * m_window[k], m_in[1][at] * m_window[k]};
                 }
                 m_fft.forward(m_frame.data());
@@ -485,6 +507,12 @@ public:
                     m_right[k] = (z - zc) * std::complex<float>(0, -0.5f);
                 }
                 spectral(m_left.data(), m_right.data());
+                // DC and Nyquist of a real signal are real (as in process());
+                // a shifted phase there leaked into the other channel.
+                m_left[0] = m_left[0].real();
+                m_right[0] = m_right[0].real();
+                m_left[half] = m_left[half].real();
+                m_right[half] = m_right[half].real();
                 const std::complex<float> i1(0, 1);
                 for (int k = 0; k <= half; ++k)
                     m_frame[k] = m_left[k] + i1 * m_right[k];
@@ -492,7 +520,7 @@ public:
                     m_frame[n - k] = std::conj(m_left[k]) + i1 * std::conj(m_right[k]);
                 m_fft.inverse(m_frame.data());
                 for (int k = 0; k < n; ++k) {
-                    const int at = (m_fill + k) % n;
+                    const int at = (m_fill + k) & (n - 1); // n is a power of two
                     m_out[0][at] += m_frame[k].real() * m_window[k] * m_scale;
                     m_out[1][at] += m_frame[k].imag() * m_window[k] * m_scale;
                 }
@@ -569,7 +597,10 @@ class LoudnessMeter {
 public:
     void setup(double rate);
     void reset();
-    void run(const float *samples, int frames);
+    void run(const float *samples, int frames) { run(samples, frames, 2); }
+    // Interleaved `channels` (1..6). Six are 5.1 in L R C LFE Ls Rs order,
+    // weighted as BS.1770 says: L, R, C 1.0, LFE left out, Ls, Rs 1.41.
+    void run(const float *samples, int frames, int channels);
     double momentary() const { return m_momentary; }
     double shortTerm() const { return m_shortTerm; }
     double integrated() const;
@@ -582,7 +613,7 @@ public:
 private:
     static constexpr int kBins = 1000; // -70 to +30 LUFS in 0.1 LU steps
     double m_rate = 48000;
-    Biquad m_shelf, m_highpass;
+    std::array<Biquad, 3> m_shelf, m_highpass; // each holds two channels' state
     std::array<double, 30> m_blocks{}; // the last 3 s of 100 ms block powers
     int m_blockCount = 0, m_blockSamples = 0, m_blockLength = 4800;
     double m_blockSum = 0;
@@ -591,7 +622,7 @@ private:
     std::array<int, kBins> m_gateCount{};      // momentary blocks per bin
     std::array<int, kBins> m_rangeCount{};     // short-term values per bin
     double m_truePeak = 0;
-    std::array<std::array<float, 12>, 2> m_history{};
+    std::array<std::array<float, 12>, 6> m_history{};
     int m_historyIndex = 0;
 };
 

@@ -19,6 +19,7 @@
  { "eval": "sequenceIndexPanel.moveColumn('status', 0)" },
  { "check": "sequenceIndexPanel.columns[0] === 'status' && Array.from(prefs.sequenceIndexColumns)[0] === 'status'", "note": "a dragged header keeps its new place across sessions" },
  { "eval": "sequenceIndexPanel.search = 'zzz-nothing'" },
+ { "wait": 350 },
  { "check": "sequenceIndexPanel.model.count === 0", "note": "the search narrows across columns" },
  { "eval": "sequenceIndexPanel.search = ''; program.seek(0); const r = sequenceIndexPanel.model.get(sequenceIndexPanel.model.count - 1); Ui.transitionClipboard.row = r; sequenceIndexPanel.goTo(r)" },
  { "wait": 200 },

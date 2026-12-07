@@ -18,6 +18,33 @@ Rectangle {
     property string scale: "8bit"        // 8bit, float
     property bool clamp: false
     objectName: "scopesPanel"
+    // Kept in prefs ("scopesState"), as the layout is: they reset to a
+    // lone Luma waveform on every launch and workspace reload before.
+    function restoreState() {
+        const st = typeof prefs !== "undefined" ? prefs.scopesState : undefined
+        if (!st || typeof st !== "object")
+            return
+        if (Array.isArray(st.shown) && st.shown.length > 0) shown = st.shown
+        if (st.waveformType) waveformType = st.waveformType
+        if (st.paradeType) paradeType = st.paradeType
+        if (st.colorspace) colorspace = st.colorspace
+        if (st.scale) scale = st.scale
+        if (st.clamp !== undefined) clamp = st.clamp === true
+        if (st.brightness > 0) brightnessSlider.value = st.brightness
+    }
+    function saveState() {
+        prefs.set("scopesState", { shown: shown, waveformType: waveformType, paradeType: paradeType, colorspace: colorspace,
+                                   scale: scale, clamp: clamp, brightness: brightnessSlider.value })
+    }
+    property bool restored: false
+    Component.onCompleted: { restoreState(); restored = true }
+    Timer { id: stateSaver; interval: 400; onTriggered: panel.saveState() }
+    onShownChanged: if (restored) stateSaver.restart()
+    onWaveformTypeChanged: if (restored) stateSaver.restart()
+    onParadeTypeChanged: if (restored) stateSaver.restart()
+    onColorspaceChanged: if (restored) stateSaver.restart()
+    onScaleChanged: if (restored) stateSaver.restart()
+    onClampChanged: if (restored) stateSaver.restart()
     // Layout (Color Mode's Video Scopes): Automatic by the panel's shape,
     // Grid (two columns), Horizontal (one row) or Vertical (one column).
     readonly property string layoutMode: prefs.scopesLayout || "auto"
@@ -162,7 +189,7 @@ Rectangle {
                     icon: "settings"
                     iconSize: 13
                     tip: qsTr("Scopes, types, colorspace and presets")
-                    onClicked: modeMenu.popup(menuButton, 0, -modeMenu.height)
+                    onClicked: modeMenu.popup(menuButton, 0, -modeMenu.implicitHeight) // height is 0 before the first open
                 }
                 PComboBox {
                     Layout.preferredWidth: 170
@@ -193,6 +220,7 @@ Rectangle {
                     from: 0.25
                     to: 4
                     value: 1
+                    onMoved: if (panel.restored) stateSaver.restart()
                 }
             }
         }

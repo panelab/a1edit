@@ -1,8 +1,10 @@
 #include "compositor.h"
 #include "datatemplate.h"
 #include "timeline.h"
+#include <QFileInfo>
 #include "textpath.h"
 
+#include <QSet>
 #include <QTransform>
 #include <QVarLengthArray>
 #include <algorithm>
@@ -340,6 +342,17 @@ QVariantList Timeline::textStyles() const
             }
         }
     }
+    // The list as made last time when nothing it shows changed: the styles
+    // and each one's use (the timecode text per style was made per edit).
+    size_t print = qHashMulti(0, m_state.textStyles.size(), m_state.fpsNum, m_state.fpsDen, m_state.dropFrame);
+    for (const TimelineState::TextStyle &s : m_state.textStyles) {
+        const Use u = uses.value(s.id);
+        print = qHashMulti(print, s.id, s.name, s.look.strings.value("font").toString(), s.look.param("size", 0),
+                           s.look.strings.value("color").toString(), u.layers, u.graphics, u.first ? u.first->id : -1,
+                           u.first ? u.first->start : -1, u.first ? u.first->track : -1);
+    }
+    if (m_textStylesKnown && print == m_textStylesPrint)
+        return m_textStylesList;
     for (const TimelineState::TextStyle &s : m_state.textStyles) {
         const Use u = uses.value(s.id);
         QVariantMap entry{{"id", s.id}, {"name", s.name}, {"uses", u.layers}, {"graphics", u.graphics},
@@ -354,6 +367,9 @@ QVariantList Timeline::textStyles() const
         }
         list.append(entry);
     }
+    m_textStylesList = list;
+    m_textStylesPrint = print;
+    m_textStylesKnown = true;
     return list;
 }
 
@@ -474,6 +490,11 @@ bool Timeline::deleteTextStyle(int styleId)
 
 bool Timeline::textStyleMatches(int id, int index) const
 {
+    return memo(QStringLiteral("styleMatch:%1:%2").arg(id).arg(index), [&] { return QVariant(textStyleMatchesNow(id, index)); }).toBool();
+}
+
+bool Timeline::textStyleMatchesNow(int id, int index) const
+{
     const Clip *clip = m_state.find(id);
     if (!clip || index < 0 || index >= clip->effects.size())
         return false;
@@ -496,17 +517,20 @@ bool Timeline::textStyleMatches(int id, int index) const
 QStringList Timeline::fontsInUse() const
 {
     QStringList fonts;
-    for (const SequenceEntry &entry : library()) {
-        for (const Clip &clip : entry.state.clips)
+    QSet<QString> seen; // a set beside the list (contains() was O(n^2))
+    const auto add = [&](const QString &font) {
+        if (!seen.contains(font)) {
+            seen.insert(font);
+            fonts.append(font);
+        }
+    };
+    for (const SequenceEntry &entry : m_sequences) {
+        for (const Clip &clip : stateOf(entry).clips)
             for (const Effect &e : clip.effects)
-                if (e.type == "text") {
-                    const QString font = e.strings.value("font", "Noto Sans").toString();
-                    if (!fonts.contains(font))
-                        fonts.append(font);
-                }
-        for (const CaptionStyle &style : entry.state.captionStyles)
-            if (!fonts.contains(style.font))
-                fonts.append(style.font);
+                if (e.type == "text")
+                    add(e.strings.value("font", "Noto Sans").toString());
+        for (const CaptionStyle &style : stateOf(entry).captionStyles)
+            add(style.font);
     }
     std::sort(fonts.begin(), fonts.end(), [](const QString &a, const QString &b) { return a.compare(b, Qt::CaseInsensitive) < 0; });
     return fonts;
@@ -539,11 +563,11 @@ int Timeline::replaceFont(const QString &from, const QString &to)
 int Timeline::obsoleteAudioEffects() const
 {
     int count = 0;
-    for (const SequenceEntry &entry : library()) {
-        for (const Clip &clip : entry.state.clips)
+    for (const SequenceEntry &entry : m_sequences) {
+        for (const Clip &clip : stateOf(entry).clips)
             for (const Effect &e : clip.effects)
                 count += effects::isObsoleteAudio(e.type);
-        for (const Track &track : entry.state.tracks)
+        for (const Track &track : stateOf(entry).tracks)
             for (const Effect &e : track.effects)
                 count += effects::isObsoleteAudio(e.type);
     }
@@ -562,10 +586,10 @@ QVariantMap Timeline::missingEffects() const
                     types.append(e.type);
             }
     };
-    for (const SequenceEntry &entry : library()) {
-        for (const Clip &clip : entry.state.clips)
+    for (const SequenceEntry &entry : m_sequences) {
+        for (const Clip &clip : stateOf(entry).clips)
             scan(clip.effects);
-        for (const Track &track : entry.state.tracks)
+        for (const Track &track : stateOf(entry).tracks)
             scan(track.effects);
     }
     QStringList names;
@@ -669,13 +693,20 @@ bool Timeline::renameLayerGroup(int id, const QString &from, const QString &to)
     });
 }
 
+// A credits roll's travel (text layout of every layer): once per change.
+double Timeline::rollDistanceOf(const Clip &clip) const
+{
+    return memo(QStringLiteral("roll:%1").arg(clip.id),
+                [&] { return QVariant(Compositor::rollDistance(clip, 0, QSizeF(m_state.width, m_state.height))); }).toDouble();
+}
+
 double Timeline::rollSpeed(int id) const
 {
     const Clip *clip = m_state.find(id);
     const Effect *roll = clip ? clip->effect("roll") : nullptr;
     if (!roll)
         return 0;
-    const double distance = Compositor::rollDistance(*clip, 0, QSizeF(m_state.width, m_state.height));
+    const double distance = rollDistanceOf(*clip);
     const double travel = clip->duration - roll->param("preroll", 0) - roll->param("postroll", 0);
     return travel > 0 ? distance / (travel / m_state.fps()) : 0;
 }
@@ -690,7 +721,7 @@ QVariantMap Timeline::rollRange(int id, bool measure) const
     const qint64 end = std::max(start + 1, clip->end() - 1 - qint64(roll->param("postroll", 0)));
     QVariantMap out{{"start", start}, {"end", end}};
     if (measure) {
-        const double distance = Compositor::rollDistance(*clip, 0, QSizeF(m_state.width, m_state.height));
+        const double distance = rollDistanceOf(*clip);
         const double frameSize = roll->param("crawl", 0) >= 0.5 ? m_state.width : m_state.height;
         out.insert("view", distance > 0 ? std::clamp(frameSize / (distance + frameSize), 0.05, 1.0) : 1.0);
     }
@@ -703,7 +734,7 @@ bool Timeline::setRollSpeed(int id, double pixelsPerSecond)
     const Effect *roll = clip ? clip->effect("roll") : nullptr;
     if (!roll || pixelsPerSecond <= 0)
         return false;
-    const double distance = Compositor::rollDistance(*clip, 0, QSizeF(m_state.width, m_state.height));
+    const double distance = rollDistanceOf(*clip);
     if (distance <= 0)
         return false;
     const qint64 travel = std::max<qint64>(1, std::llround(distance / pixelsPerSecond * m_state.fps()));
@@ -715,6 +746,21 @@ bool Timeline::setRollSpeed(int id, double pixelsPerSecond)
 
 QVariantMap Timeline::readDataTable(const QString &path) const
 {
+    // Read and parsed once per (path, modification time): DataFields asks
+    // on every dataPath change and refresh.
+    static QHash<QString, QPair<qint64, QVariantMap>> tables;
+    const qint64 modified = QFileInfo(path).lastModified().toMSecsSinceEpoch();
+    if (const auto it = tables.constFind(path); it != tables.constEnd() && it->first == modified)
+        return it->second;
+    const QVariantMap table = readDataTableNow(path);
+    if (tables.size() > 32)
+        tables.clear();
+    tables.insert(path, {modified, table});
+    return table;
+}
+
+QVariantMap Timeline::readDataTableNow(const QString &path)
+{
     const datatemplate::Table t = datatemplate::read(path);
     QVariantList rows;
     for (const QStringList &r : t.rows)
@@ -723,6 +769,11 @@ QVariantMap Timeline::readDataTable(const QString &path) const
 }
 
 QVariantList Timeline::templateFields(int id) const
+{
+    return memo(QStringLiteral("fields:%1").arg(id), [&] { return QVariant(templateFieldsNow(id)); }).toList();
+}
+
+QVariantList Timeline::templateFieldsNow(int id) const
 {
     const Clip *clip = m_state.find(id);
     if (!clip || clip->kind != QLatin1String("title"))

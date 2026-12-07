@@ -16,8 +16,11 @@ Item {
     // playhead, else the first selected video clip.
     function target() {
         const ids = timeline.selection.filter(id => timeline.clipIsVideo(id))
+        // Only start and length are needed: the clip's own JSON part, not
+        // the full clip map with every effect and key.
         for (const id of ids) {
-            const c = timeline.clip(id)
+            const parts = timeline.clipJson(id)
+            const c = parts.length > 0 ? JSON.parse(parts[0]) : null
             if (c && program.position >= c.start && program.position < c.start + c.length)
                 return id
         }
@@ -88,10 +91,10 @@ Item {
               screenTools.toggleStackBypass(timeline.selection)
               screen.toast.show(screenTools.stackBypassed(timeline.selection[0]) ? qsTr("Effects bypassed") : qsTr("Effects restored"))
           } },
-        { id: "view.safeZoneOff", label: qsTr("Safe Zones: None"), category: qsTr("View"), keys: [], run: () => prefs.set("screenSafeZone", "") },
-        { id: "view.safeZoneShorts", label: qsTr("Safe Zones: YouTube Shorts"), category: qsTr("View"), keys: [], run: () => prefs.set("screenSafeZone", "shorts") },
-        { id: "view.safeZoneReels", label: qsTr("Safe Zones: Instagram Reels"), category: qsTr("View"), keys: [], run: () => prefs.set("screenSafeZone", "reels") },
-        { id: "view.safeZoneTiktok", label: qsTr("Safe Zones: TikTok"), category: qsTr("View"), keys: [], run: () => prefs.set("screenSafeZone", "tiktok") }
+        { id: "view.safeZoneOff", label: qsTr("Safe Zones: None"), category: qsTr("View"), keys: [], checked: () => !prefs.screenSafeZone, run: () => prefs.set("screenSafeZone", "") },
+        { id: "view.safeZoneShorts", label: qsTr("Safe Zones: YouTube Shorts"), category: qsTr("View"), keys: [], checked: () => prefs.screenSafeZone === "shorts", run: () => prefs.set("screenSafeZone", "shorts") },
+        { id: "view.safeZoneReels", label: qsTr("Safe Zones: Instagram Reels"), category: qsTr("View"), keys: [], checked: () => prefs.screenSafeZone === "reels", run: () => prefs.set("screenSafeZone", "reels") },
+        { id: "view.safeZoneTiktok", label: qsTr("Safe Zones: TikTok"), category: qsTr("View"), keys: [], checked: () => prefs.screenSafeZone === "tiktok", run: () => prefs.set("screenSafeZone", "tiktok") }
     ]
 
     // A zoom being edited ends when its clip goes away.

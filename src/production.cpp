@@ -4,8 +4,10 @@
 #include "project.h"
 #include "settings.h"
 #include "timeline.h"
+#include "parallel.h"
 
 #include <QCoreApplication>
+#include <QPointer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -101,7 +103,17 @@ bool Production::isProduction(const QString &folder)
 
 QJsonObject Production::manifest() const
 {
-    return readJson(manifestPath(m_folder));
+    // name and cacheFolder are properties read by bindings: the manifest is
+    // parsed again only when the file changed (a stat, not a read and parse).
+    const QString path = manifestPath(m_folder);
+    const QFileInfo file(path);
+    const qint64 modified = file.exists() ? file.lastModified().toMSecsSinceEpoch() : -1;
+    if (path != m_manifestPath || modified != m_manifestModified) {
+        m_manifest = readJson(path);
+        m_manifestPath = path;
+        m_manifestModified = modified;
+    }
+    return m_manifest;
 }
 
 QString Production::name() const
@@ -150,6 +162,7 @@ QString Production::create(const QString &parentFolder, const QString &name)
         return {};
     }
     QDir(folder).mkpath("Media Cache");
+    m_manifestModified = -2; // written: read it afresh
     writeJson(manifestPath(folder), {{"app", "a1edit-production"}, {"version", 1}, {"name", clean},
                                      {"mediaCache", "Media Cache"}, {"createdBy", author()}});
     const QString first = uniquePath(folder, tr("Project 01"));
@@ -255,20 +268,29 @@ void Production::refresh()
 {
     if (!active())
         return;
+    m_mediaListed.clear(); // read again on the next expand
     const QString current = QFileInfo(m_project->path()).absoluteFilePath();
     QVariantList list;
     for (const QFileInfo &file : QDir(m_folder).entryInfoList({"*.a1edit"}, QDir::Files, QDir::Name)) {
         const QString path = file.absoluteFilePath();
-        const QJsonObject json = readJson(path);
-        QVariantList sequences, bins;
-        const QJsonObject refs = json.value("production").toObject().value("references").toObject();
-        for (const QJsonValue v : json.value("sequences").toArray()) {
-            const QJsonObject o = v.toObject();
-            sequences.append(QVariantMap{{"id", o.value("id").toInt()}, {"name", o.value("name").toString()},
-                                         {"referenced", refs.contains(QString::number(o.value("id").toInt()))}});
+        // Each project is read and parsed again only when it changed on
+        // disk: this runs every 5 s, and a production's projects can be
+        // megabytes each.
+        Summary &summary = m_summaries[path];
+        const qint64 modified = file.lastModified().toMSecsSinceEpoch();
+        if (summary.size != file.size() || summary.modified != modified) {
+            const QJsonObject json = readJson(path);
+            summary = Summary{file.size(), modified, {}, {}, int(json.value("media").toArray().size())};
+            const QJsonObject refs = json.value("production").toObject().value("references").toObject();
+            for (const QJsonValue v : json.value("sequences").toArray()) {
+                const QJsonObject o = v.toObject();
+                summary.sequences.append(QVariantMap{{"id", o.value("id").toInt()}, {"name", o.value("name").toString()},
+                                                     {"referenced", refs.contains(QString::number(o.value("id").toInt()))}});
+            }
+            for (const QJsonValue v : json.value("organization").toObject().value("bins").toArray())
+                summary.bins.append(QVariantMap{{"id", v.toObject().value("id").toInt()}, {"name", v.toObject().value("name").toString()}});
         }
-        for (const QJsonValue v : json.value("organization").toObject().value("bins").toArray())
-            bins.append(QVariantMap{{"id", v.toObject().value("id").toInt()}, {"name", v.toObject().value("name").toString()}});
+        const QVariantList &sequences = summary.sequences, &bins = summary.bins;
         const QJsonObject use = readJson(QDir(m_folder).filePath(".inuse/" + file.fileName() + ".json"));
         QString inUseBy;
         if (!use.isEmpty() && path != current) {
@@ -285,7 +307,7 @@ void Production::refresh()
                                 {"modified", file.lastModified()},
                                 {"sequences", sequences},
                                 {"bins", bins},
-                                {"media", json.value("media").toArray().size()}});
+                                {"media", summary.media}});
     }
     if (list != m_projects) {
         m_projects = list;
@@ -388,6 +410,32 @@ QVariantList Production::mediaOf(const QString &projectPath) const
     return list;
 }
 
+QVariant Production::mediaListed(const QString &projectPath)
+{
+    if (const auto it = m_mediaListed.constFind(projectPath); it != m_mediaListed.constEnd())
+        return *it;
+    if (!m_mediaReading.contains(projectPath)) {
+        m_mediaReading.insert(projectPath);
+        QPointer<Production> self(this);
+        ioPool()->start([self, projectPath] {
+            QVariantList list;
+            for (const QJsonValue v : readJson(projectPath).value("media").toArray()) {
+                const QString path = v.toObject().value("path").toString();
+                list.append(QVariantMap{{"path", path}, {"name", QFileInfo(path).fileName()}, {"online", QFileInfo::exists(path)}});
+            }
+            QMetaObject::invokeMethod(qApp, [self, projectPath, list] {
+                if (!self)
+                    return;
+                self->m_mediaReading.remove(projectPath);
+                self->m_mediaListed.insert(projectPath, list);
+                ++self->m_mediaRevision;
+                emit self->mediaRead();
+            }, Qt::QueuedConnection);
+        });
+    }
+    return {};
+}
+
 QVariantList Production::search(const QString &needle, int limit) const
 {
     QVariantList out;
@@ -450,6 +498,7 @@ QString Production::convertProject(const QString &parentFolder, const QString &n
         return {};
     }
     QDir(folder).mkpath("Media Cache");
+    m_manifestModified = -2; // written: read it afresh
     writeJson(manifestPath(folder), {{"app", "a1edit-production"}, {"version", 1}, {"name", clean},
                                      {"mediaCache", "Media Cache"}, {"createdBy", author()}});
     // Written again rather than copied, so its media paths relative to the
@@ -748,39 +797,74 @@ bool Production::breakReference(int localId)
 
 void Production::updateReferences()
 {
-    if (!active() || m_references.isEmpty())
+    if (!active() || m_references.isEmpty() || m_referencesBusy)
         return;
-    QVector<SequenceEntry> library = m_timeline->library();
-    bool changedAny = false;
-    for (auto it = m_references.begin(); it != m_references.end(); ++it) {
+    // The stats, the reads and parses of referenced projects that changed,
+    // and the probes of their media, on a worker (each 5 s poll could read
+    // and parse a whole project on the GUI thread); applied here after.
+    struct Ref { QString key, path; int sourceId; };
+    QVector<Ref> refs;
+    for (auto it = m_references.constBegin(); it != m_references.constEnd(); ++it) {
         const QJsonObject ref = it.value().toObject();
-        const QString path = QDir(m_folder).filePath(ref.value("project").toString());
-        const QFileInfo info(path);
-        if (!info.exists() || m_seen.value(path) == info.lastModified())
-            continue;
-        const QJsonObject source = readJson(path);
-        for (const QJsonValue v : source.value("sequences").toArray()) {
-            const QJsonObject o = v.toObject();
-            if (o.value("id").toInt() != ref.value("id").toInt())
+        refs.append(Ref{it.key(), QDir(m_folder).filePath(ref.value("project").toString()), ref.value("id").toInt()});
+    }
+    struct Found { QString key, path; QDateTime modified; bool parsed = false; TimelineState state; };
+    m_referencesBusy = true;
+    QPointer<Production> self(this);
+    ioPool()->start([self, refs, seen = m_seen] {
+        QVector<Found> found;
+        QHash<QString, MediaInfo> probes;
+        for (const Ref &ref : refs) {
+            const QFileInfo info(ref.path);
+            if (!info.exists() || seen.value(ref.path) == info.lastModified())
                 continue;
-            QString error;
-            const TimelineState state = TimelineState::fromJson(o.value("sequence").toObject(), &error);
-            if (!error.isEmpty())
+            Found f{ref.key, ref.path, info.lastModified()};
+            for (const QJsonValue v : readJson(ref.path).value("sequences").toArray()) {
+                const QJsonObject o = v.toObject();
+                if (o.value("id").toInt() != ref.sourceId)
+                    continue;
+                QString error;
+                f.state = TimelineState::fromJson(o.value("sequence").toObject(), &error);
+                f.parsed = error.isEmpty();
+                if (f.parsed)
+                    for (const Clip &clip : std::as_const(f.state.clips))
+                        if (clip.kind == "media" && !clip.path.isEmpty() && !probes.contains(clip.path))
+                            probes.insert(clip.path, MediaInfo::probe(clip.path));
                 break;
-            for (SequenceEntry &entry : library)
-                if (entry.id == it.key().toInt() && !(entry.state == state)) {
-                    entry.state = state;
-                    changedAny = true;
-                    for (const Clip &clip : state.clips)
-                        if (clip.kind == "media" && !clip.path.isEmpty() && !m_pool->paths().contains(clip.path))
-                            m_pool->addNow(clip.path);
-                }
+            }
+            found.append(f);
         }
-        m_seen.insert(path, info.lastModified());
-    }
-    if (changedAny) {
-        m_timeline->applyLibrary(library, m_timeline->activeSequence());
-        m_project->markChanged();
-        emit message(tr("Updated referenced sequences from their projects."));
-    }
+        QMetaObject::invokeMethod(qApp, [self, found, probes] {
+            if (!self)
+                return;
+            self->m_referencesBusy = false;
+            if (!self->active())
+                return;
+            QVector<SequenceEntry> library;
+            bool copied = false, changedAny = false;
+            for (const Found &f : found) {
+                self->m_seen.insert(f.path, f.modified);
+                if (!f.parsed || !self->m_references.contains(f.key))
+                    continue;
+                if (!copied) {
+                    library = self->m_timeline->library(); // only once something changed
+                    copied = true;
+                }
+                for (SequenceEntry &entry : library)
+                    if (entry.id == f.key.toInt() && !(entry.state == f.state)) {
+                        entry.state = f.state;
+                        changedAny = true;
+                        for (const Clip &clip : std::as_const(f.state.clips))
+                            if (clip.kind == "media" && !clip.path.isEmpty() && !self->m_pool->info(clip.path))
+                                self->m_pool->addProbed(probes.value(clip.path), 0);
+                    }
+            }
+            if (changedAny) {
+                self->m_timeline->applyLibrary(library, self->m_timeline->activeSequence());
+                self->m_project->markChanged();
+                emit self->message(tr("Updated referenced sequences from their projects."));
+                emit self->referencesUpdated();
+            }
+        }, Qt::QueuedConnection);
+    });
 }

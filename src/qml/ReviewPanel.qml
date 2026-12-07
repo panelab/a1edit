@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import A1Edit
 
 // Review notes (Frame.io style comments) on the open sequence, in time
 // order: who wrote what at which timecode, replies, and a resolved tick.
@@ -8,7 +9,7 @@ import QtQuick.Layouts
 // when the playhead is inside them); click a note to jump there.
 Item {
     id: panel
-    readonly property color noteColor: "#f5a524"
+    readonly property color noteColor: Style.reviewNote
     readonly property var notes: reviewNotes.current
 
     function addFromField() {
@@ -68,7 +69,10 @@ Item {
             clip: true
             spacing: 1
             boundsBehavior: Flickable.StopAtBounds
-            model: panel.notes
+            // Keyed by note: a collaborator's note arriving or a resolve tick
+            // updates its row, without rebuilding the list (and losing a reply
+            // being typed, or the scroll).
+            model: KeyedListModel { keyProperty: "id"; values: panel.notes }
             ScrollBar.vertical: PScrollBar {}
             WheelScroller {}
             Keys.onDeletePressed: if (reviewNotes.selected !== "") reviewNotes.remove(reviewNotes.selected)
@@ -115,7 +119,8 @@ Item {
                         }
                         Rectangle { width: 8; height: 8; radius: 4; color: row.modelData.resolved ? Style.textFaint : panel.noteColor }
                         Text {
-                            text: reviewNotes.timecode(row.modelData.frame) + (row.modelData.end >= 0 ? " to " + reviewNotes.timecode(row.modelData.end) : "")
+                            text: row.modelData.end >= 0 ? qsTr("%1 to %2").arg(reviewNotes.timecode(row.modelData.frame)).arg(reviewNotes.timecode(row.modelData.end))
+                                                      : reviewNotes.timecode(row.modelData.frame)
                             color: row.here ? Style.accent : Style.textDim
                             font.family: Style.font
                             font.pixelSize: Style.small
@@ -124,6 +129,9 @@ Item {
                         Text {
                             Layout.fillWidth: true
                             text: row.modelData.author
+                            // Imported or a collaborator's: never rich text (a note's
+                            // <img> fetched a remote URL).
+                            textFormat: Text.PlainText
                             elide: Text.ElideRight
                             color: Style.text
                             font.family: Style.font
@@ -141,6 +149,7 @@ Item {
                         Layout.fillWidth: true
                         Layout.leftMargin: 26
                         text: row.modelData.text
+                        textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         color: row.modelData.resolved ? Style.textDim : Style.text
                         font.family: Style.font

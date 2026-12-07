@@ -36,14 +36,20 @@ Item {
         MouseArea {
             id: mover
             anchors.fill: parent
-            anchors.leftMargin: 5
-            anchors.rightMargin: 5
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
             cursorShape: Qt.SizeAllCursor
             property real pressX
             onPressed: (e) => { pressX = mapToItem(block, e.x, 0).x; block.begin() }
             onPositionChanged: (e) => {
+                if (block.dragFrom < 0)
+                    return // cancelled with Escape
                 const delta = (mapToItem(block, e.x, 0).x - pressX) * block.framesPerPixel
-                const shift = Math.max(-block.startFrame, Math.min(block.clipFrames - block.startFrame - block.lengthFrames, delta))
+                let shift = Math.max(-block.startFrame, Math.min(block.clipFrames - block.startFrame - block.lengthFrames, delta))
+                // The start snaps (playhead, keys, markers), as keys do.
+                const snapped = block.snap(block.startFrame + shift)
+                if (snapped >= 0 && snapped + block.lengthFrames <= block.clipFrames)
+                    shift = snapped - block.startFrame
                 block.preview(block.startFrame + shift, block.startFrame + block.lengthFrames + shift)
             }
             onReleased: block.finish()
@@ -54,19 +60,22 @@ Item {
             MouseArea {
                 required property int index
                 objectName: index === 0 ? "behaviorBlockIn" : "behaviorBlockOut"
-                x: index === 0 ? 0 : bar.width - width
-                width: 6
+                // 11 px, reaching 3 px past the bar's ends.
+                x: index === 0 ? -3 : bar.width - width + 3
+                width: 11
                 height: bar.height
                 cursorShape: Qt.SizeHorCursor
                 property real pressX
                 onPressed: (e) => { pressX = mapToItem(block, e.x, 0).x; block.begin() }
                 onPositionChanged: (e) => {
+                    if (block.dragFrom < 0)
+                        return
                     const delta = (mapToItem(block, e.x, 0).x - pressX) * block.framesPerPixel
                     const end = block.startFrame + block.lengthFrames
                     if (index === 0)
-                        block.preview(Math.max(0, Math.min(end - 1, block.startFrame + delta)), end)
+                        block.preview(Math.max(0, Math.min(end - 1, block.snap(block.startFrame + delta))), end)
                     else
-                        block.preview(block.startFrame, Math.min(block.clipFrames, Math.max(block.startFrame + 1, end + delta)))
+                        block.preview(block.startFrame, Math.min(block.clipFrames, Math.max(block.startFrame + 1, block.snap(end + delta))))
                 }
                 onReleased: block.finish()
                 onCanceled: block.finish()
@@ -82,9 +91,20 @@ Item {
         font.pixelSize: Style.small
     }
 
-    function begin() { dragFrom = startFrame; dragTo = startFrame + lengthFrames }
+    // Clip frame `f` through Effect Controls' key snapping (sequence frames).
+    function snap(f) { return view && view.snapKeyFrame ? view.snapKeyFrame(view.clipStart + f) - view.clipStart : f }
+    // Escape (general.escape, through Ui.scrubbing) drops the drag.
+    function cancelScrub() {
+        if (Ui.scrubbing === block)
+            Ui.scrubbing = null
+        dragFrom = -1
+        dragTo = -1
+    }
+    function begin() { dragFrom = startFrame; dragTo = startFrame + lengthFrames; Ui.scrubbing = block }
     function preview(from, to) { dragFrom = Math.round(from); dragTo = Math.round(to) }
     function finish() {
+        if (Ui.scrubbing === block)
+            Ui.scrubbing = null
         if (dragFrom >= 0 && (dragFrom !== startFrame || dragTo !== startFrame + lengthFrames))
             motionTools.setBehaviorBlock(clipId, effectIndex, dragFrom, dragTo)
         dragFrom = -1

@@ -17,13 +17,23 @@ Session::Session(MediaPool *pool, Timeline *timeline, Player *program, Player *s
     };
     connect(m_pool, &MediaPool::markersChanged, this, &Session::sourceMarkersChanged);
     connect(this, &Session::sourceChanged, this, &Session::sourceMarkersChanged);
-    connect(m_pool, &MediaPool::dataChanged, this, &Session::sourceMarksChanged);
+    // Only a change to the source's own row can move its marks (an import
+    // changes rows many times a second).
+    connect(m_pool, &MediaPool::dataChanged, this, [this](const QModelIndex &from, const QModelIndex &to) {
+        if (m_sourcePath.isEmpty() || m_sourcePath.startsWith("sequence://"))
+            return;
+        const int row = m_pool->rowOfPath(m_sourcePath);
+        if (row >= from.row() && row <= to.row())
+            emit sourceMarksChanged();
+    });
+    // A nested sequence open in the Source monitor isn't a pool row: it
+    // stays when bin items go.
     connect(m_pool, &MediaPool::modelReset, this, [this] {
-        if (!m_pool->info(m_sourcePath))
+        if (!m_sourcePath.startsWith("sequence://") && !m_pool->info(m_sourcePath))
             loadSource({});
     });
     connect(m_pool, &MediaPool::rowsRemoved, this, [this] {
-        if (!m_pool->info(m_sourcePath))
+        if (!m_sourcePath.startsWith("sequence://") && !m_pool->info(m_sourcePath))
             loadSource({});
     });
 }
@@ -37,13 +47,15 @@ QString Session::sourceName() const
 
 qint64 Session::sourceIn() const
 {
-    const qint64 us = sourceItem().value("inUs", -1).toLongLong();
+    const qint64 us = m_sourcePath.startsWith("sequence://") ? sourceItem().value("inUs", -1).toLongLong()
+                                                             : m_pool->marksOf(m_sourcePath).first;
     return us < 0 ? -1 : m_source->state().usToFrames(us);
 }
 
 qint64 Session::sourceOut() const
 {
-    const qint64 us = sourceItem().value("outUs", -1).toLongLong();
+    const qint64 us = m_sourcePath.startsWith("sequence://") ? sourceItem().value("outUs", -1).toLongLong()
+                                                             : m_pool->marksOf(m_sourcePath).second;
     return us < 0 ? -1 : m_source->state().usToFrames(us);
 }
 
@@ -118,7 +130,12 @@ void Session::loadSource(const QString &path)
     m_sourcePath = info && info->valid ? path : QString();
     qint64 timecodeStart = 0;
     if (info && info->valid && m_useMediaTimecode && !info->startTimecode.isEmpty()) {
-        const QStringList parts = info->startTimecode.split(QRegularExpression("[:;.]"));
+        static const QRegularExpression separators("[:;.]");
+        const QStringList parts = info->startTimecode.split(separators);
+        // Drop-frame only when the timecode says so (a ';' or '.' before the
+        // frames): 29.97 non-drop media was read as drop-frame, 108 frames
+        // early per hour.
+        state.dropFrame = info->startTimecode.contains(u';') || info->startTimecode.contains(u'.');
         if (parts.size() == 4)
             timecodeStart = state.framesFromTimecode(parts[0].toLongLong(), parts[1].toLongLong(), parts[2].toLongLong(),
                                                      parts[3].toLongLong());

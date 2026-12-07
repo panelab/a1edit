@@ -2,6 +2,8 @@ import QtCore
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtQuick.Window
+import A1Edit
 
 // Stock Images: openly licensed photos and illustrations from Openverse
 // (Flickr, Wikimedia Commons...), no account needed. A grid of thumbnails
@@ -25,7 +27,7 @@ Rectangle {
     property var pending: ({})
     readonly property string folder: project.path !== ""
         ? project.path.substring(0, project.path.lastIndexOf("/")) + "/Stock Media"
-        : decodeURIComponent(String(StandardPaths.writableLocation(StandardPaths.MoviesLocation)).replace(/^file:\/\//, "")) + "/A1Edit Stock Media"
+        : Ui.localPath(StandardPaths.writableLocation(StandardPaths.MoviesLocation)) + "/A1Edit Stock Media"
 
     function reload() { page = 0; hasNext = false; items = []; message = ""; more() }
     function more() { if (!openverse.imagesBusy) openverse.search("images", query, page + 1, licenseMode, category) }
@@ -132,7 +134,9 @@ Rectangle {
             readonly property int columns: Math.max(2, Math.floor(width / 150))
             cellWidth: Math.floor(width / columns)
             cellHeight: Math.round(cellWidth * 0.75)
-            model: panel.items.length
+            // Keyed by id: a new page appends rows instead of rebuilding them all
+            // (images went back to loading, the playing waveform repainted).
+            model: KeyedListModel { keyProperty: "id"; values: panel.items }
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: PScrollBar {}
             WheelScroller {}
@@ -166,11 +170,20 @@ Rectangle {
                     color: Style.textDim
                     font.pixelSize: Style.body
                 }
+                // A failed search (offline, rate-limited) can be tried again
+                // without retyping it.
+                PButton {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    visible: !openverse.imagesBusy && panel.message !== "" && panel.items.length === 0
+                    text: qsTr("Retry")
+                    onClicked: panel.reload()
+                }
             }
             delegate: Item {
                 id: cell
                 required property int index
-                readonly property var item: panel.items[index] || ({})
+                required property var modelData
+                readonly property var item: modelData || ({})
                 readonly property bool loading: panel.pending[item.id] !== undefined
                 width: grid.cellWidth
                 height: grid.cellHeight
@@ -207,7 +220,9 @@ Rectangle {
                         asynchronous: true
                         cache: true
                         // Whole pixels: a fractional cell width asked again on every resize.
-                        sourceSize.width: Math.ceil(width / 50) * 50
+                        // Bucketed (a resize doesn't re-request each still)
+                        // and at the screen's density, so 2x isn't blurry.
+                        sourceSize.width: Math.ceil(width * Screen.devicePixelRatio / 50) * 50
                         opacity: status === Image.Ready ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: Style.motion(140) } }
                     }
@@ -247,10 +262,14 @@ Rectangle {
                         anchors.fill: parent
                         property point start
                         property bool wantsDrag: false
-                        onPressed: (event) => { start = Qt.point(event.x, event.y); wantsDrag = false; panel.want(cell.item, "drag") }
+                        // Fetched only once a drag really starts: a click to look or pick
+                        // wrote the full file into the project folder.
+                        onPressed: (event) => { start = Qt.point(event.x, event.y); wantsDrag = false }
                         onPositionChanged: (event) => {
                             if (!pressed || dragger.Drag.active || Math.abs(event.x - start.x) + Math.abs(event.y - start.y) < 6)
                                 return
+                            if (!wantsDrag)
+                                panel.want(cell.item, "drag")
                             wantsDrag = true
                             cell.tryDrag()
                         }

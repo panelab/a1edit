@@ -26,31 +26,53 @@ PDialog {
         frame = position
         name = timeline.activeName + " " + timeline.smpteTimecode(position).replace(/[:;]/g, "-")
         folder = prefs.exportFrameFolder !== "" ? prefs.exportFrameFolder
-                 : decodeURIComponent(StandardPaths.writableLocation(StandardPaths.PicturesLocation).toString().replace(/^file:\/\//, ""))
+                 : Ui.localPath(StandardPaths.writableLocation(StandardPaths.PicturesLocation))
         formatIndex = Math.max(0, formats.findIndex(f => f.id === prefs.exportFrameFormat))
         importIntoProject = prefs.exportFrameImport
         open()
+        // The one value it is for has the keyboard at once.
+        Qt.callLater(() => { nameField.forceActiveFocus(); nameField.selectAll() })
     }
     function picked(paths) {
         if (paths.length > 0)
             folder = paths[0]
     }
-    function save() {
+    // An existing file asks first (true: it's saved, or the question is up).
+    function save(replace) {
         if (name.trim() === "")
             return false
+        if (!replace && prefs.fileExists(path)) {
+            const file = path
+            confirm.ask(qsTr("Replace the existing file?"), file, qsTr("Replace"), () => dialog.save(true))
+            return true
+        }
         prefs.set("exportFrameFolder", folder)
         prefs.set("exportFrameFormat", formats[formatIndex].id)
         prefs.set("exportFrameImport", importIntoProject)
-        const file = path
-        if (!exporter.exportFrame(frame, file, formats[formatIndex].id)) {
-            Ui.toast(qsTr("Couldn't export the frame. %1").arg(exporter.status))
-            return false
-        }
-        if (importIntoProject)
-            mediaPool.importFiles([file], Ui.projectBin)
-        Ui.toast(qsTr("Saved %1").arg(file.split("/").pop()))
-        close()
+        // Rendered and encoded on a worker; frameExported finishes up.
+        pending = path
+        pendingImport = importIntoProject
+        exporter.exportFrameLater(frame, pending, formats[formatIndex].id)
         return true
+    }
+    // The file being exported ("" when none): the dialog shows busy meanwhile.
+    property string pending: ""
+    property bool pendingImport: false
+    Connections {
+        target: exporter
+        function onFrameExported(ok, file, error) {
+            if (file !== dialog.pending)
+                return
+            dialog.pending = ""
+            if (!ok) {
+                Ui.toast(qsTr("Couldn't export the frame. %1").arg(error))
+                return
+            }
+            if (dialog.pendingImport)
+                mediaPool.importFiles([file], Ui.projectBin)
+            Ui.toast(qsTr("Saved %1").arg(file.split("/").pop()))
+            dialog.close()
+        }
     }
 
     GridLayout {
@@ -72,10 +94,19 @@ PDialog {
         PTextField { id: folderField; objectName: "exportFramePath"; Layout.fillWidth: true }
         PButton { text: qsTr("Browse…"); onClicked: win.openFolder("frame:folder", qsTr("Export Frame to…")) }
         Item { width: 1 }
+        // Said here, before rendering (it came as a toast behind the dialog).
+        Text {
+            Layout.columnSpan: 2
+            visible: dialog.folder !== "" && !prefs.fileExists(dialog.folder)
+            text: qsTr("This folder doesn't exist.")
+            color: Style.danger
+            font.pixelSize: Style.small
+        }
+        Item { width: 1; visible: dialog.folder !== "" && !prefs.fileExists(dialog.folder) }
         PCheckBox { id: importBox; objectName: "exportFrameImport"; text: qsTr("Import into project"); Layout.columnSpan: 2 }
     }
     buttons: [
         PButton { text: qsTr("Cancel"); onClicked: dialog.close() },
-        PButton { text: qsTr("OK"); primary: true; onClicked: dialog.save() }
+        PButton { text: qsTr("OK"); primary: true; enabled: dialog.name.trim() !== "" && prefs.fileExists(dialog.folder); onClicked: dialog.save() }
     ]
 }

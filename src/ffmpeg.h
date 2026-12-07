@@ -46,6 +46,8 @@ QList<AVHWDeviceType> preferredHardware();
 void setProresHardware(bool on);
 // Whether the ffmpeg command-line program has `encoder` (checked once).
 bool cliHasEncoder(const QString &encoder);
+// Answers cliHasEncoder() and the ProRes hardware check (call on a worker).
+void warmCapabilities();
 // True when ProRes will be encoded in hardware.
 bool proresHardwareActive();
 // The ProRes encoder arguments for `profile` (proxy, lt, standard, hq,

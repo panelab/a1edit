@@ -1,5 +1,8 @@
 #pragma once
 
+#include <atomic>
+#include <memory>
+
 #include "silence.h"
 
 #include <QObject>
@@ -98,6 +101,9 @@ class TranscriptTools : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList previewRanges READ previewRanges NOTIFY previewChanged)
     Q_PROPERTY(QString previewKind READ previewKind NOTIFY previewChanged)
+    // Find Silences running on a worker, and how far along (0-1).
+    Q_PROPERTY(bool silenceBusy READ silenceBusy NOTIFY silenceProgressChanged)
+    Q_PROPERTY(double silenceProgress READ silenceProgress NOTIFY silenceProgressChanged)
 
 public:
     TranscriptTools(Transcriber *transcriber, Timeline *timeline, Project *project = nullptr, QObject *parent = nullptr);
@@ -123,6 +129,13 @@ public:
     // Silences from the mix's levels: threshold dB, minimum length and
     // padding in seconds. [{start, end}] in frames.
     Q_INVOKABLE QVariantList silences(double thresholdDb = -45, double minSeconds = 0.5, double padSeconds = 0.1) const;
+    // The same on a worker (measuring mixes the whole sequence's sound):
+    // returns at once; silencesFound(ranges) follows, or nothing if
+    // cancelled. A second call while one runs is ignored.
+    Q_INVOKABLE void findSilences(double thresholdDb = -45, double minSeconds = 0.5, double padSeconds = 0.1);
+    Q_INVOKABLE void cancelSilences() { m_silenceCancel->store(true); }
+    bool silenceBusy() const { return m_silenceBusy; }
+    double silenceProgress() const { return m_silenceProgress; }
 
     // Ripple-deletes words from..to (inclusive), one undo step.
     Q_INVOKABLE bool cutWords(int from, int to);
@@ -168,6 +181,8 @@ public:
 signals:
     void previewChanged();
     void speakersChanged();
+    void silenceProgressChanged();
+    void silencesFound(const QVariantList &ranges);
 
 private:
     Transcriber *m_transcriber;
@@ -175,4 +190,7 @@ private:
     Project *m_project;
     QVariantList m_preview;
     QString m_previewKind;
+    bool m_silenceBusy = false;
+    double m_silenceProgress = 0;
+    std::shared_ptr<std::atomic<bool>> m_silenceCancel = std::make_shared<std::atomic<bool>>(false);
 };

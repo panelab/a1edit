@@ -68,7 +68,7 @@ Item {
     property Item panel // the TimelinePanel; typed as it, the panel and this file load each other in a cycle
 
     readonly property var trackInfo: panel.tracks[row] || ({})
-    readonly property bool inGroup: panel.dragIds.indexOf(clipId) >= 0
+    readonly property bool inGroup: panel.dragSet[clipId] === true
     readonly property bool moving: inGroup && panel.dragMode === "move" && !panel.dragCopy && !panel.dragInsert
     readonly property bool trimming: (panel.dragMode === "trim" || panel.dragMode === "ripple" || panel.dragMode === "roll" || panel.dragMode === "stretch")
                                      && (panel.trimId === clipId
@@ -99,7 +99,7 @@ Item {
     readonly property real usPerFrame: 1e6 / timeline.fps
     readonly property bool modified: effectCount > 0 || keyframed
     // The file is missing or made offline: drawn red, "Media Offline".
-    readonly property bool offline: kind === "media" && path !== "" && (mediaPool.offlineRevision, mediaPool.isOffline(path))
+    required property bool offline // a model role, updated only for the clips whose file changed
     // The clip starts at the media's first frame, or ends at its last:
     // Premiere's small corner triangles.
     readonly property bool atMediaStart: kind === "media" && sourceUs >= 0 && (reverse ? inPoint + length * speed >= sourceFrames - 0.5 : inPoint <= 0.5)
@@ -107,7 +107,7 @@ Item {
     // Preferences > Media > Show iXML metadata: the recorder's channel
     // names (BOOM, LAV 1...) beside an audio clip's name.
     readonly property string ixmlName: !isVideo && kind === "media" && typeof prefs !== "undefined" && prefs.mediaShowIxml
-                                       ? Ui.ixmlChannels(clipId, path) : ""
+                                       ? (mediaMeta.readsRevision, Ui.ixmlChannels(clipId, path, channelMode)) : ""
     readonly property string labelKind: kind === "title" ? "title" : kind === "sequence" ? "sequence" : kind === "adjustment" ? "adjustment"
                                         : kind !== "media" ? "video" : sourceUs < 0 ? "still" : !isVideo ? "audio" : link !== 0 ? "movie" : "video"
     // Show Sequence Label Color: a nest takes its sequence's label from the
@@ -213,7 +213,7 @@ Item {
         id: body
         anchors.fill: parent
         radius: Math.min(3, theme.radius)
-        color: clipItem.offline ? (clipItem.selected ? "#d2463c" : "#b3322a")
+        color: clipItem.offline ? (clipItem.selected ? Style.offlineClipSelected : Style.offlineClip)
                : !clipItem.isVideo && clipItem.shownLabel < 0 && clipItem.kind === "media"
                ? (clipItem.selected ? Style.audioClipSelected : Style.audioClip)
                : clipItem.audioLook ? (clipItem.selected ? Qt.lighter(clipItem.baseColor, 1.12) : clipItem.baseColor)
@@ -423,7 +423,7 @@ Item {
                         width: syncText.implicitWidth + 6
                         height: 12
                         radius: 2
-                        color: "#c8322a"
+                        color: Style.syncBadge
                         Text {
                             id: syncText
                             anchors.centerIn: parent
@@ -453,7 +453,7 @@ Item {
                               + (Math.abs(clipItem.shownSpeed - 1) > 1e-6 || clipItem.reverse
                                  ? " [" + (clipItem.reverse ? "-" : "") + Math.round(clipItem.shownSpeed * 100) + "%]" : "")
                               + (clipItem.ixmlName !== "" ? " · " + clipItem.ixmlName : "")
-                        color: clipItem.audioLook ? "#101410" : "#f2f4f7"
+                        color: clipItem.audioLook ? Style.clipNameDark : Style.clipNameLight
                         font.pixelSize: Style.body
                         font.weight: Font.Medium
                 // Linked clips have their names underlined, as in Premiere.
@@ -468,8 +468,11 @@ Item {
                 // Display Settings toggle: proxy, Essential Sound type, fx.
                 Row {
                     id: badges
-                    visible: clipItem.showHeader && clipItem.visRight - clipItem.visLeft > 34
-                    x: clipItem.visRight - width - 5
+                    visible: clipItem.showHeader && Math.min(clipItem.visRight, clipItem.width - clipItem.tailCover) - Math.max(clipItem.visLeft, clipItem.headCover) > 34
+                    // Left of an outgoing transition's box, which is drawn
+                    // over the clip's tail and would hide (and take clicks
+                    // meant for) the fx badge.
+                    x: Math.min(clipItem.visRight, clipItem.width - clipItem.tailCover) - width - 5
                     y: 2
                     height: 11
                     spacing: 4
@@ -518,7 +521,7 @@ Item {
                 // another fixed effect changed; purple: an effect applied;
                 // green: both. A red underline: the master clip has effects.
                 readonly property int lit: clipItem.fxState & 3
-                color: ["transparent", "#e3c249", "#a687d8", "#5fc46a"][lit]
+                color: ["transparent", Style.fxBadge[0], Style.fxBadge[1], Style.fxBadge[2]][lit]
                         border.color: clipItem.keyframed ? "white" : "transparent"
                         Text {
                             anchors.centerIn: parent
@@ -534,7 +537,7 @@ Item {
                     anchors.top: parent.bottom
                     width: parent.width
                     height: 2
-                    color: "#e0473d"
+                    color: Style.masterLine
                         }
                     }
                 }
@@ -583,7 +586,7 @@ Item {
                         width: Math.max(2, (modelData.to - modelData.from) * clipItem.width)
                         y: parent.height - 5
                         height: 4
-                        color: ["#e04f4f", "#4fb0e0", "#e0c34f", "#7ed05a", "#c45ae0", "#e08a4f", "#4fe0c0", "#e04fa6", "#8f8fe0", "#c0e04f"][modelData.color % 10]
+                        color: Style.duplicateColors[modelData.color % 10]
                     }
                 }
                 // Clip markers, on the media: a small flag at the top.
@@ -698,6 +701,7 @@ Item {
             return null
         }
         onPressed: (event) => {
+            panel.dragCancelled = false
             Ui.selectedTransition = null
             // A left click on the fx badge: Show Clip Keyframes for this clip.
             const badge = clipItem.badgeItem
@@ -788,12 +792,23 @@ Item {
             // Ctrl+Alt held as the drag starts: a rearrange edit.
             panel.dragRearrange = (event.modifiers & Qt.ControlModifier) !== 0 && (event.modifiers & Qt.AltModifier) !== 0
         }
-        onPositionChanged: (event) => {
+        // The drag again at the same screen point, after the view
+        // auto-scrolled under it.
+        property int lastModifiers: 0
+        function redrag() {
+            const q = mapFromItem(null, panel.dragScenePoint.x, panel.dragScenePoint.y)
+            move({ x: q.x, y: q.y, modifiers: lastModifiers })
+        }
+        onPositionChanged: (event) => move(event)
+        function move(event) {
             const p = mapToItem(clipItem.parent, event.x, event.y)
             if (Ui.tool === "razor")
                 panel.razorX = panel.razorFrame(p.x) * panel.ppf
-            if (!pressed || Ui.tool === "razor")
+            if (!pressed || Ui.tool === "razor" || panel.dragCancelled)
                 return
+            lastModifiers = event.modifiers
+            if (dragging && markerDrag < 0)
+                panel.noteDragPointer(bodyMouse, event.x, event.y, redrag)
             if (markerDrag >= 0) {
                 if (!markerMoved && Math.abs(p.x - pressAt.x) < 3)
                     return
@@ -904,6 +919,12 @@ Item {
             }
             if (event.button === Qt.RightButton)
                 return
+            if (panel.dragCancelled) { // Escape cancelled this drag
+                panel.dragCancelled = false
+                penMarquee.visible = false
+                dragging = false
+                return
+            }
             if (markerDrag >= 0) {
                 if (markerMoved)
                     timeline.endGesture()
@@ -977,7 +998,19 @@ Item {
             }
             dragging = false
         }
-        onCanceled: { panel.resetDrag(); dragging = false }
+        onCanceled: {
+            panel.resetDrag()
+            dragging = false
+            // A clip-marker drag that loses its grab still closes its
+            // gesture, or every later edit would merge into it.
+            if (markerDrag >= 0 && markerMoved)
+                timeline.endGesture()
+            markerDrag = -1
+            markerMoved = false
+            penMarquee.visible = false
+            badgePress = false
+            panel.hint = ""
+        }
         onExited: {
             if (Ui.tool === "razor")
                 panel.razorX = -1
@@ -1165,7 +1198,7 @@ Item {
             width: parent.width
             height: 1
             y: Math.round((1 - rubber.level) * parent.height)
-            color: clipItem.isVideo ? "#e6fff5c8" : "#e6143c28"
+            color: clipItem.isVideo ? Style.rubberBandVideo : Style.rubberBandAudio
         }
         Loader {
             id: lineLoader
@@ -1179,7 +1212,7 @@ Item {
                 const ctx = getContext("2d")
                 ctx.reset()
                 // White over the clip, as Premiere draws its rubber bands.
-                ctx.strokeStyle = clipItem.isVideo ? "rgba(255,245,200,0.9)" : "rgba(255,255,255,0.9)"
+                ctx.strokeStyle = clipItem.isVideo ? Style.rubberBandVideo : Style.rubberBandAudioLine
                 ctx.lineWidth = 1
                 ctx.beginPath()
                 const k = rubber.keys
@@ -1637,7 +1670,11 @@ Item {
     component Edge: MouseArea {
         id: edge
         required property bool head
-        width: Math.max(3, Math.min(9, clipItem.width / 3))
+        // At least 6 px to grab: on a narrow clip the edge reaches out past
+        // it (into the gap or the neighbour), leaving the middle third to the
+        // body, as Premiere's do.
+        width: Math.max(6, Math.min(9, clipItem.width / 3))
+        readonly property real overhang: Math.max(0, width - clipItem.width / 3)
         height: parent.height
         enabled: Ui.tool === "select" || Ui.tool === "ripple" || Ui.tool === "roll" || Ui.tool === "rateStretch"
         hoverEnabled: true
@@ -1693,13 +1730,21 @@ Item {
             if (!clipItem.selected && !(event.modifiers & Qt.ShiftModifier))
                 timeline.select(clipItem.clipId, false)
             moved = false
+            panel.dragCancelled = false
             pressX = mapToItem(clipItem.parent, event.x, 0).x
             panel.trimId = clipItem.clipId
             panel.trimHead = head
-            panel.trimLink = clipItem.link
+            // Alt trims just this side of a linked clip, as the hint says.
+            panel.trimLink = (event.modifiers & Qt.AltModifier) ? 0 : clipItem.link
+            // The linked partners' edges sit on the same frame: snapping
+            // to them made the first pixels of a linked trim stick.
+            snapExclude = panel.trimLink !== 0 && timeline.linkedSelection ? timeline.dragGroup(clipItem.clipId) : [clipItem.clipId]
             panel.dragMode = Ui.tool === "select" ? edge.selectMode(event) : Ui.tool === "rateStretch" ? "stretch" : Ui.tool
             panel.dragFrames = 0
+            // A roll stops where either clip runs out of media.
+            rollReach = panel.dragMode === "roll" ? timeline.rollLimits(clipItem.clipId, head) : ({})
         }
+        property var rollReach: ({})
         // The Selection tool trims; Ctrl makes it a ripple. With Trim's
         // "without modifier key" preference, the outer edge of a cut between
         // two clips rolls and the rest ripples.
@@ -1712,10 +1757,18 @@ Item {
             const outer = head ? event.x < 3 : event.x > width - 3
             return joined && outer ? "roll" : "ripple"
         }
-        onPositionChanged: (event) => {
-            if (!pressed || (pressedButtons & Qt.RightButton))
+        property var snapExclude: []
+        function redrag() {
+            const q = mapFromItem(null, panel.dragScenePoint.x, panel.dragScenePoint.y)
+            move({ x: q.x, y: q.y, modifiers: 0 })
+        }
+        onPositionChanged: (event) => move(event)
+        function move(event) {
+            if (!pressed || panel.dragCancelled || (pressedButtons & Qt.RightButton))
                 return
             const x = mapToItem(clipItem.parent, event.x, 0).x
+            if (moved)
+                panel.noteDragPointer(edge, event.x, event.y, edge.redrag)
             if (!moved && Math.abs(x - pressX) < 3)
                 return
             if (!moved && panel.dragMode === "ripple" && clipItem.hasPrefs && prefs.timelineLiveRipple)
@@ -1724,9 +1777,11 @@ Item {
             let d = Math.round((x - pressX) / panel.ppf)
             const point = head ? clipItem.start : clipItem.start + clipItem.length
             if (Ui.snapping)
-                d = panel.snap(point + d, [clipItem.clipId]) - point
+                d = panel.snap(point + d, snapExclude) - point
             if (panel.dragMode === "stretch")
                 d = head ? Math.min(clipItem.length - 1, d) : Math.max(1 - clipItem.length, d)
+            else if (panel.dragMode === "roll" && rollReach.min !== undefined)
+                d = Math.max(rollReach.min, Math.min(rollReach.max, d))
             else
                 // A frame hold's tail has no end of media: it's one frame.
                 d = head ? Math.max(-clipItem.inPoint, Math.min(clipItem.length - 1, d))
@@ -1743,7 +1798,12 @@ Item {
         onReleased: (event) => {
             if (event.button === Qt.RightButton)
                 return
+            if (panel.dragCancelled) { // Escape cancelled this trim
+                panel.dragCancelled = false
+                return
+            }
             const d = panel.dragFrames, mode = panel.dragMode
+            const alone = panel.trimLink === 0 && clipItem.link !== 0 // Alt: this side only
             panel.resetDrag()
             panel.endTrimPreview()
             if (!moved) {
@@ -1762,7 +1822,7 @@ Item {
             else if (mode === "stretch")
                 timeline.rateStretch(clipItem.clipId, head, d)
             else
-                timeline.trimClip(clipItem.clipId, head, d, mode === "ripple")
+                timeline.trimClip(clipItem.clipId, head, d, mode === "ripple", alone)
         }
         onCanceled: { panel.resetDrag(); panel.endTrimPreview() }
         // A click on the edge picks the edit point, as Premiere's Selection
@@ -1812,8 +1872,8 @@ Item {
         z: 6
         sourceComponent: Component {
             Item {
-                Edge { head: true; anchors.left: parent.left }
-                Edge { head: false; anchors.right: parent.right }
+                Edge { id: headEdge; head: true; anchors.left: parent.left; anchors.leftMargin: -headEdge.overhang }
+                Edge { id: tailEdge; head: false; anchors.right: parent.right; anchors.rightMargin: -tailEdge.overhang }
             }
         }
     }
@@ -2113,7 +2173,11 @@ Item {
             }
         }
         MouseArea {
-            anchors.fill: parent
+            // The strip at the clip's own edge stays the clip's: its trim
+            // handle (and drawn trim cursor) sits under the box there.
+            // (The Edge's grab width, up to a third of the box.)
+            readonly property real edgeStrip: Math.min(9, box.width / 3)
+            anchors { fill: parent; leftMargin: box.head ? edgeStrip : 0; rightMargin: box.head ? 0 : edgeStrip }
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             // Dragging the box of a transition between two clips moves the
             // cut and the transition with it (a rolling edit), as in

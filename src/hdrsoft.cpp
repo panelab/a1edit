@@ -33,9 +33,16 @@ float sceneToHlg(float l)
 // light back to a code, indexed on a power of it so the dark end, where
 // both curves are steep, gets most of the entries.
 struct Tables {
-    std::vector<float> pqNits, hlgScene, pqEncode, hlgEncode, gammaDown, gammaUp;
+    std::vector<float> pqNits, hlgScene, pqEncode, hlgEncode, gammaDown, gammaUp, hlgSystem, hlgInverse;
     Tables()
     {
+        hlgSystem.resize(kEncodeSteps + 2);
+        hlgInverse.resize(kEncodeSteps + 2);
+        for (int i = 0; i <= kEncodeSteps + 1; ++i) {
+            const float x = std::min(1.0f, float(i) / kEncodeSteps);
+            hlgSystem[size_t(i)] = std::pow(std::max(x, 1e-6f), 0.2f);
+            hlgInverse[size_t(i)] = x > 0 ? std::pow(x, 1.0f / 1.2f - 1.0f) : 0.0f;
+        }
         pqNits.resize(65536);
         hlgScene.resize(65536);
         for (int i = 0; i < 65536; ++i) {
@@ -85,7 +92,8 @@ void decode(const quint16 in[3], float out[3], int transfer)
     for (int i = 0; i < 3; ++i)
         out[i] = t.hlgScene[in[i]];
     const float y = 0.2627f * out[0] + 0.6780f * out[1] + 0.0593f * out[2];
-    const float gain = kPeak * std::pow(std::max(y, 1e-6f), 0.2f);
+    // y^0.2 from a table (a pow per pixel before).
+    const float gain = kPeak * (y < 1.0f / kEncodeSteps ? std::pow(std::max(y, 1e-6f), 0.2f) : lookup(t.hlgSystem, std::min(y, 1.0f)));
     for (int i = 0; i < 3; ++i)
         out[i] *= gain;
 }
@@ -101,7 +109,9 @@ void encode(float rgb[3], int transfer)
     }
     float d[3] = {std::max(rgb[0], 0.0f) / kPeak, std::max(rgb[1], 0.0f) / kPeak, std::max(rgb[2], 0.0f) / kPeak};
     const float yd = 0.2627f * d[0] + 0.6780f * d[1] + 0.0593f * d[2];
-    const float gain = yd > 0 ? std::pow(yd, 1.0f / 1.2f - 1.0f) : 0.0f;
+    // yd^(1/1.2 - 1) from a table near zero it climbs steeply, so the
+    // smallest values keep the exact pow.
+    const float gain = yd > 0 ? (yd < 1.0f / kEncodeSteps ? std::pow(yd, 1.0f / 1.2f - 1.0f) : lookup(t.hlgInverse, std::min(yd, 1.0f))) : 0.0f;
     for (int i = 0; i < 3; ++i)
         rgb[i] = lookup(t.hlgEncode, std::sqrt(d[i] * gain));
 }
@@ -127,10 +137,15 @@ void eachPixel(QImage &image, F &&f)
 
 float graphicsWhite() { return std::clamp(colorpipe::options().hdrWhite.load(), 50.0f, 1000.0f); }
 
-QImage premultiplied(QImage straight)
+QImage premultiplied(QImage straight, bool knownOpaque = false)
 {
-    // Opaque pictures (decoded video) are the same either way.
+    // Opaque pictures (decoded video) are the same either way; a YUV frame
+    // is known to be, without scanning every pixel to find out.
     bool opaque = true;
+    if (knownOpaque) {
+        straight.reinterpretAsFormat(QImage::Format_RGBA64_Premultiplied);
+        return straight;
+    }
     for (int y = 0; y < straight.height() && opaque; ++y) {
         const quint16 *p = reinterpret_cast<const quint16 *>(straight.constScanLine(y));
         for (int x = 0; x < straight.width(); ++x)
@@ -180,14 +195,41 @@ QImage frameToWorking(const VideoFrame &frame, QSize maxSize, int working, const
             p[2] = code(c[2]);
         });
     }
-    return premultiplied(std::move(image));
+    return premultiplied(std::move(image), frame.format != VideoFrame::RGBA);
 }
 
-QImage sdrToWorking(const QImage &sdr, int working)
+QImage sdrToWorking(const QImage &sdr, int working, bool keep)
 {
+    // Titles, captions and graphics are the same cached QImage frame after
+    // frame: the lifted copy is kept (per thread, the last few, by cache
+    // key, working space and graphics white) instead of converting the
+    // whole picture to 16 bits and lifting it every frame.
+    struct Entry { qint64 key; int working; float white; QImage lifted; };
+    thread_local QList<Entry> recent;
+    const float white = graphicsWhite();
+    const qint64 key = sdr.cacheKey();
+    for (qsizetype i = 0; keep && i < recent.size(); ++i)
+        if (recent[i].key == key && recent[i].working == working && recent[i].white == white) {
+            if (i > 0)
+                recent.move(i, 0);
+            return recent.first().lifted;
+        }
     QImage image = sdr.convertToFormat(QImage::Format_RGBA64);
-    hdr::sdrImageToHdr(image.bits(), qsizetype(image.width()) * image.height(), working, graphicsWhite());
-    return premultiplied(std::move(image));
+    hdr::sdrImageToHdr(image.bits(), qsizetype(image.width()) * image.height(), working, white);
+    QImage lifted = premultiplied(std::move(image));
+    if (!keep)
+        return lifted;
+    // Up to 64 MB a thread (four 1080p pictures at 16 bits).
+    recent.prepend({key, working, white, lifted});
+    qint64 bytes = 0;
+    for (qsizetype i = 0; i < recent.size(); ++i) {
+        bytes += recent[i].lifted.sizeInBytes();
+        if (i > 0 && bytes > (64LL << 20)) {
+            recent.resize(i);
+            break;
+        }
+    }
+    return lifted;
 }
 
 QColor colorToWorking(const QColor &sdr, int working)

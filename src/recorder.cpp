@@ -1,4 +1,6 @@
 #include "recorder.h"
+
+#include <QtConcurrent/QtConcurrentRun>
 #include "globalshortcut.h"
 #include "loopback.h"
 #include "recorderinput.h"
@@ -100,6 +102,9 @@ QStringList Recorder::Files::all() const
 Recorder::Recorder(Timeline *timeline, MediaPool *pool, QObject *parent)
     : QObject(parent), m_timeline(timeline), m_pool(pool)
 {
+    // ffmpeg's version is asked once, on a worker now, so start() doesn't
+    // wait on it later on the GUI thread.
+    (void)QtConcurrent::run([] { inputQueueOption(); });
     m_countdownTimer.setInterval(1000);
     connect(&m_countdownTimer, &QTimer::timeout, this, [this] {
         if (--m_countdown > 0) {
@@ -112,7 +117,9 @@ Recorder::Recorder(Timeline *timeline, MediaPool *pool, QObject *parent)
     });
     m_tickTimer.setInterval(200);
     connect(&m_tickTimer, &QTimer::timeout, this, &Recorder::tick);
-    m_cursorTimer.setInterval(16);
+    // 30 times a second: the cursor overlay eases between points, and 60
+    // woke the GUI thread for nothing on a still pointer.
+    m_cursorTimer.setInterval(33);
     connect(&m_cursorTimer, &QTimer::timeout, this, &Recorder::pollCursor);
     m_shortcut = new GlobalShortcut("stop-recording", tr("Stop screen recording"), this);
     connect(m_shortcut, &GlobalShortcut::activated, this, &Recorder::stopFromShortcut);
@@ -120,6 +127,19 @@ Recorder::Recorder(Timeline *timeline, MediaPool *pool, QObject *parent)
 
 Recorder::~Recorder()
 {
+    // Quitting while recording: let ffmpeg finish its files (q writes the
+    // index; GStreamer's -e turns an interrupt into end of stream) for a
+    // bounded time, so the takes on disk stay playable, then tear down.
+    if (m_gst && m_gst->state() != QProcess::NotRunning) {
+#ifdef Q_OS_UNIX
+        ::kill(pid_t(m_gst->processId()), SIGINT);
+#endif
+        m_gst->waitForFinished(5000);
+    }
+    if (m_ffmpeg && m_ffmpeg->state() != QProcess::NotRunning) {
+        m_ffmpeg->write("q");
+        m_ffmpeg->waitForFinished(10000);
+    }
     cancel();
     if (m_warm && m_warm->state() != QProcess::NotRunning) {
         m_warm->kill();
@@ -127,17 +147,24 @@ Recorder::~Recorder()
     }
 }
 
+// Worked out once (a PATH search each time it was read).
 bool Recorder::available() const
 {
-    if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
-        return false;
-    if (defaultBackend() != "portal")
-        return true;
+    if (m_availableKnown)
+        return m_available;
+    m_availableKnown = true;
+    m_available = [] {
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
+            return false;
+        if (defaultBackend() != "portal")
+            return true;
 #ifdef A1EDIT_PORTAL
-    return !QStandardPaths::findExecutable("gst-launch-1.0").isEmpty();
+        return !QStandardPaths::findExecutable("gst-launch-1.0").isEmpty();
 #else
-    return false;
+        return false;
 #endif
+    }();
+    return m_available;
 }
 
 bool Recorder::systemAudioAvailable() const
@@ -323,7 +350,11 @@ QString cropFilter(const QRectF &f)
 QStringList videoOutput(const QString &crop)
 {
     return {"-vf", crop + "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-            "-pix_fmt", "yuv420p", "-movflags", "+faststart"};
+            "-pix_fmt", "yuv420p"};
+    // No +faststart: after `q` it rewrites the whole file to move the index
+    // up front, which for a long or 4K take outlasts any stop timeout and
+    // left the recording without an index. Players and A1Edit read the
+    // index at the end just as well.
 }
 
 }
@@ -552,8 +583,17 @@ bool Recorder::join(const QStringList &segments, const QString &out)
     list.flush();
     QProcess ffmpeg;
     ffmpeg.start("ffmpeg", {"-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", list.fileName(), "-c", "copy", out});
-    if (!ffmpeg.waitForFinished(10 * 60 * 1000) || ffmpeg.exitCode() != 0)
+    // A crash or a timeout is a failure too, and its half-written output
+    // goes (the segments stay, so nothing recorded is lost).
+    const bool finished = ffmpeg.waitForFinished(10 * 60 * 1000);
+    if (!finished) {
+        ffmpeg.kill();
+        ffmpeg.waitForFinished(2000);
+    }
+    if (!finished || ffmpeg.exitStatus() != QProcess::NormalExit || ffmpeg.exitCode() != 0) {
+        QFile::remove(out);
         return false;
+    }
     for (const QString &s : segments)
         QFile::remove(s);
     return true;
@@ -872,9 +912,17 @@ void Recorder::startSegment()
         });
     }
 #endif
-    connect(gst, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
-        if (m_state == "recording")
+    connect(gst, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (m_state != "recording")
+            return;
+        // Never started: nothing to keep. A crash or error mid-take ends
+        // the segment cleanly and keeps what was recorded.
+        if (error == QProcess::FailedToStart) {
             fail(tr("The screen capture stopped: %1").arg(m_gst ? m_gst->errorString() : QString()));
+            return;
+        }
+        m_error = tr("The screen capture stopped: %1").arg(m_gst ? m_gst->errorString() : QString());
+        stop();
     });
     connect(gst, &QProcess::finished, this, [this, gst](int code) {
         // Ending on its own while recording (the portal stream closed, a
@@ -1024,7 +1072,9 @@ void Recorder::endSegment(const std::function<void()> &then)
                 ffmpeg->deleteLater();
         });
         ffmpeg->write("q");
-        QTimer::singleShot(8000, ffmpeg, [ffmpeg] {
+        // Only a last resort: finishing writes the index, which takes a
+        // while on a long take, and a kill mid-write ruins the file.
+        QTimer::singleShot(120000, ffmpeg, [ffmpeg] {
             if (ffmpeg && ffmpeg->state() != QProcess::NotRunning)
                 ffmpeg->kill();
         });
@@ -1127,12 +1177,17 @@ void Recorder::cancel()
     m_tickTimer.stop();
     m_cursorTimer.stop();
     stopInput();
+    // Killed without waiting on the GUI thread (up to two seconds each);
+    // each process goes once it has ended.
     for (QProcess *p : {m_gst.data(), m_ffmpeg.data()})
         if (p) {
             p->disconnect(this);
+            if (p->state() == QProcess::NotRunning) {
+                p->deleteLater();
+                continue;
+            }
+            connect(p, &QProcess::finished, p, &QObject::deleteLater);
             p->kill();
-            p->waitForFinished(2000);
-            p->deleteLater();
         }
     m_gst = nullptr;
     m_ffmpeg = nullptr;
@@ -1158,25 +1213,48 @@ void Recorder::cancel()
 void Recorder::finish()
 {
     m_tickTimer.stop();
-    // Join each source's segments into one file.
+    // Join each source's segments into one file. Probing the segments and
+    // ffmpeg's concat take seconds to minutes, so they run on a worker and
+    // the rest comes back here.
     const Files final = segmentFiles(m_options, m_base, -1);
-    auto collect = [&](QString Files::*member) {
-        QStringList list;
-        // A segment stopped before anything reached it is left out.
-        for (const Files &f : m_segments)
-            if (!(f.*member).isEmpty() && QFileInfo(f.*member).size() > 0 && MediaInfo::probe(f.*member).durationUs > 0)
-                list.append(f.*member);
-        return list;
-    };
-    Files joined;
-    if (join(collect(&Files::screen), final.screen))
-        joined.screen = final.screen;
-    if (!final.webcam.isEmpty() && join(collect(&Files::webcam), final.webcam))
-        joined.webcam = final.webcam;
-    if (!final.microphone.isEmpty() && join(collect(&Files::microphone), final.microphone))
-        joined.microphone = final.microphone;
-    if (!final.system.isEmpty() && join(collect(&Files::system), final.system))
-        joined.system = final.system;
+    const QVector<Files> segments = m_segments;
+    QPointer<Recorder> self(this);
+    (void)QtConcurrent::run([self, final, segments] {
+        auto collect = [&](QString Files::*member) {
+            QStringList list;
+            // A segment stopped before anything reached it is left out.
+            for (const Files &f : segments)
+                if (!(f.*member).isEmpty() && QFileInfo(f.*member).size() > 0 && MediaInfo::probe(f.*member).durationUs > 0)
+                    list.append(f.*member);
+            return list;
+        };
+        Files joined;
+        // Tracks that had something recorded but couldn't be joined: the
+        // take is placed without them, so the user is told (the segments
+        // stay on disk).
+        QStringList lost;
+        auto joinTrack = [&](QString Files::*member, const QString &label) {
+            if ((final.*member).isEmpty())
+                return;
+            const QStringList parts = collect(member);
+            if (join(parts, final.*member))
+                joined.*member = final.*member;
+            else if (!parts.isEmpty())
+                lost.append(label + " (" + QFileInfo(parts.first()).absolutePath() + ")");
+        };
+        joinTrack(&Files::screen, QStringLiteral("screen"));
+        joinTrack(&Files::webcam, QObject::tr("webcam"));
+        joinTrack(&Files::microphone, QObject::tr("microphone"));
+        joinTrack(&Files::system, QObject::tr("system audio"));
+        QMetaObject::invokeMethod(qApp, [self, joined, lost] {
+            if (self && self->m_state == "finishing")
+                self->finishJoined(joined, lost);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Recorder::finishJoined(const Files &joined, const QStringList &lost)
+{
     if (joined.screen.isEmpty()) {
         const QString error = m_error;
         cancel();
@@ -1193,6 +1271,8 @@ void Recorder::finish()
     cancel();
     const int sequence = place(m_timeline, m_pool, joined, QFileInfo(m_base).fileName());
     emit finished(sequence, joined.screen);
+    if (!lost.isEmpty())
+        emit warning(tr("Placed without: %1. Its recorded pieces are still on disk.").arg(lost.join(", ")));
 }
 
 int Recorder::place(Timeline *timeline, MediaPool *pool, const Files &files, const QString &name)
@@ -1409,7 +1489,7 @@ void Recorder::pollCursor()
     if (native()) {
         // A recorded window that moves takes the cursor's frame with it
         // (checked twice a second: a few X round trips).
-        if (!m_options.window.isEmpty() && ++m_windowTicks % 30 == 0) {
+        if (!m_options.window.isEmpty() && ++m_windowTicks % 15 == 0) {
             const recinput::WindowInfo w = recinput::window(m_options.window);
             if (!w.rect.isEmpty())
                 m_captureRect.moveTopLeft(w.rect.topLeft());
@@ -1485,6 +1565,9 @@ void Recorder::startInput()
 void Recorder::stopInput()
 {
     for (QSocketNotifier *n : std::as_const(m_inputs)) {
+        // Off before the fd closes: the event loop kept polling the number,
+        // which the next segment's pipe could reuse.
+        n->setEnabled(false);
 #ifdef Q_OS_UNIX
         ::close(int(n->socket()));
 #endif

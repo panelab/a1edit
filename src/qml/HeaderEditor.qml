@@ -69,12 +69,24 @@ PDialog {
                 anchors.margins: 1
                 clip: true
                 model: dialog.draft
+                // From the keyboard: Up/Down pick a row, Alt+Up/Down move it,
+                // Space turns it on or off.
+                activeFocusOnTab: true
+                Keys.onUpPressed: (e) => {
+                    if (e.modifiers & Qt.AltModifier) { if (dialog.picked > 0) dialog.move(dialog.picked, -1) }
+                    else dialog.picked = Math.max(0, dialog.picked - 1)
+                }
+                Keys.onDownPressed: (e) => {
+                    if (e.modifiers & Qt.AltModifier) { if (dialog.picked >= 0 && dialog.picked < dialog.draft.length - 1) dialog.move(dialog.picked, 1) }
+                    else dialog.picked = Math.min(dialog.draft.length - 1, dialog.picked + 1)
+                }
+                Keys.onSpacePressed: if (dialog.picked >= 0) dialog.toggle(dialog.picked)
                 delegate: Rectangle {
                     required property var modelData
                     required property int index
                     width: ListView.view.width
                     height: 26
-                    color: index === dialog.picked ? Qt.alpha(Style.accent, 0.35) : "transparent"
+                    color: index === dialog.picked ? Qt.alpha(Style.accent, list.activeFocus ? 0.5 : 0.35) : "transparent"
                     PCheckBox {
                         anchors.verticalCenter: parent.verticalCenter
                         x: 6

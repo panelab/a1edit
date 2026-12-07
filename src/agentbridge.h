@@ -3,9 +3,11 @@
 #include "commandregistry.h"
 
 #include <QObject>
+#include <functional>
 #include <QPointer>
 
 class McpServer;
+class QTimer;
 namespace mcp {
 class LocalTransport;
 }
@@ -42,16 +44,25 @@ public:
     // Silences), as one undo step named after the command. Returns
     // {ok, result, error}.
     Q_INVOKABLE QVariantMap run(const QString &id, const QVariantMap &args = {});
+    // Background jobs for the panels (see agentjobs.h): start returns the
+    // job's id (0 and an error toast on failure); status gives {id, state,
+    // progress, result, error}, polled while state is "running".
+    Q_INVOKABLE int startJob(const QString &kind, const QVariantMap &args = {});
+    Q_INVOKABLE QVariantMap jobStatus(int id) const;
+    Q_INVOKABLE bool cancelJob(int id);
 
     agent::Context &context() { return m_context; }
 
 signals:
     void changed();
     void confirmRequested(const QString &question);
+    void confirmExpired(); // the question went unanswered for two minutes (a no)
+    void answered(); // answer() was called
     void acted(const QString &text); // for a toast
 
 private:
-    bool confirm(const QString &question);
+    // Asks in the dialog; `answered` gets the answer (no after two minutes).
+    void ask(const QString &question, const std::function<void(bool)> &answered);
 
     agent::Context m_context;
     McpServer *m_server = nullptr;
@@ -60,5 +71,6 @@ private:
     QString m_name;
     QString m_lastAction;
     bool m_listening = false;
-    int m_answer = -1; // -1 waiting, 0 no, 1 yes
+    std::function<void(bool)> m_pending; // the open question's answer
+    QTimer *m_expiry = nullptr;
 };

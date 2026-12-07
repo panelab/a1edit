@@ -9,6 +9,9 @@ import QtQuick.Layouts
 // another one from its menu, or by dragging the bin onto it.
 Item {
     id: panel
+    // The pool's paths as a set, once per pool change: each row asked for a
+    // fresh copy of the whole list twice, on every probe of an import.
+    readonly property var poolPaths: { mediaPool.revision; return new Set(mediaPool.paths()) }
     property var expanded: ({})
     function toggle(path) {
         const next = Object.assign({}, expanded)
@@ -172,12 +175,22 @@ Item {
                             }
                         }
                         PMenuSeparator {}
-                        PMenuItem { text: qsTr("Remove from Production"); enabled: !entry.modelData.current; onTriggered: production.removeProject(entry.modelData.path) }
+                        PMenuItem {
+                            text: qsTr("Remove from Production")
+                            enabled: !entry.modelData.current
+                            // It leaves the shared list for everyone: asked first.
+                            onTriggered: {
+                                const path = entry.modelData.path
+                                confirm.ask(qsTr("Remove “%1” from the production?").arg(path.split("/").pop()),
+                                            qsTr("It leaves the production's list for everyone in it."), qsTr("Remove"), () => production.removeProject(path))
+                            }
+                        }
                     }
                 }
 
                 // Its sequences and media.
                 Column {
+                    id: entryBody
                     visible: entry.open
                     width: parent.width
                     Repeater {
@@ -204,8 +217,17 @@ Item {
                             }
                         }
                     }
+                    // Read and statted on a worker: "Reading…" until it lands.
+                    readonly property var mediaRows: entry.open && !entry.modelData.current
+                                                     ? (production.mediaRevision, production.mediaListed(entry.modelData.path)) : []
+                    Label {
+                        visible: entry.open && !entry.modelData.current && entryBody.mediaRows === null
+                        leftPadding: 32
+                        text: qsTr("Reading…")
+                        color: Style.textFaint
+                    }
                     Repeater {
-                        model: entry.open && !entry.modelData.current ? production.mediaOf(entry.modelData.path) : []
+                        model: entryBody.mediaRows || []
                         Rectangle {
                             required property var modelData
                             width: entry.width
@@ -221,8 +243,8 @@ Item {
                                 Label { Layout.fillWidth: true; text: modelData.name; elide: Text.ElideRight; color: modelData.online ? Style.text : Style.textFaint }
                                 PButton {
                                     compact: true
-                                    text: (mediaPool.revision, mediaPool.paths().includes(modelData.path)) ? qsTr("In This Project") : qsTr("Import")
-                                    enabled: modelData.online && !(mediaPool.revision, mediaPool.paths().includes(modelData.path))
+                                    text: panel.poolPaths.has(modelData.path) ? qsTr("In This Project") : qsTr("Import")
+                                    enabled: modelData.online && !panel.poolPaths.has(modelData.path)
                                     onClicked: production.importMedia(entry.modelData.path, modelData.path)
                                 }
                             }

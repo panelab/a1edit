@@ -77,7 +77,7 @@ Item {
         }))
     }
     function shareChanges() {
-        ask(qsTr("Share My Changes: what did I change?"), "", (comment) => teamProject.shareChanges(comment))
+        ask(qsTr("Share My Changes: what did I change?"), "", (comment) => teamProject.shareChangesLater(comment))
     }
     function addNote() {
         ask(qsTr("Review note at %1").arg(timeline.timecode(Math.round(program.position))), "", (text) => {
@@ -129,7 +129,7 @@ Item {
         { id: "team.shareChanges", label: qsTr("Share My Changes..."), category: qsTr("Team Project"), keys: [],
           enabled: () => teamProject.shared, run: () => collab.shareChanges() },
         { id: "team.getLatest", label: qsTr("Get Latest Changes"), category: qsTr("Team Project"), keys: [],
-          enabled: () => teamProject.shared, run: () => teamProject.getLatest() },
+          enabled: () => teamProject.shared, run: () => teamProject.getLatestLater() },
         { id: "team.lockSequence", label: qsTr("Lock Sequence for Me"), category: qsTr("Team Project"), keys: [],
           enabled: () => teamProject.shared && teamProject.lockedBy(timeline.activeSequence) === "",
           run: () => teamProject.lockSequence(timeline.activeSequence) },
@@ -182,7 +182,13 @@ Item {
         width: 640
         bodyHeight: 360
         property var choices: ({})
-        onAboutToShow: choices = ({})
+        // Closed any way but Merge (Escape, the title bar): the half-done Get
+        // Latest is cancelled, as the Cancel button does.
+        property bool merged: false
+        onAboutToShow: { choices = ({}); merged = false }
+        // Checked once the close has run its course: a resolve() that
+        // follows the close at once (Merge, scripts) clears the conflicts first.
+        onClosed: Qt.callLater(() => { if (!merged && !visible && teamProject.conflicts.length > 0) teamProject.cancelResolve() })
         function choose(path, side) {
             const next = Object.assign({}, choices)
             next[path] = side
@@ -240,13 +246,18 @@ Item {
                                 text: qsTr("Mine: %1").arg(modelData.mine)
                                 checked: side === "mine"
                                 onClicked: conflictDialog.choose(modelData.path, "mine")
+                                // Half the row each, elided, the whole value in the tip.
                                 Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                PTip { visible: parent.hovered; text: parent.text }
                             }
                             PRadio {
                                 text: qsTr("Theirs: %1").arg(modelData.theirs)
                                 checked: side === "theirs"
                                 onClicked: conflictDialog.choose(modelData.path, "theirs")
                                 Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                PTip { visible: parent.hovered; text: parent.text }
                             }
                         }
                     }
@@ -259,7 +270,7 @@ Item {
         ]
         buttons: [
             PButton { text: qsTr("Cancel"); onClicked: { teamProject.cancelResolve(); conflictDialog.close() } },
-            PButton { text: qsTr("Merge"); primary: true; onClicked: { conflictDialog.close(); teamProject.resolve(conflictDialog.choices) } }
+            PButton { text: qsTr("Merge"); primary: true; onClicked: { conflictDialog.merged = true; conflictDialog.close(); teamProject.resolveLater(conflictDialog.choices) } }
         ]
     }
 }

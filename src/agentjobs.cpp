@@ -1,7 +1,11 @@
 #include "agentjobs.h"
 
+#include <QTimer>
+
 #include "bgremove.h"
+#include "captionanim.h"
 #include "compositor.h"
+#include "facefind.h"
 #include "exporter.h"
 #include "mediajobs.h"
 #include "formattemplates.h"
@@ -116,6 +120,7 @@ void builtIns()
             return false;
         }
         const QString scope = args.value("scope").toString("sequence");
+        const QStringList before = transcriber->pending();
         int queued = 0;
         if (args.contains("paths")) {
             QStringList paths;
@@ -129,7 +134,20 @@ void builtIns()
             queued = transcriber->transcribeSequence();
         }
         job.message = QStringLiteral("%1 file(s) to transcribe").arg(queued);
+        // What this job added, so Cancel drops only those (not files the
+        // user queued from the app).
+        QStringList mine = transcriber->pending();
+        mine.removeIf([&](const QString &p) { return before.contains(p); });
         QPointer<Transcriber> watched(transcriber);
+        if (queued == 0 || mine.isEmpty()) {
+            // Nothing to do (all transcribed already): done, whatever error
+            // the transcriber kept from an earlier file.
+            job.poll = [watched](Job &j) {
+                j.state = "done";
+                j.result = QJsonObject{{"lines", watched ? int(watched->sequenceTranscript().size()) : 0}};
+            };
+            return true;
+        }
         job.poll = [watched](Job &j) {
             if (!watched) {
                 j.state = "failed";
@@ -143,9 +161,9 @@ void builtIns()
             j.error = watched->lastError();
             j.result = QJsonObject{{"lines", int(watched->sequenceTranscript().size())}};
         };
-        job.onCancel = [watched] {
+        job.onCancel = [watched, mine] {
             if (watched)
-                watched->cancelAll();
+                watched->cancelPaths(mine);
         };
         return true;
     });
@@ -169,6 +187,75 @@ void builtIns()
             });
             return silence::summary(levels, threshold, minFrames, pad, 60);
         });
+        return true;
+    });
+
+    // Move Off Faces from the Caption Style panel: composing a frame and
+    // finding faces under every caption takes seconds on a long track, so
+    // it runs on a worker and the move lands as one edit when it's done.
+    addKind("dodgeFaces", [](agent::Context &context, const QJsonObject &, Job &job, QString *error) {
+        if (!context.timeline) {
+            *error = "no timeline here";
+            return false;
+        }
+        if (context.readOnly) {
+            *error = "read-only mode: this job changes the captions";
+            return false;
+        }
+        const TimelineState &state = context.timeline->state();
+        // Faces from the picture without its captions.
+        TimelineState bare = state;
+        bare.showCaptions = false;
+        SequenceSet scene = context.timeline->scene();
+        scene.sequences[scene.root] = bare;
+        struct Item {
+            Caption caption;
+            CaptionStyle style;
+        };
+        QVector<Item> items;
+        for (const Caption &c : state.captions)
+            if (c.track == state.activeCaptionTrack)
+                items.append({c, state.captionStyleFor(c)});
+        const QSize frameSize(state.width, state.height);
+        const double scale = std::min(1.0, 480.0 / std::max(1, state.width));
+        runThreaded(job, [=](std::atomic<double> &progress, std::atomic<bool> &cancel, QString *) -> QJsonValue {
+            Compositor compositor;
+            QJsonObject places;
+            int i = 0;
+            for (const Item &item : items) {
+                if (cancel.load())
+                    break;
+                const Caption &c = item.caption;
+                const QImage picture = Compositor::flatten(compositor.layers(scene, c.start + c.duration / 2, scale),
+                                                           (QSizeF(frameSize) * scale).toSize());
+                places.insert(QString::number(c.id), captionanim::dodge(c, item.style, frameSize, facefind::faces(picture)));
+                progress = double(++i) / std::max<qsizetype>(1, items.size());
+            }
+            return places;
+        });
+        // When the worker is done, apply its places here on the main thread.
+        QPointer<Timeline> timeline(context.timeline);
+        const auto finish = job.poll;
+        job.poll = [finish, timeline](Job &j) {
+            finish(j);
+            if (j.state != "done")
+                return;
+            const QJsonObject places = j.result.toObject();
+            int moved = 0;
+            if (timeline) {
+                timeline->editWith(QObject::tr("Move Captions off Faces"), [&](TimelineState &next) {
+                    for (Caption &c : next.captions) {
+                        const QJsonValue place = places.value(QString::number(c.id));
+                        if (place.isUndefined())
+                            continue;
+                        c.place = place.toString();
+                        if (!c.place.isEmpty())
+                            ++moved;
+                    }
+                });
+            }
+            j.result = QJsonObject{{"moved", moved}, {"checked", int(places.size())}};
+        };
         return true;
     });
 
@@ -226,6 +313,11 @@ void builtIns()
         }
         if (QFileInfo::exists(output) && !args.value("overwrite").toBool()) {
             *error = output + " exists: pass \"overwrite\": true";
+            return false;
+        }
+        // The same in-app question export_run asks before replacing a file.
+        if (QFileInfo::exists(output) && context.confirm && !context.confirm("An agent wants to overwrite " + output + ".")) {
+            *error = "declined in the app";
             return false;
         }
         QString preset = args.value("preset").toString();
@@ -343,6 +435,9 @@ void builtIns()
             *error = "an auto zoom analysis is already running";
             return false;
         }
+        // ScreenTools applies the zooms when its analysis ends; it has no
+        // way to stop, so this job can't be cancelled.
+        job.cancellable = false;
         job.poll = [outcome, connection, watched, id, from](Job &j) {
             if (!watched) {
                 j.state = "failed";
@@ -452,6 +547,24 @@ void runThreaded(Job &job, const std::function<QJsonValue(std::atomic<double> &,
         *finished = true;
     });
     QObject::connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    // Quitting while a job runs: it's told to stop and waited for (a few
+    // seconds at most) before the app's statics and caches go from under it.
+    struct Live { QPointer<QThread> thread; std::shared_ptr<std::atomic<bool>> cancelled; };
+    static QList<Live> live;
+    static bool hooked = false;
+    if (!hooked && qApp) {
+        hooked = true;
+        QObject::connect(qApp, &QCoreApplication::aboutToQuit, [] {
+            for (const Live &l : std::as_const(live))
+                if (l.thread) {
+                    *l.cancelled = true;
+                    l.thread->wait(5000);
+                }
+            live.clear();
+        });
+    }
+    live.removeIf([](const Live &l) { return !l.thread; });
+    live.append({thread, cancelled});
     thread->start();
     job.poll = [=](Job &j) {
         if (!finished->load())
@@ -501,6 +614,8 @@ bool cancel(int id)
     auto it = table().find(id);
     if (it == table().end() || it->state != "running")
         return false;
+    if (!it->cancellable)
+        return false;
     *it->cancelled = true;
     if (it->onCancel)
         it->onCancel();
@@ -511,7 +626,9 @@ bool cancel(int id)
 
 QJsonObject wait(int id, double timeoutSeconds, const std::function<bool(double, const QString &)> &progress)
 {
-    QDeadlineTimer deadline(qint64(timeoutSeconds * 1000));
+    // Negative or NaN meant "never expires": capped to an hour.
+    const double seconds = std::isfinite(timeoutSeconds) ? std::clamp(timeoutSeconds, 0.0, 3600.0) : 0.0;
+    QDeadlineTimer deadline(qint64(seconds * 1000));
     for (;;) {
         const QJsonObject o = status(id);
         if (o.isEmpty() || o.value("state").toString() != "running" || deadline.hasExpired())
@@ -521,6 +638,36 @@ QJsonObject wait(int id, double timeoutSeconds, const std::function<bool(double,
         QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
         QThread::msleep(20);
     }
+}
+
+void waitAsync(int id, double timeoutSeconds, const std::function<bool(double, const QString &)> &progress,
+               const std::function<void(const QJsonObject &)> &done)
+{
+    const double seconds = std::isfinite(timeoutSeconds) ? std::clamp(timeoutSeconds, 0.0, 3600.0) : 0.0;
+    const QDeadlineTimer deadline(qint64(seconds * 1000));
+    // True when the wait is over (and `done` has been called).
+    auto check = [id, deadline, progress, done] {
+        const QJsonObject o = status(id);
+        if (o.isEmpty() || o.value("state").toString() != "running" || deadline.hasExpired()
+            || (progress && !progress(o.value("progress").toDouble(), o.value("kind").toString()))) {
+            done(o);
+            return true;
+        }
+        return false;
+    };
+    if (check())
+        return;
+    auto *timer = new QTimer;
+    timer->setInterval(50);
+    QObject::connect(timer, &QTimer::timeout, timer, [timer, check] {
+        if (!check())
+            return;
+        timer->stop();
+        timer->deleteLater();
+    });
+    // Quitting ends the wait unanswered (the timer goes with the app).
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, timer, &QObject::deleteLater);
+    timer->start();
 }
 
 } // namespace jobs

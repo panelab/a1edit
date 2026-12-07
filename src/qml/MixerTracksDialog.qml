@@ -15,7 +15,9 @@ PDialog {
 
     function keyFor(label) { return timeline.activeSequence + ":" + label }
     function open() {
-        const list = timeline.tracks.filter(t => !t.video).map(t => ({ label: t.name, text: t.name + "  " + t.label }))
+        // A track by its uid, which stays with it as tracks are added or
+        // removed above (its name "A3" doesn't); a submix by its label.
+        const list = timeline.tracks.filter(t => !t.video).map(t => ({ label: "track" + t.uid, text: t.name + "  " + t.label }))
         for (const s of timeline.submixes)
             list.push({ label: s.label, text: s.label + "  " + s.name })
         rows = list
@@ -58,7 +60,7 @@ PDialog {
                     required property var modelData
                     height: 24
                     text: modelData.text
-                    checked: !dialog.hidden.includes(dialog.keyFor(modelData.label))
+                    source: () => !dialog.hidden.includes(dialog.keyFor(modelData.label))
                     onToggled: dialog.setShown(modelData.label, checked)
                 }
             }

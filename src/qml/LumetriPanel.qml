@@ -14,13 +14,20 @@ Item {
     id: panel
 
     // ---- Target ---------------------------------------------------------------
+    // Only while the panel shows (hidden in another workspace it ran on
+    // every playback frame), and again after edits that add, remove or
+    // disable the clip under a parked playhead.
     readonly property int targetId: {
+        if (!visible)
+            return lastTarget
+        timeline.historyIndex
         program.position
         for (const id of timeline.selection)
             if (timeline.clipIsVideo(id))
                 return id
         return timeline.topVideoClipAt(program.position)
     }
+    property int lastTarget: 0
     property var target: ({})
     // Every Lumetri Color on the clip, and which one the panel edits
     // (the instance dropdown); the first by default.
@@ -81,7 +88,7 @@ Item {
         targetKey = "loaded"
     }
     onVisibleChanged: if (visible && stale) refresh()
-    onTargetIdChanged: { instance = 0; refresh() }
+    onTargetIdChanged: { lastTarget = targetId; instance = 0; refresh() }
     Connections { target: timeline; function onChanged() { panel.refresh() } }
     Connections {
         target: program
@@ -102,6 +109,7 @@ Item {
         refresh(true)
         return effectIndex
     }
+    property var hudLabels: ({}) // param key -> its slider's label
     function value(key, fallback) {
         const v = effect ? lookup(effect.params, slots.params, key) : undefined
         return v !== undefined ? v : fallback
@@ -117,7 +125,7 @@ Item {
             // Preferences > Color > Heads-up Display: what changed, shown
             // over the Program Monitor for a moment.
             if (prefs.colorHud) {
-                const name = key.replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase())
+                const name = panel.hudLabels[key] || key.replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase())
                 Ui.colorHud = name + "  " + (typeof v === "number" ? (Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(1)) : String(v))
                 Ui.colorHudStamp = Date.now()
             }
@@ -143,9 +151,26 @@ Item {
     function applyMatch() {
         if (!targetId || Ui.referenceFrame === "")
             return false
-        const values = timeline.matchColor(targetId, program.position, Ui.referenceFrame, prefs.lumetriFaceDetection !== false)
-        if (values.liftX === undefined)
+        // Loaded, composed and matched on a worker; onColorMatched applies.
+        matchPending = targetId
+        if (!timeline.matchColorLater(targetId, program.position, Ui.referenceFrame, prefs.lumetriFaceDetection !== false)) {
+            matchPending = 0
             return false
+        }
+        return true
+    }
+    property int matchPending: 0
+    Connections {
+        target: timeline
+        function onColorMatched(id, values) {
+            if (id !== panel.matchPending)
+                return
+            panel.matchPending = 0
+            if (values.liftX !== undefined && id === panel.targetId)
+                panel.applyMatchValues(values)
+        }
+    }
+    function applyMatchValues(values) {
         const index = ensure()
         if (index < 0)
             return false
@@ -170,12 +195,22 @@ Item {
     function resetKeys(keys) {
         if (effectIndex < 0)
             return
+        // One edit for the numbers and one gesture around it all: a section
+        // reset is one undo step and one re-render, not one per key.
+        const values = {}
+        let any = false
         for (const p of effect.params)
-            if (keys.includes(p.key))
-                timeline.setParam(targetId, effectIndex, p.key, p.defaultValue, program.position)
+            if (keys.includes(p.key)) {
+                values[p.key] = p.defaultValue
+                any = true
+            }
+        timeline.beginGesture()
+        if (any)
+            timeline.setParams(targetId, effectIndex, values, program.position, qsTr("Reset"))
         for (const s of effect.strings)
             if (keys.includes(s.key))
                 timeline.setString(targetId, effectIndex, s.key, s.key === "look" || hueCurveKeys.includes(s.key) ? "" : "0,0;1,1")
+        timeline.endGesture()
     }
     function round1(v) { return Math.round(v * 10) / 10 }
     function clampTo(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }
@@ -207,16 +242,25 @@ Item {
         const saturation = Math.max(0.05, value("saturation", 100) / 100)
         const temperature = value("temperature", 0) + (c.b - c.r) / 0.006 / saturation
         const tint = value("tint", 0) + (c.g - (c.r + c.b) / 2) / 0.003 / saturation
+        // Both as one undo step (Undo left Tint back and Temperature not).
+        timeline.beginGesture()
         set("temperature", round1(clampTo(temperature, -100, 100)))
         set("tint", round1(clampTo(tint, -100, 100)))
+        timeline.endGesture()
     }
     function hueDelta(from, to) { return ((to - from) % 360 + 540) % 360 - 180 }
     // HSL Secondary's Set color, Add color and Remove color.
+    // One click, one undo step, however many values it sets.
     function hslPick(c, how) {
         if (c.hsvSaturation < 0.02 || c.hsvHue < 0) {
             Ui.toast(qsTr("That's a gray: there's no hue to key on."))
             return
         }
+        timeline.beginGesture()
+        hslPickIn(c, how)
+        timeline.endGesture()
+    }
+    function hslPickIn(c, how) {
         const hue = c.hsvHue * 360, lum = lumaOf(c) * 100
         if (how === "set" || value("hslOn", 0) < 0.5) {
             set("hslOn", 1)
@@ -284,8 +328,10 @@ Item {
             return
         }
         const next = autoLevels(levels.low, levels.high, value("whites", 0), value("blacks", 0))
+        timeline.beginGesture()
         set("whites", next.whites)
         set("blacks", next.blacks)
+        timeline.endGesture()
     }
     function autoLevels(low, high, whites, blacks) {
         if (high - low < 0.05)
@@ -612,7 +658,15 @@ Item {
                                 border.color: Style.accent
                                 opacity: rgbCurve.channel === modelData.key ? 1 : 0.55
                                 PTip { text: modelData.tip; visible: dotMouse.containsMouse }
-                                MouseArea { id: dotMouse; anchors.fill: parent; hoverEnabled: true; onClicked: rgbCurve.channel = modelData.key }
+                                MouseArea { id: dotMouse; anchors.fill: parent; anchors.margins: -2; hoverEnabled: true; onClicked: rgbCurve.channel = modelData.key }
+                                activeFocusOnTab: true
+                                Accessible.role: Accessible.RadioButton
+                                Accessible.name: modelData.tip
+                                Accessible.checked: rgbCurve.channel === modelData.key
+                                Accessible.onPressAction: rgbCurve.channel = modelData.key
+                                Keys.onSpacePressed: rgbCurve.channel = modelData.key
+                                Keys.onLeftPressed: { const k = ["curveMaster", "curveRed", "curveGreen", "curveBlue"]; rgbCurve.channel = k[Math.max(0, k.indexOf(rgbCurve.channel) - 1)] }
+                                Keys.onRightPressed: { const k = ["curveMaster", "curveRed", "curveGreen", "curveBlue"]; rgbCurve.channel = k[Math.min(3, k.indexOf(rgbCurve.channel) + 1)] }
                             }
                         }
                     }
@@ -625,7 +679,7 @@ Item {
                         curveKey: channel
                         value: panel.text(channel, "0,0;1,1")
                         onEdited: (v) => panel.setText(channel, v)
-                        lineColor: channel === "curveRed" ? "#e5534b" : channel === "curveGreen" ? "#57c46a" : channel === "curveBlue" ? "#4a8ff0" : "#f0f0f0"
+                        lineColor: channel === "curveRed" ? Style.curveRed : channel === "curveGreen" ? Style.curveGreen : channel === "curveBlue" ? Style.curveBlue : Style.strong
                     }
                     Sub { text: qsTr("Hue Saturation Curves") }
                     HueCurve { key: "curveHueSat"; title: qsTr("Hue vs Saturation") }
@@ -1002,6 +1056,9 @@ Item {
         id: row
         property string key
         property string label
+        // The Heads-up Display names a change by this label (translated),
+        // not by the parameter key spelled out.
+        Component.onCompleted: if (key !== "" && label !== "") panel.hudLabels[key] = label
         property real from: -100
         property real to: 100
         property real fallback: 0
@@ -1035,7 +1092,7 @@ Item {
                 width: track.availableWidth
                 height: row.colors.length > 0 ? 4 : 2
                 radius: 2
-                color: "#3a3a3a"
+                color: Style.fieldBorder
                 gradient: row.colors.length > 0 ? trackGradient : null
                 Gradient {
                     id: trackGradient
@@ -1060,14 +1117,10 @@ Item {
                 height: 10
                 radius: 5
                 color: track.pressed ? "white" : "#d8d8d8"
-                border.color: "#202020"
+                border.color: Style.keyEdge
             }
-            MouseArea {
-                anchors.fill: parent
-                acceptedButtons: Qt.NoButton
-                cursorShape: undefined
-                onDoubleClicked: panel.reset(row.key, row.fallback)
-            }
+            // (A MouseArea that took no buttons could never see the double
+            // click; the TapHandler does the reset.)
             TapHandler { onDoubleTapped: panel.reset(row.key, row.fallback) }
         }
         HotNumber {
@@ -1132,7 +1185,7 @@ Item {
                     height: 6
                     radius: 2
                     color: level.pressed ? "white" : "#d8d8d8"
-                    border.color: "#202020"
+                    border.color: Style.keyEdge
                 }
                 TapHandler { onDoubleTapped: panel.reset(wheel.keyL, 0) }
             }
@@ -1141,8 +1194,9 @@ Item {
                 height: wheel.diameter
                 Shape {
                     anchors.fill: parent
-                    layer.enabled: true
-                    layer.samples: 4
+                    // Smooth edges from the curve renderer, not a 4x
+                    // multisampled offscreen layer per wheel.
+                    preferredRendererType: Shape.CurveRenderer
                     ShapePath {
                         strokeColor: "#151515"
                         strokeWidth: 1
@@ -1236,16 +1290,43 @@ Item {
                         }
                         panel.setPair(wheel.keyX, Math.round(x * 1000) / 1000, wheel.keyY, Math.round(y * 1000) / 1000)
                     }
+                    // One drag, one undo step.
+                    property bool inGesture: false
+                    function endDrag() {
+                        if (inGesture) {
+                            inGesture = false
+                            timeline.endGesture()
+                        }
+                    }
+                    // Where the puck was before the last two presses: a
+                    // double-click's presses each jump it, so the double-click
+                    // puts it back (or resets it, with that preference on).
+                    property point beforePress: Qt.point(0, 0)
+                    property point beforePrevious: Qt.point(0, 0)
                     onPressed: (e) => {
                         startX = e.x
                         startY = e.y
                         originX = wheel.vx
                         originY = wheel.vy
+                        beforePrevious = beforePress
+                        beforePress = Qt.point(wheel.vx, wheel.vy)
+                        if (!inGesture) {
+                            inGesture = true
+                            timeline.beginGesture()
+                        }
                         if (!(e.modifiers & Qt.ShiftModifier) && Math.abs(sensitivity - 1) <= 0.01)
                             place(e)
                     }
+                    onReleased: endDrag()
+                    onCanceled: endDrag()
+                    Component.onDestruction: endDrag()
                     onPositionChanged: (e) => { if (pressed) place(e) }
-                    onDoubleClicked: { if (prefs.colorDoubleClickReset) panel.setPair(wheel.keyX, 0, wheel.keyY, 0) }
+                    onDoubleClicked: {
+                        if (prefs.colorDoubleClickReset)
+                            panel.setPair(wheel.keyX, 0, wheel.keyY, 0)
+                        else
+                            panel.setPair(wheel.keyX, beforePrevious.x, wheel.keyY, beforePrevious.y)
+                    }
                 }
             }
         }

@@ -12,8 +12,9 @@ PDialog {
     title: qsTr("Export Settings")
     // Room for its three columns (270 + 400 + 260 and the gaps) where the
     // window allows, up to 1060.
-    width: Math.min(1060, Math.max(1000, (transientParent ? transientParent.width : 1200) - 60),
-                    transientParent ? transientParent.width - 20 : 1200)
+    // Its own window: never narrower than the columns need (capped to the
+    // main window, they ran under each other in a small one).
+    width: Math.min(1060, Math.max(1000, (transientParent ? transientParent.width : 1200) - 60))
     bodyHeight: Math.min(640, (transientParent ? transientParent.height : 800) - 170)
     closePolicy: exporter.running ? Popup.NoAutoClose : Popup.CloseOnEscape
     property string outputPath
@@ -50,11 +51,6 @@ PDialog {
     property int previewFrame: 0
     property string previewUrl: ""
     property string presetName: ""
-    // General > Import into project brings the finished file in.
-    Connections {
-        target: exporter
-        function onImportRequested(path) { mediaPool.importFiles([path], Ui.projectBin) }
-    }
 
     readonly property var rates: [
         { label: qsTr("Sequence (%1 fps)").arg(Math.round(timeline.fps * 1000) / 1000), num: 0, den: 1 },
@@ -140,8 +136,10 @@ PDialog {
     function sendToQueue() { exporter.enqueue(outputPath, presetId, rangeMode === "inout", settings(), timeline.activeName + " · " + outputPath.split("/").pop()) }
 
     function suggestedPath() {
-        const folder = StandardPaths.writableLocation(StandardPaths.MoviesLocation).toString().replace("file://", "")
-        return folder + "/" + timeline.activeName + "." + exporter.extensionFor(presetId)
+        const folder = Ui.localPath(StandardPaths.writableLocation(StandardPaths.MoviesLocation))
+        // Characters a file name can't hold ("Promo 1/2", "A: B") become "-".
+        const name = timeline.activeName.replace(/[\/\\:*?"<>|]/g, "-").trim() || qsTr("Sequence")
+        return folder + "/" + name + "." + exporter.extensionFor(presetId)
     }
     function retarget() {
         outputPath = outputPath === "" ? suggestedPath() : outputPath.replace(/\.[^./]+$/, "") + "." + exporter.extensionFor(presetId)
@@ -306,7 +304,23 @@ PDialog {
             exporter.exportPreset(presetName, paths[0]) ? toast.show(qsTr("Saved %1").arg(paths[0].split("/").pop())) : toast.show(qsTr("Couldn't save the preset."))
     }
     function refreshPreview() { if (visible && hasVideo) previewTimer.restart() }
-    onOptsChanged: refreshPreview()
+    // Only settings that change the picture render a new preview frame
+    // (each is a one-frame export): not audio, upload or metadata ones.
+    property string previewKey: ""
+    function pictureKey() {
+        const o = opts || {}, out = {}
+        for (const k in o)
+            if (!/^(audio|ftp|meta|title|description|comment|copyright|creator|publish|upload|bitrate|maxKbps|keyframe|level|c2pa|captionsFile)/i.test(k))
+                out[k] = o[k]
+        return JSON.stringify(out)
+    }
+    onOptsChanged: {
+        const key = pictureKey()
+        if (key === previewKey)
+            return
+        previewKey = key
+        refreshPreview()
+    }
     onMatchSequenceChanged: refreshPreview()
     onOutWidthChanged: refreshPreview()
     onOutHeightChanged: refreshPreview()
@@ -315,7 +329,6 @@ PDialog {
     Connections {
         target: exporter
         function onPreviewReady(url) { dialog.previewUrl = url }
-        function onImportRequested(path) { mediaPool.importFiles([path], Ui.projectBin) }
     }
 
     onAboutToShow: {
@@ -331,14 +344,17 @@ PDialog {
         const fromTemplate = templatePreset()
         if (fromTemplate && (presetName === "" || templatePresets.some(p => p.name === presetName)))
             applyPreset(fromTemplate)
-        refreshPreview()
+        // Last session's frame (maybe another sequence) is not shown; the
+        // render waits until the window is up (refreshPreview checks visible).
+        previewUrl = ""
     }
+    onVisibleChanged: if (visible) refreshPreview()
     onPresetIdChanged: refreshPreview()
 
     RowLayout {
         anchors.fill: parent
         spacing: 14
-        enabled: !exporter.running || true
+
 
         // ---- Left: preset, format, destination, queue ----
         // Held at 270 and clipped: its rows (Location and Browse, the queue
@@ -409,7 +425,13 @@ PDialog {
                     icon: "close"
                     enabled: dialog.presetName !== "" && !dialog.builtIns.some(p => p.name === dialog.presetName)
                     tip: qsTr("Delete Preset")
-                    onClicked: { exporter.deletePreset(dialog.presetName); dialog.presetName = "" }
+                    onClicked: {
+                        const name = dialog.presetName
+                        confirm.ask(qsTr("Delete preset “%1”?").arg(name), qsTr("The preset file is removed; this can't be undone."), qsTr("Delete"), () => {
+                            exporter.deletePreset(name)
+                            if (dialog.presetName === name) dialog.presetName = ""
+                        })
+                    }
                 }
             }
             RowLayout {
@@ -427,7 +449,15 @@ PDialog {
                 text: dialog.outputPath.split("/").pop()
                 onEditingFinished: {
                     const folder = dialog.outputPath.substring(0, dialog.outputPath.lastIndexOf("/") + 1)
-                    dialog.outputPath = folder + text
+                    // The format's extension, added or put right: "promo" made a
+                    // file with none, which nothing would open.
+                    const ext = "." + exporter.extensionFor(dialog.presetId)
+                    let name = text.trim().replace(/[\/\\:*?"<>|]/g, "-")
+                    if (name !== "" && !name.toLowerCase().endsWith(ext.toLowerCase()))
+                        name = name.replace(/\.(mp4|mov|mkv|mxf|webm|avi|m4v|gif|png|jpg|jpeg|tif|tiff|dpx|exr|wav|aif|aiff|mp3|aac|m4a|flac|ogg)$/i, "") + ext
+                    if (name !== "")
+                        dialog.outputPath = folder + name
+                    text = Qt.binding(() => dialog.outputPath.split("/").pop())
                 }
             }
             Label { text: dialog.preset.kind === "image" ? qsTr("Output Folder") : qsTr("Location"); dim: true }
@@ -595,15 +625,23 @@ PDialog {
                         PTextField {
                             Layout.preferredWidth: 56
                             text: dialog.outWidth
-                            validator: IntValidator { bottom: 16; top: 8192 }
-                            onEditingFinished: dialog.outWidth = parseInt(text) || dialog.outWidth
+                            validator: IntValidator {}
+                            onEditingFinished: {
+                                const v = parseInt(text)
+                                if (!isNaN(v)) dialog.outWidth = Math.min(8192, Math.max(16, v))
+                                text = Qt.binding(() => dialog.outWidth)
+                            }
                         }
                         Label { text: "×"; dim: true }
                         PTextField {
                             Layout.preferredWidth: 56
                             text: dialog.outHeight
-                            validator: IntValidator { bottom: 16; top: 8192 }
-                            onEditingFinished: dialog.outHeight = parseInt(text) || dialog.outHeight
+                            validator: IntValidator {}
+                            onEditingFinished: {
+                                const v = parseInt(text)
+                                if (!isNaN(v)) dialog.outHeight = Math.min(8192, Math.max(16, v))
+                                text = Qt.binding(() => dialog.outHeight)
+                            }
                         }
                     }
                     Row2 {
@@ -711,8 +749,11 @@ PDialog {
                             Layout.preferredWidth: 60
                             text: dialog.bitrateMbps > 0 ? dialog.bitrateMbps : ""
                             placeholderText: qsTr("auto")
-                            validator: DoubleValidator { bottom: 0; top: 500 }
-                            onEditingFinished: dialog.bitrateMbps = Math.max(0, parseFloat(text) || 0)
+                            validator: DoubleValidator {}
+                            onEditingFinished: {
+                                dialog.bitrateMbps = Math.min(500, Math.max(0, parseFloat(text) || 0))
+                                text = Qt.binding(() => dialog.bitrateMbps > 0 ? dialog.bitrateMbps : "")
+                            }
                         }
                         Label { text: qsTr("Mbps"); dim: true }
                     }
@@ -723,8 +764,11 @@ PDialog {
                             Layout.preferredWidth: 60
                             text: dialog.opts.maxKbps > 0 ? dialog.opts.maxKbps / 1000 : ""
                             placeholderText: qsTr("auto")
-                            validator: DoubleValidator { bottom: 0; top: 800 }
-                            onEditingFinished: dialog.set("maxKbps", Math.round((parseFloat(text) || 0) * 1000))
+                            validator: DoubleValidator {}
+                            onEditingFinished: {
+                                dialog.set("maxKbps", Math.round(Math.min(800, Math.max(0, parseFloat(text) || 0)) * 1000))
+                                text = Qt.binding(() => dialog.opts.maxKbps > 0 ? dialog.opts.maxKbps / 1000 : "")
+                            }
                         }
                         Label { text: qsTr("Mbps"); dim: true }
                     }
@@ -902,7 +946,7 @@ PDialog {
 
                 Section {
                     title: qsTr("Effects")
-                    visible: dialog.preset.kind !== "image" || true
+
                     switchKey: "effects"
                     Row2 {
                         label: qsTr("Lumetri Look/LUT")
@@ -982,7 +1026,7 @@ PDialog {
                     Row2 {
                         label: qsTr("Timecode Overlay")
                         visible: dialog.hasVideo
-                        Toggle { key: "timecodeOverlay"; text: "" }
+                        Toggle { key: "timecodeOverlay"; text: ""; Accessible.name: qsTr("Timecode Overlay") }
                         Choice {
                             objectName: "exportTimecodeSource"
                             key: "timecodeSource"
@@ -1037,7 +1081,7 @@ PDialog {
                     Row2 {
                         label: qsTr("SDR Conform")
                         visible: dialog.hasVideo
-                        Toggle { key: "sdrConform"; text: "" }
+                        Toggle { key: "sdrConform"; text: ""; Accessible.name: qsTr("SDR Conform") }
                         Label { visible: !!dialog.opts.sdrConform; text: qsTr("Brightness"); dim: true }
                         NumberField { key: "sdrBrightness"; visible: !!dialog.opts.sdrConform; low: -100; high: 100 }
                         Label { visible: !!dialog.opts.sdrConform; text: qsTr("Contrast"); dim: true }
@@ -1056,7 +1100,7 @@ PDialog {
                     Row2 {
                         label: qsTr("Video Limiter")
                         visible: dialog.hasVideo
-                        Toggle { key: "videoLimiter"; text: "" }
+                        Toggle { key: "videoLimiter"; text: ""; Accessible.name: qsTr("Video Limiter") }
                         Choice { key: "limiterLevel"; visible: dialog.opts.videoLimiter; fieldWidth: 160
                                  options: [{ value: 100, label: qsTr("100% (broadcast)") }, { value: 103, label: "103%" }, { value: 105, label: "105%" }, { value: 109, label: qsTr("109% (super white)") }] }
                     }
@@ -1118,7 +1162,10 @@ PDialog {
                         PButton {
                             text: qsTr("Delete"); compact: true
                             enabled: dialog.metadataTemplate !== ""
-                            onClicked: dialog.deleteMetadataTemplate(dialog.metadataTemplate)
+                            onClicked: {
+                                const name = dialog.metadataTemplate
+                                confirm.ask(qsTr("Delete template “%1”?").arg(name), qsTr("This can't be undone."), qsTr("Delete"), () => dialog.deleteMetadataTemplate(name))
+                            }
                         }
                     }
                     Row2 { label: qsTr("Title"); visible: dialog.opts.metadata !== "none"; Field { key: "title" } }
@@ -1269,6 +1316,9 @@ PDialog {
             Label {
                 Layout.fillWidth: true
                 text: {
+                    // Not while closed: every length edit would re-run it.
+                    if (!dialog.visible)
+                        return ""
                     const s = exporter.summary(dialog.presetId, dialog.settings(), dialog.seconds)
                     const base = dialog.matchSequence && dialog.hasVideo ? timeline.formatText : ""
                     return [base, s].filter(x => x !== "").join("  ·  ") + "  ·  " + timeline.timecode(Math.round(dialog.seconds * timeline.fps))
@@ -1303,6 +1353,17 @@ PDialog {
                 renderType: Text.NativeRendering
             }
             MouseArea { anchors.fill: parent; onClicked: section.open = !section.open }
+            // A fold button to the keyboard and screen readers.
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: section.title
+            Accessible.checkable: true
+            Accessible.checked: section.open
+            Accessible.onPressAction: section.open = !section.open
+            Keys.onSpacePressed: section.open = !section.open
+            Keys.onReturnPressed: section.open = !section.open
+            border.width: activeFocus ? 1 : 0
+            border.color: Style.accent
             PCheckBox {
                 visible: section.switchKey !== ""
                 anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
@@ -1360,10 +1421,13 @@ PDialog {
         PTextField {
             Layout.preferredWidth: number.fieldWidth
             text: dialog.opts[number.key] !== undefined ? Number(dialog.opts[number.key]).toFixed(number.decimals) : ""
-            validator: DoubleValidator { bottom: number.low; top: number.high }
+            // Any number is taken and kept in range (a ranged validator held
+            // an out-of-range entry back: the field showed it, nothing used it).
+            validator: DoubleValidator {}
             onEditingFinished: {
                 const v = parseFloat(text)
                 if (!isNaN(v)) dialog.set(number.key, Math.min(number.high, Math.max(number.low, v)))
+                text = Qt.binding(() => dialog.opts[number.key] !== undefined ? Number(dialog.opts[number.key]).toFixed(number.decimals) : "")
             }
         }
         Label { visible: number.suffix !== ""; text: number.suffix; dim: true }
@@ -1397,13 +1461,14 @@ PDialog {
             Layout.fillWidth: true
             height: 4
             radius: 2
-            color: "#3a3a3a"
+            color: Style.line
             Rectangle { width: parent.width * exporter.progress; height: parent.height; radius: 2; color: Style.accent }
         }
         Text {
             Layout.fillWidth: true
             text: exporter.running ? qsTr("Rendering %1%").arg(Math.round(exporter.progress * 100)) : exporter.status
-            color: exporter.running || exporter.status === qsTr("Done") ? Style.textDim : Style.danger
+            // The C++ side says "Done" in the Exporter context: compared in it.
+            color: exporter.running || exporter.status === qsTranslate("Exporter", "Done") ? Style.textDim : Style.danger
             font.pixelSize: Style.small
             elide: Text.ElideRight
             renderType: Text.NativeRendering
@@ -1414,7 +1479,17 @@ PDialog {
         PButton {
             text: qsTr("Send to Media Encoder")
             enabled: timeline.duration > 0 && dialog.outputPath !== "" && dialog.presetId !== ""
-            onClicked: { dialog.sendToQueue(); toast.show(qsTr("Queued %1").arg(dialog.outputPath.split("/").pop())) }
+            onClicked: {
+                const path = dialog.outputPath
+                const queued = (exporter.queue || []).some(j => j.path === path && (j.status === "queued" || j.status === "running" || j.status === "waiting"))
+                const go = () => { dialog.sendToQueue(); toast.show(qsTr("Queued %1").arg(path.split("/").pop())) }
+                if (queued)
+                    confirm.ask(qsTr("Already in the queue"), qsTr("A queued export already writes %1. Queue another one to the same file?").arg(path), qsTr("Queue"), go)
+                else if (prefs.fileExists(path))
+                    confirm.ask(qsTr("Replace the existing file?"), path, qsTr("Queue"), go)
+                else
+                    go()
+            }
         },
         PButton {
             text: qsTr("Export")

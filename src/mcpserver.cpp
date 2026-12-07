@@ -1,4 +1,5 @@
 #include "mcpserver.h"
+#include <QUrl>
 
 #include "timeline.h"
 
@@ -9,6 +10,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSet>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -65,8 +67,22 @@ void McpServer::handleText(const QByteArray &text, const Send &send)
         return;
     }
     if (doc.isArray()) {
-        for (const QJsonValue v : doc.array())
-            handle(v.toObject(), send);
+        // JSON-RPC: an empty batch, or a member that isn't an object, is an
+        // Invalid Request each (they were dropped without a reply).
+        if (doc.array().isEmpty()) {
+            send(error(QJsonValue::Null, -32600, "invalid request: empty batch"));
+            return;
+        }
+        for (const QJsonValue v : doc.array()) {
+            if (!v.isObject())
+                send(error(QJsonValue::Null, -32600, "invalid request: a batch member is not an object"));
+            else
+                handle(v.toObject(), send);
+        }
+        return;
+    }
+    if (!doc.isObject()) {
+        send(error(QJsonValue::Null, -32600, "invalid request"));
         return;
     }
     handle(doc.object(), send);
@@ -84,21 +100,40 @@ void McpServer::handle(const QJsonObject &message, const Send &send)
         send({{"jsonrpc", "2.0"}, {"id", message.value("id")}, {"result", QJsonObject()}});
         return;
     }
-    if (m_busy) {
-        m_waiting.append({message, send});
-        return;
-    }
-    m_busy = true;
-    dispatch(message, send);
-    while (!m_waiting.isEmpty()) {
-        const auto next = m_waiting.takeFirst();
-        dispatch(next.first, next.second);
-    }
-    m_busy = false;
+    m_waiting.append({message, send});
+    pump();
 }
 
-void McpServer::dispatch(const QJsonObject &message, const Send &send)
+void McpServer::pump()
 {
+    // A loop, not recursion: requests that finish at once are answered in
+    // turn here; one that waits picks the queue up again when it's done.
+    if (m_pumping)
+        return;
+    m_pumping = true;
+    while (!m_busy && !m_waiting.isEmpty()) {
+        const auto next = m_waiting.takeFirst();
+        m_busy = true;
+        QPointer<McpServer> self(this);
+        dispatch(next.first, next.second, [self] {
+            if (!self)
+                return;
+            self->m_busy = false;
+            self->pump();
+        });
+        if (!self)
+            return;
+    }
+    m_pumping = false;
+}
+
+void McpServer::dispatch(const QJsonObject &message, const Send &send, const std::function<void()> &done)
+{
+    bool later = false; // a tool call answers (and calls done) itself
+    const auto finish = qScopeGuard([&] {
+        if (!later)
+            done();
+    });
     const QJsonValue id = message.value("id");
     const bool request = message.contains("id") && message.contains("method");
     const QString method = message.value("method").toString();
@@ -136,13 +171,16 @@ void McpServer::dispatch(const QJsonObject &message, const Send &send)
         return;
     }
     if (method == "tools/call") {
-        const QJsonObject result = callTool(params, id, send);
-        if (result.contains("error") && result.value("error").isObject()) {
-            if (request)
-                send({{"jsonrpc", "2.0"}, {"id", id}, {"error", result.value("error")}});
-            return;
-        }
-        reply(result);
+        later = true;
+        callTool(params, id, send, [request, id, send, done](const QJsonObject &result) {
+            if (request) {
+                if (result.contains("error") && result.value("error").isObject())
+                    send({{"jsonrpc", "2.0"}, {"id", id}, {"error", result.value("error")}});
+                else
+                    send({{"jsonrpc", "2.0"}, {"id", id}, {"result", result}});
+            }
+            done();
+        });
         return;
     }
     if (method == "logging/setLevel") {
@@ -158,66 +196,77 @@ void McpServer::dispatch(const QJsonObject &message, const Send &send)
         send(error(id, -32601, "method not found: " + method));
 }
 
-QJsonObject McpServer::callTool(const QJsonObject &params, const QJsonValue &id, const Send &send)
+void McpServer::callTool(const QJsonObject &params, const QJsonValue &id, const Send &send,
+                         const std::function<void(const QJsonObject &result)> &done)
 {
     const QString name = params.value("name").toString();
     agent::Command storage;
     const agent::Command *command = agent::Registry::instance().findFor(*m_context, name, &storage);
     if (!command)
-        return {{"error", QJsonObject{{"code", -32602}, {"message", "unknown tool: " + name}}}};
+        return done({{"error", QJsonObject{{"code", -32602}, {"message", "unknown tool: " + name}}}});
     const QJsonObject meta = params.value("_meta").toObject();
     const QJsonValue token = meta.value("progressToken");
     const QString key = idKey(id);
-    m_cancelled.remove(key);
-    double lastSent = -1;
-    auto progress = [&](double value, const QString &text) {
-        QCoreApplication::processEvents(); // a cancel may be waiting
-        if (!token.isUndefined() && !token.isNull() && std::abs(value - lastSent) >= 0.01) {
-            lastSent = value;
+    // Cancelled while it waited its turn: not run at all (the cancel was
+    // erased here before, and the call went ahead).
+    if (m_cancelled.take(key))
+        return done({{"error", QJsonObject{{"code", -32800}, {"message", "request cancelled"}}}});
+    QPointer<McpServer> self(this);
+    // Called from the command's progress ticks while it runs; a cancel
+    // arrives through handle() meanwhile (the event loop is never blocked).
+    auto lastSent = std::make_shared<double>(-1);
+    auto progress = [self, token, key, send, lastSent](double value, const QString &text) {
+        if (!token.isUndefined() && !token.isNull() && std::abs(value - *lastSent) >= 0.01) {
+            *lastSent = value;
             QJsonObject p{{"progressToken", token}, {"progress", std::round(value * 1000) / 10}, {"total", 100}};
             if (!text.isEmpty())
                 p.insert("message", text);
             send({{"jsonrpc", "2.0"}, {"method", "notifications/progress"}, {"params", p}});
         }
-        return !m_cancelled.value(key);
+        return self && !self->m_cancelled.value(key);
     };
     agent::Options options;
     options.undoLabel = meta.value("a1edit/undoLabel").toString();
-    const agent::Outcome o = agent::Registry::instance().call(*m_context, name, params.value("arguments").toObject(), options, progress);
-    m_cancelled.remove(key);
-    QJsonObject payload;
-    QJsonArray content;
     const bool edits = command->flags & (agent::Edits | agent::Destructive);
-    if (o.ok) {
-        payload.insert("result", o.value);
-        if (edits) {
-            payload.insert("changed", o.changed);
-            const bool dry = params.value("arguments").toObject().value("dryRun").toBool();
-            if (dry)
-                payload.insert("dryRun", true);
-            QJsonArray diff = o.diff;
-            if (diff.size() > 200) {
-                payload.insert("diffTruncated", int(diff.size()));
-                while (diff.size() > 200)
-                    diff.removeLast();
+    const bool dry = params.value("arguments").toObject().value("dryRun").toBool();
+    agent::Registry::instance().callAsync(*m_context, name, params.value("arguments").toObject(), options, progress,
+                                          [self, key, name, edits, dry, done](const agent::Outcome &o) {
+        if (!self)
+            return;
+        McpServer *server = self.data();
+        server->m_cancelled.remove(key);
+        QJsonObject payload;
+        QJsonArray content;
+        if (o.ok) {
+            payload.insert("result", o.value);
+            if (edits) {
+                payload.insert("changed", o.changed);
+                if (dry)
+                    payload.insert("dryRun", true);
+                QJsonArray diff = o.diff;
+                if (diff.size() > 200) {
+                    payload.insert("diffTruncated", int(diff.size()));
+                    while (diff.size() > 200)
+                        diff.removeLast();
+                }
+                payload.insert("diff", diff);
+                if (o.changed && !dry && server->m_context->timeline)
+                    payload.insert("undo", server->m_context->timeline->undoStack()->undoText());
             }
-            payload.insert("diff", diff);
-            if (o.changed && !dry && m_context->timeline)
-                payload.insert("undo", m_context->timeline->undoStack()->undoText());
+            content.append(QJsonObject{{"type", "text"}, {"text", QString::fromUtf8(compact(payload))}});
+            for (const QJsonValue v : o.content)
+                content.append(v);
+            if (o.changed && server->afterEdit)
+                server->afterEdit();
+        } else {
+            content.append(QJsonObject{{"type", "text"}, {"text", o.error}});
         }
-        content.append(QJsonObject{{"type", "text"}, {"text", QString::fromUtf8(compact(payload))}});
-        for (const QJsonValue v : o.content)
-            content.append(v);
-        if (o.changed && afterEdit)
-            afterEdit();
-    } else {
-        content.append(QJsonObject{{"type", "text"}, {"text", o.error}});
-    }
-    emit toolCalled(name, o.ok, m_context->timeline ? m_context->timeline->undoStack()->undoText() : QString());
-    QJsonObject result{{"content", content}, {"isError", !o.ok}};
-    if (o.ok)
-        result.insert("structuredContent", payload);
-    return result;
+        emit server->toolCalled(name, o.ok, server->m_context->timeline ? server->m_context->timeline->undoStack()->undoText() : QString());
+        QJsonObject result{{"content", content}, {"isError", !o.ok}};
+        if (o.ok)
+            result.insert("structuredContent", payload);
+        done(result);
+    });
 }
 
 namespace mcp {
@@ -304,9 +353,19 @@ void HttpTransport::respond(QTcpSocket *socket, int status, const QByteArray &bo
 
 void HttpTransport::read(QTcpSocket *socket)
 {
-    QByteArray &buffer = m_buffers[socket];
-    buffer += socket->readAll();
+    m_buffers[socket] += socket->readAll();
+    // Delivering a request runs the tool, which can pump events: the socket
+    // can disconnect (dropping its buffer) and other clients can add theirs
+    // (rehashing m_buffers). So the buffer is looked up afresh each round
+    // and never held across a delivery.
+    const QPointer<QTcpSocket> alive(socket);
     for (;;) {
+        if (!alive)
+            return;
+        const auto found = m_buffers.find(socket);
+        if (found == m_buffers.end())
+            return;
+        QByteArray &buffer = found.value();
         const qsizetype headerEnd = buffer.indexOf("\r\n\r\n");
         if (headerEnd < 0) {
             if (buffer.size() > 65536)
@@ -321,7 +380,13 @@ void HttpTransport::read(QTcpSocket *socket)
             if (colon > 0)
                 headers.insert(lines[i].left(colon).trimmed().toLower(), lines[i].mid(colon + 1).trimmed());
         }
-        const qint64 length = headers.value("content-length", "0").toLongLong();
+        bool lengthOk = true;
+        const qint64 length = headers.value("content-length", "0").toLongLong(&lengthOk);
+        if (!lengthOk || length < 0) {
+            respond(socket, 400, "{\"error\":\"bad Content-Length\"}");
+            socket->disconnectFromHost();
+            return;
+        }
         if (length > 64 * 1024 * 1024) {
             respond(socket, 413, {});
             socket->disconnectFromHost();
@@ -335,8 +400,13 @@ void HttpTransport::read(QTcpSocket *socket)
 
         // DNS rebinding: a page in a browser could reach localhost; only
         // local origins (or none, from a program) get in.
+        // The host itself must be local: a prefix test let
+        // "http://localhost.attacker.com" through.
         const QByteArray origin = headers.value("origin");
-        if (!origin.isEmpty() && !origin.startsWith("http://localhost") && !origin.startsWith("http://127.0.0.1")) {
+        const QString originHost = QUrl(QString::fromUtf8(origin)).host();
+        const bool localOrigin = originHost == QLatin1String("localhost") || originHost == QLatin1String("127.0.0.1")
+                                 || originHost == QLatin1String("::1");
+        if (!origin.isEmpty() && !localOrigin) {
             respond(socket, 403, "{\"error\":\"origin not allowed\"}");
             continue;
         }
@@ -358,7 +428,12 @@ void HttpTransport::read(QTcpSocket *socket)
             respond(socket, 405, {}, "application/json", {{"Allow", "POST, DELETE"}});
             continue;
         }
-        const QJsonDocument doc = QJsonDocument::fromJson(body);
+        QJsonParseError parseError;
+        const QJsonDocument doc = QJsonDocument::fromJson(body, &parseError);
+        if (parseError.error != QJsonParseError::NoError) {
+            respond(socket, 400, QJsonDocument(McpServer::error(QJsonValue::Null, -32700, "parse error: " + parseError.errorString())).toJson(QJsonDocument::Compact));
+            continue;
+        }
         const QJsonArray messages = doc.isArray() ? doc.array() : QJsonArray{doc.object()};
         QSet<QString> pending;
         bool initialize = false, wantsProgress = false;
@@ -383,6 +458,8 @@ void HttpTransport::read(QTcpSocket *socket)
         if (pending.isEmpty()) {
             // Notifications and responses only: accepted, nothing to say.
             m_deliver(body, [](const QJsonObject &) {});
+            if (!alive)
+                return;
             respond(socket, 202, {}, "application/json", extra);
             continue;
         }
@@ -507,27 +584,80 @@ int relayStdio(const QString &name)
 
 HttpTransport::Deliver relayTo(QLocalSocket *socket)
 {
-    // Requests in flight, by id, and who wants their answer.
-    auto waiting = std::make_shared<QHash<QString, McpServer::Send>>();
-    QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, waiting] {
+    // Requests in flight under ids of the relay's own: two HTTP clients
+    // both using id 1 overwrote each other's answer slot (one hung), and
+    // progress went to everyone. Ids and progress tokens are swapped for
+    // unique ones on the way in and back on the way out.
+    struct Pending {
+        QJsonValue id;
+        QJsonValue token;
+        McpServer::Send send;
+    };
+    struct Relay {
+        quint64 next = 0;
+        QHash<QString, Pending> waiting;  // by the relay id ("r12")
+        QHash<QString, QString> byToken;  // relay token -> relay id
+    };
+    auto relay = std::make_shared<Relay>();
+    QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, relay] {
         while (socket->canReadLine()) {
-            const QJsonObject message = QJsonDocument::fromJson(socket->readLine()).object();
+            QJsonObject message = QJsonDocument::fromJson(socket->readLine()).object();
             if (message.contains("id") && !message.contains("method")) {
-                const QString key = idKey(message.value("id"));
-                if (const auto send = waiting->take(key))
-                    send(message);
-            } else {
-                for (const auto &send : std::as_const(*waiting))
-                    send(message);
+                const QString key = message.value("id").toString();
+                if (relay->waiting.contains(key)) {
+                    const Pending p = relay->waiting.take(key);
+                    if (!p.token.isUndefined())
+                        relay->byToken.remove("t" + key.mid(1));
+                    message.insert("id", p.id);
+                    p.send(message);
+                }
+                continue;
             }
+            QJsonObject params = message.value("params").toObject();
+            const QString token = params.value("progressToken").toString();
+            if (!token.isEmpty() && relay->byToken.contains(token)) {
+                const QString key = relay->byToken.value(token);
+                const Pending p = relay->waiting.value(key);
+                params.insert("progressToken", p.token);
+                message.insert("params", params);
+                p.send(message);
+                continue;
+            }
+            for (const Pending &p : std::as_const(relay->waiting))
+                p.send(message);
         }
     });
-    return [socket, waiting](const QByteArray &body, const McpServer::Send &send) {
+    return [socket, relay](const QByteArray &body, const McpServer::Send &send) {
         const QJsonDocument doc = QJsonDocument::fromJson(body);
         for (const QJsonValue v : doc.isArray() ? doc.array() : QJsonArray{doc.object()}) {
-            const QJsonObject m = v.toObject();
-            if (m.contains("id") && m.contains("method"))
-                waiting->insert(idKey(m.value("id")), send);
+            QJsonObject m = v.toObject();
+            if (m.contains("id") && m.contains("method")) {
+                const quint64 n = ++relay->next;
+                const QString key = QStringLiteral("r%1").arg(n);
+                Pending pending{m.value("id"), QJsonValue(QJsonValue::Undefined), send};
+                QJsonObject params = m.value("params").toObject();
+                QJsonObject meta = params.value("_meta").toObject();
+                if (meta.contains("progressToken")) {
+                    pending.token = meta.value("progressToken");
+                    const QString token = QStringLiteral("t%1").arg(n);
+                    relay->byToken.insert(token, key);
+                    meta.insert("progressToken", token);
+                    params.insert("_meta", meta);
+                    m.insert("params", params);
+                }
+                relay->waiting.insert(key, pending);
+                m.insert("id", key);
+            } else if (m.value("method").toString() == "notifications/cancelled") {
+                // The client's own id, back to the relay's.
+                QJsonObject params = m.value("params").toObject();
+                const QJsonValue original = params.value("requestId");
+                for (auto it = relay->waiting.cbegin(); it != relay->waiting.cend(); ++it)
+                    if (it->id == original) {
+                        params.insert("requestId", it.key());
+                        m.insert("params", params);
+                        break;
+                    }
+            }
             socket->write(compact(m) + "\n");
         }
         socket->flush();

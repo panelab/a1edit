@@ -32,6 +32,12 @@ Item {
     Accessible.checkable: chip || segment
     Accessible.checked: checked
     Accessible.onPressAction: clicked()
+    // From the keyboard too: Tab reaches it (a click doesn't take focus),
+    // Space or Enter presses it, and a ring shows where focus is.
+    activeFocusOnTab: true
+    Keys.onSpacePressed: (event) => { if (enabled) clicked(); event.accepted = true }
+    Keys.onReturnPressed: (event) => { if (enabled) clicked(); event.accepted = true }
+    Keys.onEnterPressed: (event) => { if (enabled) clicked(); event.accepted = true }
 
     // A labelled button: 10 px each side, the glyph 5 px from its label.
     implicitWidth: text ? label.implicitWidth + (icon ? iconSize + 5 : 0) + 20 : (chip ? 28 : 26)
@@ -114,5 +120,13 @@ Item {
             visible: mouse.containsMouse && !mouse.pressed && (typeof prefs === "undefined" || prefs.generalTooltips)
             text: button.tip + (button.shortcut !== "" && typeof prefs !== "undefined" && prefs.generalRichTooltips ? " (" + button.shortcut + ")" : "")
         }
+    }
+    Rectangle {
+        anchors.fill: parent
+        visible: button.activeFocus
+        color: "transparent"
+        border.color: Style.accent
+        border.width: 1
+        radius: button.chip || button.selected ? 6 : Math.max(3, Style.radius)
     }
 }

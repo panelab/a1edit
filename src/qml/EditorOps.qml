@@ -23,7 +23,7 @@ QtObject {
     function project() { return Ui.panelItems.project }
     // Its view settings, saved with the project: thumbnails, hoverScrub,
     // previewArea, fontSize, columns, iconSort, refreshed sort.
-    function projectView() { mediaPool.bins; return mediaPool.viewState("projectPanel") || ({}) }
+    function projectView() { mediaPool.viewStateRevision; return mediaPool.viewState("projectPanel") || ({}) }
     // A command the panel carries out (panel.project.*). Their keys only
     // work while the panel has the keyboard, so they can share keys with
     // the rest of the app, as Premiere's panel shortcuts do.
@@ -43,7 +43,7 @@ QtObject {
     // ---- Markers ----
     // Mark Split: separate picture and sound In/Out on the Source clip,
     // {path: {videoIn, videoOut, audioIn, audioOut}} in microseconds.
-    function splitMarks() { mediaPool.bins; return mediaPool.viewState("splitMarks") || ({}) }
+    function splitMarks() { mediaPool.viewStateRevision; return mediaPool.viewState("splitMarks") || ({}) }
     function markSplit(which) {
         const path = session.sourcePath
         if (path === "") {
@@ -103,7 +103,7 @@ QtObject {
         return true
     }
     // Copy Paste including Sequence Markers (Markers menu, per project).
-    function markerOptions() { mediaPool.bins; return mediaPool.viewState("markerOptions") || ({}) }
+    function markerOptions() { mediaPool.viewStateRevision; return mediaPool.viewState("markerOptions") || ({}) }
     function setMarkerOption(key, on) {
         const next = Object.assign({}, markerOptions())
         next[key] = on
@@ -115,7 +115,10 @@ QtObject {
         markerClipboard = []
         if (markerOptions().copyPaste !== true || timeline.selection.length === 0)
             return
-        const clips = timeline.selection.map(id => timeline.clip(id))
+        // A selected id that's gone gives {}: left out (it made the range NaN).
+        const clips = timeline.selection.map(id => timeline.clip(id)).filter(c => c && c.start !== undefined)
+        if (clips.length === 0)
+            return
         const from = Math.min(...clips.map(c => c.start)), to = Math.max(...clips.map(c => c.start + c.length))
         markerClipboard = timeline.markers.filter(m => m.frame >= from && m.frame < to)
                                           .map(m => Object.assign({}, m, { offset: m.frame - from }))
@@ -171,11 +174,16 @@ QtObject {
         const stamps = mediaPool.viewState("timecode") || {}
         const fps = mediaPool.get(path).fps || 30
         prompt.ask(qsTr("Timecode for %1").arg(mediaPool.get(path).name), mediaTimecode(stamps[path] || 0, fps), (text) => {
-            const parts = text.trim().split(/[:;.]/).map(p => parseInt(p, 10))
-            if (parts.some(p => isNaN(p) || p < 0))
-                return
+            const raw = text.trim().split(/[:;.]/)
+            const parts = raw.map(p => /^\d+$/.test(p) ? parseInt(p, 10) : NaN)
             while (parts.length < 4)
                 parts.unshift(0)
+            // Said, not ignored: a non-number, or minutes/seconds over 59 or
+            // frames over the rate, was dropped (or rolled over) silently.
+            if (raw.length > 4 || parts.some(p => isNaN(p) || p < 0) || parts[1] > 59 || parts[2] > 59 || parts[3] >= Math.round(fps)) {
+                Ui.toast(qsTr("“%1” isn't a timecode (HH:MM:SS:FF, frames under %2).").arg(text.trim()).arg(Math.round(fps)))
+                return
+            }
             const next = Object.assign({}, mediaPool.viewState("timecode") || {})
             next[path] = parts[0] * 3600 + parts[1] * 60 + parts[2] + parts[3] / Math.round(fps)
             mediaPool.setViewState("timecode", next)
@@ -195,12 +203,25 @@ QtObject {
                 clipOps.normalizeMaster(Math.max(-60, Math.min(0, db)))
         })
     }
+    property string replacePending: ""
+    // (A QtObject holds no children: the Connections sits in a property.)
+    property Connections relinkWatch: Connections {
+        target: project
+        function onFileRelinked(from, to, ok) {
+            if (from !== ops.replacePending)
+                return
+            ops.replacePending = ""
+            if (ok)
+                Ui.toast(qsTr("Replaced %1 with %2").arg(from.split("/").pop()).arg(to.split("/").pop()))
+        }
+    }
     // File > Replace Footage and the like hand their picked files back here.
     function picked(purpose, paths) {
         if (purpose.startsWith("ops:replaceFootage:")) {
             const from = purpose.substring("ops:replaceFootage:".length)
-            if (project.relinkFile(from, paths[0]))
-                Ui.toast(qsTr("Replaced %1 with %2").arg(from.split("/").pop()).arg(paths[0].split("/").pop()))
+            // Probed on a worker; the toast comes with project.fileRelinked.
+            ops.replacePending = from
+            project.relinkFileLater(from, paths[0])
         }
     }
 }

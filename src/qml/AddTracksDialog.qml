@@ -44,7 +44,7 @@ PDialog {
         Text { text: parent.label; color: Style.text; font.pixelSize: Style.body; renderType: Text.NativeRendering }
     }
     component Heading: Text {
-        color: "white"
+        color: Style.strong
         font.pixelSize: Style.body
         font.weight: Font.DemiBold
         renderType: Text.NativeRendering

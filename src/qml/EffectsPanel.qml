@@ -43,10 +43,16 @@ Item {
             onTriggered: win.presetProperties(panel.picked.path)
         }
         PMenuItem {
-            visible: !!panel.picked && panel.picked.preset === true
+            // Built-in presets can't be deleted; a saved one is asked about
+            // first (it goes from disk, with no undo).
+            visible: !!panel.picked && panel.picked.preset === true && !panel.picked.path.startsWith("builtin:")
             height: visible ? implicitHeight : 0
             text: qsTr("Delete Preset")
-            onTriggered: library.deletePreset(panel.picked.path)
+            onTriggered: {
+                const path = panel.picked.path
+                confirm.ask(qsTr("Delete Preset?"), qsTr("\"%1\" will be deleted. This can't be undone.").arg(panel.picked.name || path.split("/").pop()),
+                            qsTr("Delete"), () => library.deletePreset(path))
+            }
         }
     }
     PMenu {
@@ -71,13 +77,28 @@ Item {
         PMenuItem { text: qsTr("Apply to Selection"); enabled: timeline.selection.length > 0; onTriggered: panel.apply(panel.picked) }
     }
     function keyOf(item) { return item.preset ? "p:" + item.path : (item.transition ? "t:" : "e:") + item.type }
+    // Shown names of the top groups (the keys stay English).
+    readonly property var topNames: ({ "Video Effects": qsTr("Video Effects"), "Video Transitions": qsTr("Video Transitions"),
+                                       "Audio Effects": qsTr("Audio Effects"), "Audio Transitions": qsTr("Audio Transitions") })
+    // Presets and catalog entries by key, made once per change of either:
+    // itemFor rebuilt the whole preset list for every custom-bin item, on
+    // every search keystroke.
+    readonly property var presetByPath: {
+        const map = {}
+        for (const p of library.presets.concat(library.builtInPresets))
+            map[p.path] = { folder: false, preset: true, name: p.name, path: p.path, video: p.video, transition: false, type: "" }
+        return map
+    }
+    readonly property var catalogByKey: {
+        const map = {}
+        for (const c of catalog)
+            map[(c.transition ? "t:" : "e:") + c.type] = c
+        return map
+    }
     function itemFor(key) {
         if (key.startsWith("p:"))
-            return library.presets.concat(library.builtInPresets)
-                                  .map(p => ({ folder: false, preset: true, name: p.name, path: p.path, video: p.video, transition: false, type: "" }))
-                                  .find(p => p.path === key.substring(2)) || null
-        const transition = key.startsWith("t:"), type = key.substring(2)
-        return catalog.find(c => c.type === type && !!c.transition === transition) || null
+            return presetByPath[key.substring(2)] || null
+        return catalogByKey[(key.startsWith("t:") ? "t:" : "e:") + key.substring(2)] || null
     }
     // New Custom Bin (Ctrl+/ while the Effects panel is in front).
     function newCustomBin() {
@@ -92,9 +113,18 @@ Item {
         const p = picked
         if (!p || !p.custom)
             return false
-        if (p.folder)
-            library.deleteCustomBin(p.bin)
-        else
+        if (p.folder) {
+            // A bin with items in it is asked about first.
+            const bins = library.customBins
+            const bin = p.bin
+            const entry = bins[bin] || ({ items: [], name: "" })
+            if (entry.items.length > 0) {
+                confirm.ask(qsTr("Delete Bin?"), qsTr("\"%1\" and what's in it will be deleted.").arg(entry.name || p.name || ""),
+                            qsTr("Delete"), () => library.deleteCustomBin(bin))
+            } else {
+                library.deleteCustomBin(p.bin)
+            }
+        } else
             library.removeFromCustomBin(p.bin, p.key)
         picked = null
         return true
@@ -115,6 +145,16 @@ Item {
     readonly property bool previewAnimates: !!hovered && (hovered.transition === true || String(hovered.type).startsWith("behavior")
                                                          || ["lightLeaks", "strobeLightModern"].indexOf(hovered.type) >= 0)
     readonly property int previewClip: previewSource ? (timeline.selection.find(id => timeline.clipIsVideo(id)) || 0) : 0
+    // The playhead while it rests: the clip preview doesn't re-render on
+    // every frame of playback.
+    property int previewFrame: 0
+    Connections {
+        target: program
+        enabled: panel.previewClip > 0
+        function onPositionChanged() { if (!program.playing) panel.previewFrame = program.position }
+        function onPlayingChanged() { if (!program.playing) panel.previewFrame = program.position }
+    }
+    onPreviewClipChanged: previewFrame = program.position
     function hoverItem(item, y) {
         if (!item || item.folder || item.preset || item.look || (item.video === false)) {
             hovered = null
@@ -144,8 +184,10 @@ Item {
         ? catalog.map(i => i.task ? Object.assign({}, i, { category: "Video Effects/" + i.task }) : i)
         : catalog
     Timer { id: previewDelay; interval: 450; onTriggered: panel.hovered = panel.pending }
+    // On the selected clip each step composes the frame on the GUI thread,
+    // so it steps a third as often there.
     Timer {
-        interval: 110
+        interval: panel.previewClip > 0 ? 330 : 110
         repeat: true
         running: panel.previewAnimates && previewPopup.visible
         onTriggered: panel.previewAt = panel.previewAt >= 1 ? 0 : Math.min(1, panel.previewAt + 0.08)
@@ -213,7 +255,7 @@ Item {
         // Presets first, as Premiere lists them.
         const presetItems = badgeFilter ? [] : library.presets.filter(p => filter === "" || p.name.toLowerCase().indexOf(filter) >= 0)
         if (presetItems.length > 0 || (filter === "" && !badgeFilter)) {
-            list.push({ folder: true, name: "Presets", depth: 0, key: "Presets" })
+            list.push({ folder: true, name: qsTr("Presets"), depth: 0, key: "Presets" })
             if (openFolders["Presets"] !== false || filter !== "")
                 for (const p of presetItems)
                     list.push({ folder: false, depth: 1, preset: true, name: p.name, path: p.path, video: p.video,
@@ -242,7 +284,7 @@ Item {
         // plus imported ones under Creative.
         const looks = badgeFilter ? [] : library.looks.filter(l => filter === "" || l.name.toLowerCase().indexOf(filter) >= 0)
         if (looks.length > 0 || (filter === "" && !badgeFilter)) {
-            list.push({ folder: true, name: "Lumetri Presets", depth: 0, key: "Lumetri Presets" })
+            list.push({ folder: true, name: qsTr("Lumetri Presets"), depth: 0, key: "Lumetri Presets" })
             if (openFolders["Lumetri Presets"] !== false || filter !== "")
                 for (const sub of ["Cinematic", "Creative", "Filmstocks", "SpeedLooks", "Technical"]) {
                     const items = looks.filter(l => (l.folder || "Creative") === sub)
@@ -263,7 +305,7 @@ Item {
             // A badge filter opens every folder with a match, as a search does.
             if (badgeFilter && !Object.keys(groups[top]).some(sub => groups[top][sub].length > 0))
                 continue
-            list.push({ folder: true, name: top, depth: 0, key: top })
+            list.push({ folder: true, name: panel.topNames[top] || top, depth: 0, key: top })
             if (!openFolders[top] && filter === "" && !badgeFilter)
                 continue
             // Plugins (third-party audio plug-ins) come last, as in Premiere.
@@ -332,10 +374,11 @@ Item {
                 library.applyPreset(item.path, timeline.selection)
             return
         }
-        if (item.transition)
-            timeline.addTransition(program.position, item.video, !item.video, item.type,
-                                   Ui.transitionFrames(item.video), false) // the playhead's cut
-        else if (timeline.selection.length > 0) {
+        if (item.transition) {
+            if (!timeline.addTransition(program.position, item.video, !item.video, item.type,
+                                        Ui.transitionFrames(item.video), false)) // the playhead's cut
+                Ui.toast(qsTr("Move the playhead to an edit point to add a transition."))
+        } else if (timeline.selection.length > 0) {
             timeline.addEffect(timeline.selection, item.type)
             Ui.effectControlsRequested()
         } else
@@ -349,9 +392,25 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             PTextField {
+                id: effectSearch
                 Layout.fillWidth: true
                 placeholderText: qsTr("Search effects and presets")
                 onTextChanged: panel.filter = text.toLowerCase()
+                // A keyboard path: Down into the results, Enter applies the
+                // top hit, Escape clears the search.
+                Keys.onDownPressed: {
+                    const first = panel.rows.findIndex(r => !r.folder)
+                    if (first >= 0) {
+                        effectsList.currentIndex = first
+                        effectsList.forceActiveFocus()
+                    }
+                }
+                Keys.onReturnPressed: {
+                    const top = panel.rows.find(r => !r.folder)
+                    if (top)
+                        panel.apply(top)
+                }
+                onEscaped: text = ""
             }
             // Preview from Source: the hover preview on the selected clip.
             IconButton {
@@ -408,23 +467,44 @@ Item {
                         hoverEnabled: true
                         onClicked: prefs.set(modelData.key, !parent.on)
                     }
-                    ToolTip.visible: badgeMouse.containsMouse
-                    ToolTip.delay: 600
-                    ToolTip.text: modelData.tip
+                    PTip { visible: badgeMouse.containsMouse; text: modelData.tip }
+                    // A check box to the keyboard and screen readers.
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: modelData.tip
+                    Accessible.checked: on
+                    Accessible.onToggleAction: prefs.set(modelData.key, !on)
+                    Accessible.onPressAction: prefs.set(modelData.key, !on)
+                    Keys.onSpacePressed: prefs.set(modelData.key, !on)
+                    border.width: activeFocus ? 2 : 1
                 }
             }
             IconButton { icon: "folder"; tip: qsTr("Import Premiere Pro presets (.prfpst)"); onClicked: Ui.run("effects.importPremiere") }
             IconButton { icon: "plus"; tip: qsTr("New Custom Bin (Ctrl+/)"); onClicked: panel.newCustomBin() }
         }
         ListView {
+            id: effectsList
             objectName: "effectsList"
+            currentIndex: -1
+            keyNavigationEnabled: true
+            Keys.onReturnPressed: { const r = panel.rows[currentIndex]; if (r && !r.folder) panel.apply(r) }
+            Keys.onUpPressed: (event) => {
+                if (currentIndex <= panel.rows.findIndex(r => !r.folder)) {
+                    effectSearch.forceActiveFocus()
+                    event.accepted = true
+                } else {
+                    event.accepted = false
+                }
+            }
+            // The hover preview goes when the rows move under a still pointer.
+            onContentYChanged: if (panel.hovered || panel.pending) panel.hoverItem(null, 0)
             WheelScroller {}
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             model: panel.rows
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: PScrollBar {}
             delegate: Rectangle {
                 id: entry
                 required property var modelData
@@ -434,7 +514,9 @@ Item {
                 // Only the one row: built-in effects carry no key, so they
                 // are told apart by type, path and name.
                 readonly property bool isPicked: panel.picked !== null && panel.identity(panel.picked) === panel.identity(entry.modelData)
-                color: drop.containsDrag ? Qt.alpha(Style.accent, 0.3) : isPicked ? Style.selection : mouse.containsMouse ? Style.hover : "transparent"
+                color: drop.containsDrag ? Qt.alpha(Style.accent, 0.3) : isPicked ? Style.selection
+                       : entry.ListView.isCurrentItem && entry.ListView.view.activeFocus ? Qt.alpha(Style.accent, 0.22)
+                       : mouse.containsMouse ? Style.hover : "transparent"
                 // Drag an effect, transition or preset onto a custom bin to add it.
                 DropArea {
                     id: drop
@@ -480,7 +562,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         name: "folder"
                         size: 13
-                        color: "#c9a85a"
+                        color: Style.folder
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
@@ -534,7 +616,9 @@ Item {
                     onContainsMouseChanged: {
                         if (containsMouse)
                             panel.hoverItem(entry.modelData, entry.mapToItem(panel, 0, 0).y)
-                        else if (panel.pending === entry.modelData || panel.hovered === entry.modelData)
+                        // By identity: rows are rebuilt as fresh objects.
+                        else if ((panel.pending && panel.identity(panel.pending) === panel.identity(entry.modelData))
+                                 || (panel.hovered && panel.identity(panel.hovered) === panel.identity(entry.modelData)))
                             panel.hoverItem(null, 0)
                     }
                     onPressed: (event) => Ui.placeDragProxy(this, event.x, event.y)
@@ -595,8 +679,8 @@ Item {
             cache: false
             source: !previewPopup.visible ? ""
                     : panel.previewClip > 0
-                      ? timeline.effectPreview(panel.hovered.type, panel.hovered.transition === true, panel.previewClip, program.position,
-                                               panel.previewAnimates ? panel.previewAt : 0.5)
+                      ? timeline.effectPreviewUrl(panel.hovered.type, panel.hovered.transition === true, panel.previewClip, panel.previewFrame,
+                                                  panel.previewAnimates ? panel.previewAt : 0.5)
                       : panel.previewUrl(panel.hovered, panel.previewAnimates ? panel.previewAt : 0.5)
         }
         Text {

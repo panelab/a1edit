@@ -20,7 +20,7 @@ ApplicationWindow {
     font.pixelSize: Style.body
 
     property bool quitting: false
-    readonly property bool modalOpen: exportDialog.visible || (preferencesDialog && preferencesDialog.visible) || projectSettingsDialog.visible || (keyboardDialog && keyboardDialog.visible)
+    readonly property bool modalOpen: (exportDialog && exportDialog.visible) || (preferencesDialog && preferencesDialog.visible) || (projectSettingsDialog && projectSettingsDialog.visible) || (keyboardDialog && keyboardDialog.visible)
                                       || resetDialog.visible || (sequenceDialog && sequenceDialog.visible) || speedDialog.visible || audioGainDialog.visible
                                       || linkDialog.visible
                                       || prompt.visible || confirm.visible || markerDialog.visible || interpretDialog.visible
@@ -56,16 +56,16 @@ ApplicationWindow {
             }
         }
         if (mode === "import") {
-            if (exportDialog.opened)
+            if (exportDialog && exportDialog.opened)
                 exportDialog.close()
             win.showHome = false
             importMode = true
         } else if (mode === "export") {
             importMode = false
-            exportDialog.open()
+            win.exportDlg().open()
         } else {
             importMode = false
-            if (exportDialog.opened && !exporter.running)
+            if (exportDialog && exportDialog.opened && !exporter.running)
                 exportDialog.close()
         }
     }
@@ -121,18 +121,42 @@ ApplicationWindow {
     }
     FolderDialog {
         id: folderDialog
-        onAccepted: win.picked(win.pendingPurpose, [decodeURIComponent(selectedFolder.toString().replace(/^file:\/\//, ""))])
+        onAccepted: win.picked(win.pendingPurpose, [Ui.localPath(selectedFolder)])
     }
     function openFiles(purpose, heading, multiple, filterName, patterns) {
         if (picker) {
+            // macOS's own panel (macfilepicker.h): where to start, and
+            // whether folders can be picked too (Import brings one in as a bin).
+            if (picker.setDirectory !== undefined) {
+                const start = win.isImportPurpose(purpose) ? (prefs.lastImportFolder || "") : ""
+                picker.setDirectory(start)
+                picker.setChooseDirectories(purpose === "import")
+            }
             picker.openFiles(purpose, heading, multiple, filterName, patterns)
             return
         }
         pendingPurpose = purpose
         nativeOpen.title = heading
         nativeOpen.fileMode = multiple ? FileDialog.OpenFiles : FileDialog.OpenFile
-        nativeOpen.nameFilters = [filterName + " (" + patterns.join(" ") + ")", qsTr("All files (*)")]
+        // Reassigning nameFilters makes the macOS panel recompute its allowed
+        // content types (a LaunchServices lookup per pattern), so only set them
+        // when the filter set actually changes between opens.
+        const filters = filterName + " (" + patterns.join(" ") + ")"
+        if (filters !== win.nativeOpenFilters) {
+            win.nativeOpenFilters = filters
+            nativeOpen.nameFilters = [filters, qsTr("All files (*)")]
+        }
+        // Imports reopen in the last folder imported from, not wherever the
+        // system panel last was (often a huge folder that's slow to list).
+        const remembered = win.isImportPurpose(purpose) ? (prefs.lastImportFolder || "") : ""
+        if (remembered.length > 0)
+            nativeOpen.currentFolder = (remembered.startsWith("/") ? "file://" : "file:///") + remembered
         nativeOpen.open()
+    }
+    property string nativeOpenFilters: ""
+    function isImportPurpose(purpose) {
+        return purpose === "import" || purpose === "importSequence" || purpose === "properties"
+            || purpose === "locate" || purpose === "attachProxy" || purpose.startsWith("ops:replaceFootage:")
     }
     function saveFile(purpose, heading, name, filterName, patterns) {
         if (picker) {
@@ -141,7 +165,19 @@ ApplicationWindow {
         }
         pendingPurpose = purpose
         nativeSave.title = heading
-        nativeSave.selectedFile = "file:///" + name
+        // In the folder the name already has, else the project's (it opened
+        // at the filesystem root, the bare name taken as /name).
+        const slash = name.lastIndexOf("/")
+        const folder = slash >= 0 ? name.substring(0, slash)
+                     : project.path !== "" ? project.path.substring(0, project.path.lastIndexOf("/")) : ""
+        const base = slash >= 0 ? name.substring(slash + 1) : name
+        const toUrl = (p) => (p.startsWith("/") ? "file://" : "file:///") + p
+        if (folder !== "") {
+            nativeSave.currentFolder = toUrl(folder)
+            nativeSave.selectedFile = toUrl(folder + "/" + base)
+        } else {
+            nativeSave.selectedFile = base
+        }
         nativeSave.nameFilters = [filterName + " (" + patterns.join(" ") + ")"]
         nativeSave.open()
     }
@@ -205,9 +241,9 @@ ApplicationWindow {
         else if (purpose === "srtExport")
             timeline.exportSrt(paths[0]) ? toast.show(qsTr("Saved %1").arg(paths[0].split("/").pop())) : toast.show(qsTr("Couldn't save the captions."))
         else if (purpose === "export")
-            exportDialog.outputPath = paths[0]
+            win.exportDlg().outputPath = paths[0]
         else if (purpose.startsWith("export:"))
-            exportDialog.picked(purpose.slice(7), paths)
+            win.exportDlg().picked(purpose.slice(7), paths)
         else if (purpose.startsWith("frame:"))
             exportFrameDialog.picked(paths)
         else if (purpose.startsWith("quick:"))
@@ -215,11 +251,11 @@ ApplicationWindow {
         else if (purpose.startsWith("sequence:"))
             win.dlg(sequenceLoader).picked(purpose.slice(9), paths)
         else if (purpose === "relink")
-            project.relinkFromFolder(paths[0])
+            project.relinkFromFolderLater(paths[0])
         else if (purpose === "locate")
-            project.relinkFile(win.pendingLocate, paths[0])
+            project.relinkFileLater(win.pendingLocate, paths[0])
         else if (purpose === "collect")
-            project.collectFiles(paths[0])
+            project.collectFilesLater(paths[0])
         else if (purpose === "presets")
             for (const p of paths) library.importPremierePresets(p)
         else if (purpose === "look") {
@@ -271,21 +307,33 @@ ApplicationWindow {
             programPanel.guides.exportGuides(paths[0].endsWith(".guides") ? paths[0] : paths[0] + ".guides")
                 ? toast.show(qsTr("Exported the guides.")) : toast.show(qsTr("Couldn't write %1.").arg(paths[0]))
         else if (purpose === "frame")
-            program.saveFrame(paths[0]) ? toast.show(qsTr("Saved %1").arg(paths[0].split("/").pop())) : toast.show(qsTr("Couldn't save the frame."))
+            program.saveFrameLater(paths[0])   // the toast comes with program.frameSaved
     }
     FileDialog {
         id: nativeOpen
-        onAccepted: win.picked(win.pendingPurpose, selectedFiles.map(u => decodeURIComponent(u.toString().replace(/^file:\/\//, ""))))
+        onAccepted: {
+            const paths = selectedFiles.map(u => Ui.localPath(u))
+            if (win.isImportPurpose(win.pendingPurpose) && paths.length > 0)
+                prefs.set("lastImportFolder", paths[0].substring(0, paths[0].lastIndexOf("/")))
+            win.picked(win.pendingPurpose, paths)
+        }
     }
     FileDialog {
         id: nativeSave
         fileMode: FileDialog.SaveFile
-        onAccepted: win.picked(win.pendingPurpose, [decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, ""))])
+        onAccepted: win.picked(win.pendingPurpose, [Ui.localPath(selectedFile)])
+        // Cancelling the Save dialog from Close > Save must not leave the app
+        // believing it's quitting: that would skip the next unsaved prompt.
+        onRejected: win.quitting = false
     }
     Connections {
         target: picker
         ignoreUnknownSignals: true
-        function onPicked(purpose, paths) { win.picked(purpose, paths) }
+        function onPicked(purpose, paths) {
+            if (win.isImportPurpose(purpose) && paths.length > 0)
+                prefs.set("lastImportFolder", paths[0].substring(0, paths[0].lastIndexOf("/")))
+            win.picked(purpose, paths)
+        }
         function onCanceled(purpose) { win.quitting = false }
         function onFailed(purpose, message) {
             win.quitting = false
@@ -301,16 +349,23 @@ ApplicationWindow {
                          "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "aif", "aiff", "wma", "caf", "bwf",
                          "dv", "m2t", "vob", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "heic", "heif",
                          "avif", "jxl", "tga", "ico", "a1edit", "braw", "r3d", "dng", "cine"])
-            list.push("*." + p, "*." + p.toUpperCase())
+            // macOS and Windows match patterns case-insensitively, so the
+            // UPPERCASE twins only double the per-file filter cost there; the
+            // GTK/portal dialogs on Linux are case-sensitive and need them.
+            Qt.platform.os === "linux" ? list.push("*." + p, "*." + p.toUpperCase()) : list.push("*." + p)
         return list
     }
     // File > Import Recent File keeps the last ten files imported.
     function rememberImports(paths) {
-        let list = (prefs.recentImports || []).slice()
-        for (const raw of paths) {
-            const path = String(raw).replace(/^file:\/\//, "")
-            list = [path].concat(list.filter(p => p !== path))
+        // Only the last ten paths can end up in the list (2,000 imported
+        // files made 2M comparisons before the slice).
+        const fresh = []
+        for (let i = paths.length - 1; i >= 0 && fresh.length < 10; --i) {
+            const path = Ui.localPath(paths[i])
+            if (!fresh.includes(path))
+                fresh.push(path)
         }
+        const list = fresh.concat((prefs.recentImports || []).filter(p => !fresh.includes(p)))
         prefs.set("recentImports", list.slice(0, 10))
     }
     // Paths of the project items picked in the Project panel (media only).
@@ -352,10 +407,53 @@ ApplicationWindow {
             if (prefs.openInNewWindow(path))
                 return
         }
-        if (project.open(path))
-            showHome = false
+        // Parsed and probed on a worker (project.opening meanwhile);
+        // onOpenFinished leaves Home.
+        if (!project.openLater(path))
+            toast.show(qsTr("A project is still opening."))
     }
-    function saveProject(as) {
+    Connections {
+        target: project
+        function onOpenFinished(ok, path) { if (ok) win.showHome = false }
+    }
+    // `wait`: the file must be on disk when this returns (quitting);
+    // otherwise Ctrl+S writes on a pool thread (project.saveFinished).
+    // Async results of the commands above (workers report back here).
+    property bool crosstalkPending: false
+    property var referencePending: null
+    Connections {
+        target: program
+        function onFrameSaved(ok, path) {
+            if (win.referencePending && path === win.referencePending.path) {
+                if (ok) {
+                    Ui.referenceFrame = path
+                    Ui.referenceAt = win.referencePending.at
+                }
+                win.referencePending = null
+                return
+            }
+            toast.show(ok ? qsTr("Saved %1").arg(path.split("/").pop()) : qsTr("Couldn't save the frame."))
+        }
+    }
+    Connections {
+        target: clipOps
+        function onAutoEqDone(done) {
+            if (done > 0)
+                toast.show(qsTr("Auto EQ for Speech: %n clip(s) equalized.", "", done))
+        }
+        function onMixRendered(clipId) {
+            toast.show(clipId >= 0 ? qsTr("Mixed to a new track.") : qsTr("Couldn't mix the tracks."))
+        }
+    }
+    Connections {
+        target: timeline
+        function onLevelEditDone(changed) {
+            if (win.crosstalkPending && changed > 0)
+                toast.show(qsTr("Separated crosstalk on %n clip(s)", "", changed))
+            win.crosstalkPending = false
+        }
+    }
+    function saveProject(as, wait) {
         // A read-only project (the Project panel's lock) saves only as a new file.
         if (!as && project.path !== "" && (ops.projectView().readOnly === true || projectLock.readOnly)) {
             toast.show(qsTr("The project is read-only. Use Save As to keep your changes in a new file."))
@@ -363,7 +461,10 @@ ApplicationWindow {
         }
         if (!as && project.path !== "") {
             mediaPool.setViewState("workspace", Ui.projectWorkspace())
-            return project.save()
+            if (wait || win.quitting)
+                return project.save()
+            project.saveInBackground()
+            return true
         }
         saveFile("save", qsTr("Save Project"), project.title + ".a1edit", qsTr("A1Edit project"), ["*.a1edit"])
         return false
@@ -652,7 +753,7 @@ ApplicationWindow {
     function play(player) { player.togglePlay() }
     // New Item: synthetic clips land at the playhead on the targeted tracks.
     // New Item: its Video Settings first (and the leader's setup).
-    function addItem(kind) { newItemDialog.openFor(kind) }
+    function addItem(kind) { win.dlg(newItemLoader).openFor(kind) }
 
     EditorOps { id: ops; confirm: confirm; prompt: prompt }
     // Screen recording and workflow commands, and the Command Palette.
@@ -687,7 +788,7 @@ ApplicationWindow {
             { id: "file.importSequence", label: qsTr("Import Image Sequence..."), category: qsTr("File"), keys: [],
               run: () => win.openFiles("importSequence", qsTr("Import Image Sequence"), false, qsTr("Numbered stills"), ["*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp", "*.webp", "*.exr", "*.dpx", "*.tga"]) },
             { id: "file.importFolder", label: qsTr("Import Folder…"), category: qsTr("File"), keys: ["Ctrl+Alt+I"], run: () => win.openFolder("importFolder", qsTr("Import a folder as a bin")) },
-            { id: "file.export", label: qsTr("Export Media…"), category: qsTr("File"), keys: ["Ctrl+M"], run: () => exportDialog.open() },
+            { id: "file.export", label: qsTr("Export Media…"), category: qsTr("File"), keys: ["Ctrl+M"], run: () => win.exportDlg().open() },
             { id: "file.exportFrame", label: qsTr("Export Frame…"), category: qsTr("File"), keys: ["Ctrl+Shift+E"], enabled: () => timeline.duration > 0,
               run: () => exportFrameDialog.openAt(program.position) },
             { id: "file.close", label: qsTr("Close"), category: qsTr("File"), keys: ["Ctrl+W"], run: () => win.closeActive() },
@@ -893,7 +994,7 @@ ApplicationWindow {
             ops.projectCommand("thumbnails", qsTr("Thumbnails"), [], () => ops.projectView().thumbnails !== false),
             ops.projectCommand("previewArea", qsTr("Preview Area"), [], () => ops.projectView().previewArea === true),
             ops.projectCommand("refreshSort", qsTr("Refresh Sort"), []),
-            Object.assign(ops.projectCommand("metadataDisplay", qsTr("Metadata Display…"), []), { run: () => metadataDisplayDialog.open() }),
+            Object.assign(ops.projectCommand("metadataDisplay", qsTr("Metadata Display…"), []), { run: () => win.dlg(metadataDisplayLoader).open() }),
             ops.projectCommand("fontSmall", qsTr("Font Size: Small"), [], () => ops.projectView().fontSize === "small"),
             ops.projectCommand("fontMedium", qsTr("Font Size: Medium"), [], () => !ops.projectView().fontSize || ops.projectView().fontSize === "medium"),
             ops.projectCommand("fontLarge", qsTr("Font Size: Large"), [], () => ops.projectView().fontSize === "large"),
@@ -977,7 +1078,7 @@ ApplicationWindow {
                   }
               } },
             { id: "edit.removeUnused", label: qsTr("Remove Unused"), category: qsTr("Edit"), keys: [], run: () => win.removeUnused() },
-            { id: "edit.consolidateDuplicates", label: qsTr("Consolidate Duplicates"), category: qsTr("Edit"), keys: [], run: () => project.consolidateDuplicates() },
+            { id: "edit.consolidateDuplicates", label: qsTr("Consolidate Duplicates"), category: qsTr("Edit"), keys: [], run: () => project.consolidateDuplicatesLater() },
             { id: "edit.editOriginal", label: qsTr("Edit Original"), category: qsTr("Edit"), keys: ["Ctrl+E"],
               enabled: () => timeline.selection.some(id => timeline.clipPath(id) !== "") || win.pickedMedia().length > 0,
               run: () => {
@@ -993,7 +1094,7 @@ ApplicationWindow {
             { id: "captions.fromTranscript", label: qsTr("Create Captions from Transcript…"), category: qsTr("Captions"), keys: [],
               run: () => createCaptionsDialog.openNew() },
             { id: "captions.alignScript", label: qsTr("Align Script…"), category: qsTr("Captions"), keys: [], run: () => alignScriptDialog.openNow() },
-            { id: "file.projectSettings", label: qsTr("Project Settings…"), category: qsTr("File"), keys: [], run: () => projectSettingsDialog.open(0) },
+            { id: "file.projectSettings", label: qsTr("Project Settings…"), category: qsTr("File"), keys: [], run: () => win.dlg(projectSettingsLoader).open(0) },
             { id: "edit.preferences", label: qsTr("Preferences…"), category: qsTr("Edit"), keys: ["Ctrl+,"], run: () => win.dlg(preferencesLoader).open(0) },
             { id: "edit.reset", label: qsTr("Reset Options…"), category: qsTr("Edit"), keys: [], run: () => resetDialog.open() },
             // Clip
@@ -1012,16 +1113,15 @@ ApplicationWindow {
             { id: "clip.autoEqSpeech", label: qsTr("Auto EQ for Speech"), category: qsTr("Clip"), keys: [],
               enabled: () => timeline.selection.some(id => !timeline.clipIsVideo(id)),
               run: () => {
-                  const done = clipOps.autoEqSpeech(timeline.selection)
-                  if (done > 0)
-                      toast.show(qsTr("Auto EQ for Speech: %n clip(s) equalized.", "", done))
+                  // Measured on a worker; the toast comes with clipOps.autoEqDone.
+                  clipOps.autoEqSpeechLater(timeline.selection)
               } },
             { id: "clip.duckUnderTopClip", label: qsTr("Envelope Follower: Duck Under Top Clip"), category: qsTr("Clip"), keys: [],
               enabled: () => timeline.selection.filter(id => !timeline.clipIsVideo(id)).length >= 2,
-              run: () => timeline.followEnvelope(timeline.selection, 12, false) },
+              run: () => timeline.followEnvelopeLater(timeline.selection, 12, false) },
             { id: "clip.followTopClip", label: qsTr("Envelope Follower: Volume Follows Top Clip"), category: qsTr("Clip"), keys: [],
               enabled: () => timeline.selection.filter(id => !timeline.clipIsVideo(id)).length >= 2,
-              run: () => timeline.followEnvelope(timeline.selection, 24, true) },
+              run: () => timeline.followEnvelopeLater(timeline.selection, 24, true) },
             { id: "clip.trimAudioToRange", label: qsTr("Trim Audio to In/Out"), category: qsTr("Clip"), keys: [],
               enabled: () => timeline.selection.some(id => !timeline.clipIsVideo(id)),
               run: () => clipOps.trimToRange(timeline.selection) },
@@ -1034,8 +1134,9 @@ ApplicationWindow {
             { id: "clip.mixAndRender", label: qsTr("Mix and Render to New Track"), category: qsTr("Clip"), keys: [],
               enabled: () => timeline.selection.some(id => !timeline.clipIsVideo(id)),
               run: () => {
-                  if (clipOps.mixAndRender(timeline.selection, audioProcessDialog.folder()) > 0)
-                      toast.show(qsTr("Mixed to a new track."))
+                  // Mixed on a worker; the toast comes with clipOps.mixRendered.
+                  if (!clipOps.mixAndRenderLater(timeline.selection, audioProcessDialog.folder()))
+                      toast.show(qsTr("Nothing to mix."))
               } },
             // Audacity's Align Tracks: each track's selected audio moves as one block.
             { id: "clip.align.startToZero", label: qsTr("Align Start to Zero"), category: qsTr("Clip"), keys: [],
@@ -1649,8 +1750,7 @@ ApplicationWindow {
             // is the one speaking.
             { id: "clip.separateCrosstalk", label: qsTr("Separate Crosstalk"), category: qsTr("Clip"), keys: [],
               enabled: () => timeline.selection.filter(id => !timeline.clipIsVideo(id)).length >= 2,
-              run: () => { const n = timeline.separateCrosstalk(timeline.selection.filter(id => !timeline.clipIsVideo(id)))
-                           if (n > 0) toast.show(qsTr("Separated crosstalk on %n clip(s)", "", n)) } },
+              run: () => { win.crosstalkPending = timeline.separateCrosstalkLater(timeline.selection.filter(id => !timeline.clipIsVideo(id))) } },
             { id: "clip.interpret", label: qsTr("Interpret Footage…"), category: qsTr("Clip"), keys: [],
               enabled: () => Ui.selectedMedia !== "" && !Ui.selectedMedia.startsWith("sequence://") && !Ui.selectedMedia.startsWith("subclip://"),
               run: () => interpretDialog.openFor(Ui.projectSelection.filter(k => !k.startsWith("bin:") && !k.startsWith("sequence://") && !k.startsWith("subclip://")).length
@@ -1666,7 +1766,10 @@ ApplicationWindow {
             { id: "view.setReference", label: qsTr("Set Reference Frame"), category: qsTr("View"), keys: [],
               run: () => {
                   const path = prefs.cacheDirectory + "/reference-" + Date.now() + ".png"
-                  if (program.saveFrame(path)) { Ui.referenceFrame = path; Ui.referenceAt = program.position }
+                  // Rendered and written on a worker; program.frameSaved sets it.
+                  win.referencePending = { path: path, at: program.position }
+                  if (!program.saveFrameLater(path))
+                      win.referencePending = null
               } },
             { id: "multicam.view", label: qsTr("Multi-Camera View"), category: qsTr("View"), keys: ["Shift+0"], run: () => { Ui.multicamView = !Ui.multicamView; if (Ui.multicamView) Ui.showPanel("program") } },
             { id: "multicam.angle1", label: qsTr("Camera 1"), category: qsTr("Multi-Camera"), keys: ["1"], run: () => win.cutToAngle(0) },
@@ -1714,7 +1817,7 @@ ApplicationWindow {
                                                                  : qsTr("Shift every caption by (frames, negative for earlier)"), "0",
                                     (text) => { const n = parseInt(text); if (!isNaN(n) && n !== 0) { const moved = timeline.shiftCaptions(Ui.pickedCaptions.length > 1 ? Ui.pickedCaptions : [], n); toast.show(qsTr("Shifted %n caption(s)", "", moved)) } }) },
             { id: "file.sendToEncoder", label: qsTr("Send to Media Encoder"), category: qsTr("File"), keys: ["Alt+Shift+M"], enabled: () => timeline.duration > 0,
-              run: () => { if (!exportDialog.visible) exportDialog.open(); exportDialog.sendToQueue(); toast.show(qsTr("Queued %1").arg(exportDialog.outputPath.split("/").pop())) } },
+              run: () => { const exportDialog = win.exportDlg(); if (!exportDialog.visible) exportDialog.open(); exportDialog.sendToQueue(); toast.show(qsTr("Queued %1").arg(exportDialog.outputPath.split("/").pop())) } },
             { id: "file.exportAle", label: qsTr("Avid Log Exchange…"), category: qsTr("File"), keys: [], enabled: () => timeline.duration > 0,
               run: () => win.saveFile("ale", qsTr("Export Avid Log Exchange"), timeline.activeName + ".ale", qsTr("Avid Log Exchange"), ["*.ale"]) },
             { id: "file.exportAaf", label: qsTr("AAF…"), category: qsTr("File"), keys: [], enabled: () => timeline.duration > 0,
@@ -1761,11 +1864,11 @@ ApplicationWindow {
             ...collabCommands.list,
             // Help
             { id: "help.shortcuts", label: qsTr("Keyboard"), category: qsTr("Help"), keys: ["?"], run: () => win.dlg(keyboardLoader).open() },
-            { id: "help.help", label: qsTr("A1Edit Help"), category: qsTr("Help"), keys: ["F1"], run: () => Qt.openUrlExternally("https://github.com/panelab/a1edit#readme") },
+            { id: "help.help", label: qsTr("A1Edit Help"), category: qsTr("Help"), keys: ["F1"], run: () => helpDialog.open() },
             { id: "help.about", label: qsTr("About A1Edit"), category: qsTr("Help"), keys: [], run: () => aboutDialog.open() },
             { id: "help.compatibility", label: qsTr("System Compatibility Report"), category: qsTr("Help"), keys: [], run: () => prefs.checkCompatibility(true) },
             { id: "general.escape", label: qsTr("Deselect / Selection Tool"), category: qsTr("Application"), keys: ["Escape"],
-              run: () => { if (ScopeSource.picking) ScopeSource.cancelPick(); else if (Ui.maskDrawClip) Ui.maskDrawClip = 0; else if (Ui.maximizedPanel !== "") Ui.maximizedPanel = ""; else { Ui.tool = "select"; Ui.selectedGap = null; Ui.selectedEdits = []; timeline.clearSelection() } } },
+              run: () => { if (ScopeSource.picking) ScopeSource.cancelPick(); else if (timelinePanel.cancelDrag()) return; else if (Ui.scrubbing) Ui.scrubbing.cancelScrub(); else if (typeof screenTools !== "undefined" && screenTools.editing && screenTools.editing.clipId) screenTools.editing = { clipId: 0, index: -1 }; else if (Ui.maskDrawClip) Ui.maskDrawClip = 0; else if (Ui.maximizedPanel !== "") Ui.maximizedPanel = ""; else { Ui.tool = "select"; Ui.selectedGap = null; Ui.selectedEdits = []; timeline.clearSelection() } } },
             { id: "project.newBin", label: qsTr("New Bin"), category: qsTr("Project"), keys: ["Ctrl+/"], run: () => { if (Ui.activePanel === "effects") { effectsPanel.newCustomBin(); return } Ui.showPanel("project"); Ui.newBinRequested() } },
             { id: "project.listView", label: qsTr("List View"), category: qsTr("Project"), keys: ["Ctrl+PgUp"], run: () => Ui.projectViewRequested(true) },
             { id: "project.iconView", label: qsTr("Icon View"), category: qsTr("Project"), keys: ["Ctrl+PgDown"], run: () => Ui.projectViewRequested(false) },
@@ -1890,22 +1993,31 @@ ApplicationWindow {
         }
     }
 
-    // Live shortcuts, rebuilt whenever the keymap changes.
-    Instantiator {
+    // Live shortcuts. Keyed by command and key, so a keymap change only
+    // creates or removes the Shortcuts that changed instead of all ~700.
+    // Dialogs own the keyboard while they're open, and an open menu takes
+    // its arrows, Enter and Escape, as a native one does: one shared gate,
+    // so each Shortcut depends on a single property rather than four.
+    readonly property bool shortcutsLive: !win.modalOpen && Ui.openMenus === 0 && !Ui.colorLatched
+    KeyedListModel {
+        id: shortcutModel
+        keyProperty: "key"
         // panel.* keys belong to their panel, which matches them while it has focus.
         // Mouse buttons aren't key sequences: Keymap's filter runs those.
-        model: keymap.bindings.filter(b => !b.id.startsWith("panel.") && !/Mouse\d+$/.test(b.sequence))
+        values: { keymap.revision; return keymap.bindings.filter(b => !b.id.startsWith("panel.") && !/Mouse\d+$/.test(b.sequence))
+                                                         .map(b => ({ key: b.id + "\n" + b.sequence, id: b.id, sequence: b.sequence })) }
+    }
+    Instantiator {
+        model: shortcutModel
         delegate: Shortcut {
             required property var modelData
-            sequence: modelData.sequence
-            context: Qt.ApplicationShortcut
-            // Dialogs own the keyboard while they're open, and an open menu
-            // takes its arrows, Enter and Escape, as a native one does.
             // The Pen drawing in the Program Monitor owns Enter (end the
             // path) and Escape (drop it): two live shortcuts on one key fire
-            // neither.
-            enabled: !win.modalOpen && Ui.openMenus === 0 && !Ui.colorLatched
-                     && !(Ui.penDrawing && (modelData.sequence === "Return" || modelData.sequence === "Enter" || modelData.sequence === "Escape"))
+            // neither. Only those three keys read penDrawing.
+            readonly property bool penKey: modelData.sequence === "Return" || modelData.sequence === "Enter" || modelData.sequence === "Escape"
+            sequence: modelData.sequence
+            context: Qt.ApplicationShortcut
+            enabled: win.shortcutsLive && (!penKey || !Ui.penDrawing)
             onActivated: win.runShortcut(modelData.id, modelData.sequence)
         }
     }
@@ -2042,8 +2154,8 @@ ApplicationWindow {
             confirm.ask(qsTr("Fewer Audio Channels"),
                         qsTr("%1 has %2 audio channels; %3 had %4. %n audio clip(s) use channels the new file doesn't have.", "", orphaned)
                             .arg(to.split("/").pop()).arg(has).arg(from.split("/").pop()).arg(had),
-                        qsTr("Remove Those Clips"), () => project.relinkFile(from, to, "remove"),
-                        qsTr("Disable Them"), () => project.relinkFile(from, to, "disable"))
+                        qsTr("Remove Those Clips"), () => project.relinkFileLater(from, to, "remove"),
+                        qsTr("Disable Them"), () => project.relinkFileLater(from, to, "disable"))
         }
     }
     // General > Show Project Load Error dialog.
@@ -2097,14 +2209,14 @@ ApplicationWindow {
         function onToast(text) { toast.show(text) }
         function onSourceTabRequested() { Ui.showPanel("source") }
         function onEffectControlsRequested() { Ui.showPanel("effectControls") }
-        function onLeaderEditRequested(id) { newItemDialog.editLeader(id) }
+        function onLeaderEditRequested(id) { win.dlg(newItemLoader).editLeader(id) }
     }
 
     onClosing: (close) => {
         if (project.dirty && !win.quitting) {
             close.accepted = false
             confirm.ask(qsTr("Save changes to %1?").arg(project.title), qsTr("Your edits will be lost if you quit without saving."),
-                        qsTr("Save"), () => { win.quitting = true; if (win.saveProject(false)) Qt.quit() },
+                        qsTr("Save"), () => { win.quitting = true; if (win.saveProject(false, true)) Qt.quit() },
                         qsTr("Don't Save"), () => { win.quitting = true; Qt.quit() })
         }
     }
@@ -2291,7 +2403,7 @@ ApplicationWindow {
                 title: qsTr("Project Settings")
                 Repeater {
                     model: [qsTr("General…"), qsTr("Color…"), qsTr("Scratch Disks…"), qsTr("Ingest Settings…")]
-                    PMenuItem { required property string modelData; required property int index; text: modelData; onTriggered: projectSettingsDialog.open(index) }
+                    PMenuItem { required property string modelData; required property int index; text: modelData; onTriggered: win.dlg(projectSettingsLoader).open(index) }
                 }
             }
             AppMenu {
@@ -2491,7 +2603,7 @@ ApplicationWindow {
                     model: { timeline.selection; const ids = ops.selectedMulticams(); return Math.max(4, ids.length > 0 ? clipOps.cameraCount(ids[0]) : 4) }
                     Cmd {
                         required property int index
-                        shortcut: { keymap.bindings; return index < 9 ? keymap.shortcutText("multicam.angle" + (index + 1)) : "" }
+                        shortcut: { keymap.revision; return index < 9 ? keymap.shortcutText("multicam.angle" + (index + 1)) : "" }
                         text: qsTr("Camera %1").arg(index + 1)
                         checkable: ops.selectedMulticams().length > 0
                         checked: { timeline.selection; if (!clipMenu.opened) return false; const ids = ops.selectedMulticams(); return ids.length > 0 && timeline.clip(ids[0]).angle === index }
@@ -2883,7 +2995,7 @@ ApplicationWindow {
             AppMenu {
                 title: qsTr("Projects")
                 objectName: "windowProjects"
-                PMenuItem { text: qsTr("Project: %1").arg(project.title); shortcut: "Shift+1"; onTriggered: commands.run("window.project") }
+                PMenuItem { text: qsTr("Project: %1").arg(project.title); shortcut: Ui.keyText("window.project"); onTriggered: commands.run("window.project") }
                 Repeater {
                     model: Object.keys(Ui.panelItems).filter(id => id.startsWith("bin:"))
                     PMenuItem {
@@ -2958,7 +3070,7 @@ ApplicationWindow {
             spacing: 2
             // No project on Home: nothing to switch, undo or export.
             visible: x > appMenuBar.width + 12 && !win.showHome
-            readonly property string mode: win.importMode ? "import" : exportDialog.opened ? "export" : Ui.workspaceMode === "color" ? "color" : "edit"
+            readonly property string mode: win.importMode ? "import" : exportDialog && exportDialog.opened ? "export" : Ui.workspaceMode === "color" ? "color" : "edit"
             Repeater {
                 model: [{ id: "import", label: qsTr("Import") }, { id: "edit", label: qsTr("Edit") }, { id: "color", label: qsTr("Color") },
                         { id: "export", label: qsTr("Export") }]
@@ -3078,7 +3190,7 @@ ApplicationWindow {
             IconButton { icon: "settings"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Preferences"); onClicked: win.dlg(preferencesLoader).open(0) }
             IconButton { icon: "help"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Keyboard Shortcuts"); onClicked: win.dlg(keyboardLoader).open() }
             IconButton { icon: "exportArrow"; implicitHeight: 20; implicitWidth: 22; iconSize: 11; tip: qsTr("Quick Export"); enabled: timeline.duration > 0; onClicked: quickExportDialog.openNow() }
-            IconButton { icon: "exportArrow"; implicitHeight: 20; iconSize: 11; text: qsTr("Export"); flat: false; tip: qsTr("Export Media (Ctrl+M)"); onClicked: exportDialog.open() }
+            IconButton { icon: "exportArrow"; implicitHeight: 20; iconSize: 11; text: qsTr("Export"); flat: false; tip: qsTr("Export Media (Ctrl+M)"); onClicked: win.exportDlg().open() }
         }
     }
 
@@ -3627,7 +3739,17 @@ ApplicationWindow {
         enabled: prefs.generalEventMessages
     }
 
-    ExportDialog { id: exportDialog }
+    // Export Media is made when first wanted: building it reads the
+    // exporter's presets and capabilities, which probe the encoders.
+    Loader { id: exportLoader; active: scripted; sourceComponent: Component { ExportDialog {} } }
+    readonly property var exportDialog: exportLoader.item
+    function exportDlg() { return dlg(exportLoader) }
+    // General > Import into project brings the finished file in, whether
+    // or not the Export dialog was ever opened.
+    Connections {
+        target: exporter
+        function onImportRequested(path) { mediaPool.importFiles([path], Ui.projectBin) }
+    }
     ExportFrameDialog { id: exportFrameDialog }
     QuickExportDialog { id: quickExportDialog }
     WatchFoldersDialog { id: watchFoldersDialog; objectName: "watchFoldersDialog" }
@@ -3651,7 +3773,13 @@ ApplicationWindow {
         running: true
         onTriggered: { for (const l of [preferencesLoader, keyboardLoader, sequenceLoader]) l.active = true }
     }
-    ProjectSettingsDialog { id: projectSettingsDialog }
+    // Built when first opened (they were most of the launch cost of the
+    // dialogs: ProjectSettings ~10 ms, NewItem ~3, MetadataDisplay ~2).
+    Loader { id: projectSettingsLoader; active: scripted; sourceComponent: Component { ProjectSettingsDialog {} } }
+    Loader { id: newItemLoader; active: scripted; sourceComponent: Component { NewItemDialog {} } }
+    Loader { id: metadataDisplayLoader; active: scripted; sourceComponent: Component { MetadataDisplayDialog {} } }
+    readonly property var projectSettingsDialog: projectSettingsLoader.item
+    readonly property var newItemDialog: newItemLoader.item
     MixerTracksDialog { id: mixerTracksDialog; objectName: "mixerTracksDialog" }
     Connections {
         target: Ui
@@ -3717,7 +3845,6 @@ ApplicationWindow {
     VoiceOverRecorder { id: voiceOverRecorder }
     VoiceOverSettingsDialog { id: voiceOverSettings; transientParent: win }
     TransitionDialog { id: transitionDialog; transientParent: win }
-    NewItemDialog { id: newItemDialog }
     LinkMediaDialog { id: linkDialog }
     Connections {
         target: project
@@ -3752,6 +3879,35 @@ ApplicationWindow {
     MarkerDialog { id: markerDialog }
     InterpretDialog { id: interpretDialog }
     ImportLayeredDialog { id: importLayeredDialog }
+    // F1: the manual bundled with the app (it works offline), with the
+    // online copy a click away.
+    PDialog {
+        id: helpDialog
+        objectName: "helpDialog"
+        title: qsTr("A1Edit Help")
+        width: Math.min(760, win.width - 80)
+        bodyHeight: Math.min(560, win.height - 200)
+        property string manual: ""
+        onAboutToShow: if (manual === "") manual = prefs.bundledText(":/help/README.md")
+        ScrollView {
+            anchors.fill: parent
+            clip: true
+            Text {
+                objectName: "helpText"
+                width: helpDialog.width - 48
+                text: helpDialog.manual
+                textFormat: Text.MarkdownText
+                wrapMode: Text.WordWrap
+                color: Style.text
+                font.pixelSize: Style.body
+                onLinkActivated: (link) => Qt.openUrlExternally(link)
+            }
+        }
+        buttons: [
+            PButton { text: qsTr("Online Version"); onClicked: Qt.openUrlExternally("https://github.com/panelab/a1edit#readme") },
+            PButton { text: qsTr("Close"); primary: true; onClicked: helpDialog.close() }
+        ]
+    }
     ButtonEditor { id: buttonEditor }
     AddGuideDialog { id: addGuideDialog }
     EditGuidesDialog { id: editGuidesDialog }
@@ -3769,7 +3925,6 @@ ApplicationWindow {
     EditSubclipDialog { id: editSubclipDialog }
     AutomateDialog { id: automateDialog }
     DeleteOptionsDialog { id: deleteOptionsDialog }
-    MetadataDisplayDialog { id: metadataDisplayDialog }
     EditWorkspacesDialog { id: editWorkspacesDialog }
     // The mode tab's workspace menu: the mode's own workspaces, then
     // Reset, Save Changes, Save as New and Edit Workspaces. One shared menu;

@@ -58,6 +58,8 @@ public:
 
 // Peak envelopes for audio, 100 buckets a second, computed once per file in
 // the background and shared by every clip that shows it.
+class WaveformItem;
+
 class WaveformStore : public QObject {
     Q_OBJECT
 public:
@@ -78,14 +80,31 @@ public:
     // A file still being written (a voice-over take): its peaks so far, as
     // the recorder measured them; forget() it once the file is finished.
     void setLive(const QString &path, const QVector<float> &peaks);
+    // The next `count` buckets of a live take, which has `from` so far (the
+    // store keeps its own copies, so the recorder's list never detaches);
+    // false when the store has a different count, and setLive is needed.
+    bool appendLive(const QString &path, qsizetype from, const float *peaks, qsizetype count);
+
+    // Items showing `path` (GUI thread): told when its peaks are ready,
+    // instead of every item hearing about every file.
+    void subscribe(const QString &path, WaveformItem *item);
+    void unsubscribe(const QString &path, WaveformItem *item);
 
 signals:
     void ready(const QString &path);
 
 private:
+    void announce(const QString &path);
+    // Least recently used files go once the kept peaks pass a budget (an
+    // hour of stereo is ~3M floats; every file ever shown stayed).
+    void touch(const QString &path);
+    void trim();
     QMutex m_mutex;
     QHash<QString, QVector<float>> m_peaks;  // both channels: the louder of the two
-    QHash<QString, QVector<float>> m_stereo; // interleaved left and right
+    QHash<QString, QVector<float>> m_left, m_right; // each side alone
+    QHash<QString, quint64> m_used;
+    quint64 m_clock = 0;
+    QHash<QString, QList<WaveformItem *>> m_subscribers;
     QSet<QString> m_running;
     QThreadPool *m_pool = nullptr;
     bool m_nextToMedia = false;
@@ -118,6 +137,9 @@ class WaveformItem : public QQuickItem {
 
 public:
     explicit WaveformItem(QQuickItem *parent = nullptr);
+    ~WaveformItem() override;
+    // From the store: `path`'s peaks are ready.
+    void peaksReady(const QString &path);
     // The same columns with a painter (tests, exports of a picture).
     void paint(QPainter *painter);
 
@@ -148,9 +170,16 @@ private:
         float top, bottom;
         bool red;
     };
-    QVector<Column> columns();
+    // Columns for item pixels [from, to).
+    QVector<Column> columns(int from, int to);
     void redraw();
-    QVector<Column> m_columns; // from updatePolish(), for the next sync
+    // Only the part of the item near the viewport (a clip's waveform can be
+    // hundreds of thousands of pixels wide): columns [m_columnsFrom,
+    // m_columnsTo), made again when the view scrolls past them or a
+    // property changes (m_dirty).
+    QVector<Column> m_columns;
+    int m_columnsFrom = 0, m_columnsTo = 0;
+    bool m_dirty = true;
     // The software renderer draws no custom geometry: there the columns are
     // painted into this picture in updatePolish() and shown as an image.
     QImage m_picture;

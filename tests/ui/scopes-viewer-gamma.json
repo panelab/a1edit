@@ -1,0 +1,13 @@
+[
+ { "wait": 800 },
+ { "eval": "mediaPool.addNow('$SCRIPT_DIR/fixtures/slog3-grey.mp4'); timeline.selectAll(); timeline.deleteSelection(false); timeline.placeMedia('$SCRIPT_DIR/fixtures/slog3-grey.mp4', 0, 0, false).length" },
+ { "eval": "project.setSettings({ colorManageLogRaw: false, viewerGamma: 2.4 }); prefs.set('colorDisplayManagement', false); ScopeSource.watch(true); program.seek(5)" },
+ { "wait": 800 },
+ { "eval": "Ui.transitionClipboard = { plain: ScopeSource.colorAt(0.5, 0.5).r }; Ui.transitionClipboard.plain" },
+ { "check": "Ui.transitionClipboard.plain > 0.05 && Ui.transitionClipboard.plain < 0.95", "note": "the scopes read the grey picture" },
+ { "eval": "prefs.set('colorDisplayManagement', true); program.seek(6)" },
+ { "wait": 800 },
+ { "check": "Math.abs(ScopeSource.colorAt(0.5, 0.5).r - Ui.transitionClipboard.plain) < 0.012", "note": "with Viewer Gamma on the monitor, the scopes still read the signal (the gamma is undone in the GPU copy they read)" },
+ { "eval": "prefs.set('colorDisplayManagement', false)" },
+ { "quit": 0 }
+]

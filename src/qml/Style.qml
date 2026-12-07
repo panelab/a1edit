@@ -99,10 +99,99 @@ QtObject {
     readonly property color marker: "#57c46a"
     // Premiere's eight marker colors, in its order.
     readonly property var markerColors: ["#4fb54e", "#e0453b", "#b25cd6", "#f08a2c", "#e9d23a", "#f2f2f2", "#3e8ee0", "#3cc7d3"]
+    readonly property var markerColorNames: [qsTr("Green"), qsTr("Red"), qsTr("Purple"), qsTr("Orange"), qsTr("Yellow"), qsTr("White"), qsTr("Blue"), qsTr("Cyan")]
     function markerColor(index) { return markerColors[Math.max(0, Math.min(7, index || 0))] }
     readonly property color transition: "#d9b7e3"
     readonly property color danger: "#ef5a52"
     readonly property color warning: "#e8b13c"
+    // Timeline tokens that follow the theme (they were literals, some
+    // unreadable on the light theme).
+    readonly property color tipText: light ? "#111111" : "#ececec"
+    readonly property color workArea: light ? "#8792a2" : "#6f7b8b"
+    readonly property color workAreaHover: light ? "#5f6b7b" : "#9aa7b8"
+    readonly property color captionBlock: light ? "#a9bad3" : "#8fa0b8"
+    readonly property color captionBlockPicked: light ? "#d2deee" : "#b8c8de"
+    readonly property color captionEdge: light ? "#55647a" : "#5d6b7e"
+    readonly property color captionText: "#14181e"
+    readonly property color muteOn: "#c9a227"
+    readonly property color gapPicked: light ? "#9a9a9a" : "#c4c4c4"
+    readonly property color ghostEdge: light ? "#1a1a1a" : "white"
+    readonly property color ghostFill: light ? Qt.rgba(0, 0, 0, 0.10) : Qt.rgba(1, 1, 1, 0.12)
+    readonly property color splitHover: light ? "#b8b8b8" : "#3a3a3a"
+    readonly property color fieldBorderHover: light ? "#8a8a8a" : "#4a4a4a"
+    // Timeline clip details.
+    readonly property color offlineClip: "#b3322a"
+    readonly property color offlineClipSelected: "#d2463c"
+    readonly property color syncBadge: "#c8322a"
+    readonly property var fxBadge: ["#e3c249", "#a687d8", "#5fc46a"]
+    readonly property color masterLine: "#e0473d"
+    readonly property color clipNameDark: "#101410"
+    readonly property color clipNameLight: "#f2f4f7"
+    readonly property color rubberBandVideo: "#e6fff5c8"
+    readonly property color rubberBandAudio: "#e6143c28"
+    readonly property color rubberBandAudioLine: "#e6ffffff"
+    // Monitor chrome.
+    readonly property color ok: "#4cc26b"
+    readonly property color live: "#e0362d"
+    readonly property color picked: "#e8c341"
+    readonly property color editDelta: "#ffd75e"
+    readonly property color monitorBack: "#0b0b0b"
+    readonly property color waveBack: light ? "#e6ece8" : "#101410"
+    readonly property color waveTrace: light ? "#1d7a4c" : "#3fbf73"
+    readonly property color waveText: light ? "#20402c" : "#cfe8d8"
+    // Guides and rulers.
+    readonly property color reviewNote: "#f5a524"
+    // Meters (one set for the meters, mixer and headers).
+    readonly property color meterWell: light ? "#2a2a2a" : "#121212"
+    readonly property color meterHot: "#e5534b"
+    readonly property color meterWarm: "#e0c341"
+    readonly property color meterOk: "#58c26b"
+    readonly property color meterLow: "#2f8a45"
+    readonly property color meterClipOff: "#3a2222"
+    readonly property color meterValley: "#7fb2ff"
+    readonly property color automation: Qt.rgba(240 / 255, 210 / 255, 90 / 255, 0.95)
+    // Mute and Solo, the same in the track headers and the mixer.
+    readonly property color mute: "#3fbf6f"
+    readonly property color solo: "#e9c63b"
+    // Project panel.
+    readonly property color binColor: "#b9a46a"
+    readonly property color thumbBack: light ? "#d8d8d8" : "#0d0d0d"
+    readonly property color thumbEdge: light ? "#b0b0b0" : "#2c2c2c"
+    readonly property color badgeBack: "#b0000000"
+    readonly property color proxyReady: "#cc1f6f3a"
+    readonly property color proxyPending: "#cc7a5a10"
+    readonly property color onStrong: light ? "white" : "#1b1b1b" // ink on a Style.strong chip
+    readonly property color markerRim: "#111111"
+    readonly property color hintBack: "#e6111111"
+    readonly property color hintBorder: "#444444"
+    readonly property color keyEdge: light ? "#5a5a5a" : "#161616"
+    readonly property color keyHover: "#ffffff"
+    readonly property color folder: light ? "#b08a3a" : "#c9a85a"
+    // Curves and graphs.
+    readonly property color curveRed: "#e5534b"
+    readonly property color curveGreen: "#57c46a"
+    readonly property color curveBlue: "#4a8ff0"
+    readonly property color graphValue: light ? "#303030" : "#e8e8e8"
+    readonly property color graphSpeed: "#e0a040"
+    readonly property color graphKey: "#3d7fd6"
+    readonly property color graphKeyHandle: "#7aa7e0"
+    readonly property color guide: "#36c5f0"
+    readonly property color guideAlign: "#4fd6f5"
+    readonly property color rulerBack: light ? "#e0f0f0f0" : "#e01a1a1a"
+    readonly property color rulerTick: light ? "#6a6a6a" : "#8a8a8a"
+    readonly property color rulerText: light ? "#333333" : "#b8b8b8"
+    readonly property color labelBack: "#dd000000"
+    // Smart Zoom: zoom and spotlight blocks.
+    readonly property color zoomBlock: "#a98bf5"
+    readonly property color zoomBlockDark: "#7d62d0"
+    readonly property color spotBlock: "#f0c74f"
+    readonly property color spotBlockDark: "#c99a2a"
+    // Render bar states.
+    readonly property color rendered: "#3fbf5f"
+    readonly property color renderHeavy: "#d9443b"
+    readonly property color renderRealtime: "#e6d24a"
+    // Duplicate-frame stripes, one shared palette.
+    readonly property var duplicateColors: ["#e04f4f", "#4fb0e0", "#e0c34f", "#7ed05a", "#c45ae0", "#e08a4f", "#4fe0c0", "#e04fa6", "#8f8fe0", "#c0e04f"]
     // The application's font (the system's interface font: SF Pro on macOS),
     // so every Text and control matches native windows and menus.
     readonly property string font: Qt.application.font.family
@@ -194,6 +283,9 @@ QtObject {
         textCenter: { s: "M4 6 H20 M7 10 H17 M4 14 H20 M8 18 H16", w: 2 },
         textRight: { s: "M4 6 H20 M10 10 H20 M4 14 H20 M12 18 H20", w: 2 },
         textJustify: { s: "M4 6 H20 M4 10 H20 M4 14 H20 M4 18 H20", w: 2 },
+        // Rotate 90°: a square with a curved arrow over its corner, either way.
+        rotateLeft: { s: "M9 10 H19 V20 H9 Z M5 13 A7 7 0 0 1 12 5 H14 M11 2.5 L14 5 L11 7.5", w: 2 },
+        rotateRight: { s: "M5 10 H15 V20 H5 Z M19 13 A7 7 0 0 0 12 5 H10 M13 2.5 L10 5 L13 7.5", w: 2 },
         rotateCursor: { s: "M5.5 17.5 A12 12 0 0 1 17.5 5.5 M2.8 14.6 L5.5 17.5 L8.6 15 M14.6 2.8 L17.5 5.5 L15 8.6", w: 2 },
         redo: { s: "M16 13 L20.5 8.5 L16 4 M20.5 8.5 H10 A6 6 0 0 0 10 20.5 H14", w: 2.2 },
         wave: { s: "M3 12 H4.5 M7 8.5 V15.5 M10.5 5 V19 M14 8 V16 M17.5 10 V14 M21 12 H19.5", w: 2.2 },

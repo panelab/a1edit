@@ -4,7 +4,8 @@ import QtQuick.Layouts
 
 // Preferences, laid out like Premiere's: categories on the left, settings
 // on the right, in Premiere's order. Every control writes straight to
-// `prefs`, which saves and reaches the engine at once.
+// `prefs`, which saves and reaches the engine at once; Cancel puts back
+// every key changed while the window was open.
 PDialog {
     id: dialog
     title: qsTr("Preferences")
@@ -24,6 +25,34 @@ PDialog {
         visible = true
     }
     function openNamed(name) { open(Math.max(0, keys.indexOf(name))) }
+
+    // Values as they were when the window opened, and the keys changed
+    // since.
+    property var snapshot: ({})
+    property var touched: ({})
+    function takeSnapshot() {
+        const snap = {}
+        for (const k of Object.keys(prefs)) {
+            const v = prefs[k]
+            if (typeof v !== "function")
+                snap[k] = v !== null && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v
+        }
+        snapshot = snap
+        touched = {}
+    }
+    function revert() {
+        const keys = Object.keys(touched)
+        touched = {}
+        for (const k of keys)
+            if (k in snapshot)
+                prefs.set(k, snapshot[k])
+    }
+    Connections {
+        target: prefs
+        enabled: dialog.visible
+        // (Layouts, recents and windows are written as you work, not here.)
+        function onChanged(key) { if (!/^(workspace|recent|window|last)/.test(key)) dialog.touched[key] = true }
+    }
 
     // Units shown for audio times (Project Settings > General > Audio
     // Display Format).
@@ -62,10 +91,14 @@ PDialog {
         PTextField {
             Layout.preferredWidth: 80
             text: Number(prefs[numberRoot.key]).toFixed(numberRoot.decimals)
-            validator: DoubleValidator { bottom: numberRoot.from; top: numberRoot.to }
+            // Any number is taken and kept in range (a ranged validator held
+            // an out-of-range entry back: the field showed it, the pref kept
+            // its old value).
+            validator: DoubleValidator {}
             onEditingFinished: {
-                const v = Math.min(numberRoot.to, Math.max(numberRoot.from, Number(text)))
+                const v = Math.min(numberRoot.to, Math.max(numberRoot.from, Number(text.replace(",", "."))))
                 if (!isNaN(v)) prefs.set(numberRoot.key, numberRoot.decimals === 0 ? Math.round(v) : v)
+                text = Qt.binding(() => Number(prefs[numberRoot.key]).toFixed(numberRoot.decimals))
             }
         }
         Text { text: numberRoot.suffix; color: Style.textDim; font.pixelSize: Style.body; renderType: Text.NativeRendering }
@@ -194,6 +227,8 @@ PDialog {
     Connections {
         target: dialog
         function onAboutToShow() {
+            dialog.takeSnapshot()
+            labelsPage.presetNames = prefs.labelPresets()
             dialog.query = ""
             prefSearch.text = ""
             dialog.indexPages()
@@ -436,7 +471,9 @@ PDialog {
                         label: qsTr("Audio editor:")
                         PTextField {
                             Layout.preferredWidth: 240
-                            placeholderText: prefs.findProgram(["audacity", "tenacity", "ocenaudio"]) || qsTr("System default for WAV")
+                            // PATH is searched only once the Audio page shows (it ran
+                            // when the dialog was built, at launch).
+                            placeholderText: (dialog.visible && dialog.category === 2 ? prefs.findProgram(["audacity", "tenacity", "ocenaudio"]) : "") || qsTr("System default for WAV")
                             text: prefs.audioEditorCommand
                             onEditingFinished: prefs.set("audioEditorCommand", text.trim())
                         }
@@ -455,7 +492,7 @@ PDialog {
                     // ALSA's plug layer resamples and remaps anything; JACK runs at its server's rate.
                     // Asked of the device only while Preferences is open.
                     readonly property var info: nativeClass ? {"channels": 8, "minRate": 44100, "maxRate": 192000, "name": ""}
-                                              : !dialog.visible ? {"channels": 2, "minRate": 44100, "maxRate": 48000, "name": ""}
+                                              : !(dialog.visible && hardware.visible) ? {"channels": 2, "minRate": 44100, "maxRate": 48000, "name": ""}
                                               : prefs.audioOutputInfo(prefs.audioDevice)
                     readonly property var rates: [44100, 48000, 88200, 96000, 176400, 192000].filter(r => r >= info.minRate && r <= info.maxRate)
                     // The rate the buffer size is counted in.
@@ -469,9 +506,9 @@ PDialog {
                             objectName: "deviceClassChoice"
                             Layout.preferredWidth: 340
                             // Device lists are asked of the system only while
-                            // Preferences is open: enumerating them took seconds
-                            // at startup for a closed dialog.
-                            readonly property var classes: dialog.visible ? program.audioDeviceClasses() : []
+                            // this page shows: enumerating them takes seconds,
+                            // and every open of Preferences did it twice.
+                            readonly property var classes: dialog.visible && hardware.visible ? program.audioDeviceClasses() : []
                             model: classes.map(c => c.available ? c.name : qsTr("%1 (not installed)").arg(c.name))
                             currentIndex: Math.max(0, classes.findIndex(c => c.id === hardware.deviceClass))
                             onActivated: (index) => {
@@ -495,7 +532,7 @@ PDialog {
                         PComboBox {
                             objectName: "inputChoice"
                             Layout.preferredWidth: 340
-                            readonly property var inputs: dialog.visible ? prefs.audioInputs() : []
+                            readonly property var inputs: dialog.visible && hardware.visible ? (prefs.audioDevicesRevision, prefs.audioInputs()) : []
                             model: inputs.map(o => o.name)
                             currentIndex: Math.max(0, inputs.findIndex(o => o.id === prefs.audioInputDevice))
                             onActivated: (index) => prefs.set("audioInputDevice", inputs[index].id)
@@ -506,7 +543,7 @@ PDialog {
                         PComboBox {
                             objectName: "outputChoice"
                             Layout.preferredWidth: 340
-                            readonly property var outputs: !dialog.visible ? [] : hardware.nativeClass ? program.audioDevices(hardware.deviceClass) : prefs.audioOutputs()
+                            readonly property var outputs: !(dialog.visible && hardware.visible) ? [] : hardware.nativeClass ? program.audioDevices(hardware.deviceClass) : (prefs.audioDevicesRevision, prefs.audioOutputs())
                             model: outputs.map(o => o.name)
                             currentIndex: Math.max(0, outputs.findIndex(o => o.id === prefs.audioDevice))
                             onActivated: (index) => prefs.set("audioDevice", outputs[index].id)
@@ -636,7 +673,7 @@ PDialog {
                     Heading { text: qsTr("Project color settings") }
                     Row2 {
                         label: ""
-                        PButton { text: qsTr("Project Settings > Color…"); onClicked: { dialog.close(); projectSettingsDialog.open(1) } }
+                        PButton { text: qsTr("Project Settings > Color…"); onClicked: { dialog.close(); win.dlg(projectSettingsLoader).open(1) } }
                     }
                     Note { text: qsTr("HDR Graphics White, 3D LUT Interpolation, Viewer Gamma and log media handling are saved with each project.") }
                 }
@@ -703,7 +740,13 @@ PDialog {
                         list[index] = value
                         prefs.set(key, list.every(v => v === "") ? [] : list)
                     }
-                    property var presetNames: prefs.labelPresets()
+                    // Listed again on every open and after Import.
+                    property var presetNames: []
+                    Connections {
+                        target: prefs
+                        enabled: dialog.visible
+                        function onChanged(key) { if (key === "labelNames" || key === "labelColors") labelsPage.presetNames = prefs.labelPresets() }
+                    }
                     // Label Color Presets, with icon buttons as Premiere has.
                     RowLayout {
                         spacing: 8
@@ -712,10 +755,12 @@ PDialog {
                             id: labelPresetChoice
                             objectName: "labelPresetChoice"
                             Layout.preferredWidth: 200
-                            model: labelsPage.presetNames.length > 0 ? labelsPage.presetNames : [qsTr("Premiere Pro (built-in)")]
+                            // "(Custom)" first: the labels in use need not match any preset.
+                            model: [qsTr("(Current labels)")].concat(labelsPage.presetNames.length > 0 ? labelsPage.presetNames : [qsTr("Premiere Pro (built-in)")])
+                            currentIndex: 0
                             onActivated: (index) => {
-                                if (labelsPage.presetNames.length > 0)
-                                    prefs.loadLabelPreset(labelsPage.presetNames[index])
+                                if (index > 0 && labelsPage.presetNames.length > 0)
+                                    prefs.loadLabelPreset(labelsPage.presetNames[index - 1])
                             }
                         }
                         PButton {
@@ -728,10 +773,14 @@ PDialog {
                         PButton { text: qsTr("Import…"); onClicked: win.openFiles("labelPreset", qsTr("Import Label Color Preset"), false, qsTr("Label presets"), ["*.json"]) }
                         PButton {
                             text: qsTr("Delete")
-                            enabled: labelsPage.presetNames.length > 0
+                            enabled: labelsPage.presetNames.length > 0 && labelPresetChoice.currentIndex > 0
                             onClicked: {
-                                prefs.deleteLabelPreset(labelsPage.presetNames[labelPresetChoice.currentIndex])
-                                labelsPage.presetNames = prefs.labelPresets()
+                                const name = labelsPage.presetNames[labelPresetChoice.currentIndex - 1]
+                                confirm.ask(qsTr("Delete preset “%1”?").arg(name), qsTr("This can't be undone."), qsTr("Delete"), () => {
+                                    prefs.deleteLabelPreset(name)
+                                    labelsPage.presetNames = prefs.labelPresets()
+                                    labelPresetChoice.currentIndex = 0
+                                })
                             }
                         }
                         PButton { text: qsTr("Folder"); onClicked: Qt.openUrlExternally("file://" + prefs.labelPresetFolder()) }
@@ -795,7 +844,8 @@ PDialog {
                             PButton {
                                 Layout.topMargin: 10
                                 text: qsTr("Reset Labels")
-                                onClicked: prefs.resetKeys(["labelNames", "labelColors", "labelBin", "labelSequence", "labelVideo", "labelAudio", "labelMovie", "labelStill", "labelTitle", "labelAdjustment", "labelCaptions"])
+                                onClicked: confirm.ask(qsTr("Reset labels?"), qsTr("All label names and colours and the default labels go back to the built-in ones."), qsTr("Reset"),
+                                    () => prefs.resetKeys(["labelNames", "labelColors", "labelBin", "labelSequence", "labelVideo", "labelAudio", "labelMovie", "labelStill", "labelTitle", "labelAdjustment", "labelCaptions"]))
                             }
                         }
                     }
@@ -861,7 +911,12 @@ PDialog {
                         PButton {
                             text: qsTr("Delete")
                             enabled: proxyPresetBox.currentIndex > 0
-                            onClicked: prefs.set("mediaProxyPresets", proxyPresetBox.presets.filter((p, i) => i !== proxyPresetBox.currentIndex - 1))
+                            onClicked: {
+                                const at = proxyPresetBox.currentIndex - 1
+                                const p = proxyPresetBox.presets[at] || {}
+                                confirm.ask(qsTr("Delete preset “%1”?").arg(p.name || ""), "", qsTr("Delete"),
+                                    () => prefs.set("mediaProxyPresets", proxyPresetBox.presets.filter((q, i) => i !== at)))
+                            }
                         }
                     }
                     Row2 {
@@ -899,7 +954,11 @@ PDialog {
                         Layout.fillWidth: true
                         implicitHeight: 0
                         property int revision: 0
-                        readonly property var status: { revision; prefs.brawSdkPath; prefs.r3dSdkPath; return mediaPool.rawSdkStatus() }
+                        // Loads the SDKs (dlopen): only while the Media page is shown.
+                        readonly property var status: {
+                            revision; prefs.brawSdkPath; prefs.r3dSdkPath
+                            return dialog.visible && dialog.category === 9 ? mediaPool.rawSdkStatus() : ({})
+                        }
                     }
                     Row2 {
                         label: qsTr("Blackmagic RAW SDK:")
@@ -980,7 +1039,7 @@ PDialog {
                             return parent.whisper === "" ? qsTr("No speech engine was found. Install whisper.cpp (whisper-cli, with a ggml model) or OpenAI Whisper and transcription runs on this computer.")
                                  : transcriber.model === "" ? qsTr("%1 is installed but needs a model file: download ggml-base.bin (or another) from the whisper.cpp models and choose it above.").arg(parent.whisper)
                                  : qsTr("Transcribing with %1 and %2, on this computer; nothing is uploaded.").arg(parent.whisper.split("/").pop()).arg(transcriber.model.split("/").pop()) }
-                        color: parent.whisper !== "" && transcriber.model !== "" ? Style.textDim : "#e0a040"
+                        color: parent.whisper !== "" && transcriber.model !== "" ? Style.textDim : Style.warning
                     }
                     Note { visible: prefs.transcribeSpeakers === "auto"; text: qsTr("Speaker labels need a tinydiarize model with whisper.cpp (ggml-small.en-tdrz.bin); other models give one speaker.") }
                     Row2 {
@@ -992,7 +1051,20 @@ PDialog {
                 ColumnLayout { // Media Cache
                     id: cachePage
                     spacing: 10
-                    function refresh() { usedText.text = (prefs.cacheSize() / 1e9).toFixed(2) + " GB" }
+                    // Walked on a worker; prefs.cacheBytes is -1 until it lands.
+                    function refresh() { prefs.measureCacheSize() }
+                    // Sizing the cache walks every file in it: only when this
+                    // page shows (it ran when the dialog was built at launch),
+                    // just after the page has drawn.
+                    onVisibleChanged: if (visible) cacheSizeTimer.restart()
+                    Timer { id: cacheSizeTimer; interval: 30; onTriggered: if (cachePage.visible) cachePage.refresh() }
+                    Connections {
+                        target: prefs
+                        function onCacheFilesDeleted(n) {
+                            toast.show(qsTr("Deleted %n media cache file(s)", "", n))
+                            cachePage.refresh()
+                        }
+                    }
                     Heading { text: qsTr("Media Cache Files") }
                     Row2 {
                         label: qsTr("Location:")
@@ -1010,7 +1082,7 @@ PDialog {
                     Heading { text: qsTr("Media Cache Management") }
                     Row2 {
                         label: qsTr("In use:")
-                        Value { id: usedText; text: (prefs.cacheSize() / 1e9).toFixed(2) + " GB" }
+                        Value { id: usedText; objectName: "cacheUsedText"; text: prefs.cacheBytes < 0 ? qsTr("Calculating…") : (prefs.cacheBytes / 1e9).toFixed(2) + " GB" }
                         PButton { objectName: "deleteCacheButton"; text: qsTr("Delete…"); onClicked: deleteCacheDialog.open() }
                     }
                     Row2 { label: qsTr("Automatic deletion:"); Choice { key: "mediaCacheManage"; values: ["never", "age", "size"]; labels: [qsTr("Do not automatically delete cache files"), qsTr("Delete cache files older than…"), qsTr("Delete oldest files when cache exceeds…")]; Layout.preferredWidth: 320 } }
@@ -1039,11 +1111,11 @@ PDialog {
                                 text: qsTr("OK")
                                 primary: true
                                 onClicked: {
-                                    const n = prefs.deleteCacheFiles(deleteCacheDialog.unused, mediaPool.paths())
+                                    // The walk and the deletes run on a worker; the
+                                    // count comes with prefs.cacheFilesDeleted.
+                                    prefs.deleteCacheFilesLater(deleteCacheDialog.unused, mediaPool.paths())
                                     if (!deleteCacheDialog.unused && alsoProxies.checked)
                                         prefs.clearCache(true)
-                                    toast.show(qsTr("Deleted %n media cache file(s)", "", n))
-                                    cachePage.refresh()
                                     deleteCacheDialog.close()
                                 }
                             }
@@ -1077,6 +1149,7 @@ PDialog {
                     Note { text: qsTr("Memory caps open decoders at four and read-ahead at two frames.") }
                 }
                 ColumnLayout { // Playback
+                    id: playbackPage
                     spacing: 10
                     Row2 { label: qsTr("Preroll:"); NumberField { key: "playbackPreroll"; from: 0; to: 30; suffix: qsTr("seconds") } }
                     Row2 { label: qsTr("Postroll:"); NumberField { key: "playbackPostroll"; from: 0; to: 30; suffix: qsTr("seconds") } }
@@ -1093,7 +1166,7 @@ PDialog {
                         PComboBox {
                             objectName: "playbackAudioDevice"
                             Layout.preferredWidth: 300
-                            readonly property var choices: !dialog.visible ? [] : program.audioDeviceClasses().filter(c => c.available).reduce((all, c) =>
+                            readonly property var choices: !(dialog.visible && playbackPage.visible) ? [] : program.audioDeviceClasses().filter(c => c.available).reduce((all, c) =>
                                 all.concat((c.id === "pulse" ? prefs.audioOutputs() : program.audioDevices(c.id))
                                     .map(d => ({ "cls": c.id, "id": d.id, "name": c.name + ": " + d.name }))), [])
                             model: choices.map(c => c.name)
@@ -1309,7 +1382,7 @@ PDialog {
 
     footerLeft: PButton { text: qsTr("Reset…"); onClicked: { dialog.close(); resetDialog.open() } }
     buttons: [
-        PButton { text: qsTr("Cancel"); onClicked: dialog.close() },
+        PButton { text: qsTr("Cancel"); onClicked: { dialog.revert(); dialog.close() } },
         PButton { text: qsTr("OK"); primary: true; onClicked: dialog.close() }
     ]
 }

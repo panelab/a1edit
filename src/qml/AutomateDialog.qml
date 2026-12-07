@@ -65,16 +65,18 @@ PDialog {
             Text { text: qsTr("frames"); color: Style.textDim; font.pixelSize: Style.small }
         }
         Text { Layout.columnSpan: 2; topPadding: 4; text: qsTr("Still Clip Duration"); color: Style.text; font.pixelSize: Style.body; font.weight: Font.DemiBold }
-        PCheckBox {
+        // One or the other, so radio buttons (two check boxes flipping each
+        // other read wrong, and unticking one ticked the other unseen).
+        PRadio {
             id: inOutBox
             Layout.columnSpan: 2
             text: qsTr("Use In Point/Out Point Range")
             checked: true
-            onToggled: stillFramesBox.checked = !checked
+            onToggled: if (checked) stillFramesBox.checked = false
         }
         RowLayout {
             Layout.columnSpan: 2
-            PCheckBox { id: stillFramesBox; objectName: "automateStillFrames"; text: qsTr("Frames per still:"); onToggled: inOutBox.checked = !checked }
+            PRadio { id: stillFramesBox; objectName: "automateStillFrames"; text: qsTr("Frames per still:"); onToggled: if (checked) inOutBox.checked = false }
             PTextField { id: stillField; Layout.preferredWidth: 60; enabled: stillFramesBox.checked; validator: IntValidator { bottom: 1; top: 99999 } }
         }
         Text { Layout.columnSpan: 2; topPadding: 4; text: qsTr("Transitions"); color: Style.text; font.pixelSize: Style.body; font.weight: Font.DemiBold }

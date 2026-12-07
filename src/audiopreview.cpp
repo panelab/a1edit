@@ -10,7 +10,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QHash>
 #include <QSet>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -35,28 +37,46 @@ void collectNested(const SequenceSet &scene, int id, QSet<int> *into)
 
 }
 
+struct AudioPreviews::SignatureBase {
+    bool ready = false;
+    QJsonValue masterAuto, submixes;
+    QJsonArray tracks;
+    QHash<int, QJsonObject> nested;     // sequence id -> its JSON
+    QHash<QString, qint64> modified;    // media path -> mtime
+};
+
 QByteArray AudioPreviews::signature(const SequenceSet &scene, qint64 from, qint64 to)
+{
+    SignatureBase base;
+    return signature(base, scene, from, to);
+}
+
+QByteArray AudioPreviews::signature(SignatureBase &base, const SequenceSet &scene, qint64 from, qint64 to)
 {
     const TimelineState *state = scene.find(scene.root);
     if (!state)
         return {};
-    const QJsonObject whole = state->toJson();
+    if (!base.ready) {
+        base.ready = true;
+        const QJsonObject whole = state->toJson();
+        base.masterAuto = whole.value("masterAuto");
+        // Tracks as they sound: their heights, names and locks don't matter.
+        for (const QJsonValue value : whole.value("tracks").toArray()) {
+            QJsonObject track = value.toObject();
+            if (track.value("video").toBool())
+                continue;
+            track.remove("height");
+            track.remove("name");
+            track.remove("locked");
+            base.tracks.append(track);
+        }
+        base.submixes = whole.value("submixes");
+    }
     QJsonArray parts;
     parts.append(QJsonArray{state->fpsNum, state->fpsDen, state->sampleRate(), double(from), double(to), state->masterVolume,
-                            whole.value("masterAuto"), state->masterAutomation});
-    // Tracks as they sound: their heights, names and locks don't matter.
-    QJsonArray tracks;
-    for (const QJsonValue value : whole.value("tracks").toArray()) {
-        QJsonObject track = value.toObject();
-        if (track.value("video").toBool())
-            continue;
-        track.remove("height");
-        track.remove("name");
-        track.remove("locked");
-        tracks.append(track);
-    }
-    parts.append(tracks);
-    parts.append(whole.value("submixes"));
+                            base.masterAuto, state->masterAutomation});
+    parts.append(base.tracks);
+    parts.append(base.submixes);
     // The audio clips heard in the stretch, transitions included.
     QSet<int> nested;
     for (const Clip &clip : state->clips) {
@@ -76,22 +96,34 @@ QByteArray AudioPreviews::signature(const SequenceSet &scene, qint64 from, qint6
             }
             effects.append(QJsonObject{{"type", effect.type}, {"enabled", effect.enabled}, {"params", params}});
         }
+        auto mtime = base.modified.find(clip.path);
+        if (mtime == base.modified.end())
+            mtime = base.modified.insert(clip.path, QFileInfo(clip.path).lastModified().toMSecsSinceEpoch());
         parts.append(QJsonObject{{"kind", clip.kind}, {"path", clip.path}, {"sequence", clip.sequenceId},
                                  {"track", clip.track}, {"start", double(clip.start)}, {"duration", double(clip.duration)},
                                  {"in", double(clip.in)}, {"speed", clip.speed}, {"reverse", clip.reverse},
                                  {"maintainPitch", clip.maintainPitch}, {"stretchQuality", clip.stretchQuality}, {"stretchMode", clip.stretchMode}, {"channels", clip.channels}, {"enabled", clip.enabled},
                                  {"effects", effects}, {"transIn", double(clip.transIn)}, {"transOut", double(clip.transOut)},
                                  {"transInType", clip.transInType}, {"transOutType", clip.transOutType},
-                                 {"modified", QFileInfo(clip.path).lastModified().toMSecsSinceEpoch()}});
+                                 {"modified", mtime.value()}});
         if (clip.kind == "sequence")
             collectNested(scene, clip.sequenceId, &nested);
     }
     QList<int> ids(nested.begin(), nested.end());
     std::sort(ids.begin(), ids.end());
     for (const int id : ids)
-        if (const TimelineState *inner = scene.find(id))
-            parts.append(inner->toJson());
+        if (const TimelineState *inner = scene.find(id)) {
+            auto json = base.nested.find(id);
+            if (json == base.nested.end())
+                json = base.nested.insert(id, inner->toJson());
+            parts.append(json.value());
+        }
     return QCryptographicHash::hash(QJsonDocument(parts).toJson(QJsonDocument::Compact), QCryptographicHash::Sha1).toHex();
+}
+
+AudioPreviews::Mapped::~Mapped()
+{
+    delete file; // unmaps
 }
 
 void AudioPreviews::loadIndex(const QString &folder)
@@ -143,21 +175,51 @@ void AudioPreviews::setFolder(const QString &folder)
 
 void AudioPreviews::setScene(const SequenceSet &scene)
 {
-    QMutexLocker lock(&m_mutex);
-    loadIndex(m_base.isEmpty() ? Compositor::cacheDirectoryPath() + "/previews" : m_base);
-    m_scene = scene;
+    {
+        QMutexLocker lock(&m_mutex);
+        loadIndex(m_base.isEmpty() ? Compositor::cacheDirectoryPath() + "/previews" : m_base);
+        m_scene = scene;
+        ++m_generation;
+    }
     revalidate();
 }
 
-// Under m_mutex.
+void AudioPreviews::invalidate()
+{
+    QMutexLocker lock(&m_mutex);
+    m_validRoot = -1; // read() finds nothing until revalidate() sets it again
+}
+
+// Not under m_mutex: signing every stretch takes a while, and read() on
+// the audio thread waits on the lock.
 void AudioPreviews::revalidate()
 {
+    QVector<Segment> all;
+    SequenceSet scene;
+    quint64 generation;
+    {
+        QMutexLocker lock(&m_mutex);
+        all = m_all;
+        scene = m_scene;
+        generation = m_generation;
+    }
+    SignatureBase base;
     QVector<Segment> valid;
-    for (const Segment &segment : std::as_const(m_all))
-        if (signature(m_scene, segment.from, segment.to) == segment.signature)
+    for (const Segment &segment : std::as_const(all))
+        if (signature(base, scene, segment.from, segment.to) == segment.signature)
             valid.append(segment);
+    QMutexLocker lock(&m_mutex);
+    if (generation != m_generation)
+        return; // a newer change re-signs after us
+    // Keep the mappings of stretches that stay valid.
+    for (Segment &segment : valid)
+        for (const Segment &old : std::as_const(m_valid))
+            if (old.path == segment.path && old.signature == segment.signature) {
+                segment.mapped = old.mapped;
+                break;
+            }
     m_valid = valid;
-    m_validRoot = m_scene.root;
+    m_validRoot = scene.root;
 }
 
 int AudioPreviews::validCount() const
@@ -209,11 +271,14 @@ bool AudioPreviews::render(const SequenceSet &scene, qint64 from, qint64 to, con
     file.write(reinterpret_cast<const char *>(table.data()), qint64(table.size() * sizeof(float)));
     if (!file.commit())
         return false;
-    QMutexLocker lock(&m_mutex);
-    loadIndex(folder);
-    m_all.removeIf([&](const Segment &s) { return s.path == path; });
-    m_all.append({from, to, first, count, tracks, key, path});
-    saveIndex();
+    {
+        QMutexLocker lock(&m_mutex);
+        loadIndex(folder);
+        m_all.removeIf([&](const Segment &s) { return s.path == path; });
+        m_all.append({from, to, first, count, tracks, key, path, {}});
+        saveIndex();
+        ++m_generation;
+    }
     revalidate();
     return true;
 }
@@ -223,27 +288,37 @@ bool AudioPreviews::read(int root, qint64 sample, int frames, float *out, QVecto
     QMutexLocker lock(&m_mutex);
     if (root != m_validRoot)
         return false;
-    for (const Segment &s : m_valid) {
+    for (Segment &s : m_valid) {
         if (sample < s.first || sample + frames > s.first + s.count)
             continue;
-        QFile file(s.path);
-        if (!file.open(QIODevice::ReadOnly))
-            return false;
+        if (!s.mapped) {
+            auto mapped = std::make_shared<Mapped>();
+            mapped->file = new QFile(s.path);
+            if (mapped->file->open(QIODevice::ReadOnly)) {
+                mapped->size = mapped->file->size();
+                mapped->data = mapped->file->map(0, mapped->size);
+                mapped->file->close(); // the mapping outlives the handle
+            }
+            s.mapped = mapped;
+        }
+        const Mapped &m = *s.mapped;
         const qint64 offset = sample - s.first;
-        if (!file.seek(offset * 2 * qint64(sizeof(float)))
-            || file.read(reinterpret_cast<char *>(out), qint64(frames) * 2 * sizeof(float)) != qint64(frames) * 2 * qint64(sizeof(float)))
+        const qint64 bytes = qint64(frames) * 2 * qint64(sizeof(float));
+        const qint64 at = offset * 2 * qint64(sizeof(float));
+        if (!m.data || at + bytes > m.size)
             return false;
+        std::memcpy(out, m.data + at, size_t(bytes));
         if (trackPeaks) {
             // The loudest reading of the blocks this read spans.
             trackPeaks->fill(0.0f, s.tracks);
             const qint64 table = s.count * 2 * qint64(sizeof(float));
             for (qint64 block = offset / kPeakBlock; block <= (offset + frames - 1) / kPeakBlock; ++block) {
-                std::vector<float> row(size_t(s.tracks));
-                if (s.tracks == 0 || !file.seek(table + block * s.tracks * qint64(sizeof(float)))
-                    || file.read(reinterpret_cast<char *>(row.data()), s.tracks * qint64(sizeof(float))) <= 0)
+                const qint64 rowAt = table + block * s.tracks * qint64(sizeof(float));
+                if (s.tracks == 0 || rowAt + s.tracks * qint64(sizeof(float)) > m.size)
                     break;
+                const auto *row = reinterpret_cast<const float *>(m.data + rowAt);
                 for (int t = 0; t < s.tracks; ++t)
-                    (*trackPeaks)[t] = std::max((*trackPeaks)[t], row[size_t(t)]);
+                    (*trackPeaks)[t] = std::max((*trackPeaks)[t], row[t]);
             }
         }
         return true;
@@ -253,15 +328,24 @@ bool AudioPreviews::read(int root, qint64 sample, int frames, float *out, QVecto
 
 void AudioPreviews::remove(qint64 from, qint64 to)
 {
-    QMutexLocker lock(&m_mutex);
-    loadIndex(m_base.isEmpty() ? Compositor::cacheDirectoryPath() + "/previews" : m_base);
-    m_all.removeIf([&](const Segment &s) {
-        const bool overlaps = s.from < to && s.to > from;
-        if (overlaps)
-            QFile::remove(s.path);
-        return overlaps;
-    });
-    saveIndex();
+    QStringList doomed;
+    {
+        QMutexLocker lock(&m_mutex);
+        loadIndex(m_base.isEmpty() ? Compositor::cacheDirectoryPath() + "/previews" : m_base);
+        m_all.removeIf([&](const Segment &s) {
+            const bool overlaps = s.from < to && s.to > from;
+            if (overlaps)
+                doomed.append(s.path);
+            return overlaps;
+        });
+        // Their mappings go before the files (Windows can't delete a mapped file).
+        m_valid.removeIf([&](const Segment &s) { return doomed.contains(s.path); });
+        saveIndex();
+        ++m_generation;
+    }
+    // Deleted outside the lock, so the audio thread doesn't wait on the disk.
+    for (const QString &path : std::as_const(doomed))
+        QFile::remove(path);
     revalidate();
 }
 

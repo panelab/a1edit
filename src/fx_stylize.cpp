@@ -1,10 +1,13 @@
+#include "parallel.h"
 #include "fx_stylize.h"
 
 #include "compositor.h"
 #include "fx_auto.h"
 #include "effects.h"
 
+#include <QColorSpace>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QFileInfo>
 #include <QHash>
 #include <QMutex>
@@ -768,17 +771,39 @@ V4 runPixel(const StyleOp &op, const Sampler &S, const Sampler *M, float u, floa
 // Image Matte Key's still, read once per file and change.
 QImage matteImage(const QString &path)
 {
+    // Kept per path with its modification time, which is looked at again
+    // at most once a second (a stat per frame before); decoded outside the
+    // lock; the least recently used goes past 8 (all of them went at once).
+    struct Entry { qint64 modified = 0, checkedMs = 0, usedMs = 0; QImage image; };
     static QMutex mutex;
-    static QHash<QString, QImage> cache;
-    const QFileInfo info(path);
-    const QString key = path + "|" + QString::number(info.lastModified().toMSecsSinceEpoch());
-    QMutexLocker lock(&mutex);
-    if (!cache.contains(key)) {
-        if (cache.size() > 8)
-            cache.clear();
-        cache.insert(key, QImage(path).convertToFormat(QImage::Format_ARGB32_Premultiplied));
+    static QHash<QString, Entry> cache;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    {
+        QMutexLocker lock(&mutex);
+        if (auto it = cache.find(path); it != cache.end() && now - it->checkedMs < 1000) {
+            it->usedMs = now;
+            return it->image;
+        }
     }
-    return cache.value(key);
+    const qint64 modified = QFileInfo(path).lastModified().toMSecsSinceEpoch();
+    {
+        QMutexLocker lock(&mutex);
+        if (auto it = cache.find(path); it != cache.end() && it->modified == modified) {
+            it->checkedMs = it->usedMs = now;
+            return it->image;
+        }
+    }
+    const QImage image = QImage(path).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QMutexLocker lock(&mutex);
+    if (cache.size() >= 8 && !cache.contains(path)) {
+        auto oldest = cache.begin();
+        for (auto it = cache.begin(); it != cache.end(); ++it)
+            if (it->usedMs < oldest->usedMs)
+                oldest = it;
+        cache.erase(oldest);
+    }
+    cache.insert(path, {modified, now, now, image});
+    return image;
 }
 
 std::shared_ptr<FrameLayers> imageMap(const QImage &image, float lw, float lh)
@@ -1594,48 +1619,66 @@ void apply(QImage &image, const QVector<StyleOp> &ops)
         return;
     image = image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
     const int w = image.width(), h = image.height();
+    // Each op reads the picture as it came in and writes every pixel of a
+    // second one, then the two swap: no full-frame copy per op (a detach of
+    // `image` copied it before), and the spare buffer stays for the next op
+    // and the next frame while nobody else holds it.
+    thread_local QImage spare;
     for (const StyleOp &op : ops) {
         QImage mapImage;
         if (op.map)
             mapImage = Compositor::flatten(*op.map, image.size()).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
-        const QImage source = image;
+        QImage target = std::move(spare);
+        spare = QImage();
+        if (target.size() != image.size() || target.format() != image.format() || !target.isDetached())
+            target = QImage(image.size(), image.format());
+        // Carry what a detached copy would have kept.
+        target.setDevicePixelRatio(image.devicePixelRatio());
+        target.setDotsPerMeterX(image.dotsPerMeterX());
+        target.setDotsPerMeterY(image.dotsPerMeterY());
+        if (target.colorSpace() != image.colorSpace())
+            target.setColorSpace(image.colorSpace());
+        const QImage &source = image;
         const Sampler S(source);
         const Sampler M(mapImage.isNull() ? source : mapImage);
-        uchar *const bits = image.bits(); // detached from `source` here, before the threads
-        const qsizetype stride = image.bytesPerLine();
+        uchar *const bits = target.bits();
+        const qsizetype stride = target.bytesPerLine();
         auto rows = [&](int from, int to) {
             for (int y = from; y < to; ++y) {
                 uchar *out = bits + y * stride;
                 for (int x = 0; x < w; ++x) {
                     const V4 c = runPixel(op, S, mapImage.isNull() ? nullptr : &M, (x + 0.5f) / w, (y + 0.5f) / h);
-                    out[x * 4 + 0] = uchar(std::lround(clamp01(c.r) * 255));
-                    out[x * 4 + 1] = uchar(std::lround(clamp01(c.g) * 255));
-                    out[x * 4 + 2] = uchar(std::lround(clamp01(c.b) * 255));
-                    out[x * 4 + 3] = uchar(std::lround(clamp01(c.a) * 255));
+                    // Rounded by adding a half (lround is a library call per channel).
+                    out[x * 4 + 0] = uchar(int(clamp01(c.r) * 255 + 0.5f));
+                    out[x * 4 + 1] = uchar(int(clamp01(c.g) * 255 + 0.5f));
+                    out[x * 4 + 2] = uchar(int(clamp01(c.b) * 255 + 0.5f));
+                    out[x * 4 + 3] = uchar(int(clamp01(c.a) * 255 + 0.5f));
                 }
             }
         };
-        // Every pixel stands alone, so big pictures go in bands over the cores.
-        const int bands = w * h < 65536 ? 1 : qBound(1, QThread::idealThreadCount(), 16);
-        std::vector<std::thread> threads;
-        for (int i = 1; i < bands; ++i)
-            threads.emplace_back(rows, h * i / bands, h * (i + 1) / bands);
-        rows(0, h / bands);
-        for (std::thread &thread : threads)
-            thread.join();
+        // Every pixel stands alone, so big pictures go in bands over the
+        // cores (the shared pool: new threads per op per frame before).
+        parallelFor(h, w * h < 65536 ? 0 : qint64(w) * h * 8, rows);
         if (op.mask.shape > 0) {
             // Back to the picture as it came in, outside the mask.
             const QImage cover = layerfx::maskCoverage(op.mask, image.size());
-            for (int y = 0; y < h; ++y) {
-                const uchar *c = cover.constScanLine(y);
-                const uchar *in = source.constScanLine(y);
-                uchar *out = image.scanLine(y);
-                for (int x = 0; x < w * 4; ++x) {
-                    const int k = c[x / 4];
-                    out[x] = uchar((out[x] * k + in[x] * (255 - k) + 127) / 255);
+            parallelFor(h, qint64(w) * h, [&](int from, int to) {
+                for (int y = from; y < to; ++y) {
+                    const uchar *c = cover.constScanLine(y);
+                    const uchar *in = source.constScanLine(y);
+                    uchar *out = bits + y * stride;
+                    for (int x = 0; x < w; ++x) {
+                        const int k = c[x];
+                        for (int ch = 0; ch < 4; ++ch)
+                            out[x * 4 + ch] = uchar((out[x * 4 + ch] * k + in[x * 4 + ch] * (255 - k) + 127) / 255);
+                    }
                 }
-            }
+            });
         }
+        // The picture that came in becomes the spare (kept only while it is
+        // not shared: a caller's frame is dropped here, not held).
+        std::swap(image, target);
+        spare = target.isDetached() ? std::move(target) : QImage();
     }
 }
 

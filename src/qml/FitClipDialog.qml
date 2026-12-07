@@ -48,8 +48,20 @@ PDialog {
             model: dialog.options
             Item {
                 required property var modelData
+                required property int index
                 Layout.fillWidth: true
                 implicitHeight: 22
+                // Radio buttons from the keyboard: Tab to them, Up/Down to
+                // move the choice, Enter to fit.
+                activeFocusOnTab: true
+                Accessible.role: Accessible.RadioButton
+                Accessible.name: modelData[1]
+                Accessible.checked: dialog.choice === modelData[0]
+                Accessible.onPressAction: dialog.choice = modelData[0]
+                Keys.onSpacePressed: dialog.choice = modelData[0]
+                Keys.onUpPressed: { const i = Math.max(0, index - 1); dialog.choice = dialog.options[i][0] }
+                Keys.onDownPressed: { const i = Math.min(dialog.options.length - 1, index + 1); dialog.choice = dialog.options[i][0] }
+                Rectangle { anchors.fill: parent; color: "transparent"; border.color: Style.accent; radius: 3; visible: parent.activeFocus }
                 Rectangle {
                     id: dot
                     anchors.verticalCenter: parent.verticalCenter

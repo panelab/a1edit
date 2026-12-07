@@ -7,6 +7,6 @@
  {"eval": "prefs.set('sourceRulers', true); prefs.set('sourceGrid', true); Ui.transitionClipboard.g.addGuide('v', 100, '#36c5f0'); true"},
  {"wait": 200},
  {"check": "Ui.transitionClipboard.g.rulers && Ui.transitionClipboard.g.grid && Ui.transitionClipboard.g.guides.length === 1 && !prefs.programRulers", "note": "Show Rulers, Grid and a guide in the Source, the Program's untouched"},
- {"check": "Ui.transitionClipboard.g.frameW === 640 && Ui.transitionClipboard.g.key.indexOf('guides:source:') === 0", "note": "on the clip's own frame, kept per clip"},
+ {"check": "Ui.transitionClipboard.g.frameW === mediaPool.get(session.sourcePath).mediaWidth && Ui.transitionClipboard.g.frameW === 1920 && Ui.transitionClipboard.g.key.indexOf('guides:source:') === 0", "note": "on the clip's own frame, kept per clip"},
  {"quit": 0}
 ]

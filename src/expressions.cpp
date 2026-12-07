@@ -59,6 +59,9 @@ public:
     struct Entry {
         QJSEngine *engine = nullptr;
         std::atomic<qint64> since{0}; // ms on the steady clock, 0 idle
+        // Held while the watchdog interrupts and while an evaluation starts
+        // or ends, so a late interrupt never lands on the next expression.
+        std::mutex mutex;
     };
     Entry *add(QJSEngine *engine)
     {
@@ -80,13 +83,39 @@ public:
     }
 
 private:
+public:
+    // An evaluation started: the watchdog wakes to watch it.
+    void armed()
+    {
+        m_armed.fetch_add(1, std::memory_order_release);
+        {
+            // Taken and let go so the wake can't fall between the watchdog's
+            // check and its wait.
+            std::lock_guard lock(m_mutex);
+        }
+        m_wake.notify_one();
+    }
+
+private:
     void run()
     {
         for (;;) {
+            {
+                // Asleep while nothing evaluates (it woke every 50 ms for
+                // the life of the process before).
+                std::unique_lock lock(m_mutex);
+                m_wake.wait(lock, [this] {
+                    for (const auto &e : m_entries)
+                        if (e->since.load() > 0)
+                            return true;
+                    return false;
+                });
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             std::lock_guard lock(m_mutex);
             const qint64 t = now();
             for (const auto &e : m_entries) {
+                std::lock_guard entryLock(e->mutex);
                 const qint64 since = e->since.load();
                 if (since > 0 && t - since > kTimeLimitMs)
                     e->engine->setInterrupted(true);
@@ -94,6 +123,8 @@ private:
         }
     }
     std::mutex m_mutex;
+    std::condition_variable m_wake;
+    std::atomic<quint64> m_armed{0};
     std::vector<std::unique_ptr<Entry>> m_entries;
     std::thread m_thread;
 };
@@ -113,6 +144,9 @@ function __layer(id) {
         }
     };
 }
+// Each expression runs in a function of its own: its var and function
+// declarations stay inside it rather than changing later expressions.
+function __run(__source) { return eval(__source) }
 var thisLayer = __layer(-1);
 var thisComp = { layer: function (name) { return __layer(__a1.layerId(String(name))) } };
 function effect(n) { return thisLayer.effect(n) }
@@ -358,17 +392,68 @@ double evaluate(const QString &source, double value, double time, double fps, qu
     Engine &e = engine();
     QJSValue global = e.js->globalObject();
     const double seconds = clipSeconds(t_context.clip, time, fps);
+    // A nested evaluation (thisComp.layer(...).effect(...) of a parameter
+    // with its own expression) runs on this same engine: the outer one's
+    // globals come back afterwards, and only the outermost arms and disarms
+    // the watchdog (a nested one disarmed it for the rest of the outer).
+    static const char *const names[] = {"value", "time", "frame", "fps", "__seed"};
+    const bool outermost = e.watch->since.load() == 0;
+    QJSValue saved[5];
+    if (!outermost)
+        for (int i = 0; i < 5; ++i)
+            saved[i] = global.property(QString::fromLatin1(names[i]));
     global.setProperty("value", value);
     global.setProperty("time", seconds);
     global.setProperty("frame", std::round(seconds * fps));
     global.setProperty("fps", fps);
     global.setProperty("__seed", double(seed));
-    e.watch->since = Watchdog::now();
-    const QJSValue result = e.js->evaluate(source, "expression", 1);
-    e.watch->since = 0;
-    const bool interrupted = e.js->isInterrupted();
-    if (interrupted)
+    if (outermost) {
+        std::lock_guard lock(e.watch->mutex);
         e.js->setInterrupted(false);
+        e.watch->since = Watchdog::now();
+    }
+    if (outermost)
+        Watchdog::instance().armed(); // outside the entry lock (the watchdog takes its own lock first)
+    static thread_local QJSValue run;
+    if (run.isUndefined())
+        run = global.property("__run");
+    // A plain expression (the usual "value + wiggle(2, 10)") is compiled
+    // once into a function returning it; eval() parsed and compiled the
+    // source again on every frame. Scripts with statements (var, if, ;)
+    // keep eval, whose "the last statement is the value" they rely on, and
+    // so do sources that read differently as an expression: a leading {
+    // is a block to eval but an object in parentheses, a leading function
+    // or class a declaration.
+    static thread_local QHash<QString, QJSValue> compiled;
+    auto found = compiled.constFind(source);
+    if (found == compiled.constEnd()) {
+        const QString lead = source.trimmed();
+        QJSValue made(QJSValue::NullValue);
+        if (!lead.startsWith(QLatin1Char('{')) && !lead.startsWith(QLatin1String("function")) && !lead.startsWith(QLatin1String("class"))) {
+            const QJSValue wrapped = e.js->evaluate(QStringLiteral("(function () { return (") + source + QStringLiteral("\n); })"), "expression", 1);
+            if (wrapped.isCallable())
+                made = wrapped;
+        }
+        if (compiled.size() >= 512) // a bound: typed-in drafts each add one
+            compiled.clear();
+        found = compiled.insert(source, made);
+    }
+    // A copy: a nested expression may add to (or clear) the table mid-call.
+    QJSValue function = *found;
+    QJSValue result = function.isCallable() ? function.call()
+                    : run.isCallable()    ? run.call({QJSValue(source)})
+                                          : e.js->evaluate(source, "expression", 1);
+    bool interrupted = false;
+    if (outermost) {
+        std::lock_guard lock(e.watch->mutex);
+        e.watch->since = 0;
+        interrupted = e.js->isInterrupted();
+        e.js->setInterrupted(false);
+    } else {
+        interrupted = e.js->isInterrupted();
+        for (int i = 0; i < 5; ++i)
+            global.setProperty(QString::fromLatin1(names[i]), saved[i]);
+    }
     QString problem;
     if (interrupted) {
         problem = QObject::tr("The expression took too long and was stopped");
@@ -397,22 +482,47 @@ double evaluate(const QString &source, double value, double time, double fps, qu
 double apply(const Effect &effect, const QString &key, const Param *param, double base, double time)
 {
     const QVariantMap &strings = effect.strings;
-    double fps = strings.value(fpsKey()).toDouble();
+    // One pass over the '@' entries (sorted together at the front of the
+    // map's '@' range): this param's loop, wiggle or expression, if any.
+    // Every param of an effect with any '@' string built three key strings
+    // and looked each up before.
+    const QVariant *loop = nullptr, *wiggleEntry = nullptr, *expressionEntry = nullptr;
+    double fps = 0;
+    for (auto it = strings.lowerBound(QStringLiteral("@")); it != strings.end() && it.key().startsWith(QLatin1Char('@')); ++it) {
+        const QString &k = it.key();
+        if (k == QLatin1String("@fps")) {
+            fps = it->toDouble();
+            continue;
+        }
+        if (k.size() <= key.size() + 1 || !k.endsWith(key) || k.at(k.size() - key.size() - 1) != QLatin1Char('.'))
+            continue;
+        const QStringView kind = QStringView(k).mid(1, k.size() - key.size() - 2);
+        if (kind == QLatin1String("loop"))
+            loop = &*it;
+        else if (kind == QLatin1String("wiggle"))
+            wiggleEntry = &*it;
+        else if (kind == QLatin1String("expr"))
+            expressionEntry = &*it;
+    }
+    if (!loop && !wiggleEntry && !expressionEntry)
+        return base;
     if (!(fps > 0))
         fps = 30;
     double v = base;
-    if (param) {
-        if (const int mode = loopMode(strings.value(loopKey(key)).toString()))
+    if (param && loop) {
+        if (const int mode = loopMode(loop->toString()))
             v = loopedValue(*param, time, mode);
     }
-    const quint32 seed = qHash(effect.type + '.' + key);
-    if (const QString wiggle = strings.value(wiggleKey(key)).toString(); !wiggle.isEmpty()) {
+    // Per clip too: two clips wiggling the same property shake each their
+    // own way, not in lockstep.
+    const quint32 seed = qHash(effect.type + '.' + key) ^ (t_context.clip ? quint32(t_context.clip->id) * 2654435761u : 0u);
+    if (const QString wiggle = wiggleEntry ? wiggleEntry->toString() : QString(); !wiggle.isEmpty()) {
         const QStringList parts = wiggle.split(';');
         const double frequency = parts.value(0).toDouble(), amount = parts.value(1).toDouble();
         if (frequency > 0 && amount != 0)
             v += amount * noise(clipSeconds(t_context.clip, time, fps) * frequency, seed);
     }
-    if (const QString source = strings.value(expressionKey(key)).toString(); !source.trimmed().isEmpty()) {
+    if (const QString source = expressionEntry ? expressionEntry->toString() : QString(); !source.trimmed().isEmpty()) {
         if (t_context.depth >= kMaxDepth)
             return v;
         Context saved = t_context;
@@ -449,7 +559,7 @@ QString check(const TimelineState &state, const Clip &clip, const Effect &effect
     t_context.value = base;
     ++t_context.depth;
     QString error;
-    evaluate(source, base, time, fps, qHash(effect.type + '.' + key), &error);
+    evaluate(source, base, time, fps, qHash(effect.type + '.' + key) ^ quint32(clip.id) * 2654435761u, &error);
     t_context = saved;
     return error;
 }

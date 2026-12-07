@@ -99,6 +99,8 @@ private:
     bool m_video = true;
 
     std::atomic<bool> m_stop{false};
+
+    quint64 m_streamSerial = 0; // bumped by stop(): a pending listener restart checks it
     std::thread m_flattener, m_clock;
     std::mutex m_mutex;
     std::condition_variable m_wake;  // the flattener: a frame is waiting

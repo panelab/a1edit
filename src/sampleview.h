@@ -75,6 +75,13 @@ private:
     double m_selFrom = -1, m_selTo = -1;
     QColor m_color{"#9fe2b0"};
     std::unique_ptr<AudioDecoder> m_decoder;
+    // paint() never decodes: a stretch it doesn't have is read on a worker
+    // (with its own decoder) and drawn when it lands.
+    void fetchAsync(qint64 from, qint64 count);
+    bool covers(qint64 from, qint64 count) const { return m_bufferFrom >= 0 && from >= m_bufferFrom && from + count <= m_bufferFrom + m_bufferCount; }
+    quint64 m_source = 0; // bumps when the path, rate or channels change
+    bool m_fetching = false;
+    qint64 m_fetchFrom = -1, m_fetchCount = 0;
     std::vector<float> m_buffer;
     qint64 m_bufferFrom = -1, m_bufferCount = 0;
     std::map<qint64, std::pair<float, float>> m_edits; // NaN: that channel untouched

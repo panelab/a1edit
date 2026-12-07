@@ -12,7 +12,9 @@ Item {
     // The maximized view shows another frame's panels without being in the
     // layout itself.
     property string showSlot: slot
-    readonly property var panels: (Ui.layout.frames || {})[showSlot] || []
+    // The same array while the frame's tabs are the same, so a layout change
+    // elsewhere (a tab switch, a window moved) doesn't rebuild every tab.
+    readonly property var panels: Ui.stable("frame:" + showSlot, (Ui.layout.frames || {})[showSlot] || [])
     readonly property string currentId: { Ui.layout; return Ui.currentOf(showSlot) }
     readonly property string panelId: currentId
     // A floating window's frame: its tabs don't drag (the drag proxy lives
@@ -77,7 +79,7 @@ Item {
     Rectangle {
         visible: frame.split !== null
         objectName: "splitHandle"
-        color: splitDrag.pressed ? Style.accent : splitDrag.containsMouse ? "#3a3a3a" : "transparent"
+        color: splitDrag.pressed ? Style.accent : splitDrag.containsMouse ? Style.splitHover : "transparent"
         x: !frame.split ? 0 : frame.splitAcross ? (frame.split.edge === "left" ? frame.splitExtent - frame.gap : frame.width - frame.splitExtent) : 0
         y: !frame.split ? 0 : frame.splitAcross ? 0 : (frame.split.edge === "top" ? frame.splitExtent - frame.gap : frame.height - frame.splitExtent)
         width: frame.splitAcross ? frame.gap : frame.width
@@ -164,6 +166,7 @@ Item {
             height: tabStrip.height
             spacing: 0
             Repeater {
+                id: tabRepeater
                 model: frame.panels
                 Item {
                     id: tab
@@ -173,6 +176,35 @@ Item {
                     readonly property bool current: modelData === frame.currentId
                     onCurrentChanged: if (current) Qt.callLater(tabStrip.ensureVisible, tab)
                     TextMetrics { id: boldMetrics; font.family: Style.font; font.pixelSize: Style.body; font.weight: Font.DemiBold; text: tabLabel.text }
+                    // Reachable from the keyboard: Tab to it, Left/Right to
+                    // the neighbouring panel, Space or Enter to show it.
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.PageTab
+                    Accessible.name: tabLabel.text
+                    Accessible.selected: tab.current
+                    Accessible.onPressAction: Ui.setCurrent(frame.showSlot, tab.modelData)
+                    function showNeighbour(step) {
+                        const next = frame.panels[tab.index + step]
+                        if (next === undefined)
+                            return
+                        Ui.setCurrent(frame.showSlot, next)
+                        Ui.activePanel = next
+                        const item = tabRepeater.itemAt(tab.index + step)
+                        if (item)
+                            item.forceActiveFocus(Qt.TabFocusReason)
+                    }
+                    Keys.onLeftPressed: showNeighbour(-1)
+                    Keys.onRightPressed: showNeighbour(1)
+                    Keys.onSpacePressed: { Ui.setCurrent(frame.showSlot, tab.modelData); Ui.activePanel = tab.modelData }
+                    Keys.onReturnPressed: { Ui.setCurrent(frame.showSlot, tab.modelData); Ui.activePanel = tab.modelData }
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        visible: tab.activeFocus
+                        color: "transparent"
+                        border.color: Style.accent
+                        radius: Style.radius
+                    }
                     width: Math.ceil(boldMetrics.advanceWidth) + 22
                     height: parent.height
                     Text {
@@ -199,7 +231,6 @@ Item {
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         drag.target: frame.floating ? null : Ui.dragProxy
                         drag.threshold: 10
-                        onPositionChanged: (event) => { if (!pressed) Ui.placeDragProxy(this, event.x, event.y) }
                         onPressed: (event) => {
                             Ui.placeDragProxy(this, event.x, event.y)
                             Ui.setCurrent(frame.showSlot, tab.modelData)

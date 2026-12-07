@@ -19,7 +19,13 @@ ColumnLayout {
     readonly property var look: { timeline.captionStyles; Ui.selectedCaption; return timeline.captionStyleOf(picked ? picked.id : 0) }
     readonly property var families: Ui.fontFamilies()
 
+    // One undo step, the style (and track) it may make first included.
     function edit(key, value) {
+        timeline.beginGesture()
+        editInGesture(key, value)
+        timeline.endGesture()
+    }
+    function editInGesture(key, value) {
         let id = styleId
         if (!id) {
             // The default look: give the active track a style to hold the change.
@@ -104,9 +110,11 @@ ColumnLayout {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: captionStyleUsage.jump()
-                ToolTip.visible: containsMouse
-                ToolTip.text: captionStyleUsage.style ? qsTr("Used by %n caption track(s) and %1 caption(s) of their own. Click to go to the first caption showing it.", "",
-                                                             captionStyleUsage.style.trackUses).arg(captionStyleUsage.style.captionUses) : ""
+                PTip {
+                    visible: parent.containsMouse
+                    text: captionStyleUsage.style ? qsTr("Used by %n caption track(s) and %1 caption(s) of their own. Click to go to the first caption showing it.", "",
+                                                         captionStyleUsage.style.trackUses).arg(captionStyleUsage.style.captionUses) : ""
+                }
             }
         }
         IconButton {
@@ -257,23 +265,46 @@ ColumnLayout {
             objectName: "animateCaptions"
             Layout.columnSpan: 2
             text: qsTr("Animated Captions")
-            ToolTip.visible: hovered
-            ToolTip.text: qsTr("Rebuild this track's captions from the transcript, a few words at a time")
+            PTip { visible: parent.hovered; text: qsTr("Rebuild this track's captions from the transcript, a few words at a time") }
             onClicked: {
                 const animation = root.look.animation && root.look.animation !== "none" ? root.look.animation : "pop"
                 const r = agentBridge.run("captions.animate", { preset: animation, maxWordsPerLine: wordsPerLine.value, lines: linesPer.value })
                 Ui.toast(r.ok ? qsTr("%1 animated captions").arg(r.result.captions) : r.error)
             }
         }
+        // Finding faces under every caption takes a while: it runs as a
+        // background job, the button showing how far it's got (click to stop).
         PButton {
+            id: dodgeButton
             objectName: "dodgeFaces"
             Layout.columnSpan: 2
-            text: qsTr("Move Off Faces")
-            ToolTip.visible: hovered
-            ToolTip.text: qsTr("Move captions that would cover a face to the top or middle")
+            property int job: 0
+            property real progress: 0
+            text: job > 0 ? qsTr("Stop (%1%)").arg(Math.round(progress * 100)) : qsTr("Move Off Faces")
+            PTip { visible: parent.hovered; text: qsTr("Move captions that would cover a face to the top or middle") }
             onClicked: {
-                const r = agentBridge.run("captions.dodgeFaces", {})
-                Ui.toast(r.ok ? qsTr("Moved %1 captions").arg(r.result.moved) : r.error)
+                if (job > 0) {
+                    agentBridge.cancelJob(job)
+                    return
+                }
+                progress = 0
+                job = agentBridge.startJob("dodgeFaces", {})
+            }
+            Timer {
+                interval: 150
+                repeat: true
+                running: dodgeButton.job > 0
+                onTriggered: {
+                    const s = agentBridge.jobStatus(dodgeButton.job)
+                    dodgeButton.progress = s.progress || 0
+                    if (s.state === "running")
+                        return
+                    dodgeButton.job = 0
+                    if (s.state === "done")
+                        Ui.toast(qsTr("Moved %1 captions").arg(s.result.moved))
+                    else if (s.state === "failed")
+                        Ui.toast(s.error)
+                }
             }
         }
     }

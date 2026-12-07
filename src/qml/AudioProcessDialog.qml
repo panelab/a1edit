@@ -232,15 +232,53 @@ PDialog {
             if (dialog.pendingLast && changed > 0)
                 dialog.last = dialog.pendingLast
             dialog.pendingLast = null
+            // A macro runs its steps one after another, each on a worker.
+            if (dialog.macroRun) {
+                const run = dialog.macroRun
+                run.done = Math.max(run.done, changed)
+                if (changed < 0 || run.next >= run.steps.length) {
+                    dialog.macroRun = null
+                    Ui.toast(changed < 0 ? qsTr("Macro %1 cancelled.").arg(run.name)
+                                         : qsTr("Macro %1: %2 step(s) on %3 clip(s).").arg(run.name).arg(run.steps.length).arg(run.clips.length))
+                } else {
+                    dialog.runMacroStep(run)
+                }
+            }
+        }
+        function onAudioAnalyzed(kind, id, result) {
+            if (kind !== dialog.analyzing || id !== dialog.ids[0])
+                return
+            dialog.analyzing = ""
+            dialog.showAnalysis(kind, result)
+        }
+        function onSilencesRemoved(removed) {
+            Ui.toast(qsTr("Removed %1 silence(s).").arg(removed))
+        }
+        function onAudioGenerated(path) {
+            Ui.toast(path !== "" ? qsTr("Generated %1").arg(path.split("/").pop()) : qsTr("Couldn't generate the audio."))
+        }
+    }
+    // The analysis being measured on a worker ("stats", "spectrum",
+    // "contrast"), "" when none; the report says Measuring… meanwhile.
+    property string analyzing: ""
+    property var macroRun: null
+    function runMacroStep(run) {
+        const step = run.steps[run.next++]
+        if (!clipOps.processAudioLater(run.clips, step.op, step.options, folder(), step.name || run.name)) {
+            macroRun = null
+            Ui.toast(qsTr("Wait for %1 to finish.").arg(clipOps.task))
         }
     }
     function repeatLast() {
         const clips = audioClips()
         if (!last || clips.length === 0)
             return 0
-        const done = clipOps.processAudio(clips, last.op, last.options, folder())
-        Ui.toast(done > 0 ? qsTr("%1: %2 clip(s) processed.").arg(last.name).arg(done) : qsTr("%1 changed nothing.").arg(last.name))
-        return done
+        // On a worker; Main says how it went (clipOps.audioProcessed).
+        if (!clipOps.processAudioLater(clips, last.op, last.options, folder(), last.name)) {
+            Ui.toast(qsTr("Wait for %1 to finish.").arg(clipOps.task))
+            return 0
+        }
+        return clips.length
     }
     // Macros (Audacity's): process steps collected here, saved by name in
     // prefs (audioMacros: {name: [{op, name, options}]}) and run in order on
@@ -276,11 +314,14 @@ PDialog {
         clips = clips || audioClips()
         if (steps.length === 0 || clips.length === 0)
             return 0
-        let done = 0
-        for (const step of steps)
-            done = Math.max(done, clipOps.processAudio(clips, step.op, step.options, folder()))
-        Ui.toast(qsTr("Macro %1: %2 step(s) on %3 clip(s).").arg(name).arg(steps.length).arg(clips.length))
-        return done
+        if (macroRun || clipOps.busy) {
+            Ui.toast(qsTr("Wait for %1 to finish.").arg(clipOps.task))
+            return 0
+        }
+        // Each step on a worker, the next started when the last one is in.
+        macroRun = { name: name, steps: steps, clips: clips, next: 0, done: 0 }
+        runMacroStep(macroRun)
+        return clips.length
     }
     // The last Statistics or Contrast reading, for Export CSV.
     property var measured: null
@@ -293,6 +334,30 @@ PDialog {
     }
     function spectrumSize() { return 512 << Number(values.size || 0) }
 
+    function showAnalysis(kind, result) {
+        if (kind === "spectrum") {
+            spectrum = result
+            report = !spectrum || !spectrum.db ? qsTr("No sound to measure.")
+                : qsTr("Peak %1 Hz (%2, %3 cents) at %4 dB").arg(spectrum.peakHz.toFixed(1)).arg(spectrum.note)
+                    .arg((spectrum.cents >= 0 ? "+" : "") + Math.round(spectrum.cents)).arg(spectrum.peakDb.toFixed(1))
+        } else if (kind === "stats") {
+            const s = result
+            measured = s.seconds === undefined ? null : s
+            report = s.seconds === undefined ? qsTr("No sound to measure.")
+                : qsTr("Peak %1 dBFS · True peak %2 dBTP · RMS %3 dB\nIntegrated %4 LUFS · Loudness range %5 LU\nDC offset %6 / %7 · Clipped samples %8 · %9 s")
+                    .arg(s.peakDb.toFixed(2)).arg(s.truePeakDb.toFixed(2)).arg(s.rmsDb.toFixed(2)).arg(s.lufs.toFixed(1)).arg(s.lra.toFixed(1))
+                    .arg(s.dcLeft.toFixed(5)).arg(s.dcRight.toFixed(5)).arg(s.clipped).arg(s.seconds.toFixed(2))
+                  + "\n" + qsTr("Brightness (spectral centroid) %1 Hz · Tempo %2")
+                    .arg(Math.round(s.centroidHz)).arg(s.bpm > 0 ? qsTr("%1 BPM").arg(s.bpm.toFixed(1)) : qsTr("not clear"))
+        } else if (kind === "contrast") {
+            const c = result
+            measured = c.differenceDb === undefined ? null : c
+            report = c.differenceDb === undefined ? qsTr("No sound to measure.")
+                : qsTr("Foreground %1 dB RMS · Background %2 dB RMS (quietest second, at %3 s)\nDifference %4 dB: %5")
+                    .arg(c.foregroundDb.toFixed(1)).arg(c.backgroundDb.toFixed(1)).arg(c.backgroundStart.toFixed(1)).arg(c.differenceDb.toFixed(1))
+                    .arg(c.passes ? qsTr("passes WCAG 2 (20 dB or more)") : qsTr("fails WCAG 2 (needs 20 dB)"))
+        }
+    }
     function audioClips() { return timeline.selection.filter(id => !timeline.clipIsVideo(id) && timeline.clipKind(id) === "media") }
     function openFor(which, preset) {
         mode = which
@@ -307,7 +372,7 @@ PDialog {
         op = preset || (catalog[which][0].op)
         resetValues()
         report = ""
-        levels = op === "clipFix" ? clipOps.levelHistogram(ids) : []
+        refreshLevels()
         open()
     }
     function openForFiles(paths) {
@@ -366,36 +431,20 @@ PDialog {
             pendingLast = entry.op !== "matchEq" ? { op: entry.op, name: entry.name, options: options } : null
             close()
         } else if (mode === "analyze") {
-            if (entry.op === "spectrum") {
-                spectrum = clipOps.audioSpectrum(ids[0], spectrumSize(), Number(values.window || 0))
-                report = !spectrum || !spectrum.db ? qsTr("No sound to measure.")
-                    : qsTr("Peak %1 Hz (%2, %3 cents) at %4 dB").arg(spectrum.peakHz.toFixed(1)).arg(spectrum.note)
-                        .arg((spectrum.cents >= 0 ? "+" : "") + Math.round(spectrum.cents)).arg(spectrum.peakDb.toFixed(1))
-                return
-            }
-            if (entry.op === "stats") {
-                const s = clipOps.audioStats(ids[0])
-                measured = s.seconds === undefined ? null : s
-                report = s.seconds === undefined ? qsTr("No sound to measure.")
-                    : qsTr("Peak %1 dBFS · True peak %2 dBTP · RMS %3 dB\nIntegrated %4 LUFS · Loudness range %5 LU\nDC offset %6 / %7 · Clipped samples %8 · %9 s")
-                        .arg(s.peakDb.toFixed(2)).arg(s.truePeakDb.toFixed(2)).arg(s.rmsDb.toFixed(2)).arg(s.lufs.toFixed(1)).arg(s.lra.toFixed(1))
-                        .arg(s.dcLeft.toFixed(5)).arg(s.dcRight.toFixed(5)).arg(s.clipped).arg(s.seconds.toFixed(2))
-                      + "\n" + qsTr("Brightness (spectral centroid) %1 Hz · Tempo %2")
-                        .arg(Math.round(s.centroidHz)).arg(s.bpm > 0 ? qsTr("%1 BPM").arg(s.bpm.toFixed(1)) : qsTr("not clear"))
-                return
-            }
-            if (entry.op === "contrast") {
-                const c = clipOps.audioContrast(ids[0])
-                measured = c.differenceDb === undefined ? null : c
-                report = c.differenceDb === undefined ? qsTr("No sound to measure.")
-                    : qsTr("Foreground %1 dB RMS · Background %2 dB RMS (quietest second, at %3 s)\nDifference %4 dB: %5")
-                        .arg(c.foregroundDb.toFixed(1)).arg(c.backgroundDb.toFixed(1)).arg(c.backgroundStart.toFixed(1)).arg(c.differenceDb.toFixed(1))
-                        .arg(c.passes ? qsTr("passes WCAG 2 (20 dB or more)") : qsTr("fails WCAG 2 (needs 20 dB)"))
+            if (entry.op === "spectrum" || entry.op === "stats" || entry.op === "contrast") {
+                // Decoded and measured on a worker; showAnalysis when it lands.
+                if (entry.op === "spectrum")
+                    spectrum = null
+                if (clipOps.analyzeAudioLater(entry.op, ids[0], { size: spectrumSize(), window: Number(values.window || 0) })) {
+                    analyzing = entry.op
+                    report = qsTr("Measuring…")
+                }
                 return
             }
             if (entry.op === "silences" && Number(values.action) > 0) {
-                const removed = clipOps.removeSilences(ids, Object.assign({}, values, { ripple: Number(values.action) === 1 }))
-                Ui.toast(qsTr("Removed %1 silence(s).").arg(removed))
+                // On a worker; the toast comes with clipOps.silencesRemoved.
+                if (!clipOps.removeSilencesLater(ids, Object.assign({}, values, { ripple: Number(values.action) === 1 })))
+                    Ui.toast(qsTr("Nothing to search."))
                 close()
                 return
             }
@@ -408,16 +457,26 @@ PDialog {
                 const clips = audioClips()
                 options.source = clips.length > 0 ? clips[0] : -1
             }
-            const path = clipOps.generateAudio(entry.op, options, folder(), Ui.projectBin)
-            if (path !== "")
-                Ui.toast(qsTr("Generated %1").arg(path.split("/").pop()))
+            // Synthesized and written on a worker; clipOps.audioGenerated says so.
+            if (!clipOps.generateAudioLater(entry.op, options, folder(), Ui.projectBin))
+                Ui.toast(qsTr("Couldn't generate the audio."))
             close()
         }
     }
-    onOpChanged: { resetValues(); spectrum = null; measured = null; report = ""; levels = op === "clipFix" ? clipOps.levelHistogram(ids) : [] }
+    onOpChanged: { resetValues(); spectrum = null; measured = null; report = ""; analyzing = ""; refreshLevels() }
     // Clip Fix: the clips' level histogram, for how many samples the threshold catches.
+    // Measuring decodes every clip: opening on Clip Fix asked for it up to
+    // three times (ids, op, open). Now once, just after the dialog draws.
     property var levels: []
-    onIdsChanged: if (op === "clipFix") levels = clipOps.levelHistogram(ids)
+    onIdsChanged: refreshLevels()
+    function refreshLevels() {
+        levels = []
+        if (op === "clipFix")
+            levelTimer.restart()
+        else
+            levelTimer.stop()
+    }
+    Timer { id: levelTimer; interval: 50; onTriggered: if (dialog.op === "clipFix") dialog.levels = clipOps.levelHistogram(dialog.ids) }
     readonly property real caught: {
         if (op !== "clipFix" || levels.length !== 201)
             return -1
@@ -555,7 +614,7 @@ PDialog {
             visible: plot.visible
             text: qsTr("Export…")
             onClicked: win.chooseFile(true, qsTr("Export Spectrum"), "spectrum.txt", qsTr("Text"), ["*.txt"], (path) => {
-                if (!clipOps.exportSpectrum(path, dialog.ids[0], dialog.spectrumSize(), Number(dialog.values.window || 0)))
+                if (!dialog.spectrum || !clipOps.exportSpectrumData(path, dialog.spectrum.db, dialog.spectrum.binHz))
                     Ui.toast(qsTr("Couldn't write %1").arg(path))
             })
         }
@@ -609,6 +668,12 @@ PDialog {
                 text: qsTr("Delete")
                 onClicked: dialog.deleteMacro(dialog.macroNames[macroPick.currentIndex])
             }
+        }
+        Text {
+            visible: dialog.op === "clipFix" && dialog.levels.length === 0
+            text: qsTr("Measuring…")
+            color: Style.textDim
+            font.pixelSize: Style.body
         }
         Text {
             objectName: "clipFixCount"

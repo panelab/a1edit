@@ -1,5 +1,7 @@
 #include "settings.h"
 #include "apppaths.h"
+#include "parallel.h"
+#include "compositor.h"
 
 #include <QCoreApplication>
 
@@ -25,8 +27,12 @@
 #include <QThreadPool>
 #include <QCryptographicHash>
 #include <QSet>
+#include <QMutex>
 #ifdef Q_OS_UNIX
 #include <unistd.h>
+#if defined(Q_OS_MACOS)
+#include <mach/mach.h>
+#endif
 #endif
 #ifdef Q_OS_WIN
 #include <dxgi.h>
@@ -50,9 +56,26 @@ Settings::~Settings()
         save();
 }
 
+// The ~400 defaults are made once per cache folder (they were rebuilt on
+// every save and every defaultValue() call).
+static QVariantMap buildDefaults(const QString &cache);
+
 QVariantMap Settings::defaults()
 {
     const QString cache = apppaths::writable(QStandardPaths::GenericCacheLocation) + "/a1edit";
+    static QMutex mutex;
+    static QString madeFor;
+    static QVariantMap made;
+    QMutexLocker lock(&mutex);
+    if (made.isEmpty() || madeFor != cache) {
+        made = buildDefaults(cache);
+        madeFor = cache;
+    }
+    return made;
+}
+
+static QVariantMap buildDefaults(const QString &cache)
+{
     return {
         // Color setup presets (Color Management > Sequence): [{name, values}].
         {"colorSetupPresets", QVariantList()},
@@ -489,6 +512,11 @@ QVariantMap Settings::defaults()
         {"transcribeModel", ""},
         // Text panel: pauses this long or longer show as […].
         {"transcriptPauseSeconds", 1.0},              // whisper.cpp model file (or Whisper model name); found when empty
+        // Text panel > Find Silences: quieter than this for at least this long.
+        {"transcriptSilenceDb", -45.0},
+        {"transcriptSilenceSeconds", 0.5},
+        // Lumetri Scopes: the scopes shown and their options (ScopesPanel).
+        {"scopesState", QVariantMap()},
         // Media Cache
         {"mediaCacheDatabase", ""},           // empty keeps the index with the cache files
         {"mediaCacheNextToMedia", false},
@@ -539,8 +567,20 @@ void Settings::load()
     const QVariantMap base = defaults();
     QVariantMap saved;
     QFile file(m_file);
-    if (file.open(QIODevice::ReadOnly))
-        saved = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
+    if (file.open(QIODevice::ReadOnly)) {
+        const QByteArray bytes = file.readAll();
+        QJsonParseError parse;
+        const QJsonDocument document = QJsonDocument::fromJson(bytes, &parse);
+        saved = document.object().toVariantMap();
+        // A file that doesn't parse (truncated, a hand edit) is kept beside
+        // it before the next save writes defaults over it.
+        if (parse.error != QJsonParseError::NoError && !bytes.trimmed().isEmpty()) {
+            const QString kept = m_file + ".unreadable";
+            QFile::remove(kept);
+            QFile::copy(m_file, kept);
+            qWarning("Preferences couldn't be read (%s); kept as %s", qPrintable(parse.errorString()), qPrintable(kept));
+        }
+    }
     for (auto it = base.begin(); it != base.end(); ++it) {
         QVariant value = saved.value(it.key(), it.value());
         // A saved value of the wrong kind (hand edits, old versions) loses.
@@ -554,19 +594,40 @@ void Settings::save()
 {
     const QVariantMap base = defaults();
     QJsonObject object;
-    for (const QString &key : keys())
-        if (value(key) != base.value(key))
-            object.insert(key, QJsonValue::fromVariant(value(key)));
+    // What another window saved since this one loaded stays: the file as it
+    // is now, with only the keys changed here written over it.
+    bool merged = false;
+    if (QFile disk(m_file); disk.open(QIODevice::ReadOnly)) {
+        QJsonParseError parse;
+        const QJsonDocument document = QJsonDocument::fromJson(disk.readAll(), &parse);
+        if (parse.error == QJsonParseError::NoError && document.isObject()) {
+            object = document.object();
+            for (const QString &key : std::as_const(m_changedKeys)) {
+                if (value(key) != base.value(key))
+                    object.insert(key, QJsonValue::fromVariant(value(key)));
+                else
+                    object.remove(key);
+            }
+            merged = true;
+        }
+    }
+    if (!merged) {
+        object = {};
+        for (const QString &key : keys())
+            if (value(key) != base.value(key))
+                object.insert(key, QJsonValue::fromVariant(value(key)));
+    }
+    m_changedKeys.clear();
     QDir().mkpath(QFileInfo(m_file).absolutePath());
     QSaveFile file(m_file);
-    if (file.open(QIODevice::WriteOnly)) {
-        file.write(QJsonDocument(object).toJson());
-        file.commit();
-    }
+    // A full disk or read-only config folder is logged, not silently lost.
+    if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(object).toJson()) < 0 || !file.commit())
+        qWarning("Preferences couldn't be saved to %s: %s", qPrintable(m_file), qPrintable(file.errorString()));
 }
 
 QVariant Settings::updateValue(const QString &key, const QVariant &input)
 {
+    m_changedKeys.insert(key);
     m_saveTimer.start();
     QMetaObject::invokeMethod(this, [this, key] {
         emit changed(key);
@@ -587,12 +648,38 @@ void Settings::set(const QString &key, const QVariant &input)
     updateValue(key, v);
 }
 
+void Settings::setMany(const QVariantMap &input)
+{
+    // One insert for all of them (a display preset sets 32 keys; one set()
+    // each re-laid the timeline out 32 times), one save, then the changes.
+    QVariantHash changes;
+    for (auto it = input.begin(); it != input.end(); ++it) {
+        const QVariant v = it.value().metaType() == QMetaType::fromType<QJSValue>() ? it.value().value<QJSValue>().toVariant() : it.value();
+        if (value(it.key()) != v)
+            changes.insert(it.key(), v);
+    }
+    if (changes.isEmpty())
+        return;
+    insert(changes);
+    const QStringList changed = changes.keys();
+    for (const QString &key : changed)
+        m_changedKeys.insert(key);
+    m_saveTimer.start();
+    QMetaObject::invokeMethod(this, [this, changed] {
+        for (const QString &key : changed) {
+            emit this->changed(key);
+            if (key == "mediaCacheLocation")
+                emit cacheDirectoryChanged();
+        }
+    }, Qt::QueuedConnection);
+}
+
 void Settings::resetAll()
 {
     const QVariantMap base = defaults();
-    for (auto it = base.begin(); it != base.end(); ++it)
-        if (it.key() != "recentProjects")
-            set(it.key(), it.value());
+    QVariantMap all = base;
+    all.remove("recentProjects");
+    setMany(all);
 }
 
 void Settings::resetKeys(const QStringList &keyList)
@@ -620,33 +707,103 @@ void Settings::removeRecent(const QString &path)
 
 QString Settings::cacheDirectory() const
 {
-    return value("mediaCacheLocation").toString();
+    return get("mediaCacheLocation").toString();
 }
 
-qint64 Settings::cacheSize() const
+qint64 Settings::folderSize(const QString &directory)
 {
     qint64 total = 0;
-    QDirIterator it(cacheDirectory(), QDir::Files, QDirIterator::Subdirectories);
+    QDirIterator it(directory, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext())
         total += it.nextFileInfo().size();
     return total;
 }
 
+qint64 Settings::cacheSize() const
+{
+    return folderSize(cacheDirectory());
+}
+
+void Settings::measureCacheSize()
+{
+    if (m_measuring)
+        return;
+    m_measuring = true;
+    QPointer<Settings> self(this);
+    const QString directory = cacheDirectory();
+    ioPool()->start([self, directory] {
+        const qint64 bytes = folderSize(directory);
+        QMetaObject::invokeMethod(qApp, [self, bytes] {
+            if (!self)
+                return;
+            self->m_measuring = false;
+            if (self->m_cacheBytes != bytes) {
+                self->m_cacheBytes = bytes;
+                emit self->cacheBytesChanged();
+            }
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Settings::pruneCacheLater()
+{
+    if (m_pruning)
+        return;
+    const QString mode = value("mediaCacheManage").toString();
+    if (mode == "never")
+        return;
+    m_pruning = true;
+    QPointer<Settings> self(this);
+    const QString directory = cacheDirectory();
+    const int days = value("mediaCacheMaxDays").toInt();
+    const double gb = value("mediaCacheMaxGb").toDouble();
+    ioPool()->start([self, directory, mode, days, gb] {
+        const int removed = prune(directory, mode, days, gb);
+        QMetaObject::invokeMethod(qApp, [self, removed] {
+            if (!self)
+                return;
+            self->m_pruning = false;
+            emit self->cachePruned(removed);
+        }, Qt::QueuedConnection);
+    });
+}
+
 bool Settings::clearCache(bool includeProxies)
 {
     // Only A1Edit's own cache folders, never anything else in there.
+    // Each folder renamed aside at once (gone from the cache's point of
+    // view) and deleted on a worker: thousands of files took seconds on the
+    // GUI thread. A folder that can't be renamed is deleted in place.
     bool ok = true;
+    QStringList aside;
     for (const QString &sub : QStringList{"waveforms", "thumbnails", "conformed", "pixelblur"} + (includeProxies ? QStringList{"proxies"} : QStringList{})) {
-        QDir directory(cacheDirectory() + "/" + sub);
-        if (directory.exists())
-            ok &= directory.removeRecursively();
+        const QString folder = cacheDirectory() + "/" + sub;
+        if (!QFileInfo(folder).isDir())
+            continue;
+        const QString gone = folder + QStringLiteral(".deleting-%1").arg(QDateTime::currentMSecsSinceEpoch());
+        if (QDir().rename(folder, gone))
+            aside.append(gone);
+        else
+            ok &= QDir(folder).removeRecursively();
     }
+    if (!aside.isEmpty())
+        ioPool()->start([aside] {
+            for (const QString &folder : aside)
+                QDir(folder).removeRecursively();
+        });
+    // Renderers keep "this proxy/output is there" for a moment: not now.
+    Compositor::flushFrames();
     return ok;
 }
 
 int Settings::pruneCache()
 {
-    const QString mode = value("mediaCacheManage").toString();
+    return prune(cacheDirectory(), value("mediaCacheManage").toString(), value("mediaCacheMaxDays").toInt(),
+                 value("mediaCacheMaxGb").toDouble());
+}
+
+int Settings::prune(const QString &directory, const QString &mode, int maxDays, double maxGb)
+{
     if (mode == "never")
         return 0;
     QFileInfoList files;
@@ -655,15 +812,18 @@ int Settings::pruneCache()
     // half-written one (".partial") is never touched.
     for (const QString &sub : {QStringLiteral("waveforms"), QStringLiteral("thumbnails"), QStringLiteral("conformed"),
                                QStringLiteral("pixelblur")}) {
-        QDirIterator it(cacheDirectory() + "/" + sub, QDir::Files, QDirIterator::Subdirectories);
+        QDirIterator it(directory + "/" + sub, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext())
             if (const QFileInfo file = it.nextFileInfo(); !file.fileName().contains(QLatin1String(".partial")))
                 files.append(file);
     }
+    // Each file's time read once (a QFileInfo caches it), not per comparison.
+    for (QFileInfo &file : files)
+        file.lastModified();
     std::sort(files.begin(), files.end(), [](const QFileInfo &a, const QFileInfo &b) { return a.lastModified() < b.lastModified(); });
     int removed = 0;
     if (mode == "age") {
-        const QDateTime cutoff = QDateTime::currentDateTime().addDays(-qMax(1, value("mediaCacheMaxDays").toInt()));
+        const QDateTime cutoff = QDateTime::currentDateTime().addDays(-qMax(1, maxDays));
         for (const QFileInfo &file : std::as_const(files))
             if (file.lastModified() < cutoff && QFile::remove(file.absoluteFilePath()))
                 ++removed;
@@ -671,8 +831,8 @@ int Settings::pruneCache()
     }
     // Over the size limit: the oldest go first. The limit counts the
     // whole cache folder, proxies and previews too, but only these go.
-    const qint64 limit = qint64(qMax(1.0, value("mediaCacheMaxGb").toDouble()) * 1e9);
-    qint64 total = cacheSize();
+    const qint64 limit = qint64(qMax(1.0, maxGb) * 1e9);
+    qint64 total = folderSize(directory);
     for (const QFileInfo &file : std::as_const(files)) {
         if (total <= limit)
             break;
@@ -684,16 +844,34 @@ int Settings::pruneCache()
     return removed;
 }
 
+void Settings::watchAudioDevices() const
+{
+    // The lists are kept until the system says its devices changed
+    // (Preferences bound them, enumerating CoreAudio/Pulse on every read).
+    if (m_devices)
+        return;
+    m_devices = new QMediaDevices(const_cast<Settings *>(this));
+    connect(m_devices, &QMediaDevices::audioOutputsChanged, this, [this] { m_outputsList.clear(); ++const_cast<Settings *>(this)->m_audioDevicesRevision; emit const_cast<Settings *>(this)->audioDevicesChanged(); });
+    connect(m_devices, &QMediaDevices::audioInputsChanged, this, [this] { m_inputsList.clear(); ++const_cast<Settings *>(this)->m_audioDevicesRevision; emit const_cast<Settings *>(this)->audioDevicesChanged(); });
+}
+
 QVariantList Settings::audioOutputs() const
 {
+    watchAudioDevices();
+    if (!m_outputsList.isEmpty())
+        return m_outputsList;
     QVariantList list{QVariantMap{{"id", ""}, {"name", tr("System Default")}}};
     for (const QAudioDevice &device : QMediaDevices::audioOutputs())
         list.append(QVariantMap{{"id", QString::fromUtf8(device.id())}, {"name", device.description()}});
+    m_outputsList = list;
     return list;
 }
 
 QVariantList Settings::audioInputs() const
 {
+    watchAudioDevices();
+    if (!m_inputsList.isEmpty())
+        return m_inputsList;
     QVariantList list{QVariantMap{{"id", ""}, {"name", tr("System Default")}}};
     for (const QAudioDevice &device : QMediaDevices::audioInputs())
         list.append(QVariantMap{{"id", QString::fromUtf8(device.id())}, {"name", device.description()},
@@ -701,6 +879,7 @@ QVariantList Settings::audioInputs() const
     // System Default: the default device's channels.
     list[0] = QVariantMap{{"id", ""}, {"name", tr("System Default")},
                           {"channels", qMax(1, QMediaDevices::defaultAudioInput().maximumChannelCount())}};
+    m_inputsList = list;
     return list;
 }
 
@@ -736,6 +915,48 @@ QString Settings::audioDeviceClass()
 
 QVariantMap Settings::fileDetails(const QString &path)
 {
+    // Kept two seconds per path: the Metadata panel asks again on every pool
+    // change and Home on every recent row (a stat each, a wait each on a
+    // network or ejected volume).
+    static QHash<QString, QPair<qint64, QVariantMap>> recent;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (const auto it = recent.constFind(path); it != recent.constEnd() && now - it->first < 2000)
+        return it->second;
+    const QVariantMap details = fileDetailsNow(path);
+    if (recent.size() > 256)
+        recent.clear();
+    recent.insert(path, {now, details});
+    return details;
+}
+
+QString Settings::bundledText(const QString &resource)
+{
+    if (!resource.startsWith(QLatin1String(":/")))
+        return {};
+    QFile file(resource);
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+}
+
+void Settings::refreshRecentDetails()
+{
+    const QStringList paths = value("recentProjects").toStringList();
+    const int run = ++m_recentRefresh;
+    QPointer<Settings> self(this);
+    ioPool()->start([self, paths, run] {
+        QVariantMap details;
+        for (const QString &path : paths)
+            details.insert(path, fileDetailsNow(path));
+        QMetaObject::invokeMethod(qApp, [self, details, run] {
+            if (!self || run != self->m_recentRefresh)
+                return; // a newer list is being statted
+            self->m_recentDetails = details;
+            emit self->recentDetailsChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+QVariantMap Settings::fileDetailsNow(const QString &path)
+{
     const QFileInfo info(path);
     if (!info.exists())
         return {};
@@ -755,11 +976,29 @@ QString Settings::labelPresetFolder() const
     return folder;
 }
 
+namespace {
+// labelPresets() as last listed; saving or deleting one forgets it.
+QString g_presetsFolder;
+qint64 g_presetsStamp = -1;
+QStringList g_presets;
+}
+
 QStringList Settings::labelPresets() const
 {
+    // Listed again only when the folder changed (the Labels page binds this).
+    QString &cachedFolder = g_presetsFolder;
+    qint64 &cachedStamp = g_presetsStamp;
+    QStringList &cached = g_presets;
+    const QString folder = labelPresetFolder();
+    const qint64 stamp = QFileInfo(folder).lastModified().toMSecsSinceEpoch();
+    if (folder == cachedFolder && stamp == cachedStamp)
+        return cached;
     QStringList names;
-    for (const QFileInfo &info : QDir(labelPresetFolder()).entryInfoList({"*.json"}, QDir::Files, QDir::Name))
+    for (const QFileInfo &info : QDir(folder).entryInfoList({"*.json"}, QDir::Files, QDir::Name))
         names.append(info.completeBaseName());
+    cachedFolder = folder;
+    cachedStamp = stamp;
+    cached = names;
     return names;
 }
 
@@ -774,6 +1013,7 @@ bool Settings::saveLabelPreset(const QString &name)
         object.insert(key, QJsonValue::fromVariant(value(key)));
     QDir().mkpath(labelPresetFolder());
     QSaveFile file(labelPresetFolder() + "/" + clean + ".json");
+    g_presetsStamp = -1;
     if (!file.open(QIODevice::WriteOnly))
         return false;
     file.write(QJsonDocument(object).toJson());
@@ -782,7 +1022,9 @@ bool Settings::saveLabelPreset(const QString &name)
 
 bool Settings::loadLabelPreset(const QString &pathOrName)
 {
-    const QString path = pathOrName.contains('/') ? pathOrName : labelPresetFolder() + "/" + pathOrName + ".json";
+    // A path (any platform's, "C:\\..." included) or a preset's name.
+    const bool isPath = pathOrName.contains(u'/') || pathOrName.contains(u'\\') || QFileInfo(pathOrName).isAbsolute();
+    const QString path = isPath ? pathOrName : labelPresetFolder() + "/" + pathOrName + ".json";
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return false;
@@ -802,11 +1044,14 @@ bool Settings::fileExists(const QString &path)
 
 bool Settings::deleteLabelPreset(const QString &name)
 {
+    g_presetsStamp = -1;
     return !name.isEmpty() && QFile::remove(labelPresetFolder() + "/" + name + ".json");
 }
 
 double Settings::installedRamGb()
 {
+    // The machine's RAM doesn't change while it runs: read once.
+    static const double total = [] {
 #if defined(Q_OS_LINUX)
     QFile meminfo("/proc/meminfo");
     if (meminfo.open(QIODevice::ReadOnly)) {
@@ -820,7 +1065,9 @@ double Settings::installedRamGb()
     if (pages > 0 && size > 0)
         return double(pages) * double(size) / (1024.0 * 1024.0 * 1024.0);
 #endif
-    return 8;
+    return 8.0;
+    }();
+    return total;
 }
 
 double Settings::usedRamGb()
@@ -832,6 +1079,13 @@ double Settings::usedRamGb()
         if (fields.size() > 1)
             return fields[1].toDouble() * double(sysconf(_SC_PAGE_SIZE)) / (1024.0 * 1024.0 * 1024.0);
     }
+#elif defined(Q_OS_MACOS)
+    // What Activity Monitor calls Memory: the footprint, compressed and
+    // swapped pages included (the memory gate never engaged on macOS).
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, task_info_t(&info), &count) == KERN_SUCCESS)
+        return double(info.phys_footprint) / (1024.0 * 1024.0 * 1024.0);
 #endif
     return 0;
 }
@@ -842,17 +1096,27 @@ double Settings::freeSystemRamGb()
     QFile meminfo("/proc/meminfo");
     if (meminfo.open(QIODevice::ReadOnly)) {
         const QString text = QString::fromLatin1(meminfo.readAll());
-        const QRegularExpressionMatch m = QRegularExpression(R"(MemAvailable:\s+(\d+)\s+kB)").match(text);
+        static const QRegularExpression available(R"(MemAvailable:\s+(\d+)\s+kB)");
+        const QRegularExpressionMatch m = available.match(text);
         if (m.hasMatch())
             return m.captured(1).toDouble() / (1024.0 * 1024.0);
     }
+#elif defined(Q_OS_MACOS)
+    // Free, inactive and purgeable pages: what the system can hand out
+    // without swapping.
+    vm_statistics64_data_t vm{};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    vm_size_t page = 0;
+    if (host_page_size(mach_host_self(), &page) == KERN_SUCCESS
+        && host_statistics64(mach_host_self(), HOST_VM_INFO64, host_info64_t(&vm), &count) == KERN_SUCCESS)
+        return double(quint64(vm.free_count) + vm.inactive_count + vm.purgeable_count) * double(page) / (1024.0 * 1024.0 * 1024.0);
 #endif
     return installedRamGb();
 }
 
 double Settings::availableRamGb() const
 {
-    return qMax(1.0, installedRamGb() - value("memoryReservedGb").toDouble());
+    return qMax(1.0, installedRamGb() - get("memoryReservedGb").toDouble());
 }
 
 QString Settings::findProgram(const QStringList &names)
@@ -876,6 +1140,27 @@ QString Settings::findProgram(const QStringList &names)
 }
 
 qint64 Settings::gpuMemoryMb(const QString &drmRoot, bool askNvidia)
+{
+    // The machine's answer (default arguments) is worked out once and kept:
+    // checkCompatibility() asks first, on the pool, at start, so About's
+    // system summary doesn't run nvidia-smi on the GUI thread.
+    const bool machine = drmRoot == QLatin1String("/sys/class/drm") && askNvidia;
+    static QMutex knownMutex;
+    static qint64 known = -2;
+    if (machine) {
+        QMutexLocker lock(&knownMutex);
+        if (known != -2)
+            return known;
+    }
+    const qint64 found = gpuMemoryMbNow(drmRoot, askNvidia);
+    if (machine) {
+        QMutexLocker lock(&knownMutex);
+        known = found;
+    }
+    return found;
+}
+
+qint64 Settings::gpuMemoryMbNow(const QString &drmRoot, bool askNvidia)
 {
     qint64 best = -1;
 #if defined(Q_OS_LINUX)
@@ -1023,6 +1308,25 @@ bool Settings::openSoundSettings()
 
 int Settings::deleteCacheFiles(bool unusedOnly, const QStringList &keep)
 {
+    return deleteCacheFilesIn(cacheDirectory(), unusedOnly, keep);
+}
+
+bool Settings::deleteCacheFilesLater(bool unusedOnly, const QStringList &keep)
+{
+    QPointer<Settings> self(this);
+    ioPool()->start([self, directory = cacheDirectory(), unusedOnly, keep] {
+        const int count = deleteCacheFilesIn(directory, unusedOnly, keep);
+        QMetaObject::invokeMethod(qApp, [self, count] {
+            if (self)
+                emit self->cacheFilesDeleted(count);
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+int Settings::deleteCacheFilesIn(const QString &directory, bool unusedOnly, const QStringList &keep)
+{
+    const auto cacheDirectory = [&directory] { return directory; };
     if (!unusedOnly) {
         int count = 0;
         for (const QString &sub : {QStringLiteral("waveforms"), QStringLiteral("thumbnails"), QStringLiteral("analysis"), QStringLiteral("conformed")}) {

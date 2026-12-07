@@ -11,6 +11,9 @@
 using namespace Qt::StringLiterals;
 using namespace dsp;
 
+// Filter Curve EQ's drawn curve in dB at `hz`, without its output gain.
+static double filterCurveShapeDb(const ToneCurve &curve, bool linear, double range, double hz);
+
 namespace {
 
 using cplx = std::complex<double>;
@@ -990,7 +993,10 @@ public:
     {
         static const QString keys[] = {u"type"_s, u"mode"_s, u"order"_s, u"ripple"_s, u"attenuation"_s, u"cutoff"_s, u"highCutoff"_s, u"gain"_s};
         double now[8];
-        bool changed = m_count < 0;
+        // The sample rate is part of the design: the same chain run at
+        // another rate kept the old coefficients (every cutoff off).
+        bool changed = m_count < 0 || rate != m_designedRate;
+        m_designedRate = rate;
         for (int i = 0; i < 8; ++i) {
             now[i] = e.param(keys[i], time);
             changed |= now[i] != m_designed[i];
@@ -1029,6 +1035,7 @@ private:
     Biquad m_sections[kMax];
     int m_count = -1;
     double m_designed[8] = {};
+    int m_designedRate = 0;
 };
 
 // ---- FFT Filter ------------------------------------------------------------------------
@@ -1065,7 +1072,8 @@ public:
             m_designedDb[0] = NAN;
         }
         double db[8];
-        bool changed = false;
+        // A new rate moves every bin's frequency: designed again too.
+        bool changed = rate != m_designedRate;
         for (int i = 0; i < 8; ++i) {
             db[i] = e.param(keys[i], time);
             changed |= db[i] != m_designedDb[i];
@@ -1074,6 +1082,7 @@ public:
             for (size_t k = 0; k < m_gains.size(); ++k)
                 m_gains[k] = float(dbToGain(fftCurveDb(db, double(k) * rate / size)));
             std::copy(db, db + 8, m_designedDb);
+            m_designedRate = rate;
         }
         m_stft.process(samples, frames, [this](int, std::complex<float> *bins) {
             for (size_t k = 0; k < m_gains.size(); ++k)
@@ -1087,6 +1096,7 @@ private:
     Stft m_stft;
     std::vector<float> m_gains;
     double m_designedDb[8] = {NAN};
+    int m_designedRate = 0;
 };
 
 // Filter Curve EQ (Audacity's): a curve drawn over 20 Hz-20 kHz (log or
@@ -1100,17 +1110,24 @@ public:
     {
         const int taps = filterCurveTaps(e);
         const QString curve = e.strings.value(u"curve"_s).toString();
-        const double range = e.param(u"range"_s, 0), scale = e.param(u"scale"_s, 0), output = e.param(u"output"_s, time);
-        if (taps != m_taps || rate != m_rate || curve != m_curve || range != m_range || scale != m_scale || output != m_output) {
-            m_fir.design([&](double hz) { return filterCurveDb(e, hz); }, taps, rate);
+        const double range = e.param(u"range"_s, 0), scale = e.param(u"scale"_s, 0);
+        // Only the curve's shape needs a new filter (an FFT the size of the
+        // taps); the curve is parsed once per design, not once per bin.
+        if (taps != m_taps || rate != m_rate || curve != m_curve || range != m_range || scale != m_scale) {
+            const ToneCurve parsed = ToneCurve::parse(curve);
+            const bool linear = scale >= 0.5;
+            m_fir.design([&](double hz) { return filterCurveShapeDb(parsed, linear, range, hz); }, taps, rate);
             m_taps = taps;
             m_rate = rate;
             m_curve = curve;
             m_range = range;
             m_scale = scale;
-            m_output = output;
         }
         m_fir.process(samples, frames);
+        // Output is a plain gain after the filter, so automating it doesn't
+        // redesign the filter several times a second.
+        m_gain.set(dbToGain(e.param(u"output"_s, time)));
+        applyGain(m_gain, samples, frames, rate);
     }
     void reset() override { m_fir.clear(); }
     int latency() const override { return m_fir.latency(); }
@@ -1119,7 +1136,8 @@ private:
     LinearFir m_fir;
     int m_taps = 0, m_rate = 0;
     QString m_curve;
-    double m_range = NAN, m_scale = NAN, m_output = NAN;
+    double m_range = NAN, m_scale = NAN;
+    Smoothed m_gain;
 };
 
 }
@@ -1130,14 +1148,17 @@ int filterCurveTaps(const Effect &e)
     return taps[std::clamp(int(e.param(u"length"_s, 0)), 0, 3)];
 }
 
-double filterCurveDb(const Effect &e, double hz)
+static double filterCurveShapeDb(const ToneCurve &curve, bool linear, double range, double hz)
 {
     // x across: 20 Hz-20 kHz, log or linear; y up: -range..+range dB.
-    const bool linear = e.param(u"scale"_s, 0) >= 0.5;
     const double x = linear ? hz / 20000.0 : std::log(std::max(hz, 1.0) / 20.0) / std::log(1000.0);
-    const double range = std::max(1.0, e.param(u"range"_s, 0));
+    return (curve.atFlat(std::clamp(x, 0.0, 1.0)) - 0.5) * 2 * std::max(1.0, range);
+}
+
+double filterCurveDb(const Effect &e, double hz)
+{
     const ToneCurve curve = ToneCurve::parse(e.strings.value(u"curve"_s).toString());
-    return (curve.atFlat(std::clamp(x, 0.0, 1.0)) - 0.5) * 2 * range + e.param(u"output"_s, 0);
+    return filterCurveShapeDb(curve, e.param(u"scale"_s, 0) >= 0.5, e.param(u"range"_s, 0), hz) + e.param(u"output"_s, 0);
 }
 
 std::unique_ptr<AudioNode> makeEqNode(const QString &type)

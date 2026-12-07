@@ -76,6 +76,10 @@ RowLayout {
         }
         return false
     }
+    // The buttons that toggle (checked() knows them): checkable in the
+    // overflow menu whether on or off.
+    readonly property var toggles: ["loop", "proxy", "safe", "comparison", "multicam", "trimMode", "rulers", "fxMute", "audioMute",
+                                    "colorCompare", "colorSolo", "colorClipMode"]
     function isEnabled(id) {
         switch (id) {
         case "goIn": return host.markIn >= 0
@@ -136,7 +140,7 @@ RowLayout {
                 icon: slot.spacer || !slot.button ? "" : slot.modelData === "play" && transport.host.player.playing ? "pause" : slot.button.icon
                 iconSize: slot.modelData === "play" ? 18 : 17
                 tip: slot.button ? transport.label(slot.button) : ""
-                shortcut: slot.button && slot.button.command ? (keymap.bindings, keymap.shortcutText(slot.button.command)) : ""
+                shortcut: slot.button && slot.button.command ? (keymap.revision, keymap.shortcutText(slot.button.command)) : ""
                 checked: transport.checked(slot.modelData)
                 enabled: transport.isEnabled(slot.modelData)
                 onClicked: if (slot.button) transport.trigger(slot.button)
@@ -162,8 +166,8 @@ RowLayout {
                 delegate: PMenuItem {
                     readonly property var button: transport.find(modelData)
                     text: transport.label(button)
-                    shortcut: button.command ? (keymap.bindings, keymap.shortcutText(button.command)) : ""
-                    checkable: transport.checked(modelData)
+                    shortcut: button.command ? (keymap.revision, keymap.shortcutText(button.command)) : ""
+                    checkable: transport.toggles.includes(modelData)
                     checked: transport.checked(modelData)
                     enabled: transport.isEnabled(modelData)
                     onTriggered: transport.trigger(button)

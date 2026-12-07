@@ -9,13 +9,17 @@ IconButton {
     width: 24
     height: 22
     Canvas {
+        id: glyph
         anchors.centerIn: parent
         width: 14
         height: 14
+        // The theme's ink (and the hover ink), so the light theme shows it.
+        property color ink: alignButton.ink
+        onInkChanged: requestPaint()
         onPaint: {
             const ctx = getContext("2d")
             ctx.reset()
-            ctx.fillStyle = alignButton.enabled ? "#d0d0d0" : "#666"
+            ctx.fillStyle = ink
             const h = alignButton.how
             const horizontal = ["left", "hcenter", "right", "distributeH"].includes(h)
             if (h.startsWith("distribute")) {

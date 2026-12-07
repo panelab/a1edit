@@ -12,11 +12,11 @@ PDialog {
     width: 460
     property alias outputPath: pathField.text
     property alias presetIndex: presetBox.currentIndex
-    readonly property var presets: exportDialog.allPresets
+    readonly property var presets: exportDialog ? exportDialog.allPresets : []
     readonly property var preset: presets[Math.max(0, Math.min(presetIndex, presets.length - 1))]
 
     function openNow() {
-        const fromTemplate = exportDialog.templatePreset()
+        const fromTemplate = win.exportDlg().templatePreset()
         presetIndex = fromTemplate ? Math.max(0, presets.findIndex(p => p.name === fromTemplate.name)) : 0
         const folder = StandardPaths.writableLocation(StandardPaths.MoviesLocation).toString().replace(/^file:\/\//, "")
         outputPath = decodeURIComponent(folder) + "/" + timeline.activeName + "." + exporter.extensionFor(preset.presetId)
@@ -27,14 +27,19 @@ PDialog {
             outputPath = paths[0]
     }
     function settingsFor(p) {
-        const s = Object.assign(exportDialog.sequenceDefaults(), p.settings || {})
+        const s = Object.assign(win.exportDlg().sequenceDefaults(), p.settings || {})
         if (s.captions === "keep" && timeline.captions.length > 0)
             s.captions = timeline.showCaptions ? "burn" : "none"
         return s
     }
-    function start() {
+    // An existing file asks first: the suggested name is the same every time.
+    function start(replace) {
         if (outputPath.trim() === "" || exporter.running)
             return false
+        if (!replace && prefs.fileExists(outputPath)) {
+            confirm.ask(qsTr("Replace the existing file?"), outputPath, qsTr("Replace"), () => dialog.start(true))
+            return true
+        }
         exporter.start(outputPath, preset.presetId, false, settingsFor(preset))
         Ui.toast(qsTr("Exporting %1").arg(outputPath.split("/").pop()))
         close()

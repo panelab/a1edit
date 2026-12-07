@@ -29,7 +29,7 @@ const Param *findParam(const Clip *clip, int index, const QString &key)
 }
 }
 
-QVariantMap Timeline::paramGraph(int id, int index, const QString &key, int samples) const
+QVariantMap Timeline::paramGraph(int id, int index, const QString &key, int samples, double from, double length) const
 {
     const Clip *clip = m_state.find(id);
     const Param *param = findParam(clip, index, key);
@@ -38,10 +38,22 @@ QVariantMap Timeline::paramGraph(int id, int index, const QString &key, int samp
     const double rate = keyRate(*clip);
     const double fps = m_state.fps();
     samples = std::clamp(samples, 2, 2000);
-    QVariantList frames, values, velocities;
+    // Plain lists of doubles: they reach the script as arrays without a
+    // QVariant boxed per sample (up to 2,000 x 3 per drag step).
+    QList<double> frames, values, velocities;
+    frames.reserve(samples);
+    values.reserve(samples);
+    velocities.reserve(samples);
     double lo = std::numeric_limits<double>::max(), hi = -lo, vlo = 0, vhi = 0;
+    // The span drawn: the whole clip, or the zoomed view within it (a curve
+    // sampled over the whole clip lost its detail zoomed in).
+    double first = double(clip->start), last = double(clip->start + std::max<qint64>(0, clip->duration - 1));
+    if (length > 0) {
+        first = std::clamp(from, first, last);
+        last = std::clamp(from + length - 1, first, last);
+    }
     for (int i = 0; i < samples; ++i) {
-        const double frame = clip->start + double(i) / (samples - 1) * std::max<qint64>(0, clip->duration - 1);
+        const double frame = first + double(i) / (samples - 1) * (last - first);
         const double t = clip->sourceAt(frame);
         const double v = param->at(t), velocity = param->velocityAt(t) * rate * fps;
         frames.append(frame);
@@ -65,7 +77,7 @@ QVariantMap Timeline::paramGraph(int id, int index, const QString &key, int samp
         lo = std::min(lo, k.value);
         hi = std::max(hi, k.value);
     }
-    return {{"frames", frames}, {"values", values}, {"velocities", velocities}, {"keys", keys},
+    return {{"frames", QVariant::fromValue(frames)}, {"values", QVariant::fromValue(values)}, {"velocities", QVariant::fromValue(velocities)}, {"keys", keys},
             {"min", lo}, {"max", hi}, {"vmin", vlo}, {"vmax", vhi}, {"rate", rate}};
 }
 
@@ -345,6 +357,24 @@ QVariantMap Timeline::bandCurve(int id, int samples) const
     const Clip *clip = m_state.find(id);
     if (!clip)
         return {};
+    // Kept per clip while the clip (and what the band shows of it) is the
+    // same: a redraw of a keyed clip sampled its curve up to 1,024 times.
+    // Clips compare cheaply when unchanged (their effect lists are shared).
+    // The track's Show Clip Keyframes choice decides what the band shows.
+    const QString trackMode = m_state.validTrack(clip->track) ? m_state.tracks.at(clip->track).keyframes : QString();
+    auto memo = m_bandMemo.find(id);
+    if (memo != m_bandMemo.end() && memo->samples == samples && memo->trackMode == trackMode && memo->clip == *clip)
+        return memo->curve;
+    const QVariantMap curve = bandCurveNow(*clip, samples);
+    if (m_bandMemo.size() > 512)
+        m_bandMemo.clear();
+    m_bandMemo.insert(id, {*clip, samples, trackMode, curve});
+    return curve;
+}
+
+QVariantMap Timeline::bandCurveNow(const Clip &clipRef, int samples) const
+{
+    const Clip *clip = &clipRef;
     const BandTarget target = bandTarget(*clip);
     const Param *found = findParam(clip, bandEffect(*clip, target), target.key);
     if (!found)

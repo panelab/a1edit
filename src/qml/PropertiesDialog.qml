@@ -10,7 +10,14 @@ PDialog {
     width: 520
     property var rows: []
     function openFor(path) {
-        const probe = mediaPool.probe(path)
+        // The pool already read this file: use that, and open the file
+        // again (on this thread) only for media it doesn't hold.
+        const known = mediaPool.get(path)
+        const probe = known.path && !known.offline ? Object.assign({}, known, {
+            videoCodec: String(known.codec || "").split(" / ")[0],
+            audioCodec: known.hasVideo ? String(known.codec || "").split(" / ")[1] || "" : String(known.codec || ""),
+            sampleRate: Number((String(known.audioInfo || "").match(/^(\d+) Hz/) || [0, 0])[1])
+        }) : mediaPool.probe(path)
         const file = prefs.fileDetails(path)
         const list = []
         list.push([qsTr("File Path"), path])
@@ -46,18 +53,24 @@ PDialog {
         columnSpacing: 14
         Repeater {
             model: dialog.rows.length * 2
-            Text {
+            // The values can be selected and copied (the path, mostly, is why
+            // Properties gets opened).
+            TextEdit {
                 required property int index
                 readonly property var row: dialog.rows[Math.floor(index / 2)]
                 readonly property bool label: index % 2 === 0
                 text: row ? row[label ? 0 : 1] : ""
                 color: label ? Style.textDim : Style.text
                 font.pixelSize: Style.body
-                renderType: Text.NativeRendering
+                readOnly: true
+                selectByMouse: !label
+                selectionColor: Style.selection
+                selectedTextColor: Style.text
+                textFormat: TextEdit.PlainText
                 horizontalAlignment: label ? Text.AlignRight : Text.AlignLeft
                 Layout.alignment: label ? Qt.AlignRight | Qt.AlignTop : Qt.AlignLeft | Qt.AlignTop
                 Layout.fillWidth: !label
-                wrapMode: label ? Text.NoWrap : Text.WrapAnywhere
+                wrapMode: label ? TextEdit.NoWrap : TextEdit.WrapAnywhere
             }
         }
     }

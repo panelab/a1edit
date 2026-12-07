@@ -11,6 +11,8 @@
 #include "sequencesettings.h"
 
 #include <QHash>
+#include <QMutex>
+#include <memory>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
@@ -31,6 +33,10 @@ struct Send {
 };
 
 struct Track {
+    // Stays with the track as others are added or removed around it (the
+    // mixer's hidden strips are keyed by it; display names shift). 0 until
+    // TimelineState::assignTrackIds gives it one.
+    int uid = 0;
     bool video = true;
     bool hidden = false; // video: output off
     bool muted = false;  // audio
@@ -399,10 +405,14 @@ struct TimelineState {
     // track, so rendering needs nothing else to draw it.
     TimelineState styled() const;
     // The style a caption burns in with: its own, its track's, or the default.
-    CaptionStyle captionStyleFor(const Caption &caption) const;
+    // A reference into captionStyles (or a static default): no copy of the
+    // strings and keyword lists per caption per frame. Valid while the
+    // state's styles don't change.
+    const CaptionStyle &captionStyleFor(const Caption &caption) const;
     const CaptionStyle *findCaptionStyle(int id) const;
     void ensureCaptionTrack();
     int addCaption(qint64 start, qint64 duration, const QString &text);
+    void placeCaption(int id, qint64 start, qint64 duration, const QString &text);
     bool setCaption(int id, qint64 start, qint64 duration, const QString &text);
     bool removeCaption(int id);
     const Caption *captionAt(qint64 frame) const;
@@ -496,6 +506,9 @@ struct TimelineState {
     Clip *find(int id);
     const Clip *find(int id) const;
     QList<int> withLinked(const QList<int> &ids) const;
+    // A find() to call `lookups` times: indexes the clips first when that's
+    // many (it points into `clips`, so only until they change).
+    std::function<const Clip *(int)> finder(qsizetype lookups) const;
     QVector<int> clipsOnTrack(int track) const;
     const Clip *clipAt(int track, qint64 frame) const;
     const Clip *adjacentBefore(const Clip &clip) const;
@@ -520,7 +533,12 @@ struct TimelineState {
     void openGap(qint64 at, qint64 length, const QSet<int> &receivers = {});
     // Markers from `from` on move by `delta` (Ripple Sequence Markers);
     // a removal (delta < 0) drops those in the removed span.
-    void rippleMarkers(qint64 from, qint64 delta);
+    void rippleMarkers(qint64 from, qint64 delta); // and rippleTime()
+    void rippleTime(qint64 from, qint64 delta);
+    // A clip now cut from another file whose frame 0 lies `delta` source frames
+    // later (in -= delta): its keys, clip markers and frame hold, kept in the
+    // old file's frames, move with it so they stay on the same pictures.
+    static void moveSourceTime(Clip &clip, double delta);
     // A cut whose two sides play on from each other: same media, speed
     // and direction, source time continuing and no transition between.
     bool isThroughEdit(const Clip &left, const Clip &right) const;
@@ -548,6 +566,12 @@ struct TimelineState {
     // Adjustment Layer ("adjustment").
     QList<int> placeSynthetic(const QString &kind, qint64 at, int videoTrack, int audioTrack, qint64 length,
                               const QVariantMap &item = {});
+    // How far `id` can slide: [*low, *high]; false when it can't at all.
+    bool slideLimits(int id, qint64 *low, qint64 *high) const;
+    // How far a roll of `id`'s head (or tail) can go, from both clips' media
+    // handles and lengths (every linked pair's); false when there's nothing
+    // to roll against.
+    bool rollLimits(int id, bool head, qint64 *low, qint64 *high) const;
     bool slide(int id, qint64 delta);
     bool rateStretch(int id, bool head, qint64 delta);
     bool setLevel(const QList<int> &ids, double db, bool relative);
@@ -579,6 +603,8 @@ struct TimelineState {
     int markerAt(qint64 frame) const;
     // Gives every sequence marker without an id (or with a duplicate) a new one.
     void assignMarkerIds();
+    // Gives every track without a uid (or with a repeated one) a new one.
+    void assignTrackIds();
     // Re-times roving keys (effects::applyRove) in the clips whose effects
     // differ from `before`'s: an edit elsewhere costs a pointer compare a clip.
     void applyRove(const TimelineState &before);
@@ -602,6 +628,10 @@ struct TimelineState {
     // Navigation and snapping
     qint64 snap(qint64 frame, qint64 threshold, const QSet<int> &exclude, qint64 playhead, bool *snapped = nullptr) const;
     qint64 nextEdit(qint64 frame) const;
+    // The cut on `track` nearest `frame`, with the clips ending and starting
+    // there (the last such in clip order, as a scan finds); false when the
+    // track is empty.
+    bool nearestTrackEdge(int track, qint64 frame, qint64 *edge, int *outgoing, int *incoming) const;
     qint64 previousEdit(qint64 frame) const;
 
     // Files
@@ -610,6 +640,67 @@ struct TimelineState {
     void sanitize();
 
     bool operator==(const TimelineState &) const = default;
+
+private:
+    // id -> row for find() on a state being edited (GUI thread): edits look
+    // clips up by id many times over, and a scan per lookup made a drag of
+    // a large selection O(selected x clips). Keyed on the clip array it was
+    // built for and checked on every hit, so any change to `clips` (which is
+    // edited directly everywhere) can only make it miss, never lie. Not part
+    // of the state: it never compares unequal.
+    struct RowIndex {
+        const Clip *data = nullptr;
+        qsizetype size = -1;
+        QHash<int, int> rows;
+        int scans = 0; // lookups by scan since the array last changed
+        bool operator==(const RowIndex &) const { return true; }
+        // Copies start empty: states kept for undo mustn't each hold one.
+        RowIndex() = default;
+        RowIndex(const RowIndex &) {}
+        RowIndex &operator=(const RowIndex &other)
+        {
+            if (this != &other) {
+                data = nullptr;
+                size = -1;
+                rows.clear();
+                scans = 0;
+            }
+            return *this;
+        }
+    };
+    RowIndex m_rowIndex;
+    int rowOf(int id);
+
+    // Where clips are, for the lookups that scanned every clip on every
+    // call (clipAt per frame and hover, adjacentBefore/After per drag step,
+    // snap per mouse move, nextEdit per key repeat). Built once the same
+    // clip array has been scanned a few times; it holds a shared copy of the
+    // array, so any write to `clips` detaches from it and the index is known
+    // stale (never wrong). Copies of the state start without one; a mutex,
+    // as render threads share states.
+    struct SpanIndex {
+        struct Span { qint64 start, end; int row; };
+        QVector<Clip> clips;                 // the array it describes (shared)
+        QHash<int, QVector<Span>> byStart;   // per track, sorted by start
+        QHash<int, QVector<Span>> byEnd;     // per track, sorted by end
+        QHash<int, qint64> longest;          // per track
+        QVector<qint64> edges;               // every start and end, sorted, unique
+        QVector<std::pair<qint64, int>> edgeRows; // every edge with its row, sorted
+    };
+    struct SpanCache {
+        mutable QMutex mutex;
+        mutable std::shared_ptr<const SpanIndex> index;
+        mutable const Clip *seenData = nullptr;
+        mutable qsizetype seenSize = -1;
+        mutable int scans = 0;
+        bool operator==(const SpanCache &) const { return true; }
+        SpanCache() = default;
+        SpanCache(const SpanCache &) {}
+        SpanCache &operator=(const SpanCache &) { QMutexLocker lock(&mutex); index.reset(); seenData = nullptr; seenSize = -1; scans = 0; return *this; }
+    };
+    SpanCache m_spans;
+    // The index when it's current (null: scan instead).
+    std::shared_ptr<const SpanIndex> spans() const;
 };
 
 // Clips that sit inside other sequences need those sequences to render; the

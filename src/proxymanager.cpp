@@ -1,4 +1,8 @@
 #include "proxymanager.h"
+#include <memory>
+#include <functional>
+#include <QTimer>
+#include <QPointer>
 #include "ffmpeg.h"
 
 #include "compositor.h"
@@ -34,14 +38,22 @@ ProxyManager::ProxyManager(QObject *parent)
             us = it.next().captured(1).toLongLong();
         if (us >= 0 && m_durationUs > 0) {
             m_progress = qBound(0.0, double(us) / m_durationUs, 1.0);
-            emit changed();
+            emit progressChanged();
         }
     });
 }
 
 ProxyManager::~ProxyManager()
 {
-    cancelAll();
+    // At quit: nothing to report to, so a short wait for the kill only.
+    m_process.disconnect(this);
+    m_queue.clear();
+    if (busy()) {
+        m_process.kill();
+        m_process.waitForFinished(300);
+    }
+    if (!m_partial.isEmpty())
+        QFile::remove(m_partial);
 }
 
 QString ProxyManager::status(const QString &path) const
@@ -50,13 +62,28 @@ QString ProxyManager::status(const QString &path) const
         return QStringLiteral("encoding");
     if (m_queue.contains(path))
         return QStringLiteral("queued");
-    return QFileInfo::exists(Compositor::proxyPathFor(path)) ? QStringLiteral("ready") : QStringLiteral("none");
+    return cachedProxyFile(path).isEmpty() ? QStringLiteral("none") : QStringLiteral("ready");
 }
 
 QString ProxyManager::proxyFile(const QString &path) const
 {
+    return cachedProxyFile(path);
+}
+
+QString ProxyManager::cachedProxyFile(const QString &path) const
+{
+    // Looked up once per change of the proxies (revision): a proxy finishing,
+    // attached or removed bumps it.
+    if (m_proxyFilesRevision != m_revision) {
+        m_proxyFiles.clear();
+        m_proxyFilesRevision = m_revision;
+    }
+    if (const auto it = m_proxyFiles.constFind(path); it != m_proxyFiles.constEnd())
+        return *it;
     const QString file = Compositor::proxyPathFor(path);
-    return QFileInfo::exists(file) ? file : QString();
+    const QString found = QFileInfo::exists(file) ? file : QString();
+    m_proxyFiles.insert(path, found);
+    return found;
 }
 
 void ProxyManager::create(const QStringList &paths)
@@ -76,9 +103,12 @@ void ProxyManager::create(const QStringList &paths)
 void ProxyManager::cancelAll()
 {
     m_queue.clear();
+    // Killed without waiting (as Ingest::cancelAll): finished() sees the
+    // crash exit, removes the partial file once ffmpeg has let go of it and,
+    // with the queue empty, ends the run.
     if (busy()) {
         m_process.kill();
-        m_process.waitForFinished(3000);
+        return;
     }
     if (!m_partial.isEmpty())
         QFile::remove(m_partial);
@@ -146,7 +176,14 @@ bool ProxyManager::attach(const QString &path, const QString &proxyFile)
     QDir().mkpath(QFileInfo(target).absolutePath());
     QFile::remove(target);
     // A link keeps the proxy where it is; a copy where links aren't possible.
-    if (!QFile::link(proxyFile, target) && !QFile::copy(proxyFile, target)) {
+    // On Windows QFile::link makes a .lnk shortcut, which ffmpeg can't open:
+    // always a copy there.
+#if defined(Q_OS_WIN)
+    const bool linked = false;
+#else
+    const bool linked = QFile::link(proxyFile, target);
+#endif
+    if (!linked && !QFile::copy(proxyFile, target)) {
         emit message(tr("Couldn't attach %1.").arg(QFileInfo(proxyFile).fileName()));
         return false;
     }
@@ -160,9 +197,38 @@ void ProxyManager::finished(int code, QProcess::ExitStatus status)
 {
     const QString target = Compositor::proxyPathFor(m_current);
     if (code == 0 && status == QProcess::NormalExit && !m_current.isEmpty()) {
-        QFile::remove(target);
-        if (!QFile::rename(m_partial, target))
-            emit message(tr("Couldn't move the proxy for %1 into the cache.").arg(QFileInfo(m_current).fileName()));
+        // A monitor may still have the old proxy open (Windows won't remove
+        // an open file): decoders are told it changed, so they let go on
+        // their next frame, and the swap is tried again for a while rather
+        // than leaving the new proxy as .partial for good.
+        Compositor::fileChanged(target);
+        auto swap = [](const QString &partial, const QString &target) {
+            QFile::remove(target);
+            return QFile::rename(partial, target);
+        };
+        if (swap(m_partial, target)) {
+            Compositor::fileChanged(target);
+        } else {
+            QPointer<ProxyManager> self(this);
+            auto retry = std::make_shared<std::function<void(int)>>();
+            // The timers hold it; the function itself only a weak reference.
+            *retry = [self, weak = std::weak_ptr<std::function<void(int)>>(retry), swap, partial = m_partial, target, name = QFileInfo(m_current).fileName()](int left) {
+                if (!self)
+                    return;
+                if (swap(partial, target)) {
+                    Compositor::fileChanged(target);
+                    ++self->m_revision;
+                    emit self->changed();
+                } else if (left <= 0) {
+                    emit self->message(tr("Couldn't move the proxy for %1 into the cache.").arg(name));
+                } else {
+                    Compositor::fileChanged(target);
+                    if (auto again = weak.lock())
+                        QTimer::singleShot(1000, self, [again, left] { (*again)(left - 1); });
+                }
+            };
+            QTimer::singleShot(1000, this, [retry] { (*retry)(30); });
+        }
     } else if (!m_current.isEmpty()) {
         QFile::remove(m_partial);
         if (status == QProcess::NormalExit)

@@ -47,7 +47,7 @@ Item {
                     Layout.fillWidth: true
                     height: 4
                     radius: 2
-                    color: "#3a3a3a"
+                    color: Style.line
                     Rectangle {
                         width: modelData.progress >= 0 ? parent.width * modelData.progress : parent.width * 0.3
                         height: parent.height

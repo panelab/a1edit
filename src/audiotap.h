@@ -6,6 +6,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <array>
+#include <span>
 #include <atomic>
 #include <vector>
 
@@ -81,7 +82,7 @@ signals:
 private:
     // 0 the tapped track after its effects, 1 before, 2 the master mix.
     // (Call with the mutex held.)
-    const std::vector<float> &kept(int which) const;
+    std::span<const float> kept(int which) const;
     QVariantList spectrumOf(int which, int bands) const;
     QVariantList levelsOf(int which) const;
     double correlationOf(int which) const;
@@ -95,6 +96,16 @@ private:
     std::vector<float> m_mix;
     size_t m_mixPos = 0, m_mixFill = 0; // in frames
     mutable std::vector<float> m_mixOrdered;
+    // Bumped by each push (the tapped track) and pushMix (the mix), so
+    // readers can tell a block they've already measured.
+    quint64 m_tapSerial = 0, m_mixSerial = 0;
+    mutable quint64 m_mixOrderedSerial = ~quint64(0);
+    struct SpectrumCache {
+        quint64 serial = 0;
+        int bands = 0;
+        QVariantList values;
+    };
+    mutable SpectrumCache m_spectra[3];
     QImage m_gram; // a ring of columns; m_gramNext is the oldest
     int m_gramNext = 0, m_gramColumns = 0;
     std::atomic<int> m_rate{48000}; // the mix rate the kept samples run at

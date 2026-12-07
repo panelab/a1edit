@@ -7,6 +7,7 @@
 #include "timelinestate.h"
 
 #include <QObject>
+#include <vector>
 #include <QVariant>
 #include <atomic>
 #include <functional>
@@ -64,6 +65,10 @@ public:
     // then lined up by sound. Measuring runs on a worker (busy meanwhile);
     // returns how many clips are being measured, the edit lands after.
     Q_INVOKABLE int correctDrift(const QVariantList &ids);
+    // Synchronize with the sound measured on a worker (busy, progress and
+    // Cancel meanwhile); synchronized(ok) once the edit is in. Other modes
+    // run at once and say so the same way. False while busy.
+    Q_INVOKABLE bool synchronizeLater(const QVariantList &ids, const QString &mode, const QVariantMap &timecodes = {});
 
     // Clip > Merge Clips: a video file and the sound recorded apart from it
     // in a new sequence (the merged clip), lined up by In points ("in"),
@@ -301,7 +306,27 @@ public:
     // edit) and every one after it, going back to the state before.
     Q_INVOKABLE bool deleteHistory(int index);
 
+    // The analyses above on a worker, for dialogs that shouldn't freeze
+    // while a long clip decodes: `kind` is "stats", "spectrum" (options
+    // size, window) or "contrast"; audioAnalyzed(kind, id, result) when done.
+    Q_INVOKABLE bool analyzeAudioLater(const QString &kind, int id, const QVariantMap &options = {});
+    // Writes numbers the dialog already has (exportSpectrum decoded again).
+    Q_INVOKABLE bool exportSpectrumData(const QString &path, const QVariantList &db, double binHz);
+    // Auto EQ for Speech, Remove Silences, Generate and Mix and Render with
+    // their decoding, synthesis and mixing on a worker; the edit (or the
+    // import) lands on the GUI thread, then the signal below says so.
+    Q_INVOKABLE bool autoEqSpeechLater(const QVariantList &ids);
+    Q_INVOKABLE bool removeSilencesLater(const QVariantList &ids, const QVariantMap &options);
+    Q_INVOKABLE bool generateAudioLater(const QString &kind, const QVariantMap &options, const QString &folder, int bin);
+    Q_INVOKABLE bool mixAndRenderLater(const QVariantList &ids, const QString &folder);
+
 signals:
+    void audioAnalyzed(const QString &kind, int id, const QVariantMap &result);
+    void synchronized(bool ok);
+    void autoEqDone(int changed);
+    void silencesRemoved(int removed);
+    void audioGenerated(const QString &path);
+    void mixRendered(int clipId);
     void busyChanged();
     void message(const QString &text);
     void finished(const QString &task);
@@ -313,6 +338,9 @@ signals:
     void progressChanged();
 
 private:
+    int liftSilences(const QVector<QPair<qint64, qint64>> &spans, bool ripple);
+    static std::vector<float> synthesize(const TimelineState &state, const QString &kind, const QVariantMap &options);
+    static QString generatedName(const QString &kind);
     struct Job {
         QString program;
         QStringList arguments;
@@ -323,6 +351,7 @@ private:
     int addAudioMarkers(const QVector<struct Marker> &found);
     int applyProcessed(const QString &op, struct ProcessedBatch batch);
     void enqueue(const QString &task, const Job &job);
+    bool synchronizeWith(const QVariantList &ids, const QString &mode, const QVariantMap &timecodes, const QHash<int, int> *lags);
     void runNext();
     void finishJob(bool ok);
 
@@ -353,4 +382,5 @@ private:
     std::shared_ptr<std::atomic_bool> m_cancel;
     QVariantMap m_lastLoudness;
     QHash<QString, QVariantMap> m_loudness; // by clipLoudness's key; {} while measuring
+    QHash<QString, std::vector<qint64>> m_histograms; // levelHistogram's counts per clip
 };

@@ -34,7 +34,19 @@ Item {
     // Marker lines and caption blocks, keyed the same way: one marker or
     // caption edit touches its own item only.
     KeyedListModel { id: markerLineModel; keyProperty: "frame"; values: timeline.markers }
-    KeyedListModel { id: captionBlockModel; keyProperty: "id"; values: timeline.captions }
+    // Only the caption blocks in view (with the clips' cull margin, moved in
+    // 256 px steps): a transcript's caption track is thousands of blocks,
+    // each re-placed on every zoom step. Nothing while the track is hidden.
+    KeyedListModel {
+        id: captionBlockModel
+        keyProperty: "id"
+        values: {
+            if (tl.captionHeight <= 0)
+                return []
+            const from = tl.cullLeft / tl.ppf, to = tl.cullRight / tl.ppf
+            return timeline.captions.filter(c => c.start + c.duration >= from && c.start <= to)
+        }
+    }
     readonly property int videoRows: tracks.filter(t => t.video).length
     // Each track can be its own height; rows stack from these offsets, with
     // the divider between the video and audio tracks.
@@ -191,6 +203,47 @@ Item {
     property var dragIds: []
     property string dragMode: ""
     property real dragFrames: 0
+    // Clip ids being dragged, as a set: each clip asks whether it's one.
+    readonly property var dragSet: { const m = {}; for (const id of dragIds) m[id] = true; return m }
+    // Escape during a drag cancels it: the release that follows is ignored.
+    property bool dragCancelled: false
+    function cancelDrag() {
+        if (dragMode === "")
+            return false
+        dragCancelled = true
+        resetDrag()
+        endTrimPreview()
+        Ui.slipPreview = null
+        return true
+    }
+    // Edge auto-scroll: while a clip or edge is dragged within 30 px of
+    // either side of the lanes, the view scrolls and the drag follows.
+    property point dragScenePoint: Qt.point(-1, -1)
+    property var dragRefresh: null
+    function noteDragPointer(item, x, y, refresh) {
+        dragScenePoint = item.mapToItem(null, x, y)
+        dragRefresh = refresh
+    }
+    Timer {
+        interval: 16
+        repeat: true
+        running: tl.dragMode !== "" && tl.dragRefresh !== null
+        onTriggered: {
+            const p = lanes.mapFromItem(null, tl.dragScenePoint.x, tl.dragScenePoint.y)
+            const edge = 30
+            let step = 0
+            if (p.x < edge && lanes.contentX > 0)
+                step = -Math.max(2, (edge - p.x) / 2)
+            else if (p.x > lanes.width - edge && p.x <= lanes.width + 200)
+                step = Math.max(2, (p.x - lanes.width + edge) / 2)
+            if (step === 0)
+                return
+            const before = lanes.contentX
+            lanes.contentX = Math.max(0, Math.min(tl.maxContentX(), lanes.contentX + step))
+            if (lanes.contentX !== before && tl.dragRefresh)
+                tl.dragRefresh()
+        }
+    }
     // Live Ripple Edit: {clip id: true} for the clips a ripple trim drags along.
     property var rippleFollowers: ({})
     // What the Program Monitor's Timecode Overlay During Edit shows: set
@@ -230,10 +283,18 @@ Item {
         }
         return out
     }
+    // Track index -> row, made once per track change, not per ghost per step.
+    readonly property var rowOfTrack: {
+        const map = {}
+        for (let i = 0; i < tracks.length; ++i)
+            map[tracks[i].index] = i
+        return map
+    }
     readonly property var dragGhosts: {
         const out = []
         for (const c of dragGhostClips) {
-            const row = tracks.findIndex(t => t.index === c.track)
+            const found = rowOfTrack[c.track]
+            const row = found === undefined ? -1 : found
             if (row < 0)
                 continue
             const target = c.video === dragVideo
@@ -370,29 +431,33 @@ Item {
         Ui.pxPerFrame = Math.max(minPpf, Math.min(80, ppf * factor))
         // The frame under the pointer stays under it; the view never runs
         // past either end.
-        const maxX = Math.max(0, (timeline.duration + Math.max(300, timeline.fps * 60)) * Ui.pxPerFrame - lanes.width)
-        lanes.contentX = Math.max(0, Math.min(maxX, frame * Ui.pxPerFrame - ax))
+        lanes.contentX = Math.max(0, Math.min(maxContentX(), frame * Ui.pxPerFrame - ax))
+    }
+    // The furthest the view scrolls at the current zoom (as zoomBy keeps it).
+    function maxContentX() {
+        return Math.max(0, (timeline.duration + Math.max(300, timeline.fps * 60)) * Ui.pxPerFrame - lanes.width)
     }
     // Page Up / Page Down: a screen of time back or forward; the playhead
     // goes to the left edge of the new view, as in Premiere.
     function pageBy(direction) {
         const frames = Math.max(1, Math.floor(lanes.width / ppf))
         const target = Math.max(0, Math.round(lanes.contentX / ppf) + direction * frames)
-        lanes.contentX = target * ppf
+        lanes.contentX = Math.min(maxContentX(), target * ppf)
         program.pause()
         program.seek(target)
     }
     function zoomToRange(from, to) {
         const frames = Math.max(1, to - from)
-        Ui.pxPerFrame = Math.max(0.01, Math.min(80, lanes.width / frames))
-        lanes.contentX = Math.max(0, from * Ui.pxPerFrame)
+        Ui.pxPerFrame = Math.max(minPpf, Math.min(80, lanes.width / frames))
+        lanes.contentX = Math.max(0, Math.min(maxContentX(), from * Ui.pxPerFrame))
     }
     function zoomToFit() {
-        Ui.pxPerFrame = Math.max(0.01, Math.min(80, (lanes.width - 60) / Math.max(1, timeline.duration)))
+        Ui.pxPerFrame = Math.max(minPpf, Math.min(80, (lanes.width - 60) / Math.max(1, timeline.duration)))
         lanes.contentX = 0
     }
     function resetDrag() {
         snapLineFrame = -1
+        dragRefresh = null
         if (Object.keys(rippleFollowers).length > 0)
             rippleFollowers = ({})
         dragIds = []
@@ -421,8 +486,17 @@ Item {
     function openClipMenu(id, sync) {
         menuClip = id
         menuSync = sync || 0
+        // Read fresh on every open (a binding on menuClip kept the last
+        // open's checks when the same clip was right-clicked again), and
+        // the selection-wide checks only now, not on every selection change.
+        menuData = id > 0 ? (timeline.clip(id) || ({})) : ({})
+        menuThroughEdits = timeline.throughEditCount(timeline.selection)
+        menuMulticam = timeline.selection.some(i => timeline.multicamEnabled(i))
         clipMenu.popup()
     }
+    property int menuThroughEdits: 0
+    property bool menuMulticam: false
+    onMenuClipChanged: menuData = menuClip > 0 ? (timeline.clip(menuClip) || ({})) : ({})
     function addBandKey(clipItem, contentX, localY) {
         const value = 1 - Math.max(0, Math.min(1, (localY - 14) / Math.max(1, clipItem.height - 16)))
         timeline.setBand(clipItem.clipId, value, frameAt(contentX), true)
@@ -492,10 +566,13 @@ Item {
         let from = 1e15, to = 0
         for (const id of ids) {
             const c = timeline.clip(id)
+            if (!c || c.start === undefined)
+                continue // a stale id
             from = Math.min(from, c.start)
             to = Math.max(to, c.start + c.length)
         }
-        render(from, to, 1)
+        if (to > from)
+            render(from, to, 1)
     }
     function setWorkPoint(isIn) {
         const frame = program.position
@@ -584,22 +661,43 @@ Item {
     function openAddTracks() { addTracksDialog.openWith(1, 1) }
     function openDeleteTracks() { deleteTracksDialog.openFor() }
     function customizeHeader(video) { headerEditor.openFor(video) }
+    // The matching row of the other kind by place, not by name (renamed
+    // tracks broke it): V1 <-> A1, V2 <-> A2..., counted out from where the
+    // video rows meet the audio rows; the furthest one when there's no match.
     function partnerRow(row) {
         const t = tracks[row]
-        const name = (t.video ? "A" : "V") + t.name.slice(1)
+        const vids = [], auds = []
         for (let i = 0; i < tracks.length; ++i)
-            if (tracks[i].name === name)
-                return i
-        for (let i = 0; i < tracks.length; ++i)
-            if (tracks[i].video !== t.video)
-                return i
-        return -1
+            (tracks[i].video ? vids : auds).push(i)
+        if (t.video) {
+            if (auds.length === 0)
+                return -1
+            const k = vids.length - 1 - vids.indexOf(row)
+            return auds[Math.min(k, auds.length - 1)]
+        }
+        if (vids.length === 0)
+            return -1
+        const k = auds.indexOf(row)
+        return vids[Math.max(0, vids.length - 1 - k)]
     }
     // Finder files dropped at lane point (x, y): each is imported (now,
     // so it can be placed) and goes on the track under the drop, the next
     // one after it; a project file opens instead.
-    function dropFiles(urls, x, y, insert) {
-        const paths = urls.map(u => { const t = String(u); return t.startsWith("file://") ? decodeURIComponent(t.slice(7)) : t })
+    // Files dragged from the system: their kind and length aren't known
+    // until they're read, so the ghost is a nominal five seconds on the
+    // row under the pointer, or a new track above or below.
+    function updateFileDrop(x, y) {
+        followDragEdge(y)
+        dropZone = newTrackZone(y)
+        dropLength = Math.max(1, Math.round(5 * timeline.fps))
+        dropFrame = Ui.snapping ? Math.max(0, snap(frameAt(x), [])) : frameAt(x)
+        const rows = dropZone === 0 && tracks.length > 0 ? [rowAt(y)] : []
+        if (rows.length !== dropRows.length || rows.some((r, i) => r !== dropRows[i]))
+            dropRows = rows
+        dropping = true
+    }
+    function dropFiles(urls, x, y, insert, zone) {
+        const paths = urls.map(u => Ui.localPath(u))
         const projects = paths.filter(p => p.toLowerCase().endsWith(".a1edit"))
         if (projects.length > 0)
             project.openOrImport(projects)
@@ -611,10 +709,17 @@ Item {
         const media = paths.filter(p => !p.toLowerCase().endsWith(".a1edit") && !captionFile.test(p))
         if (media.length === 0)
             return
-        const track = timeline.trackAtRow(rowAt(y))
+        // The pool's paths once (each call copies the whole list from C++).
+        const known = new Set(mediaPool.paths())
         timeline.beginGesture()
+        // Above the top track or below the bottom one: a new track first,
+        // in the same undo step, as a drop from the bin does.
+        const rowsBefore = tracks.length
+        const track = zone > 0 && timeline.addTrack(zone === 1) ? rowsBefore : timeline.trackAtRow(rowAt(y))
+        if (Ui.snapping && zone !== undefined)
+            frame = dropFrame
         for (const path of media) {
-            if (!mediaPool.paths().includes(path) && !mediaPool.addNow(path, 0))
+            if (!known.has(path) && !mediaPool.addNow(path, 0))
                 continue
             const ids = timeline.placeMedia(path, frame, track, insert)
             const first = ids && ids.length > 0 ? timeline.clip(ids[0]) : null
@@ -757,7 +862,8 @@ Item {
                     return
             }
             if (x > lanes.contentX + lanes.width - 30)
-                lanes.contentX = Math.max(0, program.playing ? (prefs.timelineScroll === "smooth" ? x - lanes.width / 2 : x - 30) : x - lanes.width / 2)
+                lanes.contentX = Math.max(0, Math.min(Math.max(0, lanes.contentWidth - lanes.width),
+                                                      program.playing ? (prefs.timelineScroll === "smooth" ? x - lanes.width / 2 : x - 30) : x - lanes.width / 2))
             else if (x < lanes.contentX)
                 lanes.contentX = Math.max(0, x - (program.playing ? 30 : lanes.width / 2))
         }
@@ -836,7 +942,7 @@ Item {
                     onClicked: prefs.set("timelineNestSequences", !timeline.nestSequences)
                 }
                 Binding { target: timeline; property: "nestSequences"; value: prefs.timelineNestSequences !== false }
-                IconButton { chip: true; icon: "magnet"; iconSize: 15; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Snap in Timeline"); shortcut: "S"; checked: Ui.snapping; onClicked: Ui.snapping = !Ui.snapping }
+                IconButton { chip: true; icon: "magnet"; iconSize: 15; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Snap in Timeline"); shortcut: Ui.keyText("sequence.snap"); checked: Ui.snapping; onClicked: Ui.snapping = !Ui.snapping }
                 IconButton { chip: true; icon: "link"; iconSize: 15; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Linked Selection"); checked: timeline.linkedSelection; onClicked: timeline.linkedSelection = !timeline.linkedSelection }
                 IconButton {
                     objectName: "selectionFollowsButton"
@@ -845,7 +951,7 @@ Item {
                     checked: Ui.selectionFollowsPlayhead
                     onClicked: Ui.run("sequence.selectionFollowsPlayhead")
                 }
-                IconButton { icon: "addMarker"; iconSize: 14; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Add Marker"); shortcut: "M"; onClicked: Ui.run("markers.add") }
+                IconButton { icon: "addMarker"; iconSize: 14; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Add Marker"); shortcut: Ui.keyText("markers.add"); onClicked: Ui.run("markers.add") }
                 IconButton { icon: "wrench"; iconSize: 14; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Timeline Display Settings"); onClicked: displayMenu.popup(this, 0, height) }
                 // Caption track options: show them, pick the active track, add one.
                 IconButton {
@@ -894,7 +1000,7 @@ Item {
                     font.pixelSize: Style.small
                 }
                 Item { width: 10; height: 1 }
-                IconButton { text: "−"; tip: qsTr("Zoom Out (-)"); onClicked: tl.zoomBy(1 / 1.5) }
+                IconButton { text: "−"; tip: qsTr("Zoom Out"); shortcut: Ui.keyText("sequence.zoomOut"); onClicked: tl.zoomBy(1 / 1.5) }
                 PSlider {
                     Layout.preferredWidth: 120
                     from: Math.log(tl.minPpf)
@@ -902,8 +1008,8 @@ Item {
                     value: Math.log(Ui.pxPerFrame)
                     onMoved: tl.zoomBy(Math.exp(value) / Ui.pxPerFrame)
                 }
-                IconButton { text: "+"; tip: qsTr("Zoom In (=)"); onClicked: tl.zoomBy(1.5) }
-                IconButton { text: qsTr("Fit"); tip: qsTr("Zoom to Sequence (\\)"); onClicked: tl.zoomToFit() }
+                IconButton { text: "+"; tip: qsTr("Zoom In"); shortcut: Ui.keyText("sequence.zoomIn"); onClicked: tl.zoomBy(1.5) }
+                IconButton { text: qsTr("Fit"); tip: qsTr("Zoom to Sequence"); shortcut: Ui.keyText("sequence.zoomFit"); onClicked: tl.zoomToFit() }
                 }
             }
         }
@@ -935,7 +1041,7 @@ Item {
                     y: 2
                     height: parent.height - 4
                     radius: 2
-                    color: workMouse.containsMouse || workMouse.pressed ? "#9aa7b8" : "#6f7b8b"
+                    color: workMouse.containsMouse || workMouse.pressed ? Style.workAreaHover : Style.workArea
                     MouseArea {
                         id: workMouse
                         anchors.fill: parent
@@ -952,17 +1058,23 @@ Item {
                             if (!pressed)
                                 return
                             const d = Math.round((mapToItem(workArea, event.x, 0).x - pressX) / tl.ppf)
+                            // The dragged edge snaps (playhead, edits, markers) while Snap is on.
                             if (mode === "in")
-                                workArea.dragIn = Math.max(0, Math.min(tl.workEnd - 1, tl.workStart + d))
+                                workArea.dragIn = Math.max(0, Math.min(tl.workEnd - 1, tl.snap(tl.workStart + d, [])))
                             else if (mode === "out")
-                                workArea.dragOut = Math.max(tl.workStart + 1, tl.workEnd + d)
+                                workArea.dragOut = Math.max(tl.workStart + 1, tl.snap(tl.workEnd + d, []))
                             else {
-                                const shift = Math.max(-tl.workStart, d)
+                                let start = tl.snap(tl.workStart + d, [])
+                                if (start === tl.workStart + d)
+                                    start = tl.snap(tl.workEnd + d, []) - (tl.workEnd - tl.workStart)
+                                const shift = Math.max(-tl.workStart, start - tl.workStart)
                                 workArea.dragIn = tl.workStart + shift
                                 workArea.dragOut = tl.workEnd + shift
                             }
                         }
+                        onCanceled: { workArea.dragIn = workArea.dragOut = -1; mode = ""; tl.snapLineFrame = -1 }
                         onReleased: {
+                            tl.snapLineFrame = -1
                             if (workArea.dragIn >= 0 || workArea.dragOut >= 0)
                                 timeline.setWorkArea(workArea.shownIn, workArea.shownOut)
                             workArea.dragIn = workArea.dragOut = -1
@@ -1167,14 +1279,17 @@ Item {
                                 color: Style.textDim
                                 font.pixelSize: Style.small
                             }
-                            Text {
+                            // A real button: hover, a 20 px target, a name for
+                            // screen readers, the theme's colours.
+                            IconButton {
                                 id: muteButton
-                                anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                                anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                                width: 20; height: 20
                                 text: "M"
-                                color: modelData.muted ? "#c9a227" : Style.textFaint
-                                font.pixelSize: Style.small
-                                font.weight: Font.DemiBold
-                                MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: timeline.setTrackFlag(modelData.index, "muted", !modelData.muted) }
+                                chip: true
+                                checked: modelData.muted
+                                tip: modelData.muted ? qsTr("Unmute Submix") : qsTr("Mute Submix")
+                                onClicked: timeline.setTrackFlag(modelData.index, "muted", !modelData.muted)
                             }
                         }
                     }
@@ -1197,7 +1312,7 @@ Item {
                         }
                         Text {
                             anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
-                            text: { timeline.masterVolume; return timeline.masterVolumeAt(program.position).toFixed(1) + " dB" + (timeline.masterAutomation() === "off" ? "" : "  ·  " + timeline.masterAutomation()) }
+                            text: { timeline.masterVolume; timeline.historyIndex; return timeline.masterVolumeAt(program.position).toFixed(1) + " dB" + (timeline.masterAutomation() === "off" ? "" : "  ·  " + timeline.masterAutomation()) }
                             color: Style.textDim
                             font.pixelSize: Style.small
                         }
@@ -1252,15 +1367,15 @@ Item {
                                 width: Math.max(3, (modelData.duration - headFrames + tailFrames) * tl.ppf)
                                 height: tl.captionHeight - 4
                                 radius: 2
-                                color: picked ? "#b8c8de" : "#8fa0b8"
-                                border.color: picked ? "white" : "#5d6b7e"
+                                color: picked ? Style.captionBlockPicked : Style.captionBlock
+                                border.color: picked ? Style.strong : Style.captionEdge
                                 clip: true
                                 Text {
                                     x: 4
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: parent.width - 8
                                     text: captionBlock.modelData.text.replace(/\n/g, " ")
-                                    color: "#14181e"
+                                    color: Style.captionText
                                     font.pixelSize: Style.small
                                     elide: Text.ElideRight
                                 }
@@ -1272,28 +1387,55 @@ Item {
                                     property string mode: ""
                                     cursorShape: mode === "head" || mode === "tail" ? Qt.SizeHorCursor
                                                : containsMouse && (mouseX < 6 || mouseX > width - 6) ? Qt.SizeHorCursor : Qt.ArrowCursor
+                                    // The neighbours' edges, read on press: a block moves
+                                    // and trims between them, never over one.
+                                    property real prevEnd: 0
+                                    property real nextStart: 1e15
                                     onPressed: (event) => {
                                         Ui.activePanel = "timeline"
                                         Ui.selectedCaption = captionBlock.modelData.id
                                         pressX = mapToItem(lanes.contentItem, event.x, 0).x
                                         mode = event.x < 6 ? "head" : event.x > width - 6 ? "tail" : "move"
+                                        const c = captionBlock.modelData
+                                        prevEnd = 0
+                                        nextStart = 1e15
+                                        for (const o of timeline.captions) {
+                                            if (o.id === c.id || (o.track !== undefined && o.track !== c.track))
+                                                continue
+                                            if (o.start + o.duration <= c.start)
+                                                prevEnd = Math.max(prevEnd, o.start + o.duration)
+                                            else if (o.start >= c.start + c.duration)
+                                                nextStart = Math.min(nextStart, o.start)
+                                        }
                                     }
                                     onPositionChanged: (event) => {
                                         if (!pressed)
                                             return
                                         const d = Math.round((mapToItem(lanes.contentItem, event.x, 0).x - pressX) / tl.ppf)
-                                        const c = captionBlock.modelData
-                                        if (mode === "move")
-                                            captionBlock.moveFrames = Math.max(-c.start, d)
-                                        else if (mode === "head")
-                                            captionBlock.headFrames = Math.max(-c.start, Math.min(c.duration - 1, d))
-                                        else
-                                            captionBlock.tailFrames = Math.max(1 - c.duration, d)
+                                        const c = captionBlock.modelData, end = c.start + c.duration
+                                        // The moved edge snaps (playhead, edits, markers) as clips do.
+                                        if (mode === "move") {
+                                            let start = c.start + d
+                                            const snapped = tl.snap(start, [])
+                                            if (snapped !== start)
+                                                start = snapped
+                                            else
+                                                start = tl.snap(start + c.duration, []) - c.duration
+                                            start = Math.max(prevEnd, Math.min(nextStart - c.duration, start))
+                                            captionBlock.moveFrames = start - c.start
+                                        } else if (mode === "head") {
+                                            const start = Math.max(prevEnd, Math.min(end - 1, tl.snap(c.start + d, [])))
+                                            captionBlock.headFrames = start - c.start
+                                        } else {
+                                            const e = Math.max(c.start + 1, Math.min(nextStart, tl.snap(end + d, [])))
+                                            captionBlock.tailFrames = e - end
+                                        }
                                     }
                                     onReleased: {
                                         const c = captionBlock.modelData
                                         const start = c.start + captionBlock.moveFrames + captionBlock.headFrames
                                         const duration = c.duration - captionBlock.headFrames + captionBlock.tailFrames
+                                        tl.snapLineFrame = -1
                                         if (start !== c.start || duration !== c.duration)
                                             timeline.setCaption(c.id, start, duration, c.text)
                                         else if (mode === "move")
@@ -1574,13 +1716,20 @@ Item {
                         width: lanes.contentWidth
                         height: lanes.contentHeight
                         keys: ["text/uri-list"]
-                        onEntered: (drag) => drag.accept(Qt.CopyAction)
+                        // The same target row, frame, snap line and new-track
+                        // zones as a drag from the bin shows.
+                        onEntered: (drag) => { drag.accept(Qt.CopyAction); tl.updateFileDrop(drag.x, drag.y) }
+                        onPositionChanged: (drag) => tl.updateFileDrop(drag.x, drag.y)
+                        onExited: { tl.dropping = false; tl.snapLineFrame = -1 }
                         onDropped: (drop) => {
+                            const zone = tl.dropZone
+                            tl.dropping = false
+                            tl.snapLineFrame = -1
                             if (!drop.hasUrls)
                                 return
                             drop.accept(Qt.CopyAction)
                             Ui.activePanel = "timeline"
-                            tl.dropFiles(drop.urls, drop.x, drop.y, (drop.modifiers & Qt.ControlModifier) !== 0)
+                            tl.dropFiles(drop.urls, drop.x, drop.y, (drop.modifiers & Qt.ControlModifier) !== 0, zone)
                         }
                     }
 
@@ -1697,7 +1846,7 @@ Item {
                         y: gap ? tl.rowY(gap.row) + 1 : 0
                         width: gap ? (gap.end - gap.start) * tl.ppf : 0
                         height: gap ? tl.heightOf(gap.row) - 2 : 0
-                        color: Style.light ? "#9a9a9a" : "#c4c4c4"
+                        color: Style.gapPicked
                         radius: 2
                         z: 20
                     }
@@ -1714,8 +1863,8 @@ Item {
                             width: entry.w || 0
                             height: entry.h || 0
                             radius: 2
-                            color: Qt.rgba(1, 1, 1, 0.12)
-                            border.color: "white"
+                            color: Style.ghostFill
+                            border.color: Style.ghostEdge
                             border.width: 1
                             z: 40
                             clip: true
@@ -1823,13 +1972,21 @@ Item {
                         // The waveform in 256 px tiles: only the newest repaints as
                         // the take grows, so a long take costs no more a frame
                         // than a short one.
+                        // Only the tiles in view exist: a long take at a close
+                        // zoom is thousands of tiles, and every one repainted
+                        // on each zoom step. The window moves in whole tiles.
+                        readonly property int tileCount: Math.ceil(width / 256)
+                        readonly property int firstTile: Math.max(0, Math.floor((tl.viewLeft - x) / 256))
+                        readonly property int lastTile: Math.min(tileCount - 1, Math.floor((tl.viewRight - x) / 256))
                         Repeater {
-                            model: Math.ceil(liveTake.width / 256)
+                            model: liveTake.live ? Math.max(0, liveTake.lastTile - liveTake.firstTile + 1) : 0
                             Canvas {
                                 id: tile
                                 required property int index
-                                readonly property bool newest: index === Math.ceil(liveTake.width / 256) - 1
-                                x: index * 256
+                                readonly property int tileIndex: liveTake.firstTile + index
+                                readonly property bool newest: tileIndex === liveTake.tileCount - 1
+                                onTileIndexChanged: requestPaint()
+                                x: tileIndex * 256
                                 y: liveTake.header
                                 width: 256
                                 height: liveTake.height - liveTake.header
@@ -2206,14 +2363,14 @@ Item {
         width: hintText.implicitWidth + 16
         height: hintText.implicitHeight + 8
         radius: 2
-        color: Style.light ? "#f2f2f2" : "#4b4b4b"
-        border.color: Style.light ? "#a0a0a0" : "#5a5a5a"
+        color: Style.tipBack
+        border.color: Style.tipBorder
         z: 100
         Text {
             id: hintText
             anchors.centerIn: parent
             text: tl.hint
-            color: Style.light ? "#111111" : "#ececec"
+            color: Style.tipText
             font.pixelSize: Style.body
             font.features: { "tnum": 1 }
         }
@@ -2222,11 +2379,23 @@ Item {
     property rect marquee: Qt.rect(0, 0, 0, 0)
     property real menuFrame: 0
     property int menuTrack: -1
+    // Remix to Duration runs on a worker; this says the result is ours.
+    property bool remixPending: false
+    Connections {
+        target: timeline
+        function onRemixFinished(ok, variations) {
+            if (!tl.remixPending)
+                return
+            tl.remixPending = false
+            if (!ok)
+                Ui.toast(qsTr("This clip can't be remixed: Remix needs music at least a few seconds long."))
+        }
+    }
 
     // The clip's right-click menu, in Premiere's order. Rows that only mean
     // something for one kind of clip (frame holds on video, gain on audio)
     // appear only for it, as Premiere's do.
-    readonly property var menuData: menuClip > 0 ? timeline.clip(menuClip) : ({})
+    property var menuData: ({})
     readonly property bool menuVideo: menuData.isVideo === true
     readonly property bool menuAudio: menuClip > 0 && menuData.isVideo === false
     readonly property bool menuMedia: menuData.kind === "media"
@@ -2283,7 +2452,7 @@ Item {
         PMenuItem { command: "clip.renderReplaceEffects" }
         PMenuItem { command: "clip.restoreUnrendered" }
         PMenuItem { command: "clip.restoreCaptions"; visible: tl.menuData.kind === "title"; height: visible ? implicitHeight : 0 }
-        PMenuItem { command: "sequence.joinThroughEdits"; visible: timeline.throughEditCount(timeline.selection) > 0; height: visible ? implicitHeight : 0 }
+        PMenuItem { command: "sequence.joinThroughEdits"; visible: tl.menuThroughEdits > 0; height: visible ? implicitHeight : 0 }
         PMenuSeparator {}
         PMenuItem { command: "edit.duplicate" }
         PMenuSeparator {}
@@ -2305,7 +2474,7 @@ Item {
         PMenuItem { command: "sequence.revealNested" }
         PMenu {
             title: qsTr("Multi-Camera")
-            PMenuItem { command: "clip.multicamEnable"; checkable: true; checked: timeline.selection.some(id => timeline.multicamEnabled(id)) }
+            PMenuItem { command: "clip.multicamEnable"; checkable: true; checked: tl.menuMulticam }
             PMenuItem { command: "clip.multicamFlatten" }
         }
         PMenuSeparator {}
@@ -2327,11 +2496,11 @@ Item {
         PMenuItem { text: qsTr("Add Clip Marker"); onTriggered: timeline.addClipMarker(tl.menuClip, program.position) }
         PMenuItem {
             text: qsTr("Clear Clip Markers")
-            enabled: tl.menuClip > 0 && (timeline.clip(tl.menuClip) || {}).markers !== undefined && timeline.clip(tl.menuClip).markers.length > 0
+            enabled: tl.menuClip > 0 && (tl.menuData.markers || []).length > 0
             onTriggered: {
                 const id = tl.menuClip
                 timeline.beginGesture()
-                for (const m of timeline.clip(id).markers.slice())
+                for (const m of ((timeline.clip(id) || {}).markers || []).slice())
                     timeline.removeClipMarker(id, m.frame)
                 timeline.endGesture()
             }
@@ -2368,7 +2537,7 @@ Item {
                     required property int index
                     text: modelData
                     checkable: true
-                    checked: (timeline.clip(tl.menuClip).channels || 0) === index
+                    checked: (tl.menuData.channels || 0) === index
                     onTriggered: timeline.setClipValue(timeline.selection.filter(id => !timeline.clipIsVideo(id)), "channels", index)
                 }
             }
@@ -2405,8 +2574,11 @@ Item {
                     const c = timeline.clip(id)
                     prompt.ask(qsTr("Remix to Duration (seconds)"), (c.length / timeline.fps).toFixed(1), (text) => {
                         const seconds = parseFloat(text)
-                        if (seconds > 0 && !timeline.remix(id, Math.round(seconds * timeline.fps)))
-                            Ui.toast(qsTr("This clip can't be remixed: Remix needs music at least a few seconds long."))
+                        // The listening runs on a worker; remixFinished says how it went.
+                        if (seconds > 0) {
+                            tl.remixPending = true
+                            timeline.remixAsync(id, Math.round(seconds * timeline.fps), 1, 0)
+                        }
                     })
                 }
             }
@@ -2426,7 +2598,7 @@ Item {
                     required property int index
                     text: modelData
                     checkable: true
-                    checked: (timeline.clip(tl.menuClip).interpolation || 0) === index
+                    checked: (tl.menuData.interpolation || 0) === index
                     onTriggered: timeline.setClipValue(timeline.selection.filter(i => timeline.clipIsVideo(i)), "interpolation", index)
                 }
             }
@@ -2443,7 +2615,7 @@ Item {
         // as an adjustment layer, its effects on everything below.
         VItem {
             objectName: "clipMenuAdjustment"
-            readonly property var menuData: tl.menuClip > 0 ? timeline.clip(tl.menuClip) : ({})
+            readonly property var menuData: tl.menuData
             enabled: menuData.isVideo === true && menuData.kind !== "media" && menuData.kind !== "sequence" && menuData.kind !== "adjustment"
             text: qsTr("Adjustment Layer")
             checkable: true
@@ -2474,7 +2646,7 @@ Item {
         PMenuItem {
             enabled: tl.menuMedia
             text: Qt.platform.os === "osx" ? qsTr("Reveal in Finder…") : Qt.platform.os === "windows" ? qsTr("Reveal in Explorer…") : qsTr("Reveal in File Manager…")
-            onTriggered: { const path = timeline.clip(tl.menuClip).path; Qt.openUrlExternally("file://" + path.substring(0, path.lastIndexOf("/"))) }
+            onTriggered: theme.revealInFileManager(timeline.clip(tl.menuClip).path)
         }
         PMenuItem { command: "file.propertiesSelection" }
         PMenu {
@@ -2573,7 +2745,12 @@ Item {
             text: qsTr("Ripple Delete")
             onTriggered: timeline.rippleDeleteGap(tl.menuTrack, tl.menuFrame)
         }
-        PMenuItem { text: qsTr("Paste"); enabled: timeline.hasClipboard(); onTriggered: timeline.paste(tl.menuFrame, false, prefs.timelinePasteToTargets !== false) }
+        PMenuItem {
+            text: qsTr("Paste")
+            // hasClipboard() has no change signal: re-read it each time the menu opens.
+            enabled: { laneMenu.opened; return timeline.hasClipboard() }
+            onTriggered: timeline.paste(tl.menuFrame, false, prefs.timelinePasteToTargets !== false)
+        }
         PMenuItem { text: qsTr("Add Marker"); onTriggered: timeline.addMarker(tl.menuFrame) }
         PMenuSeparator {}
         PMenuItem { command: "sequence.addVideoTrack" }

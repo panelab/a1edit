@@ -40,7 +40,7 @@ PDialog {
             PButton {
                 text: qsTr("Delete")
                 enabled: !!dialog.guides && templateBox.currentIndex >= 0 && !(dialog.guides.templates[templateBox.currentIndex] || {}).builtIn
-                onClicked: dialog.guides.deleteTemplate(templateBox.currentText)
+                onClicked: { const name = templateBox.currentText; confirm.ask(qsTr("Delete template “%1”?").arg(name), qsTr("This can't be undone."), qsTr("Delete"), () => dialog.guides.deleteTemplate(name)) }
             }
         }
         Rectangle {
@@ -54,12 +54,14 @@ PDialog {
                 anchors.fill: parent
                 anchors.margins: 4
                 clip: true
-                model: dialog.guides ? dialog.guides.guides : []
+                // By count: an edit replaces the guides array, and rows bound
+                // to it by value were all rebuilt (focus and scroll lost).
+                model: dialog.guides ? dialog.guides.guides.length : 0
                 spacing: 2
                 delegate: RowLayout {
                     id: row
-                    required property var modelData
                     required property int index
+                    readonly property var modelData: (dialog.guides ? dialog.guides.guides[index] : null) || ({})
                     width: list.width
                     spacing: 6
                     PComboBox {

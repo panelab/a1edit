@@ -11,6 +11,8 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QSysInfo>
+
+#include <cstdlib>
 #if defined(Q_OS_WIN)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -19,6 +21,9 @@
 #else
 #include <cerrno>
 #include <signal.h>
+#endif
+#if defined(Q_OS_MACOS)
+#include <sys/sysctl.h>
 #endif
 
 namespace {
@@ -40,6 +45,61 @@ bool processAlive(qint64 pid)
     // another user.
     return pid <= qint64(INT32_MAX) && (::kill(pid_t(pid), 0) == 0 || errno == EPERM);
 #endif
+}
+
+// When a process started, as an opaque number (0: unknown). A pid is reused
+// after a crash and restart; the start time tells the new process from the
+// one that wrote the lock.
+qint64 processStarted(qint64 pid)
+{
+    if (pid <= 0)
+        return 0;
+#if defined(Q_OS_WIN)
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, DWORD(pid));
+    if (!h)
+        return 0;
+    FILETIME created{}, exited{}, kernel{}, user{};
+    const bool ok = GetProcessTimes(h, &created, &exited, &kernel, &user);
+    CloseHandle(h);
+    return ok ? qint64((quint64(created.dwHighDateTime) << 32 | created.dwLowDateTime) / 10000) : 0;
+#elif defined(Q_OS_MACOS)
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, int(pid)};
+    struct kinfo_proc info{};
+    size_t size = sizeof(info);
+    if (sysctl(mib, 4, &info, &size, nullptr, 0) != 0 || size == 0)
+        return 0;
+    return qint64(info.kp_proc.p_starttime.tv_sec) * 1000 + info.kp_proc.p_starttime.tv_usec / 1000;
+#elif defined(Q_OS_LINUX)
+    QFile stat(QStringLiteral("/proc/%1/stat").arg(pid));
+    if (!stat.open(QIODevice::ReadOnly))
+        return 0;
+    const QByteArray text = stat.readAll();
+    // Field 22 (start time in clock ticks), counted after the ")" that ends
+    // the command name (which may hold spaces).
+    const QList<QByteArray> fields = text.mid(text.lastIndexOf(')') + 2).split(' ');
+    return fields.size() > 19 ? fields[19].toLongLong() : 0;
+#else
+    return 0;
+#endif
+}
+
+// This machine: its unique id where the system has one (two workstations
+// cloned from one image share a host name), else the host name.
+QString machineId()
+{
+    static const QString id = [] {
+        const QByteArray unique = QSysInfo::machineUniqueId();
+        return unique.isEmpty() ? QSysInfo::machineHostName() : QString::fromLatin1(unique);
+    }();
+    return id;
+}
+
+// Whether a lock note was written on this machine.
+bool writtenHere(const QVariantMap &note)
+{
+    if (note.contains("machine"))
+        return note.value("machine").toString() == machineId();
+    return note.value("host").toString() == QSysInfo::machineHostName();
 }
 }
 
@@ -116,16 +176,21 @@ QVariantMap ProjectLock::holder(const QString &projectPath)
     // A lock left by a window on this machine that's gone (it crashed) holds
     // nothing. Another machine's can't be checked, so it stands until that
     // editor closes the project.
-    const bool here = note.value("host").toString() == QSysInfo::machineHostName();
-    if (here && !processAlive(note.value("pid").toLongLong()))
-        return {};
+    if (writtenHere(note)) {
+        const qint64 pid = note.value("pid").toLongLong();
+        if (!processAlive(pid))
+            return {};
+        // The pid is running, but a different process (reused after a crash).
+        const qint64 started = note.value("started").toLongLong(), now = processStarted(pid);
+        if (started > 0 && now > 0 && std::abs(now - started) > 2000)
+            return {};
+    }
     return note;
 }
 
 bool ProjectLock::mine(const QVariantMap &note) const
 {
-    return note.value("host").toString() == QSysInfo::machineHostName()
-        && note.value("pid").toLongLong() == QCoreApplication::applicationPid();
+    return writtenHere(note) && note.value("pid").toLongLong() == QCoreApplication::applicationPid();
 }
 
 void ProjectLock::opened(const QString &path)
@@ -171,17 +236,45 @@ bool ProjectLock::take()
 {
     if (m_path.isEmpty())
         return false;
-    QSaveFile file(lockFileFor(m_path));
+    const QString lockFile = lockFileFor(m_path);
+    const QJsonObject note{{"user", userName()}, {"host", QSysInfo::machineHostName()}, {"machine", machineId()},
+                           {"pid", QCoreApplication::applicationPid()},
+                           {"started", processStarted(QCoreApplication::applicationPid())},
+                           {"time", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+                           {"app", QCoreApplication::applicationName()}};
+    const QByteArray bytes = QJsonDocument(note).toJson(QJsonDocument::Indented);
+    auto heldBySomeoneElse = [&] {
+        const QVariantMap other = holder(m_path);
+        if (other.isEmpty() || mine(other))
+            return false;
+        m_lockedBy = other.value("user").toString();
+        emit message(tr("%1 has %2 open, so it opened read-only.").arg(m_lockedBy, QFileInfo(m_path).completeBaseName()));
+        return true;
+    };
+    // No lock yet: created exclusively, so of two editors opening at the same
+    // moment only one gets it (the other sees it and opens read-only).
+    QFile fresh(lockFile);
+    if (fresh.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+        m_held = fresh.write(bytes) == bytes.size() && fresh.flush();
+        fresh.close();
+        if (!m_held)
+            QFile::remove(lockFile);
+        return m_held;
+    }
+    // One is there: replaced only when it's mine or stale.
+    if (heldBySomeoneElse())
+        return false;
+    QSaveFile file(lockFile);
     if (!file.open(QIODevice::WriteOnly)) {
         emit message(tr("Couldn't lock %1: %2").arg(QFileInfo(m_path).completeBaseName(), file.errorString()));
         return false;
     }
-    const QJsonObject note{{"user", userName()}, {"host", QSysInfo::machineHostName()},
-                           {"pid", QCoreApplication::applicationPid()},
-                           {"time", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
-                           {"app", QCoreApplication::applicationName()}};
-    file.write(QJsonDocument(note).toJson(QJsonDocument::Indented));
+    file.write(bytes);
     m_held = file.commit();
+    // Two editors replacing the same stale lock: whoever's note is there now
+    // has it.
+    if (m_held && heldBySomeoneElse())
+        m_held = false;
     return m_held;
 }
 
@@ -191,7 +284,8 @@ void ProjectLock::release()
         return;
     m_held = false;
     // Only my own note: someone may have taken it over since.
-    if (mine(holder(m_path)) || holder(m_path).isEmpty())
+    const auto note = holder(m_path); // read once (a network round trip each)
+    if (mine(note) || note.isEmpty())
         QFile::remove(lockFileFor(m_path));
 }
 
@@ -206,7 +300,15 @@ bool ProjectLock::setWritable(bool writable)
         emit changed();
         return true;
     }
-    if (enabled()) {
+    // The lock note read again only when the lock file itself changed (the
+    // folder watch fires for every render or export written beside the
+    // project; each re-read is a network round trip).
+    const QFileInfo lockInfo(lockFileFor(m_path));
+    const QString lockStamp = lockInfo.exists() ? QStringLiteral("%1|%2").arg(lockInfo.lastModified().toMSecsSinceEpoch()).arg(lockInfo.size())
+                                                : QString();
+    const bool lockMoved = lockStamp != m_lockStamp;
+    m_lockStamp = lockStamp;
+    if (enabled() && lockMoved) {
         const QVariantMap note = holder(m_path);
         if (!note.isEmpty() && !mine(note)) {
             m_lockedBy = note.value("user").toString();
@@ -254,6 +356,7 @@ void ProjectLock::watch()
         return;
     m_watcher.addPath(m_path);
     m_watcher.addPath(QFileInfo(m_path).absolutePath());
+    m_lockStamp = QStringLiteral("?"); // the first look reads the note
 }
 
 void ProjectLock::diskChanged()

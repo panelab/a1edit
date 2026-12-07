@@ -62,13 +62,17 @@ Item {
     readonly property var pointTypes: new RegExp('"type":"(' + Object.keys(pointKeys).join("|") + ')"')
     readonly property var pointTypeList: Object.keys(pointKeys)
     property string handlesJson: "[]"
+    // Whether any shown point is keyframed: only then does a new playhead
+    // position move a handle (each frame of playback re-read the clip).
+    property bool animated: false
     function refresh() {
         const list = []
+        let keyed = false
         // Runs on every edit: the clip as JSON text costs far less than
         // timeline.clip(), whose map JS converts value by value.
         // Most clips have no effect with points: then the clip isn't read
         // at all (a 64-point mask drag read and parsed it on every step).
-        const parts = clipId && timeline.hasEffectOf(clipId, pointTypeList) ? timeline.clipJson(clipId, Math.round(position)) : []
+        const parts = clipId && timeline.hasEffectOf(clipId, pointTypeList) ? timeline.clipJson(clipId, Math.round(position), pointTypeList) : []
         const fxs = []
         const puppetList = []
         for (let i = 1; i < parts.length; ++i)
@@ -81,8 +85,11 @@ Item {
                 continue
             const params = fx.params
             const byKey = {}
-            for (let j = 0; j < params.length; ++j)
+            for (let j = 0; j < params.length; ++j) {
                 byKey[params[j].key] = params[j].value
+                if (params[j].animated)
+                    keyed = true
+            }
             if (fx.type === "puppet")
                 puppetList.push({ index: fx.index, showMesh: byKey.showMesh > 0 })
             // Lighting Effects shows only its lights that are on; VR Color
@@ -104,6 +111,7 @@ Item {
                                 emitter: byKey.emitter, w: byKey.emitterWidth, h: byKey.emitterHeight, angle: byKey.emitterAngle })
             }
         }
+        animated = keyed
         if (JSON.stringify(puppetList) !== JSON.stringify(puppets))
             puppets = puppetList
         if (puppets.some(p => p.showMesh) || meshLines.length > 0)
@@ -116,7 +124,7 @@ Item {
         handles = list
     }
     onClipIdChanged: refresh()
-    onPositionChanged: refresh()
+    onPositionChanged: if (animated) refresh()
     Connections { target: timeline; function onChanged() { points.refresh() } }
     Component.onCompleted: refresh()
     onHandlesChanged: outline.requestPaint()
@@ -240,23 +248,10 @@ Item {
                 property point start
                 property real startX
                 property real startY
-                onPressed: (event) => {
-                    // Alt-click takes a Puppet pin off, one undo step.
-                    if (handle.modelData.type === "puppet" && (event.modifiers & Qt.AltModifier)) {
-                        timeline.removePuppetPin(points.clipId, handle.modelData.index, parseInt(handle.modelData.xKey.slice(3)))
-                        event.accepted = true
-                        return
-                    }
-                    start = mapToItem(points, event.x, event.y)
-                    startX = handle.modelData.x
-                    startY = handle.modelData.y
-                }
-                onPositionChanged: (event) => {
-                    if (!pressed || (event.modifiers & Qt.AltModifier))
-                        return
-                    const p = mapToItem(points, event.x, event.y)
-                    const x = startX + (p.x - start.x) / Math.max(1, points.width) * points.frameW
-                    const y = startY + (p.y - start.y) / Math.max(1, points.height) * points.frameH
+                // Escape puts the point back (through Ui.scrubbing, as a
+                // scrub); Shift keeps it on one axis.
+                property bool cancelled: false
+                function place(x, y) {
                     if (points.editor) {
                         points.editor.set(points.clipId, handle.modelData.index, handle.modelData.xKey, x)
                         points.editor.set(points.clipId, handle.modelData.index, handle.modelData.yKey, y)
@@ -265,7 +260,55 @@ Item {
                         timeline.setParam(points.clipId, handle.modelData.index, handle.modelData.yKey, y, points.position)
                     }
                 }
-                onReleased: if (points.editor) points.editor.flush()
+                function cancelScrub() {
+                    if (Ui.scrubbing === pointMouse)
+                        Ui.scrubbing = null
+                    cancelled = true
+                    place(startX, startY)
+                    if (points.editor)
+                        points.editor.flush()
+                }
+                id: pointMouse
+                onPressed: (event) => {
+                    // Alt-click takes a Puppet pin off, one undo step.
+                    if (handle.modelData.type === "puppet" && (event.modifiers & Qt.AltModifier)) {
+                        timeline.removePuppetPin(points.clipId, handle.modelData.index, parseInt(handle.modelData.xKey.slice(3)))
+                        event.accepted = true
+                        cancelled = true // nothing to drag or flush
+                        return
+                    }
+                    start = mapToItem(points, event.x, event.y)
+                    startX = handle.modelData.x
+                    startY = handle.modelData.y
+                    cancelled = false
+                    Ui.scrubbing = pointMouse
+                }
+                onCanceled: if (Ui.scrubbing === pointMouse) Ui.scrubbing = null
+                onPositionChanged: (event) => {
+                    if (!pressed || cancelled || (event.modifiers & Qt.AltModifier))
+                        return
+                    const p = mapToItem(points, event.x, event.y)
+                    let dx = p.x - start.x, dy = p.y - start.y
+                    if (event.modifiers & Qt.ShiftModifier) {
+                        if (Math.abs(dx) < Math.abs(dy)) dx = 0
+                        else dy = 0
+                    }
+                    const x = startX + dx / Math.max(1, points.width) * points.frameW
+                    const y = startY + dy / Math.max(1, points.height) * points.frameH
+                    if (points.editor) {
+                        points.editor.set(points.clipId, handle.modelData.index, handle.modelData.xKey, x)
+                        points.editor.set(points.clipId, handle.modelData.index, handle.modelData.yKey, y)
+                    } else {
+                        timeline.setParam(points.clipId, handle.modelData.index, handle.modelData.xKey, x, points.position)
+                        timeline.setParam(points.clipId, handle.modelData.index, handle.modelData.yKey, y, points.position)
+                    }
+                }
+                onReleased: {
+                    if (Ui.scrubbing === pointMouse)
+                        Ui.scrubbing = null
+                    if (!cancelled && points.editor)
+                        points.editor.flush()
+                }
                 PTip {
                     visible: parent.containsMouse && !parent.pressed
                     text: handle.modelData.type === "puppet" ? qsTr("Pin %1 (Alt-click to delete)").arg(handle.modelData.xKey.slice(3, -1))

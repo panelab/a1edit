@@ -16,7 +16,7 @@ Item {
     readonly property bool neutral: periodic || flat
     // The strip along the bottom: "hue", "luma", "saturation" or none.
     property string strip: periodic ? "hue" : ""
-    property color lineColor: "white"
+    property color lineColor: Style.strong
     readonly property var points: parse(value !== "" ? value : neutral ? "" : "0,0;1,1")
     property int dragging: -1
 
@@ -130,13 +130,13 @@ Item {
             const ctx = getContext("2d")
             const w = width, h = height
             ctx.reset()
-            ctx.strokeStyle = "#2c2c2c"
+            ctx.strokeStyle = Style.line
             ctx.lineWidth = 1
             for (let i = 1; i < 4; ++i) {
                 ctx.beginPath(); ctx.moveTo(Math.round(w * i / 4) + 0.5, 0); ctx.lineTo(Math.round(w * i / 4) + 0.5, h); ctx.stroke()
                 ctx.beginPath(); ctx.moveTo(0, Math.round(h * i / 4) + 0.5); ctx.lineTo(w, Math.round(h * i / 4) + 0.5); ctx.stroke()
             }
-            ctx.strokeStyle = "#3a3a3a"
+            ctx.strokeStyle = Style.fieldBorder
             ctx.beginPath()
             if (editor.neutral) { ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2) }
             else { ctx.moveTo(0, h); ctx.lineTo(w, 0) }
@@ -160,10 +160,26 @@ Item {
         }
     }
     MouseArea {
+        id: curveMouse
         anchors.fill: parent
         preventStealing: true
-        cursorShape: editor.dragging >= 0 ? Qt.ClosedHandCursor : Qt.CrossCursor
+        // An open hand over a point says it can be dragged.
+        hoverEnabled: true
+        property bool overPoint: false
+        cursorShape: editor.dragging >= 0 ? Qt.ClosedHandCursor : overPoint ? Qt.OpenHandCursor : Qt.CrossCursor
         property var working: []
+        // Escape (through Ui.scrubbing) puts the curve back as it was.
+        property string pressValue: ""
+        property bool cancelled: false
+        function cancelScrub() {
+            if (Ui.scrubbing === curveMouse)
+                Ui.scrubbing = null
+            cancelled = true
+            editor.dragging = -1
+            editor.edited(pressValue)
+            endDrag()
+            canvas.requestPaint()
+        }
         function at(e) { return { x: Math.max(0, Math.min(1, e.x / width)), y: Math.max(0, Math.min(1, 1 - e.y / height)) } }
         function nearest(e) {
             let best = -1, bestDistance = 9
@@ -174,7 +190,22 @@ Item {
             }
             return best
         }
+        // A press to release is one undo step (adding the point included).
+        property bool inGesture: false
+        function endDrag() {
+            if (inGesture) {
+                inGesture = false
+                timeline.endGesture()
+            }
+        }
         onPressed: (e) => {
+            pressValue = editor.value
+            cancelled = false
+            Ui.scrubbing = curveMouse
+            if (!inGesture) {
+                inGesture = true
+                timeline.beginGesture()
+            }
             working = editor.points.map(p => ({ x: p.x, y: p.y }))
             const hit = nearest(e)
             if (hit >= 0 && (e.modifiers & Qt.ControlModifier)) {
@@ -208,7 +239,11 @@ Item {
             canvas.requestPaint()
         }
         onPositionChanged: (e) => {
-            if (!pressed || editor.dragging < 0)
+            if (!pressed) {
+                overPoint = nearest(e) >= 0
+                return
+            }
+            if (cancelled || editor.dragging < 0)
                 return
             const p = at(e)
             const i = editor.dragging
@@ -218,7 +253,10 @@ Item {
             working[i] = { x: Math.max(lo, Math.min(hi, p.x)), y: p.y }
             editor.store(working.slice())
         }
-        onReleased: { editor.dragging = -1; canvas.requestPaint() }
+        onReleased: { if (Ui.scrubbing === curveMouse) Ui.scrubbing = null; endDrag(); editor.dragging = -1; canvas.requestPaint() }
+        onCanceled: { if (Ui.scrubbing === curveMouse) Ui.scrubbing = null; endDrag(); editor.dragging = -1; canvas.requestPaint() }
+        onExited: overPoint = false
+        Component.onDestruction: endDrag()
         onDoubleClicked: editor.edited(editor.neutral ? "" : "0,0;1,1")
     }
 }
