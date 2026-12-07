@@ -45,7 +45,15 @@ ProxyManager::ProxyManager(QObject *parent)
 
 ProxyManager::~ProxyManager()
 {
-    cancelAll();
+    // At quit: nothing to report to, so a short wait for the kill only.
+    m_process.disconnect(this);
+    m_queue.clear();
+    if (busy()) {
+        m_process.kill();
+        m_process.waitForFinished(300);
+    }
+    if (!m_partial.isEmpty())
+        QFile::remove(m_partial);
 }
 
 QString ProxyManager::status(const QString &path) const
@@ -95,9 +103,12 @@ void ProxyManager::create(const QStringList &paths)
 void ProxyManager::cancelAll()
 {
     m_queue.clear();
+    // Killed without waiting (as Ingest::cancelAll): finished() sees the
+    // crash exit, removes the partial file once ffmpeg has let go of it and,
+    // with the queue empty, ends the run.
     if (busy()) {
         m_process.kill();
-        m_process.waitForFinished(3000);
+        return;
     }
     if (!m_partial.isEmpty())
         QFile::remove(m_partial);
