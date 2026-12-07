@@ -224,6 +224,18 @@ int SrtStream::videoKbps(const QString &quality)
     return quality == "low" ? 2500 : quality == "high" ? 12000 : 6000;
 }
 
+// The picture goes down the pipe as the compositor makes it: Qt's
+// premultiplied ARGB32, which is BGRA in memory on little-endian machines
+// (ARGB on big-endian). Each frame was converted to RGBA8888 before.
+namespace {
+#if Q_BYTE_ORDER == Q_LITTLE_ENDIAN
+const char *const kPipeFormat = "bgra";
+#else
+const char *const kPipeFormat = "argb";
+#endif
+constexpr QImage::Format kPipeImage = QImage::Format_ARGB32_Premultiplied;
+}
+
 QStringList SrtStream::arguments(const Settings &s, QSize size, double fps, const QString &videoInput, const QString &audioInput)
 {
     const QString rate = QString::number(fps, 'f', 3);
@@ -233,7 +245,7 @@ QStringList SrtStream::arguments(const Settings &s, QSize size, double fps, cons
     QStringList args{"-hide_banner", "-loglevel", "info", "-nostdin"};
     if (video)
         args << "-thread_queue_size" << "64" << "-use_wallclock_as_timestamps" << "1" << "-f" << "rawvideo" << "-pix_fmt"
-         << "rgba" << "-s" << QString("%1x%2").arg(size.width()).arg(size.height()) << "-framerate" << rate << "-i"
+         << kPipeFormat << "-s" << QString("%1x%2").arg(size.width()).arg(size.height()) << "-framerate" << rate << "-i"
          << videoInput;
     if (audio)
         args << "-thread_queue_size" << "512" << "-use_wallclock_as_timestamps" << "1" << "-f" << "f32le" << "-ar"
@@ -310,7 +322,7 @@ bool SrtStream::startWithFrames(QSize sequence, double fps, const Settings &s)
     m_written = 0;
     {
         std::lock_guard lock(m_mutex);
-        m_latest = QImage(m_size, QImage::Format_RGBA8888);
+        m_latest = QImage(m_size, kPipeImage);
         m_latest.fill(Qt::black);
         m_pending.reset();
     }
@@ -325,7 +337,7 @@ bool SrtStream::startWithFrames(QSize sequence, double fps, const Settings &s)
         return ::mkfifo(QFile::encodeName(path).constData(), 0600) == 0 ? path : QString();
     };
     if (m_video)
-        m_videoFifo = makeFifo("rgba");
+        m_videoFifo = makeFifo("video");
     if (m_audio)
         m_fifo = makeFifo("pcm");
 #endif
@@ -401,7 +413,7 @@ void SrtStream::pushImage(const QImage &image)
 {
     QImage scaled = image.size() == m_size ? image : image.scaled(m_size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     if (scaled.size() != m_size) {
-        QImage canvas(m_size, QImage::Format_RGBA8888);
+        QImage canvas(m_size, kPipeImage);
         canvas.fill(Qt::black);
         QPainter painter(&canvas);
         painter.drawImage((m_size.width() - scaled.width()) / 2, (m_size.height() - scaled.height()) / 2, scaled);
@@ -409,7 +421,9 @@ void SrtStream::pushImage(const QImage &image)
         scaled = canvas;
     }
     std::lock_guard lock(m_mutex);
-    m_latest = scaled.convertToFormat(QImage::Format_RGBA8888);
+    // Compositor::flatten already makes m_size in this format: nothing to
+    // scale or convert per frame then.
+    m_latest = scaled.format() == kPipeImage ? scaled : scaled.convertToFormat(kPipeImage);
 }
 
 void SrtStream::frameReady()
