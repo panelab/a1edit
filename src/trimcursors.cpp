@@ -227,6 +227,22 @@ QCursor make(const QString &kind, bool head)
         // time, not the content).
         bracket(p, head ? 4 : 20, head ? 1 : -1, Qt::white);
         twoWay(p, head ? 8 : 4, head ? 21 : 17, QColor(0xf2, 0xc9, 0x2c));
+    } else if (kind == "move") {
+        // Four ways at once (a joint of two panel dividers): one cross of
+        // arrows, white with a dark outline as the system's resize arrows.
+        // Qt's own four-way cursor is a coarse bitmap on macOS.
+        static const qreal pts[][2] = {{12, 2}, {15.5, 6.5}, {13.2, 6.5}, {13.2, 10.8}, {17.5, 10.8}, {17.5, 8.5}, {22, 12}, {17.5, 15.5},
+                                       {17.5, 13.2}, {13.2, 13.2}, {13.2, 17.5}, {15.5, 17.5}, {12, 22}, {8.5, 17.5}, {10.8, 17.5},
+                                       {10.8, 13.2}, {6.5, 13.2}, {6.5, 15.5}, {2, 12}, {6.5, 8.5}, {6.5, 10.8}, {10.8, 10.8},
+                                       {10.8, 6.5}, {8.5, 6.5}};
+        QPainterPath cross;
+        cross.moveTo(pts[0][0], pts[0][1]);
+        for (const auto &q : pts)
+            cross.lineTo(q[0], q[1]);
+        cross.closeSubpath();
+        p.setPen(QPen(Qt::black, 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::white);
+        p.drawPath(cross);
     } else if (kind == "fade") {
         // A fade handle: the arrow pointer with a small two-way arrow at its
         // foot (the handle slides along the clip), as Premiere's.
