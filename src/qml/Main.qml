@@ -45,6 +45,45 @@ ApplicationWindow {
         toast.show(result.captions > 0 ? qsTr("%1: %2 clips laid out, %3 captions.").arg(t.name).arg(result.clips).arg(result.captions)
                                        : qsTr("%1: %2 clips laid out. Captions made later take its look.").arg(t.name).arg(result.clips))
     }
+    // The Audio Effects menu's folders, in Audition's order with the rest
+    // after: [{name, items}], each folder's entries by name. From the
+    // Effects panel's own list, so the two never disagree.
+    readonly property var audioFxFolders: {
+        const order = ["Amplitude and Compression", "Delay and Echo", "Diagnostics", "Filter and EQ", "Modulation", "Noise Reduction/Restoration",
+                       "Reverb", "Special", "Stereo Imagery", "Time and Pitch", "Generate"]
+        const by = {}
+        for (const e of effectsPanel.catalog) {
+            if (e.video !== false || e.transition || !String(e.category).startsWith("Audio Effects/"))
+                continue
+            const name = String(e.category).substring(14)
+            if (!by[name])
+                by[name] = []
+            by[name].push(e)
+        }
+        const names = Object.keys(by).sort((a, b) => {
+            const ia = order.indexOf(a), ib = order.indexOf(b)
+            return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b)
+        })
+        return names.map(n => ({ name: n, items: by[n].sort((a, b) => a.name.localeCompare(b.name)) }))
+    }
+    // The two selected audio clips Crossfade Tracks would fade across, the
+    // one starting first as `first`, and how many frames they overlap; null
+    // unless exactly two are picked, on different tracks, overlapping.
+    function crossfadePair() {
+        const audio = Array.from(timeline.selection).filter(id => !timeline.clipIsVideo(id))
+        if (audio.length !== 2)
+            return null
+        let a = timeline.clip(audio[0]), b = timeline.clip(audio[1])
+        if (!a || !b || a.track === b.track)
+            return null
+        let first = audio[0], second = audio[1]
+        if (b.start < a.start) {
+            const c = a; a = b; b = c
+            first = audio[1]; second = audio[0]
+        }
+        const frames = Math.round(Math.min(a.start + a.length, b.start + b.length) - b.start)
+        return frames > 0 ? { first: first, second: second, frames: frames } : null
+    }
     function setMode(mode) {
         if (mode === "color" || mode === "edit") {
             if (mode === "color" && Ui.workspaceMode !== "color") {
@@ -929,6 +968,23 @@ ApplicationWindow {
               run: () => audioProcessDialog.openFor("process", "loudness") },
             { id: "clip.reverseAudio", label: qsTr("Reverse Audio"), category: qsTr("Clip"), keys: [], enabled: () => audioProcessDialog.audioClips().length > 0,
               run: () => clipOps.processAudioLater(audioProcessDialog.audioClips(), "reverse", {}, audioProcessDialog.folder(), qsTr("Reverse Audio")) },
+            // Audacity's Crossfade Tracks: two selected audio clips on different
+            // tracks that overlap in time fade across the overlap, the earlier
+            // one out and the later one in, with the default audio transition
+            // (so each fade stays a transition to drag or change).
+            { id: "clip.crossfadeTracks", label: qsTr("Crossfade Tracks"), category: qsTr("Clip"), keys: [],
+              enabled: () => win.crossfadePair() !== null,
+              run: () => {
+                  const pair = win.crossfadePair()
+                  if (!pair) {
+                      Ui.toast(qsTr("Select two audio clips on different tracks that overlap in time."))
+                      return
+                  }
+                  timeline.beginGesture()
+                  timeline.setClipTransition(pair.first, false, pair.frames, prefs.transitionAudioDefault)
+                  timeline.setClipTransition(pair.second, true, pair.frames, prefs.transitionAudioDefault)
+                  timeline.endGesture()
+              } },
             { id: "clip.truncateSilence", label: qsTr("Truncate Silence…"), category: qsTr("Clip"), keys: [], enabled: () => audioProcessDialog.audioClips().length > 0,
               run: () => audioProcessDialog.openFor("process", "truncateSilence") },
             { id: "clip.clipFix", label: qsTr("Clip Fix…"), category: qsTr("Clip"), keys: [], enabled: () => audioProcessDialog.audioClips().length > 0,
@@ -1218,6 +1274,7 @@ ApplicationWindow {
             { id: "sequence.addTracks", label: qsTr("Add Tracks…"), category: qsTr("Sequence"), keys: [], run: () => timelinePanel.openAddTracks() },
             { id: "sequence.deleteTracks", label: qsTr("Delete Tracks…"), category: qsTr("Sequence"), keys: [], run: () => timelinePanel.openDeleteTracks() },
             { id: "sequence.deleteEmptyTracks", label: qsTr("Delete Empty Tracks"), category: qsTr("Sequence"), keys: [], run: () => timeline.deleteEmptyTracks() },
+            { id: "view.statusBar", label: qsTr("Status Bar"), category: qsTr("View"), keys: [], run: () => prefs.set("interfaceStatusBar", !prefs.interfaceStatusBar) },
             { id: "sequence.workAreaBar", label: qsTr("Work Area Bar"), category: qsTr("Sequence"), keys: [], run: () => prefs.set("timelineWorkArea", !prefs.timelineWorkArea) },
             { id: "sequence.workIn", label: qsTr("Set Work Area Bar In Point"), category: qsTr("Sequence"), keys: ["Alt+["], run: () => timelinePanel.setWorkPoint(true) },
             { id: "sequence.workOut", label: qsTr("Set Work Area Bar Out Point"), category: qsTr("Sequence"), keys: ["Alt+]"], run: () => timelinePanel.setWorkPoint(false) },
@@ -1555,6 +1612,14 @@ ApplicationWindow {
             { id: "graphics.newTitle", label: qsTr("New Layer > Text"), category: qsTr("Graphics and Titles"), keys: ["Ctrl+T"],
               run: () => { if (timeline.addTitle(program.position, qsTr("Title"), Ui.stillFrames())) Ui.effectControlsRequested() } },
             // Playback
+            // Voice-over, line by line (VoiceOverRecorder.qml).
+            { id: "voiceOver.recordLine", label: qsTr("Record Voice-Over / Next Line"), category: qsTr("Playback"), keys: ["Alt+R"], run: () => {
+                  if (!voiceOverRecorder.recordLine() && voiceOverRecorder.lineTrack() < 0)
+                      toast.show(qsTr("Arm or target an audio track to record a voice-over")) } },
+            { id: "voiceOver.redoLine", label: qsTr("Redo Voice-Over Line"), category: qsTr("Playback"), keys: ["Alt+Shift+R"],
+              run: () => voiceOverRecorder.redoLine() },
+            { id: "voiceOver.stop", label: qsTr("Stop Voice-Over Recording"), category: qsTr("Playback"), keys: ["Alt+Escape"],
+              run: () => voiceOverRecorder.stopLines() },
             { id: "play.toggle", label: qsTr("Play-Stop Toggle"), category: qsTr("Playback"), keys: ["Space"], run: () => {
                   // Color Monitor's Clip mode: play the current clip in a loop.
                   if (Ui.colorClipRange && Ui.player() === program && !program.playing) { win.playClipLoop(); return }
@@ -1654,6 +1719,8 @@ ApplicationWindow {
               run: () => Ui.maximizedPanel = Ui.maximizedPanel !== "" ? "" : Ui.activePanel },
             { id: "window.project", label: qsTr("Project"), category: qsTr("Window"), keys: ["Shift+1"], run: () => { Ui.showPanel("project"); Ui.focusPanelSearch("project") } },
             { id: "window.source", label: qsTr("Source Monitor"), category: qsTr("Window"), keys: ["Shift+2"], run: () => { Ui.showPanel("source"); Ui.activeMonitor = "source" } },
+            { id: "window.voiceEditor", label: qsTr("Voice Editor"), category: qsTr("Window"), keys: [],
+              run: () => { Ui.voiceTabOpen = true; Ui.voiceTabActive = true; Ui.activePanel = "timeline" } },
             { id: "window.timeline", label: qsTr("Timeline"), category: qsTr("Window"), keys: ["Shift+3"], run: () => Ui.activePanel = "timeline" },
             { id: "window.program", label: qsTr("Program Monitor"), category: qsTr("Window"), keys: ["Shift+4"], run: () => { Ui.showPanel("program"); Ui.activeMonitor = "program" } },
             { id: "window.effectControls", label: qsTr("Effect Controls"), category: qsTr("Window"), keys: ["Shift+5"], run: () => { Ui.showPanel("effectControls"); Ui.focusPanelSearch("effectControls") } },
@@ -1915,6 +1982,9 @@ ApplicationWindow {
             run(own && own[id] ? own[id] : id)
         }
         function run(id) {
+            // The Voice tab has the keyboard: its own edits and recording.
+            if (Ui.voiceFocused && Ui.voiceEditor && Ui.voiceEditor.runCommand(id))
+                return
             if (id === "internal.browseExport") {
                 win.saveFile("export", qsTr("Export Media"), exportDialog.outputPath.split("/").pop(), exportDialog.preset.kind === "audio" ? qsTr("Audio") : qsTr("Video"), ["*." + exporter.extensionFor(exportDialog.presetId)])
                 return
@@ -2045,6 +2115,9 @@ ApplicationWindow {
     property string lastShortcut
     function runShortcut(id, sequence) {
         lastShortcut = id
+        // Recording in the Voice tab: Return, Backspace and Escape are the line's.
+        if (Ui.voiceFocused && Ui.voiceEditor && Ui.voiceEditor.runRecordingKey(sequence))
+            return
         const before = Ui.tool
         commands.runKey(id)
         const single = typeof sequence === "string" && sequence.length > 0 && sequence.indexOf("+") < 0
@@ -2286,10 +2359,47 @@ ApplicationWindow {
     component AppMenu: PMenu {}
     component Cmd: PMenuItem {}
 
+    // On macOS the menus are in the system's menu bar, which left this row
+    // holding the mode tabs and a few buttons beside 600 px of nothing.
+    // There they move into the header of the top right panel group (or the
+    // maximized one) and the row gives its height back; it returns while no
+    // such header is on show (Home, Import mode, a stacked group).
+    readonly property bool nativeMenus: Qt.platform.pluginName === "cocoa"
+    readonly property Item toolsHost: {
+        if (!nativeMenus || showHome)
+            return null
+        if (maxFrame.visible)
+            return maxFrame.stacked ? null : maxFrame
+        // The rightmost group along the top with room for the buttons; a
+        // narrow one (Effect Controls docked there at a quarter of the
+        // window) passes them to the group on its left. With none that
+        // wide, the widest takes them rather than the row coming back.
+        const top = [frameC, frameB, frameA].filter(f => f.visible && !f.stacked)
+        if (top.length === 0)
+            return null
+        return top.find(f => f.width >= 300) || top.reduce((a, b) => b.width > a.width ? b : a)
+    }
+    // In a narrow header only the buttons used all the time stay.
+    readonly property bool toolsRoomy: !toolsHost || toolsHost.width >= 520
+    Binding {
+        target: win.toolsHost
+        property: "headerExtraWidth"
+        value: (modeTabs.visible ? modeTabs.width + 12 : 0) + appTools.width
+        when: win.toolsHost !== null
+        restoreMode: Binding.RestoreBindingOrValue
+    }
+    // What is running in the background, for the status bar or, without
+    // one, beside the buttons.
+    readonly property string busyText: exporter.running ? qsTr("Exporting %1%").arg(Math.round(exporter.progress * 100))
+        : voiceOver.recording ? (voiceOverRecorder.lines > 0 ? qsTr("● Recording voice-over, line %1").arg(voiceOverRecorder.lines + 1) : qsTr("● Recording voice-over"))
+        : previews.busy ? qsTr("Rendering previews %1%").arg(Math.round(previews.progress * 100))
+        : proxies.busy ? qsTr("Building proxies %1%").arg(Math.round(proxies.progress * 100))
+        : mediaPool.pending > 0 ? qsTr("Importing…") : ""
     menuBar: Rectangle {
-        implicitHeight: 26
+        id: barRow
+        implicitHeight: win.toolsHost ? 0 : 26
         color: Style.header
-        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.border }
+        Rectangle { visible: !win.toolsHost; anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.border }
         MenuBar {
         id: appMenuBar
         anchors.left: parent.left
@@ -2583,6 +2693,36 @@ ApplicationWindow {
             Cmd { command: "clip.link" }
             Cmd { command: "clip.unlink" }
             Cmd { command: "clip.synchronize" }
+            // Every audio effect, process, generator and analysis by folder, as
+            // Audition's Effects menu lays them out. Picking a real-time one
+            // puts it on the selected clips; the others open their dialog.
+            AppMenu {
+                id: audioFxMenu
+                objectName: "audioEffectsMenu"
+                title: qsTr("Audio Effects")
+                Instantiator {
+                    model: win.audioFxFolders.length
+                    onObjectAdded: (index, object) => audioFxMenu.insertMenu(index, object)
+                    onObjectRemoved: (index, object) => audioFxMenu.removeMenu(object)
+                    delegate: AppMenu {
+                        id: folderMenu
+                        required property int index
+                        readonly property var folder: win.audioFxFolders[index] || ({ name: "", items: [] })
+                        title: folder.name
+                        Instantiator {
+                            model: folderMenu.folder.items.length
+                            onObjectAdded: (at, object) => folderMenu.insertItem(at, object)
+                            onObjectRemoved: (at, object) => folderMenu.removeItem(object)
+                            delegate: PMenuItem {
+                                required property int index
+                                readonly property var entry: folderMenu.folder.items[index] || ({ name: "" })
+                                text: entry.name
+                                onTriggered: effectsPanel.apply(entry)
+                            }
+                        }
+                    }
+                }
+            }
             Cmd { command: "clip.mergeClips" }
             AppMenu {
                 title: qsTr("Audio Channels")
@@ -2591,6 +2731,7 @@ ApplicationWindow {
                     PMenuItem {
                         required property string modelData
                         required property int index
+                Cmd { command: "clip.crossfadeTracks" }
                         text: modelData
                         onTriggered: timeline.setClipValue(timeline.selection.filter(id => !timeline.clipIsVideo(id)), "channels", index)
                     }
@@ -2874,6 +3015,8 @@ ApplicationWindow {
         }
         AppMenu {
             title: qsTr("&View")
+            Cmd { command: "view.statusBar"; checkable: true; checked: prefs.interfaceStatusBar === true }
+            PMenuSeparator {}
             AppMenu {
                 title: qsTr("Playback Resolution")
                 Cmd { command: "view.resolutionAuto"; text: qsTr("Auto"); checkable: true; checked: Ui.player().resolution === 0 }
@@ -3068,15 +3211,59 @@ ApplicationWindow {
             Cmd { command: "help.about" }
         }
         }
+        // The modes (the Import / Edit / Color / Export tabs) and the
+        // workspaces as a menu of the menu bar, where the menus are the
+        // system's (macOS): there the tabs have no row of their own. Added
+        // only there; in a window's own menu bar it would take the room the
+        // tabs sit in.
+        Component {
+            id: workspacesMenu
+            AppMenu {
+                title: qsTr("W&orkspaces")
+                Repeater {
+                    model: [{ id: "import", label: qsTr("Import") }, { id: "edit", label: qsTr("Edit") }, { id: "color", label: qsTr("Color") },
+                            { id: "export", label: qsTr("Export") }]
+                    PMenuItem {
+                        required property var modelData
+                        objectName: "modeMenu_" + modelData.id
+                        text: modelData.label
+                        checkable: true
+                        checked: modeTabs.mode === modelData.id
+                        enabled: !win.showHome
+                        onTriggered: win.setMode(modelData.id)
+                    }
+                }
+                PMenuSeparator {}
+                Repeater {
+                    model: Ui.menuWorkspaces
+                    PMenuItem {
+                        required property var modelData
+                        text: modelData.name
+                        checkable: true
+                        checked: Ui.workspace === modelData.id
+                        onTriggered: win.switchWorkspace(modelData.id)
+                    }
+                }
+                PMenuSeparator {}
+                Cmd { command: "workspace.reset" }
+                Cmd { command: "workspace.edit" }
+            }
+        }
+        Component.onCompleted: if (win.nativeMenus) appMenuBar.insertMenu(Math.max(0, appMenuBar.count - 2), workspacesMenu.createObject(appMenuBar))
         // The Import / Edit / Export mode tabs and the project name in the
         // middle, history, preferences and export on the right: the row the
         // old top bar used to take for itself.
         Row {
             id: modeTabs
-            anchors.centerIn: parent
+            parent: win.toolsHost ? win.toolsHost.headerSlot : barRow
+            // Placed by x and y, not anchors: an anchor outlives the move to
+            // another parent and left the row where the old one put it.
+            x: win.toolsHost ? 0 : Math.round((parent.width - width) / 2)
+            y: Math.round((parent.height - height) / 2)
             spacing: 2
             // No project on Home: nothing to switch, undo or export.
-            visible: x > appMenuBar.width + 12 && !win.showHome
+            // In a panel's header they are left out: the Workspaces menu has them.
+            visible: !win.showHome && !win.toolsHost && x > (win.nativeMenus ? 0 : appMenuBar.width) + 12
             readonly property string mode: win.importMode ? "import" : exportDialog && exportDialog.opened ? "export" : Ui.workspaceMode === "color" ? "color" : "edit"
             Repeater {
                 model: [{ id: "import", label: qsTr("Import") }, { id: "edit", label: qsTr("Edit") }, { id: "color", label: qsTr("Color") },
@@ -3112,8 +3299,11 @@ ApplicationWindow {
                     }
                 }
             }
-            Item { width: 14; height: 1 }
+            Item { width: 14; height: 1; visible: titleText.visible }
             Text {
+                id: titleText
+                // The window's title has it too; in a header only with room.
+                visible: !win.toolsHost || win.toolsHost.width >= 900
                 anchors.verticalCenter: parent.verticalCenter
                 text: project.title + (project.dirty ? qsTr(" · Edited") : "")
                 color: Style.textDim
@@ -3121,14 +3311,25 @@ ApplicationWindow {
             }
         }
         Row {
-            anchors.right: parent.right
-            anchors.rightMargin: 6
-            anchors.verticalCenter: parent.verticalCenter
+            id: appTools
+            objectName: "appTools"
+            parent: win.toolsHost ? win.toolsHost.headerSlot : barRow
+            x: win.toolsHost ? (modeTabs.visible ? modeTabs.width + 12 : 0) : parent.width - width - 6
+            y: Math.round((parent.height - height) / 2)
             spacing: 2
             visible: !win.showHome
+            // With the status bar hidden, what is running shows here.
+            Text {
+                visible: !prefs.interfaceStatusBar && win.busyText !== ""
+                anchors.verticalCenter: parent.verticalCenter
+                rightPadding: 8
+                text: win.busyText
+                color: Style.accent
+                font.pixelSize: Style.small
+            }
             IconButton { icon: "undo"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Undo"); enabled: timeline.canUndo; onClicked: timeline.undo() }
             IconButton { icon: "redo"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Redo"); enabled: timeline.canRedo; onClicked: timeline.redo() }
-            IconButton { objectName: "searchButton"; icon: "search"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Search the open project"); onClicked: commands.run("window.search") }
+            IconButton { objectName: "searchButton"; visible: win.toolsRoomy; icon: "search"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Search the open project"); onClicked: commands.run("window.search") }
             // Playback volume: what I hear, not the mix or the export.
             IconButton {
                 id: volumeButton
@@ -3193,10 +3394,10 @@ ApplicationWindow {
                     }
                 }
             }
-            IconButton { icon: "maximize"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Maximize Video Output"); checked: videoOutput.shown; onClicked: commands.run("window.videoOutput") }
+            IconButton { visible: win.toolsRoomy; icon: "maximize"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Maximize Video Output"); checked: videoOutput.shown; onClicked: commands.run("window.videoOutput") }
             IconButton { icon: "settings"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Preferences"); onClicked: win.dlg(preferencesLoader).open(0) }
-            IconButton { icon: "help"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Keyboard Shortcuts"); onClicked: win.dlg(keyboardLoader).open() }
-            IconButton { icon: "exportArrow"; implicitHeight: 20; implicitWidth: 22; iconSize: 11; tip: qsTr("Quick Export"); enabled: timeline.duration > 0; onClicked: quickExportDialog.openNow() }
+            IconButton { visible: win.toolsRoomy; icon: "help"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Keyboard Shortcuts"); onClicked: win.dlg(keyboardLoader).open() }
+            IconButton { visible: win.toolsRoomy; icon: "exportArrow"; implicitHeight: 20; implicitWidth: 22; iconSize: 11; tip: qsTr("Quick Export"); enabled: timeline.duration > 0; onClicked: quickExportDialog.openNow() }
             IconButton { icon: "exportArrow"; implicitHeight: 20; iconSize: 11; text: qsTr("Export"); flat: false; tip: qsTr("Export Media (Ctrl+M)"); onClicked: win.exportDlg().open() }
         }
     }
@@ -3365,16 +3566,41 @@ ApplicationWindow {
     component TimelinePanels: Panel {
         panelId: "timeline"
         // One tab per open sequence, as in Premiere.
-        titles: timeline.openSequences.map(s => s.name)
-        current: Math.max(0, timeline.openSequences.findIndex(s => s.id === timeline.activeSequence))
-        closable: timeline.openSequences.length > 1 ? timeline.openSequences.map((s, i) => i) : []
-        onTabClicked: (index) => timeline.openSequence(timeline.openSequences[index].id)
-        onTabClosed: (index) => timeline.closeSequence(timeline.openSequences[index].id)
+        // The Voice tab, when open, after them (VoiceEditor.qml).
+        readonly property int sequenceTabs: timeline.openSequences.length
+        titles: timeline.openSequences.map(s => s.name).concat(Ui.voiceTabOpen ? [qsTr("Voice")] : [])
+        current: Ui.voiceTabActive && Ui.voiceTabOpen ? sequenceTabs : Math.max(0, timeline.openSequences.findIndex(s => s.id === timeline.activeSequence))
+        closable: (sequenceTabs > 1 ? timeline.openSequences.map((s, i) => i) : []).concat(Ui.voiceTabOpen ? [sequenceTabs] : [])
+        onTabClicked: (index) => {
+            Ui.voiceTabActive = index >= sequenceTabs
+            if (index < sequenceTabs)
+                timeline.openSequence(timeline.openSequences[index].id)
+        }
+        onTabClosed: (index) => {
+            if (index >= sequenceTabs) {
+                if (Ui.voiceEditor)
+                    Ui.voiceEditor.stopAll()
+                Ui.voiceTabActive = false
+                Ui.voiceTabOpen = false
+                return
+            }
+            timeline.closeSequence(timeline.openSequences[index].id)
+        }
         reorderable: true
-        onTabMoved: (from, to) => timeline.moveOpenSequence(from, to)
-        onTabMenu: (index) => view.openSequenceMenu()
+        onTabMoved: (from, to) => { if (from < sequenceTabs && to < sequenceTabs) timeline.moveOpenSequence(from, to) }
+        onTabMenu: (index) => { if (index < sequenceTabs) view.openSequenceMenu() }
         property alias timelineView: view
-        TimelinePanel { id: view }
+        page: 0
+        // One page for every tab: the sequence's timeline, or the Voice tab.
+        Item {
+            TimelinePanel { id: view; anchors.fill: parent; visible: !Ui.voiceTabActive }
+            Loader {
+                anchors.fill: parent
+                active: Ui.voiceTabOpen
+                visible: Ui.voiceTabActive
+                source: "VoiceEditor.qml"
+            }
+        }
     }
 
     ColumnLayout {
@@ -3442,8 +3668,69 @@ ApplicationWindow {
                     ColorPanel { id: colorPanel; objectName: "colorPanel"; visible: win.colorWorkspace; SplitView.fillWidth: visible; SplitView.minimumWidth: 500 }
                     // Drag the divider to widen the meters (and their fader).
                     AudioMeters {
-                        id: metersFrame; visible: !win.colorWorkspace; SplitView.preferredWidth: 48; SplitView.minimumWidth: 48; SplitView.maximumWidth: 220
+                        id: metersFrame; visible: !win.colorWorkspace; SplitView.preferredWidth: 96; SplitView.minimumWidth: 48; SplitView.maximumWidth: 260
                         onWidthChanged: if (bottomRow.resizing) sizeSaver.restart()
+                    }
+                }
+            }
+
+            // Where an upright divider meets the one between the top and bottom
+            // rows: a drag there moves both at once, under the four-way
+            // cursor, as Premiere's panel corners do. One joint per divider
+            // that ends on that line.
+            Item {
+                id: joints
+                objectName: "splitJoints"
+                anchors.fill: layoutSplit
+                visible: layoutSplit.visible
+                z: 5
+                // {item, side}: the panel the divider sizes, and which of its
+                // edges the divider is on (1 right, -1 left).
+                readonly property var list: [{ item: frameA, side: 1 }, { item: frameC, side: -1 },
+                                             { item: frameD, side: 1 }, { item: metersFrame, side: -1 }].filter(j => j.item.visible)
+                readonly property real lineY: topRow.height + 2
+                Repeater {
+                    model: joints.list.length
+                    MouseArea {
+                        id: joint
+                        required property int index
+                        readonly property var entry: joints.list[index] || ({ item: null, side: 1 })
+                        objectName: "splitJoint" + index
+                        readonly property real edgeX: entry.item ? entry.item.x + (entry.side > 0 ? entry.item.width + 2 : -2) : 0
+                        x: edgeX - 7
+                        y: joints.lineY - 7
+                        width: 14
+                        height: 14
+                        hoverEnabled: true
+                        preventStealing: true
+                        // The app's own four-way arrows (Qt's is a coarse bitmap on macOS).
+                        cursorShape: Qt.SizeAllCursor
+                        MoveCursor {}
+                        property point pressAt
+                        property real startWidth: 0
+                        property real startHeight: 0
+                        onPressed: (event) => {
+                            pressAt = mapToItem(joints, event.x, event.y)
+                            startWidth = entry.item.width
+                            startHeight = topRow.height
+                        }
+                        onPositionChanged: (event) => {
+                            if (!pressed || !entry.item)
+                                return
+                            const at = mapToItem(joints, event.x, event.y)
+                            // The split views keep their own minimums.
+                            entry.item.SplitView.preferredWidth = Math.max(40, startWidth + entry.side * (at.x - pressAt.x))
+                            topRow.SplitView.preferredHeight = Math.max(240, Math.min(joints.height - 224, startHeight + at.y - pressAt.y))
+                        }
+                        onReleased: sizeSaver.restart()
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 8
+                            height: 8
+                            radius: 1
+                            visible: joint.containsMouse || joint.pressed
+                            color: joint.pressed ? Style.accent : "#5a5a5a"
+                        }
                     }
                 }
             }
@@ -3526,8 +3813,12 @@ ApplicationWindow {
         hand: qsTr("Drag to scroll the timeline, or pan the monitor when zoomed in."),
         type: qsTr("Click in the Program Monitor to add text.")
     })
+    // The status bar (View > Status Bar): the tool's hint and what is
+    // running. Off unless asked for; the hint is a row of the window.
     footer: Rectangle {
-        height: 22
+        objectName: "statusBar"
+        visible: prefs.interfaceStatusBar === true
+        height: visible ? 22 : 0
         color: Style.header
         Rectangle { width: parent.width; height: 1; color: Style.border }
         Text {
@@ -3543,11 +3834,7 @@ ApplicationWindow {
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
             anchors.rightMargin: 10
-            text: exporter.running ? qsTr("Exporting %1%").arg(Math.round(exporter.progress * 100))
-                : voiceOver.recording ? qsTr("● Recording voice-over")
-                : previews.busy ? qsTr("Rendering previews %1%").arg(Math.round(previews.progress * 100))
-                : proxies.busy ? qsTr("Building proxies %1%").arg(Math.round(proxies.progress * 100))
-                : mediaPool.pending > 0 ? qsTr("Importing…") : ""
+            text: win.busyText
             color: Style.accent
             font.pixelSize: Style.small
         }

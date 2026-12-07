@@ -1,0 +1,19 @@
+[
+ {"wait": 800},
+ {"eval": "voiceOver.fakeInput = true; prefs.set('voiceOverPrerollOn', false); prefs.set('voiceOverPostrollOn', false); prefs.set('voiceOverCountdown', false); const a = timeline.tracks.find(t => !t.video).index; Ui.transitionClipboard = { a: a }; program.seek(0); voiceOver.armedTrack = a; win.runShortcut('voiceOver.recordLine', 'Alt+R')"},
+ {"wait": 1200},
+ {"check": "voiceOver.recording && voiceOver.track === Ui.transitionClipboard.a && voiceOver.fileFrame === 0 && program.playing", "note": "Record / Next Line starts a take on the armed track at the playhead"},
+ {"eval": "Ui.transitionClipboard.first = voiceOver.livePath; Ui.transitionClipboard.next = Math.round(program.position); win.runShortcut('voiceOver.recordLine', 'Alt+R')"},
+ {"check": "voiceOver.recording && program.playing && Ui.voiceOverRecorder.lines === 1 && voiceOver.livePath !== Ui.transitionClipboard.first && Math.abs(voiceOver.fileFrame - Ui.transitionClipboard.next) <= 1", "note": "pressed again, the line ends and the next one records from the playhead without stopping"},
+ {"wait": 1000},
+ {"eval": "Ui.transitionClipboard.line2 = voiceOver.fileFrame; Ui.transitionClipboard.path2 = voiceOver.livePath; win.runShortcut('voiceOver.redoLine', 'Alt+Shift+R')"},
+ {"check": "voiceOver.recording && voiceOver.fileFrame === Ui.transitionClipboard.line2 && Math.abs(program.position - Ui.transitionClipboard.line2) <= 2", "note": "Redo Line sends the playhead back to the line's start and records it again"},
+ {"wait": 800},
+ {"eval": "win.runShortcut('voiceOver.stop', 'Alt+Escape')"},
+ {"wait": 1500},
+ {"check": "!voiceOver.recording && !program.playing", "note": "Stop ends recording and playback"},
+ {"check": "(t => { const c1 = timeline.clip(timeline.clipAt(t.a, 1)); const c2 = timeline.clip(timeline.clipAt(t.a, t.line2 + 1)); return c1.start === 0 && c2.start === t.line2 && c1.path !== c2.path && Math.abs(c1.start + c1.length - c2.start) <= 1 })(Ui.transitionClipboard)", "note": "each line lands as its own clip, end to end"},
+ {"check": "(t => { const c2 = timeline.clip(timeline.clipAt(t.a, t.line2 + 1)); return c2.length < timeline.fps * 1.6 })(Ui.transitionClipboard)", "note": "the redone line is only the retake, not the discarded one before it"},
+ {"eval": "voiceOver.armedTrack = -1; voiceOver.fakeInput = false"},
+ {"quit": 0}
+]

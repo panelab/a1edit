@@ -15,21 +15,7 @@ Also found as: Normalize, Volume.
 | Parameter | Range | Default |
 |---|---|---|
 | Gain | -96.0 to 30.0 dB | 6.0 dB |
-
-### Auto Duck
-
-Lowers this sound while the sidechain (a voice) is speaking.
-
-Also found as: Ducking, Sidechain.
-
-| Parameter | Range | Default |
-|---|---|---|
-| Duck Under | None / A1 / A2 / A3 / A4 / A5 / A6 / A7 / A8 / A9 / A10 / A11 / A12 / A13 / A14 / A15 / A16 | A1 |
-| Duck Amount | -60.0 to 0.0 dB | -12.0 dB |
-| Threshold | -70.0 to 0.0 dB | -30.0 dB |
-| Maximum Pause | 0.00 to 5.00 s | 1.00 s |
-| Fade Down | 0 to 3000 ms | 200 ms |
-| Fade Up | 0 to 5000 ms | 500 ms |
+| Bypass | off / on | off |
 
 ### Channel Mixer
 
@@ -41,6 +27,7 @@ Builds each output channel from a mix of the input channels.
 | Left-Right | -100 to 100 % | 0 % |
 | Right-Left | -100 to 100 % | 0 % |
 | Right-Right | -100 to 100 % | 100 % |
+| Bypass | off / on | off |
 
 ### Channel Volume
 
@@ -65,6 +52,7 @@ Also found as: Clip Fix, Hard Clip.
 | Shape | Hard / Soft | Soft |
 | Oversampling | Off / 2x / 4x | 4x |
 | Output Gain | -24.0 to 24.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### DeEsser
 
@@ -77,6 +65,7 @@ Tames sibilance in a frequency band; can output only the sibilance.
 | Max Reduction | 0.0 to 30.0 dB | 12.0 dB |
 | Mode | Split Band / Wideband | Split Band |
 | Output Sibilance Only | off / on | off |
+| Bypass | off / on | off |
 
 ### Dynamics
 
@@ -107,6 +96,7 @@ Premiere's all-in-one: Auto Gate, Compressor, Expander and Limiter in series, pl
 | Limiter Release | 0.1 to 500.0 ms | 50.0 ms |
 | Limiter Lookahead | 0.0 to 10.0 ms | 0.0 ms |
 | SoftClip | off / on | off |
+| Bypass | off / on | off |
 
 ### Dynamics Processing
 
@@ -130,6 +120,12 @@ Also found as: Compressor.
 | Lookahead | 0.0 to 20.0 ms | 0.0 ms |
 | Mix | 0 to 100 % | 100 % |
 | Sidechain | None / A1 / A2 / A3 / A4 / A5 / A6 / A7 / A8 / A9 / A10 / A11 / A12 / A13 / A14 / A15 / A16 | None |
+| Spline Curves | off / on | off |
+| Input Gain | -30.0 to 30.0 dB | 0.0 dB |
+| Detector Attack | 0.0 to 500.0 ms | 0.0 ms |
+| Detector Release | 1 to 5000 ms | 10 ms |
+| Sidechain Low Pass | 0 to 20000 Hz | 0 Hz |
+| Bypass | off / on | off |
 
 ### Expander
 
@@ -144,6 +140,7 @@ Lowers quiet sounds further below a threshold, widening dynamics.
 | Attack | 0.0 to 200.0 ms | 2.0 ms |
 | Release | 1 to 3000 ms | 150 ms |
 | Detection | RMS / Peak | RMS |
+| Bypass | off / on | off |
 
 ### Hard Limiter
 
@@ -161,18 +158,7 @@ Also found as: Limiter.
 | Knee Width | 0.0 to 10.0 dB | 0.0 dB |
 | Apply Makeup Gain | off / on | off |
 | Link Channels | off / on | on |
-
-### Leveler
-
-Rides the gain slowly toward a target level, like a broadcast leveler.
-
-| Parameter | Range | Default |
-|---|---|---|
-| Target Level | -40.0 to 0.0 dB | -18.0 dB |
-| Max Boost | 0.0 to 30.0 dB | 12.0 dB |
-| Max Cut | 0.0 to 30.0 dB | 12.0 dB |
-| Speed | 10 to 10000 ms | 1000 ms |
-| Gate Below | -90.0 to -10.0 dB | -50.0 dB |
+| Bypass | off / on | off |
 
 ### Loudness Maximizer
 
@@ -187,6 +173,7 @@ Also found as: Limiter, Loudness Normalization.
 | Release | 1 to 1000 ms | 100 ms |
 | Soft Clip | 0 to 100 % | 30 % |
 | Lookahead | 0.5 to 20.0 ms | 5.0 ms |
+| Bypass | off / on | off |
 
 ### Multiband Compressor
 
@@ -247,22 +234,7 @@ Also found as: Multiband.
 | Auto Makeup (per band) | off / on | off |
 | True Peak Limiting | off / on | off |
 | Sidechain | None / A1 / A2 / A3 / A4 / A5 / A6 / A7 / A8 / A9 / A10 / A11 / A12 / A13 / A14 / A15 / A16 | None |
-
-### Noise Gate
-
-Turns the sound down below a threshold, with attack, hold and decay; can gate only frequencies above a set point.
-
-Also found as: Gate.
-
-| Parameter | Range | Default |
-|---|---|---|
-| Threshold | -96.0 to 0.0 dB | -40.0 dB |
-| Level Reduction | -100.0 to 0.0 dB | -24.0 dB |
-| Attack | 0 to 1000 ms | 10 ms |
-| Hold | 0 to 2000 ms | 50 ms |
-| Decay | 1 to 4000 ms | 100 ms |
-| Gate Frequencies Above | 0.0 to 10.0 kHz | 0.0 kHz |
-| Stereo Link | off / on | on |
+| Bypass | off / on | off |
 
 ### Single-band Compressor
 
@@ -279,6 +251,7 @@ Also found as: Compressor.
 | Output Gain | -30.0 to 30.0 dB | 0.0 dB |
 | Detector | Peak / RMS | Peak |
 | Knee | 0.0 to 24.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Transient Shaper
 
@@ -289,6 +262,7 @@ Makes attacks and sustains stronger or softer.
 | Attack | -24.0 to 24.0 dB | 0.0 dB |
 | Sustain | -24.0 to 24.0 dB | 0.0 dB |
 | Output Gain | -24.0 to 24.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Tube-modeled Compressor
 
@@ -302,6 +276,7 @@ A compressor with oversampled tube-style saturation in its gain stage, for warmt
 | Attack | 0.0 to 500.0 ms | 10.0 ms |
 | Release | 0 to 5000 ms | 100 ms |
 | Output Gain | -30.0 to 30.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Upward Compressor
 
@@ -315,6 +290,209 @@ Brings quiet sounds up instead of loud ones down.
 | Noise Floor | -100.0 to -20.0 dB | -60.0 dB |
 | Attack | 0.0 to 200.0 ms | 5.0 ms |
 | Release | 1 to 3000 ms | 200 ms |
+| Bypass | off / on | off |
+
+## Audacity
+
+### Auto Duck
+
+Lowers this sound while the sidechain (a voice) is speaking.
+
+Also found as: Ducking, Sidechain.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Duck Under | None / A1 / A2 / A3 / A4 / A5 / A6 / A7 / A8 / A9 / A10 / A11 / A12 / A13 / A14 / A15 / A16 | A1 |
+| Duck Amount | -60.0 to 0.0 dB | -12.0 dB |
+| Threshold | -70.0 to 0.0 dB | -30.0 dB |
+| Maximum Pause | 0.00 to 5.00 s | 1.00 s |
+| Fade Down | 0 to 3000 ms | 200 ms |
+| Fade Up | 0 to 5000 ms | 500 ms |
+| Bypass | off / on | off |
+
+### Bass and Treble
+
+Audacity's Bass and Treble: two shelves and a volume.
+
+Also found as: Bass Boost, Tone.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Bass | -30.0 to 30.0 dB | 0.0 dB |
+| Treble | -30.0 to 30.0 dB | 0.0 dB |
+| Volume | -30.0 to 30.0 dB | 0.0 dB |
+| Link Volume Sliders | off / on | off |
+| Bypass | off / on | off |
+
+### Echo
+
+Audacity's Echo: repeats at the delay time, each one the decay factor quieter.
+
+Also found as: Repeat, Delay.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Delay Time | 0.001 to 10.000 s | 1.000 s |
+| Decay Factor | 0.00 to 0.99 | 0.50 |
+| Bypass | off / on | off |
+
+### Filter Curve EQ
+
+Audacity's Filter Curve EQ: a drawn curve applied as a linear-phase FIR.
+
+Also found as: Draw Curve, Equalization.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Filter Length | 2048 taps / 4096 taps / 8192 taps / 16384 taps | 4096 taps |
+| Frequency Scale | Logarithmic / Linear | Logarithmic |
+| Curve Range | 6 to 60 dB | 24 dB |
+| Output Gain | -30.0 to 30.0 dB | 0.0 dB |
+| Bypass | off / on | off |
+
+### Leveler
+
+Rides the gain slowly toward a target level, like a broadcast leveler.
+
+Also found as: Speech Volume Leveler.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Target Level | -40.0 to 0.0 dB | -18.0 dB |
+| Max Boost | 0.0 to 30.0 dB | 12.0 dB |
+| Max Cut | 0.0 to 30.0 dB | 12.0 dB |
+| Speed | 10 to 10000 ms | 1000 ms |
+| Gate Below | -90.0 to -10.0 dB | -50.0 dB |
+| Bypass | off / on | off |
+
+### Noise Gate
+
+Turns the sound down below a threshold, with attack, hold and decay; can gate only frequencies above a set point.
+
+Also found as: Gate.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Threshold | -96.0 to 0.0 dB | -40.0 dB |
+| Level Reduction | -100.0 to 0.0 dB | -24.0 dB |
+| Attack | 0 to 1000 ms | 10 ms |
+| Hold | 0 to 2000 ms | 50 ms |
+| Decay | 1 to 4000 ms | 100 ms |
+| Gate Frequencies Above | 0.0 to 10.0 kHz | 0.0 kHz |
+| Stereo Link | off / on | on |
+| Bypass | off / on | off |
+
+### Noise Reduction
+
+Audacity-style noise reduction from a captured noise profile, with sensitivity and smoothing.
+
+Also found as: Noise Removal, Denoise.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Noise Reduction | 0.0 to 48.0 dB | 12.0 dB |
+| Sensitivity | 0.00 to 24.00 dB | 6.00 dB |
+| Frequency Smoothing | 0 to 12 bands | 3 bands |
+| Attack | 0 to 120 ms | 20 ms |
+| Release | 10 to 1000 ms | 100 ms |
+| Output | Reduce / Residue | Reduce |
+| Bypass | off / on | off |
+
+### Reverb
+
+Audacity's Reverb: room size, pre-delay, reverberance, damping and stereo width.
+
+Also found as: Freeverb.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Room Size | 0 to 100 % | 75 % |
+| Pre-delay | 0 to 200 ms | 10 ms |
+| Reverberance | 0 to 100 % | 50 % |
+| Damping | 0 to 100 % | 50 % |
+| Tone Low | 0 to 100 % | 100 % |
+| Tone High | 0 to 100 % | 100 % |
+| Wet Gain | -20.0 to 10.0 dB | -1.0 dB |
+| Dry Gain | -20.0 to 10.0 dB | -1.0 dB |
+| Stereo Width | 0 to 100 % | 100 % |
+| Wet Only | off / on | off |
+| Bypass | off / on | off |
+
+### Stereo to Mono
+
+Folds stereo to mono.
+
+Also found as: Mono, Mix Stereo Down.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Mode | Sum / Left Only / Right Only / Phase-Aligned Sum | Sum |
+| Bypass | off / on | off |
+
+### Tremolo
+
+Modulates the volume with an LFO.
+
+Also found as: Amplitude Modulation.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Waveform | Sine / Triangle / Sawtooth / Inverse Sawtooth / Square | Sine |
+| Starting Phase | 0 to 360 ° | 0 ° |
+| Stereo Phase | 0 to 180 ° | 0 ° |
+| Wet Level | 0 to 100 % | 40 % |
+| Frequency | 0.10 to 30.00 Hz | 4.00 Hz |
+| Sync to Tempo | Off / 4 Bars / 2 Bars / 1 Bar / 1/2 / 1/4 / 1/8 / 1/16 / 1/32 / 1/4 Dotted / 1/8 Dotted / 1/4 Triplet / 1/8 Triplet | Off |
+| Tempo | 20.0 to 300.0 BPM | 120.0 BPM |
+| Bypass | off / on | off |
+
+### Vocal Reduction and Isolation
+
+Audacity's Vocal Reduction and Isolation: removes or isolates the centre.
+
+Also found as: Karaoke, Vocal Remover, Center Channel, Center Channel Extractor.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Action | Remove Vocals / Isolate Vocals / Remove Vocals to Mono / Remove Center Classic (Mono) | Remove Vocals |
+| Strength | 0.1 to 50.0 | 2.0 |
+| Low Cut for Vocals | 0 to 2000 Hz | 120 Hz |
+| High Cut for Vocals | 500 to 24000 Hz | 9000 Hz |
+| Bypass | off / on | off |
+
+### Vocoder
+
+Imposes the voice's spectral envelope on a carrier.
+
+Also found as: Robot.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Carrier | Sawtooth / Noise / Sidechain Track | Sawtooth |
+| Sidechain | None / A1 / A2 / A3 / A4 / A5 / A6 / A7 / A8 / A9 / A10 / A11 / A12 / A13 / A14 / A15 / A16 | None |
+| Carrier Pitch | 20.0 to 2000.0 Hz | 110.0 Hz |
+| Bands | 4 to 32 | 16 |
+| Release | 1 to 500 ms | 30 ms |
+| Mix | 0 to 100 % | 100 % |
+| Output Gain | -24.0 to 24.0 dB | 0.0 dB |
+| Bypass | off / on | off |
+
+### Wahwah
+
+Audacity's Wahwah: an LFO-swept resonant filter.
+
+Also found as: Wah-Wah.
+
+| Parameter | Range | Default |
+|---|---|---|
+| LFO Frequency | 0.10 to 4.00 Hz | 1.50 Hz |
+| LFO Start Phase | 0 to 360 ° | 0 ° |
+| Depth | 0 to 100 % | 70 % |
+| Resonance | 0.10 to 10.00 | 2.50 |
+| Wah Frequency Offset | 0 to 100 % | 30 % |
+| Mix | 0 to 100 % | 100 % |
+| Output Gain | -30.0 to 30.0 dB | -6.0 dB |
+| Bypass | off / on | off |
 
 ## Delay and Echo
 
@@ -331,6 +509,7 @@ A tape/bucket-brigade style echo: every repeat is filtered and saturated, with T
 | Feedback | 0 to 200 % | 40 % |
 | Trash | 0 to 200 % | 0 % |
 | Spread | 0 to 200 % | 0 % |
+| Bypass | off / on | off |
 
 ### Delay
 
@@ -347,17 +526,7 @@ A delay with tempo sync, ducking, ping-pong and filtered feedback.
 | Ping-Pong | off / on | off |
 | Feedback Low Cut | 10 to 2000 Hz | 20 Hz |
 | Feedback High Cut | 500 to 20000 Hz | 20000 Hz |
-
-### Echo
-
-Audacity's Echo: repeats at the delay time, each one the decay factor quieter.
-
-Also found as: Repeat, Delay.
-
-| Parameter | Range | Default |
-|---|---|---|
-| Delay Time | 0.001 to 10.000 s | 1.000 s |
-| Decay Factor | 0.00 to 0.99 | 0.50 |
+| Bypass | off / on | off |
 
 ### Multitap Delay
 
@@ -386,6 +555,7 @@ Also found as: Echo.
 | Low Cut | 10 to 2000 Hz | 10 Hz |
 | High Cut | 500 to 20000 Hz | 20000 Hz |
 | Mix | 0.0 to 100.0 % | 50.0 % |
+| Bypass | off / on | off |
 
 ### Stereo Delay
 
@@ -403,6 +573,7 @@ Separate left and right delays with feedback and cross-feedback.
 | Low Cut | 10 to 2000 Hz | 20 Hz |
 | High Cut | 500 to 20000 Hz | 20000 Hz |
 | Mix | 0.0 to 100.0 % | 30.0 % |
+| Bypass | off / on | off |
 
 ## Filter and EQ
 
@@ -424,6 +595,7 @@ A resonant filter swept by an LFO or by the input's envelope.
 | Tempo | 20.0 to 300.0 BPM | 120.0 BPM |
 | Mix | 0 to 100 % | 100 % |
 | Output Gain | -24.0 to 24.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Bandpass
 
@@ -433,6 +605,7 @@ Passes a band around a centre frequency and cuts the rest.
 |---|---|---|
 | Center | 20 to 20000 Hz | 1000 Hz |
 | Q | 0.10 to 100.00 | 1.00 |
+| Bypass | off / on | off |
 
 ### Bass
 
@@ -441,19 +614,7 @@ Boosts or cuts the low end with a shelf.
 | Parameter | Range | Default |
 |---|---|---|
 | Boost | -24.0 to 24.0 dB | 0.0 dB |
-
-### Bass and Treble
-
-Audacity's Bass and Treble: two shelves and a volume.
-
-Also found as: Bass Boost, Tone.
-
-| Parameter | Range | Default |
-|---|---|---|
-| Bass | -30.0 to 30.0 dB | 0.0 dB |
-| Treble | -30.0 to 30.0 dB | 0.0 dB |
-| Volume | -30.0 to 30.0 dB | 0.0 dB |
-| Link Volume Sliders | off / on | off |
+| Bypass | off / on | off |
 
 ### Comb Filter
 
@@ -465,6 +626,7 @@ A comb filter: a short delay that makes evenly spaced notches or peaks.
 | Amount | -95.0 to 95.0 % | 70.0 % |
 | Mode | Feedforward / Feedback | Feedback |
 | Mix | 0 to 100 % | 100 % |
+| Bypass | off / on | off |
 
 ### FFT Filter
 
@@ -481,19 +643,7 @@ Eight gain points from 30 Hz to 16 kHz, applied by FFT filtering at a chosen FFT
 | 3 kHz | -60.0 to 20.0 dB | 0.0 dB |
 | 7 kHz | -60.0 to 20.0 dB | 0.0 dB |
 | 16 kHz | -60.0 to 20.0 dB | 0.0 dB |
-
-### Filter Curve EQ
-
-Audacity's Filter Curve EQ: a drawn curve applied as a linear-phase FIR.
-
-Also found as: Draw Curve, Equalization.
-
-| Parameter | Range | Default |
-|---|---|---|
-| Filter Length | 2048 taps / 4096 taps / 8192 taps / 16384 taps | 4096 taps |
-| Frequency Scale | Logarithmic / Linear | Logarithmic |
-| Curve Range | 6 to 60 dB | 24 dB |
-| Output Gain | -30.0 to 30.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Formant Filter
 
@@ -505,6 +655,7 @@ Vowel-shaped resonances, sweepable from one vowel to another.
 | Formant Shift | -12.0 to 12.0 st | 0.0 st |
 | Resonance | 0.25 to 4.00 × | 1.00 × |
 | Mix | 0 to 100 % | 100 % |
+| Bypass | off / on | off |
 
 ### Graphic Equalizer (10 Bands)
 
@@ -527,6 +678,7 @@ Also found as: Graphic EQ, Equalization.
 | 4 kHz | -24.0 to 24.0 dB | 0.0 dB |
 | 8 kHz | -24.0 to 24.0 dB | 0.0 dB |
 | 16 kHz | -24.0 to 24.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Graphic Equalizer (20 Bands)
 
@@ -559,6 +711,7 @@ Also found as: Graphic EQ, Equalization.
 | 11 kHz | -24.0 to 24.0 dB | 0.0 dB |
 | 16 kHz | -24.0 to 24.0 dB | 0.0 dB |
 | 20 kHz | -24.0 to 24.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Graphic Equalizer (30 Bands)
 
@@ -601,6 +754,7 @@ Also found as: Graphic EQ, Equalization.
 | 12.5 kHz | -24.0 to 24.0 dB | 0.0 dB |
 | 16 kHz | -24.0 to 24.0 dB | 0.0 dB |
 | 20 kHz | -24.0 to 24.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Highpass
 
@@ -613,6 +767,7 @@ Also found as: High-Pass Filter, Low Cut.
 | Cutoff | 10 to 10000 Hz | 120 Hz |
 | Slope | 6 dB/Octave / 12 dB/Octave / 18 dB/Octave / 24 dB/Octave / 36 dB/Octave / 48 dB/Octave | 12 dB/Octave |
 | Resonance | 0 to 100 % | 0 % |
+| Bypass | off / on | off |
 
 ### Loudness Contour
 
@@ -623,6 +778,7 @@ Equal-loudness (Fletcher-Munson) compensation, so quiet playback keeps its bass 
 | Listening Level Below Reference | 0.0 to 40.0 dB | 20.0 dB |
 | Amount | 0 to 100 % | 100 % |
 | Output Gain | -20.0 to 20.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Lowpass
 
@@ -635,6 +791,7 @@ Also found as: Low-Pass Filter, High Cut.
 | Cutoff | 20 to 20000 Hz | 8000 Hz |
 | Slope | 6 dB/Octave / 12 dB/Octave / 18 dB/Octave / 24 dB/Octave / 36 dB/Octave / 48 dB/Octave | 12 dB/Octave |
 | Resonance | 0 to 100 % | 0 % |
+| Bypass | off / on | off |
 
 ### Notch Filter
 
@@ -662,6 +819,7 @@ Up to six notches at set frequencies, for hum and tones.
 | Frequency 6 | 20 to 20000 Hz | 360 Hz |
 | Gain 6 | -96.0 to 0.0 dB | -30.0 dB |
 | Output Gain | -20.0 to 20.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Parametric Equalizer
 
@@ -730,6 +888,10 @@ Also found as: Equalization, EQ.
 | LP Frequency | 10 to 20000 Hz | 15000 Hz |
 | LP Slope | 6 dB/Octave / 12 dB/Octave / 18 dB/Octave / 24 dB/Octave / 36 dB/Octave / 48 dB/Octave | 12 dB/Octave |
 | Listen | Off / HP / Low Shelf / Band 1 / Band 2 / Band 3 / Band 4 / Band 5 / High Shelf / LP | Off |
+| Constant | Q / Width | Q |
+| Ultra-Quiet | off / on | off |
+| Range | 30 dB / 96 dB | 30 dB |
+| Bypass | off / on | off |
 
 ### Phase Rotator
 
@@ -739,10 +901,13 @@ Rotates phase to make waveforms symmetrical without changing tone.
 |---|---|---|
 | Stages | 0 to 8 | 4 |
 | Frequency | 20 to 2000 Hz | 150 Hz |
+| Bypass | off / on | off |
 
 ### Scientific Filter
 
 Butterworth, Chebyshev and Elliptic low/high/band filters of a chosen order.
+
+Also found as: Classic Filters.
 
 | Parameter | Range | Default |
 |---|---|---|
@@ -754,6 +919,21 @@ Butterworth, Chebyshev and Elliptic low/high/band filters of a chosen order.
 | Passband Ripple | 0.01 to 10.00 dB | 1.00 dB |
 | Stopband Attenuation | 10 to 120 dB | 60 dB |
 | Master Gain | -30.0 to 30.0 dB | 0.0 dB |
+| Bypass | off / on | off |
+
+### Shelf Filter
+
+One low or high shelf: everything below (or above) the corner raised or lowered, with a slope.
+
+Also found as: Low Shelf, High Shelf, Bass Shelf, Treble Shelf.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Type | Low Shelf / High Shelf | Low Shelf |
+| Frequency | 20 to 20000 Hz | 200 Hz |
+| Gain | -30.0 to 30.0 dB | 0.0 dB |
+| Slope | 0.10 to 2.00 | 0.71 |
+| Bypass | off / on | off |
 
 ### Simple Notch Filter
 
@@ -764,6 +944,7 @@ One narrow notch; can output just the notched-out sound.
 | Center | 20 to 20000 Hz | 60 Hz |
 | Q | 0.10 to 100.00 | 10.00 |
 | Output Notch Only | off / on | off |
+| Bypass | off / on | off |
 
 ### Simple Parametric EQ
 
@@ -778,6 +959,7 @@ A simple bell EQ with low and high shelves.
 | Mid Q | 0.10 to 10.00 | 1.00 |
 | High Gain | -24.0 to 24.0 dB | 0.0 dB |
 | High Frequency | 1000 to 20000 Hz | 5000 Hz |
+| Bypass | off / on | off |
 
 ### Tilt EQ
 
@@ -787,6 +969,7 @@ Tilts the spectrum around a pivot: brighter one way, darker the other.
 |---|---|---|
 | Tilt | -12.0 to 12.0 dB | 0.0 dB |
 | Pivot Frequency | 100 to 10000 Hz | 1000 Hz |
+| Bypass | off / on | off |
 
 ### Treble
 
@@ -795,6 +978,7 @@ Boosts or cuts the high end with a shelf.
 | Parameter | Range | Default |
 |---|---|---|
 | Boost | -24.0 to 24.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ## Modulation
 
@@ -810,6 +994,27 @@ A wah that follows the playing's envelope.
 | Base Frequency | 0 to 100 % | 10 % |
 | Mix | 0 to 100 % | 100 % |
 | Output Gain | -30.0 to 30.0 dB | 0.0 dB |
+| Bypass | off / on | off |
+
+### Chorus
+
+Audition's multi-voice Chorus: up to twelve delayed, gently detuned copies spread across the stereo field.
+
+Also found as: Multi-voice Chorus.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Voices | 1 to 12 | 4 |
+| Delay Time | 1.0 to 100.0 ms | 20.0 ms |
+| Delay Rate | 0.01 to 10.00 Hz | 0.30 Hz |
+| Feedback | 0.0 to 90.0 % | 10.0 % |
+| Spread | 0.0 to 200.0 ms | 40.0 ms |
+| Modulation Depth | 0.0 to 100.0 % | 30.0 % |
+| Stereo Width | 0.0 to 100.0 % | 80.0 % |
+| Dry | 0.0 to 100.0 % | 80.0 % |
+| Wet | 0.0 to 100.0 % | 50.0 % |
+| Output Gain | -24.0 to 24.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Chorus/Flanger
 
@@ -828,6 +1033,7 @@ Audacity-style Chorus/Flanger with voices, depth and feedback.
 | Stereo Spread | 0 to 100 % | 80 % |
 | LFO Shape | Sine / Triangle | Sine |
 | Mix | 0 to 100 % | 50 % |
+| Bypass | off / on | off |
 
 ### Ensemble
 
@@ -840,6 +1046,7 @@ Several detuned voices for a lush, wide sound.
 | Depth | 0 to 100 % | 60 % |
 | Stereo Spread | 0 to 100 % | 100 % |
 | Mix | 0 to 100 % | 60 % |
+| Bypass | off / on | off |
 
 ### Flanger
 
@@ -860,6 +1067,7 @@ A short modulated delay with feedback; Square, Sine and Random sweeps.
 | Through-Zero | off / on | off |
 | Mix | 0.0 to 100.0 % | 50.0 % |
 | Output Gain | -20.0 to 20.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Frequency Shifter
 
@@ -869,6 +1077,7 @@ Shifts every frequency by the same amount (not a pitch shift).
 |---|---|---|
 | Shift | -5000.0 to 5000.0 Hz | 100.0 Hz |
 | Mix | 0 to 100 % | 100 % |
+| Bypass | off / on | off |
 
 ### Octaver
 
@@ -881,6 +1090,7 @@ Adds an octave or two below, like an analog octave divider.
 | One Octave Up | 0 to 200 % | 0 % |
 | Dry | 0 to 100 % | 100 % |
 | Tone | 100 to 5000 Hz | 800 Hz |
+| Bypass | off / on | off |
 
 ### Phaser
 
@@ -901,6 +1111,7 @@ Swept all-pass notches with feedback, for the classic phasing swirl.
 | Feedback | -95.0 to 95.0 % | 0.0 % |
 | Mix | 0.0 to 100.0 % | 50.0 % |
 | Output Gain | -20.0 to 20.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Ring Modulator
 
@@ -910,6 +1121,7 @@ Multiplies the sound by a carrier for metallic, bell-like tones.
 |---|---|---|
 | Frequency | 1 to 5000 Hz | 440 Hz |
 | Mix | 0 to 100 % | 100 % |
+| Bypass | off / on | off |
 
 ### Rotary Speaker
 
@@ -923,6 +1135,7 @@ A Leslie speaker: rotating horn and drum, slow or fast.
 | Microphone Spread | 0 to 180 ° | 120 ° |
 | Drive | 0 to 100 % | 0 % |
 | Mix | 0 to 100 % | 100 % |
+| Bypass | off / on | off |
 
 ### Tape
 
@@ -940,22 +1153,7 @@ Tape machine: wow, flutter and drift, saturation, head bump, high cut and hiss.
 | Hiss | -90.0 to -30.0 dB | -90.0 dB |
 | Mix | 0 to 100 % | 100 % |
 | Output Gain | -20.0 to 20.0 dB | 0.0 dB |
-
-### Tremolo
-
-Modulates the volume with an LFO.
-
-Also found as: Amplitude Modulation.
-
-| Parameter | Range | Default |
-|---|---|---|
-| Waveform | Sine / Triangle / Sawtooth / Inverse Sawtooth / Square | Sine |
-| Starting Phase | 0 to 360 ° | 0 ° |
-| Stereo Phase | 0 to 180 ° | 0 ° |
-| Wet Level | 0 to 100 % | 40 % |
-| Frequency | 0.10 to 30.00 Hz | 4.00 Hz |
-| Sync to Tempo | Off / 4 Bars / 2 Bars / 1 Bar / 1/2 / 1/4 / 1/8 / 1/16 / 1/32 / 1/4 Dotted / 1/8 Dotted / 1/4 Triplet / 1/8 Triplet | Off |
-| Tempo | 20.0 to 300.0 BPM | 120.0 BPM |
+| Bypass | off / on | off |
 
 ### Vibrato
 
@@ -966,38 +1164,7 @@ Modulates the pitch with an LFO.
 | Rate | 0.10 to 20.00 Hz | 5.00 Hz |
 | Depth | 0 to 200 cents | 30 cents |
 | Stereo Phase | 0 to 180 ° | 0 ° |
-
-### Vocoder
-
-Imposes the voice's spectral envelope on a carrier.
-
-Also found as: Robot.
-
-| Parameter | Range | Default |
-|---|---|---|
-| Carrier | Sawtooth / Noise / Sidechain Track | Sawtooth |
-| Sidechain | None / A1 / A2 / A3 / A4 / A5 / A6 / A7 / A8 / A9 / A10 / A11 / A12 / A13 / A14 / A15 / A16 | None |
-| Carrier Pitch | 20.0 to 2000.0 Hz | 110.0 Hz |
-| Bands | 4 to 32 | 16 |
-| Release | 1 to 500 ms | 30 ms |
-| Mix | 0 to 100 % | 100 % |
-| Output Gain | -24.0 to 24.0 dB | 0.0 dB |
-
-### Wahwah
-
-Audacity's Wahwah: an LFO-swept resonant filter.
-
-Also found as: Wah-Wah.
-
-| Parameter | Range | Default |
-|---|---|---|
-| LFO Frequency | 0.10 to 4.00 Hz | 1.50 Hz |
-| LFO Start Phase | 0 to 360 ° | 0 ° |
-| Depth | 0 to 100 % | 70 % |
-| Resonance | 0.10 to 10.00 | 2.50 |
-| Wah Frequency Offset | 0 to 100 % | 30 % |
-| Mix | 0 to 100 % | 100 % |
-| Output Gain | -30.0 to 30.0 dB | -6.0 dB |
+| Bypass | off / on | off |
 
 ## Noise Reduction/Restoration
 
@@ -1017,12 +1184,13 @@ Also found as: Noise Reduction.
 | Broadband Preservation | 0 to 500 Hz | 100 Hz |
 | FFT Size | 512 / 1024 / 2048 / 4096 | 1024 |
 | High Quality Mode | off / on | off |
+| Bypass | off / on | off |
 
 ### Automatic Click Remover
 
 Finds clicks and pops and rebuilds them from the sound around them.
 
-Also found as: Click Removal, Repair.
+Also found as: Click Removal, Repair, DeClicker, Click/Pop Eliminator.
 
 | Parameter | Range | Default |
 |---|---|---|
@@ -1031,6 +1199,7 @@ Also found as: Click Removal, Repair.
 | Detector | AR Model / Difference | AR Model |
 | Complexity | 0 to 100 | 100 |
 | Output Clicks Only | off / on | off |
+| Bypass | off / on | off |
 
 ### DeBreath
 
@@ -1041,6 +1210,7 @@ Lowers breaths between phrases.
 | Reduction | 0.0 to 40.0 dB | 12.0 dB |
 | Sensitivity | 0 to 100 | 50 |
 | Output Breaths Only | off / on | off |
+| Bypass | off / on | off |
 
 ### DeCrackle
 
@@ -1052,10 +1222,13 @@ Also found as: Click Removal.
 |---|---|---|
 | Sensitivity | 0 to 100 | 50 |
 | Output Crackle Only | off / on | off |
+| Bypass | off / on | off |
 
 ### DeHiss
 
 Reduces broadband hiss above a frequency.
+
+Also found as: Hiss Reduction.
 
 | Parameter | Range | Default |
 |---|---|---|
@@ -1063,6 +1236,7 @@ Reduces broadband hiss above a frequency.
 | Frequency | 500 to 16000 Hz | 3000 Hz |
 | Sensitivity | 0 to 100 | 50 |
 | Output Hiss Only | off / on | off |
+| Bypass | off / on | off |
 
 ### DeHummer
 
@@ -1080,6 +1254,7 @@ Also found as: Hum Removal, Notch Filter.
 | Filter | Notch / Comb | Notch |
 | Track Drift | off / on | off |
 | Output Hum Only | off / on | off |
+| Bypass | off / on | off |
 
 ### DeNoise
 
@@ -1093,6 +1268,7 @@ Also found as: Noise Reduction, Noise Removal.
 | Processing Focus | All Frequencies / Lower Frequencies / Middle Frequencies / Low and High Frequencies / Higher Frequencies | All Frequencies |
 | Output Noise Only | off / on | off |
 | Gain | -24.0 to 24.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### DePlosive
 
@@ -1104,6 +1280,7 @@ Softens plosive pops (p, b) in speech.
 | Frequency | 40 to 500 Hz | 150 Hz |
 | Sensitivity | 0 to 100 | 50 |
 | Output Plosives Only | off / on | off |
+| Bypass | off / on | off |
 
 ### DeReverb
 
@@ -1115,33 +1292,20 @@ Reduces room reverb on recordings.
 | Room Reverb Time | 0.10 to 8.00 s | 1.00 s |
 | Output Gain | -12.0 to 12.0 dB | 0.0 dB |
 | Output Reverb Only | off / on | off |
+| Bypass | off / on | off |
 
 ### Mouth De-click
 
 Removes lip smacks and mouth clicks from dialogue.
 
-Also found as: Click Removal.
+Also found as: Click Removal, DeClicker.
 
 | Parameter | Range | Default |
 |---|---|---|
 | Sensitivity | 0 to 100 | 60 |
 | Max Click Width | 0.1 to 5.0 ms | 2.0 ms |
 | Output Clicks Only | off / on | off |
-
-### Noise Reduction
-
-Audacity-style noise reduction from a captured noise profile, with sensitivity and smoothing.
-
-Also found as: Noise Removal, Denoise.
-
-| Parameter | Range | Default |
-|---|---|---|
-| Noise Reduction | 0.0 to 48.0 dB | 12.0 dB |
-| Sensitivity | 0.00 to 24.00 dB | 6.00 dB |
-| Frequency Smoothing | 0 to 12 bands | 3 bands |
-| Attack | 0 to 120 ms | 20 ms |
-| Release | 10 to 1000 ms | 100 ms |
-| Output | Reduce / Residue | Reduce |
+| Bypass | off / on | off |
 
 ### Wind Noise Reduction
 
@@ -1153,6 +1317,7 @@ Cuts wind rumble and buffeting.
 | Frequency | 40 to 500 Hz | 200 Hz |
 | Sensitivity | 0 to 100 | 50 |
 | Output Wind Only | off / on | off |
+| Bypass | off / on | off |
 
 ## Obsolete
 
@@ -1164,6 +1329,7 @@ Premiere's legacy DeNoiser, kept for old projects.
 |---|---|---|
 | Reduction | -40.0 to 0.0 dB | -20.0 dB |
 | Offset | -10.0 to 10.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Dynamics (Legacy)
 
@@ -1176,6 +1342,7 @@ Premiere's legacy Dynamics, kept for old projects.
 | Attack | 0.1 to 100.0 ms | 10.0 ms |
 | Release | 10 to 1000 ms | 100 ms |
 | Make-up Gain | 0.0 to 30.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### PitchShifter (Legacy)
 
@@ -1185,6 +1352,7 @@ Premiere's legacy PitchShifter, kept for old projects.
 |---|---|---|
 | Pitch | -12 to 12 semitones | 0 semitones |
 | Fine Tune | -50 to 50 cents | 0 cents |
+| Bypass | off / on | off |
 
 ### Reverb (Legacy)
 
@@ -1195,6 +1363,7 @@ Premiere's legacy Reverb, kept for old projects.
 | Size | 0.0 to 100.0 % | 50.0 % |
 | Absorption | 0.0 to 100.0 % | 50.0 % |
 | Mix | 0.0 to 100.0 % | 25.0 % |
+| Bypass | off / on | off |
 
 ## Reverb
 
@@ -1212,6 +1381,28 @@ Reverb from an impulse response: built-in rooms or your own file.
 | Pre-Delay | 0 to 200 ms | 10 ms |
 | Width | 0 to 300 % | 100 % |
 | Gain | -30.0 to 30.0 dB | 0.0 dB |
+| Bypass | off / on | off |
+
+### Full Reverb
+
+Audition's Full Reverb: decay, pre-decay, diffusion, perception and room size, with dry, reverberation and early reflection levels.
+
+Also found as: Hall, Room.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Decay Time | 100 to 30000 ms | 1800 ms |
+| Pre-Decay Time | 0.0 to 250.0 ms | 20.0 ms |
+| Diffusion | 0.0 to 100.0 % | 75.0 % |
+| Perception | 0.0 to 100.0 % | 40.0 % |
+| Room Size | 0.0 to 100.0 % | 60.0 % |
+| Dimension | 0.0 to 200.0 % | 100.0 % |
+| Low Frequency Cut | 10 to 1000 Hz | 60 Hz |
+| High Frequency Cut | 1000 to 20000 Hz | 10000 Hz |
+| Dry | 0.0 to 200.0 % | 100.0 % |
+| Reverberation | 0.0 to 200.0 % | 40.0 % |
+| Early Reflections | 0.0 to 200.0 % | 30.0 % |
+| Bypass | off / on | off |
 
 ### Gated Reverb
 
@@ -1225,6 +1416,7 @@ A big reverb cut short by a gate, the 80s drum sound.
 | Hold | 10 to 2000 ms | 250 ms |
 | Release | 1 to 1000 ms | 30 ms |
 | Mix | 0.0 to 100.0 % | 50.0 % |
+| Bypass | off / on | off |
 
 ### Plate Reverb
 
@@ -1240,25 +1432,7 @@ A dense, bright plate.
 | Modulation | 0.0 to 100.0 % | 50.0 % |
 | Width | 0.0 to 200.0 % | 100.0 % |
 | Mix | 0.0 to 100.0 % | 25.0 % |
-
-### Reverb
-
-Audacity's Reverb: room size, pre-delay, reverberance, damping and stereo width.
-
-Also found as: Freeverb.
-
-| Parameter | Range | Default |
-|---|---|---|
-| Room Size | 0 to 100 % | 75 % |
-| Pre-delay | 0 to 200 ms | 10 ms |
-| Reverberance | 0 to 100 % | 50 % |
-| Damping | 0 to 100 % | 50 % |
-| Tone Low | 0 to 100 % | 100 % |
-| Tone High | 0 to 100 % | 100 % |
-| Wet Gain | -20.0 to 10.0 dB | -1.0 dB |
-| Dry Gain | -20.0 to 10.0 dB | -1.0 dB |
-| Stereo Width | 0 to 100 % | 100 % |
-| Wet Only | off / on | off |
+| Bypass | off / on | off |
 
 ### Shimmer Reverb
 
@@ -1272,6 +1446,7 @@ Reverb with pitch-shifted feedback, for rising octaves.
 | Shimmer | 0.0 to 100.0 % | 40.0 % |
 | Damping | 0.0 to 100.0 % | 40.0 % |
 | Mix | 0.0 to 100.0 % | 40.0 % |
+| Bypass | off / on | off |
 
 ### Spring Reverb
 
@@ -1285,6 +1460,7 @@ A spring tank: dispersive chirps and drip.
 | Tone | 1000 to 10000 Hz | 4500 Hz |
 | Drip | 0 to 100 % | 40 % |
 | Mix | 0 to 100 % | 30 % |
+| Bypass | off / on | off |
 
 ### Studio Reverb
 
@@ -1304,6 +1480,7 @@ Studio Reverb: an algorithmic room with size, decay, damping, diffusion and widt
 | Mix | 0.0 to 100.0 % | 25.0 % |
 | Freeze | off / on | off |
 | Output | Full Reverb / Early Reflections Only / Tail Only | Full Reverb |
+| Bypass | off / on | off |
 
 ### Surround Reverb
 
@@ -1323,6 +1500,7 @@ Reverb for 5.1 with a surround image and LFE level.
 | Dry | 0 to 100 % | 100 % |
 | Wet | 0 to 100 % | 30 % |
 | Width | 0 to 200 % | 100 % |
+| Bypass | off / on | off |
 
 ## Special
 
@@ -1335,6 +1513,7 @@ Renders ambisonic audio for headphones, following the view's turn, tilt and roll
 | Pan | -180 to 180 ° | 0 ° |
 | Tilt | -90 to 90 ° | 0 ° |
 | Roll | -180 to 180 ° | 0 ° |
+| Bypass | off / on | off |
 
 ### Bit Crusher
 
@@ -1348,6 +1527,7 @@ Also found as: Lo-fi, Decimator.
 | Sample Rate | 100 to 48000 Hz | 11025 Hz |
 | Dither | off / on | off |
 | Mix | 0 to 100 % | 100 % |
+| Bypass | off / on | off |
 
 ### Distortion
 
@@ -1369,6 +1549,7 @@ Also found as: Overdrive, Fuzz.
 | Oversampling | Off / 2x / 4x / 8x | 4x |
 | Mix | 0 to 100 % | 100 % |
 | Output Gain | -24.0 to 24.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Exciter
 
@@ -1381,14 +1562,23 @@ Adds clean harmonics above a frequency for presence and air (Odd, Even or Both).
 | Amount | 0 to 200 % | 30 % |
 | Harmonics | Odd (tape) / Even (tube) / Both (warm) | Odd (tape) |
 | Output Gain | -20.0 to 20.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Fill Left with Right
 
 Copies the right channel into the left.
 
+| Parameter | Range | Default |
+|---|---|---|
+| Bypass | off / on | off |
+
 ### Fill Right with Left
 
 Copies the left channel into the right.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Bypass | off / on | off |
 
 ### Guitar Suite
 
@@ -1405,12 +1595,17 @@ Compressor, distortion (fuzz, overdrive, tube), amp model and filter in a guitar
 | Filter Resonance | 0 to 100 % | 20 % |
 | Mix | 0 to 100 % | 100 % |
 | Output Gain | -30.0 to 30.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Invert
 
 Flips the polarity of every channel.
 
 Also found as: Phase Invert, Polarity.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Bypass | off / on | off |
 
 ### Loudness Meter
 
@@ -1420,6 +1615,7 @@ Measures integrated, short-term and momentary loudness (ITU-R BS.1770) and true 
 |---|---|---|
 | Target Loudness | -40.0 to -5.0 LUFS | -23.0 LUFS |
 | True Peak Maximum | -10.0 to 0.0 dBTP | -1.0 dBTP |
+| Bypass | off / on | off |
 
 ### Loudness Radar
 
@@ -1434,6 +1630,7 @@ Shows loudness history on a radar, against a target.
 | Low Level Below | -40 to 0 LU | -20 LU |
 | Loudness Unit | LUFS / LU / LKFS | LUFS |
 | Peak Indicator | -10.0 to 0.0 dBTP | -2.0 dBTP |
+| Bypass | off / on | off |
 
 ### Mastering
 
@@ -1457,6 +1654,7 @@ EQ, reverb, exciter, widener and loudness maximizer for a finishing pass.
 | Widener | 0 to 100 | 50 |
 | Loudness Maximizer | 0 to 100 % | 0 % |
 | Output Gain | -20.0 to 20.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Panner - Ambisonics
 
@@ -1467,10 +1665,15 @@ Places a source in an ambisonic (360) sound field.
 | Pan | -180 to 180 ° | 0 ° |
 | Elevation | -90 to 90 ° | 0 ° |
 | Spread | 0 to 180 ° | 60 ° |
+| Bypass | off / on | off |
 
 ### Swap Channels
 
 Swaps left and right.
+
+| Parameter | Range | Default |
+|---|---|---|
+| Bypass | off / on | off |
 
 ### Tape Saturation
 
@@ -1484,6 +1687,7 @@ Tape-style saturation with warmth, wow and flutter, and hiss.
 | Hiss | 0 to 100 % | 0 % |
 | Mix | 0 to 100 % | 100 % |
 | Output Gain | -24.0 to 24.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Tube Saturation
 
@@ -1496,6 +1700,7 @@ Tube-style asymmetric saturation, oversampled.
 | Tone | 1000 to 20000 Hz | 12000 Hz |
 | Mix | 0 to 100 % | 100 % |
 | Output Gain | -24.0 to 24.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Vocal Enhancer
 
@@ -1504,6 +1709,7 @@ One-click clarity for low-toned voices, high-toned voices or music.
 | Parameter | Range | Default |
 |---|---|---|
 | Mode | Low Tone / High Tone / Music | Low Tone |
+| Bypass | off / on | off |
 
 ### Voice Filter
 
@@ -1515,6 +1721,7 @@ Telephone, radio and megaphone voice sounds.
 | Amount | 0 to 100 % | 50 % |
 | Line Noise | 0 to 100 % | 0 % |
 | Mix | 0 to 100 % | 100 % |
+| Bypass | off / on | off |
 
 ## Stereo Imagery
 
@@ -1529,6 +1736,7 @@ Moves the sound between left and right with an LFO.
 | Depth | 0 to 100 % | 80 % |
 | Sync to Tempo | Off / 4 Bars / 2 Bars / 1 Bar / 1/2 / 1/4 / 1/8 / 1/16 / 1/32 / 1/4 Dotted / 1/8 Dotted / 1/4 Triplet / 1/8 Triplet | Off |
 | Tempo | 20.0 to 300.0 BPM | 120.0 BPM |
+| Bypass | off / on | off |
 
 ### Automatic Phase Correction
 
@@ -1538,10 +1746,13 @@ Finds the delay between left and right and lines them up.
 |---|---|---|
 | Max Time Offset | 0.1 to 5.0 ms | 2.0 ms |
 | Auto Polarity | off / on | on |
+| Bypass | off / on | off |
 
 ### Doppler
 
 A source passing by: pitch bend, level and pan from its speed and distance.
+
+Also found as: Doppler Shifter.
 
 | Parameter | Range | Default |
 |---|---|---|
@@ -1553,6 +1764,24 @@ A source passing by: pitch bend, level and pan from its speed and distance.
 | Distance Fade | 0 to 100 % | 100 % |
 | Mix | 0 to 100 % | 100 % |
 | Output Gain | -20.0 to 20.0 dB | 0.0 dB |
+| Bypass | off / on | off |
+
+### Graphic Phase Shifter
+
+Turns the phase of each frequency by a drawn amount without changing its level, on one channel or both.
+
+Also found as: Phase Shifter.
+
+| Parameter | Range | Default |
+|---|---|---|
+| 60 Hz | -180 to 180 ° | 0 ° |
+| 250 Hz | -180 to 180 ° | 0 ° |
+| 1 kHz | -180 to 180 ° | 0 ° |
+| 4 kHz | -180 to 180 ° | 0 ° |
+| 12 kHz | -180 to 180 ° | 0 ° |
+| Channel | Both / Left / Right | Left |
+| FFT Size | 1024 / 2048 / 4096 | 2048 |
+| Bypass | off / on | off |
 
 ### Haas Widener
 
@@ -1563,6 +1792,7 @@ Widens by delaying one side a few milliseconds.
 | Delay | 0.0 to 40.0 ms | 15.0 ms |
 | Delayed Side | Right / Left | Right |
 | Mix | 0 to 100 % | 100 % |
+| Bypass | off / on | off |
 
 ### Mid/Side
 
@@ -1573,6 +1803,7 @@ Encodes left/right to mid/side, decodes back, or sets the mid and side levels.
 | Mode | Encode (L/R to M/S) / Decode (M/S to L/R) / Adjust Mid and Side | Adjust Mid and Side |
 | Mid Level | -60.0 to 12.0 dB | 0.0 dB |
 | Side Level | -60.0 to 12.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Polarity (Phase Invert)
 
@@ -1584,6 +1815,7 @@ Also found as: Invert.
 |---|---|---|
 | Invert Left | off / on | off |
 | Invert Right | off / on | on |
+| Bypass | off / on | off |
 
 ### Stereo Expander
 
@@ -1596,6 +1828,7 @@ Also found as: Stereo Widener, Width.
 | Stereo Width | 0 to 300 % | 100 % |
 | Center Channel Pan | -100 to 100 | 0 |
 | Bass Mono Below | 0 to 500 Hz | 0 Hz |
+| Bypass | off / on | off |
 
 ### Stereo Rotation
 
@@ -1604,16 +1837,7 @@ Rotates the stereo image.
 | Parameter | Range | Default |
 |---|---|---|
 | Angle | -90.0 to 90.0 ° | 0.0 ° |
-
-### Stereo to Mono
-
-Folds stereo to mono.
-
-Also found as: Mono, Mix Stereo Down.
-
-| Parameter | Range | Default |
-|---|---|---|
-| Mode | Sum / Left Only / Right Only / Phase-Aligned Sum | Sum |
+| Bypass | off / on | off |
 
 ### Upmix to 5.1
 
@@ -1625,19 +1849,7 @@ Spreads stereo across 5.1: centre from the common sound, surrounds from the diff
 | Front Extraction | 0 to 100 % | 100 % |
 | Surround Level | -30.0 to 6.0 dB | -3.0 dB |
 | LFE Level | -60.0 to 6.0 dB | -6.0 dB |
-
-### Vocal Reduction and Isolation
-
-Audacity's Vocal Reduction and Isolation: removes or isolates the centre.
-
-Also found as: Karaoke, Vocal Remover, Center Channel.
-
-| Parameter | Range | Default |
-|---|---|---|
-| Action | Remove Vocals / Isolate Vocals / Remove Vocals to Mono / Remove Center Classic (Mono) | Remove Vocals |
-| Strength | 0.1 to 50.0 | 2.0 |
-| Low Cut for Vocals | 0 to 2000 Hz | 120 Hz |
-| High Cut for Vocals | 500 to 24000 Hz | 9000 Hz |
+| Bypass | off / on | off |
 
 ## Time and Pitch
 
@@ -1652,12 +1864,13 @@ Also found as: Change Pitch.
 | Formant Shift | -12.0 to 12.0 st | 0.0 st |
 | Mix | 0 to 100 % | 100 % |
 | Output Gain | -20.0 to 20.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Pitch Correction
 
 Pulls the pitch to the nearest note of a key and scale (auto-tune).
 
-Also found as: Auto-Tune, Pitch Correction.
+Also found as: Auto-Tune, Pitch Correction, Automatic Pitch Correction.
 
 | Parameter | Range | Default |
 |---|---|---|
@@ -1669,6 +1882,7 @@ Also found as: Auto-Tune, Pitch Correction.
 | Preserve Formants | off / on | off |
 | Mix | 0 to 100 % | 100 % |
 | Output Gain | -20.0 to 20.0 dB | 0.0 dB |
+| Bypass | off / on | off |
 
 ### Pitch Shifter
 
@@ -1683,6 +1897,7 @@ Also found as: Change Pitch.
 | Preserve Formants | off / on | off |
 | Precision | Low Latency / Normal / High Quality | Normal |
 | Mix | 0 to 100 % | 100 % |
+| Bypass | off / on | off |
 
 ### Tape Stop
 
@@ -1693,3 +1908,4 @@ Also found as: Slow Down.
 | Parameter | Range | Default |
 |---|---|---|
 | Tape Speed | 0.0 to 100.0 % | 100.0 % |
+| Bypass | off / on | off |

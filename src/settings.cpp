@@ -242,6 +242,7 @@ static QVariantMap buildDefaults(const QString &cache)
         {"timelineVideoHeader", QStringList{"syncLock", "lock", "output", "keyframes", "name"}},
         {"timelineAudioHeader", QStringList{"syncLock", "lock", "mute", "solo", "voiceOver", "keyframes", "name", "volume", "meter"}},
         {"timelineWorkArea", false},
+        {"interfaceStatusBar", false}, // View > Status Bar: the tool hint row along the bottom
         {"timelineRulerNumbers", true},
 #ifdef Q_OS_MACOS
         {"timelineMouseScroll", "vertical"}, // Premiere's defaults: vertical on macOS, horizontal elsewhere
@@ -353,8 +354,10 @@ static QVariantMap buildDefaults(const QString &cache)
         // Monitor transport buttons (Button Editor), in order; "spacer" is a gap.
         {"monitorSourceButtons", QStringList{"markIn", "markOut", "spacer", "goIn", "stepBack", "play", "stepForward", "goOut",
                                              "spacer", "insert", "overwrite", "loop", "proxy"}},
-        {"monitorProgramButtons", QStringList{"markIn", "markOut", "spacer", "goIn", "stepBack", "play", "stepForward", "goOut",
-                                              "spacer", "lift", "extract", "exportFrame", "loop", "safe", "proxy"}},
+        // Premiere's row: marker, In and Out, the transport, Lift and Extract,
+        // Export Frame, Comparison View and mute; then the extras.
+        {"monitorProgramButtons", QStringList{"addMarker", "markIn", "markOut", "spacer", "goIn", "stepBack", "play", "stepForward", "goOut",
+                                              "spacer", "lift", "extract", "exportFrame", "comparison", "audioMute", "loop", "safe", "proxy"}},
         // Program Monitor rulers and guides (View menu).
         {"programRulers", false},
         {"monitorAspectCorrection", true},
@@ -374,7 +377,8 @@ static QVariantMap buildDefaults(const QString &cache)
         {"meterRms", false},            // an RMS bar inside each peak bar
         {"meterBallistics", "digital"}, // digital, ppm, vu, k14, k20
         {"meterDecay", 45},             // dB/s, digital
-        {"meterLoudness", true},        // short-term LUFS and true peak under the meters
+        {"meterLoudness", true},        // short-term LUFS and true peak under the meters (the meters' menu)
+        {"meterFader", true},           // the master volume fader beside the meters (the meters' menu)
         {"meterGradient", true},
         {"meterSolo", true},
         {"monitorDroppedFrames", false},

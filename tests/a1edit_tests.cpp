@@ -145,6 +145,7 @@ QImage drawParticles(const Effect &effect, const layerfx::Context &context, QSiz
 #include "settings.h"
 #include "videodecoder.h"
 #include "voiceover.h"
+#include "voicesession.h"
 #include "audioout.h"
 
 namespace {
@@ -7559,6 +7560,122 @@ private slots:
         std::vector<float> early(64 * 2, 1.0f);
         AudioFeed::loopFades(early.data(), 64, 100, 200, 1000);
         QCOMPARE(early[63 * 2], 1.0f);
+    }
+
+    // The effects Audition and Audacity have that were missing: Shelf
+    // Filter, Graphic Phase Shifter, the multi-voice Chorus and Full Reverb
+    // in the rack; Gain Envelope, Pitch Bender, a pitch curve, Sound Remover
+    // and Speech as processes.
+    void auditionAndAudacityEffects()
+    {
+        namespace ap = audioprocess;
+        const int rate = 48000;
+        // Shelf Filter: the gain below (or above) its corner, nothing beyond.
+        const QVector<Effect> lowShelf{rackEffect("shelf", {{"kind", 0}, {"frequency", 200}, {"gain", 12}})};
+        QVERIFY2(std::abs(toneThrough(lowShelf, 40) - 12) < 1, qPrintable(QString::number(toneThrough(lowShelf, 40))));
+        QVERIFY(std::abs(toneThrough(lowShelf, 6000)) < 0.5);
+        const QVector<Effect> highShelf{rackEffect("shelf", {{"kind", 1}, {"frequency", 4000}, {"gain", -12}})};
+        QVERIFY(std::abs(toneThrough(highShelf, 16000) + 12) < 1);
+        QVERIFY(std::abs(toneThrough(highShelf, 200)) < 0.5);
+        // Graphic Phase Shifter: levels stay; turned half round on the left
+        // alone, left and right cancel.
+        const QVector<Effect> turned{rackEffect("graphicPhase", {{"phase3", 180}, {"channel", 1}})};
+        QVERIFY2(std::abs(toneThrough(turned, 1000)) < 0.5, qPrintable(QString::number(toneThrough(turned, 1000))));
+        {
+            const std::vector<float> out = runThrough(turned, sine(1000, 0.25, rate * 2));
+            double sum = 0, alone = 0;
+            for (int i = rate; i < rate * 2; ++i) {
+                sum += std::abs(out[size_t(i) * 2] + out[size_t(i) * 2 + 1]);
+                alone += std::abs(out[size_t(i) * 2 + 1]);
+            }
+            QVERIFY2(sum < alone * 0.15, qPrintable(QString("%1 of %2").arg(sum).arg(alone)));
+        }
+        // Chorus: all dry is the sound itself; wet adds voices without
+        // blowing up.
+        QVERIFY(std::abs(toneThrough({rackEffect("chorusVoices", {{"wet", 0}, {"dry", 100}})}, 440)) < 0.2);
+        {
+            const std::vector<float> out = runThrough({rackEffect("chorusVoices", {{"voices", 12}, {"wet", 100}, {"feedback", 80}})}, sine(440, 0.25, rate * 2));
+            float peak = 0;
+            for (const float v : out) {
+                QVERIFY(std::isfinite(v));
+                peak = std::max(peak, std::abs(v));
+            }
+            QVERIFY2(peak > 0.05 && peak < 4, qPrintable(QString::number(peak)));
+        }
+        // Full Reverb: dry alone is the sound itself; with Reverberation a
+        // click still rings half a second on.
+        QVERIFY(std::abs(toneThrough({rackEffect("fullReverb", {{"dry", 100}, {"reverb", 0}, {"early", 0}})}, 440)) < 0.2);
+        {
+            std::vector<float> click(size_t(rate) * 2 * 2, 0.0f);
+            click[0] = click[1] = 1;
+            const std::vector<float> out = runThrough({rackEffect("fullReverb", {{"dry", 0}, {"reverb", 100}, {"decay", 3000}})}, click);
+            double tail = 0;
+            for (int i = rate / 2; i < rate; ++i)
+                tail += std::abs(out[size_t(i) * 2]);
+            QVERIFY(tail > 0.01);
+        }
+        // Gain Envelope: straight in dB between its points; -120 dB is silence.
+        {
+            ap::Buffer ones(size_t(1000) * 2, 1.0f);
+            ap::gainEnvelope(ones, 0, 1000, {{0.0, 0.0}, {1.0, -20.0}}, false);
+            QVERIFY(std::abs(ones[0] - 1) < 1e-4);
+            QVERIFY2(std::abs(ones[500 * 2] - 0.3162f) < 0.01, qPrintable(QString::number(ones[500 * 2])));
+            ap::Buffer gone(size_t(100) * 2, 1.0f);
+            ap::gainEnvelope(gone, 0, 100, {{0.0, -120.0}, {1.0, -120.0}}, true);
+            QCOMPARE(gone[50], 0.0f);
+        }
+        // Pitch Bender: no bend is the sound itself; an octave up all the
+        // way is half the length at twice the pitch.
+        {
+            const ap::Buffer tone = sine(440, 0.25, rate * 2);
+            const ap::Buffer same = ap::pitchBend(tone, rate, 0, 0);
+            QVERIFY(std::abs(ap::frames(same) - ap::frames(tone)) <= 2);
+            const ap::Buffer up = ap::pitchBend(tone, rate, 12, 12);
+            QVERIFY2(std::abs(double(ap::frames(up)) - rate) < rate * 0.01, qPrintable(QString::number(ap::frames(up))));
+            QVERIFY(amplitudeAt(up, rate / 4, rate * 3 / 4, 880) > 0.2);
+            QVERIFY(amplitudeAt(up, rate / 4, rate * 3 / 4, 440) < 0.02);
+            // A glide down takes longer than the sound did.
+            QVERIFY(ap::frames(ap::pitchBend(tone, rate, 0, -12)) > ap::frames(tone) * 5 / 4);
+        }
+        // The pitch curve keeps the length and moves the pitch.
+        {
+            const ap::Buffer tone = sine(440, 0.25, rate * 2);
+            const ap::Buffer up = ap::pitchCurve(tone, rate, 12, 12, 12, false);
+            QCOMPARE(ap::frames(up), ap::frames(tone));
+            QVERIFY2(amplitudeAt(up, rate, rate * 3 / 2, 880) > amplitudeAt(up, rate, rate * 3 / 2, 440) * 4,
+                     qPrintable(QString("%1 %2").arg(amplitudeAt(up, rate, rate * 3 / 2, 880)).arg(amplitudeAt(up, rate, rate * 3 / 2, 440))));
+        }
+        // Sound Remover: a hum learnt from where it is alone comes out from
+        // under the tone that joins it later; the tone stays.
+        {
+            ap::Buffer mix = sine(1000, 0.2, rate * 2);
+            for (int i = rate; i < rate * 2; ++i) {
+                const float tone = float(0.2 * std::sin(2 * M_PI * 300.0 * i / rate));
+                mix[size_t(i) * 2] += tone;
+                mix[size_t(i) * 2 + 1] += tone;
+            }
+            QVERIFY(ap::soundRemover(mix, rate, 0, rate * 3 / 4, 2, 60));
+            const double hum = amplitudeAt(mix, rate * 5 / 4, rate * 7 / 4, 1000), tone = amplitudeAt(mix, rate * 5 / 4, rate * 7 / 4, 300);
+            QVERIFY2(hum < 0.2 * 0.18, qPrintable(QString::number(hum)));
+            QVERIFY2(tone > 0.2 * 0.7, qPrintable(QString::number(tone)));
+            ap::Buffer brief = sine(1000, 0.2, rate);
+            QVERIFY(!ap::soundRemover(brief, rate, 0, 100, 1, 40));
+        }
+#ifdef Q_OS_MACOS
+        // Speech: the system's voice reads the text out at the rate asked for.
+        {
+            QString why;
+            const ap::Buffer spoken = ap::speech("Testing one two three.", {}, 200, rate, &why);
+            if (spoken.empty())
+                QSKIP(qPrintable("the system's speech isn't available here: " + why));
+            QVERIFY(ap::frames(spoken) > rate / 2);
+            float peak = 0;
+            for (const float v : spoken)
+                peak = std::max(peak, std::abs(v));
+            QVERIFY(peak > 0.02);
+        }
+#endif
+        QVERIFY(ap::speech("   ", {}, 180, rate).empty());
     }
 
     void audioEffectsDocListsEveryEffect()
@@ -24205,6 +24322,73 @@ private slots:
         voice.stop();
         QCOMPARE(plain.size(), 1);
         QCOMPARE(punched.size(), 1);
+    }
+
+    // Line by line: nextTake lands the line and goes on into a new file
+    // without stopping; redoTake throws the line away and starts it again.
+    void voiceOverLineByLine()
+    {
+        VoiceOver voice;
+        voice.setFakeInput(true);
+        QSignalSpy landed(&voice, &VoiceOver::recorded);
+        QVERIFY(!voice.nextTake(10)); // nothing recording
+        QVERIFY(voice.start(2, 0, m_media.filePath("lines")));
+        QTest::qWait(200);
+        const QString first = voice.livePath();
+        QVERIFY(voice.nextTake(12));
+        QVERIFY(voice.recording());
+        QCOMPARE(landed.size(), 1);
+        QCOMPARE(landed.first().at(0).toString(), first);
+        QCOMPARE(landed.first().at(1).toInt(), 2);
+        QCOMPARE(landed.first().at(2).toLongLong(), qint64(0));
+        QVERIFY(QFileInfo(first).size() > 44 + 48000 * 2 / 10); // over 0.1 s of samples
+        QCOMPARE(voice.fileFrame(), qint64(12));
+        const QString second = voice.livePath();
+        QVERIFY(second != first);
+        QTest::qWait(300);
+        QVERIFY(voice.redoTake(12));
+        QCOMPARE(landed.size(), 1); // the redone line never landed
+        QCOMPARE(voice.livePath(), second); // its name is taken again
+        QTest::qWait(100);
+        voice.stop();
+        QCOMPARE(landed.size(), 2);
+        const qint64 bytes = QFileInfo(second).size() - 44;
+        QVERIFY2(bytes < 48000 * 2 * 3 / 10, qPrintable(QString::number(bytes))); // only the retake
+    }
+
+    // Merge Clips' renderer: parts mixed at their places, gaps silent,
+    // overlaps summed, gains applied.
+    void voiceSessionRender()
+    {
+        auto tone = [&](const QString &name, float value, int samples) {
+            QAudioFormat format;
+            format.setSampleRate(48000);
+            format.setChannelCount(1);
+            format.setSampleFormat(QAudioFormat::Float);
+            const QString path = m_media.filePath(name);
+            QFile f(path);
+            f.open(QIODevice::WriteOnly);
+            f.write(VoiceOver::wavHeader(format, samples * 4));
+            std::vector<float> data(size_t(samples), value);
+            f.write(reinterpret_cast<const char *>(data.data()), samples * 4);
+            return path;
+        };
+        const QString a = tone("partA.wav", 0.25f, 4800), b = tone("partB.wav", 0.5f, 4800);
+        QVector<VoiceSession::Part> parts;
+        parts.append({a, 0, 4800, 0, 1.0});
+        parts.append({b, 2400, 4800, 0, 0.5});
+        const QString out = m_media.filePath("merged.wav");
+        QVERIFY(VoiceSession::render(parts, 9600, 1, out));
+        QFile f(out);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.size(), qint64(44 + 9600 * 4));
+        f.seek(44);
+        const QByteArray raw = f.readAll();
+        const auto *s = reinterpret_cast<const float *>(raw.constData());
+        QVERIFY(std::abs(s[1000] - 0.25f) < 0.01f);          // A alone
+        QVERIFY(std::abs(s[3000] - 0.5f) < 0.01f);           // A + B at half
+        QVERIFY(std::abs(s[6000] - 0.25f) < 0.01f);          // B at half alone
+        QVERIFY(std::abs(s[8000]) < 1e-6f);                    // the gap after, silent
     }
 
     // Input gain scales the samples, held at full scale; latency drops the

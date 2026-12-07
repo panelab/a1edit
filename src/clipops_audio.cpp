@@ -391,6 +391,32 @@ ProcessedBatch processClips(const TimelineState &state, const QVariantList &ids,
             part = ap::changePitch(part, rate, o.value("semitones", 0.0).toDouble(), o.value("formant", false).toBool());
         } else if (op == "paulstretch") {
             part = ap::paulstretch(part, rate, o.value("factor", 10.0).toDouble(), o.value("resolution", 0.25).toDouble());
+        } else if (op == "gainEnvelope") {
+            // Four points along the clip, a third apart.
+            ap::gainEnvelope(part, 0, ap::frames(part),
+                             {{0.0, o.value("g1", 0.0).toDouble()}, {1.0 / 3, o.value("g2", 0.0).toDouble()},
+                              {2.0 / 3, o.value("g3", 0.0).toDouble()}, {1.0, o.value("g4", 0.0).toDouble()}},
+                             o.value("smooth", true).toBool());
+        } else if (op == "fadeEnvelope") {
+            // Percent of the level at the start, the middle and the end.
+            const auto db = [&](const char *key, double fallback) {
+                const double percent = std::max(0.0, o.value(key, fallback).toDouble());
+                return percent <= 0.0001 ? -120.0 : 20 * std::log10(percent / 100);
+            };
+            ap::gainEnvelope(part, 0, ap::frames(part), {{0.0, db("start", 0)}, {0.5, db("middle", 100)}, {1.0, db("end", 0)}},
+                             o.value("smooth", true).toBool());
+        } else if (op == "pitchBend") {
+            part = ap::pitchBend(part, rate, o.value("from", 0.0).toDouble(), o.value("to", -12.0).toDouble());
+        } else if (op == "pitchCurve") {
+            part = ap::pitchCurve(part, rate, o.value("start", 0.0).toDouble(), o.value("middle", 0.0).toDouble(), o.value("end", 0.0).toDouble(),
+                                  o.value("formant", false).toBool());
+        } else if (op == "soundRemover") {
+            // The In/Out range is the sample of the sound to take out.
+            // With no range marked there is nothing to tell the sound from the
+            // rest: the whole clip would be learnt and taken out of itself.
+            if (to - from >= body
+                || !ap::soundRemover(part, rate, from, to, o.value("strength", 100.0).toDouble() / 100, o.value("reduce", 40.0).toDouble()))
+                continue;
         } else if (op == "applyEffects") {
             // The clip's audio effects (not Volume, Panner, Channel Volume),
             // played through and fed early by their latency so the result
@@ -1405,6 +1431,8 @@ std::vector<float> ClipOps::generate(const QString &kind, const QVariantMap &o, 
                               o.value("width", 400.0).toDouble(), o.value("noiseMix", 0.25).toDouble(), amplitude);
     if (kind == "silence")
         return std::vector<float>(size_t(n) * 2, 0.0f);
+    if (kind == "speech")
+        return ap::speech(o.value("text").toString(), o.value("voice").toString(), o.value("pace", 180).toInt(), rate);
     if (kind == "roomTone")
         return ap::roomTone({}, rate, n, false, o.value("level", -50.0).toDouble(), uint32_t(o.value("seed", 1).toUInt()));
     if (kind == "countdown")
@@ -1439,7 +1467,8 @@ QString ClipOps::generatedName(const QString &kind)
     static const QHash<QString, const char *> names{{"tone", QT_TR_NOOP("Tone")}, {"chirp", QT_TR_NOOP("Chirp")}, {"noise", QT_TR_NOOP("Noise")},
                                                      {"dtmf", QT_TR_NOOP("DTMF Tones")}, {"rhythm", QT_TR_NOOP("Rhythm Track")}, {"pluck", QT_TR_NOOP("Pluck")},
                                                      {"risset", QT_TR_NOOP("Risset Drum")}, {"silence", QT_TR_NOOP("Silence")},
-                                                     {"roomTone", QT_TR_NOOP("Room Tone")}, {"countdown", QT_TR_NOOP("Countdown")}};
+                                                     {"roomTone", QT_TR_NOOP("Room Tone")}, {"countdown", QT_TR_NOOP("Countdown")},
+                                                     {"speech", QT_TR_NOOP("Speech")}};
     return tr(names.value(kind));
 }
 

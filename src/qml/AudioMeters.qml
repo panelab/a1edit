@@ -20,6 +20,9 @@ Rectangle {
     readonly property bool soloButtons: prefs.meterSolo !== false
     readonly property string ballistics: prefs.meterBallistics || "digital"
     readonly property bool showLoudness: prefs.meterLoudness !== false
+    // The master volume fader beside the bars (the meters' menu turns it
+    // and the loudness readouts off for Premiere's bare bars and scale).
+    readonly property bool showFader: prefs.meterFader !== false
     function lufsText(v) { return v <= -70 ? "–" : v.toFixed(1) }
     // K-System meters put their 0 at -14 or -20 dBFS.
     readonly property int kOffset: ballistics === "k14" ? 14 : ballistics === "k20" ? 20 : 0
@@ -45,10 +48,17 @@ Rectangle {
     property var peakTimes: [0, 0]
 
     // The bars grow with the panel; the scale keeps its column on the right.
-    readonly property real barWidth: Math.max(surround ? 4 : 8, Math.min(28, (area.width - 22) / count - 3))
+    // A narrow panel keeps the ticks and drops the numbers, so the bars stay readable.
+    readonly property bool scaleNumbers: width >= 64
+    readonly property int scaleWidth: scaleNumbers ? 30 : 8
+    readonly property int barGap: 1
+    readonly property real barWidth: Math.max(surround ? 4 : 8, Math.min(64, (area.width - scaleWidth) / count - barGap))
+    // The scale's marks: a number every `major` dB, a tick every `minor`.
+    readonly property int major: range > 60 ? 12 : range > 24 ? 6 : 3
+    readonly property int minor: range > 60 ? 6 : range > 24 ? 2 : 1
     // Master volume fader, left of the bars: +12 dB at the top down to
     // -range at the bottom (silence below that).
-    readonly property int faderWidth: 12
+    readonly property int faderWidth: showFader ? 14 : 0
     readonly property real masterDb: timeline.masterVolume
     function faderY(dbValue, h) { return h * (12 - Math.max(-range, Math.min(12, dbValue))) / (12 + range) }
     function faderDb(y, h) {
@@ -115,30 +125,53 @@ Rectangle {
 
     Item {
         id: area
-        anchors { fill: parent; topMargin: 12; bottomMargin: (meters.soloButtons ? 38 : 22) + (meters.showLoudness ? (meters.wideLoudness ? 48 : 26) : 0); leftMargin: 6 + meters.faderWidth + 3; rightMargin: 6 }
+        anchors { fill: parent; topMargin: 12; bottomMargin: (meters.soloButtons || meters.surround ? 26 : 10) + (meters.showLoudness ? (meters.wideLoudness ? 48 : 26) : 0); leftMargin: 6 + (meters.showFader ? meters.faderWidth + 3 : 0); rightMargin: 4 }
 
-        Repeater {
-            model: {
-                const all = meters.range > 60 ? [0, -12, -24, -36, -48, -60, -72, -84, -96, -108] : meters.range > 24 ? [0, -6, -12, -18, -24, -36, -48] : [0, -3, -6, -9, -12, -15, -18, -21]
-                return all.filter(v => -v < meters.range)
-            }
-            Item {
-                required property int modelData
-                y: area.height * (-modelData / meters.range) - 5
-                width: area.width
-                height: 10
-                Text {
-                    anchors.right: parent.right
-                    // On a K meter the scale reads from its reference.
-                    text: meters.kOffset ? (modelData + meters.kOffset > 0 ? "+" : "") + (modelData + meters.kOffset) : modelData
-                    color: Style.textFaint
-                    font.pixelSize: 9
+        // The scale, as Premiere's: a line down the right of the bars with a
+        // tick every couple of dB, a longer one and its number every six,
+        // "dB" at the foot. One item per mark, placed once per resize.
+        Item {
+            // (Not "scale": inside the marks that name is an item's own zoom
+            // factor, and every mark landed at the top.)
+            id: meterScale
+            objectName: "meterScale"
+            x: meters.count * (meters.barWidth + meters.barGap) + 2
+            width: meters.scaleWidth
+            height: parent.height
+            Rectangle { width: 1; height: parent.height; color: Style.textFaint }
+            Repeater {
+                model: Math.floor(meters.range / meters.minor) + 1
+                Item {
+                    required property int index
+                    readonly property int down: index * meters.minor
+                    readonly property bool numbered: down % meters.major === 0 && down < meters.range
+                    y: Math.round(meterScale.height * down / meters.range)
+                    Rectangle { width: parent.numbered ? 5 : 3; height: 1; color: Style.textFaint }
+                    Text {
+                        visible: parent.numbered && meters.scaleNumbers
+                        x: 8
+                        y: -6
+                        // On a K meter the scale reads from its reference.
+                        text: meters.kOffset ? (meters.kOffset - parent.down > 0 ? "+" : "") + (meters.kOffset - parent.down) : -parent.down
+                        color: Style.textDim
+                        font.pixelSize: 9
+                        font.features: { "tnum": 1 }
+                    }
                 }
+            }
+            Text {
+                objectName: "meterUnit"
+                visible: meters.scaleNumbers
+                x: 8
+                y: parent.height - 6
+                text: meters.ballistics === "vu" ? "VU" : meters.ballistics === "ppm" ? "PPM" : meters.kOffset ? "K-" + meters.kOffset : "dB"
+                color: Style.textDim
+                font.pixelSize: 9
             }
         }
         Row {
             anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-            spacing: 3
+            spacing: meters.barGap
             // Keyed on the channel count (2, or 6 for a 5.1 mix): an array of
             // the levels here would rebuild every bar on each level update.
             Repeater {
@@ -227,6 +260,7 @@ Rectangle {
     Item {
         id: fader
         objectName: "masterFader"
+        visible: meters.showFader
         x: 5
         y: area.y
         width: meters.faderWidth
@@ -240,7 +274,7 @@ Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             y: meters.faderY(faderMouse.pressed ? faderMouse.dragDb : meters.masterDb, fader.height) - height / 2
             width: parent.width
-            height: 7
+            height: 9
             radius: 2
             color: faderMouse.pressed || faderMouse.containsMouse ? Style.accent : Style.text
             border.color: Style.panel
@@ -324,7 +358,7 @@ Rectangle {
     Column {
         objectName: "meterLoudness"
         visible: meters.showLoudness
-        anchors { bottom: parent.bottom; bottomMargin: meters.soloButtons ? 36 : 18; left: parent.left; leftMargin: 4; right: parent.right; rightMargin: 4 }
+        anchors { bottom: parent.bottom; bottomMargin: meters.soloButtons || meters.surround ? 24 : 8; left: parent.left; leftMargin: 4; right: parent.right; rightMargin: 4 }
         spacing: 0
         // The same test the space above is reserved by (they differed by
         // the margins, so between 90 and 98 px the rows overlapped the bars).
@@ -359,7 +393,7 @@ Rectangle {
     }
     MouseArea {
         visible: meters.showLoudness
-        anchors { bottom: parent.bottom; bottomMargin: meters.soloButtons ? 36 : 18; left: parent.left; right: parent.right }
+        anchors { bottom: parent.bottom; bottomMargin: meters.soloButtons || meters.surround ? 24 : 8; left: parent.left; right: parent.right }
         height: meters.wideLoudness ? 46 : 24
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
@@ -371,8 +405,8 @@ Rectangle {
     Row {
         objectName: "meterChannelNames"
         visible: meters.surround
-        anchors { bottom: parent.bottom; bottomMargin: 20; left: parent.left; leftMargin: area.x }
-        spacing: 3
+        anchors { bottom: parent.bottom; bottomMargin: 6; left: parent.left; leftMargin: area.x }
+        spacing: meters.barGap
         Repeater {
             model: meters.channelNames
             Text {
@@ -387,8 +421,8 @@ Rectangle {
     }
     Row {
         visible: meters.soloButtons && !meters.surround
-        anchors { bottom: parent.bottom; bottomMargin: 20; left: parent.left; leftMargin: area.x }
-        spacing: 3
+        anchors { bottom: parent.bottom; bottomMargin: 6; left: parent.left; leftMargin: area.x }
+        spacing: meters.barGap
         Repeater {
             model: 2
             Rectangle {
@@ -396,13 +430,13 @@ Rectangle {
                 objectName: "meterSolo" + index
                 readonly property bool on: program.soloChannel === index + 1
                 width: meters.barWidth
-                height: 12
+                height: 16
                 radius: 2
-                color: on ? Style.accent : Style.panelAlt
+                color: on ? Style.accent : soloMouse.containsMouse ? Style.hover : Style.panelAlt
                 border.color: Style.border
-                Text { anchors.centerIn: parent; text: "S"; color: parent.on ? Style.accentText : Style.textDim; font.pixelSize: Math.max(8, Style.small - 2) }
+                Text { anchors.centerIn: parent; text: "S"; color: parent.on ? Style.accentText : Style.text; font.pixelSize: Style.small; font.weight: Font.DemiBold }
                 // A 16 px target, named, and from the keyboard.
-                MouseArea { anchors.fill: parent; anchors.topMargin: -2; anchors.bottomMargin: -2; onClicked: parent.toggle() }
+                MouseArea { id: soloMouse; anchors.fill: parent; anchors.topMargin: -2; anchors.bottomMargin: -2; hoverEnabled: true; onClicked: parent.toggle() }
                 function toggle() { program.soloChannel = on ? 0 : index + 1 }
                 activeFocusOnTab: true
                 Accessible.role: Accessible.Button
@@ -413,13 +447,6 @@ Rectangle {
                 Keys.onSpacePressed: toggle()
             }
         }
-    }
-    Text {
-        anchors { bottom: parent.bottom; bottomMargin: 5; horizontalCenter: parent.horizontalCenter }
-        objectName: "meterUnit"
-        text: meters.ballistics === "vu" ? "VU" : meters.ballistics === "ppm" ? "PPM" : meters.kOffset ? "K-" + meters.kOffset : "dB"
-        color: Style.textFaint
-        font.pixelSize: 9
     }
     MouseArea {
         anchors.fill: parent
@@ -477,6 +504,7 @@ Rectangle {
         PMenuItem { text: qsTr("Show Valleys"); checkable: true; checked: meters.showValleys; onTriggered: prefs.set("meterValleys", checked) }
         PMenuItem { text: qsTr("Show RMS"); checkable: true; checked: meters.showRms; onTriggered: prefs.set("meterRms", checked) }
         PMenuItem { text: qsTr("Show Color Gradient"); checkable: true; checked: meters.gradientOn; onTriggered: prefs.set("meterGradient", checked) }
+        PMenuItem { text: qsTr("Master Volume Fader"); checkable: true; checked: meters.showFader; onTriggered: prefs.set("meterFader", checked) }
         PMenuItem { text: qsTr("Solo Buttons"); checkable: true; checked: meters.soloButtons; onTriggered: { prefs.set("meterSolo", checked); if (!checked) program.soloChannel = 0 } }
     }
 }

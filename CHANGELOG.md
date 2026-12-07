@@ -6,6 +6,47 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Interface
+
+- macOS: the row under the title bar is gone. With the menus in the
+  system's menu bar it held only the mode tabs and a few buttons; those
+  are now in the header of the rightmost top panel group with room for
+  them (Undo, Redo, playback volume, Preferences and Export always;
+  Search, Maximize, Shortcuts and Quick Export where there is room), and
+  the Import / Edit / Color / Export modes are in a new Workspaces menu
+  with the workspaces. The row comes back while no such header is on
+  show (Home, Import).
+- Where a panel divider meets the divider between the top and bottom
+  rows, a drag moves both at once under the four-way cursor.
+- The status bar along the bottom is off by default (View > Status
+  Bar turns it on). Without it, what is running in the background
+  (exporting, rendering previews, importing) shows beside the buttons.
+- Program Monitor: "Choose direct manipulation" at the left of the
+  transport, as Premiere's: Transform, or Crop, which puts a Crop effect
+  on the picked clip when it has none and shows its edges on the picture
+  to drag. The default button row is Premiere's: Add Marker, In, Out,
+  the transport, Lift, Extract, Export Frame, Comparison View and mute.
+- Effect Controls: a hairline under every property and one rule under
+  each effect's heading; the reset button is a small, dim turning arrow.
+  A search field beside the filter shows only the effects and
+  properties whose name has the text (an effect found by its own name
+  keeps all its properties); Escape clears it.
+- A number field resets on a double-click where it has a default
+  (effect and transition settings, an audio effect editor's values and
+  knobs); a single click still opens it for typing. Sliders in Effect
+  Controls reset the same way. A field opened in the last column of a
+  narrow panel opens leftwards instead of being cut off at the edge.
+- The four-way move cursor is drawn by the app wherever it is used
+  (keyframes, panel joints, handles in the monitors): Qt's own is a
+  coarse bitmap on macOS.
+- Keyframes on a clip's rubber band are smaller, and the line has a
+  soft dark edge so it reads over a bright waveform.
+- Audio Meters: the bars fill the panel beside a ticked scale down
+  their right side, numbered every 6 dB with "dB" at its foot, as
+  Premiere's. The master volume fader and the loudness readouts stay,
+  and each can be turned off from the meters' right-click menu. The
+  panel opens 96 px wide and widens to 260.
+
 ### Transitions
 
 - On the timeline a transition is a bar under the clip's name, as in
@@ -31,6 +72,25 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Audio
 
+- Every process, generator and analysis of Process Audio is listed in
+  the Effects panel's Audio Effects folders, where Audition puts them
+  (Normalize, Loudness Normalization and the fades under Amplitude and
+  Compression; Truncate Silence, Clip Fix and Repair under Diagnostics;
+  the generators under Generate), and found by Audition's and Audacity's
+  names for them ("Delete Silence", "DeClipper", "Match Loudness",
+  "Speech Volume Leveler", "Hiss Reduction", "Center Channel
+  Extractor"). They were in the dialog alone. Applying one opens the
+  dialog on it. Clip > Audio Effects lists the same folders.
+- New effects, from Audition and Audacity: Chorus (up to twelve
+  voices), Full Reverb, Shelf Filter and Graphic Phase Shifter.
+- New processes: Gain Envelope and Fade Envelope, Pitch Bender (speed
+  and pitch glide), Pitch Curve (the pitch glides, the length stays) and
+  Sound Remover (learns the In/Out range and takes that sound out of the
+  clip).
+- Generate > Speech: text read out by the system's voice (say on macOS,
+  espeak-ng on Linux, the speech synthesizer on Windows).
+- Clip > Audio Processing > Crossfade Tracks: two selected audio clips
+  on different tracks fade across where they overlap.
 - Dynamics has Premiere's ten presets (All Dynamics Active, AutoGate,
   Expand, Hard Compression, Hard Limiting, Limiting, Medium Compression,
   Noise Gate, Soft Clip, Soft Compression).
