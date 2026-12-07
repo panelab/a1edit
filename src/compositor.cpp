@@ -1427,6 +1427,14 @@ QVector<Effect> Compositor::pinLayers(const QVector<Effect> &layers, double time
     spaceLayers(out, time);
     // 0 not looked at, 1 being resolved (a loop: stays put), 2 done.
     QVector<int> state(layers.size(), 0);
+    // Pin parents by uid, found once (each pinned layer scanned every layer,
+    // converting each one's uid, before). The last layer with a uid wins,
+    // as the scan did.
+    QHash<QString, int> byUid;
+    for (int j = 0; j < out.size(); ++j)
+        if (effects::isLayer(out[j].type))
+            if (const QString uid = out[j].strings.value("uid").toString(); !uid.isEmpty())
+                byUid.insert(uid, j);
     const auto still = [time](Effect &e, const QString &key, double value) {
         Param p = e.params.value(key);
         p.keys.clear();
@@ -1449,10 +1457,9 @@ QVector<Effect> Compositor::pinLayers(const QVector<Effect> &layers, double time
         if (to == "frame") {
             parent = QRectF(-frame.width() / 2, -frame.height() / 2, frame.width(), frame.height());
         } else {
-            int p = -1;
-            for (int j = 0; j < out.size(); ++j)
-                if (j != i && effects::isLayer(out[j].type) && out[j].strings.value("uid").toString() == to)
-                    p = j;
+            int p = byUid.value(to, -1);
+            if (p == i)
+                p = -1;
             if (p < 0 || state[p] == 1) {
                 state[i] = 2;
                 return;
