@@ -1,4 +1,5 @@
 #include "timeline.h"
+#include <QScopeGuard>
 #include "audiosync.h"
 #include "mediaviews.h"
 #include "transitions.h"
@@ -67,8 +68,24 @@ public:
         m_clock.start();
     }
 
-    void undo() override { m_timeline->applyState(m_sequence, m_before); }
-    void redo() override { m_timeline->applyState(m_sequence, m_after); }
+    // A step of a sequence that's gone (deleted since, outside this
+    // stack's reach) leaves the history rather than claiming to be undone.
+    void undo() override
+    {
+        if (!m_timeline->hasSequence(m_sequence)) {
+            setObsolete(true);
+            return;
+        }
+        m_timeline->applyState(m_sequence, m_before);
+    }
+    void redo() override
+    {
+        if (!m_timeline->hasSequence(m_sequence)) {
+            setObsolete(true);
+            return;
+        }
+        m_timeline->applyState(m_sequence, m_after);
+    }
     int id() const override { return m_mergeKey.isEmpty() && !m_gesture ? -1 : 1; }
 
     // Everything one press of the mouse does (a drag of a transform, a mask
@@ -754,6 +771,11 @@ void Timeline::switchTo(int id)
     m_selectionRedo.clear();
     applyState(id, next, false);
     emit selectionChanged();
+    // Ducking measured while it was in the background: drawn now.
+    if (m_duckPending.remove(id)) {
+        m_forceDuck = true;
+        edit(tr("Update Ducking"), [](TimelineState &) {}, QStringLiteral("autoDuck"));
+    }
 }
 
 void Timeline::reset(const QVector<SequenceEntry> &sequences, int active, const QList<int> &open)
@@ -1634,7 +1656,14 @@ bool Timeline::insertFrameHold(qint64 frame, qint64 frames)
     return edit(tr("Insert Frame Hold Segment"), [&](TimelineState &state) {
         // Everything after the playhead moves along; the gap on the clip's
         // track holds the playhead's frame.
-        state.openGap(frame, frames, {segment.track});
+        // The linked sound's track opens too (sync lock or not), so the
+        // clips after it stay in step with their pictures.
+        QSet<int> receivers{segment.track};
+        if (segment.link)
+            for (const Clip &c : std::as_const(state.clips))
+                if (c.link == segment.link && c.id != segment.id && state.editable(c.track))
+                    receivers.insert(c.track);
+        state.openGap(frame, frames, receivers);
         segment.holdAt = segment.holdAt >= 0 ? segment.holdAt : segment.sourceAt(double(frame));
         segment.id = state.nextId++;
         segment.start = frame;
@@ -2354,8 +2383,13 @@ int Timeline::importInterchange(const QString &path)
         // Half a frame over, so rounding back to frames keeps the length.
         const qint64 outUs = state.framesToUs(qMax<qint64>(0, sourceIn) + qint64(std::llround(length * p.speed))) + state.framesToUs(1) / 2;
         const int track = state.trackOfKind(p.video, p.track);
-        if (track < 0)
+        if (track < 0) {
+            // Past the 32 tracks a sequence takes: said, not dropped silently.
+            missing.append(tr("%1 (on %2 %3, past the last track)").arg(p.name.isEmpty() ? QFileInfo(media).fileName() : p.name,
+                                                                          p.video ? QStringLiteral("V") : QStringLiteral("A"))
+                               .arg(p.track));
             continue;
+        }
         const QList<int> ids = state.place(info, inUs, outUs, p.recordIn, p.video ? track : -1, p.video ? -1 : track, false,
                                            p.video, !p.video);
         if (ids.isEmpty())
@@ -2838,16 +2872,28 @@ QVariantList Timeline::dropEdit(const QString &zone, const QString &path, qint64
     int have = 0;
     for (const Track &t : std::as_const(m_state.tracks))
         have += t.video == video;
-    if (have < number)
-        edit(tr("Add Tracks"), [&](TimelineState &state) { state.addTracks(video, number - have, 999); });
-    const QVariantList placed = placeMedia(path, at, m_state.trackOfKind(video, number), false, inUs, outUs, 0, streams);
+    const bool adding = have < number;
+    const bool added = adding && edit(tr("Add Tracks"), [&](TimelineState &state) { state.addTracks(video, number - have, 999); });
+    const int target = m_state.trackOfKind(video, number);
+    // No such track (the add was refused: the track cap, a read-only
+    // sequence): nothing placed, rather than on whatever track -1 meant.
+    const QVariantList placed = target >= 0 ? placeMedia(path, at, target, false, inUs, outUs, 0, streams) : QVariantList();
     endGesture();
+    // Nothing placed: the tracks added for it go again (they stayed as an
+    // undo step of their own).
+    if (added && placed.isEmpty())
+        m_undo.undo();
     return placed;
 }
 
 QVariantList Timeline::placeMedia(const QString &path, qint64 frame, int track, bool insert, qint64 inUs, qint64 outUs,
                                   qint64 fitLength, int streams)
 {
+    // The placement, the Default Audio Tracks breakout and the clip's
+    // captions are one undo step (the first Ctrl+Z left a stereo clip the
+    // preference says shouldn't exist).
+    beginGesture();
+    const auto gestureDone = qScopeGuard([this] { endGesture(); });
     MediaInfo info;
     if (path.startsWith("sequence://")) {
         const int id = path.mid(11).toInt();
@@ -4399,6 +4445,28 @@ QVariantMap Timeline::effectChannels(int clipId, int track, int index) const
     return {{"in", counts.in}, {"out", counts.out}};
 }
 
+namespace {
+// Safe During Write ids name an insert by its slot ("fx:<slot>:<key>"):
+// when slots shift (a removal, a move), the ids follow their effect, and
+// an effect that's gone takes its ids with it. `map` gives a slot's new
+// place, or -1 when it's gone.
+void remapSafeSlots(QStringList &safe, const std::function<int(int)> &map)
+{
+    QStringList out;
+    for (const QString &id : std::as_const(safe)) {
+        const qsizetype colon = id.startsWith(QLatin1String("fx:")) ? id.indexOf(u':', 3) : -1;
+        if (colon < 0) {
+            out.append(id);
+            continue;
+        }
+        const int to = map(id.mid(3, colon - 3).toInt());
+        if (to >= 0)
+            out.append(QStringLiteral("fx:%1:%2").arg(to).arg(id.mid(colon + 1)));
+    }
+    safe = out;
+}
+}
+
 bool Timeline::setTrackEffect(int track, int slot, const QString &type)
 {
     if (!m_state.bus(track) || !m_state.bus(track)->frozen.isEmpty() || m_state.bus(track)->video || slot < 0 || slot >= 5)
@@ -4410,11 +4478,15 @@ bool Timeline::setTrackEffect(int track, int slot, const QString &type)
     }
     return edit(type.isEmpty() ? tr("Remove Track Effect") : tr("Track Effect"), [&](TimelineState &state) {
         QVector<Effect> &fx = (*state.bus(track)).effects;
+        QStringList &safe = (*state.bus(track)).safe;
         if (type.isEmpty()) {
-            if (slot < fx.size())
+            if (slot < fx.size()) {
                 fx.removeAt(slot);
+                remapSafeSlots(safe, [slot](int s) { return s == slot ? -1 : s > slot ? s - 1 : s; });
+            }
         } else if (slot < fx.size()) {
             fx[slot] = effects::make(type);
+            remapSafeSlots(safe, [slot](int s) { return s == slot ? -1 : s; }); // another effect there now
         } else {
             fx.append(effects::make(type));
         }
@@ -4435,10 +4507,23 @@ bool Timeline::moveTrackEffect(int fromTrack, int fromSlot, int toTrack, int toS
         return false;
     return edit(copy ? tr("Copy Track Effect") : tr("Move Track Effect"), [&](TimelineState &state) {
         const Effect effect = state.bus(fromTrack)->effects[fromSlot];
+        // The moved effect's safe ids, to take along (a copy starts with none).
+        QStringList moving;
         if (!copy)
+            for (const QString &id : std::as_const(state.bus(fromTrack)->safe))
+                if (id.startsWith(QStringLiteral("fx:%1:").arg(fromSlot)))
+                    moving.append(id.mid(id.indexOf(u':', 3) + 1));
+        if (!copy) {
             state.bus(fromTrack)->effects.removeAt(fromSlot);
+            remapSafeSlots(state.bus(fromTrack)->safe, [fromSlot](int s) { return s == fromSlot ? -1 : s > fromSlot ? s - 1 : s; });
+        }
         QVector<Effect> &target = state.bus(toTrack)->effects;
-        target.insert(qMin(toSlot, int(target.size())), effect);
+        const int at = qMin(toSlot, int(target.size()));
+        target.insert(at, effect);
+        QStringList &safe = state.bus(toTrack)->safe;
+        remapSafeSlots(safe, [at](int s) { return s >= at ? s + 1 : s; });
+        for (const QString &key : std::as_const(moving))
+            safe.append(QStringLiteral("fx:%1:%2").arg(at).arg(key));
     });
 }
 
@@ -5278,7 +5363,7 @@ bool Timeline::applyRemix(int id, qint64 frames, const QVector<RemixCut> &cuts)
     qint64 covered = 0, pos = clip->in;
     for (const RemixCut &cut : cuts) {
         const qint64 from = std::llround(cut.from * fps), to = std::llround(cut.to * fps);
-        if (from <= pos || to < clip->in || to >= sourceEnd)
+        if (from <= pos || from >= sourceEnd || to < clip->in || to >= sourceEnd)
             return false;
         covered += from - pos;
         joins.append({from, to});
@@ -5289,19 +5374,29 @@ bool Timeline::applyRemix(int id, qint64 frames, const QVector<RemixCut> &cuts)
     joins.last().second += covered - frames;
     if (joins.last().second < clip->in || joins.last().second >= sourceEnd)
         return false;
-    return edit(tr("Remix"), [&](TimelineState &state) {
+    // A locked track: split would refuse, and the fallback below would have
+    // rewritten whatever neighbour starts at the cut.
+    if (!m_state.editable(track))
+        return false;
+    bool whole = true;
+    const bool done = edit(tr("Remix"), [&](TimelineState &state) {
         int current = id;
         qint64 at = state.find(id)->start;
         qint64 in = state.find(id)->in;
         for (int i = 0; i < joins.size(); ++i) {
             const qint64 cut = at + (joins[i].first - in);
             const QList<int> created = state.split({current}, cut);
+            // Only the piece the split just made (any clip starting at the
+            // cut was taken before, a neighbour when the split made none).
             Clip *right = nullptr;
             for (Clip &c : state.clips)
-                if (c.track == track && c.start == cut && c.id != current && (created.contains(c.id) || created.isEmpty()))
+                if (c.track == track && c.start == cut && c.id != current && created.contains(c.id))
                     right = &c;
-            if (!right)
+            if (!right) {
+                whole = false;
+                state = m_state; // nothing half done
                 return;
+            }
             right->in = joins[i].second;
             // To the end of the source; the next cut, if any, trims it.
             right->duration = sourceEnd - joins[i].second;
@@ -5318,6 +5413,7 @@ bool Timeline::applyRemix(int id, qint64 frames, const QVector<RemixCut> &cuts)
             in = right->in;
         }
     });
+    return done && whole;
 }
 
 bool Timeline::remix(int id, qint64 frames, int segments, int variation)
@@ -5356,20 +5452,24 @@ void Timeline::remixAsync(int id, qint64 frames, int segments, int variation)
     const double fps = m_state.fps();
     const QString path = clip->path;
     const double in = clip->in / fps, duration = clip->duration / fps, target = frames / fps;
-    const qint64 clipIn = clip->in, clipLength = clip->duration;
+    const qint64 clipIn = clip->in, clipLength = clip->duration, clipStart = clip->start;
+    const int clipTrack = clip->track, sequence = m_active;
     QPointer<Timeline> self(this);
-    QThread *worker = QThread::create([self, generation, id, frames, path, in, duration, target, segments, variation, clipIn, clipLength] {
+    QThread *worker = QThread::create([self, generation, id, frames, path, in, duration, target, segments, variation, clipIn, clipLength, clipStart, clipTrack, sequence] {
         int variations = 0;
         const QVector<remix::Jump> jumps = remix::plan(path, in, duration, target, {segments, variation}, &variations);
         QVector<RemixCut> cuts;
         for (const remix::Jump &j : jumps)
             cuts.append({j.from, j.to, j.score});
-        QMetaObject::invokeMethod(qApp, [self, generation, id, frames, cuts, variations, clipIn, clipLength] {
+        QMetaObject::invokeMethod(qApp, [self, generation, id, frames, cuts, variations, clipIn, clipLength, clipStart, clipTrack, path, sequence] {
             if (!self || generation != self->m_remixGeneration)
                 return; // a newer remix replaced this one
             self->m_remixBusy = false;
             const Clip *now = self->m_state.find(id);
-            if (!now || now->in != clipIn || now->duration != clipLength) {
+            // The same clip, where it was, cut from the same file, in the same
+            // sequence: the cuts were planned for that.
+            if (!now || now->in != clipIn || now->duration != clipLength || now->start != clipStart || now->track != clipTrack
+                || now->path != path || self->m_active != sequence) {
                 emit self->remixFinished(false, variations);
                 return;
             }
@@ -5385,26 +5485,23 @@ void Timeline::remixAsync(int id, qint64 frames, int segments, int variation)
 }
 
 // The stretches of `clip` louder than `thresholdDb`, in timeline frames.
+static QVector<float> clipLevels(const Clip &clip, double fps, qint64 from, qint64 count);
+
+// Where a clip is louder than the threshold, from the channel(s) it plays
+// (the file's stereo mix before: a clip of the right channel alone was loud
+// whenever the left mic spoke).
 static QVector<QPair<qint64, qint64>> loudSpans(const Clip &clip, double fps, double thresholdDb)
 {
-    AudioDecoder decoder(clip.path, 48000);
-    if (!decoder.isOpen())
-        return {{clip.start, clip.end()}};
-    const int perFrame = std::max(1, int(48000 / fps));
-    std::vector<float> buffer(size_t(perFrame) * 2);
-    const double threshold = std::pow(10.0, thresholdDb / 20);
+    {
+        AudioDecoder probe(clip.path, 48000);
+        if (!probe.isOpen())
+            return {{clip.start, clip.end()}};
+    }
+    const QVector<float> levels = clipLevels(clip, fps, clip.start, clip.duration);
     QVector<QPair<qint64, qint64>> spans;
     qint64 runStart = -1;
-    audiosync::BlockReader reader(decoder, 2);
     for (qint64 f = clip.start; f <= clip.end(); ++f) {
-        bool loud = false;
-        if (f < clip.end()) {
-            reader.read(std::llround(clip.sourceAt(double(f)) / fps * 48000), perFrame, buffer.data());
-            double sum = 0;
-            for (float v : buffer)
-                sum += double(v) * v;
-            loud = std::sqrt(sum / buffer.size()) > threshold;
-        }
+        const bool loud = f < clip.end() && levels.value(int(f - clip.start), -120.0f) > thresholdDb;
         if (loud && runStart < 0)
             runStart = f;
         else if (!loud && runStart >= 0) {
@@ -5965,7 +6062,8 @@ void Timeline::measureForDuck(const QVector<Clip> &clips, double thresholdDb)
     QPointer<Timeline> self(this);
     // On the background pool (a thread of its own per pass before, which
     // also outlived the app at quit).
-    backgroundPool()->start([self, clips, thresholdDb, fps] {
+    const int sequence = m_active;
+    backgroundPool()->start([self, clips, thresholdDb, fps, sequence] {
         becomeBackgroundThread();
         for (const Clip &clip : clips) {
             QVector<QPair<qint64, qint64>> spans;
@@ -5974,10 +6072,16 @@ void Timeline::measureForDuck(const QVector<Clip> &clips, double thresholdDb)
             QMutexLocker lock(&loudCache().mutex);
             loudCache().spans.insert(loudKey(clip, thresholdDb), spans);
         }
-        QMetaObject::invokeMethod(qApp, [self] {
+        QMetaObject::invokeMethod(qApp, [self, sequence] {
             if (!self)
                 return;
             self->m_measuringDuck = false;
+            // Another sequence is open now: the one that was measured is
+            // redrawn when it's shown again, not this one.
+            if (self->m_active != sequence) {
+                self->m_duckPending.insert(sequence);
+                return;
+            }
             // Draw the dips again now the loudness is known.
             self->m_forceDuck = true;
             self->edit(tr("Update Ducking"), [](TimelineState &) {}, QStringLiteral("autoDuck"));
