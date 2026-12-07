@@ -16,6 +16,10 @@
 #include <QMarginsF>
 #include <QPointF>
 
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
 #include <optional>
 #include <QSizeF>
 #include <QVector>
@@ -223,6 +227,47 @@ struct RenderOptions {
 
 struct MediaJob;
 
+// Playback pre-roll (Player): decoders for clips about to appear, opened on
+// a worker and decoded from the keyframe up to their first frame, then
+// adopted by the render thread's compositor instead of seeking there. A
+// razor cut into a 250-frame GOP cost 384 ms on the transition's first
+// frame (about 14 frames held). Everything is tagged with the Player's
+// generation: a seek, stop or edit moves it on and drops what was made.
+class PrerollInbox {
+public:
+    // Ready decoders kept at most (a decoder holds its codec's frame pool:
+    // tens of MB for 4K); the oldest go first.
+    static constexpr size_t kMaxReady = 4;
+    struct Ready {
+        qint64 key = 0;
+        QString path;
+        std::unique_ptr<VideoDecoder> decoder;
+        quint64 epoch = 0;
+    };
+    quint64 generation() const { return m_generation.load(std::memory_order_relaxed); }
+    // Drops everything made for another generation (render thread, cheap
+    // when it is the same).
+    void setGeneration(quint64 generation);
+    // A worker starts on `key`; false when its generation is gone.
+    bool begin(quint64 generation, qint64 key);
+    void finish(quint64 generation, qint64 key, std::vector<Ready> made);
+    // The pre-rolled decoder for `key` reading `path`, waiting (up to a
+    // second) for one a worker is still making: it is further along than a
+    // decoder started now would be.
+    std::unique_ptr<VideoDecoder> take(qint64 key, const QString &path, quint64 *epoch);
+    // One atomic read: nothing pending or ready.
+    bool empty() const { return m_count.load(std::memory_order_relaxed) == 0; }
+
+private:
+    std::mutex m_mutex;
+    std::condition_variable m_done;
+    std::atomic<quint64> m_generation{0};
+    std::atomic<int> m_count{0};
+    std::map<qint64, quint64> m_pending; // key -> generation
+    std::deque<Ready> m_ready;
+    void recount() { m_count.store(int(m_pending.size() + m_ready.size()), std::memory_order_relaxed); }
+};
+
 // Shutter Emulation (Time Interpolation): how many source frames a frame of
 // the sequence averages. A source at `sourceFps` played at `speed` in a
 // sequence at `sequenceFps` brings that many frames per sequence frame; the
@@ -312,6 +357,12 @@ public:
     static void grade(QImage &image, const ColorParams &color);
 
     void setOptions(const RenderOptions &options) { m_options = options; }
+    // Playback pre-roll: video() adopts the decoders `inbox` holds.
+    void setPreroll(std::shared_ptr<PrerollInbox> inbox) { m_preroll = std::move(inbox); }
+    // On a worker: opens the decoders root clip `clipId` draws with at
+    // `frame` and decodes them up to it, into `inbox`.
+    static void preroll(const SequenceSet &scene, int clipId, qint64 frame, double scale, RenderOptions options,
+                        PrerollInbox &inbox, quint64 generation);
     static QString proxyPathFor(const QString &path);
     static void setCacheDirectory(const QString &directory);
     static QString cacheDirectoryPath();
@@ -411,6 +462,8 @@ private:
     }
     RenderOptions m_options;
     quint64 m_tick = 0;
+    std::shared_ptr<PrerollInbox> m_preroll;
+    int m_onlyClip = -1; // a pre-roll draws this root clip alone
     // Maintain Audio Pitch, Rendered qualities: each grain's shift, keyed by
     // the clip's stretch and the grain, so playback works each out once.
     QHash<quint64, int> m_stretchShifts;

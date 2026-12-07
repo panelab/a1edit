@@ -430,8 +430,109 @@ bool Compositor::stale(const QString &path, quint64 *epoch)
     return changed;
 }
 
+void PrerollInbox::setGeneration(quint64 generation)
+{
+    if (m_generation.load(std::memory_order_relaxed) == generation)
+        return;
+    std::deque<Ready> dropped;
+    {
+        std::lock_guard lock(m_mutex);
+        m_generation.store(generation, std::memory_order_relaxed);
+        dropped.swap(m_ready);
+        recount();
+    }
+    m_done.notify_all();
+}
+
+bool PrerollInbox::begin(quint64 generation, qint64 key)
+{
+    std::lock_guard lock(m_mutex);
+    if (generation != m_generation.load(std::memory_order_relaxed))
+        return false;
+    m_pending[key] = generation;
+    recount();
+    return true;
+}
+
+void PrerollInbox::finish(quint64 generation, qint64 key, std::vector<Ready> made)
+{
+    std::vector<Ready> dropped; // decoders close outside the lock
+    {
+        std::lock_guard lock(m_mutex);
+        if (auto it = m_pending.find(key); it != m_pending.end() && it->second == generation)
+            m_pending.erase(it);
+        if (generation == m_generation.load(std::memory_order_relaxed)) {
+            for (Ready &r : made) {
+                for (auto it = m_ready.begin(); it != m_ready.end();)
+                    it = it->key == r.key ? (dropped.push_back(std::move(*it)), m_ready.erase(it)) : std::next(it);
+                m_ready.push_back(std::move(r));
+            }
+            while (m_ready.size() > kMaxReady) {
+                dropped.push_back(std::move(m_ready.front()));
+                m_ready.pop_front();
+            }
+        } else {
+            dropped = std::move(made);
+        }
+        recount();
+    }
+    m_done.notify_all();
+}
+
+std::unique_ptr<VideoDecoder> PrerollInbox::take(qint64 key, const QString &path, quint64 *epoch)
+{
+    std::unique_lock lock(m_mutex);
+    m_done.wait_for(lock, std::chrono::seconds(1), [&] {
+        const auto it = m_pending.find(key);
+        return it == m_pending.end() || it->second != m_generation.load(std::memory_order_relaxed);
+    });
+    for (auto it = m_ready.begin(); it != m_ready.end(); ++it) {
+        if (it->key != key || it->path != path)
+            continue;
+        std::unique_ptr<VideoDecoder> decoder = std::move(it->decoder);
+        *epoch = it->epoch;
+        m_ready.erase(it);
+        recount();
+        return decoder;
+    }
+    return nullptr;
+}
+
+void Compositor::preroll(const SequenceSet &scene, int clipId, qint64 frame, double scale, RenderOptions options,
+                         PrerollInbox &inbox, quint64 generation)
+{
+    const qint64 key = decoderKey(scene.root, clipId);
+    if (!inbox.begin(generation, key))
+        return;
+    std::vector<PrerollInbox::Ready> made;
+    try {
+        // The seek runs in the software twin (paused), far quicker to seek
+        // than a hardware decoder; playing, the twin plays on from there
+        // while it keeps up (VideoDecoder::setPreferSoftware).
+        options.paused = true;
+        options.draft = false;
+        options.backgroundJobs = false;
+        Compositor worker(options);
+        worker.m_onlyClip = clipId;
+        worker.layers(scene, frame, scale);
+        for (auto &[k, entry] : worker.m_video)
+            if (entry.decoder && entry.decoder->isOpen())
+                made.push_back({k, entry.path, std::move(entry.decoder), entry.epoch});
+    } catch (...) {
+        made.clear();
+    }
+    inbox.finish(generation, key, std::move(made));
+}
+
 VideoDecoder *Compositor::video(qint64 key, const QString &path)
 {
+    if (m_preroll && !m_preroll->empty()) {
+        quint64 epoch = 0;
+        if (std::unique_ptr<VideoDecoder> ready = m_preroll->take(key, path, &epoch)) {
+            VideoEntry entry{std::move(ready), path, m_tick, epoch};
+            return m_video.insert_or_assign(key, std::move(entry)).first->second.decoder.get();
+        }
+    }
     auto it = m_video.find(key);
     if (it == m_video.end() || it->second.path != path || stale(path, &it->second.epoch)) {
         VideoEntry entry{std::make_unique<VideoDecoder>(path, m_options.hardwareDecode), path, 0, g_fileEpoch.load()};
@@ -2283,7 +2384,8 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
         for (const int index : state->clipsOnTrack(track)) {
             // Off this frame: no copies of master or group effects (the
             // span doesn't depend on effects).
-            if (const Clip &stored = state->clips[index]; !stored.enabled || !clipSpan(*state, stored).active(frame)) {
+            if (const Clip &stored = state->clips[index]; !stored.enabled || !clipSpan(*state, stored).active(frame)
+                || (m_onlyClip >= 0 && sequenceId == set.root && depth == 0 && stored.id != m_onlyClip)) {
                 starts.append({index, int(out->layers.size())});
                 continue;
             }
