@@ -23593,6 +23593,22 @@ private slots:
         editor.addStroke("erase", {QVariantMap{{"x", 0.5}, {"y", 0.5}}}, 0.05);
         editor.finish();
         QCOMPARE(editor.recipeMap().value("retouch").toList().size(), 1);
+        {
+            // An array written in QML reaches set() as a QJSValue: the Crop
+            // tool's box is kept, not dropped as null.
+            QJSEngine js;
+            editor.set("crop", QVariant::fromValue(js.evaluate("[0, 0, 0.5, 1]")));
+            editor.finish();
+            const QVariantList crop = editor.recipeMap().value("crop").toList();
+            QCOMPARE(crop.size(), 4);
+            QCOMPARE(crop.at(2).toDouble(), 0.5);
+            editor.setValues({{"crop", QVariant::fromValue(js.evaluate("[0, 0, 1, 0.5]"))}});
+            editor.finish();
+            QCOMPARE(editor.recipeMap().value("crop").toList().value(3).toDouble(), 0.5);
+            editor.set("crop", QVariant());
+            editor.finish();
+            QVERIFY(!editor.recipeMap().contains("crop"));
+        }
         // Export: PNG, JPEG and WebP (when Qt has the plugin).
         for (const QString &format : editor.exportFormats()) {
             const QString file = m_media.filePath("exported." + format);
