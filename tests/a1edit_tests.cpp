@@ -1065,6 +1065,72 @@ private slots:
         QVERIFY(clipStrength(state, *state.find(b[0]), 119, false) < 0.05);
     }
 
+    void prerollReadiesTheIncomingClipOfATransition()
+    {
+        // A razor cut into long-GOP media (a keyframe every 250 frames, as
+        // screen recordings and cameras write): the incoming clip starts 240
+        // frames past its keyframe. Without pre-roll the transition's first
+        // frame decodes all of them on the render thread.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString path = m_media.filePath("longgop.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=10", "-c:v", "libx264", "-g", "250", "-keyint_min", "250", "-sc_threshold", "0", "-pix_fmt", "yuv420p", path}));
+        const MediaInfo info = MediaInfo::probe(path);
+        TimelineState state = TimelineState::makeDefault();
+        const int a = state.place(info, 0, 3'000'000, 0, 0, -1, false, true, false).value(0);
+        const int b = state.place(info, 8'000'000, 9'500'000, 90, 0, -1, false, true, false).value(0);
+        QVERIFY(a > 0 && b > 0);
+        QVERIFY(state.setTransition(b, true, 20));
+        SequenceSet scene;
+        scene.root = 0;
+        scene.sequences.insert(0, state);
+        const qint64 from = clipSpan(state, *state.find(b)).from;
+        QVERIFY(from > 30 && from < 90);
+        const RenderOptions options{false};
+
+        // Playing a up to the transition, then its first frame.
+        auto firstFrameMs = [&](Compositor &c, const std::function<void()> &meanwhile) {
+            for (qint64 f = 0; f < from; ++f) {
+                c.layers(scene, f, 0.25);
+                // The last 40 frames (1.3 s) at the frame rate, as played.
+                if (f == from - 40)
+                    meanwhile();
+                if (f >= from - 40)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(33));
+            }
+            QElapsedTimer t;
+            t.start();
+            const FrameLayers frame = c.layers(scene, from, 0.25);
+            const double ms = t.nsecsElapsed() / 1e6;
+            [&] { QCOMPARE(frame.layers.size(), 2); }();
+            return ms;
+        };
+        Compositor plain(options);
+        const double before = firstFrameMs(plain, [] {});
+
+        // Pre-rolled on a worker 40 frames (1.3 s) ahead, as the player does.
+        auto inbox = std::make_shared<PrerollInbox>();
+        inbox->setGeneration(7);
+        Compositor ready(options);
+        ready.setPreroll(inbox);
+        std::thread worker;
+        const double after = firstFrameMs(ready, [&] {
+            worker = std::thread([&] { Compositor::preroll(scene, b, from, 0.25, options, *inbox, 7); });
+        });
+        worker.join();
+        QVERIFY(inbox->empty()); // adopted, nothing left over
+        qInfo("transition's first frame, 1080p, GOP 250: %.1f ms without pre-roll, %.1f ms with", before, after);
+        QVERIFY2(after < 50, qPrintable(QString::number(after)));
+
+        // A new generation (seek, stop, edit) drops what was made for the old.
+        Compositor::preroll(scene, b, from, 0.25, options, *inbox, 7);
+        QVERIFY(!inbox->empty());
+        inbox->setGeneration(8);
+        QVERIFY(inbox->empty());
+        Compositor::preroll(scene, b, from, 0.25, options, *inbox, 7); // stale: never starts
+        QVERIFY(inbox->empty());
+    }
+
     void snapFindsNearbyEdges()
     {
         TimelineState state = TimelineState::makeDefault();

@@ -12,6 +12,7 @@
 #include <QElapsedTimer>
 #include <QObject>
 #include <QSizeF>
+#include <QThreadPool>
 #include <QTimer>
 #include <chrono>
 #include <condition_variable>
@@ -383,6 +384,11 @@ private:
     mutable double m_splitAt = -1;
     mutable bool m_splitVertical = false, m_splitSwap = false;
     std::map<qint64, FrameLayers> m_ahead;
+    // Pre-roll (PrerollInbox): decoders for clips that appear within the
+    // next 1.5 s of playback, readied on m_prerollPool (two at a time) so
+    // the first frame of a cut or transition doesn't wait on a seek.
+    std::shared_ptr<PrerollInbox> m_preroll = std::make_shared<PrerollInbox>();
+    QThreadPool m_prerollPool;
     // The last few frames shown or passed, for scrubbing back over them.
     std::map<qint64, FrameLayers> m_behind;
     // Fx Mute: each sequence as it came in and as muted, reused while its
