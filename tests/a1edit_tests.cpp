@@ -42,7 +42,6 @@
 #include "audiotap.h"
 #include "audiofx.h"
 #include "audiorack.h"
-#include <sys/resource.h>
 #include "audioprocess.h"
 #include "audiopresets.h"
 #include <array>
@@ -6690,13 +6689,19 @@ private slots:
         // two passes and written, while the process grows by far less than
         // the sound: nothing holds more than a block.
         {
+            // Peak resident memory where the platform reports it (0 on
+            // Windows, where the growth check below then passes trivially).
             auto maxRss = [] {
+#if defined(Q_OS_MACOS)
                 struct rusage u {};
                 getrusage(RUSAGE_SELF, &u);
-#ifdef Q_OS_MACOS
                 return int64_t(u.ru_maxrss); // bytes
-#else
+#elif defined(Q_OS_UNIX)
+                struct rusage u {};
+                getrusage(RUSAGE_SELF, &u);
                 return int64_t(u.ru_maxrss) * 1024;
+#else
+                return int64_t(0);
 #endif
             };
             const int64_t n = int64_t(rate) * 60 * 20;
