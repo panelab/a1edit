@@ -17,10 +17,11 @@ follow [Semantic Versioning](https://semver.org/).
 - The status bar along the bottom is off by default (View > Status
   Bar turns it on). Without it, what is running in the background
   (exporting, rendering previews, importing) shows beside the buttons.
-- Audio Meters look like Premiere's: the bars fill the panel with a
-  ticked scale down their right side, numbered every 6 dB, and a plain
-  S under each bar. The master volume fader and the loudness readouts
-  are options in the meters' right-click menu, off by default.
+- Audio Meters: the bars fill the panel beside a ticked scale down
+  their right side, numbered every 6 dB with "dB" at its foot, as
+  Premiere's. The master volume fader and the loudness readouts stay,
+  and each can be turned off from the meters' right-click menu. The
+  panel opens 96 px wide and widens to 260.
 
 ### Transitions
 

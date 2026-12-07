@@ -375,8 +375,8 @@ static QVariantMap buildDefaults(const QString &cache)
         {"meterRms", false},            // an RMS bar inside each peak bar
         {"meterBallistics", "digital"}, // digital, ppm, vu, k14, k20
         {"meterDecay", 45},             // dB/s, digital
-        {"meterLoudness", false},       // short-term LUFS and true peak under the meters (the meters' menu)
-        {"meterFader", false},          // the master volume fader beside the meters
+        {"meterLoudness", true},        // short-term LUFS and true peak under the meters (the meters' menu)
+        {"meterFader", true},           // the master volume fader beside the meters (the meters' menu)
         {"meterGradient", true},
         {"meterSolo", true},
         {"monitorDroppedFrames", false},

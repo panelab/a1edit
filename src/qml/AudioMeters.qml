@@ -19,10 +19,10 @@ Rectangle {
     readonly property bool gradientOn: prefs.meterGradient !== false
     readonly property bool soloButtons: prefs.meterSolo !== false
     readonly property string ballistics: prefs.meterBallistics || "digital"
-    readonly property bool showLoudness: prefs.meterLoudness === true
-    // The master volume fader beside the bars; off, the panel is Premiere's:
-    // the bars and their scale.
-    readonly property bool showFader: prefs.meterFader === true
+    readonly property bool showLoudness: prefs.meterLoudness !== false
+    // The master volume fader beside the bars (the meters' menu turns it
+    // and the loudness readouts off for Premiere's bare bars and scale).
+    readonly property bool showFader: prefs.meterFader !== false
     function lufsText(v) { return v <= -70 ? "–" : v.toFixed(1) }
     // K-System meters put their 0 at -14 or -20 dBFS.
     readonly property int kOffset: ballistics === "k14" ? 14 : ballistics === "k20" ? 20 : 0
@@ -58,7 +58,7 @@ Rectangle {
     readonly property int minor: range > 60 ? 6 : range > 24 ? 2 : 1
     // Master volume fader, left of the bars: +12 dB at the top down to
     // -range at the bottom (silence below that).
-    readonly property int faderWidth: showFader ? 12 : 0
+    readonly property int faderWidth: showFader ? 14 : 0
     readonly property real masterDb: timeline.masterVolume
     function faderY(dbValue, h) { return h * (12 - Math.max(-range, Math.min(12, dbValue))) / (12 + range) }
     function faderDb(y, h) {
@@ -131,7 +131,9 @@ Rectangle {
         // tick every couple of dB, a longer one and its number every six,
         // "dB" at the foot. One item per mark, placed once per resize.
         Item {
-            id: scale
+            // (Not "scale": inside the marks that name is an item's own zoom
+            // factor, and every mark landed at the top.)
+            id: meterScale
             objectName: "meterScale"
             x: meters.count * (meters.barWidth + meters.barGap) + 2
             width: meters.scaleWidth
@@ -143,7 +145,7 @@ Rectangle {
                     required property int index
                     readonly property int down: index * meters.minor
                     readonly property bool numbered: down % meters.major === 0 && down < meters.range
-                    y: Math.round(scale.height * down / meters.range)
+                    y: Math.round(meterScale.height * down / meters.range)
                     Rectangle { width: parent.numbered ? 5 : 3; height: 1; color: Style.textFaint }
                     Text {
                         visible: parent.numbered && meters.scaleNumbers
@@ -272,7 +274,7 @@ Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             y: meters.faderY(faderMouse.pressed ? faderMouse.dragDb : meters.masterDb, fader.height) - height / 2
             width: parent.width
-            height: 7
+            height: 9
             radius: 2
             color: faderMouse.pressed || faderMouse.containsMouse ? Style.accent : Style.text
             border.color: Style.panel
@@ -428,11 +430,11 @@ Rectangle {
                 objectName: "meterSolo" + index
                 readonly property bool on: program.soloChannel === index + 1
                 width: meters.barWidth
-                height: 14
+                height: 16
                 radius: 2
-                // Premiere's: a plain S under each bar, lit while it solos.
-                color: on ? Style.accent : soloMouse.containsMouse ? Style.hover : "transparent"
-                Text { anchors.centerIn: parent; text: "S"; color: parent.on ? Style.accentText : Style.textDim; font.pixelSize: Math.max(9, Style.small - 1) }
+                color: on ? Style.accent : soloMouse.containsMouse ? Style.hover : Style.panelAlt
+                border.color: Style.border
+                Text { anchors.centerIn: parent; text: "S"; color: parent.on ? Style.accentText : Style.text; font.pixelSize: Style.small; font.weight: Font.DemiBold }
                 // A 16 px target, named, and from the keyboard.
                 MouseArea { id: soloMouse; anchors.fill: parent; anchors.topMargin: -2; anchors.bottomMargin: -2; hoverEnabled: true; onClicked: parent.toggle() }
                 function toggle() { program.soloChannel = on ? 0 : index + 1 }
