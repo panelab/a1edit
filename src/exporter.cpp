@@ -2962,7 +2962,13 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                     if (gpu && !keepWaiting()) // the GPU wait ended in a cancel
                         return abort(tr("Export canceled."));
                     gpu.reset();
-                    QImage canvas(rendered, deep ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
+                    // Painted straight into the frame buffer that goes to
+                    // ffmpeg (a new full-frame image per frame, then a copy
+                    // row by row, before): the buffer is tightly packed, so
+                    // it can be the image's memory.
+                    rgba.resize(qsizetype(rendered.width()) * rendered.height() * bytesPerPixel);
+                    QImage canvas(reinterpret_cast<uchar *>(rgba.data()), rendered.width(), rendered.height(),
+                                  qsizetype(rendered.width()) * bytesPerPixel, deep ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
                     canvas.fill(clear);
                     // An HDR sequence composites in its working space in 16
                     // bits (A1 147) and goes out in the export's transfer.
@@ -2976,10 +2982,6 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                         else
                             painter.drawImage(viewport, Compositor::flatten(layers, pixels));
                     }
-                    rgba.resize(qsizetype(rendered.width()) * rendered.height() * bytesPerPixel);
-                    for (int y = 0; y < rendered.height(); ++y)
-                        std::memcpy(rgba.data() + qsizetype(y) * rendered.width() * bytesPerPixel, canvas.constScanLine(y),
-                                    size_t(rendered.width()) * bytesPerPixel);
                     // An SDR sequence's frames are lifted into the HDR
                     // signal the GPU's would be.
                     if (outputTransfer && !hdrComposite)
