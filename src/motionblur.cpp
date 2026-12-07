@@ -1,4 +1,5 @@
 #include "motionblur.h"
+#include "parallel.h"
 
 #include "behaviors.h"
 #include "parenting.h"
@@ -242,28 +243,36 @@ Layer flattened(const Layer &layer, const FrameLayers &frame, QSize size)
         alone.anchor = at.anchor;
         one.layers.append(alone);
         const QImage image = Compositor::flatten(one, size).convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        for (int y = 0; y < h; ++y) {
-            const QRgb *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
-            float *out = sum.data() + qsizetype(y) * w * 4;
-            for (int x = 0; x < w; ++x) {
-                out[x * 4] += qRed(line[x]);
-                out[x * 4 + 1] += qGreen(line[x]);
-                out[x * 4 + 2] += qBlue(line[x]);
-                out[x * 4 + 3] += qAlpha(line[x]);
+        // Rows over the cores (each pixel's sum adds up in the same order).
+        float *const total = sum.data();
+        parallelFor(h, qint64(w) * h, [&](int first, int last) {
+            for (int y = first; y < last; ++y) {
+                const QRgb *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+                float *out = total + qsizetype(y) * w * 4;
+                for (int x = 0; x < w; ++x) {
+                    out[x * 4] += qRed(line[x]);
+                    out[x * 4 + 1] += qGreen(line[x]);
+                    out[x * 4 + 2] += qBlue(line[x]);
+                    out[x * 4 + 3] += qAlpha(line[x]);
+                }
             }
-        }
+        });
     }
     QImage average(size, QImage::Format_ARGB32_Premultiplied);
     const float n = float(samples.size());
-    for (int y = 0; y < h; ++y) {
-        QRgb *line = reinterpret_cast<QRgb *>(average.scanLine(y));
-        const float *in = sum.constData() + qsizetype(y) * w * 4;
-        for (int x = 0; x < w; ++x) {
-            auto c = [&](int k) { return std::clamp(int(std::lround(in[x * 4 + k] / n)), 0, 255); };
-            const int a = c(3);
-            line[x] = qRgba(std::min(c(0), a), std::min(c(1), a), std::min(c(2), a), a);
+    uchar *const bits = average.bits();
+    const qsizetype stride = average.bytesPerLine();
+    parallelFor(h, qint64(w) * h * 4, [&](int first, int last) {
+        for (int y = first; y < last; ++y) {
+            QRgb *line = reinterpret_cast<QRgb *>(bits + y * stride);
+            const float *in = sum.constData() + qsizetype(y) * w * 4;
+            for (int x = 0; x < w; ++x) {
+                auto c = [&](int k) { return std::clamp(int(std::lround(in[x * 4 + k] / n)), 0, 255); };
+                const int a = c(3);
+                line[x] = qRgba(std::min(c(0), a), std::min(c(1), a), std::min(c(2), a), a);
+            }
         }
-    }
+    });
     flat.image = average;
     return flat;
 }
