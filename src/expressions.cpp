@@ -417,7 +417,32 @@ double evaluate(const QString &source, double value, double time, double fps, qu
     static thread_local QJSValue run;
     if (run.isUndefined())
         run = global.property("__run");
-    QJSValue result = run.isCallable() ? run.call({QJSValue(source)}) : e.js->evaluate(source, "expression", 1);
+    // A plain expression (the usual "value + wiggle(2, 10)") is compiled
+    // once into a function returning it; eval() parsed and compiled the
+    // source again on every frame. Scripts with statements (var, if, ;)
+    // keep eval, whose "the last statement is the value" they rely on, and
+    // so do sources that read differently as an expression: a leading {
+    // is a block to eval but an object in parentheses, a leading function
+    // or class a declaration.
+    static thread_local QHash<QString, QJSValue> compiled;
+    auto found = compiled.constFind(source);
+    if (found == compiled.constEnd()) {
+        const QString lead = source.trimmed();
+        QJSValue made(QJSValue::NullValue);
+        if (!lead.startsWith(QLatin1Char('{')) && !lead.startsWith(QLatin1String("function")) && !lead.startsWith(QLatin1String("class"))) {
+            const QJSValue wrapped = e.js->evaluate(QStringLiteral("(function () { return (") + source + QStringLiteral("\n); })"), "expression", 1);
+            if (wrapped.isCallable())
+                made = wrapped;
+        }
+        if (compiled.size() >= 512) // a bound: typed-in drafts each add one
+            compiled.clear();
+        found = compiled.insert(source, made);
+    }
+    // A copy: a nested expression may add to (or clear) the table mid-call.
+    QJSValue function = *found;
+    QJSValue result = function.isCallable() ? function.call()
+                    : run.isCallable()    ? run.call({QJSValue(source)})
+                                          : e.js->evaluate(source, "expression", 1);
     bool interrupted = false;
     if (outermost) {
         std::lock_guard lock(e.watch->mutex);
@@ -457,24 +482,47 @@ double evaluate(const QString &source, double value, double time, double fps, qu
 double apply(const Effect &effect, const QString &key, const Param *param, double base, double time)
 {
     const QVariantMap &strings = effect.strings;
-    double fps = strings.value(fpsKey()).toDouble();
+    // One pass over the '@' entries (sorted together at the front of the
+    // map's '@' range): this param's loop, wiggle or expression, if any.
+    // Every param of an effect with any '@' string built three key strings
+    // and looked each up before.
+    const QVariant *loop = nullptr, *wiggleEntry = nullptr, *expressionEntry = nullptr;
+    double fps = 0;
+    for (auto it = strings.lowerBound(QStringLiteral("@")); it != strings.end() && it.key().startsWith(QLatin1Char('@')); ++it) {
+        const QString &k = it.key();
+        if (k == QLatin1String("@fps")) {
+            fps = it->toDouble();
+            continue;
+        }
+        if (k.size() <= key.size() + 1 || !k.endsWith(key) || k.at(k.size() - key.size() - 1) != QLatin1Char('.'))
+            continue;
+        const QStringView kind = QStringView(k).mid(1, k.size() - key.size() - 2);
+        if (kind == QLatin1String("loop"))
+            loop = &*it;
+        else if (kind == QLatin1String("wiggle"))
+            wiggleEntry = &*it;
+        else if (kind == QLatin1String("expr"))
+            expressionEntry = &*it;
+    }
+    if (!loop && !wiggleEntry && !expressionEntry)
+        return base;
     if (!(fps > 0))
         fps = 30;
     double v = base;
-    if (param) {
-        if (const int mode = loopMode(strings.value(loopKey(key)).toString()))
+    if (param && loop) {
+        if (const int mode = loopMode(loop->toString()))
             v = loopedValue(*param, time, mode);
     }
     // Per clip too: two clips wiggling the same property shake each their
     // own way, not in lockstep.
     const quint32 seed = qHash(effect.type + '.' + key) ^ (t_context.clip ? quint32(t_context.clip->id) * 2654435761u : 0u);
-    if (const QString wiggle = strings.value(wiggleKey(key)).toString(); !wiggle.isEmpty()) {
+    if (const QString wiggle = wiggleEntry ? wiggleEntry->toString() : QString(); !wiggle.isEmpty()) {
         const QStringList parts = wiggle.split(';');
         const double frequency = parts.value(0).toDouble(), amount = parts.value(1).toDouble();
         if (frequency > 0 && amount != 0)
             v += amount * noise(clipSeconds(t_context.clip, time, fps) * frequency, seed);
     }
-    if (const QString source = strings.value(expressionKey(key)).toString(); !source.trimmed().isEmpty()) {
+    if (const QString source = expressionEntry ? expressionEntry->toString() : QString(); !source.trimmed().isEmpty()) {
         if (t_context.depth >= kMaxDepth)
             return v;
         Context saved = t_context;

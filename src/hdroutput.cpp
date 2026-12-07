@@ -9,10 +9,30 @@
 #include <QOffscreenSurface>
 #include <QPlatformSurfaceEvent>
 #include <QScreen>
+#include <QScopeGuard>
+#include <QThread>
 #include <rhi/qrhi.h>
 #if QT_CONFIG(vulkan) && !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)
 #include <QVulkanInstance>
 #endif
+
+namespace {
+// A platform whose windows have a native surface a swapchain can draw to.
+// Offscreen, minimal and VNC have none: Qt's Metal swapchain would message
+// a layer that isn't there (a crash), and the others can't present either.
+bool nativeSurfaces()
+{
+    const QString platform = QGuiApplication::platformName();
+#if defined(Q_OS_MACOS)
+    return platform == QLatin1String("cocoa");
+#elif defined(Q_OS_WIN)
+    return platform == QLatin1String("windows");
+#else
+    return !platform.isEmpty() && platform != QLatin1String("offscreen") && platform != QLatin1String("minimal")
+           && platform != QLatin1String("vnc") && platform != QLatin1String("linuxfb");
+#endif
+}
+}
 
 HdrOutputWindow::HdrOutputWindow(QScreen *screen) : QWindow(screen)
 {
@@ -37,13 +57,45 @@ HdrOutputWindow::HdrOutputWindow(QScreen *screen) : QWindow(screen)
 #endif
 #endif
     setTitle(tr("HDR Output"));
+#if QT_CONFIG(opengl) && !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)
+    if (surfaceType() == QSurface::OpenGLSurface)
+        m_fallbackSurface.reset(QRhiGles2InitParams::newFallbackSurface());
+#endif
+    m_thread = std::make_unique<QThread>();
+    m_thread->setObjectName("HDR output");
+    m_worker = new QObject;
+    m_worker->moveToThread(m_thread.get());
+    connect(m_thread.get(), &QThread::finished, m_worker, &QObject::deleteLater);
+    m_thread->start();
 }
 
 HdrOutputWindow::~HdrOutputWindow()
 {
-    release();
+    stopRendering();
     // The surface goes while the Vulkan instance it was made from is alive.
     destroy();
+}
+
+void HdrOutputWindow::stopRendering()
+{
+    if (!m_thread)
+        return;
+    QMetaObject::invokeMethod(m_worker, [this] { release(); }, Qt::BlockingQueuedConnection);
+    m_thread->quit();
+    m_thread->wait();
+    m_thread.reset();
+    m_worker = nullptr;
+}
+
+void HdrOutputWindow::requestRender()
+{
+    // One render queued at a time; it takes whatever frame is newest then.
+    if (!m_worker || !m_exposed || m_renderQueued.exchange(true))
+        return;
+    QMetaObject::invokeMethod(m_worker, [this] {
+        m_renderQueued = false;
+        render();
+    }, Qt::QueuedConnection);
 }
 
 void HdrOutputWindow::release()
@@ -62,9 +114,15 @@ void HdrOutputWindow::setPlayer(Player *player)
     m_player = player;
     if (!player)
         return;
-    m_frame = player->frame();
+    {
+        QMutexLocker lock(&m_frameLock);
+        m_frame = player->frame();
+    }
     connect(player, &Player::frameReady, this, [this] {
-        m_frame = m_player->frame();
+        {
+            QMutexLocker lock(&m_frameLock);
+            m_frame = m_player->frame();
+        }
         requestUpdate();
     });
     requestUpdate();
@@ -72,7 +130,10 @@ void HdrOutputWindow::setPlayer(Player *player)
 
 void HdrOutputWindow::setFrame(const FrameLayers &frame)
 {
-    m_frame = frame;
+    {
+        QMutexLocker lock(&m_frameLock);
+        m_frame = frame;
+    }
     requestUpdate();
 }
 
@@ -96,6 +157,20 @@ bool HdrOutputWindow::init()
     if (m_tried)
         return m_rhi != nullptr;
     m_tried = true;
+    bool hdr = false;
+    QString reason;
+    // What init found goes to the GUI thread's copies (ahead of the first
+    // frame's notice, posted after it).
+    auto report = qScopeGuard([&] {
+        QMetaObject::invokeMethod(this, [this, hdr, reason] {
+            m_hdr = hdr;
+            m_reason = reason;
+        }, Qt::QueuedConnection);
+    });
+    if (!nativeSurfaces()) {
+        reason = tr("The %1 platform has no display surface for the HDR window").arg(QGuiApplication::platformName());
+        return false;
+    }
 #if defined(Q_OS_WIN)
     QRhiD3D11InitParams params;
     m_rhi.reset(QRhi::create(QRhi::D3D11, &params));
@@ -114,34 +189,36 @@ bool HdrOutputWindow::init()
 #if QT_CONFIG(opengl)
     if (!m_rhi && surfaceType() == QSurface::OpenGLSurface) {
         QRhiGles2InitParams params;
-        params.fallbackSurface = QRhiGles2InitParams::newFallbackSurface();
+        params.fallbackSurface = m_fallbackSurface.get();
         params.window = this;
         m_rhi.reset(QRhi::create(QRhi::OpenGLES2, &params));
     }
 #endif
 #endif
     if (!m_rhi) {
-        m_reason = tr("No graphics device for the output window");
+        reason = tr("No graphics device for the output window");
         return false;
     }
     m_swapChain.reset(m_rhi->newSwapChain());
     m_swapChain->setWindow(this);
     // HDR10 where the display (and the API) can show it.
-    m_hdr = m_swapChain->isFormatSupported(QRhiSwapChain::HDR10);
-    if (m_hdr) {
+    hdr = m_swapChain->isFormatSupported(QRhiSwapChain::HDR10);
+    if (hdr) {
         m_swapChain->setFormat(QRhiSwapChain::HDR10);
     } else {
-        m_reason = screen() && screen()->name().isEmpty() ? tr("This display doesn't take HDR")
+        reason = screen() && screen()->name().isEmpty() ? tr("This display doesn't take HDR")
                                                           : tr("%1 doesn't take HDR (or HDR is off for it)").arg(screen() ? screen()->name() : QString());
     }
     m_pass.reset(m_swapChain->newCompatibleRenderPassDescriptor());
     m_swapChain->setRenderPassDescriptor(m_pass.get());
     m_renderer = std::make_unique<GpuRenderer>(m_rhi.get());
     if (!m_renderer->isValid()) {
-        m_reason = tr("The output window's renderer couldn't start");
+        reason = tr("The output window's renderer couldn't start");
+        hdr = false;
         release();
         return false;
     }
+    m_hdrSwapChain = hdr;
     return true;
 }
 
@@ -152,7 +229,7 @@ void HdrOutputWindow::resizeSwapChain()
 
 void HdrOutputWindow::render()
 {
-    if (!m_rhi || !m_swapChain || !isExposed())
+    if (!m_exposed || !init() || !m_rhi || !m_swapChain)
         return;
     if (!m_hasSwapChain || m_swapChain->currentPixelSize() != m_swapChain->surfacePixelSize())
         resizeSwapChain();
@@ -170,34 +247,52 @@ void HdrOutputWindow::render()
     QRhiRenderTarget *target = m_swapChain->currentFrameRenderTarget();
     // The frame fitted to the window, black around it.
     const QSizeF out = QSizeF(m_swapChain->currentPixelSize());
-    const QSizeF frame(qMax(1, m_frame.width), qMax(1, m_frame.height));
-    const double fit = std::min(out.width() / frame.width(), out.height() / frame.height());
-    const QSizeF shown = frame * fit;
+    FrameLayers frame;
+    {
+        QMutexLocker lock(&m_frameLock);
+        frame = m_frame;
+    }
+    const QSizeF frameSize(qMax(1, frame.width), qMax(1, frame.height));
+    const double fit = std::min(out.width() / frameSize.width(), out.height() / frameSize.height());
+    const QSizeF shown = frameSize * fit;
     const QRectF viewport(QPointF((out.width() - shown.width()) / 2, (out.height() - shown.height()) / 2), shown);
-    m_renderer->render(cb, target, forOutput(m_frame, m_hdr), viewport, Qt::black);
+    m_renderer->render(cb, target, forOutput(frame, m_hdrSwapChain), viewport, Qt::black);
     m_rhi->endFrame(m_swapChain.get());
-    ++m_frames;
-    emit frameShown();
+    QMetaObject::invokeMethod(this, [this] {
+        ++m_frames;
+        emit frameShown();
+    }, Qt::QueuedConnection);
 }
 
 void HdrOutputWindow::exposeEvent(QExposeEvent *)
 {
+    m_exposed = isExposed() && nativeSurfaces();
     if (!isExposed())
         return;
-    if (init())
-        render();
+    if (!nativeSurfaces()) {
+        // Offscreen, minimal: no surface to make a swapchain for.
+        m_reason = tr("The %1 platform has no display surface for the HDR window").arg(QGuiApplication::platformName());
+        return;
+    }
+    requestRender();
 }
 
 bool HdrOutputWindow::event(QEvent *e)
 {
     switch (e->type()) {
     case QEvent::UpdateRequest:
-        render();
+        requestRender();
         break;
     case QEvent::PlatformSurface:
         // The surface goes before the swapchain may: let go of it first.
-        if (static_cast<QPlatformSurfaceEvent *>(e)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed)
-            release();
+        if (static_cast<QPlatformSurfaceEvent *>(e)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
+            m_exposed = false;
+            if (m_worker)
+                QMetaObject::invokeMethod(m_worker, [this] {
+                    release();
+                    m_tried = false; // a new surface may come (shown again)
+                }, Qt::BlockingQueuedConnection);
+        }
         break;
     default:
         break;
@@ -220,6 +315,8 @@ void HdrOutputWindow::mouseDoubleClickEvent(QMouseEvent *e)
 
 bool HdrOutput::supported()
 {
+    if (!nativeSurfaces())
+        return false;
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     return true;
 #else
@@ -229,7 +326,11 @@ bool HdrOutput::supported()
 
 QString HdrOutput::unsupportedReason()
 {
-    return supported() ? QString() : tr("X11 has no HDR output; under Wayland the HDR window is used where the display offers HDR");
+    if (supported())
+        return QString();
+    if (!nativeSurfaces())
+        return tr("The %1 platform has no display to send HDR to").arg(QGuiApplication::platformName());
+    return tr("X11 has no HDR output; under Wayland the HDR window is used where the display offers HDR");
 }
 
 HdrOutput::HdrOutput(Player *player, QObject *parent) : QObject(parent), m_player(player) {}
