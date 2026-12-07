@@ -11243,6 +11243,17 @@ bool Timeline::selectAtPlayhead(qint64 frame)
     for (const int track : targetedTracks())
         if (const Clip *clip = m_state.validTrack(track) ? m_state.clipAt(track, frame) : nullptr)
             ids.append(clip->id);
+    // Nothing on a targeted track here (titles on V2 and V3 of a nest whose
+    // only target is V1, say): the topmost clip under the playhead, else an
+    // audio clip there, so the selection follows wherever the clips are.
+    if (ids.isEmpty()) {
+        if (const int top = topVideoClipAt(frame); top > 0)
+            ids.append(top);
+        else
+            for (int track = 0; track < int(m_state.tracks.size()) && ids.isEmpty(); ++track)
+                if (const Clip *clip = m_state.tracks[track].video ? nullptr : m_state.clipAt(track, frame))
+                    ids.append(clip->id);
+    }
     if (ids.isEmpty())
         return false;
     const QList<int> list = expand(ids);

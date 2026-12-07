@@ -1838,6 +1838,20 @@ Item {
                 d = head ? Math.max(-clipItem.inPoint, Math.min(clipItem.length - 1, d))
                          : Math.max(1 - clipItem.length, clipItem.isVideo && clipItem.holdAt >= 0 ? d
                                     : Math.min(clipItem.sourceFrames - clipItem.inPoint - clipItem.length, d))
+            // Dragged well past the clip's other end: nothing is trimmed (the
+            // clip springs back and the release leaves it alone). Stopping at
+            // one frame there left a sliver a couple of pixels wide, easy to
+            // make by accident and hard to see or grab afterwards. One frame
+            // is still there for the asking, within a few pixels of the end.
+            if (panel.dragMode === "trim" || panel.dragMode === "ripple") {
+                const past = head ? x - (clipItem.start + clipItem.length) * panel.ppf : clipItem.start * panel.ppf - x
+                if (past > 8) {
+                    panel.dragFrames = 0
+                    panel.trimPreview(clipItem, head, 0)
+                    panel.showHint(qsTr("Past the clip's other end: it stays as it was"), clipItem, edge.x + event.x, event.y)
+                    return
+                }
+            }
             panel.dragFrames = d
             panel.trimPreview(clipItem, head, d)
             const label = panel.dragMode === "ripple" ? qsTr("Ripple") + " " : panel.dragMode === "roll" ? qsTr("Roll") + " "

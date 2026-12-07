@@ -188,6 +188,7 @@ Rectangle {
                 width: grid.cellWidth
                 height: grid.cellHeight
                 Rectangle {
+                    id: tile
                     anchors.fill: parent
                     anchors.margins: 3
                     radius: 5
@@ -292,14 +293,14 @@ Rectangle {
                     Drag.dragType: Drag.Automatic
                     Drag.supportedActions: Qt.CopyAction
                     Drag.mimeData: ({ "text/uri-list": fileUrl })
-                    Drag.imageSource: cell.item.thumb || ""
+                    Drag.hotSpot: Qt.point(Ui.dragThumb / 2, Ui.dragThumb / 2)
                 }
                 function tryDrag() {
                     const path = panel.ready[cell.item.id]
                     if (!path || !press.pressed || !press.wantsDrag || dragger.Drag.active)
                         return
                     dragger.fileUrl = "file://" + encodeURI(path)
-                    dragger.Drag.active = true
+                    Ui.dragWithThumb(dragger, thumb.status === Image.Ready ? thumb : tile, () => press.pressed && press.wantsDrag)
                 }
                 Connections { target: panel; function onReadyChanged() { cell.tryDrag() } }
             }

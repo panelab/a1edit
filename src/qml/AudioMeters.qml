@@ -9,8 +9,9 @@ Rectangle {
     id: meters
     objectName: "audioMeters"
     color: Style.panel
-    radius: Math.min(4, theme.radius)
+    radius: Style.frameRadius
     border.color: Style.border
+    RoundCorners {}
 
     readonly property int range: prefs.meterRange > 0 ? prefs.meterRange : 60
     readonly property bool staticPeaks: prefs.meterPeaks === "static"
