@@ -389,7 +389,8 @@ QHash<int, QByteArray> Timeline::roleNames() const
             {LayoutRole, "layout"}, {ChannelModeRole, "channelMode"}, {SoundTypeRole, "soundType"},
             {FxStateRole, "fxState"}, {HoldRole, "holdAt"}, {InViewRole, "inView"},
             {TransInLeadRole, "transInLead"}, {TransOutLeadRole, "transOutLead"},
-            {ShortfallInRole, "shortfallIn"}, {ShortfallOutRole, "shortfallOut"}, {OfflineRole, "offline"}};
+            {ShortfallInRole, "shortfallIn"}, {ShortfallOutRole, "shortfallOut"}, {OfflineRole, "offline"},
+            {GapBeforeRole, "gapBefore"}, {GapAfterRole, "gapAfter"}};
 }
 
 void Timeline::setViewRange(double from, double to, double minFrames, double wideFrames)
@@ -448,8 +449,14 @@ QHash<int, Timeline::Derived> Timeline::computeDerived(const QSet<int> *only) co
     QHash<QPair<int, qint64>, QVector<int>> byEnd, byStart;
     QHash<int, QVector<int>> byLink;
     QHash<QString, QVector<int>> videoByPath;
+    // Each track's clip starts and ends, sorted: a clip's nearest
+    // neighbours either side by a search.
+    QHash<int, QPair<QVector<qint64>, QVector<qint64>>> edgesByTrack;
     for (int i = 0; i < clips.size(); ++i) {
         const Clip &c = clips[i];
+        auto &edges = edgesByTrack[c.track];
+        edges.first.append(c.start);
+        edges.second.append(c.end());
         byEnd[{c.track, c.end()}].append(i);
         byStart[{c.track, c.start}].append(i);
         if (c.link)
@@ -473,6 +480,10 @@ QHash<int, Timeline::Derived> Timeline::computeDerived(const QSet<int> *only) co
     // from one long file (250 pieces of an interview) evaluated sourceAt
     // 125,000 times on every edit.
     QVector<QPair<double, double>> ranges(clips.size());
+    for (auto &edges : edgesByTrack) {
+        std::sort(edges.first.begin(), edges.first.end());
+        std::sort(edges.second.begin(), edges.second.end());
+    }
     for (const auto &[path, members] : videoByPath.asKeyValueRange())
         for (int i : members)
             if (clips[i].kind == "media")
@@ -503,6 +514,17 @@ QHash<int, Timeline::Derived> Timeline::computeDerived(const QSet<int> *only) co
         const Clip *after = first(byStart, clip.track, clip.end(), clip.id);
         d.prev = before != nullptr;
         d.next = after != nullptr;
+        {
+            const auto &[starts, ends] = edgesByTrack[clip.track];
+            // The latest end at or before this start, the earliest start at
+            // or after this end (this clip's own lie strictly inside).
+            const auto e = std::upper_bound(ends.cbegin(), ends.cend(), clip.start);
+            if (e != ends.cbegin())
+                d.gapBefore = clip.start - *(e - 1);
+            const auto s = std::lower_bound(starts.cbegin(), starts.cend(), clip.end());
+            if (s != starts.cend())
+                d.gapAfter = *s - clip.end();
+        }
         // Transitions short of media (as transitionShortfall()): the
         // repeated frames the timeline stripes, worked out with the
         // neighbours here rather than by every box after every edit.
@@ -593,6 +615,8 @@ QVariant Timeline::data(const QModelIndex &index, int role) const
     case InUsRole: return m_state.framesToUs(clip.in);
     case PrevRole: return derived(clip.id).prev;
     case NextRole: return derived(clip.id).next;
+    case GapBeforeRole: return derived(clip.id).gapBefore;
+    case GapAfterRole: return derived(clip.id).gapAfter;
     case TransInRole: return clip.transIn;
     case TransOutRole: return clip.transOut;
     case TransInTypeRole: return clip.transInType;
@@ -1202,7 +1226,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
         m_applying = false;
         for (int row : moved)
             emit dataChanged(index(row), index(row), {PrevRole, NextRole, ThroughRole, SyncOffsetRole, DuplicatesRole,
-                                                           ShortfallInRole, ShortfallOutRole});
+                                                           ShortfallInRole, ShortfallOutRole, GapBeforeRole, GapAfterRole});
     }
 
     QSet<int> selection = m_selection;
