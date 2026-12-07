@@ -75,13 +75,33 @@ Item {
         }
     }
 
+    // The marked In to Out, as Premiere shades it: a light band the height
+    // of the ruler with an edge at each end, and a grip in its middle that
+    // moves the whole range. The render bar keeps the bottom line to itself.
     Rectangle {
+        id: rangeBand
         visible: ruler.shownIn >= 0 || ruler.shownOut >= 0
         x: Math.max(0, ruler.shownIn) * ruler.ppf - ruler.offset
         width: Math.max(2, (ruler.shownOut >= 0 ? ruler.shownOut : ruler.duration) * ruler.ppf - ruler.offset - x)
-        anchors.bottom: parent.bottom
-        height: 5
-        color: Qt.alpha(Style.accent, ruler.dragIn >= 0 ? 0.75 : 0.5)
+        height: parent.height
+        color: Qt.alpha(Style.accent, ruler.dragIn >= 0 ? 0.30 : 0.18)
+        Rectangle { width: 1; height: parent.height; color: Qt.alpha(Style.accent, 0.9) }
+        Rectangle { x: parent.width - 1; width: 1; height: parent.height; color: Qt.alpha(Style.accent, 0.9) }
+        // The grip: three short lines, lit under the pointer.
+        Row {
+            visible: rangeMouse.hasGrip
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: parent.height - 12
+            spacing: 2
+            Repeater {
+                model: 3
+                Rectangle {
+                    width: 1.5
+                    height: 7
+                    color: rangeMouse.pressed && rangeMouse.mode === "move" || rangeMouse.hoverMode === "move" ? "white" : Qt.rgba(1, 1, 1, 0.6)
+                }
+            }
+        }
     }
     // The render bar, as Premiere's: green where a render preview plays,
     // yellow where effects run live, red where frames may drop until the
@@ -288,18 +308,20 @@ Item {
         PMenuItem { command: "markers.ripple"; checkable: true; checked: !!prefs.markersRipple }
         PMenuItem { command: "markers.copyPaste"; checkable: true; checked: typeof ops !== "undefined" && ops.markerOptions().copyPaste === true }
     }
-    // The In/Out bar: drag an end to move In or Out, the middle to move the
-    // whole range; a click without a drag scrubs as anywhere on the ruler.
+    // The In/Out range's handles: drag an end to move In or Out, the grip in
+    // its middle to move the whole range. Everywhere else the press goes on
+    // to the ruler and moves the playhead (the whole lower half of the
+    // range took it before, so the playhead couldn't be dragged there).
     MouseArea {
         id: rangeMouse
         objectName: "inOutBar"
         visible: ruler.inPoint >= 0 || ruler.outPoint >= 0
         readonly property real barLeft: Math.max(0, ruler.inPoint) * ruler.ppf - ruler.offset
         readonly property real barRight: (ruler.outPoint >= 0 ? ruler.outPoint : ruler.duration) * ruler.ppf - ruler.offset
-        x: barLeft - 5
-        width: Math.max(10, barRight - barLeft + 10)
+        x: barLeft - 4
+        width: Math.max(8, barRight - barLeft + 8)
         anchors.bottom: parent.bottom
-        height: 11
+        height: 13
         z: 1
         hoverEnabled: true
         preventStealing: true
@@ -308,12 +330,29 @@ Item {
         property real startIn: 0
         property real startOut: 0
         property bool moved: false
-        readonly property real endZone: Math.min(10, width / 3)
-        function modeAt(x) { return x < endZone ? "in" : x > width - endZone ? "out" : "move" }
-        cursorShape: (pressed ? mode : modeAt(mouseX)) === "move" ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.SizeHorCursor
+        readonly property real endZone: Math.min(7, width / 3)
+        // A range too narrow for a grip moves from its middle third.
+        readonly property bool hasGrip: width >= 56
+        function modeAt(x) {
+            if (x < endZone)
+                return "in"
+            if (x > width - endZone)
+                return "out"
+            return Math.abs(x - width / 2) <= (hasGrip ? 9 : width / 6) ? "move" : ""
+        }
+        readonly property string hoverMode: containsMouse && !pressed ? modeAt(mouseX) : ""
+        cursorShape: {
+            const m = pressed ? mode : modeAt(mouseX)
+            return m === "move" ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : m === "" ? Qt.ArrowCursor : Qt.SizeHorCursor
+        }
         onPressed: (event) => {
-            Ui.activePanel = "timeline"
             mode = modeAt(event.x)
+            if (mode === "") {
+                // Not a handle: the ruler's, to scrub.
+                event.accepted = false
+                return
+            }
+            Ui.activePanel = "timeline"
             pressX = mapToItem(ruler, event.x, 0).x
             startIn = Math.max(0, ruler.inPoint)
             startOut = ruler.outPoint >= 0 ? ruler.outPoint : ruler.duration

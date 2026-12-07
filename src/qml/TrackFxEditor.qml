@@ -140,9 +140,9 @@ Window {
              : qsTr("Track Fx Editor - %1: %2, Slot %3").arg(fx.name).arg(trackName).arg(slot + 1)
     flags: Qt.Tool
     color: Style.panel
-    readonly property int defaultWidth: type === "multiband" ? 560 : type === "denoise" ? 640 : type === "parametricEq" ? 980 : type === "compressor" ? 640 : type === "graphicEq30" ? 980
+    readonly property int defaultWidth: type === "dynamics" ? 640 : type === "multiband" ? 560 : type === "denoise" ? 640 : type === "parametricEq" ? 980 : type === "compressor" ? 640 : type === "graphicEq30" ? 980
          : type === "graphicEq20" ? 760 : eqType ? 600 : meterType ? 520 : 460
-    readonly property int defaultHeight: type === "multiband" ? 620 : type === "denoise" ? 400 : type === "parametricEq" ? 640 : type === "compressor" ? 760 : eqType ? 480
+    readonly property int defaultHeight: type === "dynamics" ? 560 : type === "multiband" ? 620 : type === "denoise" ? 400 : type === "parametricEq" ? 640 : type === "compressor" ? 760 : eqType ? 480
           : type === "loudnessRadar" ? 600 : meterType ? 520 : Math.min(560, 120 + (fx ? fx.params.length : 0) * 30)
     width: defaultWidth
     height: defaultHeight
@@ -522,6 +522,34 @@ Window {
                 list.push(p)
         return list.concat(userPresets(kind))
     }
+    // Which of `list` ({name, values}; null values is (Default)) the
+    // effect's values now equal, -1 for none. A preset names only the
+    // values it sets; the first that fits wins.
+    function matchingPreset(list) {
+        if (!fx)
+            return -1
+        const same = (a, b) => typeof a === "number" || typeof b === "number" ? Math.abs(Number(a) - Number(b)) < 1e-6 : String(a) === String(b)
+        const skip = { bypass: true, channelMap: true }
+        for (let i = 0; i < list.length; ++i) {
+            const values = list[i].values
+            let fits = true
+            if (values === null) {
+                for (const p of fx.params)
+                    if (!skip[p.key] && !same(p.value, p.defaultValue)) { fits = false; break }
+            } else {
+                for (const key of Object.keys(values)) {
+                    if (skip[key])
+                        continue
+                    const p = fx.params.find(q => q.key === key)
+                    const t = p ? null : (fx.strings || []).find(q => q.key === key)
+                    if (p ? !same(p.value, values[key]) : t ? !same(t.value, values[key]) : false) { fits = false; break }
+                }
+            }
+            if (fits)
+                return i
+        }
+        return -1
+    }
     // Every value at once, as one undo step: (Default) puts them all back.
     function applyPreset(values) {
         const all = {}
@@ -590,7 +618,17 @@ Window {
                 objectName: "fxPresetBox"
                 readonly property var list: [{ name: qsTr("(Default)"), values: null }].concat(editor.presetList(editor.type))
                 model: list.map(p => p.user ? "★ " + p.name : p.name)
-                onActivated: (index) => editor.applyPreset(list[index].values)
+                // The preset the values now match shows as picked, as in
+                // Premiere; once a value is changed by hand, "(Custom)". The
+                // box used to stay on whatever was last clicked (or blank).
+                readonly property int matching: editor.matchingPreset(list)
+                currentIndex: matching
+                displayText: matching >= 0 ? currentText : qsTr("(Custom)")
+                onActivated: (index) => {
+                    editor.applyPreset(list[index].values)
+                    // A click sets currentIndex itself; follow the values again.
+                    Qt.callLater(() => { currentIndex = Qt.binding(() => matching) })
+                }
             }
             IconButton {
                 objectName: "fxPresetMenu"
@@ -627,6 +665,7 @@ Window {
             Layout.rightMargin: 10
             sourceComponent: editor.type === "denoise" ? denoisePanel : editor.type === "multiband" ? multibandPanel
                            : editor.type === "compressor" ? dpPanel
+                           : editor.type === "dynamics" ? knobDynamicsPanel
                            : editor.eqType ? eqPanel : editor.meterType ? loudnessPanel
                            : editor.dynamicsType ? dynamicsPanel : genericPanel
         }
@@ -1160,6 +1199,7 @@ Window {
 
     Component { id: eqPanel; EqEditorPanel { host: editor } }
     Component { id: dpPanel; DynamicsProcessingPanel { host: editor } }
+    Component { id: knobDynamicsPanel; DynamicsPanel { host: editor } }
     Component { id: loudnessPanel; LoudnessPanel { host: editor } }
 
     // ---- Dynamics: transfer curve with a live dot, gain reduction history, controls ----

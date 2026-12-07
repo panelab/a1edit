@@ -1,0 +1,21 @@
+[
+ { "eval": "Ui.transitionClipboard = { find: (pred) => { let hit = null; (function f(o, d) { if (!o || hit || d > 60) return; if (pred(o)) { hit = o; return } for (const c of Array.from(o.children || [])) f(c, d + 1) })(timelinePanel, 0); return hit } }; timeline.setInOutRange(30, 150); program.seek(0)" },
+ { "wait": 300 },
+ { "eval": "const t = Ui.transitionClipboard; t.bar = t.find(o => o.objectName === 'inOutBar'); t.ppf = timelinePanel.ppf; const p = t.bar.mapToItem(null, 4 + 20 * t.ppf, t.bar.height - 4); t.drag = [Math.round(p.x), Math.round(p.y), Math.round(p.x + 60 * t.ppf), Math.round(p.y)]" },
+ { "check": "Ui.transitionClipboard.bar.visible && Ui.transitionClipboard.bar.hasGrip", "note": "a marked In to Out shows its range with a grip" },
+ { "drag": "Ui.transitionClipboard.drag" },
+ { "wait": 200 },
+ { "check": "Math.abs(program.position - 110) <= 2 && timeline.inPoint === 30 && timeline.outPoint === 150", "note": "dragging along the bottom of the ruler inside the range moves the playhead, not the range" },
+ { "eval": "const t = Ui.transitionClipboard; const p = t.bar.mapToItem(null, t.bar.width / 2, t.bar.height - 4); t.drag = [Math.round(p.x), Math.round(p.y), Math.round(p.x + 30 * t.ppf), Math.round(p.y)]" },
+ { "drag": "Ui.transitionClipboard.drag" },
+ { "wait": 200 },
+ { "check": "Math.abs(timeline.inPoint - 60) <= 1 && timeline.outPoint - timeline.inPoint === 120 && Math.abs(program.position - 110) <= 2", "note": "the grip in its middle moves the whole range and leaves the playhead" },
+ { "eval": "const t = Ui.transitionClipboard; const p = t.bar.mapToItem(null, 2, t.bar.height - 4); t.drag = [Math.round(p.x), Math.round(p.y), Math.round(p.x - 20 * t.ppf), Math.round(p.y)]" },
+ { "drag": "Ui.transitionClipboard.drag" },
+ { "wait": 200 },
+ { "check": "Math.abs(timeline.inPoint - 40) <= 1 && Math.abs(timeline.outPoint - 180) <= 1", "note": "and an end moves In alone" },
+ { "eval": "const t = Ui.transitionClipboard; const p = t.bar.mapToItem(null, t.bar.width - 30, t.bar.height - 4); t.click = [Math.round(p.x), Math.round(p.y)]" },
+ { "click": "Ui.transitionClipboard.click" },
+ { "wait": 200 },
+ { "check": "program.position > 150 && Math.abs(timeline.inPoint - 40) <= 1", "note": "a click inside the range jumps the playhead there" }
+]

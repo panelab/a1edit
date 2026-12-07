@@ -227,6 +227,24 @@ QCursor make(const QString &kind, bool head)
         // time, not the content).
         bracket(p, head ? 4 : 20, head ? 1 : -1, Qt::white);
         twoWay(p, head ? 8 : 4, head ? 21 : 17, QColor(0xf2, 0xc9, 0x2c));
+    } else if (kind == "fade") {
+        // A fade handle: the arrow pointer with a small two-way arrow at its
+        // foot (the handle slides along the clip), as Premiere's.
+        QPainterPath pointer;
+        pointer.moveTo(3, 2);
+        pointer.lineTo(3, 16);
+        pointer.lineTo(6.6, 13);
+        pointer.lineTo(9, 18.6);
+        pointer.lineTo(11.8, 17.4);
+        pointer.lineTo(9.5, 12.1);
+        pointer.lineTo(13.4, 12.1);
+        pointer.closeSubpath();
+        p.setPen(QPen(Qt::white, 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::black);
+        p.drawPath(pointer);
+        p.translate(0, 7.5);
+        twoWay(p, 11.5, 23, Qt::white);
+        hot = QPoint(3, 2);
     } else if (kind == "slip") {
         // The clip's edges stay put while its content moves between them.
         bracket(p, 3, 1, red);
@@ -311,6 +329,11 @@ void TrimCursors::setCursorSize(int pixels)
 int TrimCursors::cursorSize()
 {
     return sizePixels;
+}
+
+QPointF TrimCursors::pointerIn(QQuickItem *item) const
+{
+    return item ? item->mapFromGlobal(QPointF(QCursor::pos())) : QPointF();
 }
 
 bool TrimCursors::save(const QString &kind, bool head, const QString &path) const

@@ -1,0 +1,174 @@
+[
+ {
+  "wait": 1500
+ },
+ {
+  "eval": "const id = timeline.topVideoClipAt(30); program.seek(30); timeline.selectIds([id]); Ui.tool = 'opacityPen'; const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const ov = all(programPanel, o => o.objectName === 'maskOverlay', [])[0]; const at = (u, v) => { const q = ov.mapToItem(null, 0, 0); const c = ov.toView(u, v); return [q.x + c.x, q.y + c.y] }; Ui.transitionClipboard = { id: id, ov: ov, at: at }; true"
+ },
+ {
+  "eval": "const id0 = timeline.topVideoClipAt(program.position); effectControlsPanel.selectedEffect = { clipId: id0, index: timeline.clip(id0).effects.findIndex(e => e.type === 'opacity') }; true",
+  "note": "Opacity picked in Effect Controls: the mask tools draw on it (Premiere 26)"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard; C.ov.geo = timeline.layerGeometry(C.id, 30); C.p = [C.at(0.3, 0.3), C.at(0.7, 0.3), C.at(0.7, 0.7), C.at(0.3, 0.7)]; C.pull = C.at(0.7, 0.45); true"
+ },
+ {
+  "click": "Ui.transitionClipboard.p[0]"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "Ui.transitionClipboard.ov.drawing && Ui.transitionClipboard.ov.drawn.length === 1",
+  "note": "the Pen's first click starts the path"
+ },
+ {
+  "press": "Ui.transitionClipboard.p[1]"
+ },
+ {
+  "move": "[Ui.transitionClipboard.p[1][0], Ui.transitionClipboard.p[1][1] + 10]"
+ },
+ {
+  "move": "Ui.transitionClipboard.pull",
+  "wait": 60
+ },
+ {
+  "release": "Ui.transitionClipboard.pull"
+ },
+ {
+  "check": "Math.abs(Ui.transitionClipboard.ov.drawn[1].hy) > 0.1 && Math.abs(Ui.transitionClipboard.ov.drawn[1].iy + Ui.transitionClipboard.ov.drawn[1].hy) < 1e-6",
+  "note": "a drag pulls the point's handles out both ways"
+ },
+ {
+  "click": "Ui.transitionClipboard.p[2]"
+ },
+ {
+  "click": "Ui.transitionClipboard.p[3]"
+ },
+ {
+  "wait": 100
+ },
+ {
+  "eval": "timeline.undoText",
+  "note": "four points down, nothing in the history yet"
+ },
+ {
+  "check": "Ui.transitionClipboard.ov.drawing && Ui.transitionClipboard.ov.drawn.length === 4 && Ui.drawnPoints === 4",
+  "note": "the path being drawn counts its points for Undo"
+ },
+ {
+  "eval": "Ui.transitionClipboard.before = timeline.undoText"
+ },
+ {
+  "key": "Ctrl+Z"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "Ui.transitionClipboard.ov.drawing && Ui.transitionClipboard.ov.drawn.length === 3 && timeline.undoText === Ui.transitionClipboard.before",
+  "note": "Undo while drawing takes back the last point, not an earlier edit"
+ },
+ {
+  "key": "Ctrl+Z"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "Ui.transitionClipboard.ov.drawn.length === 2 && Ui.drawnUndone === 2",
+  "note": "and the one before"
+ },
+ {
+  "key": "Ctrl+Shift+Z"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "Ui.transitionClipboard.ov.drawn.length === 3 && Math.abs(Ui.transitionClipboard.ov.drawn[1].hy) > 0.1",
+  "note": "Redo puts a point back, its handles with it"
+ },
+ {
+  "key": "Ctrl+Shift+Z"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "Ui.transitionClipboard.ov.drawn.length === 4 && Ui.drawnUndone === 0",
+  "note": "and the last"
+ },
+ {
+  "key": "Ctrl+Z"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "click": "Ui.transitionClipboard.p[3]"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "Ui.transitionClipboard.ov.drawn.length === 4 && Ui.drawnUndone === 0",
+  "note": "a new point after an Undo leaves nothing to redo"
+ },
+ {
+  "click": "Ui.transitionClipboard.p[0]"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "!Ui.transitionClipboard.ov.drawing && timeline.undoText === 'Mask Path' && Ui.drawnPoints === 0 && timeline.maskOutline(Ui.transitionClipboard.id, 30, 1000, 1000, Ui.transitionClipboard.ov.effect, Ui.transitionClipboard.ov.slot).shape === 4",
+  "note": "clicking the first point closes the path: one edit"
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard; C.out0 = JSON.stringify(timeline.maskOutline(C.id, 30, 1000, 1000, C.ov.effect, C.ov.slot).points.map(p => [Math.round(p.x * 1000), Math.round(p.y * 1000)])); const q = C.ov.viewPoints[2]; const o = C.ov.mapToItem(null, q.x, q.y); C.drag = [Math.round(o.x), Math.round(o.y), Math.round(o.x + 40), Math.round(o.y + 30)]"
+ },
+ {
+  "drag": "Ui.transitionClipboard.drag"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "(C => JSON.stringify(timeline.maskOutline(C.id, 30, 1000, 1000, C.ov.effect, C.ov.slot).points.map(p => [Math.round(p.x * 1000), Math.round(p.y * 1000)])) !== C.out0)(Ui.transitionClipboard)",
+  "note": "dragging a vertex moves it"
+ },
+ {
+  "eval": "Ui.transitionClipboard.steps = timeline.historyIndex"
+ },
+ {
+  "key": "Ctrl+Z"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "(C => JSON.stringify(timeline.maskOutline(C.id, 30, 1000, 1000, C.ov.effect, C.ov.slot).points.map(p => [Math.round(p.x * 1000), Math.round(p.y * 1000)])) === C.out0 && timeline.historyIndex === C.steps - 1)(Ui.transitionClipboard)",
+  "note": "one Undo puts the vertex back: the whole drag was one step"
+ },
+ {
+  "check": "(C => JSON.stringify(C.ov.info.points.map(p => [Math.round(p.x * 1000), Math.round(p.y * 1000)])) === C.out0)(Ui.transitionClipboard)",
+  "note": "and the overlay shows it there"
+ },
+ {
+  "key": "Ctrl+Z"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "timeline.maskOutline(Ui.transitionClipboard.id, 30, 1000, 1000, Ui.transitionClipboard.ov.effect, Ui.transitionClipboard.ov.slot).shape !== 4",
+  "note": "the next Undo takes the path back"
+ },
+ {
+  "eval": "Ui.tool = 'select'"
+ }
+]

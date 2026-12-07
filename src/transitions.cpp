@@ -30,7 +30,7 @@ enum Kind {
     GradientWipe, Inset, PaintSplatter, Pinwheel, RadialWipe, RandomBlocks, RandomWipe, SpiralBoxes, VenetianBlinds,
     WedgeWipe, ZigZagBlocks, PagePeel, PageTurn,
     Push = 30, Slide, BandSlide, Split, CenterSplit, Whip, CubeSpin, FlipOver,
-    NonAdditive = 40, Additive, Film,
+    NonAdditive = 40, Additive, Film, FocusDissolve,
     VrIris = 50, VrGradient, VrBlocks, VrChromaLeaks, VrLightLeaks, VrLightRays, VrMobius, VrBlur,
     // The modern ones (transition_modern.glsl).
     BlurDissolve = 60, DipToColor, LumaFade, BurnAlpha, MosaicT,
@@ -167,6 +167,8 @@ const QVector<Info> &all()
         {"shapeFlow", QT_TRANSLATE_NOOP("Effects", "Shape Flow"), "Video Transitions/Smart Tools", ShapeFlow},
         // Before Wipe had a direction setting these were transitions of
         // their own; old projects still open with them.
+        // Cross Dissolve with a Focus Amount (drawnType()); never a clip's own type.
+        {"focusDissolve", QT_TRANSLATE_NOOP("Effects", "Cross Dissolve"), "Video Transitions/Dissolve", FocusDissolve, true, false},
         {"wipeLeft", QT_TRANSLATE_NOOP("Effects", "Wipe Left"), "Video Transitions/Wipe", Wipe, true, false},
         {"wipeUp", QT_TRANSLATE_NOOP("Effects", "Wipe Up"), "Video Transitions/Wipe", Wipe, true, false},
         {"wipeDown", QT_TRANSLATE_NOOP("Effects", "Wipe Down"), "Video Transitions/Wipe", Wipe, true, false},
@@ -195,6 +197,13 @@ bool twoSided(const QString &type)
 {
     const Info *info = find(type);
     return info && info->video && info->kind > 0;
+}
+
+QString drawnType(const QString &type, const QVariantMap &settings)
+{
+    if (type == QLatin1String("dissolve") && settings.value("focus").toDouble() > 0)
+        return QStringLiteral("focusDissolve");
+    return type;
 }
 
 // ---- Settings ----------------------------------------------------------------------
@@ -545,6 +554,18 @@ QVariantMap surprise(const QString &type, quint32 seed)
     // area, colors bright, a new random seed and easing.
     QVariantMap out;
     const Info *info = find(type);
+    if (type == QLatin1String("dissolve")) {
+        // Cross Dissolve: a new curve, and a focus somewhere in the middle
+        // area (sometimes none, sometimes inverted).
+        QRandomGenerator random(seed);
+        out.insert("easeIn", random.bounded(101));
+        out.insert("easeOut", random.bounded(101));
+        out.insert("focus", random.bounded(3) == 0 ? 0 : 20 + random.bounded(81));
+        out.insert("centerX", 25 + random.bounded(51));
+        out.insert("centerY", 25 + random.bounded(51));
+        out.insert("invertFocus", random.bounded(4) == 0);
+        return out;
+    }
     if (!info || !info->video || info->kind < BlurDissolve)
         return out;
     QRandomGenerator random(seed);
@@ -574,6 +595,11 @@ QVariantMap surprise(const QString &type, quint32 seed)
 QVariantList settingsFor(const QString &type)
 {
     const Info *info = find(type);
+    // Cross Dissolve's focus: the dissolve spreads out from a point (or in
+    // towards it), as Premiere 26's.
+    if (type == QLatin1String("dissolve") || type == QLatin1String("focusDissolve"))
+        return {number("focus", tr("Focus Amount"), 0, 0, 100, {}, 1, 1), number("centerX", tr("Focus Position X"), 50, 0, 100, "%"),
+                number("centerY", tr("Focus Position Y"), 50, 0, 100, "%"), toggle("invertFocus", tr("Invert Focus"))};
     if (!info || !info->video || info->kind == 0)
         return {};
     if (info->kind >= BlurDissolve) {
@@ -695,11 +721,47 @@ double audioFadeGain(const QString &type, double t, bool incoming)
     return t;
 }
 
-double shapedProgress(const QVariantMap &settings, double t)
+bool eases(const QString &type)
 {
+    const Info *info = find(type);
+    return info && info->video && info->kind < BlurDissolve;
+}
+
+double easeDefault(const QString &type)
+{
+    return type == QLatin1String("dissolve") || type == QLatin1String("focusDissolve") ? 34 : 0;
+}
+
+double easeCurve(double in, double out, double t)
+{
+    t = qBound(0.0, t, 1.0);
+    const double x1 = qBound(0.0, in, 100.0) / 100, x2 = 1 - qBound(0.0, out, 100.0) / 100;
+    if ((x1 <= 0 && x2 >= 1) || t <= 0 || t >= 1)
+        return t;
+    // x(s) = 3(1-s)^2 s x1 + 3(1-s) s^2 x2 + s^3 rises all the way (both
+    // handles inside 0..1), so halving finds s; y has its handles at 0 and 1.
+    double lo = 0, hi = 1;
+    for (int i = 0; i < 24; ++i) {
+        const double s = (lo + hi) / 2, r = 1 - s;
+        (3 * r * r * s * x1 + 3 * r * s * s * x2 + s * s * s < t ? lo : hi) = s;
+    }
+    const double s = (lo + hi) / 2;
+    return 3 * (1 - s) * s * s + s * s * s;
+}
+
+double shapedProgress(const QString &type, const QVariantMap &settings, double t)
+{
+    t = qBound(0.0, t, 1.0);
+    if (eases(type)) {
+        const double fallback = easeDefault(type);
+        const QVariant in = settings.value("easeIn"), out = settings.value("easeOut");
+        const double a = in.isValid() ? in.toDouble() : fallback, b = out.isValid() ? out.toDouble() : fallback;
+        if (a > 0 || b > 0)
+            t = easeCurve(a, b, t);
+    }
     const double start = qBound(0.0, settings.value("start", 0.0).toDouble() / 100, 1.0);
     const double end = qBound(0.0, settings.value("end", 100.0).toDouble() / 100, 1.0);
-    return start + (end - start) * qBound(0.0, t, 1.0);
+    return start + (end - start) * t;
 }
 
 Params paramsFor(const QString &type, const QVariantMap &settings, double progress)
@@ -707,7 +769,7 @@ Params paramsFor(const QString &type, const QVariantMap &settings, double progre
     Params p;
     const Info *info = find(type);
     p.kind = info ? info->kind : 0;
-    p.progress = shapedProgress(settings, progress);
+    p.progress = shapedProgress(type, settings, progress);
     auto value = [&](const char *key) { return settingValue(type, settings, key); };
     p.reverse = value("reverse").toBool();
     // Anti-aliasing Quality: Off, Low, Medium, High soften the edge over
@@ -741,6 +803,10 @@ Params paramsFor(const QString &type, const QVariantMap &settings, double progre
     case VrLightRays: p.a = value("amount").toDouble() / 100; p.b = value("rays").toDouble(); break;
     case VrMobius: p.a = value("twist").toDouble(); break;
     case VrBlur: p.a = value("blur").toDouble(); break;
+    case FocusDissolve:
+        p.a = qBound(0.0, value("focus").toDouble() / 100, 1.0);
+        p.reverse = value("invertFocus").toBool();
+        break;
     default: break;
     }
     if (p.kind >= BlurDissolve) {
@@ -1441,6 +1507,14 @@ struct Shader {
             return max(a * wa, b * wb);
         if (kind == 41)
             return min(a * wa + b * wb, vec4(1.0f));
+        if (kind == 43) {
+            const vec2 aspect(frame.x / std::max(frame.y, 1.0f), 1.0f);
+            const vec2 c(center.x, center.y);
+            const float reach = length(max(c, vec2(1.0f, 1.0f) - c) * aspect);
+            float d = clamp(length((p - c) * aspect) / std::max(reach, 1e-4f), 0.0f, 1.0f);
+            if (timing.z > 0.5f) d = 1 - d;
+            return mix(a, b, clamp(t * (1 + shape.x) - d * shape.x, 0.0f, 1.0f));
+        }
         const vec3 la = a.w > 0 ? pow(a.rgb() / a.w, 2.2f) * a.w : vec3(0.0f);
         const vec3 lb = b.w > 0 ? pow(b.rgb() / b.w, 2.2f) * b.w : vec3(0.0f);
         const float alpha = mix(a.w, b.w, t);
@@ -1544,9 +1618,10 @@ QImage letterPicture(const QString &letter, const QColor &ground, QSize size)
     return image;
 }
 
-QImage preview(const QString &type, const QVariantMap &settings, double progress, const QImage &from, const QImage &to)
+QImage preview(const QString &chosen, const QVariantMap &settings, double progress, const QImage &from, const QImage &to)
 {
-    const double t = shapedProgress(settings, progress);
+    const QString type = drawnType(chosen, settings);
+    const double t = shapedProgress(type, settings, progress);
     const QImage a = from.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     const QImage b = to.convertToFormat(QImage::Format_ARGB32_Premultiplied).scaled(a.size());
     if (twoSided(type))
@@ -1602,8 +1677,10 @@ Edge edgeAt(const TimelineState &state, const Clip &clip, double frame, bool hea
 {
     Edge e;
     const qint64 length = qMin(head ? clip.transIn : clip.transOut, clip.duration);
-    const QString &type = head ? clip.transInType : clip.transOutType;
-    if (length <= 0 || !clip.video || !twoSided(type))
+    if (length <= 0 || !clip.video)
+        return e;
+    const QString type = drawnType(head ? clip.transInType : clip.transOutType, head ? clip.transInSettings : clip.transOutSettings);
+    if (!twoSided(type))
         return e;
     e.neighbor = head ? state.adjacentBefore(clip) != nullptr : state.adjacentAfter(clip) != nullptr;
     const double from = head ? (e.neighbor ? double(clip.start - transitionLead(clip, true)) : double(clip.start))
