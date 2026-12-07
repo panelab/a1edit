@@ -306,6 +306,7 @@ void MediaPool::clear()
     endResetModel();
     emit countChanged();
     emit organizationChanged();
+    viewStateMoved({});
     bump();
 }
 
@@ -759,6 +760,9 @@ QVariantMap MediaPool::get(const QString &path) const
         map.insert(role.second, data(at, role.first));
     map.insert("pixelAspect", m_items[row].info.pixelAspect);
     map.insert("channels", m_items[row].info.channels); // Modify > Audio Channels reads it
+    // The stream's HDR transfer ("PQ", "HLG", "" for SDR), from the import
+    // probe: Color Management needn't probe the file again.
+    map.insert("hdr", m_items[row].info.hdr);
     return map;
 }
 
@@ -1319,7 +1323,26 @@ void MediaPool::setColorOverride(const QStringList &paths, int transfer)
 
 int MediaPool::detectedLog(const QString &path) const
 {
-    return colorpipe::logTransferFor(path);
+    // The import probe sniffs it beside the probe; this only reads that
+    // answer (the file read, 8 MB from the head and 4 from the tail, ran on
+    // the GUI thread from every Color Space cell). Not known yet: asked on
+    // a worker once, logRevision says when it's in.
+    const int known = colorpipe::cachedLogTransferFor(path);
+    if (known >= 0 || path.isEmpty() || m_logPending.contains(path))
+        return std::max(0, known);
+    m_logPending.insert(path);
+    QPointer<MediaPool> self(const_cast<MediaPool *>(this));
+    ioPool()->start([self, path] {
+        colorpipe::logTransferFor(path);
+        QMetaObject::invokeMethod(qApp, [self, path] {
+            if (!self)
+                return;
+            self->m_logPending.remove(path);
+            ++self->m_logRevision;
+            emit self->logRevisionChanged();
+        }, Qt::QueuedConnection);
+    });
+    return 0;
 }
 
 QString MediaPool::logName(int transfer) const
@@ -1618,8 +1641,15 @@ void MediaPool::setViewState(const QString &key, const QVariant &value)
         m_viewState.remove(key);
     else
         m_viewState.insert(key, next);
-    emit organizationChanged();
+    viewStateMoved(key);
     emit edited();
+}
+
+void MediaPool::viewStateMoved(const QString &key)
+{
+    ++m_viewStateRevision;
+    emit viewStateRevisionChanged();
+    emit viewStateChanged(key);
 }
 
 void MediaPool::setFreeformTileSize(double size)
@@ -1628,7 +1658,7 @@ void MediaPool::setFreeformTileSize(double size)
     if (std::abs(size - m_freeformTileSize) < 0.5)
         return;
     m_freeformTileSize = size;
-    emit organizationChanged();
+    viewStateMoved(QStringLiteral("freeformTileSize"));
     emit edited();
 }
 
@@ -1864,6 +1894,7 @@ void MediaPool::setOrganization(const QJsonObject &json)
     if (!m_items.isEmpty())
         emit dataChanged(index(0), index(m_items.size() - 1), {BinRole, LabelRole, OfflineRole});
     emit organizationChanged();
+    viewStateMoved({});
     bump();
 }
 

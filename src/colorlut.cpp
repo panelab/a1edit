@@ -2173,6 +2173,18 @@ bool lumetri::writeCube(const QString &path, const QVector<const Effect *> &effe
 
 namespace colorpipe {
 
+namespace {
+// The last answer per path, for the GUI's no-stat lookup.
+QMutex lastMutex;
+QHash<QString, int> lastByPath;
+}
+
+int cachedLogTransferFor(const QString &path)
+{
+    QMutexLocker lock(&lastMutex);
+    return lastByPath.value(path, -1);
+}
+
 int logTransferFor(const QString &path)
 {
     static QMutex mutex;
@@ -2184,8 +2196,13 @@ int logTransferFor(const QString &path)
                              + QString::number(info.lastModified().toMSecsSinceEpoch());
     {
         QMutexLocker lock(&mutex);
-        if (auto it = cache.constFind(cacheKey); it != cache.constEnd())
-            return *it;
+        if (auto it = cache.constFind(cacheKey); it != cache.constEnd()) {
+            const int known = *it;
+            lock.unlock();
+            QMutexLocker last(&lastMutex);
+            lastByPath.insert(path, known);
+            return known;
+        }
     }
     // Cameras write it in different places: Sony's NRT XML
     // (CaptureGammaEquation "s-log3-cine"), Panasonic's and Fujifilm's
@@ -2254,6 +2271,12 @@ int logTransferFor(const QString &path)
     if (cache.size() > 20000)
         cache.clear();
     cache.insert(cacheKey, found);
+    {
+        QMutexLocker last(&lastMutex);
+        if (lastByPath.size() > 20000)
+            lastByPath.clear();
+        lastByPath.insert(path, found);
+    }
     return found;
 }
 

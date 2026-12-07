@@ -695,11 +695,40 @@ QStringList MediaMetaService::channelNames(const QString &path)
     auto it = m_channelNames.constFind(path);
     if (it != m_channelNames.constEnd())
         return *it;
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (path.isEmpty() || (suffix != "wav" && suffix != "bwf")) {
+        m_channelNames.insert(path, {}); // only WAV carries iXML
+        return {};
+    }
+    if (m_channelNamesPending.contains(path))
+        return {};
+    m_channelNamesPending.insert(path);
     lock.unlock();
-    const QStringList names = mediameta::ixmlTrackNames(path); // reads chunk headers only
-    lock.relock();
-    m_channelNames.insert(path, names);
-    return names;
+    // The chunk walk can stall on a network volume: on a worker.
+    QPointer<MediaMetaService> self(this);
+    ioPool()->start([self, path] {
+        const QStringList names = mediameta::ixmlTrackNames(path);
+        QMetaObject::invokeMethod(qApp, [self, path, names] {
+            if (!self)
+                return;
+            {
+                QMutexLocker lock(&self->m_mutex);
+                self->m_channelNames.insert(path, names);
+                self->m_channelNamesPending.remove(path);
+            }
+            if (!names.isEmpty()) {
+                emit self->channelNamesReady(path);
+                self->readArrived();
+            }
+        }, Qt::QueuedConnection);
+    });
+    return {};
+}
+
+void MediaMetaService::readArrived()
+{
+    ++m_readsRevision;
+    emit readsRevisionChanged();
 }
 
 QVariantMap MediaMetaService::credentials(const QString &path)
@@ -728,7 +757,35 @@ QVariantMap MediaMetaService::credentials(const QString &path)
     return {};
 }
 
-QString MediaMetaService::logProfile(const QString &path) const
+QString MediaMetaService::logProfile(const QString &path)
 {
-    return colorpipe::logTransferName(colorpipe::logTransferFor(path));
+    if (path.isEmpty())
+        return {};
+    const int known = colorpipe::cachedLogTransferFor(path);
+    if (known >= 0)
+        return known > 0 ? colorpipe::logTransferName(known) : QString();
+    {
+        QMutexLocker lock(&m_mutex);
+        if (m_logPending.contains(path))
+            return {};
+        m_logPending.insert(path);
+    }
+    // Up to 8 MB from the head and 4 MB from the tail: on a worker.
+    QPointer<MediaMetaService> self(this);
+    ioPool()->start([self, path] {
+        const int transfer = colorpipe::logTransferFor(path);
+        QMetaObject::invokeMethod(qApp, [self, path, transfer] {
+            if (!self)
+                return;
+            {
+                QMutexLocker lock(&self->m_mutex);
+                self->m_logPending.remove(path);
+            }
+            const QString profile = transfer > 0 ? colorpipe::logTransferName(transfer) : QString();
+            emit self->logProfileReady(path, profile);
+            if (!profile.isEmpty())
+                self->readArrived();
+        }, Qt::QueuedConnection);
+    });
+    return {};
 }

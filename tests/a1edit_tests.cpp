@@ -28343,6 +28343,25 @@ private slots:
         Exporter::removePreviewFolder();
         QVERIFY(!QFileInfo::exists(own));
     }
+    // A track's uid stays with it as tracks are added above, and is saved.
+    void auditA_trackUidsStable()
+    {
+        TimelineState state = TimelineState::makeDefault(2, 2);
+        const int audio1 = state.tracks[2].uid;
+        QVERIFY(audio1 > 0);
+        QVERIFY(state.addTracks(false, 1, 0, {})); // a new first audio track
+        int found = -1;
+        for (int i = 0; i < state.tracks.size(); ++i)
+            if (state.tracks[i].uid == audio1)
+                found = i;
+        QCOMPARE(found, 3);
+        QSet<int> uids;
+        for (const Track &t : state.tracks)
+            uids.insert(t.uid);
+        QCOMPARE(uids.size(), state.tracks.size());
+        const TimelineState back = TimelineState::fromJson(state.toJson());
+        QCOMPARE(back.tracks[3].uid, audio1);
+    }
     // ---- end Audit A block ----
 
 private:
