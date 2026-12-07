@@ -144,6 +144,19 @@ follow [Semantic Versioning](https://semver.org/).
   had scrolled out of view. Tooltips on anything wide (clips, bars along
   a ruler) now open beside the pointer, and every tooltip stays inside
   the window.
+- Trimming a clip's edge while the sequence played stopped playback
+  (the trim's preview parked the monitor on the edit point). Playback
+  now carries on through a trim, as it does through a move.
+- A voice-over take starts where the playhead is. With In and Out
+  marked it used to jump back to In every time; that punch-in now needs
+  the playhead at or before In. A punch-in whose In is the sequence's
+  start is placed (it was kept on disk and not placed).
+- A record track armed in one sequence could be a video track's number
+  in another: the take showed on a video row and was never placed. The
+  take goes to an audio track of the sequence on show, and a stale armed
+  track is let go.
+- The red dot on a take as it records is steady; pulsing, it read as
+  the clip flickering.
 - With In and Out marked, dragging in the lower half of the timeline
   ruler moved the In/Out range instead of the playhead. The ruler now
   always moves the playhead; the range moves from the grip in its
