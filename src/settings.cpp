@@ -89,6 +89,16 @@ static QVariantMap buildDefaults(const QString &cache)
         {"appearanceBrightness", 0},
         {"appearanceHighlight", "blue"},
         {"appearanceFontSize", 11},
+        // How round the panel frames are, in pixels (0 is square). Gentle
+        // on macOS and Windows by default; elsewhere 3 stands for "as the
+        // window manager rounds" until it's changed.
+#if defined(Q_OS_MACOS)
+        {"appearancePanelRadius", 6},
+#elif defined(Q_OS_WIN)
+        {"appearancePanelRadius", 4},
+#else
+        {"appearancePanelRadius", 3},
+#endif
         // Record Screen's system-wide stop key (A1 140).
         {"recorderStopKey", "Ctrl+Shift+F10"},
         // Audio

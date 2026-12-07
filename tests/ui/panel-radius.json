@@ -1,0 +1,11 @@
+[
+ {"wait": 1200},
+ {"check": "Style.frameRadius === prefs.appearancePanelRadius && prefs.appearancePanelRadius === 6", "note": "panel frames take their corner radius from Preferences > Appearance (6 px by default on macOS)"},
+ {"eval": "prefs.set('appearancePanelRadius', 0); true"},
+ {"wait": 150},
+ {"check": "Style.frameRadius === 0", "note": "0 makes them square"},
+ {"eval": "prefs.set('appearancePanelRadius', 14); true"},
+ {"wait": 150},
+ {"check": "Style.frameRadius === 14", "note": "and a larger value rounds them more"},
+ {"quit": 0}
+]

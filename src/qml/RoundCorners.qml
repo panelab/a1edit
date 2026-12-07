@@ -17,7 +17,7 @@ Item {
     anchors.fill: parent
     z: 1000
     clip: true
-    visible: radius > 3
+    visible: radius > 2
     Rectangle {
         anchors.fill: parent
         anchors.margins: -corners.ring
