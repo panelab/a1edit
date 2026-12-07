@@ -1,0 +1,15 @@
+[
+ {"wait": 800},
+ {"eval": "const id = timeline.topVideoClipAt(30); timeline.selectIds([id]); timeline.setAnimated(id, 0, 'scale', true, 10); timeline.setParam(id, 0, 'scale', 80, 40); timeline.setParam(id, 0, 'scale', 60, 60); timeline.setAnimated(id, 0, 'rotation', true, 12); timeline.setParam(id, 0, 'rotation', 30, 50); Ui.transitionClipboard = { id: id, clips: timeline.selection.length }; true"},
+ {"wait": 200},
+ {"eval": "Ui.selectedKeys = []; Ui.activePanel = 'effectControls'; Ui.run('edit.selectAll'); true"},
+ {"wait": 100},
+ {"check": "Ui.selectedKeys.length === 5 && Ui.selectedKeys.every(k => k.clipId === Ui.transitionClipboard.id) && timeline.selection.length === Ui.transitionClipboard.clips", "note": "Select All in Effect Controls picks every keyframe of the clip shown, and leaves the clip selection alone"},
+ {"eval": "Ui.activePanel = 'timeline'; Ui.selectedKeys = [{ clipId: Ui.transitionClipboard.id, index: 0, key: 'scale', frame: 40, band: true }]; Ui.run('edit.selectAll'); true"},
+ {"wait": 100},
+ {"check": "Ui.selectedKeys.length === 3 && Ui.selectedKeys.every(k => k.band && k.key === 'scale') && timeline.selection.length === Ui.transitionClipboard.clips", "note": "on the timeline with a band keyframe picked it picks every keyframe of that band"},
+ {"eval": "Ui.selectedKeys = []; Ui.run('edit.selectAll'); true"},
+ {"wait": 100},
+ {"check": "timeline.selection.length > Ui.transitionClipboard.clips", "note": "with no keyframe picked it still selects every clip"},
+ {"quit": 0}
+]

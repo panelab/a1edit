@@ -5,25 +5,17 @@ import QtQuick.Layouts
 import QtQuick.Window
 import A1Edit
 
-// GIFs from KLIPY without leaving the app: search (Trending when empty),
+// The GIFs panel (KLIPY), docked like Stock Images and Stock Audio: search (Trending when empty),
 // stills in a grid that play while the pointer is over them, and each one
 // dragged onto the timeline or the Project panel, or imported (or put at
 // the playhead) with its buttons. A GIF downloads (MP4, or GIF to keep
 // transparency) when it's first pressed, into the project's KLIPY Media
 // folder (Movies/A1Edit KLIPY for an unsaved project), and KLIPY hears
 // that it was used. KLIPY's key is free (partner.klipy.com).
-Window {
+Rectangle {
     id: gifs
-    objectName: "gifSearchWindow"
-    // Escape or Cmd+W closes it, as a utility window over the editor.
-    Shortcut { sequences: [StandardKey.Cancel, StandardKey.Close]; context: Qt.WindowShortcut; onActivated: gifs.close() }
-    title: qsTr("GIFs (KLIPY)")
-    width: 720
-    height: 620
-    minimumWidth: 420
-    minimumHeight: 360
+    objectName: "gifsPanel"
     color: Style.panel
-    flags: Qt.Window
 
     property string query: ""
     property int page: 0
@@ -42,14 +34,17 @@ Window {
     property var ready: ({})
     property var pending: ({}) // slug -> "import" | "insert" | "drag"
 
+    // File > Search GIFs: the panel comes forward with its search ready.
     function open() {
-        show()
-        raise()
-        requestActivate()
-        Qt.callLater(() => { searchField.forceActiveFocus(); searchField.selectAll() })
-        if (keyed && items.length === 0)
-            reload()
+        Ui.showPanel("gifs")
+        Qt.callLater(() => {
+            const field = keyed ? searchField : keyField
+            field.forceActiveFocus()
+            field.selectAll()
+        })
     }
+    // Nothing is asked of KLIPY until the panel is on show.
+    onVisibleChanged: if (visible && keyed && items.length === 0 && !klipy.busy) reload()
     function reload() {
         page = 0
         hasNext = false
@@ -126,16 +121,21 @@ Window {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 12
-        spacing: 10
+        anchors.margins: 6
+        spacing: 6
 
-        RowLayout {
+        // The search on its own row and the two choices under it once the
+        // panel is too narrow for all three side by side.
+        GridLayout {
             Layout.fillWidth: true
-            spacing: 6
+            columns: gifs.width < 460 ? 2 : 3
+            columnSpacing: 4
+            rowSpacing: 4
             PTextField {
                 id: searchField
                 objectName: "gifSearchField"
                 Layout.fillWidth: true
+                Layout.columnSpan: gifs.width < 460 ? 2 : 1
                 enabled: gifs.keyed
                 // KLIPY's attribution asks for exactly this placeholder.
                 placeholderText: qsTr("Search KLIPY")
@@ -146,6 +146,7 @@ Window {
             PComboBox {
                 objectName: "gifContentFilter"
                 Layout.preferredWidth: 130
+                Layout.fillWidth: gifs.width < 460
                 enabled: gifs.keyed
                 tip: qsTr("Content filter")
                 readonly property var values: ["off", "low", "medium", "high"]
@@ -156,6 +157,7 @@ Window {
             PComboBox {
                 objectName: "gifImportFormat"
                 Layout.preferredWidth: 130
+                Layout.fillWidth: gifs.width < 460
                 tip: qsTr("Import as")
                 model: [qsTr("Import MP4"), qsTr("Import GIF")]
                 currentIndex: gifs.importFormat === "gif" ? 1 : 0
@@ -174,7 +176,7 @@ Window {
             radius: 6
             ColumnLayout {
                 anchors.centerIn: parent
-                width: Math.min(parent.width - 40, 440)
+                width: Math.min(parent.width - 24, 440)
                 spacing: 10
                 Text {
                     Layout.fillWidth: true
@@ -227,7 +229,7 @@ Window {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            readonly property int columns: Math.max(2, Math.floor(width / 170))
+            readonly property int columns: Math.max(2, Math.floor(width / 150))
             cellWidth: Math.floor(width / columns)
             cellHeight: cellWidth
             // Keyed by slug: a new page appends tiles instead of rebuilding them.
@@ -281,13 +283,14 @@ Window {
                 Rectangle {
                     id: tile
                     anchors.fill: parent
-                    anchors.margins: 4
+                    anchors.margins: 3
                     radius: 6
                     color: Style.field
                     clip: true
                     // A still until the pointer is over it: thirty GIFs playing
                     // at once cost the CPU for nothing.
                     Image {
+                        id: still
                         anchors.fill: parent
                         source: cell.item.thumb || ""
                         fillMode: Image.PreserveAspectCrop
@@ -364,7 +367,7 @@ Window {
                     Drag.dragType: Drag.Automatic
                     Drag.supportedActions: Qt.CopyAction
                     Drag.mimeData: ({ "text/uri-list": fileUrl })
-                    Drag.imageSource: cell.item.thumb || ""
+                    Drag.hotSpot: Qt.point(Ui.dragThumb / 2, Ui.dragThumb / 2)
                     Drag.onDragFinished: (action) => { if (action === Qt.CopyAction) klipy.share(cell.item.slug, gifs.query) }
                 }
                 function tryDrag() {
@@ -372,7 +375,7 @@ Window {
                     if (!path || !press.pressed || !press.wantsDrag || dragger.Drag.active)
                         return
                     dragger.fileUrl = "file://" + encodeURI(path)
-                    dragger.Drag.active = true
+                    Ui.dragWithThumb(dragger, play.visible && play.status === AnimatedImage.Ready ? play : still, () => press.pressed && press.wantsDrag)
                 }
                 // The download landed while the button is still down: drag now.
                 Connections {

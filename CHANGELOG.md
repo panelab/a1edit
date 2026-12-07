@@ -8,6 +8,25 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Interface
 
+- GIFs (KLIPY) is a docked panel now, beside Stock Images and Stock
+  Audio (Window > GIFs, or File > Search GIFs), instead of a window of
+  its own; its search and choices stack when the panel is narrow.
+- A photo or GIF dragged out of Stock Images or GIFs is carried as a
+  small picture of its tile held by the middle; it used to be the
+  thumbnail at full size, covering what it was being dropped on.
+- Corners follow the system: on macOS panel frames are rounded to sit
+  inside the window's own curve (their contents no longer run into the
+  corner), and buttons and fields are a little rounder; Windows a
+  little; elsewhere the window manager's rounding as before.
+- The close cross on sequence tabs is larger and brighter.
+- Select All (Cmd/Ctrl+A) in Effect Controls picks every keyframe of the
+  clip shown; on the timeline with a band keyframe picked, every
+  keyframe of that band.
+- Selection Follows Playhead picks the topmost clip under the playhead
+  when no targeted track has one there (titles on V2/V3 of a nested
+  sequence were never picked).
+- A clip edge dragged well past the clip's other end trims nothing;
+  it used to leave a one-frame sliver a couple of pixels wide.
 - macOS: the row under the title bar is gone. With the menus in the
   system's menu bar it held only the mode tabs and a few buttons; those
   are now in the header of the rightmost top panel group with room for
@@ -144,6 +163,19 @@ follow [Semantic Versioning](https://semver.org/).
   had scrolled out of view. Tooltips on anything wide (clips, bars along
   a ruler) now open beside the pointer, and every tooltip stays inside
   the window.
+- Trimming a clip's edge while the sequence played stopped playback
+  (the trim's preview parked the monitor on the edit point). Playback
+  now carries on through a trim, as it does through a move.
+- A voice-over take starts where the playhead is. With In and Out
+  marked it used to jump back to In every time; that punch-in now needs
+  the playhead at or before In. A punch-in whose In is the sequence's
+  start is placed (it was kept on disk and not placed).
+- A record track armed in one sequence could be a video track's number
+  in another: the take showed on a video row and was never placed. The
+  take goes to an audio track of the sequence on show, and a stale armed
+  track is let go.
+- The red dot on a take as it records is steady; pulsing, it read as
+  the clip flickering.
 - With In and Out marked, dragging in the lower half of the timeline
   ruler moved the In/Out range instead of the playhead. The ruler now
   always moves the playhead; the range moves from the grip in its
