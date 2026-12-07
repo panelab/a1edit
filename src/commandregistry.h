@@ -9,6 +9,7 @@
 #include <QStringList>
 #include <QVector>
 #include <functional>
+#include <memory>
 
 class MediaPool;
 class Project;
@@ -77,9 +78,19 @@ struct Context {
     // Asks me in the app before a destructive command; headless it is the
     // call's own "confirm": true.
     std::function<bool(const QString &question)> confirm;
+    // The same question asked without waiting (the app's dialog): the
+    // answer comes to `answered` later, on the main thread. Asynchronous
+    // calls use it when it is set, synchronous ones use confirm.
+    std::function<void(const QString &question, const std::function<void(bool yes)> &answered)> ask;
     bool headless = true;
     bool readOnly = false;
 };
+
+struct Call;
+// Wakes a waiting command (called once, on the main thread).
+using Wake = std::function<void()>;
+// What a command does once its wait is over; its value is the command's.
+using Then = std::function<QJsonValue(Call &)>;
 
 struct Call {
     Context &context;
@@ -88,6 +99,22 @@ struct Call {
     std::function<bool(double, const QString &)> progress;
     QString error;
     bool dryRun = false; // commands with side effects off the undo stack check this
+    // Set by Registry::call: waits happen in place (block) instead of the
+    // command finishing later.
+    bool synchronous = false;
+    // A command that has to wait (a worker thread, a job, a question in the
+    // app) returns call.await(...): `start` begins the wait and calls the
+    // wake function when it is over, then `then` runs and its value is the
+    // command's. Nothing blocks: the registry finishes the call (and the
+    // MCP server sends the response) when it wakes. A synchronous call runs
+    // `block` in place instead of `start`, then `then`.
+    QJsonValue await(const std::function<void(const Wake &)> &start, const std::function<void()> &block, const Then &then);
+    struct Pending {
+        Then then;
+        bool woken = false;
+        Wake resume;
+    };
+    std::shared_ptr<Pending> pending; // the registry's: set while a command waits
     // Extra MCP content (images) to send with the result.
     QJsonArray content;
     bool fail(const QString &message)
@@ -119,6 +146,7 @@ struct Command {
 struct Options {
     bool dryRun = false;
     QString undoLabel;   // "Agent: remove silences"; defaults to the title
+    bool synchronous = false; // callAsync finishes before returning (as call)
 };
 
 struct Outcome {
@@ -151,8 +179,17 @@ public:
     // Checks arguments against the schema, fills defaults, applies the
     // read-only and confirm rules, groups the edits as one undo step and
     // computes the diff; with dryRun the edits are undone again.
+    //
+    // call() finishes before it returns, waiting in place (for tests, the
+    // panels' own commands and nested calls of synchronous ones);
+    // callAsync() returns at once when the command waits and calls `done`
+    // on the main thread when it completes (possibly before returning).
+    // `context` must outlive the call.
     Outcome call(Context &context, const QString &idOrName, const QJsonObject &args, const Options &options = {},
                  const std::function<bool(double, const QString &)> &progress = {}) const;
+    using Done = std::function<void(const Outcome &)>;
+    void callAsync(Context &context, const QString &idOrName, const QJsonObject &args, const Options &options,
+                   const std::function<bool(double, const QString &)> &progress, const Done &done) const;
 
     static bool validate(const Command &command, QJsonObject *args, QString *error);
 

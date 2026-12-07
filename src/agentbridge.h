@@ -3,10 +3,11 @@
 #include "commandregistry.h"
 
 #include <QObject>
-#include <atomic>
+#include <functional>
 #include <QPointer>
 
 class McpServer;
+class QTimer;
 namespace mcp {
 class LocalTransport;
 }
@@ -56,11 +57,12 @@ signals:
     void changed();
     void confirmRequested(const QString &question);
     void confirmExpired(); // the question went unanswered for two minutes (a no)
-    void answered(); // answer() was called: confirm() stops waiting
+    void answered(); // answer() was called
     void acted(const QString &text); // for a toast
 
 private:
-    bool confirm(const QString &question);
+    // Asks in the dialog; `answered` gets the answer (no after two minutes).
+    void ask(const QString &question, const std::function<void(bool)> &answered);
 
     agent::Context m_context;
     McpServer *m_server = nullptr;
@@ -69,5 +71,6 @@ private:
     QString m_name;
     QString m_lastAction;
     bool m_listening = false;
-    std::atomic<int> m_answer{-1}; // -1 waiting, 0 no, 1 yes
+    std::function<void(bool)> m_pending; // the open question's answer
+    QTimer *m_expiry = nullptr;
 };

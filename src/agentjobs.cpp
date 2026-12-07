@@ -1,5 +1,7 @@
 #include "agentjobs.h"
 
+#include <QTimer>
+
 #include "bgremove.h"
 #include "captionanim.h"
 #include "compositor.h"
@@ -596,6 +598,36 @@ QJsonObject wait(int id, double timeoutSeconds, const std::function<bool(double,
         QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
         QThread::msleep(20);
     }
+}
+
+void waitAsync(int id, double timeoutSeconds, const std::function<bool(double, const QString &)> &progress,
+               const std::function<void(const QJsonObject &)> &done)
+{
+    const double seconds = std::isfinite(timeoutSeconds) ? std::clamp(timeoutSeconds, 0.0, 3600.0) : 0.0;
+    const QDeadlineTimer deadline(qint64(seconds * 1000));
+    // True when the wait is over (and `done` has been called).
+    auto check = [id, deadline, progress, done] {
+        const QJsonObject o = status(id);
+        if (o.isEmpty() || o.value("state").toString() != "running" || deadline.hasExpired()
+            || (progress && !progress(o.value("progress").toDouble(), o.value("kind").toString()))) {
+            done(o);
+            return true;
+        }
+        return false;
+    };
+    if (check())
+        return;
+    auto *timer = new QTimer;
+    timer->setInterval(50);
+    QObject::connect(timer, &QTimer::timeout, timer, [timer, check] {
+        if (!check())
+            return;
+        timer->stop();
+        timer->deleteLater();
+    });
+    // Quitting ends the wait unanswered (the timer goes with the app).
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, timer, &QObject::deleteLater);
+    timer->start();
 }
 
 } // namespace jobs
