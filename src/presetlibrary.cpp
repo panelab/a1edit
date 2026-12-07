@@ -1,4 +1,5 @@
 #include "presetlibrary.h"
+#include "asyncimageresponse.h"
 #include <QCollator>
 #include "apppaths.h"
 
@@ -603,7 +604,7 @@ QImage renderStyleThumb(const QByteArray &json, const QString &file)
     return thumb;
 }
 
-class StyleThumbResponse : public QQuickImageResponse {
+class StyleThumbResponse : public AsyncImageResponse {
 public:
     explicit StyleThumbResponse(const QString &id)
     {
@@ -611,21 +612,11 @@ public:
         const qsizetype split = text.lastIndexOf(QLatin1Char('\n'));
         const QByteArray json = text.left(split).toUtf8();
         const QString file = text.mid(split + 1);
-        QPointer<StyleThumbResponse> self(this);
-        backgroundPool()->start([self, json, file] {
+        start(backgroundPool(), [json, file] {
             const QImage image = QFileInfo::exists(file) ? QImage(file) : renderStyleThumb(json, file);
-            QMetaObject::invokeMethod(qApp, [self, image] {
-                if (!self)
-                    return;
-                self->m_image = image;
-                emit self->finished();
-            }, Qt::QueuedConnection);
+            return image;
         });
     }
-    QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
-
-private:
-    QImage m_image;
 };
 }
 
@@ -853,7 +844,7 @@ QString PresetLibrary::templateThumbnail(const QString &path, double point)
 }
 
 namespace {
-class TemplateThumbResponse : public QQuickImageResponse {
+class TemplateThumbResponse : public AsyncImageResponse {
 public:
     explicit TemplateThumbResponse(const QString &id)
     {
@@ -864,23 +855,13 @@ public:
         const int width = std::max(16, value("w").toInt()), height = std::max(16, value("h").toInt());
         const int num = value("num").toInt(), den = value("den").toInt();
         const QSize size(std::max(16, value("sw").toInt()), std::max(9, value("sh").toInt()));
-        QPointer<TemplateThumbResponse> self(this);
-        backgroundPool()->start([self, path, point, width, height, num, den, size, file] {
+        start(backgroundPool(), [path, point, width, height, num, den, size, file] {
             becomeBackgroundThread();
             const QImage image = QFileInfo::exists(file) ? QImage(file)
                                                          : renderTemplateThumb(path, point, width, height, num, den, size, file);
-            QMetaObject::invokeMethod(qApp, [self, image] {
-                if (!self)
-                    return;
-                self->m_image = image;
-                emit self->finished();
-            }, Qt::QueuedConnection);
+            return image;
         });
     }
-    QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
-
-private:
-    QImage m_image;
 };
 }
 

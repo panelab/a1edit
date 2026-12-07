@@ -1,4 +1,5 @@
 #include "mediaviews.h"
+#include "asyncimageresponse.h"
 
 #include "audiodecoder.h"
 #include "compositor.h"
@@ -91,7 +92,7 @@ QThreadPool *thumbnailPool()
 }
 std::atomic<int> thumbnailOrder{0};
 
-class ThumbnailResponse : public QQuickImageResponse {
+class ThumbnailResponse : public AsyncImageResponse {
 public:
     ThumbnailResponse(const QString &id, QSize size)
     {
@@ -103,31 +104,12 @@ public:
             time.remove(0, 1);
         const qint64 us = time.toLongLong();
         const QString path = QUrl::fromPercentEncoding(id.section('/', 1).toUtf8());
-        QPointer<ThumbnailResponse> self(this);
-        std::shared_ptr<std::atomic_bool> cancelled = m_cancelled;
-        thumbnailPool()->start([self, path, us, size, keyframe, cancelled] {
-            if (cancelled->load())
-                return;
+        start(thumbnailPool(), [path, us, size, keyframe] {
             becomeBackgroundThread();
             const QImage image = ThumbnailProvider::render(path, us, size, keyframe);
-            QMetaObject::invokeMethod(qApp, [self, image] {
-                if (!self)
-                    return;
-                self->m_image = image;
-                emit self->finished();
-            }, Qt::QueuedConnection);
+            return image;
         }, thumbnailOrder.fetch_add(1));
     }
-    QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
-    void cancel() override
-    {
-        m_cancelled->store(true);
-        emit finished();
-    }
-
-private:
-    QImage m_image;
-    std::shared_ptr<std::atomic_bool> m_cancelled = std::make_shared<std::atomic_bool>(false);
 };
 
 // Each thumbnail thread keeps its last few files open: opening a long 4K
@@ -228,7 +210,7 @@ SequenceSet &sequenceScene()
     return scene;
 }
 
-class SequenceThumbResponse : public QQuickImageResponse {
+class SequenceThumbResponse : public AsyncImageResponse {
 public:
     SequenceThumbResponse(const QString &id, QSize size)
     {
@@ -237,45 +219,24 @@ public:
         const QString mode = id.section('/', 2, 2);
         if (size.width() <= 0)
             size = QSize(id.section('/', 4, 4).toInt(), 0);
-        QPointer<SequenceThumbResponse> self(this);
-        std::shared_ptr<std::atomic_bool> cancelled = m_cancelled;
-        backgroundPool()->start([self, sequenceId, us, mode, size, cancelled] {
-            // A tile scrolled away (or its URL replaced) before its turn.
-            if (cancelled->load())
-                return;
+        start(backgroundPool(), [sequenceId, us, mode, size] {
             becomeBackgroundThread();
             const QImage image = SequenceThumbProvider::render(sequenceId, us, mode, size);
-            QMetaObject::invokeMethod(qApp, [self, image] {
-                if (!self)
-                    return;
-                self->m_image = image;
-                emit self->finished();
-            }, Qt::QueuedConnection);
+            return image;
         });
     }
-    QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
-    void cancel() override
-    {
-        m_cancelled->store(true);
-        emit finished();
-    }
-
-private:
-    QImage m_image;
-    std::shared_ptr<std::atomic_bool> m_cancelled = std::make_shared<std::atomic_bool>(false);
 };
 }
 
 namespace {
-class SourceFxResponse : public QQuickImageResponse {
+class SourceFxResponse : public AsyncImageResponse {
 public:
     SourceFxResponse(const QString &id, QSize size)
     {
         const qint64 us = id.section('/', 0, 0).toLongLong();
         const QString key = id.section('/', 1, 1);
         const QString path = QUrl::fromPercentEncoding(id.section('/', 2).toUtf8());
-        QPointer<SourceFxResponse> self(this);
-        backgroundPool()->start([self, path, us, key, size] {
+        start(backgroundPool(), [path, us, key, size] {
             becomeBackgroundThread();
             static QMutex cacheMutex;
             static QCache<QString, QImage> cache(120);
@@ -291,23 +252,14 @@ public:
                 QMutexLocker lock(&cacheMutex);
                 cache.insert(cacheKey, new QImage(image));
             }
-            QMetaObject::invokeMethod(qApp, [self, image] {
-                if (!self)
-                    return;
-                self->m_image = image;
-                emit self->finished();
-            }, Qt::QueuedConnection);
+            return image;
         });
     }
-    QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
-
-private:
-    QImage m_image;
 };
 }
 
 namespace {
-class FxPreviewResponse : public QQuickImageResponse {
+class FxPreviewResponse : public AsyncImageResponse {
 public:
     FxPreviewResponse(const QString &id, QSize size)
     {
@@ -316,27 +268,21 @@ public:
         const double at = id.section('/', 2, 2).toDouble() / 1000;
         if (!size.isValid() || size.isEmpty())
             size = QSize(192, 108);
-        QPointer<FxPreviewResponse> self(this);
         if (id.startsWith(QLatin1String("clip/"))) {
             // On the selected clip (Timeline::effectPreviewUrl's job): the
             // composite and its flatten on a worker.
-            backgroundPool()->start([self, token = id.section('/', 1, 1)] {
+            start(backgroundPool(), [token = id.section('/', 1, 1)] {
                 becomeBackgroundThread();
                 QImage image = Timeline::renderEffectPreviewJob(token);
                 if (image.isNull()) {
                     image = QImage(192, 108, QImage::Format_ARGB32_Premultiplied);
                     image.fill(QColor("#2a2a2a"));
                 }
-                QMetaObject::invokeMethod(qApp, [self, image] {
-                    if (!self)
-                        return;
-                    self->m_image = image;
-                    emit self->finished();
-                }, Qt::QueuedConnection);
+                return image;
             });
             return;
         }
-        backgroundPool()->start([self, transition, type, at, size] {
+        start(backgroundPool(), [transition, type, at, size] {
             becomeBackgroundThread();
             static QMutex cacheMutex;
             static QCache<QString, QImage> cache(12 * 1024); // KB
@@ -356,18 +302,9 @@ public:
                 QMutexLocker lock(&cacheMutex);
                 cache.insert(key, new QImage(image), std::max<int>(1, int(image.sizeInBytes() / 1024)));
             }
-            QMetaObject::invokeMethod(qApp, [self, image] {
-                if (!self)
-                    return;
-                self->m_image = image;
-                emit self->finished();
-            }, Qt::QueuedConnection);
+            return image;
         });
     }
-    QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
-
-private:
-    QImage m_image;
 };
 }
 

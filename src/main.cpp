@@ -1258,6 +1258,11 @@ int main(int argc, char *argv[])
     memoryWatch.start();
 
     const int code = app.exec();
+    // The window and its bindings go first: the objects they read (watch
+    // folders, format templates, ...) are declared after the engine, so they
+    // die before it, and every binding on them re-ran against null on the way
+    // out.
+    qDeleteAll(engine.rootObjects());
     gestureWatch->setAfterDrag({}); // the engine goes before the watch
     // Thumbnails still waiting are nobody's now; don't make the way out
     // wait for them (only for the ones being drawn).
