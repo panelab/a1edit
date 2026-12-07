@@ -203,9 +203,42 @@ Rectangle {
             Ui.colorHudStamp = Date.now()
         // Color Mode's scope HUD, for the control being adjusted.
         if (prefs.colorModeHud) {
+            Ui.colorHudName = name
+            Ui.colorHudValue = v
+            Ui.colorHudMark = hudMark(key, base, v)
             Ui.colorHudKey = base
             Ui.colorScopeStamp = Date.now()
         }
+    }
+    // What the HUD marks on its scope for a control (Ui.colorHudMark), from
+    // the same numbers the Color Mode operation reads (ColorOp::ColorMode).
+    function hudMark(key, base, v) {
+        const range = /[SMH]$/.test(key) ? key.slice(-1) : ""
+        const at = (k, fallback) => k === key ? v : value(k, fallback)
+        switch (base) {
+        case "contrast":
+        case "pivot":
+            // Contrast turns about the pivot; the ranges about their own middles.
+            return { kind: "level", label: qsTr("PIVOT"), number: range ? 0 : at("pivot", 0),
+                     level: range ? { S: 0.2, M: 0.5, H: 0.8 }[range] : 0.5 + 0.4 * at("pivot", 0) }
+        case "black": {
+            const k = 0.2 * v // where black lands: lifted, or crushed below the floor
+            return { kind: "level", label: qsTr("BLACK"), number: v, level: k >= 0 ? k : k / (1 + k) }
+        }
+        case "temperature":
+            return { kind: "hue", hue: v >= 0 ? 30 : 210, amount: Math.min(1, Math.abs(v)), number: v }
+        case "tint":
+            return { kind: "hue", hue: v >= 0 ? 300 : 120, amount: Math.min(1, Math.abs(v)), number: v }
+        case "balance": {
+            const x = at("balanceX" + range, 0), y = at("balanceY" + range, 0)
+            return { kind: "hue", hue: Math.atan2(y, x) * 180 / Math.PI, amount: Math.min(1, Math.hypot(x, y)), number: Math.hypot(x, y) }
+        }
+        case "hueShift":
+        case "satShift":
+        case "lumShift":
+            return { kind: "hue", hue: swatchHue(panel.slot), amount: 1, number: v, swatch: true }
+        }
+        return {}
     }
     function set(key, v) {
         const index = ensure()
