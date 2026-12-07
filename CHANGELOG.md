@@ -26,8 +26,11 @@ follow [Semantic Versioning](https://semver.org/).
   on the picked clip when it has none and shows its edges on the picture
   to drag. The default button row is Premiere's: Add Marker, In, Out,
   the transport, Lift, Extract, Export Frame, Comparison View and mute.
-- Effect Controls: a hairline under every property and a rule above
-  and below each effect's heading; the reset button is a turning arrow.
+- Effect Controls: a hairline under every property and one rule under
+  each effect's heading; the reset button is a small, dim turning arrow.
+  A search field beside the filter shows only the effects and
+  properties whose name has the text (an effect found by its own name
+  keeps all its properties); Escape clears it.
 - A number field resets on a double-click where it has a default
   (effect and transition settings, an audio effect editor's values and
   knobs); a single click still opens it for typing. Sliders in Effect

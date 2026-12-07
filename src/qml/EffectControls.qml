@@ -63,6 +63,15 @@ Item {
     property bool pinned: true
     property bool snapKeys: true
     property bool onlyKeyframed: false   // Filter Properties: keyframed only
+    // Search (the field beside the filter): only the effects and properties
+    // whose name has the text show. An effect that matches by its own name
+    // keeps all its properties; searching opens every effect it finds in.
+    property string search: ""
+    readonly property string needle: search.trim().toLowerCase()
+    function rowName(r) {
+        const p = r.param || (r.params && r.params.length ? r.params[0] : null)
+        return String(r.label || (p ? p.label : "") || "").toLowerCase()
+    }
     property bool audioUnits: false      // Show Audio Time Units
     property var expanded: ({})          // properties twirled open to their graphs
     property var selectedEffect: null    // {clipId, index}: Remove Selected Effect, Effect Enabled
@@ -1330,6 +1339,25 @@ Item {
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 4
+                // Search the clip's effects and properties by name; Escape clears it.
+                PTextField {
+                    id: searchField
+                    objectName: "ecSearch"
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.max(90, Math.min(190, controls.leftWidth - 200))
+                    height: 22
+                    placeholderText: qsTr("Search properties")
+                    text: controls.search
+                    onTextEdited: controls.search = text
+                    onEscaped: { controls.search = ""; text = "" }
+                }
+                IconButton {
+                    visible: controls.search !== ""
+                    icon: "close"
+                    iconSize: 11
+                    tip: qsTr("Clear the search")
+                    onClicked: controls.search = ""
+                }
                 IconButton {
                     objectName: "ecFilter"
                     icon: "funnel"
@@ -1703,8 +1731,8 @@ Item {
                 }
             }
         }
-        // Ruled off above and below: each effect reads as its own section.
-        Rectangle { width: parent.width; height: 1; color: Style.border }
+        // One rule under each heading (one above as well doubled it against
+        // the heading before).
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.border }
         // Another of this clip's effects dropped on the heading moves there,
         // as dragging effects up and down does in Premiere.
@@ -1876,7 +1904,7 @@ Item {
             }
             IconButton { visible: blockHeader.canToggle; icon: "star"; iconSize: 14; tip: qsTr("Save Preset…"); onClicked: Ui.run("internal.savePreset:" + blockHeader.clipId + ":" + blockHeader.blockKey) }
             IconButton { visible: blockHeader.removable; icon: "trash"; iconSize: 15; tip: qsTr("Remove Effect"); onClicked: blockHeader.removed() }
-            IconButton { visible: blockHeader.canToggle; icon: "resetArrow"; iconSize: 17; tip: qsTr("Reset Effect"); onClicked: blockHeader.reset() }
+            IconButton { visible: blockHeader.canToggle; icon: "resetArrow"; iconSize: 14; tint: Style.textDim; tip: qsTr("Reset Effect"); onClicked: blockHeader.reset() }
         }
     }
 
@@ -1900,15 +1928,18 @@ Item {
                 all = all.filter(r => r.kind === "maskHeader" || r.kind === "maskTools" || !r.slot || !shut(r.slot))
             if (bypassParam)
                 all = all.filter(r => r.param !== bypassParam)
+            if (controls.needle !== "" && !nameMatches)
+                all = all.filter(r => r.kind !== "heading" && controls.rowName(r).indexOf(controls.needle) >= 0)
             if (!controls.onlyKeyframed)
-                return controls.reuseRows(clipId + ":" + fx.index, all)
+                return controls.reuseRows(clipId + ":" + fx.index + (controls.needle !== "" ? ":found" : ""), all)
             return controls.reuseRows(clipId + ":" + fx.index + ":keyed", all.filter(r => (r.kind === "param" || r.kind === "pair" || r.kind === "check")
                                    && (r.kind === "pair" ? r.params : [r.param]).some(p => p && p.animated)))
         }
         readonly property string individualKey: clipId + ":" + fx.index + ":individual"
         // Filter Properties (keyframed only) opens the group, so its keys show.
-        readonly property bool individualOpen: !audioFx || controls.onlyKeyframed || controls.expanded[individualKey] === true
-        readonly property bool open: !controls.collapsed[clipId + ":" + fx.index]
+        readonly property bool individualOpen: !audioFx || controls.onlyKeyframed || controls.needle !== "" || controls.expanded[individualKey] === true
+        readonly property bool open: controls.needle !== "" || !controls.collapsed[clipId + ":" + fx.index]
+        readonly property bool nameMatches: controls.needle !== "" && String(fx.instanceName || fx.name || "").toLowerCase().indexOf(controls.needle) >= 0
         readonly property var clipData: clipId === controls.videoId ? controls.videoClip : controls.audioClip
         // Scalars the rows read: these notify only when the value moves, the
         // objects above are new on every edit.
@@ -1932,6 +1963,7 @@ Item {
         width: parent ? parent.width : 0
         // The unassigned Masks holder shows only while it holds a mask.
         visible: (!controls.onlyKeyframed || rows.length > 0 || (bypassParam !== null && bypassParam.animated)) && !(fx.type === "colorMask" && controls.collapsed[clipId + ":" + fx.adjustment])
+                 && (controls.needle === "" || nameMatches || rows.length > 0)
                  && (fx.type !== "masks" || rows.some(r => r.kind === "maskHeader"))
 
         Repeater {
@@ -2987,8 +3019,8 @@ Item {
             width: 26
             visible: propertyRow.row.kind !== "maskTools" && propertyRow.row.kind !== "maskPath" && propertyRow.row.kind !== "heading" && propertyRow.row.kind !== "maskHeader"
             icon: "resetArrow"
-            iconSize: 17
-            tint: Style.text
+            iconSize: 14
+            tint: Style.textFaint
             tip: qsTr("Reset Parameter")
             enabled: !propertyRow.locked
             onClicked: propertyRow.resetAll()
