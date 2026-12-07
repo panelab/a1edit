@@ -163,6 +163,9 @@ set(ASSET_FILES ${QML_FILES} ${I18N_FILES} ${TEMPLATE_FILES} ${LOOK_FILES} ${MOD
 function(a1edit_add_resources target)
     qt_add_resources(${target} ${target}_assets PREFIX "/" BASE "${SRC}"
         FILES ${ASSET_FILES} "${CMAKE_CURRENT_BINARY_DIR}/qmldir")
+    # The README, as F1's help when offline (:/help/README.md).
+    qt_add_resources(${target} ${target}_help PREFIX "/help" BASE "${CMAKE_CURRENT_SOURCE_DIR}"
+        FILES "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
     # The same qsb step as qmake: SPIR-V plus GLSL, HLSL and MSL, served
     # at :/shaders/<name>.qsb. PRECOMPILE (Windows only) stores Direct3D
     # bytecode made by fxc at build time: left as HLSL source, the shaders

@@ -99,6 +99,7 @@ for (file, LOOK_FILES): RESOURCE_LINES += "<file alias=\"looks/$$basename(file)\
 MODEL_FILES = $$files($$PWD/models/*.xml)
 for (file, MODEL_FILES): RESOURCE_LINES += "<file alias=\"models/$$basename(file)\">$$file</file>"
 RESOURCE_LINES += "<file alias=\"skill/SKILL.md\">$$PWD/skill/SKILL.md</file>"
+RESOURCE_LINES += "<file alias=\"help/README.md\">$$PWD/../README.md</file>"
 RESOURCE_LINES += "<file alias=\"icon.svg\">$$PWD/icon.svg</file>"
 RESOURCE_LINES += "</qresource></RCC>"
 write_file($$OUT_PWD/a1edit.qrc, RESOURCE_LINES)

@@ -821,6 +821,10 @@ Window {
                     y: gainSlider.topPadding + gainSlider.visualPosition * (gainSlider.availableHeight - height)
                     width: 12; height: 12; radius: 6
                     color: gainSlider.pressed ? "white" : Style.textDim
+                    // Reset on the handle only: a press there doesn't move the
+                    // value, so the reset is the one undo step (a double-click
+                    // on the track jumped there first, a second step).
+                    TapHandler { onDoubleTapped: editor.set(gainFader.key, 0) }
                 }
                 background: Rectangle {
                     x: gainSlider.leftPadding + gainSlider.availableWidth / 2 - 1
@@ -829,7 +833,6 @@ Window {
                     y: gainSlider.topPadding
                     color: Style.fieldBorder
                 }
-                TapHandler { onDoubleTapped: editor.set(gainFader.key, 0) }
             }
             DbMeter { Layout.fillHeight: true; level: gainFader.levels[0] }
             DbMeter { Layout.fillHeight: true; level: gainFader.levels[1] }

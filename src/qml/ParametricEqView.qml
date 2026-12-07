@@ -108,6 +108,8 @@ ColumnLayout {
                         color: "transparent"
                         border.width: 2
                         border.color: masterSlider.pressed ? "white" : Style.textDim
+                        // Reset on the handle only (a press there doesn't jump).
+                        TapHandler { onDoubleTapped: view.host.set("master", 0) }
                     }
                     background: Item {
                         Rectangle {
@@ -117,7 +119,6 @@ ColumnLayout {
                             color: "#6a6a6a"
                         }
                     }
-                    TapHandler { onDoubleTapped: view.host.set("master", 0) }
                 }
             }
             HotNumber {

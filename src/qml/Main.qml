@@ -1853,7 +1853,7 @@ ApplicationWindow {
             ...collabCommands.list,
             // Help
             { id: "help.shortcuts", label: qsTr("Keyboard"), category: qsTr("Help"), keys: ["?"], run: () => win.dlg(keyboardLoader).open() },
-            { id: "help.help", label: qsTr("A1Edit Help"), category: qsTr("Help"), keys: ["F1"], run: () => Qt.openUrlExternally("https://github.com/panelab/a1edit#readme") },
+            { id: "help.help", label: qsTr("A1Edit Help"), category: qsTr("Help"), keys: ["F1"], run: () => helpDialog.open() },
             { id: "help.about", label: qsTr("About A1Edit"), category: qsTr("Help"), keys: [], run: () => aboutDialog.open() },
             { id: "help.compatibility", label: qsTr("System Compatibility Report"), category: qsTr("Help"), keys: [], run: () => prefs.checkCompatibility(true) },
             { id: "general.escape", label: qsTr("Deselect / Selection Tool"), category: qsTr("Application"), keys: ["Escape"],
@@ -3859,6 +3859,35 @@ ApplicationWindow {
     MarkerDialog { id: markerDialog }
     InterpretDialog { id: interpretDialog }
     ImportLayeredDialog { id: importLayeredDialog }
+    // F1: the manual bundled with the app (it works offline), with the
+    // online copy a click away.
+    PDialog {
+        id: helpDialog
+        objectName: "helpDialog"
+        title: qsTr("A1Edit Help")
+        width: Math.min(760, win.width - 80)
+        bodyHeight: Math.min(560, win.height - 200)
+        property string manual: ""
+        onAboutToShow: if (manual === "") manual = prefs.bundledText(":/help/README.md")
+        ScrollView {
+            anchors.fill: parent
+            clip: true
+            Text {
+                objectName: "helpText"
+                width: helpDialog.width - 48
+                text: helpDialog.manual
+                textFormat: Text.MarkdownText
+                wrapMode: Text.WordWrap
+                color: Style.text
+                font.pixelSize: Style.body
+                onLinkActivated: (link) => Qt.openUrlExternally(link)
+            }
+        }
+        buttons: [
+            PButton { text: qsTr("Online Version"); onClicked: Qt.openUrlExternally("https://github.com/panelab/a1edit#readme") },
+            PButton { text: qsTr("Close"); primary: true; onClicked: helpDialog.close() }
+        ]
+    }
     ButtonEditor { id: buttonEditor }
     AddGuideDialog { id: addGuideDialog }
     EditGuidesDialog { id: editGuidesDialog }

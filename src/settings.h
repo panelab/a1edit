@@ -98,6 +98,8 @@ public:
     // Stats every recent project on a worker (an unmounted network volume
     // blocks a stat), then recentDetailsChanged.
     Q_INVOKABLE void refreshRecentDetails();
+    // A text bundled with the app (":/help/README.md" for F1's help).
+    Q_INVOKABLE static QString bundledText(const QString &resource);
     static QVariantMap fileDetailsNow(const QString &path);
     // Label color presets (Preferences > Labels): the label names, colors
     // and defaults saved as a JSON file in the presets folder, listed by
