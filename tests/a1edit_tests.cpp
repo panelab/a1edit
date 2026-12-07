@@ -9654,6 +9654,37 @@ private slots:
         QVERIFY(Exporter::loudnessReport(quiet).isEmpty());
     }
 
+    void exportLoudnormFromInProcessMeter()
+    {
+        // The export measures its mix with dsp::LoudnessMeter instead of an
+        // ffmpeg loudnorm analysis pass; the filter built from that must be
+        // one ffmpeg accepts and must land the target.
+        Exporter::Settings s;
+        s.loudnessTarget = -23;
+        s.loudnessTolerance = 1;
+        s.truePeak = -2;
+        QVERIFY(Exporter::loudnormFilter(s, -120, -120, 0).isEmpty()); // silence
+        QVERIFY(Exporter::loudnormFilter(s, -23.5, -10, 5).isEmpty()); // within tolerance
+        const std::vector<float> tone = sine(1000, std::pow(10.0, -17.0 / 20), 48000 * 6);
+        dsp::LoudnessMeter meter;
+        meter.setup(48000);
+        meter.run(tone.data(), int(tone.size() / 2), 2);
+        const QString filter = Exporter::loudnormFilter(s, meter.integrated(), meter.truePeakDb(), meter.range());
+        QVERIFY2(filter.startsWith("loudnorm=I=-23:TP=-2:LRA=11:measured_I=") && filter.contains("linear=true"), qPrintable(filter));
+        QVERIFY2(std::abs(filter.section("measured_I=", 1).section(':', 0, 0).toDouble() - -17.0) < 0.3, qPrintable(filter));
+        QTemporaryDir dir;
+        const QString in = dir.filePath("tone.wav"), out = dir.filePath("normalised.wav");
+        QVERIFY(audioprocess::writeWav(in, tone, 48000));
+        QProcess ffmpeg;
+        ffmpeg.start("ffmpeg", {"-hide_banner", "-nostdin", "-y", "-i", in, "-af", filter, "-ar", "48000", out});
+        if (!ffmpeg.waitForStarted(5000))
+            QSKIP("ffmpeg isn't available");
+        QVERIFY(ffmpeg.waitForFinished(60000));
+        QVERIFY2(ffmpeg.exitCode() == 0, ffmpeg.readAllStandardError().right(400).constData());
+        const QString report = Exporter::loudnessReport(out);
+        QVERIFY2(std::abs(report.section(' ', 0, 0).toDouble() - -23.0) < 0.5, qPrintable(report));
+    }
+
     void effectTailsRingPastTheClip()
     {
         // Half a second of tone, then nothing on the track: its Delay's
