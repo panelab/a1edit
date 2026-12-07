@@ -618,11 +618,11 @@ Editor::~Editor()
 QVariantList Editor::stills() const
 {
     QVariantList out;
-    for (const QString &path : m_pool->paths()) {
-        const QVariantMap item = m_pool->get(path);
-        if (item.value("isStill").toBool())
-            out.append(QVariantMap{{"path", path}, {"name", QFileInfo(path).fileName()}});
-    }
+    // The still flag read straight from the media info (a whole item map
+    // was built for every file in the pool each time the picker loaded).
+    for (const QString &path : m_pool->paths())
+        if (const MediaInfo *info = m_pool->info(path); info && info->isStill)
+            out.append(QVariantMap{{"path", path}, {"name", info->name.isEmpty() ? QFileInfo(path).fileName() : info->name}});
     return out;
 }
 

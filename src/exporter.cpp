@@ -2460,7 +2460,9 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     }
     if (to <= from)
         return fail(tr("The sequence is empty."));
-    if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
+    // Looked up on the PATH once (each export scanned it again).
+    static const bool hasFfmpeg = !QStandardPaths::findExecutable("ffmpeg").isEmpty();
+    if (!hasFfmpeg && QStandardPaths::findExecutable("ffmpeg").isEmpty())
         return fail(tr("ffmpeg isn't installed; install it to export."));
     const QList<Preset> presets = availablePresets();
     const auto preset = std::find_if(presets.begin(), presets.end(), [&](const Preset &p) { return p.id == presetId; });

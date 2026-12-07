@@ -1,3 +1,4 @@
+#include <QDateTime>
 #include "fx_reframe.h"
 
 #include "facefind.h"
@@ -34,10 +35,31 @@ QHash<QString, std::shared_ptr<const Path>> &paths() { static QHash<QString, std
 QSet<QString> &running() { static QSet<QString> set; return set; }
 std::function<void()> &analyzed() { static std::function<void()> callback; return callback; }
 
+// A file's size and modification time, looked at again at most once a
+// second (asked per clip per frame: two stats each before).
+QString fileStampOf(const QString &path)
+{
+    struct Seen { QString stamp; qint64 at = 0; };
+    static QMutex mutex;
+    static QHash<QString, Seen> seen;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    {
+        QMutexLocker lock(&mutex);
+        if (const auto it = seen.constFind(path); it != seen.constEnd() && now - it->at < 1000)
+            return it->stamp;
+    }
+    const QFileInfo info(path);
+    const QString stamp = QString::number(info.size()) + QLatin1Char('|') + QString::number(info.lastModified().toMSecsSinceEpoch());
+    QMutexLocker lock(&mutex);
+    if (seen.size() > 1024)
+        seen.clear();
+    seen.insert(path, {stamp, now});
+    return stamp;
+}
+
 QString keyFor(const QString &path)
 {
-    const QFileInfo info(path);
-    return path + "|" + QString::number(info.size()) + "|" + QString::number(info.lastModified().toMSecsSinceEpoch());
+    return path + "|" + fileStampOf(path);
 }
 
 std::shared_ptr<const Path> analyze(const QString &file)
