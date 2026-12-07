@@ -102,6 +102,27 @@ Item {
         if (sequence === "Escape") { discardLine(); return true }
         return false
     }
+    // The audio track of the sequence on show a take goes to: `track` when
+    // it is one, else the targeted audio track, else the first. An armed
+    // track is a number, and after a switch of sequence that number could
+    // be a video track: the take showed there and was never placed.
+    function audioTrack(track) {
+        const audio = timeline.tracks.filter(t => !t.video)
+        if (audio.some(t => t.index === track))
+            return track
+        if (audio.some(t => t.index === timeline.audioTarget))
+            return timeline.audioTarget
+        return audio.length > 0 ? audio[0].index : -1
+    }
+    // An armed track that isn't an audio track of this sequence is let go.
+    function checkArmed() {
+        if (voiceOver.armedTrack >= 0 && !busy && !timeline.tracks.some(t => !t.video && t.index === voiceOver.armedTrack))
+            voiceOver.armedTrack = -1
+    }
+    Connections {
+        target: timeline
+        function onSequencesChanged() { recorder.checkArmed() }
+    }
     function toggle(track) {
         if (busy)
             stop()
@@ -121,7 +142,16 @@ Item {
             return
         }
         postroll.stop()
-        if (timeline.inPoint >= 0 && timeline.outPoint > timeline.inPoint) {
+        track = audioTrack(track)
+        if (track < 0) {
+            Ui.toast(qsTr("Add an audio track to record on."))
+            return
+        }
+        // A punch-in needs the playhead at or before In: parked there, the
+        // take covers In to Out. Anywhere later the take starts where the
+        // playhead is, marks or not; it used to jump back to In whenever a
+        // range was marked.
+        if (timeline.inPoint >= 0 && timeline.outPoint > timeline.inPoint && program.position <= timeline.inPoint) {
             startPunch(track)
             return
         }

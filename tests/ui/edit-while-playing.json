@@ -1,0 +1,14 @@
+[
+ {"wait": 1000},
+ {"eval": "const all = (root, pred) => { const out = []; (function f(o, d) { if (!o || d > 60) return; if (pred(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, d + 1) })(root, 0); return out }; const first = timeline.clipAt(0, 60); const c = all(timelinePanel, o => o.clipId === first && o.transUnderName !== undefined)[0]; const p = c.mapToItem(null, c.width * 0.4, c.height * 0.8); const e = c.mapToItem(null, 2, c.height * 0.8); Ui.transitionClipboard = { id: first, len: timeline.clip(first).length, move: [Math.round(p.x), Math.round(p.y), Math.round(p.x + 120), Math.round(p.y - 40)], trim: [Math.round(e.x), Math.round(e.y), Math.round(e.x + 100), Math.round(e.y)] }; program.seek(0); program.play()"},
+ {"wait": 500},
+ {"drag": "Ui.transitionClipboard.trim"},
+ {"wait": 400},
+ {"check": "timeline.clip(Ui.transitionClipboard.id).length < Ui.transitionClipboard.len && timeline.undoText === 'Trim'", "note": "an edge trims while the sequence plays"},
+ {"check": "program.playing", "note": "and playback goes on (the trim's preview used to stop it)"},
+ {"eval": "Ui.transitionClipboard.at = program.position"},
+ {"drag": "Ui.transitionClipboard.move"},
+ {"wait": 400},
+ {"check": "timeline.undoText === 'Move' && program.playing && program.position > Ui.transitionClipboard.at", "note": "a clip moves while it plays, the playhead still running"},
+ {"eval": "program.pause()"}
+]
