@@ -2,8 +2,10 @@
 
 #include "compositor.h"
 
+#include <QMutex>
 #include <QPointer>
 #include <QWindow>
+#include <atomic>
 #include <memory>
 
 class GpuRenderer;
@@ -11,6 +13,8 @@ class Player;
 class QRhi;
 class QRhiRenderPassDescriptor;
 class QRhiSwapChain;
+class QOffscreenSurface;
+class QThread;
 class QVulkanInstance;
 
 // The Program picture on an HDR display (A1 146): a window of its own with
@@ -25,6 +29,10 @@ class QVulkanInstance;
 // to it, and an SDR sequence sits at HDR graphics white. Without an HDR
 // swapchain it shows the SDR the monitors show. Transmit uses it when
 // Preferences > Playback > "HDR to an HDR display" is on.
+//
+// It renders on a thread of its own (its QRhi lives there): beginFrame
+// waits for the display's refresh, which on the GUI thread stalled the
+// whole interface by up to a refresh a frame while the window was open.
 class HdrOutputWindow : public QWindow {
     Q_OBJECT
 public:
@@ -53,21 +61,35 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *e) override;
 
 private:
+    // GUI thread: hands the latest frame to the render thread.
+    void requestRender();
+    void stopRendering();
+    // Render thread only.
     bool init();
     void resizeSwapChain();
     void render();
     void release();
 
     QPointer<Player> m_player;
-    FrameLayers m_frame;
 #if QT_CONFIG(vulkan) && !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)
     std::unique_ptr<QVulkanInstance> m_vulkan;
 #endif
+    std::unique_ptr<QOffscreenSurface> m_fallbackSurface; // OpenGL: made on the GUI thread
+    std::unique_ptr<QThread> m_thread;
+    QObject *m_worker = nullptr; // lives on m_thread; queued calls run there
+    // The newest frame, written by the GUI thread and taken by the render one.
+    QMutex m_frameLock;
+    FrameLayers m_frame;
+    std::atomic_bool m_renderQueued{false};
+    std::atomic_bool m_exposed{false};
+    // Render thread state.
     std::unique_ptr<QRhi> m_rhi;
     std::unique_ptr<QRhiSwapChain> m_swapChain;
     std::unique_ptr<QRhiRenderPassDescriptor> m_pass;
     std::unique_ptr<GpuRenderer> m_renderer;
-    bool m_tried = false, m_hasSwapChain = false, m_hdr = false;
+    bool m_tried = false, m_hasSwapChain = false, m_hdrSwapChain = false;
+    // GUI thread copies, posted by the render thread.
+    bool m_hdr = false;
     QString m_reason;
     int m_frames = 0;
 };

@@ -26,7 +26,14 @@ namespace {
 // lists come from Qt's cache.
 std::shared_future<void> &audioDevicesListed()
 {
-    static std::shared_future<void> listed = std::async(std::launch::async, [] { QMediaDevices::audioOutputs(); }).share();
+    static std::shared_future<void> listed = [] {
+        std::shared_future<void> f = std::async(std::launch::async, [] { QMediaDevices::audioOutputs(); }).share();
+        // Finished before the application goes: a process quitting within
+        // the query (a test that fails at once, a quit right at launch)
+        // tore Qt Multimedia down under it and crashed in audioDevices().
+        qAddPostRoutine([] { audioDevicesListed().wait(); });
+        return f;
+    }();
     return listed;
 }
 }
