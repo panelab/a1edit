@@ -698,10 +698,12 @@ void Editor::refresh()
 
 void Editor::finish()
 {
+    // Only the watcher's own events (its finished, which may start the
+    // pending render): processing every event here re-entered the app's
+    // handlers in the middle of an export.
     while (m_watcher->isRunning() || m_pending) {
         m_watcher->waitForFinished();
         QCoreApplication::sendPostedEvents(m_watcher);
-        QCoreApplication::processEvents();
     }
 }
 
