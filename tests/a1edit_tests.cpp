@@ -12389,7 +12389,9 @@ private slots:
         QCOMPARE(SrtStream::streamSize("medium", QSize(640, 360)), QSize(640, 360)); // never scaled up
         SrtStream::Settings plain;
         QStringList args = SrtStream::arguments(plain, QSize(1280, 720), 25, "/v", "/a");
-        QVERIFY(args.join(' ').contains("-f rawvideo -pix_fmt rgba -s 1280x720 -framerate 25.000 -i /v"));
+        // The compositor's premultiplied ARGB32 as it lies in memory.
+        const QString pipeFormat = QSysInfo::ByteOrder == QSysInfo::LittleEndian ? QStringLiteral("bgra") : QStringLiteral("argb");
+        QVERIFY(args.join(' ').contains(QString("-f rawvideo -pix_fmt %1 -s 1280x720 -framerate 25.000 -i /v").arg(pipeFormat)));
         QVERIFY(args.join(' ').contains("-map 0:v -map 1:a -c:v libx264"));
         QVERIFY(args.join(' ').contains("-b:v 6000k") && args.join(' ').contains("-g 25") && args.join(' ').contains("-c:a aac"));
         QCOMPARE(args.last(), SrtStream::url(plain));
