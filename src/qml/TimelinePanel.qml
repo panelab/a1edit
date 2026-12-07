@@ -515,6 +515,11 @@ Item {
     // clip's own frame. The playhead comes back afterwards.
     property real trimReturn: -1
     function trimPreview(clipItem, head, d) {
+        // While it plays, the monitor keeps playing, as Premiere's does: the
+        // preview parks the picture on the edit point, which stopped
+        // playback the moment an edge was dragged.
+        if (program.playing)
+            return
         const frame = head ? clipItem.start + d : clipItem.start + clipItem.length + d - 1
         if (prefs.timelineTrimComposite) {
             // The monitor shows the edit point; the playhead stays where it
@@ -2038,13 +2043,8 @@ Item {
                             anchors.rightMargin: 6
                             y: liveTake.header > 0 ? 4 : (liveTake.height - height) / 2
                             width: 7; height: 7; radius: 3.5
+                            // Steady: pulsing, it read as the clip flickering red.
                             color: "#ff4136"
-                            SequentialAnimation on opacity {
-                                running: liveTake.live
-                                loops: Animation.Infinite
-                                NumberAnimation { to: 0.3; duration: 500; easing.type: Easing.InOutSine }
-                                NumberAnimation { to: 1; duration: 500; easing.type: Easing.InOutSine }
-                            }
                         }
                     }
                     // The take's status where it's happening, on its track at

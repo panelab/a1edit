@@ -3477,6 +3477,11 @@ QVariantList Timeline::placePunchIn(const QString &path, int track, qint64 takeF
         emit message(tr("The punch-in stopped before the In point; nothing was recorded."));
         return {};
     }
+    // A take that began after In (In at the sequence's start leaves no room
+    // for the preroll, so the file starts a few frames in) goes down from
+    // where it began rather than not at all.
+    if (takeFrame > in && takeFrame < out)
+        in = takeFrame;
     // Said, not silent: the take is kept on disk either way.
     if (takeFrame > in || !m_state.validTrack(track) || m_state.tracks[track].video) {
         emit message(tr("The punch-in take %1 was kept but not placed: the record track or In point changed while recording.")
@@ -11238,6 +11243,17 @@ bool Timeline::selectAtPlayhead(qint64 frame)
     for (const int track : targetedTracks())
         if (const Clip *clip = m_state.validTrack(track) ? m_state.clipAt(track, frame) : nullptr)
             ids.append(clip->id);
+    // Nothing on a targeted track here (titles on V2 and V3 of a nest whose
+    // only target is V1, say): the topmost clip under the playhead, else an
+    // audio clip there, so the selection follows wherever the clips are.
+    if (ids.isEmpty()) {
+        if (const int top = topVideoClipAt(frame); top > 0)
+            ids.append(top);
+        else
+            for (int track = 0; track < int(m_state.tracks.size()) && ids.isEmpty(); ++track)
+                if (const Clip *clip = m_state.tracks[track].video ? nullptr : m_state.clipAt(track, frame))
+                    ids.append(clip->id);
+    }
     if (ids.isEmpty())
         return false;
     const QList<int> list = expand(ids);

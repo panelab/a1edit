@@ -1,0 +1,21 @@
+[
+ {"wait": 800},
+ {"eval": "voiceOver.fakeInput = true; prefs.set('voiceOverPrerollOn', false); prefs.set('voiceOverPostrollOn', false); prefs.set('voiceOverCountdown', false); prefs.set('playbackPreroll', 0); prefs.set('playbackPostroll', 0); const audio = timeline.tracks.filter(t => !t.video).map(t => t.index); const video = timeline.tracks.filter(t => t.video).map(t => t.index); Ui.transitionClipboard = { audio: audio, video: video[1] }; timeline.setInPoint(0); timeline.setOutPoint(240); program.seek(300); voiceOver.armedTrack = video[1]; Ui.voiceOverRecorder.start(voiceOver.armedTrack)"},
+ {"wait": 700},
+ {"check": "voiceOver.recording && !Ui.voiceOverRecorder.punching && voiceOver.startFrame === 300 && program.playing", "note": "with In and Out marked but the playhead past In, the take starts where the playhead is"},
+ {"check": "Ui.transitionClipboard.audio.indexOf(voiceOver.track) >= 0", "note": "an armed track number that is a video track here falls back to an audio track"},
+ {"check": "(() => { const all = (root, pred) => { const out = []; (function f(o, d) { if (!o || d > 40) return; if (pred(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, d + 1) })(root, 0); return out }; const take = all(timelinePanel, o => o.objectName === 'liveTake')[0]; return take.visible && timelinePanel.tracks[take.row].video === false })()", "note": "the take shows as it records, on that audio track's row"},
+ {"eval": "Ui.transitionClipboard.track = voiceOver.track; Ui.voiceOverRecorder.stop()"},
+ {"wait": 2500, "until": "!voiceOver.recording && timeline.clipAt(Ui.transitionClipboard.track, 305) > 0 && String(timeline.clip(timeline.clipAt(Ui.transitionClipboard.track, 305)).path).indexOf('Voice-over') >= 0"},
+ {"check": "(c => c.start === 300 && String(c.path).indexOf('Voice-over') >= 0)(timeline.clip(timeline.clipAt(Ui.transitionClipboard.track, 305)))", "note": "and lands from there"},
+ {"eval": "timeline.undo(); voiceOver.armedTrack = Ui.transitionClipboard.video; Ui.voiceOverRecorder.checkArmed()"},
+ {"check": "voiceOver.armedTrack === -1", "note": "an armed track that is no audio track of this sequence is let go"},
+ {"eval": "timeline.setInPoint(0); timeline.setOutPoint(45); program.pause(); program.seek(0); Ui.voiceOverRecorder.start(Ui.transitionClipboard.audio[0])"},
+ {"wait": 300},
+ {"check": "Ui.voiceOverRecorder.punching", "note": "parked at In, it is a punch-in"},
+ {"wait": 6000, "until": "!voiceOver.recording && !Ui.voiceOverRecorder.punching && !program.playing"},
+ {"wait": 500},
+ {"check": "(id => id > 0 && String(timeline.clip(id).path).indexOf('Voice-over') >= 0 && timeline.clip(id).start + timeline.clip(id).length === 45)(timeline.clipAt(Ui.transitionClipboard.audio[0], 40))", "note": "a punch-in whose In is the sequence's start (no room for a preroll) is still placed, up to Out"},
+ {"eval": "timeline.setInPoint(-1); timeline.setOutPoint(-1); voiceOver.armedTrack = -1; voiceOver.fakeInput = false"},
+ {"quit": 0}
+]

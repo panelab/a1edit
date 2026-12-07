@@ -297,7 +297,7 @@ QtObject {
     readonly property var allPanels: ["source", "effectControls", "mixer", "clipMixer", "lumetri", "scopes", "program",
                                       "project", "effects", "graphics", "markers", "history", "text", "sound",
                                       "info", "metadata", "events", "progress", "browser", "reference", "timecode", "properties", "templates", "colorManagement", "audioAnalysis", "search",
-                                      "stockAudio", "stockImages", "sequenceIndex", "clipGrid"]
+                                      "stockAudio", "stockImages", "gifs", "sequenceIndex", "clipGrid"]
     readonly property var builtInWorkspaces: [
         { id: "editing", name: qsTr("Editing"),
           frames: { A: ["source", "effectControls", "mixer", "lumetri", "scopes"], B: ["program"], C: [],
@@ -755,6 +755,7 @@ QtObject {
         case "audioAnalysis": return qsTr("Audio Analysis")
         case "stockAudio": return qsTr("Stock Audio")
         case "stockImages": return qsTr("Stock Images")
+        case "gifs": return qsTr("GIFs")
         case "motion": return qsTr("Motion")
         case "imageEditor": return qsTr("Image Editor")
         case "production": return production.active ? qsTr("Production: %1").arg(production.name) : qsTr("Production")
@@ -784,6 +785,28 @@ QtObject {
             undockPanel(id, { x: -1, y: -1, width: 520, height: 420 })
         else
             movePanel(id, frameOf("project") || "D", -1)
+    }
+    // ---- Dragging a tile out of a media grid -----------------------------------------
+    // What follows the pointer is a small picture of the tile, held by its
+    // middle: the thumbnail's own file as the drag image came out at its full
+    // size (hundreds of pixels across, covering what it was being dropped on).
+    readonly property int dragThumb: 72
+    property bool dragGrabbing: false
+    function dragWithThumb(dragger, tile, still) {
+        if (dragGrabbing)
+            return
+        const start = (url) => {
+            dragGrabbing = false
+            if (!still() || dragger.Drag.active)
+                return
+            dragger.Drag.imageSource = url
+            dragger.Drag.active = true
+        }
+        const side = Math.max(tile.width, tile.height, 1)
+        const size = Qt.size(Math.max(1, Math.round(dragThumb * tile.width / side)), Math.max(1, Math.round(dragThumb * tile.height / side)))
+        dragGrabbing = tile.grabToImage((result) => start(result.url), size)
+        if (!dragGrabbing)
+            start("")
     }
     function defaultSlot(id) {
         return ["program", "reference", "imageEditor"].includes(id) ? "B" : ["source", "effectControls", "mixer", "clipMixer", "lumetri", "scopes", "timecode", "colorManagement", "audioAnalysis"].includes(id) ? "A" : id === "clipGrid" ? "C" : "D"

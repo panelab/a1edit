@@ -15,8 +15,9 @@ import A1Edit
 Rectangle {
     id: panel
     color: Style.panel
-    radius: Style.radius
+    radius: Style.frameRadius
     border.color: Style.border
+    RoundCorners {}
     clip: true
 
     Component.onCompleted: {

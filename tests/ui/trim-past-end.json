@@ -1,0 +1,14 @@
+[
+ {"wait": 1500},
+ {"eval": "const a = timeline.addTitle(60, 'title', 90); Ui.transitionClipboard = { a: a }; true"},
+ {"wait": 400},
+ {"press": [924, 680]}, {"move": [960, 680]}, {"move": [1100, 681]}, {"wait": 200}, {"release": [1100, 681]}, {"wait": 300},
+ {"check": "(() => { const c = timeline.clip(Ui.transitionClipboard.a); return c.start === 104 && c.length === 46 })()", "note": "a clip's start trims in as before"},
+ {"press": [1101, 680]}, {"move": [1150, 680]}, {"move": [1400, 681]}, {"wait": 200}, {"release": [1400, 681]}, {"wait": 300},
+ {"check": "(() => { const c = timeline.clip(Ui.transitionClipboard.a); return c.start === 104 && c.length === 46 })()", "note": "its start dragged far past its end trims nothing: no one-frame sliver is left behind"},
+ {"press": [1283, 680]}, {"move": [1250, 680]}, {"move": [900, 681]}, {"wait": 200}, {"release": [900, 681]}, {"wait": 300},
+ {"check": "(() => { const c = timeline.clip(Ui.transitionClipboard.a); return c.start === 104 && c.length === 46 })()", "note": "nor does its end dragged far past its start"},
+ {"press": [1283, 680]}, {"move": [1250, 680]}, {"move": [1103, 681]}, {"wait": 200}, {"release": [1103, 681]}, {"wait": 300},
+ {"check": "(() => { const c = timeline.clip(Ui.transitionClipboard.a); return c.start === 104 && c.length === 1 })()", "note": "the end brought to the start (within a few pixels) still trims to one frame"},
+ {"quit": 0}
+]
