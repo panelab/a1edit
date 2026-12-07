@@ -2012,7 +2012,10 @@ std::shared_ptr<const ColorLut> lumetri::bakeWithInput(const QString &inputPath,
     // The `after` table by its serial (never reused, unlike its address)
     // and the interpolation the bake samples with.
     const bool tetra = colorpipe::options().tetrahedral;
-    const QString key = QString("input:%1|%2|%3|%4|%5").arg(inputPath).arg(QFileInfo(inputPath).lastModified().toMSecsSinceEpoch())
+    // The input cube by its serial: loadCube hands out the same table while
+    // the file is unchanged and a new one (new serial) when it's edited, so
+    // no second stat of the file here.
+    const QString key = QString("input:%1|%2|%3|%4|%5").arg(inputPath).arg(input->serial)
                             .arg(middleKey).arg(after ? after->serial : 0).arg(tetra ? 't' : 'l');
     if (auto cached = bakedCache().get(key))
         return cached;

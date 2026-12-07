@@ -112,7 +112,49 @@ QString fileFor(const QString &path, int rate)
          + QString::number(rate) + ".cfa";
 }
 
+static QString readyNow(const QString &path, int rate);
+
+// ready()'s answers, kept two seconds per file, rate and options; a conform
+// just made forgets them.
+struct Known { QString file; qint64 at = 0; };
+static QMutex knownMutex;
+static QHash<QString, Known> known;
+
+static void forgetReady()
+{
+    QMutexLocker lock(&knownMutex);
+    known.clear();
+}
+
 QString ready(const QString &path, int rate)
+{
+    // Asked by every audio decoder made: a hash, a folder stat, an open and
+    // a read of the header each time.
+    // The original's own size and time are part of the key (one stat): a
+    // changed original is conformed again at once, not after the cache ages.
+    const QFileInfo original(path);
+    QString key;
+    {
+        QMutexLocker lock(&mutex);
+        key = path + QLatin1Char('|') + QString::number(rate) + QLatin1Char('|') + (nextTo ? QStringLiteral("next") : folder)
+              + QLatin1Char('|') + QString::number(original.size()) + QLatin1Char('|')
+              + QString::number(original.lastModified().toMSecsSinceEpoch());
+    }
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    {
+        QMutexLocker lock(&knownMutex);
+        if (const auto it = known.constFind(key); it != known.constEnd() && now - it->at < 2000)
+            return it->file;
+    }
+    const QString file = readyNow(path, rate);
+    QMutexLocker lock(&knownMutex);
+    if (known.size() > 512)
+        known.clear();
+    known.insert(key, {file, now});
+    return file;
+}
+
+static QString readyNow(const QString &path, int rate)
 {
     const QString file = fileFor(path, rate);
     if (file.isEmpty())
@@ -279,6 +321,8 @@ bool make(const QString &path, int rate, const QString &out)
     if (codec)
         avcodec_free_context(&codec);
     avformat_close_input(&format);
+    if (ok)
+        forgetReady();
     return ok;
 }
 
