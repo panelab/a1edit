@@ -1703,6 +1703,8 @@ Item {
                 }
             }
         }
+        // Ruled off above and below: each effect reads as its own section.
+        Rectangle { width: parent.width; height: 1; color: Style.border }
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.border }
         // Another of this clip's effects dropped on the heading moves there,
         // as dragging effects up and down does in Premiere.
@@ -2409,6 +2411,9 @@ Item {
         readonly property bool open: (animated || twirls) && controls.expanded[expandKey] === true
         width: parent ? parent.width : 0
         height: 26
+        // A hairline under every property, across the names and values, as
+        // Premiere rules its Effect Controls (the lanes rule their own side).
+        Rectangle { anchors.bottom: parent.bottom; width: controls.leftWidth; height: 1; color: Style.line; opacity: 0.55 }
 
         // Twirl a property open: its graphs when keyframed, else a slider.
         IconButton {

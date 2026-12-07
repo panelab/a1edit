@@ -24,6 +24,11 @@ QtObject {
     // the targeted tracks are picked as it moves.
     property bool selectionFollowsPlayhead: false
     property bool safeMargins: false
+    // What a drag on the picked clip's picture does in the Program Monitor
+    // (the chooser left of its transport, as Premiere's "Choose direct
+    // manipulation"): "transform" moves, scales and turns it; "crop" drags
+    // its Crop effect's edges.
+    property string directManipulation: "transform"
     // The status bar's message while something is hovered or dragged;
     // empty shows what the current tool does.
     property string statusHint: ""

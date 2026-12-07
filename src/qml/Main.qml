@@ -2296,8 +2296,16 @@ ApplicationWindow {
     readonly property Item toolsHost: {
         if (!nativeMenus || showHome)
             return null
-        const frame = maxFrame.visible ? maxFrame : frameC.visible ? frameC : frameB.visible ? frameB : null
-        return frame && !frame.stacked && frame.width >= 300 ? frame : null
+        if (maxFrame.visible)
+            return maxFrame.stacked ? null : maxFrame
+        // The rightmost group along the top with room for the buttons; a
+        // narrow one (Effect Controls docked there at a quarter of the
+        // window) passes them to the group on its left. With none that
+        // wide, the widest takes them rather than the row coming back.
+        const top = [frameC, frameB, frameA].filter(f => f.visible && !f.stacked)
+        if (top.length === 0)
+            return null
+        return top.find(f => f.width >= 300) || top.reduce((a, b) => b.width > a.width ? b : a)
     }
     // In a narrow header only the buttons used all the time stay.
     readonly property bool toolsRoomy: !toolsHost || toolsHost.width >= 520
