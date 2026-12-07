@@ -10270,14 +10270,19 @@ int Timeline::scanAudioPlugins(const QStringList &extra)
 void Timeline::scanAudioPluginsLater(const QStringList &extra)
 {
     QPointer<Timeline> self(this);
+    if (m_pluginScans++ == 0)
+        emit scanningPluginsChanged();
     processPool()->start([self, extra] {
         const QVector<EffectDef> defs = ladspa::scan(ladspa::folders(extra));
         QMetaObject::invokeMethod(qApp, [self, defs] {
             if (!self)
                 return;
-            effects::addPlugins(defs);
+            const int added = effects::addPlugins(defs);
             ++self->m_pluginRevision;
             emit self->pluginsChanged();
+            if (--self->m_pluginScans == 0)
+                emit self->scanningPluginsChanged();
+            emit self->pluginsScanned(added);
         }, Qt::QueuedConnection);
     });
 }

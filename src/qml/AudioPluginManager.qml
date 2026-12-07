@@ -16,10 +16,19 @@ PDialog {
     property var disabled: []
     readonly property var folders: Array.from(prefs.audioPluginFolders || [])
     property string scanNote: ""
+    // dlopen of every library runs on a worker; pluginsScanned reports.
     function scan() {
-        const added = timeline.scanAudioPlugins(folders)
-        scanNote = qsTr("Scanned: %n new plug-in(s), %1 in all.", "", added).arg(timeline.audioPlugins().length)
-        reload()
+        scanNote = qsTr("Scanning…")
+        timeline.scanAudioPluginsLater(folders)
+    }
+    Connections {
+        target: timeline
+        function onPluginsScanned(added) {
+            if (manager.scanNote === "")
+                return
+            manager.scanNote = qsTr("Scanned: %n new plug-in(s), %1 in all.", "", added).arg(timeline.audioPlugins().length)
+            manager.reload()
+        }
     }
     function reload() {
         catalog = timeline.audioEffectCatalog().slice().sort((a, b) => a.category === b.category ? a.name.localeCompare(b.name) : a.category.localeCompare(b.category))
@@ -84,7 +93,7 @@ PDialog {
                     manager.scan()
                 })
             }
-            PButton { objectName: "scanPlugins"; text: qsTr("Scan for Plug-ins"); onClicked: manager.scan() }
+            PButton { objectName: "scanPlugins"; text: qsTr("Scan for Plug-ins"); enabled: !timeline.scanningPlugins; onClicked: manager.scan() }
             Text { Layout.fillWidth: true; text: manager.scanNote; color: Style.textDim; font.pixelSize: Style.small; elide: Text.ElideRight }
         }
         Text {

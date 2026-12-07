@@ -1362,8 +1362,11 @@ public:
     // were new. audioPlugins lists every one found: {type, name, maker, file, channels}.
     Q_INVOKABLE int scanAudioPlugins(const QStringList &extra);
     // The same on a worker (start-up: dlopen and instantiate every plug-in
-    // off the GUI thread); pluginsChanged when they're in.
-    void scanAudioPluginsLater(const QStringList &extra);
+    // off the GUI thread); pluginsChanged, then pluginsScanned(new ones),
+    // when they're in. scanningPlugins meanwhile.
+    Q_INVOKABLE void scanAudioPluginsLater(const QStringList &extra);
+    Q_PROPERTY(bool scanningPlugins READ scanningPlugins NOTIFY scanningPluginsChanged)
+    bool scanningPlugins() const { return m_pluginScans > 0; }
     Q_INVOKABLE QVariantList audioPlugins() const;
     Q_INVOKABLE QStringList audioPluginFolders(const QStringList &extra) const;
     // Video Plug-in Manager (OpenFX): every plug-in binary found, {file,
@@ -1435,6 +1438,8 @@ signals:
     void textStylesChanged();
     void workAreaChanged();
     void pluginsChanged();
+    void pluginsScanned(int added);
+    void scanningPluginsChanged();
     void nestSequencesChanged();
     void maskTrackingChanged();
     void readOnlyChanged();
@@ -1592,6 +1597,7 @@ private:
     std::atomic<int> m_loudnessRequest{0};
     std::shared_ptr<std::atomic<int>> m_loudnessLatest = std::make_shared<std::atomic<int>>(0); // measureLoudnessLater's latest
     int m_pluginRevision = 0;
+    int m_pluginScans = 0; // scanAudioPluginsLater runs still going
     int m_gesture = 0;        // the press in progress, 0 outside one
     int m_gestureDepth = 0;
     int m_gestureSerial = 0;

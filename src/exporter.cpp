@@ -2663,7 +2663,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
             continue;
         // As styled: the caption style's look, upper case, keyword emoji
         // and emphasized words go into the formats that can carry them.
-        const CaptionStyle style = state.captionStyleFor(c);
+        const CaptionStyle &style = state.captionStyleFor(c);
         captionexport::Cue cue{relative(std::max(c.start, from)), relative(std::min(c.end(), to)), c.text};
         cue.text = captionanim::styledText(c, style, &cue.emphasis);
         if (cue.text.trimmed().isEmpty())

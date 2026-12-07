@@ -510,6 +510,11 @@ static QVariantMap buildDefaults(const QString &cache)
         {"transcribeModel", ""},
         // Text panel: pauses this long or longer show as […].
         {"transcriptPauseSeconds", 1.0},              // whisper.cpp model file (or Whisper model name); found when empty
+        // Text panel > Find Silences: quieter than this for at least this long.
+        {"transcriptSilenceDb", -45.0},
+        {"transcriptSilenceSeconds", 0.5},
+        // Lumetri Scopes: the scopes shown and their options (ScopesPanel).
+        {"scopesState", QVariantMap()},
         // Media Cache
         {"mediaCacheDatabase", ""},           // empty keeps the index with the cache files
         {"mediaCacheNextToMedia", false},
@@ -641,12 +646,38 @@ void Settings::set(const QString &key, const QVariant &input)
     updateValue(key, v);
 }
 
+void Settings::setMany(const QVariantMap &input)
+{
+    // One insert for all of them (a display preset sets 32 keys; one set()
+    // each re-laid the timeline out 32 times), one save, then the changes.
+    QVariantHash changes;
+    for (auto it = input.begin(); it != input.end(); ++it) {
+        const QVariant v = it.value().metaType() == QMetaType::fromType<QJSValue>() ? it.value().value<QJSValue>().toVariant() : it.value();
+        if (value(it.key()) != v)
+            changes.insert(it.key(), v);
+    }
+    if (changes.isEmpty())
+        return;
+    insert(changes);
+    const QStringList changed = changes.keys();
+    for (const QString &key : changed)
+        m_changedKeys.insert(key);
+    m_saveTimer.start();
+    QMetaObject::invokeMethod(this, [this, changed] {
+        for (const QString &key : changed) {
+            emit this->changed(key);
+            if (key == "mediaCacheLocation")
+                emit cacheDirectoryChanged();
+        }
+    }, Qt::QueuedConnection);
+}
+
 void Settings::resetAll()
 {
     const QVariantMap base = defaults();
-    for (auto it = base.begin(); it != base.end(); ++it)
-        if (it.key() != "recentProjects")
-            set(it.key(), it.value());
+    QVariantMap all = base;
+    all.remove("recentProjects");
+    setMany(all);
 }
 
 void Settings::resetKeys(const QStringList &keyList)

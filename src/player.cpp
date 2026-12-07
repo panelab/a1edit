@@ -322,8 +322,10 @@ void Player::setScene(const SequenceSet &scene)
     }
     if (format || oldDuration != m_state.duration())
         emit durationChanged();
-    if (meterWidth)
+    if (meterWidth) {
+        m_trackLevelsStale = true;
         emit levelsChanged(); // the Audio Meters show six bars or two
+    }
     if (m_position > m_state.duration())
         seek(m_state.duration());
     if (m_playing && m_feed && m_audioLive) {
@@ -364,12 +366,23 @@ void Player::setUseProxies(bool on)
     setRenderOptions(options);
 }
 
+// Built once per meter tick, not once per header that reads it (each
+// track's meter read the whole list on every tick).
 QVariantList Player::trackLevels() const
 {
-    QVariantList list;
-    for (const float level : m_trackLevels)
-        list.append(level);
-    return list;
+    if (m_trackLevelsStale) {
+        m_trackLevelList.clear();
+        m_trackLevelList.reserve(m_trackLevels.size());
+        for (const float level : m_trackLevels)
+            m_trackLevelList.append(level);
+        m_trackLevelsStale = false;
+    }
+    return m_trackLevelList;
+}
+
+double Player::trackLevel(int index) const
+{
+    return index >= 0 && index < m_trackLevels.size() ? m_trackLevels[index] : 0.0;
 }
 
 bool Player::saveFrameLater(const QString &path)
@@ -963,6 +976,7 @@ void Player::pause()
     for (auto &meter : m_ballistics)
         meter.reset();
     m_trackLevels.fill(0.0f);
+    m_trackLevelsStale = true;
     emit levelsChanged();
     emit playingChanged();
     // The still frame comes back at the paused resolution.
@@ -1214,6 +1228,7 @@ void Player::advance()
             m_trackLevels = QVector<float>(peaks.size(), 0.0f);
         for (int i = 0; i < peaks.size(); ++i)
             m_trackLevels[i] = qMax(peaks[i], m_trackLevels[i] * 0.92f);
+        m_trackLevelsStale = true;
         emit levelsChanged();
     }
     adaptResolution();

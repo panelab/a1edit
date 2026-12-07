@@ -52,6 +52,8 @@ public:
     QString cacheDirectory() const;
 
     Q_INVOKABLE void set(const QString &key, const QVariant &value);
+    // Many keys in one go: one insert, one save (Display Presets).
+    Q_INVOKABLE void setMany(const QVariantMap &values);
     Q_INVOKABLE void resetAll();
     Q_INVOKABLE void resetKeys(const QStringList &keys);
     // A key's built-in value, for "Reset" buttons that work on a draft.

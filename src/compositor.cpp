@@ -2050,7 +2050,7 @@ FrameLayers Compositor::layers(const SequenceSet &set, qint64 frame, double scal
                                    && cache.styles.isSharedWith(state->captionStyles) && cache.tracks.isSharedWith(state->captionTracks)
                                    && (!cache.moving || cache.offset == frame - caption->start) && !cache.image.isNull();
             if (!unchanged) {
-                const CaptionStyle style = state->captionStyleFor(*caption);
+                const CaptionStyle &style = state->captionStyleFor(*caption);
                 const QString standard = caption->track >= 0 && caption->track < state->captionTracks.size()
                                              ? state->captionTracks[caption->track].format : QString();
                 const QRectF safe = captionSafeArea(standard, QSizeF(state->width, state->height));
