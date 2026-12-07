@@ -101,6 +101,7 @@ signals:
     void changed();
     void message(const QString &text);
     void mediaRead();
+    void referencesUpdated();
 
 private:
     void activate(const QString &folder);
@@ -122,6 +123,7 @@ private:
     QFileSystemWatcher m_watcher;
     QTimer m_poll;
     QHash<QString, QDateTime> m_seen; // referenced project files by modification time
+    bool m_referencesBusy = false;    // updateReferences' worker is out
     struct MediaList {
         QDateTime modified;
         QStringList paths;

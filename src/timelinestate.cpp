@@ -3027,6 +3027,65 @@ qint64 TimelineState::snap(qint64 frame, qint64 threshold, const QSet<int> &excl
     return bestDistance <= threshold ? best : frame;
 }
 
+bool TimelineState::nearestTrackEdge(int track, qint64 frame, qint64 *edge, int *outgoing, int *incoming) const
+{
+    qint64 best = -1, bestDistance = std::numeric_limits<qint64>::max();
+    auto consider = [&](qint64 point) {
+        const qint64 d = std::abs(point - frame);
+        if (d < bestDistance) {
+            bestDistance = d;
+            best = point;
+        }
+    };
+    *outgoing = *incoming = 0;
+    if (const auto index = spans()) {
+        const auto starts = index->byStart.constFind(track);
+        if (starts == index->byStart.constEnd() || starts->isEmpty())
+            return false;
+        const auto ends = index->byEnd.constFind(track);
+        // The nearest start and the nearest end on either side.
+        auto s = std::lower_bound(starts->begin(), starts->end(), frame, [](const auto &sp, qint64 f) { return sp.start < f; });
+        if (s != starts->end())
+            consider(s->start);
+        if (s != starts->begin())
+            consider((s - 1)->start);
+        auto e = std::lower_bound(ends->begin(), ends->end(), frame, [](const auto &sp, qint64 f) { return sp.end < f; });
+        if (e != ends->end())
+            consider(e->end);
+        if (e != ends->begin())
+            consider((e - 1)->end);
+        int outRow = -1, inRow = -1;
+        for (auto i = std::lower_bound(ends->begin(), ends->end(), best, [](const auto &sp, qint64 f) { return sp.end < f; });
+             i != ends->end() && i->end == best; ++i)
+            outRow = std::max(outRow, i->row);
+        for (auto i = std::lower_bound(starts->begin(), starts->end(), best, [](const auto &sp, qint64 f) { return sp.start < f; });
+             i != starts->end() && i->start == best; ++i)
+            inRow = std::max(inRow, i->row);
+        *outgoing = outRow >= 0 ? clips[outRow].id : 0;
+        *incoming = inRow >= 0 ? clips[inRow].id : 0;
+        *edge = best;
+        return true;
+    }
+    for (const Clip &clip : clips) {
+        if (clip.track != track)
+            continue;
+        consider(clip.start);
+        consider(clip.end());
+    }
+    if (best < 0)
+        return false;
+    for (const Clip &clip : clips) {
+        if (clip.track != track)
+            continue;
+        if (clip.end() == best)
+            *outgoing = clip.id;
+        if (clip.start == best)
+            *incoming = clip.id;
+    }
+    *edge = best;
+    return true;
+}
+
 qint64 TimelineState::nextEdit(qint64 frame) const
 {
     if (const auto index = spans()) {

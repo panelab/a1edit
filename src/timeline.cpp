@@ -4499,6 +4499,91 @@ QString Timeline::transitionPreview(int id, bool head, double at, bool actual, c
     return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64());
 }
 
+namespace {
+// effectPreviewUrl's jobs, for the fxpreview provider's worker to render.
+QMutex previewJobsMutex;
+QHash<QString, std::function<QImage()>> previewJobs;
+QStringList previewJobOrder;
+}
+
+QString Timeline::transitionPreviewUrl(int id, bool head, double at, bool actual, const QString &typeChoice, int alignment) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || !clip->video)
+        return {};
+    const QString own = head ? clip->transInType : clip->transOutType;
+    const QString type = typeChoice.isEmpty() ? own : typeChoice;
+    const QVariantMap settings = type == own ? (head ? clip->transInSettings : clip->transOutSettings) : QVariantMap();
+    const QSize size(160, qMax(1, int(std::lround(160.0 * m_state.height / qMax(1, m_state.width)))));
+    // The scene set up for the moment here (cheap: shared copies); the
+    // compose, the flattens and the transition run on the provider's
+    // worker, not on the GUI thread per slider step, and the PNG/base64
+    // round trip of a data URL is gone.
+    SequenceSet set;
+    qint64 frame = -1;
+    if (actual) {
+        set = scene();
+        TimelineState &state = set.sequences[set.root];
+        if (Clip *copy = state.find(id)) {
+            (head ? copy->transInType : copy->transOutType) = "nonAdditive";
+            if (alignment >= 0)
+                (head ? copy->transInSettings : copy->transOutSettings)["alignment"] = alignment;
+            const Clip *neighbor = head ? state.adjacentBefore(*copy) : state.adjacentAfter(*copy);
+            if (Clip *other = neighbor ? state.find(neighbor->id) : nullptr)
+                (head ? other->transOutType : other->transInType) = "nonAdditive";
+            const qint64 length = qMax<qint64>(1, head ? copy->transIn : copy->transOut);
+            const qint64 lead = neighbor ? ::transitionLead(*copy, head) : head ? 0 : length;
+            const qint64 start = head ? copy->start - lead : copy->end() - lead;
+            frame = start + qBound<qint64>(0, std::llround(at * (length - 1)), length - 1);
+        }
+    }
+    const QString sides = QStringLiteral("%1|%2|%3|%4|%5|%6|%7").arg(m_revision).arg(m_active).arg(id).arg(head).arg(frame).arg(size.width()).arg(alignment);
+    const QString token = QString::number(qHash(QStringLiteral("t|%1|%2|%3").arg(sides, type).arg(qRound(at * 1000))), 16);
+    QMutexLocker lock(&previewJobsMutex);
+    if (!previewJobs.contains(token)) {
+        previewJobs.insert(token, [set, frame, size, sides, type, settings, at] {
+            // The two sides kept per frame for the slider's next steps.
+            static QMutex sidesMutex;
+            static QHash<QString, std::pair<QImage, QImage>> kept;
+            QImage from, to;
+            if (frame >= 0) {
+                {
+                    QMutexLocker held(&sidesMutex);
+                    if (const auto it = kept.constFind(sides); it != kept.constEnd()) {
+                        from = it->first;
+                        to = it->second;
+                    }
+                }
+                if (from.isNull()) {
+                    static thread_local std::unique_ptr<Compositor> compositor;
+                    if (!compositor)
+                        compositor = std::make_unique<Compositor>(RenderOptions{false});
+                    const TimelineState *state = set.find(set.root);
+                    const FrameLayers layers = compositor->layers(set, frame, double(size.width()) / qMax(1, state ? state->width : 1));
+                    for (const Layer &layer : layers.layers)
+                        if (layer.kind == Layer::Transition && layer.from && layer.to) {
+                            from = Compositor::flatten(*layer.from, size);
+                            to = Compositor::flatten(*layer.to, size);
+                        }
+                    QMutexLocker held(&sidesMutex);
+                    if (kept.size() >= 64)
+                        kept.clear();
+                    kept.insert(sides, {from, to});
+                }
+            }
+            if (from.isNull() || to.isNull()) {
+                from = transitions::letterPicture("A", QColor(52, 96, 160), size);
+                to = transitions::letterPicture("B", QColor(170, 70, 60), size);
+            }
+            return transitions::preview(type, settings, at, from, to);
+        });
+        previewJobOrder.append(token);
+        while (previewJobOrder.size() > 48)
+            previewJobs.remove(previewJobOrder.takeFirst());
+    }
+    return QStringLiteral("image://fxpreview/clip/") + token;
+}
+
 QImage Timeline::builtInPreview(const QString &type, bool transition, double at, QSize size)
 {
     at = qBound(0.0, at, 1.0);
@@ -4544,12 +4629,6 @@ QImage Timeline::clipEffectPreview(SequenceSet set, const QString &type, bool tr
     return Compositor::flatten(compositor.layers(set, frame, double(size.width()) / qMax(1, state.width)), size);
 }
 
-namespace {
-// effectPreviewUrl's jobs, for the fxpreview provider's worker to render.
-QMutex previewJobsMutex;
-QHash<QString, std::function<QImage()>> previewJobs;
-QStringList previewJobOrder;
-}
 
 QString Timeline::effectPreviewUrl(const QString &type, bool transition, int clipId, qint64 frame, double at) const
 {
@@ -5185,17 +5264,29 @@ static bool effectsAutomated(const Track &t)
 
 QVariantList Timeline::trackValues(qint64 frame) const
 {
+    // The mixer asks on every playhead move: with nothing automated the
+    // values don't depend on the frame, so the list stands until the
+    // tracks change.
+    if (m_trackValues.valid && !m_trackValues.automated && m_trackValues.tracks.isSharedWith(m_state.tracks)
+        && m_trackValues.submixes.isSharedWith(m_state.submixes))
+        return m_trackValues.list;
     QVariantList list;
+    bool automated = false;
     for (int i = 0; i < m_state.tracks.size(); ++i) {
         const Track &t = m_state.tracks[i];
+        const bool moving = t.volumeAuto.animated() || t.panAuto.animated() || effectsAutomated(t);
+        automated |= moving;
         list.append(QVariantMap{{"index", i}, {"volume", t.volumeAt(double(frame))}, {"pan", t.panAt(double(frame))},
-                                {"automated", t.volumeAuto.animated() || t.panAuto.animated() || effectsAutomated(t)}});
+                                {"automated", moving}});
     }
     for (int i = 0; i < m_state.submixes.size(); ++i) {
         const Track &t = m_state.submixes[i];
+        const bool moving = t.volumeAuto.animated() || t.panAuto.animated() || effectsAutomated(t);
+        automated |= moving;
         list.append(QVariantMap{{"index", TimelineState::kSubmixBase + i}, {"volume", t.volumeAt(double(frame))},
-                                {"pan", t.panAt(double(frame))}, {"automated", t.volumeAuto.animated() || t.panAuto.animated() || effectsAutomated(t)}});
+                                {"pan", t.panAt(double(frame))}, {"automated", moving}});
     }
+    m_trackValues = {m_state.tracks, m_state.submixes, list, automated, true};
     return list;
 }
 
@@ -5257,29 +5348,12 @@ QVariantMap Timeline::editPointAt(qint64 frame, int track) const
         track = m_videoTarget;
     if (!m_state.validTrack(track))
         return {};
-    qint64 best = -1, bestDistance = LLONG_MAX;
-    for (const Clip &clip : m_state.clips) {
-        if (clip.track != track)
-            continue;
-        for (const qint64 point : {clip.start, clip.end()}) {
-            const qint64 d = std::abs(point - frame);
-            if (d < bestDistance) {
-                bestDistance = d;
-                best = point;
-            }
-        }
-    }
-    if (best < 0)
-        return {};
+    // The track's nearest cut through the span index (two passes over every
+    // clip per trim key before).
+    qint64 best = -1;
     int outgoing = 0, incoming = 0;
-    for (const Clip &clip : m_state.clips) {
-        if (clip.track != track)
-            continue;
-        if (clip.end() == best)
-            outgoing = clip.id;
-        if (clip.start == best)
-            incoming = clip.id;
-    }
+    if (!m_state.nearestTrackEdge(track, frame, &best, &outgoing, &incoming))
+        return {};
     return {{"frame", best}, {"outgoing", outgoing}, {"incoming", incoming}, {"track", track}};
 }
 
@@ -9395,55 +9469,61 @@ bool Timeline::removeColorAdjustment(int id, int index)
     });
 }
 
-int Timeline::addColorMask(int id, int adjustment, int kind, qint64 frame, double fx, double fy, const QVariantMap &box)
+bool Timeline::colorMaskCheck(int id, int adjustment, qint64 *frame)
 {
     const Clip *clip = m_state.find(id);
     if (!clip || adjustment < 0 || adjustment >= clip->effects.size() || clip->effects[adjustment].type != "colorMode")
-        return -1;
+        return false;
     if (refuseLevelOperation(id, adjustment, tr("masked")))
-        return -1;
-    const QVector<int> existing = effects::adjustmentMasks(clip->effects, adjustment);
-    if (existing.size() >= layerfx::kMaxAdjustMasks) {
+        return false;
+    if (effects::adjustmentMasks(clip->effects, adjustment).size() >= layerfx::kMaxAdjustMasks) {
         emit message(tr("An Adjustment takes up to %1 masks.").arg(layerfx::kMaxAdjustMasks));
-        return -1;
+        return false;
     }
-    frame = qBound(clip->start, frame, clip->end() - 1);
-    Effect mask = effects::make("colorMask");
-    QString name;
-    auto set = [&](const char *key, double value) { mask.params[key] = Param{value, {}}; };
+    *frame = qBound(clip->start, *frame, clip->end() - 1);
+    return true;
+}
+
+// The new mask of each kind, from a copy of the scene (any thread: the
+// object, HSL and luminance picks render the frame).
+bool Timeline::colorMaskFor(const SequenceSet &set, int id, int adjustment, int kind, qint64 frame, double fx, double fy,
+                            const QVariantMap &box, Effect &mask, QString &name, QString *problem)
+{
+    auto set_ = [&](const char *key, double value) { mask.params[key] = Param{value, {}}; };
+    mask = effects::make("colorMask");
     if (kind == 1 || kind == 2) {
         name = kind == 1 ? tr("Ellipse Mask") : tr("Rectangle Mask");
-        set("maskShape", kind);
+        set_("maskShape", kind);
         if (box.contains("w") && box.value("w").toDouble() > 0.01 && box.value("h").toDouble() > 0.01) {
-            set("maskX", (box.value("x").toDouble() + box.value("w").toDouble() / 2) * 100);
-            set("maskY", (box.value("y").toDouble() + box.value("h").toDouble() / 2) * 100);
-            set("maskWidth", box.value("w").toDouble() * 100);
-            set("maskHeight", box.value("h").toDouble() * 100);
+            set_("maskX", (box.value("x").toDouble() + box.value("w").toDouble() / 2) * 100);
+            set_("maskY", (box.value("y").toDouble() + box.value("h").toDouble() / 2) * 100);
+            set_("maskWidth", box.value("w").toDouble() * 100);
+            set_("maskHeight", box.value("h").toDouble() * 100);
         } else if (fx >= 0 && fy >= 0) {
-            set("maskX", fx * 100);
-            set("maskY", fy * 100);
+            set_("maskX", fx * 100);
+            set_("maskY", fy * 100);
         }
     } else if (kind == 4) {
         // Drawn next in the Program Monitor; until then it covers nothing.
         name = tr("Pen Mask");
-        set("maskShape", 0);
+        set_("maskShape", 0);
     } else if (kind == 5) {
         name = tr("Object Mask");
-        QVariantMap values = objectOutline(id, frame, fx, fy);
+        QVariantMap values = outlineIn(set, id, frame, fx, fy, problem);
         if (values.isEmpty())
-            return -1;
+            return false;
         mask.strings["maskPoints"] = values.take("maskPoints").toString();
         for (auto it = values.begin(); it != values.end(); ++it)
             mask.params[it.key()] = Param{it.value().toDouble(), {}};
     } else if (kind == 6 || kind == 7) {
         name = kind == 6 ? tr("HSL Mask") : tr("Luminance Mask");
-        set("maskKind", kind == 6 ? 1 : 2);
-        set("maskShape", 0);
+        set_("maskKind", kind == 6 ? 1 : 2);
+        set_("maskShape", 0);
         // The color the Adjustment sees there: the picture without this
         // Adjustment and the ones after it.
         QColor picked;
         if (fx >= 0 && fy >= 0 && fx <= 1 && fy <= 1) {
-            SequenceSet sampled = scene();
+            SequenceSet sampled = set;
             TimelineState &state = sampled.sequences[sampled.root];
             state.style.effects.clear();
             if (Clip *copy = state.find(id)) {
@@ -9462,21 +9542,30 @@ int Timeline::addColorMask(int id, int adjustment, int kind, qint64 frame, doubl
             const double hue = picked.isValid() && picked.hsvHueF() >= 0 ? picked.hsvHueF() * 360 : 25;
             const double sat = picked.isValid() ? picked.hsvSaturationF() * 100 : 40;
             const double lum = picked.isValid() ? (0.2126 * picked.redF() + 0.7152 * picked.greenF() + 0.0722 * picked.blueF()) * 100 : 50;
-            set("hueCenter", std::round(hue));
-            set("hueRange", 40);
-            set("satMin", std::round(std::clamp(sat * 0.4, 0.0, 100.0)));
-            set("satMax", 100);
-            set("lumMin", std::round(std::clamp(lum - 40, 0.0, 100.0)));
-            set("lumMax", std::round(std::clamp(lum + 40, 0.0, 100.0)));
+            set_("hueCenter", std::round(hue));
+            set_("hueRange", 40);
+            set_("satMin", std::round(std::clamp(sat * 0.4, 0.0, 100.0)));
+            set_("satMax", 100);
+            set_("lumMin", std::round(std::clamp(lum - 40, 0.0, 100.0)));
+            set_("lumMax", std::round(std::clamp(lum + 40, 0.0, 100.0)));
         } else {
             // The highlights when nothing was picked.
             const double lum = picked.isValid() ? (0.2126 * picked.redF() + 0.7152 * picked.greenF() + 0.0722 * picked.blueF()) * 100 : 80;
-            set("lumMin", std::round(std::clamp(lum - 15, 0.0, 100.0)));
-            set("lumMax", std::round(std::clamp(lum + 15, 0.0, 100.0)));
+            set_("lumMin", std::round(std::clamp(lum - 15, 0.0, 100.0)));
+            set_("lumMax", std::round(std::clamp(lum + 15, 0.0, 100.0)));
         }
     } else {
-        return -1;
+        return false;
     }
+    return true;
+}
+
+int Timeline::insertColorMask(int id, int adjustment, Effect mask, const QString &name)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || adjustment < 0 || adjustment >= clip->effects.size())
+        return -1;
+    const QVector<int> existing = effects::adjustmentMasks(clip->effects, adjustment);
     int count = 0;
     for (const Effect &e : clip->effects)
         count += e.type == "colorMask";
@@ -9489,6 +9578,40 @@ int Timeline::addColorMask(int id, int adjustment, int kind, qint64 frame, doubl
         target->effects.insert(at, mask);
     });
     return done ? at : -1;
+}
+
+int Timeline::addColorMask(int id, int adjustment, int kind, qint64 frame, double fx, double fy, const QVariantMap &box)
+{
+    if (!colorMaskCheck(id, adjustment, &frame))
+        return -1;
+    Effect mask;
+    QString name, problem;
+    if (!colorMaskFor(scene(), id, adjustment, kind, frame, fx, fy, box, mask, name, &problem)) {
+        if (!problem.isEmpty())
+            emit message(problem);
+        return -1;
+    }
+    return insertColorMask(id, adjustment, mask, name);
+}
+
+bool Timeline::addColorMaskLater(int id, int adjustment, int kind, qint64 frame, double fx, double fy, const QVariantMap &box)
+{
+    if (!colorMaskCheck(id, adjustment, &frame))
+        return false;
+    QPointer<Timeline> self(this);
+    QThreadPool::globalInstance()->start([self, set = scene(), id, adjustment, kind, frame, fx, fy, box] {
+        Effect mask;
+        QString name, problem;
+        const bool ok = colorMaskFor(set, id, adjustment, kind, frame, fx, fy, box, mask, name, &problem);
+        QMetaObject::invokeMethod(qApp, [self, ok, id, adjustment, kind, mask, name, problem] {
+            if (!self)
+                return;
+            if (!problem.isEmpty())
+                emit self->message(problem);
+            emit self->colorMaskAdded(id, kind, ok ? self->insertColorMask(id, adjustment, mask, name) : -1);
+        }, Qt::QueuedConnection);
+    });
+    return true;
 }
 
 QVariantMap Timeline::matchColor(int id, qint64 frame, const QString &referencePath, bool faces)
@@ -10830,51 +10953,62 @@ bool Timeline::closeGaps()
     return edit(tr("Close Gap"), [&](TimelineState &state) { state.closeGaps(from, to); });
 }
 
+const Timeline::GapCache &Timeline::gapCache() const
+{
+    // Worked out once per state of the clips (each Up/Down key repeat built
+    // and sorted every clip's span again).
+    if (!m_gapCache.valid || !m_gapCache.clips.isSharedWith(m_state.clips) || !m_gapCache.tracks.isSharedWith(m_state.tracks)) {
+        m_gapCache.gaps = m_state.gaps();
+        m_gapCache.trackStarts.clear();
+        QHash<int, QVector<const Clip *>> byTrack;
+        for (const Clip &clip : m_state.clips)
+            byTrack[clip.track].append(&clip);
+        for (auto it = byTrack.begin(); it != byTrack.end(); ++it) {
+            QVector<const Clip *> &list = it.value();
+            std::sort(list.begin(), list.end(), [](const Clip *a, const Clip *b) { return a->start < b->start; });
+            // Gap starts on the track: 0 when the first clip starts late, and
+            // every clip end that isn't followed straight away by another clip.
+            QVector<qint64> starts;
+            qint64 reached = 0;
+            for (const Clip *clip : std::as_const(list)) {
+                if (clip->start > reached)
+                    starts.append(reached);
+                reached = qMax(reached, clip->end());
+            }
+            m_gapCache.trackStarts.insert(it.key(), starts);
+        }
+        m_gapCache.clips = m_state.clips;
+        m_gapCache.tracks = m_state.tracks;
+        m_gapCache.valid = true;
+    }
+    return m_gapCache;
+}
+
 qint64 Timeline::nextGap(qint64 frame) const
 {
-    for (const auto &gap : m_state.gaps())
-        if (gap.first > frame)
-            return gap.first;
-    return frame;
+    const auto &holes = gapCache().gaps;
+    const auto it = std::upper_bound(holes.begin(), holes.end(), frame, [](qint64 f, const auto &g) { return f < g.first; });
+    return it == holes.end() ? frame : it->first;
 }
 
 qint64 Timeline::previousGap(qint64 frame) const
 {
-    const auto holes = m_state.gaps();
-    for (auto it = holes.crbegin(); it != holes.crend(); ++it)
-        if (it->first < frame)
-            return it->first;
-    return frame;
+    const auto &holes = gapCache().gaps;
+    auto it = std::lower_bound(holes.begin(), holes.end(), frame, [](const auto &g, qint64 f) { return g.first < f; });
+    return it == holes.begin() ? frame : (it - 1)->first;
 }
 
 qint64 Timeline::gapOnTrack(int track, qint64 frame, bool forward) const
 {
     if (!m_state.validTrack(track))
         return frame;
-    // Gap starts on this track: 0 when the first clip starts late, and
-    // every clip end that isn't followed straight away by another clip.
-    QVector<const Clip *> list;
-    for (const Clip &clip : m_state.clips)
-        if (clip.track == track)
-            list.append(&clip);
-    std::sort(list.begin(), list.end(), [](const Clip *a, const Clip *b) { return a->start < b->start; });
-    QVector<qint64> starts;
-    qint64 reached = 0;
-    for (const Clip *clip : list) {
-        if (clip->start > reached)
-            starts.append(reached);
-        reached = qMax(reached, clip->end());
-    }
+    const QVector<qint64> starts = gapCache().trackStarts.value(track);
     if (forward) {
-        for (const qint64 at : starts)
-            if (at > frame)
-                return at;
-    } else {
-        for (auto it = starts.crbegin(); it != starts.crend(); ++it)
-            if (*it < frame)
-                return *it;
+        const auto it = std::upper_bound(starts.begin(), starts.end(), frame);
+        return it == starts.end() ? frame : *it;
     }
-    return frame;
+    const auto it = std::lower_bound(starts.begin(), starts.end(), frame);
+    return it == starts.begin() ? frame : *(it - 1);
 }
 
 bool Timeline::selectAtPlayhead(qint64 frame)
@@ -11339,10 +11473,15 @@ QStringList Timeline::clipPartTexts(int id, qint64 frame) const
 
 qint64 Timeline::snap(qint64 frame, qint64 threshold, const QVariantList &exclude, qint64 playhead) const
 {
-    QSet<int> ids;
-    for (const QVariant &id : exclude)
-        ids.insert(id.toInt());
-    return m_state.snap(frame, threshold, ids, playhead);
+    // A drag asks with the same exclude list on every mouse move: made into
+    // a set once.
+    if (exclude != m_snapExcludeList) {
+        m_snapExcludeList = exclude;
+        m_snapExclude.clear();
+        for (const QVariant &id : exclude)
+            m_snapExclude.insert(id.toInt());
+    }
+    return m_state.snap(frame, threshold, m_snapExclude, playhead);
 }
 
 qint64 Timeline::nextMarker(qint64 frame) const
@@ -11480,11 +11619,22 @@ int Timeline::trackAtRow(int row) const
 
 int Timeline::topVideoClipAt(qint64 frame) const
 {
-    const Clip *best = nullptr;
-    for (const Clip &clip : m_state.clips)
-        if (clip.video && clip.enabled && clip.start <= frame && clip.end() > frame && (!best || clip.track > best->track))
-            best = &clip;
-    return best ? best->id : 0;
+    // Down from the highest track through the span index (a scan of every
+    // clip per pointer move over the monitor before); a disabled clip there
+    // falls back to that track's own clips.
+    for (int track = int(m_state.tracks.size()) - 1; track >= 0; --track) {
+        if (!m_state.tracks[track].video)
+            continue;
+        const Clip *clip = m_state.clipAt(track, frame);
+        if (!clip)
+            continue;
+        if (clip->enabled)
+            return clip->id;
+        for (const Clip &other : m_state.clips)
+            if (other.track == track && other.enabled && other.start <= frame && other.end() > frame)
+                return other.id;
+    }
+    return 0;
 }
 
 int Timeline::clipAt(int track, qint64 frame) const

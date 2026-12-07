@@ -797,39 +797,74 @@ bool Production::breakReference(int localId)
 
 void Production::updateReferences()
 {
-    if (!active() || m_references.isEmpty())
+    if (!active() || m_references.isEmpty() || m_referencesBusy)
         return;
-    QVector<SequenceEntry> library = m_timeline->library();
-    bool changedAny = false;
-    for (auto it = m_references.begin(); it != m_references.end(); ++it) {
+    // The stats, the reads and parses of referenced projects that changed,
+    // and the probes of their media, on a worker (each 5 s poll could read
+    // and parse a whole project on the GUI thread); applied here after.
+    struct Ref { QString key, path; int sourceId; };
+    QVector<Ref> refs;
+    for (auto it = m_references.cbegin(); it != m_references.cend(); ++it) {
         const QJsonObject ref = it.value().toObject();
-        const QString path = QDir(m_folder).filePath(ref.value("project").toString());
-        const QFileInfo info(path);
-        if (!info.exists() || m_seen.value(path) == info.lastModified())
-            continue;
-        const QJsonObject source = readJson(path);
-        for (const QJsonValue v : source.value("sequences").toArray()) {
-            const QJsonObject o = v.toObject();
-            if (o.value("id").toInt() != ref.value("id").toInt())
+        refs.append({it.key(), QDir(m_folder).filePath(ref.value("project").toString()), ref.value("id").toInt()});
+    }
+    struct Found { QString key, path; QDateTime modified; bool parsed = false; TimelineState state; };
+    m_referencesBusy = true;
+    QPointer<Production> self(this);
+    ioPool()->start([self, refs, seen = m_seen] {
+        QVector<Found> found;
+        QHash<QString, MediaInfo> probes;
+        for (const Ref &ref : refs) {
+            const QFileInfo info(ref.path);
+            if (!info.exists() || seen.value(ref.path) == info.lastModified())
                 continue;
-            QString error;
-            const TimelineState state = TimelineState::fromJson(o.value("sequence").toObject(), &error);
-            if (!error.isEmpty())
+            Found f{ref.key, ref.path, info.lastModified()};
+            for (const QJsonValue v : readJson(ref.path).value("sequences").toArray()) {
+                const QJsonObject o = v.toObject();
+                if (o.value("id").toInt() != ref.sourceId)
+                    continue;
+                QString error;
+                f.state = TimelineState::fromJson(o.value("sequence").toObject(), &error);
+                f.parsed = error.isEmpty();
+                if (f.parsed)
+                    for (const Clip &clip : std::as_const(f.state.clips))
+                        if (clip.kind == "media" && !clip.path.isEmpty() && !probes.contains(clip.path))
+                            probes.insert(clip.path, MediaInfo::probe(clip.path));
                 break;
-            for (SequenceEntry &entry : library)
-                if (entry.id == it.key().toInt() && !(entry.state == state)) {
-                    entry.state = state;
-                    changedAny = true;
-                    for (const Clip &clip : state.clips)
-                        if (clip.kind == "media" && !clip.path.isEmpty() && !m_pool->info(clip.path))
-                            m_pool->addNow(clip.path); // the pool's index, not a copy of its list per clip
-                }
+            }
+            found.append(f);
         }
-        m_seen.insert(path, info.lastModified());
-    }
-    if (changedAny) {
-        m_timeline->applyLibrary(library, m_timeline->activeSequence());
-        m_project->markChanged();
-        emit message(tr("Updated referenced sequences from their projects."));
-    }
+        QMetaObject::invokeMethod(qApp, [self, found, probes] {
+            if (!self)
+                return;
+            self->m_referencesBusy = false;
+            if (!self->active())
+                return;
+            QVector<SequenceEntry> library;
+            bool copied = false, changedAny = false;
+            for (const Found &f : found) {
+                self->m_seen.insert(f.path, f.modified);
+                if (!f.parsed || !self->m_references.contains(f.key))
+                    continue;
+                if (!copied) {
+                    library = self->m_timeline->library(); // only once something changed
+                    copied = true;
+                }
+                for (SequenceEntry &entry : library)
+                    if (entry.id == f.key.toInt() && !(entry.state == f.state)) {
+                        entry.state = f.state;
+                        changedAny = true;
+                        for (const Clip &clip : std::as_const(f.state.clips))
+                            if (clip.kind == "media" && !clip.path.isEmpty() && !self->m_pool->info(clip.path))
+                                self->m_pool->addProbed(probes.value(clip.path), 0);
+                    }
+            }
+            if (changedAny) {
+                self->m_timeline->applyLibrary(library, self->m_timeline->activeSequence());
+                self->m_project->markChanged();
+                emit self->message(tr("Updated referenced sequences from their projects."));
+                emit self->referencesUpdated();
+            }
+        }, Qt::QueuedConnection);
+    });
 }

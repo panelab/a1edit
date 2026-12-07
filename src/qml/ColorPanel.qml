@@ -435,6 +435,16 @@ Rectangle {
                 fy = p.y
             }
         }
+        // The object, HSL and luminance picks render the frame: on a worker,
+        // and the mask is picked when it lands (onColorMaskAdded).
+        if (kind >= 5) {
+            pendingMask = { id: targetId, kind: kind, select: scope === "clip" }
+            if (!timeline.addColorMaskLater(targetId, index, kind, program.position, fx, fy, layerBox)) {
+                pendingMask = null
+                return false
+            }
+            return true
+        }
         const at = timeline.addColorMask(targetId, index, kind, program.position, fx, fy, layerBox)
         if (at < 0)
             return false
@@ -447,6 +457,21 @@ Rectangle {
             Ui.maskDrawClip = targetId
         }
         return true
+    }
+    property var pendingMask: null
+    Connections {
+        target: timeline
+        function onColorMaskAdded(id, kind, at) {
+            const pending = panel.pendingMask
+            if (!pending || pending.id !== id || pending.kind !== kind)
+                return
+            panel.pendingMask = null
+            if (at < 0)
+                return
+            if (pending.select)
+                timeline.selectIds([id])
+            Ui.pickMask(id, at)
+        }
     }
     // A Pen mask given up on before its path closed goes away again.
     Connections {
