@@ -3347,6 +3347,36 @@ void Compositor::readClipAudio(const SequenceSet &set, int sequenceId, const Tim
     Q_UNUSED(state)
 }
 
+const Compositor::MixPlan &Compositor::mixPlan(const TimelineState &state, int sequenceId)
+{
+    MixPlan &plan = m_mixPlans[sequenceId];
+    if (plan.rate == m_rate && plan.clips.isSharedWith(state.clips) && plan.tracks.isSharedWith(state.tracks))
+        return plan;
+    plan.clips = state.clips;
+    plan.tracks = state.tracks;
+    plan.rate = m_rate;
+    plan.entries.clear();
+    const double samplesPerFrame = double(m_rate) * state.fpsDen / state.fpsNum;
+    for (int i = 0; i < state.clips.size(); ++i) {
+        const Clip &clip = state.clips[i];
+        if (!state.validTrack(clip.track) || state.tracks[clip.track].video)
+            continue;
+        const ClipSpan span = clipSpan(state, clip);
+        qint64 from = toSamples(state, span.from), to = toSamples(state, span.to);
+        if (clip.headSec >= 0 || clip.tailSec >= 0) {
+            const auto [head, tail] = clip.audioEdges(state.fps());
+            if (span.from == clip.start && head > double(clip.start))
+                from = std::llround(head * samplesPerFrame);
+            if (span.to == clip.end() && tail < double(clip.end()))
+                to = std::llround(tail * samplesPerFrame);
+        }
+        plan.entries.append({i, from, to, AudioFx::latency(clip.effects, clip.sourceAt(span.from), m_rate)});
+    }
+    if (m_mixPlans.size() > 32)
+        m_mixPlans.removeIf([sequenceId](const auto &it) { return it.key() != sequenceId; });
+    return m_mixPlans[sequenceId];
+}
+
 void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample, int frames, float *out,
                      QVector<float> *trackPeaks, int depth, int outChannels)
 {
@@ -3381,7 +3411,15 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
             if (!state->tracks[t].video)
                 trackShift[size_t(t)] = state->tracks[t].frozen.isEmpty() ? AudioFx::latency(state->tracks[t].effects, startSample / samplesPerFrame, m_rate) : 0;
 
-    for (const Clip &stored : state->clips) {
+    // Only clips whose sound can reach this chunk: past its end a reverb
+    // rings 15 s at most, and its effects read at most a second beyond the
+    // delay they had at its start (plus a track's compensation).
+    const qint64 maxShift = trackShift.empty() ? 0 : *std::max_element(trackShift.begin(), trackShift.end());
+    const MixPlan &plan = mixPlan(*state, sequenceId);
+    for (const MixPlan::Entry &entry : plan.entries) {
+        if (entry.to + qint64(15) * m_rate + maxShift < startSample || entry.from - entry.latency - m_rate - maxShift > endSample)
+            continue;
+        const Clip &stored = state->clips[entry.index];
         const Track &track = state->tracks[stored.track];
         if (track.video || track.muted || (anySolo && !track.solo) || !stored.enabled || !track.frozen.isEmpty())
             continue;
