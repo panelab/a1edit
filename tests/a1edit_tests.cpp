@@ -24436,6 +24436,94 @@ private slots:
         QCOMPARE(playing.layers(state, 10, 1.0).layers.first().motionSamples.size(), 16);
     }
 
+    // The software stylize / layer-effect / motion-blur paths reuse their
+    // buffers between ops, passes and frames: the second frame through the
+    // same chain must come out the same as the first (and the input left
+    // alone). A1EDIT_BENCH=1 prints 1080p timings and digests.
+    void softwareFxPathsReuseBuffersAndStayTheSame()
+    {
+        const bool bench = qEnvironmentVariableIsSet("A1EDIT_BENCH");
+        const QSize size = bench ? QSize(1920, 1080) : QSize(320, 180);
+        QImage in(size, QImage::Format_RGBA8888_Premultiplied);
+        for (int y = 0; y < in.height(); ++y)
+            for (int x = 0; x < in.width(); ++x)
+                in.setPixel(x, y, qRgba(x * 255 / (size.width() - 1), y * 255 / (size.height() - 1), (x ^ y) & 255, 255));
+        const QImage pristine = in.copy();
+        auto digest = [](const QImage &image) {
+            return qHashBits(image.constBits(), size_t(image.sizeInBytes()));
+        };
+        auto timed = [&](const char *what, auto &&run) {
+            QImage first, last;
+            qint64 best = std::numeric_limits<qint64>::max();
+            for (int i = 0; i < (bench ? 12 : 3); ++i) {
+                QElapsedTimer timer;
+                timer.start();
+                const QImage out = run();
+                best = std::min(best, timer.nsecsElapsed());
+                if (i == 0)
+                    first = out;
+                last = out;
+            }
+            QCOMPARE(last, first);
+            QCOMPARE(in, pristine);
+            if (bench)
+                qInfo("%s: %.2f ms, digest %zx", what, best / 1e6, size_t(digest(first)));
+        };
+        // Stylize: three ops in a row, the last masked to the right half.
+        QVector<StyleOp> ops(3);
+        ops[0].kind = StyleOp::Mosaic;
+        ops[0].p[0] = 40;
+        ops[0].p[1] = 30;
+        ops[1].kind = StyleOp::FindEdges;
+        ops[2].kind = StyleOp::Emboss;
+        ops[2].p[0] = 45;
+        ops[2].p[1] = 2;
+        ops[2].p[2] = 100;
+        ops[2].mask.shape = 2;
+        ops[2].mask.rect = QRectF(0.5, 0, 0.5, 1);
+        ops[2].mask.layerSize = QSizeF(size);
+        timed("stylize x3", [&] {
+            QImage out = in;
+            stylize::apply(out, ops);
+            return out;
+        });
+        // Cheap per-pixel ops, where the per-op buffer is most of the cost.
+        QVector<StyleOp> cheap(3);
+        for (StyleOp &op : cheap) {
+            op.kind = StyleOp::Arithmetic;
+            op.p[0] = 1;
+            op.p[1] = op.p[2] = op.p[3] = 0.1f;
+        }
+        timed("stylize arithmetic x3", [&] {
+            QImage out = in;
+            stylize::apply(out, cheap);
+            return out;
+        });
+        // Layer effects: glow (a blur pass, then a pass reading the original).
+        Effect glow = effects::make("glow");
+        glow.params["radius"] = Param{20, {}};
+        glow.params["intensity"] = Param{1.5, {}};
+        layerfx::Context context;
+        context.frame = QSizeF(size);
+        QVector<layerfx::Pass> passes;
+        layerfx::add(passes, glow, context);
+        QVERIFY(passes.size() >= 2);
+        timed("layerfx glow", [&] {
+            QImage out = in;
+            layerfx::apply(out, passes);
+            return out;
+        });
+        // Motion blur on the software path.
+        int id = 0;
+        TimelineState state = motionBlurScene(&id);
+        state.setFormat(size.width(), size.height(), 10, 1);
+        state.find(id)->item.insert(motionblur::switchKey(), true);
+        Compositor compositor(RenderOptions{false});
+        const FrameLayers layers = compositor.layers(state, 10, 1.0);
+        QVERIFY(!layers.layers.first().motionSamples.isEmpty());
+        timed("motion blur", [&] { return Compositor::flatten(layers, size); });
+    }
+
     void motionBlurOnTheGpuMatchesTheSoftwarePath()
     {
         int id = 0;
