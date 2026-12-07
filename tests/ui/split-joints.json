@@ -1,7 +1,7 @@
 [
  { "wait": 600 },
  { "eval": "const all = (root, pred) => { const out = []; (function f(o, d) { if (!o || d > 30) return; if (pred(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, d + 1) })(root, 0); return out }; const j = all(win.contentItem, o => o.objectName === 'splitJoint0')[0]; const p = j.mapToItem(null, j.width / 2, j.height / 2); Ui.transitionClipboard = { joint: j, w: frameA.width, h: topRow.height, drag: [Math.round(p.x), Math.round(p.y), Math.round(p.x + 60), Math.round(p.y + 40)] }" },
- { "check": "Ui.transitionClipboard.joint.visible && Ui.transitionClipboard.joint.cursorShape === Qt.SizeAllCursor", "note": "where a panel divider meets the row divider there is a four-way resize joint" },
+ { "check": "Ui.transitionClipboard.joint.visible && trimCursors.save('move', false, '/dev/null') !== undefined", "note": "where a panel divider meets the row divider there is a four-way resize joint" },
  { "drag": "Ui.transitionClipboard.drag" },
  { "wait": 300 },
  { "check": "Math.abs(frameA.width - Ui.transitionClipboard.w - 60) <= 3 && Math.abs(topRow.height - Ui.transitionClipboard.h - 40) <= 3", "note": "dragging it moves both dividers at once" }

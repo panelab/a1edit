@@ -3575,7 +3575,9 @@ ApplicationWindow {
                         height: 14
                         hoverEnabled: true
                         preventStealing: true
+                        // The app's own four-way arrows (Qt's is a coarse bitmap on macOS).
                         cursorShape: Qt.SizeAllCursor
+                        Component.onCompleted: if (typeof trimCursors !== "undefined") trimCursors.apply(joint, "move", false)
                         property point pressAt
                         property real startWidth: 0
                         property real startHeight: 0
