@@ -42,6 +42,44 @@ Item {
     property bool punchArmed: false // waiting for playback's clock to start the file
     property bool punchDone: false
 
+    // Line by line, as a narrator reads a script: one key starts recording
+    // and, while it records, ends the line and goes straight on into the
+    // next (each line its own clip, end to end); one throws the current
+    // line away and records it again from its start; one stops.
+    // Lines recorded since recording began this way, for the status.
+    property int lines: 0
+    // The armed track (its R lit), else the targeted audio track.
+    function lineTrack() {
+        return voiceOver.armedTrack >= 0 ? voiceOver.armedTrack : timeline.audioTarget
+    }
+    function recordLine() {
+        if (voiceOver.recording && !punching) {
+            if (voiceOver.nextTake(Math.round(program.position)))
+                lines += 1
+            return true
+        }
+        if (busy)
+            return false
+        const track = lineTrack()
+        if (track < 0)
+            return false
+        lines = 0
+        start(track)
+        return true
+    }
+    function redoLine() {
+        if (!voiceOver.recording || punching)
+            return false
+        const at = voiceOver.fileFrame
+        program.seek(at)
+        return voiceOver.redoTake(at)
+    }
+    function stopLines() {
+        if (!busy && !postrolling)
+            return false
+        stop()
+        return true
+    }
     function toggle(track) {
         if (busy)
             stop()

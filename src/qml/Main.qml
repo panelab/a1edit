@@ -1556,6 +1556,14 @@ ApplicationWindow {
             { id: "graphics.newTitle", label: qsTr("New Layer > Text"), category: qsTr("Graphics and Titles"), keys: ["Ctrl+T"],
               run: () => { if (timeline.addTitle(program.position, qsTr("Title"), Ui.stillFrames())) Ui.effectControlsRequested() } },
             // Playback
+            // Voice-over, line by line (VoiceOverRecorder.qml).
+            { id: "voiceOver.recordLine", label: qsTr("Record Voice-Over / Next Line"), category: qsTr("Playback"), keys: ["Alt+R"], run: () => {
+                  if (!voiceOverRecorder.recordLine() && voiceOverRecorder.lineTrack() < 0)
+                      toast.show(qsTr("Arm or target an audio track to record a voice-over")) } },
+            { id: "voiceOver.redoLine", label: qsTr("Redo Voice-Over Line"), category: qsTr("Playback"), keys: ["Alt+Shift+R"],
+              run: () => voiceOverRecorder.redoLine() },
+            { id: "voiceOver.stop", label: qsTr("Stop Voice-Over Recording"), category: qsTr("Playback"), keys: ["Alt+Escape"],
+              run: () => voiceOverRecorder.stopLines() },
             { id: "play.toggle", label: qsTr("Play-Stop Toggle"), category: qsTr("Playback"), keys: ["Space"], run: () => {
                   // Color Monitor's Clip mode: play the current clip in a loop.
                   if (Ui.colorClipRange && Ui.player() === program && !program.playing) { win.playClipLoop(); return }
@@ -2319,7 +2327,7 @@ ApplicationWindow {
     // What is running in the background, for the status bar or, without
     // one, beside the buttons.
     readonly property string busyText: exporter.running ? qsTr("Exporting %1%").arg(Math.round(exporter.progress * 100))
-        : voiceOver.recording ? qsTr("● Recording voice-over")
+        : voiceOver.recording ? (voiceOverRecorder.lines > 0 ? qsTr("● Recording voice-over, line %1").arg(voiceOverRecorder.lines + 1) : qsTr("● Recording voice-over"))
         : previews.busy ? qsTr("Rendering previews %1%").arg(Math.round(previews.progress * 100))
         : proxies.busy ? qsTr("Building proxies %1%").arg(Math.round(proxies.progress * 100))
         : mediaPool.pending > 0 ? qsTr("Importing…") : ""
@@ -3577,7 +3585,7 @@ ApplicationWindow {
                         preventStealing: true
                         // The app's own four-way arrows (Qt's is a coarse bitmap on macOS).
                         cursorShape: Qt.SizeAllCursor
-                        Component.onCompleted: if (typeof trimCursors !== "undefined") trimCursors.apply(joint, "move", false)
+                        MoveCursor {}
                         property point pressAt
                         property real startWidth: 0
                         property real startHeight: 0

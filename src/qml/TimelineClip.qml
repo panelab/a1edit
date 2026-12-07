@@ -1264,6 +1264,14 @@ Item {
                     }
                     ctx.lineTo(width, (1 - k[k.length - 1].y) * height)
                 }
+                // A soft dark edge under the line, so it reads over a bright
+                // waveform as it does over the clip's colour.
+                ctx.lineJoin = "round"
+                ctx.lineWidth = 3
+                ctx.strokeStyle = "rgba(0, 0, 0, 0.28)"
+                ctx.stroke()
+                ctx.lineWidth = 1.25
+                ctx.strokeStyle = clipItem.isVideo ? Style.rubberBandVideo : Style.rubberBandAudioLine
                 ctx.stroke()
             }
             }
@@ -1417,6 +1425,7 @@ Item {
                         anchors.fill: parent
                         anchors.margins: -3
                         cursorShape: Qt.SizeAllCursor
+                        MoveCursor {}
                         preventStealing: true
                         property real keyFrame
                         onPressed: {
@@ -1463,13 +1472,13 @@ Item {
                 Icon {
                     anchors.centerIn: parent
                     name: dot.shape + "Edge"
-                    size: dotHover.hovered || dotMouse.pressed ? 15 : 14
+                    size: dotHover.hovered || dotMouse.pressed ? 13 : 11
                     color: "#161616"
                 }
                 Icon {
                     anchors.centerIn: parent
                     name: dot.shape
-                    size: dotHover.hovered || dotMouse.pressed ? 15 : 14
+                    size: dotHover.hovered || dotMouse.pressed ? 13 : 11
                     color: dotMouse.pressed || dot.picked ? Style.accent : dotHover.hovered ? "#ffffff" : Style.gray(0.9)
                 }
                 HoverHandler { id: dotHover }
@@ -1478,6 +1487,7 @@ Item {
                     anchors.fill: parent
                     anchors.margins: -3
                     cursorShape: Qt.SizeAllCursor
+                    MoveCursor {}
                     preventStealing: true
                     property real fromFrame
                     property point press

@@ -2343,6 +2343,7 @@ Item {
                                     to: parent.p ? parent.p.max : 1
                                     value: parent.p ? parent.p.value : 0
                                     centered: from < 0 && to > 0
+                                    resetValue: parent.p && parent.p.defaultValue !== undefined ? parent.p.defaultValue : NaN
                                     enabled: !propertyRow.locked
                                     onMoved: timeline.setParam(propertyRow.clipId, propertyRow.effectIndex, parent.p.key, value, program.position)
                                 }
@@ -2737,6 +2738,7 @@ Item {
                     readonly property var p: propertyRow.params[index]
                     readonly property real offset: propertyRow.row.offset ? propertyRow.row.offset[index] : 0
                     value: p ? p.value + offset : 0
+                    resetValue: p && p.defaultValue !== undefined && !propertyRow.animated ? p.defaultValue + offset : NaN
                     from: p ? p.min + offset : 0
                     to: p ? p.max + offset : 0
                     step: p ? p.step : 1

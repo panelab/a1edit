@@ -529,6 +529,7 @@ bool VoiceOver::begin(int track, qint64 frame, const QString &folder)
     }
     m_track = track;
     m_frame = frame;
+    m_folder = folder;
     m_path = takePath(folder, m_takeName);
     // Recording begins once the input is open, which can wait for the
     // system to grant the microphone the first time.
@@ -545,29 +546,13 @@ bool VoiceOver::begin(int track, qint64 frame, const QString &folder)
             updateMeter();
             return;
         }
-        auto file = std::make_unique<QFile>(m_path);
-        if (!file->open(QIODevice::WriteOnly)) {
+        if (!openTake()) {
             m_recording = false;
-            emit message(tr("Recording failed: couldn't write %1 (%2).").arg(m_path, file->errorString()));
             m_path.clear();
             emit recordingChanged();
             updateMeter();
             return;
         }
-        file->write(wavHeader(m_outFormat, 0));
-        m_file = std::move(file);
-        m_dataBytes = 0;
-        m_live.clear();
-        m_liveSent = 0;
-        m_bucketPeak = 0;
-        m_bucketFill = 0;
-        m_livePushed.invalidate();
-        // Peaks exist from the start, so nothing tries to read the
-        // half-written file for them.
-        WaveformStore::instance()->setLive(m_path, {});
-        // Whole samples of the latency, dropped as they come in.
-        m_skipBytes = m_outFormat.bytesForDuration(qint64(m_latencyMs) * 1000) / qMax(1, m_outFormat.bytesPerFrame())
-                      * m_outFormat.bytesPerFrame();
         // Unless the input is muted while recording, it plays through.
         if (m_monitor) {
             // At the output's own rate too (the same converter is on that
@@ -618,6 +603,79 @@ void VoiceOver::finishFile()
     WaveformStore::instance()->forget(m_path);
     m_live.clear();
     m_liveSent = 0;
+}
+
+bool VoiceOver::openTake()
+{
+    auto file = std::make_unique<QFile>(m_path);
+    if (!file->open(QIODevice::WriteOnly)) {
+        emit message(tr("Recording failed: couldn't write %1 (%2).").arg(m_path, file->errorString()));
+        return false;
+    }
+    file->write(wavHeader(m_outFormat, 0));
+    m_file = std::move(file);
+    m_dataBytes = 0;
+    m_live.clear();
+    m_liveSent = 0;
+    m_bucketPeak = 0;
+    m_bucketFill = 0;
+    m_livePushed.invalidate();
+    // Peaks exist from the start, so nothing tries to read the
+    // half-written file for them.
+    WaveformStore::instance()->setLive(m_path, {});
+    // Whole samples of the latency, dropped as they come in.
+    m_skipBytes = m_outFormat.bytesForDuration(qint64(m_latencyMs) * 1000) / qMax(1, m_outFormat.bytesPerFrame())
+                  * m_outFormat.bytesPerFrame();
+    return true;
+}
+
+bool VoiceOver::nextTake(qint64 frame)
+{
+    if (!m_recording || !m_file || m_punchIn >= 0)
+        return false;
+    fakeTick();
+    finishFile();
+    const QString done = m_path;
+    const qint64 doneFrame = m_frame;
+    const bool kept = QFileInfo(done).size() > 44;
+    if (!kept)
+        QFile::remove(done);
+    m_frame = frame;
+    m_path = takePath(m_folder, m_takeName);
+    const bool ok = openTake();
+    if (!ok) {
+        m_recording = false;
+        m_path.clear();
+        updateMeter();
+    }
+    emit recordingChanged();
+    if (kept)
+        emit recorded(done, m_track, doneFrame);
+    return ok;
+}
+
+bool VoiceOver::redoTake(qint64 frame)
+{
+    if (!m_recording || !m_file || m_punchIn >= 0)
+        return false;
+    fakeTick();
+    if (m_sourceDevice)
+        m_sourceDevice->readAll(); // what's buffered is the discarded take's
+    m_file->close();
+    m_file.reset();
+    WaveformStore::instance()->forget(m_path);
+    QFile::remove(m_path);
+    m_frame = frame;
+    // The same name again: the discarded take never was.
+    m_path = takePath(m_folder, m_takeName);
+    const bool ok = openTake();
+    if (!ok) {
+        m_recording = false;
+        m_path.clear();
+        updateMeter();
+    }
+    emit recordingChanged();
+    return ok;
 }
 
 void VoiceOver::stop()

@@ -1845,6 +1845,7 @@ Window {
                                 visible: modelData.choices.length === 0 && (modelData.animatable || modelData.max - modelData.min > 1)
                                 Layout.preferredWidth: 64
                                 value: modelData.value
+                                resetValue: modelData.defaultValue !== undefined ? modelData.defaultValue : NaN
                                 from: modelData.min; to: modelData.max
                                 decimals: modelData.decimals; step: modelData.step; suffix: modelData.suffix
                                 onEdited: (v) => editor.set(modelData.key, v)
