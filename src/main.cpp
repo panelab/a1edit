@@ -915,6 +915,8 @@ int main(int argc, char *argv[])
     // ffmpeg's encoder list and the ProRes engine test, asked once in the
     // background now rather than blocking the first GUI caller.
     processPool()->start([] { ff::warmCapabilities(); });
+    // Preview folders left by instances that crashed (each has its own).
+    ioPool()->start([] { Exporter::sweepStalePreviewFolders(); });
     engine.addImageProvider("templthumb", new TemplateThumbProvider);
     engine.addImageProvider("stylethumb", new StyleThumbProvider);
     engine.addImageProvider("imageedit", new imageedit::PreviewProvider);
@@ -1201,5 +1203,6 @@ int main(int argc, char *argv[])
     reframe::onAnalyzed({});
     // A quit in the first second finds Qt Multimedia still loading.
     mediaWarmup.waitForFinished();
+    Exporter::removePreviewFolder();
     return code;
 }

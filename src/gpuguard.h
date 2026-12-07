@@ -27,6 +27,9 @@ namespace gpuguard {
 enum class Mode { Auto, Off, On };
 Mode mode();
 
+// Whether process `pid` is still running (someone else's counts).
+bool isProcessAlive(qint64 pid);
+
 // Whether a QRhi device named `deviceName` is a software rasterizer:
 // Microsoft's WARP ("Basic Render Driver"), Mesa's llvmpipe, softpipe and
 // lavapipe, or SwiftShader. `cpuType` is QRhiDriverInfo's CpuDevice.

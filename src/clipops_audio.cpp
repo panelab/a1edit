@@ -6,6 +6,7 @@
 
 #include "audiodecoder.h"
 #include "audiofx.h"
+#include "exporter.h"
 #include "audiodsp.h"
 #include "audioprocess.h"
 #include "compositor.h"
@@ -538,7 +539,7 @@ bool ClipOps::previewAudioLater(int id, const QString &op, const QVariantMap &o,
     c->duration = length;
     // Fades and Truncate Silence work on the whole clip; the window shows
     // its start, which is what they change first.
-    const QString folder = QDir(QDir::tempPath()).filePath(QStringLiteral("a1edit-preview-%1").arg(QCoreApplication::applicationPid()));
+    const QString folder = Exporter::previewFolder() + QStringLiteral("/audio"); // the stills share the parent
     QDir(folder).removeRecursively();
     m_previewing = true;
     auto *watcher = new QFutureWatcher<QString>(this);

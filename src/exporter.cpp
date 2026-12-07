@@ -3759,7 +3759,7 @@ void Exporter::renderPreview(qint64 frame, const QVariantMap &map)
     const RenderOptions options = m_options;
     QPointer<Exporter> self(this);
     QThreadPool::globalInstance()->start([self, scene, frame, s, serial, options] {
-        const QString folder = QDir::tempPath() + QStringLiteral("/a1edit-preview-%1").arg(QCoreApplication::applicationPid());
+        const QString folder = previewFolder();
         QDir().mkpath(folder);
         const QString name = QString("preview-%1").arg(serial);
         // Every older preview folder, not just serial - 4 (a serial that
@@ -3777,6 +3777,28 @@ void Exporter::renderPreview(qint64 frame, const QVariantMap &map)
                 emit self->previewReady(QUrl::fromLocalFile(file).toString());
         }, Qt::QueuedConnection);
     });
+}
+
+QString Exporter::previewFolder()
+{
+    return QDir(QDir::tempPath()).filePath(QStringLiteral("a1edit-preview-%1").arg(QCoreApplication::applicationPid()));
+}
+
+void Exporter::removePreviewFolder()
+{
+    QDir(previewFolder()).removeRecursively();
+}
+
+void Exporter::sweepStalePreviewFolders()
+{
+    const QDir temp(QDir::tempPath());
+    for (const QString &name : temp.entryList({"a1edit-preview*"}, QDir::Dirs | QDir::NoDotAndDotDot)) {
+        // "a1edit-preview" alone: the folder every instance once shared.
+        bool ok = false;
+        const qint64 pid = name.mid(int(qstrlen("a1edit-preview-"))).toLongLong(&ok);
+        if (name == "a1edit-preview" || (ok && pid != QCoreApplication::applicationPid() && !gpuguard::isProcessAlive(pid)))
+            QDir(temp.filePath(name)).removeRecursively();
+    }
 }
 
 void Exporter::exportFrameLater(qint64 frame, const QString &path, const QString &presetId)
