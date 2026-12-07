@@ -390,6 +390,19 @@ private:
     // The mix's sample rate: the root sequence's, nested sequences mixing at
     // it too. Decoders and effect state are rebuilt when it changes.
     int m_rate = TimelineState::defaultSampleRate;
+    // mix()'s per-sequence plan: each audible clip's sample span and its
+    // effects' delay, worked out once per state (every chunk of playback
+    // did it for every clip, the effects' latency lookups included). Kept
+    // while the state's clip and track lists are the same shared data.
+    struct MixPlan {
+        QVector<Clip> clips;   // held: keeps the identity unique
+        QVector<Track> tracks;
+        int rate = 0;
+        struct Entry { int index; qint64 from, to; int latency; };
+        QVector<Entry> entries;
+    };
+    QHash<int, MixPlan> m_mixPlans;
+    const MixPlan &mixPlan(const TimelineState &state, int sequenceId);
     qint64 toSamples(const TimelineState &state, qint64 frames) const
     {
         return frames * m_rate * state.fpsDen / state.fpsNum;

@@ -23,7 +23,7 @@ Column {
     // (Not on every progress tick: it looks at the disk.)
     readonly property string bakeState: {
         setup.fx
-        matteTool.baking
+        matteTool.bakeRevision // a bake started, ended or failed (not its progress ticks)
         return matteTool.bakeState(clipId)
     }
     // Strokes on the frame under the playhead, refreshed as the effect
