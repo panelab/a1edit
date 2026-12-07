@@ -922,6 +922,14 @@ QVariantMap Settings::fileDetails(const QString &path)
     return details;
 }
 
+QString Settings::bundledText(const QString &resource)
+{
+    if (!resource.startsWith(QLatin1String(":/")))
+        return {};
+    QFile file(resource);
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+}
+
 void Settings::refreshRecentDetails()
 {
     const QStringList paths = value("recentProjects").toStringList();

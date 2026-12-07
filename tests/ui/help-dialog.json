@@ -1,0 +1,8 @@
+[
+ { "wait": 600 },
+ { "run": "help.help" },
+ { "wait": 300 },
+ { "check": "helpDialog.visible && helpDialog.manual.indexOf('A1Edit') >= 0", "note": "F1 shows the manual bundled with the app, offline" },
+ { "eval": "helpDialog.close()" },
+ { "quit": 0 }
+]

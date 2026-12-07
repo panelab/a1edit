@@ -23,6 +23,7 @@
 #include <QBuffer>
 #include <QDir>
 #include <QEventLoop>
+#include <QScopeGuard>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QPainter>
@@ -150,6 +151,14 @@ bool runInThread(Call &call, const std::function<bool(std::atomic<double> &, std
     std::atomic<double> progress{0};
     std::atomic<bool> cancel{false};
     bool ok = false;
+    // One command's loop at a time: a call arriving while another waits
+    // (the loop below runs the socket's events) does its work in place
+    // instead of opening a second loop inside the first.
+    static int depth = 0;
+    if (depth > 0)
+        return work(progress, cancel);
+    ++depth;
+    const auto leave = qScopeGuard([] { --depth; });
     QThread *thread = QThread::create([&] { ok = work(progress, cancel); });
     QEventLoop loop;
     QObject::connect(thread, &QThread::finished, &loop, &QEventLoop::quit);
@@ -160,7 +169,10 @@ bool runInThread(Call &call, const std::function<bool(std::atomic<double> &, std
     });
     tick.start(250);
     thread->start();
-    loop.exec();
+    // The window keeps drawing and the call's own progress and socket keep
+    // going, but no click or key lands an edit in the middle of the
+    // command's work (the loop re-entered the app's handlers).
+    loop.exec(QEventLoop::ExcludeUserInputEvents);
     // The loop can also end because the app is quitting (stdin closed, the
     // window shut): the work is told to stop rather than waited out.
     if (thread->isRunning())
