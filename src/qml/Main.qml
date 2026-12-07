@@ -1720,7 +1720,10 @@ ApplicationWindow {
             { id: "window.project", label: qsTr("Project"), category: qsTr("Window"), keys: ["Shift+1"], run: () => { Ui.showPanel("project"); Ui.focusPanelSearch("project") } },
             { id: "window.source", label: qsTr("Source Monitor"), category: qsTr("Window"), keys: ["Shift+2"], run: () => { Ui.showPanel("source"); Ui.activeMonitor = "source" } },
             { id: "window.voiceEditor", label: qsTr("Voice Editor"), category: qsTr("Window"), keys: [],
-              run: () => { Ui.voiceTabOpen = true; Ui.voiceTabActive = true; Ui.activePanel = "timeline" } },
+              run: () => win.openVoiceSequence() },
+            { id: "clip.mergeClips", label: qsTr("Merge Clips"), category: qsTr("Clip"), keys: [],
+              enabled: () => !voiceSession.busy && timeline.selection.filter(id => !timeline.clipIsVideo(id)).length > 1,
+              run: () => voiceSession.mergeClips(timeline.selection.filter(id => !timeline.clipIsVideo(id)), project.recordingsFolder()) },
             { id: "window.timeline", label: qsTr("Timeline"), category: qsTr("Window"), keys: ["Shift+3"], run: () => Ui.activePanel = "timeline" },
             { id: "window.program", label: qsTr("Program Monitor"), category: qsTr("Window"), keys: ["Shift+4"], run: () => { Ui.showPanel("program"); Ui.activeMonitor = "program" } },
             { id: "window.effectControls", label: qsTr("Effect Controls"), category: qsTr("Window"), keys: ["Shift+5"], run: () => { Ui.showPanel("effectControls"); Ui.focusPanelSearch("effectControls") } },
@@ -1982,9 +1985,6 @@ ApplicationWindow {
             run(own && own[id] ? own[id] : id)
         }
         function run(id) {
-            // The Voice tab has the keyboard: its own edits and recording.
-            if (Ui.voiceFocused && Ui.voiceEditor && Ui.voiceEditor.runCommand(id))
-                return
             if (id === "internal.browseExport") {
                 win.saveFile("export", qsTr("Export Media"), exportDialog.outputPath.split("/").pop(), exportDialog.preset.kind === "audio" ? qsTr("Audio") : qsTr("Video"), ["*." + exporter.extensionFor(exportDialog.presetId)])
                 return
@@ -2113,10 +2113,32 @@ ApplicationWindow {
     // The last shortcut that fired, for scripted checks that a key reaches
     // its command (tests/ui/shortcut-sweep.json).
     property string lastShortcut
+    // Window > Voice Editor: the project's Voice sequence (made the first
+    // time: three tall audio tracks, at the active sequence's frame
+    // rate), opened with the first track armed.
+    function openVoiceSequence() {
+        let seq = timeline.sequences.find(s => String(s.name).startsWith(qsTr("Voice")))
+        if (!seq) {
+            const fpsNum = Math.round((timeline.fps || 30) * 1000)
+            const id = timeline.newSequence(qsTr("Voice"), 1920, 1080, fpsNum, 1000, 0, 3)
+            seq = { id: id }
+            timeline.openSequence(id)
+            // Voice sequences keep the one video track every sequence has,
+            // as small as it goes; the audio tracks are tall for waveforms.
+            timeline.setTrackHeights(0, 0)
+            timeline.setTrackHeights(1, 120)
+        }
+        timeline.openSequence(seq.id)
+        Ui.activePanel = "timeline"
+        const first = timeline.tracks.find(t => !t.video)
+        if (first && voiceOver.armedTrack < 0)
+            voiceOver.armedTrack = first.index
+    }
     function runShortcut(id, sequence) {
         lastShortcut = id
-        // Recording in the Voice tab: Return, Backspace and Escape are the line's.
-        if (Ui.voiceFocused && Ui.voiceEditor && Ui.voiceEditor.runRecordingKey(sequence))
+        // Recording line by line: Return keeps the line and stops, Escape
+        // throws it away and stops, Backspace records it again.
+        if (voiceOverRecorder.runRecordingKey(sequence))
             return
         const before = Ui.tool
         commands.runKey(id)
@@ -2671,28 +2693,6 @@ ApplicationWindow {
             Cmd { command: "clip.renderReplaceEffects" }
             Cmd { command: "clip.editInCompositor" }
             Cmd { command: "clip.editInAudioEditor" }
-            AppMenu {
-                title: qsTr("Audio Processing")
-                Cmd { command: "clip.processAudio" }
-                Cmd { command: "clip.repeatAudioProcess" }
-                Cmd { command: "clip.normalizeAudio" }
-                Cmd { command: "clip.loudnessNormalize" }
-                Cmd { command: "clip.reverseAudio" }
-                Cmd { command: "clip.truncateSilence" }
-                Cmd { command: "clip.clipFix" }
-                Cmd { command: "clip.applyAudioEffects" }
-                PMenuSeparator {}
-                Cmd { command: "clip.analyzeAudio" }
-                Cmd { command: "clip.findClipping" }
-                Cmd { command: "clip.findClicks" }
-            }
-            Cmd { command: "clip.restoreUnrendered" }
-            Cmd { command: "clip.restoreCaptions" }
-            PMenuSeparator {}
-            Cmd { command: "clip.enable" }
-            Cmd { command: "clip.link" }
-            Cmd { command: "clip.unlink" }
-            Cmd { command: "clip.synchronize" }
             // Every audio effect, process, generator and analysis by folder, as
             // Audition's Effects menu lays them out. Picking a real-time one
             // puts it on the selected clips; the others open their dialog.
@@ -2723,6 +2723,29 @@ ApplicationWindow {
                     }
                 }
             }
+            AppMenu {
+                title: qsTr("Audio Processing")
+                Cmd { command: "clip.processAudio" }
+                Cmd { command: "clip.repeatAudioProcess" }
+                Cmd { command: "clip.normalizeAudio" }
+                Cmd { command: "clip.loudnessNormalize" }
+                Cmd { command: "clip.reverseAudio" }
+                Cmd { command: "clip.truncateSilence" }
+                Cmd { command: "clip.crossfadeTracks" }
+                Cmd { command: "clip.clipFix" }
+                Cmd { command: "clip.applyAudioEffects" }
+                PMenuSeparator {}
+                Cmd { command: "clip.analyzeAudio" }
+                Cmd { command: "clip.findClipping" }
+                Cmd { command: "clip.findClicks" }
+            }
+            Cmd { command: "clip.restoreUnrendered" }
+            Cmd { command: "clip.restoreCaptions" }
+            PMenuSeparator {}
+            Cmd { command: "clip.enable" }
+            Cmd { command: "clip.link" }
+            Cmd { command: "clip.unlink" }
+            Cmd { command: "clip.synchronize" }
             Cmd { command: "clip.mergeClips" }
             AppMenu {
                 title: qsTr("Audio Channels")
@@ -2731,7 +2754,6 @@ ApplicationWindow {
                     PMenuItem {
                         required property string modelData
                         required property int index
-                Cmd { command: "clip.crossfadeTracks" }
                         text: modelData
                         onTriggered: timeline.setClipValue(timeline.selection.filter(id => !timeline.clipIsVideo(id)), "channels", index)
                     }
@@ -3139,6 +3161,8 @@ ApplicationWindow {
             Cmd { command: "window.maximizeActive" }
             Cmd { command: "window.fullScreen"; checkable: true; checked: win.visibility === Window.FullScreen }
             Cmd { command: "window.videoOutput"; checkable: true; checked: videoOutput.shown }
+            PMenuSeparator {}
+            Cmd { command: "window.voiceEditor" }
             PMenuSeparator {}
             // Projects >: the project's own panel (Shift+1) and each bin
             // opened in a panel of its own.
@@ -3566,40 +3590,26 @@ ApplicationWindow {
     component TimelinePanels: Panel {
         panelId: "timeline"
         // One tab per open sequence, as in Premiere.
-        // The Voice tab, when open, after them (VoiceEditor.qml).
-        readonly property int sequenceTabs: timeline.openSequences.length
-        titles: timeline.openSequences.map(s => s.name).concat(Ui.voiceTabOpen ? [qsTr("Voice")] : [])
-        current: Ui.voiceTabActive && Ui.voiceTabOpen ? sequenceTabs : Math.max(0, timeline.openSequences.findIndex(s => s.id === timeline.activeSequence))
-        closable: (sequenceTabs > 1 ? timeline.openSequences.map((s, i) => i) : []).concat(Ui.voiceTabOpen ? [sequenceTabs] : [])
-        onTabClicked: (index) => {
-            Ui.voiceTabActive = index >= sequenceTabs
-            if (index < sequenceTabs)
-                timeline.openSequence(timeline.openSequences[index].id)
-        }
-        onTabClosed: (index) => {
-            if (index >= sequenceTabs) {
-                if (Ui.voiceEditor)
-                    Ui.voiceEditor.stopAll()
-                Ui.voiceTabActive = false
-                Ui.voiceTabOpen = false
-                return
-            }
-            timeline.closeSequence(timeline.openSequences[index].id)
-        }
+        titles: timeline.openSequences.map(s => s.name)
+        current: Math.max(0, timeline.openSequences.findIndex(s => s.id === timeline.activeSequence))
+        closable: timeline.openSequences.length > 1 ? timeline.openSequences.map((s, i) => i) : []
+        onTabClicked: (index) => timeline.openSequence(timeline.openSequences[index].id)
+        onTabClosed: (index) => timeline.closeSequence(timeline.openSequences[index].id)
         reorderable: true
-        onTabMoved: (from, to) => { if (from < sequenceTabs && to < sequenceTabs) timeline.moveOpenSequence(from, to) }
-        onTabMenu: (index) => { if (index < sequenceTabs) view.openSequenceMenu() }
+        onTabMoved: (from, to) => timeline.moveOpenSequence(from, to)
+        onTabMenu: (index) => view.openSequenceMenu()
         property alias timelineView: view
         page: 0
-        // One page for every tab: the sequence's timeline, or the Voice tab.
+        // A Voice sequence has the recording bar over its timeline.
         Item {
-            TimelinePanel { id: view; anchors.fill: parent; visible: !Ui.voiceTabActive }
             Loader {
-                anchors.fill: parent
-                active: Ui.voiceTabOpen
-                visible: Ui.voiceTabActive
-                source: "VoiceEditor.qml"
+                id: voiceBar
+                anchors { left: parent.left; right: parent.right; top: parent.top }
+                height: active ? 36 : 0
+                active: Ui.voiceActive
+                source: "VoiceBar.qml"
             }
+            TimelinePanel { id: view; anchors { left: parent.left; right: parent.right; top: voiceBar.bottom; bottom: parent.bottom } }
         }
     }
 

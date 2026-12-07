@@ -113,6 +113,8 @@ public:
     // Throws the take away and records it again from `frame` (its start,
     // the playhead sent back there).
     Q_INVOKABLE bool redoTake(qint64 frame);
+    // Stops and throws the take away: nothing lands, the file is deleted.
+    Q_INVOKABLE void discard();
 
     // A RIFF/WAVE header for samples in `format`, sized for `dataBytes`.
     static QByteArray wavHeader(const QAudioFormat &format, qint64 dataBytes);

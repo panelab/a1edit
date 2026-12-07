@@ -80,6 +80,28 @@ Item {
         stop()
         return true
     }
+    // Keys while a plain take records: Return stops and keeps it, Escape
+    // stops and throws it away, Backspace records it again. True if used.
+    // Stops and throws the line being recorded away; the playhead goes back
+    // to where it began.
+    function discardLine() {
+        if (!voiceOver.recording || punching)
+            return false
+        const at = voiceOver.fileFrame
+        voiceOver.discard()
+        postroll.stop()
+        program.pause()
+        program.seek(at)
+        return true
+    }
+    function runRecordingKey(sequence) {
+        if (!voiceOver.recording || punching)
+            return false
+        if (sequence === "Return" || sequence === "Enter") { stop(); return true }
+        if (sequence === "Backspace") { redoLine(); return true }
+        if (sequence === "Escape") { discardLine(); return true }
+        return false
+    }
     function toggle(track) {
         if (busy)
             stop()
@@ -171,15 +193,13 @@ Item {
             // The file is already running; the countdown ends.
             pendingTrack = -1
             countdown = 0
-            if (prefs.voiceOverCountdown)
-                voiceOver.cue(true)
             return
         }
         const track = pendingTrack
         pendingTrack = -1
         countdown = 0
-        if (prefs.voiceOverCountdown)
-            voiceOver.cue(true)
+        // No "go" beep as the take begins: the microphone recorded it at
+        // the head of every take. The countdown's beeps come before it.
         if (voiceOver.start(track, pendingFrame, project.recordingsFolder())) {
             if (!program.playing)
                 program.play()
@@ -253,6 +273,9 @@ Item {
             program.pause()
         }
     }
+    // Playback runs on past the end while a take records, and always in a
+    // Voice sequence (as Audition's multitrack: play and record anywhere).
+    Binding { target: program; property: "runOn"; value: (voiceOver.recording && !recorder.punching) || Ui.voiceActive }
     // A take records until it is stopped: playback runs on past the end of
     // the sequence instead of pausing there, which used to end the take as
     // soon as the playhead reached the last clip. A punch-in has its Out.
@@ -265,7 +288,6 @@ Item {
                 recorder.start(track)
         }
         function onRecordingChanged() {
-            program.runOn = voiceOver.recording && !recorder.punching
             if (!voiceOver.recording && !program.playing && program.position > program.duration)
                 program.seek(program.duration)
         }

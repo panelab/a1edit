@@ -3,48 +3,32 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
-#include <QTimer>
 #include <QVariantList>
+#include <QVector>
 #include <functional>
 
 class MediaPool;
 class Timeline;
 
-// The timeline panel's Voice tab: an audio-only multitrack session of its
-// own (Audacity's project, Audition's multitrack), for recording a voice
-// line by line and cutting it, apart from the sequence. It is a second
-// Timeline, so clips, waveforms, mute and solo, volume, undo and playback
-// (a second Player) are the sequence's own; this keeps it saved beside the
-// project's recordings and renders clips into one file, for Merge Clips and
-// Send to Sequence.
+// Voice recording's clip tools on the timeline (the Voice sequence, an
+// audio-only sequence recorded line by line): Merge Clips renders audio
+// clips into one file and puts it in their place.
 class VoiceSession : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
-    Q_PROPERTY(QString file READ file NOTIFY fileChanged)
 
 public:
-    // Sequence frames a second in a session: fine enough to cut between
-    // words, and a whole 800 samples at 48 kHz.
-    static constexpr int Fps = 60;
     static constexpr int Rate = 48000;
 
-    VoiceSession(Timeline *voice, Timeline *sequence, MediaPool *pool, QObject *parent = nullptr);
-    ~VoiceSession() override;
+    VoiceSession(Timeline *timeline, MediaPool *pool, QObject *parent = nullptr);
 
     bool busy() const { return m_busy; }
-    QString file() const { return m_file; }
 
-    // Loads the session saved at `file`, or starts an empty one (three
-    // audio tracks) there; every edit after is saved back to it.
-    Q_INVOKABLE void open(const QString &file);
-    // Renders `ids` (gaps silent, overlaps summed, each clip's volume
-    // applied) into one WAV in `folder` and puts it in their place: one
-    // clip on the topmost of their tracks, from the first one's start, as
-    // one undo step.
+    // Renders the audio clips `ids` (gaps silent, overlaps summed, each
+    // clip's Volume level applied) into one WAV in `folder`, on a worker,
+    // and puts it in their place: one clip on the earliest one's track from
+    // its start, as one undo step.
     Q_INVOKABLE bool mergeClips(const QVariantList &ids, const QString &folder);
-    // Renders `ids` the same way and places the file on the sequence's
-    // `track` at `frame` (the sequence's own frames).
-    Q_INVOKABLE bool sendToSequence(const QVariantList &ids, const QString &folder, int track, qint64 frame);
 
     struct Part {
         QString path;
@@ -61,23 +45,17 @@ public:
 
 signals:
     void busyChanged();
-    void fileChanged();
     void message(const QString &text);
 
 private:
-    // The clips `ids` as parts from the first one's start, with the
-    // session frame that start is at and their topmost track.
+    // The project's "Voice" bin, made the first time it's needed.
+    int bin();
     bool collect(const QVariantList &ids, QVector<Part> &parts, qint64 &length, qint64 &first, int &track, int &channels) const;
-    // Renders on a worker, then `done(path)` on this thread (not if it failed).
+    // Renders on a worker, then `done(path, first, track)` on this thread (not if it failed).
     bool renderLater(const QVariantList &ids, const QString &folder, const QString &name,
                      std::function<void(const QString &path, qint64 first, int track)> done);
-    void save();
 
-    QPointer<Timeline> m_voice;
-    QPointer<Timeline> m_sequence;
+    QPointer<Timeline> m_timeline;
     MediaPool *m_pool = nullptr;
-    QString m_file;
-    QTimer m_saveSoon;
     bool m_busy = false;
-    bool m_loading = false;
 };
