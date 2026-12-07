@@ -28499,6 +28499,32 @@ private slots:
         const double indexUs = clock.nsecsElapsed() / 20000.0 / 1000.0;
         qInfo("clipAt at 2,000 clips: scan %.2f us, index %.3f us per lookup (%lld)", scanUs, indexUs, sink);
     }
+    // document() (taken on the GUI thread at every auto-save) at 1,000 files.
+    void auditA_documentCost()
+    {
+        QTemporaryDir dir;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        TimelineState state = TimelineState::makeDefault();
+        for (int i = 0; i < 1000; ++i)
+            state.place(fakeMedia(QString("/media/clip%1.mp4").arg(i), 3, true, true), -1, -1, i * 90, 0, 0, false);
+        timeline.reset(state);
+        for (int i = 0; i < 1000; ++i)
+            pool.addProbed(fakeMedia(QString("/media/clip%1.mp4").arg(i), 3, true, true), 0);
+        const int bin = pool.newBin("Selects");
+        QStringList half;
+        for (int i = 0; i < 500; ++i)
+            half << QString("/media/clip%1.mp4").arg(i);
+        pool.moveToBin(half, bin);
+        Project project(&pool, &timeline, dir.path());
+        QElapsedTimer clock;
+        clock.start();
+        int sink = 0;
+        for (int i = 0; i < 20; ++i)
+            sink += int(project.document().media.size());
+        qInfo("document() at 1,000 files: %.2f ms (%d)", clock.nsecsElapsed() / 20.0 / 1e6, sink);
+        QCOMPARE(sink, 20 * 1000);
+    }
     // ---- end Audit A block ----
 
 private:

@@ -1,4 +1,5 @@
 #include "teamproject.h"
+#include "mediapool.h"
 
 #include "project.h"
 #include "teammerge.h"
@@ -564,55 +565,69 @@ bool TeamProject::apply(const QJsonObject &json, int base)
     return ok;
 }
 
-bool TeamProject::mergeLatest(const QHash<QString, QString> &choices)
+QJsonObject TeamProject::readVersion(const QString &folder, int n)
 {
-    const int latest = m_pendingLatest > 0 ? m_pendingLatest : m_latest;
-    const QJsonObject theirs = versionJson(latest);
-    if (theirs.isEmpty()) {
-        emit message(tr("Couldn't read version %1 of the team project.").arg(latest));
-        return false;
-    }
-    const QJsonObject mine = currentJson();
-    const QJsonObject base = versionJson(m_base);
-    teammerge::Result result = teammerge::merge(base, mine, theirs, choices);
-    if (!result.conflicts.isEmpty() && choices.isEmpty()) {
-        m_pendingLatest = latest;
-        QVariantList list;
-        auto summary = [](const QJsonValue &v) {
-            if (v.isUndefined())
-                return tr("(deleted)");
-            if (v.isObject()) {
-                const QJsonObject o = v.toObject();
-                QStringList bits;
-                for (const char *key : {"name", "start", "duration", "track", "text"})
-                    if (o.contains(key))
-                        bits.append(QString("%1 %2").arg(key, o.value(key).isString() ? o.value(key).toString()
-                                                                                  : QString::number(o.value(key).toDouble())));
-                return bits.isEmpty() ? tr("changed") : bits.join(", ");
-            }
-            return QString::fromUtf8(QJsonDocument(QJsonArray{v}).toJson(QJsonDocument::Compact)).mid(1).chopped(1).left(80);
-        };
-        for (const teammerge::Conflict &c : result.conflicts)
-            list.append(QVariantMap{{"path", c.path}, {"label", c.label}, {"kind", c.kind},
-                                    {"mine", summary(c.mine)}, {"theirs", summary(c.theirs)}});
-        m_conflicts = list;
-        emit conflictsChanged();
-        emit message(tr("%n change(s) conflict with version %1. Choose which to keep.", "", int(list.size())).arg(latest));
-        return false;
-    }
-    const QStringList changes = teammerge::describeChanges(comparable(base), comparable(theirs));
+    if (folder.isEmpty() || n <= 0)
+        return {};
+    const QString file = versionFile(folder, n);
+    return localize(readJson(file), QFileInfo(file).absolutePath());
+}
+
+TeamProject::MergeWork TeamProject::computeMerge(const QString &folder, int latest, int baseVersion, const QJsonObject &mine,
+                                                 const QHash<QString, QString> &choices)
+{
+    MergeWork w;
+    w.latest = latest;
+    w.mine = mine;
+    w.theirs = readVersion(folder, latest);
+    if (w.theirs.isEmpty())
+        return w;
+    w.base = readVersion(folder, baseVersion);
+    teammerge::Result result = teammerge::merge(w.base, mine, w.theirs, choices);
+    w.conflicts = result.conflicts;
+    if (!w.conflicts.isEmpty() && choices.isEmpty())
+        return w;
+    const QJsonObject base = comparable(w.base);
+    w.changes = teammerge::describeChanges(base, comparable(w.theirs));
     // Unchanged on my side: theirs as it is.
-    const bool fastForward = comparable(mine) == comparable(base);
-    QJsonObject merged = fastForward ? theirs : result.merged;
-    merged.insert("activeSequence", mine.value("activeSequence"));
-    merged.insert("openSequences", mine.value("openSequences"));
+    w.fastForward = comparable(mine) == base;
+    w.merged = w.fastForward ? w.theirs : result.merged;
+    w.merged.insert("activeSequence", mine.value("activeSequence"));
+    w.merged.insert("openSequences", mine.value("openSequences"));
     if (mine.contains("production"))
-        merged.insert("production", mine.value("production"));
-    const bool keepDirty = !fastForward;
-    // My copy is based on `latest` only once the merge is really in it: a
-    // failed apply must not let the next share skip their changes.
-    if (!apply(merged, latest))
-        return false;
+        w.merged.insert("production", mine.value("production"));
+    return w;
+}
+
+bool TeamProject::showConflicts(const QList<teammerge::Conflict> &conflicts, int latest)
+{
+    m_pendingLatest = latest;
+    QVariantList list;
+    auto summary = [](const QJsonValue &v) {
+        if (v.isUndefined())
+            return tr("(deleted)");
+        if (v.isObject()) {
+            const QJsonObject o = v.toObject();
+            QStringList bits;
+            for (const char *key : {"name", "start", "duration", "track", "text"})
+                if (o.contains(key))
+                    bits.append(QString("%1 %2").arg(key, o.value(key).isString() ? o.value(key).toString()
+                                                                              : QString::number(o.value(key).toDouble())));
+            return bits.isEmpty() ? tr("changed") : bits.join(", ");
+        }
+        return QString::fromUtf8(QJsonDocument(QJsonArray{v}).toJson(QJsonDocument::Compact)).mid(1).chopped(1).left(80);
+    };
+    for (const teammerge::Conflict &c : conflicts)
+        list.append(QVariantMap{{"path", c.path}, {"label", c.label}, {"kind", c.kind},
+                                {"mine", summary(c.mine)}, {"theirs", summary(c.theirs)}});
+    m_conflicts = list;
+    emit conflictsChanged();
+    emit message(tr("%n change(s) conflict with version %1. Choose which to keep.", "", int(list.size())).arg(latest));
+    return false;
+}
+
+void TeamProject::afterMerge(int latest, bool keepDirty, const QStringList &changes)
+{
     m_base = latest;
     m_pendingLatest = 0;
     if (!m_conflicts.isEmpty()) {
@@ -629,7 +644,229 @@ bool TeamProject::mergeLatest(const QHash<QString, QString> &choices)
             who = v.toMap().value("author").toString();
     emit message(changes.isEmpty() ? tr("Got version %1 from %2").arg(latest).arg(who)
                                    : tr("Got version %1 from %2: %3").arg(latest).arg(who, changes.join("; ")));
+}
+
+bool TeamProject::mergeLatest(const QHash<QString, QString> &choices)
+{
+    const int latest = m_pendingLatest > 0 ? m_pendingLatest : m_latest;
+    const MergeWork w = computeMerge(m_folder, latest, m_base, currentJson(), choices);
+    if (w.theirs.isEmpty()) {
+        emit message(tr("Couldn't read version %1 of the team project.").arg(latest));
+        return false;
+    }
+    if (!w.conflicts.isEmpty() && choices.isEmpty())
+        return showConflicts(w.conflicts, latest);
+    // My copy is based on `latest` only once the merge is really in it: a
+    // failed apply must not let the next share skip their changes.
+    if (!apply(w.merged, latest))
+        return false;
+    afterMerge(latest, !w.fastForward, w.changes);
     return true;
+}
+
+void TeamProject::setBusy(bool on)
+{
+    if (m_busy == on)
+        return;
+    m_busy = on;
+    emit busyChanged();
+}
+
+void TeamProject::mergeLatestLater(const QHash<QString, QString> &choices, const std::function<void(bool)> &then)
+{
+    const int latest = m_pendingLatest > 0 ? m_pendingLatest : m_latest;
+    // The document is the GUI's snapshot; serializing it, reading both
+    // versions and merging happen on a worker.
+    const Project::Document doc = m_project->document();
+    const QString path = m_project->path().isEmpty() ? QStringLiteral("untitled.a1edit") : m_project->path();
+    setBusy(true);
+    QPointer<TeamProject> self(this);
+    ioPool()->start([self, doc, path, folder = m_folder, latest, base = m_base, choices, then] {
+        const MergeWork w = computeMerge(folder, latest, base, Project::toJson(path, doc), choices);
+        QMetaObject::invokeMethod(qApp, [self, w, choices, then] {
+            if (!self)
+                return;
+            if (w.theirs.isEmpty()) {
+                self->setBusy(false);
+                emit self->message(tr("Couldn't read version %1 of the team project.").arg(w.latest));
+                then(false);
+                return;
+            }
+            if (!w.conflicts.isEmpty() && choices.isEmpty()) {
+                self->setBusy(false);
+                self->showConflicts(w.conflicts, w.latest);
+                then(false);
+                return;
+            }
+            self->applyLater(w.merged, w.latest, [self, w, then](bool ok) {
+                if (!self)
+                    return;
+                self->setBusy(false);
+                if (ok)
+                    self->afterMerge(w.latest, !w.fastForward, w.changes);
+                then(ok);
+            });
+        }, Qt::QueuedConnection);
+    });
+}
+
+void TeamProject::applyLater(const QJsonObject &json, int base, const std::function<void(bool)> &then)
+{
+    const QString path = m_project->path();
+    if (path.isEmpty()) {
+        then(false);
+        return;
+    }
+    QJsonObject out = json;
+    out.insert("team", QJsonObject{{"folder", m_folder}, {"base", base}, {"member", m_member}});
+    struct Written {
+        bool ok = false;
+        QString error, backup;
+        bool backedUp = false;
+        std::shared_ptr<Project::Document> doc;
+        QList<MediaInfo> probed;
+    };
+    // Rebased, written, checked by reading it back, its media probed and
+    // swapped in on a worker; opened on the GUI thread from that reading
+    // (apply() re-read and re-probed it all there).
+    QPointer<TeamProject> self(this);
+    ioPool()->start([self, out, path, then] {
+        Written w;
+        const QJsonObject rebased = rebase(out, QFileInfo(path).absolutePath());
+        const QString candidate = path + ".merge";
+        w.doc = std::make_shared<Project::Document>();
+        if (!writeJson(candidate, rebased) || !Project::readFile(candidate, w.doc.get(), &w.error)) {
+            QFile::remove(candidate);
+            w.error = w.error.isEmpty() ? tr("Couldn't write %1").arg(candidate) : tr("The merged project doesn't open: %1").arg(w.error);
+        } else {
+            w.probed = MediaPool::probeAll(w.doc->media);
+            // The file it replaces stays beside it until the new one has opened.
+            w.backup = path + ".before-merge";
+            QFile::remove(w.backup);
+            w.backedUp = QFile::copy(path, w.backup);
+            QFile::remove(path);
+            if (!QFile::rename(candidate, path)) {
+                if (w.backedUp)
+                    QFile::copy(w.backup, path);
+                QFile::remove(candidate);
+                w.error = tr("Couldn't write %1").arg(path);
+            } else {
+                w.ok = true;
+            }
+        }
+        QMetaObject::invokeMethod(qApp, [self, w, path, then] {
+            if (!self)
+                return;
+            if (!w.ok) {
+                emit self->message(w.error);
+                then(false);
+                return;
+            }
+            self->m_applying = true;
+            const bool ok = self->m_project->openDocument(path, *w.doc, &w.probed);
+            self->m_applying = false;
+            if (!ok && w.backedUp) {
+                QFile::remove(path);
+                QFile::copy(w.backup, path);
+            }
+            if (ok)
+                QFile::remove(w.backup);
+            then(ok);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void TeamProject::getLatestLater()
+{
+    if (!shared() || m_busy)
+        return;
+    refresh();
+    if (m_latest <= m_base) {
+        emit message(tr("Already up to date (version %1).").arg(m_base));
+        return;
+    }
+    m_pendingLatest = 0;
+    mergeLatestLater({}, [](bool) {});
+}
+
+void TeamProject::resolveLater(const QVariantMap &choices)
+{
+    if (m_conflicts.isEmpty() || m_busy)
+        return;
+    QHash<QString, QString> map;
+    for (const QVariant &v : m_conflicts) {
+        const QString path = v.toMap().value("path").toString();
+        map.insert(path, choices.value(path, "mine").toString());
+    }
+    QPointer<TeamProject> self(this);
+    mergeLatestLater(map, [self](bool ok) {
+        if (!self || !ok || !self->m_shareAfterResolve)
+            return;
+        self->m_shareAfterResolve = false;
+        self->shareRestLater(self->m_pendingComment);
+    });
+}
+
+void TeamProject::shareChangesLater(const QString &comment)
+{
+    if (!shared() || m_busy)
+        return;
+    refresh();
+    if (m_latest > m_base) {
+        m_shareAfterResolve = true;
+        m_pendingComment = comment;
+        m_pendingLatest = 0;
+        QPointer<TeamProject> self(this);
+        mergeLatestLater({}, [self, comment](bool ok) {
+            if (!self || !ok)
+                return; // the conflict dialog finishes it
+            self->m_shareAfterResolve = false;
+            self->shareRestLater(comment);
+        });
+        return;
+    }
+    shareRestLater(comment);
+}
+
+void TeamProject::shareRestLater(const QString &comment)
+{
+    // Serializing mine, reading the base and comparing them on a worker.
+    const Project::Document doc = m_project->document();
+    const QString path = m_project->path().isEmpty() ? QStringLiteral("untitled.a1edit") : m_project->path();
+    setBusy(true);
+    QPointer<TeamProject> self(this);
+    ioPool()->start([self, doc, path, folder = m_folder, baseVersion = m_base, comment] {
+        const QJsonObject mine = Project::toJson(path, doc);
+        const QJsonObject base = readVersion(folder, baseVersion);
+        const QJsonObject mineComparable = comparable(mine), baseComparable = comparable(base);
+        const bool same = mineComparable == baseComparable;
+        const QList<int> changed = same ? QList<int>() : teammerge::changedSequences(baseComparable, mineComparable);
+        QMetaObject::invokeMethod(qApp, [self, mine, base, same, changed, comment] {
+            if (!self)
+                return;
+            self->setBusy(false);
+            if (same) {
+                if (self->m_project->dirty())
+                    self->m_project->save();
+                emit self->message(tr("No changes to share."));
+                return;
+            }
+            for (const int id : changed) {
+                const QString who = self->lockedBy(id);
+                if (!who.isEmpty() && who != self->author()) {
+                    emit self->message(tr("%1 has locked a sequence I changed; it can't be shared until they unlock it.").arg(who));
+                    return;
+                }
+            }
+            if (!self->publish(mine, comment, base))
+                return;
+            // My copy remembers the version it now matches.
+            self->m_project->save();
+            self->refresh();
+            emit self->stateChanged();
+            emit self->message(tr("Shared version %1").arg(self->m_base));
+        }, Qt::QueuedConnection);
+    });
 }
 
 bool TeamProject::getLatest()

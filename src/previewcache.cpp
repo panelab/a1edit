@@ -436,49 +436,68 @@ void PreviewCache::updateBar(bool announce)
         valid = m_valid;
     }
     // The render bar: cost per interval, then green over valid previews.
-    QVariantList bar;
+    // The intervals and their costs are kept while the root's clips and
+    // tracks are the same (a finished preview only moves the green), and
+    // the previews are swept in order alongside the intervals (each piece
+    // looked through every preview before, intervals x previews).
+    struct Piece { qint64 from, to; int kind; }; // 0 rendered, 1 live, 2 heavy
+    QVector<Piece> pieces;
     if (const TimelineState *state = m_scene.find(m_scene.root)) {
-        const QVector<qint64> points = boundaries(*state, 0, state->duration());
-        const QVector<int> levels = costs(m_scene, points);
-        auto push = [&](qint64 from, qint64 to, const QString &kind) {
+        // Same scene (states compare by their shared parts, so this is
+        // cheap when nothing changed): the intervals and costs stand.
+        if (!m_barSceneValid || m_barScene.root != m_scene.root || !(m_barScene.sequences == m_scene.sequences)) {
+            m_barPoints = boundaries(*state, 0, state->duration());
+            m_barLevels = costs(m_scene, m_barPoints);
+            m_barScene = m_scene;
+            m_barSceneValid = true;
+        }
+        const QVector<qint64> &points = m_barPoints;
+        const QVector<int> &levels = m_barLevels;
+        std::sort(valid.begin(), valid.end(), [](const Segment &a, const Segment &b) { return a.from < b.from; });
+        auto push = [&](qint64 from, qint64 to, int kind) {
             if (to <= from)
                 return;
-            if (!bar.isEmpty()) {
-                QVariantMap last = bar.last().toMap();
-                if (last["state"].toString() == kind && last["to"].toLongLong() == from) {
-                    last["to"] = to;
-                    bar.last() = last;
-                    return;
-                }
+            if (!pieces.isEmpty() && pieces.last().kind == kind && pieces.last().to == from) {
+                pieces.last().to = to;
+                return;
             }
-            bar.append(QVariantMap{{"from", from}, {"to", to}, {"state", kind}});
+            pieces.append({from, to, kind});
         };
+        int at = 0; // the first preview that may still cover what's ahead
         for (int i = 0; i + 1 < points.size(); ++i) {
             qint64 from = points[i];
             const qint64 to = points[i + 1];
             const int level = levels[i];
             // Previews cut through intervals, so walk them in pieces.
             while (from < to) {
+                while (at < valid.size() && valid[at].to <= from)
+                    ++at;
                 const Segment *covering = nullptr;
                 qint64 next = to;
-                for (const Segment &segment : std::as_const(valid)) {
-                    if (segment.from <= from && segment.to > from)
-                        covering = &segment;
-                    else if (segment.from > from && segment.from < next)
-                        next = segment.from;
+                for (int k = at; k < valid.size() && valid[k].from < next; ++k) {
+                    if (valid[k].from <= from && valid[k].to > from) {
+                        if (!covering || valid[k].to > covering->to)
+                            covering = &valid[k];
+                    } else if (valid[k].from > from) {
+                        next = valid[k].from;
+                    }
                 }
                 if (covering) {
                     const qint64 end = std::min(to, covering->to);
-                    push(from, end, "rendered");
+                    push(from, end, 0);
                     from = end;
                 } else {
                     if (level > 0)
-                        push(from, next, level == 2 ? "heavy" : "live");
+                        push(from, next, level == 2 ? 2 : 1);
                     from = next;
                 }
             }
         }
     }
+    QVariantList bar;
+    bar.reserve(pieces.size());
+    for (const Piece &p : std::as_const(pieces))
+        bar.append(QVariantMap{{"from", p.from}, {"to", p.to}, {"state", p.kind == 0 ? QStringLiteral("rendered") : p.kind == 2 ? QStringLiteral("heavy") : QStringLiteral("live")}});
     // Most edits leave the bar as it was: a new list each time re-ran every
     // segment's bindings in the ruler.
     if (bar == m_bar)
@@ -528,7 +547,30 @@ bool PreviewCache::previewFor(const SequenceSet &scene, qint64 from, qint64 to, 
             return false;
         found = *it;
     }
-    if (!QFileInfo::exists(found.path) || signature(scene, found.from, found.to) != found.signature)
+    // Re-signed once per segment and scene: the exporter asks for every
+    // stretch it renders, and each signature is a JSON + SHA-1 + a stat per
+    // clip. A scene that compares equal (by its shared parts) was checked.
+    bool verified = false;
+    {
+        QMutexLocker lock(&m_mutex);
+        // Within half a minute (the signature also stats the media: a file
+        // replaced on disk is noticed by the next full check).
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        for (const Verified &v : std::as_const(m_verified))
+            if (now - v.at < 30'000 && v.path == found.path && v.signature == found.signature && v.scene.root == scene.root && v.scene.sequences == scene.sequences) {
+                verified = true;
+                break;
+            }
+    }
+    if (!verified) {
+        if (signature(scene, found.from, found.to) != found.signature)
+            return false;
+        QMutexLocker lock(&m_mutex);
+        if (m_verified.size() >= 16)
+            m_verified.removeFirst();
+        m_verified.append({scene, found.path, found.signature, QDateTime::currentMSecsSinceEpoch()});
+    }
+    if (!QFileInfo::exists(found.path))
         return false;
     *path = found.path;
     *startSeconds = double(state->framesToUs(from - found.from)) / 1e6;

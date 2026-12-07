@@ -1,6 +1,9 @@
 #pragma once
 
+#include "teammerge.h"
+
 #include <QFileSystemWatcher>
+#include <functional>
 #include <QJsonObject>
 #include <QObject>
 #include <QSet>
@@ -77,6 +80,14 @@ public:
     // the conflicts.
     Q_INVOKABLE bool resolve(const QVariantMap &choices);
     Q_INVOKABLE void cancelResolve();
+    // The same three with the reading, the merging, the comparing and the
+    // writing on workers (a network share made each a long wait on the GUI
+    // thread); busy meanwhile, then the messages and conflicts as above.
+    Q_INVOKABLE void getLatestLater();
+    Q_INVOKABLE void shareChangesLater(const QString &comment = {});
+    Q_INVOKABLE void resolveLater(const QVariantMap &choices);
+    Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    bool busy() const { return m_busy; }
     // Restore: version `n` becomes my working copy, to share as the next
     // version (nothing shared is lost; the history keeps every version).
     Q_INVOKABLE bool restoreVersion(int n);
@@ -97,8 +108,28 @@ signals:
     void versionsChanged();
     void conflictsChanged();
     void message(const QString &text);
+    void busyChanged();
 
 private:
+    bool m_busy = false;
+    void setBusy(bool on);
+    // mergeLatest's work that needs no GUI object (any thread).
+    struct MergeWork {
+        int latest = 0;
+        QJsonObject theirs, base, mine, merged;
+        QList<teammerge::Conflict> conflicts;
+        QStringList changes;
+        bool fastForward = false;
+    };
+    static MergeWork computeMerge(const QString &folder, int latest, int baseVersion, const QJsonObject &mine,
+                                  const QHash<QString, QString> &choices);
+    static QJsonObject readVersion(const QString &folder, int n);
+    // The conflicts as the dialog lists them; false.
+    bool showConflicts(const QList<teammerge::Conflict> &conflicts, int latest);
+    void afterMerge(int latest, bool keepDirty, const QStringList &changes);
+    void mergeLatestLater(const QHash<QString, QString> &choices, const std::function<void(bool)> &then);
+    void applyLater(const QJsonObject &json, int base, const std::function<void(bool)> &then);
+    void shareRestLater(const QString &comment);
     QJsonObject currentJson() const;
     mutable bool m_outgoingKnown = false, m_outgoing = false;
     mutable int m_outgoingBase = -1;

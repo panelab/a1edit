@@ -155,9 +155,9 @@ Project::Document Project::document() const
     document.active = m_timeline->activeSequence();
     document.open = m_timeline->openIds();
     document.organization = m_pool->organization();
-    for (const QString &path : std::as_const(document.media))
-        if (const auto it = m_history.constFind(path); it != m_history.cend())
-            document.history.insert(path, it.value());
+    // Shared whole (a lookup per media file here before): toJson, on the
+    // writer's thread, only reads the entries of the files it writes.
+    document.history = m_history;
     document.settings = QJsonObject::fromVariantMap(m_settings);
     document.extra = m_unknownExtra;
     for (const Section &section : m_sections)
