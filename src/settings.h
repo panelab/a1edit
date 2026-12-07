@@ -82,6 +82,10 @@ public:
     qint64 cacheBytes() const { return m_cacheBytes; }
     Q_INVOKABLE QVariantList audioOutputs() const;
     Q_INVOKABLE QVariantList audioInputs() const;
+    // Bumps when the system's audio devices change (the lists above are
+    // kept until then).
+    Q_PROPERTY(int audioDevicesRevision READ audioDevicesRevision NOTIFY audioDevicesChanged)
+    int audioDevicesRevision() const { return m_audioDevicesRevision; }
     // An output's channel count and sample rate range, for Audio Hardware.
     Q_INVOKABLE QVariantMap audioOutputInfo(const QString &id) const;
     // The sound server Qt Multimedia talks to: "PulseAudio" or "PipeWire
@@ -128,6 +132,7 @@ public:
     // system doesn't say (integrated or virtual GPUs, macOS's unified memory).
     // Linux reads `drmRoot` (amdgpu, Intel discrete) then asks nvidia-smi.
     static qint64 gpuMemoryMb(const QString &drmRoot = QStringLiteral("/sys/class/drm"), bool askNvidia = true);
+    static qint64 gpuMemoryMbNow(const QString &drmRoot, bool askNvidia);
     // The issue for `mb` of GPU memory, or an empty map when it's enough
     // (or unknown): under 2 GB is below the minimum, under 4 GB short for 4K.
     static QVariantMap gpuMemoryIssue(qint64 mb);
@@ -153,6 +158,7 @@ signals:
     void compatibilityChecked(const QVariantList &issues, bool always, const QVariantMap &summary);
     void cacheDirectoryChanged();
     void cacheBytesChanged();
+    void audioDevicesChanged();
     void recentDetailsChanged();
     void cachePruned(int removed);
     void cacheFilesDeleted(int count);
@@ -170,6 +176,10 @@ private:
     // over what's on disk, so two windows don't revert each other's changes.
     QSet<QString> m_changedKeys;
     qint64 m_cacheBytes = -1;
+    void watchAudioDevices() const;
+    mutable class QMediaDevices *m_devices = nullptr;
+    mutable QVariantList m_outputsList, m_inputsList;
+    int m_audioDevicesRevision = 0;
     QVariantMap m_recentDetails;
     int m_recentRefresh = 0; // the latest refreshRecentDetails run
     bool m_pruning = false, m_measuring = false;

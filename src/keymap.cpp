@@ -34,8 +34,7 @@ Keymap::Keymap(const QString &file, QObject *parent)
     m_saveTimer.setSingleShot(true);
     m_saveTimer.setInterval(400);
     connect(&m_saveTimer, &QTimer::timeout, this, &Keymap::save);
-    if (qApp)
-        qApp->installEventFilter(this);
+    // Installed on each window by main (WindowFilters), not on the app.
 }
 
 Keymap::~Keymap()

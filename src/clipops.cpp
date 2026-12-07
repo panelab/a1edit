@@ -74,10 +74,22 @@ qint64 clipStartUs(const TimelineState &state, const Clip &clip)
 
 QString uniquePath(const QString &folder, const QString &base, const QString &suffix)
 {
-    QString path = QDir(folder).filePath(base + "." + suffix);
-    for (int i = 2; QFileInfo::exists(path); ++i)
-        path = QDir(folder).filePath(QString("%1 %2.%3").arg(base).arg(i).arg(suffix));
-    return path;
+    // The folder listed once (a stat per candidate was a round trip each
+    // on a network folder of many renders), then a free name picked.
+    const QDir dir(folder);
+    if (base.contains(QLatin1Char('*')) || base.contains(QLatin1Char('?')) || base.contains(QLatin1Char('['))) {
+        // A name a listing filter would read as a pattern: stat instead.
+        QString path = dir.filePath(base + "." + suffix);
+        for (int i = 2; QFileInfo::exists(path); ++i)
+            path = dir.filePath(QString("%1 %2.%3").arg(base).arg(i).arg(suffix));
+        return path;
+    }
+    const QStringList taken = dir.entryList({base + "*." + suffix}, QDir::Files | QDir::Dirs | QDir::Hidden | QDir::System);
+    const QSet<QString> names(taken.cbegin(), taken.cend());
+    QString name = base + "." + suffix;
+    for (int i = 2; names.contains(name); ++i)
+        name = QString("%1 %2.%3").arg(base).arg(i).arg(suffix);
+    return dir.filePath(name);
 }
 
 bool writableFolder(const QString &folder)
@@ -99,7 +111,9 @@ ClipOps::~ClipOps()
     if (m_process) {
         m_process->disconnect(this);
         m_process->kill();
-        m_process->waitForFinished(2000);
+        // At quit: a short wait for the kill to land (2 s held the exit when
+        // ffmpeg sat on a stalled network write).
+        m_process->waitForFinished(300);
         delete m_process;
     }
 }

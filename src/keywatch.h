@@ -49,6 +49,8 @@ public:
         return QObject::eventFilter(watched, event);
     }
 
+    void releaseAll() { setModifiers(0); }
+
 private:
     void setModifiers(int mods)
     {

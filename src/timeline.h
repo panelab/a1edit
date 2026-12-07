@@ -1545,7 +1545,7 @@ private:
     QVariantMap objectOutline(int id, qint64 frame, double fx, double fy);
     template <typename Edit>
     bool edit(const QString &label, Edit &&apply, const QString &mergeKey = {});
-    bool editLibrary(const QString &label, const QVector<SequenceEntry> &next, int active);
+    bool editLibrary(const QString &label, QVector<SequenceEntry> next, int active);
     void switchTo(int id);
     void loadActive(const TimelineState &state);
     void setSelection(QSet<int> ids);
@@ -1565,6 +1565,9 @@ private:
     mutable quint64 m_historySerial = 0;
     QHash<int, quint64> m_sequenceRevisions; // sequenceRevision()
     mutable QHash<int, int> m_entryIndex;    // entryIndex(): id -> row, checked on use
+    mutable QVariantList m_targetsCache;     // targetedTracksVariant(), until targetsChanged
+    mutable QVector<Track> m_targetsCacheTracks;
+    mutable bool m_targetsCacheValid = false;
     quint64 m_allSequencesRevision = 0;
     struct ClipSeen { Clip clip; int revision = 0; };
     mutable QHash<int, ClipSeen> m_clipSeen; // clipRevision(): last copy per asked id

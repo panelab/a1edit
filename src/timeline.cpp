@@ -298,6 +298,7 @@ Timeline::Timeline(MediaPool *pool, QObject *parent)
     // First in line, so the per-property signals go out before QML's own
     // handlers of changed() run.
     connect(this, &Timeline::changed, this, &Timeline::checkProperties);
+    connect(this, &Timeline::targetsChanged, this, [this] { m_targetsCacheValid = false; });
     fixTargets();
 }
 
@@ -1390,7 +1391,7 @@ bool Timeline::refuseReadOnly()
     return true;
 }
 
-bool Timeline::editLibrary(const QString &label, const QVector<SequenceEntry> &next, int active)
+bool Timeline::editLibrary(const QString &label, QVector<SequenceEntry> next, int active)
 {
     if (m_readOnly) {
         emit message(tr("The project is read-only: turn off Project > Project Read-Only to edit."));
@@ -1399,16 +1400,20 @@ bool Timeline::editLibrary(const QString &label, const QVector<SequenceEntry> &n
     // Master clip effects are the project's: every sequence gets the same.
     // A change made to all of them wins; otherwise new or copied sequences
     // take the ones the project has now.
-    QVector<SequenceEntry> shared = next;
+    // `next` is this call's own (taken by value): edited in place and moved
+    // into the command, no second copy of the list.
+    QVector<SequenceEntry> &shared = next;
     bool allChanged = !shared.isEmpty(), consistent = true;
     for (const SequenceEntry &entry : shared) {
         allChanged &= !(entry.state.masterEffects == m_state.masterEffects);
         consistent &= entry.state.masterEffects == shared.first().state.masterEffects;
     }
     const auto masters = allChanged && consistent ? shared.first().state.masterEffects : m_state.masterEffects;
-    for (SequenceEntry &entry : shared)
-        entry.state.masterEffects = masters;
-    m_undo.push(new LibraryCommand(this, library(), m_active, shared, active, label));
+    // Only where it differs: writing every entry detached the list.
+    for (int i = 0; i < shared.size(); ++i)
+        if (!(std::as_const(shared)[i].state.masterEffects == masters))
+            shared[i].state.masterEffects = masters;
+    m_undo.push(new LibraryCommand(this, library(), m_active, std::move(next), active, label));
     return true;
 }
 
@@ -2970,9 +2975,15 @@ QList<int> Timeline::targetedTracks() const
 
 QVariantList Timeline::targetedTracksVariant() const
 {
+    // Kept until the targets or the tracks change (a sorted list per read).
+    if (m_targetsCacheValid && m_targetsCacheTracks.isSharedWith(m_state.tracks))
+        return m_targetsCache;
     QVariantList out;
     for (const int track : targetedTracks())
         out.append(track);
+    m_targetsCache = out;
+    m_targetsCacheTracks = m_state.tracks;
+    m_targetsCacheValid = true;
     return out;
 }
 
@@ -7976,11 +7987,16 @@ bool Timeline::setParams(int id, int index, const QVariantMap &values, qint64 fr
         return false;
     const double time = keyTime(*clip, frame);
     const EffectDef *def = effects::find(clip->effects[index].type);
+    // The effect's string keys once, not a scan of them per value (a
+    // preset sets dozens of values at once).
+    QSet<QString> stringKeys;
+    if (def)
+        for (const StringDef &d : def->strings)
+            stringKeys.insert(d.key);
     return edit(!undoText.isEmpty() ? undoText : def ? def->name : tr("Effect"), [&](TimelineState &state) {
         for (auto it = values.begin(); it != values.end(); ++it) {
             // A preset's text values (a drawn curve) are the effect's strings.
-            if (it.value().typeId() == QMetaType::QString && def
-                && std::any_of(def->strings.begin(), def->strings.end(), [&](const StringDef &d) { return d.key == it.key(); }))
+            if (it.value().typeId() == QMetaType::QString && stringKeys.contains(it.key()))
                 state.setString(id, index, it.key(), it.value().toString());
             else if (it.value().canConvert<double>())
                 state.setParam(id, index, it.key(), it.value().toDouble(), time);
@@ -7995,6 +8011,11 @@ bool Timeline::offsetParams(int id, int index, const QVariantMap &values, qint64
         return false;
     const double time = keyTime(*clip, frame);
     const EffectDef *def = effects::find(clip->effects[index].type);
+    // The parameters' ranges by key, once (a scan per value before).
+    QHash<QString, std::pair<double, double>> ranges;
+    if (def)
+        for (const ParamDef &d : def->params)
+            ranges.insert(d.key, {d.min, d.max});
     return edit(!undoText.isEmpty() ? undoText : def ? def->name : tr("Effect"), [&](TimelineState &state) {
         Effect &fx = state.find(id)->effects[index];
         for (auto it = values.begin(); it != values.end(); ++it) {
@@ -8006,13 +8027,7 @@ bool Timeline::offsetParams(int id, int index, const QVariantMap &values, qint64
                 state.setParam(id, index, it.key(), target, time);
                 continue;
             }
-            double low = -1e18, high = 1e18;
-            if (def)
-                for (const ParamDef &d : def->params)
-                    if (d.key == it.key()) {
-                        low = d.min;
-                        high = d.max;
-                    }
+            const auto [low, high] = ranges.value(it.key(), {-1e18, 1e18});
             const double delta = target - p->at(time);
             for (Keyframe &k : p->keys)
                 k.value = std::clamp(k.value + delta, low, high);

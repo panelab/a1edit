@@ -1,7 +1,7 @@
 # A1Edit audit TODO, agent A (core engine: timeline, edits, render, playback, export, project, media pool)
 
 ### Import dialog (Ctrl+I) and file pickers
-- [-] **P2** `src/portalfilepicker.cpp:95` — Linux portal: the same 106 patterns go to the portal as glob rules, and the GTK/KDE chooser matches each entry against every rule → send lowercase globs only (portal matching is case-insensitive for globs in GTK) or MIME rules (`video/*`, `audio/*`, `image/*`), which match by type in one step.
+- [x] **P2** `src/portalfilepicker.cpp:95` — Linux portal: the same 106 patterns go to the portal as glob rules, and the GTK/KDE chooser matches each entry against every rule → send lowercase globs only (portal matching is case-insensitive for globs in GTK) or MIME rules (`video/*`, `audio/*`, `image/*`), which match by type in one step.
 
 ### Media pool import path (src/mediapool.cpp)
 - [x] **P0** `src/mediapool.cpp:131` — `rowOf()` falls back to a linear scan of `m_items` whenever the path isn't in `m_rowCache`, and a path that isn't imported yet always misses. `importFiles` (:370), `collectFolder` (:257), `importCardClips` (:309), `setAudioFormat`/`setMasterSpeed`/`setInputLut` and the renderer's `info()` each pay O(items) per path: importing a 2,000-file folder into a 5,000-item project is about 10M QString compares on the GUI thread → keep an authoritative `QHash<QString,int>` path→row, maintained on insert, remove, relink and reset.
@@ -87,7 +87,7 @@
 - [x] **P1** `src/timeline.cpp:795` — when `tracksDiffer` (any mute/solo/volume/height drag on a track header) every clip row is overwritten and gets `dataChanged` with all roles, so every clip delegate re-reads every role → only emit `RowRole` when display order actually changed, and nothing for clips when only track flags changed.
 - [x] **P1** `src/timeline.cpp:827` — after any placement change `computeDerived()` rebuilds the whole derived hash (neighbour hashes, link hashes, duplicate ranges) for every clip on every drag step → recompute only for clips on tracks that changed (plus linked partners), reuse the rest.
 - [x] **P1** `src/timeline.cpp:903` — `editAllWith()` copies `library()` (all sequences) twice and deep-compares every sequence state → let the callback report which sequences it touched and compare those only.
-- [-] **P1** `src/timeline.cpp:924` — `editLibrary()` copies `next` into `shared`, compares `masterEffects` hashes for every sequence and stores `library()` (another full copy of all sequences) in the LibraryCommand → store only the sequences that changed.
+- [x] **P1** `src/timeline.cpp:924` — `editLibrary()` copies `next` into `shared`, compares `masterEffects` hashes for every sequence and stores `library()` (another full copy of all sequences) in the LibraryCommand → store only the sequences that changed.
 - [-] **P2** `src/timeline.cpp:576` — `scene()` builds a QHash copy of every sequence state each call (used by render/loudness paths) → cache a `SequenceSet` and refresh the active entry on `stateChanged`.
 - [x] **P2** `src/timeline.cpp:559` — `entryIndex()` is a linear scan, called by `sequenceInfo()`, `sequenceState()`, `SourceNameRole` for every nested clip, etc. → keep a `QHash<int,int>` id→index rebuilt when `m_sequences` changes.
 
@@ -188,9 +188,9 @@
 - [x] **P1** `src/clipops.cpp:728` — `bakeEffects()` copies every sequence state from `library()` into the render scene → include only sequences the clip actually nests (walk `sequenceId` references).
 - [x] **P1** `src/clipops.cpp:182` — `audioDrift()` probes both files with `MediaInfo::probe()` and its `audioLag()` repeats a full 2-minute decode of the reference for every job → decode the reference envelope once per `correctDrift()` run and pass it in.
 - [x] **P2** `src/clipops.cpp:34` — `toIds()` dedups with `out.contains()` (O(n²)) for every QML call taking ids → use a QSet alongside.
-- [-] **P2** `src/clipops.cpp:75` — `uniquePath()` stats candidate files in a loop on the GUI thread (slow on network folders with many renders) → list the folder once and pick a free name from the set.
+- [x] **P2** `src/clipops.cpp:75` — `uniquePath()` stats candidate files in a loop on the GUI thread (slow on network folders with many renders) → list the folder once and pick a free name from the set.
 - [x] **P2** `src/clipops.cpp:1099` — `peakOf()` mixes the whole sequence through one Compositor single-threaded while `loudnessOf()` (`:1150`) parallelises with a pool → split `peakOf` into blocks on the same pool.
-- [-] **P2** `src/clipops.cpp:100` — the ClipOps destructor waits up to 2 s in `waitForFinished(2000)` after stopping the ffmpeg job, delaying app exit → wait 100 ms or let the process be reaped asynchronously.
+- [x] **P2** `src/clipops.cpp:100` — the ClipOps destructor waits up to 2 s in `waitForFinished(2000)` after stopping the ffmpeg job, delaying app exit → wait 100 ms or let the process be reaped asynchronously.
 
 ### Clip audio operations (clipops_audio.cpp)
 - [x] **P0** `src/clipops_audio.cpp:846` — `levelHistogram()` decodes every selected clip's full audio at the sequence rate on the GUI thread and is called from `onIdsChanged`/`onOpChanged` of the Audio Process dialog (AudioProcessDialog.qml:417, :420) — the dialog stalls on open and on every selection change → compute on QtConcurrent and fill the histogram when it arrives; cache per (path, in, duration, channels).
@@ -224,8 +224,8 @@
 - [x] **P1** `src/timeline.cpp:3232` — `splitAt()` (Add Edit, Ctrl+K) with no selection passes *every* clip id on the targeted tracks to `state.split()`, which does a linear `indexOf()` per id → O(n²) per keypress on long timelines; collect only clips with `start < frame < end` (one pass) and hand those over.
 - [x] **P1** `src/timeline.cpp:3243` — `deleteSelection()` hands the selection to `TimelineState::remove()`, which does `indexOf()` + `QVector::removeAt()` per id (each shifting the large Clip structs), then a ripple pass of removed × clips → O(k·n) moves; remove with one `removeIf` against a QSet and ripple with a per-track sorted sweep.
 - [x] **P1** `src/timeline.cpp:6583` — `setParam()` (every slider/scrub tick in Effect Controls, Properties, Lumetri) does a linear `m_state.find()`, a linear `effects::find()`, formats a 4-part merge key, then the full `edit()` copy/compare cycle and a second `find()` inside `state.setParam()` → add a fast path for single-param ticks: patch the param on a shallow copy of only that clip, push a lightweight ParamCommand (clip id, effect, key, before/after), and emit `dataChanged` for that row.
-- [-] **P2** `src/timeline.cpp:6594` — `setParams()` scans `def->strings` with `std::any_of` for every value of the map → precompute a QSet of string keys per EffectDef.
-- [-] **P2** `src/timeline.cpp:6633` — `offsetParams()` scans `def->params` for min/max per value → hash ParamDefs by key once per EffectDef.
+- [x] **P2** `src/timeline.cpp:6594` — `setParams()` scans `def->strings` with `std::any_of` for every value of the map → precompute a QSet of string keys per EffectDef.
+- [x] **P2** `src/timeline.cpp:6633` — `offsetParams()` scans `def->params` for min/max per value → hash ParamDefs by key once per EffectDef.
 - [x] **P2** `src/timeline.cpp:3725` — `setClipValue("ignoreTranscript")` dedups with `list.contains()` inside a loop over every clip (O(n·k)) → QSet.
 - [x] **P2** `src/timeline.cpp:3246` — `rippleDeleteGap()` checks linked partners with a nested scan over all clips per partner (`:3285`) → per-track sorted lists and interval checks.
 - [x] **P2** `src/timeline.cpp:2980` — `trimClip()` calls `state.find(id)` three times (linear each) inside the edit lambda → find once, keep the index.
@@ -242,8 +242,8 @@
 ### Timeline: property getters read by many QML bindings
 - [x] **P1** `src/timeline.h:162` — the `duration` property getter walks every clip (`m_state.duration()`) on each read; QML reads `timeline.duration` in 41 places (zoom limits, scrollbars, ruler), so each `durationChanged` and each zoom/scroll binding pass rescans the clip list → return the value cached in `m_announced.duration` (already computed in `checkProperties()`).
 - [x] **P1** `src/timeline.cpp:1722` — `captions()` (22 QML reads) builds a QVariantMap per caption with two `displayTime()` strings, `split('
-- [-] **P2** `src/timeline.cpp:2247` — `targetedTracksVariant()` (property, NOTIFY targetsChanged) recomputes and sorts `targetedTracks()` per read → cache on `targetsChanged`.
-- [-] **P2** `src/timeline.cpp:2173` — `history()` (History panel) builds a 500-entry QStringList via `m_undo.text(i)` on every `historyChanged`, i.e. after every edit/merge step → expose the history as a QAbstractListModel fed by QUndoStack's `indexChanged` (append/remove rows) instead of a whole list property.
+- [x] **P2** `src/timeline.cpp:2247` — `targetedTracksVariant()` (property, NOTIFY targetsChanged) recomputes and sorts `targetedTracks()` per read → cache on `targetsChanged`.
+- [x] **P2** `src/timeline.cpp:2173` — `history()` (History panel) builds a 500-entry QStringList via `m_undo.text(i)` on every `historyChanged`, i.e. after every edit/merge step → expose the history as a QAbstractListModel fed by QUndoStack's `indexChanged` (append/remove rows) instead of a whole list property.
 - [x] **P2** `src/timeline.cpp:2448` — `placeMedia()`'s nested-sequence cycle check (`contains` lambda) recurses through every nested clip without memoization → exponential on diamond-shaped nesting; keep a visited QSet.
 
 ### Project save, autosave and versions
@@ -257,14 +257,14 @@
 - [-] **P1** `src/project.cpp:190` — `toJson()` calls `QDir::relativeFilePath()` (path clean + split of both strings) for each media item on every save → cache relative paths keyed on (base dir, file).
 - [x] **P1** `src/project.cpp:705` — `autosave()` silently skips while a previous write runs and retries only on the next 30 s tick; on slow disks autosaves starve → set a pending flag and chain the next write from a `QFutureWatcher::finished`.
 - [-] **P1** `src/project.cpp:795` — version pruning lists the folder with `QDir::Time` (stat per file) on every version, twice with backups (:801); this lengthens the job that `saveVersion()` later blocks on → prune only when count exceeds keep, keep a cached count.
-- [-] **P1** `src/project.cpp:747` — `Project::eventFilter` sees every event for every object (it's installed on the app) just to restart a timer on input; runs for timer/metacall/paint events too → install on the QQuickWindows only, or early-return unless `event->type()` is an input type before any other work.
+- [x] **P1** `src/project.cpp:747` — `Project::eventFilter` sees every event for every object (it's installed on the app) just to restart a timer on input; runs for timer/metacall/paint events too → install on the QQuickWindows only, or early-return unless `event->type()` is an input type before any other work.
 - [x] **P1** `src/project.cpp:525` — `Project::open()` parses the whole file on the GUI thread (`readFile`), including per-media `QFileInfo::exists` and relocation candidate stats → parse + relocate on a worker, apply to pool/timeline on the GUI thread.
 - [x] **P1** `src/project.cpp:295` — for each missing media `readFile` stats up to 24 candidates (`QFileInfo(candidate).isFile()`); 300 offline files on a dead NAS mount means thousands of blocking stats on the GUI thread → do relocation on the worker, short-circuit unreachable volumes.
 - [x] **P1** `src/project.cpp:273` — `QDir(root).entryList` of every mount root runs inside the load path (GUI thread) on first missing file; enumerating `/Volumes` can block on sleeping network shares → move to worker (see above).
 - [x] **P1** `src/project.cpp:356` — `document->media.contains(clip.path)` inside the loop over every clip of every sequence: O(clips × media) QStringList scans on open → keep a `QSet<QString>` alongside.
 - [x] **P1** `src/project.cpp:309` — `document->media.contains(media)` per media entry while loading: O(media²) → dedupe with a `QSet`.
 - [x] **P1** `src/project.cpp:632` — `importProject()` parses another project on the GUI thread and then calls `m_pool->addNow(file, …)` (:676) per media, a synchronous probe each → parse on a worker and import through the async pool path.
-- [-] **P2** `src/project.cpp:643` — `importProject` bin rebuild is a guarded double loop with `pending.removeAt(i)`: O(bins²) → build a parent→children map and create bins in one BFS.
+- [x] **P2** `src/project.cpp:643` — `importProject` bin rebuild is a guarded double loop with `pending.removeAt(i)`: O(bins²) → build a parent→children map and create bins in one BFS.
 - [x] **P1** `src/project.cpp:838` — `relinkFromFolder()` walks the chosen folder recursively with `QDirIterator` on the GUI thread; picking a drive root freezes the app for minutes → run on the pool with cancel like `searchOffline()`.
 - [x] **P2** `src/project.cpp:850` — image-sequence fallback compares each offline pattern against every indexed file (`imageseq::matches` + `QFileInfo(file).fileName()`): O(offline × files) → index stills by pattern stem once.
 - [x] **P1** `src/project.cpp:873` — `relinkFile()` calls `MediaInfo::probe(to)` synchronously on the GUI thread → probe on a worker and finish the relink in the continuation.
@@ -273,8 +273,8 @@
 - [x] **P2** `src/project.cpp:1129` — destination de-dup loop stats `exists` + two `size()` per iteration → stat source size once, destination once per candidate.
 - [x] **P2** `src/project.cpp:468` — `freeSpace()` walks parents with `QFileInfo::exists` and builds a `QStorageInfo` (statfs) per call from QML (scratch-disk fields) → cache per folder for a few seconds.
 - [-] **P2** `src/project.cpp:62` — the constructor lists the state folder and `QLockFile::tryLock`s each other session's lock (:66) synchronously during startup → defer until after the first frame.
-- [-] **P2** `src/project.cpp:112` — `recoveryTime()` stats the recovery file on every QML read → cache when `m_recoveryFile` is set.
-- [-] **P2** `src/project.cpp:102` — `title()` constructs a `QFileInfo` on every read (window title binding) → cache on `pathChanged`.
+- [x] **P2** `src/project.cpp:112` — `recoveryTime()` stats the recovery file on every QML read → cache when `m_recoveryFile` is set.
+- [x] **P2** `src/project.cpp:102` — `title()` constructs a `QFileInfo` on every read (window title binding) → cache on `pathChanged`.
 - [-] **P2** `src/project.cpp:45` — `Timeline::viewEdited` (zoom/scroll view changes) is connected to dirty tracking and runs every time though dirty is already set → disconnect after the first mark, reconnect in `markClean()`.
 
 ### Undo stack
@@ -291,7 +291,7 @@
 - [x] **P1** `src/timelinestate.cpp:950` — `joinThroughEdits()` restarts the scan after every single join (guard up to 4096) and each iteration calls `adjacentBefore/After` (linear, :734/:742), `find` and `indexOf`: roughly O(joins × pending × clips) → sort each track's clips by start once and merge runs in a single linear sweep.
 - [x] **P1** `src/timelinestate.cpp:703` — `withLinked()` uses `QList::contains` on the result for each id and again for every clip (:709): O(n²) for large selections (select-all + any edit calls this) → track membership in a `QSet<int>`.
 - [x] **P1** `src/timelinestate.cpp:1807` — `withGroups()` has the same `result.contains` O(n²) pattern (:1815) → use a `QSet<int>` for membership.
-- [-] **P1** `src/timelinestate.cpp:1297` — `rateStretch()` checks `group.contains(other.id)` (QList linear) inside a loop over all clips per member → `QSet` for group.
+- [x] **P1** `src/timelinestate.cpp:1297` — `rateStretch()` checks `group.contains(other.id)` (QList linear) inside a loop over all clips per member → `QSet` for group.
 - [x] **P1** `src/timelinestate.cpp:724` — `clipAt(track, frame)` scans every clip in the sequence; it is used per frame by playback/monitor lookups and per hover → per-track sorted index with binary search (rebuilt on structural change).
 - [x] **P1** `src/timelinestate.cpp:732` — `adjacentBefore/After` scan all clips (any track) on each call; used by trims/rolls/slides on every drag step → per-track sorted index.
 - [x] **P1** `src/timelinestate.cpp:2376` — `snap()` visits every marker and both edges of every clip (plus a `QSet::contains` per clip) on every mouse move while dragging with snapping on → keep a sorted vector of edit points cached per state revision and binary-search around `frame ± threshold`.
@@ -340,14 +340,14 @@
 - [x] **P1** `src/settings.cpp:1022` — `deleteCacheFiles()` walks and deletes cache folders on the GUI thread (Clean Cache button) → worker with progress.
 - [x] **P1** `src/settings.cpp:640` — `clearCache()` does `removeRecursively()` of waveforms/thumbnails/conformed/proxies synchronously → worker.
 - [x] **P1** `src/settings.cpp:730` — `fileDetails()` stats the file (exists, size, mtime, birthTime) and is bound in MetadataPanel to `mediaPool.revision` (re-runs on every pool change) and per recent project row on the Home screen (with `fileExists`, src/qml/HomeScreen.qml:164) — slow/hanging on network or ejected volumes → cache results per path and stat on a worker.
-- [-] **P1** `src/settings.cpp:683` — `audioOutputs()`/`audioInputs()` (:691) enumerate `QMediaDevices` (CoreAudio/Pulse round trips) on every call; Preferences binds them (src/qml/PreferencesDialog.qml:498/509/1097) and Voice-over settings calls them on show → cache the device list and refresh on `QMediaDevices::audioOutputsChanged`.
+- [x] **P1** `src/settings.cpp:683` — `audioOutputs()`/`audioInputs()` (:691) enumerate `QMediaDevices` (CoreAudio/Pulse round trips) on every call; Preferences binds them (src/qml/PreferencesDialog.qml:498/509/1097) and Voice-over settings calls them on show → cache the device list and refresh on `QMediaDevices::audioOutputsChanged`.
 - [x] **P1** `src/settings.cpp:551` — `save()` calls `defaults()` (builds a ~400-entry `QVariantMap` with string allocations and `apppaths::writable`) and compares every key, then writes JSON with `QSaveFile` on the GUI thread 400 ms after any change (panel resizes, recent-import lists) → keep a static cached defaults map; write on a worker.
 - [x] **P1** `src/settings.h:26` — `defaultValue(key)` builds the entire `defaults()` map per call (Settings::defaults at :53) → static const map built once.
 - [x] **P2** `src/settings.cpp:590` — `resetAll()` calls `set()` per key, each scheduling a queued `changed(key)` lambda and restarting the save timer → batch: insert all, emit one change, save once.
 - [x] **P2** `src/settings.cpp:754` — `labelPresets()` lists the presets folder on each call (Labels page binding) → cache.
 - [-] **P2** `src/settings.cpp:1051` — `readJsonFile()`/`writeJsonFile()` (:1063) are synchronous file I/O called from QML (overlay import, workspace import, guides) → fine for small files; make async for user-chosen paths on slow volumes.
 - [x] **P2** `src/settings.cpp:806` — `installedRamGb()` on Linux reads `/proc/meminfo` and compiles a `QRegularExpression` each call; `availableRamGb()` calls it per read (Memory prefs, playback budget) → cache the total (it never changes) and use a static regex.
-- [-] **P2** `src/settings.cpp:888` — `gpuMemoryMb()` runs `nvidia-smi` with `waitForFinished(3000)`; `systemSummary()` (Q_INVOKABLE, About/System info) calls it on the GUI thread → only call from the pool (as `checkCompatibility` does) or cache the value from the first background check.
+- [x] **P2** `src/settings.cpp:888` — `gpuMemoryMb()` runs `nvidia-smi` with `waitForFinished(3000)`; `systemSummary()` (Q_INVOKABLE, About/System info) calls it on the GUI thread → only call from the pool (as `checkCompatibility` does) or cache the value from the first background check.
 - [x] **P1** `src/main.cpp:728` — any `mediaCache*` preference change (each keystroke/spin in the Max GB / days fields) triggers a full synchronous `pruneCache()` walk on the GUI thread → debounce (2 s) and run on a worker.
 
 ### Team projects (shared folders) and project lock

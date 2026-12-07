@@ -3,6 +3,7 @@
 #include "timeline.h"
 
 #include <QElapsedTimer>
+#include <QDateTime>
 #include <QLockFile>
 #include <QObject>
 #include <QElapsedTimer>
@@ -207,6 +208,8 @@ private:
     bool applyOpened(const QString &path, const Document &doc, const QList<MediaInfo> *probed);
     bool relinkFileWith(const QString &from, const QString &to, const QString &orphans, const MediaInfo &probed);
     bool m_opening = false;
+    mutable QString m_title, m_titleFor;
+    QDateTime m_recoveryModified;
     int applyRelinks(const QHash<QString, MediaInfo> &found, int total);
     int consolidateWith(const QHash<QString, QString> &canonical);
     static QString collectInto(const QString &folder, Document doc, const QString &name);

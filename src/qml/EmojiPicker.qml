@@ -21,104 +21,114 @@ Popup {
     // Each entry: the emoji, then the words it's found by.
     readonly property var categories: [
         { name: qsTr("Smileys"), icon: "😀", items: [
-            ["😀", "grinning smile happy"], ["😃", "smiley happy"], ["😄", "smile happy laugh"], ["😁", "grin beaming"],
-            ["😆", "laughing"], ["😅", "sweat smile"], ["🤣", "rofl rolling laughing"], ["😂", "joy tears laughing"],
-            ["🙂", "slight smile"], ["😉", "wink"], ["😊", "blush smile"], ["😇", "innocent halo angel"],
-            ["🥰", "love hearts smiling"], ["😍", "heart eyes love"], ["🤩", "star struck"], ["😘", "kiss blow"],
-            ["😋", "yum tongue"], ["😛", "tongue"], ["😜", "wink tongue crazy"], ["🤪", "zany crazy"],
-            ["🤔", "thinking hmm"], ["🤨", "raised eyebrow"], ["😐", "neutral"], ["😑", "expressionless"],
-            ["😶", "no mouth silent"], ["🙄", "eye roll"], ["😏", "smirk"], ["😬", "grimace"],
-            ["😌", "relieved"], ["😔", "pensive sad"], ["😴", "sleeping zzz"], ["🤯", "mind blown exploding"],
-            ["🥳", "party celebrate"], ["😎", "cool sunglasses"], ["🤓", "nerd glasses"], ["😕", "confused"],
-            ["😮", "open mouth wow surprised"], ["😲", "astonished shocked"], ["😳", "flushed embarrassed"], ["🥺", "pleading"],
-            ["😢", "cry sad tear"], ["😭", "sob crying"], ["😱", "scream fear"], ["😤", "triumph huff"],
-            ["😡", "angry rage mad"], ["🤬", "cursing swearing"], ["😈", "devil smiling"], ["💀", "skull dead"],
-            ["💩", "poop"], ["🤡", "clown"], ["👻", "ghost"], ["👽", "alien"], ["🤖", "robot"] ] },
+            ["😀", QT_TR_NOOP("grinning smile happy")], ["😃", QT_TR_NOOP("smiley happy")], ["😄", QT_TR_NOOP("smile happy laugh")], ["😁", QT_TR_NOOP("grin beaming")],
+            ["😆", QT_TR_NOOP("laughing")], ["😅", QT_TR_NOOP("sweat smile")], ["🤣", QT_TR_NOOP("rofl rolling laughing")], ["😂", QT_TR_NOOP("joy tears laughing")],
+            ["🙂", QT_TR_NOOP("slight smile")], ["😉", QT_TR_NOOP("wink")], ["😊", QT_TR_NOOP("blush smile")], ["😇", QT_TR_NOOP("innocent halo angel")],
+            ["🥰", QT_TR_NOOP("love hearts smiling")], ["😍", QT_TR_NOOP("heart eyes love")], ["🤩", QT_TR_NOOP("star struck")], ["😘", QT_TR_NOOP("kiss blow")],
+            ["😋", QT_TR_NOOP("yum tongue")], ["😛", QT_TR_NOOP("tongue")], ["😜", QT_TR_NOOP("wink tongue crazy")], ["🤪", QT_TR_NOOP("zany crazy")],
+            ["🤔", QT_TR_NOOP("thinking hmm")], ["🤨", QT_TR_NOOP("raised eyebrow")], ["😐", QT_TR_NOOP("neutral")], ["😑", QT_TR_NOOP("expressionless")],
+            ["😶", QT_TR_NOOP("no mouth silent")], ["🙄", QT_TR_NOOP("eye roll")], ["😏", QT_TR_NOOP("smirk")], ["😬", QT_TR_NOOP("grimace")],
+            ["😌", QT_TR_NOOP("relieved")], ["😔", QT_TR_NOOP("pensive sad")], ["😴", QT_TR_NOOP("sleeping zzz")], ["🤯", QT_TR_NOOP("mind blown exploding")],
+            ["🥳", QT_TR_NOOP("party celebrate")], ["😎", QT_TR_NOOP("cool sunglasses")], ["🤓", QT_TR_NOOP("nerd glasses")], ["😕", QT_TR_NOOP("confused")],
+            ["😮", QT_TR_NOOP("open mouth wow surprised")], ["😲", QT_TR_NOOP("astonished shocked")], ["😳", QT_TR_NOOP("flushed embarrassed")], ["🥺", QT_TR_NOOP("pleading")],
+            ["😢", QT_TR_NOOP("cry sad tear")], ["😭", QT_TR_NOOP("sob crying")], ["😱", QT_TR_NOOP("scream fear")], ["😤", QT_TR_NOOP("triumph huff")],
+            ["😡", QT_TR_NOOP("angry rage mad")], ["🤬", QT_TR_NOOP("cursing swearing")], ["😈", QT_TR_NOOP("devil smiling")], ["💀", QT_TR_NOOP("skull dead")],
+            ["💩", QT_TR_NOOP("poop")], ["🤡", QT_TR_NOOP("clown")], ["👻", QT_TR_NOOP("ghost")], ["👽", QT_TR_NOOP("alien")], ["🤖", QT_TR_NOOP("robot")] ] },
         { name: qsTr("People"), icon: "👍", items: [
-            ["👍", "thumbs up like yes"], ["👎", "thumbs down dislike no"], ["👌", "ok"], ["✌️", "victory peace"],
-            ["🤞", "fingers crossed luck"], ["🤟", "love you"], ["🤘", "rock horns"], ["👏", "clap applause"],
-            ["🙌", "raised hands hooray"], ["👐", "open hands"], ["🙏", "pray please thanks"], ["🤝", "handshake deal"],
-            ["👋", "wave hello bye"], ["✋", "raised hand stop"], ["👉", "point right"], ["👈", "point left"],
-            ["👆", "point up"], ["👇", "point down"], ["☝️", "index up"], ["✊", "fist"],
-            ["👊", "punch fist bump"], ["💪", "muscle strong flex"], ["🫶", "heart hands"], ["✍️", "writing"],
-            ["👀", "eyes look"], ["👁️", "eye"], ["🧠", "brain"], ["👶", "baby"],
-            ["🧒", "child"], ["👩", "woman"], ["👨", "man"], ["🧑", "person"],
-            ["👵", "old woman"], ["👴", "old man"], ["🧑‍💻", "technologist laptop coder"], ["🧑‍🎤", "singer"],
-            ["🧑‍🍳", "cook chef"], ["🧑‍🎨", "artist"], ["🕺", "dancing man"], ["💃", "dancing woman"],
-            ["🏃", "running"], ["🚶", "walking"], ["🙋", "raising hand"], ["🤷", "shrug"],
-            ["🤦", "facepalm"], ["🙇", "bow"] ] },
+            ["👍", QT_TR_NOOP("thumbs up like yes")], ["👎", QT_TR_NOOP("thumbs down dislike no")], ["👌", QT_TR_NOOP("ok")], ["✌️", QT_TR_NOOP("victory peace")],
+            ["🤞", QT_TR_NOOP("fingers crossed luck")], ["🤟", QT_TR_NOOP("love you")], ["🤘", QT_TR_NOOP("rock horns")], ["👏", QT_TR_NOOP("clap applause")],
+            ["🙌", QT_TR_NOOP("raised hands hooray")], ["👐", QT_TR_NOOP("open hands")], ["🙏", QT_TR_NOOP("pray please thanks")], ["🤝", QT_TR_NOOP("handshake deal")],
+            ["👋", QT_TR_NOOP("wave hello bye")], ["✋", QT_TR_NOOP("raised hand stop")], ["👉", QT_TR_NOOP("point right")], ["👈", QT_TR_NOOP("point left")],
+            ["👆", QT_TR_NOOP("point up")], ["👇", QT_TR_NOOP("point down")], ["☝️", QT_TR_NOOP("index up")], ["✊", QT_TR_NOOP("fist")],
+            ["👊", QT_TR_NOOP("punch fist bump")], ["💪", QT_TR_NOOP("muscle strong flex")], ["🫶", QT_TR_NOOP("heart hands")], ["✍️", QT_TR_NOOP("writing")],
+            ["👀", QT_TR_NOOP("eyes look")], ["👁️", QT_TR_NOOP("eye")], ["🧠", QT_TR_NOOP("brain")], ["👶", QT_TR_NOOP("baby")],
+            ["🧒", QT_TR_NOOP("child")], ["👩", QT_TR_NOOP("woman")], ["👨", QT_TR_NOOP("man")], ["🧑", QT_TR_NOOP("person")],
+            ["👵", QT_TR_NOOP("old woman")], ["👴", QT_TR_NOOP("old man")], ["🧑‍💻", QT_TR_NOOP("technologist laptop coder")], ["🧑‍🎤", QT_TR_NOOP("singer")],
+            ["🧑‍🍳", QT_TR_NOOP("cook chef")], ["🧑‍🎨", QT_TR_NOOP("artist")], ["🕺", QT_TR_NOOP("dancing man")], ["💃", QT_TR_NOOP("dancing woman")],
+            ["🏃", QT_TR_NOOP("running")], ["🚶", QT_TR_NOOP("walking")], ["🙋", QT_TR_NOOP("raising hand")], ["🤷", QT_TR_NOOP("shrug")],
+            ["🤦", QT_TR_NOOP("facepalm")], ["🙇", QT_TR_NOOP("bow")] ] },
         { name: qsTr("Nature"), icon: "🐶", items: [
-            ["🐶", "dog puppy"], ["🐱", "cat kitten"], ["🐭", "mouse"], ["🐰", "rabbit bunny"],
-            ["🦊", "fox"], ["🐻", "bear"], ["🐼", "panda"], ["🐨", "koala"],
-            ["🐯", "tiger"], ["🦁", "lion"], ["🐮", "cow"], ["🐷", "pig"],
-            ["🐸", "frog"], ["🐵", "monkey"], ["🐔", "chicken"], ["🐧", "penguin"],
-            ["🐦", "bird"], ["🦄", "unicorn"], ["🐝", "bee"], ["🦋", "butterfly"],
-            ["🐢", "turtle"], ["🐍", "snake"], ["🐙", "octopus"], ["🐬", "dolphin"],
-            ["🐳", "whale"], ["🦈", "shark"], ["🌵", "cactus"], ["🌲", "tree evergreen"],
-            ["🌴", "palm tree"], ["🍀", "clover luck"], ["🍁", "maple leaf autumn"], ["🌸", "blossom flower"],
-            ["🌹", "rose flower"], ["🌻", "sunflower"], ["🌞", "sun face"], ["🌙", "moon crescent"],
-            ["⭐", "star"], ["🌟", "glowing star"], ["✨", "sparkles"], ["⚡", "lightning zap"],
-            ["🔥", "fire hot lit"], ["🌈", "rainbow"], ["☀️", "sun sunny"], ["⛅", "cloud sun"],
-            ["🌧️", "rain"], ["❄️", "snowflake cold"], ["⛄", "snowman"], ["🌊", "wave ocean"] ] },
+            ["🐶", QT_TR_NOOP("dog puppy")], ["🐱", QT_TR_NOOP("cat kitten")], ["🐭", QT_TR_NOOP("mouse")], ["🐰", QT_TR_NOOP("rabbit bunny")],
+            ["🦊", QT_TR_NOOP("fox")], ["🐻", QT_TR_NOOP("bear")], ["🐼", QT_TR_NOOP("panda")], ["🐨", QT_TR_NOOP("koala")],
+            ["🐯", QT_TR_NOOP("tiger")], ["🦁", QT_TR_NOOP("lion")], ["🐮", QT_TR_NOOP("cow")], ["🐷", QT_TR_NOOP("pig")],
+            ["🐸", QT_TR_NOOP("frog")], ["🐵", QT_TR_NOOP("monkey")], ["🐔", QT_TR_NOOP("chicken")], ["🐧", QT_TR_NOOP("penguin")],
+            ["🐦", QT_TR_NOOP("bird")], ["🦄", QT_TR_NOOP("unicorn")], ["🐝", QT_TR_NOOP("bee")], ["🦋", QT_TR_NOOP("butterfly")],
+            ["🐢", QT_TR_NOOP("turtle")], ["🐍", QT_TR_NOOP("snake")], ["🐙", QT_TR_NOOP("octopus")], ["🐬", QT_TR_NOOP("dolphin")],
+            ["🐳", QT_TR_NOOP("whale")], ["🦈", QT_TR_NOOP("shark")], ["🌵", QT_TR_NOOP("cactus")], ["🌲", QT_TR_NOOP("tree evergreen")],
+            ["🌴", QT_TR_NOOP("palm tree")], ["🍀", QT_TR_NOOP("clover luck")], ["🍁", QT_TR_NOOP("maple leaf autumn")], ["🌸", QT_TR_NOOP("blossom flower")],
+            ["🌹", QT_TR_NOOP("rose flower")], ["🌻", QT_TR_NOOP("sunflower")], ["🌞", QT_TR_NOOP("sun face")], ["🌙", QT_TR_NOOP("moon crescent")],
+            ["⭐", QT_TR_NOOP("star")], ["🌟", QT_TR_NOOP("glowing star")], ["✨", QT_TR_NOOP("sparkles")], ["⚡", QT_TR_NOOP("lightning zap")],
+            ["🔥", QT_TR_NOOP("fire hot lit")], ["🌈", QT_TR_NOOP("rainbow")], ["☀️", QT_TR_NOOP("sun sunny")], ["⛅", QT_TR_NOOP("cloud sun")],
+            ["🌧️", QT_TR_NOOP("rain")], ["❄️", QT_TR_NOOP("snowflake cold")], ["⛄", QT_TR_NOOP("snowman")], ["🌊", QT_TR_NOOP("wave ocean")] ] },
         { name: qsTr("Food"), icon: "🍕", items: [
-            ["🍎", "apple"], ["🍌", "banana"], ["🍉", "watermelon"], ["🍇", "grapes"],
-            ["🍓", "strawberry"], ["🍒", "cherries"], ["🍑", "peach"], ["🥑", "avocado"],
-            ["🍅", "tomato"], ["🌶️", "pepper hot"], ["🌽", "corn"], ["🥕", "carrot"],
-            ["🍞", "bread"], ["🧀", "cheese"], ["🍳", "egg cooking"], ["🥓", "bacon"],
-            ["🍔", "burger hamburger"], ["🍟", "fries"], ["🍕", "pizza"], ["🌭", "hot dog"],
-            ["🌮", "taco"], ["🍣", "sushi"], ["🍜", "noodles ramen"], ["🍿", "popcorn movie"],
-            ["🍩", "donut doughnut"], ["🍪", "cookie"], ["🎂", "birthday cake"], ["🍰", "cake"],
-            ["🍫", "chocolate"], ["🍦", "ice cream"], ["☕", "coffee hot"], ["🍵", "tea"],
-            ["🍺", "beer"], ["🍻", "cheers beers"], ["🍷", "wine"], ["🥂", "champagne toast cheers"] ] },
+            ["🍎", QT_TR_NOOP("apple")], ["🍌", QT_TR_NOOP("banana")], ["🍉", QT_TR_NOOP("watermelon")], ["🍇", QT_TR_NOOP("grapes")],
+            ["🍓", QT_TR_NOOP("strawberry")], ["🍒", QT_TR_NOOP("cherries")], ["🍑", QT_TR_NOOP("peach")], ["🥑", QT_TR_NOOP("avocado")],
+            ["🍅", QT_TR_NOOP("tomato")], ["🌶️", QT_TR_NOOP("pepper hot")], ["🌽", QT_TR_NOOP("corn")], ["🥕", QT_TR_NOOP("carrot")],
+            ["🍞", QT_TR_NOOP("bread")], ["🧀", QT_TR_NOOP("cheese")], ["🍳", QT_TR_NOOP("egg cooking")], ["🥓", QT_TR_NOOP("bacon")],
+            ["🍔", QT_TR_NOOP("burger hamburger")], ["🍟", QT_TR_NOOP("fries")], ["🍕", QT_TR_NOOP("pizza")], ["🌭", QT_TR_NOOP("hot dog")],
+            ["🌮", QT_TR_NOOP("taco")], ["🍣", QT_TR_NOOP("sushi")], ["🍜", QT_TR_NOOP("noodles ramen")], ["🍿", QT_TR_NOOP("popcorn movie")],
+            ["🍩", QT_TR_NOOP("donut doughnut")], ["🍪", QT_TR_NOOP("cookie")], ["🎂", QT_TR_NOOP("birthday cake")], ["🍰", QT_TR_NOOP("cake")],
+            ["🍫", QT_TR_NOOP("chocolate")], ["🍦", QT_TR_NOOP("ice cream")], ["☕", QT_TR_NOOP("coffee hot")], ["🍵", QT_TR_NOOP("tea")],
+            ["🍺", QT_TR_NOOP("beer")], ["🍻", QT_TR_NOOP("cheers beers")], ["🍷", QT_TR_NOOP("wine")], ["🥂", QT_TR_NOOP("champagne toast cheers")] ] },
         { name: qsTr("Activities"), icon: "⚽", items: [
-            ["⚽", "soccer football"], ["🏀", "basketball"], ["🏈", "american football"], ["⚾", "baseball"],
-            ["🎾", "tennis"], ["🏐", "volleyball"], ["🏓", "ping pong"], ["⛳", "golf"],
-            ["🏆", "trophy win"], ["🥇", "gold medal first"], ["🥈", "silver medal second"], ["🥉", "bronze medal third"],
-            ["🎮", "video game controller"], ["🎲", "dice game"], ["🎯", "target bullseye"], ["🎳", "bowling"],
-            ["🎨", "art palette paint"], ["🎬", "clapper film movie"], ["🎤", "microphone sing"], ["🎧", "headphones music"],
-            ["🎸", "guitar"], ["🎹", "piano keys"], ["🥁", "drum"], ["🎻", "violin"],
-            ["🎉", "party popper tada celebrate"], ["🎊", "confetti"], ["🎈", "balloon"], ["🎁", "gift present"],
-            ["🎄", "christmas tree"], ["🎃", "pumpkin halloween"], ["🎆", "fireworks"], ["🎟️", "ticket"] ] },
+            ["⚽", QT_TR_NOOP("soccer football")], ["🏀", QT_TR_NOOP("basketball")], ["🏈", QT_TR_NOOP("american football")], ["⚾", QT_TR_NOOP("baseball")],
+            ["🎾", QT_TR_NOOP("tennis")], ["🏐", QT_TR_NOOP("volleyball")], ["🏓", QT_TR_NOOP("ping pong")], ["⛳", QT_TR_NOOP("golf")],
+            ["🏆", QT_TR_NOOP("trophy win")], ["🥇", QT_TR_NOOP("gold medal first")], ["🥈", QT_TR_NOOP("silver medal second")], ["🥉", QT_TR_NOOP("bronze medal third")],
+            ["🎮", QT_TR_NOOP("video game controller")], ["🎲", QT_TR_NOOP("dice game")], ["🎯", QT_TR_NOOP("target bullseye")], ["🎳", QT_TR_NOOP("bowling")],
+            ["🎨", QT_TR_NOOP("art palette paint")], ["🎬", QT_TR_NOOP("clapper film movie")], ["🎤", QT_TR_NOOP("microphone sing")], ["🎧", QT_TR_NOOP("headphones music")],
+            ["🎸", QT_TR_NOOP("guitar")], ["🎹", QT_TR_NOOP("piano keys")], ["🥁", QT_TR_NOOP("drum")], ["🎻", QT_TR_NOOP("violin")],
+            ["🎉", QT_TR_NOOP("party popper tada celebrate")], ["🎊", QT_TR_NOOP("confetti")], ["🎈", QT_TR_NOOP("balloon")], ["🎁", QT_TR_NOOP("gift present")],
+            ["🎄", QT_TR_NOOP("christmas tree")], ["🎃", QT_TR_NOOP("pumpkin halloween")], ["🎆", QT_TR_NOOP("fireworks")], ["🎟️", QT_TR_NOOP("ticket")] ] },
         { name: qsTr("Travel"), icon: "✈️", items: [
-            ["🚗", "car"], ["🚕", "taxi"], ["🚌", "bus"], ["🚑", "ambulance"],
-            ["🚓", "police car"], ["🚒", "fire engine"], ["🚲", "bicycle bike"], ["🏍️", "motorcycle"],
-            ["🚀", "rocket launch"], ["✈️", "airplane plane flight"], ["🚁", "helicopter"], ["⛵", "sailboat"],
-            ["🚢", "ship"], ["🚂", "train locomotive"], ["🚦", "traffic light"], ["⛽", "fuel gas"],
-            ["🏠", "house home"], ["🏢", "office building"], ["🏰", "castle"], ["🗽", "statue liberty"],
-            ["🗼", "tower"], ["⛰️", "mountain"], ["🏖️", "beach"], ["🏝️", "island"],
-            ["🌍", "globe earth world"], ["🗺️", "map world"], ["📍", "pin location"], ["🧭", "compass"] ] },
+            ["🚗", QT_TR_NOOP("car")], ["🚕", QT_TR_NOOP("taxi")], ["🚌", QT_TR_NOOP("bus")], ["🚑", QT_TR_NOOP("ambulance")],
+            ["🚓", QT_TR_NOOP("police car")], ["🚒", QT_TR_NOOP("fire engine")], ["🚲", QT_TR_NOOP("bicycle bike")], ["🏍️", QT_TR_NOOP("motorcycle")],
+            ["🚀", QT_TR_NOOP("rocket launch")], ["✈️", QT_TR_NOOP("airplane plane flight")], ["🚁", QT_TR_NOOP("helicopter")], ["⛵", QT_TR_NOOP("sailboat")],
+            ["🚢", QT_TR_NOOP("ship")], ["🚂", QT_TR_NOOP("train locomotive")], ["🚦", QT_TR_NOOP("traffic light")], ["⛽", QT_TR_NOOP("fuel gas")],
+            ["🏠", QT_TR_NOOP("house home")], ["🏢", QT_TR_NOOP("office building")], ["🏰", QT_TR_NOOP("castle")], ["🗽", QT_TR_NOOP("statue liberty")],
+            ["🗼", QT_TR_NOOP("tower")], ["⛰️", QT_TR_NOOP("mountain")], ["🏖️", QT_TR_NOOP("beach")], ["🏝️", QT_TR_NOOP("island")],
+            ["🌍", QT_TR_NOOP("globe earth world")], ["🗺️", QT_TR_NOOP("map world")], ["📍", QT_TR_NOOP("pin location")], ["🧭", QT_TR_NOOP("compass")] ] },
         { name: qsTr("Objects"), icon: "💡", items: [
-            ["📱", "phone mobile"], ["💻", "laptop computer"], ["🖥️", "desktop computer"], ["⌨️", "keyboard"],
-            ["📷", "camera photo"], ["🎥", "movie camera video"], ["📺", "television tv"], ["📻", "radio"],
-            ["🔋", "battery"], ["🔌", "plug"], ["💡", "bulb idea light"], ["🔦", "flashlight"],
-            ["📚", "books"], ["📖", "book open"], ["✏️", "pencil"], ["📝", "memo note"],
-            ["📌", "pushpin"], ["📎", "paperclip"], ["✂️", "scissors cut"], ["🔒", "lock locked"],
-            ["🔑", "key"], ["🔨", "hammer"], ["🛠️", "tools"], ["⚙️", "gear settings"],
-            ["💰", "money bag"], ["💵", "dollar cash"], ["💳", "credit card"], ["💎", "gem diamond"],
-            ["📦", "package box"], ["📅", "calendar date"], ["⏰", "alarm clock"], ["⌛", "hourglass time"],
-            ["🔔", "bell notification"], ["📣", "megaphone announce"], ["📢", "loudspeaker"], ["🔍", "search magnifier"] ] },
+            ["📱", QT_TR_NOOP("phone mobile")], ["💻", QT_TR_NOOP("laptop computer")], ["🖥️", QT_TR_NOOP("desktop computer")], ["⌨️", QT_TR_NOOP("keyboard")],
+            ["📷", QT_TR_NOOP("camera photo")], ["🎥", QT_TR_NOOP("movie camera video")], ["📺", QT_TR_NOOP("television tv")], ["📻", QT_TR_NOOP("radio")],
+            ["🔋", QT_TR_NOOP("battery")], ["🔌", QT_TR_NOOP("plug")], ["💡", QT_TR_NOOP("bulb idea light")], ["🔦", QT_TR_NOOP("flashlight")],
+            ["📚", QT_TR_NOOP("books")], ["📖", QT_TR_NOOP("book open")], ["✏️", QT_TR_NOOP("pencil")], ["📝", QT_TR_NOOP("memo note")],
+            ["📌", QT_TR_NOOP("pushpin")], ["📎", QT_TR_NOOP("paperclip")], ["✂️", QT_TR_NOOP("scissors cut")], ["🔒", QT_TR_NOOP("lock locked")],
+            ["🔑", QT_TR_NOOP("key")], ["🔨", QT_TR_NOOP("hammer")], ["🛠️", QT_TR_NOOP("tools")], ["⚙️", QT_TR_NOOP("gear settings")],
+            ["💰", QT_TR_NOOP("money bag")], ["💵", QT_TR_NOOP("dollar cash")], ["💳", QT_TR_NOOP("credit card")], ["💎", QT_TR_NOOP("gem diamond")],
+            ["📦", QT_TR_NOOP("package box")], ["📅", QT_TR_NOOP("calendar date")], ["⏰", QT_TR_NOOP("alarm clock")], ["⌛", QT_TR_NOOP("hourglass time")],
+            ["🔔", QT_TR_NOOP("bell notification")], ["📣", QT_TR_NOOP("megaphone announce")], ["📢", QT_TR_NOOP("loudspeaker")], ["🔍", QT_TR_NOOP("search magnifier")] ] },
         { name: qsTr("Symbols"), icon: "❤️", items: [
-            ["❤️", "red heart love"], ["🧡", "orange heart"], ["💛", "yellow heart"], ["💚", "green heart"],
-            ["💙", "blue heart"], ["💜", "purple heart"], ["🖤", "black heart"], ["🤍", "white heart"],
-            ["💔", "broken heart"], ["💕", "two hearts"], ["💖", "sparkling heart"], ["💯", "hundred 100 perfect"],
-            ["✅", "check mark done yes"], ["❌", "cross mark no wrong"], ["⭕", "circle"], ["❗", "exclamation"],
-            ["❓", "question"], ["⚠️", "warning caution"], ["🚫", "prohibited no"], ["⛔", "no entry"],
-            ["➡️", "arrow right"], ["⬅️", "arrow left"], ["⬆️", "arrow up"], ["⬇️", "arrow down"],
-            ["🔄", "repeat refresh"], ["▶️", "play"], ["⏸️", "pause"], ["⏹️", "stop"],
-            ["🔴", "red circle record"], ["🟢", "green circle"], ["🔵", "blue circle"], ["🟡", "yellow circle"],
-            ["🆕", "new"], ["🆗", "ok button"], ["🔝", "top"], ["™️", "trademark"],
-            ["©️", "copyright"], ["®️", "registered"], ["💬", "speech bubble chat"], ["💤", "zzz sleep"] ] }
+            ["❤️", QT_TR_NOOP("red heart love")], ["🧡", QT_TR_NOOP("orange heart")], ["💛", QT_TR_NOOP("yellow heart")], ["💚", QT_TR_NOOP("green heart")],
+            ["💙", QT_TR_NOOP("blue heart")], ["💜", QT_TR_NOOP("purple heart")], ["🖤", QT_TR_NOOP("black heart")], ["🤍", QT_TR_NOOP("white heart")],
+            ["💔", QT_TR_NOOP("broken heart")], ["💕", QT_TR_NOOP("two hearts")], ["💖", QT_TR_NOOP("sparkling heart")], ["💯", QT_TR_NOOP("hundred 100 perfect")],
+            ["✅", QT_TR_NOOP("check mark done yes")], ["❌", QT_TR_NOOP("cross mark no wrong")], ["⭕", QT_TR_NOOP("circle")], ["❗", QT_TR_NOOP("exclamation")],
+            ["❓", QT_TR_NOOP("question")], ["⚠️", QT_TR_NOOP("warning caution")], ["🚫", QT_TR_NOOP("prohibited no")], ["⛔", QT_TR_NOOP("no entry")],
+            ["➡️", QT_TR_NOOP("arrow right")], ["⬅️", QT_TR_NOOP("arrow left")], ["⬆️", QT_TR_NOOP("arrow up")], ["⬇️", QT_TR_NOOP("arrow down")],
+            ["🔄", QT_TR_NOOP("repeat refresh")], ["▶️", QT_TR_NOOP("play")], ["⏸️", QT_TR_NOOP("pause")], ["⏹️", QT_TR_NOOP("stop")],
+            ["🔴", QT_TR_NOOP("red circle record")], ["🟢", QT_TR_NOOP("green circle")], ["🔵", QT_TR_NOOP("blue circle")], ["🟡", QT_TR_NOOP("yellow circle")],
+            ["🆕", QT_TR_NOOP("new")], ["🆗", QT_TR_NOOP("ok button")], ["🔝", QT_TR_NOOP("top")], ["™️", QT_TR_NOOP("trademark")],
+            ["©️", QT_TR_NOOP("copyright")], ["®️", QT_TR_NOOP("registered")], ["💬", QT_TR_NOOP("speech bubble chat")], ["💤", QT_TR_NOOP("zzz sleep")] ] }
     ]
+    // Each emoji with its words in English and in the interface's language
+    // (the keywords are translatable), lower case, made once per language.
+    readonly property var searchable: {
+        const out = []
+        for (const c of categories)
+            for (const e of c.items) {
+                const translated = qsTr(e[1])
+                out.push([e[0], (translated === e[1] ? e[1] : e[1] + " " + translated).toLowerCase()])
+            }
+        return out
+    }
     // What the grid shows: search matches over every category, or the
     // category picked (Recent is -1).
     readonly property var shown: {
         const q = query.trim().toLowerCase()
         if (q !== "") {
             const out = []
-            for (const c of categories)
-                for (const e of c.items)
-                    if (e[1].indexOf(q) >= 0)
-                        out.push(e[0])
+            for (const e of searchable)
+                if (e[1].indexOf(q) >= 0)
+                    out.push(e[0])
             return out
         }
         if (category < 0)

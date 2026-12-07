@@ -58,6 +58,7 @@
 #include "scopes.h"
 #include "collab.h"
 #include "keymap.h"
+#include "windowfilters.h"
 #include "klipy.h"
 #include "openverse.h"
 #include "presetlibrary.h"
@@ -886,18 +887,26 @@ int main(int argc, char *argv[])
     qmlRegisterUncreatableType<Player>("A1Edit", 1, 0, "Player", "Players come from C++");
     qmlRegisterUncreatableType<FilePicker>("A1Edit", 1, 0, "FilePicker", "Pickers come from C++");
 
-    app.installEventFilter(new FocusGuard(&app));
+    // Window-level filters on each window, not on the application (see
+    // windowfilters.h).
+    auto *windowFilters = new WindowFilters(&app);
+    windowFilters->add(new FocusGuard(&app));
+    windowFilters->add(&keymap);
     // Key releases for the momentary tools (keywatch.h).
     auto *keyWatch = new KeyWatch(&app);
-    app.installEventFilter(keyWatch);
+    windowFilters->add(keyWatch);
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged, keyWatch, [keyWatch](Qt::ApplicationState state) {
+        if (state != Qt::ApplicationActive)
+            keyWatch->releaseAll(); // let go while away: nothing stays held
+    });
     // Audio plug-ins in the folders added in Audio Plug-in Manager.
     if (const QStringList folders = prefs.get("audioPluginFolders").toStringList(); !folders.isEmpty())
         timeline.scanAudioPluginsLater(folders);
     // A mouse press to its release is one undo step (see gesturewatch.h).
     auto *gestureWatch = new GestureWatch(&timeline, &app);
-    app.installEventFilter(gestureWatch);
+    windowFilters->add(gestureWatch);
     // Auto-save versions wait for a quiet moment (no input, no playback).
-    app.installEventFilter(&project);
+    windowFilters->add(&project);
     project.setBusyCheck([&] { return program.playing() || source.playing(); });
     QQmlApplicationEngine engine;
     // Network images and media the interface loads say they're A1Edit
@@ -919,6 +928,9 @@ int main(int argc, char *argv[])
     // ffmpeg's encoder list and the ProRes engine test, asked once in the
     // background now rather than blocking the first GUI caller.
     processPool()->start([] { ff::warmCapabilities(); });
+    // The GPU's memory (nvidia-smi on Linux) for About and the compatibility
+    // report, read once here rather than on the GUI thread when they ask.
+    processPool()->start([] { Settings::gpuMemoryMb(); });
     // Preview folders left by instances that crashed (each has its own).
     ioPool()->start([] { Exporter::sweepStalePreviewFolders(); });
     engine.addImageProvider("templthumb", new TemplateThumbProvider);
@@ -1039,6 +1051,7 @@ int main(int argc, char *argv[])
     }
 #endif
     engine.load(QUrl("qrc:/qml/Main.qml"));
+    windowFilters->installOnAll();
     if (engine.rootObjects().isEmpty()) {
         qCritical("The main window's QML didn't load; see the errors above.");
         gpuguard::end(uiStep);
