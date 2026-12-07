@@ -72,42 +72,35 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
         }
         QRhiResourceUpdateBatch *updates = m_rhi->nextResourceUpdateBatch();
         if (!pass.image.isNull()) {
-            const QImage image = pass.image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
-            if (Texture *uploaded = acquire(image.size(), QRhiTexture::RGBA8, false)) {
-                updates->uploadTexture(uploaded->texture, image);
+            // A side picture (a texture, a light's gel) is kept by its cache key.
+            const UploadKey key{7, quint64(pass.image.cacheKey()), 0};
+            Texture *uploaded = keptUpload(key);
+            if (!uploaded)
+                uploaded = keepUpload(updates, key, pass.image.convertToFormat(QImage::Format_RGBA8888_Premultiplied));
+            if (uploaded)
                 picture = uploaded->texture;
-            }
         }
         QRhiTexture *maskTexture = nullptr, *lutTexture = nullptr;
         // A Color Mode Adjustment: its table, and its shape masks one to a
         // channel; the shader mixes them in itself.
         const bool ownMasks = !pass.channels.isEmpty();
-        if (pass.lut && !pass.lut->isNull())
-            if (Texture *uploaded = acquire(pass.lut->image.size(), QRhiTexture::RGBA8, false)) {
-                updates->uploadTexture(uploaded->texture, pass.lut->image);
+        if (pass.lut && !pass.lut->isNull()) {
+            const UploadKey key{4, quint64(quintptr(pass.lut.get())), 0};
+            Texture *uploaded = keptUpload(key);
+            if (!uploaded)
+                uploaded = keepUpload(updates, key, pass.lut->image, QRhiTexture::RGBA8, pass.lut);
+            if (uploaded)
                 lutTexture = uploaded->texture;
-            }
+        }
         if (ownMasks) {
             if (Texture *uploaded = acquire(size, QRhiTexture::RGBA8, false)) {
                 updates->uploadTexture(uploaded->texture, layerfx::channelCoverage(pass, size));
                 maskTexture = uploaded->texture;
             }
         } else if (pass.mask.shape > 0 && !pass.intermediate) {
-            const QImage cover = layerfx::maskCoverage(pass.mask, size);
-            QImage red(size, QImage::Format_RGBA8888);
-            for (int y = 0; y < size.height(); ++y) {
-                const uchar *c = cover.constScanLine(y);
-                uchar *out = red.scanLine(y);
-                for (int x = 0; x < size.width(); ++x) {
-                    out[x * 4] = c[x];
-                    out[x * 4 + 1] = out[x * 4 + 2] = 0;
-                    out[x * 4 + 3] = 255;
-                }
-            }
-            if (Texture *uploaded = acquire(size, QRhiTexture::RGBA8, false)) {
-                updates->uploadTexture(uploaded->texture, red);
-                maskTexture = uploaded->texture;
-            }
+            // The coverage (cached while the mask stands still) stays on the
+            // GPU as one byte a pixel; the shader reads red.
+            maskTexture = GpuRenderer::maskTexture(updates, layerfx::maskCoverage(pass.mask, size), QImage());
         }
         // The modern effects have a shader of their own, loaded when one
         // first shows.
@@ -118,11 +111,17 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
             updates->release();
             continue;
         }
-        // The pipeline for this render pass format and shader.
-        const QVector<quint32> format = target->pass->serializedFormat();
-        QByteArray key(reinterpret_cast<const char *>(format.constData()), format.size() * sizeof(quint32));
-        key.append(modern ? 'm' : 'l');
-        QRhiGraphicsPipeline *pipeline = m_fxPipelines.value(key);
+        // The pipeline for this render pass format and shader (found once a
+        // render per pooled target).
+        const int kind = modern ? 1001 : 1000;
+        QRhiGraphicsPipeline *pipeline = framePipeline(target->pass, kind);
+        QByteArray key;
+        if (!pipeline) {
+            const QVector<quint32> format = target->pass->serializedFormat();
+            key = QByteArray(reinterpret_cast<const char *>(format.constData()), format.size() * sizeof(quint32));
+            key.append(modern ? 'm' : 'l');
+            pipeline = m_fxPipelines.value(key);
+        }
         if (!pipeline) {
             pipeline = m_rhi->newGraphicsPipeline();
             QRhiGraphicsPipeline::TargetBlend blend;
@@ -143,6 +142,7 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
             }
             m_fxPipelines.insert(key, pipeline);
         }
+        rememberPipeline(target->pass, kind, pipeline);
 
         FxUniforms u{};
         std::memcpy(u.mvp, mvp.constData(), sizeof(u.mvp));
