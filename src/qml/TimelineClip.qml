@@ -1083,6 +1083,7 @@ Item {
         active: bodyMouse.containsMouse
         sourceComponent: PTip {
             objectName: "clipTip"
+            atPointer: true
             visible: bodyMouse.containsMouse && !bodyMouse.pressed && !bodyMouse.dragging && Ui.tool === "select"
             text: visible ? clipItem.tipText() : ""
         }

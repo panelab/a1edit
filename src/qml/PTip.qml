@@ -7,6 +7,27 @@ ToolTip {
     delay: 650
     timeout: 6000
     padding: 6
+    // Kept inside the window.
+    margins: 4
+    // Beside the pointer instead of centred above the item it is on: always
+    // with `atPointer`, and by itself for anything wide or tall, where the
+    // middle (or a start scrolled out of view) is nowhere near the pointer.
+    // A clip's tip used to open over the track headers once the clip's
+    // start had scrolled away.
+    property bool atPointer: false
+    onAboutToShow: {
+        const on = parent
+        if (!on || typeof trimCursors === "undefined")
+            return
+        // A tip made on hover sits in a Loader, which has no size of its
+        // own: the item around it is what it is on.
+        const item = on.width > 0 || on.height > 0 || !on.parent ? on : on.parent
+        if (!(atPointer || item.width > 200 || item.height > 80))
+            return
+        const at = trimCursors.pointerIn(on)
+        x = at.x + 12
+        y = at.y + 20
+    }
     font.family: Style.font
     font.pixelSize: Style.small
     contentItem: Text {

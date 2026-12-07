@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QPointF>
 
 class QQuickItem;
 
@@ -29,4 +30,8 @@ public:
     // Qt::BitmapCursor for a drawn one, -1 for none or when unknown. For
     // tests: an overlay's default arrow once hid every drawn cursor.
     Q_INVOKABLE int cursorShapeAt(QQuickItem *anyItem, double sceneX, double sceneY) const;
+    // Where the pointer is now, in `item`'s coordinates: a tooltip on
+    // something wide (a clip, a bar along a ruler) opens beside the pointer
+    // rather than at the item's middle or its scrolled-away start.
+    Q_INVOKABLE QPointF pointerIn(QQuickItem *item) const;
 };
