@@ -72,6 +72,25 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Audio
 
+- Every process, generator and analysis of Process Audio is listed in
+  the Effects panel's Audio Effects folders, where Audition puts them
+  (Normalize, Loudness Normalization and the fades under Amplitude and
+  Compression; Truncate Silence, Clip Fix and Repair under Diagnostics;
+  the generators under Generate), and found by Audition's and Audacity's
+  names for them ("Delete Silence", "DeClipper", "Match Loudness",
+  "Speech Volume Leveler", "Hiss Reduction", "Center Channel
+  Extractor"). They were in the dialog alone. Applying one opens the
+  dialog on it. Clip > Audio Effects lists the same folders.
+- New effects, from Audition and Audacity: Chorus (up to twelve
+  voices), Full Reverb, Shelf Filter and Graphic Phase Shifter.
+- New processes: Gain Envelope and Fade Envelope, Pitch Bender (speed
+  and pitch glide), Pitch Curve (the pitch glides, the length stays) and
+  Sound Remover (learns the In/Out range and takes that sound out of the
+  clip).
+- Generate > Speech: text read out by the system's voice (say on macOS,
+  espeak-ng on Linux, the speech synthesizer on Windows).
+- Clip > Audio Processing > Crossfade Tracks: two selected audio clips
+  on different tracks fade across where they overlap.
 - Dynamics has Premiere's ten presets (All Dynamics Active, AutoGate,
   Expand, Hard Compression, Hard Limiting, Limiting, Medium Compression,
   Noise Gate, Soft Clip, Soft Compression).

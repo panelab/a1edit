@@ -160,6 +160,7 @@ std::unique_ptr<AudioNode> makeReverbNode(const QString &type);
 std::unique_ptr<AudioNode> makePitchNode(const QString &type);
 int formantShiftLatency(int rate);
 std::unique_ptr<AudioNode> makeRestoreNode(const QString &type);
+std::unique_ptr<AudioNode> makeMoreNode(const QString &type); // Chorus, Shelf Filter, Graphic Phase Shifter
 std::unique_ptr<AudioNode> makeCreativeNode(const QString &type);
 int creativeLatency(const Effect &e, double time, int rate);
 // Latency of the restoration nodes (Click Remover, DeReverb, Noise Reduction).

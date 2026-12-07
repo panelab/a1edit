@@ -58,6 +58,17 @@ PDialog {
                 { key: "start", label: qsTr("Start"), value: 0, from: 0, to: 400, step: 1, decimals: 0, suffix: " %" },
                 { key: "end", label: qsTr("End"), value: 100, from: 0, to: 400, step: 1, decimals: 0, suffix: " %" },
                 { key: "curve", label: qsTr("Curve"), value: 0, choices: dialog.curves } ] },
+            { op: "gainEnvelope", name: qsTr("Gain Envelope"), fields: [
+                { key: "g1", label: qsTr("Gain at the Start"), value: 0, from: -96, to: 24, step: 0.5, decimals: 1, suffix: " dB" },
+                { key: "g2", label: qsTr("Gain a Third In"), value: 0, from: -96, to: 24, step: 0.5, decimals: 1, suffix: " dB" },
+                { key: "g3", label: qsTr("Gain Two Thirds In"), value: 0, from: -96, to: 24, step: 0.5, decimals: 1, suffix: " dB" },
+                { key: "g4", label: qsTr("Gain at the End"), value: 0, from: -96, to: 24, step: 0.5, decimals: 1, suffix: " dB" },
+                { key: "smooth", label: qsTr("Smooth Curve"), check: true } ] },
+            { op: "fadeEnvelope", name: qsTr("Fade Envelope"), fields: [
+                { key: "start", label: qsTr("Level at the Start"), value: 0, from: 0, to: 200, step: 1, decimals: 0, suffix: " %" },
+                { key: "middle", label: qsTr("Level in the Middle"), value: 100, from: 0, to: 200, step: 1, decimals: 0, suffix: " %" },
+                { key: "end", label: qsTr("Level at the End"), value: 0, from: 0, to: 200, step: 1, decimals: 0, suffix: " %" },
+                { key: "smooth", label: qsTr("Smooth Curve"), check: true } ] },
             { op: "truncateSilence", name: qsTr("Truncate Silence"), fields: [
                 { key: "threshold", label: qsTr("Threshold"), value: -40, from: -80, to: -10, step: 1, decimals: 0, suffix: " dB" },
                 { key: "minDuration", label: qsTr("Duration"), value: 0.5, from: 0.01, to: 30, step: 0.05, decimals: 2, suffix: " s" },
@@ -79,6 +90,9 @@ PDialog {
             { op: "spectralRepair", name: qsTr("Spectral Repair (In/Out range, or drag with the Spectral Repair tool)"), fields: [
                 { key: "lowHz", label: qsTr("Low Frequency"), value: 2000, from: 0, to: 24000, step: 10, decimals: 0, suffix: " Hz" },
                 { key: "highHz", label: qsTr("High Frequency"), value: 4000, from: 10, to: 24000, step: 10, decimals: 0, suffix: " Hz" } ] },
+            { op: "soundRemover", name: qsTr("Sound Remover (learns the In/Out range)"), fields: [
+                { key: "strength", label: qsTr("Strength"), value: 100, from: 0, to: 400, step: 5, decimals: 0, suffix: " %" },
+                { key: "reduce", label: qsTr("Reduce by at Most"), value: 40, from: 0, to: 96, step: 1, decimals: 0, suffix: " dB" } ] },
             { op: "wowFlutter", name: qsTr("Wow and Flutter Removal (experimental)"), fields: [
                 { key: "amount", label: qsTr("Amount"), value: 100, from: 0, to: 100, step: 5, decimals: 0, suffix: " %" } ] },
             { op: "applyEffects", name: qsTr("Apply Audio Effects to the File"), fields: [] },
@@ -89,6 +103,14 @@ PDialog {
                 { key: "endPercent", label: qsTr("Ending Change (Sliding Stretch)"), value: 0, from: -95, to: 3000, step: 1, decimals: 2, suffix: " %" } ] },
             { op: "changePitch", name: qsTr("Change Pitch (keeps tempo)"), fields: [
                 { key: "semitones", label: qsTr("Semitones"), value: 0, from: -24, to: 24, step: 0.1, decimals: 2, suffix: "" },
+                { key: "formant", label: qsTr("Preserve Formants"), check: true } ] },
+            { op: "pitchBend", name: qsTr("Pitch Bender (speed and pitch glide)"), fields: [
+                { key: "from", label: qsTr("Start"), value: 0, from: -48, to: 48, step: 0.1, decimals: 2, suffix: qsTr(" semitones") },
+                { key: "to", label: qsTr("End"), value: -12, from: -48, to: 48, step: 0.1, decimals: 2, suffix: qsTr(" semitones") } ] },
+            { op: "pitchCurve", name: qsTr("Pitch Curve (keeps the length)"), fields: [
+                { key: "start", label: qsTr("Start"), value: 0, from: -24, to: 24, step: 0.1, decimals: 2, suffix: qsTr(" semitones") },
+                { key: "middle", label: qsTr("Middle"), value: 0, from: -24, to: 24, step: 0.1, decimals: 2, suffix: qsTr(" semitones") },
+                { key: "end", label: qsTr("End"), value: 0, from: -24, to: 24, step: 0.1, decimals: 2, suffix: qsTr(" semitones") },
                 { key: "formant", label: qsTr("Preserve Formants"), check: true } ] },
             { op: "paulstretch", name: qsTr("Paulstretch"), fields: [
                 { key: "factor", label: qsTr("Stretch Factor"), value: 10, from: 1, to: 10000, step: 1, decimals: 1, suffix: "×" },
@@ -171,7 +193,13 @@ PDialog {
                 { key: "seconds", label: qsTr("Duration"), value: 2, from: 0.1, to: 30, step: 0.1, decimals: 2, suffix: " s" },
                 { key: "fps", label: qsTr("Frame Rate"), value: 24, from: 1, to: 120, step: 0.001, decimals: 3, suffix: " fps" },
                 { key: "hz", label: qsTr("Frequency"), value: 1000, from: 100, to: 8000, step: 10, decimals: 0, suffix: " Hz" },
-                { key: "level", label: qsTr("Level"), value: -20, from: -60, to: 0, step: 0.5, decimals: 1, suffix: " dBFS" } ] }
+                { key: "level", label: qsTr("Level"), value: -20, from: -60, to: 0, step: 0.5, decimals: 1, suffix: " dBFS" } ] },
+            // Read out by the system's own voice (say on macOS, espeak-ng on
+            // Linux, the speech synthesizer on Windows).
+            { op: "speech", name: qsTr("Speech"), fields: [
+                { key: "text", label: qsTr("Text"), text: qsTr("Hello, this is a test.") },
+                { key: "voice", label: qsTr("Voice (blank: the system's)"), text: "" },
+                { key: "pace", label: qsTr("Pace"), value: 180, from: 60, to: 400, step: 5, decimals: 0, suffix: qsTr(" words/min") } ] }
         ]
     })
     readonly property var entries: catalog[mode] || []

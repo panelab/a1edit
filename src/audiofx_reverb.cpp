@@ -265,6 +265,57 @@ private:
     Smoothed m_dry, m_wet;
 };
 
+// ---- Full Reverb -----------------------------------------------------------------------
+// Audition's Full Reverb on the same engine: its Decay Time, Pre-Decay
+// Time, Diffusion, Perception (how much shorter the highs ring), Room
+// Size and Dimension (width), the Left/Right high and low cuts on the wet
+// sound, and its three output levels: Dry, Reverberation (the tail) and
+// Early Reflections, each on its own.
+
+class FullReverbNode : public AudioNode {
+public:
+    void process(const Effect &e, double time, float *samples, int frames, int rate) override
+    {
+        m_fdn.setup(rate);
+        Fdn::Settings s;
+        s.size = std::clamp(e.param(u"roomSize"_s, time) / 100, 0.0, 1.0);
+        s.decay = std::clamp(e.param(u"decay"_s, time) / 1000, 0.1, 30.0);
+        s.preDelay = std::clamp(e.param(u"preDelay"_s, time), 0.0, 250.0) / 1000;
+        s.diffusion = std::clamp(e.param(u"diffusion"_s, time) / 100, 0.0, 1.0);
+        s.highDecay = std::clamp(e.param(u"perception"_s, time) / 100, 0.0, 1.0);
+        s.width = std::clamp(e.param(u"dimension"_s, time) / 100, 0.0, 2.0);
+        // The engine mixes the early taps and the tail by these two.
+        const double early = std::clamp(e.param(u"early"_s, time) / 100, 0.0, 2.0);
+        const double tail = std::clamp(e.param(u"reverb"_s, time) / 100, 0.0, 2.0);
+        s.early = std::min(1.0, early);
+        s.late = tail;
+        m_filter.set(e.param(u"lowCut"_s, time), e.param(u"highCut"_s, time), rate);
+        m_dry.set(std::clamp(e.param(u"dry"_s, time) / 100, 0.0, 2.0));
+        const double glide = std::exp(-1.0 / (0.01 * rate));
+        m_fdn.prepare(s);
+        for (int i = 0; i < frames; ++i) {
+            float wl, wr;
+            m_fdn.run(samples[i * 2], samples[i * 2 + 1], s, wl, wr);
+            wl = m_filter.run(wl, 0);
+            wr = m_filter.run(wr, 1);
+            const float dry = float(m_dry.next(glide));
+            samples[i * 2] = samples[i * 2] * dry + wl;
+            samples[i * 2 + 1] = samples[i * 2 + 1] * dry + wr;
+        }
+    }
+    void reset() override
+    {
+        m_fdn.clear();
+        m_filter.clear();
+        m_dry.reset();
+    }
+
+private:
+    Fdn m_fdn;
+    WetFilter m_filter;
+    Smoothed m_dry;
+};
+
 // ---- Reverb (Audacity's controls) ------------------------------------------------------------
 // Room Size and Reverberance set the decay together; Tone Low and High
 // trim the wet ends; Wet and Dry Gain in dB; Wet Only drops the dry.
@@ -840,6 +891,8 @@ std::unique_ptr<AudioNode> makeReverbNode(const QString &type)
         return std::make_unique<SpringReverbNode>();
     if (type == "reverb")
         return std::make_unique<StudioReverbNode>();
+    if (type == "fullReverb")
+        return std::make_unique<FullReverbNode>();
     if (type == "audacityReverb")
         return std::make_unique<AudacityReverbNode>();
     if (type == "audioEcho")

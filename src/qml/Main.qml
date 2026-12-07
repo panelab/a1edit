@@ -45,6 +45,45 @@ ApplicationWindow {
         toast.show(result.captions > 0 ? qsTr("%1: %2 clips laid out, %3 captions.").arg(t.name).arg(result.clips).arg(result.captions)
                                        : qsTr("%1: %2 clips laid out. Captions made later take its look.").arg(t.name).arg(result.clips))
     }
+    // The Audio Effects menu's folders, in Audition's order with the rest
+    // after: [{name, items}], each folder's entries by name. From the
+    // Effects panel's own list, so the two never disagree.
+    readonly property var audioFxFolders: {
+        const order = ["Amplitude and Compression", "Delay and Echo", "Diagnostics", "Filter and EQ", "Modulation", "Noise Reduction/Restoration",
+                       "Reverb", "Special", "Stereo Imagery", "Time and Pitch", "Generate"]
+        const by = {}
+        for (const e of effectsPanel.catalog) {
+            if (e.video !== false || e.transition || !String(e.category).startsWith("Audio Effects/"))
+                continue
+            const name = String(e.category).substring(14)
+            if (!by[name])
+                by[name] = []
+            by[name].push(e)
+        }
+        const names = Object.keys(by).sort((a, b) => {
+            const ia = order.indexOf(a), ib = order.indexOf(b)
+            return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b)
+        })
+        return names.map(n => ({ name: n, items: by[n].sort((a, b) => a.name.localeCompare(b.name)) }))
+    }
+    // The two selected audio clips Crossfade Tracks would fade across, the
+    // one starting first as `first`, and how many frames they overlap; null
+    // unless exactly two are picked, on different tracks, overlapping.
+    function crossfadePair() {
+        const audio = Array.from(timeline.selection).filter(id => !timeline.clipIsVideo(id))
+        if (audio.length !== 2)
+            return null
+        let a = timeline.clip(audio[0]), b = timeline.clip(audio[1])
+        if (!a || !b || a.track === b.track)
+            return null
+        let first = audio[0], second = audio[1]
+        if (b.start < a.start) {
+            const c = a; a = b; b = c
+            first = audio[1]; second = audio[0]
+        }
+        const frames = Math.round(Math.min(a.start + a.length, b.start + b.length) - b.start)
+        return frames > 0 ? { first: first, second: second, frames: frames } : null
+    }
     function setMode(mode) {
         if (mode === "color" || mode === "edit") {
             if (mode === "color" && Ui.workspaceMode !== "color") {
@@ -929,6 +968,23 @@ ApplicationWindow {
               run: () => audioProcessDialog.openFor("process", "loudness") },
             { id: "clip.reverseAudio", label: qsTr("Reverse Audio"), category: qsTr("Clip"), keys: [], enabled: () => audioProcessDialog.audioClips().length > 0,
               run: () => clipOps.processAudioLater(audioProcessDialog.audioClips(), "reverse", {}, audioProcessDialog.folder(), qsTr("Reverse Audio")) },
+            // Audacity's Crossfade Tracks: two selected audio clips on different
+            // tracks that overlap in time fade across the overlap, the earlier
+            // one out and the later one in, with the default audio transition
+            // (so each fade stays a transition to drag or change).
+            { id: "clip.crossfadeTracks", label: qsTr("Crossfade Tracks"), category: qsTr("Clip"), keys: [],
+              enabled: () => win.crossfadePair() !== null,
+              run: () => {
+                  const pair = win.crossfadePair()
+                  if (!pair) {
+                      Ui.toast(qsTr("Select two audio clips on different tracks that overlap in time."))
+                      return
+                  }
+                  timeline.beginGesture()
+                  timeline.setClipTransition(pair.first, false, pair.frames, prefs.transitionAudioDefault)
+                  timeline.setClipTransition(pair.second, true, pair.frames, prefs.transitionAudioDefault)
+                  timeline.endGesture()
+              } },
             { id: "clip.truncateSilence", label: qsTr("Truncate Silence…"), category: qsTr("Clip"), keys: [], enabled: () => audioProcessDialog.audioClips().length > 0,
               run: () => audioProcessDialog.openFor("process", "truncateSilence") },
             { id: "clip.clipFix", label: qsTr("Clip Fix…"), category: qsTr("Clip"), keys: [], enabled: () => audioProcessDialog.audioClips().length > 0,
@@ -2637,6 +2693,36 @@ ApplicationWindow {
             Cmd { command: "clip.link" }
             Cmd { command: "clip.unlink" }
             Cmd { command: "clip.synchronize" }
+            // Every audio effect, process, generator and analysis by folder, as
+            // Audition's Effects menu lays them out. Picking a real-time one
+            // puts it on the selected clips; the others open their dialog.
+            AppMenu {
+                id: audioFxMenu
+                objectName: "audioEffectsMenu"
+                title: qsTr("Audio Effects")
+                Instantiator {
+                    model: win.audioFxFolders.length
+                    onObjectAdded: (index, object) => audioFxMenu.insertMenu(index, object)
+                    onObjectRemoved: (index, object) => audioFxMenu.removeMenu(object)
+                    delegate: AppMenu {
+                        id: folderMenu
+                        required property int index
+                        readonly property var folder: win.audioFxFolders[index] || ({ name: "", items: [] })
+                        title: folder.name
+                        Instantiator {
+                            model: folderMenu.folder.items.length
+                            onObjectAdded: (at, object) => folderMenu.insertItem(at, object)
+                            onObjectRemoved: (at, object) => folderMenu.removeItem(object)
+                            delegate: PMenuItem {
+                                required property int index
+                                readonly property var entry: folderMenu.folder.items[index] || ({ name: "" })
+                                text: entry.name
+                                onTriggered: effectsPanel.apply(entry)
+                            }
+                        }
+                    }
+                }
+            }
             Cmd { command: "clip.mergeClips" }
             AppMenu {
                 title: qsTr("Audio Channels")
@@ -2645,6 +2731,7 @@ ApplicationWindow {
                     PMenuItem {
                         required property string modelData
                         required property int index
+                Cmd { command: "clip.crossfadeTracks" }
                         text: modelData
                         onTriggered: timeline.setClipValue(timeline.selection.filter(id => !timeline.clipIsVideo(id)), "channels", index)
                     }
