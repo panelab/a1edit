@@ -14699,6 +14699,153 @@ private slots:
 #endif
     }
 
+    // GPU renderer upload cache (audit A, gpurenderer.cpp:335/367/421/506):
+    // a paused monitor redrawing the same frame (overlays, guides, scopes,
+    // hover) finds its 4K video planes, its title and its drawn mask already
+    // on the GPU instead of converting and uploading them again, and a
+    // title that changes every frame doesn't keep textures piling up. Metal,
+    // headless, on macOS; skipped elsewhere. A1EDIT_GPU_BENCH=1 prints the
+    // per-redraw time.
+    void gpuUploadsKeptAcrossRedraws()
+    {
+#if defined(Q_OS_MACOS)
+        QRhiMetalInitParams params;
+        std::unique_ptr<QRhi> rhi(QRhi::create(QRhi::Metal, &params));
+        if (!rhi)
+            QSKIP("no Metal device");
+        GpuRenderer gpu(rhi.get());
+        QVERIFY2(gpu.isValid(), qPrintable(gpu.error()));
+        const QString clip = m_media.filePath("uhd.mp4");
+        if (!QFileInfo::exists(clip))
+            QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=3840x2160:r=10:d=0.3", "-pix_fmt", "yuv420p", "-c:v", "libx264",
+                            "-preset", "ultrafast", clip}));
+        VideoDecoder decoder(clip, false);
+        const VideoFramePtr first = decoder.frame(0), second = decoder.frame(100'000);
+        QVERIFY(first && second && first != second);
+
+        const QSize size(1920, 1080);
+        QImage title(size, QImage::Format_ARGB32_Premultiplied);
+        title.fill(Qt::transparent);
+        {
+            QPainter p(&title);
+            p.fillRect(QRect(200, 800, 1520, 160), QColor(20, 20, 60, 200));
+            p.setPen(Qt::white);
+            p.setFont(QFont("Helvetica", 72));
+            p.drawText(QRect(200, 800, 1520, 160), Qt::AlignCenter, "Lower third");
+        }
+        auto scene = [&](const VideoFramePtr &frame, const QImage &image) {
+            FrameLayers f;
+            f.width = size.width();
+            f.height = size.height();
+            Layer video;
+            video.kind = Layer::Frame;
+            video.frame = frame;
+            video.size = QSizeF(size);
+            video.center = QPointF(size.width() / 2.0, size.height() / 2.0);
+            f.layers.append(video);
+            Layer masked = video; // the same picture again, through a polygon mask
+            masked.maskShape = maskshape::Polygon;
+            masked.maskRect = QRectF(0.1, 0.1, 0.5, 0.6);
+            masked.maskPoints = {{0, 0}, {1, 0.2}, {0.7, 1}, {0.1, 0.8}};
+            masked.maskFeather = 20;
+            f.layers.append(masked);
+            Layer text;
+            text.kind = Layer::Image;
+            text.image = image;
+            text.size = QSizeF(size);
+            text.center = video.center;
+            f.layers.append(text);
+            return f;
+        };
+
+        std::unique_ptr<QRhiTexture> texture(rhi->newTexture(QRhiTexture::RGBA8, size, 1,
+                                                             QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+        QVERIFY(texture->create());
+        std::unique_ptr<QRhiTextureRenderTarget> target(rhi->newTextureRenderTarget({QRhiColorAttachment(texture.get())}));
+        std::unique_ptr<QRhiRenderPassDescriptor> pass(target->newCompatibleRenderPassDescriptor());
+        target->setRenderPassDescriptor(pass.get());
+        QVERIFY(target->create());
+        auto draw = [&](const FrameLayers &f, bool read) {
+            QRhiCommandBuffer *cb = nullptr;
+            if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+                return QImage();
+            gpu.render(cb, target.get(), f, QRectF(QPointF(0, 0), QSizeF(size)), Qt::black);
+            QRhiReadbackResult result;
+            if (read) {
+                QRhiResourceUpdateBatch *readback = rhi->nextResourceUpdateBatch();
+                readback->readBackTexture({texture.get()}, &result);
+                cb->resourceUpdate(readback);
+            }
+            rhi->endOffscreenFrame();
+            if (!read)
+                return QImage(1, 1, QImage::Format_ARGB32);
+            return QImage(reinterpret_cast<const uchar *>(result.data.constData()), size.width(), size.height(),
+                          QImage::Format_RGBA8888_Premultiplied)
+                .convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        };
+
+        // Paused: the same layers drawn again and again.
+        const FrameLayers paused = scene(first, title);
+        const QImage once = draw(paused, true);
+        QVERIFY(!once.isNull());
+        if (qEnvironmentVariableIsSet("A1EDIT_GPU_BENCH_OUT"))
+            once.save(qEnvironmentVariable("A1EDIT_GPU_BENCH_OUT"));
+        if (qEnvironmentVariableIsSet("A1EDIT_GPU_BENCH_REF")) {
+            // Against a picture saved by another build: the largest and
+            // mean channel difference.
+            const QImage ref = QImage(qEnvironmentVariable("A1EDIT_GPU_BENCH_REF")).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            int worst = 0;
+            qint64 sum = 0;
+            for (int y = 0; y < ref.height(); ++y)
+                for (int x = 0; x < ref.width(); ++x) {
+                    const QRgb a = ref.pixel(x, y), b = once.pixel(x, y);
+                    const int d = std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)), std::abs(qBlue(a) - qBlue(b)),
+                                            std::abs(qAlpha(a) - qAlpha(b))});
+                    worst = std::max(worst, d);
+                    sum += d;
+                }
+            qInfo("against the reference: largest difference %d, mean %.4f", worst, double(sum) / (ref.width() * ref.height()));
+        }
+        const int redraws = 120;
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < redraws; ++i)
+            draw(paused, false);
+        const double pausedMs = timer.nsecsElapsed() / 1e6 / redraws;
+        const qint64 pausedBytes = gpu.uploadedBytes();
+        // Playing: a new frame each time (a fresh frame object, as the
+        // decoder hands out), the title still.
+        timer.restart();
+        for (int i = 0; i < redraws; ++i)
+            draw(scene(std::make_shared<VideoFrame>(i % 2 ? *second : *first), title), false);
+        const double playingMs = timer.nsecsElapsed() / 1e6 / redraws;
+        const qint64 playingBytes = gpu.uploadedBytes();
+        if (qEnvironmentVariableIsSet("A1EDIT_GPU_BENCH"))
+            qInfo("GPU redraw: paused %.2f ms, %lld bytes uploaded; playing %.2f ms, %lld bytes; %d pooled textures", pausedMs,
+                  pausedBytes, playingMs, playingBytes, gpu.pooledTextures());
+
+        // Nothing goes up again for a paused redraw, and it looks the same.
+        QCOMPARE(pausedBytes, 0);
+        QVERIFY(gpu.reusedUploads() >= 3);
+        QCOMPARE(draw(paused, true), once);
+        // A new frame each time uploads its planes (and only those: the
+        // title and the mask stay).
+        const qint64 planes = qint64(first->stride(0)) * first->height + 2 * qint64(first->stride(1)) * ((first->height + 1) / 2);
+        QCOMPARE(playingBytes, planes); // both layers show the new frame; it goes up once
+        // A title redrawn every frame (a new picture each time) doesn't
+        // pile up textures: what was never shown twice goes back to the pool.
+        const int before = gpu.pooledTextures();
+        for (int i = 0; i < 60; ++i) {
+            QImage moving = title.copy();
+            moving.setPixel(i, 0, qRgba(i, 0, 0, 255));
+            draw(scene(first, moving), false);
+        }
+        QVERIFY2(gpu.pooledTextures() <= before + 4, qPrintable(QString::number(gpu.pooledTextures())));
+#else
+        QSKIP("headless Metal only");
+#endif
+    }
+
     // A 320 x 180 night scene for Glow and Particles: a dark blue sky
     // getting lighter toward the bottom, three street lights and a lit
     // window, so there is something bright to glow and dark to snow on.

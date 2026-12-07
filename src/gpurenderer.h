@@ -9,6 +9,7 @@
 #include <rhi/qshader.h>
 #include <rhi/qrhi.h>
 #include <array>
+#include <memory>
 #include <deque>
 #include <vector>
 
@@ -57,6 +58,13 @@ public:
     // range (0..1023 for 10-bit).
     static QMatrix4x4 yuvMatrix(int colorspace, bool fullRange, int bits = 8);
 
+    // What the last render() uploaded to the GPU (texture bytes) and how
+    // many source textures it found already there; for tests and perf runs.
+    qint64 uploadedBytes() const { return m_uploadedBytes; }
+    int reusedUploads() const { return m_reusedUploads; }
+    // Textures alive in the pool (render targets and kept uploads).
+    int pooledTextures() const { return int(m_textures.size()); }
+
 private:
     struct Texture {
         QRhiTexture *texture = nullptr;
@@ -66,11 +74,80 @@ private:
         QRhiTexture::Format format = QRhiTexture::RGBA8;
         bool renderTarget = false;
         bool used = false;
+        // Held by the upload cache (a source picture still on the GPU):
+        // not handed out by acquire() until the cache lets it go.
+        bool pinned = false;
+        quint64 lastUsed = 0; // m_frameSerial when last handed out or sampled
     };
     struct Draw {
         QRhiBuffer *uniforms = nullptr;
         QRhiShaderResourceBindings *bindings = nullptr;
+        // What the bindings were last made with, and the pool generation
+        // then: the same textures again skip setBindings() + create().
+        std::array<QRhiTexture *, 5> bound{};
+        quint64 generation = 0;
     };
+    // Source pictures kept on the GPU across frames: a title, still or
+    // caption image (by QImage::cacheKey()), a decoded frame's planes (by
+    // the frame object, checked alive), a colour table (by the table
+    // object), a mask coverage (by its images' cache keys). A paused
+    // redraw, or a title shown for many frames, uploads nothing.
+    struct UploadKey {
+        quint8 tag = 0;
+        quint64 a = 0, b = 0;
+        bool operator==(const UploadKey &) const = default;
+    };
+    friend size_t qHash(const UploadKey &k, size_t seed) { return qHashMulti(seed, k.tag, k.a, k.b); }
+    struct Upload {
+        Texture *texture = nullptr;
+        qint64 bytes = 0;
+        std::weak_ptr<const void> owner; // when keyed by an object's address
+        bool owned = false;
+        int hits = 0; // renders that found it here: a moving picture has none
+    };
+    QHash<UploadKey, Upload> m_uploads;
+    qint64 m_uploadBytesKept = 0;
+    static constexpr qint64 kUploadBudget = 192LL << 20;
+    quint64 m_frameSerial = 0;
+    qint64 m_uploadedBytes = 0;
+    int m_reusedUploads = 0;
+    // The kept texture for `key`, or null; marks it used this render.
+    Texture *keptUpload(const UploadKey &key);
+    // Uploads `image` (RGBA8888 or premultiplied, or ARGB32 premultiplied
+    // into BGRA8) into a pooled texture kept under `key`.
+    Texture *keepUpload(QRhiResourceUpdateBatch *updates, const UploadKey &key, const QImage &image,
+                        QRhiTexture::Format format = QRhiTexture::RGBA8, std::weak_ptr<const void> owner = {});
+    // The same from raw rows (`description` holds them).
+    Texture *keepUpload(QRhiResourceUpdateBatch *updates, const UploadKey &key, QSize size, QRhiTexture::Format format,
+                        const QRhiTextureUploadDescription &description, qint64 bytes, std::weak_ptr<const void> owner = {});
+    // End of a render: kept uploads whose owner is gone, that went unused
+    // too long, or past the budget go back to the pool; pooled textures
+    // unused for a while are freed.
+    void trimPool();
+    // Pipelines found this render, by render pass and kind (blend, or
+    // 1000 + an fx shader, 2000 stylize), in front of the serialized-format
+    // lookup; cleared each render, as the target's pass may change.
+    QRhiGraphicsPipeline *framePipeline(QRhiRenderPassDescriptor *pass, int kind) const
+    {
+        return m_pipelineByPass.value({pass, kind});
+    }
+    void rememberPipeline(QRhiRenderPassDescriptor *pass, int kind, QRhiGraphicsPipeline *ps) { m_pipelineByPass.insert({pass, kind}, ps); }
+    // A layer's or effect's coverage as a red (and green) texture, kept by
+    // the coverage images' identity.
+    QRhiTexture *maskTexture(QRhiResourceUpdateBatch *updates, const QImage &red, const QImage &green);
+    // Free pooled textures by (size, format, render target), so acquire()
+    // doesn't scan every texture.
+    static quint64 bucketOf(QSize size, QRhiTexture::Format format, bool renderTarget)
+    {
+        return (quint64(size.width()) << 34) | (quint64(size.height()) << 20) | (quint64(format) << 1) | (renderTarget ? 1 : 0);
+    }
+    QHash<quint64, std::vector<Texture *>> m_buckets;
+    // Bumped whenever a pooled texture is destroyed: bindings remembered by
+    // texture pointer are only trusted within one generation.
+    quint64 m_generation = 1;
+    void destroy(Texture *texture);
+    static qint64 bytesOf(const Texture *texture);
+    QHash<QPair<const void *, int>, QRhiGraphicsPipeline *> m_pipelineByPass;
     struct alignas(16) Uniforms {
         float mvp[16];
         float model[16];

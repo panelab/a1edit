@@ -4,7 +4,7 @@
 #include "maskshape.h"
 
 #include <QFile>
-#include <QTransform>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -137,9 +137,12 @@ bool GpuRenderer::ensureBase(QRhiResourceUpdateBatch *updates)
 
 GpuRenderer::Texture *GpuRenderer::acquire(QSize size, QRhiTexture::Format format, bool renderTarget)
 {
-    for (Texture *texture : m_textures)
-        if (!texture->used && texture->size == size && texture->format == format && texture->renderTarget == renderTarget) {
+    // Only the textures of this size and kind are looked at.
+    std::vector<Texture *> &bucket = m_buckets[bucketOf(size, format, renderTarget)];
+    for (Texture *texture : bucket)
+        if (!texture->used && !texture->pinned) {
             texture->used = true;
+            texture->lastUsed = m_frameSerial;
             return texture;
         }
     auto *texture = new Texture;
@@ -161,8 +164,181 @@ GpuRenderer::Texture *GpuRenderer::acquire(QSize size, QRhiTexture::Format forma
         texture->target->create();
     }
     texture->used = true;
+    texture->lastUsed = m_frameSerial;
     m_textures.push_back(texture);
+    bucket.push_back(texture);
     return texture;
+}
+
+void GpuRenderer::destroy(Texture *texture)
+{
+    std::vector<Texture *> &bucket = m_buckets[bucketOf(texture->size, texture->format, texture->renderTarget)];
+    bucket.erase(std::remove(bucket.begin(), bucket.end(), texture), bucket.end());
+    delete texture->target;
+    delete texture->pass;
+    delete texture->texture;
+    delete texture;
+    ++m_generation;
+}
+
+qint64 GpuRenderer::bytesOf(const Texture *texture)
+{
+    int bpp = 4;
+    switch (texture->format) {
+    case QRhiTexture::R8: bpp = 1; break;
+    case QRhiTexture::RG8: case QRhiTexture::R16: bpp = 2; break;
+    case QRhiTexture::RGBA16F: bpp = 8; break;
+    default: break;
+    }
+    return qint64(texture->size.width()) * texture->size.height() * bpp;
+}
+
+GpuRenderer::Texture *GpuRenderer::keptUpload(const UploadKey &key)
+{
+    auto it = m_uploads.find(key);
+    if (it == m_uploads.end())
+        return nullptr;
+    if (it->owned && it->owner.expired()) {
+        // Keyed by an object that is gone; the address may be another's now.
+        it->texture->pinned = false;
+        m_uploadBytesKept -= it->bytes;
+        m_uploads.erase(it);
+        return nullptr;
+    }
+    if (it->texture->lastUsed != m_frameSerial)
+        ++it->hits;
+    it->texture->lastUsed = m_frameSerial;
+    ++m_reusedUploads;
+    return it->texture;
+}
+
+GpuRenderer::Texture *GpuRenderer::keepUpload(QRhiResourceUpdateBatch *updates, const UploadKey &key, QSize size,
+                                              QRhiTexture::Format format, const QRhiTextureUploadDescription &description,
+                                              qint64 bytes, std::weak_ptr<const void> owner)
+{
+    Texture *texture = acquire(size, format, false);
+    if (!texture)
+        return nullptr;
+    updates->uploadTexture(texture->texture, description);
+    m_uploadedBytes += bytes;
+    auto old = m_uploads.find(key);
+    if (old != m_uploads.end()) {
+        old->texture->pinned = false;
+        m_uploadBytesKept -= old->bytes;
+        m_uploads.erase(old);
+    }
+    texture->pinned = true;
+    Upload upload;
+    upload.texture = texture;
+    upload.bytes = bytes;
+    upload.owned = !owner.expired();
+    upload.owner = std::move(owner);
+    m_uploads.insert(key, upload);
+    m_uploadBytesKept += bytes;
+    return texture;
+}
+
+GpuRenderer::Texture *GpuRenderer::keepUpload(QRhiResourceUpdateBatch *updates, const UploadKey &key, const QImage &image,
+                                              QRhiTexture::Format format, std::weak_ptr<const void> owner)
+{
+    return keepUpload(updates, key, image.size(), format, QRhiTextureUploadDescription({0, 0, QRhiTextureSubresourceUploadDescription(image)}),
+                      image.sizeInBytes(), std::move(owner));
+}
+
+QRhiTexture *GpuRenderer::maskTexture(QRhiResourceUpdateBatch *updates, const QImage &red, const QImage &green)
+{
+    // Coverage pictures come from layerfx::maskCoverage()'s cache, the same
+    // picture while the mask stands still, so their cache keys name them.
+    const UploadKey key{5, red.isNull() ? 0 : quint64(red.cacheKey()), green.isNull() ? 0 : quint64(green.cacheKey())};
+    if (Texture *kept = keptUpload(key))
+        return kept->texture;
+    const QImage &any = red.isNull() ? green : red;
+    if (green.isNull() && any.format() == QImage::Format_Grayscale8 && m_rhi->isTextureFormatSupported(QRhiTexture::R8)) {
+        // Red alone goes up as it is, a byte a pixel.
+        QRhiTextureSubresourceUploadDescription rows(any.constBits(), quint32(any.sizeInBytes()));
+        rows.setDataStride(quint32(any.bytesPerLine()));
+        rows.setSourceSize(any.size());
+        Texture *t = keepUpload(updates, key, any.size(), QRhiTexture::R8, QRhiTextureUploadDescription({0, 0, rows}), any.sizeInBytes());
+        return t ? t->texture : nullptr;
+    }
+    const QSize size = any.size();
+    QImage mask(size, QImage::Format_RGBA8888);
+    for (int y = 0; y < size.height(); ++y) {
+        const uchar *r = red.isNull() ? nullptr : red.constScanLine(y);
+        const uchar *g = green.isNull() ? nullptr : green.constScanLine(y);
+        uchar *line = mask.scanLine(y);
+        for (int x = 0; x < size.width(); ++x) {
+            line[x * 4] = r ? r[x] : 0;
+            line[x * 4 + 1] = g ? g[x] : 0;
+            line[x * 4 + 2] = 0;
+            line[x * 4 + 3] = 255;
+        }
+    }
+    Texture *t = keepUpload(updates, key, mask);
+    return t ? t->texture : nullptr;
+}
+
+void GpuRenderer::trimPool()
+{
+    // Kept uploads: gone owners, pictures never shown twice (playing video,
+    // a title animating) after a couple of renders, still ones after about
+    // five seconds unused; then the least recently used past the budget.
+    for (auto it = m_uploads.begin(); it != m_uploads.end();) {
+        const quint64 idle = m_frameSerial - it->texture->lastUsed;
+        const bool drop = idle > 0 && ((it->owned && it->owner.expired()) || (it->hits == 0 && idle >= 2) || idle > 300);
+        if (drop) {
+            it->texture->pinned = false;
+            m_uploadBytesKept -= it->bytes;
+            it = m_uploads.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (m_uploadBytesKept > kUploadBudget) {
+        std::vector<std::pair<quint64, UploadKey>> order;
+        for (auto it = m_uploads.cbegin(); it != m_uploads.cend(); ++it)
+            if (it->texture->lastUsed != m_frameSerial)
+                order.push_back({it->texture->lastUsed, it.key()});
+        std::sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+        for (const auto &entry : order) {
+            if (m_uploadBytesKept <= kUploadBudget)
+                break;
+            auto it = m_uploads.find(entry.second);
+            it->texture->pinned = false;
+            m_uploadBytesKept -= it->bytes;
+            m_uploads.erase(it);
+        }
+    }
+    // Pooled textures: freed after about two seconds unused (textures that
+    // alternate between frames, a transition's or a nest's, stay), and the
+    // oldest first while the idle ones pass their own budget (a window
+    // being resized leaves a size behind at every step).
+    static constexpr qint64 kIdleBudget = 256LL << 20;
+    qint64 idleBytes = 0;
+    std::vector<Texture *> idle;
+    for (auto it = m_textures.begin(); it != m_textures.end();) {
+        Texture *t = *it;
+        if (!t->pinned && !t->used && m_frameSerial - t->lastUsed > 120) {
+            destroy(t);
+            it = m_textures.erase(it);
+            continue;
+        }
+        if (!t->pinned && !t->used) {
+            idleBytes += bytesOf(t);
+            idle.push_back(t);
+        }
+        ++it;
+    }
+    if (idleBytes > kIdleBudget) {
+        std::sort(idle.begin(), idle.end(), [](const Texture *a, const Texture *b) { return a->lastUsed < b->lastUsed; });
+        for (Texture *t : idle) {
+            if (idleBytes <= kIdleBudget)
+                break;
+            idleBytes -= bytesOf(t);
+            m_textures.erase(std::find(m_textures.begin(), m_textures.end(), t));
+            destroy(t);
+        }
+    }
 }
 
 GpuRenderer::Draw *GpuRenderer::nextDraw()
@@ -179,24 +355,36 @@ GpuRenderer::Draw *GpuRenderer::nextDraw()
 
 void GpuRenderer::bind(Draw *draw, QRhiTexture *t0, QRhiTexture *t1, QRhiTexture *t2, QRhiTexture *t3, QRhiTexture *t4)
 {
+    const std::array<QRhiTexture *, 5> textures{t0 ? t0 : m_dummy, t1 ? t1 : m_dummy, t2 ? t2 : m_dummy, t3 ? t3 : m_dummy,
+                                                t4 ? t4 : m_dummy};
+    // The same textures as this draw slot had last time (a redraw, or the
+    // pooled targets coming round in the same order): the bindings stand.
+    if (draw->generation == m_generation && draw->bound == textures)
+        return;
     const auto stages = QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage;
     const auto fragment = QRhiShaderResourceBinding::FragmentStage;
     draw->bindings->setBindings({QRhiShaderResourceBinding::uniformBuffer(0, stages, draw->uniforms),
-                                 QRhiShaderResourceBinding::sampledTexture(1, fragment, t0 ? t0 : m_dummy, m_sampler),
-                                 QRhiShaderResourceBinding::sampledTexture(2, fragment, t1 ? t1 : m_dummy, m_sampler),
-                                 QRhiShaderResourceBinding::sampledTexture(3, fragment, t2 ? t2 : m_dummy, m_sampler),
-                                 QRhiShaderResourceBinding::sampledTexture(4, fragment, t3 ? t3 : m_dummy, m_sampler),
-                                 QRhiShaderResourceBinding::sampledTexture(5, fragment, t4 ? t4 : m_dummy, m_sampler)});
+                                 QRhiShaderResourceBinding::sampledTexture(1, fragment, textures[0], m_sampler),
+                                 QRhiShaderResourceBinding::sampledTexture(2, fragment, textures[1], m_sampler),
+                                 QRhiShaderResourceBinding::sampledTexture(3, fragment, textures[2], m_sampler),
+                                 QRhiShaderResourceBinding::sampledTexture(4, fragment, textures[3], m_sampler),
+                                 QRhiShaderResourceBinding::sampledTexture(5, fragment, textures[4], m_sampler)});
     draw->bindings->create();
+    draw->bound = textures;
+    draw->generation = m_generation;
 }
 
 QRhiGraphicsPipeline *GpuRenderer::pipeline(QRhiRenderPassDescriptor *pass, int blend)
 {
+    if (QRhiGraphicsPipeline *found = framePipeline(pass, blend))
+        return found;
     const QVector<quint32> format = pass->serializedFormat();
     QByteArray key(reinterpret_cast<const char *>(format.constData()), format.size() * sizeof(quint32));
     key.append(char(blend));
-    if (QRhiGraphicsPipeline *existing = m_pipelines.value(key))
+    if (QRhiGraphicsPipeline *existing = m_pipelines.value(key)) {
+        rememberPipeline(pass, blend, existing);
         return existing;
+    }
 
     QRhiGraphicsPipeline *ps = m_rhi->newGraphicsPipeline();
     QRhiGraphicsPipeline::TargetBlend b;
@@ -239,6 +427,7 @@ QRhiGraphicsPipeline *GpuRenderer::pipeline(QRhiRenderPassDescriptor *pass, int 
         return nullptr;
     }
     m_pipelines.insert(key, ps);
+    rememberPipeline(pass, blend, ps);
     return ps;
 }
 
@@ -305,17 +494,29 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
         // software renderer does it.
         const VideoFrame &frame = *layer.frame;
         turned = frame.rotation == 90 || frame.rotation == 270;
-        QImage image = frame.toImage({}, layer.toneMap);
-        if (turned) // toImage() turns the picture; the composite turns it again
-            image = image.transformed(QTransform().rotate(-frame.rotation));
-        const QSizeF unrotatedShown = turned ? shown.transposed() : shown;
-        size = boundedSize(unrotatedShown, image.size());
-        Texture *texture = acquire(image.size(), QRhiTexture::RGBA8, false);
+        // Converted once per frame and tone map, and kept on the GPU while
+        // the frame lives: a paused redraw doesn't convert it again.
+        const hdr::ToneMap &map = layer.toneMap;
+        const UploadKey key{3, quint64(quintptr(layer.frame.get())),
+                            quint64(qHashMulti(0, map.method, map.gain, map.contrast, map.knee, map.highlightSat, map.gamutCompress))};
+        Texture *texture = keptUpload(key);
+        if (!texture) {
+            // Converted as stored: the composite turns it, like the planes.
+            VideoFrame stored = frame;
+            stored.rotation = 0;
+            if (turned)
+                stored.display = frame.display.transposed();
+            QImage image = stored.toImage({}, map);
+            if (image.format() != QImage::Format_RGBA8888 && image.format() != QImage::Format_RGBA8888_Premultiplied)
+                image = std::move(image).convertToFormat(QImage::Format_RGBA8888);
+            texture = keepUpload(updates, key, image, QRhiTexture::RGBA8, layer.frame);
+        }
         if (!texture) {
             updates->release();
             return nullptr;
         }
-        updates->uploadTexture(texture->texture, image);
+        const QSizeF unrotatedShown = turned ? shown.transposed() : shown;
+        size = boundedSize(unrotatedShown, texture->size);
         t0 = texture->texture;
     } else if (layer.kind == Layer::Frame && layer.frame) {
         const VideoFrame &frame = *layer.frame;
@@ -324,16 +525,21 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
         const QSizeF unrotatedDisplay = turned ? QSizeF(frame.display).transposed() : QSizeF(frame.display);
         size = boundedSize(unrotatedShown, unrotatedDisplay);
         const QSize full(frame.width, frame.height), half((frame.width + 1) / 2, (frame.height + 1) / 2);
+        // A frame shown again (a paused redraw, the same frame on two
+        // layers) keeps its planes on the GPU while it lives.
         auto upload = [&](QSize planeSize, QRhiTexture::Format format, int plane, int bytesPerPixel) {
-            Texture *texture = acquire(planeSize, format, false);
-            if (!texture)
-                return static_cast<QRhiTexture *>(nullptr);
-            QRhiTextureSubresourceUploadDescription description(frame.data(plane), quint32(frame.stride(plane) * planeSize.height()));
-            description.setDataStride(quint32(frame.stride(plane)));
-            description.setSourceSize(planeSize);
             Q_UNUSED(bytesPerPixel)
-            updates->uploadTexture(texture->texture, QRhiTextureUploadDescription({0, 0, description}));
-            return texture->texture;
+            const UploadKey key{2, quint64(quintptr(layer.frame.get())), quint64(plane)};
+            Texture *texture = keptUpload(key);
+            if (!texture) {
+                const qint64 bytes = qint64(frame.stride(plane)) * planeSize.height();
+                QRhiTextureSubresourceUploadDescription description(frame.data(plane), quint32(bytes));
+                description.setDataStride(quint32(frame.stride(plane)));
+                description.setSourceSize(planeSize);
+                texture = keepUpload(updates, key, planeSize, format, QRhiTextureUploadDescription({0, 0, description}), bytes,
+                                     layer.frame);
+            }
+            return texture ? texture->texture : nullptr;
         };
         if (frame.format == VideoFrame::YUV420P) {
             mode = kModeYuv;
@@ -364,16 +570,36 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
             return nullptr;
         }
     } else if (layer.kind == Layer::Image && !layer.image.isNull()) {
-        const QImage image = layer.image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
-        size = boundedSize(shown, image.size());
-        Texture *texture = acquire(image.size(), QRhiTexture::RGBA8, false);
+        // Titles, stills and captions are the same QImage frame after frame:
+        // kept on the GPU by its cache key, and ARGB32 premultiplied goes up
+        // as BGRA8 with no swizzled copy.
+        const UploadKey key{1, quint64(layer.image.cacheKey()), 0};
+        Texture *texture = keptUpload(key);
+        if (!texture) {
+            if (layer.image.format() == QImage::Format_ARGB32_Premultiplied && QSysInfo::ByteOrder == QSysInfo::LittleEndian
+                && m_rhi->isTextureFormatSupported(QRhiTexture::BGRA8))
+                texture = keepUpload(updates, key, layer.image, QRhiTexture::BGRA8);
+            else
+                texture = keepUpload(updates, key, layer.image.convertToFormat(QImage::Format_RGBA8888_Premultiplied));
+        }
         if (!texture) {
             updates->release();
             return nullptr;
         }
-        updates->uploadTexture(texture->texture, image);
+        size = boundedSize(shown, texture->size);
         t0 = texture->texture;
         premultiplied = true;
+        // A plain picture (no grade, crop, mask, key, effects, blur or room
+        // around it) in an SDR sequence is composited straight from its
+        // texture: the source pass would copy it unchanged.
+        const bool plain = !m_working && !layer.color.active && !layer.color.lut && !layer.source.active() && layer.crop.isNull()
+                           && layer.maskShape == 0 && layer.colorMask.shape == 0 && layer.pad <= 0 && !layer.silhouette
+                           && layer.styles.isEmpty() && layer.fx.isEmpty() && layer.blur <= 0.5 && layer.motionSamples.isEmpty();
+        if (plain) {
+            if (updates)
+                cb->resourceUpdate(updates);
+            return texture;
+        }
     } else if (layer.kind == Layer::Nested && layer.nested) {
         const QSize nestedSize = boundedSize(shown, QSizeF(layer.nested->width, layer.nested->height));
         updates->release();
@@ -417,10 +643,13 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     put(u.tintBlack, c.tintBlack.redF(), c.tintBlack.greenF(), c.tintBlack.blueF(), c.tintAmount);
     QRhiTexture *lutTexture = nullptr;
     if (c.lut && !c.lut->isNull()) {
-        if (Texture *texture = acquire(c.lut->image.size(), QRhiTexture::RGBA8, false)) {
-            updates->uploadTexture(texture->texture, c.lut->image);
+        // The bake cache hands out the same table while the grade stands.
+        const UploadKey key{4, quint64(quintptr(c.lut.get())), 0};
+        Texture *texture = keptUpload(key);
+        if (!texture)
+            texture = keepUpload(updates, key, c.lut->image, QRhiTexture::RGBA8, c.lut);
+        if (texture)
             lutTexture = texture->texture;
-        }
     }
     put(u.tintWhite, c.tintWhite.redF(), c.tintWhite.greenF(), c.tintWhite.blueF(), lutTexture ? c.lut->size : 0);
     put(u.misc, mode, flip ? 1 : 0, 1, c.active ? 1 : 0);
@@ -481,13 +710,8 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     const bool opacityDrawn = layer.maskShape >= maskshape::Polygon || severalMasks || layer.maskRoundness > 0.01;
     if ((opacityDrawn || colorMasked != 0) && !layer.size.isEmpty()) {
         const QSize maskSize = layer.size.toSize().scaled(1024, 1024, Qt::KeepAspectRatio).boundedTo(layer.size.toSize()).expandedTo(QSize(8, 8));
-        auto boxOf = [&](const QRectF &r) {
-            return QRectF(r.x() * layer.size.width(), r.y() * layer.size.height(), r.width() * layer.size.width(), r.height() * layer.size.height());
-        };
-        QImage mask(maskSize, QImage::Format_RGBA8888);
-        mask.fill(Qt::black);
         QImage red;
-        if (severalMasks) {
+        if (severalMasks || opacityDrawn) {
             layerfx::Pass::Mask all;
             all.shape = layer.maskShape;
             all.rect = layer.maskRect;
@@ -500,11 +724,15 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
             all.points = layer.maskPoints;
             all.handles = layer.maskHandles;
             all.layerSize = layer.size;
-            all.more = layer.maskMore;
+            if (severalMasks) {
+                all.more = layer.maskMore;
+            } else {
+                // One drawn shape: the shader inverts and fades it (mask1),
+                // so its plain coverage, through the same cache.
+                all.opacity = 1;
+                all.invert = false;
+            }
             red = layerfx::maskCoverage(all, maskSize);
-        } else if (opacityDrawn) {
-            red = maskshape::coverage(layer.maskShape, boxOf(layer.maskRect), layer.maskRotation, layer.maskExpansion, layer.maskFeather,
-                                      layer.maskPoints, layer.size, maskSize, layer.maskHandles, layer.maskRoundness);
         }
         QImage green;
         if (colorMasked != 0) {
@@ -512,17 +740,7 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
             sized.layerSize = layer.size;
             green = layerfx::maskCoverage(sized, maskSize);
         }
-        for (int y = 0; y < maskSize.height(); ++y) {
-            uchar *line = mask.scanLine(y);
-            for (int x = 0; x < maskSize.width(); ++x) {
-                line[x * 4] = red.isNull() ? 0 : red.constScanLine(y)[x];
-                line[x * 4 + 1] = green.isNull() ? 0 : green.constScanLine(y)[x];
-            }
-        }
-        if (Texture *texture = acquire(mask.size(), QRhiTexture::RGBA8, false)) {
-            updates->uploadTexture(texture->texture, mask);
-            maskTexture = texture->texture;
-        }
+        maskTexture = GpuRenderer::maskTexture(updates, red, green);
     }
     updates->updateDynamicBuffer(draw->uniforms, 0, sizeof(Uniforms), &u);
     bind(draw, t0, t1, t2, lutTexture, maskTexture);
@@ -575,10 +793,11 @@ std::array<GpuRenderer::Texture *, 3> GpuRenderer::prepareTransition(QRhiCommand
     side[1] = renderNested(cb, layer.to ? *layer.to : empty, size);
     const QImage &gradient = layer.transition.gradient;
     if (!gradient.isNull()) {
-        const QImage image = gradient.convertToFormat(QImage::Format_RGBA8888);
-        if ((side[2] = acquire(image.size(), QRhiTexture::RGBA8, false))) {
+        // The same picture for the whole transition: kept by its cache key.
+        const UploadKey key{6, quint64(gradient.cacheKey()), 0};
+        if (!(side[2] = keptUpload(key))) {
             QRhiResourceUpdateBatch *updates = m_rhi->nextResourceUpdateBatch();
-            updates->uploadTexture(side[2]->texture, image);
+            side[2] = keepUpload(updates, key, gradient.convertToFormat(QImage::Format_RGBA8888));
             cb->resourceUpdate(updates);
         }
     }
@@ -681,7 +900,10 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
             put(u.wipe, float(m_working), 0, 0, 0);
             put(u.fx9, 0, 1, 0, colorpipe::options().hdrWhite);
         } else {
-            put(u.misc, kModeComposite, flipRt ? 1 : 0, float(layer.opacity), 0);
+            // Render targets come upside down where framebuffers have y up;
+            // a picture composited straight from its upload doesn't.
+            const bool upright = texture && !texture->renderTarget;
+            put(u.misc, kModeComposite, flipRt && !upright ? 1 : 0, float(layer.opacity), 0);
             // Linear light in an HDR sequence decodes its working space.
             put(u.wipe, float(m_working), 0, 0, 0);
             put(u.fx9, 0, 1, 0, colorpipe::options().hdrWhite);
@@ -858,6 +1080,10 @@ void GpuRenderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const 
     cb->resourceUpdate(base);
 
     m_drawIndex = 0;
+    ++m_frameSerial;
+    m_uploadedBytes = 0;
+    m_reusedUploads = 0;
+    m_pipelineByPass.clear();
     for (Texture *texture : m_textures)
         texture->used = false;
 
@@ -874,17 +1100,5 @@ void GpuRenderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const 
 
     // Textures left over from bigger frames or more layers are freed once
     // they have sat unused for a while; the rest are reused next frame.
-    if (m_textures.size() > 48) {
-        for (auto it = m_textures.begin(); it != m_textures.end();) {
-            if (!(*it)->used) {
-                delete (*it)->target;
-                delete (*it)->pass;
-                delete (*it)->texture;
-                delete *it;
-                it = m_textures.erase(it);
-            } else {
-                ++it;
-            }
-        }
-    }
+    trimPool();
 }
