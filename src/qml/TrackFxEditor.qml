@@ -1320,13 +1320,27 @@ Window {
                     spacing: 8
                     property string note: ""
                     PButton {
+                        id: learnHumButton
                         objectName: "learnHum"
                         implicitHeight: 20
                         text: qsTr("Learn Hum")
+                        // On a worker; noiseProfileCaptured says how it went.
+                        property bool listening: false
+                        enabled: !listening
                         onClicked: {
-                            const seconds = timeline.captureNoiseProfile(editor.clipId, editor.effectIndex)
-                            parent.note = seconds > 0 ? qsTr("Learnt from %1 s").arg(seconds.toFixed(1))
-                                                      : qsTr("No hum found: set In/Out over a part with hum")
+                            listening = timeline.captureNoiseProfileLater(editor.clipId, editor.effectIndex)
+                            parent.note = listening ? qsTr("Listening…") : qsTr("No hum found: set In/Out over a part with hum")
+                        }
+                        Connections {
+                            target: timeline
+                            function onNoiseProfileCaptured(id, index, seconds) {
+                                const button = learnHumButton
+                                if (!button.listening || id !== editor.clipId || index !== editor.effectIndex)
+                                    return
+                                button.listening = false
+                                button.parent.note = seconds > 0 ? qsTr("Learnt from %1 s").arg(seconds.toFixed(1))
+                                                                 : qsTr("No hum found: set In/Out over a part with hum")
+                            }
                         }
                     }
                     Text { Layout.fillWidth: true; text: parent.note; color: Style.textDim; font.pixelSize: Style.small; elide: Text.ElideRight }

@@ -151,9 +151,26 @@ Item {
     function applyMatch() {
         if (!targetId || Ui.referenceFrame === "")
             return false
-        const values = timeline.matchColor(targetId, program.position, Ui.referenceFrame, prefs.lumetriFaceDetection !== false)
-        if (values.liftX === undefined)
+        // Loaded, composed and matched on a worker; onColorMatched applies.
+        matchPending = targetId
+        if (!timeline.matchColorLater(targetId, program.position, Ui.referenceFrame, prefs.lumetriFaceDetection !== false)) {
+            matchPending = 0
             return false
+        }
+        return true
+    }
+    property int matchPending: 0
+    Connections {
+        target: timeline
+        function onColorMatched(id, values) {
+            if (id !== panel.matchPending)
+                return
+            panel.matchPending = 0
+            if (values.liftX !== undefined && id === panel.targetId)
+                panel.applyMatchValues(values)
+        }
+    }
+    function applyMatchValues(values) {
         const index = ensure()
         if (index < 0)
             return false

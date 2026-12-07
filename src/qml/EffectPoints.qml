@@ -51,7 +51,7 @@ Item {
         // timeline.clip(), whose map JS converts value by value.
         // Most clips have no effect with points: then the clip isn't read
         // at all (a 64-point mask drag read and parsed it on every step).
-        const parts = clipId && timeline.hasEffectOf(clipId, pointTypeList) ? timeline.clipJson(clipId, Math.round(position)) : []
+        const parts = clipId && timeline.hasEffectOf(clipId, pointTypeList) ? timeline.clipJson(clipId, Math.round(position), pointTypeList) : []
         const fxs = []
         for (let i = 1; i < parts.length; ++i)
             if (pointTypes.test(parts[i]))

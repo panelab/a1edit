@@ -2379,6 +2379,18 @@ Item {
     property rect marquee: Qt.rect(0, 0, 0, 0)
     property real menuFrame: 0
     property int menuTrack: -1
+    // Remix to Duration runs on a worker; this says the result is ours.
+    property bool remixPending: false
+    Connections {
+        target: timeline
+        function onRemixFinished(ok, variations) {
+            if (!tl.remixPending)
+                return
+            tl.remixPending = false
+            if (!ok)
+                Ui.toast(qsTr("This clip can't be remixed: Remix needs music at least a few seconds long."))
+        }
+    }
 
     // The clip's right-click menu, in Premiere's order. Rows that only mean
     // something for one kind of clip (frame holds on video, gain on audio)
@@ -2562,8 +2574,11 @@ Item {
                     const c = timeline.clip(id)
                     prompt.ask(qsTr("Remix to Duration (seconds)"), (c.length / timeline.fps).toFixed(1), (text) => {
                         const seconds = parseFloat(text)
-                        if (seconds > 0 && !timeline.remix(id, Math.round(seconds * timeline.fps)))
-                            Ui.toast(qsTr("This clip can't be remixed: Remix needs music at least a few seconds long."))
+                        // The listening runs on a worker; remixFinished says how it went.
+                        if (seconds > 0) {
+                            tl.remixPending = true
+                            timeline.remixAsync(id, Math.round(seconds * timeline.fps), 1, 0)
+                        }
                     })
                 }
             }

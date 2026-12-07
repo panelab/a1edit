@@ -249,7 +249,7 @@ Item {
             text: qsTr("Image or Logo File...")
             onTriggered: Ui.collab.chooseFile(false, qsTr("Add to Library"), "", qsTr("Images"),
                                               ["*.png", "*.jpg", "*.jpeg", "*.svg", "*.webp", "*.tif", "*.tiff", "*.gif", "*.psd"],
-                                              (path) => assetLibrary.addFile(path))
+                                              (path) => assetLibrary.addFileLater(path))
         }
         PMenuItem {
             text: qsTr("Color Palette...")

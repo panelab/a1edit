@@ -49,16 +49,30 @@ PDialog {
         prefs.set("exportFrameFolder", folder)
         prefs.set("exportFrameFormat", formats[formatIndex].id)
         prefs.set("exportFrameImport", importIntoProject)
-        const file = path
-        if (!exporter.exportFrame(frame, file, formats[formatIndex].id)) {
-            Ui.toast(qsTr("Couldn't export the frame. %1").arg(exporter.status))
-            return false
-        }
-        if (importIntoProject)
-            mediaPool.importFiles([file], Ui.projectBin)
-        Ui.toast(qsTr("Saved %1").arg(file.split("/").pop()))
-        close()
+        // Rendered and encoded on a worker; frameExported finishes up.
+        pending = path
+        pendingImport = importIntoProject
+        exporter.exportFrameLater(frame, pending, formats[formatIndex].id)
         return true
+    }
+    // The file being exported ("" when none): the dialog shows busy meanwhile.
+    property string pending: ""
+    property bool pendingImport: false
+    Connections {
+        target: exporter
+        function onFrameExported(ok, file, error) {
+            if (file !== dialog.pending)
+                return
+            dialog.pending = ""
+            if (!ok) {
+                Ui.toast(qsTr("Couldn't export the frame. %1").arg(error))
+                return
+            }
+            if (dialog.pendingImport)
+                mediaPool.importFiles([file], Ui.projectBin)
+            Ui.toast(qsTr("Saved %1").arg(file.split("/").pop()))
+            dialog.close()
+        }
     }
 
     GridLayout {

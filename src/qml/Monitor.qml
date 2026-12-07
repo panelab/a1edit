@@ -103,12 +103,18 @@ Item {
         const id = timeline.objectMaskTarget(program.position)
         if (!id)
             return false
-        const mask = timeline.objectMask(id, program.position, fx, fy)
-        if (!mask.maskShape)
-            return false
-        timeline.selectIds([id])
-        Ui.showPanel("effectControls")
-        return true
+        // Rendered and detected on a worker; objectMaskReady after the edit.
+        return timeline.objectMaskLater(id, program.position, fx, fy)
+    }
+    Connections {
+        target: timeline
+        enabled: !monitor.isSource
+        function onObjectMaskReady(id, values) {
+            if (!values.maskShape)
+                return
+            timeline.selectIds([id])
+            Ui.showPanel("effectControls")
+        }
     }
     // The Color panel's mask tools: a click (Object, HSL, Luminance, Pen)
     // or a drag (Ellipse, Rectangle; `w` and `h` in this item's pixels)
