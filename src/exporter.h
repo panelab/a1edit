@@ -242,6 +242,13 @@ public:
     // sequence's format (png, jpeg, tiff, targa, bmp, dpx, exr) at `path`.
     Q_INVOKABLE bool exportFrame(qint64 frame, const QString &path, const QString &presetId);
     // The same on a worker: frameExported(ok, path, error) when it's done.
+    // This process's folder for preview stills and audio previews
+    // (a1edit-preview-<pid> under the temp folder: each instance its own,
+    // so one never deletes another's), removed on a clean quit; a crashed
+    // instance's is swept by the next start.
+    static QString previewFolder();
+    static void removePreviewFolder();
+    static void sweepStalePreviewFolders();
     Q_INVOKABLE void exportFrameLater(qint64 frame, const QString &path, const QString &presetId);
     Q_INVOKABLE QString extensionFor(const QString &presetId) const;
     // The most channels `codec` can carry (MP3 and MPEG-1 audio 2, AC-3 5.1,

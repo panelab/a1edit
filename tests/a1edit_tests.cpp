@@ -28324,6 +28324,25 @@ private slots:
         QVERIFY(std::abs(lufs(6, 4) - stereoLeft - 10 * std::log10(1.41)) < 0.05);
         QVERIFY(!(lufs(6, 3) > -70)); // LFE alone: nothing measured
     }
+    // Preview folders: each instance its own; a dead one's is swept at
+    // start, ours stays until removePreviewFolder (a clean quit).
+    void auditA_previewFoldersSwept()
+    {
+        QProcess gone;
+        gone.start("/bin/sh", {"-c", "exit 0"});
+        QVERIFY(gone.waitForStarted());
+        const qint64 deadPid = gone.processId();
+        QVERIFY(gone.waitForFinished());
+        const QString stale = QDir(QDir::tempPath()).filePath(QStringLiteral("a1edit-preview-%1").arg(deadPid));
+        QVERIFY(QDir().mkpath(stale + "/preview-1"));
+        const QString own = Exporter::previewFolder();
+        QVERIFY(QDir().mkpath(own + "/preview-1"));
+        Exporter::sweepStalePreviewFolders();
+        QVERIFY(!QFileInfo::exists(stale));
+        QVERIFY(QFileInfo::exists(own + "/preview-1"));
+        Exporter::removePreviewFolder();
+        QVERIFY(!QFileInfo::exists(own));
+    }
     // ---- end Audit A block ----
 
 private:

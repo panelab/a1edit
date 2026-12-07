@@ -121,6 +121,11 @@ bool entryBlocks(const QJsonObject &entry, QString *why)
 
 }
 
+bool isProcessAlive(qint64 pid)
+{
+    return processAlive(pid);
+}
+
 Mode mode()
 {
     const QString value = qEnvironmentVariable("A1EDIT_GPU").trimmed().toLower();
