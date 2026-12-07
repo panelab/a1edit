@@ -99,7 +99,7 @@ Item {
     readonly property real usPerFrame: 1e6 / timeline.fps
     readonly property bool modified: effectCount > 0 || keyframed
     // The file is missing or made offline: drawn red, "Media Offline".
-    readonly property bool offline: kind === "media" && path !== "" && (mediaPool.offlineRevision, mediaPool.isOffline(path))
+    required property bool offline // a model role, updated only for the clips whose file changed
     // The clip starts at the media's first frame, or ends at its last:
     // Premiere's small corner triangles.
     readonly property bool atMediaStart: kind === "media" && sourceUs >= 0 && (reverse ? inPoint + length * speed >= sourceFrames - 0.5 : inPoint <= 0.5)
@@ -1660,7 +1660,10 @@ Item {
             snapExclude = panel.trimLink !== 0 && timeline.linkedSelection ? timeline.dragGroup(clipItem.clipId) : [clipItem.clipId]
             panel.dragMode = Ui.tool === "select" ? edge.selectMode(event) : Ui.tool === "rateStretch" ? "stretch" : Ui.tool
             panel.dragFrames = 0
+            // A roll stops where either clip runs out of media.
+            rollReach = panel.dragMode === "roll" ? timeline.rollLimits(clipItem.clipId, head) : ({})
         }
+        property var rollReach: ({})
         // The Selection tool trims; Ctrl makes it a ripple. With Trim's
         // "without modifier key" preference, the outer edge of a cut between
         // two clips rolls and the rest ripples.
@@ -1696,6 +1699,8 @@ Item {
                 d = panel.snap(point + d, snapExclude) - point
             if (panel.dragMode === "stretch")
                 d = head ? Math.min(clipItem.length - 1, d) : Math.max(1 - clipItem.length, d)
+            else if (panel.dragMode === "roll" && rollReach.min !== undefined)
+                d = Math.max(rollReach.min, Math.min(rollReach.max, d))
             else
                 // A frame hold's tail has no end of media: it's one frame.
                 d = head ? Math.max(-clipItem.inPoint, Math.min(clipItem.length - 1, d))
@@ -1715,6 +1720,7 @@ Item {
                 return
             }
             const d = panel.dragFrames, mode = panel.dragMode
+            const alone = panel.trimLink === 0 && clipItem.link !== 0 // Alt: this side only
             panel.resetDrag()
             panel.endTrimPreview()
             if (!moved) {
@@ -1733,7 +1739,7 @@ Item {
             else if (mode === "stretch")
                 timeline.rateStretch(clipItem.clipId, head, d)
             else
-                timeline.trimClip(clipItem.clipId, head, d, mode === "ripple")
+                timeline.trimClip(clipItem.clipId, head, d, mode === "ripple", alone)
         }
         onCanceled: { panel.resetDrag(); panel.endTrimPreview() }
         // A click on the edge picks the edit point, as Premiere's Selection

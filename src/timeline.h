@@ -110,7 +110,8 @@ public:
         VideoRole, LinkRole, SelectedRole, SourceUsRole, InUsRole, PrevRole, NextRole, TransInRole, TransOutRole,
         TransInTypeRole, TransOutTypeRole, SpeedRole, ReverseRole, LabelRole, EnabledRole, EffectCountRole,
         VolumeRole, KeyframedRole, SequenceIdRole, BandRole, ThroughRole, SyncOffsetRole, DuplicatesRole,
-        ClipMarkersRole, SourceNameRole, LayoutRole, ChannelModeRole, SoundTypeRole, FxStateRole, HoldRole, InViewRole, TransInLeadRole, TransOutLeadRole, ShortfallInRole, ShortfallOutRole
+        ClipMarkersRole, SourceNameRole, LayoutRole, ChannelModeRole, SoundTypeRole, FxStateRole, HoldRole, InViewRole, TransInLeadRole, TransOutLeadRole, ShortfallInRole, ShortfallOutRole,
+        OfflineRole // the media is missing or made offline (red, "Media Offline")
     };
 
     explicit Timeline(MediaPool *pool = nullptr, QObject *parent = nullptr);
@@ -430,7 +431,11 @@ public:
     // so a clip dropped past its neighbor swaps places with it.
     Q_INVOKABLE bool rearrangeClips(const QVariantList &ids, qint64 frames, int rows);
     Q_INVOKABLE bool nudgeSelection(qint64 frames);
-    Q_INVOKABLE bool trimClip(int id, bool head, qint64 delta, bool ripple = false);
+    // `alone`: just this clip, not its linked partners (Alt on the edge).
+    Q_INVOKABLE bool trimClip(int id, bool head, qint64 delta, bool ripple = false, bool alone = false);
+    // A roll's reach as {min, max} frames, from both clips' handles; {}
+    // when there's no neighbour to roll against.
+    Q_INVOKABLE QVariantMap rollLimits(int id, bool head) const;
     // Live Ripple Edit: the clips a ripple trim of `id`'s edge moves along,
     // as {clip id: true}; found once when the drag starts (a one-frame trial
     // on a copy), so the timeline can show them moving with the drag.
@@ -1078,7 +1083,9 @@ public:
     // its clip: {frames, values, velocities (per second), min, max, vmin,
     // vmax, keys: [{frame, value, interpolation, spatial, handles, inSpeed,
     // inInfluence, outSpeed, outInfluence}]}; speeds per sequence frame.
-    Q_INVOKABLE QVariantMap paramGraph(int id, int index, const QString &key, int samples) const;
+    // Sampled over frames [from, from + length) of the sequence (clipped to
+    // the clip), the zoomed view a graph draws; length <= 0: the whole clip.
+    Q_INVOKABLE QVariantMap paramGraph(int id, int index, const QString &key, int samples, double from = 0, double length = 0) const;
     Q_INVOKABLE bool setKeyHandles(int id, int index, const QString &key, double frame, double inSpeed,
                                    double inInfluence, double outSpeed, double outInfluence);
     Q_INVOKABLE bool setKeySpatial(int id, int index, const QString &key, double frame, int spatial);
@@ -1312,6 +1319,9 @@ public:
     // sequence nested in it): Project panel tiles put it in their URL, so
     // one edit doesn't reload every sequence's thumbnail.
     Q_INVOKABLE int sequenceRevision(int id) const;
+    // Changes only when clip `id` itself changed (an edit anywhere else
+    // leaves it): Essential Graphics refetches its graphic on that.
+    Q_INVOKABLE int clipRevision(int id) const;
     Q_INVOKABLE int sampleRate() const { return m_state.sampleRate(); }
     // clip() as JSON texts: the clip's own values, then one per effect.
     // Panels that refresh on every edit compare the texts and parse only
@@ -1530,11 +1540,15 @@ private:
     int entryIndex(int id) const;
 
     MediaPool *m_pool;
+    QSet<QString> m_offlineSeen; // the pool's offline set as the rows last showed it
     QVector<SequenceEntry> m_sequences; // the active one's state lives in m_state
     mutable QHash<const QUndoCommand *, quint64> m_historySerials; // historyEntries()
     mutable quint64 m_historySerial = 0;
     QHash<int, quint64> m_sequenceRevisions; // sequenceRevision()
     quint64 m_allSequencesRevision = 0;
+    struct ClipSeen { Clip clip; int revision = 0; };
+    mutable QHash<int, ClipSeen> m_clipSeen; // clipRevision(): last copy per asked id
+    mutable int m_clipRevisionCounter = 0;
     QList<int> m_open;
     int m_active = 1;
     QVector<Clip> m_rangeClipboard; // copied transcript text's clips, from 0

@@ -152,6 +152,32 @@ bool MotionTools::modified(int id, int index, const QString &key) const
            || s.contains(expressions::expressionKey(key));
 }
 
+QStringList MotionTools::modifiedKeys(int id, int index) const
+{
+    const Clip *clip = m_timeline->state().find(id);
+    if (!clip || index < 0 || index >= clip->effects.size())
+        return {};
+    const QVariantMap &strings = clip->effects[index].strings;
+    const quint64 slot = (quint64(quint32(id)) << 32) | quint32(index);
+    auto it = m_modifiedMemo.find(slot);
+    if (it != m_modifiedMemo.end() && it->strings.isSharedWith(strings))
+        return it->keys;
+    QStringList keys;
+    for (auto s = strings.cbegin(); s != strings.cend(); ++s) {
+        const QString &k = s.key();
+        for (const QLatin1String prefix : {QLatin1String("@loop."), QLatin1String("@wiggle."), QLatin1String("@expr.")})
+            if (k.startsWith(prefix)) {
+                const QString param = k.mid(prefix.size());
+                if (!keys.contains(param))
+                    keys.append(param);
+            }
+    }
+    if (m_modifiedMemo.size() > 256)
+        m_modifiedMemo.clear();
+    m_modifiedMemo.insert(slot, {strings, keys});
+    return keys;
+}
+
 bool MotionTools::setModifier(int id, int index, const QString &stringKey, const QString &value, const QString &label)
 {
     const double fps = m_timeline->fps();

@@ -244,6 +244,21 @@ Timeline::Timeline(MediaPool *pool, QObject *parent)
     if (m_pool) {
         connect(m_pool, &QAbstractItemModel::dataChanged, this, bump);
         connect(m_pool, &QAbstractItemModel::modelReset, this, bump);
+        // Only the rows whose file went offline or came back (every clip
+        // re-asked the pool on each offline change before).
+        m_offlineSeen = m_pool->offlineSet();
+        connect(m_pool, &MediaPool::offlineChanged, this, [this] {
+            QSet<QString> current = m_pool->offlineSet();
+            QSet<QString> moved = current;
+            moved.unite(m_offlineSeen);
+            moved.subtract(QSet<QString>(current).intersect(m_offlineSeen));
+            m_offlineSeen = std::move(current);
+            if (moved.isEmpty())
+                return;
+            for (int row = 0; row < m_state.clips.size(); ++row)
+                if (moved.contains(std::as_const(m_state.clips)[row].path))
+                    emit dataChanged(index(row), index(row), {OfflineRole});
+        });
     }
     m_undo.setUndoLimit(500);
     connect(&m_undo, &QUndoStack::indexChanged, this, &Timeline::historyChanged);
@@ -338,7 +353,7 @@ QHash<int, QByteArray> Timeline::roleNames() const
             {LayoutRole, "layout"}, {ChannelModeRole, "channelMode"}, {SoundTypeRole, "soundType"},
             {FxStateRole, "fxState"}, {HoldRole, "holdAt"}, {InViewRole, "inView"},
             {TransInLeadRole, "transInLead"}, {TransOutLeadRole, "transOutLead"},
-            {ShortfallInRole, "shortfallIn"}, {ShortfallOutRole, "shortfallOut"}};
+            {ShortfallInRole, "shortfallIn"}, {ShortfallOutRole, "shortfallOut"}, {OfflineRole, "offline"}};
 }
 
 void Timeline::setViewRange(double from, double to, double minFrames, double wideFrames)
@@ -635,6 +650,8 @@ QVariant Timeline::data(const QModelIndex &index, int role) const
         const Derived &d = derived(clip.id);
         return QVariantMap{{"start", d.inStart}, {"end", d.inEnd}};
     }
+    case OfflineRole:
+        return clip.kind == QLatin1String("media") && !clip.path.isEmpty() && m_pool && m_pool->isOffline(clip.path);
     case ShortfallOutRole: {
         const Derived &d = derived(clip.id);
         return QVariantMap{{"start", d.outStart}, {"end", d.outEnd}};
@@ -1222,6 +1239,25 @@ bool Timeline::editAllWith(const QString &label, const std::function<void(QVecto
     for (int i = 0; i < next.size() && !changed; ++i)
         changed = next[i].id != before[i].id || next[i].name != before[i].name || !(next[i].state == before[i].state);
     return changed && editLibrary(label, next, m_active);
+}
+
+int Timeline::clipRevision(int id) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip)
+        return 0;
+    auto it = m_clipSeen.find(id);
+    // Clips compare cheaply when unchanged: their effect lists are shared.
+    if (it != m_clipSeen.end() && it->clip == *clip)
+        return it->revision;
+    if (it == m_clipSeen.end()) {
+        if (m_clipSeen.size() >= 64)
+            m_clipSeen.clear();
+        it = m_clipSeen.insert(id, {});
+    }
+    it->clip = *clip;
+    it->revision = ++m_clipRevisionCounter;
+    return it->revision;
 }
 
 int Timeline::sequenceRevision(int id) const
@@ -3736,10 +3772,18 @@ bool Timeline::nudgeSelection(qint64 frames)
     return edit(tr("Nudge"), [&](TimelineState &state) { state.nudge(list, frames); });
 }
 
-bool Timeline::trimClip(int id, bool head, qint64 delta, bool ripple)
+QVariantMap Timeline::rollLimits(int id, bool head) const
+{
+    qint64 low = 0, high = 0;
+    if (!m_state.rollLimits(id, head, &low, &high))
+        return {};
+    return {{"min", double(low)}, {"max", double(high)}};
+}
+
+bool Timeline::trimClip(int id, bool head, qint64 delta, bool ripple, bool alone)
 {
     return edit(ripple ? tr("Ripple Trim") : tr("Trim"), [&](TimelineState &state) {
-        if (m_linkedSelection) {
+        if (m_linkedSelection && !alone) {
             state.trim(id, head, delta, ripple);
             return;
         }
@@ -8020,6 +8064,17 @@ QString Timeline::propertiesKey(const QVariantList &ids, qint64 frame) const
         }
         map.insert("effects", effects);
         bytes += QJsonDocument(QJsonObject::fromVariantMap(map)).toJson(QJsonDocument::Compact);
+        // Each effect's strings too (a graphic's Align, Font, Bold/Italic,
+        // colours, layer name): a string edit left the key as it was, and
+        // the panel didn't refetch.
+        if (const Clip *first = lookup(id.toInt()))
+            for (const Effect &e : first->effects)
+                for (auto it = e.strings.cbegin(); it != e.strings.cend(); ++it) {
+                    bytes += it.key().toUtf8();
+                    bytes += '=';
+                    bytes += it.value().toString().toUtf8();
+                    bytes += '\x1f';
+                }
     }
     // One video clip (its linked audio aside): its mask cards.
     {

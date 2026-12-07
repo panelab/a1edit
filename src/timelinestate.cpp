@@ -1875,6 +1875,30 @@ bool TimelineState::trim(int id, bool head, qint64 delta, bool ripple)
     return true;
 }
 
+bool TimelineState::rollLimits(int id, bool head, qint64 *lowOut, qint64 *highOut) const
+{
+    if (!find(id))
+        return false;
+    qint64 low = -kHuge, high = kHuge;
+    bool any = false;
+    for (const int memberId : withLinked({id})) {
+        const Clip &clip = *find(memberId);
+        const Clip *neighbor = head ? adjacentBefore(clip) : adjacentAfter(clip);
+        if (!neighbor || !editable(clip.track))
+            continue;
+        const Clip &left = head ? *neighbor : clip;
+        const Clip &right = head ? clip : *neighbor;
+        low = std::max({low, 1 - left.duration, -roomBefore(right)});
+        high = std::min({high, roomAfter(left), right.duration - 1});
+        any = true;
+    }
+    if (!any || low > high)
+        return false;
+    *lowOut = low;
+    *highOut = high;
+    return true;
+}
+
 bool TimelineState::roll(int id, bool head, qint64 delta)
 {
     if (!find(id) || delta == 0)

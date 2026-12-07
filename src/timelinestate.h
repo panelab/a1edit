@@ -566,6 +566,10 @@ struct TimelineState {
                               const QVariantMap &item = {});
     // How far `id` can slide: [*low, *high]; false when it can't at all.
     bool slideLimits(int id, qint64 *low, qint64 *high) const;
+    // How far a roll of `id`'s head (or tail) can go, from both clips' media
+    // handles and lengths (every linked pair's); false when there's nothing
+    // to roll against.
+    bool rollLimits(int id, bool head, qint64 *low, qint64 *high) const;
     bool slide(int id, qint64 delta);
     bool rateStretch(int id, bool head, qint64 delta);
     bool setLevel(const QList<int> &ids, double db, bool relative);

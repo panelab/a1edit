@@ -30,7 +30,7 @@ Item {
     function refresh() {
         const next = {}
         for (const key of paramKeys)
-            next[key] = timeline.paramGraph(clipId, effectIndex, key, Math.max(2, Math.min(600, Math.round(laneWidth / 2))))
+            next[key] = timeline.paramGraph(clipId, effectIndex, key, Math.max(2, Math.min(600, Math.round(laneWidth / 2))), clipStart, clipLength)
         graphs = next
         if (!frozen)
             rescale()
@@ -61,6 +61,9 @@ Item {
     // not at all until it shows (every timeline change anywhere, and every
     // pixel of a resize, re-ran paramGraph for each curve).
     onLaneWidthChanged: refreshLater.restart()
+    // Zooming or scrolling the view samples the curve over what shows.
+    onClipStartChanged: refreshLater.restart()
+    onClipLengthChanged: refreshLater.restart()
     onVisibleChanged: if (visible && stale) refreshLater.restart()
     property bool stale: false
     Timer { id: refreshLater; interval: 30; onTriggered: { graph.stale = false; graph.refresh() } }
