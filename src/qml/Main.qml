@@ -1663,6 +1663,8 @@ ApplicationWindow {
               run: () => Ui.maximizedPanel = Ui.maximizedPanel !== "" ? "" : Ui.activePanel },
             { id: "window.project", label: qsTr("Project"), category: qsTr("Window"), keys: ["Shift+1"], run: () => { Ui.showPanel("project"); Ui.focusPanelSearch("project") } },
             { id: "window.source", label: qsTr("Source Monitor"), category: qsTr("Window"), keys: ["Shift+2"], run: () => { Ui.showPanel("source"); Ui.activeMonitor = "source" } },
+            { id: "window.voiceEditor", label: qsTr("Voice Editor"), category: qsTr("Window"), keys: [],
+              run: () => { Ui.voiceTabOpen = true; Ui.voiceTabActive = true; Ui.activePanel = "timeline" } },
             { id: "window.timeline", label: qsTr("Timeline"), category: qsTr("Window"), keys: ["Shift+3"], run: () => Ui.activePanel = "timeline" },
             { id: "window.program", label: qsTr("Program Monitor"), category: qsTr("Window"), keys: ["Shift+4"], run: () => { Ui.showPanel("program"); Ui.activeMonitor = "program" } },
             { id: "window.effectControls", label: qsTr("Effect Controls"), category: qsTr("Window"), keys: ["Shift+5"], run: () => { Ui.showPanel("effectControls"); Ui.focusPanelSearch("effectControls") } },
@@ -1924,6 +1926,9 @@ ApplicationWindow {
             run(own && own[id] ? own[id] : id)
         }
         function run(id) {
+            // The Voice tab has the keyboard: its own edits and recording.
+            if (Ui.voiceFocused && Ui.voiceEditor && Ui.voiceEditor.runCommand(id))
+                return
             if (id === "internal.browseExport") {
                 win.saveFile("export", qsTr("Export Media"), exportDialog.outputPath.split("/").pop(), exportDialog.preset.kind === "audio" ? qsTr("Audio") : qsTr("Video"), ["*." + exporter.extensionFor(exportDialog.presetId)])
                 return
@@ -2054,6 +2059,9 @@ ApplicationWindow {
     property string lastShortcut
     function runShortcut(id, sequence) {
         lastShortcut = id
+        // Recording in the Voice tab: Return, Backspace and Escape are the line's.
+        if (Ui.voiceFocused && Ui.voiceEditor && Ui.voiceEditor.runRecordingKey(sequence))
+            return
         const before = Ui.tool
         commands.runKey(id)
         const single = typeof sequence === "string" && sequence.length > 0 && sequence.indexOf("+") < 0
@@ -3471,16 +3479,41 @@ ApplicationWindow {
     component TimelinePanels: Panel {
         panelId: "timeline"
         // One tab per open sequence, as in Premiere.
-        titles: timeline.openSequences.map(s => s.name)
-        current: Math.max(0, timeline.openSequences.findIndex(s => s.id === timeline.activeSequence))
-        closable: timeline.openSequences.length > 1 ? timeline.openSequences.map((s, i) => i) : []
-        onTabClicked: (index) => timeline.openSequence(timeline.openSequences[index].id)
-        onTabClosed: (index) => timeline.closeSequence(timeline.openSequences[index].id)
+        // The Voice tab, when open, after them (VoiceEditor.qml).
+        readonly property int sequenceTabs: timeline.openSequences.length
+        titles: timeline.openSequences.map(s => s.name).concat(Ui.voiceTabOpen ? [qsTr("Voice")] : [])
+        current: Ui.voiceTabActive && Ui.voiceTabOpen ? sequenceTabs : Math.max(0, timeline.openSequences.findIndex(s => s.id === timeline.activeSequence))
+        closable: (sequenceTabs > 1 ? timeline.openSequences.map((s, i) => i) : []).concat(Ui.voiceTabOpen ? [sequenceTabs] : [])
+        onTabClicked: (index) => {
+            Ui.voiceTabActive = index >= sequenceTabs
+            if (index < sequenceTabs)
+                timeline.openSequence(timeline.openSequences[index].id)
+        }
+        onTabClosed: (index) => {
+            if (index >= sequenceTabs) {
+                if (Ui.voiceEditor)
+                    Ui.voiceEditor.stopAll()
+                Ui.voiceTabActive = false
+                Ui.voiceTabOpen = false
+                return
+            }
+            timeline.closeSequence(timeline.openSequences[index].id)
+        }
         reorderable: true
-        onTabMoved: (from, to) => timeline.moveOpenSequence(from, to)
-        onTabMenu: (index) => view.openSequenceMenu()
+        onTabMoved: (from, to) => { if (from < sequenceTabs && to < sequenceTabs) timeline.moveOpenSequence(from, to) }
+        onTabMenu: (index) => { if (index < sequenceTabs) view.openSequenceMenu() }
         property alias timelineView: view
-        TimelinePanel { id: view }
+        page: 0
+        // One page for every tab: the sequence's timeline, or the Voice tab.
+        Item {
+            TimelinePanel { id: view; anchors.fill: parent; visible: !Ui.voiceTabActive }
+            Loader {
+                anchors.fill: parent
+                active: Ui.voiceTabOpen
+                visible: Ui.voiceTabActive
+                source: "VoiceEditor.qml"
+            }
+        }
     }
 
     ColumnLayout {

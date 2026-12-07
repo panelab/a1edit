@@ -54,6 +54,7 @@
 #include "previewcache.h"
 #include "rawsdk.h"
 #include "voiceover.h"
+#include "voicesession.h"
 #include "programview.h"
 #include "scopes.h"
 #include "collab.h"
@@ -402,6 +403,28 @@ int main(int argc, char *argv[])
                 timeline.placeMedia(path, frame, track, false);
         });
     });
+    // The timeline panel's Voice tab: its own audio-only session (a second
+    // timeline and player) and its own recorder, so its takes never touch
+    // the sequence's record buttons or live clip.
+    Timeline voiceTimeline(&pool);
+    Player voicePlayer;
+    VoiceOver voiceRecorder;
+    VoiceSession voiceSession(&voiceTimeline, &timeline, &pool);
+    QObject::connect(&voiceTimeline, &Timeline::stateChanged, &voicePlayer, [&] { voicePlayer.setScene(voiceTimeline.scene()); });
+    QObject::connect(&voiceRecorder, &VoiceOver::recorded, &app, [&](const QString &path, int track, qint64 frame) {
+        // Line by line: the next line is already recording.
+        if (!voiceRecorder.recording())
+            voicePlayer.pause();
+        pool.addLater(path, 0, [&voiceTimeline, path, frame, track](bool ok) {
+            if (ok)
+                voiceTimeline.placeMedia(path, frame, track, false);
+        });
+    });
+    // The session lives with the project's recordings.
+    auto openVoiceSession = [&] { voiceSession.open(project.recordingsFolder() + QStringLiteral("/Voice Session.json")); };
+    QObject::connect(&project, &Project::opened, &voiceSession, openVoiceSession);
+    openVoiceSession();
+    voicePlayer.setScene(voiceTimeline.scene());
     // Punch-in takes cover exactly In to Out; the preroll and postroll they
     // also recorded stay in the file as handles.
     QObject::connect(&voiceOver, &VoiceOver::punchRecorded, &app,
@@ -452,6 +475,7 @@ int main(int argc, char *argv[])
         audio.deviceClock = prefs.get("audioClock").toString() == "device";
         audio.shuttlePitch = prefs.get("audioShuttlePitch").toBool();
         program.setAudioOutput(audio);
+        voicePlayer.setAudioOutput(audio);
         // Sum multichannel outputs to mono: only the Source Monitor, and
         // only for media with more than two channels.
         const MediaInfo *sourceInfo = session.sourcePath().isEmpty() ? nullptr : pool.info(session.sourcePath());
@@ -500,6 +524,12 @@ int main(int argc, char *argv[])
         voiceOver.setTakeName(prefs.get("voiceOverName").toString());
         voiceOver.setInputGain(prefs.get("voiceOverGain").toDouble());
         voiceOver.setLatencyMs(prefs.get("voiceOverLatencyMs").toInt());
+        voiceRecorder.setInputDevice(prefs.get("audioInputDevice").toByteArray());
+        voiceRecorder.setMonitorInput(!prefs.get("audioMuteInputRecording").toBool());
+        voiceRecorder.setInputChannel(prefs.get("voiceOverInputChannel").toInt());
+        voiceRecorder.setTakeName(prefs.get("voiceOverName").toString());
+        voiceRecorder.setInputGain(prefs.get("voiceOverGain").toDouble());
+        voiceRecorder.setLatencyMs(prefs.get("voiceOverLatencyMs").toInt());
         timeline.setAutomationThinning(prefs.get("audioThinLinear").toBool(),
                                        prefs.get("audioThinInterval").toBool() ? prefs.get("audioThinIntervalMs").toInt() : 0);
         // Read-ahead gets an eighth of the RAM allowed (a sixteenth when lean).
@@ -973,6 +1003,10 @@ int main(int argc, char *argv[])
     context->setContextProperty("previews", PreviewCache::instance());
     context->setContextProperty("audioTap", AudioTap::instance());
     context->setContextProperty("voiceOver", &voiceOver);
+    context->setContextProperty("voiceTimeline", &voiceTimeline);
+    context->setContextProperty("voicePlayer", &voicePlayer);
+    context->setContextProperty("voiceRecorder", &voiceRecorder);
+    context->setContextProperty("voiceSession", &voiceSession);
     context->setContextProperty("klipy", &klipy);
     context->setContextProperty("openverse", &openverse);
     context->setContextProperty("keyWatch", keyWatch);

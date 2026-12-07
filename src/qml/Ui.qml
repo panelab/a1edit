@@ -262,6 +262,13 @@ QtObject {
     // Voice-over takes (preroll, countdown, postroll) and their settings
     // dialog, set by Main.
     property Item voiceOverRecorder: null
+    // The timeline panel's Voice tab (VoiceEditor.qml): open, showing, and
+    // whether it has the keyboard (the timeline panel active with it showing),
+    // when playback keys drive its player and edits act on its session.
+    property bool voiceTabOpen: false
+    property bool voiceTabActive: false
+    property Item voiceEditor: null
+    readonly property bool voiceFocused: voiceTabActive && activePanel === "timeline"
     property var voiceOverSettings: null
     property var transitionDialog: null
     // Looked up for every transition box; built once (and again when the
@@ -1243,7 +1250,7 @@ QtObject {
         return [qsTr("Green"), qsTr("Red"), qsTr("Purple"), qsTr("Orange"), qsTr("Yellow"), qsTr("White"), qsTr("Blue"), qsTr("Cyan")]
     }
 
-    function player() { return activeMonitor === "source" ? source : program }
+    function player() { return voiceFocused ? voicePlayer : activeMonitor === "source" ? source : program }
     function run(id) { if (registry) registry.run(id) }
     function commandLabel(id) { return registry ? registry.label(id) : id }
     function commandEnabled(id) { return registry ? registry.enabled(id) : true }

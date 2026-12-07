@@ -145,6 +145,7 @@ QImage drawParticles(const Effect &effect, const layerfx::Context &context, QSiz
 #include "settings.h"
 #include "videodecoder.h"
 #include "voiceover.h"
+#include "voicesession.h"
 #include "audioout.h"
 
 namespace {
@@ -24205,6 +24206,73 @@ private slots:
         voice.stop();
         QCOMPARE(plain.size(), 1);
         QCOMPARE(punched.size(), 1);
+    }
+
+    // Line by line: nextTake lands the line and goes on into a new file
+    // without stopping; redoTake throws the line away and starts it again.
+    void voiceOverLineByLine()
+    {
+        VoiceOver voice;
+        voice.setFakeInput(true);
+        QSignalSpy landed(&voice, &VoiceOver::recorded);
+        QVERIFY(!voice.nextTake(10)); // nothing recording
+        QVERIFY(voice.start(2, 0, m_media.filePath("lines")));
+        QTest::qWait(200);
+        const QString first = voice.livePath();
+        QVERIFY(voice.nextTake(12));
+        QVERIFY(voice.recording());
+        QCOMPARE(landed.size(), 1);
+        QCOMPARE(landed.first().at(0).toString(), first);
+        QCOMPARE(landed.first().at(1).toInt(), 2);
+        QCOMPARE(landed.first().at(2).toLongLong(), qint64(0));
+        QVERIFY(QFileInfo(first).size() > 44 + 48000 * 2 / 10); // over 0.1 s of samples
+        QCOMPARE(voice.fileFrame(), qint64(12));
+        const QString second = voice.livePath();
+        QVERIFY(second != first);
+        QTest::qWait(300);
+        QVERIFY(voice.redoTake(12));
+        QCOMPARE(landed.size(), 1); // the redone line never landed
+        QCOMPARE(voice.livePath(), second); // its name is taken again
+        QTest::qWait(100);
+        voice.stop();
+        QCOMPARE(landed.size(), 2);
+        const qint64 bytes = QFileInfo(second).size() - 44;
+        QVERIFY2(bytes < 48000 * 2 * 3 / 10, qPrintable(QString::number(bytes))); // only the retake
+    }
+
+    // Merge Clips' renderer: parts mixed at their places, gaps silent,
+    // overlaps summed, gains applied.
+    void voiceSessionRender()
+    {
+        auto tone = [&](const QString &name, float value, int samples) {
+            QAudioFormat format;
+            format.setSampleRate(48000);
+            format.setChannelCount(1);
+            format.setSampleFormat(QAudioFormat::Float);
+            const QString path = m_media.filePath(name);
+            QFile f(path);
+            f.open(QIODevice::WriteOnly);
+            f.write(VoiceOver::wavHeader(format, samples * 4));
+            std::vector<float> data(size_t(samples), value);
+            f.write(reinterpret_cast<const char *>(data.data()), samples * 4);
+            return path;
+        };
+        const QString a = tone("partA.wav", 0.25f, 4800), b = tone("partB.wav", 0.5f, 4800);
+        QVector<VoiceSession::Part> parts;
+        parts.append({a, 0, 4800, 0, 1.0});
+        parts.append({b, 2400, 4800, 0, 0.5});
+        const QString out = m_media.filePath("merged.wav");
+        QVERIFY(VoiceSession::render(parts, 9600, 1, out));
+        QFile f(out);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.size(), qint64(44 + 9600 * 4));
+        f.seek(44);
+        const QByteArray raw = f.readAll();
+        const auto *s = reinterpret_cast<const float *>(raw.constData());
+        QVERIFY(std::abs(s[1000] - 0.25f) < 0.01f);          // A alone
+        QVERIFY(std::abs(s[3000] - 0.5f) < 0.01f);           // A + B at half
+        QVERIFY(std::abs(s[6000] - 0.25f) < 0.01f);          // B at half alone
+        QVERIFY(std::abs(s[8000]) < 1e-6f);                    // the gap after, silent
     }
 
     // Input gain scales the samples, held at full scale; latency drops the

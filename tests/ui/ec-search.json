@@ -1,0 +1,16 @@
+[
+ { "wait": 600 },
+ { "eval": "const id = timeline.clipAt(0, 60); timeline.selectIds([id]); program.seek(60); timeline.addEffect([id], 'blur'); Ui.effectControlsRequested(); Ui.transitionClipboard = { all: (pred) => { const out = []; (function f(o, d) { if (!o || d > 40) return; if (pred(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, d + 1) })(effectControlsPanel, 0); return out } }; Ui.transitionClipboard.heads = () => Ui.transitionClipboard.all(o => o.objectName === 'effectBlockHeader' && o.visible).map(o => o.title)" },
+ { "wait": 700 },
+ { "check": "Ui.transitionClipboard.all(o => o.objectName === 'ecSearch' && o.visible).length === 1 && Ui.transitionClipboard.heads().length >= 4", "note": "Effect Controls has a search field; every effect shows without one" },
+ { "eval": "Ui.transitionClipboard.before = Ui.transitionClipboard.heads().length; effectControlsPanel.search = 'sca'" },
+ { "wait": 500 },
+ { "check": "Ui.transitionClipboard.heads().join('|') === 'Motion'", "note": "searching a property's name keeps only the effects that have one" },
+ { "check": "(rows => rows.length >= 2 && rows.every(r => effectControlsPanel.rowName(r.rowData).indexOf('sca') >= 0))(Ui.transitionClipboard.all(o => o.rowData !== undefined && o.visible && (o.rowData.kind === 'param' || o.rowData.kind === 'check' || o.rowData.kind === 'pair')))", "note": "and of those only the matching properties" },
+ { "eval": "effectControlsPanel.search = 'gauss'" },
+ { "wait": 500 },
+ { "check": "Ui.transitionClipboard.heads().join('|') === 'Gaussian Blur' && Ui.transitionClipboard.all(o => o.rowData !== undefined && o.visible && o.rowData.kind === 'param').length >= 2", "note": "an effect found by its own name keeps all its properties" },
+ { "eval": "effectControlsPanel.search = ''" },
+ { "wait": 500 },
+ { "check": "Ui.transitionClipboard.heads().length === Ui.transitionClipboard.before", "note": "clearing it brings everything back" }
+]
