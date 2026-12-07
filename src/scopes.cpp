@@ -1071,6 +1071,39 @@ void ScopeItem::paint(QPainter *painter)
     }
 }
 
+double ScopeItem::levelY(double level) const
+{
+    // As draw() and paintGraticule() lay out the level graphs.
+    if (m_mode == "histogram" || m_mode == "texture" || m_mode.startsWith("vectorscope"))
+        return -1;
+    const QRectF area = boundingRect().adjusted(30, 10, -34, -10);
+    const Rows rows(m_options.clamp);
+    return area.top() + area.height() * (rows.top - std::clamp(level, double(rows.bottom), double(rows.top))) / (rows.top - rows.bottom);
+}
+
+QPointF ScopeItem::huePoint(double hueDegrees, double fraction) const
+{
+    // As draw() and paintVectorscope() lay out the round graphs.
+    const QRectF bounds = boundingRect().adjusted(8, 8, -8, -8);
+    const double side = std::min(bounds.width(), bounds.height());
+    const QPointF center = bounds.center();
+    const double radius = side / 2;
+    float kr, kb;
+    weights(m_options.colorspace, kr, kb);
+    const double hue = std::fmod(std::fmod(hueDegrees, 360.0) + 360.0, 360.0) / 360.0;
+    if (m_mode == "vectorscopeHls") {
+        const double angle = std::atan2(0.5, -kr / (2 * (1 - kb))) + hue * 2 * M_PI;
+        return center + QPointF(std::cos(angle), -std::sin(angle)) * radius * fraction;
+    }
+    // YUV: the hue's full color placed by its color difference, as the bars' targets are.
+    const QColor c = QColor::fromHsvF(float(hue), 1, 1);
+    const double r = c.redF(), g = c.greenF(), b = c.blueF();
+    const double luma = kr * r + (1 - kr - kb) * g + kb * b;
+    const double cb = (b - luma) / (2 * (1 - kb)), cr = (r - luma) / (2 * (1 - kr));
+    const double length = std::max(1e-9, std::hypot(cb, cr));
+    return center + QPointF(cb / length, -cr / length) * radius * fraction;
+}
+
 void ScopeItem::draw(QPainter *painter, const QRectF &bounds, const Plot &plot, const QString &scale)
 {
     if (plot.image.isNull())

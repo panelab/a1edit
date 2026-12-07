@@ -57,6 +57,7 @@
 #include "scopes.h"
 #include "colormatch.h"
 #include "facefind.h"
+#include "asyncimageresponse.h"
 #include "compositor.h"
 #include "mediaviews.h"
 #include "spectrogram.h"
@@ -367,6 +368,44 @@ private:
     std::unique_ptr<GpuRenderer> m_gpu;
 
 private slots:
+
+    // Async image responses (thumbnails) finish on the reader's thread, never
+    // the worker's: QQuickPixmapReader connects to finished() and then checks
+    // whether the response already finished, so a quick job finishing in
+    // between was delivered twice and the second deleteLater() hit a deleted
+    // response (SIGSEGV in asyncResponseFinished while playing across a
+    // transition, the timeline scrolling and asking for cached tiles).
+    void asyncImageResponseFinishesOnItsOwnThread()
+    {
+        struct Response : AsyncImageResponse {
+            explicit Response(QThreadPool *pool) { start(pool, [] { return QImage(4, 4, QImage::Format_RGB32); }); }
+        };
+        QThreadPool pool;
+        auto *response = new Response(&pool);
+        int finishes = 0;
+        QThread *emittedOn = nullptr;
+        connect(response, &QQuickImageResponse::finished, response, [&] {
+            ++finishes;
+            emittedOn = QThread::currentThread();
+        }, Qt::DirectConnection);
+        QVERIFY(pool.waitForDone(5000));
+        QCOMPARE(finishes, 0); // the job is done, but nothing was emitted on its thread
+        QTRY_COMPARE(finishes, 1);
+        QCOMPARE(emittedOn, response->thread());
+        QVERIFY(response->textureFactory());
+        QCoreApplication::processEvents();
+        QCOMPARE(finishes, 1);
+        delete response;
+
+        // Deleted before the finish arrives: it's dropped, nothing touches it.
+        auto *gone = new Response(&pool);
+        bool touched = false;
+        connect(gone, &QQuickImageResponse::finished, &pool, [&] { touched = true; }, Qt::DirectConnection);
+        QVERIFY(pool.waitForDone(5000));
+        delete gone;
+        QCoreApplication::processEvents();
+        QVERIFY(!touched);
+    }
     void initTestCase()
     {
         ff::quietLogs();
@@ -1024,6 +1063,72 @@ private slots:
         // A lone edge fades to black inside the clip.
         QVERIFY(state.setTransition(b[0], false, 30));
         QVERIFY(clipStrength(state, *state.find(b[0]), 119, false) < 0.05);
+    }
+
+    void prerollReadiesTheIncomingClipOfATransition()
+    {
+        // A razor cut into long-GOP media (a keyframe every 250 frames, as
+        // screen recordings and cameras write): the incoming clip starts 240
+        // frames past its keyframe. Without pre-roll the transition's first
+        // frame decodes all of them on the render thread.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString path = m_media.filePath("longgop.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=10", "-c:v", "libx264", "-g", "250", "-keyint_min", "250", "-sc_threshold", "0", "-pix_fmt", "yuv420p", path}));
+        const MediaInfo info = MediaInfo::probe(path);
+        TimelineState state = TimelineState::makeDefault();
+        const int a = state.place(info, 0, 3'000'000, 0, 0, -1, false, true, false).value(0);
+        const int b = state.place(info, 8'000'000, 9'500'000, 90, 0, -1, false, true, false).value(0);
+        QVERIFY(a > 0 && b > 0);
+        QVERIFY(state.setTransition(b, true, 20));
+        SequenceSet scene;
+        scene.root = 0;
+        scene.sequences.insert(0, state);
+        const qint64 from = clipSpan(state, *state.find(b)).from;
+        QVERIFY(from > 30 && from < 90);
+        const RenderOptions options{false};
+
+        // Playing a up to the transition, then its first frame.
+        auto firstFrameMs = [&](Compositor &c, const std::function<void()> &meanwhile) {
+            for (qint64 f = 0; f < from; ++f) {
+                c.layers(scene, f, 0.25);
+                // The last 40 frames (1.3 s) at the frame rate, as played.
+                if (f == from - 40)
+                    meanwhile();
+                if (f >= from - 40)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(33));
+            }
+            QElapsedTimer t;
+            t.start();
+            const FrameLayers frame = c.layers(scene, from, 0.25);
+            const double ms = t.nsecsElapsed() / 1e6;
+            [&] { QCOMPARE(frame.layers.size(), 2); }();
+            return ms;
+        };
+        Compositor plain(options);
+        const double before = firstFrameMs(plain, [] {});
+
+        // Pre-rolled on a worker 40 frames (1.3 s) ahead, as the player does.
+        auto inbox = std::make_shared<PrerollInbox>();
+        inbox->setGeneration(7);
+        Compositor ready(options);
+        ready.setPreroll(inbox);
+        std::thread worker;
+        const double after = firstFrameMs(ready, [&] {
+            worker = std::thread([&] { Compositor::preroll(scene, b, from, 0.25, options, *inbox, 7); });
+        });
+        worker.join();
+        QVERIFY(inbox->empty()); // adopted, nothing left over
+        qInfo("transition's first frame, 1080p, GOP 250: %.1f ms without pre-roll, %.1f ms with", before, after);
+        QVERIFY2(after < 50, qPrintable(QString::number(after)));
+
+        // A new generation (seek, stop, edit) drops what was made for the old.
+        Compositor::preroll(scene, b, from, 0.25, options, *inbox, 7);
+        QVERIFY(!inbox->empty());
+        inbox->setGeneration(8);
+        QVERIFY(inbox->empty());
+        Compositor::preroll(scene, b, from, 0.25, options, *inbox, 7); // stale: never starts
+        QVERIFY(inbox->empty());
     }
 
     void snapFindsNearbyEdges()
@@ -29417,9 +29522,10 @@ private slots:
             QVERIFY(!pixmap.isNull());
             // HiDPI: drawn at the screen's ratio, 24 logical pixels across.
             QCOMPARE(pixmap.deviceIndependentSize().toSize(), QSize(24, 24));
-            // Every kind points with its middle: the trim and ripple brackets'
-            // bar sits there, with the two-way arrow either side.
-            QCOMPARE(item.cursor().hotSpot(), QPoint(12, 12));
+            // Trim and ripple point with their bracket's bar (a tail edge's
+            // sits right of centre, the arrow pointing left into the clip, as
+            // in Premiere); the others with their middle.
+            QCOMPARE(item.cursor().hotSpot(), kind == "trim" || kind == "ripple" ? QPoint(16, 12) : QPoint(12, 12));
             drawn.insert(kind, pixmap.toImage());
         }
         for (const QString kind : {"slip", "slide"})
@@ -30337,7 +30443,7 @@ private slots:
         Timeline timeline;
         timeline.reset(state);
         const QList<int> roles{Timeline::PrevRole, Timeline::NextRole, Timeline::ThroughRole, Timeline::SyncOffsetRole, Timeline::DuplicatesRole,
-                               Timeline::ShortfallInRole, Timeline::ShortfallOutRole};
+                               Timeline::ShortfallInRole, Timeline::ShortfallOutRole, Timeline::GapBeforeRole, Timeline::GapAfterRole};
         auto rolesOf = [&](const Timeline &t) {
             QMap<int, QVariantList> out;
             for (int row = 0; row < t.rowCount(); ++row) {
@@ -30360,6 +30466,39 @@ private slots:
             QCOMPARE(rolesOf(timeline), rolesOf(fresh));
         }
     }
+    // The empty track either side of a clip (how far its trim edge may reach
+    // out): 0 at a cut, the frames to the next clip across a gap, -1 with
+    // nothing there; kept current as clips move.
+    void clipGapRoles()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        const MediaInfo media = fakeMedia("/m/gap.mp4", 4, true, false);
+        const int v = state.trackOfKind(true, 1);
+        const qint64 a = state.place(media, v, -1, 0, 0, -1, false).value(0);
+        const qint64 aEnd = state.find(int(a))->end();
+        const qint64 b = state.place(media, v, -1, aEnd, 0, -1, false).value(0);
+        const qint64 bEnd = state.find(int(b))->end();
+        const qint64 c = state.place(media, v, -1, bEnd + 60, 0, -1, false).value(0);
+        QVERIFY(a > 0 && b > 0 && c > 0);
+        Timeline timeline;
+        timeline.reset(state);
+        auto gaps = [&](qint64 id) {
+            for (int row = 0; row < timeline.rowCount(); ++row) {
+                const QModelIndex index = timeline.index(row);
+                if (timeline.data(index, Timeline::IdRole).toLongLong() == id)
+                    return qMakePair(timeline.data(index, Timeline::GapBeforeRole).toLongLong(),
+                                     timeline.data(index, Timeline::GapAfterRole).toLongLong());
+            }
+            return qMakePair(qint64(-2), qint64(-2));
+        };
+        QCOMPARE(gaps(a), qMakePair(qint64(-1), qint64(0)));
+        QCOMPARE(gaps(b), qMakePair(qint64(0), qint64(60)));
+        QCOMPARE(gaps(c), qMakePair(qint64(60), qint64(-1)));
+        QVERIFY(timeline.moveClips({int(c)}, 20, 0));
+        QCOMPARE(gaps(b), qMakePair(qint64(0), qint64(80)));
+        QCOMPARE(gaps(c), qMakePair(qint64(80), qint64(-1)));
+    }
+
     // The worker variants of the clip audio analyses give what the
     // synchronous ones do, and the generated and mixed files arrive.
     void auditA_audioAnalysesOnWorkers()
@@ -30462,7 +30601,11 @@ private slots:
     void auditA_previewFoldersSwept()
     {
         QProcess gone;
+#ifdef Q_OS_WIN
+        gone.start("cmd.exe", {"/c", "exit 0"});
+#else
         gone.start("/bin/sh", {"-c", "exit 0"});
+#endif
         QVERIFY(gone.waitForStarted());
         const qint64 deadPid = gone.processId();
         QVERIFY(gone.waitForFinished());
