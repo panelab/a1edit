@@ -11,6 +11,7 @@
 namespace {
 
 constexpr int kModeRgba = 0, kModeYuv = 1, kModeNv12 = 2, kModeSolid = 3, kModeBlur = 4, kModeComposite = 5;
+constexpr int kModeScopeCopy = 7;
 constexpr int kBlendReplace = 4;
 constexpr int kBlendTransition = 8; // normal blending, drawn by transition.frag
 constexpr int kBlendAccumulate = 9; // adds color and alpha: motion blur's samples (motionblur_gpu.cpp)
@@ -843,6 +844,27 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
     for (const Pending &p : draws)
         drawQuad(cb, pass, p.blend, p.draw, targetSize);
     cb->endPass();
+}
+
+QRhiTexture *GpuRenderer::scopeCopy(QRhiCommandBuffer *cb, QRhiTexture *source, const QRectF &part, QSize size, float gamma)
+{
+    if (!m_valid || !cb || !source || size.isEmpty())
+        return nullptr;
+    Texture *copy = acquire(size, QRhiTexture::RGBA8, true);
+    if (!copy)
+        return nullptr;
+    QRhiResourceUpdateBatch *updates = m_rhi->nextResourceUpdateBatch();
+    Draw *draw = nextDraw();
+    Uniforms u = baseUniforms(projectionFor(m_rhi, size), fullQuad(size));
+    put(u.misc, kModeScopeCopy, m_rhi->isYUpInFramebuffer() ? 1 : 0, 1, 0);
+    put(u.crop, float(part.x()), float(part.y()), float(part.width()), float(part.height()));
+    put(u.fx3, 0, std::max(0.001f, gamma), 0, 0);
+    updates->updateDynamicBuffer(draw->uniforms, 0, sizeof(Uniforms), &u);
+    bind(draw, source);
+    cb->beginPass(copy->target, Qt::black, {1.0f, 0}, updates);
+    drawQuad(cb, copy->pass, kBlendReplace, draw, size);
+    cb->endPass();
+    return copy->texture;
 }
 
 void GpuRenderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const FrameLayers &frame,
