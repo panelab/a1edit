@@ -68,7 +68,6 @@ Item {
         id: scopeLoader
         anchors.fill: parent
         anchors.margins: 4
-        anchors.bottomMargin: prefs.colorHudNumbers ? 18 : 4
         active: hud.visible
         // HUD Saturation: the traces' color, down to gray.
         layer.enabled: prefs.colorHudSaturation < 0.99
@@ -81,17 +80,121 @@ Item {
             hueAngles: prefs.colorHudHueAngles === true && hud.roundGraph
             referenceWhite: prefs.colorHudReferenceWhite === true && !hud.roundGraph ? hud.referenceWhite : -1
             colorspace: hud.space === "rec709" ? "rec709" : "rec2100"
+
+            // The control's mark, where the scope plots it: a level line
+            // (Pivot, Black) on waveforms and parades, a hue marker (the
+            // Color Shift swatch, the Temperature, Tint or Balance push) on
+            // vectorscopes. Positions come from the scope's own layout.
+            Item {
+                id: marks
+                anchors.fill: parent
+                readonly property var mark: Ui.colorHudMark || ({})
+                readonly property string number: mark.number === undefined ? "" : (Math.abs(mark.number) < 10 ? mark.number.toFixed(3) : mark.number.toFixed(1))
+                // Re-read whenever the scope's size or graph changes.
+                readonly property real levelY: mark.kind === "level" ? (parent.width, parent.height, parent.mode, parent.levelY(mark.level)) : -1
+                readonly property point edge: mark.kind === "hue" ? (parent.width, parent.height, parent.mode, parent.huePoint(mark.hue, 1)) : Qt.point(0, 0)
+                readonly property point push: mark.kind === "hue" ? (parent.width, parent.height, parent.mode, parent.huePoint(mark.hue, mark.amount)) : Qt.point(0, 0)
+                readonly property point center: (parent.width, parent.height, parent.mode, parent.huePoint(0, 0))
+                readonly property bool showLevel: levelY >= 0
+                readonly property bool showHue: mark.kind === "hue" && hud.roundGraph
+
+                Rectangle {
+                    objectName: "colorScopeHudLevel"
+                    visible: marks.showLevel
+                    x: 30; width: parent.width - 64
+                    y: Math.round(marks.levelY); height: 1
+                    color: "white"
+                    opacity: 0.85
+                }
+                // Its label at the plot's right end, clear of the corner's
+                // reading: above the line, or below it near the top.
+                Text {
+                    visible: marks.showLevel
+                    x: parent.width - 34 - width - 3
+                    y: marks.levelY - height - 1 < 12 ? marks.levelY + 2 : marks.levelY - height - 1
+                    horizontalAlignment: Text.AlignRight
+                    text: (marks.mark.label || "") + "  " + marks.number
+                    color: "white"
+                    font.pixelSize: 9
+                    font.bold: true
+                    font.features: { "tnum": 1 }
+                    style: Text.Outline; styleColor: "black"
+                }
+                // A push (Temperature, Tint, Balance): a line from the middle,
+                // as far as it pushes; and a marker on the rim at its hue.
+                Canvas {
+                    objectName: "colorScopeHudHue"
+                    anchors.fill: parent
+                    visible: marks.showHue
+                    readonly property var key: [marks.edge.x, marks.edge.y, marks.push.x, marks.push.y, marks.mark.swatch === true, visible]
+                    onKeyChanged: requestPaint()
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.reset()
+                        if (!visible)
+                            return
+                        const c = marks.center, e = marks.edge, p = marks.push
+                        const color = Qt.hsva(((marks.mark.hue % 360) + 360) % 360 / 360, 0.7, 1, 1)
+                        if (!marks.mark.swatch && marks.mark.amount > 0.001) {
+                            ctx.strokeStyle = "white"
+                            ctx.lineWidth = 1.5
+                            ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(p.x, p.y); ctx.stroke()
+                        }
+                        // A triangle at the rim, pointing in.
+                        const dx = c.x - e.x, dy = c.y - e.y, l = Math.max(1e-6, Math.hypot(dx, dy))
+                        const ux = dx / l, uy = dy / l, s = 7
+                        ctx.fillStyle = color
+                        ctx.strokeStyle = "white"
+                        ctx.lineWidth = 1
+                        ctx.beginPath()
+                        ctx.moveTo(e.x + ux * s, e.y + uy * s)
+                        ctx.lineTo(e.x - uy * s * 0.7, e.y + ux * s * 0.7)
+                        ctx.lineTo(e.x + uy * s * 0.7, e.y - ux * s * 0.7)
+                        ctx.closePath()
+                        ctx.fill(); ctx.stroke()
+                    }
+                }
+                Text {
+                    // A swatch's shift by its marker; a push's number is the corner's.
+                    visible: marks.showHue && marks.mark.swatch === true && marks.number !== ""
+                    readonly property real inward: 18
+                    readonly property real ux: (marks.center.x - marks.edge.x) / Math.max(1e-6, Math.hypot(marks.center.x - marks.edge.x, marks.center.y - marks.edge.y))
+                    readonly property real uy: (marks.center.y - marks.edge.y) / Math.max(1e-6, Math.hypot(marks.center.x - marks.edge.x, marks.center.y - marks.edge.y))
+                    x: marks.edge.x + ux * inward - width / 2
+                    y: marks.edge.y + uy * inward - height / 2
+                    text: marks.number
+                    color: Style.accent
+                    font.pixelSize: 10
+                    font.bold: true
+                    font.features: { "tnum": 1 }
+                    style: Text.Outline; styleColor: "black"
+                }
+            }
         }
     }
-    Text {
+    // The control and its number in the corner, as Premiere's HUD shows them.
+    Column {
         objectName: "colorScopeHudValue"
-        visible: prefs.colorHudNumbers === true
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 4 }
-        text: Ui.colorHud
-        color: "white"
-        elide: Text.ElideRight
-        font.pixelSize: Style.small
-        font.features: { "tnum": 1 }
+        visible: prefs.colorHudNumbers === true && Ui.colorHudName !== ""
+        x: 8; y: 6
+        width: parent.width - 16
+        readonly property string text: Ui.colorHud
+        Text {
+            width: parent.width
+            text: Ui.colorHudName
+            color: Qt.rgba(1, 1, 1, 0.7)
+            elide: Text.ElideRight
+            font.pixelSize: 9
+            style: Text.Outline; styleColor: "black"
+        }
+        Text {
+            text: Math.abs(Ui.colorHudValue) < 10 ? Ui.colorHudValue.toFixed(3) : Ui.colorHudValue.toFixed(1)
+            color: Style.accent
+            font.pixelSize: 13
+            font.bold: true
+            font.features: { "tnum": 1 }
+            style: Text.Outline; styleColor: "black"
+        }
     }
     // Drag it about when freeform; right-click picks the control's graph.
     MouseArea {
