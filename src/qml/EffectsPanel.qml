@@ -10,7 +10,48 @@ Item {
     property string filter: ""
     property var openFolders: ({"Video Effects": true, "Video Transitions": true, "Audio Effects": true, "Audio Transitions": true, "Lumetri Presets": false})
     // Audio effects turned off in the Audio Plug-in Manager stay out.
-    readonly property var catalog: { timeline.pluginRevision; const off = Array.from(prefs.audioDisabledEffects || []); return timeline.effectCatalog().filter(e => e.video !== false || e.transition || !off.includes(e.type)) }
+    readonly property var catalog: { timeline.pluginRevision; const off = Array.from(prefs.audioDisabledEffects || []); return timeline.effectCatalog().filter(e => e.video !== false || e.transition || !off.includes(e.type)).concat(processEntries) }
+    // The Process Audio dialog's operations, its generators and its analyses
+    // as entries of the Audio Effects folders, where Audition lists them
+    // (Normalize under Amplitude and Compression, Delete Silence under
+    // Diagnostics...): they were in the dialog alone, so nobody looking for
+    // Normalize among the effects found it. Applying one opens the dialog on
+    // it. Found also by Audition's and Audacity's names for them.
+    readonly property var processFolders: ({
+        normalize: "Amplitude and Compression", loudness: "Amplitude and Compression", amplify: "Amplitude and Compression",
+        fadeIn: "Amplitude and Compression", fadeOut: "Amplitude and Compression", studioFadeOut: "Amplitude and Compression",
+        adjustableFade: "Amplitude and Compression", gainEnvelope: "Amplitude and Compression", fadeEnvelope: "Amplitude and Compression",
+        matchEq: "Filter and EQ", spectralEdit: "Filter and EQ", reverseReverb: "Reverb",
+        truncateSilence: "Diagnostics", clipFix: "Diagnostics", repair: "Diagnostics", dropouts: "Diagnostics",
+        spectralRepair: "Noise Reduction/Restoration", wowFlutter: "Noise Reduction/Restoration", soundRemover: "Noise Reduction/Restoration",
+        changeSpeed: "Time and Pitch", changeTempo: "Time and Pitch", changePitch: "Time and Pitch", paulstretch: "Time and Pitch",
+        pitchBend: "Time and Pitch", pitchCurve: "Time and Pitch" })
+    readonly property var processAliases: ({
+        normalize: ["Normalize (process)", "Peak"], loudness: ["Match Loudness", "LUFS", "Loudness"], amplify: ["Gain", "Volume"],
+        truncateSilence: ["Delete Silence", "Remove Silence"], clipFix: ["DeClipper", "Declip"], repair: ["Auto Heal", "Heal"],
+        dropouts: ["Auto Heal"], sounds: ["Mark Audio", "Sound Finder"], silences: ["Mark Audio"], stats: ["Measure RMS", "Amplitude Statistics"],
+        clipping: ["Find Clipping", "Clip Detection"], spectrum: ["Frequency Analysis"], changeTempo: ["Stretch and Pitch", "Sliding Stretch", "Time Stretch"],
+        changePitch: ["Stretch and Pitch", "Pitch Shift"], changeSpeed: ["Stretch and Pitch"], spectralRepair: ["Spectral Delete", "Spectral Edit"],
+        soundRemover: ["Sound Remover (process)", "Noise Print"], silence: ["Mute", "Insert Silence"], tone: ["Tones", "Sine"],
+        gainEnvelope: ["Gain Envelope (process)", "Volume Envelope"], fadeEnvelope: ["Fade Envelope (process)"],
+        pitchBend: ["Pitch Bender (process)"], pitchCurve: ["Manual Pitch Correction (process)"], speech: ["Text to Speech", "Generate Speech", "TTS"],
+        mono: ["Convert to Mono"], reverse: ["Backwards"], removeDc: ["DC Bias", "Repair DC Offset"] })
+    readonly property var processEntries: {
+        const out = []
+        const dialog = typeof audioProcessDialog !== "undefined" ? audioProcessDialog : null
+        if (!dialog)
+            return out
+        const tags = { process: qsTr("process"), analyze: qsTr("analyze"), generate: qsTr("generate") }
+        for (const mode of ["process", "analyze", "generate"])
+            for (const entry of dialog.catalog[mode] || []) {
+                const folder = mode === "generate" ? "Generate" : mode === "analyze" ? "Diagnostics" : processFolders[entry.op] || "Special"
+                // Short names: "Repair (In/Out range, up to 0.5 s)" is "Repair (process)" in a list.
+                const name = String(entry.name).replace(/ \(.*\)$/, "")
+                out.push({ type: "process:" + mode + ":" + entry.op, name: name + " (" + tags[mode] + ")", category: "Audio Effects/" + folder,
+                           video: false, transition: false, process: true, mode: mode, op: entry.op, aliases: processAliases[entry.op] || [] })
+            }
+        return out
+    }
     // The row last clicked: Delete Custom Item (Backspace) acts on it when
     // it's a custom bin or an item in one.
     property var picked: null
@@ -358,6 +399,11 @@ Item {
     }
 
     function apply(item) {
+        if (item.process) {
+            // The dialog says so itself when it needs clips and none are picked.
+            audioProcessDialog.openFor(item.mode, item.op)
+            return
+        }
         if (item.look) {
             if (timeline.selection.length === 0)
                 Ui.toast(qsTr("Select clips to apply the look to."))

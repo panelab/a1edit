@@ -1212,7 +1212,7 @@ Item {
                         keys: ["a1edit/effect"]
                         onDropped: (drop) => {
                             const effect = Ui.dragMedia
-                            if (effect && !effect.transition && !effect.look && !effect.preset)
+                            if (effect && !effect.transition && !effect.look && !effect.preset && !effect.process)
                                 timeline.addMasterEffect(controls.masterPath, effect.type)
                             drop.accept()
                         }

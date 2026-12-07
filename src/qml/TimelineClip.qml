@@ -1689,6 +1689,11 @@ Item {
                 library.applyLook(effect.path, [clipItem.clipId])
                 timeline.selectIds([clipItem.clipId])
                 Ui.effectControlsRequested()
+            } else if (effect.process) {
+                // A process, generator or analysis from the Effects panel:
+                // this clip is picked and the dialog opens on it.
+                timeline.selectIds([clipItem.clipId])
+                audioProcessDialog.openFor(effect.mode, effect.op)
             } else if (effect.preset) {
                 library.applyPreset(effect.path, [clipItem.clipId])
                 timeline.selectIds([clipItem.clipId])
