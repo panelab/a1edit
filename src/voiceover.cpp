@@ -678,6 +678,32 @@ bool VoiceOver::redoTake(qint64 frame)
     return ok;
 }
 
+void VoiceOver::discard()
+{
+    if (!m_recording)
+        return;
+    m_recording = false;
+    if (m_sourceDevice)
+        m_sourceDevice->readAll();
+    if (m_file) {
+        m_file->close();
+        m_file.reset();
+    }
+    WaveformStore::instance()->forget(m_path);
+    m_live.clear();
+    m_liveSent = 0;
+    if (!m_path.isEmpty())
+        QFile::remove(m_path);
+    if (m_playThrough)
+        m_playThrough->stop();
+    m_playThrough.reset();
+    m_playThroughDevice = nullptr;
+    m_path.clear();
+    m_punchIn = m_punchOut = -1;
+    updateMeter();
+    emit recordingChanged();
+}
+
 void VoiceOver::stop()
 {
     if (!m_recording)
