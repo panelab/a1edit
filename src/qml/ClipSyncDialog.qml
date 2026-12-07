@@ -71,9 +71,12 @@ PDialog {
             }
             if (point === "marker" && markerBox.currentIndex >= 0 && markerNames.length > 0)
                 codes.marker = markerNames[markerBox.currentIndex]
-            clipOps.synchronize(ids, point, codes)
-            if (point === "audio" && driftBox.checked)
-                clipOps.correctDrift(ids)
+            // By sound the measuring runs on a worker (progress and Cancel
+            // in the status bar); Correct Drift lines the clips up after.
+            if (point === "audio" && driftBox.checked && clipOps.correctDrift(ids) > 0)
+                ;
+            else if (!clipOps.synchronizeLater(ids, point, codes))
+                Ui.toast(qsTr("Wait for %1 to finish.").arg(clipOps.task))
         }
         close()
     }

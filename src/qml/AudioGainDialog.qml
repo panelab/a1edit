@@ -32,7 +32,22 @@ PDialog {
     }
     // The peak the instances play: the file's, with the gain it has, or
     // the loudest of the clips.
+    // Decoded on a worker; peakMeasured fills it in ("…" until then).
+    property int measuring: 0
     function measure() {
+        measuring = paths.length > 0 ? timeline.measurePeakLater([], paths) : timeline.measurePeakLater(ids, [])
+    }
+    Connections {
+        target: timeline
+        function onPeakMeasured(token, db) {
+            if (token === dialog.measuring) {
+                dialog.measuring = 0
+                dialog.peak = db
+            }
+        }
+    }
+    // The blocking read, for OK pressed before the worker is back.
+    function measureNow() {
         let loudest = -96
         if (paths.length > 0)
             for (const p of paths)
@@ -105,7 +120,7 @@ PDialog {
                     timeline.matchLoudnessLater(dialog.ids, dialog.num(lufsField.text))   // measured on a worker
                 else {
                     if (isNaN(dialog.peak))
-                        dialog.measure()
+                        dialog.measureNow()
                     dialog.apply(dialog.num(peakField.text) - dialog.peak, true)
                 }
                 dialog.close()

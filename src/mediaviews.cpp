@@ -317,6 +317,25 @@ public:
         if (!size.isValid() || size.isEmpty())
             size = QSize(192, 108);
         QPointer<FxPreviewResponse> self(this);
+        if (id.startsWith(QLatin1String("clip/"))) {
+            // On the selected clip (Timeline::effectPreviewUrl's job): the
+            // composite and its flatten on a worker.
+            backgroundPool()->start([self, token = id.section('/', 1, 1)] {
+                becomeBackgroundThread();
+                QImage image = Timeline::renderEffectPreviewJob(token);
+                if (image.isNull()) {
+                    image = QImage(192, 108, QImage::Format_ARGB32_Premultiplied);
+                    image.fill(QColor("#2a2a2a"));
+                }
+                QMetaObject::invokeMethod(qApp, [self, image] {
+                    if (!self)
+                        return;
+                    self->m_image = image;
+                    emit self->finished();
+                }, Qt::QueuedConnection);
+            });
+            return;
+        }
         backgroundPool()->start([self, transition, type, at, size] {
             becomeBackgroundThread();
             static QMutex cacheMutex;
