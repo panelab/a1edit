@@ -125,6 +125,13 @@ ApplicationWindow {
     }
     function openFiles(purpose, heading, multiple, filterName, patterns) {
         if (picker) {
+            // macOS's own panel (macfilepicker.h): where to start, and
+            // whether folders can be picked too (Import brings one in as a bin).
+            if (picker.setDirectory !== undefined) {
+                const start = win.isImportPurpose(purpose) ? (prefs.lastImportFolder || "") : ""
+                picker.setDirectory(start)
+                picker.setChooseDirectories(purpose === "import")
+            }
             picker.openFiles(purpose, heading, multiple, filterName, patterns)
             return
         }
@@ -322,7 +329,11 @@ ApplicationWindow {
     Connections {
         target: picker
         ignoreUnknownSignals: true
-        function onPicked(purpose, paths) { win.picked(purpose, paths) }
+        function onPicked(purpose, paths) {
+            if (win.isImportPurpose(purpose) && paths.length > 0)
+                prefs.set("lastImportFolder", paths[0].substring(0, paths[0].lastIndexOf("/")))
+            win.picked(purpose, paths)
+        }
         function onCanceled(purpose) { win.quitting = false }
         function onFailed(purpose, message) {
             win.quitting = false
