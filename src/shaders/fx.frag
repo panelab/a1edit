@@ -551,14 +551,6 @@ vec3 blendColor(int m, vec3 b, vec3 s)
 void main()
 {
     int mode = int(misc.x + 0.5);
-    if (mode == 7) {
-        vec2 p = crop.xy + vUv * crop.zw;
-        if (misc.y > 0.5)
-            p.y = 1.0 - p.y;
-        vec4 c = texture(t0, p);
-        fragColor = vec4(pow(clamp(c.rgb, 0.0, 1.0), vec3(1.0 / max(fx3.y, 0.001))), 1.0);
-        return;
-    }
     vec2 uv = vUv;
     if (misc.y > 0.5)
         uv.y = 1.0 - uv.y;
@@ -598,6 +590,17 @@ void main()
             return;
         }
         fragColor = vec4(mix(cb, clamp(blendColor(m, cb, cs), 0.0, 1.0), src.a), 1.0);
+        return;
+    }
+    if (mode == 7) {
+        // The scopes' copy. Sampled at level 0 with no gradients, and placed
+        // after the blur loop: an implicit-gradient sample before that loop
+        // made Direct3D's compiler (fxc) fail to unroll it (X3511).
+        vec2 p = crop.xy + vUv * crop.zw;
+        if (misc.y > 0.5)
+            p.y = 1.0 - p.y;
+        vec4 c = textureLod(t0, p, 0.0);
+        fragColor = vec4(pow(clamp(c.rgb, 0.0, 1.0), vec3(1.0 / max(fx3.y, 0.001))), 1.0);
         return;
     }
     if (mode == 5) {
