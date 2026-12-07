@@ -246,7 +246,7 @@ ApplicationWindow {
         else if (purpose === "relink")
             project.relinkFromFolderLater(paths[0])
         else if (purpose === "locate")
-            project.relinkFile(win.pendingLocate, paths[0])
+            project.relinkFileLater(win.pendingLocate, paths[0])
         else if (purpose === "collect")
             project.collectFilesLater(paths[0])
         else if (purpose === "presets")
@@ -396,8 +396,14 @@ ApplicationWindow {
             if (prefs.openInNewWindow(path))
                 return
         }
-        if (project.open(path))
-            showHome = false
+        // Parsed and probed on a worker (project.opening meanwhile);
+        // onOpenFinished leaves Home.
+        if (!project.openLater(path))
+            toast.show(qsTr("A project is still opening."))
+    }
+    Connections {
+        target: project
+        function onOpenFinished(ok, path) { if (ok) win.showHome = false }
     }
     // `wait`: the file must be on disk when this returns (quitting);
     // otherwise Ctrl+S writes on a pool thread (project.saveFinished).
@@ -2132,8 +2138,8 @@ ApplicationWindow {
             confirm.ask(qsTr("Fewer Audio Channels"),
                         qsTr("%1 has %2 audio channels; %3 had %4. %n audio clip(s) use channels the new file doesn't have.", "", orphaned)
                             .arg(to.split("/").pop()).arg(has).arg(from.split("/").pop()).arg(had),
-                        qsTr("Remove Those Clips"), () => project.relinkFile(from, to, "remove"),
-                        qsTr("Disable Them"), () => project.relinkFile(from, to, "disable"))
+                        qsTr("Remove Those Clips"), () => project.relinkFileLater(from, to, "remove"),
+                        qsTr("Disable Them"), () => project.relinkFileLater(from, to, "disable"))
         }
     }
     // General > Show Project Load Error dialog.

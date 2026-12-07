@@ -524,12 +524,12 @@ QStringList Timeline::fontsInUse() const
             fonts.append(font);
         }
     };
-    for (const SequenceEntry &entry : library()) {
-        for (const Clip &clip : entry.state.clips)
+    for (const SequenceEntry &entry : m_sequences) {
+        for (const Clip &clip : stateOf(entry).clips)
             for (const Effect &e : clip.effects)
                 if (e.type == "text")
                     add(e.strings.value("font", "Noto Sans").toString());
-        for (const CaptionStyle &style : entry.state.captionStyles)
+        for (const CaptionStyle &style : stateOf(entry).captionStyles)
             add(style.font);
     }
     std::sort(fonts.begin(), fonts.end(), [](const QString &a, const QString &b) { return a.compare(b, Qt::CaseInsensitive) < 0; });
@@ -563,11 +563,11 @@ int Timeline::replaceFont(const QString &from, const QString &to)
 int Timeline::obsoleteAudioEffects() const
 {
     int count = 0;
-    for (const SequenceEntry &entry : library()) {
-        for (const Clip &clip : entry.state.clips)
+    for (const SequenceEntry &entry : m_sequences) {
+        for (const Clip &clip : stateOf(entry).clips)
             for (const Effect &e : clip.effects)
                 count += effects::isObsoleteAudio(e.type);
-        for (const Track &track : entry.state.tracks)
+        for (const Track &track : stateOf(entry).tracks)
             for (const Effect &e : track.effects)
                 count += effects::isObsoleteAudio(e.type);
     }
@@ -586,10 +586,10 @@ QVariantMap Timeline::missingEffects() const
                     types.append(e.type);
             }
     };
-    for (const SequenceEntry &entry : library()) {
-        for (const Clip &clip : entry.state.clips)
+    for (const SequenceEntry &entry : m_sequences) {
+        for (const Clip &clip : stateOf(entry).clips)
             scan(clip.effects);
-        for (const Track &track : entry.state.tracks)
+        for (const Track &track : stateOf(entry).tracks)
             scan(track.effects);
     }
     QStringList names;

@@ -42,7 +42,15 @@ Ingest::Ingest(QObject *parent)
 
 Ingest::~Ingest()
 {
-    cancelAll();
+    // At quit: nothing to report to, so a short wait for the kill only.
+    m_process.disconnect(this);
+    m_queue.clear();
+    if (m_copyCancel)
+        m_copyCancel->store(true);
+    if (m_process.state() != QProcess::NotRunning) {
+        m_process.kill();
+        m_process.waitForFinished(300);
+    }
 }
 
 QString Ingest::targetFor(const QString &path, const QString &folder, const QString &mode, const QString &preset)
@@ -92,10 +100,11 @@ void Ingest::cancelAll()
     m_queue.clear();
     if (m_copyCancel)
         m_copyCancel->store(true);
-    if (m_process.state() != QProcess::NotRunning) {
+    // Killed without waiting (a process stuck on a network volume held the
+    // GUI thread up to 3 s here): its finished signal cleans up and, with
+    // the queue empty, ends the run.
+    if (m_process.state() != QProcess::NotRunning)
         m_process.kill();
-        m_process.waitForFinished(3000);
-    }
 }
 
 void Ingest::next()

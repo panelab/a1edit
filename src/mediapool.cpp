@@ -239,23 +239,27 @@ void MediaPool::add(const MediaInfo &info)
     bump();
 }
 
-void MediaPool::load(const QStringList &paths, const QHash<QString, QPair<qint64, qint64>> &marks)
+QList<MediaInfo> MediaPool::probeAll(const QStringList &paths)
 {
-    clear();
-    // Opening a project probes every file. Side by side on the pool's
-    // threads, and announced once at the end, that no longer costs one
-    // probe after another on the GUI thread plus a rebuild of every view
-    // that lists media for each file.
-    // With Color Manage Auto Detected Log on, each video's log sniff (up to
-    // 8 MB read) is done here too, beside its probe, rather than on the
-    // render thread before the clip's first picture.
+    // Side by side on the pool's threads. With Color Manage Auto Detected
+    // Log on, each video's log sniff (up to 8 MB read) is done here too,
+    // beside its probe, rather than on the render thread before the clip's
+    // first picture. Any thread (Project::openLater runs it on a worker).
     const bool sniffLog = colorpipe::options().manageLog.load();
-    const QList<MediaInfo> infos = QtConcurrent::blockingMapped<QList<MediaInfo>>(paths, [sniffLog](const QString &path) {
+    return QtConcurrent::blockingMapped<QList<MediaInfo>>(paths, [sniffLog](const QString &path) {
         const MediaInfo info = MediaInfo::probe(path);
         if (sniffLog && info.valid && info.hasVideo && !info.isStill)
             colorpipe::logTransferFor(path);
         return info;
     });
+}
+
+void MediaPool::load(const QStringList &paths, const QHash<QString, QPair<qint64, qint64>> &marks, const QList<MediaInfo> *probed)
+{
+    clear();
+    // Every file probed (here, or already on a worker by the caller), then
+    // announced once at the end: no rebuild of every view per file.
+    const QList<MediaInfo> infos = probed && probed->size() == paths.size() ? *probed : probeAll(paths);
     beginResetModel();
     for (int i = 0; i < infos.size(); ++i) {
         int row = rowOf(infos[i].path);
@@ -301,6 +305,7 @@ void MediaPool::clear()
     m_freeformTileSize = 150;
     m_viewState = {};
     m_bins.clear();
+    m_binIndex.clear();
     m_binOf.clear();
     m_labelOf.clear();
     endResetModel();
@@ -686,6 +691,19 @@ bool MediaPool::addNow(const QString &path, int bin)
     return addProbed(MediaInfo::probe(path), bin);
 }
 
+void MediaPool::addLater(const QString &path, int bin, const std::function<void(bool)> &done)
+{
+    QPointer<MediaPool> self(this);
+    ioPool()->start([self, path, bin, done] {
+        const MediaInfo info = MediaInfo::probe(path);
+        QMetaObject::invokeMethod(qApp, [self, info, bin, done] {
+            const bool ok = self && self->addProbed(info, bin);
+            if (done)
+                done(ok);
+        }, Qt::QueuedConnection);
+    });
+}
+
 bool MediaPool::addProbed(const MediaInfo &info, int bin)
 {
     if (!info.valid) {
@@ -851,11 +869,29 @@ int MediaPool::refreshGrowing()
 
 bool MediaPool::reprobe(const QString &path)
 {
-    const int row = rowOf(path);
-    if (row < 0)
+    if (rowOf(path) < 0)
         return false;
-    const MediaInfo info = MediaInfo::probe(path);
-    if (!info.valid)
+    return applyReprobe(path, MediaInfo::probe(path));
+}
+
+void MediaPool::reprobeLater(const QString &path)
+{
+    if (rowOf(path) < 0)
+        return;
+    QPointer<MediaPool> self(this);
+    ioPool()->start([self, path] {
+        const MediaInfo info = MediaInfo::probe(path);
+        QMetaObject::invokeMethod(qApp, [self, path, info] {
+            if (self)
+                self->applyReprobe(path, info);
+        }, Qt::QueuedConnection);
+    });
+}
+
+bool MediaPool::applyReprobe(const QString &path, const MediaInfo &info)
+{
+    const int row = rowOf(path);
+    if (row < 0 || !info.valid)
         return false;
     const qint64 before = m_items[row].info.durationUs;
     m_items[row].info = info;
@@ -1026,20 +1062,31 @@ QVariantList MediaPool::bins() const
     return list;
 }
 
+const MediaPool::Bin *MediaPool::findBin(int id) const
+{
+    // By id (QML asks binName per bin tile and isInside walks parents
+    // through it). Bins only come and go in clear/append/removeAt, which
+    // drop the index; renames and moves edit a bin in place.
+    if (m_binIndex.size() != m_bins.size()) {
+        m_binIndex.clear();
+        m_binIndex.reserve(m_bins.size());
+        for (int i = 0; i < m_bins.size(); ++i)
+            m_binIndex.insert(m_bins[i].id, i);
+    }
+    const auto it = m_binIndex.constFind(id);
+    return it != m_binIndex.constEnd() && *it < m_bins.size() && m_bins[*it].id == id ? &m_bins[*it] : nullptr;
+}
+
 QString MediaPool::binName(int id) const
 {
-    for (const Bin &bin : m_bins)
-        if (bin.id == id)
-            return bin.name;
-    return {};
+    const Bin *bin = findBin(id);
+    return bin ? bin->name : QString();
 }
 
 int MediaPool::binParent(int id) const
 {
-    for (const Bin &bin : m_bins)
-        if (bin.id == id)
-            return bin.parent;
-    return 0;
+    const Bin *bin = findBin(id);
+    return bin ? bin->parent : 0;
 }
 
 bool MediaPool::isInside(int bin, int ancestor) const
@@ -1069,6 +1116,7 @@ int MediaPool::newBin(const QString &name, int parent)
     for (int n = 1; taken.contains(unique); ++n)
         unique = QString("%1 %2").arg(name.trimmed().isEmpty() ? tr("Bin") : name.trimmed()).arg(n, 2, 10, QChar('0'));
     m_bins.append(Bin{id, unique, parent});
+    m_binIndex.clear();
     // A folder import makes a bin per subfolder: announced once at its end.
     if (m_quietBins > 0) {
         m_binsPending = true;
@@ -1111,6 +1159,7 @@ bool MediaPool::deleteBin(int id)
         if (it.value() == id)
             it.value() = parent;
     m_bins.removeAt(index);
+    m_binIndex.clear();
     emit organizationChanged();
     emit edited();
     bump();
@@ -1731,11 +1780,12 @@ QJsonObject MediaPool::organization() const
                        {"layered", layeredJson()}};
 }
 
-void MediaPool::setOrganization(const QJsonObject &json)
+void MediaPool::setOrganization(const QJsonObject &json, bool later)
 {
     // Image editor recipes; a project without any has none.
     imageedit::setRecipes(json.value("imageEdits").toObject());
     m_bins.clear();
+    m_binIndex.clear();
     m_binOf.clear();
     m_labelOf.clear();
     QSet<int> ids;
@@ -1746,6 +1796,7 @@ void MediaPool::setOrganization(const QJsonObject &json)
             continue;
         ids.insert(id);
         m_bins.append(Bin{id, object.value("name").toString(tr("Bin")), object.value("parent").toInt()});
+        m_binIndex.clear();
     }
     // Parents that don't exist, or that loop back, fall to the root.
     for (Bin &bin : m_bins) {
@@ -1870,6 +1921,23 @@ void MediaPool::setOrganization(const QJsonObject &json)
     for (auto it = layered.begin(); it != layered.end(); ++it) {
         const QJsonObject spec = it.value().toObject();
         m_layered.insert(it.key(), spec);
+        if (later) {
+            // The stat, the PSD decode and the PNG write on a worker; the
+            // still's row is probed again when it's made.
+            QPointer<MediaPool> self(this);
+            const QString still = it.key();
+            ioPool()->start([self, still, spec] {
+                const QFileInfo made(still), source(spec.value("psd").toString());
+                if (!source.isFile() || (made.exists() && source.lastModified() <= made.lastModified()) || !renderLayered(still, spec))
+                    return;
+                const MediaInfo info = MediaInfo::probe(still);
+                QMetaObject::invokeMethod(qApp, [self, still, info] {
+                    if (self)
+                        self->applyReprobe(still, info);
+                }, Qt::QueuedConnection);
+            });
+            continue;
+        }
         const QFileInfo still(it.key()), source(spec.value("psd").toString());
         if (source.isFile() && (!still.exists() || source.lastModified() > still.lastModified()) && renderLayered(it.key(), spec)
             && rowOf(it.key()) >= 0)
@@ -1878,8 +1946,12 @@ void MediaPool::setOrganization(const QJsonObject &json)
     // Files that were interpreted before, or are now, probe again so their
     // rate and size match what the project says.
     for (const QString &path : reprobe)
-        if (rowOf(path) >= 0)
-            add(MediaInfo::probe(path));
+        if (rowOf(path) >= 0) {
+            if (later)
+                reprobeLater(path);
+            else
+                add(MediaInfo::probe(path));
+        }
     m_freeform.clear();
     const QJsonObject freeform = json.value("freeform").toObject();
     const QJsonObject positions = freeform.value("positions").toObject();

@@ -1554,6 +1554,9 @@ private:
     void fixTargets();
     double keyTime(const Clip &clip, qint64 frame) const;
     int entryIndex(int id) const;
+    // An entry's state, the live one for the active sequence (read loops
+    // over m_sequences with this instead of copying library()).
+    const TimelineState &stateOf(const SequenceEntry &entry) const;
 
     MediaPool *m_pool;
     QSet<QString> m_offlineSeen; // the pool's offline set as the rows last showed it
@@ -1561,6 +1564,7 @@ private:
     mutable QHash<const QUndoCommand *, quint64> m_historySerials; // historyEntries()
     mutable quint64 m_historySerial = 0;
     QHash<int, quint64> m_sequenceRevisions; // sequenceRevision()
+    mutable QHash<int, int> m_entryIndex;    // entryIndex(): id -> row, checked on use
     quint64 m_allSequencesRevision = 0;
     struct ClipSeen { Clip clip; int revision = 0; };
     mutable QHash<int, ClipSeen> m_clipSeen; // clipRevision(): last copy per asked id

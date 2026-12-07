@@ -640,11 +640,49 @@ bool Project::open(const QString &path)
         emit loadProblems(tr("Couldn't open %1").arg(QFileInfo(path).fileName()), {error}, false);
         return false;
     }
+    return applyOpened(path, doc, nullptr);
+}
+
+bool Project::openLater(const QString &path)
+{
+    if (m_opening)
+        return false;
+    m_opening = true;
+    emit openingChanged();
+    // The file read and parsed, and every media file probed, on a worker
+    // (a project of 1,000 clips on a NAS froze the window for the parse and
+    // the probes); the project is put in place on the GUI thread after.
+    QPointer<Project> self(this);
+    ioPool()->start([self, path] {
+        auto doc = std::make_shared<Document>();
+        QString error;
+        const bool ok = readFile(path, doc.get(), &error);
+        const QList<MediaInfo> infos = ok ? MediaPool::probeAll(doc->media) : QList<MediaInfo>();
+        QMetaObject::invokeMethod(qApp, [self, path, doc, ok, error, infos] {
+            if (!self)
+                return;
+            self->m_opening = false;
+            emit self->openingChanged();
+            if (!ok) {
+                emit self->message(tr("Couldn't open %1: %2").arg(QFileInfo(path).fileName(), error));
+                emit self->loadProblems(tr("Couldn't open %1").arg(QFileInfo(path).fileName()), {error}, false);
+                emit self->openFinished(false, path);
+                return;
+            }
+            const bool applied = self->applyOpened(path, *doc, &infos);
+            emit self->openFinished(applied, path);
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+bool Project::applyOpened(const QString &path, const Document &doc, const QList<MediaInfo> *probed)
+{
     const QStringList media = doc.media;
     if (m_searchCancel)
         *m_searchCancel = true;
-    m_pool->load(doc.media, doc.marks);
-    m_pool->setOrganization(doc.organization);
+    m_pool->load(doc.media, doc.marks, probed);
+    m_pool->setOrganization(doc.organization, probed != nullptr);
     m_timeline->reset(doc.sequences, doc.active, doc.open);
     m_history = doc.history;
     m_path = QFileInfo(path).absoluteFilePath();
@@ -1106,11 +1144,33 @@ int Project::applyRelinks(const QHash<QString, MediaInfo> &found, int total)
 
 bool Project::relinkFile(const QString &from, const QString &to, const QString &orphans)
 {
+    const MediaInfo *old = m_pool->info(from);
+    return relinkFileWith(from, to, orphans, old && old->hasAudio && !imageseq::isPattern(from) ? MediaInfo::probe(to) : MediaInfo());
+}
+
+bool Project::relinkFileLater(const QString &from, const QString &to, const QString &orphans)
+{
+    // The probe of the new file on a worker (a network volume made Link
+    // Media wait); the link itself on the GUI thread, then fileRelinked.
+    const MediaInfo *old = m_pool->info(from);
+    const bool probeFirst = old && old->hasAudio && !imageseq::isPattern(from);
+    QPointer<Project> self(this);
+    ioPool()->start([self, from, to, orphans, probeFirst] {
+        const MediaInfo next = probeFirst ? MediaInfo::probe(to) : MediaInfo();
+        QMetaObject::invokeMethod(qApp, [self, from, to, orphans, next] {
+            if (self)
+                emit self->fileRelinked(from, to, self->relinkFileWith(from, to, orphans, next));
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+bool Project::relinkFileWith(const QString &from, const QString &to, const QString &orphans, const MediaInfo &probed)
+{
     // Premiere's Fewer Audio Channels check, before anything changes.
     const MediaInfo *old = m_pool->info(from);
-    MediaInfo next;
+    MediaInfo next = probed;
     if (old && old->hasAudio && !imageseq::isPattern(from)) {
-        next = MediaInfo::probe(to); // once: the relink below uses it too
         const int has = next.hasAudio ? next.channels : 0;
         if (next.valid && has < old->channels) {
             const int orphaned = m_timeline->orphanedAudioClips(from, has);

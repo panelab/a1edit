@@ -234,6 +234,15 @@ Item {
     // a drag of an unrelated clip refetched the whole graphic each step.
     property int seenRevision: -1
     property real seenAt: -1
+    // A style edit (Push to Style) changes what the graphic shows as
+    // matching without touching the clip: refetch on it too.
+    Connections {
+        target: timeline
+        function onTextStylesChanged() {
+            panel.seenRevision = -1
+            if (panel.visible || !panel.graphicId) panel.refresh(); else panel.stale = true
+        }
+    }
     Connections {
         target: timeline
         function onChanged() {

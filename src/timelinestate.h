@@ -11,6 +11,8 @@
 #include "sequencesettings.h"
 
 #include <QHash>
+#include <QMutex>
+#include <memory>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
@@ -664,6 +666,37 @@ private:
     };
     RowIndex m_rowIndex;
     int rowOf(int id);
+
+    // Where clips are, for the lookups that scanned every clip on every
+    // call (clipAt per frame and hover, adjacentBefore/After per drag step,
+    // snap per mouse move, nextEdit per key repeat). Built once the same
+    // clip array has been scanned a few times; it holds a shared copy of the
+    // array, so any write to `clips` detaches from it and the index is known
+    // stale (never wrong). Copies of the state start without one; a mutex,
+    // as render threads share states.
+    struct SpanIndex {
+        struct Span { qint64 start, end; int row; };
+        QVector<Clip> clips;                 // the array it describes (shared)
+        QHash<int, QVector<Span>> byStart;   // per track, sorted by start
+        QHash<int, QVector<Span>> byEnd;     // per track, sorted by end
+        QHash<int, qint64> longest;          // per track
+        QVector<qint64> edges;               // every start and end, sorted, unique
+        QVector<std::pair<qint64, int>> edgeRows; // every edge with its row, sorted
+    };
+    struct SpanCache {
+        mutable QMutex mutex;
+        mutable std::shared_ptr<const SpanIndex> index;
+        mutable const Clip *seenData = nullptr;
+        mutable qsizetype seenSize = -1;
+        mutable int scans = 0;
+        bool operator==(const SpanCache &) const { return true; }
+        SpanCache() = default;
+        SpanCache(const SpanCache &) {}
+        SpanCache &operator=(const SpanCache &) { QMutexLocker lock(&mutex); index.reset(); seenData = nullptr; seenSize = -1; scans = 0; return *this; }
+    };
+    SpanCache m_spans;
+    // The index when it's current (null: scan instead).
+    std::shared_ptr<const SpanIndex> spans() const;
 };
 
 // Clips that sit inside other sequences need those sequences to render; the
