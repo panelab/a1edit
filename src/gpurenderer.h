@@ -52,6 +52,13 @@ public:
     void setKeepWorking(bool on) { m_keepWorking = on; }
     QRhiTexture *workingCopy() const { return m_workingCopy; }
     int workingTransfer() const { return m_working; }
+    // The scopes' picture: `part` of `source` (fractions, top-left origin)
+    // drawn into a `size` texture with the monitor's Viewer Gamma undone
+    // (each channel raised to 1 / `gamma`), so a small copy is read back
+    // instead of the whole monitor and no per-pixel pass runs on the CPU.
+    // Valid until the next render; null when it can't be made. Call after
+    // render(), outside any pass.
+    QRhiTexture *scopeCopy(QRhiCommandBuffer *cb, QRhiTexture *source, const QRectF &part, QSize size, float gamma);
 
     // YUV to R'G'B' for `bits`-deep samples read as fractions of their code
     // range (0..1023 for 10-bit).

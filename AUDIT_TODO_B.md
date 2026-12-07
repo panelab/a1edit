@@ -75,8 +75,8 @@
 - [x] **P1** `src/programview.cpp:551` — `setZoom` (every wheel/pinch step) and `setPixelAspect` call `pushViewSize()` → `Player::setViewSize`, which bumps the generation, clears all prefetched frames and re-renders at the new size (player.cpp:298-300) for each step; only panel resizing is debounced (line 344) → route zoom through the same 120 ms `m_resize` debounce and let the GPU scale the existing frame meanwhile.
 - [x] **P2** `src/programview.cpp:349` — every ProgramView (program, source, reference, multicam…) runs a 110 ms repeating `m_scopeTick` for its lifetime even when no scope is open (started unconditionally at line 372) → start it only while `ScopeSource::wanted()` is true (connect to a wanted-changed signal).
 - [x] **P2** `src/programview.cpp:125` — the scope readback flips the whole read-back texture (`image.flipped`) and then copies the crop (`image.copy(crop)`), two full-image copies at 10 Hz → crop first, then flip only the crop (or flip in the copy loop).
-- [>] **P2** `src/programview.cpp:94` — scopes read back the full-resolution color texture (up to the 4K monitor size) ten times a second even though scopes are drawn at a few hundred pixels → render a downscaled copy on the GPU (one blit to ~512 px) and read that back.
-- [>] **P2** `src/programview.cpp:161` — `feedScopes` undoes Viewer Gamma with a per-pixel loop on the scopes worker for every readback → fold the inverse gamma into the GPU downscale pass, or into the scope's own LUT.
+- [x] **P2** `src/programview.cpp:94` — scopes read back the full-resolution color texture (up to the 4K monitor size) ten times a second even though scopes are drawn at a few hundred pixels → render a downscaled copy on the GPU (one blit to ~512 px) and read that back.
+- [x] **P2** `src/programview.cpp:161` — `feedScopes` undoes Viewer Gamma with a per-pixel loop on the scopes worker for every readback → fold the inverse gamma into the GPU downscale pass, or into the scope's own LUT.
 - [x] **P2** `src/programview.cpp:290` — the transparency checkerboard is a full-viewport-sized `QImage` filled per pixel and re-uploaded whenever the viewport size changes (each resize step) → use a 16×16 tile with repeat addressing in the shader.
 
 ### Small views (clipstrip.cpp, sampleview.cpp, audiotap.cpp, audioout.cpp)
@@ -1117,8 +1117,8 @@
 - [x] `src/qml/ExportFrameDialog.qml:45` — ExportFrameDialog: overwrite now asks first; exporter.exportFrame (exporter.cpp:3426) still renders synchronously on the UI thread and should run on the pool like renderPreview, with a finished signal
 - [x] `src/captions.cpp:32` — timelinestate.h captionStyleFor returns CaptionStyle by value; return const CaptionStyle& (static default) and have compositor.cpp:1810 / exporter.cpp bind by reference
 - [x] `src/audiofeed.cpp:354` — audiofeed producer: compositor.mixAudio rebuilds its per-chunk clip lookups for every new scene; compositor.cpp should cache them per scene generation
-- [ ] `src/programview.cpp:94` — programview scopes readback: a GPU downscale pass (~512 px) before readBackTexture needs a new pass in gpurenderer.cpp
-- [ ] `src/programview.cpp:161` — programview feedScopes inverse Viewer Gamma: fold into the same GPU downscale pass (gpurenderer.cpp)
+- [x] `src/programview.cpp:94` — programview scopes readback: a GPU downscale pass (~512 px) before readBackTexture needs a new pass in gpurenderer.cpp
+- [x] `src/programview.cpp:161` — programview feedScopes inverse Viewer Gamma: fold into the same GPU downscale pass (gpurenderer.cpp)
 - [ ] `src/srtstream.cpp:426` — srtstream flatten thread re-composites on the CPU; it should take the frame the program view already rendered (programview/gpurenderer readback, the same path as scopes) - needs a frame hand-off API from programview/player
 - [x] `src/qml/Monitor.qml:1005` — mediameta.cpp:576 channelNames reads iXML synchronously the first time per file; needs an async read with a channelNamesReady(path) signal so Monitor.qml can bind to a cached value
 - [x] `src/qml/MonitorGuides.qml:57` — MonitorGuides edits go through mediaPool.setViewState (mediapool.cpp), outside the timeline undo stack; needs an undoable view-state command (or guides moved into the project state) so Cmd+Z restores a guide

@@ -103,37 +103,56 @@ public:
             QRhiTexture *working = m_renderer ? m_renderer->workingCopy() : nullptr;
             const int transfer = working ? m_renderer->workingTransfer() : 0;
             // The working-space copy is the signal itself: no Viewer Gamma.
-            const float gamma = working ? 1.0f : m_displayGamma;
-            result->completed = [result, viewport, covered, flip, gamma, transfer] {
+            float gamma = working ? 1.0f : m_displayGamma;
+            QRhiTexture *source = working ? working : colorTexture();
+            QRect crop = viewport;
+            // The scopes draw at a few hundred pixels: the part on screen is
+            // shrunk on the GPU to at most 512 wide, Viewer Gamma undone in
+            // the same pass, and only that small copy comes back (the whole
+            // 4K monitor was read back ten times a second, then gamma'd per
+            // pixel on the CPU).
+            if (m_renderer && m_renderer->isValid() && !viewport.isEmpty()) {
+                const QSize full = source->pixelSize();
+                const QSize small = viewport.width() > 512 ? QSize(512, std::max(1, int(std::lround(512.0 * viewport.height() / viewport.width()))))
+                                                           : viewport.size();
+                const QRectF part(double(viewport.x()) / full.width(), double(viewport.y()) / full.height(),
+                                  double(viewport.width()) / full.width(), double(viewport.height()) / full.height());
+                if (QRhiTexture *scaled = m_renderer->scopeCopy(cb, source, part, small, gamma)) {
+                    source = scaled;
+                    crop = QRect(QPoint(), small);
+                    gamma = 1.0f;
+                }
+            }
+            result->completed = [result, crop, covered, flip, gamma, transfer] {
                 // The render thread only hands the bytes on (shared, not
-                // copied): flipping, cropping and shrinking them for the
-                // scopes runs on the scopes' worker. Deleting `result` ends
-                // this lambda too, so what it needs is copied out first.
+                // copied): flipping and cropping them for the scopes runs on
+                // the scopes' worker. Deleting `result` ends this lambda too,
+                // so what it needs is copied out first.
                 const QByteArray data = result->data;
                 const QSize size = result->pixelSize;
-                const QRect crop = viewport;
+                const QRect area = crop;
                 const QRectF part = covered;
                 const bool upsideDown = flip;
                 const float viewerGamma = gamma;
                 const int signal = transfer;
                 delete result;
-                if (crop.isEmpty())
+                if (area.isEmpty())
                     return;
-                ScopeSource::instance()->deliverLater([data, size, crop, part, upsideDown, viewerGamma, signal] {
+                ScopeSource::instance()->deliverLater([data, size, area, part, upsideDown, viewerGamma, signal] {
                     QImage image(reinterpret_cast<const uchar *>(data.constData()), size.width(), size.height(),
                                  QImage::Format_RGBA8888);
                     // Crop first, then flip only the crop (one small copy,
                     // not two of the whole read-back texture).
                     if (!upsideDown) {
-                        ProgramView::feedScopes(image.copy(crop), viewerGamma, part, signal);
+                        ProgramView::feedScopes(image.copy(area), viewerGamma, part, signal);
                         return;
                     }
-                    const QRect source(crop.x(), size.height() - crop.y() - crop.height(), crop.width(), crop.height());
-                    ProgramView::feedScopes(image.copy(source).flipped(Qt::Vertical), viewerGamma, part, signal);
+                    const QRect from(area.x(), size.height() - area.y() - area.height(), area.width(), area.height());
+                    ProgramView::feedScopes(image.copy(from).flipped(Qt::Vertical), viewerGamma, part, signal);
                 });
             };
             QRhiResourceUpdateBatch *batch = rhi()->nextResourceUpdateBatch();
-            batch->readBackTexture(QRhiReadbackDescription(working ? working : colorTexture()), result);
+            batch->readBackTexture(QRhiReadbackDescription(source), result);
             cb->resourceUpdate(batch);
         }
     }
