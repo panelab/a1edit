@@ -53,6 +53,7 @@ struct Pass {
         QSizeF layerSize;
         // The effect's other masks (Mask (2), (3)...), added to this one.
         std::vector<Mask> more;
+        bool operator==(const Mask &) const = default;
     } mask;
     // A Color Mode Adjustment (colorAdjust()): its grade as a table, read
     // like the layer's own, and up to four shape masks drawn into the red,
