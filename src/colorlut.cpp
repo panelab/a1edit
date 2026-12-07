@@ -733,27 +733,38 @@ static bool lookOf(const Effect &e, double time, Look &look, QString &key)
     if (!any)
         return false;
 
-    // The cache key is everything that went into the table.
-    QTextStream keyStream(&key);
-    // Floats at full precision (the default 6 digits made slow keyframe ramps
-    // reuse one table), and the look file's modification time (an edited
-    // .cube reloads, so its bake must too).
-    keyStream.setRealNumberPrecision(9);
-    keyStream << lookPath << '@' << (lookPath.isEmpty() ? 0 : QFileInfo(lookPath).lastModified().toMSecsSinceEpoch()) << '|' << look.intensity << '|' << look.faded << '|' << look.vibrance << '|' << look.saturation
-              << '|' << look.balance;
+    // The cache key is everything that went into the table: the numbers as
+    // raw bytes and the curves as their stored text (formatting ~60 fields
+    // and printing nine curves through a QTextStream per frame before),
+    // hashed to 128 bits.
+    QByteArray bytes;
+    bytes.reserve(512);
+    auto put = [&bytes](auto value) { bytes.append(reinterpret_cast<const char *>(&value), sizeof(value)); };
+    auto text = [&bytes, &e](const char *name) {
+        const QByteArray utf = e.strings.value(QLatin1String(name)).toString().toUtf8();
+        bytes.append(utf);
+        bytes.append('\0');
+    };
+    bytes.append(lookPath.toUtf8());
+    bytes.append('\0');
+    put(lookPath.isEmpty() ? qint64(0) : QFileInfo(lookPath).lastModified().toMSecsSinceEpoch());
+    for (const float v : {look.intensity, look.faded, look.vibrance, look.saturation, look.balance, look.wheelRange, look.hslHue,
+                          look.hslRange, look.hslSoftness, look.hslSatMin, look.hslLumMin, look.hslLumMax, look.hslShift,
+                          look.hslSaturation, look.hslLuminance, look.hslTemperature, look.hslTint, look.hslContrast})
+        put(v);
     for (int c = 0; c < 3; ++c)
-        keyStream << '|' << look.shadowTint[c] << '|' << look.highlightTint[c] << '|' << look.lift[c] << '|'
-                  << look.gamma[c] << '|' << look.gain[c];
-    keyStream << '|' << look.master.toString() << '|' << look.red.toString() << '|' << look.green.toString() << '|'
-              << look.blue.toString() << '|' << look.wheelRange << '|' << look.hueSat.toString() << '|' << look.hueHue.toString() << '|'
-              << look.hueLuma.toString() << '|' << look.lumaSat.toString() << '|' << look.satSat.toString() << '|' << look.hsl << '|' << look.hslHue << '|'
-              << look.hslRange << '|' << look.hslSoftness << '|' << look.hslSatMin << '|' << look.hslLumMin << '|'
-              << look.hslLumMax << '|' << look.hslShift << '|' << look.hslSaturation << '|' << look.hslLuminance
-              << '|' << look.hslTemperature << '|' << look.hslTint << '|' << look.hslContrast << '|' << look.hslInvert << '|'
-              << look.hslPreview << '|' << look.hslForce;
-    for (int c = 0; c < 3; ++c)
-        keyStream << '|' << look.hslLow[c] << '|' << look.hslMid[c] << '|' << look.hslHigh[c];
-    keyStream.flush();
+        for (const float v : {look.shadowTint[c], look.highlightTint[c], look.lift[c], look.gamma[c], look.gain[c], look.hslLow[c],
+                              look.hslMid[c], look.hslHigh[c]})
+            put(v);
+    put(look.hsl);
+    put(look.hslInvert);
+    put(look.hslPreview);
+    put(look.hslForce);
+    for (const char *curve : {"curveMaster", "curveRed", "curveGreen", "curveBlue", "curveHueSat", "curveHueHue", "curveHueLuma",
+                              "curveLumaSat", "curveSatSat"})
+        text(curve);
+    key = QStringLiteral("look:%1%2").arg(qHashBits(bytes.constData(), size_t(bytes.size()), 0x9E3779B9u), 16, 16, QChar('0'))
+              .arg(qHashBits(bytes.constData(), size_t(bytes.size()), 0x85EBCA77u), 16, 16, QChar('0'));
     return true;
 }
 
@@ -1977,12 +1988,19 @@ static QVector<ColorOp> opsOf(const QVector<const Effect *> &effects, double tim
         if (e->type == "colorStyle")
             part += e->strings.value("lookPath").toString() + "|";
         if (part.isEmpty() || e->type == "colorStyle") {
-            for (float x : op.v)
-                part += QString::number(x, 'g', 6) + ",";
+            // The values as raw bytes into a hash (two numbers per value
+            // formatted per op per frame before; 6 digits also merged
+            // values that differ in the seventh).
+            QByteArray bytes(reinterpret_cast<const char *>(op.v), int(sizeof(op.v)));
             for (float x : op.more)
-                part += QString::number(x, 'g', 6) + ",";
+                bytes.append(reinterpret_cast<const char *>(&x), sizeof(x));
             for (const ToneCurve &curve : op.curves)
-                part += curve.toString() + ",";
+                for (const QPointF &point : curve.points) {
+                    const double xy[2] = {point.x(), point.y()};
+                    bytes.append(reinterpret_cast<const char *>(xy), sizeof(xy));
+                }
+            part += QString::number(qHashBits(bytes.constData(), size_t(bytes.size()), 0x9E3779B9u), 16)
+                    + QString::number(qHashBits(bytes.constData(), size_t(bytes.size()), 0x85EBCA77u), 16);
         }
         key += QString("%1:%2|").arg(int(op.kind)).arg(part);
         ops.append(op);
