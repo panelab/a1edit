@@ -106,6 +106,83 @@ Item {
     }
     Text { x: 46; y: 4; text: qsTr("Value"); color: Style.textDim; font.pixelSize: Style.small }
     Text { x: 46; y: graph.velocityTop + 2; text: qsTr("Velocity"); color: Style.textDim; font.pixelSize: Style.small }
+    // The reading under the pointer, as Premiere shows it beside the graphs:
+    // the curve's value and velocity where it hovers, a key's value, or a
+    // handle's velocity and influence while it hovers or drags.
+    property string valueReadout: ""
+    property string velocityReadout: ""
+    Text {
+        objectName: "graphValueReadout"
+        x: 46; y: 20
+        width: Math.max(0, graph.laneLeft - 124)
+        text: graph.valueReadout
+        visible: text !== ""
+        color: Style.text
+        elide: Text.ElideRight
+        font.pixelSize: Style.small
+        font.features: { "tnum": 1 }
+    }
+    Text {
+        objectName: "graphVelocityReadout"
+        x: 46; y: graph.velocityTop + 18
+        width: Math.max(0, graph.laneLeft - 124)
+        text: graph.velocityReadout
+        visible: text !== ""
+        color: Style.text
+        clip: true // two lines on a handle: velocity, then influence
+        font.pixelSize: Style.small
+        font.features: { "tnum": 1 }
+    }
+    // The sampled curve at a frame, linearly between samples: {value, velocity}.
+    function sampleAt(g, frame) {
+        const f = g.frames
+        if (!f || !f.length)
+            return null
+        let a = 0, b = f.length - 1
+        if (frame <= f[0])
+            return { value: g.values[0], velocity: g.velocities[0] }
+        if (frame >= f[b])
+            return { value: g.values[b], velocity: g.velocities[b] }
+        while (b - a > 1) {
+            const m = (a + b) >> 1
+            if (f[m] <= frame) a = m; else b = m
+        }
+        const t = (frame - f[a]) / Math.max(1e-9, f[b] - f[a])
+        return { value: g.values[a] + (g.values[b] - g.values[a]) * t, velocity: g.velocities[a] + (g.velocities[b] - g.velocities[a]) * t }
+    }
+    function velocityText(perSecond) { return qsTr("Velocity: %1 / second").arg(fmt(perSecond)) }
+    function valueText(v) { return qsTr("Value: %1").arg(fmt(v)) }
+    // Readouts for what the pointer is on (a hit(), or null for the curve).
+    function readAt(px, py, on) {
+        if (on) {
+            const g = graphs[on.key]
+            const k = g && g.keys ? g.keys[on.index] : null
+            if (!k) { clearReadout(); return }
+            valueReadout = valueText(k.value)
+            if (on.kind === "key") {
+                velocityReadout = ""
+                return
+            }
+            const speed = on.side < 0 ? k.inSpeed : k.outSpeed, inf = on.side < 0 ? k.inInfluence : k.outInfluence
+            velocityReadout = velocityText(speed * timeline.fps) + "\n" + qsTr("Influence: %1%").arg((inf * 100).toFixed(1))
+            return
+        }
+        // The curve nearest the pointer (Position's X or Y), at its frame.
+        const frame = frameOf(px + laneLeft)
+        let best = null, bestDistance = Infinity
+        for (const key of paramKeys) {
+            const g = graphs[key]
+            const s = g ? sampleAt(g, frame) : null
+            if (!s)
+                continue
+            const d = py < velocityTop ? Math.abs(yOf(s.value) - py) : Math.abs(vyOf(s.velocity) - py)
+            if (d < bestDistance) { bestDistance = d; best = s }
+        }
+        if (!best) { clearReadout(); return }
+        valueReadout = valueText(best.value)
+        velocityReadout = velocityText(best.velocity)
+    }
+    function clearReadout() { valueReadout = ""; velocityReadout = "" }
 
     Canvas {
         id: canvas
@@ -187,6 +264,7 @@ Item {
 
     MouseArea {
         id: mouse
+        objectName: "keyframeGraphMouse"
         x: graph.laneLeft
         width: graph.laneWidth
         height: graph.height
@@ -226,11 +304,16 @@ Item {
             }
             return best
         }
-        cursorShape: pressed ? Qt.ClosedHandCursor : Qt.ArrowCursor
+        // What the pointer rests on, unpressed: a key or handle shows the
+        // open hand before it is grabbed.
+        property var hover: null
+        cursorShape: pressed && grab ? Qt.ClosedHandCursor : hover ? Qt.OpenHandCursor : Qt.ArrowCursor
+        onExited: { hover = null; if (!pressed) graph.clearReadout() }
         onPressed: (event) => {
             Ui.activePanel = "effectControls"
             cancelled = false
             grab = hit(event.x, event.y)
+            graph.readAt(event.x, event.y, grab)
             if (!grab) {
                 // A click on an empty graph moves the playhead, as on the lane.
                 program.seek(Math.round(Math.max(graph.clipStart, Math.min(graph.clipStart + graph.clipLength - 1, graph.frameOf(event.x + graph.laneLeft)))))
@@ -260,9 +343,15 @@ Item {
             graph.refresh()
         }
         onPositionChanged: (event) => {
+            if (!pressed) {
+                hover = hit(event.x, event.y)
+                graph.readAt(event.x, event.y, hover)
+                return
+            }
             if (pressed && !grab && !cancelled) {
                 // Dragging on empty graph space scrubs, as the lane does.
                 program.seek(Math.round(Math.max(graph.clipStart, Math.min(graph.clipStart + graph.clipLength - 1, graph.frameOf(event.x + graph.laneLeft)))))
+                graph.readAt(event.x, event.y, null)
                 return
             }
             if (!pressed || !grab)
@@ -277,6 +366,8 @@ Item {
             const x = event.x + graph.laneLeft
             if (grab.kind === "key") {
                 timeline.moveKey(graph.clipId, graph.effectIndex, grab.key, k.frame, k.frame, graph.valueOf(event.y))
+                graph.valueReadout = graph.valueText(graph.valueOf(event.y))
+                graph.velocityReadout = ""
                 return
             }
             const span = grab.side < 0 ? s.before : s.after
@@ -300,8 +391,16 @@ Item {
                 timeline.setKeyInterpolation(graph.clipId, graph.effectIndex, grab.key, k.frame, 2)
             }
             timeline.setKeyHandles(graph.clipId, graph.effectIndex, grab.key, k.frame, inSpeed, inInf, outSpeed, outInf)
+            graph.valueReadout = graph.valueText(k.value)
+            graph.velocityReadout = graph.velocityText(speed * timeline.fps) + "\n" + qsTr("Influence: %1%").arg((influence * 100).toFixed(1))
         }
-        onReleased: { if (Ui.scrubbing === mouse) Ui.scrubbing = null; if (grab) timeline.endGesture(); grab = null; graph.frozen = false; graph.refresh() }
+        onReleased: (event) => {
+            if (Ui.scrubbing === mouse) Ui.scrubbing = null
+            if (grab) timeline.endGesture()
+            grab = null; graph.frozen = false; graph.refresh()
+            // The reading stays on what is under the pointer now.
+            if (containsMouse) { hover = hit(event.x, event.y); graph.readAt(event.x, event.y, hover) } else { hover = null; graph.clearReadout() }
+        }
         onCanceled: { if (Ui.scrubbing === mouse) Ui.scrubbing = null; if (grab) timeline.endGesture(); grab = null; graph.frozen = false; graph.refresh() }
     }
 }
