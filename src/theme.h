@@ -32,6 +32,7 @@ private:
     void refreshRounding();
 
     QString m_directory;
+    bool m_watch = true; // watch the theme folder and its parents for a switch
     QString m_accent = "#FFD60A";
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;

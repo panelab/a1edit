@@ -1057,9 +1057,17 @@ QList<int> Timeline::movedRoles(const Clip &was, const Clip &now)
     probe.track = now.track;
     if (!(probe == now))
         return {};
-    if (was.track == now.track)
-        return {StartRole, BandRole, InViewRole};
-    return {StartRole, TrackRole, RowRole, BandRole, InViewRole};
+    if (was.track != now.track)
+        return {StartRole, TrackRole, RowRole, BandRole, InViewRole};
+    // The band places its keys in sequence frames; one without keys (most
+    // clips) reads the same after a move, and making its map again for
+    // each of the hundreds of clips a ripple shifts was a third of the
+    // update the clip items got.
+    for (const Effect &effect : now.effects)
+        for (const Param &param : effect.params)
+            if (!param.keys.isEmpty())
+                return {StartRole, BandRole, InViewRole};
+    return {StartRole, InViewRole};
 }
 
 void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool keepView)
