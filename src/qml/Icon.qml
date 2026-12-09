@@ -46,8 +46,15 @@ Item {
     }
     // Device pixels of the screen this icon's own window is on (a floating
     // panel or dialog on another monitor has its own scale), so it is crisp
-    // on Retina and on 1x screens alike.
-    readonly property real density: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : Ui.devicePixelRatio
+    // on Retina and on 1x screens alike. Read from the window's one screen
+    // object, not the Screen attached property: that gave every icon its own
+    // screen watcher, and each one leaving a window (a menu closing, with
+    // three icons a row) searched all of the screen's connections to drop
+    // its own, about 10 ms for one long menu.
+    readonly property real density: {
+        const s = Window.window ? Window.window.screen : null
+        return s && s.devicePixelRatio > 0 ? s.devicePixelRatio : Ui.devicePixelRatio
+    }
     readonly property int pixels: Math.max(1, Math.round(size * density))
     // The glyph's part of the id, encoded once per glyph: a hover changes
     // only the colour, which re-encoded every path string before.

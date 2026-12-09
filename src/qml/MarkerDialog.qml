@@ -107,6 +107,9 @@ PDialog {
                 anchors.margins: 1
                 TextArea {
                     id: commentField
+                    // The app's own context menu, not Qt's default (Ui.openTextMenu).
+                    ContextMenu.menu: null
+                    ContextMenu.onRequested: (position) => Ui.openTextMenu(commentField, position)
                     wrapMode: TextEdit.Wrap
                     color: Style.text
                     selectionColor: Style.selection

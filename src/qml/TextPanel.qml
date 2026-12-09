@@ -1138,6 +1138,9 @@ Item {
                 TextArea {
                     id: field
                     objectName: "captionText"
+                    // The app's own context menu, not Qt's default (Ui.openTextMenu).
+                    ContextMenu.menu: null
+                    ContextMenu.onRequested: (position) => Ui.openTextMenu(field, position)
                     x: 96
                     y: 4
                     width: parent.width - x - 34
@@ -1261,6 +1264,9 @@ Item {
                 }
                 TextArea {
                     id: gfield
+                    // The app's own context menu, not Qt's default (Ui.openTextMenu).
+                    ContextMenu.menu: null
+                    ContextMenu.onRequested: (position) => Ui.openTextMenu(gfield, position)
                     objectName: "graphicText"
                     x: 96
                     y: 4

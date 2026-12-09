@@ -14,41 +14,43 @@ Menu {
     // Measured from the first opening on: while the menu is being built,
     // each new row would measure every row again, in menus never opened.
     property bool measured: false
-    readonly property real widestRow: {
-        if (!measured)
-            return 0
-        let w = 0
+    // The widest row, and whether any row needs the check column or the
+    // submenu arrow's: each row lays out to them, so one menu's labels and
+    // arrows line up. As macOS does, the check column is there only while a
+    // row shows a check (or an icon), not for a checkable row that's off.
+    // One pass over the rows once the menu has opened (still before its
+    // first frame: it has no enter transition). Read while it opens, it ran
+    // again for each row Qt made visible, every row each time. Kept while
+    // the menu is closed, when every row reads as hidden: dropping to
+    // nothing there shrank the closed menu and laid out (and shaped the
+    // text of) every row again on each close and each opening.
+    readonly property var rowLayout: {
+        if (!measured || !opened)
+            return null
+        let w = 0, checks = false, subs = false, any = false
         for (let i = 0; i < count; ++i) {
             const row = itemAt(i)
-            if (row && row.visible)
-                w = Math.max(w, row.implicitWidth)
+            if (!row || !row.visible)
+                continue
+            any = true
+            w = Math.max(w, row.implicitWidth)
+            if ((row.checkable && row.checked) || row.iconName)
+                checks = true
+            if (row.subMenu)
+                subs = true
         }
-        return w
+        return any ? { w: w, checks: checks, subs: subs } : null
     }
-    // Whether any row needs the check column or the submenu arrow's: each
-    // row lays out to them, so one menu's labels and arrows line up. As
-    // macOS does, the check column is there only while a row shows a check
-    // (or an icon), not for a checkable row that's off.
-    readonly property bool hasChecks: {
-        if (!measured)
-            return false
-        for (let i = 0; i < count; ++i) {
-            const row = itemAt(i)
-            if (row && row.visible && ((row.checkable && row.checked) || row.iconName))
-                return true
-        }
-        return false
+    onRowLayoutChanged: {
+        if (!rowLayout)
+            return
+        widestRow = rowLayout.w
+        hasChecks = rowLayout.checks
+        hasSubmenus = rowLayout.subs
     }
-    readonly property bool hasSubmenus: {
-        if (!measured)
-            return false
-        for (let i = 0; i < count; ++i) {
-            const row = itemAt(i)
-            if (row && row.visible && row.subMenu)
-                return true
-        }
-        return false
-    }
+    property real widestRow: 0
+    property bool hasChecks: false
+    property bool hasSubmenus: false
     implicitWidth: Math.max(minWidth, Math.min(maxWidth, widestRow + leftPadding + rightPadding), searchable ? 260 : 0)
     // A long menu (an effect slot's, with its submenus) opens with a search
     // field that has the keyboard: typing lists the commands from the menu
@@ -58,6 +60,8 @@ Menu {
     property bool isSubmenu: false // set by the menu it opens from
     readonly property bool searchable: leaves.length > 20
     property string query: ""
+    // The search field and the gap below it, the hairline in that gap.
+    readonly property int searchHeight: 37
     readonly property string needle: query.trim().toLowerCase()
     readonly property var results: needle === "" ? [] : leaves.filter(l => (l.label + " " + l.path).toLowerCase().indexOf(needle) >= 0).slice(0, 200)
     property int resultIndex: 0
@@ -135,18 +139,65 @@ Menu {
         header: menu.searchable ? searchHeader : null
         Component {
             id: searchHeader
+            // As a macOS menu's search: a soft filled field with the menu's
+            // own corner, a magnifier inside it, a clear button once
+            // something is typed, and a hairline between it and the rows.
             Item {
                 width: rows.width
-                height: 32
+                height: menu.searchHeight
                 PTextField {
                     id: menuSearch
                     objectName: "menuSearch"
-                    x: 2
-                    width: parent.width - 4
+                    x: 0
+                    y: 1
+                    width: parent.width
                     height: 26
+                    leftPadding: 27
+                    rightPadding: text !== "" ? 26 : 9
+                    font.pixelSize: Style.menuFont
+                    color: Style.strong
                     placeholderText: qsTr("Search")
+                    placeholderTextColor: Style.menuSecondary
                     text: menu.query
                     onTextEdited: menu.query = text
+                    background: Rectangle {
+                        radius: Style.menuRowRadius
+                        color: Style.light ? Qt.rgba(0, 0, 0, 0.055) : Qt.rgba(1, 1, 1, 0.075)
+                        border.width: 1
+                        border.color: menuSearch.activeFocus ? (Style.light ? Qt.rgba(0, 0, 0, 0.12) : Qt.rgba(1, 1, 1, 0.12)) : "transparent"
+                    }
+                    Icon {
+                        x: 9
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "search"
+                        size: 12
+                        color: Style.menuSecondary
+                    }
+                    // Clears the search, the field keeps the keyboard.
+                    Rectangle {
+                        objectName: "menuSearchClear"
+                        visible: menuSearch.text !== ""
+                        anchors.right: parent.right
+                        anchors.rightMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 14
+                        height: 14
+                        radius: 7
+                        color: clearMouse.containsMouse ? Style.menuSecondary : Style.menuDisabled
+                        Icon {
+                            anchors.centerIn: parent
+                            name: "close"
+                            size: 8
+                            color: Style.menu
+                        }
+                        MouseArea {
+                            id: clearMouse
+                            anchors.fill: parent
+                            anchors.margins: -4
+                            hoverEnabled: true
+                            onClicked: { menu.query = ""; menuSearch.forceActiveFocus() }
+                        }
+                    }
                     Component.onCompleted: Qt.callLater(() => { if (menu.opened) forceActiveFocus() })
                     Connections { target: menu; function onOpened() { menuSearch.forceActiveFocus() } }
                     Keys.onShortcutOverride: (event) => {
@@ -173,6 +224,13 @@ Menu {
                         }
                     }
                 }
+                Rectangle {
+                    x: Style.menuLabelInset
+                    y: menu.searchHeight - 5
+                    width: parent.width - 2 * x
+                    height: 1
+                    color: Style.menuSeparator
+                }
             }
         }
         // The matches, over the rows while something is typed.
@@ -180,7 +238,7 @@ Menu {
             objectName: "menuResults"
             parent: rows
             visible: menu.needle !== ""
-            y: menu.searchable ? 32 : 0
+            y: menu.searchable ? menu.searchHeight : 0
             z: 20
             width: rows.width
             height: Math.max(menu.results.length > 0 ? 0 : Style.menuRow, rows.height - y)

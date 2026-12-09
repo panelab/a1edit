@@ -45,6 +45,9 @@ PDialog {
             Layout.preferredHeight: 220
             TextArea {
                 id: scriptField
+                // The app's own context menu, not Qt's default (Ui.openTextMenu).
+                ContextMenu.menu: null
+                ContextMenu.onRequested: (position) => Ui.openTextMenu(scriptField, position)
                 objectName: "alignScriptText"
                 color: Style.text
                 font.family: Style.font

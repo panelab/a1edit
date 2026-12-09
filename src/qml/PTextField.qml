@@ -25,6 +25,10 @@ TextField {
         border.width: 1
         border.color: field.activeFocus ? Style.accent : field.hovered ? Style.fieldBorderHover : Style.fieldBorder
     }
+    // Right-click gives the app's own Undo / Cut / Copy / Paste menu, one
+    // shared by every field, rather than Qt's default one in its own style.
+    ContextMenu.menu: null
+    ContextMenu.onRequested: (position) => Ui.openTextMenu(field, position)
     signal escaped()
     // Escape belongs to the field while it's typing, not to the app's
     // Escape shortcut (Deselect), so claim it before shortcuts see it.
