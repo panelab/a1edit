@@ -2724,6 +2724,10 @@ Item {
                     height: parent.height
                     sourceComponent: TextField {
                         objectName: "maskRenameField"
+                        id: maskRenameInput
+                        // The app's own context menu, not Qt's default (Ui.openTextMenu).
+                        ContextMenu.menu: null
+                        ContextMenu.onRequested: (position) => Ui.openTextMenu(maskRenameInput, position)
                         text: propertyRow.row.label || ""
                         font.family: Style.font
                         font.pixelSize: Style.body
@@ -3305,6 +3309,9 @@ Item {
             clip: true
             TextArea {
                 id: area
+                // The app's own context menu, not Qt's default (Ui.openTextMenu).
+                ContextMenu.menu: null
+                ContextMenu.onRequested: (position) => Ui.openTextMenu(area, position)
                 property string sent: ""
                 property bool typing: false
                 text: textRoot.entry ? textRoot.entry.value : ""
