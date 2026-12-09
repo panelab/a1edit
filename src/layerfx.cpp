@@ -591,6 +591,17 @@ float rangeKey(V3 col, int kind, V4 b, V4 c)
     return k;
 }
 
+// Glow's 2n + 1 tap weights (n in p[2]), each worked out exactly as the
+// pass's loop did per pixel, so the picture is the same to the bit.
+void glowTaps(const Pass &pass, std::array<float, 161> &taps)
+{
+    const int n = int(pass.p[2] + 0.5f);
+    for (int j = 0; j <= 160 && j <= 2 * n; ++j) {
+        const float o = float(j - n), x = 3 * o / float(std::max(n, 1));
+        taps[j] = std::exp(-0.5f * x * x);
+    }
+}
+
 // One pass over the whole picture, the CPU twin of layerfx.frag's main().
 struct Runner {
     const Pass &pass;
@@ -602,6 +613,9 @@ struct Runner {
     const Img *before; // the picture as it came into the pass before (Glow's second pass)
     // ColorAdjust's shape masks, one to a channel (channelCoverage()).
     const QImage *cover = nullptr;
+    // Glow's Gaussian weights, one per tap, worked out once per pass
+    // (glowTaps()): an exp() for each tap of each pixel was most of it.
+    const float *taps = nullptr;
 
     Q_ALWAYS_INLINE V4 src(V2 q) const { return in.sample(q); }
     V2 pv(int i) const { return {p[i * 4], p[i * 4 + 1]}; }
@@ -1248,8 +1262,8 @@ struct Runner {
             V4 sum;
             float total = 0;
             for (int j = 0; j <= 160 && j <= 2 * n; ++j) {
-                const float o = float(j - n), x = 3 * o / float(std::max(n, 1));
-                const float w = std::exp(-0.5f * x * x);
+                const float o = float(j - n);
+                const float w = taps[j];
                 const V4 s = src(uv + step * o);
                 sum = sum + (kind == GlowBlur ? glowSource(s) : s) * w;
                 total += w;
@@ -2173,9 +2187,12 @@ void run(QImage &image, const QVector<Pass> &passes, bool plain)
         }
         const bool meshed = pass.kind == Puppet && pass.warp;
         const QImage cover = pass.channels.isEmpty() || modern ? QImage() : channelCoverage(pass, QSize(w, h));
+        std::array<float, 161> taps{};
+        if (pass.kind == GlowBlur || pass.kind == Glow)
+            glowTaps(pass, taps);
         const Runner runner{pass, current, overlay, pass.p,
                             float(w) / std::max(1, h), {1.0f / w, 1.0f / h},
-                            pass.original && !before.empty() ? &before : nullptr, &cover};
+                            pass.original && !before.empty() ? &before : nullptr, &cover, taps.data()};
         const V2 size{float(w), float(h)};
         if (!plain && index + 1 == passes.size() && !modern && !pass.intermediate && pass.mask.shape <= 0) {
             // The last pass writes 8 bits straight, in the layer's byte

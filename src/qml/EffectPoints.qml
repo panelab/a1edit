@@ -57,27 +57,33 @@ Item {
     readonly property real frameW: (bounds.w || 1) / Math.max(0.0001, (bounds.scale === undefined ? 100 : bounds.scale) / 100)
     readonly property real frameH: (bounds.h || 1) / Math.max(0.0001, (bounds.scale === undefined ? 100 : bounds.scale) / 100)
 
-    // Matches the JSON of an effect that has points, so the rest (Lumetri
-    // with its hundreds of values) is never parsed.
-    readonly property var pointTypes: new RegExp('"type":"(' + Object.keys(pointKeys).join("|") + ')"')
     readonly property var pointTypeList: Object.keys(pointKeys)
     property string handlesJson: "[]"
     // Whether any shown point is keyframed: only then does a new playhead
     // position move a handle (each frame of playback re-read the clip).
     property bool animated: false
+    // The clip as Effect Controls reads it (Ui.shareClip), and the effects
+    // with points in it last time: an edit that left them as they were
+    // hands back the same objects, and the handles stay.
+    property var shared: null
+    property var shownFx: []
     function refresh() {
         const list = []
         let keyed = false
-        // Runs on every edit: the clip as JSON text costs far less than
-        // timeline.clip(), whose map JS converts value by value.
-        // Most clips have no effect with points: then the clip isn't read
-        // at all (a 64-point mask drag read and parsed it on every step).
-        const parts = clipId && timeline.hasEffectOf(clipId, pointTypeList) ? timeline.clipJson(clipId, Math.round(position), pointTypeList) : []
-        const fxs = []
+        // Runs on every edit. Most clips have no effect with points: then
+        // the clip isn't read at all (a 64-point mask drag read and parsed
+        // it on every step).
+        const c = clipId && timeline.hasEffectOf(clipId, pointTypeList) ? Ui.shareClip(clipId, Math.round(position), shared) : null
+        shared = c
+        const fxs = c ? (c.effects || []).filter(e => pointKeys[e.type] !== undefined) : []
+        const same = fxs.length === shownFx.length && fxs.every((e, i) => e === shownFx[i])
+        shownFx = fxs
+        if (same) {
+            if (puppets.some(p => p.showMesh) || meshLines.length > 0)
+                refreshMesh()
+            return
+        }
         const puppetList = []
-        for (let i = 1; i < parts.length; ++i)
-            if (pointTypes.test(parts[i]))
-                fxs.push(JSON.parse(parts[i]))
         for (let i = 0; i < fxs.length; ++i) {
             const fx = fxs[i]
             const keys = pointKeys[fx.type]

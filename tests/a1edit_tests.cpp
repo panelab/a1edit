@@ -1416,6 +1416,56 @@ private slots:
         QCOMPARE(timeline.clipParts(987654, 5, all).value("count").toInt(), 0);
     }
 
+    // clipParts() rebuilds only the effects an edit changed: after every
+    // kind of edit its texts are those a fresh timeline makes for the same
+    // clip, at a still frame and on an animated clip.
+    void clipPartsRebuildOnlyChangedEffectsAndMatchAFreshBuild()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        MediaPool pool;
+        pool.load({m_colors}, {});
+        Timeline timeline(&pool);
+        const int id = timeline.placeMedia(m_colors, 0).first().toInt();
+        for (const char *type : {"lumetri", "blur", "twirl", "blur", "glow"})
+            QVERIFY(timeline.addEffect({id}, type));
+        auto indexOf = [&](const QString &type, int nth = 0) {
+            for (const QVariant &e : timeline.clip(id).value("effects").toList())
+                if (e.toMap().value("type").toString() == type && nth-- == 0)
+                    return e.toMap().value("index").toInt();
+            return -1;
+        };
+        auto same = [&](const char *what) {
+            Timeline fresh(&pool);
+            fresh.reset(timeline.state());
+            for (const qint64 frame : {5, 12}) {
+                const QStringList mine = timeline.clipParts(id, frame, {}).value("texts").toStringList();
+                const QStringList theirs = fresh.clipParts(id, frame, {}).value("texts").toStringList();
+                QVERIFY2(mine == theirs, what);
+            }
+        };
+        same("start");
+        timeline.setParam(id, indexOf("lumetri"), "exposure", 0.5, 5);
+        same("a value");
+        timeline.setParam(id, indexOf("blur", 1), "blurriness", 30, 5);
+        same("the second of two of a type");
+        timeline.setEffectEnabled(id, indexOf("twirl"), false);
+        same("turned off");
+        timeline.setAnimated(id, indexOf("glow"), "radius", true, 0);
+        timeline.setParam(id, indexOf("glow"), "radius", 80, 20);
+        same("keyed");
+        timeline.setParam(id, indexOf("lumetri"), "saturation", 150, 12);
+        same("a value on an animated clip");
+        timeline.moveEffect(id, indexOf("twirl"), indexOf("lumetri"));
+        same("moved");
+        timeline.removeEffect(id, indexOf("blur"));
+        same("removed");
+        timeline.undo();
+        same("undone");
+        QVERIFY(timeline.addEffect({id}, "vignette"));
+        same("added");
+    }
+
     // Graded clips across frames (audit A, compositor.cpp:2586/2603/2640,
     // re-checked): a still grade hands out the very same baked table every
     // frame, an edit or a keyframe gets a new one. A1EDIT_GPU_BENCH=1
@@ -15541,6 +15591,226 @@ private slots:
                 qInfo("BENCH CPU %dp %-10s frame %.2f ms at best, %.1f ms of processor time (layers %.2f ms)", size.height(),
                       qPrintable(c.first), best / 1e6, (cpuUs() - cpuStart) / 1e3 / n, layersNs / 1e6 / n);
             }
+        }
+    }
+
+    // Timeline::layerGeometry lays the clip out without decoding it
+    // (RenderOptions::layoutOnly): the same place as the decoded frame's,
+    // fitted or not, moved, scaled and turned.
+    void layoutOnlyPlacesLayersLikeTheDecodedFrame()
+    {
+        const QString file = m_media.filePath("layout-only.mp4");
+        if (!QFileInfo::exists(file))
+            QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", file}));
+        for (const int fit : {-1, 0, 1}) {
+            TimelineState state = TimelineState::makeDefault();
+            state.setFormat(1920, 1080, 30, 1);
+            const int id = state.place(MediaInfo::probe(file), -1, -1, 0, 0, 3, false, true, false).first();
+            Clip *clip = state.find(id);
+            clip->fit = fit;
+            Effect *motion = clip->effect("motion");
+            QVERIFY(motion);
+            motion->params["x"].setKey(0, -100, 0);
+            motion->params["x"].setKey(20, 300, 0);
+            motion->params["rotation"] = Param{12, {}};
+            motion->params["scale"] = Param{80, {}};
+            RenderOptions placing{false};
+            placing.layoutOnly = true;
+            Compositor decoded(RenderOptions{false}), placed(placing);
+            for (const qint64 frame : {0, 7, 19}) {
+                const FrameLayers a = decoded.layers(state, frame, 1.0), b = placed.layers(state, frame, 1.0);
+                QCOMPARE(a.layers.size(), 1);
+                QCOMPARE(b.layers.size(), 1);
+                QCOMPARE(a.layers[0].kind, Layer::Frame);
+                QVERIFY(b.layers[0].image.isNull()); // nothing decoded
+                QCOMPARE(b.layers[0].size, a.layers[0].size);
+                QCOMPARE(b.layers[0].center, a.layers[0].center);
+                QCOMPARE(b.layers[0].anchor, a.layers[0].anchor);
+                QCOMPARE(b.layers[0].rotation, a.layers[0].rotation);
+            }
+        }
+    }
+
+    // A grade at its neutral values (a Lumetri, Levels, Hue/Saturation or
+    // Brightness left as added) changes no pixel on the software path: the
+    // grade is skipped then, after the same conversion it made. Every
+    // level of each channel, opaque and at several alphas, both formats.
+    void neutralGradeLeavesEveryPixel()
+    {
+        for (const QImage::Format format : {QImage::Format_ARGB32_Premultiplied, QImage::Format_RGBA8888, QImage::Format_RGB32}) {
+            QImage in(256, 256 * 5, QImage::Format_ARGB32);
+            const int alphas[] = {255, 254, 128, 37, 1};
+            for (int k = 0; k < 5; ++k)
+                for (int y = 0; y < 256; ++y)
+                    for (int x = 0; x < 256; ++x)
+                        in.setPixel(x, k * 256 + y, qRgba(x, y, (x * 7 + y * 13) & 255, alphas[k]));
+            in = in.convertToFormat(format);
+            ColorParams neutral;
+            neutral.active = true;
+            neutral.hdrWhite = 203; // Lumetri's own, read by HDR sequences only
+            QImage graded = in;
+            Compositor::grade(graded, neutral);
+            const QImage expected = in.format() == QImage::Format_RGBA8888 ? in : in.convertToFormat(QImage::Format_RGBA8888);
+            QCOMPARE(graded.format(), expected.format());
+            QVERIFY2(graded == expected, qPrintable(QString::number(int(format))));
+        }
+        // Not neutral: graded as ever.
+        QImage in(16, 16, QImage::Format_RGBA8888);
+        in.fill(QColor(100, 150, 200));
+        ColorParams brighter;
+        brighter.active = true;
+        brighter.brightness = 0.1f;
+        QImage graded = in;
+        Compositor::grade(graded, brighter);
+        QVERIFY(graded.pixelColor(3, 3).red() > 100);
+    }
+
+    // A heavy clip on the render thread: fourteen effects (Lumetri, blurs,
+    // warps, Glow, Noise, Three-Way...), three keyed values each, so every
+    // frame differs; then the same effects left at their defaults. Prints
+    // layers() (the per-frame chain build), the CPU frame and the GPU frame,
+    // and a digest of a few frames of each so a change can show it draws
+    // the same pictures. A measurement: runs with A1EDIT_BENCH set.
+    void heavyEffectsRenderBench()
+    {
+        if (!qEnvironmentVariableIsSet("A1EDIT_BENCH"))
+            QSKIP("set A1EDIT_BENCH=1 to measure");
+        const QSize size = qEnvironmentVariable("A1EDIT_BENCH").contains("4k") ? QSize(3840, 2160) : QSize(1920, 1080);
+        const QString still = m_media.filePath(QString("heavy-%1.png").arg(size.width()));
+        if (!QFileInfo::exists(still)) {
+            QImage picture(size, QImage::Format_RGB32);
+            QPainter p(&picture);
+            for (int i = 0; i < 16; ++i)
+                p.fillRect(QRect(i * size.width() / 16, 0, size.width() / 16 + 1, size.height()), QColor::fromHsv(i * 22, 200, 230));
+            p.setPen(QPen(Qt::black, 6));
+            for (int y = 0; y < size.height(); y += 120)
+                p.drawLine(0, y, size.width(), y);
+            p.end();
+            QVERIFY(picture.save(still));
+        }
+        QStringList types{"lumetri", "blur", "twirl", "waveWarp", "turbulentDisplace", "unsharpMask", "vignette",
+                          "glow", "hueSaturation", "levels", "directionalBlur", "noise", "threeWay", "sharpen"};
+        if (const QStringList only = qEnvironmentVariable("A1EDIT_BENCH_FX").split(',', Qt::SkipEmptyParts); !only.isEmpty())
+            types = only;
+        auto scene = [&](bool keyed) {
+            TimelineState state = TimelineState::makeDefault();
+            state.setFormat(size.width(), size.height(), 30, 1);
+            const int id = state.place(MediaInfo::probe(still), -1, -1, 0, 0, 3, false, true, false).first();
+            for (const QString &type : types) {
+                if (!state.addEffect(id, type))
+                    continue;
+                if (!keyed)
+                    continue;
+                Effect &effect = state.find(id)->effects.last();
+                int n = 0;
+                for (const ParamDef &p : effects::find(type)->params) {
+                    if (!p.choices.isEmpty() || !p.animatable || p.max <= p.min || p.max - p.min > 1e5)
+                        continue;
+                    Param &param = effect.params[p.key];
+                    for (int f = 0; f < 150; f += 15)
+                        param.setKey(f, p.min + (p.max - p.min) * ((f / 15) % 3) / 4, 0);
+                    if (++n == 3)
+                        break;
+                }
+            }
+            return state;
+        };
+        // FNV-1a: the same number in every run (qHash is seeded per process).
+        auto digest = [](const QImage &image) {
+            const QImage i = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            quint64 h = 1469598103934665603ULL;
+            for (int y = 0; y < i.height(); ++y) {
+                const uchar *line = i.constScanLine(y);
+                for (qsizetype x = 0; x < qsizetype(i.width()) * 4; ++x)
+                    h = (h ^ line[x]) * 1099511628211ULL;
+            }
+            return size_t(h);
+        };
+        const QList<int> digestFrames{0, 20, 45, 90};
+        std::unique_ptr<QRhi> rhi;
+#if defined(Q_OS_MACOS)
+        QRhiMetalInitParams params;
+        rhi.reset(QRhi::create(QRhi::Metal, &params));
+#endif
+        std::unique_ptr<GpuRenderer> gpu;
+        std::unique_ptr<QRhiTexture> texture;
+        std::unique_ptr<QRhiTextureRenderTarget> target;
+        std::unique_ptr<QRhiRenderPassDescriptor> pass;
+        if (rhi) {
+            gpu = std::make_unique<GpuRenderer>(rhi.get());
+            texture.reset(rhi->newTexture(QRhiTexture::RGBA8, size, 1, QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+            texture->create();
+            target.reset(rhi->newTextureRenderTarget({QRhiColorAttachment(texture.get())}));
+            pass.reset(target->newCompatibleRenderPassDescriptor());
+            target->setRenderPassDescriptor(pass.get());
+            target->create();
+        }
+        auto gpuFrame = [&](const FrameLayers &frame, QImage *out) {
+            QRhiCommandBuffer *cb = nullptr;
+            if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+                return;
+            gpu->render(cb, target.get(), frame, QRectF(QPointF(0, 0), QSizeF(size)), Qt::black);
+            QRhiReadbackResult result;
+            if (out) {
+                QRhiResourceUpdateBatch *readback = rhi->nextResourceUpdateBatch();
+                readback->readBackTexture({texture.get()}, &result);
+                cb->resourceUpdate(readback);
+            }
+            rhi->endOffscreenFrame();
+            if (out)
+                *out = QImage(reinterpret_cast<const uchar *>(result.data.constData()), size.width(), size.height(),
+                              QImage::Format_RGBA8888_Premultiplied).copy();
+        };
+        for (const bool keyed : {true, false}) {
+            const TimelineState state = scene(keyed);
+            const char *what = keyed ? "keyed" : "defaults";
+            Compositor compositor(RenderOptions{false});
+            Compositor::flatten(compositor.layers(state, 0, 1.0), size); // decode, caches
+            // The chain build alone, frame after frame.
+            const int n = 60;
+            QElapsedTimer t;
+            t.start();
+            for (int f = 0; f < n; ++f)
+                compositor.layers(state, f % 150, 1.0);
+            const double layersMs = t.nsecsElapsed() / 1e6 / n;
+            // The same frame again: nothing upstream changed.
+            t.restart();
+            for (int f = 0; f < n; ++f)
+                compositor.layers(state, 30, 1.0);
+            const double sameMs = t.nsecsElapsed() / 1e6 / n;
+            double cpuBest = 1e9;
+            for (int f = 0; f < 8; ++f) {
+                t.restart();
+                Compositor::flatten(compositor.layers(state, (f * 7) % 150, 1.0), size);
+                cpuBest = std::min(cpuBest, t.nsecsElapsed() / 1e6);
+            }
+            size_t cpuDigest = 0;
+            for (const int f : digestFrames)
+                cpuDigest = cpuDigest * 31 + (digest(Compositor::flatten(compositor.layers(state, f, 1.0), size)));
+            qInfo("BENCH heavy %dp %-8s layers() %.3f ms a frame (same frame %.3f ms), CPU frame %.1f ms at best, CPU digest %zx",
+                  size.height(), what, layersMs, sameMs, cpuBest, cpuDigest);
+            if (!gpu || !gpu->isValid())
+                continue;
+            for (int f = 0; f < 5; ++f)
+                gpuFrame(compositor.layers(state, f, 1.0), nullptr);
+            double gpuBest = 1e9, gpuSum = 0;
+            const int gn = 40 * qMax(1, qEnvironmentVariableIntValue("A1EDIT_BENCH_LOOPS"));
+            for (int f = 0; f < gn; ++f) {
+                const FrameLayers frame = compositor.layers(state, (f * 7) % 150, 1.0);
+                t.restart();
+                gpuFrame(frame, nullptr);
+                const double ms = t.nsecsElapsed() / 1e6;
+                gpuBest = std::min(gpuBest, ms);
+                gpuSum += ms;
+            }
+            size_t gpuDigest = 0;
+            for (const int f : digestFrames) {
+                QImage image;
+                gpuFrame(compositor.layers(state, f, 1.0), &image);
+                gpuDigest = gpuDigest * 31 + digest(image);
+            }
+            qInfo("BENCH heavy %dp %-8s GPU frame (render and wait) %.2f ms average, %.2f at best, GPU digest %zx",
+                  size.height(), what, gpuSum / gn, gpuBest, gpuDigest);
         }
     }
 
