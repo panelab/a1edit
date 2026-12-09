@@ -8752,6 +8752,9 @@ QVariantMap Timeline::layerGeometry(int id, qint64 frame) const
             for (int slot = 1; slot <= effects::kMaxMasks; ++slot)
                 op->params[effects::maskKey(slot, QLatin1String("Shape"))] = Param{0, {}};
     RenderOptions options{false};
+    // The place alone: decoding the frame (a new decoder each time) was
+    // most of a playhead step with a masked clip selected.
+    options.layoutOnly = true;
     Compositor compositor(options);
     const FrameLayers layers = compositor.layers(set, frame, 1.0);
     for (int i = layers.layers.size() - 1; i >= 0; --i) {

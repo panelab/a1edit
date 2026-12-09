@@ -15544,6 +15544,188 @@ private slots:
         }
     }
 
+    // Timeline::layerGeometry lays the clip out without decoding it
+    // (RenderOptions::layoutOnly): the same place as the decoded frame's,
+    // fitted or not, moved, scaled and turned.
+    void layoutOnlyPlacesLayersLikeTheDecodedFrame()
+    {
+        const QString file = m_media.filePath("layout-only.mp4");
+        if (!QFileInfo::exists(file))
+            QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", file}));
+        for (const int fit : {-1, 0, 1}) {
+            TimelineState state = TimelineState::makeDefault();
+            state.setFormat(1920, 1080, 30, 1);
+            const int id = state.place(MediaInfo::probe(file), -1, -1, 0, 0, 3, false, true, false).first();
+            Clip *clip = state.find(id);
+            clip->fit = fit;
+            Effect *motion = clip->effect("motion");
+            QVERIFY(motion);
+            motion->params["x"].setKey(0, -100, 0);
+            motion->params["x"].setKey(20, 300, 0);
+            motion->params["rotation"] = Param{12, {}};
+            motion->params["scale"] = Param{80, {}};
+            RenderOptions placing{false};
+            placing.layoutOnly = true;
+            Compositor decoded(RenderOptions{false}), placed(placing);
+            for (const qint64 frame : {0, 7, 19}) {
+                const FrameLayers a = decoded.layers(state, frame, 1.0), b = placed.layers(state, frame, 1.0);
+                QCOMPARE(a.layers.size(), 1);
+                QCOMPARE(b.layers.size(), 1);
+                QCOMPARE(a.layers[0].kind, Layer::Frame);
+                QVERIFY(b.layers[0].image.isNull()); // nothing decoded
+                QCOMPARE(b.layers[0].size, a.layers[0].size);
+                QCOMPARE(b.layers[0].center, a.layers[0].center);
+                QCOMPARE(b.layers[0].anchor, a.layers[0].anchor);
+                QCOMPARE(b.layers[0].rotation, a.layers[0].rotation);
+            }
+        }
+    }
+
+    // A heavy clip on the render thread: fourteen effects (Lumetri, blurs,
+    // warps, Glow, Noise, Three-Way...), three keyed values each, so every
+    // frame differs; then the same effects left at their defaults. Prints
+    // layers() (the per-frame chain build), the CPU frame and the GPU frame,
+    // and a digest of a few frames of each so a change can show it draws
+    // the same pictures. A measurement: runs with A1EDIT_BENCH set.
+    void heavyEffectsRenderBench()
+    {
+        if (!qEnvironmentVariableIsSet("A1EDIT_BENCH"))
+            QSKIP("set A1EDIT_BENCH=1 to measure");
+        const QSize size = qEnvironmentVariable("A1EDIT_BENCH").contains("4k") ? QSize(3840, 2160) : QSize(1920, 1080);
+        const QString still = m_media.filePath(QString("heavy-%1.png").arg(size.width()));
+        if (!QFileInfo::exists(still)) {
+            QImage picture(size, QImage::Format_RGB32);
+            QPainter p(&picture);
+            for (int i = 0; i < 16; ++i)
+                p.fillRect(QRect(i * size.width() / 16, 0, size.width() / 16 + 1, size.height()), QColor::fromHsv(i * 22, 200, 230));
+            p.setPen(QPen(Qt::black, 6));
+            for (int y = 0; y < size.height(); y += 120)
+                p.drawLine(0, y, size.width(), y);
+            p.end();
+            QVERIFY(picture.save(still));
+        }
+        QStringList types{"lumetri", "blur", "twirl", "waveWarp", "turbulentDisplace", "unsharpMask", "vignette",
+                          "glow", "hueSaturation", "levels", "directionalBlur", "noise", "threeWay", "sharpen"};
+        if (const QStringList only = qEnvironmentVariable("A1EDIT_BENCH_FX").split(',', Qt::SkipEmptyParts); !only.isEmpty())
+            types = only;
+        auto scene = [&](bool keyed) {
+            TimelineState state = TimelineState::makeDefault();
+            state.setFormat(size.width(), size.height(), 30, 1);
+            const int id = state.place(MediaInfo::probe(still), -1, -1, 0, 0, 3, false, true, false).first();
+            for (const QString &type : types) {
+                if (!state.addEffect(id, type))
+                    continue;
+                if (!keyed)
+                    continue;
+                Effect &effect = state.find(id)->effects.last();
+                int n = 0;
+                for (const ParamDef &p : effects::find(type)->params) {
+                    if (!p.choices.isEmpty() || !p.animatable || p.max <= p.min || p.max - p.min > 1e5)
+                        continue;
+                    Param &param = effect.params[p.key];
+                    for (int f = 0; f < 150; f += 15)
+                        param.setKey(f, p.min + (p.max - p.min) * ((f / 15) % 3) / 4, 0);
+                    if (++n == 3)
+                        break;
+                }
+            }
+            return state;
+        };
+        auto digest = [](const QImage &image) {
+            const QImage i = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            size_t h = 0;
+            for (int y = 0; y < i.height(); ++y)
+                h = qHashBits(i.constScanLine(y), size_t(i.width()) * 4, h);
+            return h;
+        };
+        const QList<int> digestFrames{0, 20, 45, 90};
+        std::unique_ptr<QRhi> rhi;
+#if defined(Q_OS_MACOS)
+        QRhiMetalInitParams params;
+        rhi.reset(QRhi::create(QRhi::Metal, &params));
+#endif
+        std::unique_ptr<GpuRenderer> gpu;
+        std::unique_ptr<QRhiTexture> texture;
+        std::unique_ptr<QRhiTextureRenderTarget> target;
+        std::unique_ptr<QRhiRenderPassDescriptor> pass;
+        if (rhi) {
+            gpu = std::make_unique<GpuRenderer>(rhi.get());
+            texture.reset(rhi->newTexture(QRhiTexture::RGBA8, size, 1, QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+            texture->create();
+            target.reset(rhi->newTextureRenderTarget({QRhiColorAttachment(texture.get())}));
+            pass.reset(target->newCompatibleRenderPassDescriptor());
+            target->setRenderPassDescriptor(pass.get());
+            target->create();
+        }
+        auto gpuFrame = [&](const FrameLayers &frame, QImage *out) {
+            QRhiCommandBuffer *cb = nullptr;
+            if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+                return;
+            gpu->render(cb, target.get(), frame, QRectF(QPointF(0, 0), QSizeF(size)), Qt::black);
+            QRhiReadbackResult result;
+            if (out) {
+                QRhiResourceUpdateBatch *readback = rhi->nextResourceUpdateBatch();
+                readback->readBackTexture({texture.get()}, &result);
+                cb->resourceUpdate(readback);
+            }
+            rhi->endOffscreenFrame();
+            if (out)
+                *out = QImage(reinterpret_cast<const uchar *>(result.data.constData()), size.width(), size.height(),
+                              QImage::Format_RGBA8888_Premultiplied).copy();
+        };
+        for (const bool keyed : {true, false}) {
+            const TimelineState state = scene(keyed);
+            const char *what = keyed ? "keyed" : "defaults";
+            Compositor compositor(RenderOptions{false});
+            Compositor::flatten(compositor.layers(state, 0, 1.0), size); // decode, caches
+            // The chain build alone, frame after frame.
+            const int n = 60;
+            QElapsedTimer t;
+            t.start();
+            for (int f = 0; f < n; ++f)
+                compositor.layers(state, f % 150, 1.0);
+            const double layersMs = t.nsecsElapsed() / 1e6 / n;
+            // The same frame again: nothing upstream changed.
+            t.restart();
+            for (int f = 0; f < n; ++f)
+                compositor.layers(state, 30, 1.0);
+            const double sameMs = t.nsecsElapsed() / 1e6 / n;
+            double cpuBest = 1e9;
+            for (int f = 0; f < 8; ++f) {
+                t.restart();
+                Compositor::flatten(compositor.layers(state, (f * 7) % 150, 1.0), size);
+                cpuBest = std::min(cpuBest, t.nsecsElapsed() / 1e6);
+            }
+            size_t cpuDigest = 0;
+            for (const int f : digestFrames)
+                cpuDigest = qHashMulti(cpuDigest, digest(Compositor::flatten(compositor.layers(state, f, 1.0), size)));
+            qInfo("BENCH heavy %dp %-8s layers() %.3f ms a frame (same frame %.3f ms), CPU frame %.1f ms at best, CPU digest %zx",
+                  size.height(), what, layersMs, sameMs, cpuBest, cpuDigest);
+            if (!gpu || !gpu->isValid())
+                continue;
+            for (int f = 0; f < 5; ++f)
+                gpuFrame(compositor.layers(state, f, 1.0), nullptr);
+            double gpuBest = 1e9, gpuSum = 0;
+            const int gn = 40 * qMax(1, qEnvironmentVariableIntValue("A1EDIT_BENCH_LOOPS"));
+            for (int f = 0; f < gn; ++f) {
+                const FrameLayers frame = compositor.layers(state, (f * 7) % 150, 1.0);
+                t.restart();
+                gpuFrame(frame, nullptr);
+                const double ms = t.nsecsElapsed() / 1e6;
+                gpuBest = std::min(gpuBest, ms);
+                gpuSum += ms;
+            }
+            size_t gpuDigest = 0;
+            for (const int f : digestFrames) {
+                QImage image;
+                gpuFrame(compositor.layers(state, f, 1.0), &image);
+                gpuDigest = qHashMulti(gpuDigest, digest(image));
+            }
+            qInfo("BENCH heavy %dp %-8s GPU frame (render and wait) %.2f ms average, %.2f at best, GPU digest %zx",
+                  size.height(), what, gpuSum / gn, gpuBest, gpuDigest);
+        }
+    }
+
     // Puppet at 4K on the render thread: the pass built (the deformation)
     // and drawn, on the GPU (Metal here, Vulkan under a window system on
     // Linux) and on the CPU, against the same layer without it and with

@@ -2610,7 +2610,8 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                     if (const QString proxy = existingProxy(clip.path); !proxy.isEmpty())
                         path = proxy;
                 }
-                VideoDecoder *decoder = forcedOffline(clip.path) ? nullptr : video(decoderKey(sequenceId, clip.id), path);
+                const bool placeOnly = m_options.layoutOnly && native.isValid() && morphPath.isEmpty() && flowFactor <= 0;
+                VideoDecoder *decoder = forcedOffline(clip.path) || placeOnly ? nullptr : video(decoderKey(sequenceId, clip.id), path);
                 double us = pictureTime * 1e6 * state->fpsDen / state->fpsNum * MediaInfo::interpretation(clip.path);
                 if (!morphPath.isEmpty()) {
                     // Its k-th of N + 1 pictures sits at k / N seconds and
@@ -2632,7 +2633,13 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                     shownDecoder = decoder;
                     shownUs = us;
                 }
-                if (!picture) {
+                if (placeOnly) {
+                    // Sized as the decoded frame would be (below), no pixels.
+                    layer.kind = Layer::Image;
+                    const bool fitClip = clip.fit < 0 ? m_options.fitToFrame : clip.fit == 1;
+                    const double fit = fitClip ? qMin(W / native.width(), H / native.height()) : 1.0;
+                    layer.size = QSizeF(native) * fit * motionScale;
+                } else if (!picture) {
                     layer.kind = Layer::Image;
                     layer.size = QSizeF(W, H) * motionScale;
                     layer.image = offlineImage(clip.path, (layer.size * scale).toSize());
@@ -2656,7 +2663,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
             }
             if (!ok)
                 continue;
-            if (clip.kind == "media" && clip.holdAt < 0)
+            if (clip.kind == "media" && clip.holdAt < 0 && !m_options.layoutOnly)
                 echo(*state, sequenceId, clip, mediaPath, shownFrame, &layer);
             layer.size.setWidth(layer.size.width() * widthScale);
 
