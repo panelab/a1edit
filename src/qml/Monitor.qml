@@ -2297,11 +2297,14 @@ Item {
                     return null
                 }
                 // A mask value (Width, Height...) of the shown mask now.
+                // Read from C++ (timeline.clip() turned the whole clip, every
+                // effect and key, into JS for one number).
                 function maskValue(k) {
-                    const c = clipId > 0 ? timeline.clip(clipId) : null
-                    const fx = c && fxIndex >= 0 ? c.effects[fxIndex] : null
-                    const q = fx ? fx.params.find(q => q.key === Ui.maskKey(slot, k)) : null
-                    return q ? q.value : 0
+                    if (clipId <= 0 || fxIndex < 0)
+                        return 0
+                    const key = Ui.maskKey(slot, k)
+                    const got = timeline.effectValues(clipId, fxIndex, [key])
+                    return got.index === fxIndex ? got.values[key] : 0
                 }
                 onSelectedPointChanged: canvas.requestPaint()
                 // The Pen while drawing: the pointer (for the segment to it),
@@ -2331,24 +2334,7 @@ Item {
                 // frame, the whole drag one undo step.
                 property bool dragging: false
                 property string lastGeoKey: ""
-                function geoKey() {
-                    const c = timeline.clip(clipId)
-                    if (!c)
-                        return ""
-                    let animated = false
-                    const parts = [clipId, c.start, c.track, c.speed, c.inPoint, timeline.frameWidth, timeline.frameHeight]
-                    for (const e of c.effects) {
-                        parts.push(e.type, e.enabled)
-                        for (const q of e.params)
-                            if (!q.key.startsWith("mask")) {
-                                parts.push(q.value)
-                                animated = animated || q.animated
-                            }
-                    }
-                    if (animated)
-                        parts.push(program.position)
-                    return parts.join("|")
-                }
+                function geoKey() { return timeline.layerPlaceKey(clipId, program.position) }
                 property var pendingEdit: null
                 function beginDrag() { dragging = true; timeline.beginGesture() }
                 function queue(edit) { pendingEdit = edit; if (!editTimer.running) editTimer.start() }
@@ -2372,14 +2358,12 @@ Item {
                 property real expansion: 0
                 property real maskRotation: 0
                 function readValues() {
-                    const c = clipId > 0 ? timeline.clip(clipId) : null
-                    const all = c ? c.effects : []
-                    const fx = effect >= 0 && all[effect] ? all[effect] : all.find(e => e.type === "opacity")
-                    fxIndex = fx ? fx.index : -1
-                    const val = (k) => { const q = fx ? fx.params.find(q => q.key === Ui.maskKey(slot, k)) : null; return q ? q.value : 0 }
-                    feather = val("Feather")
-                    expansion = val("Expansion")
-                    maskRotation = val("Rotation")
+                    const keys = [Ui.maskKey(slot, "Feather"), Ui.maskKey(slot, "Expansion"), Ui.maskKey(slot, "Rotation")]
+                    const got = clipId > 0 ? timeline.effectValues(clipId, effect, keys) : { index: -1, values: {} }
+                    fxIndex = got.index
+                    feather = got.values[keys[0]] || 0
+                    expansion = got.values[keys[1]] || 0
+                    maskRotation = got.values[keys[2]] || 0
                 }
                 // The outline in this item's pixels, its centre and its top.
                 readonly property var viewOutline: (info.outline || []).map(p => toView(p.x, p.y))
