@@ -17,15 +17,6 @@
 
 namespace {
 
-QList<int> idList(const QVariantList &ids)
-{
-    QList<int> out;
-    for (const QVariant &v : ids)
-        if (const int id = v.toInt(); id != 0 && !out.contains(id))
-            out.append(id);
-    return out;
-}
-
 bool isOperation(const Effect &e)
 {
     return e.type == QLatin1String("colorMode") || e.type == QLatin1String("colorStyle");

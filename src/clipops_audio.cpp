@@ -22,6 +22,7 @@
 #include <QFutureWatcher>
 #include <QtConcurrent>
 #include <QFileInfo>
+#include <QTemporaryFile>
 #include <QJsonObject>
 #include <cmath>
 #include <optional>
@@ -276,6 +277,51 @@ ProcessedBatch processClips(const TimelineState &state, const QVariantList &ids,
             }
             done.append({clip->id, clip->path, path, clip->in, qint64(std::llround(state.samplesToFrames(double(before)))), clip->duration,
                          clip->duration, {}, qint64(double(last - first) * 1e6 / rate)});
+            continue;
+        }
+        if (op == "reverse") {
+            // Reversed through a scratch file: read forward in blocks, then
+            // read back from its end a block at a time, so an hour-long clip
+            // never sits in memory (it took three copies of it, 4 GB).
+            // The whole window turns, handles too, so trimming still works.
+            QTemporaryFile spill(QDir(folder).filePath(QStringLiteral(".reverse-XXXXXX.raw")));
+            if (!spill.open())
+                continue;
+            bool stopped = false, spilled = true;
+            int64_t at = first;
+            const bool read = readClipBlocks(state, *clip, first, last, [&](const float *samples, int n) {
+                if (stopped)
+                    return;
+                spilled = spill.write(reinterpret_cast<const char *>(samples), qint64(n) * 8) == qint64(n) * 8 && spilled;
+                at += n;
+                stopped = !within(0.5 * double(at - first) / double(last - first));
+            });
+            if (stopped)
+                return {};
+            if (!read || !spilled)
+                continue;
+            const int64_t total = spill.size() / 8;
+            const QString path = freePath(folder, name, "wav");
+            ap::WavWriter writer(path, rate, total);
+            bool wrote = total > 0;
+            std::vector<float> chunk;
+            for (int64_t end = total; end > 0 && wrote;) {
+                const int64_t n = std::min<int64_t>(65536, end), start = end - n;
+                chunk.resize(size_t(n) * 2);
+                wrote = spill.seek(start * 8) && spill.read(reinterpret_cast<char *>(chunk.data()), n * 8) == n * 8;
+                ap::reverse(chunk);
+                wrote = wrote && writer.write(chunk.data(), int(n));
+                end = start;
+                if (!within(0.5 + 0.5 * double(total - end) / double(total)))
+                    return {};
+            }
+            if (!wrote || !writer.commit()) {
+                batch.failed << QFileInfo(path).fileName();
+                continue;
+            }
+            const int64_t newIn = total - before - body;
+            done.append({clip->id, clip->path, path, clip->in, qint64(std::llround(state.samplesToFrames(double(newIn)))), clip->duration,
+                         clip->duration, {}, qint64(double(total) * 1e6 / rate)});
             continue;
         }
         std::vector<float> all = readClip(state, *clip, rate, &before, &body);

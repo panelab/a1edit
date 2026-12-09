@@ -17,6 +17,8 @@
 #include "gpuguard.h"
 #include "fx_reframe.h"
 #include "bgremove.h"
+#include "aimodels.h"
+#include "objectpicker.h"
 #include "imageedit.h"
 #include "formattemplates.h"
 #include "watchfolders.h"
@@ -894,6 +896,15 @@ int main(int argc, char *argv[])
     // Remove Background's analysis fills in the cut-out as it goes.
     bgremove::MatteTool matteTool(&timeline);
     QObject::connect(&matteTool, &bgremove::MatteTool::changed, &program, resync);
+    // The optional AI models, and the Object Mask tool's live selection.
+    aimodels::AiModels aiModels;
+    // A model arriving: analyses that failed for want of it may run now.
+    QObject::connect(&aiModels, &aimodels::AiModels::installed, &program, [resync] {
+        bgremove::flush();
+        resync();
+    });
+    ObjectPicker objectPicker(&timeline);
+    QObject::connect(&objectPicker, &ObjectPicker::message, &timeline, &Timeline::message);
     imageedit::Editor imageEditor(&pool, &program);
     QObject::connect(&imageEditor, &imageedit::Editor::changed, &program, resync);
 
@@ -921,6 +932,8 @@ int main(int argc, char *argv[])
         if (state != Qt::ApplicationActive)
             keyWatch->releaseAll(); // let go while away: nothing stays held
     });
+    // OpenFX plug-ins: scanned on a worker, not before the first frame.
+    timeline.scanVideoPluginsLater();
     // Audio plug-ins in the folders added in Audio Plug-in Manager.
     if (const QStringList folders = prefs.get("audioPluginFolders").toStringList(); !folders.isEmpty())
         timeline.scanAudioPluginsLater(folders);
@@ -1027,6 +1040,9 @@ int main(int argc, char *argv[])
     context->setContextProperty("screenTools", &screenTools);
     context->setContextProperty("screenRecorder", &screenRecorder);
     context->setContextProperty("matteTool", &matteTool);
+    context->setContextProperty("aiModels", &aiModels);
+    context->setContextProperty("objectPicker", &objectPicker);
+    engine.addImageProvider("objectmask", new ObjectPickerImages(&objectPicker));
     formats::FormatTemplates formatTemplates(&timeline, &transcriptTools);
     context->setContextProperty("formatTemplates", &formatTemplates);
     context->setContextProperty("imageEditor", &imageEditor);

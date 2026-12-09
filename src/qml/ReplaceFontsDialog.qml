@@ -8,8 +8,12 @@ PDialog {
     title: qsTr("Replace Fonts in Projects")
     width: 460
     property var used: []
-    readonly property var families: Ui.fontFamilies()
+    // The system's fonts, listed when the dialog first opens (not at
+    // startup; Ui caches them, which a binding mustn't write).
+    property var families: []
     function openDialog() {
+        if (families.length === 0)
+            families = Ui.fontFamilies()
         used = timeline.fontsInUse()
         if (used.length === 0) {
             Ui.toast(qsTr("No text layers or caption styles use a font yet."))

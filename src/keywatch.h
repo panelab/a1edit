@@ -29,8 +29,8 @@ public:
             // A modifier's own event carries the state before it: read it from the key.
             auto *key = static_cast<QKeyEvent *>(event);
             int mods = int(key->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier));
-            const int own = key->key() == Qt::Key_Shift ? Qt::ShiftModifier : key->key() == Qt::Key_Control ? Qt::ControlModifier
-                          : key->key() == Qt::Key_Alt ? Qt::AltModifier : key->key() == Qt::Key_Meta ? Qt::MetaModifier : 0;
+            const int own = key->key() == Qt::Key_Shift ? int(Qt::ShiftModifier) : key->key() == Qt::Key_Control ? int(Qt::ControlModifier)
+                          : key->key() == Qt::Key_Alt ? int(Qt::AltModifier) : key->key() == Qt::Key_Meta ? int(Qt::MetaModifier) : 0;
             if (own)
                 mods = event->type() == QEvent::KeyPress ? (mods | own) : (mods & ~own);
             setModifiers(mods);

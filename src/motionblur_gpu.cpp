@@ -17,7 +17,6 @@ namespace {
 constexpr int kModeSolid = 3, kModeComposite = 5;
 constexpr int kBlendAccumulate = 9;
 
-void put(float *target, const QMatrix4x4 &matrix) { std::memcpy(target, matrix.constData(), 16 * sizeof(float)); }
 void put(float *target, float a, float b = 0, float c = 0, float d = 0)
 {
     target[0] = a;

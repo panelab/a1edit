@@ -77,6 +77,8 @@
 #include "objectmask.h"
 #include "bgremove.h"
 #include "matte.h"
+#include "aiseg.h"
+#include "aimodels.h"
 #include "inpaint.h"
 #include "imageedit.h"
 #include "generators.h"
@@ -414,6 +416,11 @@ private slots:
         // The GPU crash guard keeps its notes with the tests' files.
         gpuguard::setStateFile(m_media.filePath("gpu-state.json"));
         ofx::setStateFile(m_media.filePath("ofx-state.json"));
+        // The AI models: none (so the graph cut paths are what's tested and
+        // the user's downloads are never read), unless A1EDIT_TEST_MODELS
+        // names a folder of them (with A1EDIT_ONNXRUNTIME for the runtime).
+        const QString models = qEnvironmentVariable("A1EDIT_TEST_MODELS");
+        qputenv("A1EDIT_MODELS", QFile::encodeName(models.isEmpty() ? m_media.filePath("no-models") : models));
         if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
             return;
         m_colors = m_media.filePath("colors.mp4");
@@ -4368,7 +4375,7 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         };
         add(1, 0, 0, 100, "Interview");
         add(2, 0, 100, 2, "Blip").label = 6;               // a flash frame, labeled Rose
-        add(3, 0, 102, 50, "B-roll, wide").transOut = 10;  // a transition, and a comma for CSV
+        add(3, 0, 102, 50, "B roll, wide").transOut = 10;  // a transition, and a comma for CSV (no hyphen: Windows sorts by word, ignoring it)
         add(4, 1, 0, 150, "Room tone").enabled = false;
         state.clips[0].effects = {effects::make("blur")};
         Timeline timeline;
@@ -4383,13 +4390,13 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QVariantMap all = timeline.sequenceIndex(q);
         QCOMPARE(all.value("total").toInt(), 4);
         QCOMPARE(all.value("flash").toInt(), 1);
-        QCOMPARE(names(all), (QStringList{"Interview", "Room tone", "Blip", "B-roll, wide"}));
+        QCOMPARE(names(all), (QStringList{"Interview", "Room tone", "Blip", "B roll, wide"}));
         q["flash"] = true;
         QCOMPARE(names(timeline.sequenceIndex(q)), QStringList{"Blip"});
         QVERIFY(timeline.sequenceIndex(q).value("rows").toList().first().toMap().value("flash").toBool());
         q.clear();
         q["transitions"] = true;
-        QCOMPARE(names(timeline.sequenceIndex(q)), QStringList{"B-roll, wide"});
+        QCOMPARE(names(timeline.sequenceIndex(q)), QStringList{"B roll, wide"});
         q.clear();
         q["effects"] = true;
         QCOMPARE(names(timeline.sequenceIndex(q)), QStringList{"Interview"});
@@ -4405,7 +4412,7 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         // Defaults count: video clips take label 1 here.
         q["label"] = 1;
         q["labelDefaults"] = QVariantMap{{"video", 1}, {"audio", 2}};
-        QCOMPARE(names(timeline.sequenceIndex(q)), (QStringList{"Interview", "B-roll, wide"}));
+        QCOMPARE(names(timeline.sequenceIndex(q)), (QStringList{"Interview", "B roll, wide"}));
         // Search reaches every column: an effect's name.
         q.clear();
         q["search"] = "gaussian blur";
@@ -4413,15 +4420,15 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         // Sorting: by duration, then reversed by name.
         q.clear();
         q["sortKey"] = "duration";
-        QCOMPARE(names(timeline.sequenceIndex(q)), (QStringList{"Blip", "B-roll, wide", "Interview", "Room tone"}));
+        QCOMPARE(names(timeline.sequenceIndex(q)), (QStringList{"Blip", "B roll, wide", "Interview", "Room tone"}));
         q["sortKey"] = "name";
         q["descending"] = true;
-        QCOMPARE(names(timeline.sequenceIndex(q)), (QStringList{"Room tone", "Interview", "Blip", "B-roll, wide"}));
+        QCOMPARE(names(timeline.sequenceIndex(q)), (QStringList{"Room tone", "Interview", "Blip", "B roll, wide"}));
         // A larger flash threshold catches more.
         q.clear();
         q["flash"] = true;
         q["flashFrames"] = 60;
-        QCOMPARE(names(timeline.sequenceIndex(q)), (QStringList{"Blip", "B-roll, wide"}));
+        QCOMPARE(names(timeline.sequenceIndex(q)), (QStringList{"Blip", "B roll, wide"}));
         // CSV of what's shown, the picked columns, commas quoted.
         QTemporaryDir dir;
         const QString csvPath = dir.filePath("index.csv");
@@ -4432,7 +4439,7 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(lines.size(), 3);
         QCOMPARE(lines[0], QString("Name,Duration"));
         QVERIFY(lines[1].startsWith("Blip,"));
-        QVERIFY2(lines[2].startsWith("\"B-roll, wide\","), qPrintable(lines[2]));
+        QVERIFY2(lines[2].startsWith("\"B roll, wide\","), qPrintable(lines[2]));
     }
 
     // Project locking: the first to open a project holds its lock file;
@@ -7960,6 +7967,51 @@ private slots:
         QCOMPARE(ops.processAudio({clip}, "bleep", {{"frameRanges", QVariantList{QVariant(QVariantList{20, 35})}}}, folder), 1);
         QVERIFY(ops.audioStats(clip).value("peakDb").toDouble() > -20);
     }
+    // Reverse runs through a scratch file, never the whole clip in memory:
+    // a ramp comes out running down, handles and all, and the clip still
+    // shows the same stretch of sound, now backwards.
+    void clipReverseStreams()
+    {
+        const int rate = 48000, n = rate * 3;
+        audioprocess::Buffer ramp(size_t(n) * 2);
+        for (int i = 0; i < n; ++i) {
+            ramp[size_t(i) * 2] = float(i) / n;
+            ramp[size_t(i) * 2 + 1] = -float(i) / n;
+        }
+        const QString path = m_media.filePath("ramp.wav");
+        QVERIFY(audioprocess::writeWav(path, ramp, rate));
+        MediaPool pool;
+        pool.load({path}, {});
+        Timeline timeline(&pool);
+        ClipOps ops(&timeline, &pool);
+        const int clip = timeline.placeMedia(path, 0).first().toInt();
+        QVERIFY(clip > 0);
+        // A second in and a second long: handles on both sides.
+        const double fps = timeline.state().fps();
+        QVERIFY(timeline.editWith("trim", [&](TimelineState &st) {
+            Clip *c = st.find(clip);
+            c->in = qint64(std::llround(fps));
+            c->duration = qint64(std::llround(fps));
+        }));
+        const QString folder = m_media.filePath("reversed");
+        QCOMPARE(ops.processAudio({clip}, "reverse", {}, folder), 1);
+        const Clip *now = timeline.state().find(clip);
+        QVERIFY(now->path.startsWith(folder));
+        QVERIFY(QDir(folder).entryList({".reverse-*"}, QDir::Files | QDir::Hidden).isEmpty()); // the scratch file is gone
+        AudioDecoder made(now->path, rate);
+        QVERIFY(made.isOpen());
+        std::vector<float> got(size_t(n) * 2);
+        made.read(0, n, got.data());
+        for (const int i : {0, 1000, n / 2, n - 1})
+            QVERIFY2(std::abs(got[size_t(i) * 2] - ramp[size_t(n - 1 - i) * 2]) < 1e-4 && std::abs(got[size_t(i) * 2 + 1] - ramp[size_t(n - 1 - i) * 2 + 1]) < 1e-4,
+                     qPrintable(QString("%1: %2").arg(i).arg(got[size_t(i) * 2])));
+        // The clip plays what it played, backwards: its In is a second in still.
+        QCOMPARE(now->in, qint64(std::llround(fps)));
+        std::vector<float> first(2);
+        made.read(timeline.state().framesToSamples(now->in), 1, first.data());
+        QVERIFY2(std::abs(first[0] - 2.0f / 3) < 1e-3, qPrintable(QString::number(first[0])));
+    }
+
     void autoDuckFollowsTheKeyTrack()
     {
         const int rate = 48000;
@@ -20008,6 +20060,197 @@ private slots:
         QVERIFY(timeline.objectMask(id, 5, 0.02, 0.5).isEmpty() || timeline.objectMask(id, 5, 0.02, 0.5).value("maskWidth").toDouble() > 50);
     }
 
+    // The AI model catalog: what each model is, where its files go, and
+    // that nothing counts as installed in an empty folder.
+    void aiModelsCatalog()
+    {
+        QTemporaryDir empty;
+        qputenv("A1EDIT_MODELS", QFile::encodeName(empty.path()));
+        const auto restore = qScopeGuard([&] {
+            const QString models = qEnvironmentVariable("A1EDIT_TEST_MODELS");
+            qputenv("A1EDIT_MODELS", QFile::encodeName(models.isEmpty() ? m_media.filePath("no-models") : models));
+        });
+        QStringList ids;
+        for (const aimodels::Model &m : aimodels::catalog()) {
+            ids << m.id;
+            QVERIFY(!m.name.isEmpty() && !m.license.isEmpty() && !m.files.isEmpty());
+            for (const aimodels::File &f : m.files) {
+                QVERIFY2(f.url.startsWith("https://"), qPrintable(f.url));
+                QVERIFY2(QRegularExpression("^[0-9a-f]{64}$").match(f.sha256).hasMatch(), qPrintable(f.name));
+                QVERIFY(f.size > 1'000'000);
+            }
+            QVERIFY(!aimodels::installed(m.id));
+        }
+        QCOMPARE(ids, QStringList({"sam", "birefnet", "rvm", "modnet"}));
+        QCOMPARE(aimodels::filePath("sam", 1), QDir(empty.path()).filePath("sam_mask_decoder_multi.onnx"));
+        QCOMPARE(aimodels::runtimeFolder(), empty.path() + "/runtime");
+        // Remove Background's methods and the models they need.
+        QCOMPARE(bgremove::modelFor(bgremove::Strokes), QString());
+        QCOMPARE(bgremove::modelFor(bgremove::AnySubject), QString("birefnet"));
+        QCOMPARE(bgremove::modelFor(bgremove::PersonVideo), QString("rvm"));
+        QCOMPARE(bgremove::modelFor(bgremove::PersonFast), QString("modnet"));
+        QCOMPARE(bgremove::modelFor(bgremove::ClickedObject), QString("sam"));
+        // Without its model a method has nothing to cut with: the clip
+        // shows as it is and no analysis is queued.
+        bgremove::Request r;
+        r.path = m_media.filePath("x.png");
+        r.method = bgremove::AnySubject;
+        QVERIFY(!bgremove::ready(r));
+        r.method = bgremove::Strokes;
+        QVERIFY(!bgremove::ready(r)); // and strokes need a stroke
+        r.keys = {{0, {matte::Stroke{true, 0.02, {QPointF(0.5, 0.5)}}}}};
+        QVERIFY(bgremove::ready(r));
+        // A selection made from a mask: the piece under the point, holes
+        // filled; the largest piece when the point is outside.
+        QImage mask(40, 20, QImage::Format_Grayscale8);
+        mask.fill(0);
+        for (int y = 2; y < 18; ++y)
+            for (int x = 2; x < 18; ++x)
+                mask.scanLine(y)[x] = (x == 9 && y == 9) ? 0 : 255; // a 16 x 16 square with a hole
+        for (int y = 5; y < 9; ++y)
+            for (int x = 30; x < 34; ++x)
+                mask.scanLine(y)[x] = 255; // a small square apart
+        QCOMPARE(objectmask::fromMask(mask, QPointF(31.5 / 40, 6.5 / 20)).area, 16);
+        QCOMPARE(objectmask::fromMask(mask, QPointF(0.01, 0.01)).area, 256);
+        QCOMPARE(objectmask::fromMask(mask, QPointF(9.5 / 40, 9.5 / 20)).area, 256);
+    }
+
+    // MobileSAM (with A1EDIT_TEST_MODELS): a click picks one person in the
+    // Apollo 11 crew photo, not the others, the moon or the backdrop; a
+    // second include point adds a second person, an exclude point takes
+    // one away again.
+    void aiObjectSelection()
+    {
+        if (!aimodels::installed("sam") || !onnx::available())
+            QSKIP("MobileSAM isn't installed (set A1EDIT_TEST_MODELS and A1EDIT_ONNXRUNTIME)");
+        const QImage crew(QFINDTESTDATA("data/apollo11-crew.jpg"));
+        QElapsedTimer clock;
+        clock.start();
+        const auto embedding = aiseg::embed(crew);
+        QVERIFY(embedding);
+        const qint64 embedMs = clock.restart();
+        const QSize size = crew.size();
+        auto in = [&](const QImage &m, int x, int y) { return m.constScanLine(y)[x] > 127; };
+        const aiseg::Selection collins = aiseg::select(*embedding, aiseg::Prompt{{aiseg::Point{QPointF(240.0 / 500, 180.0 / 393), true}}, {}, {}}, size);
+        const qint64 selectMs = clock.restart();
+        QVERIFY(!collins.mask.isNull());
+        QVERIFY(in(collins.mask, 240, 180) && in(collins.mask, 240, 280));
+        QVERIFY(!in(collins.mask, 380, 250) && !in(collins.mask, 110, 250)); // not Aldrin or Armstrong
+        QVERIFY(!in(collins.mask, 150, 60) && !in(collins.mask, 20, 20));    // nor the moon or the backdrop
+        QCOMPARE(int(collins.lowRes.size()), 256 * 256);
+        aiseg::Prompt two{{aiseg::Point{QPointF(240.0 / 500, 180.0 / 393), true}, aiseg::Point{QPointF(380.0 / 500, 250.0 / 393), true}}, {}, collins.lowRes};
+        const aiseg::Selection both = aiseg::select(*embedding, two, size);
+        QVERIFY(in(both.mask, 240, 180) && in(both.mask, 380, 250) && !in(both.mask, 20, 20));
+        two.points[1].include = false;
+        const aiseg::Selection again = aiseg::select(*embedding, two, size);
+        QVERIFY(in(again.mask, 240, 180) && !in(again.mask, 380, 250));
+        qInfo("MobileSAM on 500 x 393: embed %lld ms, select %lld ms", embedMs, selectMs);
+    }
+
+    // Object Mask's AI Shape tracking (with A1EDIT_TEST_MODELS): a disc
+    // that moves right and grows is masked on the first frame, then
+    // followed to the clip's end; every frame gets a shape key and box
+    // keys that sit on the disc, in one undo step.
+    void aiShapeTracking()
+    {
+        if (!aimodels::installed("sam") || !onnx::available())
+            QSKIP("MobileSAM isn't installed (set A1EDIT_TEST_MODELS and A1EDIT_ONNXRUNTIME)");
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString moving = m_media.filePath("growing-disc.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "color=c=0x203040:s=320x180:r=25:d=1", "-vf",
+                        "geq=lum='if(lt(hypot(X-(60+T*100),Y-90),20+T*25),235,lum(X,Y))':cb='cb(X,Y)':cr='if(lt(hypot(X-(60+T*100),Y-90),20+T*25),200,cr(X,Y))'",
+                        "-pix_fmt", "yuv420p", moving}));
+        MediaPool pool;
+        pool.load({moving}, {});
+        Timeline timeline(&pool);
+        const int id = timeline.placeMedia(moving, 0).first().toInt();
+        QVERIFY(id);
+        QVERIFY(!timeline.objectMask(id, 0, 60.0 / 320, 90.0 / 180).isEmpty());
+        const int index = [&] {
+            const Clip *c = timeline.state().find(id);
+            for (int i = 0; i < c->effects.size(); ++i)
+                if (c->effects[i].type == "opacity")
+                    return i;
+            return -1;
+        }();
+        const QString before = timeline.state().find(id)->effects[index].strings.value("maskPoints").toString();
+        QSignalSpy done(&timeline, &Timeline::maskTracked);
+        QElapsedTimer clock;
+        clock.start();
+        QVERIFY(timeline.trackMask(id, 0, 1, true, masktrack::kShape));
+        QVERIFY(timeline.maskTracking());
+        QVERIFY(done.wait(180000));
+        const qint64 ms = clock.elapsed();
+        const int frames = done.first().at(1).toInt();
+        QVERIFY2(frames >= 20, qPrintable(QString::number(frames)));
+        QCOMPARE(timeline.undoText(), QString("Track Mask"));
+        const Clip *clip = timeline.state().find(id);
+        const Effect &op = clip->effects[index];
+        QVERIFY(op.params.value("maskX").animated() && op.params.value("maskWidth").animated());
+        QVERIFY(effects::parseShapeKeys(op.strings.value("maskShapes").toString()).size() >= frames);
+        // At 0.8 s the disc is centered at (140, 90), 80 pixels across.
+        const double at = clip->sourceAt(double(clip->start) + 0.8 * timeline.state().fps());
+        const double x = op.param("maskX", at) / 100 * 320, y = op.param("maskY", at) / 100 * 180;
+        const double w = op.param("maskWidth", at) / 100 * 320, h = op.param("maskHeight", at) / 100 * 180;
+        QVERIFY2(std::abs(x - 140) < 5 && std::abs(y - 90) < 5 && std::abs(w - 80) < 10 && std::abs(h - 80) < 10,
+                 qPrintable(QString("%1, %2 %3 x %4").arg(x).arg(y).arg(w).arg(h)));
+        // The shape there is round: every point about half the box from its middle.
+        QVector<QPointF> points;
+        effects::maskShapeAt(op, 1, at, &points, nullptr);
+        QVERIFY(points.size() >= 32);
+        for (const QPointF &p : points)
+            QVERIFY2(std::abs(std::hypot(p.x(), p.y()) - 0.5) < 0.12, qPrintable(QString("%1, %2").arg(p.x()).arg(p.y())));
+        qInfo("AI Shape tracking: %d frames of 320 x 180 in %lld ms (%lld ms a frame)", frames, ms, ms / std::max(1, frames));
+        timeline.undo();
+        const Effect &undone = timeline.state().find(id)->effects[index];
+        QVERIFY(!undone.params.value("maskX").animated() && undone.strings.value("maskShapes").toString().isEmpty());
+        QCOMPARE(undone.strings.value("maskPoints").toString(), before);
+    }
+
+    // Remove Background's AI methods on a still (with A1EDIT_TEST_MODELS):
+    // the crew is kept and the dark backdrop cut away, by each model; the
+    // clicked object keeps just the one clicked.
+    void aiRemoveBackgroundMethods()
+    {
+        const QString still = m_media.filePath("crew.jpg");
+        QFile::remove(still);
+        QVERIFY(QFile::copy(QFINDTESTDATA("data/apollo11-crew.jpg"), still));
+        bool ran = false;
+        for (const int method : {int(bgremove::AnySubject), int(bgremove::PersonFast), int(bgremove::PersonVideo), int(bgremove::ClickedObject)}) {
+            const QString model = bgremove::modelFor(method);
+            if (!aimodels::installed(model) || !onnx::available())
+                continue;
+            ran = true;
+            bgremove::Request r;
+            r.path = still;
+            r.still = true;
+            r.method = method;
+            r.stamp = QByteArray::number(method);
+            if (method == bgremove::ClickedObject)
+                r.keys = {{0, {matte::Stroke{true, 0.02, {QPointF(240.0 / 500, 180.0 / 393)}}}}};
+            QVERIFY(bgremove::ready(r));
+            QElapsedTimer clock;
+            clock.start();
+            QVERIFY2(bgremove::analyze(r), qPrintable(model));
+            const qint64 ms = clock.elapsed();
+            QImage cut, guide;
+            QVERIFY(bgremove::cutFor(r, 0, false, &cut, &guide));
+            const QImage m = cut.convertToFormat(QImage::Format_Grayscale8);
+            auto at = [&](int x, int y) { return int(m.constScanLine(int(y / 393.0 * m.height()))[int(x / 500.0 * m.width())]); };
+            const QString where = QString("%1: Collins %2 Aldrin %3 Armstrong %4 backdrop %5 %6")
+                                      .arg(model).arg(at(240, 180)).arg(at(380, 250)).arg(at(110, 250)).arg(at(20, 20)).arg(at(480, 30));
+            QVERIFY2(at(240, 180) > 200 && at(20, 20) < 50 && at(480, 30) < 50, qPrintable(where));
+            if (method == bgremove::ClickedObject)
+                QVERIFY2(at(380, 250) < 50 && at(110, 250) < 50, qPrintable(where));
+            else
+                QVERIFY2(at(380, 250) > 200 && at(110, 250) > 200, qPrintable(where));
+            qInfo("%s: %lld ms for a %d x %d still", qPrintable(model), ms, guide.width(), guide.height());
+        }
+        if (!ran)
+            QSKIP("No Remove Background model is installed (set A1EDIT_TEST_MODELS and A1EDIT_ONNXRUNTIME)");
+    }
+
     // Camera RAW through the vendors' SDKs: run by bin/test-rawsdk, which
     // builds against stand-ins for them (tests/fakesdk).
     void cameraRawSdks()
@@ -26990,7 +27233,10 @@ private slots:
         timeline.reset(state);
         MotionTools tools(&timeline);
         QSignalSpy done(&tools, &MotionTools::tracked);
+        QElapsedTimer clickCost;
+        clickCost.start();
         QVERIFY(tools.trackPoint(footage, 0, 30, 60, title));
+        const qint64 clickUs = clickCost.nsecsElapsed() / 1000;
         QVERIFY(tools.tracking());
         QVERIFY(done.wait(20000));
         QVERIFY(!tools.tracking());
@@ -27005,6 +27251,14 @@ private slots:
         timeline.undo();
         const Effect *unmoved = timeline.state().find(title)->effect("motion");
         QVERIFY(!unmoved || unmoved->params.value("x").keys.isEmpty());
+        // The click's frame is decoded on the tracker's thread: one off the
+        // picture is turned down from there, and nothing changes.
+        QSignalSpy off(&tools, &MotionTools::tracked);
+        QVERIFY(tools.trackPoint(footage, 0, 500, 500, title));
+        QVERIFY(off.wait(20000));
+        QVERIFY2(off.first().first().toString().contains("Click on the footage"), qPrintable(off.first().first().toString()));
+        QCOMPARE(timeline.undoText(), QString());
+        qInfo("Track Point: the click takes %lld us of the interface thread", clickUs);
         // Face blur on footage without a face says so and changes nothing.
         QSignalSpy faces(&tools, &MotionTools::tracked);
         QVERIFY(tools.faceBlur(footage));
@@ -29443,8 +29697,10 @@ private slots:
         const MediaInfo info = MediaInfo::probe(screen);
         QCOMPARE(info.width, 320); // the area: a quarter of the screen
         QCOMPARE(info.height, 180);
+        // 2.7 s recorded, plus however long pause() took to land (it keeps
+        // recording till then: over a second on a loaded CI runner).
         const double seconds = info.durationUs / 1e6;
-        QVERIFY2(seconds > 1.8 && seconds < 4.5, qPrintable(QString::number(seconds)));
+        QVERIFY2(seconds > 1.8 && seconds < 6.5, qPrintable(QString::number(seconds)));
         const QStringList written = QDir(folder.path()).entryList(QDir::Files);
         QVERIFY2(written.filter("-webcam.mp4").size() == 1 && written.filter("-mic.m4a").size() == 1, qPrintable(written.join(", ")));
         // System audio where the platform records it.

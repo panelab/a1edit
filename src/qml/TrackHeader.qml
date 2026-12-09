@@ -794,6 +794,7 @@ Rectangle {
     Component {
         id: voiceOverButton
         IconButton {
+            id: voiceOverRecord
             objectName: "voiceOverButton"
             readonly property var recorder: Ui.voiceOverRecorder
             readonly property int target: voiceOver.armedTrack >= 0 ? voiceOver.armedTrack : header.track.index
@@ -815,7 +816,7 @@ Rectangle {
                  : qsTr("Voice-over Record (right-click for Voice-Over Record Settings)")
             QtObject { id: pulse; property real value: 1 }
             SequentialAnimation {
-                running: parent.live
+                running: voiceOverRecord.live
                 loops: Animation.Infinite
                 onStopped: pulse.value = 1
                 NumberAnimation { target: pulse; property: "value"; to: 0; duration: 500; easing.type: Easing.InOutSine }

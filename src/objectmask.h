@@ -24,6 +24,10 @@ struct Selection {
 // `seed` in pixels of `picture`; works at up to 360 pixels across and
 // returns the selection at that size.
 Selection select(const QImage &picture, QPoint seed);
+// A mask (Grayscale8, inside where over 127) as a selection: the piece
+// under `keep` (fractions of the mask; the largest piece when that is
+// outside it), holes filled.
+Selection fromMask(const QImage &mask, QPointF keep);
 // The selection's outer edge as a polygon in its pixels (traced clockwise
 // through edge pixel centers), simplified to at most `maxPoints` points.
 QVector<QPointF> outline(const Selection &selection, int maxPoints = 64);

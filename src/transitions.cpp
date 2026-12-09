@@ -1652,9 +1652,17 @@ QImage preview(const QString &chosen, const QVariantMap &settings, double progre
         zoomed(a, push, 1);
         zoomed(b, push, eased);
     } else {
-        p.drawImage(0, 0, a);
-        p.setOpacity(t);
-        p.drawImage(0, 0, b);
+        // The plain mix, by hand: QPainter's opacity rounds differently
+        // from one CPU's blending code to another's (NEON, SSE), and the
+        // preview should read the same everywhere.
+        p.end();
+        const int w = int(std::lround(std::clamp(t, 0.0, 1.0) * 255));
+        for (int y = 0; y < out.height(); ++y) {
+            const uchar *pa = a.constScanLine(y), *pb = b.constScanLine(y);
+            uchar *po = out.scanLine(y);
+            for (int i = 0; i < out.width() * 4; ++i)
+                po[i] = uchar((pa[i] * (255 - w) + pb[i] * w + 127) / 255);
+        }
     }
     return out;
 }

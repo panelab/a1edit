@@ -572,6 +572,61 @@ Selection select(const QImage &picture, QPoint seed)
     return out;
 }
 
+Selection fromMask(const QImage &mask, QPointF keep)
+{
+    Selection out;
+    const QImage gray = mask.convertToFormat(QImage::Format_Grayscale8);
+    const int w = gray.width(), h = gray.height();
+    if (w <= 0 || h <= 0)
+        return out;
+    out.width = w;
+    out.height = h;
+    out.inside.assign(size_t(w) * h, 0);
+    for (int y = 0; y < h; ++y) {
+        const uchar *row = gray.constScanLine(y);
+        for (int x = 0; x < w; ++x)
+            out.inside[size_t(y) * w + x] = row[x] > 127 ? 1 : 0;
+    }
+    int start = -1;
+    const int kx = int(keep.x() * w), ky = int(keep.y() * h);
+    if (kx >= 0 && ky >= 0 && kx < w && ky < h && out.inside[size_t(ky) * w + kx])
+        start = ky * w + kx;
+    if (start < 0) {
+        // The largest piece: label each once, by flood fill.
+        std::vector<int> label(out.inside.size(), 0);
+        std::vector<int> stack;
+        int bestSize = 0, next = 0;
+        for (int i = 0; i < w * h; ++i) {
+            if (!out.inside[size_t(i)] || label[size_t(i)])
+                continue;
+            label[size_t(i)] = ++next;
+            stack.assign(1, i);
+            int size = 0;
+            while (!stack.empty()) {
+                const int p = stack.back();
+                stack.pop_back();
+                ++size;
+                const int x = p % w, y = p / w;
+                for (const int q : {x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1})
+                    if (q >= 0 && out.inside[size_t(q)] && !label[size_t(q)]) {
+                        label[size_t(q)] = next;
+                        stack.push_back(q);
+                    }
+            }
+            if (size > bestSize) {
+                bestSize = size;
+                start = i;
+            }
+        }
+    }
+    if (start < 0)
+        return out;
+    keepComponent(out.inside, w, h, start);
+    fillHoles(out.inside, w, h);
+    out.area = int(std::count(out.inside.begin(), out.inside.end(), uint8_t(1)));
+    return out;
+}
+
 std::vector<uint8_t> cutGrid(int w, int h, const std::vector<float> &objectCost, const std::vector<float> &backgroundCost,
                              const std::vector<float> &right, const std::vector<float> &down)
 {

@@ -969,6 +969,21 @@ Item {
                 z: 50
             }
 
+            // The Object Mask tool: the object under the pointer in red, a
+            // click to mask it, brushes to add and subtract. Made only while
+            // the tool is up (it prepares each frame the playhead rests on).
+            // Above the mask overlay (z 60), whose path it draws over: the
+            // tool's clicks and Alt strokes aren't vertex edits.
+            Loader {
+                active: !monitor.isSource && !monitor.empty && Ui.tool === "objectMask"
+                x: view.x + view.frameRect.x
+                y: view.y + view.frameRect.y
+                width: view.frameRect.width
+                height: view.frameRect.height
+                z: 65
+                sourceComponent: ObjectMaskTool {}
+            }
+
             // Overlays: text in the picture's corners, as Overlay Settings
             // says (View > Overlays in the monitor menu).
             Item {

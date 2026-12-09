@@ -2248,6 +2248,16 @@ ApplicationWindow {
         }
     }
     Connections { target: timeline; function onMessage(text) { toast.show(text) } }
+    // AI model downloads (Preferences, the Object Mask bar, Remove Background).
+    Connections {
+        target: aiModels
+        function onFailed(id, error) { toast.show(error) }
+        function onInstalled(id) {
+            const m = aiModels.models.find(x => x.id === id)
+            if (m)
+                toast.show(qsTr("%1 is ready.").arg(m.name))
+        }
+    }
     Connections { target: project; function onMessage(text) { toast.show(text) } }
     // Premiere's Fewer Audio Channels dialog: the new file lacks channels
     // that clips use; remove those clips, keep them disabled, or cancel.
