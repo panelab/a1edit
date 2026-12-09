@@ -246,7 +246,7 @@ Item {
         }
         stale = false
         // About a panel's height of rows made at once.
-        rowBudget = Math.max(12, Math.ceil(height / 26) + 2)
+        rowBudget = firstBudget
         // Each assignment is skipped when nothing changed (Ui.shareClip
         // hands back the same object).
         videoClip = Ui.shareClip(videoId, program.position, videoClip)
@@ -354,12 +354,16 @@ Item {
     // of building every row of every effect first. Blocks not made yet
     // hold their rows' height, so the scroll range stays right.
     property int rowBudget: 0
+    readonly property int firstBudget: Math.max(12, Math.ceil(height / 26) + 2)
     property var unmadeBlocks: []
     function takeRows(block, count) {
-        if (rowBudget > 0) {
+        // A block that doesn't fit what's left waits, and so do the ones
+        // after it (further down); the first one is always made.
+        if (rowBudget > 0 && (count <= rowBudget || unmadeBlocks.length === 0 && rowBudget === firstBudget)) {
             rowBudget -= Math.max(1, count)
             return true
         }
+        rowBudget = 0
         unmadeBlocks.push(block)
         if (!makeTimer.running)
             makeTimer.start()
@@ -384,7 +388,9 @@ Item {
                 block.made = true
         }
     }
-    Timer { id: makeTimer; interval: 0; onTriggered: controls.makeSoon() }
+    // A frame apart, so the panel shows its first screenful before the rest
+    // is made (at 0 ms the ticks ran ahead of the first frame).
+    Timer { id: makeTimer; interval: 16; onTriggered: controls.makeSoon() }
     onVisibleChanged: if (visible && stale) refresh()
     onVideoIdChanged: { resetView(); refresh() }
     onAudioIdChanged: { resetView(); refresh() }
@@ -1766,11 +1772,14 @@ Item {
         property bool picked: false
         // The effect's keyframes, for the summary on the heading's lane.
         property var effectData: null
+        // The block's rows are made (EffectBlock.made): till then the lane
+        // shows no keys either, as the rows show none.
+        property bool made: true
         readonly property bool collapsedNow: controls.collapsed[clipId + ":" + blockKey] === true
         // One entry per time any property has a key: {frame, entries}.
         readonly property var summaryKeys: {
             const fx = effectData
-            if (!fx || !fx.params)
+            if (!made || !fx || !fx.params)
                 return []
             const byFrame = {}
             for (const p of fx.params)
@@ -1936,12 +1945,15 @@ Item {
             height: parent.height
             clip: true
             visible: blockHeader.summaryKeys.length > 0
+            // Keyed by count: a new list on every edit or playhead step
+            // remade every dot; now they take their new entry.
             Repeater {
-                model: blockHeader.summaryKeys
+                model: blockHeader.summaryKeys.length
                 Item {
                     id: summaryKey
                     objectName: "summaryKey"
-                    required property var modelData
+                    required property int index
+                    readonly property var modelData: blockHeader.summaryKeys[index] || ({ frame: 0, entries: [] })
                     readonly property bool picked: { Ui.selectedKeys; return modelData.entries.every(e => Ui.isKeySelected(e.clipId, e.index, e.key, e.frame)) }
                     readonly property real shownFrame: modelData.frame + (picked && controls.keyDragging ? controls.keyDrag : 0)
                     x: controls.laneX(shownFrame) - width / 2
@@ -2085,6 +2097,7 @@ Item {
 
         BlockHeader {
             title: block.fx.name || ""
+            made: block.made
             indent: block.fx.type === "colorMask" ? 40 : block.adjustment ? 26 : 0
             picked: controls.isEffectPicked(block.clipId, block.fx.index)
             onPickedRequested: (modifiers) => {
@@ -3181,12 +3194,14 @@ Item {
             // Empty lane: click deselects keyframes, drag draws a marquee
             // that can span rows; Shift or Ctrl adds to the selection.
             MarqueeArea { anchors.fill: parent }
+            // Keyed by count, as the heading's dots.
             Repeater {
-                model: propertyRow.keyFrames
+                model: propertyRow.keyFrames.length
                 Item {
                     id: keyItem
                     objectName: "ecKey"
-                    required property var modelData
+                    required property int index
+                    readonly property var modelData: propertyRow.keyFrames[index] || ({ frame: 0, interpolation: 0, rove: false })
                     readonly property bool picked: { Ui.selectedKeys; return propertyRow.params.some(p => p && Ui.isKeySelected(propertyRow.clipId, propertyRow.effectIndex, p.key, modelData.frame)) }
                     // This keyframe as selection entries, one per parameter keyed here.
                     function entries() {
