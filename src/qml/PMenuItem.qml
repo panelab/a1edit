@@ -48,7 +48,20 @@ MenuItem {
     readonly property bool checkColumn: menu && menu.hasChecks !== undefined ? menu.hasChecks : checkable && checked
     readonly property bool arrowColumn: menu && menu.hasSubmenus !== undefined ? menu.hasSubmenus : subMenu !== null
     readonly property real labelX: checkColumn ? 28 : edge
-    implicitWidth: contentItem.implicitWidth + (arrowColumn && !shortcut ? 18 : 0) + trail
+    // The row layout's own width (its two texts and the gap between them),
+    // added up here: the layout updates its implicit width only when it is
+    // polished, just before a frame, so a closed menu's rows read stale
+    // widths when it opens and the menu measured them again for each one.
+    // Each text rounded up to whole pixels, as the layout sizes them.
+    implicitWidth: Math.ceil(labelText.implicitWidth) + (shortcutText.text !== "" ? rowSpacing + Math.ceil(shortcutText.implicitWidth) : 0)
+                   + (arrowColumn && !shortcut ? 18 : 0) + trail
+    readonly property real rowSpacing: 24
+    // The menu measures its rows again while it's open.
+    function remeasure() { if (menu && menu.opened && menu.rowChanged) menu.rowChanged(item) }
+    onImplicitWidthChanged: remeasure()
+    onVisibleChanged: remeasure()
+    onCheckedChanged: remeasure()
+    onIconNameChanged: remeasure()
     // The font comes from the PMenu (Style.font at Style.body); setting it
     // again on every row relaid each row's texts at creation.
     arrow: Icon {
@@ -78,8 +91,9 @@ MenuItem {
         color: !item.enabled ? Style.menuDisabled : item.highlighted ? "white" : Style.text
     }
     contentItem: RowLayout {
-        spacing: 24
+        spacing: item.rowSpacing
         Text {
+            id: labelText
             Layout.fillWidth: true
             leftPadding: item.labelX + (item.iconName !== "" ? 22 : 0)
             text: item.text
@@ -91,6 +105,7 @@ MenuItem {
         // Only rows with a shortcut give it room, so a narrow menu keeps
         // its labels whole.
         Text {
+            id: shortcutText
             visible: text !== ""
             rightPadding: item.trail + (item.arrowColumn ? 18 : 0)
             text: item.shortcut
