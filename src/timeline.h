@@ -928,6 +928,15 @@ public:
     // Program Monitor mask editing. Where clip `id`'s picture sits at
     // `frame`, in sequence pixels: {cx, cy, w, h, rotation, ax, ay}.
     Q_INVOKABLE QVariantMap layerGeometry(int id, qint64 frame) const;
+    // What layerGeometry() depends on, as a short key: the clip's place,
+    // speed and its effects' values but their masks' (at the clip's start,
+    // plus `frame` when one of those is keyed). The mask overlay asks it on
+    // every edit instead of reading the whole clip into JS.
+    Q_INVOKABLE QString layerPlaceKey(int id, qint64 frame) const;
+    // Some of one effect's values at `frame` (-1: the clip's start, as
+    // clip() reads them), {index, values: {key: value}}; `effect` -1 or
+    // gone is the clip's Opacity. Missing keys read 0.
+    Q_INVOKABLE QVariantMap effectValues(int id, int effect, const QStringList &keys, qint64 frame = -1) const;
     // The Opacity mask's outline and handles in the layer's fractions:
     // {shape, outline: [{x, y}], points: [{x, y}], center: {x, y}}.
     // `w` and `h` are the layer's size (layerGeometry), so turns keep shape.
