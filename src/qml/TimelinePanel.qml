@@ -10,6 +10,52 @@ Item {
     id: tl
     readonly property real ppf: Ui.pxPerFrame
     readonly property Item sampleView: sampleLens
+    // The preferences the clips read, mirrored once here. prefs is a
+    // property map, which QML can't cache: every read from a clip searched
+    // it by name, about half of a track height change on a 700-clip
+    // sequence (each clip re-checks its fade handles then). Each value is
+    // what the clip worked out itself, prefs or not.
+    readonly property QtObject clipPrefs: QtObject {
+        readonly property bool has: typeof prefs !== "undefined"
+        readonly property var audioClipHeader: has && prefs.timelineAudioClipHeader
+        readonly property var mediaShowIxml: has && prefs.mediaShowIxml
+        readonly property var sequenceLabel: has && prefs.timelineSequenceLabel
+        readonly property var thumbnails: has ? prefs.timelineThumbnails : "head"
+        readonly property var waveforms: !has || prefs.timelineWaveforms
+        readonly property var audioView: has ? prefs.timelineAudioView : "waveform"
+        readonly property var spectrogramScale: has ? prefs.spectrogramScale : "log"
+        readonly property var spectrogramScheme: has ? prefs.spectrogramScheme : "color"
+        readonly property var spectrogramGain: has ? prefs.spectrogramGain : 20
+        readonly property var spectrogramRange: has ? prefs.spectrogramRange : 80
+        readonly property var spectrogramMinHz: has ? prefs.spectrogramMinHz : 50
+        readonly property var spectrogramMaxHz: has ? prefs.spectrogramMaxHz : 16000
+        readonly property var spectrogramSize: has ? prefs.spectrogramSize : 2048
+        readonly property var dynamicWaveforms: !has || prefs.timelineDynamicWaveforms
+        readonly property var rectified: !has || prefs.timelineRectified
+        readonly property var logWaveforms: !has || prefs.timelineLogWaveforms
+        readonly property var showClipping: !has || prefs.timelineShowClipping
+        readonly property var waveformLabelColor: !has || prefs.timelineWaveformLabelColor !== false
+        readonly property var channelLabels: !has || prefs.timelineChannelLabels
+        readonly property var outOfSync: !has || prefs.timelineOutOfSync
+        readonly property var sourceNames: has && prefs.timelineSourceNames
+        readonly property var showNames: !has || prefs.timelineShowNames
+        readonly property var audioNames: !has || prefs.timelineAudioNames
+        readonly property var proxyBadges: has && prefs.timelineProxyBadges
+        readonly property var soundBadges: !has || prefs.timelineSoundBadges
+        readonly property var fxBadges: !has || prefs.timelineFxBadges
+        readonly property var duplicateFrames: has && prefs.timelineDuplicateFrames
+        readonly property var clipMarkers: !has || prefs.timelineClipMarkers
+        readonly property var throughEdits: has && prefs.timelineThroughEdits
+        readonly property var bands: has && prefs.timelineBands
+        readonly property var audioBands: has && prefs.timelineAudioBands
+        readonly property var videoFades: has && prefs.timelineVideoFades
+        readonly property var audioFades: has && prefs.timelineAudioFades
+        readonly property var transitionVideoDefault: has ? prefs.transitionVideoDefault : undefined
+        readonly property var transitionAudioDefault: has ? prefs.transitionAudioDefault : undefined
+    }
+    // This panel's window, for its clips' icons (Icon.hostWindow): one
+    // window watcher here instead of one per keyframe and badge icon.
+    readonly property var hostWindow: Window.window
     // Once the view rests, clips that left it drop their content.
     signal sweepContent()
     Timer { id: sweepTimer; interval: 700; onTriggered: tl.sweepContent() }
@@ -110,6 +156,20 @@ Item {
         }
         out.push(y)
         return out
+    }
+    // Which rows show in their half (with a margin), a character a row:
+    // "0" scrolled out of it. A string, so it changes only when a row comes
+    // in or goes out, not on every pixel of a vertical scroll; the clips on
+    // rows away from the view do no work, as with the clips past the ends.
+    readonly property string rowsShown: {
+        const margin = 48
+        let s = ""
+        for (let i = 0; i < tracks.length; ++i) {
+            const top = rowOffsets[i], bottom = top + heightOf(i)
+            s += (i < videoRows ? bottom > -margin && top < splitY + margin
+                                : bottom > splitY + dividerHeight - margin && top < lanes.height + margin) ? "1" : "0"
+        }
+        return s
     }
     // The caption track's top, above the video tracks.
     readonly property real captionY: splitY + videoLift - videoStack
