@@ -1074,14 +1074,24 @@ Item {
         function onPendingChanged() { if (mediaPool.pending === 0) { poolRevisionTimer.stop(); bin.poolRevision = mediaPool.revision } }
     }
     Timer { id: poolRevisionTimer; interval: 200; onTriggered: bin.poolRevision = mediaPool.revision }
-    readonly property var allItems: {
-        bin.poolRevision
-        shortcutRevision
-        timeline.textStyles
-        const all = timeline.sequences.map(describe).concat(mediaPool.items().map(describe)).concat(mediaPool.subclips.map(describeSubclip))
-                    .concat(shortcuts.map(describeShortcut)).concat(timeline.textStyles.map(describeStyle))
-        for (const i of all)
+    // Built in parts, each from what it reads: an edit that changes a
+    // sequence's length rebuilt every media item too (1,000 of them, with
+    // the pool's whole item list made again), and KeyedListModel then
+    // compared each fresh object deeply; now the media items stay the same
+    // objects and compare by identity.
+    function markHidden(list) {
+        for (const i of list)
             i.hidden = mediaPool.isHidden(i.path)
+        return list
+    }
+    readonly property var sequenceItems: { bin.poolRevision; return markHidden(timeline.sequences.map(describe)) }
+    readonly property var mediaItems: {
+        bin.poolRevision
+        return markHidden(mediaPool.items().map(describe).concat(mediaPool.subclips.map(describeSubclip)).concat(shortcuts.map(describeShortcut)))
+    }
+    readonly property var styleItems: { bin.poolRevision; return markHidden(timeline.textStyles.map(describeStyle)) }
+    readonly property var allItems: {
+        const all = sequenceItems.concat(mediaItems).concat(styleItems)
         return viewHidden ? all : all.filter(i => !i.hidden)
     }
     function hideSelected(hidden) {
@@ -1128,17 +1138,51 @@ Item {
     function compare(a, b) { return compareKeys(sortValue(a, sortKey), sortValue(b, sortKey), a, b) }
     // Sorted by the sort column, each item's key worked out once (a sort
     // compares each item about log n times).
-    function sorted(items) {
-        sortingOffsets = mediaPool.viewState("timecode") || ({})
+    function sortItems(items) {
         const keyed = items.map(item => ({ item: item, key: sortValue(item, sortKey) }))
-        sortingOffsets = null
         keyed.sort((p, q) => compareKeys(p.key, q.key, p.item, q.item))
+        return keyed
+    }
+    // The last sort of each bin's media items (the same objects while the
+    // pool is unchanged), by sort column: an edit that changes a sequence's
+    // length sorted every item of the bin again (12,000 compares on a
+    // 1,000-item bin); now the sequences and text styles alone are sorted
+    // and merged in. Only for columns that depend on nothing but the item.
+    readonly property var sortMemo: ({})
+    readonly property var itemOnlyKeys: ["name", "fps", "duration", "label", "subclipStart", "subclipEnd"]
+    function sorted(items, memoKey) {
+        sortingOffsets = mediaPool.viewState("timecode") || ({})
+        let keyed
+        if (memoKey === undefined || !itemOnlyKeys.includes(sortKey)) {
+            keyed = sortItems(items)
+        } else {
+            const fixed = [], moving = []
+            for (const item of items)
+                (item.isSequence || item.isTextStyle ? moving : fixed).push(item)
+            const memo = sortMemo[memoKey]
+            let same = memo && memo.sortKey === sortKey && memo.ascending === sortAscending && memo.input.length === fixed.length
+            for (let i = 0; same && i < fixed.length; ++i)
+                same = memo.input[i] === fixed[i]
+            const a = same ? memo.output : sortItems(fixed)
+            if (!same)
+                sortMemo[memoKey] = { sortKey: sortKey, ascending: sortAscending, input: fixed, output: a }
+            const b = sortItems(moving)
+            keyed = []
+            let i = 0, j = 0
+            while (i < a.length && j < b.length)
+                keyed.push(compareKeys(b[j].key, a[i].key, b[j].item, a[i].item) <= 0 ? b[j++] : a[i++])
+            while (i < a.length)
+                keyed.push(a[i++])
+            while (j < b.length)
+                keyed.push(b[j++])
+        }
+        sortingOffsets = null
         return keyed.map(p => p.item)
     }
     // Icon view in User Order: the order I dragged them into, newcomers
     // after in the sort order.
     function arrange(items, binId) {
-        const list = sorted(items)
+        const list = sorted(items, binId)
         if (listMode || iconSort !== "user" || !userOrder[binId])
             return list
         const order = userOrder[binId]
@@ -1156,14 +1200,27 @@ Item {
     // bins or the rows of bins opened in the list), so folding one open
     // doesn't change it.
     readonly property int itemCount: rows.filter(r => r.depth === 0 && !r.item.isBin && !r.item.isSearchBin).length
+    // Each row's {item, depth} kept while its item is the same object, so
+    // KeyedListModel compares the rows an edit didn't touch by identity
+    // instead of converting and comparing every one.
+    readonly property var rowWrappers: ({ map: new Map() })
     readonly property var rows: {
+        const prev = rowWrappers.map, next = new Map()
+        const row = (item, depth) => {
+            let r = prev.get(item.path)
+            if (!r || r.item !== item || r.depth !== depth)
+                r = { item: item, depth: depth }
+            next.set(item.path, r)
+            return r
+        }
         const out = []
+        try {
         const query = filter !== "" ? filter : searchBin !== 0 ? ((searchBins.find(s => s.id === searchBin) || {}).query || "") : ""
         if (query !== "") {
             const pool = searchBin !== 0 && filter === "" ? allItems : allBins.concat(allSearchBins).concat(allItems)
             for (const b of pool)
                 if (matches(b, query))
-                    out.push({ item: b, depth: 0 })
+                    out.push(row(b, 0))
             const folder = i => i.isBin || i.isSearchBin
             out.sort((x, y) => (folder(x.item) === folder(y.item)) ? compare(x.item, y.item) : (folder(x.item) ? -1 : 1))
             return out
@@ -1171,15 +1228,18 @@ Item {
         const walk = (id, depth) => {
             const bins = allBins.concat(allSearchBins).filter(b => b.bin === id).sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true }))
             for (const b of bins) {
-                out.push({ item: b, depth: depth })
+                out.push(row(b, depth))
                 if (listMode && b.isBin && expanded[b.binId])
                     walk(b.binId, depth + 1)
             }
             for (const i of arrange(allItems.filter(i => i.bin === id), id))
-                out.push({ item: i, depth: depth })
+                out.push(row(i, depth))
         }
         walk(currentBin, 0)
         return out
+        } finally {
+            rowWrappers.map = next
+        }
     }
     // The tiles and rows keyed by item: an import, an edit that changes a
     // sequence's length or a relabel updates the rows that changed instead
@@ -2352,8 +2412,10 @@ Item {
         property bool moving: false
         // Where every tile on screen sits: its saved spot, or, for one I
         // haven't placed yet, the first grid cell no placed tile covers.
-        readonly property var placed: {
-            bin.poolRevision
+        // Kept only in the Freeform View: every edit that changed a
+        // sequence's length laid out all 1,000 tiles of the hidden canvas.
+        readonly property var placed: { bin.poolRevision; return bin.freeformMode ? layout() : ({}) }
+        function layout() {
             const saved = mediaPool.freeformPositions()
             const out = {}
             // The grid cells covered by placed tiles, as a set: each new tile
@@ -2423,10 +2485,11 @@ Item {
         // reshuffle the ones that were only filling the grid.
         function pinAll() {
             const saved = mediaPool.freeformPositions()
+            const all = bin.freeformMode ? placed : layout()
             const pins = {}
-            for (const key in placed)
+            for (const key in all)
                 if (!saved[key])
-                    pins[key] = placed[key]
+                    pins[key] = all[key]
             if (Object.keys(pins).length > 0)
                 mediaPool.setFreeformPositions(pins)
         }
