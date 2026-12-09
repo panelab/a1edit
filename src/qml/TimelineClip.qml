@@ -488,7 +488,9 @@ Item {
                         font.weight: Font.Medium
                 // Linked clips have their names underlined, as in Premiere.
                 font.underline: clipItem.link !== 0
-                        width: Math.max(0, Math.min(clipItem.visRight, clipItem.width - clipItem.nameTailCover) - Math.max(clipItem.visLeft, clipItem.nameHeadCover) - 30 - (clipItem.syncOffset !== 0 ? 40 : 0))
+                        // No wider than the name: while it fits, a zoom step leaves the
+                        // width alone and the text isn't laid out and shaped again.
+                        width: Math.max(0, Math.min(implicitWidth, Math.min(clipItem.visRight, clipItem.width - clipItem.nameTailCover) - Math.max(clipItem.visLeft, clipItem.nameHeadCover) - 30 - (clipItem.syncOffset !== 0 ? 40 : 0)))
                         visible: clipItem.isVideo || clipItem.kind !== "media" ? panel.clipPrefs.showNames : panel.clipPrefs.audioNames
                         elide: Text.ElideRight
                     }
@@ -1219,8 +1221,16 @@ Item {
         property real groupDy: 0     // band units
         onKeysChanged: repaint()
         onLevelChanged: repaint()
-        onWidthChanged: repaint()
+        // While a zoom runs the line keeps its bitmap, stretched to the new
+        // width, and is drawn again once the zoom rests: redrawing every
+        // keyed clip's line on each zoom step was a fifth of the step.
+        onWidthChanged: if (!panel.zooming) repaint()
         onHeightChanged: repaint()
+        Connections {
+            target: panel
+            enabled: lineLoader.active
+            function onZoomingChanged() { if (!panel.zooming) rubber.repaint() }
+        }
 
         // Without keyframes the line is flat: a plain rectangle, which costs
         // nothing to move or stretch. A Canvas (a bitmap to reallocate and
@@ -1237,8 +1247,22 @@ Item {
             anchors.fill: parent
             active: rubber.visible && rubber.keys.length > 0
             sourceComponent: Component {
+            Item {
+            id: lineBox
+            // The width the line was drawn at; the canvas is stretched from
+            // it to the clip's width until a zoom rests.
+            property real paintWidth: 0
+            onWidthChanged: if (!panel.zooming || paintWidth <= 0) paintWidth = width
+            Connections {
+                target: panel
+                function onZoomingChanged() { if (!panel.zooming) lineBox.paintWidth = lineBox.width }
+            }
+            function requestPaint() { line.requestPaint() }
             Canvas {
             id: line
+            width: lineBox.paintWidth
+            height: lineBox.height
+            transform: Scale { xScale: line.width > 0 ? lineBox.width / line.width : 1 }
             Component.onCompleted: requestPaint()
             onPaint: {
                 const ctx = getContext("2d")
@@ -1285,6 +1309,7 @@ Item {
                 ctx.lineWidth = 1.25
                 ctx.strokeStyle = clipItem.isVideo ? Style.rubberBandVideo : Style.rubberBandAudioLine
                 ctx.stroke()
+            }
             }
             }
             }
@@ -1982,9 +2007,11 @@ Item {
         readonly property string mode: Ui.editMode(clipItem.clipId, head)
         objectName: "editBracket"
         visible: mode !== ""
-        x: head ? 0 : clipItem.width - width
-        width: Math.max(3, Math.min(8, clipItem.width / 2))
-        height: clipItem.height
+        // Placed only while shown: hidden on almost every clip, and each
+        // zoom step re-placed both of every clip's.
+        x: !visible || head ? 0 : clipItem.width - width
+        width: visible ? Math.max(3, Math.min(8, clipItem.width / 2)) : 0
+        height: visible ? clipItem.height : 0
         z: 32
         readonly property color tint: mode === "ripple" ? "#f2c230" : "#e5372c"
         Rectangle { x: parent.head ? 0 : parent.width - 3; width: 3; height: parent.height; color: parent.tint }
