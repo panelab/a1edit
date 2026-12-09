@@ -70,8 +70,8 @@ Item {
     onKeysChanged: repaint()
     onHeightChanged: repaint()
     Connections { target: timeline; function onChanged() { lane.refreshLater() } }
-    Connections { target: lanes; function onContentXChanged() { lane.repaint() } }
-    Connections { target: lane.panel; function onPpfChanged() { lane.repaint() } }
+    Connections { target: lanes; enabled: lane.visible; function onContentXChanged() { lane.repaint() } }
+    Connections { target: lane.panel; enabled: lane.visible; function onPpfChanged() { lane.repaint() } }
 
     Rectangle {
         visible: lane.keys.length === 0
@@ -85,8 +85,9 @@ Item {
     Canvas {
         id: line
         visible: lane.keys.length > 0
-        x: lane.panel ? lane.panel.viewLeft : 0
-        width: lane.panel ? lane.panel.viewRight - lane.panel.viewLeft : 0
+        // Off (no keys, or a lane not shown) it doesn't follow the scroll.
+        x: visible && lane.panel ? lane.panel.viewLeft : 0
+        width: visible && lane.panel ? lane.panel.viewRight - lane.panel.viewLeft : 0
         height: lane.height
         onPaint: {
             const ctx = getContext("2d")
@@ -123,8 +124,8 @@ Item {
     }
     // Only the keys in view (with a margin, in 256 px steps): a Write pass
     // makes a key every 66 ms, thousands of points re-placed per zoom step.
-    readonly property real cullLeft: lane.panel ? Math.floor(lane.panel.viewLeft / 256) * 256 - 512 : 0
-    readonly property real cullRight: lane.panel ? cullLeft + Math.ceil((lane.panel.viewRight - lane.panel.viewLeft) / 256) * 256 + 1024 : 0
+    readonly property real cullLeft: lane.visible && lane.panel ? Math.floor(lane.panel.viewLeft / 256) * 256 - 512 : 0
+    readonly property real cullRight: lane.visible && lane.panel ? cullLeft + Math.ceil((lane.panel.viewRight - lane.panel.viewLeft) / 256) * 256 + 1024 : 0
     readonly property var shownKeys: {
         if (!lane.panel)
             return lane.keys
