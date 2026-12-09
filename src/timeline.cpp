@@ -12046,8 +12046,7 @@ QStringList Timeline::clipPartTexts(int id, qint64 frame) const
     };
     const QVector<Effect> &effects = source->effects;
     QVector<int> changed;
-    bool rebuildAll = !memo || memo->pluginRevision != m_pluginRevision || memo->head != head
-                      || memo->effects.size() != effects.size();
+    bool rebuildAll = !memo || memo->pluginRevision != m_pluginRevision || memo->head != head;
     // Another frame: only the keyed effects' values move.
     const bool moved = memo && memo->frame != frameKey;
     const auto keyed = [](const Effect &e) {
@@ -12056,7 +12055,22 @@ QStringList Timeline::clipPartTexts(int id, qint64 frame) const
                 return true;
         return false;
     };
-    for (int i = 0; !rebuildAll && i < effects.size(); ++i) {
+    // An effect added or removed: those before it keep their texts (each
+    // names its index), the rest are made again. Most are added at the end.
+    int common = effects.size();
+    if (!rebuildAll && memo->effects.size() != effects.size()) {
+        common = 0;
+        while (common < effects.size() && common < memo->effects.size() && effects[common] == memo->effects[common])
+            ++common;
+        for (int i = common; i < memo->effects.size() && !rebuildAll; ++i)
+            rebuildAll = linked(memo->effects[i]);
+        for (int i = common; i < effects.size() && !rebuildAll; ++i) {
+            rebuildAll = linked(effects[i]);
+            changed.append(i);
+        }
+        memo->texts.resize(effects.size());
+    }
+    for (int i = 0; !rebuildAll && i < common; ++i) {
         // Unchanged effects share their data with the memo's copy: equal at
         // once.
         if (effects[i] == memo->effects[i]) {
