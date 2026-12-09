@@ -64,11 +64,15 @@ Item {
             return
         groupsKey = key
         groups = ids.length ? timeline.sharedProperties(ids, program.position) : []
-        clipData = ids.length ? timeline.clip(ids[0], program.position) : ({})
+        // As Effect Controls reads them (Ui.shareClip): what an edit didn't
+        // change keeps its object, so only the changed effect's card
+        // rebinds (timeline.clip() turned every effect into new objects).
+        clipData = ids.length ? Ui.shareClip(ids[0], program.position, clipData) : ({})
         // The Effects tab's audio cards: the first audio clip selected
         // (a linked clip's sound), unless that's the clip above.
         const audioId = ids.find(id => id !== ids[0] && !timeline.clipIsVideo(id))
-        audioData = clipData.isVideo === false ? clipData : audioId !== undefined ? timeline.clip(audioId, program.position) : ({})
+        audioData = clipData.isVideo === false ? clipData
+                  : audioId !== undefined ? Ui.shareClip(audioId, program.position, audioData.clipId === audioId ? audioData : null) : ({})
         const video = videoIds()
         maskClip = video.length === 1 ? video[0] : 0
         masks = maskClip ? timeline.maskCards(maskClip, program.position) : []
@@ -132,7 +136,10 @@ Item {
     function speedOf(list) {
         let speed = -2, reverse = false, same = true
         for (const id of list) {
-            const c = timeline.clip(id)
+            // The clip's own values alone (no effect listed): timeline.clip()
+            // turned every effect of each selected clip into JS for these two.
+            const head = timeline.clipJson(id, -1, ["\u0001"])
+            const c = head.length ? JSON.parse(head[0]) : {}
             if (!c.clipId)
                 continue
             if (speed === -2) { speed = c.speed; reverse = !!c.reverse }
@@ -821,8 +828,10 @@ Item {
                     width: parent.width
                     spacing: 4
                     visible: panel.mode === "clip" && panel.shownTab === "effects"
-                    readonly property var videoFx: panel.clipData.isVideo ? (panel.clipData.effects || []).filter(e => !e.intrinsic && e.type !== "masks") : []
-                    readonly property var audioFx: (panel.audioData.effects || []).filter(e => !e.intrinsic)
+                    // Made while the Effects tab shows: every card rebound on
+                    // each edit behind the other tabs.
+                    readonly property var videoFx: visible && panel.clipData.isVideo ? (panel.clipData.effects || []).filter(e => !e.intrinsic && e.type !== "masks") : []
+                    readonly property var audioFx: visible ? (panel.audioData.effects || []).filter(e => !e.intrinsic) : []
                     readonly property var opacityFx: panel.clipData.isVideo ? (panel.clipData.effects || []).find(e => e.type === "opacity") : undefined
                     readonly property var opacityMasks: visible && opacityFx ? timeline.masksOf(panel.clipData.clipId, -1) : []
                     Text {
