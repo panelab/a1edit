@@ -867,6 +867,30 @@ QtObject {
         layout = next
         persistLater()
     }
+    // Work a first use would otherwise do while the user waits (a menu's
+    // first opening), done once the app has settled after startup: one
+    // short step (a few ms) per tick, so nothing the user does waits behind
+    // it. The timer stops once the queue is empty: idle stays idle.
+    property var idleSteps: []
+    function whenIdle(step) {
+        idleSteps.push(step)
+        if (!idleTimer.running)
+            idleTimer.start()
+    }
+    property Timer idleTimer: Timer {
+        // The first step a moment after startup; then one per tick.
+        interval: Ui.idleStarted ? 50 : 1500
+        repeat: true
+        onTriggered: {
+            Ui.idleStarted = true
+            const step = Ui.idleSteps.shift()
+            if (step)
+                step()
+            if (Ui.idleSteps.length === 0)
+                stop()
+        }
+    }
+    property bool idleStarted: false
     property Timer persistTimer: Timer {
         interval: 800
         onTriggered: Ui.persistLayout()

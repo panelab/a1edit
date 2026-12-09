@@ -484,19 +484,25 @@ Item {
     property int menuClip: 0
     property int menuSync: 0 // the menu clip's out-of-sync frames
     function openClipMenu(id, sync) {
-        menuClip = id
-        menuSync = sync || 0
         // Read fresh on every open (a binding on menuClip kept the last
         // open's checks when the same clip was right-clicked again), and
         // the selection-wide checks only now, not on every selection change.
+        // Read once, before the clip id changes: the rows' checks run once
+        // for the new clip, not again for each of the two.
         menuData = id > 0 ? (timeline.clip(id) || ({})) : ({})
+        menuDataRead = true
+        menuClip = id
+        menuDataRead = false
+        menuSync = sync || 0
         menuThroughEdits = timeline.throughEditCount(timeline.selection)
         menuMulticam = timeline.selection.some(i => timeline.multicamEnabled(i))
         clipMenu.popup()
     }
     property int menuThroughEdits: 0
     property bool menuMulticam: false
-    onMenuClipChanged: menuData = menuClip > 0 ? (timeline.clip(menuClip) || ({})) : ({})
+    // Set from elsewhere, the clip id brings its data with it.
+    property bool menuDataRead: false
+    onMenuClipChanged: if (!menuDataRead) menuData = menuClip > 0 ? (timeline.clip(menuClip) || ({})) : ({})
     function addBandKey(clipItem, contentX, localY) {
         const value = 1 - Math.max(0, Math.min(1, (localY - 14) / Math.max(1, clipItem.height - 16)))
         timeline.setBand(clipItem.clipId, value, frameAt(contentX), true)
@@ -2662,7 +2668,7 @@ Item {
             PMenuItem {
                 text: timeline.clipIsVideo(tl.menuClip) ? qsTr("Opacity") : qsTr("Volume")
                 checkable: true
-                checked: { const t = tl.tracks.find(t => t.index === timeline.clip(tl.menuClip).track); return !t || t.keyframes === "" }
+                checked: { const t = tl.tracks.find(t => t.index === tl.menuData.track); return !t || t.keyframes === "" }
                 onTriggered: timeline.setTrackKeyframes(timeline.clip(tl.menuClip).track, "")
             }
             PMenuItem {
@@ -2670,13 +2676,13 @@ Item {
                 visible: timeline.clipIsVideo(tl.menuClip)
                 text: qsTr("Time Remapping > Speed")
                 checkable: true
-                checked: { const t = tl.tracks.find(t => t.index === timeline.clip(tl.menuClip).track); return t !== undefined && t.keyframes === "timeRemap" }
+                checked: { const t = tl.tracks.find(t => t.index === tl.menuData.track); return t !== undefined && t.keyframes === "timeRemap" }
                 onTriggered: timeline.setTrackKeyframes(timeline.clip(tl.menuClip).track, "timeRemap")
             }
             PMenuItem {
                 text: qsTr("None")
                 checkable: true
-                checked: { const t = tl.tracks.find(t => t.index === timeline.clip(tl.menuClip).track); return t !== undefined && t.keyframes === "none" }
+                checked: { const t = tl.tracks.find(t => t.index === tl.menuData.track); return t !== undefined && t.keyframes === "none" }
                 onTriggered: timeline.setTrackKeyframes(timeline.clip(tl.menuClip).track, "none")
             }
         }

@@ -19,35 +19,53 @@ Menu {
     // arrows line up. As macOS does, the check column is there only while a
     // row shows a check (or an icon), not for a checkable row that's off.
     // One pass over the rows once the menu has opened (still before its
-    // first frame: it has no enter transition). Read while it opens, it ran
-    // again for each row Qt made visible, every row each time. Kept while
-    // the menu is closed, when every row reads as hidden: dropping to
-    // nothing there shrank the closed menu and laid out (and shaped the
-    // text of) every row again on each close and each opening.
-    readonly property var rowLayout: {
-        if (!measured || !opened)
-            return null
-        let w = 0, checks = false, subs = false, any = false
+    // first frame: it has no enter transition), and again (once per event
+    // loop turn) when a row changes while it's open. Kept while the menu is
+    // closed, when every row reads as hidden: dropping to nothing there
+    // shrank the closed menu and laid out every row again on each close and
+    // each opening. Columns first, then widths: a binding over every row's
+    // width re-ran the whole pass for each row the new columns relaid
+    // (O(n^2), 60 passes on the clip menu's first opening).
+    function measureRows() {
+        if (!measured || !opened || measuring)
+            return
+        measuring = true
+        let checks = false, subs = false, any = false
         for (let i = 0; i < count; ++i) {
             const row = itemAt(i)
             if (!row || !row.visible)
                 continue
             any = true
-            w = Math.max(w, row.implicitWidth)
             if ((row.checkable && row.checked) || row.iconName)
                 checks = true
             if (row.subMenu)
                 subs = true
         }
-        return any ? { w: w, checks: checks, subs: subs } : null
+        if (any) {
+            hasChecks = checks
+            hasSubmenus = subs
+            let w = 0
+            for (let i = 0; i < count; ++i) {
+                const row = itemAt(i)
+                if (row && row.visible)
+                    w = Math.max(w, row.implicitWidth)
+            }
+            widestRow = w
+        }
+        measuring = false
     }
-    onRowLayoutChanged: {
-        if (!rowLayout)
+    property bool measuring: false
+    // A row's width, check or visibility changed while open (PMenuItem
+    // calls this): a wider row widens the menu at once, the full pass
+    // (narrower rows, the columns) follows once for all of them.
+    function rowChanged(row) {
+        if (!opened || measuring)
             return
-        widestRow = rowLayout.w
-        hasChecks = rowLayout.checks
-        hasSubmenus = rowLayout.subs
+        if (row && row.visible && row.implicitWidth > widestRow)
+            widestRow = row.implicitWidth
+        Qt.callLater(measureRows)
     }
+    onOpenedChanged: if (opened) measureRows()
     property real widestRow: 0
     property bool hasChecks: false
     property bool hasSubmenus: false
