@@ -29,6 +29,6 @@ A1EDIT_HOME="$W/home" HOME="$W/home" XDG_STATE_HOME="$W/home/state" XDG_CONFIG_H
     QT_QPA_PLATFORM="${PLATFORM:-offscreen}" QT_FORCE_STDERR_LOGGING=1 A1EDIT_PERF=1 \
     A1EDIT_SCRIPT="$ROOT/tests/perf/edit-core.json" "$APP" "$W/big.a1edit" >"$W/out.txt" 2>"$W/err.txt"
 rc=$?
-grep -oE "= (SETUP|KEYS|BENCH|IDLE5s|SAVEBG|SAVESYNC) .*" "$W/out.txt" | cut -c3-
+grep -oE "(^|= )(SETUP|KEYS|BENCH|IDLE5s|SAVEBG|SAVESYNC) .*" "$W/out.txt" | sed "s/^= //"
 grep -E "script: (error|FAILED)" "$W/out.txt"
 echo "rc=$rc (full output in $W/out.txt, $W/err.txt)"

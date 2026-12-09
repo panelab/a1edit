@@ -1166,15 +1166,26 @@ Item {
             const a = same ? memo.output : sortItems(fixed)
             if (!same)
                 sortMemo[memoKey] = { sortKey: sortKey, ascending: sortAscending, input: fixed, output: a }
+            // Each of the few moving items finds its place by a binary
+            // search (a merge compared it with every item before it).
             const b = sortItems(moving)
             keyed = []
-            let i = 0, j = 0
-            while (i < a.length && j < b.length)
-                keyed.push(compareKeys(b[j].key, a[i].key, b[j].item, a[i].item) <= 0 ? b[j++] : a[i++])
+            let i = 0
+            for (const p of b) {
+                let lo = i, hi = a.length
+                while (lo < hi) {
+                    const mid = (lo + hi) >> 1
+                    if (compareKeys(p.key, a[mid].key, p.item, a[mid].item) <= 0)
+                        hi = mid
+                    else
+                        lo = mid + 1
+                }
+                while (i < lo)
+                    keyed.push(a[i++])
+                keyed.push(p)
+            }
             while (i < a.length)
                 keyed.push(a[i++])
-            while (j < b.length)
-                keyed.push(b[j++])
         }
         sortingOffsets = null
         return keyed.map(p => p.item)
