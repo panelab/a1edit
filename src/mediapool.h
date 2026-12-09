@@ -260,6 +260,11 @@ public:
     // `later`: the files it re-probes (interpreted ones) and the PSD layer
     // stills it makes again go to workers (Project::openLater).
     void setOrganization(const QJsonObject &json, bool later = false);
+    // Between these, `revision` still counts every change but says
+    // revisionChanged once, at the end: opening a project (clear, load,
+    // organization) rebuilt every view of the pool three times.
+    void beginBatch() { ++m_batch; }
+    void endBatch();
     // Rewrites keys after files move (Link Media, Project Manager).
     static QJsonObject remapOrganization(const QJsonObject &json, const QHash<QString, QString> &paths);
     // Growing files (Preferences > Media): files still being written are
@@ -322,6 +327,8 @@ private:
     QHash<QString, int> m_binOf;
     QHash<QString, int> m_labelOf;
     int m_revision = 0;
+    int m_batch = 0;            // beginBatch() depth
+    bool m_bumpPending = false; // a bump() inside the batch, not said yet
     struct Subclip { int id; QString name; QString path; qint64 inUs; qint64 outUs; };
     QVector<Subclip> m_subclips;
     QSet<QString> m_forcedOffline;
