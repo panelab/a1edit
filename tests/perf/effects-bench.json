@@ -33,6 +33,117 @@
   "eval": "(() => { const B = Ui.transitionClipboard; for (let i = 0; i < 6; ++i) { timeline.selectIds([B.other]); const t = Date.now(); timeline.selectIds([B.id]); B.selectRuns.push(Date.now() - t) } const r = B.selectRuns.slice().sort((a, b) => a - b); console.log('BENCH select heavy clip (sync) median ' + r[r.length >> 1] + ' ms, min ' + r[0] + ', max ' + r[r.length - 1]); return true })()"
  },
  {
+  "eval": "timeline.selectIds([Ui.transitionClipboard.other]); true"
+ },
+ {
+  "wait": 150
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; B.frames = B.frames || []; let t0 = 0; const once = () => { win.frameSwapped.disconnect(once); B.frames.push(Date.now() - t0) }; t0 = Date.now(); timeline.selectIds([B.id]); win.frameSwapped.connect(once); win.requestUpdate(); return true })()"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "timeline.selectIds([Ui.transitionClipboard.other]); true"
+ },
+ {
+  "wait": 150
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; B.frames = B.frames || []; let t0 = 0; const once = () => { win.frameSwapped.disconnect(once); B.frames.push(Date.now() - t0) }; t0 = Date.now(); timeline.selectIds([B.id]); win.frameSwapped.connect(once); win.requestUpdate(); return true })()"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "timeline.selectIds([Ui.transitionClipboard.other]); true"
+ },
+ {
+  "wait": 150
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; B.frames = B.frames || []; let t0 = 0; const once = () => { win.frameSwapped.disconnect(once); B.frames.push(Date.now() - t0) }; t0 = Date.now(); timeline.selectIds([B.id]); win.frameSwapped.connect(once); win.requestUpdate(); return true })()"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "timeline.selectIds([Ui.transitionClipboard.other]); true"
+ },
+ {
+  "wait": 150
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; B.frames = B.frames || []; let t0 = 0; const once = () => { win.frameSwapped.disconnect(once); B.frames.push(Date.now() - t0) }; t0 = Date.now(); timeline.selectIds([B.id]); win.frameSwapped.connect(once); win.requestUpdate(); return true })()"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "timeline.selectIds([Ui.transitionClipboard.other]); true"
+ },
+ {
+  "wait": 150
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; B.frames = B.frames || []; let t0 = 0; const once = () => { win.frameSwapped.disconnect(once); B.frames.push(Date.now() - t0) }; t0 = Date.now(); timeline.selectIds([B.id]); win.frameSwapped.connect(once); win.requestUpdate(); return true })()"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "timeline.selectIds([Ui.transitionClipboard.other]); true"
+ },
+ {
+  "wait": 150
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; B.frames = B.frames || []; let t0 = 0; const once = () => { win.frameSwapped.disconnect(once); B.frames.push(Date.now() - t0) }; t0 = Date.now(); timeline.selectIds([B.id]); win.frameSwapped.connect(once); win.requestUpdate(); return true })()"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "(() => { const r = (Ui.transitionClipboard.frames || []).slice().sort((a, b) => a - b); console.log('BENCH select heavy clip to first frame median ' + r[r.length >> 1] + ' ms, min ' + r[0] + ', max ' + r[r.length - 1] + ' (' + r.length + ' frames)'); return true })()"
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; B.idle = []; return true })()"
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; let t0 = 0; const once = () => { win.frameSwapped.disconnect(once); B.idle.push(Date.now() - t0) }; t0 = Date.now(); Ui.showPanel('effectControls'); win.frameSwapped.connect(once); win.contentItem.opacity = win.contentItem.opacity === 1 ? 0.999 : 1; return true })()"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; let t0 = 0; const once = () => { win.frameSwapped.disconnect(once); B.idle.push(Date.now() - t0) }; t0 = Date.now(); Ui.showPanel('effectControls'); win.frameSwapped.connect(once); win.contentItem.opacity = win.contentItem.opacity === 1 ? 0.999 : 1; return true })()"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; let t0 = 0; const once = () => { win.frameSwapped.disconnect(once); B.idle.push(Date.now() - t0) }; t0 = Date.now(); Ui.showPanel('effectControls'); win.frameSwapped.connect(once); win.contentItem.opacity = win.contentItem.opacity === 1 ? 0.999 : 1; return true })()"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; let t0 = 0; const once = () => { win.frameSwapped.disconnect(once); B.idle.push(Date.now() - t0) }; t0 = Date.now(); Ui.showPanel('effectControls'); win.frameSwapped.connect(once); win.contentItem.opacity = win.contentItem.opacity === 1 ? 0.999 : 1; return true })()"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; let t0 = 0; const once = () => { win.frameSwapped.disconnect(once); B.idle.push(Date.now() - t0) }; t0 = Date.now(); Ui.showPanel('effectControls'); win.frameSwapped.connect(once); win.contentItem.opacity = win.contentItem.opacity === 1 ? 0.999 : 1; return true })()"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "eval": "(() => { const r = Ui.transitionClipboard.idle.slice().sort((a, b) => a - b); win.contentItem.opacity = 1; console.log('BENCH a frame with nothing new (for scale) median ' + r[r.length >> 1] + ' ms'); return true })()"
+ },
+ {
   "wait": 300
  },
  {
