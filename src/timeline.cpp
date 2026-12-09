@@ -8538,29 +8538,16 @@ QString Timeline::propertiesKey(const QVariantList &ids, qint64 frame) const
         }
     {
         const QVariant &id = ids.first();
-        QVariantMap map = clip(id.toInt(), frame);
-        QVariantList effects;
-        for (const QVariant &value : map.take("effects").toList()) {
-            const QVariantMap e = value.toMap();
-            QVariantMap entry{{"type", e.value("type")}, {"name", e.value("name")}, {"index", e.value("index")},
-                              {"enabled", e.value("enabled")}, {"intrinsic", e.value("intrinsic")}};
-            // The Effects tab's cards show applied effects' values: those
-            // (numbers only, at `frame`) count too.
-            // Intrinsic ones (Opacity) count only for their masks, which
-            // the Masks cards show.
-            const bool intrinsic = e.value("intrinsic").toBool();
-            QVariantList values;
-            for (const QVariant &param : e.value("params").toList()) {
-                const QVariantMap p = param.toMap();
-                if (!intrinsic || p.value("key").toString().startsWith(QLatin1String("mask")))
-                    values << p.value("value") << p.value("animated");
-            }
-            if (!values.isEmpty())
-                entry.insert("values", values);
-            effects.append(entry);
+        // The first clip as Effect Controls reads it: its own values and
+        // every effect's, each effect's texts kept between edits
+        // (clipPartTexts), so an edit to one of 17 effects doesn't build
+        // and write the whole clip again. More than the cards show (the
+        // intrinsic effects' values too, which the shared groups above
+        // carry anyway), never less.
+        for (const QString &text : clipPartTexts(id.toInt(), frame)) {
+            bytes.append(reinterpret_cast<const char *>(text.constData()), text.size() * qsizetype(sizeof(QChar)));
+            bytes += '\x1e';
         }
-        map.insert("effects", effects);
-        bytes += QJsonDocument(QJsonObject::fromVariantMap(map)).toJson(QJsonDocument::Compact);
         // Each effect's strings too (a graphic's Align, Font, Bold/Italic,
         // colours, layer name): a string edit left the key as it was, and
         // the panel didn't refetch.
