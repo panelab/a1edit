@@ -14,6 +14,8 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 W="${PERF_DIR:-$(mktemp -d)}"
 APP="${APP:-$ROOT/build-cmake/a1edit.app/Contents/MacOS/a1edit}"
 [ -x "$APP" ] || APP="$ROOT/build/a1edit"
+# A fresh profile each run: the panels a run left shown would stay shown.
+rm -rf "$W/home"
 mkdir -p "$W/home"
 export A1EDIT_HOME="$W/home" HOME="$W/home" XDG_STATE_HOME="$W/home/state" XDG_CONFIG_HOME="$W/home/config" \
     XDG_CACHE_HOME="$W/home/cache" XDG_DATA_HOME="$W/home/data"
