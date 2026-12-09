@@ -201,8 +201,12 @@ Item {
     // position at all, so scrolling never re-runs its bindings: they used
     // to cascade through every off-screen clip's thumbnails and waveform.
     // Held at the width once the view has passed the clip, so the clips in
-    // the cull margin left of the view don't re-run it on every pixel.
-    readonly property real visLeft: visible ? Math.min(width, Math.max(0, panel.viewLeft - x)) : 0
+    // the cull margin left of the view don't re-run it on every pixel. A
+    // clip clear of the 256 px steps holding the view's edges (edgeLeft,
+    // edgeRight) doesn't read the scroll either:
+    // only the few clips across an edge follow it pixel by pixel.
+    readonly property real visLeft: !visible ? 0 : x >= panel.edgeLeft + 256 ? 0 : x + width <= panel.edgeLeft ? width
+                                    : Math.min(width, Math.max(0, panel.viewLeft - x))
     // How far the transition boxes reach into this clip from each edge: the
     // name starts after the head one and stops before the tail one, as in
     // Premiere, instead of running under a "Cross Dissolve" label.
@@ -235,7 +239,8 @@ Item {
     // step otherwise works these out again for every clip of the sequence.
     readonly property real headCover: near && transIn > 0 ? Math.min(width, (hasPrev ? transIn - transInLead : transIn) * panel.ppf) : 0
     readonly property real tailCover: near && transOut > 0 ? Math.min(width, (hasNext ? transOutLead : transOut) * panel.ppf) : 0
-    readonly property real visRight: visible ? Math.max(visLeft, Math.min(width, panel.viewRight - x)) : 0
+    readonly property real visRight: !visible ? 0 : x + width <= panel.edgeRight ? width : x >= panel.edgeRight + 256 ? visLeft
+                                     : Math.max(visLeft, Math.min(width, panel.viewRight - x))
 
     Rectangle {
         id: body
