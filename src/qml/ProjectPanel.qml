@@ -1079,19 +1079,57 @@ Item {
     // the pool's whole item list made again), and KeyedListModel then
     // compared each fresh object deeply; now the media items stay the same
     // objects and compare by identity.
+    //
+    // Any change to the pool (a label, a rename, each probe of an import)
+    // described every item again; an item whose description came out the
+    // same keeps its previous object, so the sort cache and KeyedListModel
+    // still see it unchanged (relabelling one item compared and re-sorted
+    // all 1,000).
+    readonly property var describedMemo: ({ map: new Map() })
+    function sameItem(a, b) {
+        const keys = Object.keys(a)
+        if (keys.length !== Object.keys(b).length)
+            return false
+        for (const k of keys)
+            if (a[k] !== b[k])
+                return false
+        return true
+    }
     function markHidden(list) {
-        for (const i of list)
+        const memo = describedMemo.map
+        for (let n = 0; n < list.length; ++n) {
+            const i = list[n]
             i.hidden = mediaPool.isHidden(i.path)
+            const was = memo.get(i.path)
+            if (was && sameItem(was, i))
+                list[n] = was
+            else
+                memo.set(i.path, i)
+        }
         return list
     }
-    readonly property var sequenceItems: { bin.poolRevision; return markHidden(timeline.sequences.map(describe)) }
-    readonly property var mediaItems: {
-        bin.poolRevision
-        return markHidden(mediaPool.items().map(describe).concat(mediaPool.subclips.map(describeSubclip)).concat(shortcuts.map(describeShortcut)))
-    }
-    readonly property var styleItems: { bin.poolRevision; return markHidden(timeline.textStyles.map(describeStyle)) }
+    // One binding, so a pool change (which also says organizationChanged,
+    // and changes the shortcuts) runs it once: as three, each dependency
+    // re-ran it and everything after it (a relabel built the rows 7 times).
+    // The media part is made again only when the pool or the shortcuts
+    // changed; an edit that changes a sequence's length makes only its part.
+    readonly property var itemParts: ({ pool: -1, shortcuts: -1, media: [] })
     readonly property var allItems: {
-        const all = sequenceItems.concat(mediaItems).concat(styleItems)
+        const pool = bin.poolRevision, shortcutsSeen = shortcutRevision
+        const sequences = timeline.sequences, styles = timeline.textStyles
+        const parts = itemParts
+        if (parts.pool !== pool || parts.shortcuts !== shortcutsSeen) {
+            const list = mediaPool.items().map(describe).concat(mediaPool.subclipList().map(describeSubclip))
+                         .concat((mediaPool.viewState("projectShortcuts") || []).map(describeShortcut))
+            // Items removed from the pool leave their entries: dropped now
+            // and then, not kept for the whole session.
+            if (describedMemo.map.size > 2 * list.length + 200)
+                describedMemo.map = new Map()
+            parts.media = markHidden(list)
+            parts.pool = pool
+            parts.shortcuts = shortcutsSeen
+        }
+        const all = markHidden(sequences.map(describe)).concat(parts.media).concat(markHidden(styles.map(describeStyle)))
         return viewHidden ? all : all.filter(i => !i.hidden)
     }
     function hideSelected(hidden) {
@@ -1109,7 +1147,7 @@ Item {
                  inUs: sub.inUs, outUs: sub.outUs, fps: media.fps || 0, videoInfo: media.videoInfo || "",
                  audioInfo: media.audioInfo || "", bin: mediaPool.binOf(sub.key), label: mediaPool.labelOf(sub.key) }
     }
-    readonly property var allBins: { bin.poolRevision; return mediaPool.bins.map(describeBin) }
+    readonly property var allBins: { bin.poolRevision; return mediaPool.binList().map(describeBin) }
     // How many items and bins each bin holds, counted once per change (each
     // bin tile filtered every item for its own count).
     readonly property var binCounts: {
@@ -1997,10 +2035,13 @@ Item {
             // then is the tile's content made. A big bin built every tile
             // (an image, drop areas, handlers and dozens of bindings each)
             // and asked for every thumbnail, though a screenful shows.
-            readonly property bool near: freeform
+            // A removed row's index turns -1 before its tile goes, which
+            // placed it just above the top, "near": a search from 1,000
+            // items to 100 filled in 900 tiles only to delete them.
+            readonly property bool near: index >= 0 && (freeform
                 ? (x + width >= canvas.viewLeft - 400 && x <= canvas.viewLeft + canvas.width + 600
                    && y + height >= canvas.viewTop - 400 && y <= canvas.viewTop + canvas.height + 600)
-                : (y + height >= bin.tilesTop - 400 && y <= bin.tilesTop + list.height + 600)
+                : (y + height >= bin.tilesTop - 400 && y <= bin.tilesTop + list.height + 600))
             Loader {
                 anchors.fill: parent
                 active: cell.near
@@ -2250,7 +2291,7 @@ Item {
             height: bin.rowHeight
             // Rows are made only near the view (in 200 px steps), as the
             // tiles: each one is a Repeater of cells over every column.
-            readonly property bool near: y + height >= bin.tilesTop - 400 && y <= bin.tilesTop + list.height + 600
+            readonly property bool near: index >= 0 && y + height >= bin.tilesTop - 400 && y <= bin.tilesTop + list.height + 600 // -1: being removed (see TileCell)
             Loader {
                 anchors.fill: parent
                 active: line.near
