@@ -6,6 +6,87 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Icons
+
+- Every icon is redrawn in one style, closer to Premiere's: one stroke
+  weight for all outline icons, the same rounded corners and 18-unit live
+  area, and solid shapes for the tools and transport buttons (Snap is a
+  solid magnet, the Pen a solid nib, Linked Selection a chain link).
+- Rounded corners stay crisp at small sizes: a straight edge after a
+  rounded corner no longer leans by a fraction of a pixel. Fills use the
+  even-odd rule, so holes in a shape show through.
+
+### AI selection and background removal
+
+- The Object Mask tool shows the object under the pointer in red before
+  you click, and a click masks that object (the clip's Opacity mask,
+  ready for Mask Path tracking, one undo step). A bar over the picture
+  adds Add and Subtract brushes (or hold Shift and Alt) that paint more
+  of the object in or take some away, each stroke one undo step; Esc
+  clears the selection, then puts the tool down. The tool's clicks no
+  longer fall through to the mask path's vertex handles, and Alt-clicks
+  no longer edit a vertex.
+- With the optional MobileSAM model, the tool knows what objects are:
+  a click on a shirt picks the person, on one cat the cat and not the
+  sofa. Without it, the color graph cut picks as before (the bar offers
+  the 44 MB download).
+- Drag a box round an object with the Object Mask tool to mask what is
+  inside it (a box picks a whole group or a thin object a click can
+  miss); Add and Subtract strokes refine it as after a click.
+- AI Shape tracking: the Object Mask bar's Track Backward, Both and
+  Forward buttons (and AI Shape in Mask Path's tracking menu, for any
+  mask) find the object again on every frame and key the mask's outline
+  there, not just a box moved along: a person turning, a car coming
+  closer, a hand opening keep a tight mask. Each frame's outline has the
+  same 128 points, so shapes blend between keys, and a light pass over
+  neighbouring frames calms the edge flicker. It stops where the object
+  is lost and says so, Stop keeps what is tracked, and the whole run is
+  one undo step. Polygon masks can now change shape over time (a shape
+  key per frame); editing a vertex on a tracked frame changes that
+  frame's shape.
+- Measured: AI Shape tracking runs at about 0.4 s a frame (14 cores,
+  all on a worker). On a 900-frame track (1.7 MB of shape keys) a
+  frame's mask reads in 0.05 ms, the first read after an edit in 0.3 ms,
+  and a vertex edit takes 2.4 ms.
+- Remove Background has four AI methods: Any Subject (BiRefNet-lite:
+  products, pets, cars, people, fine hair), Person (Video) (Robust Video
+  Matting, steady from frame to frame), Person (Fast) (MODNet, light
+  enough for older computers) and Clicked Object (MobileSAM, followed
+  from the frame clicked through the clip). Like the other methods they
+  analyze in the background, keep each frame's cut on disk, take the
+  matte controls and bake to ProRes 4444; on stills too.
+- AI Models in Preferences > Media Analysis lists the models with their
+  size and license and downloads or removes them; ONNX Runtime comes
+  with the first one. Downloads are checked against their SHA-256, and
+  the models run on this computer. Nothing is linked at build time: the
+  runtime is loaded when first needed (or from $A1EDIT_ONNXRUNTIME).
+- Measured on a 14-core Linux machine: MobileSAM prepares a frame in
+  0.5 s, then follows the pointer at 25 to 38 ms a step off the
+  interface thread (0.1 ms on it); a stroke's mask lands in 7 to 11 ms
+  of interface time. Remove Background on a 500 x 393 still: MODNet
+  0.12 s, Person (Video) 0.2 s, Clicked Object 0.6 s, BiRefNet 11 s.
+  BiRefNet peaks at 6.2 GB while it works and gives it back after (runs
+  are one at a time); MobileSAM stays under 0.5 GB. Idle sessions are
+  let go after two minutes.
+
+### Fixes and speed
+
+- SRT streaming works on Windows (it fed ffmpeg through Unix pipes only);
+  saving over an export preset works there too (the old file was still
+  open), and word lists are written with plain line endings everywhere.
+- Rendered files go beside a saved project again, and Replace With
+  Clip's toast shows (a helper named `project` hid the project). The
+  voice-over Stop square pulses while it records, as it was meant to.
+- Track Point no longer freezes the interface on the click: the frame
+  decodes on the tracker's thread (60 to 267 ms on 1080p long-GOP media,
+  now 0.09 ms). OpenFX plug-ins are scanned in the background instead of
+  before the first frame.
+- Reverse streams through a scratch file: an hour-long clip took about
+  4 GB of memory, now a few megabytes.
+- The Cross Dissolve preview mixes the same on every CPU; binding loops in
+  the Color panel and Replace Fonts are gone (the font list is no longer
+  built at startup), and the Linux build has no warnings left.
+
 ### Interface
 
 - GIFs (KLIPY) is a docked panel now, beside Stock Images and Stock

@@ -1,0 +1,9 @@
+[
+ { "eval": "preferencesLoader.item.openNamed('Media Analysis & Transcription')" },
+ { "wait": 600 },
+ { "eval": "Ui.transitionClipboard = { find: (name) => { let hit = null; (function f(o) { if (!o || hit) return; if (o.objectName === name) hit = o; for (const c of Array.from(o.children || [])) f(c) })(preferencesLoader.item.contentItem); return hit } }" },
+ { "check": "['sam', 'birefnet', 'rvm', 'modnet'].every(id => Ui.transitionClipboard.find('aiModel_' + id) !== null)", "note": "AI Models lists each model under Media Analysis" },
+ { "check": "['sam', 'birefnet', 'rvm', 'modnet'].every(id => { const b = Ui.transitionClipboard.find('aiModelButton_' + id); return b && b.text === (aiModels.isInstalled(id) ? qsTr('Remove') : qsTr('Download')) })", "note": "each with Download, or Remove once it is there" },
+ { "check": "Ui.transitionClipboard.find('aiRuntimeStatus').text === aiModels.runtimeStatus && aiModels.runtimeStatus !== ''", "note": "and what runs them" },
+ { "eval": "preferencesLoader.item.visible = false" }
+]

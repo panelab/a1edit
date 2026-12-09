@@ -1,5 +1,7 @@
 #include "effects.h"
 
+#include "maskshape.h"
+
 #include "bgremove.h"
 #include "generators.h"
 #include "fx_modern.h"
@@ -17,6 +19,7 @@
 #include "ofxhost.h"
 
 #include <QCoreApplication>
+#include <tuple>
 #include <QHash>
 #include <QMutex>
 #include <atomic>
@@ -658,10 +661,10 @@ static QVector<EffectDef> &mutableCatalog()
                 all.append(def);
                 addAudioRouting(all.last());
             }
-        // OpenFX video plug-ins (ofxhost.h).
-        for (const EffectDef &def : ofx::scan(ofx::folders()))
-            if (all.size() < all.capacity())
-                all.append(def);
+        // OpenFX video plug-ins (ofxhost.h) join later, through addPlugins():
+        // the scan loads every binary (seconds with a large pack), on a
+        // worker in the app (Timeline::scanVideoPluginsLater) and up front
+        // on the command line (cli.cpp).
         return all;
     }();
     return list;
@@ -2982,6 +2985,176 @@ bool isLayer(const QString &type)
 QString maskKey(int slot, QLatin1StringView suffix)
 {
     return slot <= 1 ? QLatin1String("mask") + suffix : QLatin1String("mask") + QString::number(slot) + suffix;
+}
+
+QString formatShapeKeys(const QVector<QPair<double, QString>> &keys)
+{
+    QStringList parts;
+    for (const auto &[time, points] : keys)
+        parts << QString::number(time, 'g', 10) + '=' + points;
+    return parts.join('|');
+}
+
+QVector<QPair<double, QString>> parseShapeKeys(const QString &text)
+{
+    QVector<QPair<double, QString>> keys;
+    for (const QStringView part : QStringView(text).split(u'|', Qt::SkipEmptyParts)) {
+        const qsizetype at = part.indexOf(u'=');
+        bool ok = false;
+        const double time = at > 0 ? part.left(at).toDouble(&ok) : 0;
+        if (ok)
+            keys.append({time, part.mid(at + 1).toString()});
+    }
+    std::sort(keys.begin(), keys.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    return keys;
+}
+
+namespace {
+
+// A shape-key text indexed: each key's time and where its points sit, so a
+// read parses only the two keys around it (a tracked clip has a key on
+// every frame, megabytes of text).
+struct ShapeIndex {
+    QString text;
+    QVector<double> times;
+    QVector<QPair<qsizetype, qsizetype>> spans; // offset, length of the points
+    // The keys parsed so far (a few: the frames being drawn).
+    struct Parsed { int key; QVector<QPointF> points, handles; };
+    QList<Parsed> parsed;
+};
+
+ShapeIndex indexShapes(const QString &text)
+{
+    ShapeIndex index;
+    index.text = text;
+    const QStringView all(text);
+    QVector<std::tuple<double, qsizetype, qsizetype>> keys;
+    qsizetype from = 0;
+    while (from < all.size()) {
+        qsizetype end = all.indexOf(u'|', from);
+        if (end < 0)
+            end = all.size();
+        const QStringView part = all.mid(from, end - from);
+        const qsizetype at = part.indexOf(u'=');
+        bool ok = false;
+        const double t = at > 0 ? part.left(at).toDouble(&ok) : 0;
+        if (ok)
+            keys.append({t, from + at + 1, part.size() - at - 1});
+        from = end + 1;
+    }
+    std::stable_sort(keys.begin(), keys.end(), [](const auto &a, const auto &b) { return std::get<0>(a) < std::get<0>(b); });
+    for (const auto &[t, offset, length] : keys) {
+        index.times.append(t);
+        index.spans.append({offset, length});
+    }
+    return index;
+}
+
+const ShapeIndex::Parsed &shapeKey(ShapeIndex &index, int key)
+{
+    for (const ShapeIndex::Parsed &p : index.parsed)
+        if (p.key == key)
+            return p;
+    const QString pts = index.text.mid(index.spans[key].first, index.spans[key].second);
+    index.parsed.prepend({key, maskshape::parsePoints(pts), maskshape::parseHandles(pts)});
+    if (index.parsed.size() > 6)
+        index.parsed.removeLast();
+    return index.parsed.front();
+}
+
+}
+
+void maskShapeAt(const Effect &effect, int slot, double time, QVector<QPointF> *points, QVector<QPointF> *handles)
+{
+    const QString keysText = effect.strings.value(maskKey(slot, QLatin1String("Shapes"))).toString();
+    if (!keysText.isEmpty()) {
+        // Indexed once per text (a mask is read on every frame drawn); the
+        // last few kept per thread, found by the text: the same shared
+        // string by its data pointer, else compared.
+        thread_local QList<ShapeIndex> recent;
+        auto hit = std::find_if(recent.begin(), recent.end(), [&](const ShapeIndex &p) {
+            return p.text.size() == keysText.size() && (p.text.constData() == keysText.constData() || p.text == keysText);
+        });
+        if (hit == recent.end()) {
+            recent.prepend(indexShapes(keysText));
+            if (recent.size() > 8)
+                recent.removeLast();
+            hit = recent.begin();
+        }
+        ShapeIndex &index = *hit;
+        if (!index.times.isEmpty()) {
+            // The key at or before `time` (the first before the first).
+            const auto after = std::upper_bound(index.times.cbegin(), index.times.cend(), time);
+            const int b = int(after - index.times.cbegin());
+            const int a = std::max(0, b - 1);
+            const ShapeIndex::Parsed &first = shapeKey(index, a);
+            if (b > 0 && b < index.times.size() && index.times[b] > index.times[a]) {
+                // Copied: parsing the second may push the first out.
+                const QVector<QPointF> ap = first.points, ah = first.handles;
+                const ShapeIndex::Parsed &second = shapeKey(index, b);
+                if (second.points.size() == ap.size() && second.handles.size() == ah.size()) {
+                    const double f = (time - index.times[a]) / (index.times[b] - index.times[a]);
+                    points->resize(ap.size());
+                    for (int i = 0; i < ap.size(); ++i)
+                        (*points)[i] = ap[i] + (second.points[i] - ap[i]) * f;
+                    if (handles) {
+                        handles->resize(ah.size());
+                        for (int i = 0; i < ah.size(); ++i)
+                            (*handles)[i] = ah[i] + (second.handles[i] - ah[i]) * f;
+                    }
+                    return;
+                }
+                *points = ap;
+                if (handles)
+                    *handles = ah;
+                return;
+            }
+            *points = first.points;
+            if (handles)
+                *handles = first.handles;
+            return;
+        }
+    }
+    // No keys: the one shape, parsed once per text.
+    struct Plain { QString text; QVector<QPointF> points, handles; };
+    thread_local QList<Plain> plain;
+    const QString text = effect.strings.value(maskKey(slot, QLatin1String("Points"))).toString();
+    auto hit = std::find_if(plain.begin(), plain.end(), [&](const Plain &p) {
+        return p.text.size() == text.size() && (p.text.constData() == text.constData() || p.text == text);
+    });
+    if (hit == plain.end()) {
+        plain.prepend({text, maskshape::parsePoints(text), maskshape::parseHandles(text)});
+        if (plain.size() > 16)
+            plain.removeLast();
+        hit = plain.begin();
+    }
+    *points = hit->points;
+    if (handles)
+        *handles = hit->handles;
+}
+
+void setMaskShape(Effect &effect, int slot, double time, const QString &points)
+{
+    effect.strings[maskKey(slot, QLatin1String("Points"))] = points;
+    const QString key = maskKey(slot, QLatin1String("Shapes"));
+    const QString text = effect.strings.value(key).toString();
+    if (text.isEmpty())
+        return;
+    // The key at `time` replaced in place (or a new one put in order):
+    // the rest of the text, megabytes on a tracked clip, is copied as is.
+    const ShapeIndex index = indexShapes(text);
+    const auto at = std::lower_bound(index.times.cbegin(), index.times.cend(), time - 1e-6);
+    const int i = int(at - index.times.cbegin());
+    QString out;
+    if (i < index.times.size() && std::abs(index.times[i] - time) < 1e-6) {
+        out = text.left(index.spans[i].first) + points + QStringView(text).mid(index.spans[i].first + index.spans[i].second);
+    } else {
+        QVector<QPair<double, QString>> keys = parseShapeKeys(text);
+        keys.append({time, points});
+        std::sort(keys.begin(), keys.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+        out = formatShapeKeys(keys);
+    }
+    effect.strings[key] = out;
 }
 
 bool hasMask(const Effect &effect, double time)

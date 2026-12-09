@@ -7,6 +7,8 @@
 #include "interchange.h"
 
 #include "compositor.h"
+#include "effects.h"
+#include "ofxhost.h"
 #include "exporter.h"
 #include "mediainfo.h"
 #include "project.h"
@@ -157,6 +159,9 @@ int run(int argc, char *argv[])
     Output out;
     out.json = args.removeAll("--json") > 0;
     const QString command = args.takeFirst();
+    // The OpenFX effects, before anything renders (the app scans them in
+    // the background instead).
+    effects::addPlugins(ofx::scan(ofx::folders()));
 
     // The agent commands: every registry command by name, and the MCP server.
     if (command == "mcp")

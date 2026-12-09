@@ -1,5 +1,7 @@
 #include "bgremove.h"
 
+#include "aimodels.h"
+#include "aiseg.h"
 #include "compositor.h"
 #include "mediainfo.h"
 #include "parallel.h"
@@ -25,6 +27,7 @@
 #include <QThread>
 
 #include <atomic>
+#include <limits>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -83,6 +86,7 @@ struct State {
     QCache<QString, QImage> guides{24};
     QCache<QString, QImage> finished{12};
     QHash<QString, QColor> backdrops;
+    QSet<QString> failed;
 };
 State &state()
 {
@@ -132,7 +136,7 @@ void queue(const Request &request)
     auto stop = std::make_shared<std::atomic<bool>>(false);
     {
         QMutexLocker lock(&state().mutex);
-        if (state().quitting || state().running.contains(signature))
+        if (state().quitting || state().running.contains(signature) || state().failed.contains(signature))
             return;
         state().running.insert(signature, 0);
         state().stops.insert(signature, stop);
@@ -156,7 +160,7 @@ void queue(const Request &request)
                 gate.release();
         });
         int step = 0;
-        analyze(request, [signature, stop, &step](double value) {
+        const bool ok = analyze(request, [signature, stop, &step](double value) {
             {
                 QMutexLocker lock(&state().mutex);
                 state().running[signature] = value;
@@ -170,6 +174,10 @@ void queue(const Request &request)
             QMutexLocker lock(&state().mutex);
             state().running.remove(signature);
             state().stops.remove(signature);
+            // Failed on its own (a model that won't run, media that won't
+            // decode): not queued again on every redraw, until flushed.
+            if (!ok && !stop->load())
+                state().failed.insert(signature);
         }
         notify(true);
     });
@@ -237,7 +245,9 @@ QVector<EffectDef> effectDefs()
     // not animatable, since they decide the cut for the whole clip; the
     // matte controls and the background are.
     d.append({"bgRemove", tr("Remove Background"), "Video Effects/Keying", true, false,
-              {{"method", tr("Method"), 0, 0, 1, 1, 0, "", {tr("Subject (click)"), tr("Clean Plate")}, false},
+              {{"method", tr("Method"), 0, 0, 5, 1, 0, "",
+                {tr("Subject (click)"), tr("Clean Plate"), tr("AI: Any Subject"), tr("AI: Person (Video)"), tr("AI: Person (Fast)"),
+                 tr("AI: Clicked Object")}, false},
                {"threshold", tr("Plate Threshold"), 12, 0, 100, 0.5, 1, " %", {}, false},
                {"plateSoftness", tr("Plate Softness"), 8, 0, 100, 0.5, 1, " %", {}, false},
                {"refine", tr("Edge Refine"), 50, 0, 100, 1, 0, " %"},
@@ -261,6 +271,27 @@ QVector<EffectDef> effectDefs()
 
 bool handles(const QString &type) { return type == "bgRemove"; }
 
+QString modelFor(int method)
+{
+    switch (method) {
+    case AnySubject: return QStringLiteral("birefnet");
+    case PersonVideo: return QStringLiteral("rvm");
+    case PersonFast: return QStringLiteral("modnet");
+    case ClickedObject: return QStringLiteral("sam");
+    default: return {};
+    }
+}
+
+bool ready(const Request &r)
+{
+    if ((r.method == Strokes || r.method == ClickedObject) && r.keys.isEmpty())
+        return false;
+    if (r.method == CleanPlate && r.plateTime < 0)
+        return false;
+    const QString model = modelFor(r.method);
+    return model.isEmpty() || (aimodels::installed(model) && onnx::available());
+}
+
 int inputTrack(const Effect &effect, double time)
 {
     if (effect.type != "bgRemove" || int(effect.param("background", time)) != VideoTrack || int(effect.param("view", time)) != 0)
@@ -273,9 +304,9 @@ QString Request::signature() const
     // What the cuts depend on. The range is left out: a longer clip reuses
     // the frames already cut.
     QByteArray text = "matte1|" + path.toUtf8() + '|' + stamp + '|' + QByteArray::number(method);
-    if (method == 0)
+    if (method == Strokes || method == ClickedObject)
         text += '|' + matte::strokesToJson(keys).toUtf8();
-    else
+    else if (method == CleanPlate)
         text += '|' + QByteArray::number(plateTime) + '|' + QByteArray::number(threshold) + '|' + QByteArray::number(softness);
     return QString::fromLatin1(QCryptographicHash::hash(text, QCryptographicHash::Sha1).toHex().left(20));
 }
@@ -305,6 +336,133 @@ Request request(const Effect &effect, const Clip &clip, double fps)
     r.softness = effect.param("plateSoftness", 0) / 100;
     return r;
 }
+
+namespace {
+
+QVector<aiseg::Point> promptOf(const QVector<matte::Stroke> &strokes)
+{
+    QVector<aiseg::Point> points;
+    for (const matte::Stroke &s : strokes) {
+        const int n = int(s.points.size()), take = std::min(n, 6);
+        for (int i = 0; i < take; ++i)
+            points.append(aiseg::Point{s.points[take == 1 ? 0 : int(std::lround(double(i) * (n - 1) / (take - 1)))], s.include});
+    }
+    return points;
+}
+
+// The AI methods' cuts from request.first to request.last (the pictures
+// already decoded): Any Subject and Person (Fast) one frame at a time
+// (frames already cut are kept, so a stopped analysis goes on where it
+// was); Person (Video) in order, carrying its memory; Clicked Object from
+// the frame clicked, each next frame prompted by the last one's box and
+// middle.
+bool analyzeWithModel(const Request &request, const std::function<QImage(qint64)> &picture, const std::function<bool(qint64)> &done,
+                      const std::function<void(qint64, const QImage &)> &save, const std::function<bool(double)> &report)
+{
+    const qint64 first = request.first, last = request.last;
+    const double total = double(last - first + 1);
+    auto step = [&](double count) { return report(0.35 + 0.65 * count / total); };
+    QString error;
+    auto failed = [&] {
+        qWarning("Remove Background: %s", qPrintable(error));
+        return false;
+    };
+    switch (request.method) {
+    case AnySubject:
+    case PersonFast:
+        for (qint64 n = first; n <= last; ++n) {
+            if (!done(n)) {
+                const QImage pic = picture(n);
+                const QImage cut = request.method == AnySubject ? aiseg::subject(pic, &error) : aiseg::portrait(pic, &error);
+                if (cut.isNull())
+                    return failed();
+                save(n, cut);
+            }
+            if (!step(double(n - first + 1)))
+                return false;
+        }
+        return true;
+    case PersonVideo: {
+        aiseg::VideoMatting video;
+        const QImage start = picture(first);
+        const double ratio = aiseg::videoDownsample(start.size());
+        // A few passes over the first frame let its memory settle, so the
+        // first frames come out as clean as the rest (a still gets these).
+        for (int i = 0; i < 3; ++i)
+            if (video.next(start, ratio, &error).isNull())
+                return failed();
+        for (qint64 n = first; n <= last; ++n) {
+            const QImage cut = video.next(n == first ? start : picture(n), ratio, &error);
+            if (cut.isNull())
+                return failed();
+            save(n, cut);
+            if (!step(double(n - first + 1)))
+                return false;
+        }
+        return true;
+    }
+    case ClickedObject: {
+        QMap<qint64, QVector<matte::Stroke>> byFrame;
+        for (const matte::KeyStrokes &key : request.keys) {
+            const qint64 n = request.still ? 0 : std::clamp<qint64>(std::llround(key.time), first, last);
+            byFrame[n] += key.strokes;
+        }
+        auto cutAt = [&](qint64 n, const aiseg::Prompt &prompt, aiseg::Selection *out) {
+            const QImage pic = picture(n);
+            const auto embedding = aiseg::embed(pic, &error);
+            if (!embedding)
+                return false;
+            *out = aiseg::select(*embedding, prompt, pic.size(), &error);
+            return !out->mask.isNull();
+        };
+        // The anchor: the first frame with an include stroke.
+        qint64 anchor = -1;
+        for (auto it = byFrame.cbegin(); it != byFrame.cend() && anchor < 0; ++it)
+            if (std::any_of(it.value().begin(), it.value().end(), [](const matte::Stroke &s) { return s.include; }))
+                anchor = it.key();
+        if (anchor < 0)
+            return true;
+        aiseg::Selection start;
+        if (!cutAt(anchor, aiseg::Prompt{promptOf(byFrame.value(anchor)), {}, {}}, &start))
+            return failed();
+        save(anchor, start.mask);
+        double count = 1;
+        for (int direction : {1, -1}) {
+            aiseg::Selection previous = start;
+            for (qint64 n = anchor + direction; n >= first && n <= last; n += direction) {
+                QPointF middle;
+                QRectF box;
+                aiseg::Prompt prompt;
+                if (aiseg::maskPrompt(previous.mask, &middle, &box)) {
+                    prompt.points = {aiseg::Point{middle, true}};
+                    prompt.box = box;
+                    prompt.previous = previous.lowRes;
+                }
+                prompt.points += promptOf(byFrame.value(n));
+                aiseg::Selection found;
+                if (!prompt.points.isEmpty() && cutAt(n, prompt, &found)) {
+                    save(n, found.mask);
+                    // Lost (nothing left): the last good one goes on prompting.
+                    if (found.area > 0)
+                        previous = found;
+                } else {
+                    QImage none(previous.mask.size(), QImage::Format_Grayscale8);
+                    none.fill(0);
+                    save(n, none);
+                }
+                if (!step(++count))
+                    return false;
+            }
+        }
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+}
+
 
 bool analyze(const Request &request, const std::function<bool(double)> &progress)
 {
@@ -349,7 +507,14 @@ bool analyze(const Request &request, const std::function<bool(double)> &progress
         state().cuts.remove(signature + ':' + QString::number(n));
     };
 
-    if (request.method == 1) {
+    if (!modelFor(request.method).isEmpty()) {
+        // The models see the guide pictures (twice the cut's size) and cut
+        // at that size, for the finer edges they find.
+        const auto guidePicture = [&](qint64 n) { return QImage(guideFile(folder, n)).convertToFormat(QImage::Format_RGB32); };
+        const auto done = [&](qint64 n) { return QFileInfo::exists(cutFile(folder, n)); };
+        if (!analyzeWithModel(request, guidePicture, done, save, report))
+            return false;
+    } else if (request.method == CleanPlate) {
         // Clean plate: each frame on its own against the plate.
         QImage plate;
         if (request.plateTime >= 0) {
@@ -481,6 +646,7 @@ void flush()
     state().guides.clear();
     state().finished.clear();
     state().backdrops.clear();
+    state().failed.clear();
 }
 
 namespace {
@@ -727,10 +893,8 @@ void add(QVector<layerfx::Pass> &passes, const Effect &e, const layerfx::Context
     if (!c.clip || c.clip->kind != "media" || c.clip->path.isEmpty())
         return;
     const Request r = request(e, *c.clip, c.fps);
-    if (r.method == 0 && r.keys.isEmpty())
-        return; // nothing picked yet: the clip shows as it is
-    if (r.method == 1 && r.plateTime < 0)
-        return;
+    if (!ready(r))
+        return; // nothing picked yet (or no model): the clip shows as it is
     const double t = c.time;
     QColor backdrop;
     const QImage matteImage = finishedMatte(r, e, t, std::llround(t), c.frame.height(), !c.background, &backdrop);
@@ -938,7 +1102,11 @@ int MatteTool::stroke(int id, qint64 frame, const QVariantList &points, bool inc
         }
         it->strokes.append(s);
         e.strings["strokes"] = matte::strokesToJson(keys);
-        e.params["method"] = Param{0, {}};
+        // Clicks pick for Clicked Object when it is the method (or, on a
+        // new effect, when its model is there), else for the graph cut.
+        const int method = added ? -1 : int(e.param("method", 0));
+        const bool model = aimodels::installed("sam") && onnx::available();
+        e.params["method"] = Param{double(method == ClickedObject || (added && model) ? ClickedObject : Strokes), {}};
     }); });
     return done ? effectIndex(id) : -1;
 }
@@ -1110,7 +1278,7 @@ bool MatteTool::bakeClip(int id)
     const Clip *clip = m_timeline->state().find(id);
     const Effect effect = clip->effects[index];
     const Request r = request(effect, *clip, m_timeline->state().fps());
-    if ((r.method == 0 && r.keys.isEmpty()) || (r.method == 1 && r.plateTime < 0))
+    if (!ready(r))
         return false;
     const double pixels = m_timeline->state().height;
     m_bakingFile = bakedFile(r, effect, pixels);
@@ -1157,7 +1325,7 @@ bool MatteTool::analyzeClip(int id)
         return false;
     const Clip *clip = m_timeline->state().find(id);
     const Request r = request(clip->effects[index], *clip, m_timeline->state().fps());
-    if ((r.method == 0 && r.keys.isEmpty()) || (r.method == 1 && r.plateTime < 0))
+    if (!ready(r))
         return false;
     queue(r);
     emit changed();

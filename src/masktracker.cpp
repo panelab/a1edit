@@ -107,6 +107,8 @@ double cost(const Gray &g, const Patch &patch, double cx, double cy, double scal
 
 int flagsOf(int method)
 {
+    if (method == kShape)
+        return 7;
     if (method >= kFlagged && (method & 7) != 0)
         return method & 7;
     return method >= LocationScaleRotation ? 7 : method == LocationScale ? 3 : 1;
@@ -120,7 +122,7 @@ int methodOf(int flags)
 
 bool validMethod(int method)
 {
-    return (method >= 0 && method <= 2) || (method > kFlagged && method <= (kFlagged | 7));
+    return (method >= 0 && method <= 2) || (method > kFlagged && method <= (kFlagged | 7)) || method == kShape;
 }
 
 QVector<Mask> track(const QImage &first, const Mask &start, const std::function<QImage(int)> &picture, int count, int method,

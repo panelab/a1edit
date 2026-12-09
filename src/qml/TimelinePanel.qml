@@ -1478,18 +1478,25 @@ Item {
                     }
                     // Past the sequence's end the lanes go darker, as in
                     // Premiere: one shade over the rows in each half.
-                    Repeater {
-                        model: [videoBack.inner, audioBack.inner]
-                        Rectangle {
-                            required property var modelData
-                            objectName: "pastEndShade"
-                            parent: modelData
-                            z: 5
-                            x: timeline.duration * tl.ppf
-                            width: Math.max(0, lanes.contentWidth - x)
-                            height: tl.lanesHeight
-                            color: Style.light ? "#14000000" : "#38000000"
-                        }
+                    // (Two rectangles, not a Repeater: a Repeater stacks its items as
+                    // siblings, and these live in different parents.)
+                    Rectangle {
+                        objectName: "pastEndShade"
+                        parent: videoBack.inner
+                        z: 5
+                        x: timeline.duration * tl.ppf
+                        width: Math.max(0, lanes.contentWidth - x)
+                        height: tl.lanesHeight
+                        color: Style.light ? "#14000000" : "#38000000"
+                    }
+                    Rectangle {
+                        objectName: "pastEndShade"
+                        parent: audioBack.inner
+                        z: 5
+                        x: timeline.duration * tl.ppf
+                        width: Math.max(0, lanes.contentWidth - x)
+                        height: tl.lanesHeight
+                        color: Style.light ? "#14000000" : "#38000000"
                     }
                     Divider { width: lanes.contentWidth; z: 12 }
                     // The snap indicator: a line down the lanes with arrowheads

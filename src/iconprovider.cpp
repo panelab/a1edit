@@ -178,14 +178,35 @@ QPainterPath IconProvider::parsePath(const QString &data)
 // antialiasing smears them into soft grey pairs. Straight segments snap to
 // the device pixel grid (whole pixels for fills, pixel centres for strokes
 // of odd width) and stroke widths round to whole pixels; curves keep their
-// antialiased shape.
+// antialiased shape. A curve that meets a straight segment (a rounded
+// corner) moves with it, its end and control points by the same amount, so
+// the straight edge after it stays straight instead of leaning by a
+// fraction of a pixel.
 static QPainterPath snapped(const QPainterPath &path, const QTransform &toPixels, double offset)
 {
     QPainterPath out = toPixels.map(path);
-    for (int i = 0; i < out.elementCount(); ++i) {
+    const int count = out.elementCount();
+    auto snap = [offset](double v) { return std::round(v - offset) + offset; };
+    auto isLine = [&](int i) { return i < count && out.elementAt(i).type == QPainterPath::LineToElement; };
+    QPointF moved; // how far the current point moved
+    for (int i = 0; i < count; ++i) {
         const QPainterPath::Element e = out.elementAt(i);
-        if (e.type == QPainterPath::MoveToElement || e.type == QPainterPath::LineToElement)
-            out.setElementPositionAt(i, std::round(e.x - offset) + offset, std::round(e.y - offset) + offset);
+        if (e.type == QPainterPath::MoveToElement || e.type == QPainterPath::LineToElement) {
+            const QPointF to(snap(e.x), snap(e.y));
+            moved = to - QPointF(e.x, e.y);
+            out.setElementPositionAt(i, to.x(), to.y());
+        } else if (e.type == QPainterPath::CurveToElement && i + 2 < count) {
+            const QPainterPath::Element c2 = out.elementAt(i + 1), end = out.elementAt(i + 2);
+            const bool startOnLine = i > 0 && out.elementAt(i - 1).type == QPainterPath::LineToElement;
+            QPointF endMoved;
+            if (startOnLine || isLine(i + 3))
+                endMoved = QPointF(snap(end.x), snap(end.y)) - QPointF(end.x, end.y);
+            out.setElementPositionAt(i, e.x + moved.x(), e.y + moved.y());
+            out.setElementPositionAt(i + 1, c2.x + endMoved.x(), c2.y + endMoved.y());
+            out.setElementPositionAt(i + 2, end.x + endMoved.x(), end.y + endMoved.y());
+            moved = endMoved;
+            i += 2;
+        }
     }
     return out;
 }
@@ -217,7 +238,7 @@ QImage IconProvider::render(const QString &fill, const QString &stroke, double s
     toPixels.translate(-cx, -cy);
     if (!fill.isEmpty()) {
         QPainterPath path = snapped(cachedPath(fill), toPixels, 0);
-        path.setFillRule(Qt::WindingFill);
+        path.setFillRule(Qt::OddEvenFill);
         painter.fillPath(path, color);
     }
     if (!stroke.isEmpty()) {

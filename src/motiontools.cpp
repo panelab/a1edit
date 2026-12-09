@@ -680,33 +680,45 @@ bool MotionTools::runTrack(int id, double frame, int step,
 bool MotionTools::trackPoint(int source, double frame, double x, double y, int target)
 {
     const TimelineState &state = m_timeline->state();
-    const Clip *clip = state.find(source);
-    if (!clip || !state.find(target) || source == target)
+    if (!state.find(source) || !state.find(target) || source == target)
         return false;
-    // Where the point sits in the clip's own picture: through the layer
-    // the clip alone makes at that frame.
-    TimelineState alone = state;
-    alone.clips.removeIf([source](const Clip &c) { return c.id != source; });
-    Compositor compositor(RenderOptions{false});
-    const FrameLayers layers = compositor.layers(alone, qint64(std::floor(frame)), 1.0);
-    if (layers.layers.isEmpty())
-        return false;
-    Layer shown = layers.layers.first();
-    shown.frame.reset();
-    shown.image = QImage();
-    shown.nested.reset();
-    const QPointF start = motiontrack::toPicture(shown, QPointF(x, y));
-    if (start.x() < 0 || start.x() > 1 || start.y() < 0 || start.y() > 1)
-        return false;
+    // Where the point sits in the clip's own picture (through the layer the
+    // clip alone makes at that frame) is worked out on the tracker's
+    // thread: it decodes the frame, a few hundred ms on long-GOP media,
+    // which used to hold the interface on the click.
+    struct Start {
+        Layer shown;
+        bool ok = false;
+    };
+    const auto where = std::make_shared<Start>();
     const double at = std::floor(frame);
     return runTrack(source, frame, 1,
-        [start](const QImage &first, const Pictures &next, int count, const Progress &progress) {
+        [state, source, at, x, y, where](const QImage &first, const Pictures &next, int count, const Progress &progress) {
+            TimelineState alone = state;
+            alone.clips.removeIf([source](const Clip &c) { return c.id != source; });
+            Compositor compositor(RenderOptions{false});
+            const FrameLayers layers = compositor.layers(alone, qint64(at), 1.0);
+            if (layers.layers.isEmpty())
+                return QVariant();
+            Layer shown = layers.layers.first();
+            shown.frame.reset();
+            shown.image = QImage();
+            shown.nested.reset();
+            const QPointF start = motiontrack::toPicture(shown, QPointF(x, y));
+            if (start.x() < 0 || start.x() > 1 || start.y() < 0 || start.y() > 1)
+                return QVariant();
+            where->shown = shown;
+            where->ok = true;
             QVariantList out{start};
             for (const QPointF &p : motiontrack::trackPoint(first, start, next, count, progress))
                 out.append(p);
             return QVariant(out);
         },
-        [this, source, target, shown, at](const QVector<double> &frames, const QVariant &result) {
+        [this, source, target, where, at](const QVector<double> &frames, const QVariant &result) {
+            if (!where->ok) {
+                emit tracked(tr("Click on the footage, with it and the clip to attach selected."));
+                return;
+            }
             const QVariantList found = result.toList();
             const Clip *clip = m_timeline->state().find(source);
             if (found.size() < 2 || !clip) {
@@ -717,7 +729,7 @@ bool MotionTools::trackPoint(int source, double frame, double x, double y, int t
             QVector<QPointF> points;
             for (int i = 0; i < found.size() && i < frames.size(); ++i) {
                 used.append(frames[i]);
-                points.append(motiontrack::toSequence(m_timeline->state(), *clip, shown, at, frames[i], found[i].toPointF()));
+                points.append(motiontrack::toSequence(m_timeline->state(), *clip, where->shown, at, frames[i], found[i].toPointF()));
             }
             bool wrote = false;
             m_timeline->editWith(tr("Track Point"), [&](TimelineState &st) { wrote = motiontrack::attach(st, target, used, points); });

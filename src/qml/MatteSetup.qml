@@ -17,6 +17,13 @@ Column {
         return m ? Math.round(m.value) : 0
     }
     readonly property bool hasSubject: ((fx.strings || []).find(s => s.key === "strokes") || {}).value ? true : false
+    // The picking methods: brush strokes (0) and AI Clicked Object (5).
+    readonly property bool picks: method === 0 || method === 5
+    // The AI model the method needs ("" for none), and whether it's here;
+    // re-read when models are downloaded or removed.
+    readonly property string model: matteTool.methodModel(method)
+    readonly property var modelInfo: (aiModels.models || []).find(m => m.id === setup.model) || null
+    readonly property bool modelReady: model === "" || (modelInfo !== null && modelInfo.installed && aiModels.runtimeReady)
     readonly property bool hasPlate: ((fx.strings || []).find(s => s.key === "plate") || {}).value ? true : false
     // The baked ProRes 4444 cut-out: none, baking, ready, stale or failed;
     // read again whenever the effect or the bake changes.
@@ -53,10 +60,10 @@ Column {
         height: 26
         spacing: 6
         Item { Layout.preferredWidth: 44 }
-        Label { text: setup.method === 0 ? qsTr("Subject") : qsTr("Clean Plate") }
+        Label { text: setup.picks ? qsTr("Subject") : setup.method === 1 ? qsTr("Clean Plate") : qsTr("Model") }
         IconButton {
             objectName: "matteInclude"
-            visible: setup.method === 0
+            visible: setup.picks
             icon: "objectMask"
             iconSize: 14
             checked: Ui.tool === "matteInclude"
@@ -65,7 +72,7 @@ Column {
         }
         IconButton {
             objectName: "matteExclude"
-            visible: setup.method === 0
+            visible: setup.picks
             icon: "pencil"
             iconSize: 14
             tint: Style.danger
@@ -75,7 +82,7 @@ Column {
         }
         HotNumber {
             objectName: "matteBrushSize"
-            visible: setup.method === 0
+            visible: setup.picks
             value: prefs.matteBrushSize || 2
             from: 0.2
             to: 20
@@ -85,11 +92,34 @@ Column {
             onEdited: (v) => prefs.set("matteBrushSize", v)
         }
         IconButton {
-            visible: setup.method === 0 && setup.frameStrokes > 0
+            visible: setup.picks && setup.frameStrokes > 0
             icon: "trash"
             iconSize: 12
             tip: qsTr("Clear this frame's strokes (%1)").arg(setup.frameStrokes)
             onClicked: matteTool.clearStrokes(setup.clipId, program.position, false)
+        }
+        // The AI methods' model: its name, or a button to get it.
+        Text {
+            visible: setup.model !== "" && !setup.picks
+            Layout.fillWidth: true
+            color: Style.textDim
+            font.pixelSize: Style.small
+            elide: Text.ElideRight
+            text: setup.modelInfo ? setup.modelInfo.name : ""
+        }
+        PButton {
+            objectName: "matteGetModel"
+            visible: setup.model !== "" && !setup.modelReady
+            compact: true
+            implicitHeight: 20
+            enabled: !(setup.modelInfo && setup.modelInfo.downloading)
+            text: setup.modelInfo && setup.modelInfo.downloading ? qsTr("Downloading %1%").arg(Math.round((aiModels.progress[setup.model] || 0) * 100))
+                : qsTr("Download (%1)").arg(aiModels.sizeText(setup.model))
+            onClicked: aiModels.install(setup.model)
+            PTip {
+                visible: parent.hovered
+                text: setup.modelInfo ? setup.modelInfo.purpose + "\n" + qsTr("License: %1").arg(setup.modelInfo.license) : ""
+            }
         }
         PButton {
             objectName: "matteSetPlate"
@@ -114,9 +144,11 @@ Column {
             color: Style.textDim
             font.pixelSize: Style.small
             elide: Text.ElideRight
-            text: matteTool.busy ? qsTr("Analyzing in background (%1%)").arg(Math.round(matteTool.progress * 100))
-                : setup.method === 0 ? (setup.hasSubject ? qsTr("Subject selected") : qsTr("Click the subject in the Program Monitor"))
-                : (setup.hasPlate ? qsTr("Clean plate set") : qsTr("Go to a frame without the subject and set it"))
+            text: !setup.modelReady ? qsTr("Download the model to use this method")
+                : matteTool.busy ? qsTr("Analyzing in background (%1%)").arg(Math.round(matteTool.progress * 100))
+                : setup.picks ? (setup.hasSubject ? qsTr("Subject selected") : qsTr("Click the subject in the Program Monitor"))
+                : setup.method === 1 ? (setup.hasPlate ? qsTr("Clean plate set") : qsTr("Go to a frame without the subject and set it"))
+                : qsTr("Cut out by AI, analyzed in the background")
         }
         PButton {
             objectName: "matteSmartKey"
@@ -130,7 +162,8 @@ Column {
             objectName: "matteBake"
             compact: true
             implicitHeight: 20
-            enabled: !matteTool.baking && (setup.method === 0 ? setup.hasSubject : setup.hasPlate) && setup.bakeState !== "ready"
+            enabled: !matteTool.baking && setup.modelReady && (setup.picks ? setup.hasSubject : setup.method === 1 ? setup.hasPlate : true)
+                     && setup.bakeState !== "ready"
             text: setup.bakeState === "baking" ? qsTr("Baking %1%").arg(Math.round(matteTool.bakeProgress * 100))
                 : setup.bakeState === "ready" ? qsTr("Baked")
                 : setup.bakeState === "stale" ? qsTr("Bake Again")
@@ -162,7 +195,7 @@ Column {
             PTip { visible: parent.hovered; text: qsTr("Export the cut-out with transparency (set Background to Transparent)") }
         }
         IconButton {
-            visible: setup.method === 0 && setup.hasSubject
+            visible: setup.picks && setup.hasSubject
             icon: "trash"
             iconSize: 12
             tip: qsTr("Clear the subject on every frame")

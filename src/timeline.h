@@ -2,6 +2,7 @@
 
 #include "timelinestate.h"
 #include "sequenceindex.h"
+#include "objectmask.h"
 
 #include <QAbstractListModel>
 #include <QColor>
@@ -142,6 +143,24 @@ public:
     // Applies `fix` to every state the undo history holds.
     void patchHistory(const std::function<void(TimelineState &)> &fix);
     SequenceSet scene() const;
+    // The Object Mask's picture and where the clip sits in it: clip `id`
+    // alone at `frame`, unmasked, the sequence frame at `side` pixels on its
+    // longer side. Any thread, on a copy of the scene.
+    struct ObjectGeometry {
+        QPointF center, anchor;
+        QSizeF size;
+        double rotation = 0;
+        QSize frame; // the picture's size
+    };
+    static bool objectPicture(SequenceSet set, int id, qint64 frame, int side, QImage *picture, ObjectGeometry *geometry);
+    // A selection over that picture as Opacity mask values ({maskShape,
+    // maskX, ..., maskPoints}, a polygon of at most `maxPoints`); empty, and
+    // why, when it is too small or the whole picture.
+    static QVariantMap objectMaskValues(const objectmask::Selection &selection, const ObjectGeometry &geometry, int maxPoints,
+                                        QString *problem);
+    // Sets clip `id`'s Opacity mask to `values` at `frame`, as one undo step
+    // named "Object Mask"; returns the values, or {} when nothing changed.
+    QVariantMap applyObjectMask(int id, qint64 frame, QVariantMap values);
     // Pixel Motion Blur's status line in Effect Controls for clip `id`:
     // {state, progress}, state one of off, idle (not asked for yet: the
     // clip hasn't been shown), stabilizing (waits for Warp Stabilizer),
@@ -1455,6 +1474,10 @@ public:
     // off the GUI thread); pluginsChanged, then pluginsScanned(new ones),
     // when they're in. scanningPlugins meanwhile.
     Q_INVOKABLE void scanAudioPluginsLater(const QStringList &extra);
+    // The OpenFX plug-ins, scanned on a worker at startup (it loads every
+    // binary); their effects join the catalog when it ends. A project that
+    // opened first keeps its plug-in effects' settings and draws them then.
+    void scanVideoPluginsLater();
     Q_PROPERTY(bool scanningPlugins READ scanningPlugins NOTIFY scanningPluginsChanged)
     bool scanningPlugins() const { return m_pluginScans > 0; }
     Q_INVOKABLE QVariantList audioPlugins() const;
@@ -1588,6 +1611,9 @@ private:
     bool m_remixBusy = false;
 
     bool refuseLevelOperation(int id, int index, const QString &what);
+    // trackMask()'s AI Shape method (masktrack::kShape): MobileSAM finds
+    // the object again on each frame, prompted by the last frame's mask.
+    bool trackShape(int id, int index, int mask, qint64 frame, const QVector<qint64> &back, const QVector<qint64> &forward);
     const Clip *holdTarget(qint64 frame) const;
     // The Object Mask's outline of what is under (fx, fy) in clip `id` at
     // `frame`, as mask values ({maskShape, maskX, ..., maskPoints}); empty
@@ -1695,7 +1721,6 @@ private:
         std::shared_ptr<const void> data;
     };
     static QVariantMap outlineIn(SequenceSet set, int id, qint64 frame, double fx, double fy, QString *problem);
-    QVariantMap applyObjectMask(int id, qint64 frame, QVariantMap values);
     static QVariantMap matchColorIn(SequenceSet set, int id, qint64 frame, const QString &referencePath, bool faces);
     bool noiseCaptureScene(int id, int index, SequenceSet *set, qint64 *from, qint64 *frames, int *rate, bool *hum) const;
     double applyNoiseCapture(int id, int index, const NoiseCaptureResult &result);

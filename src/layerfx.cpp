@@ -2095,23 +2095,8 @@ void readSlot(const Effect &effect, int slot, double time, QSizeF layerSize, Pas
     mask->roundness = std::max(0.0, effect.param(key("Roundness"), time));
     mask->blend = std::clamp(int(std::lround(effect.param(key("Blend"), time))), 0, 3);
     mask->layerSize = layerSize;
-    if (mask->shape >= maskshape::Polygon) {
-        const QString text = effect.strings.value(key("Points")).toString();
-        // Parsed once per text (each masked effect parsed it every frame);
-        // the last few kept per thread, found by the text (a shared string
-        // compares by pointer first).
-        struct Parsed { QString text; QVector<QPointF> points, handles; };
-        thread_local QList<Parsed> recent;
-        auto hit = std::find_if(recent.begin(), recent.end(), [&](const Parsed &p) { return p.text == text; });
-        if (hit == recent.end()) {
-            recent.prepend({text, maskshape::parsePoints(text), maskshape::parseHandles(text)});
-            if (recent.size() > 16)
-                recent.removeLast();
-            hit = recent.begin();
-        }
-        mask->points = hit->points;
-        mask->handles = hit->handles;
-    }
+    if (mask->shape >= maskshape::Polygon)
+        effects::maskShapeAt(effect, slot, time, &mask->points, &mask->handles);
 }
 }
 

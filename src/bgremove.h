@@ -26,6 +26,12 @@ struct Clip;
 // kinds 31 and 32) or the CPU (layerfx.cpp) alike.
 namespace bgremove {
 
+// How the subject is found (the effect's Method): brush strokes cut by
+// color models, a clean plate, or one of the AI models (aimodels.h).
+enum Method { Strokes = 0, CleanPlate, AnySubject, PersonVideo, PersonFast, ClickedObject };
+// The AI model a method needs, or empty.
+QString modelFor(int method);
+
 // The effect's catalog entries (effects.cpp adds them).
 QVector<EffectDef> effectDefs();
 bool handles(const QString &type);
@@ -50,6 +56,8 @@ struct Request {
     QString signature() const;
 };
 Request request(const Effect &effect, const Clip &clip, double fps);
+// The request has what its method needs: strokes, a plate, its model.
+bool ready(const Request &request);
 
 // The frame's cut (working size, 0/255) and the picture it was cut from
 // (guide size); false when it isn't analyzed yet. With `run`, a missing
@@ -134,6 +142,8 @@ public:
     // A point in sequence-frame fractions to the clip's own picture
     // fractions at `frame` (through Motion), {x, y}; empty if off the clip.
     Q_INVOKABLE QVariantMap toClip(int id, qint64 frame, double fx, double fy) const;
+    // The AI model a method needs ("" for none), as aiModels names them.
+    Q_INVOKABLE QString methodModel(int method) const { return modelFor(method); }
 
 signals:
     void changed();

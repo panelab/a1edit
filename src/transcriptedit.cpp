@@ -704,7 +704,9 @@ int TranscriptTools::importCorrections(const QString &textPath, const QString &m
 bool TranscriptTools::exportWordList(const QString &path, const QStringList &list) const
 {
     QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+    // LF on every system (text mode writes CRLF on Windows): the same file
+    // from any of them; the import reads either.
+    if (!file.open(QIODevice::WriteOnly))
         return false;
     for (const QString &w : list)
         if (!w.trimmed().isEmpty())
