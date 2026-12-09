@@ -12046,20 +12046,33 @@ QStringList Timeline::clipPartTexts(int id, qint64 frame) const
     };
     const QVector<Effect> &effects = source->effects;
     QVector<int> changed;
-    bool rebuildAll = !memo || memo->frame != frameKey || memo->pluginRevision != m_pluginRevision || memo->head != head
+    bool rebuildAll = !memo || memo->pluginRevision != m_pluginRevision || memo->head != head
                       || memo->effects.size() != effects.size();
+    // Another frame: only the keyed effects' values move.
+    const bool moved = memo && memo->frame != frameKey;
+    const auto keyed = [](const Effect &e) {
+        for (const Param &p : e.params)
+            if (!p.keys.isEmpty())
+                return true;
+        return false;
+    };
     for (int i = 0; !rebuildAll && i < effects.size(); ++i) {
         // Unchanged effects share their data with the memo's copy: equal at
         // once.
-        if (effects[i] == memo->effects[i])
+        if (effects[i] == memo->effects[i]) {
+            if (moved && keyed(effects[i])) {
+                if (linked(effects[i]))
+                    rebuildAll = true;
+                else
+                    changed.append(i);
+            }
             continue;
+        }
         if (effects[i].type != memo->effects[i].type || linked(effects[i]) || linked(memo->effects[i]))
             rebuildAll = true;
         else
             changed.append(i);
     }
-    if (!rebuildAll && changed.size() * 2 > effects.size())
-        rebuildAll = true;
     if (!memo) {
         if (m_effectTexts.size() >= 4)
             m_effectTexts.removeFirst();
@@ -12074,16 +12087,19 @@ QStringList Timeline::clipPartTexts(int id, qint64 frame) const
         for (const QVariant &effect : list)
             memo->texts.append(effectTexts(effect));
     } else {
-        // Only the changed ones, each made alone (by its type; the
-        // others of that type are passed over).
+        // Only the changed ones, made in one clip() listing their types
+        // (the others of those types are passed over).
+        QSet<int> wanted;
         for (const int i : changed) {
-            m_effectFilter = {effects[i].type};
-            const QVariantList list = clip(id, frame).value("effects").toList();
-            m_effectFilter.clear();
-            for (const QVariant &effect : list)
-                if (effect.toMap().value("index").toInt() == i)
-                    memo->texts[i] = effectTexts(effect);
+            wanted.insert(i);
+            if (!m_effectFilter.contains(effects[i].type))
+                m_effectFilter.append(effects[i].type);
         }
+        const QVariantList list = changed.isEmpty() ? QVariantList() : clip(id, frame).value("effects").toList();
+        m_effectFilter.clear();
+        for (const QVariant &effect : list)
+            if (const int i = effect.toMap().value("index").toInt(); wanted.contains(i))
+                memo->texts[i] = effectTexts(effect);
     }
     memo->frame = frameKey;
     memo->pluginRevision = m_pluginRevision;
