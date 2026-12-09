@@ -364,7 +364,7 @@ Item {
             setView("readOnly", !readOnly)
             // The lock is part of the project, so it's saved as it's set.
             if (readOnly && project.path !== "")
-                project.save()
+                project.saveInBackground()
             break
         default:
             moveCursor(name)

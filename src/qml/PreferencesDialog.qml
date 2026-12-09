@@ -1065,7 +1065,9 @@ PDialog {
                     Heading { text: qsTr("AI Models") }
                     Row2 {
                         label: qsTr("Runs on:")
-                        Value { objectName: "aiRuntimeStatus"; text: aiModels.runtimeStatus; Layout.fillWidth: true; elide: Text.ElideRight }
+                        // Asked only while Preferences shows: loading the
+                        // runtime to ask held startup for 120 ms.
+                        Value { objectName: "aiRuntimeStatus"; text: dialog.visible ? aiModels.runtimeStatus : ""; Layout.fillWidth: true; elide: Text.ElideRight }
                     }
                     Repeater {
                         model: aiModels.models

@@ -17,6 +17,14 @@
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
     : QObject(parent),
       m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory) {
+#ifndef Q_OS_LINUX
+    // Omarchy is a Linux setup: elsewhere its default folder doesn't exist,
+    // and watching its nearest existing ancestor meant watching the home
+    // folder itself. On macOS each watch flushes FSEvents synchronously
+    // (127 ms of the GUI thread at startup), and every file written in the
+    // home folder set the watch up again.
+    m_watch = !directory.isEmpty() || QFileInfo::exists(m_directory);
+#endif
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(80);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
@@ -95,6 +103,14 @@ void Theme::reload() {
     const auto paths = m_watcher.files() + m_watcher.directories();
     if (!paths.isEmpty())
         m_watcher.removePaths(paths);
+    if (!m_watch) {
+        const auto accent = readAccent(m_directory + "/theme/colors.toml");
+        if (accent != m_accent) {
+            m_accent = accent;
+            emit changed();
+        }
+        return;
+    }
 
     // A theme switch replaces symlinks and files, so watch the parents too and
     // re-arm after every change. Watching the nearest existing ancestor means

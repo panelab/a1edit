@@ -263,7 +263,11 @@ ApplicationWindow {
         }
         else if (purpose === "save") {
             mediaPool.setViewState("workspace", Ui.projectWorkspace())
-            if (project.save(paths[0]) && win.quitting)
+            // Written on a pool thread like Ctrl+S (on a big project the
+            // write held the window for tens of ms), unless quitting.
+            if (!win.quitting)
+                project.saveInBackground(paths[0])
+            else if (project.save(paths[0]))
                 Qt.quit()
         } else if (purpose === "saveCopy")
             project.saveCopy(paths[0])
