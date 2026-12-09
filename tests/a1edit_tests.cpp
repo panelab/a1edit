@@ -15681,12 +15681,16 @@ private slots:
             }
             return state;
         };
+        // FNV-1a: the same number in every run (qHash is seeded per process).
         auto digest = [](const QImage &image) {
             const QImage i = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-            size_t h = 0;
-            for (int y = 0; y < i.height(); ++y)
-                h = qHashBits(i.constScanLine(y), size_t(i.width()) * 4, h);
-            return h;
+            quint64 h = 1469598103934665603ULL;
+            for (int y = 0; y < i.height(); ++y) {
+                const uchar *line = i.constScanLine(y);
+                for (qsizetype x = 0; x < qsizetype(i.width()) * 4; ++x)
+                    h = (h ^ line[x]) * 1099511628211ULL;
+            }
+            return size_t(h);
         };
         const QList<int> digestFrames{0, 20, 45, 90};
         std::unique_ptr<QRhi> rhi;
@@ -15748,7 +15752,7 @@ private slots:
             }
             size_t cpuDigest = 0;
             for (const int f : digestFrames)
-                cpuDigest = qHashMulti(cpuDigest, digest(Compositor::flatten(compositor.layers(state, f, 1.0), size)));
+                cpuDigest = cpuDigest * 31 + (digest(Compositor::flatten(compositor.layers(state, f, 1.0), size)));
             qInfo("BENCH heavy %dp %-8s layers() %.3f ms a frame (same frame %.3f ms), CPU frame %.1f ms at best, CPU digest %zx",
                   size.height(), what, layersMs, sameMs, cpuBest, cpuDigest);
             if (!gpu || !gpu->isValid())
@@ -15769,7 +15773,7 @@ private slots:
             for (const int f : digestFrames) {
                 QImage image;
                 gpuFrame(compositor.layers(state, f, 1.0), &image);
-                gpuDigest = qHashMulti(gpuDigest, digest(image));
+                gpuDigest = gpuDigest * 31 + digest(image);
             }
             qInfo("BENCH heavy %dp %-8s GPU frame (render and wait) %.2f ms average, %.2f at best, GPU digest %zx",
                   size.height(), what, gpuSum / gn, gpuBest, gpuDigest);
