@@ -61,5 +61,23 @@
  },
  {
   "eval": "(() => { const B = Ui.transitionClipboard; timeline.selectIds([B.id]); const n0 = timeline.clip(B.id).effects.length; let t = Date.now(); for (let i = 0; i < 10; ++i) timeline.addEffect([B.id], 'glow'); const add = (Date.now() - t) / 10; t = Date.now(); for (let i = 0; i < 10; ++i) { const fx = timeline.clip(B.id).effects; timeline.removeEffect(B.id, fx[fx.length - 1].index) } const rem = (Date.now() - t) / 10; const fx = timeline.clip(B.id).effects; const a = fx.find(e => e.type === 'blur').index, b = fx.find(e => e.type === 'sharpen').index; t = Date.now(); for (let i = 0; i < 10; ++i) timeline.moveEffect(B.id, i % 2 ? b : a, i % 2 ? a : b); const mv = (Date.now() - t) / 10; console.log('BENCH add effect ' + add.toFixed(1) + ' ms, remove ' + rem.toFixed(1) + ' ms, reorder ' + mv.toFixed(1) + ' ms (with ' + n0 + ' effects shown)'); return true })()"
+ },
+ {
+  "eval": "Ui.showPanel('lumetri'); timeline.selectIds([Ui.transitionClipboard.id]); true"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; const runs = []; for (let i = 0; i < 8; ++i) { timeline.selectIds([B.other]); const t = Date.now(); timeline.selectIds([B.id]); runs.push(Date.now() - t) } runs.sort((a, b) => a - b); const fx = timeline.clip(B.id).effects.find(e => e.type === 'lumetri'); timeline.beginGesture(); const t = Date.now(); for (let i = 0; i < 200; ++i) timeline.setParam(B.id, fx.index, 'exposure', (i % 40) / 20 - 1, 30); const d = (Date.now() - t) / 200; timeline.endGesture(); console.log('BENCH Lumetri panel: select heavy clip median ' + runs[4] + ' ms, slider drag step ' + d.toFixed(2) + ' ms'); return true })()"
+ },
+ {
+  "eval": "Ui.showPanel('properties'); timeline.selectIds([Ui.transitionClipboard.id]); true"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; const runs = []; for (let i = 0; i < 8; ++i) { timeline.selectIds([B.other]); const t = Date.now(); timeline.selectIds([B.id]); runs.push(Date.now() - t) } runs.sort((a, b) => a - b); const fx = timeline.clip(B.id).effects.find(e => e.type === 'lumetri'); timeline.beginGesture(); const t = Date.now(); for (let i = 0; i < 200; ++i) timeline.setParam(B.id, fx.index, 'exposure', (i % 40) / 20 - 1, 30); const d = (Date.now() - t) / 200; timeline.endGesture(); console.log('BENCH Properties panel: select heavy clip median ' + runs[4] + ' ms, slider drag step ' + d.toFixed(2) + ' ms'); return true })()"
  }
 ]
