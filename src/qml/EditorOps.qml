@@ -20,7 +20,7 @@ QtObject {
     }
 
     // ---- Project panel ----
-    function project() { return Ui.panelItems.project }
+    function projectPanel() { return Ui.panelItems.project }
     // Its view settings, saved with the project: thumbnails, hoverScrub,
     // previewArea, fontSize, columns, iconSort, refreshed sort.
     function projectView() { mediaPool.viewStateRevision; return mediaPool.viewState("projectPanel") || ({}) }
@@ -29,7 +29,7 @@ QtObject {
     // the rest of the app, as Premiere's panel shortcuts do.
     function projectCommand(name, label, keys, checked) {
         const c = { id: "panel.project." + name, label: label, category: qsTr("Project Panel"), keys: keys,
-                    run: () => project().command(name) }
+                    run: () => projectPanel().command(name) }
         if (checked)
             c.checked = checked
         return c

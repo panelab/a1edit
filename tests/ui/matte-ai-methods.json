@@ -1,0 +1,13 @@
+[
+ { "eval": "const id = timeline.clipAt(timeline.videoTarget, 30); timeline.selectIds([id]); program.seek(30); Ui.showPanel('effectControls'); timeline.addEffect([id], 'bgRemove'); Ui.transitionClipboard = { id: id, fx: () => timeline.clip(id).effects.findIndex(e => e.type === 'bgRemove'), find: (o, name) => { let hit = null; (function f(x) { if (!x || hit) return; if (x.objectName === name && x.visible) hit = x; for (const c of Array.from(x.children || [])) f(c) })(o); return hit } }" },
+ { "wait": 400 },
+ { "check": "matteTool.methodModel(0) === '' && matteTool.methodModel(2) === 'birefnet' && matteTool.methodModel(3) === 'rvm' && matteTool.methodModel(4) === 'modnet' && matteTool.methodModel(5) === 'sam'", "note": "the AI methods and the models they need" },
+ { "eval": "timeline.setParams(Ui.transitionClipboard.id, Ui.transitionClipboard.fx(), { method: 3 }, 30)" },
+ { "wait": 400 },
+ { "check": "aiModels.isInstalled('rvm') ? Ui.transitionClipboard.find(effectControlsPanel, 'matteGetModel') === null : Ui.transitionClipboard.find(effectControlsPanel, 'matteGetModel') !== null", "note": "without its model the setup offers the download; with it, no button" },
+ { "check": "aiModels.isInstalled('rvm') || !matteTool.busy", "note": "and without it nothing is analyzed (no failing analysis over and over)" },
+ { "wait": 60000, "until": "!aiModels.isInstalled('rvm') || (!matteTool.busy && matteTool.bakeState(Ui.transitionClipboard.id) === 'none' && (() => { const s = Ui.transitionClipboard.find(effectControlsPanel, 'matteStatus'); return s && s.text.indexOf('AI') >= 0 })())" },
+ { "check": "!aiModels.isInstalled('rvm') || !matteTool.busy", "note": "Person (Video) analyzes the clip in the background, in order" },
+ { "shot": "matte-ai-methods.png" },
+ { "eval": "Ui.tool = 'select'" }
+]

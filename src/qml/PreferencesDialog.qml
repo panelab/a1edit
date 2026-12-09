@@ -1062,6 +1062,37 @@ PDialog {
                         PButton { text: qsTr("Transcribe Sequence"); enabled: parent.parent.whisper !== ""; onClicked: { const n = transcriber.transcribeSequence(); toast.show(n > 0 ? qsTr("Transcribing %n file(s)…", "", n) : qsTr("Everything in the sequence is transcribed.")) } }
                         Text { visible: transcriber.busy; text: qsTr("%1 — %2%").arg(transcriber.current.split("/").pop()).arg(Math.round(transcriber.progress * 100)); color: Style.textDim; font.pixelSize: Style.small; renderType: Text.NativeRendering }
                     }
+                    Heading { text: qsTr("AI Models") }
+                    Row2 {
+                        label: qsTr("Runs on:")
+                        Value { objectName: "aiRuntimeStatus"; text: aiModels.runtimeStatus; Layout.fillWidth: true; elide: Text.ElideRight }
+                    }
+                    Repeater {
+                        model: aiModels.models
+                        delegate: Row2 {
+                            required property var modelData
+                            objectName: "aiModel_" + modelData.id
+                            label: modelData.name + ":"
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.purpose + " " + qsTr("%1, %2 license.").arg(modelData.size).arg(modelData.license)
+                                color: Style.textDim
+                                font.family: Style.font
+                                font.pixelSize: Style.small
+                                wrapMode: Text.Wrap
+                                renderType: Text.NativeRendering
+                            }
+                            PButton {
+                                objectName: "aiModelButton_" + modelData.id
+                                Layout.preferredWidth: 110
+                                text: modelData.downloading ? qsTr("Cancel %1%").arg(Math.round((aiModels.progress[modelData.id] || 0) * 100))
+                                    : modelData.installed ? qsTr("Remove") : qsTr("Download")
+                                onClicked: modelData.downloading ? aiModels.cancel(modelData.id)
+                                         : modelData.installed ? aiModels.remove(modelData.id) : aiModels.install(modelData.id)
+                            }
+                        }
+                    }
+                    Note { text: qsTr("Downloaded on request into %1 (with ONNX Runtime the first time) and run on this computer; nothing is uploaded. Person (Video) is GPL-3.0: fine to use, but don't ship its file inside a closed-source product.").arg(aiModels.folder) }
                 }
                 ColumnLayout { // Media Cache
                     id: cachePage

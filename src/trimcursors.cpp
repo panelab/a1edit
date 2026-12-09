@@ -32,19 +32,6 @@ void bracket(QPainter &p, qreal x, int dir, const QColor &color)
     p.drawPath(path);
 }
 
-// A small arrowhead at `x` pointing `dir`.
-void arrow(QPainter &p, qreal x, int dir, const QColor &color)
-{
-    QPainterPath path;
-    path.moveTo(x, 12);
-    path.lineTo(x - 5 * dir, 7.5);
-    path.lineTo(x - 5 * dir, 16.5);
-    path.closeSubpath();
-    p.setPen(QPen(Qt::black, 1.4));
-    p.setBrush(color);
-    p.drawPath(path);
-}
-
 // A two-way horizontal arrow on y = 12 with its tips at `left` and `right`.
 void twoWay(QPainter &p, qreal left, qreal right, const QColor &color)
 {

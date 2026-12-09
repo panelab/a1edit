@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QPointF>
+
 #include <QColor>
 #include <QJsonArray>
 #include <QMap>
@@ -170,6 +172,20 @@ bool masksAsStyle(const QString &type);
 // number ("mask2Shape", "mask2X", ...). `suffix` is the part after "mask".
 constexpr int kMaxMasks = 4;
 QString maskKey(int slot, QLatin1StringView suffix);
+// A polygon or Bezier mask's shape over time. Its "Points" string is the
+// shape; a tracked mask (the AI Object Mask's tracking) also keys a shape
+// on each frame in its "Shapes" string, "time=points|time=points...",
+// times in the clip's key time. The shape at `time`: between two keys
+// with as many points, blended; otherwise the key before it held (the
+// first key before the first); with no keys, Points. Fills `points` (and
+// `handles` when the shape has them). Cached per text and thread.
+void maskShapeAt(const Effect &effect, int slot, double time, QVector<QPointF> *points, QVector<QPointF> *handles);
+// Writes a mask's shape as edited on `time`: Points, and on a tracked mask
+// the key at `time` too, so the edit shows there.
+void setMaskShape(Effect &effect, int slot, double time, const QString &points);
+// The keyed shapes as written ("" for none), and back.
+QString formatShapeKeys(const QVector<QPair<double, QString>> &keys);
+QVector<QPair<double, QString>> parseShapeKeys(const QString &text);
 // True when any of the effect's masks has a shape at `time`.
 bool hasMask(const Effect &effect, double time);
 // The colorMask effects that belong to the Color Mode Adjustment (colorMode)

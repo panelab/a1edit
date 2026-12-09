@@ -173,11 +173,6 @@ PresetTables &presetTables()
     return tables;
 }
 
-QList<Exporter::Preset> allPresets()
-{
-    QMutexLocker lock(&presetTablesMutex());
-    return presetTables().all;
-}
 
 QList<Exporter::Preset> buildAllPresets()
 {
@@ -3696,12 +3691,16 @@ bool Exporter::savePreset(const QString &name, const QString &presetId, const QV
         it = it.key().startsWith("ftp") ? clean.erase(it) : std::next(it);
     QJsonObject json{{"name", name.trimmed()}, {"format", presetId}, {"settings", QJsonObject::fromVariantMap(clean)},
                      {"application", "A1Edit"}};
-    // Saving over a preset keeps its Preset Manager group.
-    QFile old(presetFileName(name.trimmed()));
-    if (old.open(QIODevice::ReadOnly)) {
-        const QString group = QJsonDocument::fromJson(old.readAll()).object().value("group").toString();
-        if (!group.isEmpty())
-            json.insert("group", group);
+    // Saving over a preset keeps its Preset Manager group. The old file is
+    // closed before the new one replaces it (Windows can't rename over an
+    // open file).
+    {
+        QFile old(presetFileName(name.trimmed()));
+        if (old.open(QIODevice::ReadOnly)) {
+            const QString group = QJsonDocument::fromJson(old.readAll()).object().value("group").toString();
+            if (!group.isEmpty())
+                json.insert("group", group);
+        }
     }
     QSaveFile file(presetFileName(name.trimmed()));
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(json).toJson()) < 0 || !file.commit())

@@ -23,6 +23,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 namespace {
 
@@ -103,6 +106,58 @@ bool writeAll(int fd, const char *bytes, size_t size, const std::atomic<bool> &s
         ::poll(&p, 1, 50);
     }
     return true;
+}
+#endif
+
+#ifdef Q_OS_WIN
+// Overlapped I/O on a named pipe's server end, waited on in 50 ms steps so a
+// stop is never held up by an ffmpeg that stopped reading.
+bool finish(HANDLE pipe, OVERLAPPED &o, const std::atomic<bool> &stop, DWORD *done)
+{
+    for (;;) {
+        if (WaitForSingleObject(o.hEvent, 50) == WAIT_OBJECT_0)
+            return GetOverlappedResult(pipe, &o, done, FALSE) != 0;
+        if (stop) {
+            CancelIoEx(pipe, &o);
+            GetOverlappedResult(pipe, &o, done, TRUE);
+            return false;
+        }
+    }
+}
+
+// Waits for ffmpeg to open the pipe (it may have already).
+bool connectPipe(HANDLE pipe, const std::atomic<bool> &stop)
+{
+    OVERLAPPED o{};
+    o.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    bool ok = ConnectNamedPipe(pipe, &o) != 0;
+    if (!ok) {
+        const DWORD error = GetLastError();
+        DWORD n = 0;
+        ok = error == ERROR_PIPE_CONNECTED || (error == ERROR_IO_PENDING && finish(pipe, o, stop, &n));
+    }
+    CloseHandle(o.hEvent);
+    return ok;
+}
+
+bool writeAll(HANDLE pipe, const char *bytes, size_t size, const std::atomic<bool> &stop)
+{
+    OVERLAPPED o{};
+    o.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    bool ok = true;
+    while (ok && size > 0) {
+        ResetEvent(o.hEvent);
+        const DWORD chunk = DWORD(std::min<size_t>(size, 1 << 20));
+        DWORD n = 0;
+        if (!WriteFile(pipe, bytes, chunk, nullptr, &o) && GetLastError() != ERROR_IO_PENDING)
+            ok = false;
+        else
+            ok = finish(pipe, o, stop, &n) && n > 0;
+        bytes += n;
+        size -= n;
+    }
+    CloseHandle(o.hEvent);
+    return ok;
 }
 #endif
 
@@ -342,8 +397,25 @@ bool SrtStream::startWithFrames(QSize sequence, double fps, const Settings &s)
         m_videoFifo = makeFifo("video");
     if (m_audio)
         m_fifo = makeFifo("pcm");
+#elif defined(Q_OS_WIN)
+    // Named pipes: ffmpeg opens \\.\pipe\... as a file; the server end is
+    // made now so the open succeeds whenever ffmpeg gets to it.
+    auto makePipe = [this](const char *kind, void **handle) {
+        const QString path = QString("\\\\.\\pipe\\a1edit-srt-%1-%2.%3").arg(QCoreApplication::applicationPid()).arg(quintptr(this)).arg(kind);
+        const HANDLE h = CreateNamedPipeW(reinterpret_cast<LPCWSTR>(path.utf16()), PIPE_ACCESS_OUTBOUND | FILE_FLAG_OVERLAPPED,
+                                          PIPE_TYPE_BYTE | PIPE_WAIT, 1, 1 << 20, 0, 0, nullptr);
+        if (h == INVALID_HANDLE_VALUE)
+            return QString();
+        *handle = h;
+        return path;
+    };
+    if (m_video)
+        m_videoFifo = makePipe("video", &m_videoPipe);
+    if (m_audio)
+        m_fifo = makePipe("pcm", &m_audioPipe);
 #endif
     if ((m_video && m_videoFifo.isEmpty()) || (m_audio && m_fifo.isEmpty())) {
+        closePipes();
         setState("error", tr("Couldn't make the pipe to ffmpeg."));
         return false;
     }
@@ -383,6 +455,18 @@ void SrtStream::stopThreads()
         m_clock.join();
 }
 
+void SrtStream::closePipes()
+{
+#ifdef Q_OS_WIN
+    // Only with the clock stopped (it writes to them).
+    for (void **pipe : {&m_videoPipe, &m_audioPipe})
+        if (*pipe) {
+            CloseHandle(HANDLE(*pipe));
+            *pipe = nullptr;
+        }
+#endif
+}
+
 void SrtStream::stop()
 {
     ++m_streamSerial;
@@ -398,9 +482,12 @@ void SrtStream::stop()
         m_ffmpeg.closeWriteChannel();
         m_ffmpeg.kill();
     }
+    closePipes();
     for (QString *fifo : {&m_fifo, &m_videoFifo})
         if (!fifo->isEmpty()) {
+#ifdef Q_OS_UNIX
             QFile::remove(*fifo);
+#endif
             fifo->clear();
         }
     if (m_state == "waiting" || m_state == "streaming")
@@ -525,5 +612,51 @@ void SrtStream::clockLoop()
         ::close(videoFd);
     if (audioFd >= 0)
         ::close(audioFd);
+#elif defined(Q_OS_WIN)
+    const HANDLE videoPipe = HANDLE(m_videoPipe), audioPipe = HANDLE(m_audioPipe);
+    using Clock = std::chrono::steady_clock;
+    const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / m_fps));
+    const auto start = Clock::now();
+    auto next = start;
+    qint64 audioSent = 0;
+    std::vector<float> sound;
+    // ffmpeg opens the video input first, then the sound: each pipe is
+    // waited for just before its first write.
+    bool videoReady = false, audioReady = false;
+    while (!m_stop && (videoPipe || audioPipe)) {
+        if (videoPipe) {
+            if (!videoReady && !(videoReady = connectPipe(videoPipe, m_stop)))
+                break;
+            QImage picture;
+            {
+                std::lock_guard lock(m_mutex);
+                picture = m_latest;
+            }
+            if (!writeAll(videoPipe, reinterpret_cast<const char *>(picture.constBits()), size_t(picture.sizeInBytes()), m_stop))
+                break;
+            ++m_written;
+        }
+        if (audioPipe) {
+            if (!audioReady && !(audioReady = connectPipe(audioPipe, m_stop)))
+                break;
+            const qint64 due = qint64(std::chrono::duration<double>(Clock::now() - start).count() * kRate);
+            const int frames = int(std::clamp<qint64>(due - audioSent, 0, kRate));
+            if (frames > 0) {
+                sound.resize(size_t(frames) * 2);
+                ring().take(sound.data(), frames);
+                if (!writeAll(audioPipe, reinterpret_cast<const char *>(sound.data()), sound.size() * sizeof(float), m_stop))
+                    break;
+                audioSent += frames;
+            }
+        }
+        next = std::max(next + period, Clock::now() - period);
+        std::unique_lock lock(m_tickMutex);
+        m_tick.wait_until(lock, next, [this] { return bool(m_stop); });
+    }
+    // Disconnected here so ffmpeg sees the end; stop() closes the handles.
+    if (videoPipe)
+        DisconnectNamedPipe(videoPipe);
+    if (audioPipe)
+        DisconnectNamedPipe(audioPipe);
 #endif
 }

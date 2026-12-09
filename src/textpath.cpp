@@ -24,8 +24,6 @@ namespace textpath {
 
 namespace {
 
-QString tr(const char *text) { return QCoreApplication::translate("TextAnimator", text); }
-
 // One line's glyphs from its shaped layout: x along the line from its
 // start, the character each came from. Outlines fetched once per glyph id
 // (the font engine builds one again on every call; a line repeats letters).

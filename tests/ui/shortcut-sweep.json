@@ -790,6 +790,6 @@
  {"key": "Esc", "wait": 20},
  {"eval": "win.lastShortcut = ''; Ui.activePanel = 'timeline'; timelinePanel.forceActiveFocus(); true"},
  {"key": "Shift+Backspace", "wait": 30},
- {"check": "win.lastShortcut === 'edit.rippleDelete'", "note": "Shift+delete on a Mac keyboard (Backspace) ripple deletes, as Shift+Delete"},
+ {"check": "Qt.platform.os !== 'osx' || win.lastShortcut === 'edit.rippleDelete'", "note": "Shift+delete on a Mac keyboard (Backspace) ripple deletes, as Shift+Delete (macOS only: elsewhere Backspace is its own key)"},
  {"quit": 0}
 ]
