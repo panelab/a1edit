@@ -58,13 +58,14 @@ Rectangle {
     property int groupId: 0
     readonly property var clipGroups: { if (!visible) return lastClipGroups; timeline.historyIndex; return clipTargetId > 0 ? timeline.colorGroupsOf(clipTargetId) : [] }
     property var lastClipGroups: []
-    onClipGroupsChanged: lastClipGroups = clipGroups
+    // Kept only while shown (hidden, the binding reads it back: no loop).
+    onClipGroupsChanged: if (visible) lastClipGroups = clipGroups
     readonly property int shownGroup: groupId > 0 && allGroups.some(g => g.id === groupId) ? groupId : (clipGroups.length ? clipGroups[0] : 0)
     // Hidden, the last list stays, so the picked Custom Group operation
     // isn't lost when the panel goes away and comes back.
     readonly property var allGroups: { if (!visible) return lastGroups; timeline.historyIndex; return timeline.colorGroups() }
     property var lastGroups: []
-    onAllGroupsChanged: lastGroups = allGroups
+    onAllGroupsChanged: if (visible) lastGroups = allGroups
     readonly property string groupName: { const g = allGroups.find(g => g.id === shownGroup); return g ? g.name : "" }
     function idOf(which) { return which === "sequence" ? timeline.styleClipId : which === "group" ? shownGroup : clipTargetId }
     readonly property int targetId: idOf(scope)

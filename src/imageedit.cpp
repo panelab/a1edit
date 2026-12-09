@@ -631,8 +631,8 @@ bool sizedInPixels(const QJsonObject &recipe) { return recipe.contains("resize")
 }
 
 Editor::Editor(MediaPool *pool, Player *program, QObject *parent)
-    : QObject(parent), m_pool(pool), m_program(program), m_watcher(new QFutureWatcher<QImage>(this)),
-      m_loader(new QFutureWatcher<QPair<QImage, QImage>>(this))
+    : QObject(parent), m_pool(pool), m_program(program), m_loader(new QFutureWatcher<QPair<QImage, QImage>>(this)),
+      m_watcher(new QFutureWatcher<QImage>(this))
 {
     connect(m_loader, &QFutureWatcher<QPair<QImage, QImage>>::finished, this, [this] {
         if (m_loader->property("opening").toInt() != m_opening)

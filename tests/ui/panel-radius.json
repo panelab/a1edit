@@ -1,6 +1,6 @@
 [
  {"wait": 1200},
- {"check": "Style.frameRadius === prefs.appearancePanelRadius && prefs.appearancePanelRadius === 6", "note": "panel frames take their corner radius from Preferences > Appearance (6 px by default on macOS)"},
+ {"check": "Qt.platform.os === 'osx' || Qt.platform.os === 'windows' ? Style.frameRadius === prefs.appearancePanelRadius && prefs.appearancePanelRadius === (Qt.platform.os === 'osx' ? 6 : 4) : prefs.appearancePanelRadius === 3 && Style.frameRadius === Style.radius", "note": "panel frames take their corner radius from Preferences > Appearance (6 px by default on macOS, 4 on Windows; on Linux 3 stands for the window manager's rounding)"},
  {"eval": "prefs.set('appearancePanelRadius', 0); true"},
  {"wait": 150},
  {"check": "Style.frameRadius === 0", "note": "0 makes them square"},

@@ -2939,6 +2939,28 @@ Item {
                                 }
                             }
                             PMenuSeparator {}
+                            // AI Shape (masktrack::kShape): MobileSAM finds the
+                            // object again each frame and the mask takes its
+                            // outline, not just a box moved along.
+                            PMenuItem {
+                                objectName: "maskTrackShape"
+                                text: aiModels.isInstalled("sam") ? qsTr("AI Shape") : qsTr("AI Shape (download MobileSAM)")
+                                checkable: true
+                                checked: trackOptions.method === 16
+                                onTriggered: {
+                                    if (!aiModels.isInstalled("sam")) {
+                                        aiModels.install("sam")
+                                        return
+                                    }
+                                    if (trackOptions.method === 16)
+                                        trackOptions.setFlags(1)
+                                    else {
+                                        timeline.setMaskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1, 16)
+                                        prefs.set("maskTrackMethod", 16)
+                                    }
+                                }
+                            }
+                            PMenuSeparator {}
                             // Preview: the Program Monitor follows the mask as it tracks.
                             PMenuItem {
                                 objectName: "maskTrackPreview"

@@ -90,6 +90,10 @@ private:
     QString m_message;
     QProcess m_ffmpeg;
     QString m_fifo, m_videoFifo;
+    // Windows: the named pipes' server ends (HANDLEs) behind those paths,
+    // made before ffmpeg starts so it can open them; the clock closes them.
+    void *m_videoPipe = nullptr, *m_audioPipe = nullptr;
+    void closePipes();
     Player *m_player = nullptr;
     QMetaObject::Connection m_frameConnection;
     Settings m_settings;
