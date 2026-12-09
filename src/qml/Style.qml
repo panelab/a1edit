@@ -239,6 +239,10 @@ QtObject {
     }
     function itemColor(label, kind, fallback) { return labelColor(label >= 0 ? label : defaultLabel(kind), fallback) }
 
+    // Each glyph's part of its image id (Icon.glyphPart), by name, encoded
+    // once for the whole app: every Icon made encoded its paths again,
+    // a thousand times for one clip in Effect Controls. Filled as asked.
+    readonly property var glyphParts: ({})
     // 24-unit icons: f is filled, s is stroked (w wide).
     readonly property var icons: ({
         play: { f: "M7.5 4.5 L20 12 L7.5 19.5 Z" },

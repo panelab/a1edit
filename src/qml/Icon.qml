@@ -58,8 +58,16 @@ Item {
     readonly property int pixels: Math.max(1, Math.round(size * density))
     // The glyph's part of the id, encoded once per glyph: a hover changes
     // only the colour, which re-encoded every path string before.
-    readonly property string glyphPart: (glyph.w || 2) + "/" + (glyph.c ? glyph.c[0] : 0) + "/" + (glyph.c ? glyph.c[1] : 0) + "/"
-                                        + encode(glyph.f) + "/" + encode(glyph.s)
+    readonly property string glyphPart: {
+        const memo = Style.glyphParts
+        let part = memo[name]
+        if (part === undefined) {
+            const g = glyph
+            part = (g.w || 2) + "/" + (g.c ? g.c[0] : 0) + "/" + (g.c ? g.c[1] : 0) + "/" + encode(g.f) + "/" + encode(g.s)
+            memo[name] = part
+        }
+        return part
+    }
 
     Image {
         anchors.fill: parent
