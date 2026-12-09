@@ -1831,6 +1831,18 @@ private:
         QStringList texts;
     };
     mutable QVector<PartsMemo> m_partsMemo;
+    // clipPartTexts(): each effect's texts as last made, for the last few
+    // clips asked, so an edit rebuilds only the effects it changed (a
+    // slider on one of 17 effects wrote every value of all 17 as JSON).
+    struct EffectTextsMemo {
+        int id = 0;
+        qint64 frame = 0;
+        int pluginRevision = 0;
+        QString head;
+        QVector<Effect> effects;
+        QVector<QStringList> texts;
+    };
+    mutable QVector<EffectTextsMemo> m_effectTexts;
     // tracks(), and what it was made from.
     mutable QVariantList m_tracksCache;
     mutable QVector<Track> m_tracksKey;

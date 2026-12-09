@@ -1416,6 +1416,56 @@ private slots:
         QCOMPARE(timeline.clipParts(987654, 5, all).value("count").toInt(), 0);
     }
 
+    // clipParts() rebuilds only the effects an edit changed: after every
+    // kind of edit its texts are those a fresh timeline makes for the same
+    // clip, at a still frame and on an animated clip.
+    void clipPartsRebuildOnlyChangedEffectsAndMatchAFreshBuild()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        MediaPool pool;
+        pool.load({m_colors}, {});
+        Timeline timeline(&pool);
+        const int id = timeline.placeMedia(m_colors, 0).first().toInt();
+        for (const char *type : {"lumetri", "blur", "twirl", "blur", "glow"})
+            QVERIFY(timeline.addEffect({id}, type));
+        auto indexOf = [&](const QString &type, int nth = 0) {
+            for (const QVariant &e : timeline.clip(id).value("effects").toList())
+                if (e.toMap().value("type").toString() == type && nth-- == 0)
+                    return e.toMap().value("index").toInt();
+            return -1;
+        };
+        auto same = [&](const char *what) {
+            Timeline fresh(&pool);
+            fresh.reset(timeline.state());
+            for (const qint64 frame : {5, 12}) {
+                const QStringList mine = timeline.clipParts(id, frame, {}).value("texts").toStringList();
+                const QStringList theirs = fresh.clipParts(id, frame, {}).value("texts").toStringList();
+                QVERIFY2(mine == theirs, what);
+            }
+        };
+        same("start");
+        timeline.setParam(id, indexOf("lumetri"), "exposure", 0.5, 5);
+        same("a value");
+        timeline.setParam(id, indexOf("blur", 1), "blurriness", 30, 5);
+        same("the second of two of a type");
+        timeline.setEffectEnabled(id, indexOf("twirl"), false);
+        same("turned off");
+        timeline.setAnimated(id, indexOf("glow"), "radius", true, 0);
+        timeline.setParam(id, indexOf("glow"), "radius", 80, 20);
+        same("keyed");
+        timeline.setParam(id, indexOf("lumetri"), "saturation", 150, 12);
+        same("a value on an animated clip");
+        timeline.moveEffect(id, indexOf("twirl"), indexOf("lumetri"));
+        same("moved");
+        timeline.removeEffect(id, indexOf("blur"));
+        same("removed");
+        timeline.undo();
+        same("undone");
+        QVERIFY(timeline.addEffect({id}, "vignette"));
+        same("added");
+    }
+
     // Graded clips across frames (audit A, compositor.cpp:2586/2603/2640,
     // re-checked): a still grade hands out the very same baked table every
     // frame, an edit or a keyframe gets a new one. A1EDIT_GPU_BENCH=1

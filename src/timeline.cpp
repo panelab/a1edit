@@ -12012,30 +12012,101 @@ QVariantMap Timeline::clipParts(int id, qint64 frame, const QStringList &known) 
 
 QStringList Timeline::clipPartTexts(int id, qint64 frame) const
 {
-    QVariantMap map = clip(id, frame);
-    if (map.isEmpty())
+    const Clip *source = m_state.find(id);
+    if (!source)
         return {};
-    const QVariantList effects = map.take("effects").toList();
-    QStringList all;
     QString text;
-    const auto add = [&](const QVariant &value) {
+    const auto json = [&text](const QVariant &value) {
         text.clear();
         writeJson(text, value);
-        all.append(text);
+        return text;
     };
-    add(map);
-    for (const QVariant &effect : effects) {
+    // One effect's parts: its head (counts in place of its lists), then
+    // each param and each string.
+    const auto effectTexts = [&json](const QVariant &effect) {
         QVariantMap head = effect.toMap();
         const QVariantList params = head.take("params").toList();
         const QVariantList strings = head.take("strings").toList();
         head.insert("paramCount", params.size());
         head.insert("stringCount", strings.size());
-        add(head);
+        QStringList out;
+        out.reserve(1 + params.size() + strings.size());
+        out.append(json(head));
         for (const QVariant &param : params)
-            add(param);
+            out.append(json(param));
         for (const QVariant &string : strings)
-            add(string);
+            out.append(json(string));
+        return out;
+    };
+    // The clip's own part, with no effect listed.
+    m_effectFilter = {QStringLiteral("\u0001")};
+    QVariantMap own = clip(id, frame);
+    m_effectFilter.clear();
+    own.remove("effects");
+    const QString head = json(own);
+    // Values follow the playhead only on an animated clip.
+    const qint64 frameKey = anyAnimated({id}) ? frame : std::numeric_limits<qint64>::min();
+    EffectTextsMemo *memo = nullptr;
+    for (EffectTextsMemo &m : m_effectTexts)
+        if (m.id == id)
+            memo = &m;
+    // Effects that read other effects (Time Remapping moves every key,
+    // Color Mode places its masks, layers pin to layers by uid) rebuild
+    // the lot when they change.
+    const auto linked = [](const Effect &e) {
+        return e.type == QLatin1String("timeRemap") || e.type == QLatin1String("colorMode") || e.type == QLatin1String("colorStyle")
+               || e.strings.contains(QStringLiteral("uid"));
+    };
+    const QVector<Effect> &effects = source->effects;
+    QVector<int> changed;
+    bool rebuildAll = !memo || memo->frame != frameKey || memo->pluginRevision != m_pluginRevision || memo->head != head
+                      || memo->effects.size() != effects.size();
+    for (int i = 0; !rebuildAll && i < effects.size(); ++i) {
+        // Unchanged effects share their data with the memo's copy: equal at
+        // once.
+        if (effects[i] == memo->effects[i])
+            continue;
+        if (effects[i].type != memo->effects[i].type || linked(effects[i]) || linked(memo->effects[i]))
+            rebuildAll = true;
+        else
+            changed.append(i);
     }
+    if (!rebuildAll && changed.size() * 2 > effects.size())
+        rebuildAll = true;
+    if (!memo) {
+        if (m_effectTexts.size() >= 4)
+            m_effectTexts.removeFirst();
+        m_effectTexts.append(EffectTextsMemo{});
+        memo = &m_effectTexts.last();
+        memo->id = id;
+    }
+    if (rebuildAll) {
+        const QVariantList list = clip(id, frame).value("effects").toList();
+        memo->texts.clear();
+        memo->texts.reserve(list.size());
+        for (const QVariant &effect : list)
+            memo->texts.append(effectTexts(effect));
+    } else {
+        // Only the changed ones, each made alone (by its type; the
+        // others of that type are passed over).
+        for (const int i : changed) {
+            m_effectFilter = {effects[i].type};
+            const QVariantList list = clip(id, frame).value("effects").toList();
+            m_effectFilter.clear();
+            for (const QVariant &effect : list)
+                if (effect.toMap().value("index").toInt() == i)
+                    memo->texts[i] = effectTexts(effect);
+        }
+    }
+    memo->frame = frameKey;
+    memo->pluginRevision = m_pluginRevision;
+    memo->head = head;
+    memo->effects = effects;
+    QStringList all;
+    all.reserve(1 + 32 * memo->texts.size());
+    all.append(head);
+    for (const QStringList &part : std::as_const(memo->texts))
+        all.append(part);
     return all;
 }
 
