@@ -4827,11 +4827,27 @@ static void refineKey(Layer &layer)
     layer.toneMap = {};
 }
 
+// The grade's numbers leave every color as it is (a Lumetri, Levels,
+// Hue/Saturation or Brightness left at its defaults): each step of
+// gradePixel() is then the identity up to float rounding, which the
+// 8-bit result never shows (neutralGradeLeavesEveryPixel).
+static bool neutralGrade(const ColorParams &c)
+{
+    return c.exposure == 0 && c.contrast == 0 && c.highlights == 0 && c.shadows == 0 && c.whites == 0 && c.blacks == 0
+           && c.temperature == 0 && c.tint == 0 && c.saturation == 100 && c.vibrance == 0 && c.bw == 0 && c.invert == 0
+           && c.tintAmount <= 0 && c.brightness == 0 && std::abs(c.gamma - 1) <= 1e-4f && !c.lut && c.vignette == 0
+           && c.styleVig == 0;
+}
+
 void Compositor::grade(QImage &image, const ColorParams &color)
 {
     const bool premultiplied = image.format() == QImage::Format_RGBA8888_Premultiplied;
     if (image.format() != QImage::Format_RGBA8888 && !premultiplied)
         image = image.convertToFormat(QImage::Format_RGBA8888);
+    // Nothing to change: the pass over every pixel (12 ms a 1080p frame)
+    // is skipped, the conversion above kept so the picture is the same.
+    if (neutralGrade(color))
+        return;
     uchar *bits = image.bits();
     const qsizetype stride = image.bytesPerLine();
     const int width = image.width(), height = image.height();

@@ -15631,6 +15631,40 @@ private slots:
         }
     }
 
+    // A grade at its neutral values (a Lumetri, Levels, Hue/Saturation or
+    // Brightness left as added) changes no pixel on the software path: the
+    // grade is skipped then, after the same conversion it made. Every
+    // level of each channel, opaque and at several alphas, both formats.
+    void neutralGradeLeavesEveryPixel()
+    {
+        for (const QImage::Format format : {QImage::Format_ARGB32_Premultiplied, QImage::Format_RGBA8888, QImage::Format_RGB32}) {
+            QImage in(256, 256 * 5, QImage::Format_ARGB32);
+            const int alphas[] = {255, 254, 128, 37, 1};
+            for (int k = 0; k < 5; ++k)
+                for (int y = 0; y < 256; ++y)
+                    for (int x = 0; x < 256; ++x)
+                        in.setPixel(x, k * 256 + y, qRgba(x, y, (x * 7 + y * 13) & 255, alphas[k]));
+            in = in.convertToFormat(format);
+            ColorParams neutral;
+            neutral.active = true;
+            neutral.hdrWhite = 203; // Lumetri's own, read by HDR sequences only
+            QImage graded = in;
+            Compositor::grade(graded, neutral);
+            const QImage expected = in.format() == QImage::Format_RGBA8888 ? in : in.convertToFormat(QImage::Format_RGBA8888);
+            QCOMPARE(graded.format(), expected.format());
+            QVERIFY2(graded == expected, qPrintable(QString::number(int(format))));
+        }
+        // Not neutral: graded as ever.
+        QImage in(16, 16, QImage::Format_RGBA8888);
+        in.fill(QColor(100, 150, 200));
+        ColorParams brighter;
+        brighter.active = true;
+        brighter.brightness = 0.1f;
+        QImage graded = in;
+        Compositor::grade(graded, brighter);
+        QVERIFY(graded.pixelColor(3, 3).red() > 100);
+    }
+
     // A heavy clip on the render thread: fourteen effects (Lumetri, blurs,
     // warps, Glow, Noise, Three-Way...), three keyed values each, so every
     // frame differs; then the same effects left at their defaults. Prints
