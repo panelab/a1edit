@@ -1024,7 +1024,19 @@ void Player::pause()
     m_playing = false;
     m_prerolling = false;
     m_timer.stop();
-    stopAudio();
+    // The device stream is suspended, as after a scrub, and let go after
+    // half a minute without playing or scrubbing: a stop tears the stream
+    // down on the GUI thread a moment later (CoreAudio, 47 ms after every
+    // pause), and the next play opened it again.
+    if (m_sink && !m_native && (m_sink->state() == QAudio::ActiveState || m_sink->state() == QAudio::IdleState)) {
+        if (m_feed)
+            m_feed->stop();
+        m_sink->suspend();
+        m_audioLive = false;
+        m_scrubRelease.start();
+    } else {
+        stopAudio();
+    }
     {
         std::lock_guard lock(m_mutex);
         m_prefetch = false;
@@ -1135,6 +1147,12 @@ void Player::startPlayback()
         // every step); the feed plays silence until tick() restarts it.
         m_feed->stop();
         m_audioLive = false;
+    } else if (m_sink && !m_native && m_sink->state() == QAudio::SuspendedState) {
+        // The stream a pause or a scrub suspended: startAudio() resumes it
+        // (stopping it here tore it down on the GUI thread, 47 ms).
+        if (m_feed)
+            m_feed->stop();
+        m_audioLive = false;
     } else {
         stopAudio();
     }
@@ -1206,10 +1224,10 @@ void Player::advance()
     } else if (m_sink && m_audioLive) {
         // The sound card's clock: what it has played, less what still
         // waits in its buffer. Otherwise the system timer, less the latency.
-        if (m_audioOptions.deviceClock && m_sink->processedUSecs() > 0) {
+        if (m_audioOptions.deviceClock && m_sink->processedUSecs() > m_sinkUsBase) {
             const QAudioFormat format = m_sink->format();
             const double queued = double(m_sink->bufferSize() - m_sink->bytesFree()) / qMax(1, format.bytesForDuration(1'000'000));
-            elapsed = m_sink->processedUSecs() / 1e6 - queued;
+            elapsed = (m_sink->processedUSecs() - m_sinkUsBase) / 1e6 - queued;
         } else {
             elapsed -= m_latency;
         }
@@ -1593,6 +1611,9 @@ void Player::startAudio()
         return;
     }
     m_audioLive = true;
+    // A resumed stream (suspended by a pause or a scrub) counts on from
+    // what it played before: the device clock starts from here.
+    m_sinkUsBase = m_sink->processedUSecs();
     const QAudioFormat format = m_sink->format();
     m_latency = double(m_sink->bufferSize()) / qMax(1, format.bytesForDuration(1'000'000));
 }
