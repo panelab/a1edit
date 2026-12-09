@@ -84,7 +84,9 @@ Item {
     readonly property bool trimming: (panel.dragMode === "trim" || panel.dragMode === "ripple" || panel.dragMode === "roll" || panel.dragMode === "stretch")
                                      && (panel.trimId === clipId
                                          || (panel.trimLink !== 0 && link === panel.trimLink && timeline.linkedSelection))
-    readonly property real delta: panel.dragFrames
+    // Only the clips an edit carries read the drag: each pointer step of a
+    // drag re-ran this in every clip of the sequence.
+    readonly property real delta: inGroup || trimming || rippling ? panel.dragFrames : 0
     // Live Ripple Edit: carried along by a ripple trim while it's dragged;
     // decided once as the drag starts, so only these clips read the delta.
     readonly property bool rippling: panel.rippleFollowers[clipId] === true
