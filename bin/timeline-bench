@@ -1,0 +1,83 @@
+#!/bin/bash
+# Measures the timeline on a worst-case sequence: 10 video and 10 audio
+# tracks, 36 linked clip pairs on each (720 clips), opacity and volume
+# keyframes on every clip, a blur on every third video clip, clip markers
+# and 150 sequence markers. Runs tests/perf/timeline-big.json in a real
+# window with A1EDIT_PERF=1 and prints, per action, the JS thread-CPU of
+# each step and the GUI thread's whole CPU per step (scroll, zoom, scrub,
+# track height, Select All, add track, a clip drag, a trim, a rubber-band
+# selection), plus idle and playback CPU.
+#   bin/timeline-bench                 the default build
+#   APP=/other/a1edit bin/timeline-bench  another build (to compare)
+#   TRACKS=12 CLIPS=50 bin/timeline-bench  other sizes (per kind, per track)
+# Doesn't build. Everything it writes stays in its own work folder
+# (A1EDIT_HOME), never in your settings.
+set -u
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+if [ -z "${APP:-}" ]; then
+    APP="$ROOT/build/a1edit"
+    [ -x "$ROOT/build-cmake/a1edit.app/Contents/MacOS/a1edit" ] && APP="$ROOT/build-cmake/a1edit.app/Contents/MacOS/a1edit"
+fi
+W="${PERF_DIR:-${TMPDIR:-/tmp}/a1edit-timeline-bench-$USER}"
+mkdir -p "$W"
+if [ ! -f "$W/a.mp4" ]; then
+    ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=s=1920x1080:r=30:d=6" -f lavfi -i "sine=f=330:d=6" \
+        -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest "$W/a.mp4"
+    ffmpeg -hide_banner -loglevel error -y -f lavfi -i "mandelbrot=s=1920x1080:r=30" -f lavfi -i "anoisesrc=d=4:a=0.3" \
+        -t 4 -c:v libx264 -pix_fmt yuv420p -c:a aac "$W/b.mp4"
+fi
+rm -rf "$W/home"; mkdir -p "$W/home"
+rm -f "$W/base.a1edit" "$W/big.a1edit"
+A1EDIT_HOME="$W/home" HOME="$W/home" "$APP" new "$W/base.a1edit" "$W/a.mp4" "$W/b.mp4" >/dev/null
+python3 - "$W/base.a1edit" "$W/big.a1edit" "${TRACKS:-10}" "${CLIPS:-36}" <<'PY'
+import copy, json, sys
+src, dst, NV, PER = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+d = json.load(open(src)); s = d["sequences"][0]["sequence"]
+vt = [t for t in s["tracks"] if t["video"]][0]; at = [t for t in s["tracks"] if not t["video"]][0]
+tracks = []
+for i in range(NV):
+    t = copy.deepcopy(vt); t["uid"] = 100 + i; tracks.append(t)
+for i in range(NV):
+    t = copy.deepcopy(at); t["uid"] = 200 + i; tracks.append(t)
+s["tracks"] = tracks
+va, aa, vb, ab = s["clips"][:4]
+clips = []; nid = 1; link = 1
+for tr in range(NV):
+    f = (tr * 37) % 60
+    for k in range(PER):
+        first = (k + tr) % 2 == 0
+        v = copy.deepcopy(va if first else vb); a = copy.deepcopy(aa if first else ab)
+        dur = 90 if first else 75
+        for c in (v, a):
+            c.update(start=f, duration=dur, link=link, transIn=0, transOut=0, markers=[])
+            c["in"] = 10
+        v["id"], a["id"] = nid, nid + 1
+        nid += 2; link += 1
+        v["track"], a["track"] = tr, NV + tr
+        for e in v["effects"]:
+            if e["type"] == "opacity":
+                e["params"]["opacity"] = {"value": 100, "keys": [[10, 0, 0], [25, 100, 0], [80, 100, 0], [95, 40, 0]]}
+        if k % 3 == 0:
+            v["effects"].append({"type": "blur", "enabled": True, "params": {}, "strings": {}})
+        for e in a["effects"]:
+            if e["type"] == "volume":
+                e["params"]["level"] = {"value": 0, "keys": [[10, -20, 0], [30, 0, 0], [70, 0, 0], [95, -12, 0]]}
+        if k % 5 == 0:
+            v["markers"] = [{"frame": 20, "duration": 0, "name": "m", "comment": "", "color": 2, "type": "", "url": "", "target": ""}]
+        clips += [v, a]
+        f += dur + (0 if k % 4 else 15)
+s["clips"] = clips
+s["nextId"], s["nextLink"] = nid, link
+end = max(c["start"] + c["duration"] for c in clips)
+s["markers"] = [{"frame": int(i * end / 150), "duration": 0, "name": "M%d" % i, "comment": "", "color": i % 8,
+                 "type": "", "url": "", "target": ""} for i in range(150)]
+json.dump(d, open(dst, "w"))
+PY
+A1EDIT_HOME="$W/home" HOME="$W/home" XDG_STATE_HOME="$W/home/state" XDG_CONFIG_HOME="$W/home/config" XDG_CACHE_HOME="$W/home/cache" \
+    QT_FORCE_STDERR_LOGGING=1 A1EDIT_PERF=1 A1EDIT_SCRIPT="$ROOT/tests/perf/timeline-big.json" \
+    "$APP" "$W/big.a1edit" >"$W/out.txt" 2>"$W/err.txt"
+rc=$?
+grep -oE "= (N=|IDLE|DRAG|TRIM|MARQUEE|PLAY|RESULTS).*" "$W/out.txt" | cut -c3- | sed 's/ || /\n/g'
+grep -E "script: (error|FAILED)" "$W/out.txt"
+echo "rc=$rc (full output in $W/out.txt, $W/err.txt)"
+exit $rc

@@ -2341,7 +2341,7 @@ ApplicationWindow {
     }
     Connections {
         target: timeline
-        function onSelectionChanged() { Ui.selectedKeys = []; if (timeline.selection.length > 0) Ui.selectedGap = null }
+        function onSelectionChanged() { if (Ui.selectedKeys.length > 0) Ui.selectedKeys = []; if (timeline.selection.length > 0) Ui.selectedGap = null }
         function onStateChanged() { Ui.selectedGap = null }
     }
     Connections { target: program; function onAudioErrorChanged() { if (program.audioError) toast.show(program.audioError) } }
