@@ -31,8 +31,10 @@ PDialog {
         spacing: 8
         Text {
             Layout.fillWidth: true
-            // Re-read as transcripts or the sequence change (cached, so cheap).
-            text: (transcriber.revision, timeline.historyIndex, dialog.visible, transcriber.sequenceTranscript().length > 0)
+            // Re-read as transcripts or the sequence change, only while the
+            // dialog shows (closed, every edit and undo fingerprinted the
+            // whole sequence for it).
+            text: dialog.visible && (transcriber.revision, timeline.historyIndex, transcriber.sequenceTranscript().length > 0)
                   ? qsTr("Paste the script. Captions take its wording and the transcript's timing.")
                   : qsTr("Transcribe the sequence first: the script is timed by its transcript.")
             color: Style.textDim
