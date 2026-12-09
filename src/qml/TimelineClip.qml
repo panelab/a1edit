@@ -38,7 +38,7 @@ Item {
     readonly property bool hasPrefs: typeof prefs !== "undefined"
     // Short audio tracks drop the name row for more waveform, unless Show
     // Audio Clip Header on Small Tracks keeps it.
-    readonly property bool showHeader: isVideo || kind !== "media" || height >= 34 || (hasPrefs && prefs.timelineAudioClipHeader)
+    readonly property bool showHeader: isVideo || kind !== "media" || height >= 34 || panel.clipPrefs.audioClipHeader
     readonly property real headerHeight: showHeader ? 14 : 1
     required property bool hasPrev
     required property bool hasNext
@@ -76,7 +76,9 @@ Item {
     // Typed, so its properties (ppf, viewLeft...) are looked up once, not by name on every zoom step.
     property Item panel // the TimelinePanel; typed as it, the panel and this file load each other in a cycle
 
-    readonly property var trackInfo: panel.tracks[row] || ({})
+    // Read while drawn: every change to any track (a height, a mute) hands
+    // out a new track list, and each clip away from the view re-read it.
+    readonly property var trackInfo: near ? panel.tracks[row] || ({}) : ({})
     readonly property bool inGroup: panel.dragSet[clipId] === true
     readonly property bool moving: inGroup && panel.dragMode === "move" && !panel.dragCopy && !panel.dragInsert
     readonly property bool trimming: (panel.dragMode === "trim" || panel.dragMode === "ripple" || panel.dragMode === "roll" || panel.dragMode === "stretch")
@@ -115,13 +117,13 @@ Item {
     readonly property bool atMediaEnd: kind === "media" && sourceUs >= 0 && (reverse ? inPoint <= 0.5 : inPoint + length * speed >= sourceFrames - 0.5)
     // Preferences > Media > Show iXML metadata: the recorder's channel
     // names (BOOM, LAV 1...) beside an audio clip's name.
-    readonly property string ixmlName: !isVideo && kind === "media" && typeof prefs !== "undefined" && prefs.mediaShowIxml
+    readonly property string ixmlName: !isVideo && kind === "media" && panel.clipPrefs.mediaShowIxml
                                        ? (mediaMeta.readsRevision, Ui.ixmlChannels(clipId, path, channelMode)) : ""
     readonly property string labelKind: kind === "title" ? "title" : kind === "sequence" ? "sequence" : kind === "adjustment" ? "adjustment"
                                         : kind !== "media" ? "video" : sourceUs < 0 ? "still" : !isVideo ? "audio" : link !== 0 ? "movie" : "video"
     // Show Sequence Label Color: a nest takes its sequence's label from the
     // Project panel.
-    readonly property int sequenceLabel: kind === "sequence" && hasPrefs && prefs.timelineSequenceLabel
+    readonly property int sequenceLabel: kind === "sequence" && panel.clipPrefs.sequenceLabel
                                          ? (mediaPool.revision, mediaPool.labelOf("sequence://" + sequenceId)) : -1
     readonly property int shownLabel: label >= 0 ? label : sequenceLabel >= 0 ? sequenceLabel : Style.defaultLabel(labelKind)
     readonly property color baseColor: Style.labelColor(shownLabel, kind === "title" ? Style.titleClip
@@ -141,15 +143,20 @@ Item {
     // or trimmed checks its shown place itself.
     readonly property bool near: inGroup || trimming
                                  ? shownStart * panel.ppf + Math.max(2, shownLength * panel.ppf) >= panel.cullLeft && shownStart * panel.ppf <= panel.cullRight
-                                 : inView
+                                 : inView && panel.rowsShown.charAt(row) !== "0"
     x: near ? shownStart * panel.ppf : 0
     // Dragged over the blank space past the top (or bottom) track: on the
     // new track the drop makes.
     readonly property bool toNewTrack: moving && panel.dragZone === (isVideo ? 1 : 2)
-    y: toNewTrack ? panel.newTrackRect(panel.dragZone).y : panel.rowY(shownRow) + 1
+    // Placed only while drawn: a vertical scroll or a track's new height
+    // moves every row, and with it each clip that reads its row's place.
+    y: !near ? 0 : toNewTrack ? panel.newTrackRect(panel.dragZone).y : panel.rowY(shownRow) + 1
     width: near ? Math.max(2, shownLength * panel.ppf) : 2
     height: toNewTrack ? panel.newTrackRect(panel.dragZone).height : panel.heightOf(shownRow) - 2
-    z: moving || trimming ? 20 : hotEdges > 0 ? 3 : selected ? 2 : 1
+    // A clip away from the view has no parent: its stacking and its body's
+    // look wait until it comes back, so Select All on a long sequence
+    // restyles only the clips in view.
+    z: !near ? 0 : moving || trimming ? 20 : hotEdges > 0 ? 3 : selected ? 2 : 1
     visible: near
     // The clip marker right-clicked, for its menu (built on first use).
     property real markerMenuFrame: 0
@@ -193,7 +200,9 @@ Item {
     // labels that stay on screen. A hidden clip doesn't read the scroll
     // position at all, so scrolling never re-runs its bindings: they used
     // to cascade through every off-screen clip's thumbnails and waveform.
-    readonly property real visLeft: visible ? Math.max(0, panel.viewLeft - x) : 0
+    // Held at the width once the view has passed the clip, so the clips in
+    // the cull margin left of the view don't re-run it on every pixel.
+    readonly property real visLeft: visible ? Math.min(width, Math.max(0, panel.viewLeft - x)) : 0
     // How far the transition boxes reach into this clip from each edge: the
     // name starts after the head one and stops before the tail one, as in
     // Premiere, instead of running under a "Cross Dissolve" label.
@@ -232,14 +241,14 @@ Item {
         id: body
         anchors.fill: parent
         radius: Math.min(3, theme.radius)
-        color: clipItem.offline ? (clipItem.selected ? Style.offlineClipSelected : Style.offlineClip)
+        color: !clipItem.near ? "transparent" : clipItem.offline ? (clipItem.selected ? Style.offlineClipSelected : Style.offlineClip)
                : !clipItem.isVideo && clipItem.shownLabel < 0 && clipItem.kind === "media"
                ? (clipItem.selected ? Style.audioClipSelected : Style.audioClip)
                : clipItem.audioLook ? (clipItem.selected ? Qt.lighter(clipItem.baseColor, 1.12) : clipItem.baseColor)
                : (clipItem.selected ? Qt.lighter(clipItem.baseColor, 1.18) : clipItem.baseColor)
         opacity: clipItem.trackOff || !clipItem.clipEnabled ? 0.35 : (clipItem.moving ? 0.8 : 1)
-        border.width: clipItem.selected ? 2 : 1
-        border.color: clipItem.selected ? "white" : Qt.darker(color, 1.5)
+        border.width: clipItem.near && clipItem.selected ? 2 : 1
+        border.color: !clipItem.near ? "transparent" : clipItem.selected ? "white" : Qt.darker(color, 1.5)
         // Clips its content; a clip too narrow for any has no clip node.
         clip: clipItem.contentActive
 
@@ -283,7 +292,7 @@ Item {
                 // thumbnail width across the clip (Continuous), as the wrench says.
                 Item {
                     id: thumbs
-                    readonly property string mode: typeof prefs === "undefined" ? "head" : prefs.timelineThumbnails
+                    readonly property string mode: panel.clipPrefs.thumbnails
                     // Only while the clip is near the view: Images load even when
                     // hidden, so every clip of a long sequence asked for its head
                     // frame at once (500 exact-frame 4K decodes keeping three cores
@@ -342,7 +351,7 @@ Item {
                     }
                 }
                 Rectangle {
-            visible: !clipItem.isVideo && clipItem.kind === "media" && !clipItem.offline && clipItem.shownLabel < 0 && (typeof prefs === "undefined" || prefs.timelineWaveforms)
+            visible: !clipItem.isVideo && clipItem.kind === "media" && !clipItem.offline && clipItem.shownLabel < 0 && panel.clipPrefs.waveforms
                     x: 1
                     y: clipItem.headerHeight
                     width: parent.width - 2
@@ -353,22 +362,24 @@ Item {
                 // in Multi-view.
                 Spectrogram {
                     id: spectro
-                    readonly property string view: typeof prefs === "undefined" ? "waveform" : prefs.timelineAudioView
-            visible: view !== "waveform" && !clipItem.isVideo && clipItem.kind === "media" && !clipItem.offline && (typeof prefs === "undefined" || prefs.timelineWaveforms)
-                    x: clipItem.visLeft
+                    readonly property string view: panel.clipPrefs.audioView
+            visible: view !== "waveform" && !clipItem.isVideo && clipItem.kind === "media" && !clipItem.offline && panel.clipPrefs.waveforms
+                    // Hidden (the default Waveform view, and every video clip),
+                    // it doesn't follow the scroll or zoom.
+                    x: visible ? clipItem.visLeft : 0
                     y: clipItem.headerHeight
-                    width: clipItem.visRight - clipItem.visLeft
+                    width: visible ? clipItem.visRight - clipItem.visLeft : 0
                     height: (clipItem.height - clipItem.headerHeight - 2) / (view === "multi" ? 2 : 1)
                     path: visible ? clipItem.path : ""
-                    startUs: clipItem.shownInUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed
-                    endUs: clipItem.shownInUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed
-                    scale: typeof prefs === "undefined" ? "log" : prefs.spectrogramScale
-                    scheme: typeof prefs === "undefined" ? "color" : prefs.spectrogramScheme
-                    gainDb: typeof prefs === "undefined" ? 20 : prefs.spectrogramGain
-                    rangeDb: typeof prefs === "undefined" ? 80 : prefs.spectrogramRange
-                    minHz: typeof prefs === "undefined" ? 50 : prefs.spectrogramMinHz
-                    maxHz: typeof prefs === "undefined" ? 16000 : prefs.spectrogramMaxHz
-                    fftSize: typeof prefs === "undefined" ? 2048 : prefs.spectrogramSize
+                    startUs: visible ? clipItem.shownInUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed : 0
+                    endUs: visible ? clipItem.shownInUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed : 0
+                    scale: panel.clipPrefs.spectrogramScale
+                    scheme: panel.clipPrefs.spectrogramScheme
+                    gainDb: panel.clipPrefs.spectrogramGain
+                    rangeDb: panel.clipPrefs.spectrogramRange
+                    minHz: panel.clipPrefs.spectrogramMinHz
+                    maxHz: panel.clipPrefs.spectrogramMaxHz
+                    fftSize: panel.clipPrefs.spectrogramSize
                 }
                 Repeater {
                     // One lane for the whole clip, or left and right.
@@ -379,25 +390,25 @@ Item {
                         readonly property bool multiView: spectro.view === "multi"
                         readonly property real laneTop: multiView ? spectro.height : 0
                         readonly property real laneHeight: (clipItem.height - clipItem.headerHeight - 2 - laneTop) / (clipItem.splitChannels ? 2 : 1)
-                visible: spectro.view !== "spectrogram" && !clipItem.isVideo && clipItem.kind === "media" && !clipItem.offline && (typeof prefs === "undefined" || prefs.timelineWaveforms)
-                        x: clipItem.visLeft
+                visible: spectro.view !== "spectrogram" && !clipItem.isVideo && clipItem.kind === "media" && !clipItem.offline && panel.clipPrefs.waveforms
+                        x: visible ? clipItem.visLeft : 0
                         y: clipItem.headerHeight + laneTop + index * laneHeight
-                        width: clipItem.visRight - clipItem.visLeft
+                        width: visible ? clipItem.visRight - clipItem.visLeft : 0
                         height: laneHeight - (clipItem.splitChannels && index === 0 ? 1 : 0)
                         // Swapped channels show the source's right on the left lane.
                         channel: !clipItem.splitChannels ? -1 : clipItem.channelMode === 4 ? 1 - index : index
                         path: clipItem.isVideo || clipItem.kind !== "media" ? "" : clipItem.path
-                        startUs: clipItem.shownInUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed
-                        endUs: clipItem.shownInUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed
+                        startUs: visible ? clipItem.shownInUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed : 0
+                        endUs: visible ? clipItem.shownInUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed : 0
                         // Dynamic Waveforms follow the clip's volume.
-                        gain: typeof prefs === "undefined" || prefs.timelineDynamicWaveforms ? Math.pow(10, clipItem.volume / 20) : 1
-                        rectified: typeof prefs === "undefined" || prefs.timelineRectified
-                        logarithmic: typeof prefs === "undefined" || prefs.timelineLogWaveforms
-                        showClipping: typeof prefs === "undefined" || prefs.timelineShowClipping
+                        gain: panel.clipPrefs.dynamicWaveforms ? Math.pow(10, clipItem.volume / 20) : 1
+                        rectified: panel.clipPrefs.rectified
+                        logarithmic: panel.clipPrefs.logWaveforms
+                        showClipping: panel.clipPrefs.showClipping
                         // On a labeled clip the waveform is a light tint of the label.
                         // Audio Waveforms Use Label Color (the timeline's menu).
                         color: clipItem.selected && clipItem.audioLook ? "#d4d4d4"
-                             : clipItem.shownLabel >= 0 && (typeof prefs === "undefined" || prefs.timelineWaveformLabelColor !== false) ? clipItem.audioTint
+                             : clipItem.shownLabel >= 0 && panel.clipPrefs.waveformLabelColor ? clipItem.audioTint
                              : clipItem.shownLabel >= 0 ? "#bdbdbd"
                              : clipItem.selected ? Style.waveformSelected : Style.waveform
                     // The lane's channel, in the corner, with a line between the two.
@@ -411,7 +422,7 @@ Item {
                         color: Qt.rgba(1, 1, 1, 0.28)
                     }
                     Rectangle {
-                        visible: clipItem.splitChannels && (!clipItem.hasPrefs || prefs.timelineChannelLabels)
+                        visible: clipItem.splitChannels && panel.clipPrefs.channelLabels
                         x: 2 // the lane starts at the clip's visible left edge
                         y: wave.height - height - 2
                         width: 12
@@ -437,7 +448,7 @@ Item {
                     Item { width: 1; height: 1 }
                     // Out of sync: frames this side has slipped from its linked partner.
                     Rectangle {
-                        visible: clipItem.syncOffset !== 0 && (typeof prefs === "undefined" || prefs.timelineOutOfSync)
+                        visible: clipItem.syncOffset !== 0 && panel.clipPrefs.outOfSync
                         anchors.verticalCenter: parent.verticalCenter
                         width: syncText.implicitWidth + 6
                         height: 12
@@ -467,7 +478,7 @@ Item {
                             radius: 2
                             color: clipItem.audioTint
                         }
-                        text: (typeof prefs !== "undefined" && prefs.timelineSourceNames ? clipItem.sourceName : clipItem.name)
+                        text: (panel.clipPrefs.sourceNames ? clipItem.sourceName : clipItem.name)
                               + (clipItem.kind === "media" && clipItem.link !== 0 ? (clipItem.isVideo ? " [V]" : " [A]") : "")
                               + (Math.abs(clipItem.shownSpeed - 1) > 1e-6 || clipItem.reverse
                                  ? " [" + (clipItem.reverse ? "-" : "") + Math.round(clipItem.shownSpeed * 100) + "%]" : "")
@@ -478,7 +489,7 @@ Item {
                 // Linked clips have their names underlined, as in Premiere.
                 font.underline: clipItem.link !== 0
                         width: Math.max(0, Math.min(clipItem.visRight, clipItem.width - clipItem.nameTailCover) - Math.max(clipItem.visLeft, clipItem.nameHeadCover) - 30 - (clipItem.syncOffset !== 0 ? 40 : 0))
-                        visible: !clipItem.hasPrefs || (clipItem.isVideo || clipItem.kind !== "media" ? prefs.timelineShowNames : prefs.timelineAudioNames)
+                        visible: clipItem.isVideo || clipItem.kind !== "media" ? panel.clipPrefs.showNames : panel.clipPrefs.audioNames
                         elide: Text.ElideRight
                     }
                 }
@@ -498,7 +509,7 @@ Item {
                     // A proxy is attached: Premiere's small "P" tag.
                     Rectangle {
                         objectName: "proxyBadge"
-                        visible: clipItem.hasPrefs && prefs.timelineProxyBadges && clipItem.kind === "media"
+                        visible: panel.clipPrefs.proxyBadges && clipItem.kind === "media"
                                  && clipItem.visRight - clipItem.visLeft > 74
                                  && (proxies.revision, proxies.proxyFile(clipItem.path) !== "")
                         width: 11
@@ -518,8 +529,9 @@ Item {
                     // of the fx badge, as Premiere marks tagged clips.
                     Icon {
                         objectName: "soundBadge"
+                        hostWindow: panel.hostWindow
                         visible: clipItem.soundType !== "" && clipItem.visRight - clipItem.visLeft > 56
-                                 && (!clipItem.hasPrefs || prefs.timelineSoundBadges)
+                                 && panel.clipPrefs.soundBadges
                         anchors.verticalCenter: parent.verticalCenter
                         size: 13
                         name: ({ dialogue: "soundDialogue", music: "soundMusic", sfx: "soundSfx", ambience: "soundAmbience" })[clipItem.soundType] || ""
@@ -532,7 +544,7 @@ Item {
                         id: fxBadge
                         objectName: "fxBadge"
                         Component.onCompleted: clipItem.badgeItem = fxBadge
-                        visible: !clipItem.hasPrefs || prefs.timelineFxBadges
+                        visible: panel.clipPrefs.fxBadges
                         width: 15
                         height: 11
                         radius: 2
@@ -598,7 +610,7 @@ Item {
                 // Duplicate frame markers: a colored stripe along the bottom where
                 // another clip shows the same source frames.
                 Repeater {
-                    model: typeof prefs !== "undefined" && prefs.timelineDuplicateFrames ? clipItem.duplicates : []
+                    model: panel.clipPrefs.duplicateFrames ? clipItem.duplicates : []
                     Rectangle {
                         required property var modelData
                         x: modelData.from * clipItem.width
@@ -610,7 +622,7 @@ Item {
                 }
                 // Clip markers, on the media: a small flag at the top.
                 Repeater {
-                    model: typeof prefs === "undefined" || prefs.timelineClipMarkers ? clipItem.clipMarkers : []
+                    model: panel.clipPrefs.clipMarkers ? clipItem.clipMarkers : []
                     Item {
                         id: clipMarker
                         required property var modelData
@@ -658,7 +670,7 @@ Item {
     // drawn as Premiere's dotted line with a pair of small triangles.
     // Made for clips near the view that have one (a dozen items a clip).
     Loader {
-        active: clipItem.contentActive && clipItem.throughEdit && typeof prefs !== "undefined" && prefs.timelineThroughEdits
+        active: clipItem.contentActive && clipItem.throughEdit && panel.clipPrefs.throughEdits
         x: -1
         z: 6
         sourceComponent: Component {
@@ -1100,7 +1112,7 @@ Item {
         height: parent.height - 16
         // Show Video/Audio Keyframes, or a tall track; the header's keyframe
         // button can hide them or show the track's own instead.
-        visible: ((typeof prefs !== "undefined" && (clipItem.isVideo ? prefs.timelineBands : prefs.timelineAudioBands)) || clipItem.height >= 60
+        visible: ((clipItem.isVideo ? panel.clipPrefs.bands : panel.clipPrefs.audioBands) || clipItem.height >= 60
                   || clipItem.trackInfo.keyframes === "timeRemap")
                  && clipItem.height >= 26 && clipItem.showsContent && clipItem.kind !== "adjustment"
                  && clipItem.trackInfo.keyframes !== "none" && clipItem.trackInfo.keyframes !== "track" && clipItem.trackInfo.keyframes !== "trackPan"
@@ -1471,12 +1483,14 @@ Item {
                 color: "transparent"
                 Icon {
                     anchors.centerIn: parent
+                    hostWindow: panel.hostWindow
                     name: dot.shape + "Edge"
                     size: dotHover.hovered || dotMouse.pressed ? 13 : 11
                     color: "#161616"
                 }
                 Icon {
                     anchors.centerIn: parent
+                    hostWindow: panel.hostWindow
                     name: dot.shape
                     size: dotHover.hovered || dotMouse.pressed ? 13 : 11
                     color: dotMouse.pressed || dot.picked ? Style.accent : dotHover.hovered ? "#ffffff" : Style.gray(0.9)
@@ -1984,13 +1998,13 @@ Item {
     // the drag goes; on a transition already there it rides the box's inner
     // corner and changes its duration, down to none (the transition clears).
     HoverHandler { id: clipHover }
-    readonly property bool fadeHandlesOn: hasPrefs && (isVideo ? prefs.timelineVideoFades : prefs.timelineAudioFades)
+    readonly property bool fadeHandlesOn: (isVideo ? panel.clipPrefs.videoFades : panel.clipPrefs.audioFades)
                                          && kind !== "leader" && height >= 16 && !moving && !trimming && trackInfo.locked !== true
     component FadeHandle: Item {
         id: fade
         required property bool head
         readonly property real frames: head ? clipItem.transIn : clipItem.transOut
-        readonly property string defaultType: clipItem.isVideo ? prefs.transitionVideoDefault : prefs.transitionAudioDefault
+        readonly property string defaultType: clipItem.isVideo ? panel.clipPrefs.transitionVideoDefault : panel.clipPrefs.transitionAudioDefault
         property bool dragging: false
         objectName: head ? "fadeIn" : "fadeOut"
         // The part that doesn't move with zoom is worked out once per clip
@@ -2362,7 +2376,7 @@ Item {
         Component { id: transitionMenuComponent
         PMenu {
             id: transitionMenu
-            readonly property bool isDefault: box.type === (clipItem.isVideo ? prefs.transitionVideoDefault : prefs.transitionAudioDefault)
+            readonly property bool isDefault: box.type === (clipItem.isVideo ? panel.clipPrefs.transitionVideoDefault : panel.clipPrefs.transitionAudioDefault)
             PMenuItem {
                 text: qsTr("Set Selected as Default Transition")
                 enabled: !transitionMenu.isDefault

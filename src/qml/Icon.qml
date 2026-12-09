@@ -11,6 +11,13 @@ Item {
     property color color: Style.text
     property real size: 16
     readonly property var glyph: Style.icons[name] || ({})
+    // The window this icon shows in, when its owner already knows it (the
+    // timeline's clips): the Window attached property is then never made.
+    // Each one is a watcher on the window, and an item leaving the window
+    // (a clip scrolled out of view) searched all of the window's
+    // connections to drop it: most of a timeline scroll step.
+    property var hostWindow: undefined
+    readonly property var shownIn: hostWindow !== undefined ? hostWindow : Window.window
 
     implicitWidth: size
     implicitHeight: size
@@ -19,7 +26,7 @@ Item {
     // icons wait hidden (rows of closed menus, unchecked marks, submenu
     // arrows, panels and dialogs not open yet). A dialog's own window counts:
     // its items stay "visible" while it is closed.
-    readonly property bool showing: visible && Window.window !== null && Window.window.visible
+    readonly property bool showing: visible && shownIn !== null && shownIn.visible
     // Follows `showing` until it first changes, then stays true.
     property bool made: showing
     onShowingChanged: made = true
@@ -52,7 +59,7 @@ Item {
     // three icons a row) searched all of the screen's connections to drop
     // its own, about 10 ms for one long menu.
     readonly property real density: {
-        const s = Window.window ? Window.window.screen : null
+        const s = shownIn ? shownIn.screen : null
         return s && s.devicePixelRatio > 0 ? s.devicePixelRatio : Ui.devicePixelRatio
     }
     readonly property int pixels: Math.max(1, Math.round(size * density))

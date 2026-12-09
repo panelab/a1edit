@@ -396,6 +396,12 @@ Item {
     // updates that tag only, not every tag with its menu, and a moved
     // marker keeps its tag.
     KeyedListModel { id: markerModel; keyProperty: "id"; values: ruler.markers }
+    // Tags show inside these bounds (pixels from the sequence start): they
+    // move in 256 px steps with a screen of margin, so a scroll re-checks
+    // the tags only when it crosses a step, and the tags away from the view
+    // don't place themselves or their names on every pixel.
+    readonly property real cullLeft: Math.floor(offset / 256) * 256 - 512
+    readonly property real cullRight: cullLeft + Math.ceil(width / 256) * 256 + 1024
     Repeater {
         model: markerModel
         Item {
@@ -410,8 +416,12 @@ Item {
             readonly property real shownDuration: dragDuration >= 0 ? dragDuration : modelData.duration
             readonly property real frame: modelData.frame + dragFrames
             readonly property color tint: Style.markerColor(modelData.color)
+            // Its tag, span and name (which runs to the next marker) reach the cull bounds.
+            readonly property bool near: frame * ruler.ppf <= ruler.cullRight
+                                         && Math.max(next ? next.frame : Infinity, frame + shownDuration) * ruler.ppf + 12 >= ruler.cullLeft
+            visible: near
             z: 2
-            x: Math.round(frame * ruler.ppf - ruler.offset)
+            x: near ? Math.round(frame * ruler.ppf - ruler.offset) : 0
             y: ruler.height - 15
             height: 12
             Rectangle {
@@ -429,7 +439,7 @@ Item {
             Rectangle { x: -4.5; width: 9; height: 7; color: tag.tint }
             Rectangle { x: -3.2; y: 3.6; width: 6.4; height: 6.4; rotation: 45; color: tag.tint }
             Text {
-                readonly property real room: (tag.next ? tag.next.frame * ruler.ppf - ruler.offset : ruler.width) - tag.x - 10
+                readonly property real room: !tag.near ? 0 : (tag.next ? tag.next.frame * ruler.ppf - ruler.offset : ruler.width) - tag.x - 10
                 visible: tag.modelData.name.length > 0 && room > 24
                 x: 7
                 y: -1
