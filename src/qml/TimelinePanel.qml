@@ -189,6 +189,11 @@ Item {
     readonly property real dividerY: splitY
     readonly property real viewLeft: lanes.contentX
     readonly property real viewRight: lanes.contentX + lanes.width
+    // Each edge of the view lies in the 256 px step from these: they change
+    // only when the edge crosses a step, and the clips clear of them know
+    // their visible part without reading the scroll on every pixel.
+    readonly property real edgeLeft: Math.floor(viewLeft / 256) * 256
+    readonly property real edgeRight: Math.floor(viewRight / 256) * 256
     // Clips show inside these bounds. They move in 256 px steps, with a
     // margin, so a scroll re-checks every clip's visibility only
     // when it crosses a step, not on every pixel (500-clip timelines).
