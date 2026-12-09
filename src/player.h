@@ -456,7 +456,7 @@ private:
     double m_tickElapsed = 0; // the clock's seconds at the last tick
     QElapsedTimer m_burstClock; // the last scrub burst
     QTimer m_scrubIdle;
-    QTimer m_scrubRelease; // lets the suspended scrub stream go
+    QTimer m_scrubRelease; // lets the stream suspended after a scrub or a pause go
     bool m_scrubAudio = true;
     // Motion blur draws with a few samples while the playhead is dragged
     // (guarded by m_mutex); this timer brings full quality back once the
@@ -485,6 +485,7 @@ private:
     double m_meterDecay = 45; // what the old fixed 0.92 per 16 ms fell at
     QString m_audioError;
     QAudioSink *m_sink = nullptr;
+    qint64 m_sinkUsBase = 0; // m_sink->processedUSecs() when the sound last started
     std::unique_ptr<AudioOut> m_native; // ALSA or JACK, in place of m_sink
     AudioFeed *m_feed = nullptr;
     AudioFeed::Meters m_meters; // reused per meter tick (GUI thread)

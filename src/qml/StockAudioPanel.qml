@@ -39,16 +39,18 @@ Rectangle {
     onVisibleChanged: {
         if (visible && items.length === 0 && !openverse.audioBusy)
             reload()
-        if (!visible)
+        if (!visible && player)
             player.stop()
     }
 
     function toggle(item) {
-        if (playingId === item.id && player.playbackState === MediaPlayer.PlayingState) {
+        if (playingId === item.id && player && player.playbackState === MediaPlayer.PlayingState) {
             player.pause()
             return
         }
         playingId = item.id
+        if (!player)
+            player = playerComponent.createObject(panel)
         player.source = item.url
         player.play()
         if (!waveforms[item.id])
@@ -82,11 +84,17 @@ Rectangle {
                   .arg(nameOf(item)) + (item.needsCredit ? " " + qsTr("Its credit is in CREDITS.txt.") : "")
     }
 
-    MediaPlayer {
-        id: player
-        audioOutput: AudioOutput {}
-        onPlaybackStateChanged: if (playbackState === MediaPlayer.StoppedState) panel.playingId = ""
-        onErrorOccurred: (error, text) => panel.message = qsTr("Couldn't play the preview: %1").arg(text)
+    // Made on the first preview: a media player set up the platform's
+    // playback (AVFoundation) at startup for a panel that is mostly never
+    // opened (60 ms before the first frame).
+    property MediaPlayer player: null
+    Component {
+        id: playerComponent
+        MediaPlayer {
+            audioOutput: AudioOutput {}
+            onPlaybackStateChanged: if (playbackState === MediaPlayer.StoppedState) panel.playingId = ""
+            onErrorOccurred: (error, text) => panel.message = qsTr("Couldn't play the preview: %1").arg(text)
+        }
     }
     Connections {
         target: openverse
@@ -208,7 +216,7 @@ Rectangle {
                 required property int index
                 required property var modelData
                 readonly property var item: modelData || ({})
-                readonly property bool playing: panel.playingId === item.id && player.playbackState === MediaPlayer.PlayingState
+                readonly property bool playing: panel.playingId === item.id && panel.player !== null && panel.player.playbackState === MediaPlayer.PlayingState
                 readonly property bool loading: panel.pending[item.id] !== undefined
                 width: ListView.view.width
                 height: 46
@@ -216,9 +224,9 @@ Rectangle {
                 color: rowHover.hovered ? Style.hover : "transparent"
                 HoverHandler { id: rowHover }
                 // The preview is on its way (the sound is fetched before it plays).
-                readonly property bool buffering: panel.playingId === item.id
-                                                  && (player.mediaStatus === MediaPlayer.LoadingMedia || player.mediaStatus === MediaPlayer.BufferingMedia
-                                                      || player.mediaStatus === MediaPlayer.StalledMedia)
+                readonly property bool buffering: panel.playingId === item.id && panel.player !== null
+                                                  && (panel.player.mediaStatus === MediaPlayer.LoadingMedia || panel.player.mediaStatus === MediaPlayer.BufferingMedia
+                                                      || panel.player.mediaStatus === MediaPlayer.StalledMedia)
                 Spinner { anchors.centerIn: playButton; size: 16; visible: row.buffering; z: 2 }
                 IconButton {
                     id: playButton
@@ -253,7 +261,7 @@ Rectangle {
                     width: parent.width - x - actions.width - 10
                     height: 8
                     readonly property var points: panel.waveforms[row.item.id] || []
-                    readonly property real progress: panel.playingId === row.item.id && player.duration > 0 ? player.position / player.duration : 0
+                    readonly property real progress: panel.playingId === row.item.id && panel.player !== null && panel.player.duration > 0 ? panel.player.position / panel.player.duration : 0
                     onPointsChanged: requestPaint()
                     onProgressChanged: if (row.playing) requestPaint()
                     onPaint: {

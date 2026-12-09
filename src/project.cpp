@@ -688,8 +688,10 @@ bool Project::applyOpened(const QString &path, const Document &doc, const QList<
     const QStringList media = doc.media;
     if (m_searchCancel)
         *m_searchCancel = true;
+    m_pool->beginBatch();
     m_pool->load(doc.media, doc.marks, probed);
     m_pool->setOrganization(doc.organization, probed != nullptr);
+    m_pool->endBatch();
     m_timeline->reset(doc.sequences, doc.active, doc.open);
     m_history = doc.history;
     m_path = QFileInfo(path).absoluteFilePath();
