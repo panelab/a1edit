@@ -1,0 +1,65 @@
+[
+ {
+  "eval": "Ui.showPanel('effectControls'); program.seek(30); true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "(() => { const id = timeline.topVideoClipAt(30); const other = timeline.topVideoClipAt(timeline.duration - 30); const types = ['lumetri', 'blur', 'twirl', 'waveWarp', 'turbulentDisplace', 'unsharpMask', 'vignette', 'glow', 'hueSaturation', 'levels', 'directionalBlur', 'noise', 'threeWay', 'sharpen']; for (const t of types) timeline.addEffect([id], t); const fx = timeline.clip(id).effects; let keyed = 0; for (const e of fx) { if (!types.includes(e.type)) continue; const ps = e.params.filter(p => p.max > p.min).slice(0, 3); for (const p of ps) { timeline.setAnimated(id, e.index, p.key, true, 0); for (let f = 0; f < 150; f += 15) { timeline.setParam(id, e.index, p.key, p.min + (p.max - p.min) * ((f / 15) % 3) / 4, f); ++keyed } } } const op = fx.find(e => e.type === 'opacity').index; timeline.addMask(id, 30, 1, op); timeline.addMask(id, 30, 2, fx.find(e => e.type === 'blur').index); Ui.transitionClipboard = { id: id, other: other, selectRuns: [] }; console.log('BENCH heavy clip: ' + timeline.clip(id).effects.length + ' effects, ' + keyed + ' keys'); return true })()"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "eval": "project.saveCopy(project.path.replace(/\\.a1edit$/, '-heavy.a1edit'))"
+ },
+ {
+  "wait": 120
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; B.t0 = Date.now(); timeline.selectIds([B.id]); B.selectRuns.push(Date.now() - B.t0); return true })()"
+ },
+ {
+  "wait": 120
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; const t = Date.now(); timeline.selectIds([B.other]); timeline.selectIds([B.id]); const s = Date.now() - t; B.selectRuns.push(s); return true })()"
+ },
+ {
+  "wait": 120
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; for (let i = 0; i < 6; ++i) { timeline.selectIds([B.other]); const t = Date.now(); timeline.selectIds([B.id]); B.selectRuns.push(Date.now() - t) } const r = B.selectRuns.slice().sort((a, b) => a - b); console.log('BENCH select heavy clip (sync) median ' + r[r.length >> 1] + ' ms, min ' + r[0] + ', max ' + r[r.length - 1]); return true })()"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; const fx = timeline.clip(B.id).effects.find(e => e.type === 'lumetri'); timeline.beginGesture(); const t = Date.now(); for (let i = 0; i < 200; ++i) timeline.setParam(B.id, fx.index, 'exposure', (i % 40) / 20 - 1, 30); const d = (Date.now() - t) / 200; timeline.endGesture(); console.log('BENCH slider drag step (lumetri exposure, static param) ' + d.toFixed(2) + ' ms'); return true })()"
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; const fx = timeline.clip(B.id).effects.find(e => e.type === 'blur'); const p = fx.params.filter(p => p.max > p.min)[0]; timeline.beginGesture(); const t = Date.now(); for (let i = 0; i < 200; ++i) timeline.setParam(B.id, fx.index, p.key, p.min + (i % 40), 30); const d = (Date.now() - t) / 200; timeline.endGesture(); console.log('BENCH slider drag step (blur ' + p.key + ', keyed param) ' + d.toFixed(2) + ' ms'); return true })()"
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; const t = Date.now(); for (let i = 0; i < 100; ++i) { program.seek(30 + (i % 60)); effectControlsPanel.playhead = program.position; effectControlsPanel.refresh() } console.log('BENCH playhead step with keyed effects (EC refresh) ' + ((Date.now() - t) / 100).toFixed(2) + ' ms'); program.seek(30); return true })()"
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; const C = effectControlsPanel; const fx = timeline.clip(B.id).effects.find(e => e.type === 'twirl'); const p = fx.params.find(p => p.keys && p.keys.length > 2); const base = p.keys[1].frame; Ui.selectedKeys = [{ clipId: B.id, index: fx.index, key: p.key, frame: base }]; C.keyDragging = true; const t = Date.now(); for (let i = 0; i < 200; ++i) C.keyDrag = C.snapKeyFrame(base + (i % 30), true) - base; const d = (Date.now() - t) / 200; C.keyDrag = 0; C.keyDragging = false; Ui.selectedKeys = []; console.log('BENCH keyframe drag step (preview, snap) ' + d.toFixed(2) + ' ms'); return true })()"
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; const fx = timeline.clip(B.id).effects.find(e => e.type === 'twirl'); const p = fx.params.find(p => p.keys && p.keys.length > 2); Ui.selectedKeys = [{ clipId: B.id, index: fx.index, key: p.key, frame: p.keys[1].frame }]; const t = Date.now(); for (let i = 0; i < 100; ++i) { timeline.moveKeys(Ui.selectedKeys, i % 2 ? -1 : 1); Ui.selectedKeys = Ui.selectedKeys.map(k => Object.assign({}, k, { frame: k.frame + (i % 2 ? -1 : 1) })) } console.log('BENCH keyframe move (commit) ' + ((Date.now() - t) / 100).toFixed(2) + ' ms'); Ui.selectedKeys = []; return true })()"
+ },
+ {
+  "eval": "(() => { const find = (item, name, out) => { if (item.objectName === name) return item; for (const c of item.children) { const f = find(c, name); if (f) return f } return null }; const all = (o, n, out) => { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) all(c, n, out); return out }; const fl = all(effectControlsPanel, o => o.contentHeight !== undefined && o.contentY !== undefined && o.interactive === false && o.clip, [])[0]; if (!fl) { console.log('BENCH scroll: no flickable'); return true } Ui.transitionClipboard.flick = fl; console.log('BENCH EC content height ' + Math.round(fl.contentHeight) + ' view ' + Math.round(fl.height)); return true })()"
+ },
+ {
+  "eval": "(() => { const fl = Ui.transitionClipboard.flick; const t = Date.now(); for (let i = 0; i < 200; ++i) fl.contentY = (i * 37) % Math.max(1, fl.contentHeight - fl.height); console.log('BENCH scroll step (sync) ' + ((Date.now() - t) / 200).toFixed(3) + ' ms'); fl.contentY = 0; return true })()"
+ },
+ {
+  "eval": "(() => { const words = ['b', 'bl', 'blu', 'blur', 'gaus', 'gausian', 'lumetri', 'warp', 'noise', 'chromatic aberation', '']; const t = Date.now(); for (let r = 0; r < 5; ++r) for (const w of words) { effectsPanel.filter = w; effectsPanel.rows.length } console.log('BENCH effects search keystroke ' + ((Date.now() - t) / (5 * words.length)).toFixed(2) + ' ms (' + effectsPanel.catalog.length + ' items)'); return true })()"
+ },
+ {
+  "eval": "(() => { const B = Ui.transitionClipboard; timeline.selectIds([B.id]); const n0 = timeline.clip(B.id).effects.length; let t = Date.now(); for (let i = 0; i < 10; ++i) timeline.addEffect([B.id], 'glow'); const add = (Date.now() - t) / 10; t = Date.now(); for (let i = 0; i < 10; ++i) { const fx = timeline.clip(B.id).effects; timeline.removeEffect(B.id, fx[fx.length - 1].index) } const rem = (Date.now() - t) / 10; const fx = timeline.clip(B.id).effects; const a = fx.find(e => e.type === 'blur').index, b = fx.find(e => e.type === 'sharpen').index; t = Date.now(); for (let i = 0; i < 10; ++i) timeline.moveEffect(B.id, i % 2 ? b : a, i % 2 ? a : b); const mv = (Date.now() - t) / 10; console.log('BENCH add effect ' + add.toFixed(1) + ' ms, remove ' + rem.toFixed(1) + ' ms, reorder ' + mv.toFixed(1) + ' ms (with ' + n0 + ' effects shown)'); return true })()"
+ }
+]
