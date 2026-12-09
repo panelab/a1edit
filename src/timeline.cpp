@@ -1164,20 +1164,77 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
             emit targetsChanged();
         }
     }
+    // What a track change can change in a clip that stayed put: its row
+    // (tracks added or removed before it), and its band (the track's
+    // keyframe choice). Worked out from the tracks before and after, so a
+    // track added or a height changed doesn't make every clip read its
+    // band again (a map of keys turned into a JS object per clip).
+    const QVector<Track> tracksBefore = m_state.tracks;
+    QVector<int> rowsBefore;
+    if (tracksDiffer) {
+        rowsBefore.resize(tracksBefore.size());
+        for (int t = 0; t < tracksBefore.size(); ++t)
+            rowsBefore[t] = rowOfTrack(t);
+    }
     m_state.tracks = next.tracks;
+    const auto keyframesOf = [](const QVector<Track> &tracks, int track) {
+        return track >= 0 && track < tracks.size() ? tracks.at(track).keyframes : QString();
+    };
+    // The roles a placement-only change (start or track) touches; empty
+    // (every role) for any other change.
+    const auto placedRoles = [&](const Clip &was, const Clip &now) {
+        QList<int> roles;
+        if (movedRoles(was, now).isEmpty())
+            return roles;
+        const bool moved = was.start != now.start;
+        if (moved)
+            roles << StartRole << InViewRole;
+        if (was.track != now.track)
+            roles << TrackRole;
+        if ((was.track >= 0 && was.track < rowsBefore.size() ? rowsBefore.at(was.track) : -1) != rowOfTrack(now.track))
+            roles << RowRole;
+        if (moved || keyframesOf(tracksBefore, was.track) != keyframesOf(m_state.tracks, now.track))
+            roles << BandRole;
+        return roles;
+    };
     QSet<int> present;
+    // Rows are announced in runs: one dataChanged for each stretch of
+    // neighbouring rows with the same roles, not one per clip (a track
+    // added above the audio tracks moves every audio clip's track).
+    int runFirst = -1, runLast = -1;
+    QList<int> runRoles;
+    const auto flushRun = [&] {
+        if (runFirst >= 0)
+            emit dataChanged(index(runFirst), index(runLast), runRoles);
+        runFirst = -1;
+    };
+    const auto announce = [&](int row, const QList<int> &roles) {
+        if (runFirst >= 0 && row == runLast + 1 && roles == runRoles) {
+            runLast = row;
+            return;
+        }
+        flushRun();
+        runFirst = runLast = row;
+        runRoles = roles;
+    };
     for (int row = 0; row < m_state.clips.size(); ++row) {
         const Clip &updated = next.clips.at(sameRows ? row : nextRows.value(m_state.clips.at(row).id));
         if (!sameRows)
             present.insert(updated.id);
         if (tracksDiffer && updated == m_state.clips.at(row)) {
             // A track changed (mute, a height, a band choice) but not the
-            // clip: only what the track decides, its row and band, is read
-            // again, not every role of every clip delegate.
-            emit dataChanged(index(row), index(row), {RowRole, BandRole});
+            // clip: only what the track decides, its row and band, and only
+            // if they changed, not every role of every clip delegate.
+            const QList<int> roles = placedRoles(updated, updated);
+            if (!roles.isEmpty())
+                announce(row, roles);
         } else if (tracksDiffer) {
+            // A clip that only changed track (its track index moved with a
+            // track added or removed before it) reads what moved and what
+            // the tracks decide; any other change, every role.
+            const QList<int> roles = placedRoles(m_state.clips[row], updated);
             m_state.clips[row] = updated;
-            emit dataChanged(index(row), index(row));
+            announce(row, roles);
         } else if (!(updated == m_state.clips.at(row))) {
             if (!samePlacement(m_state.clips.at(row), updated)) {
                 placementChanged = true;
@@ -1189,9 +1246,10 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
             // them and re-ran every binding, over half of a ripple edit.
             const QList<int> roles = movedRoles(m_state.clips[row], updated);
             m_state.clips[row] = updated;
-            emit dataChanged(index(row), index(row), roles);
+            announce(row, roles);
         }
     }
+    flushRun();
     QVector<Clip> added;
     if (!sameRows)
         for (const Clip &clip : next.clips)

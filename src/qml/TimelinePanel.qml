@@ -62,7 +62,13 @@ Item {
     onPpfChanged: {
         sweepTimer.restart()
         pushViewRange()
+        zooming = true
+        zoomRest.restart()
     }
+    // A zoom is running (the scale changed in the last 150 ms): clips keep
+    // drawings that only stretch (keyframe lines) until it rests.
+    property bool zooming: false
+    Timer { id: zoomRest; interval: 150; onTriggered: tl.zooming = false }
     // The track headers' width: drag their right edge; double-click it for
     // the default. Stored in preferences on release.
     property int resizingHeaderWidth: -1
@@ -184,7 +190,7 @@ Item {
     readonly property real viewLeft: lanes.contentX
     readonly property real viewRight: lanes.contentX + lanes.width
     // Clips show inside these bounds. They move in 256 px steps, with a
-    // screen of margin, so a scroll re-checks every clip's visibility only
+    // margin, so a scroll re-checks every clip's visibility only
     // when it crosses a step, not on every pixel (500-clip timelines).
     onCullLeftChanged: { sweepTimer.restart(); pushViewRange() }
     onCullRightChanged: pushViewRange()
@@ -256,8 +262,11 @@ Item {
             onPressed: (mouse) => tl.stripPress(strip, mouse)
         }
     }
-    readonly property real cullLeft: Math.floor(lanes.contentX / 256) * 256 - 512
-    readonly property real cullRight: cullLeft + Math.ceil(lanes.width / 256) * 256 + 1024
+    // A margin of one step (256 to 512 px) each side: every clip inside
+    // the bounds follows each zoom step, seen or not, and a wider margin
+    // had about twice as many clips off screen as on it.
+    readonly property real cullLeft: Math.floor(lanes.contentX / 256) * 256 - 256
+    readonly property real cullRight: cullLeft + Math.ceil(lanes.width / 256) * 256 + 512
 
     // Drag preview state, read by every clip.
     property var dragIds: []
@@ -488,10 +497,20 @@ Item {
         }
         const ax = anchorX === undefined ? Math.min(lanes.width / 2, program.position * ppf - lanes.contentX) : anchorX
         const frame = (lanes.contentX + ax) / ppf
-        Ui.pxPerFrame = Math.max(minPpf, Math.min(80, ppf * factor))
+        const next = Math.max(minPpf, Math.min(80, ppf * factor))
         // The frame under the pointer stays under it; the view never runs
         // past either end.
-        lanes.contentX = Math.max(0, Math.min(maxContentX(), frame * Ui.pxPerFrame - ax))
+        const maxX = Math.max(0, (timeline.duration + Math.max(300, timeline.fps * 60)) * next - lanes.width)
+        // On a whole pixel: the Flickable rounds its position whenever the
+        // content width changes, so a fractional one moved the view twice
+        // per step (rounded, then here), and every clip in view with it.
+        const x = Math.round(Math.max(0, Math.min(maxX, frame * next - ax)))
+        // Moving left, the view goes first: the narrower content would
+        // otherwise pull it back to its end before it was set.
+        if (x < lanes.contentX)
+            lanes.contentX = x
+        Ui.pxPerFrame = next
+        lanes.contentX = x
     }
     // The furthest the view scrolls at the current zoom (as zoomBy keeps it).
     function maxContentX() {
@@ -2002,7 +2021,9 @@ Item {
                         id: liveTake
                         objectName: "liveTake"
                         readonly property int row: voiceOver.recording ? tl.tracks.findIndex(t => t.index === voiceOver.track) : -1
-                        readonly property real frames: Math.max(0, (voiceOver.punchOut >= 0 ? Math.min(program.position, voiceOver.punchOut) : program.position) - voiceOver.startFrame)
+                        // Follows the playhead only while a take records.
+                        readonly property real frames: !voiceOver.recording ? 0
+                                                       : Math.max(0, (voiceOver.punchOut >= 0 ? Math.min(program.position, voiceOver.punchOut) : program.position) - voiceOver.startFrame)
                         // Drawn as the clip it will land as, Premiere's way: the
                         // audio label's body, the take's name on its tab and its
                         // waveform filling in behind the playhead.

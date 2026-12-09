@@ -1328,6 +1328,64 @@ private slots:
         QCOMPARE(timeline.history().size(), 3);
     }
 
+    // A track change re-announces a clip only for what really moved: a mute
+    // nothing, a track removed before the audio tracks their track and row,
+    // never the band (each band read builds a JS object per clip).
+    void trackChangesAnnounceOnlyWhatMoved()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        MediaPool pool;
+        pool.load({m_colors}, {});
+        Timeline timeline(&pool);
+        const QVariantList ids = timeline.placeMedia(m_colors, 0);
+        QCOMPARE(timeline.rowCount(), 2);
+        const auto snapshot = [&] {
+            QVector<QVariantList> out;
+            for (int row = 0; row < timeline.rowCount(); ++row) {
+                const QModelIndex i = timeline.index(row);
+                out.append({i.data(Timeline::TrackRole), i.data(Timeline::RowRole), i.data(Timeline::BandRole)});
+            }
+            return out;
+        };
+        QSignalSpy changes(&timeline, &QAbstractItemModel::dataChanged);
+        const int videoTrack = timeline.clip(ids[0].toInt()).value("track").toInt();
+        QVERIFY(timeline.setTrackFlag(videoTrack, "muted", true));
+        QCOMPARE(changes.count(), 0);
+
+        // An empty video track removed: the tracks after it (the audio
+        // ones) move down an index.
+        int empty = -1;
+        for (const QVariant &t : timeline.tracks()) {
+            const QVariantMap track = t.toMap();
+            if (track.value("video").toBool() && track.value("index").toInt() != videoTrack)
+                empty = track.value("index").toInt();
+        }
+        QVERIFY(empty >= 0);
+        const QVector<QVariantList> before = snapshot();
+        QVERIFY(timeline.removeTrack(empty));
+        const QVector<QVariantList> after = snapshot();
+        QSet<QPair<int, int>> announced; // (row, role); an empty role list stands for every role
+        for (const QList<QVariant> &change : std::as_const(changes)) {
+            const int first = change[0].value<QModelIndex>().row(), last = change[1].value<QModelIndex>().row();
+            const QList<int> roles = change[2].value<QList<int>>();
+            QVERIFY(!roles.contains(Timeline::BandRole));
+            for (int row = first; row <= last; ++row)
+                for (const int role : roles.isEmpty() ? QList<int>{Timeline::TrackRole, Timeline::RowRole, Timeline::BandRole} : roles)
+                    announced.insert({row, role});
+        }
+        bool trackMoved = false;
+        for (int row = 0; row < after.size(); ++row) {
+            QCOMPARE(after[row][2], before[row][2]);
+            for (const auto &[at, role] : {std::pair{0, int(Timeline::TrackRole)}, std::pair{1, int(Timeline::RowRole)}})
+                if (after[row][at] != before[row][at]) {
+                    trackMoved |= at == 0;
+                    QVERIFY2(announced.contains({row, role}), "a moved track or row goes unannounced");
+                }
+        }
+        QVERIFY(trackMoved); // the audio clip's track index moved down
+    }
+
     void timelineMergesSliderEdits()
     {
         if (m_colors.isEmpty())
