@@ -246,9 +246,14 @@ int main(int argc, char *argv[])
     const bool command = cli::handles(argc, argv);
     // Commands never show a window. With a display they still connect to it,
     // which is what lets Vulkan render exports on the GPU; without one they
-    // run offscreen and render on the CPU.
-    if (command && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") && qEnvironmentVariableIsEmpty("DISPLAY"))
+    // run offscreen and render on the CPU. Only where a display is optional:
+    // macOS and Windows always have theirs (and their packages carry only the
+    // cocoa or windows platform plugin, so offscreen would fail to start).
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+    if (command && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") && qEnvironmentVariableIsEmpty("DISPLAY")
+        && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
+#endif
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("a1edit");
