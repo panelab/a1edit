@@ -1,42 +1,31 @@
-import { useEffect } from "react";
-import { Wordmark } from "./Logo";
-import { useReducedMotion } from "~/lib/hooks";
+import { FavouriteIcon, GithubIcon } from "@hugeicons/core-free-icons";
+import { Mark } from "./Logo";
+import { GITHUB_URL, SPONSOR_URL } from "~/lib/links";
+import { Icon } from "./Icon";
 
-export function Nav({ downloadHref }: { downloadHref: string }) {
-  const reduced = useReducedMotion();
-
-  // Smooth scrolling, only for visitors who haven't asked for less motion.
-  useEffect(() => {
-    if (reduced) return;
-    let lenis: { destroy(): void } | null = null;
-    let dead = false;
-    import("lenis").then(({ default: Lenis }) => {
-      if (!dead) lenis = new Lenis({ autoRaf: true, anchors: true, lerp: 0.14 });
-    });
-    return () => {
-      dead = true;
-      lenis?.destroy();
-    };
-  }, [reduced]);
-
+export function Nav() {
   return (
     <header className="nav">
       <div className="nav-inner">
-        <a href="/" aria-label="A1Edit home">
-          <Wordmark />
+        <a href="/" className="nav-brand" aria-label="A1Edit home">
+          <Mark size={26} />
+          <span className="hidden sm:inline">A1Edit</span>
         </a>
-        <nav className="flex items-center gap-1 sm:gap-2" aria-label="Primary">
-          <a className="nav-link hidden sm:inline-flex" href="/#roadmap">
-            Roadmap
-          </a>
-          <a className="nav-link" href="https://github.com/panelab/a1edit">
-            GitHub
-          </a>
-          <span className="hidden sm:block w-px h-4 bg-white/10 mx-2" aria-hidden="true" />
-          <a className="btn btn-primary btn-sm" href={downloadHref}>
-            Download
-          </a>
+        <nav className="nav-links" aria-label="Sections">
+          <a className="nav-link" href="/#features">Features</a>
+          <a className="nav-link hidden sm:inline-flex" href="/#gpus">GPUs</a>
+          <a className="nav-link hidden sm:inline-flex" href="/#roadmap">Roadmap</a>
+          <a className="nav-link" href="/#download">Download</a>
         </nav>
+        <div className="nav-end">
+          <a className="nav-icon" href={GITHUB_URL} aria-label="A1Edit on GitHub">
+            <Icon icon={GithubIcon} size={18} />
+          </a>
+          <a className="nav-pill" href={SPONSOR_URL}>
+            <Icon icon={FavouriteIcon} size={15} className="text-rose" />
+            Sponsor
+          </a>
+        </div>
       </div>
     </header>
   );

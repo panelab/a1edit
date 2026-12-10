@@ -1,0 +1,34 @@
+# A1Edit
+
+> A1Edit is a free, open-source (MIT) non-linear video editor for Linux, Windows and macOS. It has a multitrack timeline, color grading with scopes, audio mixing, titles, on-device AI masking and GPU acceleration. No account, no subscription, no watermark.
+
+Key facts:
+
+- Price: free. License: MIT. No account or sign-in required.
+- Current release: v0.2.0 (December 2026).
+- Platforms: Linux x86_64 and ARM64 (AppImage, .deb, Arch via PKGBUILD), Windows 10/11 x64 (installer or portable zip), macOS Apple Silicon and Intel (.dmg).
+- GPU rendering: Metal (macOS), Vulkan (Linux, Windows), Direct3D 11 (Windows), OpenGL (all platforms).
+- Hardware decoding: VideoToolbox (macOS), NVDEC (NVIDIA), VA-API (Linux), D3D11VA (Windows), with software fallback.
+- AI tools (object mask, AI shape tracking, background removal) run locally on CPU or NVIDIA GPU (CUDA). Footage is never uploaded.
+- Interchange: XML, AAF, EDL and ALE import and export.
+- Export: H.264, H.265, AV1, VP9, ProRes (incl. 4444 with alpha), DNxHR, image sequences, audio; hardware encoders when available; SRT streaming.
+- Interface languages: English, German, Spanish, French, Japanese, Nepali.
+
+## Get it
+
+- [Download page](https://a1edit.app/#download): picks the right build for your OS
+- [Latest release on GitHub](https://github.com/panelab/a1edit/releases/latest): all installers and SHA-256 checksums
+- [Changelog](https://github.com/panelab/a1edit/blob/master/CHANGELOG.md)
+
+## Project
+
+- [Source code](https://github.com/panelab/a1edit): C++ and Qt Quick, MIT licensed
+- [README with the full feature list](https://github.com/panelab/a1edit/blob/master/README.md)
+- [Contributing guide](https://github.com/panelab/a1edit/blob/master/CONTRIBUTING.md)
+- [Report a bug](https://github.com/panelab/a1edit/issues)
+- [Sponsor A1Edit](https://github.com/sponsors/panelab)
+
+## Optional
+
+- [Privacy policy](https://a1edit.app/privacy)
+- [Terms](https://a1edit.app/terms)

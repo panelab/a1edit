@@ -32,12 +32,12 @@ const STAGES: Stage[] = [
 export function Roadmap() {
   return (
     <section id="roadmap" className="section" aria-labelledby="road-title">
-      <div className="mx-auto max-w-[1080px]">
+              <p className="eyebrow eyebrow-blue">Roadmap</p>
         <h2 id="road-title" className="h2">
-          Roadmap
+          What comes next?
         </h2>
-        <p className="lede mt-4">What A1Edit does today, and what comes next.</p>
-        <ol className="road mt-12">
+        <p className="lede">What it does today, and what comes next.</p>
+        <ol className="road">
           {STAGES.map((s) => (
             <li key={s.key} className={`road-card ${s.tone}`}>
               <div className="road-head">
@@ -55,7 +55,6 @@ export function Roadmap() {
             </li>
           ))}
         </ol>
-      </div>
     </section>
   );
 }

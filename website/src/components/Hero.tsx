@@ -1,48 +1,37 @@
-import { useEffect, useState } from "react";
-import { useReducedMotion } from "~/lib/hooks";
-import { GlyphStage } from "./Glyphs";
+import { Download04Icon } from "@hugeicons/core-free-icons";
+import { Icon } from "./Icon";
+import { Shot } from "./Shot";
 
-export type PrimaryDownload = { label: string; href: string; note: string };
-
-const WORDS = ["stories", "vlogs", "films", "ideas", "edits"];
+export type PrimaryDownload = { label: string; href: string; note: string; tag: string };
 
 export function Hero({ primary }: { primary: PrimaryDownload }) {
-  const reduced = useReducedMotion();
-  const [i, setI] = useState(0);
-
-  useEffect(() => {
-    if (reduced) return;
-    const id = setInterval(() => setI((n) => (n + 1) % WORDS.length), 2400);
-    return () => clearInterval(id);
-  }, [reduced]);
-
   return (
     <section id="top" className="hero" aria-labelledby="hero-title">
+      <p className="eyebrow">Introducing A1Edit {primary.tag}</p>
       <h1 id="hero-title" className="hero-title">
-        <span className="sr-only">Stories, vlogs, films and ideas, edited freely.</span>
-        <span className="hero-word" aria-hidden="true">
-          <span key={WORDS[i]} className={reduced ? "" : "word-in"}>
-            {WORDS[i]}
-          </span>
-        </span>
-        <span className="block" aria-hidden="true">
-          edited freely.
-        </span>
+        Video editing, free for everyone.
       </h1>
       <p className="hero-sub">
-        A1Edit is the open-source alternative to the editor you use now: <span className="free">free</span>, with no
-        account and no subscription.
+        A complete, professional video editor for Linux, Windows and macOS. No account, no subscription, no watermark.
       </p>
-      <div className="flex flex-col items-center gap-3 mt-9">
-        <a className="btn btn-primary btn-lg" href={primary.href}>
-          <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M10 3v9.5M6 9l4 4 4-4M4 15.5h12" />
-          </svg>
-          {primary.label}
-        </a>
-        <p className="text-[14px] text-mute">{primary.note}</p>
-      </div>
-      <GlyphStage />
+      <a className="btn btn-primary" href={primary.href}>
+        {primary.label}
+        <Icon icon={Download04Icon} size={17} />
+      </a>
+      <p className="hero-note">{primary.note}</p>
+      <Shot className="hero-frame">
+        <picture>
+          <source type="image/webp" srcSet="/shots/hero-1200.webp 1200w, /shots/hero.webp 2000w" sizes="(max-width: 940px) 100vw, 900px" />
+          <img
+            src="/shots/hero.webp"
+            width={2000}
+            height={1255}
+            alt="A1Edit editing a sequence: the Source and Program monitors, Effect Controls with Motion and Opacity, the Project panel and a timeline with one video and one audio clip."
+            fetchPriority="high"
+            decoding="async"
+          />
+        </picture>
+      </Shot>
     </section>
   );
 }

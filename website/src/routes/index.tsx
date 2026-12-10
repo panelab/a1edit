@@ -5,6 +5,10 @@ import { PLATFORM_NAME, RELEASES_URL, assetFor, type Platform, type Release } fr
 import { Nav } from "~/components/Nav";
 import { Hero, type PrimaryDownload } from "~/components/Hero";
 import { Roadmap } from "~/components/Roadmap";
+import { Features } from "~/components/Features";
+import { Gpus } from "~/components/Gpus";
+import { Pricing } from "~/components/Pricing";
+import { Faq } from "~/components/Faq";
 import { Download } from "~/components/Download";
 import { Footer } from "~/components/Footer";
 export const Route = createFileRoute("/")({
@@ -20,13 +24,14 @@ const MAIN: Record<Platform, string> = { linux: "x86_64.AppImage", windows: "win
 
 function primaryFor(detected: Platform | null, release: Release | null): PrimaryDownload {
   const tag = release?.tag ?? "v0.2.0";
-  if (!detected) return { label: "Download", href: "#download", note: `${tag} · Linux, Windows, macOS · Free and MIT` };
+  if (!detected) return { label: "Download", href: "#download", note: "No account needed. Free forever.", tag };
   const a = assetFor(release, MAIN[detected]);
   const what = detected === "mac" ? "macOS, Apple Silicon" : detected === "windows" ? "Windows 10/11 x64" : "Linux x86_64 AppImage";
   return {
     label: `Download for ${PLATFORM_NAME[detected]}`,
     href: a?.url ?? RELEASES_URL,
-    note: `${tag} · ${what} · Free`,
+    note: `${what} · No account needed`,
+    tag,
   };
 }
 
@@ -38,11 +43,15 @@ function Home() {
       <a className="skip" href="#main">
         Skip to content
       </a>
-      <Nav downloadHref="#download" />
+      <Nav />
       <main id="main">
         <Hero primary={primary} />
+        <Features />
+        <Gpus />
         <Roadmap />
         <Download release={release} detected={detected} />
+        <Pricing />
+        <Faq />
       </main>
       <Footer />
     </>
