@@ -1,4 +1,5 @@
 import { Mark } from "./Logo";
+import { GUIDES } from "~/lib/guides";
 import { CHANGELOG_URL, GITHUB_URL, ISSUES_URL, SPONSOR_URL } from "~/lib/links";
 
 const COLS: [string, [string, string][]][] = [
@@ -11,6 +12,7 @@ const COLS: [string, [string, string][]][] = [
       ["Changelog", CHANGELOG_URL],
     ],
   ],
+  ["Guides", GUIDES.map((g): [string, string] => [g.label, g.path])],
   [
     "Community",
     [
