@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import { parseAsStringLiteral, useQueryState } from "nuqs";
+import { RELEASE_DATE_LABEL, VERSION_TAG } from "~/lib/version";
 import { BUILDS, PLATFORMS, PLATFORM_NAME, RELEASES_URL, assetFor, type Platform, type Release } from "~/lib/release";
 
 const NOTES: Record<Platform, React.ReactNode> = {
@@ -58,7 +59,7 @@ export function Download({ release, detected }: { release: Release | null; detec
               </>
             ) : (
               <>
-                Current release <b>v0.2.0</b>, 4 Dec 2026.
+                Current release <b>{VERSION_TAG}</b>, {RELEASE_DATE_LABEL}.
               </>
             )}
           </p>

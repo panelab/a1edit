@@ -1,10 +1,12 @@
+import { VERSION_TAG } from "~/lib/version";
+
 type Stage = { key: string; title: string; when?: string; tone: "now" | "next" | "later"; items: React.ReactNode[] };
 
 const STAGES: Stage[] = [
   {
     key: "released",
     title: "Released",
-    when: "v0.2.0 · Dec 2026",
+    when: `${VERSION_TAG} · Dec 2026`,
     tone: "now",
     items: ["Multitrack editing and trimming", "Color grading with scopes", "Audio mixer", "Titles", "GPU decoding and export"],
   },
