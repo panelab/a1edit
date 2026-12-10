@@ -911,6 +911,12 @@ int main(int argc, char *argv[])
     bgremove::MatteTool matteTool(&timeline);
     QObject::connect(&matteTool, &bgremove::MatteTool::changed, &program, resync);
     // The optional AI models, and the Object Mask tool's live selection.
+    // On the GPU unless that's switched off (sessions reopen on a change).
+    aimodels::setUseGpu(prefs.get("aiUseGpu").toBool());
+    QObject::connect(&prefs, &Settings::changed, &app, [&prefs](const QString &key) {
+        if (key == "aiUseGpu")
+            aimodels::setUseGpu(prefs.get("aiUseGpu").toBool());
+    });
     aimodels::AiModels aiModels;
     // A model arriving: analyses that failed for want of it may run now.
     QObject::connect(&aiModels, &aimodels::AiModels::installed, &program, [resync] {
