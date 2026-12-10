@@ -1,0 +1,35 @@
+# a1edit.app is public. Search engines, AI search and AI assistants are all welcome.
+# Content-Signal: https://contentsignals.org
+
+User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
+Allow: /
+Disallow: /ph/
+Disallow: /api/
+
+# AI search crawlers
+User-agent: OAI-SearchBot
+User-agent: Claude-SearchBot
+User-agent: PerplexityBot
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
+Allow: /
+Disallow: /ph/
+
+# AI assistants fetching a page for a user
+User-agent: ChatGPT-User
+User-agent: Claude-User
+User-agent: Perplexity-User
+Allow: /
+Disallow: /ph/
+
+# AI training crawlers
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: CCBot
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
+Allow: /
+Disallow: /ph/
+
+Sitemap: https://a1edit.app/sitemap.xml

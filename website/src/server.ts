@@ -19,10 +19,41 @@ export function wwwRedirect(request: Request): string | null {
   return `https://${APEX}${url.pathname}${url.search}`;
 }
 
+const PH_REGION = import.meta.env.VITE_POSTHOG_REGION === "eu" ? "eu" : "us";
+const PH_API = `${PH_REGION}.i.posthog.com`;
+const PH_ASSETS = `${PH_REGION}-assets.i.posthog.com`;
+
+/** Forwards /ph/* to PostHog, so analytics come from our own domain. */
+async function posthogProxy(request: Request, path: string): Promise<Response> {
+  const isAsset = path.startsWith("/static/") || path.startsWith("/array/");
+  const target = `https://${isAsset ? PH_ASSETS : PH_API}${path}`;
+  if (isAsset) {
+    const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
+    const hit = await cache?.match(request);
+    if (hit) return hit;
+    const res = await fetch(target);
+    if (res.ok) await cache?.put(request, res.clone());
+    return res;
+  }
+  const headers = new Headers(request.headers);
+  headers.delete("cookie");
+  if (!/^Bearer ph[csx]_/.test(headers.get("authorization") ?? "")) headers.delete("authorization");
+  headers.set("X-Forwarded-For", request.headers.get("CF-Connecting-IP") ?? "");
+  headers.delete("host");
+  return fetch(target, {
+    method: request.method,
+    headers,
+    body: request.method === "GET" || request.method === "HEAD" ? null : await request.arrayBuffer(),
+  });
+}
+
 export default createServerEntry({
   async fetch(request, opts) {
     const to = wwwRedirect(request);
     if (to) return Response.redirect(to, 301);
+
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/ph/")) return posthogProxy(request, url.pathname.slice(3) + url.search);
 
     const response = await handler.fetch(request, opts);
     const headers = new Headers(response.headers);
