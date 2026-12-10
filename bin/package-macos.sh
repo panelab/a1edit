@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds A1Edit.app with CMake and makes it self-contained: Qt and
 # FFmpeg (from Homebrew, libraries and the ffmpeg and ffprobe programs)
-# copied in by macdeployqt, the icon made from
+# copied in by macdeployqt, ONNX Runtime for the AI tools, the icon made from
 # src/icon.svg, an ad-hoc signature, and a .dmg next to it.
 #
 #   bin/package-macos.sh [build-dir]
@@ -11,6 +11,7 @@
 set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+VERSION="$(head -n1 "$ROOT/VERSION")"
 BUILD="${1:-$ROOT/build-macos}"
 mkdir -p "$BUILD"
 if [ -n "${QT_ROOT:-}" ]; then
@@ -63,9 +64,20 @@ done
 # Homebrew).
 macdeployqt "$APP" -qmldir="$ROOT/src/qml" -always-overwrite \
     -executable="$APP/Contents/MacOS/ffmpeg" -executable="$APP/Contents/MacOS/ffprobe"
+
+# ONNX Runtime, which runs the AI tools' models (the models themselves are
+# downloaded when first used). The app looks in Contents/Frameworks. The
+# official build is universal; keep only this Mac's half.
+ORT="$("$ROOT/bin/fetch-onnxruntime" "$BUILD/onnxruntime")"
+mkdir -p "$APP/Contents/Frameworks" "$APP/Contents/Resources/onnxruntime"
+lipo "$ORT"/lib/libonnxruntime.1.*.dylib -thin "$(uname -m)" \
+    -output "$APP/Contents/Frameworks/libonnxruntime.dylib"
+install_name_tool -id @rpath/libonnxruntime.dylib "$APP/Contents/Frameworks/libonnxruntime.dylib"
+cp "$ORT/LICENSE" "$ORT/ThirdPartyNotices.txt" "$APP/Contents/Resources/onnxruntime/"
+
 codesign --force --deep --sign - "$APP"
 
-DMG="$BUILD/A1Edit-$(uname -m).dmg"
+DMG="$BUILD/A1Edit-$VERSION-$(uname -m).dmg"
 rm -f "$DMG"
 hdiutil create -volname A1Edit -srcfolder "$APP" -ov -format UDZO "$DMG" >/dev/null
 echo "Packaged $APP and $DMG"
