@@ -173,10 +173,19 @@ Item {
             const b = timeline.clipBounds(id, frame, prefs.mediaScaling === "fit")
             if (!b.valid || Math.abs(b.rotation || 0) > 0.01)
                 continue
-            v.push(b.cx - b.w / 2, b.cx, b.cx + b.w / 2)
-            h.push(b.cy - b.h / 2, b.cy, b.cy + b.h / 2)
+            const box = shownBox(b)
+            v.push(box.cx - box.hw, box.cx, box.cx + box.hw)
+            h.push(box.cy - box.hh, box.cy, box.cy + box.hh)
         }
         others = { v: v, h: h }
+    }
+    // A clip's box at Motion position (x, y), unturned: a graphic's hugs
+    // what it draws (clipBounds' bx, by, bw, bh), anything else is its frame.
+    function shownBox(bounds, x, y) {
+        const hugs = bounds.bw !== undefined
+        return { cx: frameW / 2 + (x === undefined ? bounds.x || 0 : x) + (bounds.bx || 0),
+                 cy: frameH / 2 + (y === undefined ? bounds.y || 0 : y) + (bounds.by || 0),
+                 hw: ((hugs ? bounds.bw : bounds.w) || 0) / 2, hh: ((hugs ? bounds.bh : bounds.h) || 0) / 2 }
     }
     function endMotion() {
         others = { v: [], h: [] }
@@ -214,7 +223,8 @@ Item {
                     }
             return on ? offset + shift : offset
         }
-        const out = Qt.point(snapAxis("v", x, frameW / 2, (bounds.w || 0) / 2), snapAxis("h", y, frameH / 2, (bounds.h || 0) / 2))
+        const box = shownBox(bounds, 0, 0)
+        const out = Qt.point(snapAxis("v", x, box.cx, box.hw), snapAxis("h", y, box.cy, box.hh))
         // Every edge or center sitting on a target, after the snap.
         const lines = []
         const mark = (orientation, values) => {
@@ -222,7 +232,7 @@ Item {
                 if (values.some(v => Math.abs(v - t) < 0.5) && !lines.some(l => l.o === orientation && Math.abs(l.pos - t) < 0.5))
                     lines.push({ o: orientation, pos: t })
         }
-        const cx = frameW / 2 + out.x, cy = frameH / 2 + out.y, hw = (bounds.w || 0) / 2, hh = (bounds.h || 0) / 2
+        const cx = box.cx + out.x, cy = box.cy + out.y, hw = box.hw, hh = box.hh
         mark("v", [cx - hw, cx, cx + hw])
         mark("h", [cy - hh, cy, cy + hh])
         // Only when the lit lines change: a fresh array every pointer move

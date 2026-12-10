@@ -10732,6 +10732,25 @@ qint64 Timeline::nextKey(int id, qint64 frame, bool forward) const
     return (best < 0 || best == std::numeric_limits<qint64>::max()) ? frame : best;
 }
 
+QTransform Timeline::graphicMotion(const Clip &clip, qint64 frame) const
+{
+    const double time = keyTime(clip, frame);
+    const double W = m_state.width, H = m_state.height;
+    const double scale = clip.param("motion", "scale", time, 100) / 100.0;
+    const double scaleWidth = clip.param("motion", "uniform", time, 1) >= 0.5 ? scale : clip.param("motion", "scaleWidth", time, 100) / 100.0;
+    const QPointF anchor(clip.param("motion", "anchorX", time, 0), clip.param("motion", "anchorY", time, 0));
+    const QPointF center = QPointF(W / 2 + clip.param("motion", "x", time, 0), H / 2 + clip.param("motion", "y", time, 0))
+                           + Compositor::rollOffset(clip, frame - clip.start, time, QSizeF(W, H)) * scale;
+    // Scaled about the center, turned about the anchor (the compositor's order).
+    QTransform motion;
+    motion.translate(center.x() + anchor.x(), center.y() + anchor.y());
+    motion.rotate(clip.param("motion", "rotation", time, 0));
+    motion.translate(-anchor.x(), -anchor.y());
+    motion.scale(scaleWidth, scale);
+    motion.translate(-W / 2, -H / 2);
+    return motion;
+}
+
 QVariantList Timeline::graphicLayers(int id, qint64 frame) const
 {
     const Clip *clip = m_state.find(id);
@@ -10742,13 +10761,7 @@ QVariantList Timeline::graphicLayers(int id, qint64 frame) const
     const double W = m_state.width, H = m_state.height;
     const double clipScale = clip->param("motion", "scale", time, 100) / 100.0;
     const double clipRotation = clip->param("motion", "rotation", time, 0);
-    const QPointF clipCenter = QPointF(W / 2 + clip->param("motion", "x", time, 0), H / 2 + clip->param("motion", "y", time, 0))
-                               + Compositor::rollOffset(*clip, frame - clip->start, time, QSizeF(W, H)) * clipScale;
-    QTransform motion;
-    motion.translate(clipCenter.x(), clipCenter.y());
-    motion.rotate(clipRotation);
-    motion.scale(clipScale, clipScale);
-    motion.translate(-W / 2, -H / 2);
+    const QTransform motion = graphicMotion(*clip, frame);
     const QVector<Effect> pinned = Compositor::pinLayers(clip->effects, time, QSizeF(W, H));
     for (int i = 0; i < pinned.size(); ++i) {
         const Effect &e = pinned[i];
@@ -10792,7 +10805,11 @@ int Timeline::pictureClipAt(qint64 frame, double x, double y, bool fitToFrame) c
         const double px = b.value("cx").toDouble() + ax, py = b.value("cy").toDouble() + ay; // the pivot
         const double dx = x - px, dy = y - py;
         const double lx = std::cos(-a) * dx - std::sin(-a) * dy + ax, ly = std::sin(-a) * dx + std::cos(-a) * dy + ay;
-        if (std::abs(lx) <= b.value("w").toDouble() / 2 && std::abs(ly) <= b.value("h").toDouble() / 2) {
+        // A graphic is picked on what it draws, not its whole frame.
+        const bool hugs = b.contains("bw");
+        const double bx = b.value("bx").toDouble(), by = b.value("by").toDouble();
+        const double bw = b.value(hugs ? "bw" : "w").toDouble(), bh = b.value(hugs ? "bh" : "h").toDouble();
+        if (std::abs(lx - bx) <= bw / 2 && std::abs(ly - by) <= bh / 2) {
             best = clip.id;
             bestTrack = clip.track;
         }
@@ -10853,7 +10870,7 @@ QVariantMap Timeline::clipBounds(int id, qint64 frame, bool fitToFrame, int effe
                 {"transformEffect", true},
                 {"motionIndex", effect}};
     }
-    return {{"valid", true},
+    QVariantMap bounds{{"valid", true},
             {"start", clip->start},
             {"end", clip->end()},
             {"cx", m_state.width / 2.0 + clip->param("motion", "x", time, 0)},
@@ -10869,6 +10886,23 @@ QVariantMap Timeline::clipBounds(int id, qint64 frame, bool fitToFrame, int effe
             {"ax", clip->param("motion", "anchorX", time, 0)},
             {"ay", clip->param("motion", "anchorY", time, 0)},
             {"motionIndex", [clip] { for (int i = 0; i < clip->effects.size(); ++i) if (clip->effects[i].type == "motion") return i; return -1; }()}};
+    // A graphic's box hugs what it draws (every layer's box, a credit roll's
+    // offset with it), not the whole frame its layers sit in.
+    if (clip->kind == "title") {
+        const QSizeF frameSize(m_state.width, m_state.height);
+        QRectF content;
+        for (const Effect &e : Compositor::pinLayers(clip->effects, time, frameSize))
+            if (e.enabled && effects::isLayer(e.type))
+                content = content.united(Compositor::layerFrameRect(e, time));
+        if (content.isValid()) {
+            const QPointF offset = content.center() + Compositor::rollOffset(*clip, frame - clip->start, time, frameSize);
+            bounds.insert("bx", offset.x() * scaleWidth);
+            bounds.insert("by", offset.y() * scale);
+            bounds.insert("bw", content.width() * scaleWidth);
+            bounds.insert("bh", content.height() * scale);
+        }
+    }
+    return bounds;
 }
 
 QVariant Timeline::clipBoundsIfChanged(int id, qint64 frame, bool fitToFrame, const QVariantMap &previous, int effect) const

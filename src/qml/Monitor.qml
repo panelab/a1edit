@@ -3350,16 +3350,29 @@ Item {
                 readonly property real turnRadians: rotation * Math.PI / 180
                 readonly property real baseCx: live.x !== undefined ? timeline.frameWidth / 2 + live.x : (bounds.cx || 0)
                 readonly property real baseCy: live.y !== undefined ? timeline.frameHeight / 2 + live.y : (bounds.cy || 0)
-                // The box's center: turned about the anchor, it shifts by the
-                // anchor less the anchor turned.
-                readonly property real shownCx: baseCx + anchorX - (Math.cos(turnRadians) * anchorX - Math.sin(turnRadians) * anchorY)
-                readonly property real shownCy: baseCy + anchorY - (Math.sin(turnRadians) * anchorX + Math.cos(turnRadians) * anchorY)
                 // Uniform Scale off: Scale Width drives the width alone.
                 readonly property real liveScaleW: bounds.uniform === false
                                                    ? (live.scaleWidth !== undefined ? live.scaleWidth / Math.max(0.0001, bounds.scaleWidth || 100) : 1)
                                                    : liveScale
-                readonly property real shownW: (bounds.w || 0) * liveScaleW
-                readonly property real shownH: (bounds.h || 0) * liveScale
+                // A graphic's box hugs what it draws (clipBounds' bx, by, bw,
+                // bh), off the clip's center by bx, by before the turn.
+                readonly property bool hugs: bounds.bw !== undefined
+                readonly property real boxOffsetX: (bounds.bx || 0) * liveScaleW
+                readonly property real boxOffsetY: (bounds.by || 0) * liveScale
+                // The clip's center: turned about the anchor, it shifts by the
+                // anchor less the anchor turned.
+                readonly property real frameCx: baseCx + anchorX - (Math.cos(turnRadians) * anchorX - Math.sin(turnRadians) * anchorY)
+                readonly property real frameCy: baseCy + anchorY - (Math.sin(turnRadians) * anchorX + Math.cos(turnRadians) * anchorY)
+                // The box's center: the clip's, plus the box's offset turned.
+                readonly property real shownCx: frameCx + Math.cos(turnRadians) * boxOffsetX - Math.sin(turnRadians) * boxOffsetY
+                readonly property real shownCy: frameCy + Math.sin(turnRadians) * boxOffsetX + Math.cos(turnRadians) * boxOffsetY
+                readonly property real shownW: ((hugs ? bounds.bw : bounds.w) || 0) * liveScaleW
+                readonly property real shownH: ((hugs ? bounds.bh : bounds.h) || 0) * liveScale
+                // The clip's whole frame in the box's own (unturned) space:
+                // where crop edges and effect points sit.
+                readonly property rect frameBox: Qt.rect(width / 2 - (boxOffsetX + (bounds.w || 0) * liveScaleW / 2) * sx,
+                                                         height / 2 - (boxOffsetY + (bounds.h || 0) * liveScale / 2) * s,
+                                                         (bounds.w || 0) * liveScaleW * sx, (bounds.h || 0) * liveScale * s)
                 x: view.frameRect.x + (shownCx - shownW / 2) * sx
                 y: view.frameRect.y + (shownCy - shownH / 2) * s
                 width: shownW * sx
@@ -3605,7 +3618,11 @@ Item {
                 Item {
                     id: cropHandles
                     objectName: "cropHandles"
-                    anchors.fill: parent
+                    // The clip's whole frame, which a graphic's box may only hug part of.
+                    x: overlay.frameBox.x
+                    y: overlay.frameBox.y
+                    width: overlay.frameBox.width
+                    height: overlay.frameBox.height
                     // The picked effect, read from the timeline (once an edit),
                     // so it holds even while Effect Controls is out of sight.
                     // With Crop chosen as the direct manipulation, the clip's
@@ -3685,7 +3702,11 @@ Item {
                 EffectPoints {
                     id: effectPoints
                     objectName: monitor.isSource ? "" : "effectPoints"
-                    anchors.fill: parent
+                    // The clip's whole frame, which a graphic's box may only hug part of.
+                    x: overlay.frameBox.x
+                    y: overlay.frameBox.y
+                    width: overlay.frameBox.width
+                    height: overlay.frameBox.height
                     clipId: overlay.clipId
                     bounds: overlay.bounds
                     position: program.position
