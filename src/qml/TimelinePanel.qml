@@ -10,13 +10,65 @@ Item {
     id: tl
     readonly property real ppf: Ui.pxPerFrame
     readonly property Item sampleView: sampleLens
+    // The preferences the clips read, mirrored once here. prefs is a
+    // property map, which QML can't cache: every read from a clip searched
+    // it by name, about half of a track height change on a 700-clip
+    // sequence (each clip re-checks its fade handles then). Each value is
+    // what the clip worked out itself, prefs or not.
+    readonly property QtObject clipPrefs: QtObject {
+        readonly property bool has: typeof prefs !== "undefined"
+        readonly property var audioClipHeader: has && prefs.timelineAudioClipHeader
+        readonly property var mediaShowIxml: has && prefs.mediaShowIxml
+        readonly property var sequenceLabel: has && prefs.timelineSequenceLabel
+        readonly property var thumbnails: has ? prefs.timelineThumbnails : "head"
+        readonly property var waveforms: !has || prefs.timelineWaveforms
+        readonly property var audioView: has ? prefs.timelineAudioView : "waveform"
+        readonly property var spectrogramScale: has ? prefs.spectrogramScale : "log"
+        readonly property var spectrogramScheme: has ? prefs.spectrogramScheme : "color"
+        readonly property var spectrogramGain: has ? prefs.spectrogramGain : 20
+        readonly property var spectrogramRange: has ? prefs.spectrogramRange : 80
+        readonly property var spectrogramMinHz: has ? prefs.spectrogramMinHz : 50
+        readonly property var spectrogramMaxHz: has ? prefs.spectrogramMaxHz : 16000
+        readonly property var spectrogramSize: has ? prefs.spectrogramSize : 2048
+        readonly property var dynamicWaveforms: !has || prefs.timelineDynamicWaveforms
+        readonly property var rectified: !has || prefs.timelineRectified
+        readonly property var logWaveforms: !has || prefs.timelineLogWaveforms
+        readonly property var showClipping: !has || prefs.timelineShowClipping
+        readonly property var waveformLabelColor: !has || prefs.timelineWaveformLabelColor !== false
+        readonly property var channelLabels: !has || prefs.timelineChannelLabels
+        readonly property var outOfSync: !has || prefs.timelineOutOfSync
+        readonly property var sourceNames: has && prefs.timelineSourceNames
+        readonly property var showNames: !has || prefs.timelineShowNames
+        readonly property var audioNames: !has || prefs.timelineAudioNames
+        readonly property var proxyBadges: has && prefs.timelineProxyBadges
+        readonly property var soundBadges: !has || prefs.timelineSoundBadges
+        readonly property var fxBadges: !has || prefs.timelineFxBadges
+        readonly property var duplicateFrames: has && prefs.timelineDuplicateFrames
+        readonly property var clipMarkers: !has || prefs.timelineClipMarkers
+        readonly property var throughEdits: has && prefs.timelineThroughEdits
+        readonly property var bands: has && prefs.timelineBands
+        readonly property var audioBands: has && prefs.timelineAudioBands
+        readonly property var videoFades: has && prefs.timelineVideoFades
+        readonly property var audioFades: has && prefs.timelineAudioFades
+        readonly property var transitionVideoDefault: has ? prefs.transitionVideoDefault : undefined
+        readonly property var transitionAudioDefault: has ? prefs.transitionAudioDefault : undefined
+    }
+    // This panel's window, for its clips' icons (Icon.hostWindow): one
+    // window watcher here instead of one per keyframe and badge icon.
+    readonly property var hostWindow: Window.window
     // Once the view rests, clips that left it drop their content.
     signal sweepContent()
     Timer { id: sweepTimer; interval: 700; onTriggered: tl.sweepContent() }
     onPpfChanged: {
         sweepTimer.restart()
         pushViewRange()
+        zooming = true
+        zoomRest.restart()
     }
+    // A zoom is running (the scale changed in the last 150 ms): clips keep
+    // drawings that only stretch (keyframe lines) until it rests.
+    property bool zooming: false
+    Timer { id: zoomRest; interval: 150; onTriggered: tl.zooming = false }
     // The track headers' width: drag their right edge; double-click it for
     // the default. Stored in preferences on release.
     property int resizingHeaderWidth: -1
@@ -111,6 +163,20 @@ Item {
         out.push(y)
         return out
     }
+    // Which rows show in their half (with a margin), a character a row:
+    // "0" scrolled out of it. A string, so it changes only when a row comes
+    // in or goes out, not on every pixel of a vertical scroll; the clips on
+    // rows away from the view do no work, as with the clips past the ends.
+    readonly property string rowsShown: {
+        const margin = 48
+        let s = ""
+        for (let i = 0; i < tracks.length; ++i) {
+            const top = rowOffsets[i], bottom = top + heightOf(i)
+            s += (i < videoRows ? bottom > -margin && top < splitY + margin
+                                : bottom > splitY + dividerHeight - margin && top < lanes.height + margin) ? "1" : "0"
+        }
+        return s
+    }
     // The caption track's top, above the video tracks.
     readonly property real captionY: splitY + videoLift - videoStack
     // Where the audio tracks end: the submixes and the Mix follow.
@@ -123,8 +189,13 @@ Item {
     readonly property real dividerY: splitY
     readonly property real viewLeft: lanes.contentX
     readonly property real viewRight: lanes.contentX + lanes.width
+    // Each edge of the view lies in the 256 px step from these: they change
+    // only when the edge crosses a step, and the clips clear of them know
+    // their visible part without reading the scroll on every pixel.
+    readonly property real edgeLeft: Math.floor(viewLeft / 256) * 256
+    readonly property real edgeRight: Math.floor(viewRight / 256) * 256
     // Clips show inside these bounds. They move in 256 px steps, with a
-    // screen of margin, so a scroll re-checks every clip's visibility only
+    // margin, so a scroll re-checks every clip's visibility only
     // when it crosses a step, not on every pixel (500-clip timelines).
     onCullLeftChanged: { sweepTimer.restart(); pushViewRange() }
     onCullRightChanged: pushViewRange()
@@ -196,8 +267,11 @@ Item {
             onPressed: (mouse) => tl.stripPress(strip, mouse)
         }
     }
-    readonly property real cullLeft: Math.floor(lanes.contentX / 256) * 256 - 512
-    readonly property real cullRight: cullLeft + Math.ceil(lanes.width / 256) * 256 + 1024
+    // A margin of one step (256 to 512 px) each side: every clip inside
+    // the bounds follows each zoom step, seen or not, and a wider margin
+    // had about twice as many clips off screen as on it.
+    readonly property real cullLeft: Math.floor(lanes.contentX / 256) * 256 - 256
+    readonly property real cullRight: cullLeft + Math.ceil(lanes.width / 256) * 256 + 512
 
     // Drag preview state, read by every clip.
     property var dragIds: []
@@ -428,10 +502,20 @@ Item {
         }
         const ax = anchorX === undefined ? Math.min(lanes.width / 2, program.position * ppf - lanes.contentX) : anchorX
         const frame = (lanes.contentX + ax) / ppf
-        Ui.pxPerFrame = Math.max(minPpf, Math.min(80, ppf * factor))
+        const next = Math.max(minPpf, Math.min(80, ppf * factor))
         // The frame under the pointer stays under it; the view never runs
         // past either end.
-        lanes.contentX = Math.max(0, Math.min(maxContentX(), frame * Ui.pxPerFrame - ax))
+        const maxX = Math.max(0, (timeline.duration + Math.max(300, timeline.fps * 60)) * next - lanes.width)
+        // On a whole pixel: the Flickable rounds its position whenever the
+        // content width changes, so a fractional one moved the view twice
+        // per step (rounded, then here), and every clip in view with it.
+        const x = Math.round(Math.max(0, Math.min(maxX, frame * next - ax)))
+        // Moving left, the view goes first: the narrower content would
+        // otherwise pull it back to its end before it was set.
+        if (x < lanes.contentX)
+            lanes.contentX = x
+        Ui.pxPerFrame = next
+        lanes.contentX = x
     }
     // The furthest the view scrolls at the current zoom (as zoomBy keeps it).
     function maxContentX() {
@@ -484,19 +568,25 @@ Item {
     property int menuClip: 0
     property int menuSync: 0 // the menu clip's out-of-sync frames
     function openClipMenu(id, sync) {
-        menuClip = id
-        menuSync = sync || 0
         // Read fresh on every open (a binding on menuClip kept the last
         // open's checks when the same clip was right-clicked again), and
         // the selection-wide checks only now, not on every selection change.
+        // Read once, before the clip id changes: the rows' checks run once
+        // for the new clip, not again for each of the two.
         menuData = id > 0 ? (timeline.clip(id) || ({})) : ({})
+        menuDataRead = true
+        menuClip = id
+        menuDataRead = false
+        menuSync = sync || 0
         menuThroughEdits = timeline.throughEditCount(timeline.selection)
         menuMulticam = timeline.selection.some(i => timeline.multicamEnabled(i))
         clipMenu.popup()
     }
     property int menuThroughEdits: 0
     property bool menuMulticam: false
-    onMenuClipChanged: menuData = menuClip > 0 ? (timeline.clip(menuClip) || ({})) : ({})
+    // Set from elsewhere, the clip id brings its data with it.
+    property bool menuDataRead: false
+    onMenuClipChanged: if (!menuDataRead) menuData = menuClip > 0 ? (timeline.clip(menuClip) || ({})) : ({})
     function addBandKey(clipItem, contentX, localY) {
         const value = 1 - Math.max(0, Math.min(1, (localY - 14) / Math.max(1, clipItem.height - 16)))
         timeline.setBand(clipItem.clipId, value, frameAt(contentX), true)
@@ -1942,7 +2032,9 @@ Item {
                         id: liveTake
                         objectName: "liveTake"
                         readonly property int row: voiceOver.recording ? tl.tracks.findIndex(t => t.index === voiceOver.track) : -1
-                        readonly property real frames: Math.max(0, (voiceOver.punchOut >= 0 ? Math.min(program.position, voiceOver.punchOut) : program.position) - voiceOver.startFrame)
+                        // Follows the playhead only while a take records.
+                        readonly property real frames: !voiceOver.recording ? 0
+                                                       : Math.max(0, (voiceOver.punchOut >= 0 ? Math.min(program.position, voiceOver.punchOut) : program.position) - voiceOver.startFrame)
                         // Drawn as the clip it will land as, Premiere's way: the
                         // audio label's body, the take's name on its tab and its
                         // waveform filling in behind the playhead.
@@ -2662,7 +2754,7 @@ Item {
             PMenuItem {
                 text: timeline.clipIsVideo(tl.menuClip) ? qsTr("Opacity") : qsTr("Volume")
                 checkable: true
-                checked: { const t = tl.tracks.find(t => t.index === timeline.clip(tl.menuClip).track); return !t || t.keyframes === "" }
+                checked: { const t = tl.tracks.find(t => t.index === tl.menuData.track); return !t || t.keyframes === "" }
                 onTriggered: timeline.setTrackKeyframes(timeline.clip(tl.menuClip).track, "")
             }
             PMenuItem {
@@ -2670,13 +2762,13 @@ Item {
                 visible: timeline.clipIsVideo(tl.menuClip)
                 text: qsTr("Time Remapping > Speed")
                 checkable: true
-                checked: { const t = tl.tracks.find(t => t.index === timeline.clip(tl.menuClip).track); return t !== undefined && t.keyframes === "timeRemap" }
+                checked: { const t = tl.tracks.find(t => t.index === tl.menuData.track); return t !== undefined && t.keyframes === "timeRemap" }
                 onTriggered: timeline.setTrackKeyframes(timeline.clip(tl.menuClip).track, "timeRemap")
             }
             PMenuItem {
                 text: qsTr("None")
                 checkable: true
-                checked: { const t = tl.tracks.find(t => t.index === timeline.clip(tl.menuClip).track); return t !== undefined && t.keyframes === "none" }
+                checked: { const t = tl.tracks.find(t => t.index === tl.menuData.track); return t !== undefined && t.keyframes === "none" }
                 onTriggered: timeline.setTrackKeyframes(timeline.clip(tl.menuClip).track, "none")
             }
         }

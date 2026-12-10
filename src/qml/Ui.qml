@@ -9,6 +9,16 @@ QtObject {
     property string tool: "select"
     // Menus open now (PMenu counts itself): the app's shortcuts wait.
     property int openMenus: 0
+    // The context menu of text fields and areas (TextEditMenu.qml): one for
+    // the whole app, made the first time a field is right-clicked, then
+    // moved to whichever field asks (in any window). Made without a parent,
+    // so it outlives the field it first opened on.
+    property var textMenu: null
+    function openTextMenu(field, position) {
+        if (!textMenu)
+            textMenu = Qt.createComponent("TextEditMenu.qml").createObject(null)
+        textMenu.openFor(field, position)
+    }
     // The window's device pixel ratio, read once (Main.qml): every Icon
     // attaching Screen itself hung thousands of connections on the screen,
     // and each one unloaded (a clip leaving the view) searched them all.
@@ -857,6 +867,30 @@ QtObject {
         layout = next
         persistLater()
     }
+    // Work a first use would otherwise do while the user waits (a menu's
+    // first opening), done once the app has settled after startup: one
+    // short step (a few ms) per tick, so nothing the user does waits behind
+    // it. The timer stops once the queue is empty: idle stays idle.
+    property var idleSteps: []
+    function whenIdle(step) {
+        idleSteps.push(step)
+        if (!idleTimer.running)
+            idleTimer.start()
+    }
+    property Timer idleTimer: Timer {
+        // The first step a moment after startup; then one per tick.
+        interval: Ui.idleStarted ? 50 : 1500
+        repeat: true
+        onTriggered: {
+            Ui.idleStarted = true
+            const step = Ui.idleSteps.shift()
+            if (step)
+                step()
+            if (Ui.idleSteps.length === 0)
+                stop()
+        }
+    }
+    property bool idleStarted: false
     property Timer persistTimer: Timer {
         interval: 800
         onTriggered: Ui.persistLayout()

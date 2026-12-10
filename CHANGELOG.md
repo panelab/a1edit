@@ -71,6 +71,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixes and speed
 
+- The timeline stays smooth on long sequences. On 720 clips over 20
+  tracks with keyframes on every clip: a scroll step costs 2.8 ms instead
+  of 7.4, a zoom step 7.5 instead of 24, a track height change 9 instead
+  of 34, Select All 6 instead of 19, adding a track 26 instead of 89, and
+  a clip drag step half what it did. Clips on rows scrolled out of view
+  and clips past the ends of the view no longer do any work.
 - SRT streaming works on Windows (it fed ffmpeg through Unix pipes only);
   saving over an export preset works there too (the old file was still
   open), and word lists are written with plain line endings everywhere.
@@ -219,6 +225,12 @@ follow [Semantic Versioning](https://semver.org/).
   zoom step. On 2,004 clips a zoom step went from 96 to 31 ms zoomed
   out and from 68 to 8 ms zoomed in (off-screen software renderer);
   4,002 clips now cost the same as 600.
+- Menus open faster the first time. The Audio Track Mixer's effect slot
+  menu is one menu for the whole mixer, its effect list made while the
+  app is idle: its first opening went from 27.5 to 5.5 ms. The first
+  opening of the Sequence menu went from 15.6 to 10.2 ms, the timeline
+  clip menu from 20.2 to 14.8 ms (off-screen, GUI thread, to the first
+  frame).
 
 ### Fixes
 
