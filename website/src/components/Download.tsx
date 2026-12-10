@@ -77,17 +77,6 @@ export function Download({ release, detected }: { release: Release | null; detec
               Source on GitHub
             </a>
           </p>
-          <p className="fine mt-4" id="code-signing">
-            Code signing: Windows releases are to be signed through the{" "}
-            <a className="link" href="https://signpath.org">
-              SignPath Foundation
-            </a>
-            . Free code signing provided by{" "}
-            <a className="link" href="https://signpath.io">
-              SignPath.io
-            </a>
-            , certificate by SignPath Foundation. Until the first signed release, SmartScreen still shows a warning.
-          </p>
         </div>
 
         <div>

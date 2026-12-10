@@ -30,9 +30,8 @@ Get the latest build from [a1edit.app](https://a1edit.app) or the
 | Linux x86_64 | `A1Edit-x86_64.AppImage` or `a1edit_…_amd64.deb` | |
 | Linux ARM64 | `A1Edit-aarch64.AppImage` or `a1edit_…_arm64.deb` | |
 
-- **Windows:** the installer isn't code-signed yet (a signing application is
-  with the SignPath Foundation), so SmartScreen may warn you. Choose
-  *More info > Run anyway*.
+- **Windows:** the installer isn't code-signed yet, so SmartScreen may warn
+  you. Choose *More info > Run anyway*.
 - **macOS:** drag A1Edit to Applications. The app isn't notarized yet, so
   the first time, right-click it and choose *Open*, or run
   `xattr -dr com.apple.quarantine /Applications/A1Edit.app`.
