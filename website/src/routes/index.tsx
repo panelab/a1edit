@@ -1,13 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { getSiteData } from "~/lib/site";
+import { SITE } from "~/lib/meta";
 import { PLATFORM_NAME, RELEASES_URL, assetFor, type Platform, type Release } from "~/lib/release";
 import { Nav } from "~/components/Nav";
 import { Hero, type PrimaryDownload } from "~/components/Hero";
-import { Idea } from "~/components/Idea";
-import { Window } from "~/components/Window";
+import { Roadmap } from "~/components/Roadmap";
 import { Download } from "~/components/Download";
 import { Footer } from "~/components/Footer";
 export const Route = createFileRoute("/")({
+  head: () => ({
+    meta: [{ property: "og:url", content: `${SITE}/` }],
+    links: [{ rel: "canonical", href: `${SITE}/` }],
+  }),
   loader: () => getSiteData(),
   component: Home,
 });
@@ -37,8 +41,7 @@ function Home() {
       <Nav downloadHref="#download" />
       <main id="main">
         <Hero primary={primary} />
-        <Window />
-        <Idea version={release?.tag ?? "v0.2.0"} />
+        <Roadmap />
         <Download release={release} detected={detected} />
       </main>
       <Footer />

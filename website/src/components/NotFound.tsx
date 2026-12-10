@@ -6,15 +6,8 @@ export function NotFound() {
       <a href="/" aria-label="A1Edit home">
         <Mark size={44} />
       </a>
-      <p className="label">
-        <span className="dot" aria-hidden="true" /> 00:00:04:04 · media offline
-      </p>
-      <h1 className="nf-title">
-        <span className="text-primary">This shot</span>
-        <br />
-        isn't in the bin.
-      </h1>
-      <p className="nf-copy">It was moved, renamed, or never rendered.</p>
+      <h1 className="nf-title">Page not found.</h1>
+      <p className="nf-copy">This page doesn't exist, or it has moved.</p>
       <a className="btn btn-primary" href="/">
         Back to the home page
       </a>

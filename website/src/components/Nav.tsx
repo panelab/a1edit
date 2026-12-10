@@ -26,8 +26,8 @@ export function Nav({ downloadHref }: { downloadHref: string }) {
           <Wordmark />
         </a>
         <nav className="flex items-center gap-1 sm:gap-2" aria-label="Primary">
-          <a className="nav-link hidden sm:inline-flex" href="https://github.com/panelab/a1edit/blob/master/CHANGELOG.md">
-            Changelog
+          <a className="nav-link hidden sm:inline-flex" href="/#roadmap">
+            Roadmap
           </a>
           <a className="nav-link" href="https://github.com/panelab/a1edit">
             GitHub

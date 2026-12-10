@@ -27,30 +27,6 @@ function Playhead() {
   );
 }
 
-function Clapper() {
-  return (
-    <svg viewBox="0 0 100 100">
-      <rect {...S} x="10" y="42" width="80" height="48" rx="7" />
-      <path fill="none" stroke="#0b0b0c" strokeWidth="5" d="M10 57 H90" />
-      <path fill="#0b0b0c" d="M24 44 L34 44 L28 55 L18 55 Z M46 44 L56 44 L50 55 L40 55 Z M68 44 L78 44 L72 55 L62 55 Z" />
-      <g transform="rotate(-14 12 38)">
-        <rect {...S} x="10" y="22" width="80" height="16" rx="4" />
-        <path fill="#0b0b0c" d="M26 24 L36 24 L30 36 L20 36 Z M48 24 L58 24 L52 36 L42 36 Z M70 24 L80 24 L74 36 L64 36 Z" />
-      </g>
-    </svg>
-  );
-}
-
-function Ripple() {
-  return (
-    <svg viewBox="0 0 100 100">
-      <path {...S} d="M14 16 H36 V29 H28 V71 H36 V84 H14 Z" />
-      <path {...S} d="M86 16 H64 V29 H72 V71 H64 V84 H86 Z" />
-      <path {...S} strokeWidth="4" d="M38 50 L50 39 V45 H60 V55 H50 V61 Z" />
-    </svg>
-  );
-}
-
 function Wave() {
   const bars = [22, 42, 62, 80, 56, 36, 20];
   return (
@@ -72,16 +48,14 @@ function Badge() {
 
 type G = { el: React.ReactNode; left: number; top: number; size: number; depth: number; rot: number; delay: number; name: string };
 const GLYPHS: G[] = [
-  { name: "playhead", el: <Playhead />, left: 9, top: 24, size: 105, depth: 0.6, rot: -6, delay: 0 },
-  { name: "razor", el: <Razor />, left: 25, top: 60, size: 127, depth: 1.2, rot: -18, delay: 1.1 },
-  { name: "badge", el: <Badge />, left: 44, top: 16, size: 112, depth: 0.4, rot: 4, delay: 0.5 },
-  { name: "clapper", el: <Clapper />, left: 57, top: 58, size: 137, depth: 1.4, rot: 6, delay: 1.7 },
-  { name: "ripple", el: <Ripple />, left: 73, top: 20, size: 107, depth: 0.8, rot: -4, delay: 0.8 },
-  { name: "wave", el: <Wave />, left: 87, top: 60, size: 122, depth: 1.1, rot: 0, delay: 1.4 },
+  { name: "playhead", el: <Playhead />, left: 13, top: 34, size: 104, depth: 0.5, rot: -5, delay: 0 },
+  { name: "razor", el: <Razor />, left: 34, top: 66, size: 118, depth: 0.9, rot: -14, delay: 1.6 },
+  { name: "badge", el: <Badge />, left: 56, top: 28, size: 112, depth: 0.35, rot: 4, delay: 0.7 },
+  { name: "wave", el: <Wave />, left: 82, top: 58, size: 116, depth: 0.8, rot: 0, delay: 2.3 },
 ];
 
 function Glyph({ g, p, still }: { g: G; p: MotionValue<number>; still: boolean }) {
-  const y = useTransform(p, [0, 1], [g.depth * 70, g.depth * -90]);
+  const y = useTransform(p, [0, 1], [g.depth * 40, g.depth * -50]);
   return (
     <motion.div
       className="glyph"
@@ -99,7 +73,7 @@ function Glyph({ g, p, still }: { g: G; p: MotionValue<number>; still: boolean }
   );
 }
 
-/** The viewfinder under the headline, with editor glyphs floating at different depths. */
+/** Editor glyphs under the headline, drifting at different depths as the page scrolls. */
 export function GlyphStage() {
   const ref = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
@@ -107,10 +81,6 @@ export function GlyphStage() {
   return (
     <div ref={ref} className="stage" aria-hidden="true">
       <div className="stage-glow" />
-      <span className="vf tl" />
-      <span className="vf tr" />
-      <span className="vf bl" />
-      <span className="vf br" />
       {GLYPHS.map((g) => (
         <Glyph key={g.name} g={g} p={scrollYProgress} still={reduced} />
       ))}

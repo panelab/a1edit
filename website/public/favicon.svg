@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <!-- A1Edit mark: a blue badge, a geometric A1, and in/out brackets in two corners. -->
+  <!-- A1Edit mark: an ember orange badge, a geometric A1, and in/out brackets in two corners. -->
   <defs>
     <linearGradient id="a1-badge" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#4b93ff"/>
-      <stop offset="1" stop-color="#2e72ea"/>
+      <stop offset="0" stop-color="#ff8038"/>
+      <stop offset="1" stop-color="#ee5410"/>
     </linearGradient>
   </defs>
   <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#a1-badge)"/>
