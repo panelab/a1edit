@@ -24,7 +24,7 @@ Item {
         height: parent.height
         radius: 2
         color: swatch.value
-        border.color: swatch.activeFocus ? Style.accent : Style.textFaint
+        border.color: swatch.activeFocus ? Style.focus : Style.textFaint
         MouseArea { anchors.fill: parent; onClicked: swatch.openPicker() }
     }
     // Tab reaches it; Space or Enter opens the picker.

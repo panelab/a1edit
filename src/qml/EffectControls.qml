@@ -3454,7 +3454,7 @@ Item {
                 selectByMouse: true
                 placeholderText: qsTr("Type the text here")
                 placeholderTextColor: Style.textFaint
-                background: Rectangle { color: Style.field; border.color: area.activeFocus ? Style.accent : Style.fieldBorder; radius: Style.radius }
+                background: Rectangle { color: Style.field; border.color: area.activeFocus ? Style.focus : Style.fieldBorder; radius: Style.radius }
                 function send() {
                     if (!textRoot.entry || text === sent)
                         return

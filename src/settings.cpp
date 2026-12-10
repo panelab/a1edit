@@ -88,6 +88,10 @@ static QVariantMap buildDefaults(const QString &cache)
         // Appearance
         {"appearanceBrightness", 0},
         {"appearanceHighlight", "blue"},
+        // Highlight Color: how light the interactive controls' colour and
+        // the focus indicators are, 0 (darker) to 100 (lighter, the default).
+        {"appearanceInteractiveLevel", 100},
+        {"appearanceFocusLevel", 100},
         {"appearanceFontSize", 11},
         // How round the panel frames are, in pixels (0 is square). Gentle
         // on macOS and Windows by default; elsewhere 3 stands for "as the

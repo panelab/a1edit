@@ -143,7 +143,7 @@ PDialog {
                     height: 26
                     radius: 3
                     color: dialog.tab === modelData ? Style.header : "transparent"
-                    border.color: activeFocus ? Style.accent : dialog.tab === modelData ? Style.border : "transparent"
+                    border.color: activeFocus ? Style.focus : dialog.tab === modelData ? Style.border : "transparent"
                     Text {
                         id: label
                         anchors.centerIn: parent
