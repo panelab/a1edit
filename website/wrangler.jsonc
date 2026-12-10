@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "a1edit-site",
+  "account_id": "78ecad07fb21d6081303d982e581b197",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "main": "src/server.ts",
+  "routes": [
+    { "pattern": "a1edit.app", "custom_domain": true },
+    { "pattern": "www.a1edit.app", "custom_domain": true }
+  ],
+  "observability": { "enabled": true }
+}
