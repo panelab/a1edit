@@ -1,8 +1,8 @@
 # Builds A1Edit with CMake and MSVC and gathers everything it needs to
 # run on another Windows machine: Qt (windeployqt), the QML it imports and
-# FFmpeg's DLLs, in dist\A1Edit, zipped as A1Edit-windows-x64.zip, and an
-# installer, A1Edit-<version>-windows-x64-setup.exe, when Inno Setup's iscc
-# is on PATH.
+# FFmpeg's DLLs and ONNX Runtime (for the AI tools), in dist\A1Edit, zipped
+# as A1Edit-<version>-windows-x64.zip, and an installer,
+# A1Edit-<version>-windows-x64-setup.exe, when Inno Setup's iscc is on PATH.
 #
 #   bin\package-windows.ps1 -FfmpegRoot C:\ffmpeg [-BuildDir build-windows]
 #
@@ -16,6 +16,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
+$Version = (Get-Content "$Root\VERSION" -TotalCount 1).Trim()
 if ($QtRoot -ne "") { $env:PATH = "$QtRoot\bin;$env:PATH" }
 if (-not [System.IO.Path]::IsPathRooted($BuildDir)) { $BuildDir = Join-Path $Root $BuildDir }
 
@@ -49,14 +50,35 @@ Copy-Item "$Root\LICENSE" $Dist -ErrorAction SilentlyContinue
 # FFmpeg's own license travels with its DLLs.
 if (Test-Path "$FfmpegRoot\LICENSE.txt") { Copy-Item "$FfmpegRoot\LICENSE.txt" "$Dist\FFMPEG-LICENSE.txt" }
 
-$Zip = Join-Path $Root "dist\A1Edit-windows-x64.zip"
+# ONNX Runtime, which runs the AI tools' models (the models themselves are
+# downloaded when first used): the official 1.22.0 build the app's own
+# download uses (makeRuntime() in src\aimodels.cpp), checked by SHA-256,
+# beside a1edit.exe, where the app looks first.
+$OrtName = "onnxruntime-win-x64-1.22.0"
+$OrtSum = "174c616efc0271194488642a72f1a514e01487da4dfe84c49296d66e40ebe0da"
+$OrtCache = Join-Path $BuildDir "onnxruntime"
+$OrtZip = Join-Path $OrtCache "$OrtName.zip"
+New-Item -ItemType Directory -Force -Path $OrtCache | Out-Null
+if (-not (Test-Path $OrtZip) -or (Get-FileHash $OrtZip -Algorithm SHA256).Hash -ne $OrtSum) {
+    Invoke-WebRequest "https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/$OrtName.zip" -OutFile $OrtZip
+    $got = (Get-FileHash $OrtZip -Algorithm SHA256).Hash
+    if ($got -ne $OrtSum) { Remove-Item $OrtZip; throw "$OrtName.zip: SHA-256 is $got, expected $OrtSum" }
+}
+if (Test-Path "$OrtCache\$OrtName") { Remove-Item -Recurse -Force "$OrtCache\$OrtName" }
+Expand-Archive $OrtZip -DestinationPath $OrtCache
+Copy-Item "$OrtCache\$OrtName\lib\onnxruntime.dll", "$OrtCache\$OrtName\lib\onnxruntime_providers_shared.dll" $Dist
+Copy-Item "$OrtCache\$OrtName\LICENSE" "$Dist\ONNXRUNTIME-LICENSE.txt"
+Copy-Item "$OrtCache\$OrtName\ThirdPartyNotices.txt" "$Dist\ONNXRUNTIME-ThirdPartyNotices.txt"
+
+$Zip = Join-Path $Root "dist\A1Edit-$Version-windows-x64.zip"
 if (Test-Path $Zip) { Remove-Item $Zip }
 Compress-Archive -Path $Dist -DestinationPath $Zip
 Write-Host "Packaged $Dist and $Zip"
 
 if (Get-Command iscc -ErrorAction SilentlyContinue) {
-    $Version = (Select-String -Path "$Root\CMakeLists.txt" -Pattern 'project\(a1edit VERSION ([0-9.]+)').Matches[0].Groups[1].Value
-    iscc /Q "/DAppVersion=$Version" "/DSourceDir=$Dist" "/DOutputDir=$Root\dist" "$Root\bin\a1edit.iss"
+    # Windows' file version takes numbers only: 0.0.1-beta is 0.0.1.0.
+    $Numeric = ($Version -replace '^([0-9]+\.[0-9]+\.[0-9]+).*$', '$1') + ".0"
+    iscc /Q "/DAppVersion=$Version" "/DAppNumericVersion=$Numeric" "/DSourceDir=$Dist" "/DOutputDir=$Root\dist" "$Root\bin\a1edit.iss"
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
     Write-Host "Packaged dist\A1Edit-$Version-windows-x64-setup.exe"
 }

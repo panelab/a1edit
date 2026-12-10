@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds A1Edit with CMake and packages it for Linux:
-#   dist/A1Edit-<arch>.AppImage  runs on most distributions, nothing to install
+#   dist/A1Edit-<version>-<arch>.AppImage  runs on most distributions, nothing to install
 #   dist/a1edit_<version>_<arch>.deb  for Debian and Ubuntu: the same bundle in /opt/a1edit
+# Both carry ONNX Runtime for the AI tools.
 #
 #   bin/package-linux.sh [build-dir]
 #
@@ -13,7 +14,9 @@ set -eu
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 BUILD="${1:-$ROOT/build-linux}"
 ARCH="$(uname -m)"
-VERSION="$(sed -n 's/^project(a1edit VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"
+VERSION="$(head -n1 "$ROOT/VERSION")"
+# Debian orders 0.0.1~beta before 0.0.1; a hyphen would mean a revision.
+DEBVERSION="$(echo "$VERSION" | sed 's/-/~/')"
 if [ -n "${QT_ROOT:-}" ]; then
     PATH="$QT_ROOT/bin:$PATH"
 fi
@@ -29,6 +32,11 @@ DESTDIR="$APPDIR" cmake --install "$BUILD"
 # ffmpeg and ffprobe beside a1edit, which puts its own folder first on PATH.
 cp "$(command -v ffmpeg)" "$APPDIR/usr/bin/ffmpeg"
 cp "$(command -v ffprobe)" "$APPDIR/usr/bin/ffprobe"
+# ONNX Runtime for the AI tools; the app looks in bin/../lib.
+ORT="$("$ROOT/bin/fetch-onnxruntime" "$BUILD/onnxruntime")"
+mkdir -p "$APPDIR/usr/lib" "$APPDIR/usr/share/doc/onnxruntime"
+cp -L "$ORT"/lib/libonnxruntime.so.1.* "$APPDIR/usr/lib/libonnxruntime.so.1"
+cp "$ORT/LICENSE" "$ORT/ThirdPartyNotices.txt" "$APPDIR/usr/share/doc/onnxruntime/"
 
 TOOLS="$BUILD/tools"
 mkdir -p "$TOOLS"
@@ -60,7 +68,7 @@ if [ -e "$QT_PLUGINS/platforms/libqwayland-generic.so" ]; then
 fi
 export EXTRA_QT_MODULES="svg"
 export APPIMAGE_EXTRACT_AND_RUN=1
-export LDAI_OUTPUT="$ROOT/dist/A1Edit-$ARCH.AppImage"
+export LDAI_OUTPUT="$ROOT/dist/A1Edit-$VERSION-$ARCH.AppImage"
 rm -f "$LDAI_OUTPUT"
 (cd "$BUILD" && "linuxdeploy-$ARCH.AppImage" --appdir "$APPDIR" \
     --executable "$APPDIR/usr/bin/a1edit" --executable "$APPDIR/usr/bin/ffmpeg" --executable "$APPDIR/usr/bin/ffprobe" \
@@ -92,7 +100,7 @@ install -m644 "$ROOT/LICENSE" "$DEB/usr/share/doc/a1edit/copyright"
 mkdir -p "$DEB/DEBIAN"
 cat > "$DEB/DEBIAN/control" <<CONTROL
 Package: a1edit
-Version: $VERSION
+Version: $DEBVERSION
 Architecture: $DEBARCH
 Maintainer: Pane Labs <https://github.com/panelab>
 Section: video
@@ -113,4 +121,4 @@ POSTINST
 chmod 755 "$DEB/DEBIAN/postinst"
 dpkg-deb --root-owner-group -Zxz --build "$DEB" "$ROOT/dist/a1edit_${VERSION}_${DEBARCH}.deb" >/dev/null
 
-echo "Packaged dist/A1Edit-$ARCH.AppImage and dist/a1edit_${VERSION}_${DEBARCH}.deb"
+echo "Packaged dist/A1Edit-$VERSION-$ARCH.AppImage and dist/a1edit_${VERSION}_${DEBARCH}.deb"
