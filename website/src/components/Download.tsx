@@ -44,12 +44,13 @@ export function Download({ release, detected }: { release: Release | null; detec
 
   return (
     <section id="download" className="section" aria-labelledby="dl-title">
-      <div className="mx-auto max-w-[1080px] grid gap-12 lg:gap-16 lg:grid-cols-[1fr_1.2fr]">
+      <div className="grid gap-10">
         <div>
+          <p className="eyebrow">Download</p>
           <h2 id="dl-title" className="h2">
-            Download
+            Get A1Edit
           </h2>
-          <p className="lede mt-4">
+          <p className="lede">
             Free and MIT licensed, no account.{" "}
             {release ? (
               <>

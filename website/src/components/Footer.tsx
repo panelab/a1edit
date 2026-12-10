@@ -1,35 +1,64 @@
 import { Mark } from "./Logo";
+import { CHANGELOG_URL, GITHUB_URL, ISSUES_URL, SPONSOR_URL } from "~/lib/links";
 
-const LINKS: [string, string][] = [
-  ["GitHub", "https://github.com/panelab/a1edit"],
-  ["Releases", "https://github.com/panelab/a1edit/releases"],
-  ["Changelog", "https://github.com/panelab/a1edit/blob/master/CHANGELOG.md"],
-  ["Privacy", "/privacy"],
-  ["Terms", "/terms"],
+const COLS: [string, [string, string][]][] = [
+  [
+    "Product",
+    [
+      ["Features", "/#features"],
+      ["GPUs", "/#gpus"],
+      ["Download", "/#download"],
+      ["Changelog", CHANGELOG_URL],
+    ],
+  ],
+  [
+    "Community",
+    [
+      ["GitHub", GITHUB_URL],
+      ["Sponsor", SPONSOR_URL],
+      ["Report a bug", ISSUES_URL],
+      ["Releases", `${GITHUB_URL}/releases`],
+    ],
+  ],
+  [
+    "Legal",
+    [
+      ["Privacy", "/privacy"],
+      ["Terms", "/terms"],
+      ["MIT License", `${GITHUB_URL}/blob/master/LICENSE`],
+    ],
+  ],
 ];
 
 export function Footer() {
   return (
-    <footer className="px-[var(--gutter)] pt-12 pb-14 border-t border-[var(--line)]">
-      <div className="mx-auto max-w-[1080px] flex flex-col md:flex-row gap-8 md:items-center justify-between">
-        <a href="/" className="flex items-center gap-3" aria-label="A1Edit home">
-          <Mark size={32} />
-          <span>
-            <span className="block font-semibold tracking-tight leading-tight">A1Edit</span>
-            <span className="block text-[14px] text-mute">MIT License</span>
-          </span>
-        </a>
-        <nav aria-label="Footer">
-          <ul className="flex flex-wrap gap-x-6 gap-y-2 text-[15px]">
-            {LINKS.map(([t, h]) => (
-              <li key={t}>
-                <a className="text-mute hover:text-ink transition-colors" href={h}>
-                  {t}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </nav>
+    <footer className="footer">
+      <div className="footer-grid">
+        <div>
+          <a href="/" className="flex items-center gap-3" aria-label="A1Edit home">
+            <Mark size={32} />
+            <span className="font-semibold tracking-tight text-[15px]">A1Edit</span>
+          </a>
+          <p className="mt-3 text-[13.5px] text-mute max-w-[30ch]">An open-source video editor for Linux, Windows and macOS.</p>
+        </div>
+        {COLS.map(([title, links]) => (
+          <nav key={title} aria-label={title}>
+            <p className="footer-h">{title}</p>
+            <ul className="mt-4 grid gap-2.5">
+              {links.map(([t, h]) => (
+                <li key={t}>
+                  <a className="footer-link" href={h}>
+                    {t}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        ))}
+      </div>
+      <div className="footer-base">
+        <span>© 2026 A1Edit contributors</span>
+        <span className="mono">a1edit.app</span>
       </div>
     </footer>
   );
