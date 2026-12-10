@@ -11884,15 +11884,65 @@ QVariantMap Timeline::clipColorInfo(int id) const
     return {{"clipId", clip->id}, {"path", clip->path}, {"kind", clip->kind}, {"name", clip->name}, {"colorClip", clip->colorClip}};
 }
 
+// One param as clip() lists it, its value at key time `time`. A key's
+// frame is where it plays: Time Remapping included, as the band and the
+// graph place it.
+static QVariantMap paramEntry(const Clip &clip, const Effect &effect, const ParamDef &p, double time)
+{
+    static const Param missing;
+    // By reference: a copy per param copied its keyframes too.
+    const auto found = effect.params.constFind(p.key);
+    const bool has = found != effect.params.constEnd();
+    const Param &param = has ? *found : missing;
+    QVariantList keys;
+    for (const Keyframe &key : param.keys)
+        keys.append(QVariantMap{{"frame", clip.frameAt(key.time)}, {"value", key.value}, {"interpolation", key.interpolation}, {"spatial", key.spatial},
+                                {"rove", key.rove}});
+    return QVariantMap{{"key", p.key}, {"label", p.label}, {"value", has ? param.at(time) : p.defaultValue},
+                       {"defaultValue", p.defaultValue}, {"min", p.min}, {"max", p.max},
+                       {"step", p.step}, {"decimals", p.decimals}, {"suffix", p.suffix},
+                       {"choices", p.choices}, {"animatable", p.animatable},
+                       {"animated", param.animated()}, {"keys", keys}};
+}
+
+// One string as clip() lists it; a keyframed color has its color at `time`.
+static QVariantMap stringEntry(const Clip &clip, const Effect &effect, const StringDef &s, double time)
+{
+    QVariantMap entry{{"key", s.key}, {"label", s.label}, {"kind", s.kind}, {"choices", s.choices},
+                      {"value", effect.strings.value(s.key, s.defaultValue)}};
+    // A keyframed color: its color here and where its keys are.
+    if (s.kind == QLatin1String("color") && effect.colorAnimated(s.key)) {
+        entry.insert("value", effect.colorAt(s.key, time, s.defaultValue).name());
+        QVariantList keys, interpolations;
+        const auto redIt = effect.params.constFind(s.key + QStringLiteral("@r"));
+        const QVector<Keyframe> noKeys;
+        const QVector<Keyframe> &red = redIt != effect.params.constEnd() ? redIt->keys : noKeys;
+        // Both lists are in time order: walked together, not one
+        // scan of the red keys per key time.
+        qsizetype at = 0;
+        for (const double t : effect.colorKeyTimes(s.key)) {
+            keys.append(clip.frameAt(t));
+            int interpolation = 0;
+            while (at < red.size() && red[at].time < t - 1e-9)
+                ++at;
+            for (qsizetype k = at; k < red.size() && std::abs(red[k].time - t) < 1e-9; ++k)
+                interpolation = red[k].interpolation;
+            interpolations.append(interpolation);
+        }
+        entry.insert("animated", true);
+        entry.insert("keys", keys);
+        // Each key's interpolation (the channels share it), for its shape in the lane.
+        entry.insert("keyInterpolations", interpolations);
+    }
+    return entry;
+}
+
 QVariantMap Timeline::clip(int id, qint64 frame) const
 {
     const Clip *clip = m_state.find(id);
     if (!clip)
         return {};
     const double time = keyTime(*clip, frame < 0 ? clip->start : frame);
-    // Where a key plays: Time Remapping included, as the band and the graph
-    // place it.
-    auto keyFrame = [clip](double keyTime) { return clip->frameAt(keyTime); };
     QVariantList effectList;
     int adjustmentAt = -1; // the Color Mode a colorMask belongs to
     // Layers by uid, made on the first pin or text path that asks (a scan
@@ -11927,55 +11977,15 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
             continue;
         }
         QVariantList params;
-        const Param missing;
         const bool puppet = puppet::handles(effect.type);
         for (const ParamDef &p : def->params) {
             if (puppet && puppet::unusedPinParam(effect, p.key))
                 continue;
-            // By reference: a copy per param copied its keyframes too.
-            const auto found = effect.params.constFind(p.key);
-            const bool has = found != effect.params.constEnd();
-            const Param &param = has ? *found : missing;
-            QVariantList keys;
-            for (const Keyframe &key : param.keys)
-                keys.append(QVariantMap{{"frame", keyFrame(key.time)}, {"value", key.value}, {"interpolation", key.interpolation}, {"spatial", key.spatial},
-                                        {"rove", key.rove}});
-            params.append(QVariantMap{{"key", p.key}, {"label", p.label}, {"value", has ? param.at(time) : p.defaultValue},
-                                      {"defaultValue", p.defaultValue}, {"min", p.min}, {"max", p.max},
-                                      {"step", p.step}, {"decimals", p.decimals}, {"suffix", p.suffix},
-                                      {"choices", p.choices}, {"animatable", p.animatable},
-                                      {"animated", param.animated()}, {"keys", keys}});
+            params.append(paramEntry(*clip, effect, p, time));
         }
         QVariantList strings;
-        for (const StringDef &s : def->strings) {
-            QVariantMap entry{{"key", s.key}, {"label", s.label}, {"kind", s.kind}, {"choices", s.choices},
-                              {"value", effect.strings.value(s.key, s.defaultValue)}};
-            // A keyframed color: its color here and where its keys are.
-            if (s.kind == QLatin1String("color") && effect.colorAnimated(s.key)) {
-                entry.insert("value", effect.colorAt(s.key, time, s.defaultValue).name());
-                QVariantList keys, interpolations;
-                const auto redIt = effect.params.constFind(s.key + QStringLiteral("@r"));
-                const QVector<Keyframe> noKeys;
-                const QVector<Keyframe> &red = redIt != effect.params.constEnd() ? redIt->keys : noKeys;
-                // Both lists are in time order: walked together, not one
-                // scan of the red keys per key time.
-                qsizetype at = 0;
-                for (const double t : effect.colorKeyTimes(s.key)) {
-                    keys.append(keyFrame(t));
-                    int interpolation = 0;
-                    while (at < red.size() && red[at].time < t - 1e-9)
-                        ++at;
-                    for (qsizetype k = at; k < red.size() && std::abs(red[k].time - t) < 1e-9; ++k)
-                        interpolation = red[k].interpolation;
-                    interpolations.append(interpolation);
-                }
-                entry.insert("animated", true);
-                entry.insert("keys", keys);
-                // Each key's interpolation (the channels share it), for its shape in the lane.
-                entry.insert("keyInterpolations", interpolations);
-            }
-            strings.append(entry);
-        }
+        for (const StringDef &s : def->strings)
+            strings.append(stringEntry(*clip, effect, s, time));
         // A layer's Responsive Design pin: target -1 the frame, else a layer's index.
         QVariantMap pin;
         const QString pinTo = effect.strings.value("pinTo").toString();
@@ -12171,16 +12181,33 @@ QVariantMap Timeline::clipParts(int id, qint64 frame, const QStringList &known) 
     QStringList all;
     bool found = false;
     for (const PartsMemo &memo : std::as_const(m_partsMemo))
-        if (memo.revision == m_revision && memo.id == id && memo.frame == frameKey) {
+        if (memo.revision == m_revision && memo.pluginRevision == m_pluginRevision && memo.id == id && memo.frame == frameKey) {
             all = memo.texts;
             found = true;
             break;
         }
+    // The same clip unchanged at another frame (a scrub step): only its
+    // keyed values read the playhead, so the texts from there are kept and
+    // just those are made again, not the whole clip.
+    for (PartsMemo &memo : m_partsMemo) {
+        if (found || frameKey == std::numeric_limits<qint64>::min())
+            break;
+        if (memo.revision != m_revision || memo.pluginRevision != m_pluginRevision || memo.id != id
+            || memo.frame == std::numeric_limits<qint64>::min())
+            continue;
+        QStringList moved = memo.texts;
+        if (!keyedPartsAt(id, frame, moved))
+            break;
+        memo.frame = frameKey;
+        memo.texts = moved;
+        all = moved;
+        found = true;
+    }
     if (!found) {
         all = clipPartTexts(id, frame);
         if (m_partsMemo.size() >= 4)
             m_partsMemo.removeFirst();
-        m_partsMemo.append({m_revision, id, frameKey, all});
+        m_partsMemo.append({m_revision, m_pluginRevision, id, frameKey, all});
     }
     if (all.isEmpty())
         return {{"count", 0}, {"at", QVariantList()}, {"texts", QStringList()}};
@@ -12192,6 +12219,48 @@ QVariantMap Timeline::clipParts(int id, qint64 frame, const QStringList &known) 
             texts.append(all[i]);
         }
     return {{"count", int(all.size())}, {"at", at}, {"texts", texts}};
+}
+
+bool Timeline::keyedPartsAt(int id, qint64 frame, QStringList &texts) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || texts.isEmpty())
+        return false;
+    const double time = keyTime(*clip, frame);
+    QString text;
+    // The parts in clipPartTexts()' order: the clip's own, then each
+    // effect's head, its params (Puppet's unused pins left out) and strings.
+    qsizetype part = 1;
+    for (const Effect &effect : clip->effects) {
+        ++part;
+        const EffectDef *def = effects::find(effect.type);
+        if (!def)
+            continue;
+        const bool puppet = puppet::handles(effect.type);
+        for (const ParamDef &p : def->params) {
+            if (puppet && puppet::unusedPinParam(effect, p.key))
+                continue;
+            if (const auto found = effect.params.constFind(p.key); found != effect.params.constEnd() && found->animated()) {
+                if (part >= texts.size())
+                    return false;
+                text.clear();
+                writeJson(text, paramEntry(*clip, effect, p, time));
+                texts[part] = text;
+            }
+            ++part;
+        }
+        for (const StringDef &s : def->strings) {
+            if (s.kind == QLatin1String("color") && effect.colorAnimated(s.key)) {
+                if (part >= texts.size())
+                    return false;
+                text.clear();
+                writeJson(text, stringEntry(*clip, effect, s, time));
+                texts[part] = text;
+            }
+            ++part;
+        }
+    }
+    return part == texts.size();
 }
 
 QStringList Timeline::clipPartTexts(int id, qint64 frame) const

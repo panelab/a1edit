@@ -193,6 +193,9 @@ Item {
     property bool holdContent: false
     onShowsContentChanged: if (showsContent) holdContent = true
     readonly property bool contentActive: showsContent || holdContent
+    // Set once the clip and what it shows at first are made (see bodyContent).
+    property bool made: false
+    Component.onCompleted: made = true
     Connections {
         target: panel
         function onSweepContent() { if (!clipItem.showsContent) clipItem.holdContent = false }
@@ -263,10 +266,17 @@ Item {
         // sequence built every clip's thumbnails, waveform, header and
         // badges at load (about 0.9 ms a clip, most of opening a 500-clip
         // project) though only a screenful shows.
+        // A clip made with the timeline (a load, an undo) gets it at once.
+        // One that comes into view later, by a scroll or the view following
+        // the playhead, builds it over the next frames: a jump of half a
+        // view brought a dozen clips in together and built them all in one
+        // frame (a 28 ms stall in a playhead drag). The body's colour shows
+        // meanwhile.
         Loader {
             id: bodyContent
             anchors.fill: parent
             active: clipItem.contentActive
+            asynchronous: clipItem.made
             sourceComponent: Component {
                 Item {
                 // For the Spectral Repair tool, outside this component.
