@@ -49,6 +49,7 @@
 #include "interfacebackend.h"
 #include "parallel.h"
 #include "perfprobe.h"
+#include "textviewportsweep.h"
 #include "player.h"
 #include "filepicker.h"
 #include "portalfilepicker.h"
@@ -1221,6 +1222,11 @@ int main(int argc, char *argv[])
             QCoreApplication::exit(3);
         }, Qt::QueuedConnection);
     }
+
+    // Empty Texts made every panel resize walk the whole window
+    // (textviewportsweep.h).
+    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()))
+        new TextViewportSweep(window);
 
     // A1EDIT_PERF=1 measures stalls and frame times (perfprobe.h); scripts
     // read it as `perf`.

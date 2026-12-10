@@ -86,7 +86,10 @@
 #include "textpath.h"
 #include "behaviors.h"
 #include "trimcursors.h"
+#include <QQmlComponent>
+#include <QQmlEngine>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include "motionblur.h"
 #include "pixelblur.h"
 #include "typewriterfx.h"
@@ -108,6 +111,7 @@
 #include "teammerge.h"
 #include "teamproject.h"
 #include "theme.h"
+#include "textviewportsweep.h"
 #include "timeline.h"
 #include "masktracker.h"
 #include "transcriber.h"
@@ -9844,6 +9848,33 @@ private slots:
         item.setRangeDb(30);
         const QImage narrow = item.render(QSize(200, 100));
         QVERIFY(qGray(narrow.pixel(150, y4)) < qGray(image.pixel(150, y4)));
+    }
+
+    void emptyTextsStopObservingTheViewport()
+    {
+        // A Text with no text keeps ItemObservesViewport, which makes Qt walk
+        // every item above it on each move; the sweep clears it there, leaves
+        // long text (drawn only where it's in view) alone, and a Text given
+        // text later lays out and sets the flag as it needs.
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\nWindow { width: 200; height: 100\n"
+                          "  Item { Text { objectName: 'empty'; text: '' } }\n"
+                          "  Text { objectName: 'long'; visible: false; text: 'x'.repeat(20000) } }", QUrl());
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(window);
+        auto *empty = window->findChild<QQuickItem *>("empty");
+        auto *big = window->findChild<QQuickItem *>("long");
+        QVERIFY(empty && big);
+        QVERIFY(empty->flags().testFlag(QQuickItem::ItemObservesViewport));
+        TextViewportSweep sweep(window);
+        QCOMPARE(sweep.sweep(), 1);
+        QVERIFY(!empty->flags().testFlag(QQuickItem::ItemObservesViewport));
+        QVERIFY(big->flags().testFlag(QQuickItem::ItemObservesViewport));
+        empty->setProperty("text", QString(20000, QLatin1Char('x')));
+        QVERIFY(empty->flags().testFlag(QQuickItem::ItemObservesViewport));
     }
 
     void waveformShowsClippingInRed()
