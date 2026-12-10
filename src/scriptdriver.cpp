@@ -70,7 +70,7 @@ void ScriptDriver::next()
     int delay = 60;
     // A click or drag may give its coordinates as an expression that
     // returns the array, to aim at items found at run time.
-    for (const QString &name : {QStringLiteral("click"), QStringLiteral("doubleClick"), QStringLiteral("drag"), QStringLiteral("wheel"), QStringLiteral("press"), QStringLiteral("move"), QStringLiteral("release"), QStringLiteral("hover")})
+    for (const QString &name : {QStringLiteral("click"), QStringLiteral("doubleClick"), QStringLiteral("drag"), QStringLiteral("wheel"), QStringLiteral("press"), QStringLiteral("move"), QStringLiteral("release"), QStringLiteral("hover"), QStringLiteral("queue")})
         if (step.value(name).isString()) {
             QQmlContext *context = m_engine->contextForObject(m_window) ? m_engine->contextForObject(m_window) : m_engine->rootContext();
             QQmlExpression expression(context, m_window, step.value(name).toString());
@@ -116,6 +116,21 @@ void ScriptDriver::next()
             mouse(QEvent::MouseMove, at, Qt::NoButton, Qt::LeftButton, mods);
         } else {
             mouse(QEvent::MouseButtonRelease, at, Qt::LeftButton, Qt::NoButton, mods);
+        }
+        delay = step.value("wait").toInt(16);
+    } else if (step.contains("queue")) {
+        // Pointer input the way a platform hands it over: queued, then
+        // handled together the next time the event loop runs, as a backlog
+        // after a busy frame: {"queue": [[x, y, "press"|"move"|"hover"|"release"], ...]}.
+        for (const QJsonValue &value : step.value("queue").toArray()) {
+            const QJsonArray a = value.toArray();
+            const QPointF at(a.at(0).toDouble(), a.at(1).toDouble());
+            const QString kind = a.at(2).toString(QStringLiteral("move"));
+            const QEvent::Type type = kind == "press" ? QEvent::MouseButtonPress
+                                    : kind == "release" ? QEvent::MouseButtonRelease : QEvent::MouseMove;
+            const Qt::MouseButtons held = kind == "release" || kind == "hover" ? Qt::NoButton : Qt::LeftButton;
+            QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::AsynchronousDelivery>(
+                m_window, at, m_window->mapToGlobal(at), held, type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, type);
         }
         delay = step.value("wait").toInt(16);
     } else if (step.contains("doubleClick")) {
