@@ -1,5 +1,10 @@
 // a1edit: a non-linear video editor in the shape of Premiere Pro.
 
+// From VERSION, set by CMake or qmake.
+#ifndef A1EDIT_VERSION
+#define A1EDIT_VERSION "0.0.0-dev"
+#endif
+
 #include "hdroutput.h"
 #include "keyedlistmodel.h"
 #include "sequenceindex.h"
@@ -247,7 +252,7 @@ int main(int argc, char *argv[])
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("a1edit");
-    app.setApplicationVersion("0.2.0");
+    app.setApplicationVersion(QStringLiteral(A1EDIT_VERSION));
     // The Windows package carries ffmpeg.exe and ffprobe.exe next to
     // a1edit.exe; put that folder first on PATH so every lookup and every
     // QProcess finds them, not only Windows' own search of the app folder.
