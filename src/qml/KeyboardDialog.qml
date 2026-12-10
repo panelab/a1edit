@@ -63,9 +63,52 @@ PDialog {
     function refreshRows() {
         const y = list.contentY
         const f = filter
-        rows = allCommands.filter(c => inScope(c) && (f === "" || c.search.indexOf(f) >= 0))
+        const key = findKey.toLowerCase()
+        const found = allCommands.filter(c => inScope(c) && (key !== "" ? (c.display.some(d => d.toLowerCase() === key) || c.keys.some(k => k.toLowerCase() === key))
+                                                                         : f === "" || c.search.indexOf(f) >= 0))
+        // How many each group holds, for its header; a folded group keeps
+        // one empty row so its header stays in the list. A search unfolds
+        // everything it finds.
+        const counts = {}
+        for (const c of found)
+            counts[c.category] = (counts[c.category] || 0) + 1
+        groupCounts = counts
+        const searching = f !== "" || key !== ""
+        const shown = [], placed = {}
+        for (const c of found) {
+            if (!searching && folded[c.category]) {
+                if (!placed[c.category]) {
+                    placed[c.category] = true
+                    shown.push({ category: c.category, placeholder: true, id: "", label: "", keys: [], display: [], modified: false })
+                }
+                continue
+            }
+            shown.push(c)
+        }
+        rows = shown
         list.contentY = Math.max(list.originY, Math.min(y, list.originY + Math.max(0, list.contentHeight - list.height)))
     }
+    // Folded groups by name, and each group's size.
+    property var folded: ({})
+    property var groupCounts: ({})
+    function toggleGroup(name, all) {
+        const next = Object.assign({}, folded)
+        if (all) {
+            // Alt+click folds or unfolds every group at once.
+            const fold = !folded[name]
+            for (const c of allCommands)
+                next[c.category] = fold
+        } else {
+            next[name] = !folded[name]
+        }
+        folded = next
+        refreshRows()
+    }
+    // Find by key: the shortcut pressed while "Find by Key" listens, shown
+    // exactly ("F" finds F, not every command with an f in it).
+    property string findKey: ""
+    property bool findingKey: false
+    onFindKeyChanged: refreshRows()
     onScopeChanged: refreshRows()
     onFilterChanged: filterTimer.restart()
     Timer { id: filterTimer; interval: 120; onTriggered: dialog.refreshRows() }
@@ -226,8 +269,25 @@ PDialog {
                 objectName: "keyboardSearch"
                 Layout.fillWidth: true
                 placeholderText: qsTr("Search commands or keys")
-                onTextChanged: dialog.filter = text.toLowerCase()
+                onTextChanged: { dialog.findKey = ""; dialog.filter = text.toLowerCase() }
                 Keys.onDownPressed: list.forceActiveFocus()
+            }
+            // Press a shortcut to see what it does, instead of typing its name.
+            PButton {
+                objectName: "findByKey"
+                text: dialog.findingKey ? qsTr("Press a key…") : dialog.findKey !== "" ? qsTr("Key: %1  ×").arg(dialog.findKey) : qsTr("Find by Key")
+                checked: dialog.findingKey || dialog.findKey !== ""
+                onClicked: {
+                    if (dialog.findKey !== "" && !dialog.findingKey) {
+                        dialog.findKey = ""
+                        return
+                    }
+                    dialog.recording = ""
+                    dialog.findingKey = !dialog.findingKey
+                    dialog.notice = dialog.findingKey ? qsTr("Press the shortcut to look up. Escape cancels.") : ""
+                    if (dialog.findingKey)
+                        catcher.forceActiveFocus()
+                }
             }
             PComboBox {
                 objectName: "keyboardScope"
@@ -323,17 +383,34 @@ PDialog {
                     ScrollBar.vertical: PScrollBar {}
                     section.property: "category"
                     section.delegate: Rectangle {
+                        id: groupHeader
                         required property string section
+                        readonly property bool folded: dialog.folded[section] === true && dialog.filter === "" && dialog.findKey === ""
                         width: ListView.view.width
                         height: 24
-                        color: Style.raised
-                        Text { anchors.verticalCenter: parent.verticalCenter; x: 8; text: section; color: Style.strong; font.pixelSize: Style.body; font.weight: Font.DemiBold; renderType: Text.NativeRendering }
+                        color: groupHover.hovered ? Style.hover : Style.raised
+                        HoverHandler { id: groupHover; cursorShape: Qt.PointingHandCursor }
+                        // Click folds the group; Alt+click folds or unfolds them all.
+                        TapHandler { onTapped: (point) => dialog.toggleGroup(groupHeader.section, (point.modifiers & Qt.AltModifier) !== 0) }
+                        Icon { x: 6; anchors.verticalCenter: parent.verticalCenter; name: "chevronRight"; size: 10; color: Style.textDim; rotation: groupHeader.folded ? 0 : 90 }
+                        Text { anchors.verticalCenter: parent.verticalCenter; x: 22; text: groupHeader.section; color: Style.strong; font.pixelSize: Style.body; font.weight: Font.DemiBold; renderType: Text.NativeRendering }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.right: parent.right
+                            anchors.rightMargin: 14
+                            text: dialog.groupCounts[groupHeader.section] || ""
+                            color: Style.textFaint
+                            font.pixelSize: Style.small
+                            renderType: Text.NativeRendering
+                        }
                     }
                     delegate: Rectangle {
                         id: line
                         required property var modelData
                         width: ListView.view.width
-                        height: 28
+                        // A folded group's stand-in row: no height, nothing shown.
+                        height: modelData.placeholder ? 0 : 28
+                        visible: !modelData.placeholder
                         color: dialog.recording === modelData.id || dialog.selectedCommand === modelData.id ? Style.selection : hover.hovered ? Style.hover : "transparent"
                         HoverHandler { id: hover }
                         // Click picks the command; drag it onto a key to give it that key.
@@ -374,24 +451,59 @@ PDialog {
                             Repeater {
                                 model: line.modelData.keys
                                 Rectangle {
+                                    id: shortcut
                                     required property string modelData
                                     required property int index
+                                    // One keycap per key ("Shift" "F"), so a
+                                    // shortcut reads as the keys pressed, and a
+                                    // remove button that comes forward on hover.
+                                    readonly property var caps: String(line.modelData.display[index] || "").split("+").filter(k => k !== "")
                                     // A layout width of its own: the plain width was
                                     // ignored and the next item cut the key's text.
-                                    Layout.preferredWidth: chip.implicitWidth + 32
-                                    Layout.minimumWidth: chip.implicitWidth + 32
+                                    Layout.preferredWidth: capsRow.implicitWidth + 30
+                                    Layout.minimumWidth: capsRow.implicitWidth + 30
                                     Layout.preferredHeight: 22
                                     height: 22
-                                    radius: 3
-                                    color: Style.raised
-                                    border.color: Style.fieldBorder
-                                    Text { id: chip; x: 8; anchors.verticalCenter: parent.verticalCenter; text: line.modelData.display[index]; color: Style.strong; font.pixelSize: Style.small; renderType: Text.NativeRendering }
+                                    radius: 6
+                                    color: chipHover.hovered ? Style.hover : "transparent"
+                                    border.color: chipHover.hovered ? Style.fieldBorderHover : Style.fieldBorder
+                                    HoverHandler { id: chipHover }
+                                    Row {
+                                        id: capsRow
+                                        x: 3
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 3
+                                        Repeater {
+                                            model: shortcut.caps
+                                            Rectangle {
+                                                required property string modelData
+                                                width: Math.max(18, cap.implicitWidth + 10)
+                                                height: 16
+                                                radius: 4
+                                                color: Style.raised
+                                                border.color: Style.fieldBorder
+                                                Text {
+                                                    id: cap
+                                                    anchors.centerIn: parent
+                                                    text: parent.modelData
+                                                    color: Style.strong
+                                                    font.family: Style.font
+                                                    font.pixelSize: Style.small
+                                                    font.weight: Font.Medium
+                                                    renderType: Text.NativeRendering
+                                                }
+                                            }
+                                        }
+                                    }
                                     IconButton {
                                         anchors.right: parent.right
+                                        anchors.rightMargin: 2
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: 18; height: 18
                                         icon: "close"; iconSize: 8
-                                        onClicked: dialog.removeWithUndo(line.modelData.id, modelData)
+                                        opacity: chipHover.hovered ? 1 : 0.45
+                                        tip: qsTr("Remove this shortcut")
+                                        onClicked: dialog.removeWithUndo(line.modelData.id, shortcut.modelData)
                                     }
                                 }
                             }
@@ -629,10 +741,13 @@ PDialog {
     // Captures the next key press while recording.
     Item {
         id: catcher
-        focus: dialog.recording !== "" || dialog.pending !== null
+        focus: dialog.recording !== "" || dialog.pending !== null || dialog.findingKey
         // A click elsewhere ends recording (the catcher lost the keyboard,
         // "Type shortcut…" stayed up and took nothing).
-        onActiveFocusChanged: if (!activeFocus && dialog.recording !== "" && dialog.pending === null) { dialog.recording = ""; dialog.notice = "" }
+        onActiveFocusChanged: {
+            if (!activeFocus && dialog.recording !== "" && dialog.pending === null) { dialog.recording = ""; dialog.notice = "" }
+            if (!activeFocus && dialog.findingKey) { dialog.findingKey = false; dialog.notice = "" }
+        }
         Keys.onPressed: (event) => {
             if (dialog.pending) {
                 event.accepted = true
@@ -640,6 +755,22 @@ PDialog {
                     dialog.confirmPending()
                 else if (event.key === Qt.Key_Escape)
                     dialog.cancelPending()
+                return
+            }
+            if (dialog.findingKey) {
+                event.accepted = true
+                if (event.key === Qt.Key_Escape) {
+                    dialog.findingKey = false
+                    dialog.notice = ""
+                    return
+                }
+                const pressed = keymap.sequenceFor(event.key, event.modifiers)
+                if (pressed === "")
+                    return // a modifier alone: keep listening
+                searchField.text = ""
+                dialog.findKey = pressed
+                dialog.findingKey = false
+                dialog.notice = ""
                 return
             }
             if (dialog.recording === "")

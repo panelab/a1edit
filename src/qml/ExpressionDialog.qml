@@ -96,7 +96,7 @@ PDialog {
                         event.accepted = true
                     }
                 }
-                background: Rectangle { color: Style.field; border.color: dialog.error ? Style.danger : source.activeFocus ? Style.accent : Style.fieldBorder; radius: Style.radius }
+                background: Rectangle { color: Style.field; border.color: dialog.error ? Style.danger : source.activeFocus ? Style.focus : Style.fieldBorder; radius: Style.radius }
             }
         }
         PComboBox {

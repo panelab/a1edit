@@ -31,7 +31,7 @@ Rectangle {
     color: Style.panel
     radius: Style.frameRadius
     border.width: 1
-    border.color: Ui.activePanel === panelId ? Style.accent : Style.border
+    border.color: Ui.activePanel === panelId ? Style.focus : Style.border
     clip: true
     RoundCorners { borderColor: panel.border.color }
 

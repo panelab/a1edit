@@ -23,7 +23,7 @@ TextField {
         radius: Style.radius
         color: Style.field
         border.width: 1
-        border.color: field.activeFocus ? Style.accent : field.hovered ? Style.fieldBorderHover : Style.fieldBorder
+        border.color: field.activeFocus ? Style.focus : field.hovered ? Style.fieldBorderHover : Style.fieldBorder
     }
     // Right-click gives the app's own Undo / Cut / Copy / Paste menu, one
     // shared by every field, rather than Qt's default one in its own style.

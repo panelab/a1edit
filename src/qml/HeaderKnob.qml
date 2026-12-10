@@ -35,7 +35,7 @@ Item {
         radius: 8
         anchors.verticalCenter: parent.verticalCenter
         color: Style.gray(0.169)
-        border.color: mouse.containsMouse || mouse.pressed || knob.activeFocus ? Style.accent : Style.edge(0.333)
+        border.color: mouse.containsMouse || mouse.pressed || knob.activeFocus ? Style.focus : Style.edge(0.333)
         Rectangle {
             width: 2
             height: 6

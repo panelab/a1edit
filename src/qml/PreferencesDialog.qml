@@ -267,7 +267,7 @@ PDialog {
             Layout.fillWidth: true
             Layout.fillHeight: true
             color: Style.field
-            border.color: categoryList.activeFocus ? Style.accent : Style.fieldBorder
+            border.color: categoryList.activeFocus ? Style.focus : Style.fieldBorder
             // A keyboard focus ring when Ctrl+Tab (or Tab) lands on the list.
             border.width: categoryList.activeFocus ? 2 : 1
             Text {
@@ -414,6 +414,40 @@ PDialog {
                         Text { text: [qsTr("Darker"), qsTr("Default"), qsTr("Lighter"), qsTr("Lightest")][prefs.appearanceBrightness + 1]; color: Style.textDim; renderType: Text.NativeRendering }
                     }
                     Row2 { label: qsTr("Interactive controls:"); Choice { key: "appearanceHighlight"; values: ["blue", "accent"]; labels: [qsTr("Premiere Blue"), qsTr("Omarchy Accent")] } }
+                    // Highlight Color: a sample in the two colours, and how
+                    // light each is.
+                    Row2 {
+                        label: qsTr("Highlight color:")
+                        Rectangle {
+                            objectName: "highlightSample"
+                            implicitWidth: 120
+                            implicitHeight: 26
+                            radius: Style.radius
+                            color: Qt.alpha(Style.accent, 0.16)
+                            border.color: Style.focus
+                            border.width: 1
+                            Text { anchors.centerIn: parent; text: qsTr("Sample"); color: Style.accent; font.family: Style.font; font.pixelSize: Style.body; font.bold: true; renderType: Text.NativeRendering }
+                        }
+                    }
+                    Repeater {
+                        model: [{ key: "appearanceInteractiveLevel", label: qsTr("Interactive controls brightness:") },
+                                { key: "appearanceFocusLevel", label: qsTr("Focus indicators brightness:") }]
+                        Row2 {
+                            id: levelRow
+                            required property var modelData
+                            label: modelData.label
+                            Text { text: qsTr("Darker"); color: Style.textDim; font.family: Style.font; font.pixelSize: Style.body; renderType: Text.NativeRendering }
+                            PSlider {
+                                objectName: levelRow.modelData.key
+                                Layout.preferredWidth: 200
+                                from: 0; to: 100; stepSize: 1
+                                value: prefs[levelRow.modelData.key]
+                                onMoved: prefs.set(levelRow.modelData.key, value)
+                            }
+                            Text { text: qsTr("Lighter"); color: Style.textDim; font.family: Style.font; font.pixelSize: Style.body; renderType: Text.NativeRendering }
+                            PButton { text: qsTr("Default"); enabled: prefs[levelRow.modelData.key] !== 100; onClicked: prefs.set(levelRow.modelData.key, 100) }
+                        }
+                    }
                     Row2 {
                         label: ""
                         PCheckBox {

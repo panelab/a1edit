@@ -3775,7 +3775,7 @@ ApplicationWindow {
                         implicitWidth: 4
                         color: SplitHandle.pressed ? Style.accent : SplitHandle.hovered ? "#3a3a3a" : Style.window
                     }
-                    DockFrame { id: frameD; slot: "D"; visible: !win.colorWorkspace; SplitView.preferredWidth: 420; SplitView.minimumWidth: 240; onWidthChanged: if (bottomRow.resizing) sizeSaver.restart() }
+                    DockFrame { id: frameD; slot: "D"; visible: !win.colorWorkspace && ((Ui.layout.frames.D || []).length > 0 || win.dragRevealD); SplitView.preferredWidth: 420; SplitView.minimumWidth: 240; onWidthChanged: if (bottomRow.resizing) sizeSaver.restart() }
                     // Drag its edges to widen it: the buttons wrap into more columns.
                     ToolsPanel {
                         id: toolsFrame; objectName: "toolsPanel"; SplitView.preferredWidth: 40; SplitView.minimumWidth: 40; SplitView.maximumWidth: 260
@@ -3995,14 +3995,19 @@ ApplicationWindow {
     // panel jumped under the pointer at the start of each drag.
     property bool dragRevealA: false
     property bool dragRevealC: false
+    property bool dragRevealD: false
     Connections {
         target: dragProxy
         enabled: Ui.dragPanel !== ""
         function onXChanged() {
             const center = dragProxy.x + dragProxy.width / 2
-            if (center < 140)
+            // The top row's sides, or the bottom row's left for frame D.
+            const low = dragProxy.y + dragProxy.height / 2 > layoutSplit.y + topRow.height
+            if (center < 140 && low)
+                win.dragRevealD = true
+            else if (center < 140)
                 win.dragRevealA = true
-            else if (center > win.width - 140)
+            else if (center > win.width - 140 && !low)
                 win.dragRevealC = true
         }
     }
@@ -4012,6 +4017,7 @@ ApplicationWindow {
             if (Ui.dragPanel === "") {
                 win.dragRevealA = false
                 win.dragRevealC = false
+                win.dragRevealD = false
             }
         }
     }

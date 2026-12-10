@@ -9,8 +9,12 @@
 #include <QHash>
 #include <QPainter>
 #include <QPainterPath>
+#include <QMouseEvent>
 #include <QPixmap>
+#include <QPointer>
 #include <QQuickItem>
+#include <QQuickPaintedItem>
+#include <QQuickWindow>
 #include <QScreen>
 #include <algorithm>
 #include <atomic>
@@ -18,307 +22,382 @@
 
 namespace {
 
-// One bracket: the vertical bar at `x` with feet pointing toward `dir`.
-void bracket(QPainter &p, qreal x, int dir, const QColor &color)
-{
-    QPainterPath path;
-    path.moveTo(x + 4 * dir, 3);
-    path.lineTo(x, 3);
-    path.lineTo(x, 21);
-    path.lineTo(x + 4 * dir, 21);
-    p.setPen(QPen(Qt::black, 4.2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-    p.drawPath(path);
-    p.setPen(QPen(color, 2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-    p.drawPath(path);
-}
-
-// A two-way horizontal arrow on y = 12 with its tips at `left` and `right`.
-void twoWay(QPainter &p, qreal left, qreal right, const QColor &color)
-{
-    QPainterPath path;
-    path.moveTo(left, 12);
-    path.lineTo(left + 4, 8.5);
-    path.lineTo(left + 4, 11);
-    path.lineTo(right - 4, 11);
-    path.lineTo(right - 4, 8.5);
-    path.lineTo(right, 12);
-    path.lineTo(right - 4, 15.5);
-    path.lineTo(right - 4, 13);
-    path.lineTo(left + 4, 13);
-    path.lineTo(left + 4, 15.5);
-    path.closeSubpath();
-    p.setPen(QPen(Qt::black, 1.4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-    p.setBrush(color);
-    p.drawPath(path);
-}
-
-// A neighbouring clip's edge: a plain bar, so it reads as "not the clip
-// being moved".
-void bar(QPainter &p, qreal x, const QColor &color)
-{
-    p.setPen(QPen(Qt::black, 4.2, Qt::SolidLine, Qt::SquareCap));
-    p.drawLine(QPointF(x, 4), QPointF(x, 20));
-    p.setPen(QPen(color, 2, Qt::SolidLine, Qt::SquareCap));
-    p.drawLine(QPointF(x, 4), QPointF(x, 20));
-}
-
-void addHead(QPainterPath &heads, qreal tipX, qreal y, int dir, qreal length, qreal half);
-
-// The light grey halo round Premiere's trim cursors, so they read on dark
-// track backgrounds as well as on bright clips.
-const QColor kHalo(196, 196, 196, 235);
-
-// Premiere's cursor look, drawn in layers so joins stay clean: a light grey
-// halo round everything, then a thin black outline, then the colour. `lines`
-// are stroked, `heads` (arrowheads) filled.
-void layered(QPainter &p, const QPainterPath &lines, const QPainterPath &heads, const QColor &color, qreal width)
-{
-    const QColor halo = kHalo;
-    p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(halo, width + 3.6, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-    p.drawPath(lines);
-    p.setPen(QPen(halo, 3.6, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-    p.drawPath(heads);
-    p.setPen(QPen(Qt::black, width + 2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-    p.drawPath(lines);
-    p.setPen(QPen(Qt::black, 2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-    p.drawPath(heads);
-    p.setPen(QPen(color, width, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-    p.drawPath(lines);
-    p.setPen(Qt::NoPen);
-    p.setBrush(color);
-    p.drawPath(heads);
-}
-
-// Premiere's trim cursor: a bracket whose bar is at `edge` (the hot spot)
-// with its feet toward `dir`, the clip being trimmed, and a short stem from
-// its middle to an arrowhead pointing into the clip: "[>" at a clip's start,
-// "<]" at its end.
-void stemBracket(QPainter &p, qreal edge, int dir, const QColor &color)
-{
-    QPainterPath lines, heads;
-    lines.moveTo(edge + 2.5 * dir, 4);
-    lines.lineTo(edge, 4);
-    lines.lineTo(edge, 20);
-    lines.lineTo(edge + 2.5 * dir, 20);
-    lines.moveTo(edge, 12);
-    lines.lineTo(edge + 6 * dir, 12);
-    addHead(heads, edge + 9 * dir, 12, dir, 3.6, 3);
-    layered(p, lines, heads, color, 1.4);
-}
-
-// An arrowhead with its tip at (tipX, y), pointing `dir`.
-void addHead(QPainterPath &heads, qreal tipX, qreal y, int dir, qreal length, qreal half)
-{
-    heads.moveTo(tipX, y);
-    heads.lineTo(tipX - length * dir, y - half);
-    heads.lineTo(tipX - length * dir, y + half);
-    heads.closeSubpath();
-}
-
 std::atomic<int> sizePixels{24};
 int cacheGeneration = 0;
+
+// Every cursor is inked on a 32-unit grid, one unit a device pixel at the
+// usual size. In the trim, roll, slip, slide, stretch, four-way and scrub
+// cursors every upright and level edge is rounded to a whole pixel and the
+// rims are whole pixels wide, so bars and brackets come out crisp instead of
+// smeared over two pixels; only the arrowheads' slopes are antialiased.
+struct Ink {
+    qreal s; // device pixels per grid unit
+    qreal px(qreal v) const { return std::round(v * s); }
+    void rect(QPainterPath &path, qreal x, qreal y, qreal w, qreal h) const
+    {
+        const qreal left = px(x), top = px(y);
+        path.addRect(QRectF(left, top, std::max(1.0, px(x + w) - left), std::max(1.0, px(y + h) - top)));
+    }
+    // An arrowhead with its tip at (x, y) pointing along (dx, dy), `length`
+    // from tip to base and `half` to either side.
+    void head(QPainterPath &path, qreal x, qreal y, int dx, int dy, qreal length, qreal half) const
+    {
+        QPolygonF tri;
+        tri << QPointF(px(x), px(y));
+        if (dx != 0)
+            tri << QPointF(px(x - dx * length), px(y - half)) << QPointF(px(x - dx * length), px(y + half));
+        else
+            tri << QPointF(px(x - half), px(y - dy * length)) << QPointF(px(x + half), px(y - dy * length));
+        path.addPolygon(tri);
+        path.closeSubpath();
+    }
+    // A level two-way arrow centred on row `y`, tips at `left` and `right`.
+    void twoWay(QPainterPath &path, qreal left, qreal right, qreal y, qreal length = 5, qreal half = 5) const
+    {
+        rect(path, left + length - 1, y - 1, right - left - 2 * length + 2, 2);
+        head(path, left, y, -1, 0, length, half);
+        head(path, right, y, 1, 0, length, half);
+    }
+    // A bracket: the bar at `x` (2 wide, centred), feet toward `dir`.
+    void bracket(QPainterPath &path, qreal x, int dir, qreal top = 5, qreal bottom = 27, qreal foot = 4) const
+    {
+        rect(path, x - 1, top, 2, bottom - top);
+        const qreal from = dir > 0 ? x - 1 : x + 1 - foot - 1;
+        rect(path, from, top, foot + 1, 2);
+        rect(path, from, bottom - 2, foot + 1, 2);
+    }
+};
+
+struct Layer {
+    QPainterPath path;
+    QColor fill;
+    QColor rim = Qt::black;
+};
+
+// As a native pointer: a soft shadow under everything (so the cursor lifts
+// off a clip as well as a black track), then each layer's thin dark rim and
+// its colour, later layers over earlier ones. No halo: it made the shapes
+// read a size larger than they are.
+void inkLayers(QPainter &p, QList<Layer> layers, qreal s)
+{
+    const qreal rim = std::max(1.0, std::round(s));
+    QPainterPath all;
+    all.setFillRule(Qt::WindingFill);
+    for (Layer &layer : layers) {
+        layer.path.setFillRule(Qt::WindingFill);
+        all.addPath(layer.path);
+    }
+    p.setRenderHint(QPainter::Antialiasing);
+    // The shadow: the rimmed outline a pixel down, in three widening passes.
+    p.save();
+    p.translate(0, rim);
+    p.setBrush(Qt::NoBrush);
+    for (const qreal spread : {4.0, 3.0, 2.0}) {
+        p.setPen(QPen(QColor(0, 0, 0, 26), (2 + spread) * rim, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPath(all);
+    }
+    p.restore();
+    for (const Layer &layer : layers) {
+        p.setBrush(layer.rim);
+        p.setPen(QPen(layer.rim, 2 * rim, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.drawPath(layer.path);
+        p.setPen(Qt::NoPen);
+        p.setBrush(layer.fill);
+        p.drawPath(layer.path);
+    }
+}
 
 QCursor make(const QString &kind, bool head)
 {
     const qreal dpr = qGuiApp->primaryScreen() ? qGuiApp->primaryScreen()->devicePixelRatio() : 1;
-    // Drawn on a 24-unit grid, scaled to the desktop's cursor size.
-    const int size = sizePixels;
-    const qreal scale = size / 24.0;
-    QPixmap pixmap(QSize(size, size) * dpr);
-    pixmap.setDevicePixelRatio(dpr);
+    // 32 pixels across at the usual desktop cursor size of 24 (the system's
+    // 24 is the arrow's box; these are wider shapes), and in step with it.
+    const int size = int(std::lround(sizePixels * 32 / 24.0));
+    const int device = int(std::lround(size * dpr));
+    QPixmap pixmap(device, device);
     pixmap.fill(Qt::transparent);
     QPainter p(&pixmap);
     p.setRenderHint(QPainter::Antialiasing);
-    p.scale(scale, scale);
-    const QColor red(0xe8, 0x3b, 0x3b), yellow(0xf2, 0xc9, 0x2c);
-    // The tools' own pointers, as Premiere draws them: white with a dark
-    // outline so they read on any clip colour.
-    const QPen outline(Qt::black, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    QPoint hot(12, 12);
-    if (kind == "razor") {
-        // A razor blade, its cutting corner at the hot spot.
-        QPainterPath blade;
-        blade.moveTo(5, 19);
-        blade.lineTo(9, 9);
-        blade.lineTo(19, 3);
-        blade.lineTo(21, 5);
-        blade.lineTo(15, 15);
-        blade.closeSubpath();
-        p.setPen(outline);
-        p.setBrush(Qt::white);
-        p.drawPath(blade);
-        p.setBrush(Qt::black);
-        p.drawEllipse(QPointF(14.2, 9.2), 1.6, 1.6);
-        hot = QPoint(5, 19);
-    } else if (kind == "zoomIn" || kind == "zoomOut") {
-        p.setPen(QPen(Qt::black, 4, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(QPointF(14, 14), QPointF(20.5, 20.5));
-        p.setPen(QPen(Qt::white, 2, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(QPointF(14, 14), QPointF(20.5, 20.5));
-        p.setPen(outline);
-        p.setBrush(Qt::white);
-        p.drawEllipse(QPointF(9.5, 9.5), 6.5, 6.5);
-        p.setPen(QPen(Qt::black, 1.8, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(QPointF(6.5, 9.5), QPointF(12.5, 9.5));
-        if (kind == "zoomIn")
-            p.drawLine(QPointF(9.5, 6.5), QPointF(9.5, 12.5));
-        hot = QPoint(9, 9);
-    } else if (kind == "trackForward" || kind == "trackBackward") {
-        // The pointer with one arrow (or two) the way the selection runs.
-        const int dir = kind == "trackForward" ? 1 : -1;
-        const qreal x0 = dir > 0 ? 4 : 20;
-        QPainterPath pointer;
-        pointer.moveTo(x0, 3);
-        pointer.lineTo(x0, 17);
-        pointer.lineTo(x0 + 3.5 * dir, 13.5);
-        pointer.lineTo(x0 + 6 * dir, 19);
-        pointer.lineTo(x0 + 8 * dir, 18);
-        pointer.lineTo(x0 + 5.5 * dir, 12.5);
-        pointer.lineTo(x0 + 10 * dir, 12.5);
-        pointer.closeSubpath();
-        p.setPen(outline);
-        p.setBrush(Qt::white);
-        p.drawPath(pointer);
-        for (const qreal at : {14.0, 19.0}) {
-            QPainterPath head;
-            const qreal tip = dir > 0 ? at + 4 : 24 - at - 4;
-            head.moveTo(tip, 20);
-            head.lineTo(tip - 4 * dir, 16.5);
-            head.lineTo(tip - 4 * dir, 23.5);
-            head.closeSubpath();
-            p.setPen(QPen(Qt::black, 1.2));
-            p.setBrush(Qt::white);
-            p.drawPath(head);
-        }
-        hot = QPoint(int(x0), 3);
-    } else if (kind == "pen") {
-        // A pen nib, writing at its tip.
-        QPainterPath nib;
-        nib.moveTo(4, 20);
-        nib.lineTo(7, 12);
-        nib.lineTo(15, 4);
-        nib.lineTo(20, 9);
-        nib.lineTo(12, 17);
-        nib.closeSubpath();
-        p.setPen(outline);
-        p.setBrush(Qt::white);
-        p.drawPath(nib);
-        p.setPen(QPen(Qt::black, 1.3, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(QPointF(4.5, 19.5), QPointF(10, 14));
-        p.setBrush(Qt::black);
-        p.drawEllipse(QPointF(10.5, 13.5), 1.3, 1.3);
-        hot = QPoint(4, 20);
-    } else if (kind == "stretch") {
-        // Rate Stretch: the edge's bracket with a two-way arrow (it stretches
-        // time, not the content).
-        bracket(p, head ? 4 : 20, head ? 1 : -1, Qt::white);
-        twoWay(p, head ? 8 : 4, head ? 21 : 17, QColor(0xf2, 0xc9, 0x2c));
-    } else if (kind == "move") {
-        // Four ways at once (a joint of two panel dividers): one cross of
-        // arrows, white with a dark outline as the system's resize arrows.
-        // Qt's own four-way cursor is a coarse bitmap on macOS.
-        static const qreal pts[][2] = {{12, 2}, {15.5, 6.5}, {13.2, 6.5}, {13.2, 10.8}, {17.5, 10.8}, {17.5, 8.5}, {22, 12}, {17.5, 15.5},
-                                       {17.5, 13.2}, {13.2, 13.2}, {13.2, 17.5}, {15.5, 17.5}, {12, 22}, {8.5, 17.5}, {10.8, 17.5},
-                                       {10.8, 13.2}, {6.5, 13.2}, {6.5, 15.5}, {2, 12}, {6.5, 8.5}, {6.5, 10.8}, {10.8, 10.8},
-                                       {10.8, 6.5}, {8.5, 6.5}};
-        QPainterPath cross;
-        cross.moveTo(pts[0][0], pts[0][1]);
-        for (const auto &q : pts)
-            cross.lineTo(q[0], q[1]);
-        cross.closeSubpath();
-        p.setPen(QPen(Qt::black, 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.setBrush(Qt::white);
-        p.drawPath(cross);
-    } else if (kind == "fade") {
-        // A fade handle: the arrow pointer with a small two-way arrow at its
-        // foot (the handle slides along the clip), as Premiere's.
-        QPainterPath pointer;
-        pointer.moveTo(3, 2);
-        pointer.lineTo(3, 16);
-        pointer.lineTo(6.6, 13);
-        pointer.lineTo(9, 18.6);
-        pointer.lineTo(11.8, 17.4);
-        pointer.lineTo(9.5, 12.1);
-        pointer.lineTo(13.4, 12.1);
-        pointer.closeSubpath();
-        p.setPen(QPen(Qt::white, 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.setBrush(Qt::black);
-        p.drawPath(pointer);
-        p.translate(0, 7.5);
-        twoWay(p, 11.5, 23, Qt::white);
-        hot = QPoint(3, 2);
+    const QColor red(0xee, 0x3a, 0x3a), yellow(0xf5, 0xcb, 0x2a), light(0xf2, 0xf2, 0xf2);
+    const Ink ink{device / 32.0};
+    QList<Layer> layers;
+    QPointF hot(16, 16); // on the 32 grid
+    if (kind == "trim" || kind == "ripple") {
+        // "[>" at a clip's start, "<]" at its end: the bracket's bar (the
+        // hot spot) on the edit point, its feet and arrow into the clip. Red
+        // for a regular trim, yellow for a ripple.
+        const int dir = head ? 1 : -1;
+        const qreal edge = head ? 12 : 20;
+        Layer shape{{}, kind == "ripple" ? yellow : red};
+        ink.bracket(shape.path, edge, dir, 7, 25, 3);
+        ink.rect(shape.path, dir > 0 ? edge : edge - 6, 15, 6, 2);
+        ink.head(shape.path, edge + 10 * dir, 16, dir, 0, 4, 4);
+        layers << shape;
+        hot = QPointF(edge, 16);
+    } else if (kind == "roll") {
+        // Two light brackets' bars back to back, the edit point a red line
+        // between them, and a red two-way arrow across near the top and
+        // another near the bottom.
+        Layer bars{{}, light}, edit{{}, red};
+        ink.rect(bars.path, 12, 8, 2, 16);
+        ink.rect(bars.path, 18, 8, 2, 16);
+        ink.rect(edit.path, 15, 7, 2, 18);
+        ink.twoWay(edit.path, 6, 26, 12, 4, 3);
+        ink.twoWay(edit.path, 6, 26, 20, 4, 3);
+        layers << bars << edit;
     } else if (kind == "slip") {
         // The clip's edges stay put while its content moves between them.
-        bracket(p, 3, 1, red);
-        bracket(p, 21, -1, red);
-        twoWay(p, 6.5, 17.5, Qt::white);
+        Layer edges{{}, red}, arrow{{}, light};
+        ink.bracket(edges.path, 6, 1, 7, 25, 3);
+        ink.bracket(edges.path, 26, -1, 7, 25, 3);
+        ink.twoWay(arrow.path, 10, 22, 16, 3, 3);
+        layers << edges << arrow;
     } else if (kind == "slide") {
         // The clip as a solid block that moves, with the neighbours' edges
         // on either side that trim to follow it.
-        bar(p, 3, Qt::white);
-        bar(p, 21, Qt::white);
-        p.setPen(QPen(Qt::black, 1.4));
-        p.setBrush(red);
-        p.drawRect(QRectF(9.5, 5.5, 5, 13));
-        twoWay(p, 5.5, 18.5, Qt::white);
-    } else if (kind == "roll") {
-        // Premiere's rolling edit: two light brackets back to back, the
-        // edit point a red line between them, and a red two-way arrow across
-        // all three near the top and another near the bottom.
-        QPainterPath bars, centre, arrows, heads;
-        for (const qreal x : {9.6, 14.4}) {
-            bars.moveTo(x, 3.5);
-            bars.lineTo(x, 20.5);
-        }
-        centre.moveTo(12, 3);
-        centre.lineTo(12, 21);
-        for (const qreal y : {8.5, 15.5}) {
-            arrows.moveTo(6, y);
-            arrows.lineTo(18, y);
-            addHead(heads, 3, y, -1, 3.6, 3);
-            addHead(heads, 21, y, 1, 3.6, 3);
-        }
-        QPainterPath all = bars;
-        all.addPath(centre);
-        all.addPath(arrows);
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(kHalo, 1.4 + 3.6, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-        p.drawPath(all);
-        p.setPen(QPen(kHalo, 3.6, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-        p.drawPath(heads);
-        const QPen outline(Qt::black, 3.4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
-        p.setPen(outline);
-        p.drawPath(all);
-        p.setPen(QPen(Qt::black, 2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-        p.drawPath(heads);
-        p.setPen(QPen(kHalo, 1.4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-        p.drawPath(bars);
-        // The arrows' outline cuts across the light bars, as in Premiere.
-        p.setPen(outline);
-        p.drawPath(arrows);
-        p.setPen(QPen(red, 1.4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-        p.drawPath(centre);
-        p.drawPath(arrows);
-        p.setPen(Qt::NoPen);
-        p.setBrush(red);
-        p.drawPath(heads);
-        p.setBrush(Qt::NoBrush);
+        Layer edges{{}, light}, block{{}, red}, arrow{{}, light};
+        ink.rect(edges.path, 5, 8, 2, 16);
+        ink.rect(edges.path, 25, 8, 2, 16);
+        ink.rect(block.path, 13, 9, 6, 14);
+        ink.twoWay(arrow.path, 8, 24, 16, 3, 3);
+        layers << edges << block << arrow;
+    } else if (kind == "stretch") {
+        // Rate Stretch: the edge's bracket with a two-way arrow (it stretches
+        // time, not the content).
+        Layer edge{{}, light}, arrow{{}, yellow};
+        ink.bracket(edge.path, head ? 7 : 25, head ? 1 : -1, 7, 25, 3);
+        ink.twoWay(arrow.path, head ? 11 : 5, head ? 27 : 21, 16, 4, 4);
+        layers << edge << arrow;
+    } else if (kind == "move") {
+        // Four ways at once (a joint of two panel dividers): one cross of
+        // arrows, light with a dark rim as the system's resize arrows.
+        Layer cross{{}, light};
+        ink.rect(cross.path, 15, 9, 2, 14);
+        ink.rect(cross.path, 9, 15, 14, 2);
+        ink.head(cross.path, 16, 5, 0, -1, 4, 4);
+        ink.head(cross.path, 16, 27, 0, 1, 4, 4);
+        ink.head(cross.path, 5, 16, -1, 0, 4, 4);
+        ink.head(cross.path, 27, 16, 1, 0, 4, 4);
+        layers << cross;
+    } else if (kind == "scrub") {
+        // The two-way arrow of a scrubbable value, for the pointer drawn
+        // while the real one is locked (PointerScrub).
+        Layer arrow{{}, light};
+        ink.twoWay(arrow.path, 5, 27, 16, 5, 4);
+        layers << arrow;
     } else {
-        // The trim cursor, red for a regular trim, yellow for a ripple: the
-        // bracket's feet and arrow point into the clip, its bar (the hot
-        // spot) sits on the edit point.
-        const QColor color = kind == "ripple" ? yellow : red;
-        const int dir = head ? 1 : -1;          // into the clip
-        const qreal edge = head ? 8 : 16;       // the bracket's bar
-        stemBracket(p, edge, dir, color);
-        hot = QPoint(int(edge), 12);
+        // The tools' own pointers are slanted, so their edges are antialiased,
+        // but they are drawn at this size (not scaled up from a smaller grid)
+        // and take the same thin rim and shadow as the rest.
+        const QColor dark(0x14, 0x14, 0x14);
+        const QTransform grid = QTransform::fromScale(ink.s, ink.s);
+        const auto shape = [&grid](std::initializer_list<QPointF> points) {
+            QPainterPath path;
+            path.addPolygon(QPolygonF(QList<QPointF>(points)));
+            path.closeSubpath();
+            return grid.map(path);
+        };
+        const auto stroke = [&grid](QPointF from, QPointF to, qreal width) {
+            QPainterPath line(from);
+            line.lineTo(to);
+            QPainterPathStroker stroker;
+            stroker.setWidth(width);
+            stroker.setCapStyle(Qt::RoundCap);
+            return grid.map(stroker.createStroke(line));
+        };
+        const auto dot = [&grid](QPointF centre, qreal radius) {
+            QPainterPath path;
+            path.addEllipse(centre, radius, radius);
+            return grid.map(path);
+        };
+        // The system's arrow, black with a white rim, its tip at (x, 4) and
+        // leaning the way `dir` runs.
+        const auto pointer = [&shape](qreal x, int dir) {
+            return shape({{x, 4}, {x, 21.5}, {x + 4.4 * dir, 17.6}, {x + 7.4 * dir, 24.6},
+                          {x + 10.6 * dir, 23.2}, {x + 7.7 * dir, 16.4}, {x + 13.4 * dir, 16.4}});
+        };
+        if (kind == "razor") {
+            // A razor blade, its cutting corner at the hot spot.
+            layers << Layer{shape({{7, 25}, {11.5, 13}, {23, 6}, {25.5, 8.5}, {18.5, 20}}), light};
+            layers << Layer{dot({17.6, 13.2}, 1.7), dark, Qt::transparent};
+            hot = QPointF(7, 25);
+        } else if (kind == "zoomIn" || kind == "zoomOut") {
+            layers << Layer{stroke({19, 19}, {26, 26}, 3), light};
+            layers << Layer{dot({13, 13}, 7.5), light};
+            Layer sign{{}, dark, Qt::transparent};
+            ink.rect(sign.path, 9, 12, 8, 2);
+            if (kind == "zoomIn")
+                ink.rect(sign.path, 12, 9, 2, 8);
+            layers << sign;
+            hot = QPointF(13, 13);
+        } else if (kind == "trackForward" || kind == "trackBackward") {
+            // The pointer with two arrows the way the selection runs.
+            const int dir = kind == "trackForward" ? 1 : -1;
+            const qreal x0 = dir > 0 ? 4 : 28;
+            layers << Layer{pointer(x0, dir), dark, Qt::white};
+            Layer arrows{{}, light};
+            ink.head(arrows.path, x0 + 18 * dir, 25, dir, 0, 5, 4);
+            ink.head(arrows.path, x0 + 24 * dir, 25, dir, 0, 5, 4);
+            layers << arrows;
+            hot = QPointF(x0, 4);
+        } else if (kind == "pen") {
+            // A pen nib, writing at its tip.
+            layers << Layer{shape({{6, 26}, {9.5, 16}, {20, 5.5}, {26.5, 12}, {16, 22.5}}), light};
+            layers << Layer{stroke({7.5, 24.5}, {13.5, 18.5}, 1.3), dark, Qt::transparent};
+            layers << Layer{dot({14.2, 17.8}, 1.6), dark, Qt::transparent};
+            hot = QPointF(6, 26);
+        } else {
+            // A fade handle: the pointer with a small two-way arrow at its
+            // foot (the handle slides along the clip).
+            layers << Layer{pointer(4, 1), dark, Qt::white};
+            Layer arrow{{}, light};
+            ink.twoWay(arrow.path, 17, 29, 26, 3, 3);
+            layers << arrow;
+            hot = QPointF(4, 4);
+        }
     }
+    inkLayers(p, layers, ink.s);
     p.end();
-    return QCursor(pixmap, int(std::lround(hot.x() * scale)), int(std::lround(hot.y() * scale)));
+    pixmap.setDevicePixelRatio(dpr);
+    const qreal unit = size / 32.0;
+    return QCursor(pixmap, int(std::lround(hot.x() * unit)), int(std::lround(hot.y() * unit)));
 }
 
 } // namespace
+
+// The pressed mouse area whose cursor is held over the application.
+static QQuickItem *holder = nullptr;
+
+// Drawn inside the window
+// -----------------------
+// A drawn cursor normally goes to the system as a bitmap. Hyprland's
+// hardware cursor scrambles a client's bitmap on some GPUs (NVIDIA: the
+// bracket comes out as scattered dashes, while the theme's own shapes are
+// fine), so there the items carry a blank cursor and the bitmap is painted
+// by an item on top of the window, under the pointer. A1EDIT_DRAWN_CURSORS=1
+// forces that on any Wayland compositor, =0 turns it off.
+namespace {
+
+// Each item's drawn cursor, while cursors are drawn in the window.
+QHash<QQuickItem *, QCursor> &drawnCursors()
+{
+    static QHash<QQuickItem *, QCursor> map;
+    return map;
+}
+
+class CursorOverlay : public QQuickPaintedItem {
+public:
+    explicit CursorOverlay(QQuickItem *parent) : QQuickPaintedItem(parent)
+    {
+        setZ(1e9);
+        setVisible(false);
+    }
+    void show(const QCursor &cursor, QPointF scene)
+    {
+        const QPixmap pixmap = cursor.pixmap();
+        if (pixmap.cacheKey() != m_pixmap.cacheKey()) {
+            m_pixmap = pixmap;
+            setSize(pixmap.deviceIndependentSize());
+            update();
+        }
+        setPosition(scene - QPointF(cursor.hotSpot()));
+        setVisible(true);
+    }
+    void paint(QPainter *p) override { p->drawPixmap(0, 0, m_pixmap); }
+
+private:
+    QPixmap m_pixmap;
+};
+
+QPointer<QQuickWindow> overlayWindow;
+QPointer<CursorOverlay> overlay;
+QPointF lastScene;
+
+void hideOverlay()
+{
+    if (overlay)
+        overlay->setVisible(false);
+}
+
+// Puts the drawn cursor that belongs at `scene` (the held one during a
+// press, else the one of the item Qt would take the cursor from) under the
+// pointer, or hides it.
+void placeOverlay(QQuickWindow *window, QPointF scene)
+{
+#if defined(A1EDIT_QUICK_PRIVATE) && QT_CONFIG(cursor)
+    if (!window || !window->contentItem())
+        return;
+    lastScene = scene;
+    QQuickItem *from = holder;
+    if (!from) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
+        from = QQuickWindowPrivate::get(window)
+                   ->findCursorItemAndHandler(window->contentItem(), window->contentItem()->mapFromScene(scene), scene)
+                   .first;
+#else
+        from = QQuickWindowPrivate::get(window)->findCursorItemAndHandler(window->contentItem(), scene).first;
+#endif
+    }
+    auto it = from ? drawnCursors().constFind(from) : drawnCursors().constEnd();
+    // QML gave the item a system cursor since (a tool change sets
+    // cursorShape): that one shows now, and the drawn one must not show
+    // with it.
+    if (it != drawnCursors().constEnd() && from->cursor().shape() != Qt::BlankCursor) {
+        drawnCursors().remove(from);
+        it = drawnCursors().constEnd();
+    }
+    if (it == drawnCursors().constEnd()) {
+        hideOverlay();
+        return;
+    }
+    if (overlayWindow != window || !overlay) {
+        delete overlay;
+        overlay = new CursorOverlay(window->contentItem());
+        overlayWindow = window;
+    }
+    overlay->show(it.value(), scene);
+#else
+    Q_UNUSED(window);
+    Q_UNUSED(scene);
+#endif
+}
+
+} // namespace
+
+bool TrimCursors::drawnInWindow()
+{
+#if defined(A1EDIT_QUICK_PRIVATE) && QT_CONFIG(cursor)
+    static const bool on = [] {
+        if (QGuiApplication::platformName() != QLatin1String("wayland"))
+            return false;
+        bool set = false;
+        const int forced = qEnvironmentVariableIntValue("A1EDIT_DRAWN_CURSORS", &set);
+        return set ? forced != 0 : qEnvironmentVariableIsSet("HYPRLAND_INSTANCE_SIGNATURE");
+    }();
+    return on;
+#else
+    return false;
+#endif
+}
+
+bool TrimCursors::eventFilter(QObject *watched, QEvent *event)
+{
+    switch (event->type()) {
+    case QEvent::MouseMove:
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease:
+        if (auto *window = qobject_cast<QQuickWindow *>(watched))
+            placeOverlay(window, static_cast<QMouseEvent *>(event)->scenePosition());
+        break;
+    case QEvent::Leave:
+        if (watched == overlayWindow && !holder)
+            hideOverlay();
+        break;
+    default:
+        break;
+    }
+    return false;
+}
 
 void TrimCursors::setCursorSize(int pixels)
 {
@@ -337,6 +416,11 @@ int TrimCursors::cursorSize()
 QPointF TrimCursors::pointerIn(QQuickItem *item) const
 {
     return item ? item->mapFromGlobal(QPointF(QCursor::pos())) : QPointF();
+}
+
+QPixmap TrimCursors::pixmap(const QString &kind, bool head)
+{
+    return make(kind, head).pixmap();
 }
 
 bool TrimCursors::save(const QString &kind, bool head, const QString &path) const
@@ -358,7 +442,57 @@ void TrimCursors::apply(QQuickItem *item, const QString &kind, bool head) const
     auto it = cache.find(key);
     if (it == cache.end())
         it = cache.insert(key, make(kind, head));
-    item->setCursor(it.value());
+    auto *self = const_cast<TrimCursors *>(this);
+    if (drawnInWindow()) {
+        static bool watching = false;
+        if (!watching) {
+            watching = true;
+            qGuiApp->installEventFilter(self);
+        }
+        if (!drawnCursors().contains(item))
+            connect(item, &QObject::destroyed, self, [item] { drawnCursors().remove(item); });
+        drawnCursors().insert(item, it.value());
+        item->setCursor(Qt::BlankCursor);
+        if (overlayWindow && overlay && overlay->isVisible())
+            placeOverlay(overlayWindow, lastScene);
+    } else {
+        item->setCursor(it.value());
+    }
+
+    // Qt shows the cursor of whatever is under the pointer, even mid-drag,
+    // so a trim that stops at the media's end (or a pointer that drifts off
+    // the track) would turn the bracket back into an arrow. A pressed mouse
+    // area keeps its drawn cursor over the whole application until release.
+    if (holder == item)
+        QGuiApplication::changeOverrideCursor(item->cursor());
+    if (item->property("_cursorHeld").isValid() || item->metaObject()->indexOfSignal("pressedChanged()") < 0)
+        return;
+    item->setProperty("_cursorHeld", true);
+    connect(item, SIGNAL(pressedChanged()), self, SLOT(heldChanged()));
+    connect(item, &QObject::destroyed, self, [item] {
+        if (holder != item)
+            return;
+        holder = nullptr;
+        QGuiApplication::restoreOverrideCursor();
+    });
+}
+
+void TrimCursors::heldChanged()
+{
+    auto *item = qobject_cast<QQuickItem *>(sender());
+    if (!item)
+        return;
+    const bool pressed = item->property("pressed").toBool();
+    if (holder && (pressed || holder == item)) {
+        QGuiApplication::restoreOverrideCursor();
+        holder = nullptr;
+    }
+    if (pressed) {
+        holder = item;
+        QGuiApplication::setOverrideCursor(item->cursor());
+    }
+    if (drawnInWindow() && item->window())
+        placeOverlay(item->window(), lastScene);
 }
 
 int TrimCursors::cursorShapeAt(QQuickItem *anyItem, double sceneX, double sceneY) const
@@ -376,6 +510,8 @@ int TrimCursors::cursorShapeAt(QQuickItem *anyItem, double sceneX, double sceneY
 #else
     const auto found = QQuickWindowPrivate::get(window)->findCursorItemAndHandler(window->contentItem(), scene);
 #endif
+    if (found.first && drawnCursors().contains(found.first))
+        return int(Qt::BitmapCursor);
     return found.first ? int(found.first->cursor().shape()) : -1;
 #else
     Q_UNUSED(anyItem);

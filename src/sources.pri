@@ -16,6 +16,11 @@ linux:!android {
         PKGCONFIG += xcb
         DEFINES += A1EDIT_XCB
     }
+    # Scrubbing past the screen edge locks the pointer (pointerscrub.cpp).
+    packagesExist(wayland-client) {
+        PKGCONFIG += wayland-client
+        DEFINES += A1EDIT_WAYLAND
+    }
 }
 win32: LIBS += -luser32 -ldxgi -lole32
 macx {

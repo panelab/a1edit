@@ -1,5 +1,12 @@
 QT += core gui gui-private qml quick quickcontrols2 multimedia multimedia-private concurrent
 
+# Qt Quick's private headers, where installed: which item's cursor shows at
+# a point (trimcursors.cpp).
+qtHaveModule(quick-private) {
+    QT += quick-private
+    DEFINES += A1EDIT_QUICK_PRIVATE
+}
+
 CONFIG += c++20 release link_pkgconfig
 PKGCONFIG += libavformat libavcodec libavutil libswscale libswresample
 TARGET = a1edit

@@ -113,7 +113,7 @@ Item {
     color: Style.panel
     radius: Style.frameRadius
     border.width: 1
-    border.color: Ui.activePanel === frame.currentId && frame.currentId !== "" ? Style.accent : Style.border
+    border.color: Ui.activePanel === frame.currentId && frame.currentId !== "" ? Style.focus : Style.border
     clip: true
     RoundCorners { borderColor: own.border.color }
 
