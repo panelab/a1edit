@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { motion, useMotionValueEvent, useScroll, useTransform } from "motion/react";
 import { useReducedMotion } from "~/lib/hooks";
 import { timecode } from "~/lib/timecode";
-import { Slate } from "./Slate";
+import { Label } from "./Label";
 
 type Beat = { name: string; line: React.ReactNode; text: string };
 
@@ -19,7 +19,7 @@ export function Idea({ version }: { version: string }) {
       text: "A non-linear video editor, written from scratch.",
       line: (
         <>
-          A non-linear video editor, <span className="serif">written from scratch.</span>
+          A non-linear video editor, <span className="soft">written from scratch.</span>
         </>
       ),
     },
@@ -28,7 +28,7 @@ export function Idea({ version }: { version: string }) {
       text: "C++ and Qt, native on Linux, Windows and macOS.",
       line: (
         <>
-          C++ and Qt. <span className="serif">Native</span> on Linux, Windows and macOS.
+          C++ and Qt. <span className="soft">Native</span> on Linux, Windows and macOS.
         </>
       ),
     },
@@ -37,7 +37,7 @@ export function Idea({ version }: { version: string }) {
       text: "Free of cost and free of lock-in. MIT, no account, no subscription.",
       line: (
         <>
-          Free of cost, <span className="serif">free of lock-in.</span> MIT, no account, no subscription.
+          Free of cost, <span className="soft">free of lock-in.</span> MIT, no account, no subscription.
         </>
       ),
     },
@@ -46,7 +46,7 @@ export function Idea({ version }: { version: string }) {
       text: `A work in progress. ${version} is the current cut.`,
       line: (
         <>
-          A work in progress. <span className="serif">{version}</span> is the current cut.
+          A work in progress. <span className="soft">{version}</span> is the current cut.
         </>
       ),
     },
@@ -71,7 +71,7 @@ export function Idea({ version }: { version: string }) {
     return (
       <section id="idea" className="scene" aria-labelledby="idea-title">
         <div className="mx-auto max-w-[1100px]">
-          <Slate sc={2} label="The idea" />
+          <Label>SC 02 · The idea</Label>
           <h2 id="idea-title" className="sr-only">
             The idea
           </h2>
@@ -92,7 +92,7 @@ export function Idea({ version }: { version: string }) {
       <div className="idea-pin">
         <div className="idea-inner">
           <div className="flex items-end justify-between gap-6">
-            <Slate sc={2} label="The idea" />
+            <Label>SC 02 · The idea</Label>
             <p className="mono text-[12px] text-mute" aria-hidden="true">
               <span className="hidden sm:inline">PROGRAM · </span><span ref={tcRef}>00:00:00:00</span>
             </p>
