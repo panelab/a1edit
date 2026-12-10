@@ -18,9 +18,7 @@ const STAGES: Stage[] = [
       "AI object masking and tracking",
       "AI models on NVIDIA GPUs",
       "Smoother timeline dragging",
-      <>
-        Signed Windows builds <small>Applied to the SignPath Foundation</small>
-      </>,
+      "Signed Windows and macOS builds",
     ],
   },
   {
