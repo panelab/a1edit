@@ -20,7 +20,7 @@
 #include <mutex>
 #include <thread>
 
-class QAudioSink;
+class AudioSinkThread;
 
 // Plays a timeline state: decodes and composes frames on its own thread,
 // keeps a few frames ahead while playing, and feeds the mixed sound to the
@@ -484,7 +484,8 @@ private:
     QString m_meterBallistics = QStringLiteral("digital");
     double m_meterDecay = 45; // what the old fixed 0.92 per 16 ms fell at
     QString m_audioError;
-    QAudioSink *m_sink = nullptr;
+    // A Qt Multimedia sink, on its own thread with the feed it reads.
+    AudioSinkThread *m_sink = nullptr;
     qint64 m_sinkUsBase = 0; // m_sink->processedUSecs() when the sound last started
     std::unique_ptr<AudioOut> m_native; // ALSA or JACK, in place of m_sink
     AudioFeed *m_feed = nullptr;
