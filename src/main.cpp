@@ -59,6 +59,7 @@
 #include "voicesession.h"
 #include "programview.h"
 #include "scopes.h"
+#include "screencolor.h"
 #include "collab.h"
 #include "keymap.h"
 #include "windowfilters.h"
@@ -930,6 +931,8 @@ int main(int argc, char *argv[])
     qmlRegisterType<KeyedListModel>("A1Edit", 1, 0, "KeyedListModel");
     qmlRegisterType<SequenceIndexModel>("A1Edit", 1, 0, "SequenceIndexModel");
     qmlRegisterSingletonInstance("A1Edit", 1, 0, "ScopeSource", ScopeSource::instance());
+    // The swatches' eyedropper, reading anywhere on screen (screencolor.h).
+    qmlRegisterSingletonInstance("A1Edit", 1, 0, "ScreenColor", new ScreenColor(&app));
     qmlRegisterUncreatableType<Player>("A1Edit", 1, 0, "Player", "Players come from C++");
     qmlRegisterUncreatableType<FilePicker>("A1Edit", 1, 0, "FilePicker", "Pickers come from C++");
 
