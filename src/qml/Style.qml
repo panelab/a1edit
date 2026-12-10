@@ -82,7 +82,17 @@ QtObject {
     readonly property color text: ink(0.925)
     readonly property color textDim: ink(0.663)
     readonly property color textFaint: ink(0.431)
-    readonly property color accent: (typeof prefs !== "undefined" && prefs.appearanceHighlight === "accent") ? theme.accent : "#2d8ceb"
+    // Preferences > Appearance > Highlight Color: the highlight as chosen,
+    // then darkened for the interactive controls (accent) and for the focus
+    // indicators (focus: the active panel's outline, a focused field's
+    // border), each by its own slider.
+    readonly property color highlight: (typeof prefs !== "undefined" && prefs.appearanceHighlight === "accent") ? theme.accent : "#2d8ceb"
+    function toned(c, level) {
+        const l = level === undefined ? 100 : Math.max(0, Math.min(100, level))
+        return Qt.darker(c, 1 + (100 - l) / 100 * 0.9)
+    }
+    readonly property color accent: toned(highlight, typeof prefs !== "undefined" ? prefs.appearanceInteractiveLevel : 100)
+    readonly property color focus: toned(highlight, typeof prefs !== "undefined" ? prefs.appearanceFocusLevel : 100)
     readonly property color accentText: (typeof prefs !== "undefined" && prefs.appearanceHighlight === "accent") ? theme.accentForeground : "white"
     readonly property color selection: Qt.alpha(accent, 0.32)
     readonly property color videoClip: "#6f9bd6"

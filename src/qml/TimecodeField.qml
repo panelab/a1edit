@@ -34,6 +34,7 @@ TextInput {
     Keys.onEscapePressed: done()
 
     MouseArea {
+        id: scrubArea
         objectName: "timecodeScrub"
         anchors.fill: parent
         // While typing, presses go to the text for selecting.
@@ -44,24 +45,52 @@ TextInput {
         property real pressX
         property real startFrame
         property bool dragged: false
+        // Past the screen edge the drag comes as pointer deltas (see
+        // HotNumber); frame is where they have taken the playhead.
+        property bool relative: false
+        property real frame
+        function speedFor(modifiers) {
+            return (modifiers & Qt.ShiftModifier) ? 10 : (modifiers & Qt.ControlModifier) ? 0.1 : 1
+        }
+        function scrubTo(f) {
+            frame = Math.max(0, Math.min(field.player.duration, f))
+            field.player.scrub(Math.round(frame))
+        }
+        function stopRelative() {
+            if (!relative)
+                return
+            relative = false
+            pointerScrub.end()
+        }
         onPressed: (event) => {
             pressX = event.x
             startFrame = field.player ? field.player.position : 0
             dragged = false
         }
         onPositionChanged: (event) => {
-            if (!pressed || !field.player)
+            if (!pressed || !field.player || relative)
                 return
             const dx = event.x - pressX
             if (!dragged && Math.abs(dx) < 3)
                 return
-            if (!dragged)
+            if (!dragged) {
                 field.player.pause()
+                relative = typeof pointerScrub !== "undefined" && pointerScrub.begin(scrubArea, event.x, event.y)
+            }
             dragged = true
-            const speed = (event.modifiers & Qt.ShiftModifier) ? 10 : (event.modifiers & Qt.ControlModifier) ? 0.1 : 1
-            field.player.scrub(Math.max(0, Math.min(field.player.duration, Math.round(startFrame + dx * speed))))
+            scrubTo(startFrame + dx * speedFor(event.modifiers))
         }
+        Connections {
+            target: scrubArea.relative ? pointerScrub : null
+            function onMoved(dx, dy, modifiers) {
+                if (field.player)
+                    scrubArea.scrubTo(scrubArea.frame + dx * scrubArea.speedFor(modifiers))
+            }
+        }
+        onCanceled: stopRelative()
+        Component.onDestruction: stopRelative()
         onReleased: (event) => {
+            stopRelative()
             if (dragged)
                 return
             // Cmd-click: timecode and frames swap, as in Premiere (the

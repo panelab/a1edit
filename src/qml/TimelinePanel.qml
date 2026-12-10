@@ -2254,9 +2254,10 @@ Item {
                             // A tilt wheel's sideways push always goes across.
                             const sideways = wheel.angleDelta.y === 0 && wheel.angleDelta.x !== 0 && !shift
                             // Timeline Mouse Scrolling: the plain wheel goes
-                            // across and Shift or Ctrl up and down, or the
-                            // other way round.
-                            const vertical = !sideways && (across ? (shift || ctrl) : !shift)
+                            // across and Ctrl up and down, or the plain wheel
+                            // up and down. Shift+wheel always goes across,
+                            // as it does everywhere else on the desktop.
+                            const vertical = !sideways && !shift && (across ? ctrl : true)
                             if (vertical)
                                 tl.scrollRows(wheel.y, -amount)
                             else

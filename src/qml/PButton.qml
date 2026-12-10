@@ -43,6 +43,6 @@ Button {
         color: control.primary ? (control.down ? Qt.darker(Style.accent, 1.2) : control.hovered ? Qt.lighter(Style.accent, 1.1) : Style.accent)
                                : (control.down ? Style.pressed : control.hovered ? Style.hover : "transparent")
         border.width: control.primary ? 0 : 1
-        border.color: control.visualFocus ? Style.accent : control.hovered ? Style.gray(0.54) : Style.gray(0.37)
+        border.color: control.visualFocus ? Style.focus : control.hovered ? Style.gray(0.54) : Style.gray(0.37)
     }
 }

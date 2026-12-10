@@ -77,6 +77,10 @@ Item {
         if (!mouse.scrubbing)
             return
         mouse.scrubbing = false
+        if (mouse.relative) {
+            mouse.relative = false
+            pointerScrub.end()
+        }
         if (Ui.scrubbing === hot)
             Ui.scrubbing = null
         if (!live && !isNaN(dragValue))
@@ -122,9 +126,23 @@ Item {
         property bool dragged
         property bool scrubbing: false
         property bool cancelled: false
+        // The pointer is locked (or wraps at the screen edge) and the drag
+        // comes as deltas from pointerScrub, so it never runs out of
+        // screen. scrubValue is where those deltas have taken the value.
+        property bool relative: false
+        property real scrubValue
+        function speedFor(modifiers) {
+            return (modifiers & Qt.ShiftModifier) ? 10 : (modifiers & Qt.ControlModifier) ? 0.1 : 1
+        }
+        function show(v) {
+            if (hot.live)
+                hot.commit(v)
+            else
+                hot.dragValue = v
+        }
         onPressed: (event) => { pressX = event.x; startValue = hot.value; dragged = false; cancelled = false }
         onPositionChanged: (event) => {
-            if (!pressed || cancelled)
+            if (!pressed || cancelled || relative)
                 return
             const dx = event.x - pressX
             if (!dragged && Math.abs(dx) < 2)
@@ -135,14 +153,25 @@ Item {
                 if (hot.gesture && typeof timeline !== "undefined" && timeline)
                     timeline.beginGesture()
                 hot.scrubStarted()
+                relative = typeof pointerScrub !== "undefined" && pointerScrub.begin(mouse, event.x, event.y)
             }
             dragged = true
-            const speed = (event.modifiers & Qt.ShiftModifier) ? 10 : (event.modifiers & Qt.ControlModifier) ? 0.1 : 1
-            const v = Math.min(hot.to, Math.max(hot.from, startValue + dx * hot.step * speed))
-            if (hot.live)
-                hot.commit(v)
-            else
-                hot.dragValue = v
+            const v = Math.min(hot.to, Math.max(hot.from, startValue + dx * hot.step * speedFor(event.modifiers)))
+            scrubValue = v
+            show(v)
+        }
+        Connections {
+            target: mouse.relative ? pointerScrub : null
+            function onMoved(dx, dy, modifiers) {
+                if (mouse.cancelled)
+                    return
+                // Each delta at the speed of the moment, so Shift or Ctrl
+                // pressed mid-drag changes the pace without a jump. Held
+                // at a bound, so turning back moves it at once.
+                mouse.scrubValue = Math.min(hot.to, Math.max(hot.from,
+                                   mouse.scrubValue + dx * hot.step * mouse.speedFor(modifiers)))
+                mouse.show(mouse.scrubValue)
+            }
         }
         onCanceled: hot.endScrub()
         onReleased: {
