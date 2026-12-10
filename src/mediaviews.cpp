@@ -821,31 +821,69 @@ QVector<WaveformItem::Column> WaveformItem::columns(int fromX, int toX)
         const int from = int(first + x * bucketsPerPixel);
         const int to = qMax(from + 1, int(first + (x + 1) * bucketsPerPixel));
         float peak = 0;
-        for (int i = qMax(0, from); i < qMin(to, count); ++i)
+        double sum = 0;
+        int summed = 0;
+        for (int i = qMax(0, from); i < qMin(to, count); ++i) {
             peak = qMax(peak, peaks[i]);
+            sum += peaks[i];
+            ++summed;
+        }
+        const double mean = summed > 0 ? sum / summed : 0;
         // Logarithmic: 48 dB up the height, as Premiere's scaling lifts quiet
         // material so dialogue reads; linear shows the peaks as they are.
         const double amplitude = qMin(1.0, double(peak) * m_gain);
         const bool clipped = m_showClipping && double(peak) * m_gain >= 0.999;
         m_clippedColumns += clipped;
-        const double level = m_logarithmic ? (amplitude <= 0 ? 0.0 : qBound(0.0, 1 + 20 * std::log10(amplitude) / 48, 1.0))
-                                           : amplitude;
+        const auto scaled = [this](double a) {
+            return m_logarithmic ? (a <= 0 ? 0.0 : qBound(0.0, 1 + 20 * std::log10(a) / 48, 1.0)) : a;
+        };
+        const double level = scaled(amplitude);
+        // The body stands for the average loudness. Only peaks are kept
+        // (one per 10 ms), so it is estimated from their mean, 6 dB down: a
+        // sine's peak is 3 dB over its RMS and music's a good deal more.
+        // The envelope still reaches the true peak.
+        const double body = scaled(qMin(1.0, mean * 0.5 * m_gain));
         if (m_rectified) {
-            // Premiere draws rectified waveforms rising from the bottom.
+            // Rectified waveforms rise from the bottom.
             const double top = h - level * (h - 1);
             if (h - top >= 0.5)
-                out.append({float(top), float(h), clipped});
+                out.append({float(top), float(h), float(h - body * (h - 1)), float(h), clipped});
             else
-                out.append({0, 0, false});
+                out.append({0, 0, 0, 0, false});
         } else {
             const double half = level * (middle - 1);
+            const double inner = body * (middle - 1);
             if (half >= 0.5)
-                out.append({float(middle - half), float(middle + half), clipped});
+                out.append({float(middle - half), float(middle + half), float(middle - inner), float(middle + inner), clipped});
             else
-                out.append({0, 0, false});
+                out.append({0, 0, 0, 0, false});
         }
     }
     return out;
+}
+
+int WaveformItem::parts(const Column &c, bool rectified, float out[4][2], int kind[4])
+{
+    if (c.bottom <= c.top)
+        return 0;
+    int n = 0;
+    const auto add = [&](float top, float bottom, int k) {
+        if (bottom > top) {
+            out[n][0] = top;
+            out[n][1] = bottom;
+            kind[n++] = k;
+        }
+    };
+    add(c.top, c.bottom, 0);
+    add(qMax(c.top, c.bodyTop), qMin(c.bottom, c.bodyBottom), 1);
+    if (c.red) {
+        // Two pixels at the tip that reached full scale.
+        const float tip = qMin(2.f, (c.bottom - c.top) / (rectified ? 1 : 2));
+        add(c.top, c.top + tip, 2);
+        if (!rectified)
+            add(c.bottom - tip, c.bottom, 2);
+    }
+    return n;
 }
 
 bool WaveformItem::software() const
@@ -889,10 +927,13 @@ QSGNode *WaveformItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         m_picture.fill(Qt::transparent);
         {
             QPainter painter(&m_picture);
+            const QColor colors[3] = {envelopeColor(), m_color, m_clipColor};
+            float part[4][2];
+            int kind[4];
             for (int i = 0; i < m_columns.size(); ++i) {
-                const Column &c = m_columns[i];
-                if (c.bottom > c.top)
-                    painter.fillRect(QRectF(i, c.top, 1, c.bottom - c.top), c.red ? m_clipColor : m_color);
+                const int n = parts(m_columns[i], m_rectified, part, kind);
+                for (int k = 0; k < n; ++k)
+                    painter.fillRect(QRectF(i, part[k][0], 1, part[k][1] - part[k][0]), colors[kind[k]]);
             }
         }
         auto *image = static_cast<QSGImageNode *>(old);
@@ -906,8 +947,10 @@ QSGNode *WaveformItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     // A one-pixel-wide quad (two triangles) per column with something in it,
     // colored per vertex: the clip color or the clipping red.
     int drawn = 0;
+    float part[4][2];
+    int kind[4];
     for (const Column &c : std::as_const(m_columns))
-        drawn += c.bottom > c.top;
+        drawn += parts(c, m_rectified, part, kind);
     if (drawn == 0) {
         delete old;
         return nullptr;
@@ -933,21 +976,23 @@ QSGNode *WaveformItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         out[2] = uchar(qRound(c.blueF() * a * 255));
         out[3] = uchar(qRound(a * 255));
     };
-    uchar normal[4], red[4];
-    rgba(m_color, normal);
-    rgba(m_clipColor, red);
+    uchar colors[3][4];
+    rgba(envelopeColor(), colors[0]);
+    rgba(m_color, colors[1]);
+    rgba(m_clipColor, colors[2]);
     for (int x = 0, i = 0; x < m_columns.size(); ++x) {
-        const Column &c = m_columns[x];
-        if (c.bottom <= c.top)
-            continue;
-        const uchar *k = c.red ? red : normal;
+        const int n = parts(m_columns[x], m_rectified, part, kind);
         const float l = float(from + x), r = float(from + x + 1);
-        v[i++].set(l, c.top, k[0], k[1], k[2], k[3]);
-        v[i++].set(r, c.top, k[0], k[1], k[2], k[3]);
-        v[i++].set(l, c.bottom, k[0], k[1], k[2], k[3]);
-        v[i++].set(r, c.top, k[0], k[1], k[2], k[3]);
-        v[i++].set(r, c.bottom, k[0], k[1], k[2], k[3]);
-        v[i++].set(l, c.bottom, k[0], k[1], k[2], k[3]);
+        for (int j = 0; j < n; ++j) {
+            const uchar *k = colors[kind[j]];
+            const float top = part[j][0], bottom = part[j][1];
+            v[i++].set(l, top, k[0], k[1], k[2], k[3]);
+            v[i++].set(r, top, k[0], k[1], k[2], k[3]);
+            v[i++].set(l, bottom, k[0], k[1], k[2], k[3]);
+            v[i++].set(r, top, k[0], k[1], k[2], k[3]);
+            v[i++].set(r, bottom, k[0], k[1], k[2], k[3]);
+            v[i++].set(l, bottom, k[0], k[1], k[2], k[3]);
+        }
     }
     node->markDirty(QSGNode::DirtyGeometry);
     return node;
@@ -956,9 +1001,12 @@ QSGNode *WaveformItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
 void WaveformItem::paint(QPainter *painter)
 {
     const QVector<Column> list = columns(0, int(width()));
+    const QColor colors[3] = {envelopeColor(), m_color, m_clipColor};
+    float part[4][2];
+    int kind[4];
     for (int x = 0; x < list.size(); ++x) {
-        const Column &c = list[x];
-        if (c.bottom > c.top)
-            painter->fillRect(QRectF(x, c.top, 1, c.bottom - c.top), c.red ? m_clipColor : m_color);
+        const int n = parts(list[x], m_rectified, part, kind);
+        for (int k = 0; k < n; ++k)
+            painter->fillRect(QRectF(x, part[k][0], 1, part[k][1] - part[k][0]), colors[kind[k]]);
     }
 }

@@ -175,11 +175,18 @@ protected:
     void geometryChange(const QRectF &next, const QRectF &last) override;
 
 private:
-    // One pixel column: its top and bottom in item pixels, and whether it clips.
+    // One pixel column, in item pixels: the loudest peak's extent (drawn
+    // lighter), the average level's inside it (the solid body, so a loud
+    // master still shows its beats instead of one flat block), and whether
+    // it clips (its tips turn red, not the whole column).
     struct Column {
         float top, bottom;
+        float bodyTop, bodyBottom;
         bool red;
     };
+    // The rectangles a column draws as (top, bottom, which colour): 0 the
+    // envelope, 1 the body, 2 the clipping red. Returns how many.
+    static int parts(const Column &c, bool rectified, float out[4][2], int kind[4]);
     // Columns for item pixels [from, to).
     QVector<Column> columns(int from, int to);
     QRectF viewportPart() const;
@@ -205,6 +212,13 @@ private:
     bool m_logarithmic = true;
     bool m_showClipping = true;
     QColor m_clipColor{"#ff4040"};
+    // The peaks' envelope behind the solid body: the clip's colour, lighter.
+    QColor envelopeColor() const
+    {
+        QColor c = m_color;
+        c.setAlphaF(c.alphaF() * 0.45f);
+        return c;
+    }
     QVector<float> m_peaks;
 public:
     // Columns (of `width` pixels) drawn as clipping last paint, for tests.
