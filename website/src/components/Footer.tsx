@@ -1,3 +1,5 @@
+import { Mark } from "./Logo";
+
 export function Footer() {
   const links: [string, string][] = [
     ["GitHub", "https://github.com/panelab/a1edit"],
@@ -7,18 +9,17 @@ export function Footer() {
     ["Security", "https://github.com/panelab/a1edit/blob/master/SECURITY.md"],
   ];
   return (
-    <footer className="px-[var(--gutter)] pt-16 pb-28 border-t border-[var(--line)]">
-      <div className="mx-auto max-w-[1400px] flex flex-col md:flex-row gap-10 md:items-end justify-between">
+    <footer className="px-[var(--gutter)] pt-14 pb-16 border-t border-[var(--line)]">
+      <div className="mx-auto max-w-[1080px] flex flex-col md:flex-row gap-10 md:items-end justify-between">
         <div className="flex items-center gap-3">
-          <img src="/icon.svg" width={40} height={40} alt="" />
+          <Mark size={36} />
           <div>
             <p className="font-semibold tracking-tight">A1Edit</p>
             <p className="fine">
               MIT License · Made by{" "}
               <a className="underline underline-offset-4 hover:text-ink" href="https://github.com/broisnischal">
                 broisnischal
-              </a>{" "}
-             
+              </a>
             </p>
           </div>
         </div>

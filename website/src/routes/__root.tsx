@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import appCss from "~/styles/app.css?url";
 import { NotFound } from "~/components/NotFound";
 
-const TITLE = "A1Edit: edit freely";
+const TITLE = "A1Edit: stories, edited freely";
 const DESCRIPTION =
   "A1Edit is an open-source non-linear video editor, built from scratch in C++ and Qt for Linux, Windows and macOS. MIT licensed, no account, no subscription.";
 const URL = "https://a1edit.app/";
@@ -35,7 +35,7 @@ export const Route = createRootRoute({
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { title: TITLE },
       { name: "description", content: DESCRIPTION },
-      { name: "theme-color", content: "#060607" },
+      { name: "theme-color", content: "#18181a" },
       { name: "color-scheme", content: "dark" },
       { property: "og:type", content: "website" },
       { property: "og:site_name", content: "A1Edit" },
@@ -45,7 +45,7 @@ export const Route = createRootRoute({
       { property: "og:image", content: "https://a1edit.app/og.jpg" },
       { property: "og:image:width", content: "1200" },
       { property: "og:image:height", content: "630" },
-      { property: "og:image:alt", content: "Edit freely. Large type over a timeline of clips and waveforms with a glowing playhead and red in and out marks." },
+      { property: "og:image:alt", content: "A1Edit: stories, edited freely. The A1Edit logo over chunky editor glyphs: a playhead, a razor blade, a clapperboard, ripple brackets and a waveform." },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:title", content: TITLE },
       { name: "twitter:description", content: DESCRIPTION },
@@ -55,6 +55,7 @@ export const Route = createRootRoute({
       { rel: "stylesheet", href: appCss },
       { rel: "canonical", href: URL },
       { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
+      { rel: "icon", href: "/favicon-32.png", type: "image/png", sizes: "32x32" },
       { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
     ],
     scripts: [{ type: "application/ld+json", children: JSON.stringify(jsonLd) }],

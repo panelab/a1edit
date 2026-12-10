@@ -1,9 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { getSiteData } from "~/lib/site";
 import { PLATFORM_NAME, RELEASES_URL, assetFor, type Platform, type Release } from "~/lib/release";
-import { Chrome } from "~/components/Chrome";
+import { Nav } from "~/components/Nav";
 import { Hero, type PrimaryDownload } from "~/components/Hero";
 import { Idea } from "~/components/Idea";
+import { Window } from "~/components/Window";
 import { Download } from "~/components/Download";
 import { Footer } from "~/components/Footer";
 export const Route = createFileRoute("/")({
@@ -15,13 +16,13 @@ const MAIN: Record<Platform, string> = { linux: "x86_64.AppImage", windows: "win
 
 function primaryFor(detected: Platform | null, release: Release | null): PrimaryDownload {
   const tag = release?.tag ?? "v0.2.0";
-  if (!detected) return { label: "Download", href: "#download", note: `${tag} · work in progress · MIT` };
+  if (!detected) return { label: "Download", href: "#download", note: `${tag} · Linux, Windows, macOS · Free and MIT` };
   const a = assetFor(release, MAIN[detected]);
-  const what = detected === "mac" ? "Apple Silicon" : detected === "windows" ? "x64 installer" : "x86_64 AppImage";
+  const what = detected === "mac" ? "macOS, Apple Silicon" : detected === "windows" ? "Windows 10/11 x64" : "Linux x86_64 AppImage";
   return {
     label: `Download for ${PLATFORM_NAME[detected]}`,
     href: a?.url ?? RELEASES_URL,
-    note: `${tag} · ${what}${a ? ` · ${Math.round(a.size / 1048576)} MB` : ""} · work in progress`,
+    note: `${tag} · ${what} · Free`,
   };
 }
 
@@ -33,14 +34,14 @@ function Home() {
       <a className="skip" href="#main">
         Skip to content
       </a>
-      <Chrome downloadLabel={primary.label} />
+      <Nav downloadHref="#download" />
       <main id="main">
-        <Hero primary={primary} version={release?.tag ?? "v0.2.0"} />
+        <Hero primary={primary} />
+        <Window />
         <Idea version={release?.tag ?? "v0.2.0"} />
         <Download release={release} detected={detected} />
       </main>
       <Footer />
-      <div className="grain" aria-hidden="true" />
     </>
   );
 }
