@@ -20,6 +20,10 @@ export function startAnalytics() {
         capture_pageview: "history_change",
         capture_pageleave: true,
         autocapture: true,
+        // What the privacy page promises: no recordings, and a browser's
+        // Do Not Track setting turns analytics off.
+        respect_dnt: true,
+        disable_session_recording: true,
       });
     });
   if ("requestIdleCallback" in window) window.requestIdleCallback(run, { timeout: 3000 });

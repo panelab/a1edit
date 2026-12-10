@@ -15,7 +15,7 @@ C++ and Qt Quick, and runs on Windows, macOS and Linux.
 [Changelog](CHANGELOG.md) ·
 [Report a bug](https://github.com/panelab/a1edit/issues)
 
-![A1Edit editing a sequence with a cross dissolve](docs/screenshot.png)
+![A1Edit editing a sequence: Source and Program monitors, Effect Controls, the Project panel and the timeline](website/public/shots/hero.webp)
 
 ## Install
 
@@ -43,6 +43,13 @@ The current version is **0.0.1-beta**, the first public beta
 - **Arch Linux:** `bin/install` builds and installs it from `pkgbuild/PKGBUILD`.
 
 ## Features
+
+| | |
+|---|---|
+| ![Color workspace with color management and grading controls](website/public/shots/color.webp) | ![Effects panel with presets](website/public/shots/effects.webp) |
+| Color workspace: color management, exposure, temperature and color shifts | Effects panel with presets, audio and video effects |
+| ![Audio Track Mixer and Essential Sound](website/public/shots/audio.webp) | ![Lumetri Scopes waveform and the Clip Grid](website/public/shots/scopes.webp) |
+| Audio Track Mixer with automation, and Essential Sound | Lumetri Scopes waveform beside the Clip Grid |
 
 If you know Premiere Pro, you already know A1Edit. Its feature list,
 [`docs/todo.md`](docs/todo.md), follows Premiere's menus, panels, shortcuts,
