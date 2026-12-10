@@ -116,7 +116,7 @@ Item {
         color: held ? Style.accent : hasPanel ? board.panelColor : hasApp && hasTool ? "transparent" : hasApp ? board.appColor : hasTool ? board.toolColor
              : name === null ? Style.panelAlt : Style.raised
         border.width: board.selectedKey !== "" && board.selectedKey === name ? 2 : 1
-        border.color: board.selectedKey !== "" && board.selectedKey === name ? Style.strong : keyDrop.containsDrag || activeFocus ? Style.accent : Style.fieldBorder
+        border.color: board.selectedKey !== "" && board.selectedKey === name ? Style.strong : keyDrop.containsDrag || activeFocus ? Style.focus : Style.fieldBorder
         // On a coloured (assigned) key the text is white; on a plain one the
         // theme's (white vanished on the light theme's raised keys).
         readonly property color ink: held || hasPanel || hasApp || hasTool ? "white" : Style.text
