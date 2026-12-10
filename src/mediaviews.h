@@ -182,6 +182,7 @@ private:
     };
     // Columns for item pixels [from, to).
     QVector<Column> columns(int from, int to);
+    QRectF viewportPart() const;
     void redraw();
     // Only the part of the item near the viewport (a clip's waveform can be
     // hundreds of thousands of pixels wide): columns [m_columnsFrom,

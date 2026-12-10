@@ -705,8 +705,6 @@ WaveformItem::WaveformItem(QQuickItem *parent)
     : QQuickItem(parent)
 {
     setFlag(ItemHasContents);
-    // Told the visible part as the timeline scrolls (clipRect()).
-    setFlag(ItemObservesViewport);
     connect(this, &WaveformItem::changed, this, [this] { redraw(); });
 }
 
@@ -721,6 +719,24 @@ void WaveformItem::peaksReady(const QString &path)
         return;
     m_peaks = WaveformStore::instance()->peaks(path, m_channel);
     redraw();
+}
+
+// The part of the item inside the nearest viewport (the timeline's
+// Flickable), what clipRect() gives with ItemObservesViewport. Worked out
+// here instead of setting that flag: with it, every move or resize of any
+// item above a waveform (a splitter drag, the panel resizing) walked the
+// whole timeline item tree to tell each item its transform changed.
+QRectF WaveformItem::viewportPart() const
+{
+    const QRectF own(0, 0, width(), height());
+    QQuickItem *viewport = parentItem();
+    while (viewport && !viewport->flags().testFlag(ItemIsViewport))
+        viewport = viewport->parentItem();
+    if (!viewport)
+        viewport = window() ? window()->contentItem() : nullptr;
+    if (!viewport)
+        return own;
+    return mapRectFromItem(viewport, viewport->clipRect()).intersected(own);
 }
 
 void WaveformItem::redraw()
@@ -849,7 +865,7 @@ QSGNode *WaveformItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     // The visible part plus half a view either side, so scrolling a little
     // reuses what's there (the GUI thread waits while this runs).
     const int w = int(width()), h = int(height());
-    const QRectF visible = clipRect();
+    const QRectF visible = viewportPart();
     const int from = qBound(0, int(std::floor(visible.left() - visible.width() / 2)), qMax(0, w));
     const int to = qBound(0, int(std::ceil(visible.right() + visible.width() / 2)), qMax(0, w));
     const bool fresh = m_dirty || from < m_columnsFrom || to > m_columnsTo;
