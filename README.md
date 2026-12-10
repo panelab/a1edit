@@ -6,19 +6,23 @@
 [![release](https://img.shields.io/github/v/release/panelab/a1edit?include_prereleases)](https://github.com/panelab/a1edit/releases/latest)
 [![license](https://img.shields.io/github/license/panelab/a1edit)](LICENSE)
 
-A non-linear video editor I'm building from scratch in C++ and Qt Quick,
-laid out like Premiere Pro's Editing workspace: Source and Program monitors,
-Effect Controls, the Project bin, a tools strip, a multitrack timeline and
-audio meters.
+**A free, open-source video editor that works the way Premiere Pro does.**
+It has the same panels, tools, shortcuts and menus, written from scratch in
+C++ and Qt Quick, and runs on Windows, macOS and Linux.
+
+[Website](https://a1edit.app) ·
+[Download](https://github.com/panelab/a1edit/releases/latest) ·
+[Changelog](CHANGELOG.md) ·
+[Report a bug](https://github.com/panelab/a1edit/issues)
 
 ![A1Edit editing a sequence with a cross dissolve](docs/screenshot.png)
 
 ## Install
 
-Download the latest build from the
+Get the latest build from [a1edit.app](https://a1edit.app) or the
 [Releases page](https://github.com/panelab/a1edit/releases/latest).
 
-| Platform | Download | |
+| Platform | File | Notes |
 |---|---|---|
 | Windows 10/11 (x64) | `A1Edit-…-windows-x64-setup.exe` | Installer. `A1Edit-windows-x64.zip` is the portable version. |
 | macOS, Apple Silicon | `A1Edit-arm64.dmg` | M1 and newer. |
@@ -26,75 +30,82 @@ Download the latest build from the
 | Linux x86_64 | `A1Edit-x86_64.AppImage` or `a1edit_…_amd64.deb` | |
 | Linux ARM64 | `A1Edit-aarch64.AppImage` or `a1edit_…_arm64.deb` | |
 
-- **Windows:** the installer isn't code-signed yet, so SmartScreen may warn
-  you. Choose *More info > Run anyway*.
+- **Windows:** the installer isn't code-signed yet (a signing application is
+  with the SignPath Foundation), so SmartScreen may warn you. Choose
+  *More info > Run anyway*.
 - **macOS:** drag A1Edit to Applications. The app isn't notarized yet, so
   the first time, right-click it and choose *Open*, or run
   `xattr -dr com.apple.quarantine /Applications/A1Edit.app`.
-- **Linux AppImage:** `chmod +x A1Edit-*.AppImage`, then run it. Nothing to install.
+- **Linux AppImage:** `chmod +x A1Edit-*.AppImage`, then run it.
 - **Debian and Ubuntu:** `sudo apt install ./a1edit_*.deb`.
 - **Arch Linux:** `bin/install` builds and installs it from `pkgbuild/PKGBUILD`.
 
-## What works
+## Features
 
-Nearly all of Premiere Pro's editing surface: `docs/todo.md` tracks 1,423
-items from Premiere's menus, panels, shortcuts, preferences, effects and
-export settings, and about 1,300 of them work. The main areas:
+If you know Premiere Pro, you already know A1Edit. Its feature list,
+[`docs/todo.md`](docs/todo.md), follows Premiere's menus, panels, shortcuts,
+preferences, effects and export settings item by item: 1,486 of its 1,487
+items are done.
 
-- **Projects**: several sequences per project, bins, list, icon and
+- **Projects:** several sequences per project, bins with list, icon and
   freeform views, subclips, Interpret Footage, proxies, Link Media, Project
-  Manager, autosave with crash recovery, and AAF, XML, EDL and ALE
-  interchange.
-- **Timeline**: every Premiere tool (Selection, Track Select, Ripple, Roll,
-  Rate Stretch, Razor, Slip, Slide, Pen, Hand, Zoom, Type). Also trim mode,
-  sync locks, track targeting, markers, groups, nests, multi-camera editing,
+  Manager, Productions, watch folders, autosave with crash recovery, and
+  AAF, XML, EDL and ALE interchange.
+- **Timeline:** every Premiere tool (Selection, Track Select, Ripple, Roll,
+  Rate Stretch, Razor, Slip, Slide, Pen, Hand, Zoom, Type), trim mode, sync
+  locks, track targeting, markers, groups, nests, multi-camera editing,
   captions, adjustment layers and render previews.
-- **Effects**: Motion, Opacity and Time Remapping, about 200 video and
-  audio effects and transitions, and keyframes with value and speed graphs.
-  Masks on Opacity, Lumetri and most video effects, with tracking. Effect
-  presets.
-- **Color**: the Lumetri Color panel (Basic, Creative looks and LUTs,
-  curves, wheels, HSL Secondary, vignette), Comparison View and Apply Match,
-  Lumetri Scopes, and HDR and log footage tone-mapped to the sequence.
-- **Graphics**: text, shapes, images and video clips as layers in one
-  graphic, with layer groups. Responsive design, text styles, Roll/Crawl,
-  templates (built in, your own, and local folders), and typing in the
-  Program Monitor.
-- **Audio**: the Audio Track and Audio Clip mixers with automation,
-  submixes, sends, five inserts per track and a Mix track. Also Essential
-  Sound, loudness matching, voice-over recording, and meters with solo.
-- **Export**: H.264, H.265, AV1, VP9, ProRes, DNxHR, image sequences and
-  audio formats, on hardware encoders where the GPU has them, with captions,
-  markers and metadata.
-- **Interface**: Premiere's workspaces and rearrangeable panels, remappable
-  shortcuts with Premiere, Avid and Final Cut Pro 7 layouts, and the
-  monitors' overlays, guides, rulers and button editor. Translated into
-  German, Spanish, French, Japanese and Nepali.
+- **Effects:** Motion, Opacity and Time Remapping, about 200 video and audio
+  effects and transitions, keyframes with value and speed graphs, masks with
+  tracking, effect presets and OpenFX plug-ins.
+- **AI tools, all on your computer:** the Object Mask tool selects an object
+  with one click and tracks its outline across frames (AI Shape tracking).
+  Remove Background has four models, for any subject, people in video, fast
+  people and a clicked object. Models download on request from
+  Preferences and run on the CPU or an NVIDIA GPU.
+- **Color:** the Lumetri Color panel (Basic, Creative looks and LUTs, curves,
+  wheels, HSL Secondary, vignette), Comparison View and Apply Match, Lumetri
+  Scopes, and HDR and log footage tone-mapped to the sequence.
+- **Graphics:** text, shapes, images and video as layers in one graphic, with
+  layer groups, responsive design, text styles, Roll/Crawl, templates, and
+  typing straight into the Program Monitor.
+- **Audio:** the Audio Track and Audio Clip mixers with automation, submixes,
+  sends, inserts and a Mix track, plus Essential Sound, loudness matching,
+  voice-over recording and meters with solo.
+- **Export:** H.264, H.265, AV1, VP9, ProRes (including 4444 with alpha),
+  DNxHR, image sequences and audio formats, on hardware encoders where the
+  GPU has them, with captions, markers and metadata. SRT streaming and
+  screen recording are built in.
+- **Interface:** Premiere's workspaces and dockable, floating panels;
+  remappable shortcuts with Premiere Pro, Avid Media Composer, Final Cut Pro 7
+  and DaVinci Resolve layouts; monitor overlays, guides, rulers and the
+  button editor. Translated into German, Spanish, French, Japanese and Nepali.
 
-## How it's fast
+## Performance
 
-- **GPU decode**: NVDEC through CUDA on NVIDIA, VAAPI elsewhere on Linux,
-  VideoToolbox on macOS and D3D11VA on Windows, with a
-  fallback to multithreaded software decoding per file the moment the
-  hardware refuses a stream. VAAPI is skipped on NVIDIA, where its driver can
-  hang instead of failing.
-- **GPU compositing**: the monitors draw every layer through the Qt Quick
-  scene graph (Vulkan or OpenGL), so scale, rotation, opacity and dissolves
-  cost the GPU, not the CPU, and so do Lumetri (one 3D LUT), the effect
-  passes, masks and blend modes. Frames go up as YUV (10-bit and HDR as
-  16-bit textures) and convert in shaders, decoded only as large as the
-  monitor shows them.
-- **Prefetch**: a render thread keeps six frames ahead while playing, and
-  scrubbing always renders the latest request and drops the rest.
-- **Audio** is mixed a quarter second ahead on its own thread, so a slow
-  decode plays silence for a moment rather than stalling the UI.
+A1Edit is built to stay smooth on long, heavy sequences and on older
+machines with few cores.
 
-Export renders with the same QRhi renderer as the monitors, offscreen
-(Vulkan, Metal, D3D11, or OpenGL through EGL when headless), so what plays is
-what renders, and pipes frames to `ffmpeg` for encoding. Without a GPU, the
-software renderer runs the same math, spread across the CPU cores.
+- **GPU decoding:** NVDEC on NVIDIA, VAAPI elsewhere on Linux, VideoToolbox
+  on macOS and D3D11VA on Windows. If the hardware refuses a stream, that
+  file falls back to multithreaded software decoding.
+- **GPU compositing:** the monitors draw every layer through Vulkan, Metal,
+  Direct3D 11 or OpenGL. Scale, rotation, opacity, dissolves, Lumetri, masks
+  and blend modes all run on the GPU. Frames are decoded only as large as
+  the monitor shows them.
+- **Steady playback:** a render thread keeps six frames ahead while playing,
+  and scrubbing always shows the latest frame you asked for. Audio is mixed
+  ahead on its own thread, so a slow decode never stalls the interface.
+- **Large timelines:** on 720 clips over 20 tracks, a scroll step takes
+  2.8 ms and a zoom step 7.5 ms. Clips out of view do no work.
+- **Same output as the preview:** export uses the same renderer as the
+  monitors, offscreen, and pipes frames to `ffmpeg`. Without a GPU, a
+  software renderer does the same math across all CPU cores.
 
-## Keys
+## Keyboard
+
+The defaults match Premiere Pro. Press `?` for every shortcut, or switch to
+the Avid, Final Cut Pro 7 or DaVinci Resolve layout in Keyboard Shortcuts.
 
 | Key | Action |
 | --- | --- |
@@ -116,55 +127,70 @@ software renderer runs the same math, spread across the CPU cores.
 | `Ctrl+Z`, `Ctrl+Shift+Z` | Undo, redo |
 | `Ctrl+I`, `Ctrl+M` | Import, export |
 | `Ctrl+S`, `Ctrl+O`, `Ctrl+N` | Save, open, new |
-| `?` | All shortcuts |
-| `Ctrl+Q` | Quit (asks first with unsaved changes) |
+| `Ctrl+Q` | Quit (asks first if there are unsaved changes) |
 
-`Q` and `W` keep their Premiere meaning, so quitting is `Ctrl+Q` here rather
-than Omarchy's usual `Q`.
+On macOS, use `Cmd` in place of `Ctrl`.
 
-## Command line
+## Command line and AI agents
 
-Every command runs without a display, takes `--json`, and exits 1 with the
-error on stderr when it fails.
+Every command runs without a display, takes `--json`, and exits with code 1
+and an error on stderr when it fails.
 
 ```sh
 a1edit probe clip.mp4
-a1edit new cut.a1edit intro.mp4 main.mp4      # media end to end on V1/A1
+a1edit new cut.a1edit intro.mp4 main.mp4      # put media end to end on V1/A1
 a1edit info cut.a1edit
 a1edit frame cut.a1edit 00:00:01:00 frame.png
 a1edit presets
 a1edit export cut.a1edit cut.mp4 --preset h264_nvenc
-a1edit skill install                        # agent skill for the above
+a1edit run list                               # every editing command
+a1edit mcp cut.a1edit                         # MCP server for AI agents
+a1edit mcp --attach                           # drive the open app instead
+a1edit skill install                          # agent skill for the above
 ```
 
-`A1EDIT_HWACCEL=off` forces software decoding and `=vaapi` forces VAAPI.
+`A1EDIT_HWACCEL=off` forces software decoding, and `A1EDIT_HWACCEL=vaapi`
+forces VAAPI.
 
-## Build
+## Build from source
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for building on every platform. On
-Linux, A1Edit needs `qt6-base`, `qt6-declarative`, `qt6-multimedia`, `qt6-svg`,
-`qt6-wayland` and `ffmpeg`.
+You need Qt 6.9 or newer, FFmpeg 6 or newer with its development files, and
+a C++20 compiler. [CONTRIBUTING.md](CONTRIBUTING.md) covers every platform.
 
 ```sh
+# Any platform, with CMake
+cmake -S . -B build-cmake -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-cmake
+
+# Linux shortcuts
 bin/build        # build/a1edit
-bin/test         # about 180 unit tests: edits, decoders, both renderers, export, audio
-bin/uitest-fast  # 139 scripted UI tests, in parallel under Xvfb
-bin/install      # makepkg -fsi, adds it to the app launcher
+bin/test         # about 600 unit tests: edits, decoders, both renderers, export, audio
+bin/uitest-fast  # over 450 scripted UI tests, in parallel under Xvfb
+bin/install      # Arch: makepkg -fsi, adds it to the app launcher
 ```
 
 ## Not built yet
 
-What's left is mostly what needs other hardware, platforms or services:
-5.1 and multichannel mixing (the mixer is stereo), free-floating panels, and Adobe-only formats and
-cloud features (Team Projects, Frame.io, .mogrt). `docs/todo.md` has the full
-list, with notes on the partly working items.
+What's left mostly needs other hardware, platforms or Adobe services:
+
+- 5.1 and multichannel mixing (the mixer is stereo)
+- Several projects open at once
+- Wide-gamut working color spaces and HDR monitors
+- VST3 audio plug-ins
+- A native Windows on ARM build
+- Adobe-only formats and cloud features (Team Projects, Frame.io, .mogrt,
+  live After Effects compositions)
+
+[`TODO.md`](TODO.md) and [`docs/premiere-gaps.md`](docs/premiere-gaps.md)
+have the full list.
 
 ## Contributing
 
-Bug reports, fixes and translations are welcome: see
+Bug reports, fixes and translations are welcome. See
 [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
 Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). See also the website's [privacy policy](https://a1edit.app/privacy)
+and [terms](https://a1edit.app/terms).
