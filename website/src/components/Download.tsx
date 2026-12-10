@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { parseAsStringLiteral, useQueryState } from "nuqs";
 import { BUILDS, PLATFORMS, PLATFORM_NAME, RELEASES_URL, assetFor, type Platform, type Release } from "~/lib/release";
-import { Slate } from "./Slate";
+import { Label } from "./Label";
 
 const NOTES: Record<Platform, React.ReactNode> = {
   linux: (
@@ -45,11 +45,11 @@ export function Download({ release, detected }: { release: Release | null; detec
 
   return (
     <section id="download" className="scene" aria-labelledby="dl-title">
-      <div className="mx-auto max-w-[1240px] grid gap-14 lg:grid-cols-[1fr_1.2fr]">
+      <div className="mx-auto max-w-[1080px] grid gap-14 lg:grid-cols-[1fr_1.2fr]">
         <div>
-          <Slate sc={3} label="Download" />
+          <Label>SC 03 · Download</Label>
           <h2 id="dl-title" className="big mt-6">
-            Take the <span className="serif">current cut.</span>
+            Take the <span className="soft">current cut.</span>
           </h2>
           <p className="lede mt-8">
             Free and MIT licensed, no account.{" "}
