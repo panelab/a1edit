@@ -10,7 +10,12 @@
 # otherwise point FFMPEG_ROOT at a folder with include/ and lib/ (the
 # shared builds from BtbN or gyan.dev on Windows).
 cmake_minimum_required(VERSION 3.21)
-project(a1edit VERSION 0.2.0 LANGUAGES CXX)
+# The version lives in VERSION (Semantic Versioning, such as 0.0.1-beta);
+# CMake's project version takes only its numbers.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" A1EDIT_VERSION LIMIT_COUNT 1)
+string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" A1EDIT_VERSION_NUMBER "${A1EDIT_VERSION}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+project(a1edit VERSION ${A1EDIT_VERSION_NUMBER} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -185,6 +190,7 @@ endfunction()
 # ---- The app ---------------------------------------------------------------------
 qt_add_executable(a1edit WIN32 MACOSX_BUNDLE "${SRC}/main.cpp")
 target_link_libraries(a1edit PRIVATE a1edit_core)
+target_compile_definitions(a1edit PRIVATE A1EDIT_VERSION="${A1EDIT_VERSION}")
 a1edit_add_resources(a1edit)
 set_target_properties(a1edit PROPERTIES
     OUTPUT_NAME a1edit

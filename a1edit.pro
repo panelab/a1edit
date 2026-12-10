@@ -10,6 +10,9 @@ qtHaveModule(quick-private) {
 CONFIG += c++20 release link_pkgconfig
 PKGCONFIG += libavformat libavcodec libavutil libswscale libswresample
 TARGET = a1edit
+# The version, from VERSION (Semantic Versioning, such as 0.0.1-beta).
+A1EDIT_VERSION = $$cat($$PWD/VERSION)
+DEFINES += A1EDIT_VERSION=\\\"$$A1EDIT_VERSION\\\"
 TEMPLATE = app
 
 include(src/sources.pri)
