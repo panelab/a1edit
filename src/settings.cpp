@@ -524,6 +524,8 @@ static QVariantMap buildDefaults(const QString &cache)
         {"transcribeLanguage", "en"},
         {"transcribeCommand", ""},            // a whisper CLI, found on PATH when empty
         {"transcribeModel", ""},
+        // AI Models: on the NVIDIA GPU when its pack is installed.
+        {"aiUseGpu", true},
         // Text panel: pauses this long or longer show as […].
         {"transcriptPauseSeconds", 1.0},              // whisper.cpp model file (or Whisper model name); found when empty
         // Text panel > Find Silences: quieter than this for at least this long.

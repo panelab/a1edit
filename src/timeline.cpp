@@ -10228,21 +10228,21 @@ bool Timeline::trackShape(int id, int index, int mask, qint64 frame, const QVect
             const MaskFrame m = maskFrameOf(op, startTime, startGeometry.size, mask);
             startMask = rasterMask(m, startGeometry, maskSize);
         }
-        // A frame's picture and embedding don't depend on the frame before
-        // it: the next one's are made on a thread of their own while this
-        // one's mask is cut (the embedding is most of a frame's time).
+        // A frame's picture doesn't depend on the frame before it: the next
+        // one's is decoded on a thread of its own while this one is
+        // embedded and its mask cut. The embedding stays on this thread:
+        // one encoder run at a time (on the GPU two would share its memory
+        // and time), always from the same thread (a CUDA session sets up
+        // per thread). On the GPU the decode is the longer part (about
+        // 110 ms against 60 for the embedding of a 1080p frame).
         struct Prepared {
             bool ok = false;
             QImage image;
             Timeline::ObjectGeometry geometry;
-            std::shared_ptr<const aiseg::Embedding> embedding;
-            QString problem;
         };
         auto prepare = [picture](qint64 f) {
             Prepared p;
             p.ok = picture(f, &p.image, &p.geometry);
-            if (p.ok)
-                p.embedding = aiseg::embed(p.image, &p.problem);
             return p;
         };
         // What's found goes on the clip about twice a second, so the mask
@@ -10276,16 +10276,15 @@ bool Timeline::trackShape(int id, int index, int mask, qint64 frame, const QVect
                     ahead = std::async(std::launch::async, prepare, frames[i + 1]);
                 if (!current.ok)
                     break;
-                if (!current.embedding) {
-                    problem = current.problem;
+                const std::shared_ptr<const aiseg::Embedding> embedding = aiseg::embed(current.image, &problem);
+                if (!embedding)
                     break;
-                }
                 QPointF middle;
                 QRectF box;
                 if (!aiseg::maskPrompt(previous, &middle, &box))
                     break;
                 const QSize maskSize = current.image.size().scaled(kMaskSide, kMaskSide, Qt::KeepAspectRatio);
-                const aiseg::Selection got = aiseg::select(*current.embedding, aiseg::Prompt{{aiseg::Point{middle, true}}, box, lowRes}, maskSize, &problem);
+                const aiseg::Selection got = aiseg::select(*embedding, aiseg::Prompt{{aiseg::Point{middle, true}}, box, lowRes}, maskSize, &problem);
                 const objectmask::Selection piece = got.mask.isNull() ? objectmask::Selection{} : objectmask::fromMask(got.mask, middle);
                 // Gone, or suddenly something else (a fifth or five times
                 // the size): the object was lost here.
