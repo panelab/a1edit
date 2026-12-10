@@ -1158,6 +1158,10 @@ public:
     Q_INVOKABLE int addGraphic(const QJsonArray &layers, qint64 frame, qint64 frames, const QString &name, const QVariantMap &item = {});
     Q_INVOKABLE bool addLayer(int id, const QString &type);
     Q_INVOKABLE qint64 nextKey(int id, qint64 frame, bool forward) const;
+    // Lumetri's Look preview: the image://lookpreview id for the source
+    // frame clip `id` shows at `frame` (held at its ends) through `look`,
+    // "" for clips without media (titles, adjustment layers).
+    Q_INVOKABLE QString lookPreviewId(int id, qint64 frame, const QString &look) const;
     // `fromFrame`/`toFrame` are sequence frames (keys sit on source time).
     Q_INVOKABLE bool moveKey(int id, int index, const QString &key, double fromFrame, double toFrame, double value);
     // Shifts every listed keyframe ({clipId, index, key, frame}) by delta
@@ -1345,7 +1349,9 @@ public:
     BandTarget bandTarget(const Clip &clip) const;
     // Show Clip Keyframes on one clip, as Premiere's fx badge menu: the
     // band shows effect `index`'s parameter `key` (empty: back to the
-    // track's choice, Opacity, Volume or Time Remapping).
+    // track's choice, Opacity, Volume or Time Remapping). Index
+    // BandTimeRemap with key "speed" shows Time Remapping's speed.
+    static constexpr int BandTimeRemap = -2;
     Q_INVOKABLE bool setClipBand(int id, int index, const QString &key);
     // Every keyframable number on the clip, by effect, for that menu:
     // [{index, name, params: [{key, label}]}], and the one shown.

@@ -248,8 +248,9 @@ Item {
     readonly property bool audioUnits: prefs["monitorAudioUnits_" + role] === true
     // A new title at monitor point (x, y), straight into typing; with
     // `boxWidth` (monitor pixels) a paragraph text box that wide, its lines
-    // wrapping and set flush left, as Premiere's dragged Type tool makes.
-    function placeTitle(x, y, boxWidth) {
+    // wrapping and set flush left, as Premiere's dragged Type tool makes;
+    // with `boxHeight` too, lines past the box stay hidden.
+    function placeTitle(x, y, boxWidth, boxHeight) {
         const r = view.frameRect
         const sx = r.width / timeline.frameWidth, s = r.height / timeline.frameHeight
         const id = timeline.addTitle(program.position, qsTr("Title"), Ui.stillFrames())
@@ -260,6 +261,8 @@ Item {
             const text = timeline.clip(id).effects.findIndex(e => e.type === "text")
             if (boxWidth > 0 && text >= 0) {
                 timeline.setParam(id, text, "boxWidth", Math.round(boxWidth / sx), program.position)
+                if (boxHeight > 0)
+                    timeline.setParam(id, text, "boxHeight", Math.round(boxHeight / s), program.position)
                 timeline.setString(id, text, "align", "Left")
             }
             timeline.selectIds([id])
@@ -276,6 +279,17 @@ Item {
         // The Source plays at its media's rate: through seconds to the sequence's.
         const rate = monitor.player.fps > 0 ? timeline.fps / monitor.player.fps : 1
         return timeline.audioTimecode(frame * rate)
+    }
+    // A time typed in audio units (seconds then samples, or ms) as this
+    // monitor's frame; -1 when audio units are off or it isn't one.
+    function audioFrames(input) {
+        const parts = input.trim().split(/[:;.]/)
+        if (!audioUnits || parts.length !== 4 || parts.some(p => !/^\d+$/.test(p)))
+            return -1
+        const unit = timeline.audioDisplayFormat === "ms" ? 1000 : ((timeline.sequenceSettings || {}).audioRate || 48000)
+        const seconds = +parts[0] * 3600 + +parts[1] * 60 + +parts[2] + +parts[3] / unit
+        const fps = monitor.isSource ? (monitor.player.fps || 30) : timeline.fps
+        return Math.round(seconds * fps)
     }
     readonly property real markIn: isSource ? session.sourceIn : timeline.inPoint
     readonly property real markOut: isSource ? session.sourceOut : timeline.outPoint
@@ -875,7 +889,7 @@ Item {
                     shapeDraw = Qt.rect(-1, -1, 0, 0)
                     if (Ui.tool === "type") {
                         if (r.width > 8)
-                            monitor.placeTitle(r.x + r.width / 2, r.y + r.height / 2, r.width)
+                            monitor.placeTitle(r.x + r.width / 2, r.y + r.height / 2, r.width, r.height > 8 ? r.height : 0)
                         else
                             monitor.placeTitle(r.x, r.y, 0)
                         return
@@ -1551,6 +1565,10 @@ Item {
                     Ui.tool = "select"
                 }
                 function finish() {
+                    // Hidden, the editor would keep the keyboard and swallow
+                    // the tool keys (T, V...).
+                    if (editor.activeFocus)
+                        editor.focus = false
                     clipId = 0
                     textLayer = null
                     if (emojiLoader.item)
@@ -1661,7 +1679,8 @@ Item {
                                    : textBox.l.weight === "Medium" ? Font.Medium : Font.Normal
                         font.italic: textBox.l.italic === true
                         horizontalAlignment: textBox.l.align === "Left" ? TextEdit.AlignLeft : textBox.l.align === "Right" ? TextEdit.AlignRight : TextEdit.AlignHCenter
-                        wrapMode: TextEdit.NoWrap
+                        // Paragraph text wraps in its box as the renderer does.
+                        wrapMode: textBox.l.paragraph ? TextEdit.WrapAtWordBoundaryOrAnywhere : TextEdit.NoWrap
                         selectByMouse: true
                         cursorDelegate: Rectangle {
                             width: 2
@@ -3729,6 +3748,9 @@ Item {
                 renderType: Text.NativeRendering
                 // The source counts from its own start timecode at its own rate.
                 parse: (input) => {
+                    const audio = monitor.audioFrames(input)
+                    if (audio >= 0)
+                        return audio
                     if (!monitor.isSource)
                         return timeline.parseTimecode(input, monitor.player.position)
                     const frames = (t) => {
@@ -3868,6 +3890,7 @@ Item {
     // checks on prefs and the player, for both monitors at launch).
     Loader {
         id: monitorMenuLoader
+        objectName: "monitorMenuLoader"
         active: false
         sourceComponent: Component {
             Item {
@@ -3986,6 +4009,19 @@ Item {
                 title: qsTr("Closed Captions Display")
                 Component.onCompleted: if (monitor.isSource) Qt.callLater(() => monitorMenu.removeMenu(captionsDisplayMenu))
                 PMenuItem { objectName: "captionsDisplayEnable"; text: qsTr("Enable"); checkable: true; checked: timeline.showCaptions; onTriggered: timeline.showCaptions = checked }
+                // Which caption track the picture shows.
+                PMenuSeparator { visible: timeline.captionTracks.length > 0 }
+                Repeater {
+                    model: timeline.captionTracks
+                    PMenuItem {
+                        required property var modelData
+                        objectName: "captionsDisplayTrack"
+                        text: modelData.name
+                        checkable: true
+                        checked: modelData.index === timeline.activeCaptionTrack
+                        onTriggered: timeline.setActiveCaptionTrack(modelData.index)
+                    }
+                }
             }
             PMenuItem { objectName: "rulerNumbers"; text: qsTr("Time Ruler Numbers"); checkable: true; checked: prefs["monitorRulerNumbers_" + monitor.role] === true; onTriggered: prefs.set("monitorRulerNumbers_" + monitor.role, checked) }
             PMenuItem { objectName: "showTransport"; text: qsTr("Show Transport Controls"); checkable: true; checked: transportRow.visible; onTriggered: prefs.set("monitorTransport_" + monitor.role, checked) }

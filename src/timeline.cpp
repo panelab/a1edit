@@ -9117,6 +9117,16 @@ bool Timeline::setMaskHandle(int id, qint64 frame, int point, int side, double u
     const QPointF handle = QPointF(at.x() / m.box.width(), at.y() / m.box.height()) - pts[i];
     QPointF &own = handles[2 * i + side];
     QPointF &other = handles[2 * i + (1 - side)];
+    if (mode == 0) {
+        // A point broken with Alt stays broken, as in Premiere: its handles
+        // aren't in line (on screen), so each one moves alone from then on.
+        const QSizeF box = m.box.size();
+        const QPointF a(own.x() * box.width(), own.y() * box.height());
+        const QPointF b(other.x() * box.width(), other.y() * box.height());
+        const double la = std::hypot(a.x(), a.y()), lb = std::hypot(b.x(), b.y());
+        if (la > 1e-6 && lb > 1e-6 && (a.x() * b.x() + a.y() * b.y()) / (la * lb) > -0.999)
+            mode = 1;
+    }
     own = handle;
     if (mode == 2) {
         // Pulled out of the point: both sides alike, as the Pen's drag.
@@ -10623,6 +10633,19 @@ bool Timeline::resetEffect(int id, int index)
     });
 }
 
+QString Timeline::lookPreviewId(int id, qint64 frame, const QString &look) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || clip->path.isEmpty() || look.isEmpty())
+        return {};
+    const double at = std::clamp(double(frame), double(clip->start), double(qMax(clip->start, clip->end() - 1)));
+    const double fps = m_state.fps() > 0 ? m_state.fps() : 30;
+    const qint64 us = qint64(std::llround(qMax(0.0, clip->sourceAt(at)) / fps * 1e6));
+    // Paths in hex: no URL decoding can split them.
+    return QString::number(us) + u'/' + QString::fromLatin1(clip->path.toUtf8().toHex()) + u'/'
+           + QString::fromLatin1(look.toUtf8().toHex());
+}
+
 qint64 Timeline::nextKey(int id, qint64 frame, bool forward) const
 {
     const Clip *clip = m_state.find(id);
@@ -10681,6 +10704,7 @@ QVariantList Timeline::graphicLayers(int id, qint64 frame) const
                                 {"weight", e.strings.value("weight", "Bold").toString()},
                                 {"italic", e.strings.value("style").toString() == "Italic"},
                                 {"align", e.strings.value("align", "Center").toString()},
+                                {"paragraph", e.type == QLatin1String("text") && e.param("boxWidth", time) > 0},
                                 {"color", e.strings.value("color", "#ffffff").toString()}});
     }
     return list;
@@ -10822,6 +10846,9 @@ Timeline::BandTarget Timeline::bandTarget(const Clip &clip) const
     const QVariantMap picked = pickedIt != clip.item.constEnd() ? pickedIt->toMap() : QVariantMap();
     int index = picked.value("index", -1).toInt();
     QString key = picked.value("key").toString();
+    // Time Remapping, picked on the clip (it isn't one of its effects).
+    if (index == BandTimeRemap && clip.video)
+        return {"timeRemap", "speed", "speed"};
     const QString &trackMode = m_state.validTrack(clip.track) ? m_state.tracks.at(clip.track).keyframes : QString();
     if (!(index >= 0 && index < clip.effects.size() && clip.effects[index].params.contains(key))
         && trackMode.startsWith(QLatin1String("fx:"))) {
@@ -10951,7 +10978,8 @@ bool Timeline::setClipBand(int id, int index, const QString &key)
     const Clip *clip = m_state.find(id);
     if (!clip)
         return false;
-    if (!key.isEmpty() && (index < 0 || index >= clip->effects.size() || !clip->effects[index].params.contains(key)))
+    const bool remap = index == BandTimeRemap && key == QLatin1String("speed") && clip->video && clip->kind == QLatin1String("media");
+    if (!key.isEmpty() && !remap && (index < 0 || index >= clip->effects.size() || !clip->effects[index].params.contains(key)))
         return false;
     return edit(tr("Show Clip Keyframes"), [&](TimelineState &state) {
         Clip *c = state.find(id);
@@ -11032,6 +11060,10 @@ QVariantList Timeline::bandChoices(int id) const
         if (!params.isEmpty())
             out.append(QVariantMap{{"index", i}, {"name", def->name}, {"type", effect.type}, {"params", params}});
     }
+    // Time Remapping's speed, as the track header offers it.
+    if (clip->video && clip->kind == QLatin1String("media"))
+        out.append(QVariantMap{{"index", BandTimeRemap}, {"name", tr("Time Remapping")}, {"type", "timeRemap"},
+                               {"params", QVariantList{QVariantMap{{"key", "speed"}, {"label", tr("Speed")}, {"shown", shown.kind == QLatin1String("speed")}}}}});
     return out;
 }
 

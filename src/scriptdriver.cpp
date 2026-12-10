@@ -175,8 +175,11 @@ void ScriptDriver::next()
             m_window->grabWindow().save(held);
         }
         mouse(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton, mods);
-    } else if (step.contains("key")) {
-        const QKeySequence sequence(step.value("key").toString());
+    } else if (step.contains("key") || step.contains("keyDown") || step.contains("keyUp")) {
+        // "keyDown" presses and holds, "keyUp" lets go, so a check can run
+        // while a key is held; "key" does both.
+        const bool down = !step.contains("keyUp"), up = !step.contains("keyDown");
+        const QKeySequence sequence(step.value(step.contains("key") ? "key" : down ? "keyDown" : "keyUp").toString());
         if (!sequence.isEmpty()) {
             // Through the window system interface, as a keyboard would, so
             // shortcuts are matched exactly as for real key presses.
@@ -196,11 +199,13 @@ void ScriptDriver::next()
             // Shortcuts first, as the platform does: on macOS Qt leaves the
             // shortcut map to the Cocoa plugin, so a bare key event (as here,
             // offscreen) never reached a Shortcut at all.
-            const bool taken = QWindowSystemInterface::handleShortcutEvent(keyWindow(), 0, combo.key(), combo.keyboardModifiers(),
-                                                                           0, 0, 0, text, false, 1);
-            if (!taken)
-                QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(
-                    keyWindow(), QEvent::KeyPress, combo.key(), combo.keyboardModifiers(), text);
+            if (down) {
+                const bool taken = QWindowSystemInterface::handleShortcutEvent(keyWindow(), 0, combo.key(), combo.keyboardModifiers(),
+                                                                               0, 0, 0, text, false, 1);
+                if (!taken)
+                    QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(
+                        keyWindow(), QEvent::KeyPress, combo.key(), combo.keyboardModifiers(), text);
+            }
             // {"key": "C", "hold": 400}: the key stays down that long, as a
             // held key (Premiere's momentary tools), then comes up.
             const int hold = step.value("hold").toInt();
@@ -211,7 +216,7 @@ void ScriptDriver::next()
                     QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(keyWindow(), QEvent::KeyRelease, key, mods, text);
                 });
                 delay = hold + 60;
-            } else {
+            } else if (up) {
                 QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(
                     keyWindow(), QEvent::KeyRelease, combo.key(), combo.keyboardModifiers(), text);
             }

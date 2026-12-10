@@ -1,0 +1,23 @@
+[
+ { "eval": "Ui.showPanel('lumetri'); program.seek(20); const find = (n) => { let hit = null; (function f(o) { if (!o || hit) return; if (o.objectName === n) { hit = o; return } for (const c of Array.from(o.children || [])) f(c) })(lumetriPanel); return hit }; Ui.transitionClipboard = { find: find }; true" },
+ { "wait": 800 },
+ { "eval": "const C = Ui.transitionClipboard; C.p = C.find('lumetriLookPreview'); C.img = C.find('lumetriLookImage'); C.name = C.find('lumetriLookName'); [C.p.visible, C.p.at, C.img.status, C.img.source, C.p.looks.length].join(' ')" },
+ { "check": "(() => { const C = Ui.transitionClipboard; return C.p.visible && C.p.at === 0 && lumetriPanel.text('look', '') === '' })()", "note": "the Look preview shows the first look while the clip has none" },
+ { "wait": 1200 },
+ { "check": "(() => { const C = Ui.transitionClipboard; return C.img.status === Image.Ready && C.img.implicitWidth > 100 && String(C.img.source).startsWith('image://lookpreview/') })()", "note": "the clip's frame through that look, made in the background" },
+ { "eval": "const C = Ui.transitionClipboard; C.first = C.p.shownPath; C.firstName = C.name.text; C.find('lumetriLookPreviewNext').clicked(); true" },
+ { "wait": 1200 },
+ { "check": "(() => { const C = Ui.transitionClipboard; return C.p.at === 1 && C.p.shownPath !== C.first && C.name.text !== C.firstName && lumetriPanel.text('look', '') === '' && C.img.status === Image.Ready })()", "note": "the right arrow previews the next look without applying it" },
+ { "eval": "const C = Ui.transitionClipboard; C.find('lumetriLookPreviewPrev').clicked(); C.find('lumetriLookPreviewPrev').clicked(); true" },
+ { "check": "Ui.transitionClipboard.p.at === Ui.transitionClipboard.p.looks.length - 1", "note": "the left arrow steps back, wrapping to the last" },
+ { "eval": "const C = Ui.transitionClipboard; let f = C.p.parent; while (f && f.contentY === undefined) f = f.parent; f.contentY = Math.max(0, C.p.mapToItem(f.contentItem, 0, 0).y - 20); true" },
+ { "wait": 100 },
+ { "eval": "const C = Ui.transitionClipboard; const pt = C.p.mapToItem(null, C.p.width / 2, C.p.height / 3); C.at = [pt.x, pt.y]; true" },
+ { "click": "Ui.transitionClipboard.at" },
+ { "wait": 300 },
+ { "check": "(() => { const C = Ui.transitionClipboard; return lumetriPanel.text('look', '') === C.p.shownPath && C.name.text.endsWith('✓') })()", "note": "a click on the preview applies that look" },
+ { "eval": "Ui.showPanel('effectControls'); true" },
+ { "wait": 300 },
+ { "check": "!Ui.transitionClipboard.p.visible || String(Ui.transitionClipboard.img.source) === ''", "note": "hidden, the preview asks for nothing" },
+ { "quit": 0 }
+]

@@ -956,6 +956,7 @@ int main(int argc, char *argv[])
             engine.collectGarbage();
     });
     engine.addImageProvider("thumb", new ThumbnailProvider);
+    engine.addImageProvider("lookpreview", new LookPreviewProvider);
     engine.addImageProvider("icon", new IconProvider);
     engine.addImageProvider("seqthumb", new SequenceThumbProvider);
     engine.addImageProvider("srcfx", new SourceFxThumbProvider);
