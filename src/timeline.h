@@ -1629,6 +1629,11 @@ private:
     // trackMask()'s AI Shape method (masktrack::kShape): MobileSAM finds
     // the object again on each frame, prompted by the last frame's mask.
     bool trackShape(int id, int index, int mask, qint64 frame, const QVector<qint64> &back, const QVector<qint64> &forward);
+    // AI Shape tracking's results: (key time, objectMaskValues) per frame.
+    using TrackedShapes = QVector<QPair<double, QVariantMap>>;
+    bool applyTrackedShapes(int id, int index, int mask, double startTime, const TrackedShapes &found, int sequence,
+                            const QString &effectType, const QString &mergeKey);
+    int m_trackSerial = 0;
     const Clip *holdTarget(qint64 frame) const;
     // The Object Mask's outline of what is under (fx, fy) in clip `id` at
     // `frame`, as mask values ({maskShape, maskX, ..., maskPoints}); empty
