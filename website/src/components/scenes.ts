@@ -1,0 +1,16 @@
+export const SCENES = [
+  { id: "top", label: "Open" },
+  { id: "assemble", label: "Assemble" },
+  { id: "try", label: "Try a cut" },
+  { id: "edit", label: "Edit" },
+  { id: "color", label: "Color" },
+  { id: "mask", label: "Mask" },
+  { id: "audio", label: "Audio" },
+  { id: "graphics", label: "Titles" },
+  { id: "speed", label: "Speed" },
+  { id: "keys", label: "Keys" },
+  { id: "cli", label: "CLI" },
+  { id: "download", label: "Download" },
+  { id: "faq", label: "Notes" },
+  { id: "end", label: "Credits" },
+] as const;
