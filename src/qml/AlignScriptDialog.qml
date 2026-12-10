@@ -57,7 +57,7 @@ PDialog {
                 wrapMode: TextArea.Wrap
                 placeholderText: qsTr("The script, as written")
                 placeholderTextColor: Style.textFaint
-                background: Rectangle { color: Style.field; border.color: scriptField.activeFocus ? Style.accent : Style.fieldBorder; radius: Style.radius }
+                background: Rectangle { color: Style.field; border.color: scriptField.activeFocus ? Style.focus : Style.fieldBorder; radius: Style.radius }
             }
         }
         PCheckBox { id: replaceBox; checked: true; text: qsTr("Replace the captions already there") }

@@ -100,7 +100,7 @@ PDialog {
             Layout.preferredHeight: 84
             color: Style.field
             radius: Style.radius
-            border.color: commentField.activeFocus ? Style.accent : Style.fieldBorder
+            border.color: commentField.activeFocus ? Style.focus : Style.fieldBorder
             ScrollView {
                 WheelScroller {}
                 anchors.fill: parent

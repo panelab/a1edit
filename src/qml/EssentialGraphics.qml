@@ -388,7 +388,7 @@ Item {
                     anchors.margins: 4
                     radius: Style.radius
                     color: mouse.containsMouse ? Style.hover : Style.panelAlt
-                    border.color: templateGrid.currentIndex === index && templateGrid.activeFocus ? Style.accent : Style.border
+                    border.color: templateGrid.currentIndex === index && templateGrid.activeFocus ? Style.focus : Style.border
                     Column {
                         anchors.fill: parent
                         anchors.margins: 8

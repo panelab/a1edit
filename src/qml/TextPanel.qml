@@ -1154,7 +1154,7 @@ Item {
                     font.pixelSize: Style.body
                     background: Rectangle {
                         color: field.activeFocus ? Style.field : "transparent"
-                        border.color: field.activeFocus ? Style.accent : "transparent"
+                        border.color: field.activeFocus ? Style.focus : "transparent"
                         radius: Style.radius
                     }
                     Component.onCompleted: if (panel.editing === row.modelData.id) { forceActiveFocus(); selectAll() }
@@ -1283,7 +1283,7 @@ Item {
                     font.pixelSize: Style.body
                     background: Rectangle {
                         color: gfield.activeFocus ? Style.field : "transparent"
-                        border.color: gfield.activeFocus ? Style.accent : "transparent"
+                        border.color: gfield.activeFocus ? Style.focus : "transparent"
                         radius: Style.radius
                     }
                     onActiveFocusChanged: {

@@ -167,7 +167,7 @@ Rectangle {
                 radius: 3
                 opacity: active ? 1 : 0.4
                 color: on ? Style.gray(0.3) : buttonMouse.containsMouse && active ? Style.gray(0.2) : "transparent"
-                border.color: activeFocus ? Style.accent : Style.gray(0.32)
+                border.color: activeFocus ? Style.focus : Style.gray(0.32)
                 Text { id: text; anchors.centerIn: parent; text: button.label; color: button.on ? Style.strong : Style.text; font.pixelSize: Style.small }
                 MouseArea { id: buttonMouse; anchors.fill: parent; hoverEnabled: true; enabled: button.active; onClicked: button.clicked() }
                 // Keyboard and screen readers too.

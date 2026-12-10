@@ -9946,8 +9946,10 @@ private slots:
             item.paint(&painter);
         }
         QVERIFY2(item.clippedColumns() >= 95 && item.clippedColumns() <= 101, qPrintable(QString::number(item.clippedColumns())));
-        QCOMPARE(image.pixelColor(150, 39), QColor("#ff4040"));
-        QVERIFY(image.pixelColor(50, 39) != QColor("#ff4040"));
+        // Only the tip that reached full scale turns red, not the column.
+        QCOMPARE(image.pixelColor(150, 1), QColor("#ff4040"));
+        QVERIFY(image.pixelColor(150, 30) != QColor("#ff4040"));
+        QVERIFY(image.pixelColor(50, 1) != QColor("#ff4040"));
         // Turned off, nothing is red; turned down, nothing clips.
         item.setProperty("showClipping", false);
         {
@@ -24681,7 +24683,7 @@ private slots:
         keymap.addKey("tool.razor", "Ctrl+Z"); // takes it from Undo
         QCOMPARE(keymap.currentPreset(), QString());
         QVERIFY(keymap.savePreset("Mine"));
-        QCOMPARE(keymap.presets(), QStringList({Keymap::defaultPresetName(), "Avid Media Composer", "Final Cut Pro 7", "Mine"}));
+        QCOMPARE(keymap.presets(), QStringList({Keymap::defaultPresetName(), "Avid Media Composer", "DaVinci Resolve", "Final Cut Pro 7", "Mine"}));
         // The built-in layouts: Final Cut Pro 7's B is the Blade (Razor),
         // and they can't be overwritten or deleted.
         QVERIFY(keymap.loadPreset("Final Cut Pro 7"));
@@ -30412,12 +30414,12 @@ private slots:
             QCOMPARE(item.cursor().shape(), Qt::BitmapCursor);
             const QPixmap pixmap = item.cursor().pixmap();
             QVERIFY(!pixmap.isNull());
-            // HiDPI: drawn at the screen's ratio, 24 logical pixels across.
-            QCOMPARE(pixmap.deviceIndependentSize().toSize(), QSize(24, 24));
+            // HiDPI: drawn at the screen's ratio, 32 logical pixels across.
+            QCOMPARE(pixmap.deviceIndependentSize().toSize(), QSize(32, 32));
             // Trim and ripple point with their bracket's bar (a tail edge's
             // sits right of centre, the arrow pointing left into the clip, as
             // in Premiere); the others with their middle.
-            QCOMPARE(item.cursor().hotSpot(), kind == "trim" || kind == "ripple" ? QPoint(16, 12) : QPoint(12, 12));
+            QCOMPARE(item.cursor().hotSpot(), kind == "trim" || kind == "ripple" ? QPoint(20, 16) : QPoint(16, 16));
             drawn.insert(kind, pixmap.toImage());
         }
         for (const QString kind : {"slip", "slide"})
