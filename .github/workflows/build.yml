@@ -195,9 +195,13 @@ jobs:
             dist/*.dmg
           if-no-files-found: error
 
+  # Publishes whatever platforms built, so one platform stuck without a
+  # runner (GitHub's Apple Silicon Macs often are) doesn't hold the rest
+  # back. Re-running that platform's job later adds its packages to the
+  # release and refreshes SHA256SUMS.txt.
   release:
     name: Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -221,8 +225,6 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Checksums
-        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
 
       # The notes are this version's section of CHANGELOG.md, followed by
       # the pull requests GitHub lists. Alpha and nightly builds are marked
@@ -240,5 +242,14 @@ jobs:
           cat notes.md
           channel=--latest
           case "$VERSION" in *-alpha* | *-nightly* | *-dev*) channel=--prerelease ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-            --title "A1Edit v$VERSION" --notes-file notes.md --generate-notes "$channel"
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # A re-run: keep what's published, add or replace this run's files.
+            gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist --skip-existing
+            rm -f dist/SHA256SUMS.txt
+            (cd dist && sha256sum * > ../SHA256SUMS.txt) && mv SHA256SUMS.txt dist/ && cat dist/SHA256SUMS.txt
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            (cd dist && sha256sum * > ../SHA256SUMS.txt) && mv SHA256SUMS.txt dist/ && cat dist/SHA256SUMS.txt
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+              --title "A1Edit v$VERSION" --notes-file notes.md --generate-notes "$channel"
+          fi
