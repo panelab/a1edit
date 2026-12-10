@@ -5,9 +5,9 @@ import type { ReactNode } from "react";
 import appCss from "~/styles/app.css?url";
 import { NotFound } from "~/components/NotFound";
 
-const TITLE = "A1Edit: a video editor, cut from scratch";
+const TITLE = "A1Edit: edit freely";
 const DESCRIPTION =
-  "A free, MIT-licensed non-linear video editor built in C++ and Qt Quick. GPU decode and compositing, color, audio mixing, titles and a headless CLI. Windows, macOS and Linux.";
+  "A1Edit is an open-source non-linear video editor, built from scratch in C++ and Qt for Linux, Windows and macOS. MIT licensed, no account, no subscription.";
 const URL = "https://a1edit.app/";
 
 const jsonLd = {
@@ -45,7 +45,7 @@ export const Route = createRootRoute({
       { property: "og:image", content: "https://a1edit.app/og.jpg" },
       { property: "og:image:width", content: "1200" },
       { property: "og:image:height", content: "630" },
-      { property: "og:image:alt", content: "The A1Edit Edit workspace with a runner on the Program monitor and a busy timeline." },
+      { property: "og:image:alt", content: "Edit freely. Large type over a timeline of clips and waveforms with a glowing playhead and red in and out marks." },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:title", content: TITLE },
       { name: "twitter:description", content: DESCRIPTION },
@@ -68,9 +68,6 @@ function RootDocument({ children }: { children: ReactNode }) {
     <html lang="en">
       <head>
         <HeadContent />
-        <noscript>
-          <style>{`.wipe,.rise{clip-path:none!important;opacity:1!important;transform:none!important}`}</style>
-        </noscript>
       </head>
       <body>
         <NuqsAdapter>{children}</NuqsAdapter>

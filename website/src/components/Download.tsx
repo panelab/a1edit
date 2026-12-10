@@ -6,8 +6,7 @@ import { Slate } from "./Slate";
 const NOTES: Record<Platform, React.ReactNode> = {
   linux: (
     <>
-      AppImage: <code className="mono text-ink">chmod +x A1Edit-*.AppImage</code>, then run it. On Arch, build and install
-      from a checkout with <code className="mono text-ink">bin/install</code>.
+      AppImage: <code className="mono text-ink">chmod +x A1Edit-*.AppImage</code>, then run it. On Arch, run <code className="mono text-ink">bin/install</code>.
     </>
   ),
   windows: (
@@ -48,12 +47,12 @@ export function Download({ release, detected }: { release: Release | null; detec
     <section id="download" className="scene" aria-labelledby="dl-title">
       <div className="mx-auto max-w-[1240px] grid gap-14 lg:grid-cols-[1fr_1.2fr]">
         <div>
-          <Slate sc={12} label="Download" />
+          <Slate sc={3} label="Download" />
           <h2 id="dl-title" className="big mt-6">
-            Print <span className="serif">it.</span>
+            Take the <span className="serif">current cut.</span>
           </h2>
           <p className="lede mt-8">
-            Free and MIT licensed. No account, no sign-in, no trial clock.{" "}
+            Free and MIT licensed, no account.{" "}
             {release ? (
               <>
                 Current release <b>{release.tag}</b>, {date(release.published)}.
@@ -73,6 +72,9 @@ export function Download({ release, detected }: { release: Release | null; detec
             </a>
             <a className="underline underline-offset-4 hover:text-ink" href="https://github.com/panelab/a1edit/blob/master/CHANGELOG.md">
               Changelog
+            </a>
+            <a className="underline underline-offset-4 hover:text-ink" href="https://github.com/panelab/a1edit">
+              Source on GitHub
             </a>
           </p>
         </div>
@@ -112,7 +114,7 @@ export function Download({ release, detected }: { release: Release | null; detec
                         <p className="text-[20px] font-semibold tracking-tight">
                           {b.label} <span className="text-mute font-normal">{b.detail}</span>
                         </p>
-                        <p className="mono text-[11px] text-dim mt-1">{a ? `${a.name} · ${mb(a.size)}` : `*${b.suffix}`}</p>
+                        <p className="mono text-[11px] text-mute mt-1">{a ? `${a.name} · ${mb(a.size)}` : `*${b.suffix}`}</p>
                       </div>
                       <a className={`btn ${i === 0 ? "btn-primary" : "btn-ghost"} btn-sm`} href={a?.url ?? RELEASES_URL}>
                         {i === 0 && <span className="bar" aria-hidden="true" />}

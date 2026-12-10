@@ -1,5 +1,4 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { demo } from "./demo";
 
 const query = "(prefers-reduced-motion: reduce)";
 
@@ -14,10 +13,6 @@ export function useReducedMotion(): boolean {
     () => matchMedia(query).matches,
     () => false,
   );
-}
-
-export function useDemo() {
-  return useSyncExternalStore(demo.subscribe, demo.get, demo.get);
 }
 
 /** Whether the element is at least `ratio` visible. */
