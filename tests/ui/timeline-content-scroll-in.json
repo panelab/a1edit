@@ -1,0 +1,13 @@
+[
+ {"wait": 800},
+ {"eval": "const v = timeline.clipSummaries().filter(c => c.video).sort((a, b) => a.start - b.start); Ui.transitionClipboard = { first: v[0], last: v[v.length - 1], item: function (id) { let hit = null; (function f(o) { if (!o || hit) return; if (o.clipId === id && o.shownStart !== undefined) { hit = o; return } for (const c of Array.from(o.children || [])) f(c) })(timelinePanel); return hit }, content: function (clip) { let hit = null; (function f(o, d) { if (!o || hit || d > 4) return; if (o.asynchronous !== undefined && o.sourceComponent !== undefined && o.item && o.item.spectrogram !== undefined) { hit = o; return } for (const c of Array.from(o.children || [])) f(c, d + 1) })(clip, 0); return hit } }; timelinePanel.zoomToRange(0, 40); true"},
+ {"wait": 400},
+ {"check": "(() => { const C = Ui.transitionClipboard; const a = C.item(C.first.id); return a && a.visible && a.contentActive && C.content(a) !== null && C.content(a).status === 1 })()", "note": "a clip in view at the start has its content"},
+ {"eval": "const C = Ui.transitionClipboard; timelinePanel.zoomToRange(C.last.start, C.last.start + 40); true"},
+ {"wait": 400},
+ {"check": "(() => { const C = Ui.transitionClipboard; const a = C.item(C.last.id); const l = a ? C.content(a) : null; return a && a.visible && a.contentActive && l !== null && l.asynchronous && l.status === 1 && l.item.width === a.width })()", "note": "a clip scrolled into view builds its content over the next frames and shows it"},
+ {"eval": "const C = Ui.transitionClipboard; timelinePanel.zoomToRange(0, 40); true"},
+ {"wait": 400},
+ {"check": "(() => { const C = Ui.transitionClipboard; const a = C.item(C.first.id); return a && a.visible && C.content(a) !== null && C.content(a).status === 1 })()", "note": "scrolled back, the first clip shows its content again"},
+ {"quit": 0}
+]
