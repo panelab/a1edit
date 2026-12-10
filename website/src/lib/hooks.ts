@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
 const query = "(prefers-reduced-motion: reduce)";
 
@@ -13,32 +13,4 @@ export function useReducedMotion(): boolean {
     () => matchMedia(query).matches,
     () => false,
   );
-}
-
-/** Whether the element is at least `ratio` visible. */
-export function useInView(ref: React.RefObject<Element | null>, ratio = 0.2, once = false): boolean {
-  const [inView, setInView] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const io = new IntersectionObserver(
-      ([e]) => {
-        const v = e.isIntersecting && e.intersectionRatio >= ratio;
-        if (once && v) {
-          setInView(true);
-          io.disconnect();
-        } else if (!once) setInView(v);
-      },
-      { threshold: [0, ratio, 1] },
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, [ref, ratio, once]);
-  return inView;
-}
-
-export function useMounted() {
-  const [m, setM] = useState(false);
-  useEffect(() => setM(true), []);
-  return m;
 }
